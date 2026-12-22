@@ -199,15 +199,12 @@ async fn a_sign_up_the_site_refuses_on_the_same_page_stays_one_unconfirmed_entry
 }
 
 #[tokio::test]
-async fn a_page_that_moves_on_long_after_the_form_was_sent_confirms_nothing() {
+async fn an_answer_that_comes_after_the_person_was_asked_confirms_nothing() {
     let s = state();
-    let (p, origin) = (pane(&s, None), site());
-    focused(&s, &p, field(&origin));
-    let _ = make(&s, &p).await;
-    let (_, _, _, password) = kept(&s, &origin)[0].clone();
-    sent(&s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(password));
+    let (p, origin) = sent_sign_up(&s).await;
+    give_up(&s, &p);
     posted(&p);
-    landed_at(&s, &p, false, true, Instant::now() + Duration::from_secs(600));
+    landed(&s, &p, false, true);
     assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()]);
 }
 
@@ -231,7 +228,39 @@ async fn a_sign_up_the_site_answers_with_its_form_or_an_error_stays_unconfirmed(
         }
         landed(&s, &p, form, ok);
         assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()], "posted {is_posted}, form {form}, ok {ok}");
+        let asked = question(&s, &p);
+        assert_eq!((asked["unconfirmed"].as_bool(), asked["update"].as_bool()), (Some(true), Some(false)), "{asked}");
     }
+}
+
+/// The question the pane shows about a sign-in.
+fn question(state: &AppState, block_id: &str) -> Value {
+    state.mstore.get::<Block>(block_id).unwrap().unwrap().meta.get("browser:signin_offer").cloned().unwrap_or(Value::Null)
+}
+
+#[tokio::test]
+async fn a_yes_to_the_question_confirms_the_entry_that_was_made() {
+    use crate::server::browser_signin_offer::{answer, Answer};
+    let s = state();
+    let (p, origin) = sent_sign_up(&s).await;
+    let made = kept(&s, &origin)[0].0.clone();
+    give_up(&s, &p);
+    let id = question(&s, &p)["id"].as_str().unwrap().to_string();
+    answer(&s, &p, &id, Answer::Save).unwrap();
+    let after = kept(&s, &origin);
+    assert_eq!(after.len(), 1, "no second entry");
+    assert_eq!((after[0].0.as_str(), after[0].1.as_str(), after[0].2.len()), (made.as_str(), "alex", 0));
+}
+
+#[tokio::test]
+async fn another_password_made_for_the_form_takes_the_question_down() {
+    let s = state();
+    let (p, origin) = sent_sign_up(&s).await;
+    give_up(&s, &p);
+    assert!(!question(&s, &p).is_null());
+    focused(&s, &p, Field { username: "alex".into(), ..field(&origin) });
+    let _ = make(&s, &p).await;
+    assert!(question(&s, &p).is_null());
 }
 
 #[tokio::test]
@@ -251,6 +280,7 @@ async fn a_sign_up_form_that_returns_after_it_was_taken_for_gone_is_unconfirmed_
     assert!(kept(&s, &origin)[0].2.is_empty());
     form_back(&s, &p);
     assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()]);
+    assert_eq!(question(&s, &p)["unconfirmed"].as_bool(), Some(true));
     // The next strong password for the same name replaces it, rather than standing beside it.
     focused(&s, &p, Field { username: "alex".into(), ..field(&origin) });
     let _ = make(&s, &p).await;

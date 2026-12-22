@@ -38,6 +38,13 @@ describe("the Save to Vault offer", () => {
     });
 });
 
+describe("a sign-up that could not be confirmed", () => {
+    it("asks whether to save the sign-in", () => {
+        const offer = readSigninOffer({ "browser:signin_offer": { id: "o3", origin: "https://shop.example.com", user: "al***", update: false, saved: false, unconfirmed: true } })!;
+        expect(signinOfferQuestion(offer)).toBe("Couldn't tell whether https://shop.example.com created the account (al***). Save the sign-in to the Vault?");
+    });
+});
+
 describe("a password change that could not be confirmed", () => {
     it("says so and asks which password works", () => {
         const offer = readSigninOffer({ "browser:signin_offer": { id: "o2", origin: "https://shop.example.com", user: "al***", update: true, saved: false, unconfirmed: true } })!;

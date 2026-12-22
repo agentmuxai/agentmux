@@ -15,7 +15,7 @@ export interface SigninOffer {
     update: boolean;
     /** Already kept in the Vault as the strip shows: the strip says so, and Undo puts it back. */
     saved: boolean;
-    /** A password change that couldn't be confirmed: the person says which password works. */
+    /** A password change (`update`) or sign-up that couldn't be confirmed: the person says what to keep. */
     unconfirmed?: boolean;
 }
 
@@ -28,6 +28,9 @@ export function readSigninOffer(meta: Record<string, unknown> | undefined): Sign
 
 export function signinOfferQuestion(o: SigninOffer): string {
     const who = o.user ? ` (${o.user})` : "";
+    if (o.unconfirmed && !o.update) {
+        return `Couldn't tell whether ${o.origin} created the account${who}. Save the sign-in to the Vault?`;
+    }
     if (o.unconfirmed) {
         return `Couldn't tell whether ${o.origin} took the new password${who}. If it now asks for the new one, update the saved password.`;
     }

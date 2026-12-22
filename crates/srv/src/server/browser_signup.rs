@@ -20,9 +20,10 @@
 //! that answers has no field for a new password and no error status ([`landed`]), or
 //! a page that sends by script takes the form down and it stays down
 //! ([`form_gone`]; drawn again while still watched, [`form_back`] takes it back).
-//! srv then records the user name sent and drops the tag. A form never sent, one
-//! that stays or comes back, and an outcome that can't be told leave the entry
-//! unconfirmed in the Vault. Choosing it again
+//! srv then records the user name sent and drops the tag. A form never sent leaves
+//! the entry unconfirmed in the Vault; one that stays or comes back, and an outcome
+//! that can't be told, leave it so too and the pane asks the person whether to keep
+//! the password. Choosing it again
 //! for the same user name (the site refused the password) replaces the unconfirmed
 //! value, the refused one kept as a version; another user name is another account,
 //! with an entry of its own.
@@ -76,6 +77,7 @@ struct Made {
 /// in memory only, as a sign-in waiting to be offered is.
 struct Waiting {
     entry: String,
+    origin: String,
     username: Zeroizing<String>,
     password: Zeroizing<String>,
     at: Instant,
@@ -83,8 +85,10 @@ struct Waiting {
     posted: bool,
 }
 
+/// How long a sign-up sent by the page's script is waited on before the person is asked.
+const ASK_AFTER: Duration = Duration::from_secs(60);
 /// How long a form that posted itself is waited on: the site's answer can be slow.
-const ANSWER_WITHIN: Duration = Duration::from_secs(5 * 60);
+const POSTED_ASK_AFTER: Duration = Duration::from_secs(5 * 60);
 /// How long the page's listener watches a sent form: 60 s from the send, and a little over.
 const WATCHED_FOR: Duration = Duration::from_secs(70);
 
@@ -175,6 +179,8 @@ pub(crate) async fn make_picked(state: &AppState, block_id: &str, keep_focus: bo
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn make_for(state: &AppState, block_id: &str, field: Field, profile: String, actor: &str, reason: &str, extra: Option<&'static str>, keep_focus: bool) -> Result<(String, String), String> {
     let username = field.username.clone();
+    // A question about the password this one replaces is moot.
+    super::browser_signin_offer::drop_sign_up_question(state, block_id);
     let earlier = MADE.lock().get(block_id).filter(|m| m.origin == field.origin && m.username == username && m.at.elapsed() < CONFIRM_WITHIN).map(|m| m.entry.clone());
     let password = new_password(&field)?;
     let (origin, field_token) = (field.origin.clone(), field.field.clone());
@@ -208,14 +214,16 @@ pub(crate) async fn make_for(state: &AppState, block_id: &str, field: Field, pro
 /// in the Vault, not in `MADE`); any other password is the person's own, offered
 /// "Save to Vault?" as a sign-in is. Never logged.
 pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>) {
-    // What was sent before is not what the next page answers.
+    // What was sent before is not what the next page answers, nor what there is to ask about.
     forget(block_id);
+    super::browser_signin_offer::drop_sign_up_question(state, block_id);
     if let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) {
         let space = Space { profile, origin: origin.to_string(), realm: String::new(), proxy: false };
         match signups::made_with(&state.identity_store, &space, &password) {
             Ok(Some(entry)) => {
                 super::browser_change::forget(block_id);
-                hold(block_id, Waiting { entry, username, password, at: Instant::now(), posted: false });
+                let origin = origin.to_string();
+                hold(state, block_id, Waiting { entry, origin, username, password, at: Instant::now(), posted: false });
                 return;
             }
             Ok(None) => {}
@@ -232,17 +240,44 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zer
     super::browser_signin_offer::offer(state, block_id, origin, username, Some(password));
 }
 
-/// Keep what pane `block_id` just sent until its page answers.
-fn hold(block_id: &str, sent: Waiting) {
+/// Keep what pane `block_id` just sent until its page answers, or the person is asked.
+fn hold(state: &AppState, block_id: &str, sent: Waiting) {
     // A retry under the name sent replaces this entry; another name is another account.
     if !sent.username.is_empty() {
         if let Some(made) = MADE.lock().get_mut(block_id).filter(|m| m.entry == sent.entry) {
             made.username = sent.username.to_string();
         }
     }
-    let mut waiting = SENT.lock();
-    waiting.retain(|_, w| w.at.elapsed() <= ANSWER_WITHIN);
-    waiting.insert(block_id.to_string(), sent);
+    let at = sent.at;
+    SENT.lock().insert(block_id.to_string(), sent);
+    ask_later(state.clone(), block_id.to_string(), at);
+}
+
+/// Asks the person about the sign-up sent at `at` in pane `block_id`, if nothing has said what came of it in time.
+fn ask_later(state: AppState, block_id: String, at: Instant) {
+    let posted = move |block_id: &str| SENT.lock().get(block_id).filter(|w| w.at == at).map(|w| w.posted);
+    tokio::spawn(async move {
+        tokio::time::sleep(ASK_AFTER).await;
+        if posted(&block_id) == Some(true) {
+            tokio::time::sleep(POSTED_ASK_AFTER - ASK_AFTER).await;
+        }
+        if posted(&block_id).is_some() {
+            give_up(&state, &block_id);
+        }
+    });
+}
+
+/// What came of the sign-up pane `block_id` sent can't be told any more: ask the person.
+pub(crate) fn give_up(state: &AppState, block_id: &str) {
+    let waiting = SENT.lock().remove(block_id);
+    if let Some(sent) = waiting {
+        ask(state, block_id, sent);
+    }
+}
+
+/// The entry stays unconfirmed, and the pane asks whether to keep the password that was sent.
+fn ask(state: &AppState, block_id: &str, sent: Waiting) {
+    super::browser_signin_offer::ask_sign_up(state, block_id, &sent.origin, sent.username, sent.password, sent.entry);
 }
 
 /// Pane `block_id` sent something else: a sign-up it sent before is not what comes next.
@@ -281,7 +316,11 @@ pub(crate) fn form_gone(state: &AppState, block_id: &str) {
 pub(crate) fn form_back(state: &AppState, block_id: &str) {
     let Some(sent) = LEFT.lock().remove(block_id) else { return };
     match signups::unconfirm(&state.identity_store, &sent.entry, &sent.password) {
-        Ok(true) => super::vault_handlers::publish(state),
+        Ok(true) => {
+            super::vault_handlers::publish(state);
+            ask(state, block_id, sent);
+        }
+        // Written since: whoever wrote it has the newer word.
         Ok(false) => {}
         Err(e) => tracing::warn!(error = %e, "[signup] couldn't take back a sign-up's confirmation"),
     }
@@ -290,14 +329,11 @@ pub(crate) fn form_back(state: &AppState, block_id: &str) {
 /// Pane `block_id` has a new document after a sign-up was sent: `form` if it shows a field for a new password, `ok`
 /// unless the site answered with an error. It is the site's answer only when the form posted itself.
 pub(crate) fn landed(state: &AppState, block_id: &str, form: bool, ok: bool) {
-    landed_at(state, block_id, form, ok, Instant::now());
-}
-
-/// [`landed`], at `now`.
-fn landed_at(state: &AppState, block_id: &str, form: bool, ok: bool, now: Instant) {
     let Some(sent) = SENT.lock().remove(block_id) else { return };
-    if sent.posted && ok && !form && now.duration_since(sent.at) <= ANSWER_WITHIN {
+    if sent.posted && ok && !form {
         confirm(state, &sent);
+    } else {
+        ask(state, block_id, sent);
     }
 }
 

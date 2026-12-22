@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
 use crate::backend::vault::signins::{self, Space};
+use crate::backend::vault::signups;
 
 use super::AppState;
 
@@ -58,6 +59,8 @@ struct Held {
     /// A password change that couldn't be confirmed: asked at once, saved only on the person's answer, and a page
     /// moving on doesn't take the question away.
     unconfirmed: bool,
+    /// The entry made on a sign-up that this asks about: a yes confirms it.
+    made: Option<String>,
 }
 
 impl Held {
@@ -122,7 +125,7 @@ pub(crate) fn profile_of(state: &AppState, block_id: &str) -> Option<String> {
 pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Option<Zeroizing<String>>) {
     // What came of a password change sent before this can't be told any more.
     super::browser_change::give_up(state, block_id);
-    super::browser_signup::forget(block_id);
+    super::browser_signup::give_up(state, block_id);
     let Some(profile) = profile_of(state, block_id) else { return };
     let mut offers = OFFERS.lock();
     let now = Instant::now();
@@ -165,7 +168,7 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
         let id = uuid::Uuid::new_v4().to_string();
         offers.held.insert(
             block_id.to_string(),
-            Held { id: id.clone(), profile, origin: origin.to_string(), username: joined, password, update, at: now, shown_at: None, saved: None, retry, unconfirmed: false },
+            Held { id: id.clone(), profile, origin: origin.to_string(), username: joined, password, update, at: now, shown_at: None, saved: None, retry, unconfirmed: false, made: None },
         );
         // Dropped after HOLD whether or not its offer ever shows (a failed sign-in
         // leaves the field up, a tab closes): the password isn't kept past that.
@@ -181,9 +184,34 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
 /// A password change of `username` on `origin` couldn't be confirmed: the pane asks at once whether `password` is now
 /// the one that works. Nothing is saved unless the person says so.
 pub(crate) fn ask_change(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>) {
+    ask_unconfirmed(state, block_id, origin, username, password, None);
+}
+
+/// A sign-up sent with the password made for entry `made` couldn't be confirmed: the pane asks at once whether to keep
+/// it as the sign-in. The entry stays unconfirmed unless the person says so.
+pub(crate) fn ask_sign_up(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>, made: String) {
+    ask_unconfirmed(state, block_id, origin, username, password, Some(made));
+}
+
+/// Takes down a question about a sign-up: another password is being made or sent for it.
+pub(crate) fn drop_sign_up_question(state: &AppState, block_id: &str) {
+    let dropped = {
+        let mut offers = OFFERS.lock();
+        match offers.held.get(block_id) {
+            Some(h) if h.made.is_some() => offers.held.remove(block_id),
+            _ => None,
+        }
+    };
+    if let Some(held) = dropped {
+        clear_if_showing(state, block_id, &held.id);
+    }
+}
+
+fn ask_unconfirmed(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>, made: Option<String>) {
     let Some(profile) = profile_of(state, block_id) else { return };
     let (id, now) = (uuid::Uuid::new_v4().to_string(), Instant::now());
-    let held = Held { id: id.clone(), profile, origin: origin.to_string(), username, password, update: true, at: now, shown_at: Some(now), saved: None, retry: false, unconfirmed: true };
+    let update = made.is_none();
+    let held = Held { id: id.clone(), profile, origin: origin.to_string(), username, password, update, at: now, shown_at: Some(now), saved: None, retry: false, unconfirmed: true, made };
     let banner = banner(&held);
     OFFERS.lock().held.insert(block_id.to_string(), held);
     expire_later(state.clone(), block_id.to_string(), id, ASK_HOLD);
@@ -397,7 +425,7 @@ pub(crate) fn answer(state: &AppState, block_id: &str, id: &str, answer: Answer)
         (Answer::Undo, None) => Err("nothing was saved, so there is nothing to undo".to_string()),
         (Answer::Save, None) => {
             let space = Space { profile: held.profile.clone(), origin: held.origin.clone(), realm: String::new(), proxy: false };
-            signins::save(store, &space, &held.username, &held.password).map(|_| {
+            keep(store, &space, &held).map(|()| {
                 super::vault_handlers::publish(state);
                 // The page's key button now has it.
                 super::browser_signin_fill::publish(state, block_id);
@@ -416,6 +444,16 @@ pub(crate) fn answer(state: &AppState, block_id: &str, id: &str, answer: Answer)
             Err(e)
         }
     }
+}
+
+/// The person's yes: the entry made on the sign-up is confirmed, or the pair is saved.
+fn keep(store: &crate::backend::storage::store::Store, space: &Space, held: &Held) -> Result<(), String> {
+    if let Some(made) = &held.made {
+        if signups::confirm(store, made, &held.username, &held.password)? {
+            return Ok(());
+        }
+    }
+    signins::save(store, space, &held.username, &held.password).map(|_| ())
 }
 
 /// Put back what the save at the strip did, and tell the Vault pane and the page's key button.
