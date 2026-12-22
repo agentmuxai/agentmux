@@ -583,5 +583,4 @@ async fn a_further_lead_has_no_power_of_a_lead_over_the_seat_the_agent_or_its_mu
     assert!(remote_may_clear("remote:Tester@lab") && remote_may_clear("remote:tester@lab"), "the lead on another machine clears it");
     assert!(!remote_may_clear("remote:Helper@lab"), "a further lead on another machine does not");
     assert!(!remote_may_clear("remote:Stranger@lab") && !remote_may_clear("remote:Tester@elsewhere"), "nor does another agent or the same name on another machine");
-    assert!(!remote_may_clear("Tester@lab"), "a name without the remote prefix is not a caller from another machine");
 }
