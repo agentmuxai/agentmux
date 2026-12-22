@@ -16,11 +16,12 @@ use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, Semaphore};
 use tokio::time::timeout;
+use tokio_util::sync::CancellationToken;
 use tokio_tungstenite::tungstenite::http::Uri;
 use tokio_tungstenite::tungstenite::{ClientRequestBuilder, Message};
 
 use super::away::{away_allowed, who_i_am};
-use super::away_session::{run_session, AwayLink, Held, SessionTiming};
+use super::away_session::{run_session, AwayLink, Held, Outgoing, SessionTiming};
 use crate::muxbus::away_install;
 use crate::muxbus::away_open::{self, AwayOpen};
 use crate::server::AppState;
@@ -100,17 +101,20 @@ async fn join(state: &AppState, session_id: &str) -> Result<(), &'static str> {
     let (socket, _) = crate::muxbus::ws_connect::connect_within(request, CONNECT_WITHIN).await.map_err(|_| "the cloud did not take the connection")?;
     let (write, read) = socket.split();
     let held = Held::of(state);
-    bridge(read, write, PING_EVERY, |link| run_session(state, link, &held, SessionTiming::default())).await;
+    bridge(read, write, PING_EVERY, SEND_WITHIN, |link| run_session(state, link, &held, SessionTiming::default())).await;
     Ok(())
 }
 
-async fn send<W: Sink<Message> + Unpin>(write: &mut W, text: String) -> bool {
-    matches!(timeout(SEND_WITHIN, write.send(Message::Text(text.into()))).await, Ok(Ok(())))
+async fn send<W: Sink<Message> + Unpin>(write: &mut W, text: String, within: Duration) -> bool {
+    matches!(timeout(within, write.send(Message::Text(text.into()))).await, Ok(Ok(())))
 }
 
 /// Carry messages between a connection and a session until the session ends. The session's view of the browser closes when the
 /// connection does; the connection closes when the session has nothing more to say.
-async fn bridge<R, W, E, F, Fut>(mut read: R, mut write: W, ping_every: Duration, session: F)
+///
+/// Reading, writing and the session go on side by side: a write that does not finish never stops the session from hearing that the
+/// setting went off or the person disconnected, and once its view has ended no more of the feed is written.
+pub(super) async fn bridge<R, W, E, F, Fut>(mut read: R, mut write: W, ping_every: Duration, send_within: Duration, session: F)
 where
     R: Stream<Item = Result<Message, E>> + Unpin,
     W: Sink<Message> + Unpin,
@@ -118,48 +122,57 @@ where
     Fut: Future<Output = ()>,
 {
     let (in_tx, in_rx) = mpsc::channel::<String>(32);
-    let (out_tx, mut out_rx) = mpsc::channel::<String>(32);
-    if !send(&mut write, HERE.to_string()).await {
-        return;
-    }
-    let session = session(AwayLink { incoming: in_rx, outgoing: out_tx });
-    tokio::pin!(session);
-    let mut running = true;
-    let mut to_session = Some(in_tx);
-    let mut connected = true;
-    let mut ping = tokio::time::interval(ping_every);
-    ping.tick().await;
-    loop {
-        tokio::select! {
-            said = out_rx.recv() => match said {
-                // With the connection gone, what is left is taken and dropped, so the session can finish.
-                Some(text) => if connected && !send(&mut write, text).await {
-                    connected = false;
-                    to_session = None;
-                },
-                None => break,
-            },
-            _ = &mut session, if running => running = false,
-            got = read.next(), if to_session.is_some() => match got {
+    // One waiting besides the one being written: an ended view has at most that much left behind, and it is dropped.
+    let (out_tx, mut out_rx) = mpsc::channel::<Outgoing>(1);
+    // The connection is of no more use, from either end.
+    let gone = CancellationToken::new();
+
+    let writer = async {
+        let mut ping = tokio::time::interval(ping_every);
+        ping.tick().await;
+        if send(&mut write, HERE.to_string(), send_within).await {
+            loop {
+                let text = tokio::select! {
+                    said = out_rx.recv() => match said {
+                        Some(said) if said.stale() => continue,
+                        Some(said) => said.into_text(),
+                        None => break,
+                    },
+                    _ = ping.tick() => PING.to_string(),
+                };
+                if !send(&mut write, text, send_within).await {
+                    break;
+                }
+            }
+        }
+        gone.cancel();
+        // What the session still says is taken and dropped, so that it can finish.
+        while out_rx.recv().await.is_some() {}
+        let _ = timeout(send_within, write.close()).await;
+    };
+
+    let reader = async {
+        // Dropped when this ends: the session then sees the browser gone.
+        let to_session = in_tx;
+        loop {
+            let got = tokio::select! {
+                _ = gone.cancelled() => break,
+                got = read.next() => got,
+            };
+            match got {
                 Some(Ok(Message::Text(text))) => {
                     // A session that is not taking what the browser sends is not kept waiting for.
-                    if !is_cloud_notice(&text) && to_session.as_ref().is_some_and(|tx| tx.try_send(text.to_string()).is_err()) {
-                        to_session = None;
+                    if !is_cloud_notice(&text) && to_session.try_send(text.to_string()).is_err() {
+                        break;
                     }
                 }
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
-                _ => to_session = None,
-            },
-            _ = ping.tick(), if connected => if !send(&mut write, PING.to_string()).await {
-                connected = false;
-                to_session = None;
-            },
+                _ => break,
+            }
         }
-    }
-    if running {
-        session.await;
-    }
-    let _ = write.close().await;
+    };
+
+    tokio::join!(session(AwayLink { incoming: in_rx, outgoing: out_tx }), writer, reader);
 }
 
 #[cfg(test)]
@@ -210,9 +223,9 @@ mod tests {
     #[tokio::test]
     async fn it_says_it_is_here_first_carries_both_ways_and_keeps_the_clouds_own_messages_from_the_session() {
         let (from_cloud, read, write, mut to_cloud) = connection();
-        let task = tokio::spawn(bridge(read, write, Duration::from_secs(600), |mut link: AwayLink| async move {
+        let task = tokio::spawn(bridge(read, write, Duration::from_secs(600), SEND_WITHIN, |mut link: AwayLink| async move {
             let got = link.incoming.recv().await.unwrap();
-            link.outgoing.send(format!("heard {got}")).await.unwrap();
+            assert!(link.outgoing.send(Outgoing::Word(format!("heard {got}"))).await.is_ok());
         }));
         assert_eq!(next(&mut to_cloud).await.as_deref(), Some(HERE));
         from_cloud.send(text(r#"{"relay":"joined"}"#)).await.unwrap();
@@ -226,10 +239,10 @@ mod tests {
     #[tokio::test]
     async fn a_connection_that_closes_is_a_browser_that_has_gone() {
         let (from_cloud, read, write, mut to_cloud) = connection();
-        let task = tokio::spawn(bridge(read, write, Duration::from_secs(600), |mut link: AwayLink| async move {
+        let task = tokio::spawn(bridge(read, write, Duration::from_secs(600), SEND_WITHIN, |mut link: AwayLink| async move {
             assert!(link.incoming.recv().await.is_none());
             // What it still says is taken, so it can finish.
-            let _ = link.outgoing.send("bye".to_string()).await;
+            let _ = link.outgoing.send(Outgoing::Word("bye".to_string())).await;
         }));
         assert_eq!(next(&mut to_cloud).await.as_deref(), Some(HERE));
         from_cloud.send(Message::Close(None)).await.unwrap();
@@ -239,7 +252,7 @@ mod tests {
     #[tokio::test]
     async fn a_quiet_connection_is_pinged() {
         let (_from_cloud, read, write, mut to_cloud) = connection();
-        let task = tokio::spawn(bridge(read, write, Duration::from_millis(30), |mut link: AwayLink| async move {
+        let task = tokio::spawn(bridge(read, write, Duration::from_millis(30), SEND_WITHIN, |mut link: AwayLink| async move {
             let _ = link.incoming.recv().await;
         }));
         assert_eq!(next(&mut to_cloud).await.as_deref(), Some(HERE));
