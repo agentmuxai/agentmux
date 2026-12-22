@@ -352,6 +352,8 @@ pub(crate) mod widget_handlers;
 pub(crate) mod job_template_handlers;
 
 #[cfg(test)]
+mod incognito_disk_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
 #[path = "tests/sender_claims_tests.rs"]
