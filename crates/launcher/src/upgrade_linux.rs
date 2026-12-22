@@ -217,7 +217,7 @@ pub(crate) fn user_service_of(cgroup: &str) -> Option<String> {
 /// `cmd` run in a scope of its own (`systemd-run --user --scope`): it keeps the environment and the
 /// working folder it was given, and systemd-run replaces itself with the program once the scope exists.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn in_own_scope(cmd: &std::process::Command, unit_id: u64) -> std::process::Command {
+pub(crate) fn in_own_scope(cmd: &std::process::Command, unit_id: &str) -> std::process::Command {
     let mut run = std::process::Command::new("systemd-run");
     run.args(["--user", "--scope", "--collect", "--quiet"]).arg(format!("--unit=agentmux-start-{unit_id}")).arg("--").arg(cmd.get_program()).args(cmd.get_args());
     for (key, value) in cmd.get_envs() {
@@ -232,9 +232,35 @@ pub(crate) fn in_own_scope(cmd: &std::process::Command, unit_id: u64) -> std::pr
     run
 }
 
+/// How `child` ended if it did within `window`, polled every 25 ms; `None` while it still runs.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn exited_early(child: &mut std::process::Child, window: std::time::Duration) -> Option<std::process::ExitStatus> {
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if start.elapsed() < window => std::thread::sleep(std::time::Duration::from_millis(25)),
+            _ => return None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_start_that_fails_at_once_is_seen_and_one_that_keeps_running_is_not() {
+        let window = std::time::Duration::from_millis(1500);
+        let mut failing = std::process::Command::new("sh").args(["-c", "exit 3"]).spawn().unwrap();
+        let status = exited_early(&mut failing, window).expect("ended within the window");
+        assert_eq!(status.code(), Some(3));
+        let mut running = std::process::Command::new("sh").args(["-c", "sleep 5"]).spawn().unwrap();
+        assert!(exited_early(&mut running, std::time::Duration::from_millis(200)).is_none());
+        let _ = running.kill();
+        let _ = running.wait();
+    }
 
     #[test]
     fn a_process_in_a_user_service_is_found_and_an_app_scope_or_session_is_not() {
@@ -258,10 +284,10 @@ mod tests {
     fn a_start_in_its_own_scope_keeps_the_program_arguments_environment_and_folder() {
         let mut cmd = std::process::Command::new("/opt/AgentMux/agentmux");
         cmd.arg("--flag").env("KEPT", "1").env_remove("DROPPED").current_dir("/opt/AgentMux");
-        let run = in_own_scope(&cmd, 77);
+        let run = in_own_scope(&cmd, "1797915653-77");
         assert_eq!(run.get_program(), "systemd-run");
         let args: Vec<_> = run.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(args, ["--user", "--scope", "--collect", "--quiet", "--unit=agentmux-start-77", "--", "/opt/AgentMux/agentmux", "--flag"]);
+        assert_eq!(args, ["--user", "--scope", "--collect", "--quiet", "--unit=agentmux-start-1797915653-77", "--", "/opt/AgentMux/agentmux", "--flag"]);
         let envs: Vec<_> = run.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
         assert!(envs.contains(&("KEPT".to_string(), Some("1".to_string()))), "{envs:?}");
         assert!(envs.contains(&("DROPPED".to_string(), None)), "{envs:?}");

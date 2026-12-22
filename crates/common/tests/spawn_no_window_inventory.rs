@@ -362,6 +362,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "not-windows: Linux-only (zenity/kdialog upgrade dialog)"),
     ("crates/launcher/src/upgrade_linux.rs", "\"systemd-run\"", 1,
      "not-windows: Linux-only (the next version starts in a scope of its own)"),
+    ("crates/launcher/src/upgrade_linux.rs", "\"sh\"", 2,
+     "not-windows: a unix-only test starts a short shell to see how it ended"),
     ("crates/launcher/src/upgrade_linux.rs", "\"/opt/AgentMux/agentmux\"", 1,
      "test: builds a command to look at its arguments, never runs it"),
     ("crates/launcher/src/upgrade_macos.rs", "\"/bin/sh\"", 3,
