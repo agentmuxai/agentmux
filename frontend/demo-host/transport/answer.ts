@@ -3,6 +3,7 @@
 
 import { DEMO_ALLOWED_VIEWS, DEMO_PICKER_VIEWS, DEMO_UNAVAILABLE_VIEW } from "../demo-views";
 import { emptyRead } from "./classify";
+import { addPaneTab, answerPaneTabs, layouts } from "./pane-tabs";
 import type { AnswerKind } from "./log";
 import {
     AGENT_BLOCK_IDS,
@@ -159,11 +160,17 @@ function answerUpdateMeta(oref: unknown, meta: unknown, store: DemoStore): Servi
         if (value === null) delete nextMeta[name];
         else nextMeta[name] = value;
     }
-    store.put({ ...existing, meta: nextMeta });
-    return { body: { data: null }, answer: "copy", target: key };
+    // A higher version, or the app keeps the copy it has and the pane does not redraw.
+    const obj: Obj = { ...existing, meta: nextMeta, version: Number(existing.version ?? 1) + 1 };
+    store.put(obj);
+    return {
+        body: { data: null, updates: [{ updatetype: "update", otype: obj.otype, oid: obj.oid, obj }] },
+        answer: "copy",
+        target: key,
+    };
 }
 
-/** The blocks the demo's one tab shows now. */
+/** The blocks some pane holds now, in any window tab. */
 function shownBlocks(store: DemoStore): Set<string> {
     const shown = new Set<string>();
     const visit = (node?: Obj) => {
@@ -172,7 +179,7 @@ function shownBlocks(store: DemoStore): Set<string> {
         for (const block of [data?.blockId, ...(data?.blockStack ?? [])]) if (typeof block === "string") shown.add(block);
         treeChildren(node).forEach(visit);
     };
-    visit(store.get(`layout:${DEMO.layout}`)?.rootnode as Obj | undefined);
+    for (const layout of layouts(store)) visit(layout.rootnode as Obj | undefined);
     return shown;
 }
 
@@ -214,7 +221,11 @@ export function answerRpc(
     if (command === "setmeta" && store && data && typeof data === "object") {
         const { oref, meta } = data as { oref?: unknown; meta?: unknown };
         const updated = answerUpdateMeta(oref, meta, store);
-        if (updated.answer === "copy") return { data: null, answer: "copy" };
+        // Sent back as srv does: a pane's own switches (Memory's pages) redraw from it.
+        if (updated.answer === "copy") {
+            const events = (updated.body as { updates: Obj[] }).updates.map((data) => ({ event: "waveobj:update", data }));
+            return { data: null, answer: "copy", events };
+        }
     }
     if (command === "writeeditorfile" && store && data && typeof data === "object") {
         const { path, content } = data as { path?: unknown; content?: unknown };
@@ -240,6 +251,15 @@ export function answerRpc(
             return { data: null, answer: "copy", ...answerQuestion(store, provider.trim()) };
         }
         return { data: null, answer: "empty" };
+    }
+    // The "+" on a pane header: a new block, added to that pane as a tab.
+    if (command === "pane.open" && store && data && typeof data === "object") {
+        const req = data as { view?: string; meta?: Obj; tab_id?: string; stack_onto_block_id?: string };
+        if (req.stack_onto_block_id) return openPaneTab(req, req.stack_onto_block_id, store);
+    }
+    if (command.startsWith("pane.") && store && data && typeof data === "object") {
+        const result = answerPaneTabs(command, data as Obj, store);
+        if (result) return { data: result, answer: "copy" };
     }
     if (command === "layout.applyIntent" && store && data && typeof data === "object") {
         const result = answerLayoutIntent(data as Obj, store);
@@ -281,6 +301,19 @@ export function answerRpc(
         return { data: emptyRead(command), answer: "empty" };
     }
     return { data: null, answer: "empty" };
+}
+
+function openPaneTab(
+    req: { view?: string; meta?: Obj; tab_id?: string },
+    anchor: string,
+    store: DemoStore
+): { data: unknown; answer: AnswerKind } {
+    const tabId = tabFor(store, String(store.get(`block:${anchor}`)?.parentoref ?? "").replace(/^tab:/, ""));
+    const view = req.meta?.view ?? req.view;
+    const made = answerCreateBlock({ meta: { ...req.meta, view } }, store, "seed", tabId);
+    const blockId = (made.body as { data: string }).data;
+    addPaneTab(store, anchor, blockId);
+    return { data: { block_id: blockId, tab_id: tabId, view, created: true }, answer: made.answer };
 }
 
 /** The board re-reads on this, the same event srv publishes when a task changes. */
@@ -456,7 +489,7 @@ function moveLayoutToEdge(root: Obj, intent: Obj, actionId: unknown): Obj | null
 
 /** The in-memory layout reducer for the demo's closed interactions (open, close, split, move). */
 function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; version: number; error?: string } {
-    const layout = store.get(`layout:${DEMO.layout}`);
+    const layout = store.get(`layout:${String(store.get(`tab:${tabFor(store, data.tab_id)}`)?.layoutstate)}`);
     if (!layout) return { applied: false, version: 0, error: "layout not found" };
     const intent = (data.intent ?? {}) as Obj;
     const type = String(intent.type ?? "");
@@ -537,6 +570,10 @@ function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; ve
 }
 
 function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unknown; answer: AnswerKind } | null {
+    // The Memory pages read these, and break without the lists; the demo keeps nothing yet.
+    if (command === "globalmemory:import_sources") return { data: { list_id: "demo", scope: "", sources: [] }, answer: "shape" };
+    if (command === "agent:memory:dreams_list") return { data: { dreams: [], second_model: false }, answer: "shape" };
+    if (command === "agent:memory:pollination") return { data: { answer: {} }, answer: "shape" };
     if (command === "agent.tracked-blocks") return { data: { block_ids: AGENT_BLOCK_IDS }, answer: "seed" };
     // An agent pane checks for its command-line tool as it opens; the demo's is always there.
     if (command === "resolvecli") return { data: { cli_path: "/acme-web/bin/agent", version: "1.0.0", source: "system" }, answer: "shape" };
