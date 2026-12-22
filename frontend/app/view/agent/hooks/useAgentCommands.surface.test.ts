@@ -800,6 +800,18 @@ describe("delivering one message", () => {
         expect(refusedSendOf(BLOCK_ID)).toEqual({ text: "hi", attachments: [] });
         forgetRefusedSend(BLOCK_ID);
     });
+
+    it("keeps nothing when the pane left that agent before the send failed", async () => {
+        let agentId: string | undefined = "agent-a";
+        hub.agentInput.mockImplementation(async () => {
+            agentId = undefined;
+            throw new Error("no controller");
+        });
+        const m = mount({ block: () => ({ meta: { agentId } }) });
+        started(m);
+        await m.commands.sendMessage("hi", false);
+        expect(refusedSendOf(BLOCK_ID)).toBeUndefined();
+    });
 });
 
 describe("flushing the held messages", () => {

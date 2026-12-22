@@ -1100,6 +1100,7 @@ async function postToBackend(
     const attachments = s.attachmentsByMessage.get(messageId);
     const system = s.systemMessages.has(messageId);
     const resend = s.resendMessages.delete(messageId);
+    const sentTo = opts.block()?.meta?.["agentId"];
     try {
         await RpcApi.AgentInputCommand(TabRpcClient, {
             blockid: opts.blockId,
@@ -1118,7 +1119,10 @@ async function postToBackend(
         opts.log("error", err?.message ?? String(err), "error");
         // The pending message is taken off the conversation below, so it is kept: for the failure row's Move here
         // when the agent is open in another pane, else for the next Retry, which sends it and not an older one.
-        keepUnsent(opts, s, messageId, message, resend && !isOpenInOtherPaneError(String(err?.message ?? err)), { attachments, system });
+        // Not if the pane has left that agent meanwhile: the next agent's Retry would send it.
+        const left = opts.block()?.meta?.["agentId"] !== sentTo;
+        const stillShown = resend && !isOpenInOtherPaneError(String(err?.message ?? err));
+        keepUnsent(opts, s, messageId, message, left || stillShown, { attachments, system });
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
         // RPC outright failed — remove the pending entry so the user
