@@ -104,4 +104,27 @@ describe("the notice that someone else saved the open drone", () => {
         await waitFor(() => expect(model.draftAtom().name).toBe("Theirs"));
         expect(container.querySelector('[data-testid="drone-changed"]')).toBeNull();
     });
+
+    it("keeps an open trigger form that was typed in, and asks", async () => {
+        const { container } = render(() => <DroneView model={model} />);
+        fireEvent.click(button(container, "Add trigger")!);
+        const name = () => container.querySelector<HTMLInputElement>(".drone-when-editor input");
+        fireEvent.input(name()!, { target: { value: "Mondays" } });
+        revision = "r2";
+        current = drone("Theirs");
+        handlers.get("drones:changed")!();
+        await waitFor(() => expect(container.querySelector('[data-testid="drone-changed"]')?.textContent).toContain("while you were editing"));
+        expect(name()?.value).toBe("Mondays");
+        expect(model.draftAtom().name).toBe("Mine");
+    });
+
+    it("reloads over a trigger form nothing was typed in, as before", async () => {
+        const { container } = render(() => <DroneView model={model} />);
+        fireEvent.click(button(container, "Add trigger")!);
+        revision = "r2";
+        current = drone("Theirs");
+        handlers.get("drones:changed")!();
+        await waitFor(() => expect(model.draftAtom().name).toBe("Theirs"));
+        expect(container.querySelector(".drone-when-editor")).toBeNull();
+    });
 });
