@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 
 use super::rpc_types::RpcContext;
 use super::supervisor::settings::KEYS as SUPERVISOR_KEYS;
+use super::wconfig::current_setting_name;
 
 /// Every setting that is the person's alone to change, besides the Supervisor's own keys.
 pub const PERSON_ONLY: &[&str] = &[
@@ -48,6 +49,7 @@ pub const PERSON_ONLY: &[&str] = &[
 
 /// Is `key` one only the person changes.
 pub fn is_person_only(key: &str) -> bool {
+    let key = current_setting_name(key);
     PERSON_ONLY.contains(&key) || SUPERVISOR_KEYS.contains(&key)
 }
 
@@ -112,6 +114,12 @@ mod tests {
         assert!(!error.contains("term:fontsize") && !error.contains("env_set"), "{error}");
         assert!(refuse_unless_person(&RpcContext::default(), write).unwrap_err().contains("isn't the AgentMux window"));
         assert!(refuse_unless_person(&RpcContext::operator_for_tests(), write).is_ok());
+    }
+
+    #[test]
+    fn a_person_only_setting_stays_theirs_under_its_fleet_name() {
+        assert!(is_person_only("fleet:sharesummaries"));
+        assert!(!is_person_only("fleet:retiredrows"));
     }
 
     #[test]

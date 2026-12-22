@@ -12,6 +12,8 @@ import { SWARM_SECTIONS, SWARM_TITLE } from "./swarm-section";
 export const swarmPaneTab = lazyPaneTab({
     apiVersion: 1,
     view: "swarm",
+    // The name the pane is being renamed to opens it already (a saved pane, a widget entry, a panes.open call).
+    aliases: ["fleet"],
     label: "Swarm",
     title: () => SWARM_TITLE,
     icon: "diagram-project",
