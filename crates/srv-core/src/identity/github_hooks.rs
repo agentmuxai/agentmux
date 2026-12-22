@@ -44,10 +44,11 @@ pub fn hook_script(name: &str) -> String {
 }
 
 /// Write the hooks under `root` and return their directory: what is already right is left alone, and what was
-/// changed is put back. The files are left read-only (on macOS and Linux the directory too), so a repository's
-/// hook installer, which asks git where the hooks are, does not replace them.
+/// changed is put back. The files are left read-only, so a repository's hook installer, which asks git where
+/// the hooks are, cannot write into them. The directory stays writable, so that anything removing an AgentMux
+/// home (an uninstall, a clean-up, a person) still can; what an installer moves aside is put back.
 pub fn ensure_hooks_dir(root: &Path) -> std::io::Result<PathBuf> {
-    // Two agents starting at once must not lock the directory under each other's write.
+    // Two agents starting at once must not write under each other.
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _held = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
     let dir = root.join(DIR_NAME);
@@ -58,17 +59,15 @@ pub fn ensure_hooks_dir(root: &Path) -> std::io::Result<PathBuf> {
         let right = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
             && std::fs::read_to_string(&path).ok().as_deref() == Some(script.as_str());
         if !right {
-            put_back(&dir, &path, &script)?;
+            put_back(&path, &script)?;
         }
         lock_file(&path)?;
     }
-    lock_dir(&dir)?;
     Ok(dir)
 }
 
 /// Replace `path` with `script` in one step, so a git that is starting the hook never reads half of it.
-fn put_back(dir: &Path, path: &Path, script: &str) -> std::io::Result<()> {
-    open_dir(dir)?;
+fn put_back(path: &Path, script: &str) -> std::io::Result<()> {
     let new = path.with_extension("new");
     unlock_file(&new);
     std::fs::write(&new, script)?;
@@ -78,28 +77,13 @@ fn put_back(dir: &Path, path: &Path, script: &str) -> std::io::Result<()> {
 }
 
 #[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
-}
-
-#[cfg(unix)]
 fn lock_file(path: &Path) -> std::io::Result<()> {
-    set_mode(path, 0o555)
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o555))
 }
 
 #[cfg(unix)]
 fn unlock_file(_path: &Path) {}
-
-#[cfg(unix)]
-fn lock_dir(dir: &Path) -> std::io::Result<()> {
-    set_mode(dir, 0o555)
-}
-
-#[cfg(unix)]
-fn open_dir(dir: &Path) -> std::io::Result<()> {
-    set_mode(dir, 0o755)
-}
 
 #[cfg(windows)]
 fn lock_file(path: &Path) -> std::io::Result<()> {
@@ -117,17 +101,6 @@ fn unlock_file(path: &Path) {
         permissions.set_readonly(false);
         let _ = std::fs::set_permissions(path, permissions);
     }
-}
-
-/// Windows has no read-only directory.
-#[cfg(windows)]
-fn lock_dir(_dir: &Path) -> std::io::Result<()> {
-    Ok(())
-}
-
-#[cfg(windows)]
-fn open_dir(_dir: &Path) -> std::io::Result<()> {
-    Ok(())
 }
 
 /// This install's hooks directory, checked and put right each time it is asked for: at every agent start.
@@ -165,16 +138,17 @@ mod tests {
         assert_eq!(std::fs::metadata(dir.join("pre-push")).unwrap().modified().unwrap(), before);
         // Read-only as left.
         assert!(std::fs::metadata(dir.join("pre-push")).unwrap().permissions().readonly());
-        #[cfg(unix)]
-        assert!(std::fs::metadata(&dir).unwrap().permissions().readonly());
         // One that was replaced all the same, the way an installer does it (the old one moved aside), is put back.
-        open_dir(&dir).unwrap();
+        unlock_file(&dir.join("pre-push"));
         std::fs::rename(dir.join("pre-push"), dir.join("pre-push.old")).unwrap();
         std::fs::write(dir.join("pre-push"), "#!/bin/sh\nexit 0\n").unwrap();
         ensure_hooks_dir(root.path()).unwrap();
         assert!(std::fs::read_to_string(dir.join("pre-push")).unwrap().contains("git-hook pre-push"));
-        // So that the temporary folder can be removed.
-        open_dir(&dir).unwrap();
+        // A home with the hooks in it can be removed as it is.
+        #[cfg(unix)]
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Windows: so that the temporary folder can be removed.
+        #[cfg(windows)]
         for entry in std::fs::read_dir(&dir).unwrap() {
             unlock_file(&entry.unwrap().path());
         }
