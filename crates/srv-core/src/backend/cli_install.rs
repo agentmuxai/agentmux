@@ -231,6 +231,42 @@ pub fn find_installed_for_provider(paths: &DataPaths, provider_id: &str) -> Opti
     )
 }
 
+/// `path` with `/` separators and in lower case, to compare two paths the way Windows does.
+fn comparable(path: &str) -> String {
+    path.replace('\\', "/").to_lowercase()
+}
+
+/// The CLI a saved launch path should run now. A pane stores the absolute path of the CLI it was opened with, and a restart
+/// resumes the agent from that path without looking the CLI up again; when an upgrade has moved the provider's pin, the old
+/// pin's folder is still on disk, so the agent kept running the old CLI. A path inside AgentMux's own shared install of a
+/// provider, on a pin other than the current one, is answered with the current pin's install, once that is complete. Any
+/// other path (the person's own copy, a system one, a custom harness) is left as it is.
+///
+/// `shared_cli` is `<shared_dir>/cli`; `current_for` answers the CLI of the provider's current pin, as [`find_installed_for_provider`].
+pub fn refreshed_managed_cli(shared_cli: &Path, cmd: &str, current_for: impl Fn(&str) -> Option<PathBuf>) -> Option<String> {
+    let root = comparable(&shared_cli.to_string_lossy());
+    let saved = comparable(cmd);
+    let rest = saved.strip_prefix(&format!("{}/", root.trim_end_matches('/')))?;
+    let mut parts = rest.split('/');
+    let (provider_id, saved_key) = (parts.next()?, parts.next()?);
+    let provider = crate::backend::providers::get_provider(provider_id)?;
+    let current_key = install_key(provider.id, provider.pinned_version);
+    if current_key.is_empty() || comparable(&current_key) == saved_key {
+        return None;
+    }
+    let current = current_for(provider.id)?;
+    // Only the current pin's own shared install: the legacy fallback of `find_installed` is not a newer CLI.
+    let in_current = comparable(&current.to_string_lossy()).starts_with(&format!("{root}/{}/{}/", provider.id, comparable(&current_key)));
+    (in_current && current.is_file()).then(|| current.to_string_lossy().into_owned())
+}
+
+/// [`refreshed_managed_cli`] for the running srv: `cmd` as saved, or the current pin's install in its place.
+pub fn refresh_saved_cli(cmd: &str) -> String {
+    let Some(paths) = DataPaths::from_env() else { return cmd.to_string() };
+    let shared_cli = paths.shared_dir.join("cli");
+    refreshed_managed_cli(&shared_cli, cmd, |provider_id| find_installed_for_provider(&paths, provider_id)).unwrap_or_else(|| cmd.to_string())
+}
+
 /// Held for the duration of an install into a shared dir; dropping it
 /// releases the lock. `None` inside for the legacy (per-instance) dir,
 /// which needs no cross-instance lock.
@@ -1466,5 +1502,34 @@ mod tests {
         let out = install_pinned_cli_with(&paths, &claude_req(false), &|_, _| {}, npm).unwrap();
         assert!(matches!(out, InstallOutcome::Installed(_)));
         assert!(find_installed(&paths, "claude", "2.1.280", "claude").is_some());
+    }
+
+    /// A pane saved the CLI's path under the old pin; the upgrade moved the pin and the old folder is still there. The restart
+    /// must run the current pin's install, and nothing else is rewritten.
+    #[test]
+    fn a_saved_path_in_the_old_pin_s_folder_becomes_the_current_pins_install() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = paths_in(tmp.path());
+        let shared_cli = paths.shared_dir.join("cli");
+        let pin = crate::backend::providers::get_provider("claude").unwrap().pinned_version;
+        let old = shared_cli_dir(&paths, "claude", "2.1.100").unwrap();
+        let current = shared_cli_dir(&paths, "claude", pin).unwrap();
+        touch_bin(&old, "claude");
+        touch_bin(&current, "claude");
+        let (old_bin, current_bin) = (npm_bin(&old, "claude"), npm_bin(&current, "claude"));
+        let find = |_: &str| Some(current_bin.clone());
+
+        let got = refreshed_managed_cli(&shared_cli, &old_bin.to_string_lossy(), find);
+        assert_eq!(got, Some(current_bin.to_string_lossy().into_owned()), "the old pin's path runs the current pin");
+        // Already the current pin: nothing to change.
+        assert_eq!(refreshed_managed_cli(&shared_cli, &current_bin.to_string_lossy(), find), None);
+        // The person's own copy or a system one is never rewritten.
+        assert_eq!(refreshed_managed_cli(&shared_cli, "/usr/local/bin/claude", find), None);
+        assert_eq!(refreshed_managed_cli(&shared_cli, "claude", find), None);
+        // No complete install of the current pin yet (the lookup finds nothing, or only the legacy folder): the saved path stays.
+        assert_eq!(refreshed_managed_cli(&shared_cli, &old_bin.to_string_lossy(), |_| None), None);
+        let legacy = npm_bin(&legacy_cli_dir(&paths, "claude"), "claude");
+        touch_bin(&legacy_cli_dir(&paths, "claude"), "claude");
+        assert_eq!(refreshed_managed_cli(&shared_cli, &old_bin.to_string_lossy(), |_| Some(legacy.clone())), None, "the legacy folder is not a newer CLI");
     }
 }

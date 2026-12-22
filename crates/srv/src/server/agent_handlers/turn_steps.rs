@@ -42,7 +42,8 @@ pub(super) struct Turn<'a> {
 
 /// Re-read the spawn config from block metadata.
 pub(super) fn spawn_base(block: &Block) -> SpawnBase {
-    let cli_command = crate::backend::obj::meta_get_string(&block.meta, "cmd", "claude");
+    // The pane saved the CLI's path when it was opened; an upgrade may have moved the pin since, so the path is refreshed.
+    let cli_command = crate::backend::cli_install::refresh_saved_cli(&crate::backend::obj::meta_get_string(&block.meta, "cmd", "claude"));
     let cli_args: Vec<String> = match block.meta.get("cmd:args") {
         Some(serde_json::Value::Array(arr)) => arr
             .iter()
