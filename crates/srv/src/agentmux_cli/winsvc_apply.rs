@@ -288,7 +288,7 @@ fn commit(channel: &str, a: &ApplyArgs, layout: &Layout, stage: Option<&Path>, r
             return Err(e);
         }
     };
-    let done = commit_into(channel, layout, stage, readers, &service, report);
+    let done = commit_into(channel, layout, stage, readers, &service, service_port(channel, layout, a.port), report);
     if done.is_err() {
         if made {
             let _ = service.delete();
@@ -299,7 +299,7 @@ fn commit(channel: &str, a: &ApplyArgs, layout: &Layout, stage: Option<&Path>, r
     done
 }
 
-fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[String], service: &Service, report: &mut Report) -> Result<(), String> {
+fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[String], service: &Service, port: u16, report: &mut Report) -> Result<(), String> {
     win::finish_definition(service)?;
     let sid = owner_only::account_sid(&winservice::virtual_account(channel))?;
     if !readers.is_empty() {
@@ -321,14 +321,14 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
     let started = win::start(service, WAIT_SECS).map_err(|e| format!("{e}. The service stays installed: `agentmux service status` says how it is, and its log is in {}", layout.data_root.display()));
     // An update is watched until the new version answers, and put back on the version it was on when it does not.
     let Some(previous) = previous else { return started.map(|()| after_install_lines(channel, layout, report)) };
-    let held = started.and_then(|()| watch(service, channel, layout, &version, report));
+    let held = started.and_then(|()| watch(service, channel, layout, &version, port, report));
     match held {
         Ok(()) => {
             report.say(&format!("The service answers as {version}; it was {previous}."));
             after_install_lines(channel, layout, report);
             Ok(())
         }
-        Err(why) => roll_back(service, channel, layout, &previous, &why, report),
+        Err(why) => roll_back(service, channel, layout, &previous, &why, port, report),
     }
 }
 
@@ -360,10 +360,27 @@ fn previous_version(layout: &Layout, this: &str) -> Option<String> {
 }
 
 /// Whether the service of `version` answers: its port file names a port that answers `/health`. The file is the version's own (the
-/// key and the port are written under the version's name), so an old version's answer is never taken for the new one's.
-fn answers(channel: &str, layout: &Layout, version: &str) -> bool {
+/// key and the port are written under the version's name), so an old version's answer is never taken for the new one's. `port` is
+/// the one the service was made with, asked when the file cannot be read.
+fn answers(channel: &str, layout: &Layout, version: &str, port: u16) -> bool {
     let key = plan::key_file(&layout.data_root, channel, version);
-    std::fs::read_to_string(plan::port_file(&key)).ok().and_then(|s| s.trim().parse::<u16>().ok()).is_some_and(super::process::health_ok)
+    port_answers(std::fs::read_to_string(plan::port_file(&key)), version, port)
+}
+
+/// `own` is the version's port file as read. The server keeps it to the person who typed the command (`publish_port`), so an
+/// approving administrator with another account cannot read it: then the service's port is asked, and the version it says is
+/// compared.
+fn port_answers(own: std::io::Result<String>, version: &str, port: u16) -> bool {
+    match own {
+        Ok(text) => text.trim().parse::<u16>().ok().is_some_and(super::process::health_ok),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => super::process::health_version(port).as_deref() == Some(version),
+        Err(_) => false,
+    }
+}
+
+/// The port the service of `channel` listens on: the one its definition names, else what its settings say.
+fn service_port(channel: &str, layout: &Layout, named: Option<u16>) -> u16 {
+    named.unwrap_or_else(|| super::settings::read(&layout.data_root.join("channels").join(channel)).map_or(super::settings::DEFAULT_PORT, |s| s.port))
 }
 
 /// Look at the service until it answers as `version`: `Err` with the reason when it stops first or does not answer in time.
@@ -384,15 +401,15 @@ fn wait_for_answer(version: &str, limit: std::time::Duration, poll: std::time::D
     }
 }
 
-fn watch(service: &Service, channel: &str, layout: &Layout, version: &str, report: &mut Report) -> Result<(), String> {
+fn watch(service: &Service, channel: &str, layout: &Layout, version: &str, port: u16, report: &mut Report) -> Result<(), String> {
     report.say(&format!("Waiting for the service to answer as {version} (up to {WATCH_SECS} seconds)."));
     let stopped = || service.query_status().is_ok_and(|s| s.current_state == windows_service::service::ServiceState::Stopped);
-    wait_for_answer(version, std::time::Duration::from_secs(WATCH_SECS), WATCH_POLL, || answers(channel, layout, version), stopped, std::thread::sleep)
+    wait_for_answer(version, std::time::Duration::from_secs(WATCH_SECS), WATCH_POLL, || answers(channel, layout, version, port), stopped, std::thread::sleep)
 }
 
 /// The new version did not come up: stop it, lead `current` back to the version it was, start that and see it answer. The error
 /// says why the update did not finish, and that the service is back (or, when it is not, that it is not).
-fn roll_back(service: &Service, channel: &str, layout: &Layout, previous: &str, why: &str, report: &mut Report) -> Result<(), String> {
+fn roll_back(service: &Service, channel: &str, layout: &Layout, previous: &str, why: &str, port: u16, report: &mut Report) -> Result<(), String> {
     report.say(&format!("{why}. Putting the service back on {previous}."));
     let version = version_of(layout);
     // A service that does not stop is still the new version: nothing is started or watched as the previous one until it has stopped.
@@ -402,7 +419,7 @@ fn roll_back(service: &Service, channel: &str, layout: &Layout, previous: &str, 
             agentmux_common::data_paths::ensure_history_link(&layout.current, &layout.program_root.join(previous)).map_err(|e| format!("cannot point {} back at {previous}: {e}", layout.current.display()))
         })
         .and_then(|()| win::start(service, WAIT_SECS))
-        .and_then(|()| watch(service, channel, layout, previous, report));
+        .and_then(|()| watch(service, channel, layout, previous, port, report));
     match back {
         Ok(()) => Err(format!("the update to {version} did not finish: {why}. The service is back on {previous}.")),
         Err(e) => Err(format!("the update to {version} did not finish: {why}, and the service could not be put back on {previous}: {e}. `agentmux service status` says how it is.")),
@@ -578,8 +595,30 @@ mod tests {
         let key = plan::key_file(&layout.data_root, "stable", "0.60.57");
         std::fs::create_dir_all(key.parent().unwrap()).unwrap();
         std::fs::write(plan::port_file(&key), port.to_string()).unwrap();
-        assert!(!answers("stable", &layout, "0.60.56"), "another version's files say nothing of this one");
-        assert!(answers("stable", &layout, "0.60.57"));
+        assert!(!answers("stable", &layout, "0.60.56", 1), "another version's files say nothing of this one");
+        assert!(answers("stable", &layout, "0.60.57", 1), "the port file's port, not the one given");
+    }
+
+    #[test]
+    fn an_administrator_who_cannot_read_the_port_file_asks_the_services_port_for_its_version() {
+        use std::io::{Read, Write};
+        let service = |version: &str| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let body = format!(r#"{{"status":"ok","version":"{version}"}}"#);
+            std::thread::spawn(move || {
+                if let Ok((mut s, _)) = listener.accept() {
+                    let mut buf = [0u8; 512];
+                    let _ = s.read(&mut buf);
+                    let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes());
+                }
+            });
+            port
+        };
+        let denied = || Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(port_answers(denied(), "0.60.57", service("0.60.57")));
+        assert!(!port_answers(denied(), "0.60.57", service("0.60.56")), "the old version's answer is not the new one's");
+        assert!(!port_answers(Err(std::io::ErrorKind::NotFound.into()), "0.60.57", service("0.60.57")), "no port file yet: not up yet");
     }
 
     /// Needs an elevated token (the take-over uses the right to take ownership), so it does nothing in a terminal that is not.

@@ -208,16 +208,28 @@ pub fn keep_std_handles_private() {}
 /// Does the server answer `/health` on this loopback port? A plain request over a socket: nothing
 /// is sent but the one line, and nothing but the status is read.
 pub fn health_ok(port: u16) -> bool {
+    let mut head = [0u8; 16];
+    ask_health(port).is_some_and(|mut stream| stream.read_exact(&mut head).is_ok() && head.starts_with(b"HTTP/1.1 200"))
+}
+
+/// The version the server on this loopback port says it is, when its `/health` answers.
+pub fn health_version(port: u16) -> Option<String> {
+    let mut answer = Vec::new();
+    ask_health(port)?.take(64 * 1024).read_to_end(&mut answer).ok()?;
+    let answer = std::str::from_utf8(&answer).ok()?;
+    let body = answer.starts_with("HTTP/1.1 200").then(|| answer.split_once("\r\n\r\n"))??.1;
+    serde_json::from_str::<serde_json::Value>(body).ok()?.get("version")?.as_str().map(str::to_owned)
+}
+
+/// `/health` asked on this loopback port: the connection, to read the answer from.
+fn ask_health(port: u16) -> Option<TcpStream> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(800)) else { return false };
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(800)).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     let request = format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
-    if stream.write_all(request.as_bytes()).is_err() {
-        return false;
-    }
-    let mut head = [0u8; 16];
-    stream.read_exact(&mut head).is_ok() && head.starts_with(b"HTTP/1.1 200")
+    stream.write_all(request.as_bytes()).ok()?;
+    Some(stream)
 }
 
 #[cfg(test)]
