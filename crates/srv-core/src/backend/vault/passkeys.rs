@@ -18,7 +18,6 @@ use base64::Engine;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
-use super::login_tags::own_origins;
 use super::pace::{room_at, when, WINDOW_MS};
 use super::signins::{self, fields_of, PROFILE, SITE, USERNAME};
 use super::{seal, NewEntry, Parts};
@@ -79,8 +78,9 @@ pub fn rp_id_fits(rp_id: &str, host: &str) -> bool {
     host.ends_with(&format!(".{rp}")) && agentmux_common::popup_rules::same_site(&format!("https://{host}"), &format!("https://{rp}"))
 }
 
-/// The passkeys of Vaults `agent` may use that the tab of `profile` may use on `origin`: saved for that profile and that exact
-/// origin, with a relying-party id that fits the page. Newest first. Whether the person is asked is `no_card`'s rule.
+/// The passkeys of Vaults `agent` may use that the tab of `profile` may use on `origin`: saved for that profile, with a
+/// relying-party id that fits the page, so one made on a sibling of this host is offered too. Newest first. Whether the
+/// person is asked is `no_card`'s rule.
 pub fn offered_for_agent(store: &Store, profile: &str, origin: &str, agent: &str) -> Result<Vec<Offer>, String> {
     let host = host_of(origin).ok_or("this page has no site a passkey could be for")?;
     let vault = signins::vault_for(store, profile)?;
@@ -94,7 +94,6 @@ pub fn offered_for_agent(store: &Store, profile: &str, origin: &str, agent: &str
                 && r.vault_id == vault
                 && f.get(PROFILE).map(String::as_str) == Some(profile)
                 && f.get(RP_ID).is_some_and(|rp| rp_id_fits(rp, &host))
-                && own_origins(r).iter().any(|o| signins::same_site(o, origin))
         })
         .collect();
     rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
@@ -276,9 +275,23 @@ pub fn new_entry(w: &Where<'_>, r: &Registered) -> NewEntry {
     NewEntry { kind: KIND.to_string(), label, fields, tags: Vec::new(), parts: Parts([(KEY.to_string(), r.private_key.to_string())].into()) }
 }
 
+/// Refused when the Vault a passkey of `profile` would be kept in isn't open to `agent`. Asked before the browser makes
+/// one: a site holding a key nobody kept can lock the person out.
+pub fn may_keep(store: &Store, profile: &str, agent: &str) -> Result<(), String> {
+    let vault_id = signins::vault_for(store, profile)?;
+    if super::vaults::entry_row_usable(store, &vault_id, Some(agent))? {
+        return Ok(());
+    }
+    Err("the Vault this browser profile keeps its sign-ins in isn't open to this agent, so a passkey made here couldn't be kept: nothing was armed".to_string())
+}
+
 /// Saves a credential the browser made for `agent`, in the Vault the profile keeps its sign-ins in (where a later step looks for
 /// it), recorded with the agent's reason. Returns the entry's id and label.
 pub fn save_registered(store: &Store, agent: &str, reason: &str, w: &Where<'_>, r: &Registered) -> Result<(String, String), String> {
+    // The page may have moved on while the step was armed: a passkey for another site is not filed under this one.
+    if !host_of(w.origin).is_some_and(|host| rp_id_fits(&r.rp_id, &host)) {
+        return Err(format!("the browser made a passkey for {}, which doesn't fit {}, so it was not kept: if a site now lists a new passkey, ask the person to remove it", r.rp_id, w.origin));
+    }
     let vault_id = signins::vault_for(store, w.profile)?;
     if !super::vaults::entry_row_usable(store, &vault_id, Some(agent))? {
         return Err("the Vault this browser profile keeps its sign-ins in isn't open to this agent, so the passkey was not saved".to_string());
