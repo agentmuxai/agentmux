@@ -664,7 +664,8 @@
 }
 
 // A tab with unsaved edits whose file changed on disk: the question sits under the tab strip.
-.editor-disk-conflict {
+.editor-disk-conflict,
+.editor-unsaved {
     flex: 0 0 auto;
     display: flex;
     // At a narrow pane the buttons go below the text.
@@ -678,14 +679,16 @@
     font-size: var(--text-sm);
 }
 
-.editor-disk-conflict-text {
+.editor-disk-conflict-text,
+.editor-unsaved-text {
     flex: 1 1 16em;
     min-width: 0;
     // A long file name has no spaces to wrap at.
     overflow-wrap: anywhere;
 }
 
-.editor-disk-conflict-actions {
+.editor-disk-conflict-actions,
+.editor-unsaved-actions {
     display: flex;
     gap: var(--space-2);
 }

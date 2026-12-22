@@ -15,6 +15,8 @@ import { RpcApi } from "@/store/rpc-api";
 import { TabRpcClient } from "@/store/rpc-util";
 import { keepsRunningSetting } from "@/app/view/agent/shutdown/keeps-running-text";
 import { RemoveWindowConfirm, WindowCloseConfirm } from "./window-close-confirm";
+import { confirmClosingUnsaved, unsavedBlocks } from "@/app/view/editor/editor-unsaved";
+import { revealForQuestion } from "@/app/view/editor/editor-unsaved-reveal";
 
 /** The setting: warn before closing a window while an agent in it is
  *  mid-turn. Unset is on. */
@@ -117,6 +119,8 @@ const currentWorkspaceName = (): string => workspaceName(atoms.client());
 /** Close this window, as the close button, ☰ → Exit and the palette do.
  *  Warns first when an agent in it is mid-turn. */
 export async function requestCloseWindow(): Promise<void> {
+    // Unsaved Editor text is asked about first, in the Editor that holds it.
+    if (!(await confirmClosingUnsaved(unsavedBlocks(), revealForQuestion))) return;
     const windowId = atoms.muxWindow()?.oid;
     const agents = windowId ? await agentsUnlessAsking(windowId) : [];
     if (!agents) return;
@@ -164,6 +168,9 @@ export async function requestRemoveWindow(
         await closeIt();
         return;
     }
+    // Only this window's Editors can be asked: each window holds its own.
+    const own = w.windowId === atoms.muxWindow()?.oid;
+    if (own && !(await confirmClosingUnsaved(unsavedBlocks(), revealForQuestion))) return;
     const agents = await agentsUnlessAsking(w.windowId);
     if (!agents) return;
     const remove = async (): Promise<void> => {

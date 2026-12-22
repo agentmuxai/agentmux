@@ -8,6 +8,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WindowAgent } from "@/app/store/services";
+import { registerUnsavedEditor, UnsavedQuestion } from "@/app/view/editor/editor-unsaved";
 
 const h = vi.hoisted(() => ({
     calls: [] as string[],
@@ -73,6 +74,7 @@ vi.mock("@/app/store/modalmodel", () => ({
     modalsModel: { isModalOpen: (component: unknown) => h.open.includes(component) },
 }));
 vi.mock("./window-close-confirm", () => ({ WindowCloseConfirm: "WindowCloseConfirm", RemoveWindowConfirm: "RemoveWindowConfirm" }));
+vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({ revealForQuestion: async (id: string) => void h.calls.push(`reveal:${id}`) }));
 
 import {
     closeKeepsAgentsRunning,
@@ -279,5 +281,28 @@ describe("namesLine", () => {
         expect(namesLine(["A"])).toBe("A");
         expect(namesLine(["A", "B", "C"])).toBe("A, B and C");
         expect(namesLine(["A", "B", "C", "D", "E", "F"])).toBe("A, B, C, D and 2 more");
+    });
+});
+
+describe("closing a window with unsaved Editor text", () => {
+    async function asked(discard: boolean) {
+        const question = new UnsavedQuestion();
+        const stop = registerUnsavedEditor("ed-1", { names: () => ["notes.md"], question });
+        const closing = requestCloseWindow();
+        await vi.waitFor(() => expect(question.names()).toEqual(["notes.md"]));
+        expect(h.calls).toEqual(["reveal:ed-1"]);
+        question.answer(discard);
+        await closing;
+        stop();
+    }
+
+    it("stays open when the text is kept", async () => {
+        await asked(false);
+        expect(h.calls).not.toContain("close");
+    });
+
+    it("closes once the person says discard", async () => {
+        await asked(true);
+        expect(h.calls).toContain("close");
     });
 });
