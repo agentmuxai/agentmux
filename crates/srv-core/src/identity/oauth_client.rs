@@ -754,6 +754,12 @@ async fn finish<S: TokenSecrets>(ctx: &FlowCtx, secrets: &S, json: &serde_json::
             (acct.id.clone(), Some(acct))
         }
     };
+    // A refresh of this account may be waiting for the provider: it saves first, and the new grant goes over it.
+    let lock = existing.map(|acct| oauth_tokens::refresh_lock(&acct.id));
+    let _guard = match &lock {
+        Some(lock) => Some(lock.lock().await),
+        None => None,
+    };
     // A reconnect that gets no new refresh token keeps the one it had.
     let previous = match existing {
         Some(acct) => secrets.get(&acct.id).await.ok().flatten().and_then(|raw| TokenBlob::parse(&raw)),

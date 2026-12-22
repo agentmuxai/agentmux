@@ -6,7 +6,7 @@
 //! against in-memory stores and secrets.
 
 use super::*;
-use crate::identity::oauth_tokens::tests::{jwt, oauth_account, MemSecrets};
+use crate::identity::oauth_tokens::tests::{jwt, oauth_account, reply, MemSecrets};
 
 #[test]
 fn pkce_challenge_is_s256_of_verifier() {
@@ -257,6 +257,74 @@ fn token_response(email: &str, sub: &str, scope: &str, refresh: Option<&str>) ->
 }
 
 const BASE_GRANT: &str = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile";
+
+/// A provider that holds its answer to a refresh until `answer` is told to go.
+#[derive(Default)]
+struct HeldHttp {
+    asked: tokio::sync::Notify,
+    answer: tokio::sync::Notify,
+}
+
+impl OAuthHttp for HeldHttp {
+    async fn post_form(&self, _url: &str, _params: &[(&str, String)]) -> Result<oauth_tokens::HttpReply, String> {
+        self.asked.notify_one();
+        self.answer.notified().await;
+        reply(200, serde_json::json!({ "access_token": "at-refreshed", "refresh_token": "rt-refreshed", "expires_in": 3600 }))
+    }
+    async fn get_bearer(&self, _url: &str, _token: &str) -> Result<oauth_tokens::HttpReply, String> {
+        unreachable!("a refresh only posts")
+    }
+}
+
+const EXPIRED: &str = r#"{"access_token":"at-old","refresh_token":"rt-old","expires_at":1}"#;
+
+fn refresh_token_of(secrets: &MemSecrets, id: &str) -> Option<String> {
+    TokenBlob::parse(&secrets.value(id).unwrap()).unwrap().refresh_token.clone()
+}
+
+#[tokio::test]
+async fn a_reconnect_during_a_refresh_keeps_the_new_grant() {
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let acct = oauth_account("acc-reconnect-race", "google", "cid");
+    store.identity_upsert(&acct).unwrap();
+    let secrets = MemSecrets::with(&acct.id, EXPIRED);
+    let http = HeldHttp::default();
+    let c = ctx(FlowTarget::Existing(acct.clone()), &store, &[]);
+    let response = token_response("me@example.com", "111", BASE_GRANT, Some("rt-new"));
+
+    let (refreshed, reconnected) = tokio::join!(
+        oauth_tokens::access_token_for(&http, &secrets, &store, &store, &acct, None),
+        async {
+            http.asked.notified().await;
+            // The reconnect runs first and has to wait; then the provider answers the refresh.
+            tokio::join!(finish(&c, &secrets, &response), async { http.answer.notify_one() }).0
+        }
+    );
+    refreshed.unwrap();
+    reconnected.unwrap();
+    assert_eq!(refresh_token_of(&secrets, &acct.id).as_deref(), Some("rt-new"));
+}
+
+#[tokio::test]
+async fn a_refresh_drops_its_answer_when_the_stored_grant_changed_meanwhile() {
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let acct = oauth_account("acc-changed-meanwhile", "google", "cid");
+    store.identity_upsert(&acct).unwrap();
+    let secrets = MemSecrets::with(&acct.id, EXPIRED);
+    let http = HeldHttp::default();
+
+    let (refreshed, ()) = tokio::join!(
+        oauth_tokens::access_token_for(&http, &secrets, &store, &store, &acct, None),
+        async {
+            http.asked.notified().await;
+            let other = r#"{"access_token":"at-other","refresh_token":"rt-other","expires_at":9999999999}"#;
+            secrets.map.lock().unwrap().insert(acct.id.clone(), other.to_string());
+            http.answer.notify_one();
+        }
+    );
+    assert_eq!(refreshed.unwrap().as_str(), "at-other");
+    assert_eq!(refresh_token_of(&secrets, &acct.id).as_deref(), Some("rt-other"));
+}
 
 #[tokio::test]
 async fn a_new_google_account_gets_its_email_scopes_and_client() {
