@@ -4304,6 +4304,8 @@
     "sharedFolderStatus.openVersionPanel": "Version & updates",
     "versionSkew.tip": "This window is version {{ui}}; the backend is {{backend}}. Click to reload; if this stays, restart AgentMux.",
     "versionSkew.aria": "Backend is version {{backend}}: reload",
+    "versionSkew.workspace": "Stop and start this workspace to update it",
+    "versionSkew.workspaceTip": "This page is version {{ui}}; this workspace runs {{backend}} until it is next started. You can stop and start it from the Console; that ends what its agents are doing.",
     "versionSkew.label": "Reload for {{backend}}",
     "atlas.layout.machine": "By machine",
     "atlas.layout.machineTip": "Each computer is a region, its agents inside it",
