@@ -37,8 +37,22 @@ impl Cleared {
 }
 
 /// Whether `caller` may clear the state of `target`: the super seat, or the primary lead of `target` (a further lead has the work, not the agent's account).
+///
+/// An agent on another machine calls as `remote:slug@machine` (`agent_lifecycle::run_remote`), while a seat stores its lead as `slug@machine`:
+/// that caller is compared by the name after the prefix, the way `may_change_seat` compares a remote caller with the primary lead.
 pub(crate) fn may_clear(state: &AppState, caller_uid: &str, target_uid: &str) -> bool {
-    crate::server::sensitive_handlers::is_super(state, caller_uid) || crate::backend::agent_seat::lead_relation(&state.mstore, caller_uid, target_uid).is_primary()
+    if crate::server::sensitive_handlers::is_super(state, caller_uid) {
+        return true;
+    }
+    match remote_name(caller_uid) {
+        Some(who) => crate::backend::agent_seat::primary_lead_of(&state.mstore, target_uid).is_some_and(|lead| lead.eq_ignore_ascii_case(who)),
+        None => crate::backend::agent_seat::lead_relation(&state.mstore, caller_uid, target_uid).is_primary(),
+    }
+}
+
+/// The `slug@machine` of a caller that is an agent on another machine (`remote:slug@machine`); `None` for an agent here.
+fn remote_name(caller_uid: &str) -> Option<&str> {
+    caller_uid.strip_prefix("remote:").filter(|who| !who.is_empty())
 }
 
 /// The state a clearing is for: only `signed_out` and `limited` are.
@@ -79,6 +93,14 @@ mod tests {
         assert_eq!(clearable(Some(AgentState::Idle)), None);
         assert_eq!(clearable(Some(AgentState::Working)), None);
         assert_eq!(clearable(None), None);
+    }
+
+    #[test]
+    fn a_remote_caller_is_named_by_what_follows_its_prefix() {
+        assert_eq!(remote_name("remote:agenty@narko"), Some("agenty@narko"));
+        assert_eq!(remote_name("remote:"), None);
+        assert_eq!(remote_name("agenty@narko"), None);
+        assert_eq!(remote_name("a1b2c3"), None);
     }
 
     #[test]
