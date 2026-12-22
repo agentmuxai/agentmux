@@ -100,6 +100,13 @@ describe("CloudGateway", () => {
         expect(screen.getByRole("radio", { name: "Staging" }).getAttribute("aria-checked")).toBe("true");
     });
 
+    it("follows the first change away from a saved address nobody touched", () => {
+        setSaved({ "cloud:gateway": "https://one.example.org" });
+        render(() => <CloudGateway />);
+        setSaved({ "cloud:gateway": "staging" });
+        expect(screen.getByRole("radio", { name: "Staging" }).getAttribute("aria-checked")).toBe("true");
+    });
+
     it("says when the setting names another gateway than the one in use", () => {
         setSaved({ "cloud:gateway": "staging" });
         setGateway({ label: "production", base: "https://muxbus.agentmux.ai", source: "default", pendingRestart: true });
