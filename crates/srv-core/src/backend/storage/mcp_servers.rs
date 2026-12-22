@@ -24,12 +24,18 @@ const HEADER_WORDS: [&str; 14] = [
     "apikey", "authtoken", "accesstoken",
 ];
 
-/// Whether an entry of a config's `env` or `headers` is named as a secret. An environment name goes by its ending, as in
-/// an agent's own environment (`agent_env::is_credential_name`). A header name holds one of [`HEADER_WORDS`] as a whole
-/// word: `author` is not `auth`.
+/// Endings that also mark a secret among a config's `env` names. Not in `agent_env::is_credential_name`, which would then
+/// hide an agent's own switches (`AGY_ADC_AUTH`).
+const ENV_ENDINGS: [&str; 4] = ["_APIKEY", "_PAT", "_COOKIE", "_AUTH"];
+
+/// Whether an entry of a config's `env` or `headers` is named as a secret. An environment name goes by its ending
+/// (`agent_env::is_credential_name` and [`ENV_ENDINGS`]). A header name holds one of [`HEADER_WORDS`] as a whole word:
+/// `author` is not `auth`.
 fn names_a_secret(section: &str, name: &str) -> bool {
     if section == "env" {
-        return crate::backend::agent_env::is_credential_name(name);
+        let upper = name.to_ascii_uppercase();
+        let ends = ENV_ENDINGS.iter().any(|e| upper.ends_with(e) || upper == e[1..]);
+        return ends || crate::backend::agent_env::is_credential_name(name);
     }
     let name = name.to_ascii_lowercase();
     name.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| HEADER_WORDS.contains(&word))

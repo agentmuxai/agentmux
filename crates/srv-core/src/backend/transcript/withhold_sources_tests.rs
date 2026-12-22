@@ -127,6 +127,18 @@ fn a_connector_name_with_a_secret_word_inside_another_word_withholds_nothing() {
 }
 
 #[test]
+fn a_connector_env_name_with_a_secrets_ending_is_withheld() {
+    let names = ["SERVICE_APIKEY", "GITHUB_PAT", "SITE_COOKIE", "NPM_AUTH", "COOKIE"];
+    let env: serde_json::Map<String, serde_json::Value> =
+        names.iter().map(|n| (n.to_string(), json!(format!("connector-ending-{n}-6642")))).collect();
+    crate::backend::storage::mcp_servers::withhold_secrets_of(&json!({ "env": env }).to_string());
+    for name in names {
+        let secret = format!("connector-ending-{name}-6642");
+        assert!(!withhold::text(&format!("seen {secret}")).contains(&secret), "{name}");
+    }
+}
+
+#[test]
 fn only_the_secret_values_of_a_connector_config_are_withheld() {
     let config = json!({
         "command": "npx",
