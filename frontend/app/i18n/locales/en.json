@@ -2339,6 +2339,7 @@
     "bundleImport.select.reading": "Reading instruction set…",
     "bundleImport.select.another": "Choose a different file",
     "bundleImport.select.cancel": "Cancel",
+    "form.changedElsewhere": "This was changed elsewhere after you started editing, so it was not saved. Save again to replace it with yours.",
     "globalMemory.grid.newMemory": "New memory",
     "globalMemory.grid.delivered": "Delivered to a {{kind}} agent",
     "globalMemory.grid.system": "system",
