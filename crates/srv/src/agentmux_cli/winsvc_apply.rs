@@ -28,6 +28,8 @@ const WAIT_SECS: u64 = 60;
 /// How long an updated service may take to answer as the new version (its first start copies the previous version's data
 /// forward), and how often it is looked at meanwhile.
 const WATCH_SECS: u64 = 300;
+/// The longest an update is watched, however long its data keeps moving.
+const WATCH_MOST_SECS: u64 = 30 * 60;
 const WATCH_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// What the step says, to its window and to the log file the person's command reads.
@@ -386,28 +388,75 @@ fn port_answers(own: std::io::Result<String>, version: &str, port: u16) -> bool 
     }
 }
 
-/// Look at the service until it answers as `version`: `Err` with the reason when it stops first or does not answer in time.
-fn wait_for_answer(version: &str, limit: std::time::Duration, poll: std::time::Duration, mut answers: impl FnMut() -> bool, mut stopped: impl FnMut() -> bool, sleep: impl Fn(std::time::Duration)) -> Result<(), String> {
-    let mut waited = std::time::Duration::ZERO;
+/// One look at the service while it comes up.
+enum Look {
+    Answers,
+    Stopped,
+    /// Neither yet, with a mark of its data that changes while a first start copies it.
+    Waiting(u64),
+}
+
+/// Look at the service until it answers as `version`: `Err` with the reason when it stops first, shows no progress for `quiet`,
+/// or has not answered after `most`. A first start may copy the earlier version's data before it listens, so the quiet time
+/// runs from the last change of the mark.
+fn wait_for_answer(version: &str, quiet: std::time::Duration, most: std::time::Duration, poll: std::time::Duration, mut look: impl FnMut() -> Look, sleep: impl Fn(std::time::Duration)) -> Result<(), String> {
+    let (mut waited, mut still, mut last) = (std::time::Duration::ZERO, std::time::Duration::ZERO, None);
     loop {
-        if answers() {
-            return Ok(());
+        match look() {
+            Look::Answers => return Ok(()),
+            Look::Stopped => return Err(format!("the service stopped before it answered as {version}")),
+            Look::Waiting(mark) => {
+                if last.replace(mark).is_some_and(|before| before != mark) {
+                    still = std::time::Duration::ZERO;
+                }
+            }
         }
-        if stopped() {
-            return Err(format!("the service stopped before it answered as {version}"));
+        if still >= quiet {
+            return Err(format!("the service did not answer as {version} within {} seconds of its last progress", quiet.as_secs()));
         }
-        if waited >= limit {
-            return Err(format!("the service did not answer as {version} within {} seconds", limit.as_secs()));
+        if waited >= most {
+            return Err(format!("the service did not answer as {version} within {} seconds", most.as_secs()));
         }
         sleep(poll);
         waited += poll;
+        still += poll;
     }
 }
 
+/// A mark of a version's data that changes while it is copied: from the sizes and change times of its files. 0 when there is
+/// nothing to see, which leaves the quiet time running.
+fn data_mark(data: &Path) -> u64 {
+    let mut mark = 0u64;
+    let mut folders = vec![data.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten() {
+            // Asked by path: on Windows the folder's own entry for a file being written lags behind it.
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()).or_else(|_| entry.metadata()) else { continue };
+            if meta.is_dir() {
+                folders.push(entry.path());
+                continue;
+            }
+            let changed = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
+            mark = mark.wrapping_add(meta.len()).wrapping_add(changed).wrapping_add(1);
+        }
+    }
+    mark
+}
+
 fn watch(service: &Service, channel: &str, layout: &Layout, version: &str, port: u16, report: &mut Report) -> Result<(), String> {
-    report.say(&format!("Waiting for the service to answer as {version} (up to {WATCH_SECS} seconds)."));
-    let stopped = || service.query_status().is_ok_and(|s| s.current_state == windows_service::service::ServiceState::Stopped);
-    wait_for_answer(version, std::time::Duration::from_secs(WATCH_SECS), WATCH_POLL, || answers(channel, layout, version, port), stopped, std::thread::sleep)
+    report.say(&format!("Waiting for the service to answer as {version} (up to {WATCH_SECS} seconds, longer while it is still copying its data)."));
+    let key = plan::key_file(&layout.data_root, channel, version);
+    let look = || {
+        if answers(channel, layout, version, port) {
+            Look::Answers
+        } else if service.query_status().is_ok_and(|s| s.current_state == windows_service::service::ServiceState::Stopped) {
+            Look::Stopped
+        } else {
+            Look::Waiting(key.parent().map_or(0, data_mark))
+        }
+    };
+    wait_for_answer(version, std::time::Duration::from_secs(WATCH_SECS), std::time::Duration::from_secs(WATCH_MOST_SECS), WATCH_POLL, look, std::thread::sleep)
 }
 
 /// The new version did not come up: stop it, lead `current` back to the version it was, start that and see it answer. The error
@@ -557,14 +606,39 @@ mod tests {
 
     #[test]
     fn the_watch_ends_when_the_new_version_answers_or_the_service_stops_or_the_time_is_up() {
+        let s = Duration::from_secs;
         let looks = Cell::new(0u32);
-        let ok = wait_for_answer("0.60.57", Duration::from_secs(10), Duration::from_secs(1), || { looks.set(looks.get() + 1); looks.get() == 3 }, || false, |_| {});
+        let ok = wait_for_answer("0.60.57", s(10), s(60), s(1), || { looks.set(looks.get() + 1); if looks.get() == 3 { Look::Answers } else { Look::Waiting(0) } }, |_| {});
         assert!(ok.is_ok() && looks.get() == 3, "it looks again until the answer comes");
-        let stopped = wait_for_answer("0.60.57", Duration::from_secs(10), Duration::from_secs(1), || false, || true, |_| {});
+        let stopped = wait_for_answer("0.60.57", s(10), s(60), s(1), || Look::Stopped, |_| {});
         assert!(stopped.unwrap_err().contains("stopped before it answered as 0.60.57"));
         let slept = Cell::new(0u32);
-        let late = wait_for_answer("0.60.57", Duration::from_secs(5), Duration::from_secs(1), || false, || false, |_| slept.set(slept.get() + 1));
+        let late = wait_for_answer("0.60.57", s(5), s(60), s(1), || Look::Waiting(7), |_| slept.set(slept.get() + 1));
         assert!(late.unwrap_err().contains("did not answer as 0.60.57 within 5 seconds") && slept.get() == 5);
+    }
+
+    #[test]
+    fn the_watch_keeps_waiting_while_the_data_is_still_being_copied_but_not_for_ever() {
+        let s = Duration::from_secs;
+        let looks = Cell::new(0u64);
+        let next = || { looks.set(looks.get() + 1); looks.get() };
+        // Twenty seconds of copying, five of quiet allowed: the answer is still seen.
+        let ok = wait_for_answer("0.60.57", s(5), s(60), s(1), || { let n = next(); if n == 20 { Look::Answers } else { Look::Waiting(n) } }, |_| {});
+        assert!(ok.is_ok(), "{ok:?}");
+        looks.set(0);
+        let endless = wait_for_answer("0.60.57", s(5), s(30), s(1), || Look::Waiting(next()), |_| {});
+        assert!(endless.unwrap_err().contains("within 30 seconds") && looks.get() == 31);
+    }
+
+    #[test]
+    fn a_growing_file_changes_the_data_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(data_mark(&dir.path().join("missing")), 0);
+        std::fs::create_dir_all(dir.path().join("db")).unwrap();
+        std::fs::write(dir.path().join("db").join("objects.db"), b"one").unwrap();
+        let first = data_mark(dir.path());
+        std::fs::write(dir.path().join("db").join("objects.db"), b"one and more").unwrap();
+        assert_ne!(data_mark(dir.path()), first);
     }
 
     #[test]
