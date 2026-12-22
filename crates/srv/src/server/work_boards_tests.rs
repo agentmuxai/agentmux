@@ -371,3 +371,17 @@ async fn a_board_limited_by_an_agents_name_keeps_its_uid_and_says_its_name() {
     assert_eq!(team["agents"], json!(["Opaz@charlie", "def-tess"]), "a name of no agent here is kept as written");
     assert_eq!(team["agent_names"], json!({ "def-tess": "Tess" }));
 }
+
+#[tokio::test]
+async fn deleting_a_board_says_how_many_tasks_go_and_which_are_being_worked_on() {
+    let state = test_state();
+    create(&state, "Work", &[]);
+    file(&state, "one", Some("work")).await;
+    file(&state, "two", Some("work")).await;
+    claim_body(&state, ACTOR, json!({ "board": "work" })).await;
+    let archived = act(&state, "archive", "work").unwrap();
+    assert_eq!(archived["board"]["total"].as_i64(), Some(2), "a changed board is answered with its counts");
+    let out = act(&state, "delete", "work").unwrap();
+    let note = out["note"].as_str().unwrap();
+    assert!(note.contains("its 2 task(s)") && note.contains("work#1 is being worked on"), "{note}");
+}

@@ -312,6 +312,8 @@ pub fn spawn_state_services(state: &AppState) {
     // srv's own memory and what holds it, logged every five minutes (`backend::mem_census`).
     crate::server::muxspect_memory::spawn_reporter(state.clone());
     spawn_spend_services(state);
+    // A board's delete is carried out when its countdown ends (SPEC_SHARED_KANBAN §9.2).
+    crate::server::work_boards::start_delete_timer(state.clone());
     // A running agent's startup file follows Global Memory (SPEC_MEMORY_DELIVERY_INDEX_NOT_FULL_TEXT_2026_11_17.md §3.1).
     crate::server::startup_refresh::start(state.clone());
     spawn_background_task_sweep(state);

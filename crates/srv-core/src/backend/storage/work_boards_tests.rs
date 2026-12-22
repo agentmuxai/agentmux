@@ -296,7 +296,10 @@ fn the_default_board_cannot_be_archived_or_deleted_and_only_archived_boards_go()
     let b2 = s.work_board_create(&edit("Old"), "t", 10).unwrap();
     file(&s, "o1", &b2.id);
     s.work_board_archive("old", true, 11).unwrap();
-    let Deletion::Pending(at) = s.work_board_delete("old", 20).unwrap() else { panic!("a board with a task waits") };
+    let Deletion::Pending { at, tasks, in_progress } = s.work_board_delete("old", 20).unwrap() else { panic!("a board with a task waits") };
+    assert_eq!((tasks, in_progress.len()), (1, 0));
+    // Reading the boards, as opening the Kanban does, never finishes a delete.
+    assert!(s.work_boards_list(true, at + 1).unwrap().iter().any(|b| b.slug == "old"));
     assert_eq!(at, 20 + DELETE_COUNTDOWN_MS);
     assert!(s.work_boards_finish_deletes(at - 1).unwrap().is_empty());
     s.work_board_cancel_delete("old", at - 1).unwrap();
