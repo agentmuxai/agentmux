@@ -204,6 +204,14 @@ fn account_before(state: &AppState, def_id: &str, provider: &str) -> Option<(Str
     Some((account.id.clone(), account_label_in(account, &accounts)))
 }
 
+/// Whether the agent `def_id` was moved off `account_id` since a check read it there: it is linked, and none of its links is
+/// `account_id`. An agent with no link at all has not been moved.
+pub(super) fn moved_off(state: &AppState, def_id: &str, account_id: &str) -> bool {
+    let Some(def) = state.mstore.agent_def_list().ok().and_then(|defs| defs.into_iter().find(|d| d.id == def_id)) else { return false };
+    let links = crate::identity::resolver::effective_identity_links(&state.mstore, &state.identity_store, &def).unwrap_or_default();
+    !links.is_empty() && links.iter().all(|l| l.account_id != account_id)
+}
+
 /// Whether `actor` is AgentMux moving an agent by itself (a failover, an expired login, a merge of two logins).
 fn is_automatic(actor: &str) -> bool {
     super::failover::is_actor(actor) || super::merge::is_actor(actor)
