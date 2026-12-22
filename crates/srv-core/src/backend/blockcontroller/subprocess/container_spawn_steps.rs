@@ -41,6 +41,9 @@ pub(super) struct Turn {
     user_record: super::super::UserRecordSink,
     self_ref_done: std::sync::Weak<SubprocessController>,
     session_id_field: String,
+    /// The session this turn's argv told the CLI to resume, with the message's own config to run again on a new one when that
+    /// session turns out not to exist (resume_gone.rs).
+    resumed: Option<(String, SubprocessSpawnConfig)>,
 }
 
 /// What reading the exec's output left behind.
@@ -200,6 +203,7 @@ impl SubprocessController {
         // clears any recorded by an earlier run on the host.
         core::attach_model_api(&self.block_id, &std::collections::HashMap::new(), &self.mstore, &self.event_bus);
 
+        let resumed = super::super::resume_gone::resumed_by(&cmd, config).map(|sid| (sid, config.clone()));
         // Snapshot container params for the queue-drain path before base_cmd is consumed.
         let cm_for_drain = cm.clone();
         let container_name_for_drain = container_name.clone();
@@ -249,6 +253,7 @@ impl SubprocessController {
             user_record,
             self_ref_done,
             session_id_field: config.session_id_field.clone(),
+            resumed,
         }
     }
 }
@@ -633,6 +638,9 @@ impl Turn {
             }
             read.alive = !self.wait_exec_ended(&exec_id).await;
         }
+        if self.start_over_if_session_missing(exit_code, &read) {
+            return;
+        }
         let mut run_failure = classify_failure(exit_code, &read);
         self.note_memory_kill(read.killed, oom_before, &mut run_failure).await;
         self.mark_done(exit_code, &run_failure);
@@ -641,6 +649,28 @@ impl Turn {
             self.wait_exec_gone(&exec_id).await;
         }
         self.release_and_drain();
+    }
+
+    /// The turn's `--resume` named a session the CLI does not have: the turn is not a failure to show. Its message runs again first
+    /// in the queue, on a new session (resume_gone.rs), and the turn ends here as any other does. False for any other end.
+    fn start_over_if_session_missing(&self, exit_code: i32, read: &Read) -> bool {
+        let Some((sid, config)) = self.resumed.clone().filter(|_| !read.killed && !read.yielded && exit_code != 0) else { return false };
+        if !super::super::resume_gone::is_missing(&read.stderr_tail, read.last_result_frame.as_ref()) {
+            return false;
+        }
+        let controller = super::super::resume_gone::Controller {
+            inner: &self.inner_arc,
+            block_id: &self.block_id,
+            mstore: &self.mstore,
+            event_bus: &self.event_bus,
+            broker: &self.broker,
+            filestore: &self.filestore,
+        };
+        super::super::resume_gone::start_over(&controller, &sid, config);
+        self.mark_done(exit_code, &None);
+        core::persist_last_failure(&self.block_id, None, &self.mstore, &self.event_bus);
+        self.release_and_drain();
+        true
     }
 
     /// Whether the exec may still be running: only the daemon saying it is not, or does not exist, says it is not.
