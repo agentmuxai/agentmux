@@ -59,6 +59,7 @@
 //! the rest of the pane API (`navigate`, frame access, etc.) works through the
 //! same Browser-handle path as on Windows.
 
+use crate::browser_pane::identity::address_for_log;
 use std::sync::Arc;
 
 use cef::{
@@ -177,7 +178,7 @@ pub fn create_browser_pane_view(
     tracing::info!(
         block_id = %block_id,
         label = %label,
-        url = %url,
+        url = %address_for_log(&block_id, &url),
         window_label = %window_label,
         x = rect.x, y = rect.y, w = rect.width, h = rect.height,
         "[browser-pane] views: create_browser_pane_view begin"

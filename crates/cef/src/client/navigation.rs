@@ -5,6 +5,7 @@
 //! injection + splash signals, and the load-error fallback page. Extracted
 //! verbatim from client/mod.rs.
 
+use crate::browser_pane::identity::address_for_log;
 use cef::*;
 
 use super::AgentMuxHandler;
@@ -994,9 +995,10 @@ impl AgentMuxHandler {
             Some(f) => f.is_main() == 1,
             None => false,
         };
+        let log_pane = self.log_pane_of(browser.as_deref());
         tracing::info!(
             "[load-error][ENTRY] url={:?} error={:?} ({}) is_main_frame={} aborted={}",
-            failed_url_dbg,
+            address_for_log(&log_pane, &failed_url_dbg),
             error_text_dbg,
             error_code_raw as i32,
             is_main_frame,
@@ -1016,7 +1018,8 @@ impl AgentMuxHandler {
                         &block_id,
                         "load-error",
                         &format!(
-                            "url={failed_url_dbg} err={error_text_dbg}({}) aborted={}",
+                            "url={} err={error_text_dbg}({}) aborted={}",
+                            address_for_log(&block_id, &failed_url_dbg),
                             error_code_raw as i32,
                             error_code_raw == sys::cef_errorcode_t::ERR_ABORTED,
                         ),
@@ -1041,7 +1044,7 @@ impl AgentMuxHandler {
         let failed_url = failed_url.map(CefString::to_string).unwrap_or_default();
         let error_code_i32 = error_code_raw as i32;
 
-        tracing::error!("Load error: url={} error={} ({})", failed_url, error_text, error_code_i32);
+        tracing::error!("Load error: url={} error={} ({})", address_for_log(&log_pane, &failed_url), error_text, error_code_i32);
 
         // Layer 1, SPEC_BROWSER_PANE_LOADING_INDICATOR_FLICKER_2026_08_17.md:
         // a real (non-ERR_ABORTED, already filtered above) main-frame error

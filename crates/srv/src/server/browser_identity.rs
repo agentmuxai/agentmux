@@ -55,6 +55,16 @@ fn identity_of(meta: &MetaMapType) -> Option<&str> {
     meta.get(IDENTITY_META_KEY).and_then(Value::as_str)
 }
 
+/// What a log may hold of an address, or a site, that the pane `block_id` is at or asks for: scheme and host, and for an
+/// Incognito pane nothing of it. A pane srv no longer has can't be told apart, so it is not named either.
+pub(crate) fn address_for_log(state: &AppState, block_id: &str, url: &str) -> String {
+    let incognito = match state.mstore.get::<Block>(block_id) {
+        Ok(Some(block)) => identity_of(&block.meta).is_some_and(is_incognito),
+        _ => true,
+    };
+    agentmux_common::log_address::log_address(url, incognito)
+}
+
 /// Whose sign-ins a pane with `meta` browses with, in words: "personal" (no identity), "incognito" (a jar of
 /// its own) or the named profile. What `OpenBrowser` tells the agent that opened it.
 pub(crate) fn browsing_as(meta: &MetaMapType) -> String {

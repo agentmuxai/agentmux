@@ -5,6 +5,7 @@
 //! window/pool registration, cascade close, and the last-window quit gate.
 //! Extracted verbatim from client/mod.rs.
 
+use crate::browser_pane::identity::address_for_log;
 use cef::*;
 
 use crate::state::WindowKind;
@@ -133,10 +134,11 @@ fn asked_from(d: WindowOpenDisposition) -> super::popup_route::Asked {
 /// Where a browser pane's popup went before it could open as a pane, and
 /// still goes when it can't. `open_url_in_default_browser` only spawns a
 /// child process, so it's safe from any thread.
-pub(super) fn open_popup_in_system_browser(url: &str) {
-    match crate::commands::platform::open_url_in_default_browser(url) {
-        Ok(()) => tracing::info!(url = %url, "browser-pane popup opened in the system browser"),
-        Err(e) => tracing::warn!(url = %url, error = %e, "failed to open a browser-pane popup in the system browser"),
+pub(super) fn open_popup_in_system_browser(url: &str, pane: &str) {
+    let shown = address_for_log(pane, url);
+    match crate::commands::platform::open_url_in_default_browser_as(url, &shown) {
+        Ok(()) => tracing::info!(link = %shown, "browser-pane popup opened in the system browser"),
+        Err(e) => tracing::warn!(link = %shown, error = %e, "failed to open a browser-pane popup in the system browser"),
     }
 }
 
@@ -873,7 +875,7 @@ impl AgentMuxHandler {
                     own_origins: &own_origins,
                 });
                 tracing::info!(
-                    url = %url,
+                    url = %address_for_log(opener.as_deref().unwrap_or(""), &url),
                     asked = ?asked,
                     route = ?decided,
                     opener = ?opener,
@@ -892,8 +894,7 @@ impl AgentMuxHandler {
                         if sign_in {
                             tracing::info!(
                                 target: "oauth-popup",
-                                url = %url,
-                                popup_host = ?popup_host,
+                                url = %address_for_log(opener.as_deref().unwrap_or(""), &url),
                                 "[oauth-popup] step 1/4: on_before_popup — trusted-IdP OAuth URL, allowing native CEF child popup (returning false)",
                             );
                         }
@@ -917,7 +918,7 @@ impl AgentMuxHandler {
                         return true;
                     }
                     Route::SystemBrowser => {
-                        open_popup_in_system_browser(&url);
+                        open_popup_in_system_browser(&url, opener.as_deref().unwrap_or(""));
                         return true;
                     }
                     Route::Cancel => return true,
@@ -939,9 +940,9 @@ impl AgentMuxHandler {
         // inline `load_url` would.
         if !self.is_browser_pane && is_external {
             match crate::commands::platform::open_url_in_default_browser(&url) {
-                Ok(()) => tracing::info!(url = %url, "external link opened in system browser"),
+                Ok(()) => tracing::info!(url = %address_for_log("", &url), "external link opened in system browser"),
                 Err(e) => tracing::warn!(
-                    url = %url,
+                    url = %address_for_log("", &url),
                     error = %e,
                     "failed to open external link in system browser",
                 ),
@@ -949,6 +950,7 @@ impl AgentMuxHandler {
             return true; // cancel popup; do NOT navigate the app frame
         }
 
+        let log_pane = self.log_pane_of(browser.as_deref());
         if let Some(b) = browser {
             let browser_clone = b.clone();
             let mut task = crate::ui_tasks::DeferredLoadUrlTask::new(
@@ -959,7 +961,7 @@ impl AgentMuxHandler {
         }
         tracing::info!(
             is_browser_pane = %self.is_browser_pane,
-            url = %url,
+            url = %address_for_log(&log_pane, &url),
             "popup intercepted — deferred navigation of current frame",
         );
         true // cancel the top-level popup creation
@@ -971,6 +973,12 @@ impl AgentMuxHandler {
     /// against, and belongs with, the pane it started in).
     pub(super) fn opener_pane_of(&self, browser: &Browser) -> Option<String> {
         self.limited_pane_of(browser).map(|(pane, _)| pane)
+    }
+
+    /// The pane whose identity decides what a log may name of an address `browser` is at: its own, or for a popup window
+    /// its opener's. Empty when there is none.
+    pub(super) fn log_pane_of(&self, browser: Option<&Browser>) -> String {
+        browser.and_then(|b| self.opener_pane_of(b)).unwrap_or_default()
     }
 
     /// AgentMux's own origins (its frontend, srv): never opened in-app from a
@@ -1000,34 +1008,35 @@ impl AgentMuxHandler {
             "asked": if asked == super::popup_route::Asked::Window { "window" } else { "tab" },
         });
         let fallback_url = url.clone();
+        let fallback_pane = opener.clone();
         let spawned = std::thread::Builder::new().name("browser-popup".into()).spawn(move || {
             match crate::client::backend_browser_popup(&web_endpoint, &auth_key, &ipc_token, &body) {
                 Ok(data) if data.get("admitted").and_then(|v| v.as_bool()) == Some(true) => {
                     tracing::info!(
                         opener = %opener,
                         pane = %data.get("pane").and_then(|v| v.as_str()).unwrap_or(""),
-                        url = %url,
+                        url = %address_for_log(&opener, &url),
                         "browser-pane popup opened as a pane",
                     );
                 }
                 Ok(data) => {
                     tracing::info!(
                         opener = %opener,
-                        url = %url,
+                        url = %address_for_log(&opener, &url),
                         reason = %data.get("reason").and_then(|v| v.as_str()).unwrap_or(""),
                         "browser-pane popup not opened as a pane",
                     );
-                    open_popup_in_system_browser(&url);
+                    open_popup_in_system_browser(&url, &opener);
                 }
                 Err(e) => {
-                    tracing::warn!(opener = %opener, url = %url, error = %e, "couldn't ask srv about a browser-pane popup");
-                    open_popup_in_system_browser(&url);
+                    tracing::warn!(opener = %opener, url = %address_for_log(&opener, &url), error = %e, "couldn't ask srv about a browser-pane popup");
+                    open_popup_in_system_browser(&url, &opener);
                 }
             }
         });
         if let Err(e) = spawned {
             tracing::warn!(error = %e, "couldn't start the browser-popup thread");
-            open_popup_in_system_browser(&fallback_url);
+            open_popup_in_system_browser(&fallback_url, &fallback_pane);
         }
     }
 
@@ -1052,13 +1061,13 @@ impl AgentMuxHandler {
             AppWindowNavigation::Allow => 0,
             AppWindowNavigation::OpenInSystemBrowser => {
                 match crate::commands::platform::open_url_in_default_browser(&url) {
-                    Ok(()) => tracing::info!(url = %url, "app window: opened the link in the system browser instead of leaving the app"),
-                    Err(e) => tracing::warn!(url = %url, error = %e, "app window: stayed on the app; the system browser could not open the link"),
+                    Ok(()) => tracing::info!(url = %address_for_log("", &url), "app window: opened the link in the system browser instead of leaving the app"),
+                    Err(e) => tracing::warn!(url = %address_for_log("", &url), error = %e, "app window: stayed on the app; the system browser could not open the link"),
                 }
                 1
             }
             AppWindowNavigation::Cancel => {
-                tracing::warn!(url = %url, "app window: refused a navigation away from the app");
+                tracing::warn!(url = %address_for_log("", &url), "app window: refused a navigation away from the app");
                 1
             }
         }
@@ -1080,7 +1089,7 @@ impl AgentMuxHandler {
         }
         let url = target_url.map(|s| s.to_string()).unwrap_or_default();
         if !super::app_navigation::opens_in_browser_pane(&url, &self.frontend_origins()) {
-            tracing::info!(url = %url, "app window: ignored a new-tab request for a non-web link");
+            tracing::info!(url = %address_for_log("", &url), "app window: ignored a new-tab request for a non-web link");
             return 1;
         }
         let label = browser.and_then(|b| self.window_label_for(b));
@@ -1093,9 +1102,9 @@ impl AgentMuxHandler {
             )
         });
         if delivered {
-            tracing::info!(url = %url, "app window: new-tab link sent to the frontend to open in a browser pane");
+            tracing::info!(url = %address_for_log("", &url), "app window: new-tab link sent to the frontend to open in a browser pane");
         } else if let Err(e) = crate::commands::platform::open_url_in_default_browser(&url) {
-            tracing::warn!(url = %url, error = %e, "app window: new-tab link could not be opened");
+            tracing::warn!(url = %address_for_log("", &url), error = %e, "app window: new-tab link could not be opened");
         }
         1
     }
@@ -1129,7 +1138,7 @@ impl AgentMuxHandler {
             .unwrap_or_default();
         if crate::commands::platform::is_disallowed_pane_nav_scheme(&url) {
             tracing::warn!(
-                url = %url,
+                url = %address_for_log(&self.log_pane_of(browser.as_deref()), &url),
                 "on_before_browse: blocked browser-pane navigation to a non-web external scheme (OS-handoff / UAC guard)",
             );
             return super::agent_notice::refused(&self.state, browser.as_deref(), "external_protocol", &url);

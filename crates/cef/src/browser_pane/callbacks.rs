@@ -17,6 +17,7 @@
 //! `Chrome_RenderWidgetHostHWND` child on every navigation, stranding the
 //! old subclass on a destroyed HWND.
 
+use crate::browser_pane::identity::address_for_log;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -128,12 +129,12 @@ fn fire_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, epoch: u64) {
         "[pane-load-watchdog] navigation still loading after {}ms, forcing timeout: block_id={} url={:?}",
         PANE_LOAD_WATCHDOG_TIMEOUT_MS,
         block_id,
-        target_url,
+        address_for_log(&block_id, &target_url),
     );
     crate::browser_pane::trace::pane_trace(
         block_id,
         "load-watchdog-timeout",
-        &format!("url={target_url} after {}ms", PANE_LOAD_WATCHDOG_TIMEOUT_MS),
+        &format!("url={} after {}ms", address_for_log(&block_id, &target_url), PANE_LOAD_WATCHDOG_TIMEOUT_MS),
     );
     crate::client::navigation::show_load_error_page(
         &mut frame,
@@ -212,7 +213,7 @@ pub(crate) fn set_pane_main_frame_loading(
         "[browser-pane:diag][{}] main-frame-loading={} url={:?}",
         block_id.chars().take(7).collect::<String>(),
         loading,
-        url,
+        address_for_log(&block_id, &url),
     );
     crate::events::emit_browser_pane_event(
         state,
@@ -497,7 +498,7 @@ pub fn on_load_end_browser_pane(state: &Arc<AppState>, browser: &Browser) {
     let pane_block_id = resolve_pane_block_id(state, browser);
     if let Some(block_id) = &pane_block_id {
         let url = main_frame_url(browser);
-        crate::browser_pane::trace::pane_trace(block_id, "load-end", &format!("url={url}"));
+        crate::browser_pane::trace::pane_trace(block_id, "load-end", &format!("url={}", address_for_log(&block_id, &url)));
         crate::browser_pane::open_timing::loaded(block_id, if browser_is_views_pane(state, browser) { "views" } else { "hwnd" });
 
         // Main-frame load actually finished — clear the loading-spinner
@@ -539,7 +540,7 @@ pub fn on_load_end_browser_pane(state: &Arc<AppState>, browser: &Browser) {
         let block_id_short: String = block_id.chars().take(7).collect();
         tracing::info!(
             "[browser-pane:diag][{}] emit-nav-state url={:?} url_only=true",
-            block_id_short, url,
+            block_id_short, address_for_log(&block_id, &url),
         );
         crate::events::emit_browser_pane_event(
             state,
@@ -616,7 +617,7 @@ pub fn on_loading_state_change_browser_pane(
         let block_id_short: String = block_id.chars().take(7).collect();
         tracing::info!(
             "[browser-pane:diag][{}] emit-nav-state url={:?} url_only=false is_loading={} (raw_cef_is_loading={}) can_back={} can_forward={}",
-            block_id_short, url, corrected_is_loading, is_loading, can_go_back, can_go_forward,
+            block_id_short, address_for_log(&block_id, &url), corrected_is_loading, is_loading, can_go_back, can_go_forward,
         );
         crate::events::emit_browser_pane_event(
             state,
