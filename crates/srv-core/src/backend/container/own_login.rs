@@ -16,7 +16,8 @@
 //! renewing, then finds the new token in the file and uses it. The CLI also saves a renewed token only over the token it
 //! renewed, and clears a refused one only if the file still holds it, so a container that loses a race never blanks the login.
 //!
-//! AgentMux only makes the folder exist and mounts it. It never opens, reads, copies, writes into or syncs anything in it:
+//! The folder is writable by the container's agent user whoever owns it on the host, and out of reach of every other user of
+//! the computer (see [`ACCOUNT_MODE`]). AgentMux only makes the folder exist and mounts it. It never opens, reads, copies, writes into or syncs anything in it:
 //! the CLI in the container signs in and refreshes, as it does anywhere. The host's own login is not touched by any of this.
 
 use std::path::{Path, PathBuf};
@@ -58,22 +59,31 @@ pub fn is_exposed(root: &Path, bound: &[String]) -> bool {
 }
 
 #[cfg(unix)]
-fn private(path: &Path, mode: u32) -> std::io::Result<()> {
+fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
 }
 #[cfg(not(unix))]
-fn private(_: &Path, _: u32) -> std::io::Result<()> {
+fn set_mode(_: &Path, _: u32) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Makes the folder `dir` and the shared folder above it, private to the user. Nothing in them is opened.
+/// The mode of the shared folder above the accounts' folders: the user's alone.
+pub(crate) const SHARED_MODE: u32 = 0o700;
+/// The mode of an account's folder: writable by whoever the container's agent user maps to, and sticky so no one can remove
+/// another's files in it. On a Linux host whose user is not uid 1000 (or under a user namespace) that agent user is "other"
+/// to the folder, and a folder the host user alone could write would leave the container without a login. The folder is
+/// still reachable only through [`SHARED_MODE`]'s folder above it, so no other user of the computer can open it by its
+/// path; the login file the CLI writes inside is `0600` to the agent user.
+pub(crate) const ACCOUNT_MODE: u32 = 0o1777;
+
+/// Makes the folder `dir` and the shared folder above it, with the modes above. Nothing in them is opened.
 fn make_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    for folder in dir.ancestors().take(2) {
-        private(folder, 0o700)?;
+    if let Some(shared) = dir.parent() {
+        set_mode(shared, SHARED_MODE)?;
     }
-    Ok(())
+    set_mode(dir, ACCOUNT_MODE)
 }
 
 /// Before a container is made: the login folder `host_dir` that a spec binds is there. Only a folder under [`LOGIN_ROOT`]

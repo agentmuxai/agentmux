@@ -24,6 +24,21 @@ fn a_login_folder_is_made_empty_and_what_is_in_it_is_never_touched() {
     assert!(dir.join(".oauth_refresh.lock").is_dir());
 }
 
+/// On a Linux host whose user is not uid 1000 the container's agent user is "other" to the folder AgentMux makes, so the
+/// account's folder is writable by anyone; the folder above it is the user's alone, so no one else can reach it.
+#[cfg(unix)]
+#[test]
+fn the_account_folder_is_writable_for_the_agent_user_and_unreachable_for_other_users() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir().unwrap();
+    let dir = login_dir(root.path(), "/acct/a");
+    ensure_dir_under(root.path(), dir.to_str().unwrap()).unwrap();
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode(&dir), ACCOUNT_MODE, "writable by the agent user, sticky");
+    assert_eq!(mode(dir.parent().unwrap()), SHARED_MODE, "the way to it is the user's alone");
+    assert_eq!(mode(&dir) & 0o1000, 0o1000, "no one removes another's files in it");
+}
+
 #[test]
 fn only_a_folder_under_the_login_root_is_made() {
     let root = tempfile::tempdir().unwrap();
