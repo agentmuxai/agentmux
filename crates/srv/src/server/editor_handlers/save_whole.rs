@@ -3,7 +3,8 @@
 
 //! Replaces a local file's contents so that a failed save leaves the old file whole: a temporary file in the same
 //! folder, flushed, then put in the file's place. The file keeps its permissions and owner (on Windows its access
-//! list and attributes too). Where a replacement can't keep those, the file is written in place.
+//! list and attributes too). Where a replacement can't keep what the file has (another name, an access list or
+//! attributes on Unix, an owner that can't be given), it is written in place.
 
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, Write};
@@ -24,8 +25,9 @@ fn save_whole_with(path: &Path, fill: &mut dyn FnMut(&mut File) -> io::Result<()
     };
     if let Some(old) = &old {
         // As a write in place would: a read-only file is refused.
-        OpenOptions::new().write(true).open(path)?;
-        if has_other_names(old) {
+        let existing = OpenOptions::new().write(true).open(path)?;
+        if has_other_names(&existing, old) || has_access_list_or_attributes(&existing) {
+            drop(existing);
             return write_in_place(path, fill);
         }
     }
@@ -69,14 +71,83 @@ fn sibling(path: &Path, kind: &str) -> PathBuf {
 
 /// Whether another name points at this file: replacing it would leave that name with the old contents.
 #[cfg(unix)]
-fn has_other_names(meta: &Metadata) -> bool {
+fn has_other_names(_file: &File, meta: &Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     meta.nlink() > 1
 }
 
-#[cfg(not(unix))]
-fn has_other_names(_meta: &Metadata) -> bool {
+#[cfg(windows)]
+fn has_other_names(file: &File, _meta: &Metadata) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+    // SAFETY: the struct is plain integers, filled by the call from a handle open for as long as `file`.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    let read = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
+    // Not known counts as another name: writing in place is right either way.
+    read == 0 || info.nNumberOfLinks > 1
+}
+
+/// Whether the file has an access list or an attribute that a new file would not get.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn has_access_list_or_attributes(file: &File) -> bool {
+    // On nearly every file where they exist at all, so no reason to write in place.
+    const ON_EVERY_FILE: [&[u8]; 5] =
+        [b"security.selinux", b"security.ima", b"security.evm", b"com.apple.provenance", b"com.apple.lastuseddate#PS"];
+    let names = match attribute_names(file) {
+        Ok(names) => names,
+        // A filesystem with no attributes has none to lose.
+        Err(e) if e.raw_os_error() == Some(libc::ENOTSUP) => Vec::new(),
+        Err(_) => return true,
+    };
+    names.split(|b| *b == 0).any(|name| !name.is_empty() && !ON_EVERY_FILE.contains(&name)) || has_mac_access_list(file)
+}
+
+/// Windows keeps them through `ReplaceFileW`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn has_access_list_or_attributes(_file: &File) -> bool {
     false
+}
+
+/// The NUL-separated names of the file's extended attributes (a Linux access list is one of them).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn attribute_names(file: &File) -> io::Result<Vec<u8>> {
+    use std::os::fd::AsRawFd;
+    let mut names = vec![0u8; 4096]; // a longer list is an error, and so written in place
+    // SAFETY: the buffer is `names`, passed with its length.
+    #[cfg(target_os = "linux")]
+    let len = unsafe { libc::flistxattr(file.as_raw_fd(), names.as_mut_ptr().cast(), names.len()) };
+    #[cfg(target_os = "macos")]
+    let len = unsafe { libc::flistxattr(file.as_raw_fd(), names.as_mut_ptr().cast(), names.len(), 0) };
+    if len < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    names.truncate(len as usize);
+    Ok(names)
+}
+
+#[cfg(target_os = "linux")]
+fn has_mac_access_list(_file: &File) -> bool {
+    false
+}
+
+/// A macOS access list is not listed with the attributes.
+#[cfg(target_os = "macos")]
+fn has_mac_access_list(file: &File) -> bool {
+    use std::os::fd::AsRawFd;
+    unsafe extern "C" {
+        fn acl_get_fd_np(fd: libc::c_int, kind: libc::c_int) -> *mut libc::c_void;
+        fn acl_free(object: *mut libc::c_void) -> libc::c_int;
+    }
+    const ACL_TYPE_EXTENDED: libc::c_int = 0x100;
+    // SAFETY: an open descriptor; a result that is not null is freed once.
+    unsafe {
+        let list = acl_get_fd_np(file.as_raw_fd(), ACL_TYPE_EXTENDED);
+        if list.is_null() {
+            return false;
+        }
+        acl_free(list);
+    }
+    true
 }
 
 /// The temporary file, with the old file's owner and permissions, or None when it can't be given its owner.
@@ -194,9 +265,81 @@ mod tests {
         std::fs::set_permissions(&file, permissions).unwrap();
     }
 
+    #[test]
+    fn a_save_keeps_a_second_name_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("notes.txt");
+        let other = dir.path().join("other-name.txt");
+        std::fs::write(&file, "old").unwrap();
+        std::fs::hard_link(&file, &other).unwrap();
+        save_whole(&file, b"both").unwrap();
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "both");
+    }
+
+    /// Stays when a file is written in place and changes when it is replaced.
+    #[cfg(unix)]
+    fn inode(path: &Path) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).unwrap().ino()
+    }
+
     #[cfg(unix)]
     #[test]
-    fn a_save_keeps_the_mode_and_a_second_name() {
+    fn a_plain_file_is_replaced_not_written_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plain.txt");
+        std::fs::write(&file, "old").unwrap();
+        let before = inode(&file);
+        save_whole(&file, b"new").unwrap();
+        assert_ne!(inode(&file), before);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_file_with_an_attribute_of_its_own_is_written_in_place() {
+        use std::os::fd::AsRawFd;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tagged.txt");
+        std::fs::write(&file, "old").unwrap();
+        let handle = OpenOptions::new().write(true).open(&file).unwrap();
+        let name = c"user.amux-test";
+        // SAFETY: a NUL-terminated name and a one-byte value.
+        #[cfg(target_os = "linux")]
+        let set = unsafe { libc::fsetxattr(handle.as_raw_fd(), name.as_ptr(), b"1".as_ptr().cast(), 1, 0) };
+        #[cfg(target_os = "macos")]
+        let set = unsafe { libc::fsetxattr(handle.as_raw_fd(), name.as_ptr(), b"1".as_ptr().cast(), 1, 0, 0) };
+        if set != 0 {
+            return; // a filesystem that takes no attributes
+        }
+        drop(handle);
+        let before = inode(&file);
+        save_whole(&file, b"new").unwrap();
+        assert_eq!(inode(&file), before);
+        assert!(has_access_list_or_attributes(&File::open(&file).unwrap()));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_file_with_an_access_list_is_written_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("shared.txt");
+        std::fs::write(&file, "old").unwrap();
+        #[cfg(target_os = "linux")]
+        let (tool, args) = ("setfacl", ["-m", "u:nobody:r"]);
+        #[cfg(target_os = "macos")]
+        let (tool, args) = ("chmod", ["+a", "everyone allow read"]);
+        // `setfacl` is not on every Linux, and not every filesystem takes an access list.
+        if !std::process::Command::new(tool).args(args).arg(&file).status().is_ok_and(|s| s.success()) {
+            return;
+        }
+        let before = inode(&file);
+        save_whole(&file, b"new").unwrap();
+        assert_eq!(inode(&file), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_keeps_the_mode() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("run.sh");
@@ -204,10 +347,5 @@ mod tests {
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o750)).unwrap();
         save_whole(&script, b"new").unwrap();
         assert_eq!(std::fs::metadata(&script).unwrap().permissions().mode() & 0o7777, 0o750);
-
-        let other = dir.path().join("other-name");
-        std::fs::hard_link(&script, &other).unwrap();
-        save_whole(&script, b"both").unwrap();
-        assert_eq!(std::fs::read_to_string(&other).unwrap(), "both");
     }
 }
