@@ -39,6 +39,14 @@ Claude Code, Codex, Gemini, Copilot and more work in it as agents, each with its
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Website](https://img.shields.io/badge/Website-agentmux.ai-blue)](https://agentmux.ai)
 
+<p align="center">
+  <a href="https://agentmux.ai/#demo">
+    <img src="./assets/demo.gif" alt="AgentMux with invented data: an agent asks which payment provider to use, the answer is given, the agent runs the tests, and its card moves to Review on the Kanban" width="860">
+  </a>
+</p>
+
+<p align="center"><a href="https://agentmux.ai/#demo"><b>Try the demo in your browser</b></a> (made-up agents and tasks)</p>
+
 ## The Problem
 
 A factory needs a line and a person who can see it. Today's agents work in a pile instead: many agents, each in a terminal wrapper with raw stdout, no real identity, no shared context, no queue, no review and no way to talk to each other. You re-onboard a stranger every session, you can't see what an agent is actually doing mid-task, and nothing records who did what.
