@@ -307,6 +307,8 @@ where
     // single connection can't send Ping before Register.
     let mut registered_kind: Option<ClientKind> = None;
     let mut registered_pid: Option<u32> = None;
+    // The host pipe's session, if this connection is the host's.
+    let mut host_session: Option<u64> = None;
     // Connection ID is server-allocated (not state-allocated) and
     // exists only for log correlation; the reducer-allocated
     // client_id (returned in Registered) is the wire-visible one.
@@ -383,9 +385,7 @@ where
                 // connection so subsequent saga commands buffer
                 // (up to 64) until the host reconnects (or fail at
                 // the 30s timeout). Idempotent if not the host.
-                if matches!(registered_kind, Some(ClientKind::Host)) {
-                    ctx.host_pipe.clear_writer().await;
-                }
+                ctx.host_pipe.clear_writer(host_session).await;
                 // Phase E.1b — synthetic Goodbye on ungraceful
                 // disconnect so the reducer marks the PID Exited;
                 // otherwise reconnect-from-same-PID hits
@@ -399,9 +399,7 @@ where
                     "[ipc] read error conn_id={}: {}",
                     conn_id, e
                 ));
-                if matches!(registered_kind, Some(ClientKind::Host)) {
-                    ctx.host_pipe.clear_writer().await;
-                }
+                ctx.host_pipe.clear_writer(host_session).await;
                 dispatch_synthetic_goodbye(&ctx, conn_id, registered_pid).await;
                 fanout_handle.abort();
                 return;
@@ -677,13 +675,13 @@ where
                     // saga-issued commands (CPD-3+) can be transmitted
                     // and so any pending Command frames buffered during
                     // a prior host disconnect drain in FIFO order.
-                    // Returns a session_id we don't need today (events
-                    // bypass HostPipe — see fanout task above), but the
-                    // counter is in place for future code that does.
+                    // The session it answers is what this connection's end
+                    // clears (`clear_writer`).
                     let session = ctx
                         .host_pipe
                         .set_writer(std::sync::Arc::clone(&writer))
                         .await;
+                    host_session = Some(session);
                     crate::log(&format!(
                         "[ipc] conn_id={} host registered (session={}) — HostPipe writer installed",
                         conn_id, session
@@ -763,9 +761,7 @@ where
             // CPD-2 — clear HostPipe writer on graceful goodbye too
             // so a host that re-registers via a fresh connection can
             // re-install cleanly. Idempotent if not host.
-            if matches!(registered_kind, Some(ClientKind::Host)) {
-                ctx.host_pipe.clear_writer().await;
-            }
+            ctx.host_pipe.clear_writer(host_session).await;
             fanout_handle.abort();
             return;
         }
