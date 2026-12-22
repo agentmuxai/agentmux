@@ -152,7 +152,7 @@
 130 crates/srv-core/src/backend/bundle_import.rs::unzip_bundle_import_with_budget
 115 crates/srv-core/src/backend/cron/mod.rs::CronScheduler::schedule_job_inner
 170 crates/srv-core/src/backend/fs_ops/host_jobs.rs::Transfer::entry
-128 crates/srv-core/src/backend/fs_ops/host_jobs.rs::Transfer::file
+126 crates/srv-core/src/backend/fs_ops/host_jobs.rs::Transfer::file
 122 crates/srv-core/src/backend/fs_ops/host_jobs.rs::start
 195 crates/srv-core/src/backend/history/claude_adapter.rs::ClaudeHistoryAdapter::extract_meta
 112 crates/srv-core/src/backend/history/index.rs::SessionIndex::refresh_holding
