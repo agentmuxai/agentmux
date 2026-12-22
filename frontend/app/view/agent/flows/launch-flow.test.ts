@@ -704,6 +704,20 @@ describe("runLaunchFlow — a container agent has no host CLI", () => {
         expect(hub.resolveCli).not.toHaveBeenCalled();
     });
 
+    it("in a cloud workspace, says it can't run container agents instead of asking for Docker", async () => {
+        const { onSrvInfo, UI_VERSION } = await import("@/app/store/srv-info");
+        onSrvInfo({ version: UI_VERSION, serverKind: "web", caps: { "container.agents": "no" } });
+        try {
+            hub.getCapability.mockReturnValue({ status: "unavailable", probeFailed: false });
+            const log = vi.fn();
+            expect(await runLaunchFlow({ blockId: "block-1", provider: claude, log, authEnv: {} })).not.toBe("success");
+            expect(log).toHaveBeenCalledWith("docker", expect.stringContaining("A cloud workspace can't run container agents"), "error");
+            expect(log).not.toHaveBeenCalledWith("docker", expect.stringContaining("e.g. Docker"), "error");
+        } finally {
+            onSrvInfo({ version: UI_VERSION });
+        }
+    });
+
     // The pane that read "Working…" for ever: a restart re-created the containers, the daemon answered the
     // availability probe after its timeout, and the launch took that silence for "no runtime" and ended fatal,
     // which leaves the pane not ready for good.
