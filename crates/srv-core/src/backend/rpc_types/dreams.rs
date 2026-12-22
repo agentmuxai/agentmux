@@ -283,6 +283,17 @@ pub struct DreamDecisionResult {
     #[ts(type = "number")]
     pub steps: u32,
     pub stale: Vec<String>,
+    pub restore_plan: Vec<DreamRestoreFile>,
+}
+
+/// One file a restore would change: what it holds now and what the restore would write. `current` is null for a file that is
+/// not there, `restored` for one the restore removes.
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DreamRestoreFile {
+    pub file: String,
+    pub current: Option<String>,
+    pub restored: Option<String>,
 }
 
 /// `agent:memory:dream_now`: queue a dream of one agent's personal memory, which the loop runs at its next round when

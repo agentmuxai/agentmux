@@ -29,6 +29,8 @@ pub(crate) trait Target {
     /// The content hash of a file as it is now, `None` when it does not exist. Never a mirror: the files are what a step changes.
     /// An error for a name the target does not allow.
     fn head(&self, file: &str) -> Result<Option<String>, String>;
+    /// The text of a file as it is now, `None` when it does not exist: what a person is shown before it is written over.
+    fn content(&self, file: &str) -> Result<Option<String>, String>;
     /// Write `content` as the file's next version and into the place. `source` and `detail` label the version.
     fn write(&self, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String>;
     /// Remove a file. A file already gone is not an error.
@@ -153,6 +155,10 @@ impl Target for GlobalTarget<'_> {
         Ok(self.entry(file)?.filter(|b| b.is_global).map(|b| content_hash(&global_dream::render(&b.name, &b.instructions))))
     }
 
+    fn content(&self, file: &str) -> Result<Option<String>, String> {
+        Ok(self.entry(file)?.filter(|b| b.is_global).map(|b| global_dream::render(&b.name, &b.instructions)))
+    }
+
     fn write(&self, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String> {
         let Some(mut entry) = self.entry(file)? else { return self.create(file, content, source, detail) };
         // An entry that exists but is not in Global Memory is never put there by an apply: an `add` whose title matches a
@@ -205,6 +211,15 @@ impl Target for MemoryTarget<'_> {
     fn head(&self, file: &str) -> Result<Option<String>, String> {
         crate::server::native_memory_handlers::validate_memory_filename(file)?;
         live_hash(&self.dir, file)
+    }
+
+    fn content(&self, file: &str) -> Result<Option<String>, String> {
+        crate::server::native_memory_handlers::validate_memory_filename(file)?;
+        match std::fs::read(self.dir.join(file)) {
+            Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{file}: read: {e}")),
+        }
     }
 
     fn write(&self, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String> {

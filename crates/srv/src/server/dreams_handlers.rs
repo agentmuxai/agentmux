@@ -20,7 +20,7 @@ use crate::backend::rpc_types::{
 use crate::backend::storage::dreams::trigger;
 use crate::server::app_api::dream_run;
 use crate::server::app_api::dream_exec::{dream_apply_impl, dream_reject_impl, dream_revert_impl, Ran};
-use crate::server::app_api::dream_undo::{dream_apply_op_impl, dream_undo_op_impl};
+use crate::server::app_api::dream_undo::{dream_apply_op_impl, dream_undo_op_impl, restore_preview};
 
 use super::AppState;
 
@@ -102,8 +102,8 @@ fn decision(state: &AppState, id: &str, ran: Result<Ran, String>) -> Result<Drea
         Ok(state.id_store.dream_get(id).map_err(|e| format!("store: {e}"))?.map(|d| d.state).unwrap_or_default())
     };
     match ran? {
-        Ran::Done { steps } => Ok(DreamDecisionResult { state: now(state)?, steps: steps as u32, stale: Vec::new() }),
-        Ran::Stale(files) => Ok(DreamDecisionResult { state: now(state)?, steps: 0, stale: files }),
+        Ran::Done { steps } => Ok(DreamDecisionResult { state: now(state)?, steps: steps as u32, stale: Vec::new(), restore_plan: Vec::new() }),
+        Ran::Stale(files) => Ok(DreamDecisionResult { state: now(state)?, steps: 0, stale: files, restore_plan: Vec::new() }),
     }
 }
 
@@ -224,7 +224,13 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             match cmd.op_id {
                 Some(op) => {
                     let restore = cmd.restore.unwrap_or(false);
-                    decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_undo_op_impl(st, id, &op, restore, trigger::PERSON, now)).await
+                    let (dream, undone) = (cmd.id.clone(), op.clone());
+                    let mut r = decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_undo_op_impl(st, id, &op, restore, trigger::PERSON, now)).await?;
+                    // An undo a later edit stopped offers a restore: say what it would write over, file by file.
+                    if !restore && !r.stale.is_empty() {
+                        r.restore_plan = restore_preview(&s, &dream, &undone)?;
+                    }
+                    Ok(r)
                 }
                 None => decide(&s, &ctx, cmd.id, dream_revert_impl).await,
             }
@@ -398,7 +404,7 @@ mod tests {
             assert!(state.id_store.dream_move("d1", from, to, "", "", 2).unwrap());
         }
         let got = dream_reject(&state, &RpcContext::operator_for_tests(), CommandDreamRejectData { id: "d1".into() }).await.unwrap();
-        assert_eq!(got, DreamDecisionResult { state: dstate::REJECTED.into(), steps: 0, stale: vec![] });
+        assert_eq!(got, DreamDecisionResult { state: dstate::REJECTED.into(), steps: 0, stale: vec![], restore_plan: vec![] });
         let d = state.id_store.dream_get("d1").unwrap().unwrap();
         assert_eq!((d.state.as_str(), d.decided_by.as_str()), (dstate::REJECTED, trigger::PERSON));
     }
