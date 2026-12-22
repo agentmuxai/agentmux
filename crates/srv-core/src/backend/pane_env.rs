@@ -569,6 +569,8 @@ mod spawn_site_coverage {
          "own-exe: `agentmux upgrade-apply` starts the new version's `run` of its own install, detached; no agent code runs through it, and nothing of the environment is added"),
         ("src/backend/update/handover.rs", "&args[0]", 1,
          "sanitized: the server starts `agentmux upgrade-apply` of its own install (its own folder's program, the plan's path as the only argument) detached, so that it outlives the server's stop, sanitize_external_std_command"),
+        ("src/backend/update/handover.rs", "exe", 1,
+         "sanitized: the server starts `agentmux restart` of its own install (its own folder's program, its own channel and data root) detached, when the signed `/auth/restart` asks, so that it outlives the server's stop, sanitize_external_std_command, no input, output discarded"),
         ("src/backend/update/handover.rs", "program", 1,
          "sanitized: the person's own service manager (systemd-run, launchctl) starts that helper away from the server's job, with arguments the server builds itself, sanitize_external_std_command, no input, output discarded"),
         ("src/agentmux_cli/uninstall.rs", "\"cmd.exe\"", 1,

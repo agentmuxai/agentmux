@@ -663,7 +663,7 @@ async fn the_update_status_route_answers_the_app_update_status_on_a_signed_chann
 async fn the_key_itself_is_not_accepted_on_any_command_route() {
     ensure_shape();
     let router = build_router(test_state());
-    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/health", "/auth/update-status"] {
+    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/restart", "/auth/health", "/auth/update-status"] {
         let req = request(Method::POST, path, &[("host", HOST), (AUTH_KEY_HEADER, KEY)], r#"{"code":"x","accept":true}"#);
         let (status, _, body) = call(&router, req).await;
         assert_eq!((status, body.as_str()), (403, "not accepted"), "{path}");
@@ -1107,7 +1107,7 @@ async fn a_host_agents_grant_is_not_accepted_on_any_sign_in_route() {
     ensure_shape();
     let router = build_router(test_state());
     let grant = crate::backend::host_grant::key_for_block("hg-sign-in-routes", "a-token");
-    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/health", "/auth/update-status", "/auth/enter", "/auth/wait", "/auth/signout", "/auth/signout-all"] {
+    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/restart", "/auth/health", "/auth/update-status", "/auth/enter", "/auth/wait", "/auth/signout", "/auth/signout-all"] {
         let req = request(Method::POST, path, &[("host", HOST), (AUTH_KEY_HEADER, &grant)], r#"{"code":"x","accept":true}"#);
         let (status, headers, body) = call(&router, req).await;
         assert_eq!((status, body.as_str()), (403, "not accepted"), "{path}");
