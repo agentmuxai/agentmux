@@ -273,9 +273,13 @@ describe("InstancePanel closed windows", () => {
         removeOpen.mockImplementationOnce(async (_w, _removing, _failed, ask) => {
             ask({ title: "Korp is working. Remove this window?", description: "This stops 1 agent.", remove });
         });
+        const scrolled = vi.fn();
+        Element.prototype.scrollIntoView = scrolled;
         renderPanel();
         fireEvent.click(screen.getAllByRole("button", { name: "Remove from workspace" })[1]);
         await flush();
+        // At a large chrome zoom the popover's own height would hide the buttons: the panel brings itself into view.
+        expect(scrolled).toHaveBeenCalledWith({ block: "nearest" });
         const panel = screen.getByRole("group", { name: "Korp is working. Remove this window?" });
         expect(panel).toHaveTextContent("This stops 1 agent.");
         expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull();
