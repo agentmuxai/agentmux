@@ -311,10 +311,11 @@ impl WanIdentityStore {
         Ok(rows.filter_map(Result::ok).filter_map(|(key, at)| key.strip_prefix("lan_unpair_owed:").map(|id| (id.to_string(), at))).collect())
     }
 
-    /// `install_id` has been told it was unpaired (or says it has no pairing with this machine): it is no longer owed.
-    pub fn lan_unpair_settled(&self, install_id: &str) -> Result<(), StoreError> {
+    /// `install_id` has been told it was unpaired at `unpaired_at` (or says it has no pairing with this machine): that unpair is no longer
+    /// owed. A later one of the same install stays owed.
+    pub fn lan_unpair_settled(&self, install_id: &str, unpaired_at: i64) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        conn.execute("DELETE FROM wan_meta WHERE key = ?1", params![owed_key(install_id)])?;
+        conn.execute("DELETE FROM wan_meta WHERE key = ?1 AND value = ?2", params![owed_key(install_id), unpaired_at])?;
         Ok(())
     }
 
@@ -446,9 +447,21 @@ mod tests {
         s.lan_pairing_put(&pairing("i1", Relation::Own)).unwrap();
         s.lan_pairing_end("i1", 20, "me").unwrap();
         assert_eq!(s.lan_unpair_owed().unwrap(), vec![("i1".to_string(), 20)], "it was away when I unpaired it");
-        s.lan_unpair_settled("i1").unwrap();
+        s.lan_unpair_settled("i1", 20).unwrap();
         assert!(s.lan_unpair_owed().unwrap().is_empty(), "told once, no longer owed");
         assert!(s.lan_pairing_revoked_get("i1").unwrap().is_some(), "the revoked entry stays: this side still refuses it");
+    }
+
+    #[test]
+    fn an_answer_to_an_earlier_unpair_does_not_settle_a_later_one() {
+        let (_d, s) = store();
+        s.lan_pairing_put(&pairing("i1", Relation::Own)).unwrap();
+        s.lan_pairing_end("i1", 20, "me").unwrap();
+        // The notice for that unpair is on its way; meanwhile the machines pair again and are unpaired again.
+        s.lan_pairing_put(&pairing("i1", Relation::Own)).unwrap();
+        s.lan_pairing_end("i1", 30, "me").unwrap();
+        s.lan_unpair_settled("i1", 20).unwrap();
+        assert_eq!(s.lan_unpair_owed().unwrap(), vec![("i1".to_string(), 30)], "the newer notice is still owed");
     }
 
     #[test]
