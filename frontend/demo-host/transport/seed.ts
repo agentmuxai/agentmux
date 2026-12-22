@@ -247,6 +247,7 @@ function replyLines(provider: string, phase: number): Obj[] {
         lines.push({ type: "text", content: "All 12 cart total tests pass. Opening a pull request." });
     }
     if (phase >= STORY_DONE) {
+        // colour: fixed (a pull request reference in demo copy, not a colour)
         lines.push({ type: "text", content: "\n\nPull request #143 is up and the card is in Review." });
         // The turn ends here; without it a live pane stays on "Working…".
         lines.push({ type: "result", subtype: "success" });
@@ -633,6 +634,7 @@ export function seedTaskDetail(id: string, now = Date.now(), story?: DemoStorySt
     if (id === "demo-task-5") {
         add(5, "asked", holder, "claimed", "blocked", "Which payment provider should the tests stub?");
         if (story?.paymentProvider) add(0, "answered", "operator", "blocked", "claimed", story.paymentProvider);
+        // colour: fixed (a pull request reference in demo copy, not a colour)
         if (story?.paymentProvider && (story.phase ?? STORY_DONE) >= STORY_DONE) add(0, "submitted", holder, "claimed", "claimed", "Pull request #143");
     } else if (task.state === "done") {
         add(12, "completed", holder, "claimed", "done", "Merged.");
