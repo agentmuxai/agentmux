@@ -23,7 +23,7 @@ A sealed record that can't be read (a database, or a shared definition) stops th
 
 On the person's yes, in this order:
 
-1. Lists every row sealed with the Vault key, in the same places a restore checks: every channel's and installed version's stores on this computer, the shared identity store, the shared definitions, and the file store's entries sealed with the key.
+1. Lists every row sealed with the Vault key, where this channel's key was used, and nowhere else: each channel keeps its own key, so another channel's data is left alone. That is this channel's stores and definitions and the file store's entries sealed with the key; for `stable` and the headless service, which share a key, also the shared folder and the stores from before channels had folders.
 2. Writes that sealed text to one owner-only file beside the identity store (`vault-key-reset-<time>.json`). AgentMux never reads it. If it can't be written, nothing is removed.
 3. Removes those rows. **The Vault's entries and their earlier versions are not removed**: they stay, listed as unopenable.
 4. Records the kept entries, in the store that holds each, as left behind by a reset (a digest of each sealed value).
@@ -53,4 +53,4 @@ One plain panel in the Vault pane (no modal) says the key is missing, lists what
 
 ## 6. Tests
 
-Refused while the key can be had; refused from another secret store than the recorded one, and while another AgentMux runs; refused without the yes; not reachable by an agent; the Vault's entries and plain rows are left alone; every other sealed row is removed; its sealed text is written first; nothing is removed when it can't be written; a backup of the new key is not checked against the entries left behind, while the old key still opens them and whatever is sealed afterwards is checked; a stored key that opens no sealed row does not block a restore.
+Refused while the key can be had; refused from another secret store than the recorded one, and while another AgentMux runs; refused without the yes; not reachable by an agent; the Vault's entries and plain rows are left alone; every other sealed row is removed; another channel's sealed rows are left alone; its sealed text is written first; nothing is removed when it can't be written; a backup of the new key is not checked against the entries left behind, while the old key still opens them and whatever is sealed afterwards is checked; a stored key that opens no sealed row does not block a restore.

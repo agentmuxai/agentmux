@@ -74,6 +74,14 @@ fn beside_refusal(others: &[String]) -> Option<String> {
     })
 }
 
+/// Where the data sealed with this channel's key is, and no other channel's: a reset discards from there only.
+fn own_scope(identity: &Store, mstore: &Store) -> ProbePaths {
+    // The channel as `secret_store` reads it to name the key.
+    let channel = std::env::var("AGENTMUX_CHANNEL").unwrap_or_default();
+    let instance_dir = std::env::var_os("AGENTMUX_INSTANCE_DIR").map(PathBuf::from);
+    seal_probe::of_channel(super::key_backup::live_scope(identity, mstore), &channel, instance_dir.as_deref())
+}
+
 /// The reset to offer, or `None` when there is nothing to reset. The secret store is not read when this process
 /// holds a key, or when nothing could be sealed with one.
 pub fn offer(identity: &Store, mstore: &Store) -> Result<Option<Offer>, String> {
@@ -88,7 +96,7 @@ pub fn offer(identity: &Store, mstore: &Store) -> Result<Option<Offer>, String> 
     if stored.is_some() {
         return Ok(None);
     }
-    let items = seal_discard::find(&super::key_backup::live_scope(identity, mstore), secret_store::file_store_dir())?;
+    let items = seal_discard::find(&own_scope(identity, mstore), secret_store::file_store_dir())?;
     if items.is_empty() && vault_entries == 0 {
         return Ok(None);
     }
@@ -156,7 +164,7 @@ pub fn reset(identity: &Store, mstore: &Store, confirmed: bool) -> Result<Done, 
         return Err(refused);
     }
     let vault_entries = identity.vault_count().map_err(|e| e.to_string())?;
-    let scope = super::key_backup::live_scope(identity, mstore);
+    let scope = own_scope(identity, mstore);
     let done = reset_in(&scope, secret_store::file_store_dir(), &keep_dir, vault_entries, &|key| {
         super::key_backup::install_key(key)
     })?;

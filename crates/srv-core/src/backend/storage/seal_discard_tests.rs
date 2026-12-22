@@ -164,3 +164,38 @@ fn only_the_secret_files_folder_passed_in_is_listed() {
     assert_eq!(counts(&items).get(&What::StoredSecret), Some(&1));
     assert!(found(&paths).iter().all(|i| i.what != What::StoredSecret));
 }
+
+#[test]
+fn a_reset_reaches_only_what_this_channels_key_sealed() {
+    let (dir, paths) = sealed_home();
+    let home = dir.path();
+    let theirs = "CREATE TABLE db_connector_tokens (account_id TEXT PRIMARY KEY, sealed BLOB NOT NULL);
+                  INSERT INTO db_connector_tokens VALUES ('theirs', x'0202');";
+    db(home, "channels/nightly/state/identity-store.db", theirs);
+    db(
+        home,
+        "channels/nightly/data/db/objects.db",
+        "CREATE TABLE db_agent_tokens (agent_id TEXT PRIMARY KEY, token TEXT, sealed BLOB NOT NULL);
+         INSERT INTO db_agent_tokens VALUES ('n1', '', x'0602');",
+    );
+    let nightly = home.join("channels/nightly");
+
+    // `stable` has its own key: nothing of nightly's is reached.
+    let scope = crate::backend::storage::seal_probe::of_channel(paths.clone(), "stable", Some(&home.join("channels/stable")));
+    let items = find(&scope, None).unwrap();
+    assert!(items.iter().all(|i| !i.file.starts_with(&nightly)), "{items:?}");
+    assert_eq!(counts(&items).get(&What::Connector), Some(&1));
+    assert_eq!(counts(&items).get(&What::AgentToken), Some(&1));
+    assert_eq!(counts(&items).get(&What::SigningKey), Some(&3));
+    assert_eq!(counts(&items).get(&What::AgentEnvironment), Some(&2));
+
+    // Nightly reaches its own folder and nothing of `stable`'s, whether or not it was told where its state is.
+    for state in [Some(nightly.join("state")), Some(home.join("shared"))] {
+        let own_state = state == Some(nightly.join("state"));
+        let paths = ProbePaths { shared_dir: state, ..paths.clone() };
+        let scope = crate::backend::storage::seal_probe::of_channel(paths, "nightly", Some(&nightly));
+        let items = find(&scope, None).unwrap();
+        assert!(items.iter().all(|i| i.file.starts_with(&nightly)), "{items:?}");
+        assert_eq!(items.len(), if own_state { 2 } else { 1 });
+    }
+}
