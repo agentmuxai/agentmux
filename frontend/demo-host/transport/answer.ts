@@ -176,6 +176,9 @@ function shownBlocks(store: DemoStore): Set<string> {
     return shown;
 }
 
+/** How long the pretend agent takes to start replying. Nothing else waits: srv pushes its updates at once. */
+export const REPLY_DELAY_MS = 600;
+
 /** An event the demo sends a while after the request that caused it. */
 export type LaterEvents = { after: number; make: () => Obj[] };
 
@@ -189,7 +192,7 @@ export function answerRpc(
     mode: "empty" | "seed",
     data?: unknown,
     store?: DemoStore
-): { data: unknown; answer: AnswerKind; notice?: string; events?: Obj[]; later?: LaterEvents[] } {
+): { data: unknown; answer: AnswerKind; notice?: string; events?: Obj[]; delay?: number; later?: LaterEvents[] } {
     if (command === "operator.challenge") return { data: { nonce: "demo-nonce" }, answer: "shape" };
     if (command === "getfullconfig" && mode === "seed") {
         return { data: fullConfig(store), answer: "shape" };
@@ -318,7 +321,7 @@ function appended(story: DemoStoryState, from: number): Obj {
 const STORY_STEPS = [2500, 5500, 8000];
 
 /** Record the answer and, the first time, move the card on and have the agent carry on where the visitor can see it. */
-function answerQuestion(store: DemoStore, provider: string): { events?: Obj[]; later?: LaterEvents[] } {
+function answerQuestion(store: DemoStore, provider: string): { events?: Obj[]; delay?: number; later?: LaterEvents[] } {
     const first = store.story.paymentProvider === null;
     store.story.paymentProvider = provider;
     if (!first) return {};
@@ -333,7 +336,8 @@ function answerQuestion(store: DemoStore, provider: string): { events?: Obj[]; l
             return events;
         },
     }));
-    return { events: [appended(store.story, 0), boardChanged(), runtimeChanged(store.story)], later };
+    const events = [appended(store.story, 0), boardChanged(), runtimeChanged(store.story)];
+    return { events, delay: REPLY_DELAY_MS, later };
 }
 
 function treeChildren(node: Obj): Obj[] {

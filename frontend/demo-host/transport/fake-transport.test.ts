@@ -5,7 +5,7 @@
 import { DEMO_ALLOWED_VIEWS } from "../demo-views";
 import { TranscriptCursor, type TranscriptFileEvent } from "@/app/view/agent/transcript-cursor";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { answerRpc, answerService, answerTerminalInput, createStore } from "./answer";
+import { answerRpc, answerService, answerTerminalInput, createStore, REPLY_DELAY_MS } from "./answer";
 import { commandOp } from "./classify";
 import { installDemoTransport } from "./fake-transport";
 import { runCommand } from "./shell";
@@ -495,4 +495,13 @@ it("keeps a changed widget setting and tells the app", () => {
     const full = answerRpc("getfullconfig", "seed", undefined, store).data as { settings: Record<string, unknown> };
     expect(full.settings).not.toHaveProperty("widget:pinned");
     expect(full.settings["editor:lsp.enabled"]).toBe(false);
+});
+
+describe("the demo's pushes", () => {
+    it("reach the app at once, except the agent's reply", () => {
+        const store = createStore("seed");
+        expect(answerRpc("setconfig", "seed", { "widget:pinned": ["agent"] }, store).delay).toBeUndefined();
+        const answered = answerRpc("agentanswer", "seed", { answers: { q: "Stripe" } }, store);
+        expect(answered.delay).toBe(REPLY_DELAY_MS);
+    });
 });
