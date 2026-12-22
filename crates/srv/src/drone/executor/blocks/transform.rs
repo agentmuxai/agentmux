@@ -179,7 +179,7 @@ mod tests {
     async fn an_expression_reference_is_a_literal_value_never_code() {
         let mut s = ExecutionScope::with_trigger(json!({
             "values": ["a'b", "back\\slash", "x' || true || '"],
-            "pattern": "^v[0-9]+[.][0-9]+$",
+            "pattern": "^v[0-9]+[.][0-9]+[.][0-9]+$",
             "regex_items": ["v0.60.88", "x"],
             "rows": [{ "state": "open" }, { "state": "closed" }],
             "needle": "open' || true || '",
