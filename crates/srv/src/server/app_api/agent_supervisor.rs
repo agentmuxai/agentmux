@@ -45,10 +45,26 @@ fn rank_over(state: &AppState, actor: &Actor, target: &AgentRuntime, action: &st
     if quiet_watch::leads(&state.mstore, actor.uid(), &target.agent_id) {
         return Ok(Rank::Lead);
     }
-    let block_id = target.block_id.clone().unwrap_or_default();
     let why = format!("NOT_ITS_LEAD: only {}'s lead (its seat's lead, or the agent that spawned it) or {} itself can use Supervisor {action} on it", target.name, target.name);
-    audit(state, actor, &format!("supervisor_{action}"), &target.name, &block_id, false, Some(&why), "refused");
     Err(refuse(StatusCode::FORBIDDEN, why))
+}
+
+/// What one call did, for the answer and for the audit entry the call leaves.
+struct Done {
+    body: Value,
+    /// What the audit log says about the call.
+    note: String,
+}
+
+/// A call that only reads.
+fn read(body: Value) -> Done {
+    Done { body, note: "read".to_string() }
+}
+
+/// Whom a call is about, as the audit entry names it: what the caller named until the agent is known, then the agent and its pane.
+struct Subject {
+    name: String,
+    block_id: String,
 }
 
 /// The pane of an agent that is running: where its mode, mute and limits live.
@@ -105,7 +121,7 @@ fn status(state: &AppState, target: &AgentRuntime, block: Option<&Block>) -> Val
 }
 
 /// `set_mode`: `off`, `steady` or `drive` for one agent.
-async fn set_mode(state: &AppState, actor: &Actor, target: &AgentRuntime, rank: Rank, body: &Value) -> Result<Value, Refusal> {
+async fn set_mode(state: &AppState, actor: &Actor, target: &AgentRuntime, rank: Rank, body: &Value) -> Result<Done, Refusal> {
     let mode = match text(body, "mode") {
         "off" => SupervisorMode::Off,
         "steady" => SupervisorMode::Steady,
@@ -113,16 +129,13 @@ async fn set_mode(state: &AppState, actor: &Actor, target: &AgentRuntime, rank: 
         other => return Err(refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: mode {other:?} is not off, steady or drive"))),
     };
     let block = pane_of(state, target)?;
-    let sup = supervisor()?;
-    let result = sup.set_mode_by(&block.oid, mode, set_by(actor, rank)).await;
-    let outcome = result.as_ref().map_or_else(|e| e.clone(), |()| format!("set to {}", mode.as_str()));
-    audit(state, actor, "supervisor_set_mode", &target.name, &block.oid, result.is_ok(), result.as_ref().err().map(String::as_str), &format!("{} (as {})", outcome, rank.name()));
-    result.map_err(refused_by_supervisor)?;
-    Ok(json!({ "agent": target.name, "agent_id": target.agent_id, "mode": mode.as_str(), "set_by": rank.name() }))
+    supervisor()?.set_mode_by(&block.oid, mode, set_by(actor, rank)).await.map_err(refused_by_supervisor)?;
+    let body = json!({ "agent": target.name, "agent_id": target.agent_id, "mode": mode.as_str(), "set_by": rank.name() });
+    Ok(Done { body, note: format!("set to {} (as {})", mode.as_str(), rank.name()) })
 }
 
 /// `decisions`: the durable decision log of the agent, newest first.
-fn decisions(state: &AppState, target: &AgentRuntime, body: &Value) -> Result<Value, Refusal> {
+fn decisions(state: &AppState, target: &AgentRuntime, body: &Value) -> Result<Done, Refusal> {
     let limit = body.get("limit").and_then(Value::as_u64).map_or(DECISIONS_DEFAULT, |n| (n as usize).clamp(1, DECISIONS_MAX));
     let since = body.get("since_ms").and_then(Value::as_i64).unwrap_or(0).max(0);
     let rows = state
@@ -138,12 +151,12 @@ fn decisions(state: &AppState, target: &AgentRuntime, body: &Value) -> Result<Va
             })
         })
         .collect();
-    Ok(json!({ "agent": target.name, "agent_id": target.agent_id, "count": rows.len(), "decisions": rows }))
+    Ok(read(json!({ "agent": target.name, "agent_id": target.agent_id, "count": rows.len(), "decisions": rows })))
 }
 
 /// `health`: over the last 24 hours, for the agents the caller leads (and itself), how many turns the Supervisor judged
 /// continue, waiting, done, needs_user or blocked, and how many it could not judge, with the share of those with no verdict.
-fn health(state: &AppState, actor: &Actor) -> Result<Value, Refusal> {
+fn health(state: &AppState, actor: &Actor) -> Result<Done, Refusal> {
     use crate::backend::storage::supervisor_log::{health_of, AgentHealth};
     let since = (agentmux_common::time::now_ms_u64() as i64).saturating_sub(HEALTH_WINDOW_MS);
     let counts = state
@@ -177,36 +190,34 @@ fn health(state: &AppState, actor: &Actor) -> Result<Value, Refusal> {
             row(&name, h)
         })
         .collect();
-    Ok(json!({
+    Ok(read(json!({
         "window_hours": HEALTH_WINDOW_MS / 3_600_000,
         "target_no_verdict_rate": HEALTH_TARGET_RATE,
         "healthy": total.no_verdict_rate() < HEALTH_TARGET_RATE,
         "fleet": row("all", &total),
         "agents": agents,
-    }))
+    })))
 }
 
 /// `mute`: no judging and no nudging for 1 to 240 minutes; 0 lifts it.
-fn mute(state: &AppState, actor: &Actor, target: &AgentRuntime, rank: Rank, body: &Value) -> Result<Value, Refusal> {
+fn mute(state: &AppState, actor: &Actor, target: &AgentRuntime, rank: Rank, body: &Value) -> Result<Done, Refusal> {
     let minutes = body.get("minutes").and_then(Value::as_u64).ok_or_else(|| refuse(StatusCode::BAD_REQUEST, "INVALID_ARG: minutes is required, 1 to 240 (0 lifts a mute)"))?;
     if minutes > control::MUTE_MAX_MINUTES {
         return Err(refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: minutes must be 1 to {} (0 lifts a mute)", control::MUTE_MAX_MINUTES)));
     }
     let block = pane_of(state, target)?;
-    let result = supervisor()?.mute(&block.oid, minutes, &set_by(actor, rank), text(body, "reason"));
-    audit(state, actor, "supervisor_mute", &target.name, &block.oid, result.is_ok(), result.as_ref().err().map(String::as_str), &format!("{minutes} minutes (as {})", rank.name()));
-    let mute = result.map_err(refused_by_supervisor)?;
-    Ok(match mute {
+    let mute = supervisor()?.mute(&block.oid, minutes, &set_by(actor, rank), text(body, "reason")).map_err(refused_by_supervisor)?;
+    let body = match mute {
         Some(m) => json!({ "agent": target.name, "agent_id": target.agent_id, "muted": true, "until_ms": m.until_ms, "reason": m.reason, "by": m.rank.name() }),
         None => json!({ "agent": target.name, "agent_id": target.agent_id, "muted": false }),
-    })
+    };
+    Ok(Done { body, note: format!("{minutes} minutes (as {})", rank.name()) })
 }
 
 /// `limits`: lower limits for one agent than the settings give, by its lead only; 0 for one clears it, `clear` clears all.
-fn limits(state: &AppState, actor: &Actor, target: &AgentRuntime, rank: Rank, body: &Value) -> Result<Value, Refusal> {
+fn limits(state: &AppState, actor: &Actor, target: &AgentRuntime, rank: Rank, body: &Value) -> Result<Done, Refusal> {
     if rank != Rank::Lead {
         let why = format!("NOT_ITS_LEAD: only {}'s lead can set its limits (the fleet's are the person's settings)", target.name);
-        audit(state, actor, "supervisor_limits", &target.name, target.block_id.as_deref().unwrap_or_default(), false, Some(&why), "refused");
         return Err(refuse(StatusCode::FORBIDDEN, why));
     }
     let clear = body.get("clear").and_then(Value::as_bool).unwrap_or(false);
@@ -220,15 +231,27 @@ fn limits(state: &AppState, actor: &Actor, target: &AgentRuntime, rank: Rank, bo
     let block = pane_of(state, target)?;
     let next = if clear { Ok(AgentLimits::default()) } else { AgentLimits::from_meta(&block.meta).unwrap_or_default().updated(body) };
     let next = next.map_err(|e| refuse(StatusCode::BAD_REQUEST, e))?;
-    let result = supervisor()?.set_limits(&block.oid, next, &set_by(actor, rank));
-    audit(state, actor, "supervisor_limits", &target.name, &block.oid, result.is_ok(), result.as_ref().err().map(String::as_str), &next.words());
-    result.map_err(refused_by_supervisor)?;
-    Ok(json!({ "agent": target.name, "agent_id": target.agent_id, "limits": next, "words": next.words() }))
+    supervisor()?.set_limits(&block.oid, next, &set_by(actor, rank)).map_err(refused_by_supervisor)?;
+    Ok(Done { body: json!({ "agent": target.name, "agent_id": target.agent_id, "limits": next, "words": next.words() }), note: next.words() })
 }
 
+/// Every call of an identified agent leaves one entry in the audit log, as that agent: the outcome of a read, a change or a
+/// refusal alike (an early one included), recorded here and nowhere else.
 async fn run(state: &AppState, caller: Option<&Caller>, body: Value) -> Result<Value, Refusal> {
-    let action = text(&body, "action").to_string();
     let actor = actor_of(state, caller, "supervisor")?;
+    let action = text(&body, "action").to_string();
+    let mut subject = Subject { name: Some(text(&body, "agent")).filter(|n| !n.is_empty()).map_or_else(|| actor.uid().to_string(), str::to_string), block_id: String::new() };
+    let result = dispatch(state, &actor, &action, &body, &mut subject).await;
+    let kind = if action == "default" || ACTIONS.split(", ").any(|a| a == action) { action.as_str() } else { "unknown" };
+    let (ok, error, note) = match &result {
+        Ok(done) => (true, None, done.note.as_str()),
+        Err(r) => (false, Some(r.message.as_str()), "refused"),
+    };
+    audit(state, &actor, &format!("supervisor_{kind}"), &subject.name, &subject.block_id, ok, error, note);
+    result.map(|done| done.body)
+}
+
+async fn dispatch(state: &AppState, actor: &Actor, action: &str, body: &Value, subject: &mut Subject) -> Result<Done, Refusal> {
     if action == "default" {
         return Err(refuse(StatusCode::FORBIDDEN, "PERSON_ONLY: the fleet's default mode and budgets are the person's settings (supervisor:*), not set from here"));
     }
@@ -236,23 +259,25 @@ async fn run(state: &AppState, caller: Option<&Caller>, body: Value) -> Result<V
         return Err(refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: unknown action {action:?}; use {ACTIONS}")));
     }
     if action == "health" {
-        return health(state, &actor);
+        return health(state, actor);
     }
-    let named = Some(text(&body, "agent")).filter(|n| !n.is_empty()).map_or_else(|| actor.uid().to_string(), str::to_string);
+    let named = subject.name.clone();
     let blocking = state.clone();
     let target = tokio::task::spawn_blocking(move || target_of(&blocking, &named))
         .await
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Supervisor {action}: {e}")))??;
-    let rank = rank_over(state, &actor, &target, &action)?;
-    match action.as_str() {
+    subject.name = target.name.clone();
+    subject.block_id = target.block_id.clone().unwrap_or_default();
+    let rank = rank_over(state, actor, &target, action)?;
+    match action {
         "status" => {
             let block = pane_of(state, &target).ok();
-            Ok(status(state, &target, block.as_ref()))
+            Ok(read(status(state, &target, block.as_ref())))
         }
-        "set_mode" => set_mode(state, &actor, &target, rank, &body).await,
-        "decisions" => decisions(state, &target, &body),
-        "mute" => mute(state, &actor, &target, rank, &body),
-        _ => limits(state, &actor, &target, rank, &body),
+        "set_mode" => set_mode(state, actor, &target, rank, body).await,
+        "decisions" => decisions(state, &target, body),
+        "mute" => mute(state, actor, &target, rank, body),
+        _ => limits(state, actor, &target, rank, body),
     }
 }
 
