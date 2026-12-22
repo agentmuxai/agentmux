@@ -1226,7 +1226,7 @@ mod tests {
             id: "t-web".into(),
             name: "morning".into(),
             kind: "every".into(),
-            seconds: Some(300),
+            seconds: Some(900),
             enabled: true,
             ..Default::default()
         }]);

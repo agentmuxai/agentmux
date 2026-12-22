@@ -282,18 +282,25 @@ async fn a_scheduled_prompt_carries_its_run_line_and_a_slash_command_stays() {
     state.reactive_handler.register_agent_full(block, block, None, 0, None, Some(uid), "test").unwrap();
     let sent: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
     let sink = sent.clone();
-    state.reactive_handler.set_message_sender(Arc::new(move |_, message, _, _, _| {
-        sink.lock().unwrap().push(message.to_string());
+    state.reactive_handler.set_message_sender(Arc::new(move |block, message, _, _, _| {
+        if block == "b-scheduled-line" {
+            sink.lock().unwrap().push(message.to_string());
+        }
         Ok(crate::backend::reactive::types::SenderDelivery::Delivered)
     }));
     let target = json!({ "target": "scheduled-line", "target_uid": uid });
-    let id = create(&state, &owner, target.clone()).await;
+    let id = create(&state, &owner, {
+        let mut extra = target.clone();
+        extra["prompt"] = json!("scheduled line check");
+        extra
+    })
+    .await;
     let job = state.mstore.cron_get(&id).unwrap().unwrap();
     state.cron_scheduler.cancel_job(&id);
     let fired = state.cron_scheduler.fire(&job, crate::backend::cron::Slot::Scheduled(1)).await;
     let run_id = fired.run_id.clone().expect("a run id");
     assert!(matches!(fired.outcome, Some(crate::backend::cron::FireOutcome::Delivered { .. })), "{fired:?}");
-    let prompt = sent.lock().unwrap().iter().find(|m| m.contains("hi")).cloned().unwrap_or_default();
+    let prompt = sent.lock().unwrap().iter().find(|m| m.contains("scheduled line check")).cloned().unwrap_or_default();
     assert!(prompt.contains(&format!("(Scheduled run {run_id}.")), "{prompt:?}");
     sent.lock().unwrap().clear();
 
