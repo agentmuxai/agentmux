@@ -234,6 +234,11 @@ impl Staging {
         entries.flatten().filter_map(|e| e.file_name().to_str().map(str::to_string)).filter_map(|id| self.read(&id).ok()).collect()
     }
 
+    /// Whether an agent is on its way here now.
+    pub fn any_live(&self) -> bool {
+        self.records().iter().any(|r| r.state.is_live())
+    }
+
     /// The record of `move_id` when `who` owns it.
     fn owned(&self, move_id: &str, who: &Counterpart) -> Result<Record, StageError> {
         let rec = self.read(move_id)?;

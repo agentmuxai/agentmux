@@ -95,6 +95,11 @@ pub(crate) fn move_in_flight(uid: &str) -> bool {
     moving().contains(uid)
 }
 
+/// Whether any agent is being moved from here now.
+pub(super) fn any_in_flight() -> bool {
+    !moving().is_empty()
+}
+
 struct MoveClaim(String);
 
 impl MoveClaim {
