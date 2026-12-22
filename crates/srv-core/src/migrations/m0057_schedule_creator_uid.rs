@@ -36,27 +36,35 @@ impl Migration for M0057ScheduleCreatorUid {
     }
 
     fn up(&self, ctx: &MigrationContext) -> Result<(), MigrationError> {
-        if !ctx.shared_store_path.exists() || !ctx.channel_store_path.exists() {
-            return Ok(());
+        // Never an error: a failed migration keeps AgentMux from starting, and no schedule's creator is worth that.
+        if let Err(e) = run(ctx) {
+            tracing::warn!(error = %e, "schedule_creator_uid: not run");
         }
-        let fail = |what: &str, e: String| MigrationError(format!("schedule_creator_uid: {what}: {e}"));
-        let store = Store::open_shared(&ctx.shared_store_path).map_err(|e| fail("open the shared store", e.to_string()))?;
-        let mstore = Arc::new(Store::open(&ctx.channel_store_path).map_err(|e| fail("open the channel store", e.to_string()))?);
-        // Agents of every channel. Without them an unmatched name may only be one not seen, so nothing is paused then.
-        let mut every_agent_seen = false;
-        if let Some(dir) = resolve_shared_definitions_dir() {
-            match DefinitionStore::open(dir) {
-                Ok(defs) => {
-                    mstore.set_def_registry(Arc::new(defs));
-                    every_agent_seen = true;
-                }
-                Err(e) => tracing::warn!(error = %e, "schedule_creator_uid: the agent registry didn't open; pausing nothing"),
-            }
-        }
-        let agents: Vec<(String, String)> =
-            mstore.agent_def_list().map_err(|e| fail("list agents", e.to_string()))?.into_iter().map(|d| (d.slug, d.id)).collect();
-        backfill(&store, &agents, every_agent_seen, agentmux_common::time::now_ms()).map_err(MigrationError)
+        Ok(())
     }
+}
+
+fn run(ctx: &MigrationContext) -> Result<(), String> {
+    if !ctx.shared_store_path.exists() || !ctx.channel_store_path.exists() {
+        return Ok(());
+    }
+    let store = Store::open_shared(&ctx.shared_store_path).map_err(|e| format!("open the shared store: {e}"))?;
+    let mstore = Arc::new(Store::open(&ctx.channel_store_path).map_err(|e| format!("open the channel store: {e}"))?);
+    // Agents of every channel. Without them an unmatched name may only be one not seen, so nothing is paused then.
+    let mut every_agent_seen = false;
+    if let Some(dir) = resolve_shared_definitions_dir() {
+        match DefinitionStore::open(dir) {
+            Ok(defs) => {
+                mstore.set_def_registry(Arc::new(defs));
+                every_agent_seen = true;
+            }
+            Err(e) => tracing::warn!(error = %e, "schedule_creator_uid: the agent registry didn't open; pausing nothing"),
+        }
+    }
+    let agents: Vec<(String, String)> =
+        mstore.agent_def_list().map_err(|e| format!("list agents: {e}"))?.into_iter().map(|d| (d.slug, d.id)).collect();
+    backfill(&store, &agents, every_agent_seen, agentmux_common::time::now_ms());
+    Ok(())
 }
 
 /// The id of the one agent whose slug is `name`, if there is exactly one.
@@ -66,17 +74,39 @@ fn only_agent<'a>(agents: &'a [(String, String)], name: &str) -> Option<&'a str>
     matches.all(|other| other == first).then_some(first)
 }
 
-/// Every drone job an agent made that has no creator id: `agents` is `(slug, uid)`.
-pub(crate) fn backfill(store: &Store, agents: &[(String, String)], pause_unknown: bool, now_ms: i64) -> Result<(), String> {
-    let jobs = store.cron_list().map_err(|e| format!("schedule_creator_uid: jobs: {e}"))?;
-    for job in jobs.iter().filter(|j| j.action_kind == "drone" && j.created_by_uid.trim().is_empty() && j.created_by != BY_OPERATOR) {
-        match only_agent(agents, job.created_by.trim()) {
-            Some(uid) => restore(store, job, uid, now_ms)?,
-            None if pause_unknown && job.enabled => pause(store, job)?,
-            None => {}
+/// Every drone job an agent made that has no creator id: `agents` is `(slug, uid)`. Jobs are read one at a time, and
+/// one that can't be read or written is logged and passed over.
+pub(crate) fn backfill(store: &Store, agents: &[(String, String)], pause_unknown: bool, now_ms: i64) {
+    let ids = match job_ids(store) {
+        Ok(ids) => ids,
+        Err(e) => return tracing::warn!(error = %e, "schedule_creator_uid: the jobs can't be read; nothing changed"),
+    };
+    for id in ids {
+        if let Err(e) = one_job(store, &id, agents, pause_unknown, now_ms) {
+            tracing::warn!(job = %id, error = %e, "schedule_creator_uid: job passed over");
         }
     }
-    Ok(())
+}
+
+fn job_ids(store: &Store) -> rusqlite::Result<Vec<String>> {
+    let conn = store.conn().lock().unwrap();
+    let mut stmt = conn.prepare("SELECT id FROM db_jobs ORDER BY created_at ASC")?;
+    let ids = stmt.query_map([], |r| r.get::<_, String>(0))?.filter_map(Result::ok).collect();
+    Ok(ids)
+}
+
+fn one_job(store: &Store, id: &str, agents: &[(String, String)], pause_unknown: bool, now_ms: i64) -> Result<(), String> {
+    let Some(job) = store.cron_get(id).map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    if job.action_kind != "drone" || !job.created_by_uid.trim().is_empty() || job.created_by == BY_OPERATOR {
+        return Ok(());
+    }
+    match only_agent(agents, job.created_by.trim()) {
+        Some(uid) => restore(store, &job, uid, now_ms),
+        None if pause_unknown && job.enabled => pause(store, &job),
+        None => Ok(()),
+    }
 }
 
 fn drone_of(job: &CronJob) -> &str {
@@ -84,7 +114,7 @@ fn drone_of(job: &CronJob) -> &str {
 }
 
 fn restore(store: &Store, job: &CronJob, uid: &str, now_ms: i64) -> Result<(), String> {
-    let failed = |e: rusqlite::Error| format!("schedule_creator_uid: {}: {e}", job.id);
+    let failed = |e: rusqlite::Error| e.to_string();
     store
         .conn()
         .lock()
@@ -119,7 +149,7 @@ fn pause(store: &Store, job: &CronJob) -> Result<(), String> {
         .lock()
         .unwrap()
         .execute("UPDATE db_jobs SET enabled = 0, paused_reason = ?1 WHERE id = ?2", params![UNKNOWN_CREATOR, job.id])
-        .map_err(|e| format!("schedule_creator_uid: {}: {e}", job.id))?;
+        .map_err(|e| e.to_string())?;
     change_trigger(store, job, |t| {
         t.enabled = false;
         t.paused_reason = UNKNOWN_CREATOR.to_string();
@@ -128,14 +158,14 @@ fn pause(store: &Store, job: &CronJob) -> Result<(), String> {
 
 /// The drone's copy of the job's trigger follows the row, so a later save doesn't put the old one back.
 fn change_trigger(store: &Store, job: &CronJob, change: impl FnOnce(&mut crate::backend::storage::drone_types::DroneTrigger)) -> Result<(), String> {
-    let Some(mut drone) = store.drone_get(drone_of(job)).map_err(|e| format!("schedule_creator_uid: drone: {e}"))? else {
+    let Some(mut drone) = store.drone_get(drone_of(job)).map_err(|e| format!("drone: {e}"))? else {
         return Ok(());
     };
     let Some(trigger) = drone.triggers.as_mut().and_then(|list| list.iter_mut().find(|t| t.id == job.id)) else {
         return Ok(());
     };
     change(trigger);
-    store.drone_upsert(&drone).map_err(|e| format!("schedule_creator_uid: drone: {e}"))?;
+    store.drone_upsert(&drone).map_err(|e| format!("drone: {e}"))?;
     Ok(())
 }
 

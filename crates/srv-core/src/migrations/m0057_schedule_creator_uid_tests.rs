@@ -67,7 +67,7 @@ fn a_schedule_whose_creator_is_one_agent_gets_its_id_and_its_drone() {
     let (before, _) = state_of(&store, "j1");
     assert_eq!((before.created_by_uid.as_str(), owner_of(&store, drone_of(&before))), ("", None));
 
-    backfill(&store, &[("agentx".to_string(), "uid-x".to_string())], true, NOW).unwrap();
+    backfill(&store, &[("agentx".to_string(), "uid-x".to_string())], true, NOW);
 
     let (job, trigger) = state_of(&store, "j1");
     assert_eq!((job.created_by_uid.as_str(), job.owner_uid(), job.enabled), ("uid-x", "uid-x", true));
@@ -80,7 +80,7 @@ fn a_schedule_whose_creator_cannot_be_told_is_paused_with_the_reason() {
     let (_dir, store) = migrated(&[job("j-ghost", "ghost"), job("j-twins", "twin"), job("j-mine", "operator")]);
     let agents = [("twin".to_string(), "uid-1".to_string()), ("twin".to_string(), "uid-2".to_string())];
 
-    backfill(&store, &agents, true, NOW).unwrap();
+    backfill(&store, &agents, true, NOW);
 
     for id in ["j-ghost", "j-twins"] {
         let (job, trigger) = state_of(&store, id);
@@ -95,6 +95,19 @@ fn a_schedule_whose_creator_cannot_be_told_is_paused_with_the_reason() {
 #[test]
 fn nothing_is_paused_when_not_every_agent_could_be_seen() {
     let (_dir, store) = migrated(&[job("j1", "ghost")]);
-    backfill(&store, &[], false, NOW).unwrap();
+    backfill(&store, &[], false, NOW);
     assert!(state_of(&store, "j1").0.enabled);
+}
+
+#[test]
+fn one_row_that_cannot_be_read_does_not_stop_the_others() {
+    let (_dir, store) = migrated(&[job("j-bad", "agentx"), CronJob { created_at: 1, ..job("j-after", "agentx") }]);
+    // A count that is not a number: this row can't be read.
+    store.conn().lock().unwrap().execute("UPDATE db_jobs SET fire_count = 'many' WHERE id = 'j-bad'", []).unwrap();
+    assert!(store.cron_get("j-bad").is_err());
+
+    backfill(&store, &[("agentx".to_string(), "uid-x".to_string())], true, NOW);
+
+    let (job, trigger) = state_of(&store, "j-after");
+    assert_eq!((job.created_by_uid.as_str(), trigger.created_by_uid.as_str()), ("uid-x", "uid-x"));
 }
