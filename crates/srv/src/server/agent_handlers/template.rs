@@ -139,7 +139,11 @@ pub(super) fn refuse_too_close(defs: &[AgentDefinition], name: &str) -> Result<(
     use agentmux_common::slug::{agent_route_name, path_slug};
     let (route, folder) = (agent_route_name(name), path_slug(name));
     let its_folder = format!("/agents/{folder}");
-    let close = |other: &str| !other.trim().is_empty() && (agent_route_name(other).eq_ignore_ascii_case(&route) || path_slug(other) == folder);
+    // A name with nothing to route by (another script, symbols) routes to a stand-in that all such names would share, which
+    // says nothing about two of them: their folders still do.
+    let routed = |n: &str| n.chars().any(|c| c.is_ascii_alphanumeric() || c == '_');
+    let same_route = |other: &str| routed(name) && routed(other) && agent_route_name(other).eq_ignore_ascii_case(&route);
+    let close = |other: &str| !other.trim().is_empty() && (same_route(other) || path_slug(other) == folder);
     let other = defs.iter().filter(|a| a.is_seeded == 0).find(|a| {
         close(&a.name) || close(&a.branch_label) || close(&a.slug) || a.working_directory.replace('\\', "/").trim_end_matches('/').to_lowercase().ends_with(&its_folder)
     });
@@ -1264,6 +1268,17 @@ mod tests {
         for name in ["Zed Bot 2", "Zedbot", "Claude"] {
             refuse_too_close(&defs, name).unwrap();
         }
+    }
+
+    #[test]
+    fn names_with_nothing_to_route_by_refuse_each_other_only_for_a_shared_folder() {
+        let def = |id: &str, name: &str| crate::backend::storage::agents::test_agent_def(id, name, "claude", "host", 0, "");
+        let defs = vec![def("uid-cyrillic", "Анна"), def("uid-symbols", "✓✓")];
+        for name in ["Борис", "★", "Agent"] {
+            refuse_too_close(&defs, name).unwrap();
+        }
+        // Each symbol becomes a dash, so these two would have one folder.
+        assert!(refuse_too_close(&defs, "★★").is_err());
     }
 
     /// A slug an agent was renamed from is reserved (fork slug migration
