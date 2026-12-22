@@ -3983,7 +3983,7 @@
         let before = store.instance_create(&inst).unwrap();
 
         assert!(store
-            .instance_record_launch("agent-rec", "block-rec-b", 99_999)
+            .instance_record_launch("agent-rec", "block-rec-b", 99_999, "/elsewhere")
             .unwrap());
         let after = store.instance_get("agent-rec").unwrap().unwrap();
         assert_eq!(after.block_id, "block-rec-b");
@@ -3996,13 +3996,32 @@
 
         assert!(
             !store
-                .instance_record_launch("def-mirror", "block-rec-b", 1)
+                .instance_record_launch("def-mirror", "block-rec-b", 1, "/elsewhere")
                 .unwrap(),
             "a template"
         );
         assert!(!store
-            .instance_record_launch("no-such-agent", "block-rec-b", 1)
+            .instance_record_launch("no-such-agent", "block-rec-b", 1, "/elsewhere")
             .unwrap());
+    }
+
+    /// An agent made without a folder: its first launch saves the one it runs in, and a later launch from another
+    /// folder (its default one after a rename) doesn't move it.
+    #[test]
+    fn a_launch_saves_the_folder_of_an_agent_that_has_none() {
+        let (_tmp, store, _reg) = store_with_registry();
+        let mut def = sample_agent("agent-scout", "Scout");
+        def.working_directory = String::new();
+        store.agent_def_insert(&mut def).unwrap();
+        let folder = || store.instance_get("agent-scout").unwrap().unwrap().working_directory;
+        assert_eq!(folder(), "");
+
+        assert!(store.instance_record_launch("agent-scout", "block-1", 1, "/home/u/agents/scout").unwrap());
+        assert_eq!(folder(), "/home/u/agents/scout");
+        assert_eq!(store.agent_def_get("agent-scout").unwrap().unwrap().working_directory, "/home/u/agents/scout");
+
+        assert!(store.instance_record_launch("agent-scout", "block-2", 2, "/home/u/agents/ranger").unwrap());
+        assert_eq!(folder(), "/home/u/agents/scout");
     }
 
     /// #3586: recording a launch mirrors the local row, whose session id can
@@ -4029,7 +4048,7 @@
         let session = || reg.get("agent-sess").unwrap().unwrap().data.session_id;
 
         assert!(store
-            .instance_record_launch("agent-sess", "block-sess", 5_000)
+            .instance_record_launch("agent-sess", "block-sess", 5_000, "/elsewhere")
             .unwrap());
         assert_eq!(session().as_deref(), Some("s-new"), "a launch");
         assert_eq!(

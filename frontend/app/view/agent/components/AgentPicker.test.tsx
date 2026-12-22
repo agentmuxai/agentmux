@@ -685,6 +685,18 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(takeOpenedByPerson("user-maks")).toBe(true);
     });
 
+    it("handleReattach opens an agent with no saved folder where srv has run it, not in a new folder; a fork still gets its own", async () => {
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        fireEvent.click(await screen.findByTestId("reattach-trigger"));
+        await waitFor(() => expect(model.launchAgentDefinition).toHaveBeenCalledTimes(1));
+        expect(model.launchAgentDefinition.mock.calls[0][1].workDirOverride).toBe("~/.agentmux/agents/maks");
+
+        fireEvent.click(await screen.findByTestId("fork-trigger"));
+        await waitFor(() => expect(model.launchAgentDefinition).toHaveBeenCalledTimes(2));
+        expect(model.launchAgentDefinition.mock.calls[1][1].workDirOverride).toBeUndefined();
+    });
+
     // #2594 — AgentPicker's install-check/prereq-probe/cache-invalidation
     // sites used to read `agent.provider` directly instead of resolving
     // through the agent's bound bundle, the same "gate vs. actual launch

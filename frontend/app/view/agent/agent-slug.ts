@@ -29,6 +29,15 @@ export function deriveSlug(name: string): string {
 }
 
 /**
+ * The name of the folder srv runs an agent in when none is saved (`default_agent_working_dir`): lowercase, Unicode
+ * letters and digits, `-` and `_` kept, everything else `-`. Mirrors `agentmux_common::slug::path_slug`;
+ * `slug-rules.test.ts` runs both over the Rust test table.
+ */
+export function pathSlug(name: string): string {
+    return name.toLowerCase().replace(/[^\p{Alphabetic}\p{N}_-]/gu, "-");
+}
+
+/**
  * An agent's id when it has no slug: lowercase, every UTF-16 code unit outside
  * `[a-z0-9-_]` becomes `-`, no collapsing. Rust reproduces this as
  * `agentmux_common::slug::js_ascii_slug`, because signing-key names depend on

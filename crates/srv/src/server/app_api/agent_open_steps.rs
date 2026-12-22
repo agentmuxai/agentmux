@@ -670,7 +670,7 @@ pub(super) fn write_files_and_record_launch(state: &AppState, agent: &AgentDefin
     write_agent_config_files(&state.mstore, &state.id_store, &state.identity_store, agent, routing_id, work_dir)?;
     // Identity M4b-4: a controller can report its session id during the
     // resync, and that capture finds the row by block (#3584).
-    record_agent_open_launch(&state.mstore, &agent.id, block_id)
+    record_agent_open_launch(&state.mstore, &agent.id, block_id, work_dir)
 }
 
 /// The status of the pane's controller, or `init` when it has none yet. A pane seeded with a registry-derived

@@ -65,7 +65,7 @@ async fn agent_open_reuses_a_pane_in_another_tab_even_with_always_available_off(
 async fn agent_open_reuses_the_pane_the_agent_last_launched_when_old_layouts_left_two() {
     let state = crate::server::tests::test_state();
     let (first, second, tabs) = two_panes(&state, "ag-two").await;
-    state.mstore.instance_record_launch("ag-two", &second, 5000).unwrap();
+    state.mstore.instance_record_launch("ag-two", &second, 5000, "").unwrap();
 
     let opened = open_agent_impl(&state, open_cmd("ag-two", Some(&tabs[0]))).await.unwrap();
 
@@ -150,7 +150,7 @@ async fn an_agents_open_that_names_no_tab_goes_to_the_callers_own_tab() {
 async fn a_restored_layout_with_two_panes_of_one_agent_keeps_the_newest_and_closes_the_other() {
     let state = crate::server::tests::test_state();
     let (first, second, _tabs) = two_panes(&state, "ag-rec").await;
-    state.mstore.instance_record_launch("ag-rec", &second, 5000).unwrap();
+    state.mstore.instance_record_launch("ag-rec", &second, 5000, "").unwrap();
 
     let found = agent_reconcile::find_duplicates(&state.mstore).unwrap();
     assert_eq!(found.iter().map(|d| (d.block_id.as_str(), d.keeper.as_str())).collect::<Vec<_>>(), vec![(first.as_str(), second.as_str())]);

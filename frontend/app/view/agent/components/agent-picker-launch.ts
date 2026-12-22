@@ -15,6 +15,7 @@ import type { RecentSessionRow } from "@/types/rpc/RecentSessionRow";
 import { createEffect, createSignal, type Accessor } from "solid-js";
 import { resolveEffectiveLaunchProvider } from "../agent-launch-env";
 import type { AgentViewModel } from "../agent-model";
+import { pathSlug } from "../agent-slug";
 import { realAccountIdOrEmpty } from "../identity-carry-over";
 import { openOrFocusHistoryTab } from "../open-history-tab";
 import { beginAgentOpen, finishAgentOpen } from "../open-trace";
@@ -35,6 +36,14 @@ import {
     sharedFolderOverlaps,
     type SharedFolderAsk,
 } from "../shared-folder-ask";
+
+/**
+ * The folder a My agents row opens in: its saved one, else srv's default. A row with none was only ever opened by
+ * agents (`agent.open`), there, and would otherwise start in a new, empty folder.
+ */
+function reattachFolder(row: RecentSessionRow, def: AgentDefinition): string {
+    return row.working_directory?.trim() || `~/.agentmux/agents/${pathSlug(def.name)}`;
+}
 
 /**
  * What a launch leaves in the picker: why it aborted (identity M4b-3: its row could not be recorded), and a launch held
@@ -174,7 +183,7 @@ export function createPickerLaunch(
                 ),
                 bundleId: row.memory_id,
                 continueOfInstanceId: row.instance_id,
-                workDirOverride: row.working_directory,
+                workDirOverride: reattachFolder(row, def),
                 // Carry the CLI-emitted session id forward so the new
                 // block's spawn sees `--resume <sid>` on the FIRST
                 // turn — otherwise the CLI starts a fresh session

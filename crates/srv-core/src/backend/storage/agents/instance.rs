@@ -784,20 +784,25 @@ impl Store {
     /// `instance_name`, `github_context`, `user_hidden`). Identity M4b-4 (spec
     /// §6.5.8), for `agent.open`, which has no such record. Returns false for
     /// a template or a missing row.
+    ///
+    /// `folder` is where the agent runs: saved when the row names none, so
+    /// every later open, by any way and under any name, finds its files there.
     pub fn instance_record_launch(
         &self,
         id: &str,
         block_id: &str,
         started_at: i64,
+        folder: &str,
     ) -> Result<bool, StoreError> {
         let rows = {
             let conn = self.conn.lock().unwrap();
             let now_ms = Self::monotonic_updated_at(&conn, 0);
             conn.execute(
                 "UPDATE db_agents
-                 SET last_block_id = ?2, status = 'running', started_at = ?3, ended_at = 0, updated_at = ?4
+                 SET last_block_id = ?2, status = 'running', started_at = ?3, ended_at = 0, updated_at = ?4,
+                     working_directory = CASE WHEN TRIM(working_directory) = '' THEN ?5 ELSE working_directory END
                  WHERE id = ?1 AND is_template = 0",
-                params![id, block_id, started_at, now_ms],
+                params![id, block_id, started_at, now_ms, folder],
             )?
         };
         if rows == 0 {
