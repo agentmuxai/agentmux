@@ -41,6 +41,22 @@ pub(crate) struct Outgoing<'r> {
     pub priority_signed: bool,
     /// The text the WAN signature covers when it is not the request's message: the Jekt v2 envelope.
     pub signed_text: Option<String>,
+    /// The install the envelope's body is sealed to, when it is: a receipt for this copy comes from there.
+    pub sealed_to: Option<String>,
+}
+
+impl Outgoing<'_> {
+    /// Notes, as this copy leaves for the relay, where a receipt for it may come from: the install it is sealed to, else whichever
+    /// install the relay reaches. Not called for a copy that is not sent; nothing for a message that goes as written.
+    pub(crate) fn note_leaving(&self, msgid: &str) {
+        if self.signed_text.is_none() {
+            return;
+        }
+        match self.sealed_to.as_deref() {
+            Some(install) => crate::backend::jekt_receipts::note_install(msgid, install),
+            None => crate::backend::jekt_receipts::note_route_without_install(msgid),
+        }
+    }
 }
 
 /// What a message needs to be sent as an envelope: the key it is signed with, and the time it is made.
@@ -71,15 +87,7 @@ fn envelope_text(req: &InjectionRequest, (signer, now, msgid): EnvelopeSend<'_>,
         terms: jekt_v2::Terms { quote: quote.as_ref(), chain: chain.as_ref(), ..terms },
         in_reply_to: req.in_reply_to.as_deref(),
     };
-    let wire = jekt_v2::wrap_sealed(&out, &signer.seed, seal_to);
-    // Its receipt comes from the install it is sealed to, when the lease gave a key; otherwise from whichever install the relay reaches.
-    if wire.is_some() {
-        match seal_to {
-            Some(to) => crate::backend::jekt_receipts::note_install(msgid, &to.instance),
-            None => crate::backend::jekt_receipts::note_route_without_install(msgid),
-        }
-    }
-    Ok(wire)
+    Ok(jekt_v2::wrap_sealed(&out, &signer.seed, seal_to))
 }
 
 /// How `req` goes to the relay, from its target's lease. `Err` is the sentence to tell the sender, when it can't be sent
@@ -123,7 +131,7 @@ where
     F: FnOnce(HeldBy, SealOffer) -> Fut,
     Fut: Future<Output = Result<Recipient, String>>,
 {
-    let local = |priority_signed| Ok(Outgoing { message: Cow::Borrowed(&req.message), priority_signed, signed_text: None });
+    let local = |priority_signed| Ok(Outgoing { message: Cow::Borrowed(&req.message), priority_signed, signed_text: None, sealed_to: None });
     // A message that asks for a sensitive action goes to another machine only as a signed envelope (Jekt 2.2, section 7): never as words.
     let asks_action = jekt_v2::Terms::of(req).action.is_some();
     let not_an_envelope = || format!("{} cannot be sent a signed Jekt v2 envelope now, and a message that asks for a `sensitive_action` goes only as one, never as plain words; nothing was sent", req.target_agent);
@@ -142,7 +150,7 @@ where
                 "{} has no key to seal a message to, so a signed Jekt v2 message would cross the relay unsealed; nothing was sent (jekt:require_sealed is on)",
                 req.target_agent
             )),
-            Some(text) => Ok(Outgoing { message: Cow::Owned(text.clone()), priority_signed, signed_text: Some(text) }),
+            Some(text) => Ok(Outgoing { message: Cow::Owned(text.clone()), priority_signed, signed_text: Some(text), sealed_to: None }),
             None => plain(priority_signed),
         };
     };
@@ -155,14 +163,14 @@ where
     let made = envelope(seal_to.as_ref())?;
     if let Some(text) = made {
         if let Ok(sealed) = body_seal::seal(&text, &to, target) {
-            return Ok(Outgoing { message: Cow::Owned(sealed), priority_signed, signed_text: Some(text) });
+            return Ok(Outgoing { message: Cow::Owned(sealed), priority_signed, signed_text: Some(text), sealed_to: seal_to.map(|to| to.instance) });
         }
     }
     if asks_action {
         return Err(not_an_envelope());
     }
     let message = body_seal::seal(&req.message, &to, target).map(Cow::Owned).map_err(|e| format!("{e}; nothing was sent to {target}"))?;
-    Ok(Outgoing { message, priority_signed, signed_text: None })
+    Ok(Outgoing { message, priority_signed, signed_text: None, sealed_to: None })
 }
 
 #[cfg(test)]
@@ -299,6 +307,23 @@ mod tests {
         let missing = agentmux_common::message_terms::MessageTerms { quote_of: Some((now - 91).to_string()), ..Default::default() };
         let unfounded = InjectionRequest { terms: Some(Box::new(missing)), ..envelope_request("hello") };
         assert!(envelope_of(&send(unfounded).await).get("quote").is_none());
+    }
+
+    #[tokio::test]
+    async fn the_receipt_install_check_lifts_only_for_a_copy_that_leaves_for_the_relay() {
+        let (s, id) = (signer(), "msg-leaves-0001");
+        let request = InjectionRequest { request_id: Some(id.into()), ..req("the plan, as written") };
+        let at = Some((&s, 1_792_000_100, id));
+        let never = |_: HeldBy, _: SealOffer| async { Err::<Recipient, String>("never asked".to_string()) };
+        // Refused here (no key to seal to): nothing is sent, so the check stands.
+        wire_message(&request, &with_v2(None), at, true, never).await.unwrap_err();
+        assert_eq!(crate::backend::jekt_receipts::install_check_lifted(id), Some(false));
+        // Made, and not yet on its way.
+        let out = wire_message(&request, &with_v2(None), at, false, never).await.unwrap();
+        assert_eq!(crate::backend::jekt_receipts::install_check_lifted(id), Some(false));
+        // On its way, to whichever install the relay reaches.
+        out.note_leaving(id);
+        assert_eq!(crate::backend::jekt_receipts::install_check_lifted(id), Some(true));
     }
 
     #[tokio::test]

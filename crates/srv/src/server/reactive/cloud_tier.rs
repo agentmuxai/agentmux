@@ -90,6 +90,7 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
         Ok(carried) => (Some(carried), ""),
         Err(reason) => (None, reason),
     };
+    wire.note_leaving(&msg_id);
     // The origin message id rides as the idempotency key: a submit retried after an ambiguous
     // outcome (or the same message sent again) is answered with the row this submit stored,
     // instead of a second copy — and the key is what joins the two ids afterwards.
