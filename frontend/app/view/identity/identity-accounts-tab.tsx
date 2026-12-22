@@ -26,9 +26,8 @@ import { accountLabel, KIND_LABELS, PROVIDER_LABELS, revokeFailureText, revokesO
 import "./identity-view.scss";
 
 // CLI providers whose config dir holds conversation history that a delete
-// keeps: those with a `history_native_subdir` in
-// crates/srv-core/src/backend/providers.rs (Copilot has none).
-const PROVIDERS_WITH_KEPT_HISTORY = new Set(["claude", "codex", "gemini"]);
+// keeps: those crates/srv-core/src/identity/kept_data.rs keeps something for.
+const PROVIDERS_WITH_KEPT_HISTORY = new Set(["claude", "codex", "gemini", "grok", "pi", "opencode", "hermes", "copilot", "agy", "dsh"]);
 
 const STATUS_DOT: Record<string, string> = {
     valid: "status-dot status-valid",
