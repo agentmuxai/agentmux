@@ -172,6 +172,18 @@ describe("the chat store", () => {
         expect(messagesOf("gen")[0].state).toBe("delivered");
     });
 
+    it("sends a stored message that failed again, naming it by its own id", async () => {
+        // As after a reload, or once a message has waited too long: it comes from srv and carries no client id.
+        const mine = fake.arrive({ conversation: "gen", author: ME, body: "hello", state: "failed" });
+        await loadMessages("gen");
+        const seen: ChatPostRequest[] = [];
+        fake.post = (r) => (seen.push(r), Promise.resolve({ ...mine, state: "sending" as const }));
+        await resendMessage(messagesOf("gen")[0]);
+        expect(seen).toEqual([expect.objectContaining({ conversation: "gen", body: "hello", client_id: mine.id })]);
+        expect(messagesOf("gen")).toHaveLength(1);
+        expect(messagesOf("gen")[0].state).toBe("sending");
+    });
+
     it("does not send an empty or an over-long message", async () => {
         expect(await sendMessage("gen", "   ")).toEqual({ ok: false, refused: "empty" });
         expect(await sendMessage("gen", "x".repeat(8 * 1024 + 1))).toEqual({ ok: false, refused: "too-long" });

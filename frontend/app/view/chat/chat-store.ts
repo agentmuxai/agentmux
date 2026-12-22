@@ -335,30 +335,30 @@ export async function sendMessage(conversation: string, text: string, replyTo?: 
 /** The files of messages that failed to send (not refused), by client id, for the resend. */
 const unsentFiles = new Map<string, ChatAttachmentRef[]>();
 
-/** Sends a failed message again, as the same message in the timeline. */
+/**
+ * Sends a failed message again, as the same message in the timeline. It is named by its own id: a message srv stored
+ * carries no client id (srv answers the sender's own message named this way), and one still local to this pane has its
+ * client id as its id.
+ */
 export async function resendMessage(message: ChatMessage): Promise<void> {
     const c = client();
-    if (!c || !message.client_id) return;
-    const { client_id, conversation, body } = message;
-    setMessages((all) => ({
-        ...all,
-        [conversation]: (all[conversation] ?? []).map((m) => (m.client_id === client_id ? { ...m, state: "sending" as const } : m)),
-    }));
+    if (!c) return;
+    const { id, conversation, body } = message;
+    const mark = (state: "sending" | "failed") =>
+        setMessages((all) => ({ ...all, [conversation]: (all[conversation] ?? []).map((m) => (m.id === id ? { ...m, state } : m)) }));
+    mark("sending");
     try {
-        const files = unsentFiles.get(client_id);
-        const stored = await c.post({ conversation, body, reply_to: message.reply_to, client_id, ...mentionsFor(conversation, body), ...(files ? { attachments: files } : {}) });
-        unsentFiles.delete(client_id);
-        setMessages((all) => ({ ...all, [conversation]: settle(all[conversation] ?? [], stored, client_id) }));
+        const files = unsentFiles.get(id);
+        const stored = await c.post({ conversation, body, reply_to: message.reply_to, client_id: id, ...mentionsFor(conversation, body), ...(files ? { attachments: files } : {}) });
+        unsentFiles.delete(id);
+        setMessages((all) => ({ ...all, [conversation]: settle(all[conversation] ?? [], stored, id) }));
         setFailures((f) => {
-            const { [client_id]: _gone, ...rest } = f;
+            const { [id]: _gone, ...rest } = f;
             return rest;
         });
     } catch (e) {
-        setMessages((all) => ({
-            ...all,
-            [conversation]: (all[conversation] ?? []).map((m) => (m.client_id === client_id ? { ...m, state: "failed" as const } : m)),
-        }));
-        setFailures((f) => ({ ...f, [client_id]: e instanceof Error ? e.message : String(e) }));
+        mark("failed");
+        setFailures((f) => ({ ...f, [id]: e instanceof Error ? e.message : String(e) }));
     }
 }
 
