@@ -220,7 +220,7 @@ impl StreamBlock {
         let s = |k: &str| complete.get(k).and_then(Value::as_str);
         // The complete line is stored masked, so both sides are compared masked, as [`block_is`] does: a withheld value that
         // arrived in pieces is whole in what they built.
-        let masked = |v: &str| super::withhold::text(v).into_owned();
+        let masked = |v: &str| super::withhold::text_while_open(v).into_owned();
         let same = |k: &str, built: &str| s(k).map(masked) == Some(masked(built));
         match self.kind.as_str() {
             // A block that received citations is the complete block only when that one carries the same citations.
