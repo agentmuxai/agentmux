@@ -22,10 +22,10 @@
 
 import { atoms, getApi } from "@/store/global";
 import { sleep } from "@/util/util";
-import { WorkspaceService } from "@/app/store/services";
 import { isSelfRelease } from "./pane-self-release";
 import { paneTearOffOf } from "./pane-tearoff";
 import { tearOffPane } from "./tear-off-pane";
+import { tearOffTabToWindow } from "./tear-off-tab";
 import { getCurrentDragPayload, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
 import { handlePaneTabDragEnd } from "./pane-tab-tearoff";
 import { Logger } from "@/util/logger";
@@ -306,7 +306,7 @@ async function handleCrossWindowDragEnd(
             await performCrossWindowDrop(dragType, dragPayloadForApi, workspace.oid, activeTabId);
             await api.completeCrossDrag(dragId, targetWindow, cursorPoint.x, cursorPoint.y);
         } else if (!targetWindow) {
-            await performTearOff(dragType, dragPayloadForApi, tearOffMembers, workspace.oid, activeTabId, cursorPoint.x, cursorPoint.y, grabOffsetSnapshot, sourceWindow);
+            await performTearOff(dragType, dragPayloadForApi, tearOffMembers, workspace, activeTabId, cursorPoint.x, cursorPoint.y, grabOffsetSnapshot, sourceWindow);
             await api.completeCrossDrag(dragId, null, cursorPoint.x, cursorPoint.y);
             try { await api.releaseDragCapture(); } catch {}
         } else {
@@ -339,7 +339,7 @@ async function performTearOff(
     dragType: "pane" | "tab",
     payload: { blockId?: string; tabId?: string },
     members: string[],
-    sourceWsId: string,
+    source: Workspace,
     sourceTabId: string,
     screenX: number,
     screenY: number,
@@ -347,6 +347,7 @@ async function performTearOff(
     sourceWindowLabel: string | null = null,
 ) {
     const api = getApi();
+    const sourceWsId = source.oid;
     if (dragType === "pane" && payload.blockId) {
         // Phase 2 of SPEC_FLOATING_PANE_TEAROFF_2026_05_11.md (issue #1077): tearing a pane out spawns a floating
         // CHILD window of the source instance, NOT a new full instance (tear-off-pane.ts). Tab tear-off (the
@@ -371,8 +372,7 @@ async function performTearOff(
         // The window's picture, taken before the drag; any wait overlaps
         // TearOffTab. SPEC_TEAROFF_PAINT_LATENCY §4 3.1.
         const snapshotTaken = takeWindowTabSnapshot(payload.tabId);
-        const newWsId = await WorkspaceService.TearOffTab(payload.tabId, sourceWsId);
-        if (newWsId) {
+        await tearOffTabToWindow(payload.tabId, source, async (newWsId) => {
             // Tab anchor: convert grab-offset-in-tab to a screen point
             // so the new window's first tab lands under the cursor at
             // the same offset (no teleport on handoff).
@@ -412,7 +412,7 @@ async function performTearOff(
                 tabAnchorY,
                 await snapshotTaken,
             );
-        }
+        });
     }
 }
 
