@@ -639,13 +639,14 @@ pub(crate) fn agent_unavailable(
 }
 
 /// Whether `req` is a one-step Message job's prompt: like the old cron message action, it is never held, so a
-/// stopped target answers "agent not found" (a missed fire) instead of keeping a copy per schedule slot.
+/// stopped target answers "agent not found" (a missed fire) instead of keeping a copy per schedule slot. A one-step
+/// Message drone a person or agent fired (no job run) still holds as before.
 fn is_one_step_message(state: &AppState, req: &InjectionRequest) -> bool {
     req.source_agent.as_deref() == Some("drone")
-        && req
-            .drone_run
-            .as_ref()
-            .is_some_and(|run| crate::server::drone_handlers::one_step_kind_of(state, &run.drone_id).as_deref() == Some("message"))
+        && req.drone_run.as_ref().is_some_and(|run| {
+            !run.job_run_id.is_empty()
+                && crate::server::drone_handlers::one_step_kind_of(state, &run.drone_id).as_deref() == Some("message")
+        })
 }
 
 /// [`hold_applies`] for a verified message from another machine ([`verified_peer`]): the same
@@ -817,6 +818,39 @@ mod tests {
         assert!(hold_applies_to_peer(&with_files, &resp), "its files are kept in the store first, so it is held with them");
         let no_id = crate::backend::reactive::types::InjectionResponse { request_id: String::new(), ..resp };
         assert!(!hold_applies_to_peer(&lan, &no_id));
+    }
+
+    #[test]
+    fn only_a_job_started_one_step_message_drone_skips_the_hold() {
+        use crate::backend::storage::drone_store::DroneStore;
+        use crate::drone::types::{DroneDefinition, DroneGraph, FlowNode};
+        let mut state = crate::server::tests::test_state();
+        let node = |id: &str, data: serde_json::Value| FlowNode { id: id.into(), position: Default::default(), data, node_type: None };
+        let drone = DroneDefinition {
+            id: "prompt".into(),
+            name: "prompt".into(),
+            graph: DroneGraph {
+                nodes: vec![
+                    node("act", json!({ "kind": "message", "to": "agenty", "body": "hi" })),
+                    node("out", json!({ "kind": "response", "template": "" })),
+                ],
+                edges: vec![],
+            },
+            ..Default::default()
+        };
+        state.id_store.drone_upsert(&drone).unwrap();
+        let req = |job_run_id: &str| InjectionRequest {
+            source_agent: Some("drone".into()),
+            drone_run: Some(Box::new(crate::backend::reactive::types::DroneRun {
+                drone_id: "prompt".into(),
+                run_id: "dr-1".into(),
+                job_run_id: job_run_id.into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        assert!(is_one_step_message(&state, &req("job-run-1")), "a scheduled prompt job's run is not held");
+        assert!(!is_one_step_message(&state, &req("")), "a person or agent firing the same drone still holds");
     }
 
     #[test]
