@@ -50,6 +50,9 @@ import { registerFileDropTarget } from "@/app/drag/file-drop";
 import { notifyDrop } from "@/app/drag/file-drop-actions";
 import { createEditorDropHook, openEmptyScratch } from "./editor-drop";
 import { registerUnsavedEditor, UnsavedQuestion } from "./editor-unsaved";
+import { checkRestored, restoreUnsavedText, unsavedTextKeeper } from "./editor-unsaved-restore";
+import type { UnsavedTextKeeper } from "./editor-unsaved-text";
+import { encodingRead, encodingToWrite, type TabEncoding } from "./editor-encoding";
 import { openPendingFiles, pendingEntryKey } from "./pending-open-files";
 import { detectLanguage } from "./editor-language";
 import { refuseContent } from "./editor-refusal";
@@ -176,14 +179,15 @@ export class EditorViewModel {
     // Content blobs by tabId. Keys removed on TabClosed.
     readonly _contentByTab = new Map<string, string>();
     // Bump-counter signal so contentAtom re-evaluates when we mutate the Map.
-    private _contentVersion = createSignal<number>(0);
+    readonly _contentVersion = createSignal<number>(0);
     // Detected text encoding per tab (SPEC_EDITOR_FILE_ENCODINGS), captured on
     // read so save round-trips the original encoding/bom/line-ending instead of
     // silently rewriting the file as UTF-8.
-    readonly _encodingByTab = new Map<
-        string,
-        { encoding: string; bom: string; lineEnding: string; hadDecodeErrors: boolean }
-    >();
+    readonly _encodingByTab = new Map<string, TabEncoding>();
+    /** Unsaved text, kept across a reload of the page (editor-unsaved-text.ts). */
+    private readonly _unsavedText: UnsavedTextKeeper;
+    /** Tabs a reload left unsaved, until they are first in front and their file is looked at. */
+    private _restored = new Set<string>();
 
     // ── Tree state (per-pane, persisted in block meta) ──────────────────
     private _treeExpanded = createSignal<boolean>(true);
@@ -287,6 +291,7 @@ export class EditorViewModel {
         const blockId = ctx.blockId;
         this.ctx = ctx;
         this.blockId = blockId;
+        this._unsavedText = unsavedTextKeeper(this);
 
         this.meta = ctx.meta;
 
@@ -304,6 +309,7 @@ export class EditorViewModel {
         this._globalHandler = (events: EditorPaneEvent[]) => {
             this._sliceVersion[1]((v) => v + 1);
             this._docTabsSaver.schedule();
+            this._unsavedText.changed();
             // A tab shown for the first time since a restart, or reopened,
             // reads its file now (one being opened is already reading).
             if (events.some((e) => e.type === "TabActivated" || e.type === "TabOpened" || e.type === "TabsRestored")) {
@@ -319,6 +325,8 @@ export class EditorViewModel {
                 }
                 for (const sub of this._eventSubscribers) sub(ev);
             }
+            // Saved or closed: the kept copy goes at once.
+            if (events.some((e) => e.type === "TabSaved" || e.type === "TabClosed")) this._unsavedText.flush();
         };
         _instanceHandlers.add(this._globalHandler);
 
@@ -537,10 +545,19 @@ export class EditorViewModel {
             // Widget default: open a scratch buffer when no file was persisted.
             void this.openScratch();
         }
+        this._restored = restoreUnsavedText(this, this._unsavedText.left());
 
-        // Files dropped onto the pane (SPEC_DRAG_AND_DROP_CONSOLIDATION §5.3).
-        this._disposeFileDrop = registerFileDropTarget(
-            blockId,
+        this._disposeFileDrop = this.acceptDrops();
+
+        // Reuse: pending files are handled by the reactive createEffect
+        // above (covers this initial-mount case too — no separate one-shot
+        // check needed here, and having both would double-open).
+    }
+
+    /** Files dropped onto the pane (SPEC_DRAG_AND_DROP_CONSOLIDATION §5.3). Returns the stop. */
+    private acceptDrops(): () => void {
+        return registerFileDropTarget(
+            this.blockId,
             createEditorDropHook({
                 // A file from this computer isn't on the host an editor there
                 // reads from, and dropped text would become a local scratch.
@@ -559,10 +576,6 @@ export class EditorViewModel {
                 cantOpen: (name) => notifyDrop.cantOpen(name, "editor"),
             }),
         );
-
-        // Reuse: pending files are handled by the reactive createEffect
-        // above (covers this initial-mount case too — no separate one-shot
-        // check needed here, and having both would double-open).
     }
 
     /** Opens the pane's initial `file` the way pane.open asked (following its folder, in a viewer, at a byte or page), once. */
@@ -910,6 +923,7 @@ export class EditorViewModel {
      *  the block, or reopened); a restored one in a protected macOS folder waits (see `gate`). */
     private _ensureActiveLoaded(restoredOnly = false): void {
         const tab = snapshot(this.blockId)?.tabs.find((t) => t.id === snapshot(this.blockId)?.activeTabId);
+        if (tab && this._restored.delete(tab.id)) void checkRestored(this, tab);
         if (!tab || tab.contentLoaded || tab.loadError != null || this.gate.folderOf(tab.id)) return;
         const canonical = canonicalizePath(tab.filePath);
         if (this._loadingPaths.has(canonical)) return;
@@ -933,6 +947,7 @@ export class EditorViewModel {
         const tabId = this.activeIdAtom();
         if (!tabId) return;
         this._contentByTab.set(tabId, content);
+        this._unsavedText.changed();
         // No content-version bump here — CodeMirror is the source of truth
         // for the live buffer; contentAtom doesn't need to re-fire on every
         // keystroke (that would defeat CodeMirror's incremental rendering).
@@ -945,37 +960,9 @@ export class EditorViewModel {
         }
     }
 
-    /** Capture detected encoding metadata from a read result so save can
-     *  round-trip it. Missing fields default to UTF-8 (back-compat). */
-    private _rememberEncoding(
-        tabId: string,
-        result: CommandReadEditorFileResult | undefined | null,
-    ): void {
-        if (!result) return;
-        this._encodingByTab.set(tabId, {
-            encoding: result.encoding ?? "UTF-8",
-            bom: result.bom ?? "none",
-            lineEnding: result.line_ending ?? "lf",
-            hadDecodeErrors: result.had_decode_errors ?? false,
-        });
-    }
-
-    /** True when the file was decoded with U+FFFD replacements (likely the
-     *  wrong encoding). Saving would re-encode the lossy buffer over the
-     *  original bytes, so callers must refuse the write. */
-    private _decodedWithErrors(tabId: string): boolean {
-        return this._encodingByTab.get(tabId)?.hadDecodeErrors ?? false;
-    }
-
-    /** Encoding fields to spread onto a WriteEditorFileCommand so the file
-     *  saves back in its original encoding. Empty (⇒ backend UTF-8 default)
-     *  when the tab's encoding is unknown. */
-    private _encodingFor(
-        tabId: string,
-    ): { encoding?: string; bom?: string; line_ending?: string } {
-        const e = this._encodingByTab.get(tabId);
-        if (!e) return {};
-        return { encoding: e.encoding, bom: e.bom, line_ending: e.lineEnding };
+    /** Capture a read's encoding so save can round-trip it. */
+    private _rememberEncoding(tabId: string, result: CommandReadEditorFileResult | undefined | null): void {
+        if (result) this._encodingByTab.set(tabId, encodingRead(result));
     }
 
     /** `overwrite`: the file changed on disk and the person chose to keep their edits. */
@@ -992,7 +979,7 @@ export class EditorViewModel {
         // overwrite the original bytes (silent data loss), and is the symmetric
         // counterpart to the encode-side lossy-write refusal. Recovery is
         // Reopen-with-Encoding (Phase 3 of SPEC_EDITOR_FILE_ENCODINGS).
-        if (this._decodedWithErrors(tab.id)) {
+        if (this._encodingByTab.get(tab.id)?.hadDecodeErrors) {
             dispatch(this.blockId, {
                 type: "TabContentLoadFailed",
                 tabId: tab.id,
@@ -1010,7 +997,7 @@ export class EditorViewModel {
                 {
                     path: tab.filePath,
                     content,
-                    ...this._encodingFor(tab.id),
+                    ...encodingToWrite(this._encodingByTab.get(tab.id)),
                     ...this.on(tab.id),
                 },
                 this.on(tab.id).connection ? { timeout: 180_000 } : undefined
@@ -1150,7 +1137,7 @@ export class EditorViewModel {
                 await RpcApi.WriteEditorFileCommand(TabRpcClient, {
                     path: tab.filePath,
                     content: liveContent,
-                    ...this._encodingFor(tab.id),
+                    ...encodingToWrite(this._encodingByTab.get(tab.id)),
                 });
             }
             const result = await RpcApi.MoveScratchFileCommand(TabRpcClient, {
@@ -1477,6 +1464,7 @@ export class EditorViewModel {
         this._docTabsSaver.flush();
         this._disposeFileDrop();
         this._disposeUnsaved();
+        this._unsavedText.dispose();
         this._unsubFileChanged();
         this._unsubRenamed();
         this._disposePendingOpenFilesEffect();

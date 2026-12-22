@@ -43,11 +43,22 @@ export class ProtectedFolderGate {
      *  release (macOS only). Resolves whether it is held. */
     async holdIfProtected(tabId: string, filePath: string): Promise<boolean> {
         if (!isMacOS()) return false;
-        const home = await this.homeFolder();
-        const hit = home ? macProtectedFolder(filePath, home) : null;
-        if (!hit || loadConsentedFolders().has(hit.root)) return false;
+        const hit = await this.notLetIn(filePath);
+        if (!hit) return false;
         this.held[1]((m) => ({ ...m, [tabId]: hit }));
         return true;
+    }
+
+    /** The protected folder holding `filePath`, if the person hasn't let AgentMux into it in this release. */
+    private async notLetIn(filePath: string): Promise<MacProtectedFolder | null> {
+        const home = await this.homeFolder();
+        const hit = home ? macProtectedFolder(filePath, home) : null;
+        return hit && !loadConsentedFolders().has(hit.root) ? hit : null;
+    }
+
+    /** Whether reading `filePath` now would raise the system prompt. */
+    async wouldAsk(filePath: string): Promise<boolean> {
+        return isMacOS() && (await this.notLetIn(filePath)) !== null;
     }
 
     /** The person's Open: remember the folder and let the tab be read. */

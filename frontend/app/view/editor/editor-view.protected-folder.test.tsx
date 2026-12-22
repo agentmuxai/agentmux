@@ -127,6 +127,18 @@ describe("a restored tab in a folder macOS asks about", () => {
         expect(v.container.querySelector(".editor-protected-notice")).toBeNull();
     });
 
+    it("shows the unsaved text a reload left there, and still reads nothing", async () => {
+        const path = "/Users/u/Documents/proj/a.ts";
+        const text = "typed before the reload\n";
+        sessionStorage.setItem(`agentmux:editor-unsaved:protected${blocks + 1}:${path}`, JSON.stringify({ path, text, hash: "h1" }));
+        const v = restoredPane(path);
+        await settle();
+        expect(v.container.querySelector(".cm-content")?.textContent).toContain("typed before the reload");
+        expect(v.model.dirtyAtom()).toBe(true);
+        expect(v.container.querySelector(".editor-protected-notice")).toBeNull();
+        expect(h.reads).toEqual([]);
+    });
+
     it("is never revealed in the tree by listing the folder, whichever of the roots and the gate arrives first", async () => {
         const v = restoredPane("/Users/u/Documents/proj/a.ts");
         await settle();

@@ -5,9 +5,11 @@
  * Unsaved Editor text is never lost without a question. Every Editor registers what it holds unsaved, and the closes that
  * would lose it (a pane, a tab of a pane, a window tab, the window) ask those Editors first, each with a panel inside its
  * own pane (editor-unsaved-panel.tsx), never a window modal. The close goes ahead only when each one says "discard".
+ * A pane not shown since a reload has no Editor yet, only its kept text (editor-unsaved-text.ts): showing it builds one.
  */
 
 import { createSignal, type Accessor } from "solid-js";
+import { blocksWithUnsavedText } from "./editor-unsaved-text";
 
 /** One Editor's question before a close that would lose its unsaved text. */
 export class UnsavedQuestion {
@@ -38,6 +40,8 @@ export interface UnsavedEditor {
 }
 
 const editors = new Map<string, UnsavedEditor>();
+/** How long a pane that was just shown has to build its Editor. */
+const SHOWN_WITHIN_MS = 5000;
 
 /** Returns the unregister; an Editor that goes while being asked keeps the close from happening. */
 export function registerUnsavedEditor(blockId: string, editor: UnsavedEditor): () => void {
@@ -51,7 +55,15 @@ export function registerUnsavedEditor(blockId: string, editor: UnsavedEditor): (
 
 /** The blocks with unsaved text among `blockIds`, or among all the Editors in this window. */
 export function unsavedBlocks(blockIds?: readonly string[]): string[] {
-    return (blockIds ?? [...editors.keys()]).filter((id) => (editors.get(id)?.names().length ?? 0) > 0);
+    const kept = blocksWithUnsavedText();
+    const all = blockIds ?? [...new Set([...editors.keys(), ...kept])];
+    return all.filter((id) => (editors.has(id) ? editors.get(id)!.names().length > 0 : kept.includes(id)));
+}
+
+/** The Editor of a pane that was just shown, once it is built; undefined when none comes (the pane is gone). */
+async function editorShown(blockId: string): Promise<UnsavedEditor | undefined> {
+    for (let waited = 0; !editors.has(blockId) && waited < SHOWN_WITHIN_MS; waited += 50) await new Promise((r) => setTimeout(r, 50));
+    return editors.get(blockId);
 }
 
 /**
@@ -60,9 +72,9 @@ export function unsavedBlocks(blockIds?: readonly string[]): string[] {
  */
 export async function confirmClosingUnsaved(blockIds: readonly string[], reveal: (blockId: string) => Promise<unknown>): Promise<boolean> {
     for (const blockId of unsavedBlocks(blockIds)) {
-        const editor = editors.get(blockId);
-        if (!editor) continue;
         await reveal(blockId);
+        const editor = editors.get(blockId) ?? (await editorShown(blockId));
+        if (!editor) continue;
         if (!(await editor.question.ask(editor.names()))) return false;
     }
     return true;

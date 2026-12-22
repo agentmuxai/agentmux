@@ -1,0 +1,152 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Unsaved Editor text, kept across a reload of the page the way a composer draft is (agent/reload-persistence.ts): in
+ * sessionStorage, which survives a reload of the same window and nothing else, never on disk. The text may hold a secret,
+ * so it is dropped as soon as its tab is saved, discarded or closed. It is stored on a pause in the typing and, whatever is
+ * pending, on `pagehide`, which a reload fires.
+ */
+
+import { isHostApp } from "@/app/init/host-detect";
+import type { TabEncoding } from "./editor-encoding";
+
+const PREFIX = "agentmux:editor-unsaved:";
+const WRITE_DELAY_MS = 500;
+/** The storage is small and shared with the composer drafts: a longer text is not kept, and the page asks before it goes. */
+const MAX_CHARS = 2_000_000;
+
+/** One tab's unsaved text and what a later save of it needs. */
+export interface UnsavedText {
+    path: string;
+    text: string;
+    /** The hash of the file's content the text was started from ("" for a new one): how a change on disk is told. */
+    hash: string;
+    encoding?: TabEncoding;
+}
+
+function storage(): Storage | null {
+    try {
+        return sessionStorage;
+    } catch {
+        return null;
+    }
+}
+
+const keyOf = (blockId: string, path: string): string => `${PREFIX}${blockId}:${path}`;
+
+const keysUnder = (prefix: string): string[] => Object.keys(storage() ?? {}).filter((key) => key.startsWith(prefix));
+
+function write(blockId: string, kept: UnsavedText): boolean {
+    if (kept.text.length > MAX_CHARS) return false;
+    try {
+        storage()?.setItem(keyOf(blockId, kept.path), JSON.stringify(kept));
+        return storage() !== null;
+    } catch {
+        return false; // full
+    }
+}
+
+/** What is kept for a pane. */
+export function unsavedTextOf(blockId: string): UnsavedText[] {
+    return keysUnder(keyOf(blockId, "")).flatMap((key) => {
+        try {
+            const kept = JSON.parse(storage()?.getItem(key) ?? "null") as UnsavedText | null;
+            return typeof kept?.path === "string" && typeof kept.text === "string" ? [kept] : [];
+        } catch {
+            return [];
+        }
+    });
+}
+
+/** The panes with kept text, also those not shown since the reload. */
+export function blocksWithUnsavedText(): string[] {
+    return [...new Set(keysUnder(PREFIX).map((key) => key.slice(PREFIX.length).split(":", 1)[0]))];
+}
+
+/** Forget what is kept for one pane, or for all of them (a page about to be another window). */
+export function dropUnsavedText(blockId?: string): void {
+    for (const key of keysUnder(blockId === undefined ? PREFIX : keyOf(blockId, ""))) storage()?.removeItem(key);
+}
+
+/** Each pane's keeper: one built later for the same pane takes over from the one before it. */
+const keepers = new Map<string, UnsavedTextKeeper>();
+
+/** Keeps one pane's unsaved text stored as `unsaved` says it is. */
+export class UnsavedTextKeeper {
+    private readonly stored: Map<string, UnsavedText>;
+    private timer: ReturnType<typeof setTimeout> | undefined;
+    private lastChange = 0;
+
+    constructor(
+        private readonly blockId: string,
+        private readonly unsaved: () => UnsavedText[]
+    ) {
+        this.stored = new Map(unsavedTextOf(blockId).map((kept) => [kept.path, kept]));
+        keepers.set(blockId, this);
+    }
+
+    /** What a reload left here. */
+    left(): UnsavedText[] {
+        return [...this.stored.values()];
+    }
+
+    /** The text or the tabs changed: stored once the typing pauses. A key costs a clock read, not a timer. */
+    changed(): void {
+        this.lastChange = performance.now();
+        this.timer ??= setTimeout(this.onPause, WRITE_DELAY_MS);
+    }
+
+    private readonly onPause = (): void => {
+        this.timer = undefined;
+        const wait = this.lastChange + WRITE_DELAY_MS - performance.now();
+        if (wait > 0) this.timer = setTimeout(this.onPause, wait);
+        else this.flush();
+    };
+
+    /** Store what is unsaved now and drop the rest. False when a text could not be stored. */
+    flush(): boolean {
+        clearTimeout(this.timer);
+        this.timer = undefined;
+        if (keepers.get(this.blockId) !== this) return true;
+        const now = this.unsaved();
+        for (const path of [...this.stored.keys()].filter((p) => !now.some((kept) => kept.path === p))) {
+            storage()?.removeItem(keyOf(this.blockId, path));
+            this.stored.delete(path);
+        }
+        let all = true;
+        for (const kept of now) {
+            const had = this.stored.get(kept.path);
+            if (had?.text === kept.text && had.hash === kept.hash && had.encoding === kept.encoding) continue;
+            if (write(this.blockId, kept)) this.stored.set(kept.path, kept);
+            else all = false;
+        }
+        return all;
+    }
+
+    /** The pane is gone, and its text with it. */
+    dispose(): void {
+        clearTimeout(this.timer);
+        if (keepers.get(this.blockId) !== this) return;
+        keepers.delete(this.blockId);
+        dropUnsavedText(this.blockId);
+    }
+}
+
+/** Store everything now. False when a text could not be stored. */
+function flushAll(): boolean {
+    return [...keepers.values()].map((keeper) => keeper.flush()).every(Boolean);
+}
+
+if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", () => void flushAll());
+    // Text that can't be kept: the browser asks before the page goes. The desktop app's window asks in its own way.
+    window.addEventListener("beforeunload", (e) => {
+        if (!flushAll() && !isHostApp()) e.preventDefault();
+    });
+}
+
+/** Test hook: forget the page's own copies, as a reload does. */
+export function resetUnsavedTextForTests(): void {
+    keepers.clear();
+}
