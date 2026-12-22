@@ -365,8 +365,7 @@ fn other_plan_imports(data_dir: &Path, plan_id: &str) -> HashSet<(String, String
         if other == plan_id || !plan::valid_plan_id(&other) {
             continue;
         }
-        let Ok(book) = crate::backend::move_in::ingest::read_checkpoint(data_dir, &other) else { continue };
-        for item in book.entries {
+        for item in crate::backend::move_in::ingest::written(data_dir, &other) {
             referenced.insert((item.zone, item.name));
         }
     }
