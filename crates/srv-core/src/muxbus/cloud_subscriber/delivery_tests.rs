@@ -449,15 +449,18 @@ async fn a_claim_that_did_not_succeed_delivers_and_releases_nothing() {
     let (handler, typed) = live_pane(&agent);
     let one = || rows(serde_json::json!([{ "id": "inj-1", "message": "hello" }]));
     let not_json = ("POST /reactive/ack".to_string(), 200, serde_json::json!("not an ack"));
-    for answer in [
-        ("POST /reactive/ack".to_string(), 500, serde_json::json!({})),
-        ("POST /reactive/ack".to_string(), 409, serde_json::json!({ "error": "not_holder" })),
-        not_json,
+    // A 200 nobody can read may be a claim whose answer was lost, so it is asked once more; a refusal is not.
+    for (answer, asks) in [
+        (("POST /reactive/ack".to_string(), 500, serde_json::json!({})), 1),
+        (("POST /reactive/ack".to_string(), 409, serde_json::json!({ "error": "not_holder" })), 1),
+        (not_json, 2),
     ] {
         let status = answer.1;
         let (base, asked) = relay(vec![answer, released()]).await;
         assert!(matches!(claim(&base, &agent, handler, one(), true).await, AgentSyncOutcome::Ok), "{status}");
-        assert_eq!(lines(&asked), ["POST /reactive/ack"], "{status}: nothing to give back, nothing claimed");
+        assert_eq!(lines(&asked), vec!["POST /reactive/ack"; asks], "{status}: nothing to give back, nothing claimed");
+        let names: std::collections::HashSet<_> = body_of(&asked, "POST /reactive/ack").iter().map(|b| b["attempt"].to_string()).collect();
+        assert_eq!(names.len(), 1, "{status}: asked again as the same claim");
     }
     assert!(typed.lock().unwrap().is_empty());
 }
