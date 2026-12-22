@@ -360,6 +360,16 @@ impl Store {
     }
 
     pub fn vault_delete_bound(&self, id: &str, link_id: Option<&str>) -> Result<bool, StoreError> {
+        self.delete_entry(id, link_id, false)
+    }
+
+    /// [`vault_delete`](Self::vault_delete) for the cleanup of the archive, which is this machine's as the archive was:
+    /// what the sync layer wrote of the entry is forgotten in the same step, so nothing of it is ended for other machines.
+    pub(super) fn vault_delete_cleaned_up(&self, id: &str) -> Result<bool, StoreError> {
+        self.delete_entry(id, None, true)
+    }
+
+    fn delete_entry(&self, id: &str, link_id: Option<&str>, cleaned_up: bool) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
         if let Some(link_id) = link_id {
@@ -380,6 +390,11 @@ impl Store {
         tx.execute("DELETE FROM db_vault_link_aliases WHERE entry_id = ?1", params![id])?;
         tx.execute("DELETE FROM db_vault_link_ids WHERE entry_id = ?1", params![id])?;
         let n = tx.execute("DELETE FROM db_vault_entries WHERE id = ?1", params![id])?;
+        for table in ["db_sync_vault_seen", "db_sync_vault_grants_seen"] {
+            if cleaned_up && super::seal_probe::table_exists(&tx, table)? {
+                tx.execute(&format!("DELETE FROM {table} WHERE entry_id = ?1"), params![id])?;
+            }
+        }
         tx.commit()?;
         Ok(n > 0)
     }
