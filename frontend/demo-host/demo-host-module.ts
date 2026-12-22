@@ -11,6 +11,7 @@ import { buildWebApi } from "@/web-host/web-api";
 import { endpointsFor } from "@/web-host/web-host-module";
 import { DEMO_EXTERNAL_LINK_NOTE, installDemoBanner, showDemoNotice } from "./banner";
 import { installDemoGuards } from "./guards";
+import { installScrollLock } from "./scroll-lock";
 import { registerDemoUnavailableView } from "./unavailable";
 import { installDemoTransport } from "./transport/fake-transport";
 import { startFromQuery } from "./tour";
@@ -36,6 +37,7 @@ export const hostModule: HostModule = {
         const mode = spikeMode();
         const log = installDemoTransport(mode);
         installDemoGuards(log);
+        installScrollLock();
         startFromQuery(log, mode, window.location.search);
     },
     firstPaint() {
