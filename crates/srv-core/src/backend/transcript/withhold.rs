@@ -31,6 +31,8 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 use regex::{NoExpand, Regex, RegexBuilder};
 
+use crate::backend::vault::scrub;
+
 /// What a withheld value is replaced by.
 pub const MARK: &str = "[withheld]";
 
@@ -120,7 +122,7 @@ impl Interim {
     /// Every spelling of every value, longest first.
     fn spelled(&self) -> &[String] {
         self.spelled.get_or_init(|| {
-            let mut needles: Vec<String> = self.values.iter().flat_map(|v| spellings(v)).filter(|f| f.len() >= MIN_LEN).collect();
+            let mut needles: Vec<String> = self.values.iter().flat_map(|v| spellings(v)).collect();
             needles.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
             needles.dedup();
             needles
@@ -129,11 +131,13 @@ impl Interim {
 }
 
 /// Every text that stands for `value`: its ordinary spellings, and each line of a value of several lines (a private key),
-/// since a tool can print it with line numbers or in part. The `BEGIN` and `END` lines of a key say nothing and are left.
+/// since a tool can print it with line numbers or in part. A line is taken from the length the Vault's scrubber takes one
+/// ([`scrub::MIN_LINE`]). The `BEGIN` and `END` lines of a key say nothing and are left.
 fn spellings(value: &str) -> Vec<String> {
-    let mut out = crate::backend::vault::scrub::forms(value);
+    let mut out = scrub::forms(value);
+    out.retain(|f| f.len() >= MIN_LEN);
     if value.lines().nth(1).is_some() {
-        for line in value.lines().map(str::trim).filter(|l| l.len() >= MIN_LEN && !l.starts_with("-----")) {
+        for line in value.lines().map(str::trim).filter(|l| l.len() >= scrub::MIN_LINE && !l.starts_with("-----")) {
             // As it is, and as JSON holds it.
             let quoted = serde_json::Value::String(line.to_string()).to_string();
             out.push(quoted[1..quoted.len() - 1].to_string());
@@ -659,7 +663,7 @@ pub fn release_all(owner: &str) {
 /// is [`Matcher::Closed`]. The larger values are held apart and searched exactly. `None` when nothing is registered.
 fn build(values: &[&str], regex_limit: usize, exact_limit: usize) -> Option<Built> {
     let (large, pooled): (Vec<&str>, Vec<&str>) = values.iter().partition(|v| v.len() > MAX_POOLED_LEN);
-    let mut large_needles: Vec<String> = large.iter().flat_map(|v| spellings(v)).filter(|f| f.len() >= MIN_LEN).collect();
+    let mut large_needles: Vec<String> = large.iter().flat_map(|v| spellings(v)).collect();
     large_needles.sort_by(|a, b| b.len().cmp(&a.len()));
     large_needles.dedup();
     let small = build_pooled(&pooled, regex_limit, exact_limit);
@@ -673,7 +677,7 @@ fn build_pooled(values: &[&str], regex_limit: usize, exact_limit: usize) -> Opti
     let mut needles: Vec<String> = Vec::new();
     for value in values {
         for form in spellings(value) {
-            if form.len() >= MIN_LEN && !needles.contains(&form) {
+            if !needles.contains(&form) {
                 needles.push(form);
             }
         }
@@ -846,6 +850,16 @@ mod tests {
         super::release("lines-test");
         assert_eq!(middle, format!("  2: {}", super::MARK));
         assert_eq!(frame, "-----BEGIN KEY-----");
+    }
+
+    #[test]
+    fn a_line_of_a_value_is_withheld_from_the_length_the_vault_scrubs_one() {
+        super::hold("short-lines-test", "first-line-of-three-7c1\nq7Zk2Lm\nzz9qp", None);
+        let second = super::text(r#"{"content":"got q7Zk2Lm here"}"#).into_owned();
+        let shorter = super::text("got zz9qp here").into_owned();
+        super::release("short-lines-test");
+        assert_eq!(second, format!(r#"{{"content":"got {} here"}}"#, super::MARK));
+        assert_eq!(shorter, "got zz9qp here");
     }
 
     use super::*;
