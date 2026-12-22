@@ -92,11 +92,14 @@ pub(crate) const SHARE_AGENT: &str = "agent";
 pub(crate) fn shared_with(state: &AppState, pairing: &Pairing, target: &str) -> bool {
     let Some(wan) = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global) else { return false };
     let mut names = vec![target.trim().to_string()];
+    let mut uids = Vec::new();
     if let Ok(defs) = state.mstore.agent_defs_for_target(target) {
         for d in defs {
             names.push(d.slug);
             names.push(d.name);
+            uids.push(d.id);
         }
     }
-    names.iter().any(|n| wan.lan_share_has(&pairing.person_id, SHARE_AGENT, n).unwrap_or(false))
+    // A share that records a uid is that agent's alone: a later agent of the same name is not shared.
+    names.iter().any(|n| wan.lan_share_uid(&pairing.person_id, SHARE_AGENT, n).ok().flatten().is_some_and(|uid| uid.is_empty() || uids.contains(&uid)))
 }

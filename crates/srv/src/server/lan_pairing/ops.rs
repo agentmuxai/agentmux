@@ -133,7 +133,9 @@ pub(crate) async fn share(state: &AppState, me: &Me, install_id: &str, names: &[
     }
     let agents = shareable(state, names);
     let shared: Vec<String> = agents.iter().map(|a| a.name.clone()).collect();
-    wan.lan_shares_set(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &shared, now()).map_err(|e| e.to_string())?;
+    let with_uids: Vec<(String, String)> =
+        shared.iter().map(|n| (n.clone(), crate::server::browser_row_file::uid_of(state, n).unwrap_or_default())).collect();
+    wan.lan_shares_set_with_uids(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &with_uids, now()).map_err(|e| e.to_string())?;
     announce_with(state, me, install_id, agents).await;
     publish(state, install_id, &pairing.person_id, "shared", "the agents shared changed");
     Ok(shared)

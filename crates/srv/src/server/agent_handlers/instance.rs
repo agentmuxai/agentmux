@@ -215,7 +215,8 @@ pub(crate) async fn delete_agent_instance(
     // Read the row first so block teardown only runs for a local instance, and so we can emit a scoped event after.
     let instance = state.mstore.instance_get(&cmd.id).map_err(|e| format!("deleteagentinstance: {e}"))?;
     let definition_id = instance.as_ref().map(|i| i.definition_id.clone());
-    let slug = state.mstore.agent_def_get(&cmd.id).ok().flatten().map(|d| d.slug).unwrap_or_default();
+    let def = state.mstore.agent_def_get(&cmd.id).ok().flatten();
+    let slug = def.as_ref().map(|d| d.slug.clone()).unwrap_or_default();
     if instance.is_some() {
         // Close every block of it (a visible pane or a parked block) and drop its registrations.
         crate::sagas::park_agents::delete_blocks_of_agent(state, &cmd.id).await?;
@@ -240,6 +241,10 @@ pub(crate) async fn delete_agent_instance(
     // is a no-op for an id with no rows, so there is nothing to
     // gate on.
     super::purge_identity_store_rows(&state.identity_store, &state.id_store, &cmd.id, "deleteagentinstance");
+    // Only when the definition itself is gone: deleting one instance of an agent keeps what was chosen for it.
+    if let Some(d) = def.filter(|_| state.mstore.agent_def_get(&cmd.id).ok().flatten().is_none()) {
+        super::forget_permissions_of(state, &cmd.id, &d.slug, &d.name);
+    }
     if let Some(def_id) = definition_id.filter(|_| deleted) {
         state.broker.publish_event_for::<crate::backend::mps_events::AgentInstancesChanged>(&def_id, &(), vec![], 0);
     }

@@ -205,6 +205,45 @@ impl WanIdentityStore {
         Ok(conn.query_row("SELECT 1 FROM lan_person_shares WHERE person_id = ?1 AND kind = ?2 AND item = ?3 COLLATE NOCASE", params![person_id, kind, item.trim()], |_| Ok(())).optional()?.is_some())
     }
 
+    /// The uid recorded for the shared `item` (empty when none was), or `None` when it is not shared with `person_id`.
+    pub fn lan_share_uid(&self, person_id: &str, kind: &str, item: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(conn
+            .query_row(
+                "SELECT agent_uid FROM lan_person_shares WHERE person_id = ?1 AND kind = ?2 AND item = ?3 COLLATE NOCASE",
+                params![person_id, kind, item.trim()],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Replace what I share with `person_id` of one `kind`, whole, recording the uid each item stands for.
+    pub fn lan_shares_set_with_uids(&self, person_id: &str, kind: &str, items: &[(String, String)], now: i64) -> Result<(), StoreError> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute("DELETE FROM lan_person_shares WHERE person_id = ?1 AND kind = ?2", params![person_id, kind])?;
+        for (item, uid) in items {
+            tx.execute(
+                "INSERT OR IGNORE INTO lan_person_shares (person_id, kind, item, shared_at, agent_uid) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![person_id, kind, item.trim(), now, uid],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// An agent is gone: every share of it goes, with every person. A share that records no uid goes by any of `names`.
+    pub fn lan_shares_forget_agent(&self, kind: &str, uid: &str, names: &[&str]) -> Result<usize, StoreError> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let mut gone = tx.execute("DELETE FROM lan_person_shares WHERE kind = ?1 AND agent_uid = ?2 AND agent_uid <> ''", params![kind, uid])?;
+        for name in names.iter().map(|n| n.trim()).filter(|n| !n.is_empty()) {
+            gone += tx.execute("DELETE FROM lan_person_shares WHERE kind = ?1 AND agent_uid = '' AND item = ?2 COLLATE NOCASE", params![kind, name])?;
+        }
+        tx.commit()?;
+        Ok(gone)
+    }
+
     /// Replace what I share with `person_id` of one `kind`, whole.
     pub fn lan_shares_set(&self, person_id: &str, kind: &str, items: &[String], now: i64) -> Result<(), StoreError> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -351,6 +390,22 @@ impl WanIdentityStore {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         Ok(conn.query_row("SELECT 1 FROM wan_meta WHERE key = ?1", params![format!("lan_legacy:{install_id}")], |_| Ok(())).optional()?.is_some())
     }
+}
+
+/// A file made before shares recorded a uid gains the column.
+pub(super) fn add_share_uid_column(conn: &rusqlite::Connection) -> Result<(), StoreError> {
+    let has = || -> rusqlite::Result<i64> {
+        conn.query_row("SELECT COUNT(*) FROM pragma_table_info('lan_person_shares') WHERE name = 'agent_uid'", [], |r| r.get(0))
+    };
+    if has()? == 0 {
+        if let Err(e) = conn.execute_batch("ALTER TABLE lan_person_shares ADD COLUMN agent_uid TEXT NOT NULL DEFAULT '';") {
+            // Two processes opening at once can both see it missing; the loser's ALTER fails and the column is there.
+            if has()? == 0 {
+                return Err(e.into());
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

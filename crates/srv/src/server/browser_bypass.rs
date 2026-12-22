@@ -209,10 +209,18 @@ pub(crate) fn shorten(state: &AppState, pane: &str, agent: &str, minutes: u64) -
 /// The live grant on `pane` for `agent`, if any. An expired one is dropped
 /// here, without waiting for its timer.
 pub(crate) fn active_for(pane: &str, agent: &str) -> Option<Grant> {
-    let mut t = table();
-    let g = t.grants.get(pane)?.grant.clone();
-    if !g.live() {
-        t.grants.remove(pane);
+    let g = {
+        let mut t = table();
+        let g = t.grants.get(pane)?.grant.clone();
+        if !g.live() {
+            t.grants.remove(pane);
+            return None;
+        }
+        g
+    };
+    // Asked with the table unlocked: the rows have a lock of their own, held while a grant is made from one.
+    if g.standing.as_deref().is_some_and(|row| crate::server::browser_standing::outlived_row(row, &g.origins, &g.powers)) {
+        forget(pane, "its standing grant was revoked or changed");
         return None;
     }
     g.agent.eq_ignore_ascii_case(agent).then_some(g)

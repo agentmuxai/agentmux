@@ -18,13 +18,13 @@
 //! (`app_api/browser_grants.rs`, which checks that), or by answering a
 //! request banner with "Always". No agent route reaches this module.
 
-use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
 use crate::server::browser_bypass as bypass;
 use crate::server::browser_powers::{self, Power};
+use crate::server::browser_row_file::{self as row_file, RowFile};
 use crate::server::AppState;
 
 /// The file the rows are kept in, in the config folder.
@@ -46,40 +46,15 @@ pub(crate) struct Row {
     pub powers: Vec<String>,
     /// Milliseconds since the Unix epoch.
     pub granted_at_ms: i64,
+    /// The uid of the agent the row was made for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<String>,
 }
 
 impl Row {
     /// The powers as the grant module knows them.
     pub(crate) fn powers(&self) -> Vec<Power> {
         browser_powers::parse(Some(&self.powers)).unwrap_or_else(|_| vec![Power::Clicks])
-    }
-}
-
-/// The rows, and where they are kept (None: nowhere, for tests).
-struct Store {
-    path: Option<PathBuf>,
-    rows: Vec<Row>,
-}
-
-impl Store {
-    fn open(path: PathBuf) -> Store {
-        let rows = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice::<Vec<Row>>(&bytes).unwrap_or_else(|e| {
-                // A file nobody can read grants nothing: the person sees an empty list.
-                tracing::warn!(error = %e, "[browser-standing] the standing grants file is unreadable; none are in force");
-                Vec::new()
-            }),
-            Err(_) => Vec::new(),
-        };
-        Store { path: Some(path), rows }
-    }
-
-    /// Make `rows` the rows: written to the file first, and kept in memory only once that worked, so a
-    /// failed write leaves the person's view and the file the same.
-    fn commit(&mut self, rows: Vec<Row>) -> Result<(), String> {
-        write_rows(self.path.as_deref(), &rows)?;
-        self.rows = rows;
-        Ok(())
     }
 }
 
@@ -103,11 +78,14 @@ pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Res
     Ok(())
 }
 
-fn store() -> std::sync::MutexGuard<'static, Store> {
-    static S: OnceLock<Mutex<Store>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(Store::open(crate::backend::base::get_mux_config_dir().join(FILE_NAME))))
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
+fn store() -> std::sync::MutexGuard<'static, RowFile<Row>> {
+    static S: OnceLock<Mutex<RowFile<Row>>> = OnceLock::new();
+    // Tests that go through here keep the rows in memory, never in the real config folder.
+    #[cfg(test)]
+    let open = RowFile::in_memory;
+    #[cfg(not(test))]
+    let open = || RowFile::at(crate::backend::base::get_mux_config_dir().join(FILE_NAME));
+    S.get_or_init(|| Mutex::new(open())).lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// The row of `rows` that lets `agent` work on `url`, if one does. A page with
@@ -151,7 +129,7 @@ fn upsert_in(
     if rows.len() >= MAX_ROWS {
         return Err(format!("there are already {MAX_ROWS} standing grants: revoke some first"));
     }
-    let row = Row { id: uuid::Uuid::new_v4().to_string(), agent, origins, powers, granted_at_ms: now_ms };
+    let row = Row { id: uuid::Uuid::new_v4().to_string(), agent, origins, powers, granted_at_ms: now_ms, uid: None };
     rows.push(row.clone());
     Ok(row)
 }
@@ -195,7 +173,7 @@ pub(crate) fn enable_preset(state: &AppState, preset: &str, agent: &str) -> Resu
 
 /// Every row, oldest first.
 pub(crate) fn list() -> Vec<Row> {
-    store().rows.clone()
+    store().rows()
 }
 
 /// Add a row, or change the powers of the one for this agent and site. The
@@ -203,15 +181,17 @@ pub(crate) fn list() -> Vec<Row> {
 /// pane grants made from it, which are made again from the new row on the
 /// agent's next call.
 pub(crate) fn upsert(state: &AppState, agent: &str, sites: &[String], powers: &[String], wildcard_ok: bool) -> Result<Row, String> {
-    let (row, existed) = {
-        let mut s = store();
-        let mut next = s.rows.clone();
-        let had: Vec<String> = next.iter().map(|r| r.id.clone()).collect();
-        let row = upsert_in(&mut next, agent, sites, powers, wildcard_ok, chrono::Utc::now().timestamp_millis())?;
-        s.commit(next)?;
+    let uid = row_file::uid_of(state, agent.trim());
+    let (row, existed) = store().change(|rows| {
+        let had: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+        let mut row = upsert_in(rows, agent, sites, powers, wildcard_ok, chrono::Utc::now().timestamp_millis())?;
+        row.uid = uid;
+        if let Some(kept) = rows.iter_mut().find(|r| r.id == row.id) {
+            kept.uid = row.uid.clone();
+        }
         let existed = had.contains(&row.id);
-        (row, existed)
-    };
+        Ok((row, existed))
+    })?;
     // A row that already existed may have held grants with other powers.
     if existed {
         bypass::end_standing(state, &row.id, "you changed what it may do");
@@ -226,11 +206,12 @@ pub(crate) fn upsert(state: &AppState, agent: &str, sites: &[String], powers: &[
 /// banner that shows fewer powers than a row has never narrows the row).
 pub(crate) fn add_powers(state: &AppState, agent: &str, sites: &[String], powers: &[String]) -> Result<Row, String> {
     let origins = agentmux_common::allowed_origins::parse_list(sites)?;
+    let uid = row_file::uid_of(state, agent.trim());
     let mut all: Vec<String> = store()
-        .rows
-        .iter()
-        .find(|r| r.agent.eq_ignore_ascii_case(agent.trim()) && r.origins.first() == origins.first())
-        .map(|r| r.powers.clone())
+        .rows()
+        .into_iter()
+        .find(|r| r.agent.eq_ignore_ascii_case(agent.trim()) && r.origins.first() == origins.first() && row_file::same_agent(r.uid.as_deref(), uid.as_deref()))
+        .map(|r| r.powers)
         .unwrap_or_default();
     all.extend(powers.iter().cloned());
     upsert(state, agent, sites, &all, true)
@@ -239,15 +220,11 @@ pub(crate) fn add_powers(state: &AppState, agent: &str, sites: &[String], powers
 /// Change the powers of row `id`.
 pub(crate) fn set_powers(state: &AppState, id: &str, powers: &[String]) -> Result<Row, String> {
     let powers: Vec<String> = browser_powers::names(&browser_powers::parse(Some(powers))?).iter().map(|n| n.to_string()).collect();
-    let row = {
-        let mut s = store();
-        let mut next = s.rows.clone();
-        let row = next.iter_mut().find(|r| r.id == id).ok_or_else(|| "that standing grant is gone".to_string())?;
+    let row = store().change(|rows| {
+        let row = rows.iter_mut().find(|r| r.id == id).ok_or_else(|| "that standing grant is gone".to_string())?;
         row.powers = powers;
-        let row = row.clone();
-        s.commit(next)?;
-        row
-    };
+        Ok(row.clone())
+    })?;
     bypass::end_standing(state, &row.id, "you changed what it may do");
     state.broker.publish_event::<crate::backend::mps_events::BrowserGrantsChanged>(&(), vec![], 0);
     Ok(row)
@@ -258,22 +235,46 @@ pub(crate) fn set_powers(state: &AppState, id: &str, powers: &[String]) -> Resul
 /// there; an error when the file could not be written, in which case the row stays (it would be back
 /// after a restart anyway).
 pub(crate) fn revoke(state: &AppState, id: &str) -> Result<bool, String> {
-    let removed = {
-        let mut s = store();
-        let mut next = s.rows.clone();
-        next.retain(|r| r.id != id);
-        let gone = next.len() != s.rows.len();
-        if gone {
-            s.commit(next)?;
-        }
-        gone
-    };
+    let removed = store().change(|rows| {
+        let before = rows.len();
+        rows.retain(|r| r.id != id);
+        Ok(rows.len() != before)
+    })?;
     if removed {
         bypass::end_standing(state, id, "you revoked it");
         state.broker.publish_event::<crate::backend::mps_events::BrowserGrantsChanged>(&(), vec![], 0);
         tracing::info!(row = %id, "[browser-standing] a standing grant was revoked");
     }
     Ok(removed)
+}
+
+/// The agent `uid`, of the slug `slug`, was deleted: its rows go, and the grants made from them end.
+pub(crate) fn forget_agent(state: &AppState, uid: &str, slug: &str) -> Result<usize, String> {
+    let gone = store().change(|rows| {
+        let its = |r: &Row| r.uid.as_deref() == Some(uid) || (!slug.is_empty() && r.agent.eq_ignore_ascii_case(slug));
+        let gone: Vec<String> = rows.iter().filter(|r| its(r)).map(|r| r.id.clone()).collect();
+        rows.retain(|r| !its(r));
+        Ok(gone)
+    })?;
+    for id in &gone {
+        bypass::end_standing(state, id, "the agent was deleted");
+    }
+    if !gone.is_empty() {
+        state.broker.publish_event::<crate::backend::mps_events::BrowserGrantsChanged>(&(), vec![], 0);
+    }
+    Ok(gone.len())
+}
+
+/// Whether no row is as a grant made from row `id` found it.
+fn row_changed(rows: &[Row], id: &str, origins: &[String], powers: &[Power]) -> bool {
+    !rows.iter().any(|r| r.id == id && r.origins == origins && r.powers() == powers)
+}
+
+/// Whether a grant made from row `id` has outlived it: another running copy removed or changed the row. This
+/// copy's own changes end their grants as they are made.
+pub(crate) fn outlived_row(id: &str, origins: &[String], powers: &[Power]) -> bool {
+    let s = store();
+    s.shared() && row_changed(&s.rows(), id, origins, powers)
 }
 
 /// Panes whose standing grant the person ended with Stop. A standing row
@@ -313,7 +314,7 @@ pub(crate) fn stop_by_agent(state: &AppState, pane: &str, agent: &str) -> (bool,
 }
 
 fn has_row_for(agent: &str) -> bool {
-    store().rows.iter().any(|r| r.agent.eq_ignore_ascii_case(agent))
+    store().rows().iter().any(|r| r.agent.eq_ignore_ascii_case(agent))
 }
 
 /// The person turned auto-approve on again, or answered the agent's request:
@@ -333,19 +334,19 @@ pub(crate) fn activate_at(state: &AppState, pane: &str, agent: &str, url: &str) 
     if stopped().contains(pane) {
         return None;
     }
+    let uid = row_file::uid_of(state, agent);
     // The grant is made with the store locked: a revoke that lands after the
     // row was read waits here, then ends the grant it finds.
     let s = store();
-    let row = find(&s.rows, agent, url)?;
+    let rows: Vec<Row> = s.rows().into_iter().filter(|r| row_file::same_agent(r.uid.as_deref(), uid.as_deref())).collect();
+    let row = find(&rows, agent, url)?;
     Some(bypass::grant_standing(state, pane, agent, row.origins.clone(), row.powers(), &row.id))
 }
 
 /// A row for `agent` on `site` in the in-memory store (nowhere on disk), for other modules' tests.
 #[cfg(test)]
 pub(crate) fn tests_row(agent: &str, site: &str) -> String {
-    let mut s = store();
-    s.path = None;
-    upsert_in(&mut s.rows, agent, &[site.to_string()], &["terminal".to_string()], false, 1).unwrap().id
+    store().change(|rows| upsert_in(rows, agent, &[site.to_string()], &["terminal".to_string()], false, 1)).unwrap().id
 }
 
 #[cfg(test)]
@@ -439,47 +440,66 @@ mod tests {
     }
 
     #[test]
-    fn a_row_the_file_could_not_record_is_not_kept() {
+    fn a_change_the_file_could_not_record_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         // A folder that cannot be made: its parent is a file.
         let blocker = dir.path().join("blocker");
         std::fs::write(&blocker, b"x").unwrap();
-        let mut s = Store { path: Some(blocker.join(FILE_NAME)), rows: rows() };
-        let kept = s.rows.clone();
-        let err = s.commit(Vec::new()).unwrap_err();
+        let mut s: RowFile<Row> = RowFile::at(blocker.join(FILE_NAME));
+        let err = s.change(|r| { r.extend(rows()); Ok(()) }).unwrap_err();
         assert!(err.contains("couldn't save") && err.contains("nothing was changed"), "{err}");
-        assert_eq!(s.rows, kept, "the revoke that could not be written did not happen in memory either");
+        assert!(s.rows().is_empty());
     }
 
     #[test]
     fn rows_survive_a_restart_and_an_unreadable_file_grants_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
-        let mut s = Store { path: Some(path.clone()), rows: Vec::new() };
-        s.commit(rows()).unwrap();
-        let reopened = Store::open(path.clone());
-        assert_eq!(reopened.rows, s.rows);
-        s.rows.clear();
+        let mut s: RowFile<Row> = RowFile::at(path.clone());
+        s.change(|r| { r.extend(rows()); Ok(()) }).unwrap();
+        assert_eq!(RowFile::<Row>::at(path.clone()).rows(), s.rows());
         std::fs::write(&path, b"{ not json").unwrap();
-        assert!(Store::open(path).rows.is_empty());
+        assert!(s.rows().is_empty());
+    }
+
+    #[test]
+    fn a_revoked_row_stays_revoked_when_two_copies_share_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let mut first: RowFile<Row> = RowFile::at(path.clone());
+        let mut second: RowFile<Row> = RowFile::at(path.clone());
+        let add = |agent: &'static str| move |r: &mut Vec<Row>| upsert_in(r, agent, &sites(&["a.example.com"]), &[], false, 1);
+        let revoked = first.change(add("naki-2")).unwrap();
+        assert_eq!(second.rows().len(), 1);
+        first.change(|r| { r.retain(|row| row.id != revoked.id); Ok(()) }).unwrap();
+        assert!(second.rows().is_empty(), "the other copy stops using it");
+        second.change(add("posa")).unwrap();
+        let agents: Vec<String> = RowFile::<Row>::at(path).rows().into_iter().map(|r| r.agent).collect();
+        assert_eq!(agents, ["posa"], "and does not write it back");
+    }
+
+    #[test]
+    fn a_grant_has_outlived_a_row_that_was_removed_or_changed() {
+        let r = rows();
+        let (id, origins, powers) = (r[0].id.clone(), r[0].origins.clone(), r[0].powers());
+        assert!(!row_changed(&r, &id, &origins, &powers));
+        assert!(row_changed(&[], &id, &origins, &powers));
+        assert!(row_changed(&r, &id, &origins, &[Power::Clicks]), "its powers are not the grant's");
     }
 
     /// The process-wide store, with no file behind it, holding one row for `agent` on `site`.
     fn row_in_store(agent: &str, site: &str) -> String {
-        let mut s = store();
-        s.path = None;
-        upsert_in(&mut s.rows, agent, &sites(&[site]), &["terminal".to_string()], false, 1).unwrap().id
+        store().change(|r| upsert_in(r, agent, &sites(&[site]), &["terminal".to_string()], false, 1)).unwrap().id
     }
 
     #[tokio::test]
     async fn a_row_that_asks_for_each_line_makes_a_grant_that_asks() {
         let state = crate::server::tests::test_state();
         let (agent, url, pane) = ("ask-row-agent", "https://ask-row.example.com/x", "ask-row-pane");
-        let id = {
-            let mut s = store();
-            s.path = None;
-            upsert_in(&mut s.rows, agent, &sites(&["ask-row.example.com"]), &["terminal_ask".to_string()], false, 1).unwrap().id
-        };
+        let id = store()
+            .change(|r| upsert_in(r, agent, &sites(&["ask-row.example.com"]), &["terminal_ask".to_string()], false, 1))
+            .unwrap()
+            .id;
         let g = activate_at(&state, pane, agent, url).unwrap();
         assert!(g.asks_each_line() && g.allows_terminal());
         revoke(&state, &id);
