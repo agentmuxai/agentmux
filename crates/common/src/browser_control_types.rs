@@ -8,6 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::api_types::UiAutomationAuth;
 
+/// What the host answers when a click went to the page and the page has not replied, as when its own "Are you
+/// sure?" is open. srv passes it on as it is: the click must not read as one that wasn't made.
+pub const CLICK_UNANSWERED: &str =
+    "the click was sent, but the page has not answered: check the page (a snapshot) before repeating it";
+
 /// `POST /api/v1/ui/browser/retake` — backs Browser's `retake`: the agent drives again a browser pane it lost to the
 /// person's Take over, once they gave it back. `pane` is required: it names the pane that was lost.
 #[derive(Debug, Clone, Serialize, Deserialize)]
