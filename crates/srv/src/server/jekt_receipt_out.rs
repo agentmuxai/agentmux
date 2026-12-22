@@ -51,6 +51,15 @@ async fn send(state: &AppState, out: InjectionRequest, msg: &str) {
     tracing::debug!(msg, success = answer.get("success").and_then(|v| v.as_bool()), "a delivered receipt was sent");
 }
 
+/// Ask the relay whether the injection `id` that agent `from` sent was picked up (`relay_watch`'s delivery check).
+pub(crate) fn delivered_at_relay(from: String, id: String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<bool>> + Send>> {
+    Box::pin(async move {
+        let state = super::jekt_cold::relay_state()?;
+        let credential = crate::muxbus::relay::relay_token(&from, &state.id_store, &state.http_client).await?;
+        crate::muxbus::relay::injection_delivered(&crate::muxbus::relay::rest_base_url(), &state.http_client, &credential.token, &from, &id).await
+    })
+}
+
 /// Send a receipt the relay's delivery path made (a message that came by the cloud relay), in the background. Nothing is
 /// sent before the relay has been given the server's state.
 pub(super) fn send_relayed(req: InjectionRequest) {

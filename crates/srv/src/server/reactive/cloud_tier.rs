@@ -15,7 +15,7 @@ use super::*;
 pub(in crate::server) async fn try_cloud_relay(state: &AppState, req: &InjectionRequest, caller_uid: &str) -> Option<serde_json::Value> {
     match cloud_relay_verdict(state, req, caller_uid).await {
         CloudVerdict::Accepted(body) => Some(body),
-        CloudVerdict::Limited(_) | CloudVerdict::Refused(_) | CloudVerdict::Skipped => None,
+        CloudVerdict::Limited(_) | CloudVerdict::Refused(_) | CloudVerdict::KeyUsed | CloudVerdict::Skipped => None,
     }
 }
 
@@ -31,6 +31,21 @@ pub(in crate::server) enum CloudVerdict {
     Refused(String),
     /// The tier does not apply, or the relay did not take it for another reason.
     Skipped,
+    /// The relay already holds a message under this one's id, and it says something else: nothing was stored.
+    KeyUsed,
+}
+
+/// Who a relayed message is signed as: its caller, and for a receipt this machine made, which is no agent's send and so has no
+/// caller, the one agent here known by the name it comes from. Words merely shaped like a receipt are signed as nobody.
+fn signing_uid(store: &crate::backend::storage::store::Store, req: &InjectionRequest, caller_uid: &str) -> String {
+    if !caller_uid.is_empty() || !crate::backend::jekt_receipts::made_here(&req.message) {
+        return caller_uid.to_string();
+    }
+    let name = req.source_agent.as_deref().unwrap_or_default().trim().to_lowercase();
+    match store.agent_ids_for_slug_folded(&name) {
+        Ok(ids) if !name.is_empty() && ids.len() == 1 => ids.into_iter().next().unwrap_or_default(),
+        _ => String::new(),
+    }
 }
 
 /// The tier 4 attempt, with the reason for a refusal for a limit kept (`try_cloud_relay` drops it).
@@ -58,6 +73,7 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
     };
 
     let priority = req.priority.as_deref().unwrap_or("normal");
+    let caller_uid = &signing_uid(&state.mstore, req, caller_uid);
     // The message id the WAN signature and a Jekt v2 envelope both name: the caller's, else one made here.
     // Only the id is kept across the awaits below: a copy of the whole request there would make this future, and the stack
     // of everything that awaits it, larger.
@@ -114,6 +130,10 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
         crate::muxbus::relay::RelayOutcome::Limited(plain) => {
             tracing::warn!(target = %req.target_agent, "cloud relay refused for a limit");
             CloudVerdict::Limited(plain)
+        }
+        crate::muxbus::relay::RelayOutcome::KeyUsed => {
+            tracing::info!(target = %req.target_agent, "cloud relay: it already holds a message under this id");
+            CloudVerdict::KeyUsed
         }
         crate::muxbus::relay::RelayOutcome::Failed(e) => {
             tracing::warn!(
@@ -205,8 +225,53 @@ async fn accepted(
     // (muxbus::relay_watch), for the window the relay declared in its answer. The LAN peers go
     // in the answer: the target is on none of them.
     let ttl_ms = delivery_ttl_seconds.filter(|s| *s > 0).map(|s| (s as u64).saturating_mul(1000)).unwrap_or(0);
-    crate::muxbus::relay_watch::watch(state.reactive_handler, source, &req.target_agent, &request_id, Some(msg_id), ttl_ms);
+    // A receipt is not watched: it is taken without a word back, so its sender would be told to send again what it never wrote.
+    if !req.message.starts_with(crate::backend::jekt_receipts::PREFIX) {
+        crate::muxbus::relay_watch::watch(state.reactive_handler, source, &req.target_agent, &request_id, Some(msg_id), ttl_ms);
+    }
     let peers = state.lan_discovery.get_instances().iter().map(crate::backend::lan::peer_words::describe_peer).collect();
     let body = crate::server::name_resolution::with_did_you_mean(state, &req.target_agent, crate::muxbus::relay_watch::queued_answer(request_id.clone(), target_in_account, peers, delivery_ttl_seconds, now_unix_secs().max(0) as u64)).await;
     flow_notes::queued(state, req, &request_id, body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sent(message: &str, source: &str) -> InjectionRequest {
+        InjectionRequest { target_agent: "parlo".into(), source_agent: Some(source.into()), message: message.into(), ..Default::default() }
+    }
+
+    #[tokio::test]
+    async fn a_receipt_is_not_watched() {
+        let state = crate::server::tests::test_state();
+        let line = format!("{}x", crate::backend::jekt_receipts::PREFIX);
+        let req = sent(&line, "receipt-watch-sender");
+        accepted(&state, &req, "receipt-watch-sender", "normal", Some("inj-receipt-watch".into()), None, (false, ""), "msg-receipt-watch", None).await;
+        assert!(crate::muxbus::relay_watch::receipt_of("receipt-watch-sender", "inj-receipt-watch").is_none());
+        let req = sent("hello", "receipt-watch-sender");
+        accepted(&state, &req, "receipt-watch-sender", "normal", Some("inj-word-watch".into()), None, (false, ""), "msg-word-watch", None).await;
+        assert!(crate::muxbus::relay_watch::receipt_of("receipt-watch-sender", "inj-word-watch").is_some());
+    }
+
+    #[test]
+    fn a_receipt_made_here_is_signed_as_the_agent_it_comes_from() {
+        let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
+        store
+            .conn()
+            .lock()
+            .unwrap()
+            .execute_batch("INSERT INTO db_agents (id, name, slug, provider, created_at) VALUES ('uid-camper', 'camper', 'camper', 'claude', 0);")
+            .unwrap();
+        let line = crate::backend::jekt_receipts::make(&[7u8; 32], "msg-signed-1", "hash", crate::backend::jekt_receipts::State::Delivered, None, 1).unwrap();
+        let receipt = sent(&line, "Camper");
+        let uid = signing_uid(&store, &receipt, "");
+        assert_eq!(uid, "uid-camper");
+        assert_eq!(crate::server::actor::wan_signer(&store, &uid, &receipt), Some("Camper"));
+        // Words shaped like a receipt, and any other message with no caller, are signed as nobody.
+        let shaped = format!("{}made up", crate::backend::jekt_receipts::PREFIX);
+        assert_eq!(signing_uid(&store, &sent(&shaped, "camper"), ""), "");
+        assert_eq!(signing_uid(&store, &sent("hello", "camper"), ""), "");
+        assert_eq!(signing_uid(&store, &receipt, "uid-other"), "uid-other", "a caller of its own is kept");
+    }
 }

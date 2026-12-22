@@ -243,6 +243,8 @@ pub fn wan_sign_at_origin(
 /// reaching this function at all already means tier 4 exists here.
 #[derive(Debug)]
 pub enum RelayOutcome {
+    /// The relay already holds a message under this idempotency key, and it says something else: nothing was stored.
+    KeyUsed,
     /// The cloud accepted and persisted the injection. **Queued, not
     /// delivered** — see the module doc.
     Queued {
@@ -438,10 +440,39 @@ pub async fn relay_inject_keyed(
     // 402 is the free-tier quota wall, 503 a pause of free capacity and 429 a pace limit: conditions to act on, not bugs.
     // The cloud's own sentence reaches the sender with what to do about it (`cloud_limits`), not the raw body.
     let detail = resp.text().await.unwrap_or_default();
+    if status.as_u16() == 409 && detail.contains("idempotency_key was already used") {
+        return RelayOutcome::KeyUsed;
+    }
     if let Some(plain) = super::cloud_limits::plain_refusal(status.as_u16(), &detail) {
         return RelayOutcome::Limited(plain);
     }
     RelayOutcome::Failed(format!("cloud relay rejected: HTTP {status} — {detail}"))
+}
+
+/// Whether the relay says the injection `injection_id` that `source_agent` sent was picked up. `None` when it can't be asked.
+pub async fn injection_delivered(base_url: &str, http: &reqwest::Client, token: &str, source_agent: &str, injection_id: &str) -> Option<bool> {
+    if injection_id.is_empty() || !injection_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return None;
+    }
+    let url = format!("{}/reactive/status/{injection_id}", base_url.trim_end_matches('/'));
+    let resp = http
+        .get(&url)
+        .header("Authorization", format!("Bearer {token}"))
+        .header("X-Agent-ID", source_agent)
+        .header("User-Agent", USER_AGENT)
+        .timeout(std::time::Duration::from_secs(RELAY_TIMEOUT_SECS))
+        .send()
+        .await
+        .ok()?;
+    // Not there any more: nothing says it was picked up.
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Some(false);
+    }
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: serde_json::Value = resp.json().await.ok()?;
+    Some(body.get("status").and_then(|v| v.as_str())? == "delivered")
 }
 
 /// Resolve the credential to relay as, preferring one bound to this specific
@@ -577,6 +608,16 @@ mod tests {
                 .await;
         });
         (format!("http://{addr}"), seen, token.drop_guard())
+    }
+
+    #[tokio::test]
+    async fn a_key_the_relay_already_holds_is_told_apart_from_other_refusals() {
+        let (url, _seen, _g) = stub_relay(axum::http::StatusCode::CONFLICT, r#"{"error":"idempotency_key was already used for a different message"}"#).await;
+        let out = relay_inject(&url, &reqwest::Client::new(), "tok", "agent2", "clare", "hello", "normal", None, None, None, None).await;
+        assert!(matches!(out, RelayOutcome::KeyUsed), "got {out:?}");
+        let (url, _seen, _g) = stub_relay(axum::http::StatusCode::CONFLICT, r#"{"error":"something else"}"#).await;
+        let out = relay_inject(&url, &reqwest::Client::new(), "tok", "agent2", "clare", "hello", "normal", None, None, None, None).await;
+        assert!(matches!(out, RelayOutcome::Failed(_)), "got {out:?}");
     }
 
     #[tokio::test]

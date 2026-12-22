@@ -143,7 +143,22 @@ pub fn make(seed: &[u8; 32], msg: &str, env: &str, state: State, refusal: Option
     let key = ed25519_dalek::SigningKey::from_bytes(seed);
     let by = jekt_core::keys::instance_id(&key.verifying_key().to_bytes());
     let signed = receipt::sign(&receipt::Receipt::new(msg, env, state, refusal, at, &by), &key).ok()?;
-    Some(format!("{PREFIX}{}", serde_json::to_string(&signed.to_value()).ok()?))
+    let line = format!("{PREFIX}{}", serde_json::to_string(&signed.to_value()).ok()?);
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    if made.len() >= MADE_CAP {
+        made.pop_front();
+    }
+    made.push_back(line.clone());
+    Some(line)
+}
+
+/// The receipt lines made here of late: what tells a receipt of this machine's own from words shaped like one.
+static MADE: Mutex<std::collections::VecDeque<String>> = Mutex::new(std::collections::VecDeque::new());
+const MADE_CAP: usize = 1024;
+
+/// Whether `line` is a receipt this process made.
+pub fn made_here(line: &str) -> bool {
+    MADE.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|made| made == line)
 }
 
 /// The message that carries a receipt `line` from the agent the message was for (`from`) to the agent that sent it (`to`). It
@@ -517,6 +532,7 @@ pub fn take(text: &str, proof: &Proof<'_>) -> Taken {
     };
     l.kept.insert(msg.to_string(), kept.clone());
     drop(l);
+    crate::muxbus::relay_watch::receipted(msg); // a receipt is word of the message: nothing is left to report about it
     crate::backend::jekt_outbox::changed(msg, agentmux_common::time::now_secs()); // the outbox keeps what the receipt said
     Taken::Kept(kept)
 }

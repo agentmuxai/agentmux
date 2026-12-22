@@ -328,3 +328,16 @@ fn a_message_the_senders_hold_sends_hours_later_is_a_copy_of_the_one_delivered_a
     assert!(resend.message.starts_with("(sent "), "{}", resend.message);
     assert!(super::super::replay::reserve(&mut resend, now).is_redelivery(), "the note is not part of the words");
 }
+
+#[test]
+fn a_copy_the_relay_already_holds_ends_the_row_or_sends_it_anew_and_never_waits_past_its_window() {
+    // It reached its target: by a receipt, or by the relay's word.
+    assert_eq!(after_used_key(true, Some("gave up"), Some(false)), UsedKey::Gone);
+    assert_eq!(after_used_key(false, Some("sent"), Some(true)), UsedKey::Gone);
+    // Its window still runs: it may be picked up yet.
+    assert_eq!(after_used_key(false, Some("sent"), Some(false)), UsedKey::Later);
+    // Its window ran out unpicked: the held one goes under a new id.
+    assert_eq!(after_used_key(false, Some("gave up"), Some(false)), UsedKey::SendAnew);
+    assert_eq!(after_used_key(false, Some("gave up"), None), UsedKey::Later, "the relay could not be asked this time");
+    assert_eq!(after_used_key(false, None, None), UsedKey::SendAnew, "nothing is watched any more");
+}
