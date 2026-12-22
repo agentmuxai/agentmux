@@ -249,7 +249,7 @@ pub struct Host {
 impl Host {
     /// The host this computer paired with as `id`, with its token and key read from the secret store.
     pub async fn connect(peers: &'static Peers, id: &str) -> Result<Self, String> {
-        let peer = peers.computers().into_iter().find(|p| p.id == id).ok_or("That computer is no longer paired.")?;
+        let peer = peers.try_computers()?.into_iter().find(|p| p.id == id).ok_or("That computer is no longer paired.")?;
         // Keychain reads may wait on the OS: off the async workers.
         let (token_name, key_name) = (peer.secret_key(), peer.signing_key_secret());
         let (token, key) = tokio::task::spawn_blocking(move || Ok::<_, String>((peers.tokens().get(&token_name)?, peers.tokens().get(&key_name)?)))
