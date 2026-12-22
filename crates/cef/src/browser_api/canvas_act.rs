@@ -5,7 +5,8 @@
 //! a point of a canvas, or a drag from one point to another, in the canvas's own drawn pixels (as `UI` `screenshot` with
 //! `canvas` shows it). It always asks the person: the first call answers with what is to be done and a picture of the canvas,
 //! which srv marks with the point and puts in the pane's approval card; the call that follows the person's approval makes the
-//! mouse events, if the canvas still is what they were shown. No script runs in the page.
+//! mouse events, if the canvas still is what they were shown: its size, the point, and what it shows round the point (a
+//! canvas that animates elsewhere still works). No script runs in the page.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +29,14 @@ const CARD_SIDE: f64 = 360.0;
 /// A drag moves through this many steps between its two ends, a few milliseconds apart, as a hand does.
 const DRAG_STEPS: u32 = 12;
 const STEP_PAUSE: Duration = Duration::from_millis(15);
+/// The side, in pixels of the card's picture, of the square round each point that is compared, and the cells a side it is
+/// averaged into.
+const AROUND_SIDE: u32 = 32;
+const CELLS: u32 = 8;
+/// A cell whose colour moved by more than this in any channel differs (a capture of an unchanged canvas stays far under).
+const CELL_DIFF: u8 = 40;
+/// This many differing cells, of the square's, is a canvas that clearly shows something else there.
+const CELLS_THAT_DIFFER: usize = 4;
 
 /// Where in the canvas: its own pixels, from its top left.
 #[derive(Debug, Clone, Deserialize)]
@@ -107,14 +116,65 @@ impl Gesture {
     }
 }
 
-/// Is `approved` what `ask` is now, setting aside the picture srv put in it?
+/// Is `approved` what `ask` is now, setting aside the picture srv put in it and the samples ([`shows_something_else`])?
 pub fn same_ask(approved: &Value, ask: &Value) -> bool {
     let mut approved = approved.clone();
     if let Some(o) = approved.as_object_mut() {
         o.remove("image");
         o.remove("fingerprint");
+        o.remove("around");
     }
     approved == *ask
+}
+
+/// What a picture of the canvas (`picture`, base64) shows round each point of `g`: the square's colours, averaged into
+/// `CELLS` x `CELLS`.
+fn around(picture: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<Vec<u8>>, String> {
+    use base64::Engine as _;
+    let unread = |e: String| format!("the picture of the canvas could not be read: {e}");
+    let bytes = base64::engine::general_purpose::STANDARD.decode(picture).map_err(|e| unread(e.to_string()))?;
+    let img = image::load_from_memory(&bytes).map_err(|e| unread(e.to_string()))?.to_rgb8();
+    let (w, h) = img.dimensions();
+    let side = AROUND_SIDE.min(w).min(h);
+    if side == 0 {
+        return Err(unread("it is empty".to_string()));
+    }
+    // Where the square starts on one axis: round the point, kept inside the picture.
+    let start = |at: f64, of: f64, size: u32| (at / of * f64::from(size) - f64::from(side) / 2.0).clamp(0.0, f64::from(size - side)) as u32;
+    Ok(g.points()
+        .into_iter()
+        .map(|(x, y)| {
+            let square = image::imageops::crop_imm(&img, start(x, drawn.0, w), start(y, drawn.1, h), side, side).to_image();
+            image::imageops::resize(&square, CELLS, CELLS, image::imageops::FilterType::Triangle).into_raw()
+        })
+        .collect())
+}
+
+/// Does `now` clearly show something else than the samples in `approved`, the question the person answered? A question
+/// that carries none proves nothing, so it does.
+fn shows_something_else(approved: &Value, now: &[Vec<u8>]) -> bool {
+    let Ok(then) = serde_json::from_value::<Vec<Vec<u8>>>(approved["around"].clone()) else { return true };
+    let differs = |a: &[u8], b: &[u8]| {
+        let moved = |(p, q): &(&[u8], &[u8])| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > CELL_DIFF);
+        a.len() != b.len() || a.chunks_exact(3).zip(b.chunks_exact(3)).filter(moved).count() >= CELLS_THAT_DIFFER
+    };
+    then.len() != now.len() || then.iter().zip(now).any(|(a, b)| differs(a, b))
+}
+
+/// The picture of the canvas the person is shown, and the one it is compared with after their answer: the same capture.
+async fn picture(state: &Arc<AppState>, cdp: &mut CdpSession, backend: i64, req: &ActReq, drawn: (f64, f64), region: (f64, f64, f64, f64)) -> Result<super::types::ScreenshotData, String> {
+    let shown = (region.2, region.3);
+    let (scroll, client) = view(cdp).await?;
+    fits_capture(region, scroll, client.0)?;
+    let shot = ScreenshotReq { block_id: req.block_id.clone(), format: None, quality: None, whole_viewport: None, full_page: None, region: None, canvas: Some(req.ref_.clone()), scale: Some(card_scale(shown)) };
+    let taken = super::page_clip::capture_expecting(state, cdp, &shot, Some(canvas_clip::Expected { drawn, shown })).await?;
+    // The capture lays the page out at its full height for a moment: a canvas that does not come back as it was (it
+    // resizes with the viewport) is not the one the person would approve.
+    let then = canvas_clip::target(cdp, backend, &req.ref_).await?;
+    if then.drawn != drawn || (then.region.width, then.region.height) != shown {
+        return Err("the canvas changed while it was being captured for the person (it resizes with the pane), so nothing was asked: ask again".to_string());
+    }
+    Ok(taken)
 }
 
 /// A point of the canvas (`rect` is its box in the viewport, `drawn` its own size) as a point of the viewport.
@@ -257,22 +317,18 @@ async fn run(state: &Arc<AppState>, cdp: &mut CdpSession, table: &RefTable, back
     let seen = canvas_clip::target(cdp, backend, &req.ref_).await?;
     let shown = (seen.region.width, seen.region.height);
     let label = if facts.label.is_empty() { String::new() } else { format!(" \"{}\"", facts.label.chars().take(60).collect::<String>()) };
-    let ask = g.ask(&label, drawn, shown, &now);
+    let mut ask = g.ask(&label, drawn, shown, &now);
+    let region = (seen.region.x, seen.region.y, shown.0, shown.1);
     if !req.approved {
-        let (scroll, client) = view(cdp).await?;
-        fits_capture((seen.region.x, seen.region.y, shown.0, shown.1), scroll, client.0)?;
-        let shot = ScreenshotReq { block_id: req.block_id.clone(), format: None, quality: None, whole_viewport: None, full_page: None, region: None, canvas: Some(req.ref_.clone()), scale: Some(card_scale(shown)) };
-        let card = super::page_clip::capture_expecting(state, cdp, &shot, Some(canvas_clip::Expected { drawn, shown })).await?;
-        // The capture lays the page out at its full height for a moment: a canvas that does not come back as it was (it
-        // resizes with the viewport) is not the one the person would approve.
-        let then = canvas_clip::target(cdp, backend, &req.ref_).await?;
-        if then.drawn != drawn || (then.region.width, then.region.height) != shown {
-            return Err("the canvas changed while it was being captured for the person (it resizes with the pane), so nothing was asked: ask again".to_string());
-        }
+        let card = picture(state, cdp, backend, req, drawn, region).await?;
+        ask["around"] = json!(around(&card.png_base64, g, drawn)?);
         return Ok((json!({ "needs_approval": ask }), Some(card), None));
     }
-    if !req.approved_as.as_ref().is_some_and(|a| same_ask(a, &ask)) {
-        return Err("the canvas changed while the person was reading the approval, so nothing was done; ask again to show them what it is now".to_string());
+    const CHANGED: &str = "the canvas changed while the person was reading the approval, so nothing was done; ask again to show them what it is now";
+    let approved = req.approved_as.as_ref().filter(|a| same_ask(a, &ask)).ok_or(CHANGED)?;
+    let again = picture(state, cdp, backend, req, drawn, region).await?;
+    if shows_something_else(approved, &around(&again.png_base64, g, drawn)?) {
+        return Err(CHANGED.to_string());
     }
     // A click in a canvas can start a navigation (a link the page draws): watch for one before the mouse events, and read the
     // page once it has loaded, as a click on an element does, not while it is still the old one.
@@ -352,6 +408,32 @@ mod tests {
         assert!(!same_ask(&seen, &moved), "another point is another question");
         let resized = Gesture::Click((1.0, 2.0)).ask("", DRAWN, (600.0, 250.0), "https://a.test/");
         assert!(!same_ask(&seen, &resized), "a canvas shown larger is not the one they saw");
+    }
+
+    /// A 200 x 100 picture of a canvas: grey, with a button of `button` colour in the middle and `corner` at the top left.
+    fn pictured(button: [u8; 3], corner: [u8; 3]) -> String {
+        use base64::Engine as _;
+        let img = image::RgbImage::from_fn(200, 100, |x, y| {
+            let on_button = (90..110).contains(&x) && (42..58).contains(&y);
+            image::Rgb(if on_button { button } else if x < 30 && y < 30 { corner } else { [200, 200, 200] })
+        });
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        base64::engine::general_purpose::STANDARD.encode(bytes.into_inner())
+    }
+
+    #[test]
+    fn a_canvas_redrawn_round_the_point_is_not_the_one_approved_and_one_redrawn_elsewhere_is() {
+        let g = Gesture::Click((1000.0, 500.0));
+        let sample = |button, corner| around(&pictured(button, corner), g, DRAWN).unwrap();
+        let ask = g.ask("", DRAWN, (200.0, 100.0), "https://a.test/");
+        let mut approved = ask.clone();
+        approved["around"] = json!(sample([0, 120, 0], [0, 0, 0]));
+        assert!(same_ask(&approved, &ask), "the samples are compared apart");
+        assert!(!shows_something_else(&approved, &sample([0, 120, 0], [0, 0, 0])));
+        assert!(!shows_something_else(&approved, &sample([0, 120, 0], [255, 0, 0])), "what changes elsewhere does not matter");
+        assert!(shows_something_else(&approved, &sample([180, 0, 0], [0, 0, 0])), "another button under the point");
+        assert!(shows_something_else(&ask, &sample([0, 120, 0], [0, 0, 0])), "a question without samples proves nothing");
     }
 
     #[test]
