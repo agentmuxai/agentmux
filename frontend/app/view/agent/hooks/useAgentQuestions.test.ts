@@ -83,20 +83,26 @@ afterEach(() => {
     vi.clearAllMocks();
 });
 
-function setup(sendMessage: (m: string) => Promise<void>, log: (ch: string, msg: string) => void = () => {}) {
+function setup(
+    sendMessage: (m: string) => Promise<void>,
+    log: (ch: string, msg: string) => void = () => {},
+    turnLive: () => boolean = () => true
+) {
     let handleAnswer!: ReturnType<typeof useAgentQuestions>["handleAnswer"];
     let handleCancel!: ReturnType<typeof useAgentQuestions>["handleCancel"];
+    let mayAutoAnswer!: ReturnType<typeof useAgentQuestions>["mayAutoAnswer"];
     let dispose: () => void = () => {};
     createRoot((d) => {
         dispose = d;
-        ({ handleAnswer, handleCancel } = useAgentQuestions({
+        ({ handleAnswer, handleCancel, mayAutoAnswer } = useAgentQuestions({
             blockId: BLOCK_ID,
             getDocument: () => [pendingQuestionNode()],
-            sendMessage,
+            sendNote: sendMessage,
+            turnLive,
             log,
         }));
     });
-    return { handleAnswer, handleCancel, dispose };
+    return { handleAnswer, handleCancel, mayAutoAnswer, dispose };
 }
 
 describe("useAgentQuestions — handleAnswer fallback", () => {
@@ -245,7 +251,7 @@ describe("useAgentQuestions — handleAnswer fallback", () => {
         await Promise.resolve();
         await Promise.resolve();
 
-        expect(sendMessage).toHaveBeenCalledWith("Pick one: a");
+        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a");
         // Optimistic "answered" state is kept — the panel must not flicker
         // back to awaiting_answer just because the control-protocol path
         // failed; the follow-up message is the real delivery now.
@@ -284,7 +290,7 @@ describe("useAgentQuestions — handleAnswer fallback", () => {
         await Promise.resolve();
         await Promise.resolve();
 
-        expect(sendMessage).toHaveBeenCalledWith("Pick one: a");
+        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a");
         expect(updatedNodeFromDispatch()?.status).toBe("success");
         dispose();
     });
@@ -313,6 +319,71 @@ describe("useAgentQuestions — handleAnswer fallback", () => {
         expect(sendMessage).not.toHaveBeenCalled();
         const lastFlush = hub.dispatched[hub.dispatched.length - 1] as any;
         expect(lastFlush.updatedNodes[0].status).toBe("awaiting_answer");
+        dispose();
+    });
+});
+
+describe("useAgentQuestions — what goes to the agent when the question itself can't be answered", () => {
+    const timedOut = {
+        tool_use_id: TOOL_USE_ID,
+        answers: [{ header: "Pick one", selected: ["a"] }],
+        answers_map: { "Pick one": "a" },
+        answer_text: "Pick one: a",
+        autoFilledCount: 1,
+        autoTimeoutMs: 30_000,
+    };
+    const settle = async () => {
+        for (let i = 0; i < 4; i++) await Promise.resolve();
+    };
+
+    it.each([
+        "no pending AskUserQuestion for tool_use_id tu-1",
+        "persistent process not running",
+        "no controller for block b",
+        "UNSUPPORTED_CONTROLLER",
+    ])("sends nothing for a default the timer filled in (%s): the question waits for the person", async (error) => {
+        hub.agentAnswer.mockRejectedValue(new Error(error));
+        const sendNote = vi.fn().mockResolvedValue(undefined);
+        const { handleAnswer, mayAutoAnswer, dispose } = setup(sendNote);
+        expect(mayAutoAnswer(TOOL_USE_ID)).toBe(true);
+
+        handleAnswer(timedOut);
+        await settle();
+
+        expect(sendNote).not.toHaveBeenCalled();
+        const lastFlush = hub.dispatched[hub.dispatched.length - 1] as any;
+        expect(lastFlush.updatedNodes[0].status).toBe("awaiting_answer");
+        expect(mayAutoAnswer(TOOL_USE_ID)).toBe(false);
+        dispose();
+    });
+
+    it("says nobody answered when a default was held by srv and could not be handed on", async () => {
+        hub.agentAnswer.mockRejectedValue(new Error("control_response send failed"));
+        const sendNote = vi.fn().mockResolvedValue(undefined);
+        const { handleAnswer, dispose } = setup(sendNote);
+
+        handleAnswer(timedOut);
+        await settle();
+
+        expect(sendNote).toHaveBeenCalledWith("[AgentMux] Nobody answered your question in time, so a default was used: Pick one: a");
+        dispose();
+    });
+
+    it("keeps the note on one line, whatever the labels hold", async () => {
+        hub.agentAnswer.mockRejectedValue(new Error("persistent process not running"));
+        const sendNote = vi.fn().mockResolvedValue(undefined);
+        const { handleAnswer, dispose } = setup(sendNote);
+
+        handleAnswer({ ...timedOut, answer_text: "Pick one: a\r\nPick two: b\u2028c", autoFilledCount: 0 });
+        await settle();
+
+        expect(sendNote).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a; Pick two: b; c");
+        dispose();
+    });
+
+    it("does not time a question while the turn is not live", () => {
+        const { mayAutoAnswer, dispose } = setup(vi.fn(), () => {}, () => false);
+        expect(mayAutoAnswer(TOOL_USE_ID)).toBe(false);
         dispose();
     });
 });
@@ -379,7 +450,7 @@ describe("useAgentQuestions — handleCancel fallback", () => {
         // See CANCEL_FALLBACK_MESSAGE's own comment: no shared constant
         // crosses the Rust/TypeScript boundary, so both literals are
         // hand-copied and must be updated together.
-        expect(sendMessage).toHaveBeenCalledWith("The user declined to answer this question.");
+        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The user declined to answer this question.");
         // Optimistic "denied" state is kept, same reasoning as handleAnswer's
         // equivalent case: the panel must not flicker back to
         // awaiting_answer just because the control-protocol path failed.

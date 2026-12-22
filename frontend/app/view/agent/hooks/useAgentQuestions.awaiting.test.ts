@@ -54,7 +54,7 @@ function mount(initial: DocumentNode[]) {
     let dispose = () => {};
     createRoot((d) => {
         dispose = d;
-        useAgentQuestions({ blockId: "b1", getDocument: doc, sendMessage: async () => {}, log: () => {} });
+        useAgentQuestions({ blockId: "b1", getDocument: doc, sendNote: async () => {}, turnLive: () => true, log: () => {} });
     });
     return { setDoc, dispose };
 }
