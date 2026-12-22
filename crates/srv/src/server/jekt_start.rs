@@ -104,8 +104,8 @@ async fn start_once(state: &AppState, uid: &str, sender_key: &str) -> Result<(),
 
 /// The start itself, once the sender's budget has been spent and the agent's slot is held.
 async fn launch(state: &AppState, uid: &str) -> Result<(), String> {
-    let block_id = super::app_api::agent_attach::start_agent(state, uid).await?;
-    make_addressable(state, uid, &block_id, 0);
+    // `start_agent` makes the agent addressable (`make_addressable`) for every start, this one included.
+    super::app_api::agent_attach::start_agent(state, uid).await?;
     Ok(())
 }
 
