@@ -47,8 +47,7 @@ async fn run_snapshot(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let auth = sign_ui_automation_auth()?;
     let (scope, scope_match) = scope_arg(arguments.get("scope"))?;
     let req_url = format!("{}/api/v1/ui/browser/snapshot", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&req_url)
+    let resp = outlasting(client.post(&req_url), SRV_BROWSER_READ_LIMIT)
         .header(AUTH_KEY_HEADER, auth_key)
         .json(&agentmux_common::api_types::UiBrowserSnapshotRequest { auth, pane: pane_arg(arguments), scope, scope_match, max_text: arguments.get("max_text").and_then(|v| v.as_u64()).map(|v| v.min(u64::from(u32::MAX)) as u32), include_hidden: arguments.get("include_hidden").and_then(|v| v.as_bool()).unwrap_or(false) })
         .send()
@@ -95,8 +94,7 @@ async fn run_find(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     }
     let query = agentmux_common::api_types::UiBrowserElementMatch { role, name, exact };
     let req_url = format!("{}/api/v1/ui/browser/find", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&req_url)
+    let resp = outlasting(client.post(&req_url), SRV_BROWSER_READ_LIMIT)
         .header(AUTH_KEY_HEADER, auth_key)
         .json(&agentmux_common::api_types::UiBrowserFindRequest { auth, pane: pane_arg(arguments), query: query.clone() })
         .send()
