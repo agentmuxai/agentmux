@@ -10,8 +10,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-li
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ move: vi.fn() }));
-vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { AgentMoveToComputerCommand: (...a: unknown[]) => h.move(...a) } }));
+const h = vi.hoisted(() => ({ move: vi.fn(), status: vi.fn() }));
+vi.mock("@/app/store/rpc-api", () => ({
+    RpcApi: { AgentMoveToComputerCommand: (...a: unknown[]) => h.move(...a), AgentMoveStatusCommand: (...a: unknown[]) => h.status(...a) },
+}));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/misc-utils", () => ({ getHostName: () => "narko" }));
 const [peers, setPeers] = createSignal<LanInstance[]>([]);
@@ -64,9 +66,11 @@ const three = () => modelOf(["b1", "b2", "b3"], info("b1", "One"), info("b2", "T
 describe("SwarmMovePanel", () => {
     beforeEach(() => {
         h.move.mockReset();
+        h.status.mockReset().mockResolvedValue({ answer: {} });
         setPeers([peer("narko"), peer("charlie"), peer("starpower")]);
     });
     afterEach(async () => {
+        vi.useRealTimers();
         cleanup();
         await waitFor(() => expect(moveRun()?.busy).not.toBe(true));
         dismissMoveRun();
@@ -97,7 +101,7 @@ describe("SwarmMovePanel", () => {
             { agent: "a2", host: "charlie" },
             { agent: "a3", host: "charlie" },
         ]);
-        expect(h.move.mock.calls[0][2]).toEqual({ timeout: 900000 });
+        expect(h.move.mock.calls[0][2]).toEqual({ timeout: 5400000 });
     });
 
     it("moves a pane launched from a template by its own instance, each instance on its own", async () => {
@@ -124,6 +128,27 @@ describe("SwarmMovePanel", () => {
         expect(screen.queryByTestId("swarm-move-busy")).toBeNull();
         fireEvent.click(screen.getByLabelText("Dismiss"));
         expect(screen.queryByTestId("swarm-move-run")).toBeNull();
+    });
+
+    it("says how far the agent that goes now is, and starts again with the question for the next", async () => {
+        const finish: Array<(v: unknown) => void> = [];
+        h.move.mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
+        h.status.mockResolvedValue({ answer: { moving: { stage: "sending", percent: 40 } } });
+        mount(three());
+        vi.useFakeTimers();
+        fireEvent.click(screen.getAllByTestId("swarm-move-computer")[0]);
+        fireEvent.click(ask());
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(h.status).toHaveBeenLastCalledWith({}, { agent: "a1" });
+        expect(screen.getByTestId("swarm-move-busy").textContent).toContain("Sending to charlie: 40% done. One stays stopped");
+        finish[0]({ answer: { note: "" } });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(screen.getByTestId("swarm-move-busy").textContent).toContain("Waiting for the person at charlie");
+        h.move.mockResolvedValue({ answer: { note: "" } });
+        finish[1]({ answer: { note: "" } });
+        await vi.advanceTimersByTimeAsync(0);
+        vi.useRealTimers();
+        await waitFor(() => expect(screen.queryByTestId("swarm-move-busy")).toBeNull());
     });
 
     it("stops at a refusal and lists the agents it did not start", async () => {

@@ -125,6 +125,7 @@ const CONTROLS: Record<string, string> = {
     "app/view/agent/offline/offline-input.ts": SEND,
     "app/view/agent/stream-memory-reinjection.ts": SEND,
     "app/view/audit/audit-history-target.ts": READ,
+    "app/view/agent/components/my-agents-move-watch.ts": READ,
     "app/view/audit/audit-list.ts": READ,
     "app/view/browser/browser-profiles.ts": SETTING,
     "app/view/audit/conversations/history-agents.tsx": READ,

@@ -39,6 +39,8 @@ use crate::server::state::AppState;
 
 #[path = "agent_move_pace.rs"]
 mod pace;
+#[path = "agent_move_progress.rs"]
+mod progress;
 
 const AUDIT_ACTION: &str = "agent.move";
 /// How long the person at the destination has to decide (the countdown is 30 s, doubled with no super agent there).
@@ -98,6 +100,11 @@ pub(crate) fn move_in_flight(uid: &str) -> bool {
     moving().contains(uid)
 }
 
+/// Where the move of `uid` that is running here stands, or none when there is no such move.
+pub(super) fn move_progress(uid: &str) -> Option<Value> {
+    move_in_flight(uid).then(|| progress::told(uid, std::time::Instant::now()))
+}
+
 struct MoveClaim(String);
 
 impl MoveClaim {
@@ -112,6 +119,7 @@ impl MoveClaim {
 
 impl Drop for MoveClaim {
     fn drop(&mut self) {
+        progress::forget(&self.0);
         moving().remove(&self.0);
     }
 }
@@ -314,13 +322,14 @@ enum Wait {
 }
 
 /// Sends every chunk the destination is missing, one at a time, each tried a few times.
-async fn transfer(state: &AppState, operator: &str, host: &str, agent: &str, journal: &Journal, sealer: &mut Sealer, missing: Vec<u64>) -> Result<(), Refusal> {
+async fn transfer(state: &AppState, operator: &str, host: &str, target: &crate::backend::storage::AgentDefinition, journal: &Journal, sealer: &mut Sealer, missing: Vec<u64>) -> Result<(), Refusal> {
     let mut file = std::fs::File::open(&journal.file).map_err(|e| internal(format!("the archive file cannot be read: {e}")))?;
     let total = chunk_count(file.metadata().map_err(internal)?.len());
     let mut buf = vec![0u8; CHUNK_BYTES as usize];
     // A long conversation is thousands of chunks: a set, not a list, says which are still to send.
     let missing: std::collections::HashSet<u64> = missing.into_iter().collect();
     let mut pace = pace::ChunkPace::default();
+    let mut there = total.saturating_sub(missing.len() as u64);
     for index in 0..total {
         let filled = read_full(&mut file, &mut buf).map_err(|e| internal(format!("the archive file cannot be read: {e}")))?;
         if !missing.contains(&index) {
@@ -331,7 +340,10 @@ async fn transfer(state: &AppState, operator: &str, host: &str, agent: &str, jou
         let mut tried = 0;
         loop {
             tried += 1;
-            tokio::time::sleep(pace.wait(std::time::Instant::now())).await;
+            let now = std::time::Instant::now();
+            let wait = pace.wait(now);
+            progress::note(&target.id, there, total, wait, now);
+            tokio::time::sleep(wait).await;
             pace.sent(std::time::Instant::now());
             match done(host, "a chunk", send::call(state, operator, host, "agent.move.chunk", params.clone(), "move an agent here").await) {
                 Ok(_) => break,
@@ -339,9 +351,11 @@ async fn transfer(state: &AppState, operator: &str, host: &str, agent: &str, jou
                 Err(_) => tokio::time::sleep(POLL).await,
             }
         }
+        there += 1;
     }
+    progress::note(&target.id, there, total, Duration::ZERO, std::time::Instant::now());
     // A count only: how many of the parts there were had to be sent this time (a resumed move sends what the destination lacks).
-    move_audit::row(state, "transferred", operator, agent, &journal.move_id, None, &format!("to {host}: {} of {total} parts sent", missing.len()));
+    move_audit::row(state, "transferred", operator, &target.name, &journal.move_id, None, &format!("to {host}: {} of {total} parts sent", missing.len()));
     Ok(())
 }
 
@@ -566,7 +580,7 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     let status = done(&host, "the question where the move stands", send::call(state, &operator, &host, "agent.move.status", json!({ "move_id": journal.move_id }), "move an agent here").await).map_err(stopped)?;
     let missing: Vec<u64> = status["missing"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
     let mut sealer = Sealer::new(key, binding);
-    transfer(state, &operator, &host, &target.name, &journal, &mut sealer, missing).await.map_err(stopped)?;
+    transfer(state, &operator, &host, &target, &journal, &mut sealer, missing).await.map_err(stopped)?;
     let committed = done(&host, "the commit", send::call(state, &operator, &host, "agent.move.commit", json!({ "move_id": journal.move_id, "attempt": journal.attempt }), "move an agent here").await).map_err(stopped)?;
     if committed["status"].as_str() != Some("registered") {
         return Err(stopped(unreachable(&host, "the commit", "it did not answer that the agent is registered")));
