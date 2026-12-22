@@ -129,6 +129,7 @@
         "dedupe": "",
         "kind": "task",
         "target": "",
+        "task_kind": "drone",
         "title": ""
       },
       "kind": "task",
@@ -164,6 +165,14 @@
           "name": "board",
           "required": false,
           "title": "Board"
+        },
+        {
+          "choices": [],
+          "description": "The task's kind on the board, for example `research` or `spec`; `drone` filed it as a drone task. Fixed in the graph.",
+          "fixed": true,
+          "name": "task_kind",
+          "required": false,
+          "title": "Task kind"
         },
         {
           "choices": [],
