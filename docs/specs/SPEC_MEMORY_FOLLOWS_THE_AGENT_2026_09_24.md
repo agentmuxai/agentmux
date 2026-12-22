@@ -560,6 +560,15 @@ the record with the same rule, using the directory's last-projected
 version as the parent. Before every capture it **re-reads the claim**
 (§2.1.2).
 
+**Deletions in the folder used before.** Drift capture doesn't record a
+deletion. So before a start fills its folder, it looks at the agent's
+other folders: a file that was projected there, is gone from there, and
+whose projected version is still the head, gets a tombstone. Otherwise a
+start under another account would write the deleted file back. A folder
+that is missing, holds none of its projected files, or isn't held by this
+agent alone (§2.1.2) records nothing, and neither does a file whose head
+has moved on since.
+
 #### 2.1.4 Adopting memory from earlier accounts
 
 **Why segments alone aren't enough.** They exist only since #3676, and
