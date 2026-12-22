@@ -7,7 +7,6 @@ import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UserWorkspaceInfo } from "@/app/store/services";
 import {
-    DeleteWorkspaceConfirm,
     deleteWorkspaceText,
     WorkspaceNameModal,
     WorkspacePickerModal,
@@ -60,7 +59,7 @@ describe("the workspace list", () => {
     });
 });
 
-describe("the delete confirmation", () => {
+describe("the delete confirmation's words", () => {
     it("says what goes and what stays", () => {
         expect(deleteWorkspaceText(ws("b", "Reviews"))).toEqual({
             title: "Delete “Reviews”?",
@@ -69,12 +68,5 @@ describe("the delete confirmation", () => {
         expect(deleteWorkspaceText(ws("c", "Solo", false, 1, 0)).description).toBe(
             "Its window and its tabs and panes are deleted. Its agents stay in My Agents, with their conversations."
         );
-    });
-
-    it("deletes only when confirmed", async () => {
-        const onConfirm = vi.fn(async () => {});
-        render(() => <DeleteWorkspaceConfirm workspace={ws("b", "Reviews")} onConfirm={onConfirm} close={() => {}} />);
-        fireEvent.click(await screen.findByRole("button", { name: "Delete workspace" }));
-        await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
     });
 });

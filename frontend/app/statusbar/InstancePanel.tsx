@@ -29,7 +29,9 @@ import { liveWindowOpacity, setWindowOpacityFor } from "@/app/store/window-opaci
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { type ClosedWindow } from "@/store/services";
 import { removeClosedWindow, reopenClosedWindow, requestRemoveWindow } from "@/app/window/window-close";
-import { onCleanup, Show, type JSX } from "solid-js";
+import { createSignal, onCleanup, Show, type JSX } from "solid-js";
+import { DeleteWorkspacePanel } from "./DeleteWorkspacePanel";
+import { useWorkspacePanelRequest } from "./workspace-panel-request";
 import { isHeldWindow, useSlotKeys } from "./window-slot-keys";
 import { useClosedWindows } from "./useClosedWindows";
 import { useTrashedWindows } from "./useTrashedWindows";
@@ -142,6 +144,9 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
 
     const windowRename = useWindowRename(entries, resolveEntryWindowId);
     const workspaceRename = useWorkspaceRename();
+    // Rename and Delete workspace…, from the logo menu and the palette, are answered here (workspace-panel-request.ts).
+    const [deletingWorkspace, setDeletingWorkspace] = createSignal(false);
+    useWorkspacePanelRequest({ rename: workspaceRename.enter, delete: () => setDeletingWorkspace(true) });
 
     const focusWindow = async (label: string) => {
         if (label === myLabel()) return; // already focused
@@ -189,6 +194,9 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
                     reopen={reopen}
                     removeClosed={removeClosed}
                 />
+                <Show when={deletingWorkspace()}>
+                    <DeleteWorkspacePanel done={() => setDeletingWorkspace(false)} />
+                </Show>
             </div>
             <div class="instance-panel-divider" />
             <FloatingPanesSection entries={openFloatingPaneEntriesAtom} OpacityControl={OpacityControl} />
