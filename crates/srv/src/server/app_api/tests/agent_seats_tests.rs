@@ -576,4 +576,11 @@ async fn a_further_lead_has_no_power_of_a_lead_over_the_seat_the_agent_or_its_mu
     state.mstore.agent_seat_set(&worker.id, Some(&far)).unwrap();
     let remote = |who: &str| may_change_seat(&state.mstore, &defs, SeatCaller::Remote { who, role: None }, &worker.id, Some("worker"));
     assert!(remote("tester@lab").is_err(), "a further lead on another machine does not change the seat");
+    // Clearing a stale state, asked by an agent on another machine (`remote:slug@machine`): its primary lead may, anyone else may not.
+    let far_primary = crate::registry::AgentSeat { role: "worker".into(), lead: Some("Tester@lab".into()), also_leads: vec!["Helper@lab".into()], ..Default::default() };
+    state.mstore.agent_seat_set(&worker.id, Some(&far_primary)).unwrap();
+    let remote_may_clear = |uid: &str| crate::server::account_episodes::clear_stale::may_clear(&state, uid, &worker.id);
+    assert!(remote_may_clear("remote:Tester@lab") && remote_may_clear("remote:tester@lab"), "the lead on another machine clears it");
+    assert!(!remote_may_clear("remote:Helper@lab"), "a further lead on another machine does not");
+    assert!(!remote_may_clear("remote:Stranger@lab") && !remote_may_clear("remote:Tester@elsewhere"), "nor does another agent or the same name on another machine");
 }
