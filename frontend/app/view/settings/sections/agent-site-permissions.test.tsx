@@ -104,6 +104,19 @@ describe("Page permissions", () => {
         await waitFor(() => expect(permissionRevoke).toHaveBeenCalledWith({}, { id: "p1" }));
     });
 
+    it("adding a kind for a site the agent already has keeps the kinds it had", async () => {
+        permissionSet.mockResolvedValue(result());
+        render(() => <AgentSiteGrants />);
+        await screen.findByText("meet.example.com");
+        fireEvent.change(screen.getByRole("combobox", { name: "Agent to give a standing grant" }), { target: { value: "naki-2" } });
+        fireEvent.input(screen.getByLabelText("Site for page permissions"), { target: { value: "Meet.example.com" } });
+        fireEvent.click(screen.getByRole("checkbox", { name: /Notifications: the new site/ }));
+        fireEvent.click(screen.getByRole("button", { name: "Allow on this site" }));
+        await waitFor(() =>
+            expect(permissionSet).toHaveBeenCalledWith({}, { agent: "naki-2", site: "Meet.example.com", kinds: ["camera", "microphone", "notifications"] })
+        );
+    });
+
     it("adds a site permission for the chosen agent once a site and a kind are given", async () => {
         permissionSet.mockResolvedValue(result());
         render(() => <AgentSiteGrants />);
