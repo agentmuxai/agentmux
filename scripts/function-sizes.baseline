@@ -27,7 +27,7 @@
 143 crates/cef/src/browser_panes/mod.rs::BrowserPaneManager::create
 264 crates/cef/src/client/crash_recovery.rs::AgentMuxHandler::on_render_process_terminated
 139 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
-562 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_after_created
+504 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_after_created
 104 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_browse
 569 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close
 165 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_popup
@@ -63,7 +63,6 @@
 128 crates/cef/src/floating_pane.rs::create_popup
 142 crates/cef/src/floating_pane.rs::floating_pane_wndproc
 929 crates/cef/src/ipc.rs::route_command
-130 crates/cef/src/launcher_ipc/mod.rs::apply_event_to_shadow
 1121 crates/cef/src/lib.rs::run
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor
 135 crates/cef/src/macos_compat.rs::set_macos_app_display_name_impl
