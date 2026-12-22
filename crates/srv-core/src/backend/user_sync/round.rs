@@ -397,7 +397,7 @@ fn next_push(ctx: &mut Ctx, collection: &str, theirs: &log::Vector) -> Result<(V
     let mut records = log::since(ctx.conn, collection, theirs, ops::MAX_BATCH_RECORDS).map_err(db)?;
     floor::keep_contiguous(ctx.conn, collection, &mut records, theirs).map_err(db)?;
     ops::cap_bytes(&mut records);
-    let Some(proof) = aside::proof(ctx.conn, collection, ctx.me.id, &records, ctx.now_ms).map_err(db)? else {
+    let Some(proof) = aside::proof(ctx.conn, collection, ctx.me.id, &records).map_err(db)? else {
         return Ok((records, false));
     };
     records.push(proof);

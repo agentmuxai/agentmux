@@ -99,11 +99,12 @@ impl Adapter for Noting<'_> {
 /// Every version of `record` this machine knows, from any origin: the ones its log holds, and the ones those say they
 /// replaced (the signed `base` of each). A version only known as a base has not arrived yet, but it is known to be
 /// superseded, so it is not taken for a change made apart when it does. The record being decided, `(origin, seq)`, is
-/// not counted: the layer has already written it into the log.
+/// not counted: the layer has already written it into the log. Nor is one the layer set aside as dated by a wrong clock.
 fn versions_held(conn: &Connection, incoming: &Header) -> rusqlite::Result<Vec<Version>> {
     let mut stmt = conn.prepare(
-        "SELECT wall_ms, counter, machine FROM db_sync_log WHERE collection = ?1 AND record = ?2 AND NOT (origin = ?3 AND seq = ?4) \
-         UNION SELECT base_wall, base_counter, base_machine FROM db_sync_log WHERE collection = ?1 AND record = ?2 AND NOT (origin = ?3 AND seq = ?4) AND base_wall IS NOT NULL",
+        "WITH held AS (SELECT * FROM db_sync_log l WHERE collection = ?1 AND record = ?2 AND NOT (origin = ?3 AND seq = ?4) \
+         AND NOT EXISTS (SELECT 1 FROM db_sync_aside a WHERE a.collection = l.collection AND a.origin = l.origin AND a.seq = l.seq)) \
+         SELECT wall_ms, counter, machine FROM held UNION SELECT base_wall, base_counter, base_machine FROM held WHERE base_wall IS NOT NULL",
     )?;
     let rows = stmt.query_map(params![incoming.collection, incoming.record, incoming.origin, incoming.seq as i64], |r| {
         Ok(Version { wall_ms: r.get(0)?, counter: r.get(1)?, machine: r.get(2)? })

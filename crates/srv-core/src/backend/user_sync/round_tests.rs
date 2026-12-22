@@ -7,6 +7,7 @@
 // unreachable peer ends the round without harm.
 
 use super::adapter::NewestWins;
+use super::aside;
 use super::log::{self, Refused};
 use super::chain_store;
 use super::members::{Change, Entry, Policy};
@@ -856,4 +857,116 @@ fn a_stuck_backlog_longer_than_one_batch_still_goes_through() {
     assert!(r.refused.is_empty(), "{r:?}");
     assert_eq!(a.vector(C), b.vector(C));
     assert!(dated(&a, "task.0") <= NOW + MAX_SKEW_MS);
+}
+
+/// What `node` holds as `record`: which of its origin's records, and the date on it.
+fn holds(node: &Node, record: &str) -> (String, u64, i64) {
+    let h = log::current(&node.conn, C, record).unwrap().expect("the record is here").header;
+    (h.origin, h.seq, h.version.wall_ms)
+}
+
+#[test]
+fn a_machine_that_syncs_after_the_wrong_date_has_passed_ends_where_the_others_did() {
+    for a_first in [true, false] {
+        let (mut a, mut b, mut c) = three("kanban");
+        b.now = NOW + DAY;
+        write_at(&mut b, "task.1", "early", NOW + DAY);
+        assert!(round(&mut b, &mut a).refused.iter().any(|k| k == "skew"));
+        b.now = NOW;
+        write_at(&mut b, "task.2", "right", NOW);
+        round(&mut b, &mut a);
+        // c was off, and syncs once the wrong date is no longer ahead of anyone's clock.
+        (a.now, b.now, c.now) = (NOW + 2 * DAY, NOW + 2 * DAY, NOW + 2 * DAY);
+        if a_first {
+            round(&mut c, &mut a);
+            round(&mut c, &mut b);
+        } else {
+            round(&mut c, &mut b);
+            round(&mut c, &mut a);
+        }
+        for record in ["task.1", "task.2"] {
+            assert_eq!(holds(&b, record), holds(&a, record), "{record}, a first: {a_first}");
+            assert_eq!(holds(&c, record), holds(&a, record), "{record}, a first: {a_first}");
+        }
+        // An edit dated before the wrong date wins there too.
+        write_at(&mut a, "task.1", "after", NOW + 10);
+        round(&mut c, &mut a);
+        assert_eq!(holds(&c, "task.1"), holds(&a, "task.1"), "a first: {a_first}");
+    }
+}
+
+#[test]
+fn a_machine_that_had_taken_the_wrong_date_gives_it_up_for_what_its_origin_signed_after() {
+    let (mut a, mut b, mut c) = three("kanban");
+    // c's clock is ahead too, so it takes the change dated ahead at once.
+    (b.now, c.now) = (NOW + DAY, NOW + DAY);
+    write_at(&mut b, "task.1", "early", NOW + DAY);
+    round(&mut c, &mut b);
+    assert_eq!(dated(&c, "task.1"), NOW + DAY);
+    (b.now, c.now) = (NOW, NOW);
+    write_at(&mut b, "task.2", "right", NOW);
+    round(&mut b, &mut a);
+    round(&mut c, &mut a);
+    for record in ["task.1", "task.2"] {
+        assert_eq!(holds(&c, record), holds(&a, record), "{record}");
+    }
+    // Nor is c's own clock left at the wrong date.
+    write_at(&mut c, "task.3", "from c", NOW + 1);
+    assert!(dated(&c, "task.3") <= NOW + MAX_SKEW_MS);
+}
+
+#[test]
+fn a_change_dated_ahead_that_a_peer_already_took_is_written_again_with_the_rest() {
+    let (mut a, mut b, _) = three("kanban");
+    // Both clocks are a day ahead, so a takes b's change.
+    (a.now, b.now) = (NOW + DAY, NOW + DAY);
+    write_at(&mut b, "task.1", "early", NOW + DAY);
+    round(&mut b, &mut a);
+    (a.now, b.now) = (NOW, NOW);
+    // b's next change is still dated ahead, since its clock never goes back by itself.
+    write_at(&mut b, "task.2", "also early", NOW);
+    round(&mut b, &mut a);
+    for record in ["task.1", "task.2"] {
+        assert!(dated(&a, record) <= NOW + MAX_SKEW_MS, "{record}");
+        assert_eq!(holds(&a, record), holds(&b, record), "{record}");
+    }
+    write_at(&mut a, "task.1", "a's own", NOW + 1);
+    round(&mut b, &mut a);
+    assert_eq!(holds(&b, "task.1"), holds(&a, "task.1"));
+    assert_eq!(holds(&b, "task.1").0, a.id);
+}
+
+#[test]
+fn a_record_dated_a_little_ahead_is_written_again_with_the_ones_dated_far_ahead() {
+    let (mut a, mut b, mut c) = three("kanban");
+    write_at(&mut b, "task.2", "a little", NOW + 2 * 60 * 1000);
+    round(&mut b, &mut a);
+    assert_eq!(dated(&a, "task.2"), NOW + 2 * 60 * 1000, "within what a receiver takes");
+    b.now = NOW + DAY;
+    write_at(&mut b, "task.1", "early", NOW + DAY);
+    round(&mut b, &mut a);
+    b.now = NOW;
+    round(&mut b, &mut a);
+    (a.now, b.now, c.now) = (NOW + 2 * DAY, NOW + 2 * DAY, NOW + 2 * DAY);
+    round(&mut c, &mut a);
+    round(&mut c, &mut b);
+    for record in ["task.1", "task.2"] {
+        assert_eq!(dated(&a, record), NOW, "{record}");
+        assert_eq!(holds(&b, record), holds(&a, record), "{record}");
+        assert_eq!(holds(&c, record), holds(&a, record), "{record}");
+    }
+}
+
+#[test]
+fn only_so_many_records_dated_ahead_are_kept_aside() {
+    let (mut a, mut b, _) = three("kanban");
+    b.now = NOW + DAY;
+    for i in 0..=aside::MAX_ASIDE_RECORDS {
+        write_at(&mut b, &format!("task.{i}"), "x", NOW + DAY);
+    }
+    b.now = NOW;
+    let r = round(&mut b, &mut a);
+    assert!(r.refused.iter().any(|k| k == "capped"), "{r:?}");
+    let kept: i64 = a.conn.query_row("SELECT COUNT(*) FROM db_sync_aside", [], |row| row.get(0)).unwrap();
+    assert_eq!(kept, aside::MAX_ASIDE_RECORDS);
 }

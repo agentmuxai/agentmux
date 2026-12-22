@@ -257,6 +257,13 @@ fn standing(conn: &Connection, id: &str) -> rusqlite::Result<BTreeMap<(String, u
 /// epoch, which supersedes it). Answers how many records' state moved.
 pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adapter) -> rusqlite::Result<usize> {
     let tx = conn.unchecked_transaction()?;
+    let moved = settle_noted(&tx, collection, me, adapter)?;
+    tx.commit()?;
+    Ok(moved)
+}
+
+/// [`recheck`] inside the caller's transaction.
+fn settle_noted(tx: &Connection, collection: &str, me: &str, adapter: &dyn Adapter) -> rusqlite::Result<usize> {
     let records: Vec<String> = {
         let mut stmt = tx.prepare(
             "SELECT DISTINCT l.record FROM db_sync_recheck r
@@ -266,8 +273,8 @@ pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adap
         let rows = stmt.query_map(params![collection], |r| r.get(0))?;
         rows.collect::<Result<_, _>>()?
     };
-    let standing = standing(&tx, collection)?;
-    let set_aside = super::aside::all(&tx, collection)?;
+    let standing = standing(tx, collection)?;
+    let set_aside = super::aside::all(tx, collection)?;
     let mut moved = 0;
     for record in records {
         let mut counted: Vec<Record> = {
@@ -287,11 +294,11 @@ pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adap
                 Merge::KeptLocal | Merge::Conflict { current: Side::Local } => {}
             }
         }
-        let was = current(&tx, collection, &record)?.map(|r| (r.header.origin, r.header.seq));
+        let was = current(tx, collection, &record)?.map(|r| (r.header.origin, r.header.seq));
         if was != state.map(|h| (h.origin.clone(), h.seq)) {
             moved += 1;
             match state {
-                Some(h) => point_state(&tx, h)?,
+                Some(h) => point_state(tx, h)?,
                 None => {
                     tx.execute("DELETE FROM db_sync_state WHERE collection = ?1 AND record = ?2", params![collection, record])?;
                 }
@@ -299,7 +306,6 @@ pub fn recheck(conn: &Connection, collection: &str, me: &str, adapter: &dyn Adap
         }
     }
     tx.execute("DELETE FROM db_sync_recheck WHERE collection = ?1", params![collection])?;
-    tx.commit()?;
     Ok(moved)
 }
 
@@ -699,6 +705,8 @@ pub fn append_local_after(
     let tx = conn.unchecked_transaction()?;
     insert_log(&tx, &rec)?;
     point_state(&tx, &rec.header)?;
+    // Lower than one this machine signed before only after a clock put back; what that was the state of is settled by the next round.
+    super::aside::supersede(&tx, &rec.header)?;
     tx.commit()?;
     Ok(rec)
 }
@@ -768,12 +776,14 @@ pub fn apply_remote_floored(
         // machine's clock (its next writes would be refused as ahead by the others).
         clock.clone().observe(&h.version, now_ms).map_err(Refused::Skew)?;
         let tx = conn.unchecked_transaction()?;
+        give_up_earlier(&tx, h, clock, now_ms, adapter)?;
         insert_log(&tx, rec)?;
         tx.commit()?;
         return Ok(Outcome::Void);
     }
     clock.observe(&h.version, now_ms).map_err(Refused::Skew)?;
     let tx = conn.unchecked_transaction()?;
+    give_up_earlier(&tx, h, clock, now_ms, adapter)?;
     insert_log(&tx, rec)?;
     let local = current(&tx, &h.collection, &h.record)?.map(|r| r.header);
     let merge = adapter.merge(local.as_ref(), h);
@@ -786,6 +796,27 @@ pub fn apply_remote_floored(
         Merge::KeptLocal => Outcome::KeptLocal,
         Merge::Conflict { .. } => Outcome::Conflict,
     })
+}
+
+/// Before the record headed `h` is taken in: sets aside what it shows was dated wrong (`aside::supersede`) and settles what
+/// those were the state of.
+fn give_up_earlier(tx: &Connection, h: &Header, clock: &mut Clock, now_ms: i64, adapter: &dyn Adapter) -> rusqlite::Result<()> {
+    if super::aside::supersede(tx, h)? > 0 {
+        settle_noted(tx, &h.collection, clock.machine(), adapter)?;
+        // The clock may have taken in a date that no longer counts.
+        clock.settle(now_ms);
+    }
+    Ok(())
+}
+
+/// Takes a record in set aside (`aside::apply_in_batch`): kept, and changes nothing but what it sets aside itself.
+pub(super) fn keep_aside(conn: &Connection, rec: &Record, clock: &mut Clock, now_ms: i64, adapter: &dyn Adapter) -> rusqlite::Result<()> {
+    let h = &rec.header;
+    let tx = conn.unchecked_transaction()?;
+    give_up_earlier(&tx, h, clock, now_ms, adapter)?;
+    insert_log(&tx, rec)?;
+    tx.execute("INSERT OR IGNORE INTO db_sync_aside (collection, origin, seq) VALUES (?1, ?2, ?3)", params![h.collection, h.origin, h.seq as i64])?;
+    tx.commit()
 }
 
 /// Whether `origin` has as many void records in the collection as it may, or this one of `size` bytes would take it over the bytes it may.

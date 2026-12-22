@@ -48,6 +48,7 @@ use crate::backend::storage::vault::VaultRow;
 use crate::backend::storage::vault_sync::TakeWrite;
 use crate::backend::storage::vault_versions::VaultVersionRow;
 use crate::backend::user_sync::adapter::{Adapter, Merge};
+use crate::backend::user_sync::aside;
 use crate::backend::user_sync::hlc::Clock;
 use crate::backend::user_sync::log::{self, Outcome, Pins};
 use crate::backend::user_sync::record::{Header, Record};
@@ -246,7 +247,12 @@ impl Taker<'_> {
     pub fn take_arrived(&self, collection: &str, now_ms: i64) -> Result<Vec<(String, Result<Effect, String>)>, String> {
         let mut out = Vec::new();
         for a in sync_capture::arrived_pending(self.store, collection)? {
-            let rec = log::get(&self.store.conn().lock().unwrap_or_else(|e| e.into_inner()), collection, &a.origin, a.seq).map_err(|e| e.to_string())?;
+            // One set aside since it arrived, its origin having signed a lower version after it, is not taken.
+            let rec = {
+                let conn = self.store.conn().lock().unwrap_or_else(|e| e.into_inner());
+                let set_aside = aside::is_aside(&conn, collection, &a.origin, a.seq).map_err(|e| e.to_string())?;
+                log::get(&conn, collection, &a.origin, a.seq).map_err(|e| e.to_string())?.filter(|_| !set_aside)
+            };
             let Some(rec) = rec else {
                 sync_capture::arrived_clear(self.store, collection, &a.origin, a.seq)?;
                 continue;
