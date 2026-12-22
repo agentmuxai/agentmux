@@ -146,26 +146,12 @@ pub(super) async fn page_now(cdp: &mut CdpSession, before: &str) -> Option<Value
 /// (`scripts/click_point.js`).
 pub(super) const CLICK_POINT: &str = include_str!("scripts/click_point.js");
 
-/// Focus and select the current contents, so inserted text replaces them.
-pub(super) const PREPARE_FILL: &str = r#"function () {
-  if (this.disabled || (this.matches && this.matches(":disabled"))) return { error: "the field is disabled" };
-  if (this.readOnly) return { error: "the field is read-only" };
-  this.scrollIntoView({ block: "center", inline: "center" });
-  this.focus();
-  this.setAttribute("data-agentmux-filled", "1");
-  if (typeof this.select === "function") {
-    this.select();
-  } else if (this.isContentEditable) {
-    const range = document.createRange();
-    range.selectNodeContents(this);
-    const sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(range);
-  } else {
-    return { error: "this element can't be filled; click it, or fill the text field inside it" };
-  }
-  return { ok: true };
-}"#;
+/// Focus the field and select what is in it (`scripts/prepare_fill.js`): an error when it is not the one that
+/// would get inserted text.
+pub(super) const PREPARE_FILL: &str = include_str!("scripts/prepare_fill.js");
+
+/// Whether the element is still in a shown document: a removed node answers DevTools until it is collected.
+pub(super) const IN_PAGE: &str = "function () { return { v: this.isConnected && !!(this.ownerDocument || this).defaultView }; }";
 
 /// Set the value through the native setter of the element's own prototype
 /// (the HTMLInputElement setter throws on a textarea) and fire input/change,
@@ -174,6 +160,7 @@ pub(super) const PREPARE_FILL: &str = r#"function () {
 /// composed, as a native one is, so it leaves a shadow root for listeners on
 /// its host or the document; change is not composed natively either.
 pub(super) const SET_VALUE: &str = r#"function (v) {
+  if (!this.isConnected) return { error: "the element is gone from the page; take a new snapshot" };
   const proto = Object.getPrototypeOf(this);
   const d = Object.getOwnPropertyDescriptor(proto, "value");
   if (d && d.set) { d.set.call(this, v); } else if (this.isContentEditable) { this.textContent = v; } else { this.value = v; }
@@ -183,20 +170,7 @@ pub(super) const SET_VALUE: &str = r#"function (v) {
   return true;
 }"#;
 
-/// Set a native date or time input's value (already in its format,
-/// `dates::to_input_value`) and fire input/change: its segments read key
-/// events, not inserted text, so typing can't fill it.
-const SET_DATE: &str = r#"function (v) {
-  if (this.disabled || (this.matches && this.matches(":disabled"))) return { error: "the field is disabled" };
-  if (this.readOnly) return { error: "the field is read-only" };
-  this.scrollIntoView({ block: "center", inline: "center" });
-  this.focus();
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(this, v);
-  this.setAttribute("data-agentmux-filled", "1");
-  this.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-  this.dispatchEvent(new Event("change", { bubbles: true }));
-  return { ok: true };
-}"#;
+const SET_DATE: &str = include_str!("scripts/set_date.js");
 
 /// Choose an option of a native <select> by its label or value.
 const SELECT_OPTION: &str = include_str!("scripts/select_option.js");
@@ -404,14 +378,16 @@ pub(super) async fn isolated_context(cdp: &mut CdpSession, frame_id: Option<&str
 }
 
 pub(super) async fn resolve(cdp: &mut CdpSession, backend: i64, ctx: i64, r: &str) -> Result<String, String> {
+    let gone = || format!("the element for {r} is gone from the page; take a new snapshot");
     let v = cdp
         .call("DOM.resolveNode", json!({ "backendNodeId": backend, "executionContextId": ctx }))
         .await
-        .map_err(|_| format!("the element for {r} is gone from the page; take a new snapshot"))?;
-    v.pointer("/object/objectId")
-        .and_then(|o| o.as_str())
-        .map(str::to_string)
-        .ok_or_else(|| format!("the element for {r} is gone from the page; take a new snapshot"))
+        .map_err(|_| gone())?;
+    let object_id = v.pointer("/object/objectId").and_then(|o| o.as_str()).ok_or_else(&gone)?.to_string();
+    if call_on(cdp, &object_id, IN_PAGE, vec![]).await?.get("v").and_then(Value::as_bool) == Some(false) {
+        return Err(gone());
+    }
+    Ok(object_id)
 }
 
 pub(super) async fn call_on(cdp: &mut CdpSession, object_id: &str, func: &str, args: Vec<Value>) -> Result<Value, String> {
@@ -439,6 +415,12 @@ pub(super) async fn call_on(cdp: &mut CdpSession, object_id: &str, func: &str, a
         return Err(e.to_string());
     }
     Ok(out)
+}
+
+/// `PREPARE_FILL` before typing key by key: the text has gone in once by then, so a refusal says so.
+async fn prepare_again(cdp: &mut CdpSession, obj: &str) -> Result<(), String> {
+    let refused = |e: String| format!("{e} (the text had been typed once: a snapshot shows where it is)");
+    call_on(cdp, obj, PREPARE_FILL, vec![]).await.map(drop).map_err(refused)
 }
 
 /// The element's markup facts, without its accessible name: for a caller that
@@ -571,7 +553,7 @@ pub(super) async fn check_click(
 
 /// An element that can't be clicked, as the agent should read it (§3.4 of the form-filling plan).
 pub(super) async fn explain_unclickable(cdp: &mut CdpSession, object_id: &str, error: String) -> String {
-    let attached = call_on(cdp, object_id, "function () { return { v: this.isConnected }; }", vec![])
+    let attached = call_on(cdp, object_id, IN_PAGE, vec![])
         .await
         .ok()
         .and_then(|v| v.get("v").and_then(|b| b.as_bool()));
@@ -975,7 +957,7 @@ async fn act(
             // text, so clear the field and type the text key by key.
             // (Not for text with a line break: that would press Enter.)
             if !text.is_empty() && got != text && after.get("contentEditable").is_none() && key_typing::is_typable(&text) {
-                call_on(cdp, &obj, PREPARE_FILL, vec![]).await?;
+                prepare_again(cdp, &obj).await?;
                 if let Some(why) = describe(cdp, backend).await.as_ref().and_then(snapshot::secret_reason) {
                     return Err(secret_refusal(why));
                 }
