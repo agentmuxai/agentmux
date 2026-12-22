@@ -30,9 +30,6 @@ pub const KEEP_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 pub const PREVIOUS: &str = "previous";
 /// A rotation's new value, not yet the entry's.
 pub const PENDING: &str = "pending";
-/// A password change's value that was typed and sent, and that nothing has said the site took. It may be the only one
-/// that works there, so no clean-up deletes it until another change is taken or the person settles it.
-pub const SENT: &str = "sent, not confirmed";
 /// A pending value whose rotation never finished (srv stopped during it).
 pub const INTERRUPTED: &str = "rotation interrupted";
 /// A pending value that wasn't made current because the entry changed meanwhile.
@@ -53,29 +50,12 @@ pub fn failed_at(step: u8) -> String {
 /// that didn't become current (the service may hold it).
 fn restorable(v: &VaultVersionRow) -> bool {
     let state = v.state.as_str();
-    state == PREVIOUS || state == INTERRUPTED || state == SENT || state.starts_with("rotation failed") || (state.starts_with(KEPT_PREFIX) && !v.sealed.is_empty())
+    state == PREVIOUS || state == INTERRUPTED || state.starts_with("rotation failed") || (state.starts_with(KEPT_PREFIX) && !v.sealed.is_empty())
 }
 
 /// A version that a sync conflict kept, which is not past any 7 days.
 fn is_kept(state: &str) -> bool {
     state.starts_with(KEPT_PREFIX)
-}
-
-/// A version with no 7 days to be past: kept by a conflict, or sent and not confirmed.
-fn has_no_end(state: &str) -> bool {
-    is_kept(state) || state == SENT
-}
-
-/// The value of `r` was typed and sent: it waits for the site's answer, however long that takes.
-pub(super) fn mark_sent(store: &Store, r: &Rotation) -> Result<(), String> {
-    store.vault_version_restate(r.seq, SENT, now_ms()).map_err(|e| e.to_string())
-}
-
-/// Another value is now `row`'s: what was sent and never confirmed gets its 7 days from now, like any value set aside.
-pub(super) fn settle_sent(store: &Store, row: &VaultRow) {
-    if let Err(e) = store.vault_versions_restate_of(&row.id, row.created_at, SENT, INTERRUPTED, now_ms()) {
-        tracing::warn!(entry = %row.id, error = %e, "vault: couldn't settle a password that was sent and not confirmed");
-    }
 }
 
 /// An earlier value as the pane shows it: when it was replaced and by whom, and
@@ -118,7 +98,7 @@ pub fn prune(store: &Store) {
     if let Err(e) = store.vault_versions_restate_before(PENDING, now_ms() - ROTATION_MS, INTERRUPTED) {
         tracing::warn!(error = %e, "vault: couldn't mark interrupted rotations");
     }
-    if let Err(e) = store.vault_versions_prune(now_ms() - KEEP_MS, KEPT_PREFIX, SENT) {
+    if let Err(e) = store.vault_versions_prune(now_ms() - KEEP_MS, KEPT_PREFIX) {
         tracing::warn!(error = %e, "vault: couldn't delete old versions");
     }
     if let Err(e) = store.vault_details_prune(now_ms() - KEEP_MS) {
@@ -154,7 +134,7 @@ pub fn restore(store: &Store, id: &str, seq: i64) -> Result<(), String> {
     let row = store.vault_get(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {id}"))?;
     let chosen = store.vault_version_get(seq).map_err(|e| e.to_string())?;
     let kept_since = now_ms() - KEEP_MS;
-    let Some(chosen) = chosen.filter(|v| v.entry_id == row.id && v.entry_created_at == row.created_at && restorable(v) && (v.replaced_at >= kept_since || has_no_end(&v.state))) else {
+    let Some(chosen) = chosen.filter(|v| v.entry_id == row.id && v.entry_created_at == row.created_at && restorable(v) && (v.replaced_at >= kept_since || is_kept(&v.state))) else {
         return Err(format!("{} has no earlier value {seq}: it may be past its 7 days", row.label));
     };
     let now = now_ms();
@@ -168,13 +148,11 @@ pub fn restore(store: &Store, id: &str, seq: i64) -> Result<(), String> {
         how: "restored".to_string(),
         state: PREVIOUS.to_string(),
     };
-    // A version with no end is not past its time whenever it was kept.
-    let since = if has_no_end(&chosen.state) { 0 } else { kept_since };
+    // A kept version is not past its time whenever it was kept.
+    let since = if is_kept(&chosen.state) { 0 } else { kept_since };
     if !store.vault_version_swap(&row.id, chosen.seq, &current, now, since).map_err(|e| e.to_string())? {
         return Err(format!("{} changed while restoring: nothing was changed", row.label));
     }
-    // The person said which value is right.
-    settle_sent(store, &row);
     super::signins::offer_again(store, &row.id, &row.sealed);
     if let Err(e) = super::resettle_card(store, &row.id) {
         tracing::warn!(entry = %row.id, error = %e, "vault: a restored card's brand and expiry date could not be worked out again");
@@ -272,7 +250,6 @@ pub fn finish_rotation(store: &Store, id: &str, r: &Rotation, outcome: Result<()
         let _ = store.vault_version_mark(r.seq, OVERTAKEN);
         return Err(changed());
     }
-    settle_sent(store, &row);
     super::signins::offer_again(store, &row.id, &r.was);
     if let Err(e) = super::resettle_card(store, &row.id) {
         tracing::warn!(entry = %row.id, error = %e, "vault: a rotated card's brand and expiry date could not be worked out again");
@@ -285,20 +262,12 @@ pub fn finish_rotation(store: &Store, id: &str, r: &Rotation, outcome: Result<()
 pub(super) fn pending_is(store: &Store, row: &VaultRow, value: &str, how: &str) -> Result<Option<Rotation>, String> {
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
     let versions = store.vault_versions(&row.id, row.created_at).map_err(|e| e.to_string())?;
-    // More than one can wait: a later change beside an earlier one that was sent and not confirmed.
-    for waiting in versions.into_iter().filter(|v| (v.state == PENDING || v.state == SENT) && v.how == how) {
-        let parts = seal::open(&seal::key(false)?, &row.id, &waiting.sealed)?;
-        if parts.get(kind.parts[0]) == Some(value) {
-            return Ok(Some(Rotation { seq: waiting.seq, label: row.label.clone(), by: waiting.replaced_by, how: waiting.how, created_at: row.created_at, was: row.sealed.clone() }));
-        }
+    let Some(pending) = versions.into_iter().find(|v| v.state == PENDING && v.how == how) else { return Ok(None) };
+    let parts = seal::open(&seal::key(false)?, &row.id, &pending.sealed)?;
+    if parts.get(kind.parts[0]) != Some(value) {
+        return Ok(None);
     }
-    Ok(None)
-}
-
-/// Whether `r`'s value still waits as the pending one: not finished, set aside or dropped since.
-pub(super) fn still_pending(store: &Store, row: &VaultRow, r: &Rotation) -> Result<bool, String> {
-    let versions = store.vault_versions(&row.id, row.created_at).map_err(|e| e.to_string())?;
-    Ok(versions.iter().any(|v| v.seq == r.seq && (v.state == PENDING || v.state == SENT)))
+    Ok(Some(Rotation { seq: pending.seq, label: row.label.clone(), by: pending.replaced_by, how: pending.how, created_at: row.created_at, was: row.sealed.clone() }))
 }
 
 /// Entry `row`'s earlier pending values started as `how` that no site is known to hold any longer: kept 7 days
@@ -325,7 +294,7 @@ pub fn sealed_version(store: &Store, row: &VaultRow, which: &str) -> Result<(i64
     let kept_since = now_ms() - KEEP_MS;
     let found = match which {
         "previous" => versions.into_iter().find(|v| v.state == PREVIOUS && v.replaced_at >= kept_since),
-        "pending" => versions.into_iter().find(|v| v.state == PENDING || v.state == SENT),
+        "pending" => versions.into_iter().find(|v| v.state == PENDING),
         other => return Err(format!("{}@{other}: name @previous or @pending", row.id)),
     };
     found.map(|v| (v.seq, v.sealed)).ok_or_else(|| format!("{} has no {which} value", row.label))

@@ -6,13 +6,11 @@
 //!
 //! The new password is a **pending version** of the saved sign-in for that site and user
 //! ([`super::versions`], as a rotation's is), not an entry of its own and not the entry's value: the
-//! saved password stays the one that works until the site has taken the form with the new one. The
-//! page's listener reports a password-change form sent with exactly the pending value ([`sent_with`]);
-//! when the page then moves on, or the form leaves it, the pending value becomes the entry's ([`taken`])
-//! and the old one is kept 7 days, replaced by the agent that made the change, for the person to put
-//! back. A form never sent, or one that stays on the page, leaves the saved password as it was. A value
-//! that was sent stays in the entry's earlier values with no end ([`versions::SENT`]), since the site may
-//! have taken it, until another change is taken or the person settles it.
+//! saved password stays the one that works until the site was sent the form with the new one. When the
+//! page's listener reports a password-change form sent with exactly the pending value, the pending
+//! value becomes the entry's and the old one is kept 7 days, replaced by the agent that made the change,
+//! for the person to put back. A form never sent (or refused) leaves the saved password as it was; the
+//! pending value stays for the person in the entry's earlier values, as an interrupted rotation's does.
 
 use super::signins::{self, Space};
 use super::versions::{self, Rotation};
@@ -60,42 +58,22 @@ pub fn abandon(store: &Store, change: &Rotation) -> Result<(), String> {
     versions::abandon_rotation(store, change)
 }
 
-/// A pending change a form was just sent with, waiting for the site to take it. Holds no password.
-pub struct Sent {
-    entry: String,
-    origin: String,
-    change: Rotation,
-}
-
-/// A password-change form of `s` was sent with `password`: the pending change it carries, if it is one of the
-/// site's saved sign-ins'. The saved password stays as it is until [`taken`]. `None` for any other password:
-/// the person's own, offered "Update password?" like any sign-in.
-pub fn sent_with(store: &Store, s: &Space, password: &str) -> Result<Option<Sent>, String> {
+/// A password-change form of `s` was sent with `password`. If that is the pending change of one of the
+/// site's saved sign-ins, it becomes the sign-in's password and the old one is kept 7 days. Gives the
+/// entry. `None` for any other password: the person's own, offered "Update password?" like any sign-in.
+pub fn confirm_sent(store: &Store, s: &Space, password: &str) -> Result<Option<String>, String> {
     for row in signins::held(store, s)? {
-        if let Some(change) = versions::pending_is(store, &row, password, HOW)? {
-            versions::mark_sent(store, &change)?;
-            return Ok(Some(Sent { entry: row.id, origin: s.origin.clone(), change }));
+        let Some(change) = versions::pending_is(store, &row, password, HOW)? else { continue };
+        versions::finish_rotation(store, &row.id, &change, Ok(()), &change.by)?;
+        // The site took it: a sign-in it had turned down is worth offering again.
+        let tags: Vec<String> = signins::tags_of(&row).into_iter().filter(|t| t != signins::REFUSED).collect();
+        if tags != signins::tags_of(&row) {
+            super::update(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields: signins::fields_of(&row), tags, parts: Parts::default(), clear: Vec::new() })?;
         }
+        record(store, &row.id, &row.label, &change.by, CHANGED, &s.origin, "done");
+        return Ok(Some(row.id));
     }
     Ok(None)
-}
-
-/// The site took the form `sent` stands for: the pending password becomes the sign-in's and the old one is kept
-/// 7 days. Gives the entry; `None` when the change has since been set aside, or the entry is gone.
-pub fn taken(store: &Store, sent: &Sent) -> Result<Option<String>, String> {
-    let Some(row) = store.vault_get(&sent.entry).map_err(|e| e.to_string())? else { return Ok(None) };
-    if !versions::still_pending(store, &row, &sent.change)? {
-        return Ok(None);
-    }
-    versions::finish_rotation(store, &row.id, &sent.change, Ok(()), &sent.change.by)?;
-    // The site took it: a sign-in it had turned down is worth offering again.
-    let row = store.vault_get(&sent.entry).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", sent.entry))?;
-    let tags: Vec<String> = signins::tags_of(&row).into_iter().filter(|t| t != signins::REFUSED).collect();
-    if tags != signins::tags_of(&row) {
-        super::update(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields: signins::fields_of(&row), tags, parts: Parts::default(), clear: Vec::new() })?;
-    }
-    record(store, &row.id, &row.label, &sent.change.by, CHANGED, &sent.origin, "done");
-    Ok(Some(row.id))
 }
 
 /// Whether entry `id`'s current password is `password`: for tests and callers that must not hand it out.

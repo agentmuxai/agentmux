@@ -20,7 +20,6 @@ import { keepCurrent, loadVersions, restoreVersion } from "./vault-store";
 /** What a version that isn't a plain earlier value is: a rotation's new value. */
 export function stateNote(state: string): string | undefined {
     if (state === "pending") return t("vault.versions.pending");
-    if (state === "sent, not confirmed") return t("vault.versions.sent");
     if (state === "rotation interrupted") return t("vault.versions.interrupted");
     if (state.startsWith("rotation failed at step 3")) return t("vault.versions.step3");
     if (state.startsWith("rotation failed at step 2")) return t("vault.versions.step2");

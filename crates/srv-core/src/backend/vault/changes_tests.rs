@@ -15,14 +15,6 @@ fn space() -> Space {
     Space { profile: PERSONAL.into(), origin: "https://shop.example.com".into(), realm: String::new(), proxy: false }
 }
 
-/// The form sent and the site taking it, in one step.
-fn confirm_sent(s: &Store, space: &Space, password: &str) -> Result<Option<String>, String> {
-    match sent_with(s, space, password)? {
-        Some(sent) => taken(s, &sent),
-        None => Ok(None),
-    }
-}
-
 fn saved(s: &Store, user: &str, password: &str) -> VaultRow {
     let id = signins::save(s, &space(), user, password).unwrap();
     s.vault_get(&id).unwrap().unwrap()
@@ -112,79 +104,4 @@ fn a_change_whose_form_was_never_filled_leaves_nothing_behind() {
     abandon(&s, &change).unwrap();
     assert!(versions::list(&s, &row.id).unwrap().is_empty());
     assert_eq!(confirm_sent(&s, &space(), "never-typed").unwrap(), None);
-}
-
-#[test]
-fn a_form_that_was_only_sent_changes_nothing_until_the_site_takes_it() {
-    let s = store();
-    let row = saved(&s, "alex", "the one that works");
-    start(&s, &row, "made-for-the-change", "Agent1").unwrap();
-    let sent = sent_with(&s, &space(), "made-for-the-change").unwrap().expect("the pending change");
-    assert!(current_is(&s, &row.id, "the one that works"));
-    assert_eq!(taken(&s, &sent).unwrap().as_deref(), Some(row.id.as_str()));
-    assert!(current_is(&s, &row.id, "made-for-the-change"));
-    assert_eq!(taken(&s, &sent).unwrap(), None, "once only");
-}
-
-const DAY: i64 = 24 * 60 * 60 * 1000;
-
-/// The states of the entry's earlier values, newest first.
-fn states(s: &Store, id: &str) -> Vec<String> {
-    versions::list(s, id).unwrap().into_iter().map(|v| v.state).collect()
-}
-
-/// Moves every earlier value of `id` eight days into the past.
-fn age(s: &Store, id: &str) {
-    let row = s.vault_get(id).unwrap().unwrap();
-    for v in s.vault_versions(id, row.created_at).unwrap() {
-        s.vault_version_restate(v.seq, &v.state, v.replaced_at - 8 * DAY).unwrap();
-    }
-}
-
-#[test]
-fn a_password_that_was_sent_and_not_confirmed_is_still_there_after_eight_days() {
-    let s = store();
-    let row = saved(&s, "alex", "the one that works");
-    start(&s, &row, "sent-to-the-site", "Agent1").unwrap();
-    sent_with(&s, &space(), "sent-to-the-site").unwrap().unwrap();
-    age(&s, &row.id);
-    let kept = versions::list(&s, &row.id).unwrap();
-    assert_eq!((kept.len(), kept[0].state.as_str(), kept[0].restorable), (1, versions::SENT, true));
-    versions::restore(&s, &row.id, kept[0].seq).unwrap();
-    assert!(current_is(&s, &row.id, "sent-to-the-site"), "the person can put it in");
-}
-
-#[test]
-fn a_password_that_was_never_sent_keeps_its_seven_days() {
-    let s = store();
-    let row = saved(&s, "alex", "the one that works");
-    start(&s, &row, "never-sent", "Agent1").unwrap();
-    age(&s, &row.id);
-    assert!(states(&s, &row.id).is_empty());
-}
-
-#[test]
-fn a_sent_password_is_settled_by_a_later_change_the_site_takes_and_not_by_one_that_only_starts() {
-    let s = store();
-    let row = saved(&s, "alex", "the one that works");
-    start(&s, &row, "first-try", "Agent1").unwrap();
-    let first = sent_with(&s, &space(), "first-try").unwrap().unwrap();
-    start(&s, &row, "second-try", "Agent1").unwrap();
-    assert_eq!(states(&s, &row.id), [versions::PENDING, versions::SENT], "the site may still hold the first");
-    confirm_sent(&s, &space(), "second-try").unwrap().unwrap();
-    assert!(!states(&s, &row.id).iter().any(|v| v == versions::SENT), "{:?}", states(&s, &row.id));
-    assert_eq!(taken(&s, &first).unwrap(), None);
-    assert!(current_is(&s, &row.id, "second-try"));
-}
-
-#[test]
-fn a_password_the_person_saves_settles_a_sent_one() {
-    let s = store();
-    let row = saved(&s, "alex", "the one that works");
-    start(&s, &row, "sent-to-the-site", "Agent1").unwrap();
-    let sent = sent_with(&s, &space(), "sent-to-the-site").unwrap().unwrap();
-    signins::save(&s, &space(), "alex", "typed by the person").unwrap();
-    assert!(!states(&s, &row.id).iter().any(|v| v == versions::SENT), "{:?}", states(&s, &row.id));
-    assert_eq!(taken(&s, &sent).unwrap(), None);
-    assert!(current_is(&s, &row.id, "typed by the person"));
 }
