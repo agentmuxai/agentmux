@@ -67,6 +67,12 @@ struct Subject {
     block_id: String,
 }
 
+/// Whether the agent has someone who leads it: a seat lead, or the agent that spawned it. One that has neither is the person's
+/// own agent, and its Supervisor is the person's to turn on (spec section 6).
+fn has_lead(state: &AppState, target: &AgentRuntime) -> bool {
+    crate::backend::agent_seat::primary_lead_of(&state.mstore, &target.agent_id).is_some() || crate::backend::agent_seat::worker_of(&state.mstore, &target.agent_id).is_some()
+}
+
 /// The pane of an agent that is running: where its mode, mute and limits live.
 fn pane_of(state: &AppState, target: &AgentRuntime) -> Result<Block, Refusal> {
     let not_open = || refuse(StatusCode::CONFLICT, format!("NOT_RUNNING: {}'s pane is not open, so there is nothing to supervise (Agents start it)", target.name));
@@ -128,6 +134,11 @@ async fn set_mode(state: &AppState, actor: &Actor, target: &AgentRuntime, rank: 
         "drive" => SupervisorMode::Drive,
         other => return Err(refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: mode {other:?} is not off, steady or drive"))),
     };
+    // An agent of the person's own, with no lead, is set by the person alone: it does not turn its own Supervisor on. It may
+    // still turn it off, and read it.
+    if rank == Rank::Own && mode != SupervisorMode::Off && !has_lead(state, target) {
+        return Err(refuse(StatusCode::FORBIDDEN, format!("NO_LEAD: {} has no lead, so only the person turns its Supervisor on (the Swarm); it can turn it off itself", target.name)));
+    }
     let block = pane_of(state, target)?;
     supervisor()?.set_mode_by(&block.oid, mode, set_by(actor, rank)).await.map_err(refused_by_supervisor)?;
     let body = json!({ "agent": target.name, "agent_id": target.agent_id, "mode": mode.as_str(), "set_by": rank.name() });

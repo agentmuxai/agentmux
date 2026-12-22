@@ -205,3 +205,21 @@ async fn a_change_is_audited_once_by_the_one_place_that_audits() {
     let rows = audited(&state, &lead);
     assert_eq!(rows.iter().filter(|(a, _, _)| a == "supervisor_limits").count(), 1, "{rows:?}");
 }
+
+#[tokio::test]
+async fn an_agent_with_no_lead_does_not_turn_on_its_own_supervisor_but_may_turn_it_off() {
+    let state = test_state();
+    let (_lead, worker, other) = team(&state, "k").await;
+    let (status, body) = call(&state, Some(&other), json!({ "action": "set_mode", "mode": "steady" })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(error_of(&body).contains("NO_LEAD"), "{body}");
+    let (status, body) = call(&state, Some(&other), json!({ "action": "set_mode", "mode": "drive" })).await;
+    assert_eq!((status, error_of(&body).contains("NO_LEAD")), (StatusCode::FORBIDDEN, true), "{body}");
+    let (status, body) = call(&state, Some(&other), json!({ "action": "set_mode", "mode": "off" })).await;
+    assert!(!error_of(&body).contains("NO_LEAD"), "turning it off is its own to do ({status}): {body}");
+    let (status, body) = call(&state, Some(&other), json!({ "action": "status" })).await;
+    assert_eq!(status, StatusCode::OK, "reads stay self-service: {body}");
+    // A spawned worker has its spawner as its lead: it is not stopped by this check.
+    let (_, body) = call(&state, Some(&worker), json!({ "action": "set_mode", "mode": "steady" })).await;
+    assert!(!error_of(&body).contains("NO_LEAD"), "{body}");
+}
