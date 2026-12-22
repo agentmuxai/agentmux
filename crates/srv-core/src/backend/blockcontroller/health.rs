@@ -1062,6 +1062,13 @@ impl TurnActivityTracker {
         was_active
     }
 
+    /// Whether the first total a resumed process reports is the session's history (see `pass_cost`). The harness's own figure comes
+    /// back with the session, so on a plan it is. On a route or a key the figure is the gateway's, which is zeroed for the new process
+    /// (`spend::reset_session`), so the first total is that first turn's real cost and is counted.
+    pub fn first_total_is_history(resumed: bool, on_route: bool) -> bool {
+        resumed && !on_route
+    }
+
     /// The agent's process was spawned just now.
     pub fn note_spawned(&self) {
         self.note_spawned_resuming(false);
