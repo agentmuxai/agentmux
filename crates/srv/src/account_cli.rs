@@ -174,19 +174,22 @@ async fn sign_out<S: AccountServer, T: Terminal>(server: &S, terminal: &mut T, y
     if !before.connected {
         // A sign-in that holds only a refresh token reads as not connected and can still reconnect the server: the server's
         // sign-out is idempotent, so it is asked anyway.
-        match server.ask("disconnect", None).await {
+        let (page, not_revoked) = match server.ask("disconnect", None).await {
             Ok(AccountAnswer::Unavailable { message }) => {
                 terminal.say(&format!("agentmux account: {message}"));
                 return Ok(1);
             }
             // A channel signed out because its cloud state belongs to another gateway: this is how it starts fresh on the one in use.
-            Ok(AccountAnswer::SignedOut) if before.login_state == "other_gateway" => {
+            Ok(AccountAnswer::SignedOut { .. }) if before.login_state == "other_gateway" => {
                 terminal.say("Cleared. This channel now belongs to the gateway cloud:gateway names; sign in to connect it.");
                 return Ok(0);
             }
-            _ => {}
-        }
+            // A sign-in that held only a refresh token was still there to end.
+            Ok(AccountAnswer::SignedOut { sign_out_url, not_revoked }) => (sign_out_url, not_revoked),
+            _ => (None, None),
+        };
         terminal.say("No AgentMux account is connected.");
+        after_sign_out(terminal, page, not_revoked).await;
         return Ok(0);
     }
     if !yes {
@@ -201,8 +204,9 @@ async fn sign_out<S: AccountServer, T: Terminal>(server: &S, terminal: &mut T, y
         }
     }
     match server.ask("disconnect", None).await? {
-        AccountAnswer::SignedOut => {
+        AccountAnswer::SignedOut { sign_out_url, not_revoked } => {
             terminal.say("Signed out of the AgentMux account.");
+            after_sign_out(terminal, sign_out_url, not_revoked).await;
             Ok(0)
         }
         AccountAnswer::Unavailable { message } | AccountAnswer::NotPerson { message } => {
@@ -213,12 +217,29 @@ async fn sign_out<S: AccountServer, T: Terminal>(server: &S, terminal: &mut T, y
     }
 }
 
+/// What a sign-out leaves to the person: a revoke that failed, said, and the browser's own session, ended on the sign-out
+/// page. The page is opened only where there is a person at a terminal.
+async fn after_sign_out<T: Terminal>(terminal: &mut T, page: Option<String>, not_revoked: Option<String>) {
+    if let Some(why) = not_revoked {
+        terminal.say(&format!("agentmux account: this server is signed out, but the sign-in was not revoked: {why}"));
+    }
+    let Some(url) = page else { return };
+    let opened = terminal.is_terminal() && terminal.open_browser(&url).await;
+    terminal.say(if opened { "Opened the sign-out page, to sign your browser out too. If it did not open, or you signed in on another computer, open this address there:" } else { "To sign your browser out too, open this address in the browser you signed in with:" });
+    terminal.say(&format!("  {url}"));
+}
+
 // ---- The real server ----
 
 impl AccountServer for crate::update_cli::Remote {
     async fn ask(&self, action: &str, provider: Option<&str>) -> Result<AccountAnswer, String> {
         // Starting a sign-in can take the server up to 30 s to get the address (the cloud's settings, the relay), then a little more.
-        let patience = Duration::from_secs(if action == "begin" { 45 } else { 10 });
+        // Signing out revokes the sign-in at the sign-in service, which can take as long again.
+        let patience = Duration::from_secs(match action {
+            "begin" => 45,
+            "disconnect" => 30,
+            _ => 10,
+        });
         let body = serde_json::json!({ "action": action, "provider": provider });
         let v = self.ask_at_patiently("/auth/account", body, patience).await?;
         serde_json::from_value(v["answer"].clone()).map_err(|_| "the server's answer was not one this command knows (is it an older version?)".to_string())

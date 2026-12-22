@@ -30,6 +30,7 @@ import { OTHER_GATEWAY_STATE } from "./muxbus-gateway";
 import { CloseButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
+import type { MuxBusDisconnectResp } from "@/types/rpc/MuxBusDisconnectResp";
 import type { MuxBusGatewayStatus } from "@/types/rpc/MuxBusGatewayStatus";
 import { acceptMuxbusDelivery, onMuxbusStatusEvent, type MuxBusDeliveryStatus } from "@/store/muxbus-delivery";
 import { MuxBusSignInChoices, type MuxBusIdentityProvider } from "./muxbus-sign-in-choices";
@@ -150,22 +151,7 @@ async function connectThroughThePage(request: Parameters<typeof RpcApi.MuxBusLog
                         throw e;
                     }),
                 status: () => RpcApi.MuxBusStatusCommand(TabRpcClient),
-                open: async (url) => {
-                    if (!signsInThroughThePage()) {
-                        // The desktop: through the host, which says how the launcher ended. A failure leaves the address on
-                        // screen, with the reason, for the person to open or copy.
-                        try {
-                            await getApi().openExternalChecked(url);
-                            return true;
-                        } catch (e) {
-                            effects.reason(String((e as Error)?.message ?? e));
-                            return false;
-                        }
-                    }
-                    const opened = window.open(url, "_blank");
-                    if (opened) opened.opener = null;
-                    return opened !== null;
-                },
+                open: (url) => openWhereThePersonIs(url, effects.reason),
                 sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
                 now: () => Date.now(),
             },
@@ -177,6 +163,36 @@ async function connectThroughThePage(request: Parameters<typeof RpcApi.MuxBusLog
     } finally {
         effects.address(null);
     }
+}
+
+/** Opens a page of the sign-in service where the person is. A failure to open leaves the address for them to open. */
+async function openWhereThePersonIs(url: string, reason: (why: string) => void): Promise<boolean> {
+    if (!signsInThroughThePage()) {
+        // The desktop: through the host, which says how the launcher ended.
+        try {
+            await getApi().openExternalChecked(url);
+            return true;
+        } catch (e) {
+            reason(String((e as Error)?.message ?? e));
+            return false;
+        }
+    }
+    const opened = window.open(url, "_blank");
+    if (opened) opened.opener = null;
+    return opened !== null;
+}
+
+/**
+ * What is left once this computer is signed out: the browser's own session, ended on the sign-out page, and a revoke that
+ * failed. Returns what to tell the person, or null when there is nothing to tell.
+ */
+async function afterSignOut(ended: MuxBusDisconnectResp): Promise<string | null> {
+    const said: string[] = [];
+    if (ended.notRevoked) said.push(t("signin.signOut.notRevoked", { why: ended.notRevoked }));
+    if (ended.signOutUrl && !(await openWhereThePersonIs(ended.signOutUrl, () => {}))) {
+        said.push(t("signin.signOut.openPage", { url: ended.signOutUrl }));
+    }
+    return said.length > 0 ? said.join(" ") : null;
 }
 
 /** Abort an in-flight sign-in. Best effort: the pending connect() call still resolves (worst case via its own 5-min server-side timeout). */
@@ -285,9 +301,11 @@ export function useMuxBusStatus(): MuxBusController {
         setError(null);
         setLoading(true);
         try {
-            await RpcApi.MuxBusDisconnectCommand(TabRpcClient);
+            // Longer than the usual wait: srv revokes the sign-in at the sign-in service before it answers.
+            const ended = await RpcApi.MuxBusDisconnectCommand(TabRpcClient, { timeout: 30_000 });
             await refresh();
             refreshOthers(refresh);
+            setError(await afterSignOut(ended));
         } catch (e) {
             setError(String(e));
         } finally {

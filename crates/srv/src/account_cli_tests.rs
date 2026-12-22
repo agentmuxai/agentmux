@@ -37,7 +37,7 @@ impl Fake {
             statuses: RefCell::new(statuses.into()),
             last: RefCell::default(),
             begin: Ok(AccountAnswer::Begun { url: "https://auth.example.test/authorize?x=1".into() }),
-            disconnect: Ok(AccountAnswer::SignedOut),
+            disconnect: Ok(AccountAnswer::SignedOut { sign_out_url: None, not_revoked: None }),
             asked: RefCell::default(),
         }
     }
@@ -245,6 +245,19 @@ async fn sign_out_asks_first_and_does_nothing_on_no() {
     assert_eq!(run(&server, &mut screen, &mut Script::default(), &Action::SignOut { yes: false }).await, 0);
     assert_eq!(server.did("disconnect"), 1);
     assert!(screen.said_has("Signed out"));
+}
+
+#[tokio::test]
+async fn sign_out_opens_the_sign_out_page_for_a_person_and_only_prints_it_otherwise() {
+    let page = "https://auth.example.test/logout?client_id=c";
+    for (at_a_terminal, opened) in [(true, 1), (false, 0)] {
+        let mut server = Fake::new(vec![Ok(standing_of(true, "pat@example.test", "idle"))]);
+        server.disconnect = Ok(AccountAnswer::SignedOut { sign_out_url: Some(page.into()), not_revoked: Some("the sign-in service did not answer in time".into()) });
+        let mut screen = Screen { terminal: at_a_terminal, can_open: true, ..Screen::default() };
+        assert_eq!(run(&server, &mut screen, &mut Script::default(), &Action::SignOut { yes: true }).await, 0);
+        assert_eq!(screen.opened.len(), opened);
+        assert!(screen.said_has(page) && screen.said_has("was not revoked: the sign-in service did not answer in time"), "{:?}", screen.said);
+    }
 }
 
 #[tokio::test]
