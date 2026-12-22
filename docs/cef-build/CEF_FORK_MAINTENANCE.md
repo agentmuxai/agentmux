@@ -7,7 +7,7 @@
 [build-patched-framework-macos.md](./build-patched-framework-macos.md)
 
 We maintain a fork of CEF carrying **eight** AgentMux-specific changes — spanning
-28 CEF source files and 3 Chromium-side patches (§3). Every Chromium
+28 CEF source files and 4 Chromium-side patches (§3). Every Chromium
 milestone upgrade has to carry that set forward, for Windows, Linux and macOS
 together. This doc is the standing practice for doing that without losing pieces.
 
@@ -151,7 +151,7 @@ questions and both get stated here:
 | In-place discard (`Discard`, `IsDiscarded`, `LoadIfNecessary`) | B | 5 (2 shared) |
 
 That totals **28 hand-written CEF source files** differing between upstream
-and the fork, plus **3 Chromium-side patches**. Measured, not estimated:
+and the fork, plus **4 Chromium-side patches**. Measured, not estimated:
 
 ```bash
 git diff --name-only <upstream-base> <branch> -- \
@@ -213,16 +213,17 @@ already in the set.
 | | `libcef/browser/browser_platform_delegate.h` | `windowed browsers too` |
 
 Every probe identifier above is **absent upstream and present in the fork** —
-asserted for all 33, so each one actually discriminates rather than matching
+asserted for all 34, so each one actually discriminates rather than matching
 code that was already there.
 
-### Layer A — Chromium-side patches (3)
+### Layer A — Chromium-side patches (4)
 
 | Patch | Patches | Platform |
 |---|---|---|
 | `rwhv_background_opaque_check` | `content/browser/renderer_host/render_widget_host_view_base.cc` | **macOS-critical**, no-op elsewhere |
 | `views_caption_rightclick_passthrough` | `ui/views/widget/desktop_aura/window_event_filter_linux.cc` | **Linux only** |
 | `agentmux_process_requirement` | `base/apple/mach_port_rendezvous_mac.cc` | **macOS 26 only** |
+| `agentmux_tab_features_autofill_off` | `chrome/browser/ui/tab_contents/tab_features.{h,cc}` (the `libcef` side sets the flag in `alloy_tab_interface.cc`) | All platforms, Chromium 160 and later: keeps Chrome's browser autofill client off CEF tabs |
 
 Notes that have already caused confusion:
 
@@ -299,7 +300,7 @@ scripts/cef-verify.sh --repo ~/src/cef   # explicit clone: validated, never gues
 scripts/cef-verify.sh --remote fork      # whatever you named agentmuxai/cef
 ```
 
-Exit 0 = all 33 present. It never modifies the repository it inspects.
+Exit 0 = all 34 present. It never modifies the repository it inspects.
 
 **This lives in [`scripts/cef-verify.sh`](../../scripts/cef-verify.sh), not in this document, and that is a
 deliberate correction.** These checks were originally markdown code blocks here,
@@ -341,7 +342,7 @@ $BR:libcef/renderer/blink_glue.h          -> agentmuxai/7778ibcef/renderer/blink
 ```
 
 So the hazard only bites if you **inline a path literally**. Do not — and if you
-do anyway, 26 of the 33 probes break: every `libcef/`-prefixed one. The
+do anyway, 26 of the 34 probes break: every `libcef/`-prefixed one. The
 remaining 7 are safe purely by first letter (`include/` -> `:i`, `patch/` ->
 `:p` are not modifiers), so a silent *partial* pass is the default outcome
 rather than an obvious total failure.
