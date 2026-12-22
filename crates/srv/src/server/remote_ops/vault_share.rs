@@ -61,7 +61,9 @@ pub(crate) fn stop_syncing(state: &AppState, vault_id: &str) -> Result<sharing_s
     let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| "this install has no identity yet".to_string())?;
     let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| e.to_string())?;
     let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
-    sharing_stop::stop(&state.identity_store, &id, vault_id, agentmux_common::time::now_ms()).map_err(|e| e.to_string())
+    let key = seal::cached().ok_or_else(|| "the Vault is locked on this machine: open it first".to_string())?;
+    let profiles = crate::backend::browser_profiles_store::profiles_file_path().and_then(|p| crate::backend::browser_profiles_store::read_profiles(&p).ok()).unwrap_or_default();
+    sharing_stop::stop(&state.identity_store, &id, &key, &Known(&profiles), vault_id, agentmux_common::time::now_ms()).map_err(|e| e.to_string())
 }
 
 /// Removes the machine `machine` from the shared Vault `vault_id` (`sharing_remove`): a new key epoch that the machine is never given, and the

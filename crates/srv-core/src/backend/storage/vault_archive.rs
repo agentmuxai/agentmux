@@ -77,7 +77,7 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    fn archived_before(&self, before_ms: i64) -> Result<Vec<String>, StoreError> {
+    pub fn vault_archived_before(&self, before_ms: i64) -> Result<Vec<String>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT entry_id FROM db_vault_archived WHERE archived_at < ?1 ORDER BY archived_at, entry_id")?;
         let rows = stmt.query_map(params![before_ms], |r| r.get(0))?;
@@ -106,7 +106,7 @@ impl Store {
     /// Deletes for good every entry archived before `before_ms`, returning their ids and labels.
     pub fn vault_purge_archived(&self, before_ms: i64) -> Result<Vec<(String, String)>, StoreError> {
         let mut gone = Vec::new();
-        for id in self.archived_before(before_ms)? {
+        for id in self.vault_archived_before(before_ms)? {
             let label = self.vault_get_any(&id)?.map(|r| r.label).unwrap_or_default();
             if self.vault_delete(&id)? {
                 gone.push((id, label));

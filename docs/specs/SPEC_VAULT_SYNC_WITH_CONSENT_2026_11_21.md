@@ -36,7 +36,7 @@ The arrived Vault is a replica of the same Vault, not a view: this machine becom
 ### 2.4 Defaults on arrival
 
 - **Agents on this machine cannot use it** until the person allows them (the Vault spec's per-Vault agents setting, which is per machine and not synced; a replica starts at "None"). A card in the pane says so: "Work arrived from maple-laptop. Agents here cannot use it until you allow them." This holds for container agents too. An agent's approval or grant on one machine is never a grant on another; the grants that sync are the person's "Always on this site" for an entry (the Vault spec's 6.6), which name a site, not an agent.
-- **The person can stop receiving it here** (**Stop syncing on this machine**): this machine deletes its copy and records that it declined, so the Vault does not appear again by itself. The Vault stays where it is on the others, which still list this machine as a member until the person removes it there (2.5). On the machine that turned LAN on, the same choice keeps the Vault and its entries and stops offering it.
+- **The person can stop receiving it here** (**Stop syncing on this machine**): this machine deletes its copy and records that it declined, so the Vault does not appear again by itself. An entry that no other machine is known to have (made or changed here and not yet received by any, or holding a value a conflict kept) is not deleted: it stays, in the Vault, which is no longer shared. The Vault stays where it is on the others, which still list this machine as a member until the person removes it there (2.5). On the machine that turned LAN on, the same choice keeps the Vault and its entries and stops offering it.
 
 ### 2.5 What still needs the person
 
@@ -126,7 +126,7 @@ Plain words, shown at the step, not in a help page. No "zero knowledge" or "mili
 - **Adding a computer to a cloud Vault:** "Check that this code is the same on both screens: 482 913. If it is not, someone is trying to join; choose Cancel. A computer that is not yours gets every value in this Vault."
 - **A hosted workspace or AgentMux Web:** "This Vault cannot be opened here. Opening it would put its key in memory on a computer that is not yours. Use one of your own computers, or ask the owner of this workspace to run it on yours." (The default is refused; see section 7.)
 - **A Vault arrived from another computer:** "Work arrived from maple-laptop. Agents on this computer cannot use it until you allow them. [Allow agents] [Stop syncing on this computer]"
-- **Stopping sync on this computer:** "This computer deletes its copy of Work and its keys, and does not take it again. Your other computers still list this one until you remove it there; removing it there is what cuts it off. [Stop syncing] [Cancel]"
+- **Stopping sync on this computer:** "This computer deletes its copy of Work and its keys, and does not take it again. An entry that no other computer is known to have stays here, in Work. Your other computers still list this one until you remove it there; removing it there is what cuts it off. [Stop syncing] [Cancel]"
 - **Turning sync off:** "Syncing stops now. The locked copy stays in AgentMux Cloud until you delete it, and anyone with a key to this Vault could still open it. [Leave it] [Delete the cloud copy] Deleting is a request to AgentMux; this computer cannot check that it was done."
 
 ## 7. Requirements that make the guarantee true

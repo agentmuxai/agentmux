@@ -365,7 +365,12 @@ pub fn restore(store: &Store, id: &str) -> Result<String, String> {
 
 /// Deletes the entries archived more than 30 days ago, each with a line saying so.
 pub fn purge(store: &Store) {
-    let gone = store.vault_purge_archived(now_ms() - KEEP_MS).unwrap_or_default();
+    let before = now_ms() - KEEP_MS;
+    // The clean-up is this computer's own: what other computers hold of a shared Vault is not deleted by it.
+    for id in store.vault_archived_before(before).unwrap_or_default() {
+        super::sync_capture::keep_removal_here(store, &id);
+    }
+    let gone = store.vault_purge_archived(before).unwrap_or_default();
     for (id, label) in gone {
         record(store, &id, &label, expiry::ACTOR, REMOVED, "", "done");
     }

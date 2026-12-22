@@ -195,7 +195,7 @@ pub fn record_ack(conn: &Connection, collection: &str, machine: &str, vector: &V
     Ok(())
 }
 
-fn acks(conn: &Connection, collection: &str) -> rusqlite::Result<BTreeMap<String, Vector>> {
+pub(crate) fn acks(conn: &Connection, collection: &str) -> rusqlite::Result<BTreeMap<String, Vector>> {
     let mut stmt = conn.prepare("SELECT machine, vector FROM db_sync_peer_ack WHERE collection = ?1")?;
     let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     let mut out = BTreeMap::new();

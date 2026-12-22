@@ -127,9 +127,11 @@ When two members change the same entry before seeing each other's change:
 
 A rotation in progress (a pending version) is never overwritten by a sync: a record whose base is older than a pending rotation waits as a conflict until the rotation ends. A rotation started on one member marks the entry "rotating on <machine>" for the others, which refuse to start a second rotation of it; the mark lapses with the rotation's own 30-minute timeout.
 
+A change made on a machine while another machine's change has arrived but is not yet in its Vault counts as made apart from it: neither follows on from the other, so every member keeps the one that lost.
+
 ### 6.4 Deletes and tombstones
 
-A deleted entry becomes a tombstone carrying only its id and version: no value, no label. Each member deletes the entry and its versions when the tombstone arrives (one that still holds a value changed apart from the delete archives the entry instead, for 30 days). Tombstones are kept until every member has acknowledged them, and at most 90 days: the layer's horizon is a per-collection setting (default 30 days), and the Vault sets 90 (asked of the layer). A member offline longer than that resyncs the whole Vault from scratch: its entries that the others no longer have are shown to the person as "Only on this machine: keep or delete", never silently brought back.
+A deleted entry becomes a tombstone carrying only its id and version: no value, no label. Each member deletes the entry and its versions when the tombstone arrives (one that still holds a value changed apart from the delete archives the entry instead, for 30 days). Clearing an entry that has been archived for 30 days is that machine's own: no tombstone is written for it. Tombstones are kept until every member has acknowledged them, and at most 90 days: the layer's horizon is a per-collection setting (default 30 days), and the Vault sets 90 (asked of the layer). A member offline longer than that resyncs the whole Vault from scratch: its entries that the others no longer have are shown to the person as "Only on this machine: keep or delete", never silently brought back.
 
 ### 6.5 Offline edits
 
@@ -196,6 +198,8 @@ From any remaining member: **Remove <machine>** (the person again, as for a join
 2. signs a member list without the removed machine, which members and the cloud then use to refuse its records;
 3. re-seals every record at the new epoch (the cloud copy is replaced);
 4. lists the entries the removed machine held, offering to rotate those that have a rotation recipe.
+
+Two changes to the member list made apart hold one place in it, and only one stands. A removal that lost its place is signed again by the machine that made it, at its next round, unless the removed machine has been added back since. Remove stays available while such changes are unsettled.
 
 A removed machine still holds what it had when it was lost: no design can take that back. What it loses is every later change. The same steps run when an install retires itself with a signed revocation (built), without asking, since that install asked.
 

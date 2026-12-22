@@ -389,7 +389,7 @@ fn stopping_syncing_where_a_vault_arrived_deletes_the_copy_and_the_vault_is_not_
     assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
     assert_eq!(b.pass(NOW + 1).taken, 1);
 
-    let stopped = sharing_stop::stop(&b.store, &identity(&b), &arrival.vault_id, NOW + 2).unwrap();
+    let stopped = sharing_stop::stop(&b.store, &identity(&b), &seal::test_key(), &Known(&[]), &arrival.vault_id, NOW + 2).unwrap();
     assert_eq!((stopped.role, stopped.entries_deleted), (Role::Replica, Some(1)));
     assert!(b.store.vault_info(&arrival.vault_id).unwrap().is_none(), "the Vault is gone here");
     assert!(b.store.vault_list().unwrap().is_empty(), "so are its entries");
@@ -404,16 +404,32 @@ fn stopping_syncing_where_a_vault_arrived_deletes_the_copy_and_the_vault_is_not_
 }
 
 #[test]
+fn stopping_syncing_keeps_the_entries_no_other_computer_has() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    b.add_entry("entry-2", "Saved while the others were off", &arrival.vault_id);
+
+    let stopped = sharing_stop::stop(&b.store, &identity(&b), &seal::test_key(), &Known(&[]), &arrival.vault_id, NOW + 2).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(1), 1));
+    assert_eq!(b.store.vault_list().unwrap().into_iter().map(|r| r.id).collect::<Vec<_>>(), ["entry-2"]);
+    assert!(b.store.vault_info(&arrival.vault_id).unwrap().is_some(), "the Vault stays with it");
+}
+
+#[test]
 fn stopping_syncing_where_a_vault_was_shared_keeps_it_and_stops_offering_it() {
     let a = machine(1);
     let collection = shared_work_on_a(&a);
-    let stopped = sharing_stop::stop(&a.store, &identity(&a), WORK, NOW).unwrap();
+    let stopped = sharing_stop::stop(&a.store, &identity(&a), &seal::test_key(), &Known(&[]), WORK, NOW).unwrap();
     assert_eq!((stopped.role, stopped.entries_deleted), (Role::Origin, None));
     assert!(a.store.vault_info(WORK).unwrap().is_some(), "the Vault stays");
     assert_eq!(a.store.vault_list().unwrap().len(), 1, "with its entry");
     assert!(get(&a.store.conn().lock().unwrap(), WORK).unwrap().is_none());
     assert!(a.step(true, |ctx| offers(ctx, "another-machine")).unwrap().is_empty());
-    assert_eq!(sharing_stop::stop(&a.store, &identity(&a), WORK, NOW + 1), Err(ShareError::NotShared));
+    assert_eq!(sharing_stop::stop(&a.store, &identity(&a), &seal::test_key(), &Known(&[]), WORK, NOW + 1), Err(ShareError::NotShared));
     assert_ne!(a.share(WORK, "maple-laptop"), collection, "turned on again, it is a collection of its own");
 }
 

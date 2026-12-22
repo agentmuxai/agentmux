@@ -26,6 +26,7 @@ use super::sync_store::links_of;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
 use super::sync_merge::{Decision, Side};
+use crate::backend::user_sync::hlc::Version;
 use crate::backend::user_sync::log::{self, Signer};
 use crate::backend::user_sync::record::Header;
 use crate::backend::user_sync::seal::KeyRing;
@@ -235,6 +236,21 @@ pub(super) fn forget(store: &Store, entry_id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The record `entry_id` was last written or taken as, if it has one.
+pub(super) fn record_of(store: &Store, entry_id: &str) -> Result<Option<String>, String> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    Ok(seen_of(&conn, entry_id).map_err(|e| e.to_string())?.map(|s| s.record))
+}
+
+/// Before an entry is removed on this computer only: neither its delete nor the end of its site grants is written for the
+/// others. A store that never shared a Vault has neither note.
+pub(super) fn keep_removal_here(store: &Store, entry_id: &str) {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    for table in ["db_sync_vault_seen", "db_sync_vault_grants_seen"] {
+        drop(conn.execute(&format!("DELETE FROM {table} WHERE entry_id = ?1"), params![entry_id]));
+    }
+}
+
 struct Seen {
     vault: String,
     record: String,
@@ -316,6 +332,31 @@ pub fn prepare(store: &Store, vault_id: &str, key: &Key, profiles: &dyn Profiles
     Ok(Prepared { collection, more, rows, here, pending })
 }
 
+/// The version a change made here replaces: the newest one of `record` that the store has held. A record that arrived and is
+/// still to be taken is in the log but never was in the store, so it is passed over, and the two changes count as made apart.
+fn replaced(conn: &Connection, collection: &str, record: &str) -> Result<Option<Version>, String> {
+    let Some(current) = log::current(conn, collection, record).map_err(|e| e.to_string())? else { return Ok(None) };
+    let mut untaken: Vec<(Version, Option<Version>)> = Vec::new();
+    let mut stmt = conn.prepare("SELECT origin, seq FROM db_sync_vault_arrived WHERE collection = ?1 AND how <> 'lost'").map_err(|e| e.to_string())?;
+    let arrived: Vec<(String, i64)> = stmt.query_map(params![collection], |r| Ok((r.get(0)?, r.get(1)?))).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+    for (origin, seq) in arrived {
+        if let Some(r) = log::get(conn, collection, &origin, seq as u64).map_err(|e| e.to_string())?.filter(|r| r.header.record == record) {
+            untaken.push((r.header.version, r.header.base));
+        }
+    }
+    let again = conn.query_row("SELECT 1 FROM db_sync_vault_retake WHERE vault = ?1 AND record = ?2", params![collection, record], |_| Ok(())).optional().map_err(|e| e.to_string())?.is_some();
+    if again {
+        untaken.push((current.header.version.clone(), current.header.base.clone()));
+    }
+    let mut base = Some(current.header.version);
+    // Each step goes to an older version, and no more steps are taken than there are records waiting.
+    for _ in 0..untaken.len() {
+        let Some((_, before)) = untaken.iter().find(|(v, _)| Some(v) == base.as_ref()) else { break };
+        base = before.clone();
+    }
+    Ok(base)
+}
+
 /// The writing half of [`capture`]: what [`prepare`] read, written into the log over `conn`, the log's own connection.
 pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, prepared: &Prepared, now_ms: i64) -> Result<Captured, String> {
     let Prepared { collection, more, rows, here, pending } = prepared;
@@ -339,7 +380,8 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
         if seen.as_ref().is_some_and(|s| s.vault == collection && s.record == p.record && s.hash == p.hash) {
             continue;
         }
-        log::append_local_with(&conn, signer, &collection, &p.record, false, now_ms, sealer(ring, &p.body)).map_err(|e| format!("{e:?}"))?;
+        let base = replaced(conn, collection, &p.record)?;
+        log::append_local_after(conn, signer, collection, &p.record, false, now_ms, base, sealer(ring, &p.body)).map_err(|e| format!("{e:?}"))?;
         out.written += 1;
         // An entry that came from another Vault ends its record there.
         if let Some(old) = seen.filter(|s| s.vault != collection) {

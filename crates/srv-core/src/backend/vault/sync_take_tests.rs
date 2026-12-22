@@ -241,6 +241,7 @@ fn a_change_written_here_before_an_arrived_one_is_taken_stays_and_the_other_is_k
     assert_eq!(a.versions("entry-a"), [(format!("{KEPT_PREFIX}changed on b at the same time"), true)]);
     ship(&a, &mut b, &p, NOW + 300);
     assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_a"), "both end on one value");
+    assert_eq!(b.versions(&on_b), [(format!("{KEPT_PREFIX}changed on b at the same time"), true)], "and b keeps its own beside it");
 }
 
 #[test]
@@ -873,4 +874,19 @@ fn the_log_keeps_a_delete_the_vault_has_not_taken() {
     }
     settle(&b, late);
     assert!(b.store.vault_get(&on_b).unwrap().is_none(), "the delete is still taken");
+}
+
+#[test]
+fn clearing_an_old_archived_entry_deletes_it_on_this_machine_only() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    // Archived long enough ago to be cleared, while the other machine goes on changing it.
+    a.store.vault_archive("entry-a", 0, "Vault", "no longer used").unwrap();
+    b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\"]", NOW + 100);
+    b.capture(VAULT, NOW + 100);
+    crate::backend::vault::tidy::purge(&a.store);
+    assert!(a.store.vault_get_any("entry-a").unwrap().is_none(), "gone here");
+    assert_eq!(a.capture(VAULT, NOW + 200).tombstoned, 0, "no delete is written for the others");
+    ship(&a, &mut b, &p, NOW + 300);
+    settle(&b, NOW + 320);
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_b"));
 }

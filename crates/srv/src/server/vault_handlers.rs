@@ -321,7 +321,7 @@ fn lan_op(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), Str
         return Ok((json!({ "machine": done.name, "epoch": done.epoch, "held": held }), true));
     }
     let stopped = super::remote_ops::vault_share::stop_syncing(state, vault_id)?;
-    Ok((json!({ "entries_deleted": stopped.entries_deleted }), true))
+    Ok((json!({ "entries_deleted": stopped.entries_deleted, "entries_kept": stopped.entries_kept }), true))
 }
 
 /// The person allows a machine that asked to join a shared Vault (`sync_join_allow`). The person's own act, never an agent's.
