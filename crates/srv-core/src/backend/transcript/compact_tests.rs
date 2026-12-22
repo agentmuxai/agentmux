@@ -627,3 +627,22 @@ fn the_fragments_kept_as_unproven_are_counted_by_why() {
     assert_eq!(plan.stats.unproven_by_cause.get("message_of_another_role"), Some(&1));
     assert_eq!(plan.stats.unproven_by_cause.get("unknown_delta_kind"), Some(&3));
 }
+
+#[test]
+fn a_reply_whose_withheld_value_arrived_in_pieces_is_stored_once() {
+    let value = "s3cret-split-across-deltas-84f1";
+    crate::backend::transcript::withhold::hold("compact-split-test", value, None);
+    let said = format!("the key is {value}, keep it");
+    let input = json!({ "command": value }); // split by `tool_reply` inside the value
+    // Stored as append stores it: each line masked on its own, so the pieces stay and the complete line does not.
+    let mut old = vec![user("go")];
+    old.extend(text_reply("m1", &said));
+    old.extend(tool_reply("m2", "toolu_1", &input));
+    old.extend(msg_end());
+    old.push(result());
+    let old: Vec<String> = old.iter().map(|l| crate::backend::transcript::withhold::text(l).into_owned()).collect();
+    let (new, plan) = check(&old, WindowEnd::Open);
+    crate::backend::transcript::withhold::release("compact-split-test");
+    assert_eq!(kinds(&new), vec!["user", "assistant", "assistant", "result"]);
+    assert_eq!(plan.stats.interrupted_lines, 0);
+}
