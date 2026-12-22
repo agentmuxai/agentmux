@@ -960,3 +960,56 @@ fn an_audit_block_is_written_with_the_section_it_shows() {
     let v = view_from_block(&store, &meta(json!({ "view": "audit" })), &ctx(false), &mut Vec::new());
     assert_eq!(Value::Object(v.config.clone()), json!({}));
 }
+
+/// A closed window as srv keeps it: the agent is parked, out of its tab's blocks, its leaf still in the tree.
+fn closed_window_with(store: &Store, beside: &[&str]) -> Vec<WorkspaceWindow> {
+    block(store, "b-parked", json!({
+        "view": "agent",
+        "agentId": "def-uuid-1",
+        "agent:parked": true,
+        "agent:parkedFromTab": "t-closed",
+    }));
+    let mut children = vec![leaf("n-parked", "b-parked", 1.0)];
+    for id in beside {
+        block(store, id, json!({ "view": "term" }));
+        children.push(leaf(&format!("n-{id}"), id, 1.0));
+    }
+    let rootnode = if children.len() == 1 {
+        children.remove(0)
+    } else {
+        LayoutNode { id: "n-closed".into(), flex_direction: FlexDirection::Row, children, ..Default::default() }
+    };
+    let mut layout = LayoutState { oid: "l-closed".into(), rootnode: Some(rootnode), ..Default::default() };
+    store.insert(&mut layout).unwrap();
+    let mut tab = Tab {
+        oid: "t-closed".into(),
+        layoutstate: "l-closed".into(),
+        blockids: beside.iter().map(|id| id.to_string()).collect(),
+        ..Default::default()
+    };
+    store.insert(&mut tab).unwrap();
+    let mut ws = Workspace { oid: "ws-closed".into(), tabids: vec!["t-closed".into()], ..Default::default() };
+    store.insert(&mut ws).unwrap();
+    vec![WorkspaceWindow { workspace_id: "ws-closed".into(), name: None, closed: true }]
+}
+
+fn views_of(doc: &Exported) -> Vec<String> {
+    let panes = &doc.doc.windows[0].tabs[0].panes;
+    panes.values().flat_map(|p| p.views.iter().map(|v| v.view_type.clone())).collect()
+}
+
+#[test]
+fn a_closed_windows_parked_agent_is_exported_in_its_pane() {
+    let store = seeded_store();
+    let windows = closed_window_with(&store, &["b-beside"]);
+    let out = export_workspace(&store, "W", &windows, &ctx(false)).unwrap();
+    assert_eq!(views_of(&out), ["agent", "term"]);
+}
+
+#[test]
+fn a_closed_window_that_held_only_an_agent_is_in_the_file() {
+    let store = seeded_store();
+    let windows = closed_window_with(&store, &[]);
+    let out = export_workspace(&store, "W", &windows, &ctx(false)).unwrap();
+    assert_eq!(views_of(&out), ["agent"]);
+}

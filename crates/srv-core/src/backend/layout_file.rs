@@ -312,11 +312,12 @@ fn export_tab(store: &Store, tab: &Tab, ctx: &ExportContext, warnings: &mut Vec<
         store.get::<LayoutState>(&tab.layoutstate).ok().flatten()
     };
     let rootnode = layout.as_ref().and_then(|l| l.rootnode.clone())?;
-    let blocks = tab
+    let mut blocks: HashMap<String, Block> = tab
         .blockids
         .iter()
         .filter_map(|id| store.get::<Block>(id).ok().flatten().map(|b| (id.clone(), b)))
         .collect();
+    add_parked(store, &rootnode, &tab.oid, &mut blocks);
     let mut builder = TabBuilder {
         store,
         ctx,
@@ -337,6 +338,22 @@ fn export_tab(store: &Store, tab: &Tab, ctx: &ExportContext, warnings: &mut Vec<
         panes: builder.panes,
         extra: Map::new(),
     })
+}
+
+/// The blocks the tree shows that were parked from `tab_id`: a closed window's agents, which are out of its
+/// `blockids` while their leaves are kept.
+fn add_parked(store: &Store, node: &LayoutNode, tab_id: &str, blocks: &mut HashMap<String, Block>) {
+    if let Some(data) = node.data.as_ref() {
+        for id in crate::backend::layout::leaf_members(data) {
+            let Some(block) = store.get::<Block>(&id).ok().flatten() else { continue };
+            if meta_str(&block.meta, crate::persist_subscriber::parked::PARKED_FROM_TAB_META_KEY) == Some(tab_id) {
+                blocks.insert(id, block);
+            }
+        }
+    }
+    for child in &node.children {
+        add_parked(store, child, tab_id, blocks);
+    }
 }
 
 impl TabBuilder<'_> {
