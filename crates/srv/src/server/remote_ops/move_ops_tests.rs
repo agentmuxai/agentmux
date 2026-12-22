@@ -65,7 +65,8 @@ fn make_offer_of(state: &AppState, caller: &RemoteCaller, who: (&str, &str), arc
 /// The same, for an agent that runs on `harness` (empty: the offer names none).
 fn make_offer_on(state: &AppState, caller: &RemoteCaller, (uid, name): (&str, &str), (hash, bytes, chunks): (String, u64, u64), harness: &str) -> Sent {
     let dest = me(state);
-    let move_id = "0123456789abcdef0123456789abcdef".to_string();
+    // One id per agent: a commit claims its move for the whole process, and tests share one.
+    let move_id = crate::backend::memory::record::sha256_hex(uid.as_bytes())[..32].to_string();
     let binding = MoveBinding::new(&move_id, 1, &hash, &caller.instance_id, &dest.instance_id, chunks).unwrap();
     let key = ContentKey::generate().unwrap();
     let to = seal::recipient(&dest.public_key, crate::backend::jekt_seal::box_public(&dest.private_key).unwrap());
@@ -117,7 +118,7 @@ fn steps(state: &AppState, move_id: &str) -> Vec<String> {
     state.reactive_handler.get_audit_log(usize::MAX).into_iter().filter(|e| e.event_kind == "action" && e.request_id == move_id).filter_map(|e| e.outcome).collect()
 }
 
-/// How many rows `step` left for `agent`: the tests of this file share one move id, and only this test names this agent.
+/// How many rows `step` left for `agent`: the audit is one process-wide log, and only this test names this agent.
 fn rows_for(state: &AppState, step: &str, agent: &str) -> usize {
     let action = format!("agent.move.{step}");
     state.reactive_handler.get_audit_log(usize::MAX).into_iter().filter(|e| e.event_kind == "action" && e.target_agent == agent && e.outcome.as_deref() == Some(action.as_str())).count()
