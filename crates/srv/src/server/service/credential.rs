@@ -476,6 +476,7 @@ fn handle_navigated(state: &AppState, call: &WebCallType) -> WebReturnType {
         Err(e) => return WebReturnType::error(format!("credential.Navigated: {e}")),
     };
     crate::server::browser_signin_offer::settled(state, &args.block_id);
+    crate::server::browser_signin_offer::navigated(&args.block_id);
     crate::server::browser_signin_fill::navigated(state, &args.block_id);
     crate::server::browser_signup::navigated(state, &args.block_id);
     crate::server::browser_signin_list::navigated(state, &args.block_id);

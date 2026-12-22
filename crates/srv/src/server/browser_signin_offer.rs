@@ -210,6 +210,57 @@ fn confirm_sign_up(state: &AppState, held: &Held) -> bool {
     })
 }
 
+/// A sign-up's entry confirmed by a sign-in just taken, while the next page can still show the site turned it down.
+struct Confirmed {
+    at: Instant,
+    entry: String,
+    origin: String,
+    password: Zeroizing<String>,
+    /// Documents the pane has loaded since.
+    documents: u8,
+}
+
+static CONFIRMED: LazyLock<Mutex<HashMap<String, Confirmed>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// How long after such a sign-in the next page's sign-in form still takes the confirmation back.
+const TAKEN_BACK_WITHIN: Duration = Duration::from_secs(60);
+
+fn remember_confirmed(block_id: &str, held: Held) {
+    let Some(entry) = held.made else { return };
+    let mut confirmed = CONFIRMED.lock();
+    confirmed.retain(|_, c| c.at.elapsed() < TAKEN_BACK_WITHIN);
+    let kept = Confirmed { at: Instant::now(), entry, origin: held.origin, password: held.password, documents: 0 };
+    confirmed.insert(block_id.to_string(), kept);
+}
+
+/// Pane `block_id` loaded a new page: only the first one after a sign-in says what came of it.
+pub(crate) fn navigated(block_id: &str) {
+    let mut confirmed = CONFIRMED.lock();
+    if let Some(c) = confirmed.get_mut(block_id) {
+        c.documents += 1;
+        if c.documents > 1 {
+            confirmed.remove(block_id);
+        }
+    }
+}
+
+/// A sign-in form of `origin` shows in pane `block_id`. On the page after a sign-in that confirmed a sign-up's entry,
+/// for the same site, the site may have turned it down: the entry is sent and unconfirmed again. Nothing is asked.
+pub(crate) fn form_shown(state: &AppState, block_id: &str, origin: &str) {
+    let back = {
+        let mut confirmed = CONFIRMED.lock();
+        match confirmed.get(block_id) {
+            Some(c) if c.at.elapsed() < TAKEN_BACK_WITHIN && signins::same_site(&c.origin, origin) => confirmed.remove(block_id),
+            _ => None,
+        }
+    };
+    let Some(c) = back else { return };
+    match signups::unconfirm(&state.identity_store, &c.entry, &c.password) {
+        Ok(true) => super::vault_handlers::publish(state),
+        Ok(false) => {}
+        Err(e) => tracing::warn!(error = %e, "[signin-offer] couldn't take back a sign-up's confirmation"),
+    }
+}
+
 /// A password change of `username` on `origin` couldn't be confirmed: the pane asks at once whether `password` is now
 /// the one that works. Nothing is saved unless the person says so.
 pub(crate) fn ask_change(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>) {
@@ -314,7 +365,10 @@ pub(crate) fn settled(state: &AppState, block_id: &str) {
             }
         };
         if matches!(then, Then::Drop | Then::Confirmed | Then::Clear) {
-            o.held.remove(block_id);
+            let held = o.held.remove(block_id);
+            if let (Then::Confirmed, Some(held)) = (&then, held) {
+                remember_confirmed(block_id, held);
+            }
         }
         then
     };

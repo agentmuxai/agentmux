@@ -126,7 +126,7 @@ pub fn confirm(store: &Store, id: &str, username: &str, password: &str) -> Resul
     Ok(true)
 }
 
-/// The sign-up form came back after [`confirm`]: entry `id` is sent and unconfirmed again, so that another password
+/// The form came back after [`confirm`], a sign-up's or a sign-in's: entry `id` is sent and unconfirmed again, so that another password
 /// asked for replaces this one. False when the entry no longer holds `password`, or is unconfirmed already.
 pub fn unconfirm(store: &Store, id: &str, password: &str) -> Result<bool, String> {
     let Some(row) = store.vault_get(id).map_err(|e| e.to_string())? else { return Ok(false) };

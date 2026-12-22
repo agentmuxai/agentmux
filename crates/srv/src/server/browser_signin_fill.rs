@@ -49,6 +49,7 @@ pub(crate) fn form(state: &AppState, block_id: &str, origin: &str) {
     if !fillable(origin) {
         return;
     }
+    super::browser_signin_offer::form_shown(state, block_id, origin);
     let added = FORMS.lock().entry(block_id.to_string()).or_default().insert(origin.to_string());
     if added {
         publish(state, block_id);

@@ -350,3 +350,41 @@ async fn a_missed_question_leaves_the_sign_in_listed_and_signing_in_with_it_conf
     assert!(question(&s, &p).is_null(), "nothing to ask");
     assert_eq!((in_the_pane(&s)[0]["entry"].as_str(), in_the_pane(&s)[0]["unconfirmed"].as_bool()), (Some(made.as_str()), None));
 }
+
+/// A sent, unconfirmed entry signed in with from the person's list, and the page that follows: what the pane does on
+/// a navigation, in its order (`credential.Navigated`, then what the new page reports).
+async fn signed_in_with_it(s: &AppState) -> (String, String, String) {
+    use crate::server::browser_signin_offer::{navigated, offer, settled};
+    let (p, origin) = sent_sign_up(s).await;
+    let (made, _, _, password) = kept(s, &origin)[0].clone();
+    give_up(s, &p);
+    offer(s, &p, &origin, Zeroizing::new("alex".into()), Some(Zeroizing::new(password)));
+    settled(s, &p);
+    navigated(&p);
+    crate::server::browser_signin_fill::navigated(s, &p);
+    (p, origin, made)
+}
+
+#[tokio::test]
+async fn a_posted_sign_in_the_site_refuses_leaves_the_entry_sent_and_listed() {
+    use crate::backend::vault::signins;
+    let s = state();
+    let (p, origin, made) = signed_in_with_it(&s).await;
+    crate::server::browser_signin_fill::form(&s, &p, &origin);
+    assert_eq!(kept(&s, &origin)[0].2, [signups::SENT.to_string()]);
+    let profile = crate::server::browser_signin_offer::profile_of(&s, &p).unwrap();
+    let listed = signins::offered_to_person(&s.identity_store, &profile, &[origin.clone()]).unwrap();
+    assert_eq!(listed.iter().map(|l| (l.entry.clone(), l.unconfirmed)).collect::<Vec<_>>(), [(made, true)]);
+    assert!(question(&s, &p).is_null(), "nothing is asked");
+}
+
+#[tokio::test]
+async fn a_posted_sign_in_the_site_takes_stays_confirmed_when_a_later_page_has_a_form() {
+    let s = state();
+    let (p, origin, _) = signed_in_with_it(&s).await;
+    assert!(kept(&s, &origin)[0].2.is_empty(), "the next page has no sign-in form");
+    // Signing out later brings the form back: that says nothing about the sign-in.
+    crate::server::browser_signin_offer::navigated(&p);
+    crate::server::browser_signin_fill::form(&s, &p, &origin);
+    assert!(kept(&s, &origin)[0].2.is_empty());
+}
