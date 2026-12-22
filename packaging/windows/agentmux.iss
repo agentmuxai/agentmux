@@ -69,8 +69,10 @@ Name: "lanfirewall"; Description: "Allow &LAN access (asks for administrator per
 ; frontend\). One folder per version: a running version's files are never replaced, so another channel or window on an older
 ; version no longer makes this setup fail (SPEC_RUNTIME_FOLDER_PER_VERSION_2026_12_19.md). Deliberately NOT shipping the seed
 ; data\ / README.txt (-> installed-mode data dir).
-Source: "{#SourceDir}\agentmux.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\runtime\*"; DestDir: "{app}\runtime\{#AppVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; The launcher comes after its folder is whole, and the old one is moved aside only now: a setup killed or cut off by power
+; loss before this line leaves the old launcher and the old version's folder, which start.
+Source: "{#SourceDir}\agentmux.exe"; DestDir: "{app}"; Flags: ignoreversion; BeforeInstall: MoveLauncherAside
 ; Ship the icon so shortcuts reference a stable file (independent of exe icon embedding).
 Source: "{#IconFile}"; DestDir: "{app}"; DestName: "agentmux.ico"; Flags: ignoreversion
 
@@ -114,6 +116,8 @@ Filename: "{app}\{#AppExe}"; Parameters: "--remove-lan-firewall"; Flags: runhidd
 var
   { The old root launcher, moved aside so the new one can be copied while it runs; '' when none was. }
   LauncherAside: String;
+  { True when the launcher cannot be moved aside, so a running one is in this setup's way. }
+  LauncherStays: Boolean;
 
 #include "running-instances.iss"
 #include "prune-old-versions.iss"
@@ -134,7 +138,7 @@ end;
 // its own file. A launcher moved aside that is not running is deleted at the end of setup, a running one by the launcher's next
 // start or the next setup. Returns False when the rename is refused, which (with a running launcher) is what
 // running-instances.iss then names.
-function MoveLauncherAside: Boolean;
+function TryMoveLauncherAside: Boolean;
 var
   Launcher, Version, Aside: String;
   N: Integer;
@@ -162,6 +166,25 @@ begin
     Log('launcher: could not move ' + Launcher + ' aside (a running launcher holds it?)');
     Result := False;
   end;
+end;
+
+// Asked before anything is copied: it is moved aside and put straight back, so the install keeps its launcher while the
+// version folder is copied.
+function LauncherCanBeMoved: Boolean;
+begin
+  Result := TryMoveLauncherAside;
+  if LauncherAside <> '' then
+    if RenameFile(LauncherAside, ExpandConstant('{app}\{#AppExe}')) then
+    begin
+      LauncherAside := '';
+      Log('launcher: put back until the new one is copied');
+    end;
+end;
+
+// Just before the new launcher is copied. A rename refused here leaves setup's own error on the copy.
+procedure MoveLauncherAside;
+begin
+  TryMoveLauncherAside;
 end;
 
 // An install that comes from the flat layout is upgraded by the OLD launcher's hand-off script (the running launcher's own, which
@@ -240,10 +263,10 @@ begin
   RuntimeDir := ExpandConstant('{app}\runtime');
   if CurStep = ssInstall then
   begin
-    // Before any file is copied: move the running launcher aside (it cannot be overwritten, only renamed). Then, if a program still
-    // holds the launcher (the rename was refused) or runs from this version's own folder (the same version installed again while it
-    // runs), say which one and stop with nothing changed (running-instances.iss).
-    MoveLauncherAside;
+    // Before any file is copied: can the running launcher be moved aside (it cannot be overwritten, only renamed)? If a program
+    // holds it (the rename is refused) or runs from this version's own folder (the same version installed again while it runs),
+    // say which one and stop with nothing changed (running-instances.iss).
+    LauncherStays := not LauncherCanBeMoved;
     StopIfAgentMuxRuns;
   end
   else if CurStep = ssPostInstall then
