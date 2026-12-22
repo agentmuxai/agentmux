@@ -257,10 +257,22 @@ fn conversation_zones(global: &FileStore, def: &str) -> Result<Vec<String>, Stri
     Ok(zones)
 }
 
-/// Takes from `counts` the lines of the agent's conversation in the store; what is left is what the
-/// store lacks.
-fn take_store_lines(global: &FileStore, def: &str, counts: &mut HashMap<u128, usize>, stop: &AtomicBool) -> Result<(), Fail> {
-    for zone in conversation_zones(global, def)? {
+/// The conversation zones in the store of every agent but `def`.
+fn other_agents_zones(global: &FileStore, def: &str) -> Result<Vec<String>, String> {
+    let own = format!("agent:{def}:");
+    let mut zones: Vec<String> = global
+        .zone_ids_with_prefix("agent:")
+        .map_err(|e| format!("zones: {e}"))?
+        .into_iter()
+        .filter(|z| !z.starts_with(&own) && (z.ends_with(":current") || z.contains(":archive:")))
+        .collect();
+    zones.sort();
+    Ok(zones)
+}
+
+/// Takes from `counts` the lines that the conversations in `zones` hold; what is left is what they lack.
+fn take_store_lines(global: &FileStore, zones: Vec<String>, counts: &mut HashMap<u128, usize>, stop: &AtomicBool) -> Result<(), Fail> {
+    for zone in zones {
         if counts.values().all(|n| *n == 0) || stop.load(Ordering::Relaxed) {
             break;
         }
@@ -501,7 +513,12 @@ impl Run<'_> {
         report.kept = kept.lines;
         report.bytes = was.size;
         let mut lacking = kept.counts;
-        take_store_lines(self.global, def, &mut lacking, self.stop)?;
+        take_store_lines(self.global, conversation_zones(self.global, def)?, &mut lacking, self.stop)?;
+        // A pane another agent used before this one holds that agent's lines too. What its history holds is its own, and
+        // is not lost by being left out here; a line in nobody's history counts as this agent's.
+        if lacking.values().any(|n| *n > 0) {
+            take_store_lines(self.global, other_agents_zones(self.global, def)?, &mut lacking, self.stop)?;
+        }
         if self.stop.load(Ordering::Relaxed) {
             return Ok(Outcome::Stopped);
         }
