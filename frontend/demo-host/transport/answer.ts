@@ -160,8 +160,14 @@ function answerUpdateMeta(oref: unknown, meta: unknown, store: DemoStore): Servi
         if (value === null) delete nextMeta[name];
         else nextMeta[name] = value;
     }
-    store.put({ ...existing, meta: nextMeta });
-    return { body: { data: null }, answer: "copy", target: key };
+    // A higher version, or the app keeps the copy it has and the pane does not redraw.
+    const obj: Obj = { ...existing, meta: nextMeta, version: Number(existing.version ?? 1) + 1 };
+    store.put(obj);
+    return {
+        body: { data: null, updates: [{ updatetype: "update", otype: obj.otype, oid: obj.oid, obj }] },
+        answer: "copy",
+        target: key,
+    };
 }
 
 /** The blocks some pane holds now, in any window tab. */
@@ -215,7 +221,11 @@ export function answerRpc(
     if (command === "setmeta" && store && data && typeof data === "object") {
         const { oref, meta } = data as { oref?: unknown; meta?: unknown };
         const updated = answerUpdateMeta(oref, meta, store);
-        if (updated.answer === "copy") return { data: null, answer: "copy" };
+        // Sent back as srv does: a pane's own switches (Memory's pages) redraw from it.
+        if (updated.answer === "copy") {
+            const events = (updated.body as { updates: Obj[] }).updates.map((data) => ({ event: "waveobj:update", data }));
+            return { data: null, answer: "copy", events };
+        }
     }
     if (command === "writeeditorfile" && store && data && typeof data === "object") {
         const { path, content } = data as { path?: unknown; content?: unknown };
@@ -560,6 +570,10 @@ function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; ve
 }
 
 function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unknown; answer: AnswerKind } | null {
+    // The Memory pages read these, and break without the lists; the demo keeps nothing yet.
+    if (command === "globalmemory:import_sources") return { data: { list_id: "demo", scope: "", sources: [] }, answer: "shape" };
+    if (command === "agent:memory:dreams_list") return { data: { dreams: [], second_model: false }, answer: "shape" };
+    if (command === "agent:memory:pollination") return { data: { answer: {} }, answer: "shape" };
     if (command === "agent.tracked-blocks") return { data: { block_ids: AGENT_BLOCK_IDS }, answer: "seed" };
     // An agent pane checks for its command-line tool as it opens; the demo's is always there.
     if (command === "resolvecli") return { data: { cli_path: "/acme-web/bin/agent", version: "1.0.0", source: "system" }, answer: "shape" };

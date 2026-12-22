@@ -455,6 +455,21 @@ describe("window tabs", () => {
     });
 });
 
+it("tells the app about a pane setting it saved, with a higher version", () => {
+    const store = createStore("seed");
+    const before = Number(store.get("block:block-kanban")?.version);
+    const reply = answerRpc("setmeta", "seed", { oref: "block:block-kanban", meta: { "demo:pick": "x" } }, store);
+    expect(reply.events).toMatchObject([{ event: "waveobj:update", data: { oid: "block-kanban", obj: { version: before + 1 } } }]);
+});
+
+it("gives the Memory pages the empty lists they read", () => {
+    const store = createStore("seed");
+    const read = (command: string) => answerRpc(command, "seed", {}, store).data;
+    expect(read("globalmemory:import_sources")).toMatchObject({ sources: [] });
+    expect(read("agent:memory:dreams_list")).toMatchObject({ dreams: [] });
+    expect(read("agent:memory:pollination")).toEqual({ answer: {} });
+});
+
 describe("pane tabs", () => {
     type Node = { data?: { blockId?: string; blockStack?: string[] }; children?: Node[] };
     const leaves = (node: Node): Node["data"][] => (node.children ? node.children.flatMap(leaves) : [node.data]);
