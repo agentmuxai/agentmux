@@ -269,3 +269,12 @@ async fn turning_sharing_off_closes_an_open_terminal_feed() {
     assert!(tokio::time::timeout(Duration::from_secs(5), stream.next()).await.unwrap().is_none(), "closed");
     assert_eq!(state.viewer.open_feeds(), 0);
 }
+
+/// A device revoked while its feed was opening: its row is gone by the time the lease is held.
+#[tokio::test]
+async fn a_feed_for_a_device_whose_row_is_gone_is_refused() {
+    let state = test_state();
+    let lease = state.viewer.open_feed("gone-device", None).unwrap();
+    let refused = crate::server::http_viewer::audited_feed(&state, "gone-device", "terminal b1", lease).err().expect("no feed");
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+}

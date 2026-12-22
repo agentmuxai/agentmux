@@ -31,6 +31,8 @@ pub(crate) enum Caller {
     PairedDevice,
     /// Another person's paired machine.
     PairedPerson,
+    /// A paired computer while this machine's person doesn't let other computers watch.
+    ShutOut,
     /// Anyone else; the sentence is why, for the person on the sending machine.
     Unproven(String),
 }
@@ -52,6 +54,7 @@ pub(crate) fn decide(caller: &Caller, grace_open: bool) -> Answer {
         Caller::OwnFleet => Answer::View { minimal: false },
         Caller::PairedDevice => Answer::View { minimal: true },
         Caller::PairedPerson => Answer::Refuse("nothing is shared with this machine yet".to_string()),
+        Caller::ShutOut => Answer::Refuse("this computer doesn't let other computers watch its agents".to_string()),
         Caller::Unproven(why) if grace_open => Answer::Excused { why: why.clone() },
         Caller::Unproven(why) if why.is_empty() => Answer::Refuse(NOT_PAIRED.to_string()),
         Caller::Unproven(why) => Answer::Refuse(format!("{NOT_PAIRED}: {why}")),
@@ -74,22 +77,19 @@ pub(crate) fn caller_of(classified: &Classified, trusted_origin: bool, device: b
     Caller::Unproven(classified.why.clone())
 }
 
-/// Whether the request carries the viewer token of a device paired with this machine that has not been stopped.
-pub(crate) fn paired_device(state: &AppState, headers: &HeaderMap) -> bool {
-    paired_token(state, headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()))
-}
-
-/// [`paired_device`] for the value of the `Authorization` header.
-fn paired_token(state: &AppState, authorization: Option<&str>) -> bool {
+/// The caller the viewer token in `authorization` makes: a device paired with this machine that has not been
+/// stopped, or a computer that is not let in now (`http_viewer_computers::device_admitted`, as the viewer's own
+/// routes ask). `None` for anything else.
+fn token_caller(state: &AppState, authorization: Option<&str>) -> Option<Caller> {
     let Some(token) = authorization
         .and_then(|v| v.strip_prefix("Bearer "))
         .map(str::trim)
         .filter(|t| t.starts_with(crate::backend::viewer::pairing::TOKEN_PREFIX))
     else {
-        return false;
+        return None;
     };
     let hash = crate::backend::viewer::pairing::token_hash(token);
-    let Ok(devices) = state.mstore.viewer_device_token_hashes() else { return false };
+    let Ok(devices) = state.mstore.viewer_device_token_hashes() else { return None };
     let mut found = None;
     // Every stored hash is compared, so the time taken does not say which one matched.
     for (id, stored) in devices {
@@ -97,7 +97,8 @@ fn paired_token(state: &AppState, authorization: Option<&str>) -> bool {
             found = Some(id);
         }
     }
-    found.is_some_and(|id| !state.viewer.viewing_stopped(&id))
+    let id = found.filter(|id| !state.viewer.viewing_stopped(id))?;
+    Some(if crate::server::http_viewer_computers::device_admitted(state, &id) { Caller::PairedDevice } else { Caller::ShutOut })
 }
 
 /// The view of the feed this request gets, or the refusal. `classified` is what the gate made of the request's origin.
@@ -105,8 +106,10 @@ pub(crate) fn view_for(state: &AppState, origin: &LanOrigin, classified: &Classi
     let now = agentmux_common::time::now_secs();
     let trusted_origin = matches!(origin, LanOrigin::Install(_) | LanOrigin::OldHost);
     let mut caller = caller_of(classified, trusted_origin, false);
-    if matches!(caller, Caller::Unproven(_)) && paired_device(state, headers) {
-        caller = Caller::PairedDevice;
+    if matches!(caller, Caller::Unproven(_)) {
+        if let Some(device) = token_caller(state, headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok())) {
+            caller = device;
+        }
     }
     let grace = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global).is_some_and(|w| grace_open(&w, now));
     let install = if let LanOrigin::Install(id) = origin { id.as_str() } else { "" };
@@ -151,8 +154,10 @@ pub(crate) async fn admitted(state: &AppState, recheck: &Recheck) -> bool {
     };
     let trusted_origin = matches!(recheck.origin, LanOrigin::Install(_) | LanOrigin::OldHost);
     let mut caller = caller_of(&classified, trusted_origin, false);
-    if matches!(caller, Caller::Unproven(_)) && paired_token(state, recheck.authorization.as_deref()) {
-        caller = Caller::PairedDevice;
+    if matches!(caller, Caller::Unproven(_)) {
+        if let Some(device) = token_caller(state, recheck.authorization.as_deref()) {
+            caller = device;
+        }
     }
     !matches!(decide(&caller, grace), Answer::Refuse(_))
 }
@@ -242,6 +247,13 @@ mod tests {
     fn another_persons_machine_is_told_nothing_is_shared_whatever_the_grace() {
         for grace in [true, false] {
             assert_eq!(decide(&Caller::PairedPerson, grace), Answer::Refuse("nothing is shared with this machine yet".to_string()));
+        }
+    }
+
+    #[test]
+    fn a_computer_that_is_not_let_in_is_refused_in_the_grace_too() {
+        for grace in [true, false] {
+            assert!(matches!(decide(&Caller::ShutOut, grace), Answer::Refuse(_)));
         }
     }
 

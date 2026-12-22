@@ -30,6 +30,7 @@ pub mod cert;
 pub mod client;
 pub mod feed;
 pub mod filter;
+pub mod hidden;
 pub mod origin;
 pub mod pairing;
 pub mod panes;
