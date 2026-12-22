@@ -429,6 +429,10 @@ async fn a_checking_dream_left_by_a_srv_that_quit_is_ended_or_handed_to_a_person
     };
     stuck("c-none");
     stuck("c-begun");
+    // An apply that quit after its first write but before any operation was noted as applied: only its marker says so.
+    stuck("c-marked");
+    assert!(state.id_store.dream_mark_applying("c-marked").unwrap());
+    assert!(!state.id_store.dream_mark_applying("c-none-such").unwrap(), "a dream that is not there takes no marker");
     let op = crate::backend::storage::dreams::DreamOp {
         id: "o1".into(),
         dream_id: "c-begun".into(),
@@ -447,8 +451,10 @@ async fn a_checking_dream_left_by_a_srv_that_quit_is_ended_or_handed_to_a_person
     };
     state.id_store.dream_ops_insert("c-begun", std::slice::from_ref(&op)).unwrap();
     assert!(state.id_store.dream_op_set_applied("o1", "v1").unwrap());
-    assert_eq!(sweep_interrupted(&state, NOW + 10_000_000, 0), 2);
+    assert_eq!(sweep_interrupted(&state, NOW + 10_000_000, 0), 3);
     assert_eq!(state.id_store.dream_get("c-none").unwrap().unwrap().state, "failed");
+    let marked = state.id_store.dream_get("c-marked").unwrap().unwrap();
+    assert_eq!((marked.state.as_str(), marked.hold_reason.as_str()), ("ready", ""), "handed to a person, the marker cleared");
     let begun = state.id_store.dream_get("c-begun").unwrap().unwrap();
     assert_eq!(begun.state, "ready", "files were written: a person finishes or reverts it");
     assert!(begun.caps_hit.contains("interrupted"), "{}", begun.caps_hit);

@@ -128,6 +128,9 @@ pub mod trigger {
     pub const LESSONS: &str = "lessons";
 }
 
+/// The hold reason a `checking` dream carries from the moment its automatic apply begins to write files (`dream_mark_applying`).
+pub const APPLYING: &str = "applying";
+
 /// A dream's states (§9; v2 §2.1). `held` carries a `hold_reason`, `failed` and `refused` an `error`.
 ///
 /// v2 adds `checking` (proposed and recorded, the second model reading it, or an autonomous apply running), `refused` (a
@@ -602,6 +605,16 @@ impl Store {
                  cost_usd = cost_usd + ?4, cost_known = CASE WHEN ?5 AND cost_known = 1 THEN 1 ELSE 0 END WHERE id = ?1",
             params![id, input_tokens, output_tokens, cost.unwrap_or(0.0), cost.is_some()],
         )?;
+        Ok(n == 1)
+    }
+
+    /// Note, before its first file is written, that the automatic apply of a `checking` dream has begun: a srv that quits
+    /// part way leaves this on the dream, so the sweep of interrupted passes hands it to a person instead of failing it with
+    /// files already changed. It is the dream's hold reason, which any move out of `checking` clears. `Ok(false)` when the
+    /// dream is not `checking`.
+    pub fn dream_mark_applying(&self, id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute("UPDATE db_dreams SET hold_reason = ?2 WHERE id = ?1 AND state = ?3", params![id, APPLYING, state::CHECKING])?;
         Ok(n == 1)
     }
 
