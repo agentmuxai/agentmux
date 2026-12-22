@@ -720,6 +720,8 @@ mod tests {
         assert!(from_previous_version(&first, "0.59.39").is_some());
         assert_eq!(marker(&first), "legacy");
         assert_eq!(carried_from(&first).as_deref(), Some(PRE_VERSIONING));
+        // Prepared, so 0.59.39 ran; an unfinished copy would not count.
+        mark_prepared(first.parent().unwrap());
 
         // An older build started after a newer one has data: not that old folder.
         let older = db_dir(root.path(), "0.59.30");
