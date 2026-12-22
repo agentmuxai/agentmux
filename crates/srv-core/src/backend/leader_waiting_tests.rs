@@ -99,12 +99,20 @@ fn a_message_that_waits_is_recorded_for_its_lead_and_the_lead_is_told_without_it
 }
 
 #[test]
-fn an_agent_with_no_lead_to_ask_records_nothing_and_the_person_is_its_only_reader() {
+fn an_agent_with_no_lead_to_ask_has_its_message_passed_to_the_person_at_once() {
     let (s, mut env) = (store(), Fake::new());
     env.lead = None;
     assert!(record(&s, &env, &waiting("m-1", "drone"), "Beeb", NOW).is_none());
-    assert!(s.jekt_waiting_get("uid-beeb", "m-1").unwrap().is_none());
-    assert!(env.told.borrow().is_empty());
+    let row = s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap();
+    assert_eq!((row.state, row.lead.as_str(), row.decided_by.as_str()), (WaitState::Raised, "", "no-lead"));
+    let named: Vec<_> = s.jekt_waiting_raised_in_block("block-beeb", NOW - 1).unwrap().into_iter().map(|r| r.msg_id).collect();
+    assert_eq!(named, ["m-1"], "the pane draws the person's card for what srv names");
+    assert!(env.told.borrow().is_empty(), "there is nobody to tell");
+    // The same message delivered again changes nothing; another under the same id is shown to the person as a collision.
+    record(&s, &env, &waiting("m-1", "drone"), "Beeb", NOW + 1);
+    assert!(s.jekt_waiting_collisions_in_block("block-beeb", NOW - 1).unwrap().is_empty());
+    record(&s, &env, &waiting("m-1", "other"), "Beeb", NOW + 2);
+    assert_eq!(s.jekt_waiting_collisions_in_block("block-beeb", NOW - 1).unwrap().len(), 1);
 }
 
 #[test]

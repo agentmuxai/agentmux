@@ -106,10 +106,33 @@ fn collide(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
     env.tell(Some(new.block_id), new.target, &text);
 }
 
-/// Record a message that has just been delivered and waits on the person, and tell its lead. Nothing is recorded when the agent has
-/// no lead to ask (the person's card is then the only reader, as before).
+/// Who passed a message to the person when its agent has no lead to ask.
+const NO_LEAD: &str = "no-lead";
+
+/// A message for an agent with no lead is the person's at once. It is recorded as passed to them, which is what draws their card:
+/// a pane draws none for a message srv does not name.
+fn to_person(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
+    match store.jekt_waiting_add(new, now) {
+        Ok(true) => {}
+        Ok(false) => return collide(store, env, new, now),
+        Err(e) => {
+            tracing::warn!(error = %e, "leader confirm: could not record a waiting message");
+            return;
+        }
+    }
+    if let Err(e) = store.jekt_waiting_decide(new.target, new.msg_id, WaitState::Raised, NO_LEAD, now) {
+        tracing::warn!(error = %e, "leader confirm: could not pass a waiting message to the person");
+    }
+    super::jekt_wait_panel::announce(store, new.block_id);
+}
+
+/// Record a message that has just been delivered and waits on the person, and tell its lead. When the agent has no lead to ask it
+/// is recorded as passed to the person instead. The lead told, if one was.
 pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &str, now: i64) -> Option<Lead> {
-    let lead = env.lead_of(new.target)?;
+    let Some(lead) = env.lead_of(new.target) else {
+        to_person(store, env, new, now);
+        return None;
+    };
     let new = NewWaiting { lead: &lead.id, ..*new };
     match store.jekt_waiting_add(&new, now) {
         Ok(true) => {}

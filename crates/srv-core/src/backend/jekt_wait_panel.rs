@@ -5,9 +5,9 @@
 //! lead has it in hand, or has answered it, the pane says "waiting for your leader" and the person's card is not drawn for it; the card
 //! comes only with a Raise (the lead's, or the timer's).
 //!
-//! srv announces, per pane, which messages the card leaves alone, which were passed to the person (their card is drawn for those even when
-//! they came before this window opened), and how many still wait. A window that has not heard of a message draws
-//! the card as before, so the person is never left without it.
+//! srv announces, per pane, which messages the card leaves alone, which were passed to the person (their card is drawn for those, and
+//! only those, even when they came before this window opened), and how many still wait. A window that has not heard of a message asks
+//! and draws no card until srv names it.
 
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 

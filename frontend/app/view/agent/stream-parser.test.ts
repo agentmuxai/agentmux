@@ -600,6 +600,14 @@ describe("jekt marker detection", () => {
         expect((node as import("../../agent-model/types").JektMessageNode).direction).toBe("outgoing");
     });
 
+    test("an agent's own send is outgoing when the pane shows its name in another form than the route name", () => {
+        parser.setAgentId("Agent2 #5");
+        const node = parser.parseStreamEvent({ type: "user_message", message: jektBlock({ from: "Agent2-5", to: "clare" }) });
+        expect((node as import("../../agent-model/types").JektMessageNode).direction).toBe("outgoing");
+        const incoming = parser.parseStreamEvent({ type: "user_message", message: jektBlock({ from: "clare", to: "Agent2-5" }) });
+        expect((incoming as import("../../agent-model/types").JektMessageNode).direction).toBe("incoming");
+    });
+
     test("shows the marker's own TRUST label, and an unknown one as network-claimed", () => {
         const trustOf = (trust: string) =>
             (parser.parseStreamEvent({ type: "user_message", message: jektBlock({ trust }) }) as import("../../agent-model/types").JektMessageNode).trust;
