@@ -281,6 +281,7 @@ async fn finish(s: &mut Scheduler<'_>, started: Result<(), String>) -> Result<Va
     };
     // However it ended (a stop included), what callees it stopped were spending is its own.
     s.settle_late_spend().await;
+    s.count_earlier_runs().await;
     match ran {
         Ok(()) => Ok(s.response.take().unwrap_or(Value::Null)),
         Err(_) if s.cancelled => Err(RunEnd::Cancelled(s.cancel.reason())),
@@ -648,6 +649,29 @@ impl<'a> Scheduler<'a> {
                 mark_state(self.states, id, state("error", failed_cost, Some(e.clone()), true)).await;
                 let _ = self.tx.send(RunEvent::BlockError { run_id: self.run_id.to_string(), block_id: id.to_string(), error: e.clone() });
                 Err(format!("block {id} failed: {e}"))
+            }
+        }
+    }
+
+    /// The run's cost row sums the block states, and a state holds a block's last run only: what a loop's or a
+    /// for-each's earlier runs of it cost goes on it too. Not on a for-each itself, whose body has its own.
+    async fn count_earlier_runs(&self) {
+        let mut states = self.states.lock().await;
+        for (id, total) in &self.spent_by {
+            if self.node_of.get(id).is_some_and(|n| kind_of(n).is_ok_and(|k| k == BlockKind::ForEach)) {
+                continue;
+            }
+            let Some(state) = states.get_mut(*id) else { continue };
+            let shown = state.output.as_ref().and_then(|o| o.get("cost_usd")).and_then(Value::as_f64).unwrap_or(0.0);
+            let earlier = total - shown;
+            if earlier <= 1e-9 {
+                continue;
+            }
+            match state.output.as_mut().and_then(Value::as_object_mut) {
+                Some(out) => {
+                    out.insert("earlier_cost_usd".to_string(), json!(earlier));
+                }
+                None => state.output = Some(json!({ "earlier_cost_usd": earlier })),
             }
         }
     }

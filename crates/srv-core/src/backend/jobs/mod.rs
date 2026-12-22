@@ -811,6 +811,11 @@ pub fn drone_cost(block_states: &std::collections::HashMap<String, crate::backen
             }
             None => {}
         }
+        // What the block's earlier runs in this run cost (a loop, a for-each): its state holds the last one.
+        if let Some(usd) = out.get("earlier_cost_usd").and_then(|v| v.as_f64()) {
+            cost.cost_usd += usd;
+            cost.cost_known = true;
+        }
         if let Some(t) = out.pointer("/tokens/output").and_then(|v| v.as_i64()) {
             cost.output_tokens += t;
         }

@@ -562,3 +562,31 @@ async fn a_step_that_ran_and_then_failed_still_counts_what_it_cost() {
     assert!(crate::backend::jobs::drone_cost(&states).cost_known);
 }
 
+#[tokio::test]
+async fn every_pass_of_a_looped_step_is_in_the_runs_cost() {
+    // `ask` runs twice: the guard sends the run round once.
+    let graph = DroneGraph {
+        nodes: vec![
+            vars("start", "n", "x"),
+            node("ask", json!({ "kind": "agent", "task": "hi" })),
+            vars("step", "n", "{{var.n}}x"),
+            node("guard", json!({ "kind": "condition", "expr": "{{var.n}} == xxx" })),
+            response("done", "over"),
+        ],
+        edges: vec![
+            edge("e1", "start", "ask", None),
+            edge("e2", "ask", "step", None),
+            edge("e3", "step", "guard", None),
+            edge("e4", "guard", "done", Some("true")),
+            edge("e5", "guard", "ask", Some("false")),
+        ],
+    };
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let states: States = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+    let run = execute_costed("r", (&graph, Value::Null, Limits::default(), "d"), &tx, &states);
+    let (ended, spent) = crate::drone::executor::blocks::agent::FAKE_CLI.scope(two_dollars(), run).await;
+    assert!(ended.is_ok());
+    let states = states.lock().await.clone();
+    assert_eq!((spent, crate::backend::jobs::drone_cost(&states).cost_usd), (4.0, 4.0));
+}
+
