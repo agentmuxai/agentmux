@@ -1036,7 +1036,7 @@ impl ContainerManager {
 
     // ---- private helpers ----
 
-    fn owned_mount_targets() -> [String; 7] {
+    fn owned_mount_targets() -> [String; 8] {
         mounts::owned_mount_targets()
     }
 

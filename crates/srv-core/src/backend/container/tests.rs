@@ -193,7 +193,16 @@ fn only_this_modules_own_mount_targets_are_compared() {
     assert!(owned.contains(&crate::identity::aws_broker::container::CONTAINER_AWS_DIR.to_string()));
     assert!(owned.contains(&crate::identity::aws_broker::tools::CONTAINER_TOOLS_DIR.to_string()));
     assert!(owned.contains(&CONTAINER_MCP_CONFIG_DIR.to_string()));
-    assert_eq!(owned.len(), 7, "a user volume target must never appear here");
+    assert_eq!(owned.len(), 8, "a user volume target must never appear here");
+}
+
+/// A container made when the host's login file was bound into it keeps that bind until it is recreated.
+#[test]
+fn the_retired_login_file_mount_is_still_compared_and_never_wanted() {
+    let retired = format!("{CONTAINER_CLAUDE_DIR}/.credentials.json");
+    assert!(ContainerManager::owned_mount_targets().contains(&retired), "or a container that has it is never recreated");
+    let route_key_agent = ContainerManager::desired_owned_mounts("agentmux-x", &ContainerMountSpec::default());
+    assert!(!route_key_agent.contains_key(&retired));
 }
 
 #[test]
