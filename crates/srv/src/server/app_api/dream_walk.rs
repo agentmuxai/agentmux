@@ -27,7 +27,8 @@ use crate::backend::memory::dream_groups::{parse_groups, place, Place, SETTING_G
 use crate::backend::memory::dream_harness::adapter_for;
 use crate::backend::memory::dream_runner::{CallFailed, ModelAnswer};
 use crate::backend::memory::dream_runners::{Credential, Kind, RunnerConfig};
-use crate::backend::memory::dream_select::{plan, Need, Order, PassKind, Quota, Role, Runner};
+use crate::backend::memory::dream_prompt::tokens as prompt_tokens;
+use crate::backend::memory::dream_select::{plan, reason, Need, Order, PassKind, Quota, Role, Runner};
 use crate::backend::storage::dream_runs::{credential, role, RunFilter};
 use crate::backend::storage::dreams::{memory_kind, trigger, Dream};
 use crate::server::model_oneshot::family_of;
@@ -234,6 +235,12 @@ pub(crate) fn runner_of(extra: &HashMap<String, Value>, cfg: &RunnerConfig, capp
     }
 }
 
+/// Whether the prompt is larger than the runner's own `max_input_tokens`, counted at the measured rate the prompt was built at. The
+/// pass's own cap (`dreams:maxtokens`) built the prompt; a runner with a lower cap is not sent it, and the walk goes on to the next.
+fn over_input_cap(cfg: &RunnerConfig, prompt: &str) -> bool {
+    cfg.caps.max_input_tokens.is_some_and(|cap| prompt_tokens(prompt) > cap)
+}
+
 /// Whether the runs on record reach one of the runner's day caps: what it cost this agent in a day, or all agents.
 fn capped(state: &AppState, cfg: &RunnerConfig, agent_id: &str, now_ms: i64) -> bool {
     let spent = |agent: Option<&str>| -> f64 {
@@ -344,6 +351,11 @@ async fn try_runners(
         if cfg.kind == Kind::Harness && which != role::PROPOSER {
             record_skipped(state, ctx, which, attempt, cfg, HARNESS_NOT_WALKED);
             replace_last(state, ctx, &mut last, CallFailed { reason: HARNESS_NOT_WALKED.to_string(), spent: None, skip: true });
+            continue;
+        }
+        if over_input_cap(cfg, &prompt) {
+            record_skipped(state, ctx, which, attempt, cfg, reason::INPUT_CAP);
+            replace_last(state, ctx, &mut last, CallFailed { reason: reason::INPUT_CAP.to_string(), spent: None, skip: true });
             continue;
         }
         // A step before this one may have spent what brings this runner to its cap: read the runs on record again.

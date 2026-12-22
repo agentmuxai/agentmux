@@ -331,3 +331,16 @@ async fn a_runner_whose_calls_report_no_cost_still_reaches_its_day_cap_by_its_to
     assert!(capped(&state, &cfg, "a", now));
     assert!(!capped(&state, &cfg, "another-agent", now), "the cap is the agent's own spend of the day");
 }
+
+#[test]
+fn a_runner_with_a_lower_input_cap_than_the_prompt_is_not_sent_it() {
+    let prompt = "x".repeat(2_200);
+    // 2,200 bytes at the measured 2.2 bytes a token is 1,000 tokens.
+    let mut cfg = harness_cfg("claude");
+    assert!(!over_input_cap(&cfg, &prompt), "no cap of its own: the pass's cap built the prompt");
+    cfg.caps.max_input_tokens = Some(1_000);
+    assert!(!over_input_cap(&cfg, &prompt), "a prompt exactly at the cap fits");
+    cfg.caps.max_input_tokens = Some(999);
+    assert!(over_input_cap(&cfg, &prompt));
+    assert_eq!(reason::INPUT_CAP, "input_cap");
+}
