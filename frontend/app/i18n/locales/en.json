@@ -1783,6 +1783,7 @@
     "settings.keyboard.edit": "Edit",
     "settings.keyboard.reset.aria": "Reset {{label}}",
     "settings.keyboard.reset": "Reset",
+    "settings.keyboard.reset.title": "Reset {{label}}?",
     "settings.keyboard.unbind.aria": "Unbind {{label}}",
     "settings.keyboard.unbind": "Unbind",
     "settings.keyboard.shortcuts.count.one": "{{count}} shortcut",
