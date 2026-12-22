@@ -44,6 +44,7 @@ use sha2::{Digest, Sha256};
 
 use super::compact::{self, WindowEnd};
 pub use super::consol::{ByteRun, Map, Run, CONSOL};
+use crate::backend::continuity_state;
 use crate::backend::storage::filestore::swap::{InPlacePlan, Shorten, SwapBase, SwapOutcome, SwapPlan, SwapRename, SwapStamps};
 use crate::backend::storage::error::StoreError;
 use crate::backend::storage::filestore::{is_blank_line, FileMeta, FileOpts, FileStore};
@@ -1040,6 +1041,20 @@ fn tail_copy(fs: &FileStore, zone: &str, base: &SwapBase, old_size: i64, opts: &
     Ok(TailCopy { bytes, out: Vec::new(), dropped })
 }
 
+/// The pane's snapshot, its line moved to the new file.
+fn moved_snapshot(map: &Map, bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut v: Value = serde_json::from_slice(bytes).ok()?;
+    let hwm = v.get("highWaterMark")?.as_u64()?;
+    v["highWaterMark"] = json!(map.line(hwm));
+    serde_json::to_vec(&v).ok()
+}
+
+/// The agent's running summary, the bytes it covers moved to the new file: past its end, the summary would be taken as
+/// one of an earlier conversation and dropped.
+fn moved_summary(map: &Map, bytes: &[u8]) -> Option<Vec<u8>> {
+    continuity_state::with_newest_moved(bytes, |at| map.byte(at))
+}
+
 /// The swap with its record. The record names the new generation, which the new file already has
 /// (it was minted when the file was made), so it is read first.
 fn swap_with_record(fs: &FileStore, zone: &str, base: &SwapBase, b: &Build<'_>, old_size: i64, opts: &Options) -> Result<SwapOutcome, String> {
@@ -1056,21 +1071,17 @@ fn swap_with_record(fs: &FileStore, zone: &str, base: &SwapBase, b: &Build<'_>, 
         .line_state(zone, NEXT_TSIDX)
         .map_err(|e| format!("read: {e}"))?
         .map_or(0, |s| s.size);
-    // The pane's snapshot counts lines of the old file: its position moves through the same map.
+    // The pane's snapshot counts lines of the old file and the running summary counts its bytes: both move through the map.
     let map = Map { gen_before: base.gen.clone(), gen_after: new_gen.clone(), runs: b.runs.clone(), byte_runs: b.byte_runs.clone() };
-    let snapshot = move |bytes: &[u8]| -> Option<Vec<u8>> {
-        let mut v: Value = serde_json::from_slice(bytes).ok()?;
-        let hwm = v.get("highWaterMark")?.as_u64()?;
-        v["highWaterMark"] = json!(map.line(hwm));
-        serde_json::to_vec(&v).ok()
-    };
+    let snapshot = |bytes: &[u8]| moved_snapshot(&map, bytes);
+    let summary = |bytes: &[u8]| moved_summary(&map, bytes);
     let plan = SwapPlan {
         next: NEXT,
         name: "output",
         renames: vec![SwapRename { from: NEXT_TSIDX, to: "output.tsidx" }],
         drop: vec!["output.idx"],
         records: vec![(CONSOL, b.record(base, &new_gen, old_size, &tail, stamps_at))],
-        rewrite: vec![(SNAPSHOT, &snapshot)],
+        rewrite: vec![(SNAPSHOT, &snapshot), (continuity_state::STATE_FILE, &summary)],
         max_tail: opts.max_tail,
         settle_ms: opts.settle_ms,
         stamps: Some(SwapStamps { old: "output.tsidx", read_to: b.stamps_from() }),
@@ -1116,13 +1127,8 @@ fn in_place_with_record(
         fs, zone, covered, covered_lines, stamps_at, &new_gen, &next_stamps, &stamps_append, &covered_le,
     )?;
     let record = record_in_place(b, &base, &new_gen, &map, old_size, &tail, stamps_at_new);
-    let snapshot_map = map.clone();
-    let snapshot = move |bytes: &[u8]| -> Option<Vec<u8>> {
-        let mut v: Value = serde_json::from_slice(bytes).ok()?;
-        let hwm = v.get("highWaterMark")?.as_u64()?;
-        v["highWaterMark"] = json!(snapshot_map.line(hwm));
-        serde_json::to_vec(&v).ok()
-    };
+    let snapshot = |bytes: &[u8]| moved_snapshot(&map, bytes);
+    let summary = |bytes: &[u8]| moved_summary(&map, bytes);
     let plan = InPlacePlan {
         base,
         old_size,
@@ -1133,7 +1139,7 @@ fn in_place_with_record(
         new_gen: &new_gen,
         shorten,
         drop: vec![NEXT, NEXT_TSIDX],
-        rewrite: vec![(SNAPSHOT, &snapshot)],
+        rewrite: vec![(SNAPSHOT, &snapshot), (continuity_state::STATE_FILE, &summary)],
         records: vec![(CONSOL, record)],
     };
     fs.compact_in_place(zone, "output", &plan).map_err(|e| format!("rewrite: {e}"))

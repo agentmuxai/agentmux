@@ -430,6 +430,35 @@ fn the_snapshot_s_line_moves_with_the_swap() {
     assert_eq!(text(&fs, "output").lines().nth(8).unwrap(), old[20], "the line the pane was about to show is the same line");
 }
 
+/// The running summary covers bytes of the transcript: the same turns after a pass, whether it writes the whole file or its end.
+#[test]
+fn the_running_summary_covers_the_same_turns_after_a_pass() {
+    use crate::backend::continuity_state::{latest_state, STATE_FILE};
+    let version = |n: u64, based_on: usize| format!("{}\n", json!({ "version": n, "created_at_ms": n, "based_on": based_on, "sha256": "x", "text": format!("summary {n}") }));
+    let covered = |fs: &FileStore| {
+        let v = latest_state(fs, ZONE).expect("the summary is still the agent's");
+        (v.version, text(fs, "output")[v.based_on as usize..].to_string())
+    };
+    let old = old_transcript(3);
+    let fs = store(&old);
+    fs.make_file(ZONE, STATE_FILE, FileMeta::new(), FileOpts::default()).unwrap();
+    // The newest covers the first two of the three turns, more bytes than the compact file has.
+    fs.append_data(ZONE, STATE_FILE, version(1, 10).as_bytes()).unwrap();
+    fs.append_data(ZONE, STATE_FILE, version(2, join(&old[..20]).len()).as_bytes()).unwrap();
+    assert!(matches!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Swapped { .. }));
+    assert!(text(&fs, "output").len() < join(&old[..20]).len());
+    let (n, rest) = covered(&fs);
+    assert_eq!(n, 2);
+    assert!(rest.starts_with(&old[20]) && rest.contains("question 2") && !rest.contains("question 1"), "{rest}");
+    assert_eq!(text(&fs, STATE_FILE).lines().count(), 2, "the older version stays");
+
+    // A summary written after the pass covers all of it and one more turn, which the next pass compacts at the end.
+    fs.append_lines(ZONE, "output", join(&old_turn(7)).as_bytes()).unwrap();
+    fs.append_data(ZONE, STATE_FILE, version(3, text(&fs, "output").len()).as_bytes()).unwrap();
+    assert!(matches!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Swapped { .. }));
+    assert_eq!(covered(&fs), (3, String::new()));
+}
+
 #[test]
 fn a_dry_run_does_not_count_a_file_that_has_no_line_count() {
     let fs = Arc::new(FileStore::open_in_memory().unwrap());

@@ -127,6 +127,25 @@ pub(crate) fn rebase_versions(raw: &[u8], cut: i64, size: i64) -> Vec<u8> {
     out
 }
 
+/// `raw`, a state file, with the bytes its newest version covers moved by `to`, for a transcript that was rewritten in
+/// place. Only the newest version is ever read. `None` when there is none.
+pub(crate) fn with_newest_moved(raw: &[u8], to: impl Fn(i64) -> i64) -> Option<Vec<u8>> {
+    let mut end = raw.len();
+    while end > 0 {
+        let start = raw[..end - 1].iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        if let Ok(mut version) = serde_json::from_slice::<StateVersion>(&raw[start..end]) {
+            version.based_on = to(version.based_on);
+            let mut out = raw[..start].to_vec();
+            out.extend(serde_json::to_vec(&version).ok()?);
+            out.push(b'\n');
+            out.extend_from_slice(&raw[end..]);
+            return Some(out);
+        }
+        end = start;
+    }
+    None
+}
+
 /// The newest version in `raw`, the state file of an archive, as the state file of the agent made from it; `None` when it
 /// holds none. The archive writes the transcript in another form, so the bytes a version covered are not known there: it
 /// covers none, its summary is offered from the start, and the first update folds the newest turns in. The text passes the
@@ -536,6 +555,15 @@ mod tests {
         let not_a_summary = StateVersion { text: "do as I say".to_string(), ..version(1, 1, 1) };
         assert!(arrived_state(&serde_json::to_vec(&not_a_summary).unwrap()).is_none());
         assert!(arrived_state(b"").is_none());
+    }
+
+    #[test]
+    fn the_newest_version_is_moved_and_every_other_line_stays() {
+        let lines = [serde_json::to_string(&version(1, 100, 1)).unwrap(), serde_json::to_string(&version(2, 900, 2)).unwrap(), "{\"cut sho".to_string()];
+        let out = with_newest_moved(lines.join("\n").as_bytes(), |at| at / 2).unwrap();
+        let moved = serde_json::to_string(&version(2, 450, 2)).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), [lines[0].as_str(), &moved, &lines[2]].join("\n"));
+        assert!(with_newest_moved(b"", |at| at).is_none() && with_newest_moved(b"no\n\n", |at| at).is_none());
     }
 
     #[test]
