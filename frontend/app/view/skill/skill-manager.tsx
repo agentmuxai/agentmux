@@ -29,7 +29,7 @@ import { SkillBrowse } from "./skill-browse";
 import { appHereFact, appPlatform, appStatus, filterSkills, firstRoute, type AppFilter } from "./skill-app-model";
 import "./skill-import.scss";
 import "../agent/components/AgentPrimitiveModal.scss";
-import { Button, Card, CardGrid, Pill, Switch, TextArea, TextInput } from "@/app/element/ui";
+import { Button, Card, CardGrid, ConfirmPanel, Pill, Switch, TextArea, TextInput } from "@/app/element/ui";
 import { focusOnOpen } from "@/util/focusutil";
 
 /** The agents a skill is bound to, each with Unbind. */
@@ -289,6 +289,51 @@ function SkillCheck(p: { m: ManagerState; imp: Importing; skill: SkillCatalogIte
     );
 }
 
+/** Delete and Edit. Delete asks first, in place: the skill's text and who it was given to can't be brought back. */
+function SkillActions(p: { model: SkillCatalogModel; skill: SkillCatalogItem }): JSX.Element {
+    // The id asked about, not a flag: the details stay mounted while another skill is picked.
+    const [asking, setAsking] = createSignal<string | null>(null);
+    let asker: HTMLButtonElement | undefined;
+    const cancel = () => {
+        setAsking(null);
+        asker?.focus();
+    };
+    return (
+        <>
+            <div class="agent-primitive-modal-actions">
+                <Button
+                    tone="danger"
+                    class="agent-primitive-modal-btn agent-primitive-modal-btn-danger"
+                    onClick={(e) => {
+                        asker = e.currentTarget;
+                        setAsking(p.skill.id);
+                    }}
+                >
+                    {t("skill.manager.delete")}
+                </Button>
+                <Button class="agent-primitive-modal-btn" onClick={() => p.model.startEdit(p.skill)}>
+                    {t("skill.manager.edit")}
+                </Button>
+            </div>
+            <Show when={asking() === p.skill.id}>
+                <ConfirmPanel
+                    title={t("skill.manager.deleteTitle", { name: p.skill.name })}
+                    confirmLabel={t("skill.manager.deleteConfirm")}
+                    cancelLabel={t("skill.manager.cancel")}
+                    destructive
+                    onConfirm={async () => {
+                        await p.model.deleteSkill(p.skill.id);
+                        setAsking(null);
+                    }}
+                    onCancel={cancel}
+                >
+                    {t("skill.manager.deleteBody")}
+                </ConfirmPanel>
+            </Show>
+        </>
+    );
+}
+
 function SkillReadOnly(p: { m: ManagerState; skill: Accessor<SkillCatalogItem> }): JSX.Element {
     const model = p.m.model;
     const skill = p.skill;
@@ -356,18 +401,7 @@ function SkillReadOnly(p: { m: ManagerState; skill: Accessor<SkillCatalogItem> }
                     {t("skill.manager.bind")}
                 </Button>
             </div>
-            <div class="agent-primitive-modal-actions">
-                <Button
-                    tone="danger"
-                    class="agent-primitive-modal-btn agent-primitive-modal-btn-danger"
-                    onClick={() => model.deleteSkill(skill().id)}
-                >
-                    {t("skill.manager.delete")}
-                </Button>
-                <Button class="agent-primitive-modal-btn" onClick={() => model.startEdit(skill())}>
-                    {t("skill.manager.edit")}
-                </Button>
-            </div>
+            <SkillActions model={model} skill={skill()} />
         </div>
     );
 }
