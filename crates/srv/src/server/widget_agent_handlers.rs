@@ -164,9 +164,12 @@ async fn copy_package_in(
         }
     }
     let source = std::path::PathBuf::from(&path);
-    let installed = tokio::task::spawn_blocking(move || match workspace {
-        Some(root) => packages::install_within(&widgets_dir, &source, replace, &root),
-        None => packages::install(&widgets_dir, &source, replace),
+    // An installed widget is never written over here: a new version of it waits for the person.
+    let installed = tokio::task::spawn_blocking(move || {
+        packages::pending::offer(&widgets_dir, replace, |into| match &workspace {
+            Some(root) => packages::install_within(into, &source, true, root),
+            None => packages::install(into, &source, true),
+        })
     })
     .await;
     match installed {
@@ -218,6 +221,11 @@ async fn file_install_request(state: &AppState, uid: &str, agent: &str, pkg: &Wi
 async fn ask_user_to_install(state: &AppState, agent: &str, pane: Option<&str>, pkg: &WidgetPackageInfo, wait_secs: Option<u64>) -> Response {
     let id = &pkg.id;
     let (views, signature) = (views_of(pkg), pkg.signature.clone());
+    let declined = if packages::service().is_some_and(|s| s.waiting(id).is_some()) {
+        "the user didn't approve it; the version already installed stays"
+    } else {
+        "the user didn't approve it; it stays in Settings → Widgets until they approve or remove it"
+    };
     let answer = requests::requests().ask(WidgetInstallRequest::of(pkg, agent, pane.unwrap_or("")));
     publish_requests(state);
     // The asking agent's pane (or, unverified, no pane) waits on the user
@@ -237,7 +245,7 @@ async fn ask_user_to_install(state: &AppState, agent: &str, pane: Option<&str>, 
             "status": "declined",
             "id": id,
             "signature": signature,
-            "message": "the user didn't approve it; it stays in Settings → Widgets until they approve or remove it",
+            "message": declined,
         }))
         .into_response(),
         Err(_) => Json(json!({
@@ -267,7 +275,16 @@ pub(super) async fn handle_widgets_install(
         Err(response) => return response,
     };
     let packages = packages::refresh_off_thread(&state.config_watcher, &state.event_bus, &state.broker).await;
-    let Some(pkg) = packages.into_iter().find(|p| p.id == id) else {
+    let listed = packages.into_iter().find(|p| p.id == id);
+    // A widget the person turned off stays as they left it: nothing waits for it and they are not asked.
+    if svc.turned_off(&id) {
+        svc.drop_waiting(&id);
+        let (views, signature) = listed.map(|p| (views_of(&p), Some(p.signature))).unwrap_or_default();
+        return Json(json!({ "status": "disabled", "id": id, "views": views, "signature": signature, "message": "the user turned this widget off; it stays off" }))
+            .into_response();
+    }
+    // A new version of an installed widget waits beside it, while the list still shows the installed one.
+    let Some(pkg) = svc.waiting(&id).or(listed) else {
         return error(StatusCode::INTERNAL_SERVER_ERROR, format!("{id} was copied in but isn't listed"));
     };
     // Who signed it, so the agent can tell the user what the prompt says
@@ -275,10 +292,9 @@ pub(super) async fn handle_widgets_install(
     let (views, signature) = (views_of(&pkg), pkg.signature.clone());
     match pkg.state {
         WidgetState::Approved => return Json(json!({ "status": "installed", "id": id, "views": views, "signature": signature })).into_response(),
-        WidgetState::Invalid => return error(StatusCode::BAD_REQUEST, pkg.error.unwrap_or_else(|| "the package isn't valid".into())),
-        WidgetState::Disabled => {
-            return Json(json!({ "status": "disabled", "id": id, "views": views, "signature": signature, "message": "the user turned this widget off; it stays off" }))
-                .into_response()
+        WidgetState::Invalid => {
+            svc.drop_waiting(&id);
+            return error(StatusCode::BAD_REQUEST, pkg.error.unwrap_or_else(|| "the package isn't valid".into()));
         }
         _ => {}
     }

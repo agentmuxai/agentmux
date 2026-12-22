@@ -92,12 +92,15 @@ async fn disk_cleanup(state: AppState, request: Request) -> Result<(), String> {
 async fn widget_install(state: AppState, request: Request) -> Result<(), String> {
     let target = crate::server::widget_agent_handlers::take_target(&request.id).ok_or("the package this request was for is no longer known; ask again")?;
     let service = crate::backend::widget::packages::service().ok_or("widget packages aren't available on this AgentMux")?;
-    // The person may have answered meanwhile, in Settings: approved it themselves (nothing left to
-    // do) or turned it off (a later approval must not turn it back on).
-    match service.list().into_iter().find(|p| p.id == target.id).map(|p| p.state) {
-        Some(crate::backend::widget::packages::WidgetState::Disabled) => return Err("the person turned this widget off in the meantime; it stays off".to_string()),
-        Some(crate::backend::widget::packages::WidgetState::Approved) => return Ok(()),
-        _ => {}
+    // The person may have answered meanwhile, in Settings: turned it off (a later approval must not turn it back on)
+    // or approved it themselves (nothing left to do).
+    if service.turned_off(&target.id) {
+        return Err("the person turned this widget off in the meantime; it stays off".to_string());
+    }
+    let approved = crate::backend::widget::packages::WidgetState::Approved;
+    let waits = service.waiting(&target.id).is_some_and(|w| w.hash == target.hash);
+    if !waits && service.list().iter().any(|p| p.id == target.id && p.hash == target.hash && p.state == approved) {
+        return Ok(());
     }
     let svc = service.clone();
     let t = target.clone();

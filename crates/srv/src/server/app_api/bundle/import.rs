@@ -1033,10 +1033,12 @@ async fn install_bundle_widgets(
     if !asking.is_empty() {
         let packages = wp::refresh_off_thread(&app.config_watcher, &app.event_bus, &app.broker).await;
         let asker = format!("The instruction set \u{201c}{name}\u{201d}");
-        for pkg in packages.iter().filter(|p| asking.contains(&p.id) && p.state != WidgetState::Approved) {
-            // Nobody waits on the answer: the prompt is the user's, and the
-            // widget stays in Settings → Widgets until they answer.
-            drop(crate::backend::widget::requests::requests().ask(crate::backend::widget::requests::WidgetInstallRequest::of(pkg, &asker, "")));
+        for id in &asking {
+            // A new version of an installed widget is asked about, while the list still shows the installed one.
+            let listed = packages.iter().find(|p| &p.id == id && p.state != WidgetState::Approved);
+            let Some(pkg) = svc.waiting(id).or_else(|| listed.cloned()) else { continue };
+            // Nobody waits on the answer: the prompt is the user's.
+            drop(crate::backend::widget::requests::requests().ask(crate::backend::widget::requests::WidgetInstallRequest::of(&pkg, &asker, "")));
         }
         crate::server::widget_agent_handlers::publish_requests(app);
     }
