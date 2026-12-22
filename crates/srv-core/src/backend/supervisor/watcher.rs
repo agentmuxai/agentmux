@@ -23,14 +23,16 @@ use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 
 mod journal;
+mod look;
 mod stuck_watch;
 
 use journal::{JudgeNote, LastTurn};
+use look::Due;
 
 use super::control::{self, AgentLimits, Mute, Rank, SetBy};
 use super::judge::{self, Judgement};
 use super::runner::JudgeTarget;
-use super::pacing::{self, WaitOver};
+use super::pacing;
 use super::settings::{self, NoticeGroup};
 use super::policy::{self, Action, PreJudge, TurnFacts};
 use super::{
@@ -136,6 +138,8 @@ pub struct Supervisor {
     budget_noticed: std::sync::atomic::AtomicBool,
     /// Runs of turns that were not judged, per pane: the lead is told when one reaches two (`lead_note`).
     no_verdicts: Mutex<super::lead_note::Streaks>,
+    /// The judgement each pane is to have when its agent stays quiet.
+    due: Mutex<HashMap<String, Due>>,
     /// Each pane's latest completed turn, for the decision log.
     last_turn: Mutex<HashMap<String, LastTurn>>,
     /// What each pane's last judgement ran on, for the decision log.
@@ -176,6 +180,7 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         budget: Mutex::default(),
         budget_noticed: Default::default(),
         no_verdicts: Mutex::default(),
+        due: Mutex::default(),
         last_turn: Mutex::default(),
         judged_by: Mutex::default(),
         logged: Mutex::default(),
@@ -224,7 +229,7 @@ impl Supervisor {
     /// A continuation's wait is not persisted: a pane that still says "Continuing after a ..." from
     /// before this start will never send it, so its row says so instead. Runs once, at start,
     /// before the first turn end can save a live wait.
-    fn drop_restarted_waits(&self) {
+    fn drop_restarted_waits(self: &Arc<Self>) {
         let blocks = match self.mstore.get_all::<Block>() {
             Ok(b) => b,
             Err(e) => {
@@ -234,6 +239,9 @@ impl Supervisor {
         };
         for block in blocks {
             let Some(mut state) = SupervisorState::from_meta(&block.meta) else { continue };
+            if state.look_at_ms > 0 {
+                self.wake_after_restart(&block.oid, state.look_at_ms);
+            }
             if !pacing::drop_restarted_wait(&mut state) {
                 continue;
             }
@@ -595,60 +603,13 @@ impl Supervisor {
             return;
         }
 
-        let Some((target, ticket)) = self.admit_judge(block_id, generation, &block, &mut state, &facts, notify).await else { return };
-        state.status = SupervisorStatus::Judging;
-        state.reason.clear();
-        self.save(block_id, generation, &state);
-        self.hold_finish_notice(block_id, trigger, notify);
-
-        let held = task_facts::held_tasks(&block);
-        let tasks = task_facts::prompt_text(&held);
-        let turn = judge::Turn::new(mode, &activity.text, &state, &facts, &tasks);
-        let Some((mut judged, why_not, judged_generation)) = self.run_judge(block_id, generation, &turn, &target, ticket).await else { return };
-        generation = judged_generation;
-        // While the judge ran: a newer turn ended, the mode changed, or anything else started the agent again.
-        if !self.is_current(block_id, generation) {
-            return;
+        let due = Due::of(mode, &facts, notify);
+        // A turn that just ended is not judged at once: the pane is looked at again if its agent stays quiet. The
+        // turn's notice does not wait for that.
+        if notify && self.look_later(block_id, generation, &mut state, &due) {
+            return self.finish_notice(block_id, trigger, true);
         }
-        // The first call failed and a cap refused its retry: the pane stops with the cap's reason, as at the first call.
-        if judged.is_none() && super::caps::is_refusal(&why_not) {
-            let group = (why_not.clone(), NoticeGroup::Limit);
-            return self.pause_for_refusal(block_id, generation, &mut state, &facts, group, notify);
-        }
-        if self.default_gone(block_id, generation, mode, &mut state) {
-            return self.finish_notice(block_id, trigger, notify);
-        }
-        // Switched off while the judge ran: its verdict is dropped, the pane
-        // stops showing "judging", and the notice the router left to us goes out.
-        if !settings::enabled() {
-            state.status = SupervisorStatus::Watching;
-            self.save(block_id, generation, &state);
-            return self.finish_notice(block_id, trigger, notify);
-        }
-        if turn_active(block_id) {
-            state.status = SupervisorStatus::Watching;
-            self.save(block_id, generation, &state);
-            return;
-        }
-
-        // A Stop that reached srv after the turn ended still wins.
-        if super::stopped_by_user(block_id) {
-            self.stand_down_for_stop(block_id, generation, &block, mode, now_ms);
-            return;
-        }
-
-        let verdict = judged.as_ref().map(|j| (j.verdict, j.reason.as_str()));
-        let action = policy::decide(&state, mode, verdict, &facts).explained(why_not).held_if(Self::at_tripwire(judged.as_ref(), &activity.text));
-        let judged_verdict = judged.as_ref().map(|j| j.verdict);
-        let next = judged.as_ref().map(|j| j.next.clone()).unwrap_or_default();
-        // A continuation waits `supervisor:cooldown` seconds after its turn ended, twice as long after each one it sent in
-        // the run. Anything that starts a turn in that time takes it over, so it never lands after a different turn
-        // than the one the judge saw.
-        let wait = pacing::backed_off(settings::SupervisorSettings::current().cooldown_secs, state.backoff);
-        if wait > 0 && matches!(action, Action::Continue { .. }) {
-            return self.continue_later(wait, block_id, generation, &mut state, (action, judged_verdict, next), (mode, facts), notify, trigger);
-        }
-        self.conclude(block_id, generation, &mut state, action, judged_verdict, &next, &facts, mode, notify, trigger).await;
+        self.judge_due(block_id, generation, &block, &mut state, due, facts, &activity.text).await;
     }
 
     /// What a turn that needs no judge comes to: nothing to judge (the notice the router left to us goes out as usual, never
@@ -716,91 +677,6 @@ impl Supervisor {
         judged.is_some_and(|j| policy::tripwire(&format!("{}\n{}\n{}", policy::last_words(digest), j.reason, j.next)).is_some())
     }
 
-    /// Say the continuation waits `wait` seconds, then send it unless something has taken the pane over.
-    #[allow(clippy::too_many_arguments)]
-    fn continue_later(
-        self: &Arc<Self>,
-        wait: u32,
-        block_id: &str,
-        generation: u64,
-        state: &mut SupervisorState,
-        (action, verdict, next): (Action, Option<Verdict>, String),
-        (mode, facts): (SupervisorMode, TurnFacts),
-        notify: bool,
-        trigger: Option<TriggerKind>,
-    ) {
-        let reason = if let Action::Continue { reason, .. } = &action { reason.clone() } else { String::new() };
-        state.status = SupervisorStatus::Waiting;
-        state.reason = format!("{}{wait} s wait: {reason}", pacing::WAIT_PREFIX);
-        state.judge = self.judged_words(block_id);
-        self.save(block_id, generation, state);
-        self.hold_finish_notice(block_id, trigger, notify);
-        let sup = self.clone();
-        let block_id = block_id.to_string();
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(u64::from(wait))).await;
-            sup.continue_after_wait(&block_id, generation, mode, action, verdict, next, facts, notify, trigger).await;
-        });
-    }
-
-    /// The end of a continuation's wait: send it unless something has taken the pane over.
-    #[allow(clippy::too_many_arguments)]
-    async fn continue_after_wait(
-        self: &Arc<Self>,
-        block_id: &str,
-        generation: u64,
-        mode: SupervisorMode,
-        action: Action,
-        verdict: Option<Verdict>,
-        next: String,
-        mut facts: TurnFacts,
-        notify: bool,
-        trigger: Option<TriggerKind>,
-    ) {
-        let lock = self.lock_for(block_id);
-        let _held = lock.lock().await;
-        let block = self.block(block_id);
-        let over = WaitOver {
-            superseded: !self.is_current(block_id, generation),
-            switched_off: !settings::enabled(),
-            mode_changed: block.as_ref().map(|b| task_facts::mode_in_force(&self.mstore, b).0) != Some(mode),
-            turn_running: turn_active(block_id),
-            // The turn ended at `facts.now_ms`: a Stop since then counts, however early in the wait.
-            stopped: super::stopped_by_user(block_id) || super::stopped_since(block_id, facts.now_ms),
-        };
-        let now_ms = agentmux_common::time::now_ms_u64();
-        if let Some(why) = over.drop_reason() {
-            // A newer request owns the pane and its state. Otherwise this one's "continuing in ..."
-            // line is cleared here: a Stop is recorded as one, the rest say why it was not sent.
-            if over.superseded {
-                return;
-            }
-            let Some(block) = block else { return };
-            if over.stopped {
-                self.stand_down_for_stop(block_id, generation, &block, mode, now_ms);
-                return;
-            }
-            let mut state = self.state_for(block_id, &block, mode, now_ms);
-            state.status = SupervisorStatus::Watching;
-            state.reason = format!("Not continued: {why}.");
-            self.save(block_id, generation, &state);
-            self.log_not_sent(block_id, &state, verdict);
-            return;
-        }
-        let Some(block) = block else { return };
-        facts.now_ms = now_ms;
-        let mut state = self.state_for(block_id, &block, mode, now_ms);
-        // The wait counts toward the time cap: it may have run out while this waited.
-        let action = match action {
-            Action::Continue { .. } => match policy::limit_reached(&state, mode, &facts) {
-                Some(why) => Action::Pause(why),
-                None => action,
-            },
-            other => other,
-        };
-        self.conclude(block_id, generation, &mut state, action, verdict, &next, &facts, mode, notify, trigger).await;
-    }
-
     /// Carry out `action`: send a continuation (inside the fleet budget), record the outcome
     /// in `state` and the pane's meta, and send the notice its group allows.
     #[allow(clippy::too_many_arguments)]
@@ -815,7 +691,8 @@ impl Supervisor {
         facts: &TurnFacts,
         mode: SupervisorMode,
         notify: bool,
-        trigger: Option<TriggerKind>,
+        // The turn's trigger, while its "finished" notice is still to be sent.
+        finished: Option<Option<TriggerKind>>,
     ) {
         let mut undeliverable = false;
         let mut repeat_budget_notice = false;
@@ -830,6 +707,8 @@ impl Supervisor {
             state.reason = format!("Not continued: {why}.");
             self.save(block_id, generation, state);
             self.log_not_sent(block_id, state, verdict);
+            let due = Due { announced: finished.is_none(), ..Due::of(mode, facts, notify) };
+            self.look_after_typing(block_id, generation, state, due, facts.now_ms);
             return;
         }
         if let Action::Continue { n, reason } = &action {
@@ -880,7 +759,11 @@ impl Supervisor {
                     self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
                 }
             }
-            Action::Done(_) | Action::Wait(_) | Action::NoVerdict(_) | Action::Held(_) => self.notify_finished(block_id, trigger),
+            Action::Done(_) | Action::Wait(_) | Action::NoVerdict(_) | Action::Held(_) => {
+                if let Some(trigger) = finished {
+                    self.notify_finished(block_id, trigger);
+                }
+            }
         }
     }
 
@@ -923,7 +806,7 @@ impl Supervisor {
         let at_pause = SupervisorState::from_meta(&block.meta)
             .is_some_and(|s| s.status == SupervisorStatus::Paused && s.reason.starts_with(pacing::BUDGET_REACHED));
         if at_pause {
-            self.evaluate(block_id, None, 0, true, false).await;
+            self.look_now(block_id, generation).await;
         }
     }
 
@@ -1105,6 +988,9 @@ impl Supervisor {
         // Nor can it send the notice of the turn it was on, which the router left to it: that goes now, once.
         let pending = if interrupted { self.pending_finish.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id) } else { None };
         self.save(block_id, generation, &state);
+        if state.look_at_ms > 0 {
+            self.wake_at(block_id, generation, state.look_at_ms);
+        }
         if let Some(trigger) = pending {
             self.finish_notice(block_id, trigger, true);
         }
@@ -1214,6 +1100,7 @@ pub(super) fn for_test(mstore: Arc<Store>) -> Arc<Supervisor> {
         budget: Mutex::default(),
         budget_noticed: Default::default(),
         no_verdicts: Mutex::default(),
+        due: Mutex::default(),
         last_turn: Mutex::default(),
         judged_by: Mutex::default(),
         logged: Mutex::default(),

@@ -1203,10 +1203,15 @@
     // docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §5, §6.2.
     // "supervisor:noprogress": 2,
 
-    // Seconds the Supervisor waits between a turn's end and its continuation. A turn that
-    // starts in that time (your message, a jekt, a job, a Schedule injection, a Stop) cancels
-    // it. 0 sends at once. See
-    // docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.
+    // Minutes an agent has been quiet after a turn before the Supervisor judges it. Most agents
+    // get their next message within minutes, so a turn's end is not judged at once: any new
+    // turn cancels the look. A question asked with the question tool pauses at once. 0 judges
+    // at the turn's end. See docs/specs/SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md D5.
+    // "supervisor:quiet": 10,
+
+    // The least seconds between a turn's end and its judgement, doubled after each
+    // continuation, for when supervisor:quiet is shorter than this. 0 adds no wait of its own.
+    // See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.
     // "supervisor:cooldown": 30,
 
     // The most judge calls and continuations the Supervisor makes across all panes in a rolling

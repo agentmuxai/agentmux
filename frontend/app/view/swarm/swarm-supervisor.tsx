@@ -64,6 +64,9 @@ export function supervisorMenuHeader(enabled: boolean, forWhom = ""): string[] {
     return enabled ? [title] : [title, SUPERVISOR_OFF_REASON];
 }
 
+/** A time of day as the person's clock writes it. */
+const clockTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
 /**
  * The chip's tooltip: the mode, what it does, and the last decision. Switched off: that, first, and for an agent set to
  * Steady or Drive what it is set to, which applies again when the Supervisor is turned on.
@@ -78,6 +81,7 @@ export function supervisorChipTitle(mode: SupervisorMode, state: SupervisorState
     const lines = [t("swarm.supervisor.modeLine", { mode: MODE_LABELS[mode] }), MODE_DESCRIPTIONS[mode]];
     if (mode !== "off" && state?.reason) lines.push(state.reason);
     if (mode !== "off" && state?.judge) lines.push(t("swarm.supervisor.judgedBy", { judge: state.judge }));
+    if (mode !== "off" && state?.look_at_ms) lines.push(t("swarm.supervisor.looksAgain", { time: clockTime(state.look_at_ms) }));
     lines.push(t("swarm.supervisor.clickToChange"));
     return lines.join("\n");
 }

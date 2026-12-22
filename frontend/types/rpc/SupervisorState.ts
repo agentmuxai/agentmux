@@ -35,4 +35,8 @@ last_reply?: string, updated_at_ms: number, history: Array<SupervisorDecision>,
 /**
  * Who judged the latest turn: the model and, for a Claude judge, whose sign-in. Empty when nothing judged it.
  */
-judge?: string, auto?: boolean, };
+judge?: string, 
+/**
+ * When the pane is looked at next, if its agent stays quiet until then; 0 when no look is to come.
+ */
+look_at_ms?: number, auto?: boolean, };

@@ -35,6 +35,7 @@ export const SUPERVISOR_LIMITS: LimitSetting[] = [
     { key: "supervisor:drive:continuations", textKey: "driveContinuations", min: 1, max: 100, fallback: 15, keywords: ["drive", "continuations in a row"] },
     { key: "supervisor:drive:minutes", textKey: "driveMinutes", min: 0, max: 1440, fallback: 120, keywords: ["drive", "time cap", "minutes"] },
     { key: "supervisor:noprogress", textKey: "noprogress", min: 1, max: 10, fallback: 2, keywords: ["no progress", "no tool", "stuck"] },
+    { key: "supervisor:quiet", textKey: "quiet", min: 0, max: 1440, fallback: 10, keywords: ["quiet", "idle", "judge after", "look", "minutes"] },
     { key: "supervisor:cooldown", textKey: "cooldown", min: 0, max: 600, fallback: 30, keywords: ["cooldown", "wait", "delay", "seconds"] },
     { key: "supervisor:hourly", textKey: "hourly", min: 0, max: 1000, fallback: 60, keywords: ["fleet budget", "judge calls per hour", "continuations per hour", "budget"] },
     { key: "supervisor:daily", textKey: "daily", min: 0, max: 100000, fallback: 400, keywords: ["daily cap", "judge calls per day", "fleet", "budget"] },

@@ -91,6 +91,12 @@ pub fn backed_off(cooldown_secs: u32, sent: u32) -> u32 {
     cooldown_secs.saturating_mul(1 << sent.min(10)).min(BACKOFF_MAX_SECS.max(cooldown_secs))
 }
 
+/// How long after a turn's end its judgement waits: the quiet the person asked for, and no less than the backed-off
+/// cooldown. 0 judges at once.
+pub fn look_delay_ms(quiet_minutes: u32, cooldown_secs: u32, sent: u32) -> u64 {
+    (u64::from(quiet_minutes) * 60_000).max(u64::from(backed_off(cooldown_secs, sent)) * 1_000)
+}
+
 /// The start of a pane's reason while its continuation waits ("Continuing after a 30 s wait: ...").
 /// It names the wait, not the time left, so it is true for as long as the pane shows it.
 pub const WAIT_PREFIX: &str = "Continuing after a ";
@@ -108,39 +114,6 @@ pub fn drop_restarted_wait(state: &mut SupervisorState) -> bool {
     state.status = SupervisorStatus::Watching;
     state.reason = RESTARTED.to_string();
     true
-}
-
-/// What a waiting continuation checks when its wait is over.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WaitOver {
-    /// A newer turn end or a mode change has taken the pane over.
-    pub superseded: bool,
-    pub switched_off: bool,
-    pub mode_changed: bool,
-    /// A turn is running now: the user's message, a jekt, a job, a Schedule injection.
-    pub turn_running: bool,
-    /// The user's Stop ended the turn.
-    pub stopped: bool,
-}
-
-impl WaitOver {
-    /// Why the continuation is dropped instead of sent, or `None` to send it.
-    /// A continuation never lands after a different turn than the one the judge saw.
-    pub fn drop_reason(&self) -> Option<&'static str> {
-        if self.superseded {
-            Some("superseded")
-        } else if self.switched_off {
-            Some("switched off")
-        } else if self.mode_changed {
-            Some("mode changed")
-        } else if self.turn_running {
-            Some("another turn started")
-        } else if self.stopped {
-            Some("stopped")
-        } else {
-            None
-        }
-    }
 }
 
 /// The notice group of a stop: a question or "blocked" needs the user; a
@@ -272,6 +245,14 @@ mod tests {
     }
 
     #[test]
+    fn a_judgement_waits_for_quiet_and_no_less_than_the_cooldown() {
+        assert_eq!(look_delay_ms(10, 30, 0), 600_000);
+        assert_eq!(look_delay_ms(1, 30, 3), 240_000, "backed off past the quiet");
+        assert_eq!(look_delay_ms(0, 30, 0), 30_000);
+        assert_eq!(look_delay_ms(0, 0, 5), 0);
+    }
+
+    #[test]
     fn a_wait_left_by_a_previous_run_is_cleared_and_nothing_else_is() {
         let waiting = |reason: &str, status| SupervisorState {
             status,
@@ -289,21 +270,6 @@ mod tests {
         let mut bg = waiting("Waiting for its background work to finish.", SupervisorStatus::Waiting);
         assert!(!drop_restarted_wait(&mut bg));
         assert_eq!(bg.status, SupervisorStatus::Waiting);
-    }
-
-    #[test]
-    fn a_waiting_continuation_is_sent_only_when_nothing_has_changed() {
-        assert_eq!(WaitOver::default().drop_reason(), None);
-        let drops = [
-            WaitOver { superseded: true, ..Default::default() },
-            WaitOver { switched_off: true, ..Default::default() },
-            WaitOver { mode_changed: true, ..Default::default() },
-            WaitOver { turn_running: true, ..Default::default() },
-            WaitOver { stopped: true, ..Default::default() },
-        ];
-        for d in drops {
-            assert!(d.drop_reason().is_some(), "{d:?}");
-        }
     }
 
     #[test]

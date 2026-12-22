@@ -225,6 +225,10 @@ pub struct SupervisorState {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[ts(optional, as = "Option<String>")]
     pub judge: String,
+    /// When the pane is looked at next, if its agent stays quiet until then; 0 when no look is to come.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(optional, as = "Option<u64>", type = "number")]
+    pub look_at_ms: u64,
     // Nobody set the mode: the agent is a worker holding a Kanban task, which `supervisor:autoworkers` puts in Steady.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
@@ -238,6 +242,10 @@ pub struct SupervisorState {
     #[serde(default)]
     #[ts(skip)]
     pub decisions: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl SupervisorState {

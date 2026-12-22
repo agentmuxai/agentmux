@@ -49,6 +49,7 @@ describe("the Supervisor section", () => {
             "setting-supervisor.drive_continuations",
             "setting-supervisor.drive_minutes",
             "setting-supervisor.noprogress",
+            "setting-supervisor.quiet",
             "setting-supervisor.cooldown",
             "setting-supervisor.hourly",
             "setting-supervisor.daily",
@@ -61,7 +62,7 @@ describe("the Supervisor section", () => {
             "setting-supervisor.notify_failed",
             "setting-supervisor.notify_done",
         ]);
-        expect(container.textContent).toContain("It judges each finished turn with a small model (the judge above).");
+        expect(container.textContent).toContain("It judges an agent that has stayed quiet after a turn, with a small model (the judge above).");
     });
 
     it("explains the switch in both states: what it allows, and where an agent's mode is set", () => {
@@ -93,7 +94,7 @@ describe("the Supervisor section", () => {
         withSettings({ "supervisor:drive:minutes": 45 });
         const { container } = render(() => <SupervisorSection />);
         const inputs = [...container.querySelectorAll<HTMLInputElement>(".setting-row input.setting-number:not(.setting-number--wide)")];
-        expect(inputs.map((i) => Number(i.value))).toEqual([5, 0, 15, 45, 2, 30, 60, 400, 60, 20, 60, 45]);
+        expect(inputs.map((i) => Number(i.value))).toEqual([5, 0, 15, 45, 2, 10, 30, 60, 400, 60, 20, 60, 45]);
         expect(container.textContent).toContain("Stop a Drive run after this long. 0 means no cap. 0 to 1440. Default 120.");
         fireEvent.input(inputs[2], { target: { value: "8" } });
         fireEvent.blur(inputs[2]);
@@ -107,6 +108,7 @@ describe("the Supervisor section", () => {
             ["supervisor:drive:continuations", 15, 1, 100],
             ["supervisor:drive:minutes", 120, 0, 1440],
             ["supervisor:noprogress", 2, 1, 10],
+            ["supervisor:quiet", 10, 0, 1440],
             ["supervisor:cooldown", 30, 0, 600],
             ["supervisor:hourly", 60, 0, 1000],
             ["supervisor:daily", 400, 0, 100000],
@@ -178,13 +180,14 @@ describe("the Supervisor section", () => {
 describe("the Supervisor settings in the search", () => {
     it("has one entry per row, all in the Supervisor section, and finds them by their words", () => {
         const entries = Object.values(SUPERVISOR_SETTINGS);
-        expect(entries).toHaveLength(23);
+        expect(entries).toHaveLength(24);
         expect(entries.every((e) => e.section === "supervisor" && !e.opens)).toBe(true);
         for (const e of entries) expect(SETTINGS_INDEX).toContain(e);
         for (const [q, id] of [
             ["supervisor", "supervisor.enabled"],
             ["fleet budget", "supervisor.hourly"],
-            ["wait before continuing", "supervisor.cooldown"],
+            ["quiet before judging", "supervisor.quiet"],
+            ["least wait after a continuation", "supervisor.cooldown"],
             ["who runs the judge", "supervisor.judge"],
             ["stuck", "supervisor.stuck_minutes"],
             ["supervisor:notify:done", "supervisor.notify_done"],
