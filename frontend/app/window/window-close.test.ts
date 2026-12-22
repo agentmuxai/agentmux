@@ -72,7 +72,7 @@ vi.mock("@/app/store/modalmodel", () => ({
     },
     modalsModel: { isModalOpen: (component: unknown) => h.open.includes(component) },
 }));
-vi.mock("./window-close-confirm", () => ({ WindowCloseConfirm: "WindowCloseConfirm", RemoveWindowConfirm: "RemoveWindowConfirm" }));
+vi.mock("./window-close-confirm", () => ({ WindowCloseConfirm: "WindowCloseConfirm" }));
 
 import {
     closeKeepsAgentsRunning,
@@ -88,6 +88,9 @@ import {
 
 const agent = (name: string, working: boolean): WindowAgent => ({ block_id: `b-${name}`, name, working });
 const tick = () => new Promise((r) => setTimeout(r, 0));
+/** The caller's panel: records the question the way a modal's props are recorded, with `remove` as its confirm. */
+const ask = (q: { title: string; description: string; remove: () => Promise<void> }) =>
+    void h.modals.push({ component: "RemoveQuestion", props: { ...q, onConfirm: q.remove } });
 
 beforeEach(() => {
     h.calls = [];
@@ -185,7 +188,7 @@ describe("the close warning", () => {
         h.agents = [agent("Korp", true)];
         h.open = ["WindowCloseConfirm"];
         await requestCloseWindow();
-        await requestRemoveWindow({ windowId: "win-2", label: "window-2" });
+        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, undefined, ask);
         expect(h.modals).toHaveLength(0);
         expect(h.calls).toEqual([]);
     });
@@ -203,13 +206,13 @@ describe("the close warning", () => {
 describe("removing an open window from the workspace", () => {
     it("removes at once when no agent in it is working, closing that window", async () => {
         h.agents = [agent("Korp", false)];
-        await requestRemoveWindow({ windowId: "win-2", label: "window-2" });
+        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, undefined, ask);
         expect(h.modals).toHaveLength(0);
         expect(h.calls).toEqual(["agents:win-2", "discard:win-2", "close:window-2"]);
     });
 
     it("closes a window the host has not named the id of by its label, with nothing asked or deleted", async () => {
-        await requestRemoveWindow({ windowId: null, label: "window-2" });
+        await requestRemoveWindow({ windowId: null, label: "window-2" }, undefined, undefined, ask);
         expect(h.modals).toHaveLength(0);
         expect(h.calls).toEqual(["close:window-2"]);
     });
@@ -218,31 +221,31 @@ describe("removing an open window from the workspace", () => {
         h.closeFails = true;
         const failed: string[] = [];
         h.agents = [agent("Korp", false)];
-        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, () => failed.push("direct"));
+        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, () => failed.push("direct"), ask);
         // an agent is working: the answer comes from the confirm panel, after requestRemoveWindow has resolved
         h.agents = [agent("Korp", true)];
         h.settings = { "window:confirmcloseworking": false };
-        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, () => failed.push("confirmed"));
+        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, () => failed.push("confirmed"), ask);
         expect(failed).toEqual(["direct"]);
         await h.modals[0].props.onConfirm();
         expect(failed).toEqual(["direct", "confirmed"]);
-        await requestRemoveWindow({ windowId: null, label: "window-3" }, undefined, () => failed.push("no id"));
+        await requestRemoveWindow({ windowId: null, label: "window-3" }, undefined, () => failed.push("no id"), ask);
         expect(failed).toEqual(["direct", "confirmed", "no id"]);
         expect(h.pushNotification).toHaveBeenCalled();
     });
 
     it("tells the caller once the contents are deleted, just before the window closes", async () => {
         h.agents = [agent("Korp", false)];
-        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, () => h.calls.push("removing"));
+        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, () => h.calls.push("removing"), undefined, ask);
         expect(h.calls).toEqual(["agents:win-2", "discard:win-2", "removing", "close:window-2"]);
     });
 
     it("asks first when an agent in it is working, even with the close warning off", async () => {
         h.agents = [agent("Korp", true), agent("Loap", false)];
         h.settings = { "window:confirmcloseworking": false };
-        await requestRemoveWindow({ windowId: "win-2", label: "window-2" });
+        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, undefined, ask);
         expect(h.calls).toEqual(["agents:win-2"]);
-        expect(h.modals[0].component).toBe("RemoveWindowConfirm");
+        expect(h.modals[0].component).toBe("RemoveQuestion");
         await h.modals[0].props.onConfirm();
         expect(h.calls).toEqual(["agents:win-2", "discard:win-2", "close:window-2"]);
     });
@@ -256,7 +259,7 @@ describe("removing an open window from the workspace", () => {
 
     it("keeps the window open when srv refuses", async () => {
         h.discardFails = true;
-        await requestRemoveWindow({ windowId: "win-1", label: "main" });
+        await requestRemoveWindow({ windowId: "win-1", label: "main" }, undefined, undefined, ask);
         expect(h.calls).toEqual(["agents:win-1"]);
         expect(h.pushNotification).toHaveBeenCalled();
     });

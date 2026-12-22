@@ -28,8 +28,9 @@ import { hostHas } from "@/util/host-caps";
 import { liveWindowOpacity, setWindowOpacityFor } from "@/app/store/window-opacity-store";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { type ClosedWindow } from "@/store/services";
-import { removeClosedWindow, reopenClosedWindow, requestRemoveWindow } from "@/app/window/window-close";
-import { onCleanup, Show, type JSX } from "solid-js";
+import { removeClosedWindow, reopenClosedWindow, requestRemoveWindow, type RemoveQuestion } from "@/app/window/window-close";
+import { RemoveWindowPanel } from "./RemoveWindowPanel";
+import { createSignal, onCleanup, Show, type JSX } from "solid-js";
 import { isHeldWindow, useSlotKeys } from "./window-slot-keys";
 import { useClosedWindows } from "./useClosedWindows";
 import { useTrashedWindows } from "./useTrashedWindows";
@@ -126,8 +127,10 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
         if (!isHeldWindow(w)) void removeClosedWindow(w.workspaceid).then(refreshClosed);
     };
     // Asks first when an agent in it is mid-turn (window-close.ts).
+    // The question it asks while an agent in the window works: a panel in this popover, over nothing.
+    const [removeQuestion, setRemoveQuestion] = createSignal<RemoveQuestion | null>(null);
     const removeOpen = (entry: WindowEntry) => {
-        if (onlyOpenWindow()) return;
+        if (onlyOpenWindow() || removeQuestion()) return;
         // A row whose window id has not arrived (no opacity slider yet) is closed by its label, not ignored.
         const label = entry.label;
         void requestRemoveWindow(
@@ -137,6 +140,7 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
                 hide(label, true); // the window is certain to go: its row goes now
             },
             () => hide(label, false), // the close failed (it said so): the window is still there
+            setRemoveQuestion,
         ).then(refreshClosed);
     };
 
@@ -189,6 +193,7 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
                     reopen={reopen}
                     removeClosed={removeClosed}
                 />
+                <RemoveWindowPanel question={removeQuestion} clear={() => setRemoveQuestion(null)} />
             </div>
             <div class="instance-panel-divider" />
             <FloatingPanesSection entries={openFloatingPaneEntriesAtom} OpacityControl={OpacityControl} />

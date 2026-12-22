@@ -25,7 +25,7 @@ const { rename, closedList, listClosed, removeOpen, reopen, removeClosed, showCo
         rename: vi.fn(async (_id: string, _name: string) => {}),
         closedList,
         listClosed: vi.fn(async () => closedList.current),
-        removeOpen: vi.fn(async (_w: { windowId: string | null; label: string }, onRemoving?: () => void, _onFailed?: () => void) => {
+        removeOpen: vi.fn(async (_w: { windowId: string | null; label: string }, onRemoving?: () => void, _onFailed?: () => void, _ask?: (q: { title: string; description: string; remove: () => Promise<void> }) => void) => {
             onRemoving?.();
         }),
         reopen: vi.fn(async (_ws: string) => {}),
@@ -261,7 +261,39 @@ describe("InstancePanel closed windows", () => {
         const slots = screen.getAllByRole("button", { name: "Remove from workspace" });
         expect(slots).toHaveLength(2);
         fireEvent.click(slots[1]);
-        expect(removeOpen).toHaveBeenCalledWith({ windowId: "win2", label: "window-2" }, expect.any(Function), expect.any(Function));
+        expect(removeOpen).toHaveBeenCalledWith({ windowId: "win2", label: "window-2" }, expect.any(Function), expect.any(Function), expect.any(Function));
+    });
+
+    it("asks in the panel, not over the window, when an agent in the window is working", async () => {
+        setEntries([
+            { label: "main", windowId: "win1" },
+            { label: "window-2", windowId: "win2" },
+        ]);
+        const remove = vi.fn(async () => {});
+        removeOpen.mockImplementationOnce(async (_w, _removing, _failed, ask) => {
+            ask({ title: "Korp is working. Remove this window?", description: "This stops 1 agent.", remove });
+        });
+        renderPanel();
+        fireEvent.click(screen.getAllByRole("button", { name: "Remove from workspace" })[1]);
+        await flush();
+        const panel = screen.getByRole("group", { name: "Korp is working. Remove this window?" });
+        expect(panel).toHaveTextContent("This stops 1 agent.");
+        expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBeNull();
+        expect(remove).not.toHaveBeenCalled();
+
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        expect(screen.queryByRole("group", { name: "Korp is working. Remove this window?" })).toBeNull();
+        expect(remove).not.toHaveBeenCalled();
+
+        removeOpen.mockImplementationOnce(async (_w, _removing, _failed, ask) => {
+            ask({ title: "Korp is working. Remove this window?", description: "This stops 1 agent.", remove });
+        });
+        fireEvent.click(screen.getAllByRole("button", { name: "Remove from workspace" })[1]);
+        await flush();
+        fireEvent.click(screen.getByRole("button", { name: "Remove window" }));
+        await flush();
+        expect(remove).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole("group", { name: "Korp is working. Remove this window?" })).toBeNull();
     });
 
     it("the only open window's slot is disabled, closed windows or not", async () => {
@@ -399,7 +431,7 @@ describe("InstancePanel window slots", () => {
         renderPanel();
         await flush();
         fireEvent.click(screen.getAllByRole("button", { name: "Remove from workspace" })[1]);
-        expect(removeOpen).toHaveBeenCalledWith({ windowId: null, label: "window-2" }, expect.any(Function), expect.any(Function));
+        expect(removeOpen).toHaveBeenCalledWith({ windowId: null, label: "window-2" }, expect.any(Function), expect.any(Function), expect.any(Function));
     });
 
     it("a window removed from this panel leaves the list at once, before the host has dropped it, and the count follows", async () => {
