@@ -115,3 +115,37 @@ async fn a_container_agent_exports_into_its_working_folder_by_the_names_its_cont
     let (status, _) = call(&state, Some(&me), json!({ "include": ["workspace"] })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn the_archive_of_a_move_is_written_where_it_is_told_and_never_in_an_agents_folder_and_a_plain_export_stays_where_it_was() {
+    let (state, _keep) = seated_state();
+    let work = tempfile::tempdir().unwrap();
+    let kept = tempfile::tempdir().unwrap();
+    let kept_dir = kept.path().join("move-archives");
+    let me = agent(&state, "Mover", "host", work.path());
+    state.id_store.agent_native_memory_upsert(&me.id, "notes.md", "remember", None, "", 8, 1).unwrap();
+
+    let (file, _report, bytes) = write_archive(&state, &me, &me, None, (true, true, false), Some(&kept_dir)).await.unwrap();
+    assert!(file.starts_with(&kept_dir) && bytes > 0, "{file:?}");
+    assert!(!work.path().join("exports").exists(), "nothing was written under the agent's working folder");
+    ArchiveReader::open(std::fs::File::open(&file).unwrap(), Limits::default()).unwrap().verify_all().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&kept_dir).unwrap().permissions().mode() & 0o777, 0o700, "the folder is for the owner alone");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600, "and so is the file");
+    }
+
+    // An export the agent or its leader asked for is written where it always was, and not in the move's folder.
+    let (plain_file, _, _) = write_archive(&state, &me, &me, None, (true, true, true), None).await.unwrap();
+    assert!(plain_file.starts_with(plain(work.path().canonicalize().unwrap())), "{plain_file:?}");
+    assert_eq!(std::fs::read_dir(&kept_dir).unwrap().count(), 1, "the plain export is not in the move's folder");
+}
+
+#[test]
+fn only_a_move_asks_for_its_archive_to_be_kept_in_the_data_folder() {
+    assert!(ExportRequest::for_move("someone", "narko").kept_by_move);
+    // No caller of the tool can set it, whatever the body says.
+    let body: ExportRequest = serde_json::from_value(json!({ "agent": "someone", "hand_over": true, "kept_by_move": true })).unwrap();
+    assert!(!body.kept_by_move);
+}
