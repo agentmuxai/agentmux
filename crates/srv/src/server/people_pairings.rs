@@ -9,6 +9,8 @@ use std::collections::BTreeSet;
 
 use crate::backend::storage::people::PersonRow;
 use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
+use crate::backend::storage::wan_identity::WanIdentityStore;
+use crate::server::browser_row_file::uid_of;
 use crate::server::lan_gate::people::SHARE_AGENT;
 use crate::server::{lan_pairing, AppState};
 
@@ -19,10 +21,22 @@ fn pairings_of(state: &AppState, ids: &[String]) -> Vec<Pairing> {
     all.into_iter().filter(|p| p.relation == Relation::Other && ids.contains(&p.person_id)).collect()
 }
 
+/// What is shared with `id` that still stands for the agent it was shared for: each name, with the uid recorded.
+fn standing_shares(state: &AppState, wan: &WanIdentityStore, id: &str) -> Result<Vec<(String, String)>, String> {
+    let mut standing = Vec::new();
+    for name in wan.lan_shares_get(id, SHARE_AGENT).map_err(|e| e.to_string())? {
+        let uid = wan.lan_share_uid(id, SHARE_AGENT, &name).map_err(|e| e.to_string())?.unwrap_or_default();
+        if uid.is_empty() || uid_of(state, &name).as_deref() == Some(uid.as_str()) {
+            standing.push((name, uid));
+        }
+    }
+    Ok(standing)
+}
+
 /// The names of the agents `ids` may message.
 pub(crate) fn shared_agents(state: &AppState, ids: &[String]) -> Vec<String> {
     let Some(wan) = lan_pairing::wan(state) else { return Vec::new() };
-    let names: BTreeSet<String> = ids.iter().flat_map(|id| wan.lan_shares_get(id, SHARE_AGENT).unwrap_or_default()).collect();
+    let names: BTreeSet<String> = ids.iter().flat_map(|id| standing_shares(state, &wan, id).unwrap_or_default()).map(|(name, _)| name).collect();
     names.into_iter().collect()
 }
 
@@ -46,13 +60,14 @@ pub(crate) async fn stop_sharing_agent(state: &AppState, ids: &[String], target:
     let pairings = pairings_of(state, ids);
     let mut stopped = false;
     for id in ids {
-        let names = wan.lan_shares_get(id, SHARE_AGENT).map_err(|e| e.to_string())?;
-        let kept: Vec<String> = names.iter().filter(|n| !is_agent(state, n, target)).cloned().collect();
-        if kept.len() == names.len() {
+        let standing = standing_shares(state, &wan, id)?;
+        let kept: Vec<(String, String)> = standing.iter().filter(|(n, _)| !is_agent(state, n, target)).cloned().collect();
+        if kept.len() == standing.len() {
             continue;
         }
         stopped = true;
-        wan.lan_shares_set(id, SHARE_AGENT, &kept, lan_pairing::now()).map_err(|e| e.to_string())?;
+        wan.lan_shares_set_with_uids(id, SHARE_AGENT, &kept, lan_pairing::now()).map_err(|e| e.to_string())?;
+        let kept: Vec<String> = kept.into_iter().map(|(name, _)| name).collect();
         let theirs: Vec<&Pairing> = pairings.iter().filter(|p| p.person_id == *id).collect();
         if theirs.is_empty() {
             continue;
