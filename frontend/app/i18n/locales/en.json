@@ -4039,6 +4039,7 @@
     "filesWhat.searching": "Searching subfolders",
     "filesModel.searchLimit": "Searched {{folders}} folders and stopped at the limit: some folders were not searched.",
     "filesModel.notOnHost": "{{what}} isn't available on {{host}} yet.",
+    "filesModel.needsDesktop": "Opening a file with its app needs the AgentMux desktop app.",
     "filesModel.confinedOnly": "This pane shows only the agent's workspace folder it was opened on.",
     "filesWhat.renaming": "Renaming",
     "filesWhat.creating": "Creating",

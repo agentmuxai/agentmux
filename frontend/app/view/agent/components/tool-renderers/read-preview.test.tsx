@@ -136,14 +136,15 @@ describe("a Read of a PDF", () => {
         delete (window as unknown as { api?: unknown }).api;
     });
 
-    it("has no Show in folder in AgentMux Web, which has no file manager to show it in", () => {
+    it("has no Open or Show in folder in AgentMux Web, where they would act on srv's machine", () => {
         (window as unknown as { api: unknown }).api = { getHostCaps: () => ({ nativeDialogs: false }) };
         const { container } = show(node({ params: { file_path: "C:/docs/a.pdf" }, result: result() }));
-        expect([...container.querySelectorAll(".agent-tool-read-open")].map((b) => b.textContent)).toEqual(["Open"]);
+        expect(container.querySelectorAll(".agent-tool-read-open")).toHaveLength(0);
         delete (window as unknown as { api?: unknown }).api;
     });
 
     it("says why nothing opened, without the marker, instead of doing nothing", async () => {
+        (window as unknown as { api: unknown }).api = { getHostCaps: () => ({ nativeDialogs: true }) };
         h.fsOpen.mockRejectedValueOnce(new Error("[asks-first:aria] This file is in the folder of aria, a container agent that can change it."));
         const { container } = show(node({ params: { file_path: "C:/docs/a.pdf" }, result: result() }));
         fireEvent.click(container.querySelectorAll(".agent-tool-read-open")[0]);

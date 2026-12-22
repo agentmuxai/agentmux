@@ -30,6 +30,7 @@ import { isProgramPath, TEXT_MAX_BYTES, textNeedsSwitch, type ViewerId } from ".
 import { droppedFileOf, isDroppedPath, neighbourInFolder } from "./viewer-tabs";
 import "./viewers.scss";
 import { t } from "@/app/i18n/i18n";
+import { hostLacks } from "@/util/host-caps";
 
 export function ViewerHost(props: { model: EditorViewModel }): JSX.Element {
     const model = props.model;
@@ -99,6 +100,8 @@ function ViewerFor(props: { model: EditorViewModel; tabId: string; viewer: Viewe
     const probe = () => model.viewerTabs.probe(props.tabId);
     const revision = () => model.viewerTabs.revision(props.tabId);
     const openWithSystem = () => openWithTheSystemsApp(path());
+    // In AgentMux Web both would act on srv's machine, out of sight.
+    const offMachine = () => dropped() || hostLacks("nativeDialogs");
     const follows = () => !!tab()?.followFolder;
     const canFollow = () => !dropped() && (props.viewer === "image" || props.viewer === "media");
 
@@ -115,9 +118,9 @@ function ViewerFor(props: { model: EditorViewModel; tabId: string; viewer: Viewe
         options: model.viewerTabs.options(props.tabId, props.viewer, file()),
         onReopenWith: (v) => model.reopenWith(props.tabId, v),
         followFolder: canFollow() ? { on: follows(), toggle: () => model.setFollowFolder(props.tabId, !follows()) } : undefined,
-        onReveal: dropped() ? undefined : () => void model.revealInExplorer(path()),
+        onReveal: offMachine() ? undefined : () => void model.revealInExplorer(path()),
         // A program opens only from the info card, which asks before running it.
-        onOpenWithSystem: dropped() || isProgramPath(path()) ? undefined : openWithSystem,
+        onOpenWithSystem: offMachine() || isProgramPath(path()) ? undefined : openWithSystem,
     });
     const mime = () => probe()?.mime || file()?.type || "";
     const openLink = (url: string) => openLinkBeside(model.blockId, url);
@@ -180,8 +183,8 @@ function ViewerFor(props: { model: EditorViewModel; tabId: string; viewer: Viewe
                             : undefined
                     }
                     onOpenAsText={dropped() ? undefined : () => model.reopenWith(props.tabId, (probe()?.size ?? 0) > TEXT_MAX_BYTES ? "large" : "text")}
-                    onOpenWithSystem={dropped() ? undefined : openWithSystem}
-                    onReveal={dropped() ? undefined : () => void model.revealInExplorer(path())}
+                    onOpenWithSystem={offMachine() ? undefined : openWithSystem}
+                    onReveal={offMachine() ? undefined : () => void model.revealInExplorer(path())}
                     onCopyPath={dropped() ? undefined : () => void clipboardWriteText(path()).catch(() => {})}
                 />
             </Match>
