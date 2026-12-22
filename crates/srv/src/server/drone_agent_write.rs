@@ -25,7 +25,7 @@ use crate::server::drone_template_handlers::{build, MakeDroneReq};
 
 /// One author's change at a time: `update` and `delete` read the revision and write in one step, so two changes made from the
 /// same revision cannot both win.
-static CHANGING: Mutex<()> = Mutex::new(());
+pub(crate) static CHANGING: Mutex<()> = Mutex::new(());
 
 /// The width and height of the grid a graph with no positions is laid out on, in the canvas's units.
 const COLUMN: f64 = 280.0;

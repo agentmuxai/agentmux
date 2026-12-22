@@ -6127,6 +6127,8 @@
     "drone.changed.keepMine": "Keep mine",
     "drone.changed.ok": "OK",
     "drone.changed.someone": "Someone",
+    "drone.changed.deleted": "This drone was deleted while it was open. Nothing was saved.",
+    "drone.changed.saveAsNew": "Save as a new drone",
     "drone.landing.runningNow": "Running now",
     "drone.landing.run.done": "ok",
     "drone.landing.run.failed": "failed",
