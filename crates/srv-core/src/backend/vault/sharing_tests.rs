@@ -357,6 +357,11 @@ fn identity(m: &Machine) -> Identity<'_> {
     Identity { instance_id: &m.id, public_key: m.public, private_key: m.private }
 }
 
+/// Stop syncing on `m`, its Vault open.
+fn stop(m: &Machine, vault: &str, at: i64) -> Result<sharing_stop::Stopped, ShareError> {
+    sharing_stop::stop(&m.store, &identity(m), Some(&seal::test_key()), &Known(&[]), vault, at)
+}
+
 #[test]
 fn stopping_syncing_where_a_vault_arrived_deletes_the_copy_and_the_vault_is_not_taken_again() {
     let (a, b) = (machine(1), machine(2));
@@ -366,7 +371,7 @@ fn stopping_syncing_where_a_vault_arrived_deletes_the_copy_and_the_vault_is_not_
     assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
     assert_eq!(b.pass(NOW + 1).taken, 1);
 
-    let stopped = sharing_stop::stop(&b.store, &identity(&b), &arrival.vault_id, NOW + 2).unwrap();
+    let stopped = stop(&b, &arrival.vault_id, NOW + 2).unwrap();
     assert_eq!((stopped.role, stopped.entries_deleted), (Role::Replica, Some(1)));
     assert!(b.store.vault_info(&arrival.vault_id).unwrap().is_none(), "the Vault is gone here");
     assert!(b.store.vault_list().unwrap().is_empty(), "so are its entries");
@@ -381,6 +386,29 @@ fn stopping_syncing_where_a_vault_arrived_deletes_the_copy_and_the_vault_is_not_
 }
 
 #[test]
+fn an_edit_not_yet_sent_is_kept_whatever_the_clocks_say() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    // b's clock is behind a's: its edit is stamped earlier than the version it took.
+    let mut row = b.store.vault_list().unwrap().remove(0);
+    row.label = "Changed here".into();
+    row.updated_at = 2;
+    b.store.vault_update(&row).unwrap();
+
+    let locked = sharing_stop::stop(&b.store, &identity(&b), None, &Known(&[]), &arrival.vault_id, NOW + 2);
+    assert_eq!(locked, Err(ShareError::Locked), "what is only here cannot be told: nothing is stopped");
+    assert!(b.store.vault_info(&arrival.vault_id).unwrap().is_some());
+
+    let stopped = stop(&b, &arrival.vault_id, NOW + 3).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
+    assert_eq!(b.store.vault_get(&row.id).unwrap().unwrap().label, "Changed here");
+}
+
+#[test]
 fn stopping_syncing_keeps_what_no_other_machine_has() {
     let (a, b) = (machine(1), machine(2));
     let collection = shared_work_on_a(&a);
@@ -392,7 +420,7 @@ fn stopping_syncing_keeps_what_no_other_machine_has() {
     assert_eq!(b.pass(NOW + 2).captured.written, 1, "written, but no machine has asked for it");
     vaults::update(&b.store, &arrival.vault_id, "Work", vaults::VaultAgents::All).unwrap();
 
-    let stopped = sharing_stop::stop(&b.store, &identity(&b), &arrival.vault_id, NOW + 3).unwrap();
+    let stopped = stop(&b, &arrival.vault_id, NOW + 3).unwrap();
     assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(1), 1));
     let left: Vec<(String, String)> = b.store.vault_list().unwrap().into_iter().map(|r| (r.id, r.vault_id)).collect();
     assert_eq!(left, [("entry-new".to_string(), "personal".to_string())]);
@@ -413,7 +441,7 @@ fn an_entry_kept_from_a_vault_closed_to_agents_is_for_the_person_only() {
     b.store.vault_grant_add("entry-new", always, NOW, 1).unwrap();
     assert!(b.store.vault_grant_check("entry-new", always).unwrap());
 
-    assert_eq!(sharing_stop::stop(&b.store, &identity(&b), &arrival.vault_id, NOW + 2).unwrap().entries_kept, 1);
+    assert_eq!(stop(&b, &arrival.vault_id, NOW + 2).unwrap().entries_kept, 1);
     assert_eq!(b.store.vault_get("entry-new").unwrap().unwrap().vault_id, "personal");
     assert!(no_card::holds_back(&b.store, "entry-new"));
     assert!(endpoint_key::problem(&b.store, "entry-new", "uid-1").is_some(), "an agent is still refused it");
@@ -433,7 +461,7 @@ fn an_entry_held_only_by_a_computer_since_removed_is_kept() {
     assert!(said.get(&b.id).is_some_and(|seq| *seq > 0), "c has said it holds what b wrote: {said:?}");
     sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &c.id, NOW + 3).unwrap();
 
-    let stopped = sharing_stop::stop(&b.store, &identity(&b), &on_b, NOW + 4).unwrap();
+    let stopped = stop(&b, &on_b, NOW + 4).unwrap();
     assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(1), 1));
     assert_eq!(b.store.vault_get("entry-new").unwrap().unwrap().vault_id, "personal");
 }
@@ -442,13 +470,13 @@ fn an_entry_held_only_by_a_computer_since_removed_is_kept() {
 fn stopping_syncing_where_a_vault_was_shared_keeps_it_and_stops_offering_it() {
     let a = machine(1);
     let collection = shared_work_on_a(&a);
-    let stopped = sharing_stop::stop(&a.store, &identity(&a), WORK, NOW).unwrap();
+    let stopped = stop(&a, WORK, NOW).unwrap();
     assert_eq!((stopped.role, stopped.entries_deleted), (Role::Origin, None));
     assert!(a.store.vault_info(WORK).unwrap().is_some(), "the Vault stays");
     assert_eq!(a.store.vault_list().unwrap().len(), 1, "with its entry");
     assert!(get(&a.store.conn().lock().unwrap(), WORK).unwrap().is_none());
     assert!(a.step(true, |ctx| offers(ctx, "another-machine")).unwrap().is_empty());
-    assert_eq!(sharing_stop::stop(&a.store, &identity(&a), WORK, NOW + 1), Err(ShareError::NotShared));
+    assert_eq!(stop(&a, WORK, NOW + 1), Err(ShareError::NotShared));
     assert_ne!(a.share(WORK, "maple-laptop"), collection, "turned on again, it is a collection of its own");
 }
 

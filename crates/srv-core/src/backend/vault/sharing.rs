@@ -106,6 +106,8 @@ pub enum ShareError {
     AlreadyShared,
     /// Another install of this computer holds the sync lock.
     NotActive,
+    /// The Vault key is not open on this machine.
+    Locked,
     /// This machine could not make or open the collection's key.
     NoKey,
     /// The keys it was handed were not signed for it by the machine that offered the Vault.
@@ -134,6 +136,7 @@ impl std::fmt::Display for ShareError {
             ShareError::AlreadyShared => f.write_str("this Vault is already shared; a computer that was removed from it can ask to join again from its own Vault pane"),
             ShareError::NotActive => f.write_str("another AgentMux on this computer is the one that syncs"),
             ShareError::NoKey => f.write_str("this machine could not make the Vault's key"),
+            ShareError::Locked => f.write_str("the Vault is locked on this machine: open it first"),
             ShareError::Unsigned => f.write_str("the Vault's keys were not signed by the machine that offered it"),
             ShareError::NotWanted => f.write_str("this machine does not take that Vault"),
             ShareError::NotShared => f.write_str("this Vault is not shared"),

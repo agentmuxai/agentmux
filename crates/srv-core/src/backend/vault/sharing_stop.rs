@@ -18,8 +18,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use super::login_tags::{has_tag, tags_of};
 use super::no_card::PERSON_ONLY_TAG;
+use super::seal::Key;
 use super::sharing::{self, Role, ShareError};
 use super::sharing_remove;
+use super::sync_record::Profiles;
 use super::vaults::{agents_of, VaultAgents};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::PERSONAL_VAULT;
@@ -60,26 +62,27 @@ fn forget_vault_sync(conn: &Connection, collection: &str) -> rusqlite::Result<()
     Ok(())
 }
 
-/// Which of `entries` (id, when it last changed) of `collection` none of the machines now in it, other than this one
-/// (`me`), is known to have as they are here: never written into the log, written by a machine that is none of them and
-/// not said to be held by any of them, or changed since. What a removal that has not been taken yet covers is not one.
-fn only_here(conn: &Connection, me: &str, collection: &str, entries: &[(String, i64)]) -> rusqlite::Result<Vec<String>> {
+/// Which of `entries` (id, the hash of what it holds now) of `collection` none of the machines now in it, other than this
+/// one (`me`), is known to have as they are here: changed since it was last written or taken, never written into the log,
+/// or written by a machine that is none of them and not said to be held by any of them. What a removal that has not been
+/// taken yet covers is not one, unless it was changed here since. Content is compared, never times: the machines' clocks
+/// need not agree.
+fn only_here(conn: &Connection, me: &str, collection: &str, entries: &[(String, Option<String>)]) -> rusqlite::Result<Vec<String>> {
     super::sync_capture::init(conn)?;
     let others: Vec<String> = sharing_remove::machines(conn, collection).into_iter().map(|m| m.id).filter(|id| id != me).collect();
     let held = floor::held_by_peers(conn, collection, &others)?;
     let mut out = Vec::new();
-    for (id, updated_at) in entries {
-        let record: Option<String> = conn
-            .query_row("SELECT record FROM db_sync_vault_seen WHERE entry_id = ?1 AND vault = ?2", params![id, collection], |r| r.get(0))
+    for (id, now) in entries {
+        let seen: Option<(String, String)> = conn
+            .query_row("SELECT record, hash FROM db_sync_vault_seen WHERE entry_id = ?1 AND vault = ?2", params![id, collection], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        let current = match record {
-            Some(record) => log::current(conn, collection, &record)?,
-            None => None,
+        let current = match seen {
+            Some((record, hash)) if now.as_deref() == Some(hash.as_str()) => log::current(conn, collection, &record)?,
+            _ => None,
         };
         let has_it = current.is_some_and(|c| {
             let h = c.header;
-            let had = others.contains(&h.origin) || h.seq <= held.get(&h.origin).copied().unwrap_or(0);
-            h.tombstone || (*updated_at <= h.version.wall_ms && had)
+            h.tombstone || others.contains(&h.origin) || h.seq <= held.get(&h.origin).copied().unwrap_or(0)
         });
         if !has_it {
             out.push(id.clone());
@@ -88,15 +91,24 @@ fn only_here(conn: &Connection, me: &str, collection: &str, entries: &[(String, 
     Ok(out)
 }
 
-/// The entries of `vault_id`, the archived ones too, with when each last changed.
-fn entries_of(store: &Store, vault_id: &str) -> Result<Vec<(String, i64)>, ShareError> {
+/// The entries of `vault_id`, the archived ones too.
+fn entries_of(store: &Store, vault_id: &str) -> Result<Vec<String>, ShareError> {
     let fail = |e: crate::backend::storage::error::StoreError| ShareError::Layer(e.to_string());
-    let mut entries: Vec<(String, i64)> = store.vault_list().map_err(fail)?.into_iter().filter(|r| r.vault_id == vault_id).map(|r| (r.id, r.updated_at)).collect();
-    for id in store.vault_archived_in(vault_id).map_err(fail)? {
-        let updated_at = store.vault_get_any(&id).map_err(fail)?.map_or(0, |r| r.updated_at);
-        entries.push((id, updated_at));
+    let mut ids: Vec<String> = store.vault_list().map_err(fail)?.into_iter().filter(|r| r.vault_id == vault_id).map(|r| r.id).collect();
+    ids.extend(store.vault_archived_in(vault_id).map_err(fail)?);
+    Ok(ids)
+}
+
+/// Each of `ids` with the hash of what it holds now; none for one that cannot be opened, which is then kept.
+fn held_now(store: &Store, ids: Vec<String>, key: &Key, profiles: &dyn Profiles) -> Result<Vec<(String, Option<String>)>, ShareError> {
+    let fail = |e: crate::backend::storage::error::StoreError| ShareError::Layer(e.to_string());
+    let mut out = Vec::with_capacity(ids.len());
+    for id in ids {
+        let row = store.vault_get_any(&id).map_err(fail)?;
+        let hash = row.and_then(|r| super::sync_capture::seen_hash(store, &r, key, profiles).ok());
+        out.push((id, hash));
     }
-    Ok(entries)
+    Ok(out)
 }
 
 /// Whether an agent that may not use the entries of a Vault set to `from` may use those of one set to `to`.
@@ -153,10 +165,14 @@ fn keep_in_personal(store: &Store, id: &str, hold: bool) -> Result<(), ShareErro
 }
 
 /// Stops this machine taking part in the shared Vault `vault_id`. Refused by an install that does not hold the computer's sync lock,
-/// and for a Vault that is not shared.
-pub fn stop(store: &Store, me: &Identity, vault_id: &str, now_ms: i64) -> Result<Stopped, ShareError> {
+/// for a Vault that is not shared, and for a Vault that arrived while the Vault `key` is not open here: what this machine
+/// holds alone cannot be told then.
+pub fn stop(store: &Store, me: &Identity, key: Option<&Key>, profiles: &dyn Profiles, vault_id: &str, now_ms: i64) -> Result<Stopped, ShareError> {
     // Read before the step, which holds the store.
-    let entries = entries_of(store, vault_id)?;
+    let entries = match key {
+        Some(key) => Some(held_now(store, entries_of(store, vault_id)?, key, profiles)?),
+        None => None,
+    };
     let hold = personal_opens_more(store, vault_id)?;
     let (shared, unsent) = within(store, me, false, now_ms, |ctx| {
         if !ctx.active {
@@ -166,7 +182,7 @@ pub fn stop(store: &Store, me: &Identity, vault_id: &str, now_ms: i64) -> Result
         let Some(s) = sharing::get(conn, vault_id).map_err(db)? else { return Err(ShareError::NotShared) };
         // Asked while the log and what each member said it holds are still here.
         let unsent = match s.role {
-            Role::Replica => only_here(conn, ctx.me.id, &s.collection, &entries).map_err(db)?,
+            Role::Replica => only_here(conn, ctx.me.id, &s.collection, entries.as_deref().ok_or(ShareError::Locked)?).map_err(db)?,
             Role::Origin => Vec::new(),
         };
         forget_collection(conn, &s.collection).map_err(db)?;
@@ -182,7 +198,7 @@ pub fn stop(store: &Store, me: &Identity, vault_id: &str, now_ms: i64) -> Result
     }
     if shared.role == Role::Replica {
         // Every entry still there, the archived ones too: the Vault is not removed while it holds any.
-        let ids: Vec<String> = entries_of(store, vault_id)?.into_iter().map(|(id, _)| id).collect();
+        let ids = entries_of(store, vault_id)?;
         for id in &ids {
             super::delete(store, id).map_err(ShareError::Layer)?;
         }
