@@ -8,6 +8,7 @@
  */
 
 import { createSignal, type Accessor } from "solid-js";
+import { registerEditorPane, snapshot } from "@/app/store/editor-pane-state-store";
 
 /** One Editor's question before a close that would lose its unsaved text. */
 export class UnsavedQuestion {
@@ -47,6 +48,18 @@ export function registerUnsavedEditor(blockId: string, editor: UnsavedEditor): (
         editors.delete(blockId);
         editor.question.answer(false);
     };
+}
+
+/** Register an Editor pane's slot in the tab store, and what a close that would lose its unsaved text asks. */
+export function registerPaneSlot(blockId: string, question: UnsavedQuestion): () => void {
+    registerEditorPane(blockId);
+    return registerUnsavedEditor(blockId, { names: () => unsavedNames(blockId), question });
+}
+
+/** The names of the files this pane holds unsaved. */
+function unsavedNames(blockId: string): string[] {
+    const dirty = snapshot(blockId)?.tabs.filter((tab) => tab.dirty) ?? [];
+    return dirty.map((tab) => tab.displayName || (tab.filePath.split(/[/\\]/).pop() ?? tab.filePath));
 }
 
 /** The blocks with unsaved text among `blockIds`, or among all the Editors in this window. */
