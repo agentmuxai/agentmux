@@ -11,8 +11,8 @@ export type AppSkillCatalogItem = { entry: AppSkillCatalogEntry, fingerprint: st
 badge: string, 
 /**
  * `not_installed`, `current` (exactly what the catalog lists), `update` (installed here is older), `newer_here`
- * (installed here is newer than the catalog's), or `changed` (the same version, but not as the catalog lists it:
- * other files, an edited text, or added another way).
+ * (installed here is newer than the catalog's), `update_edited` (older, and not as the catalog listed it), or
+ * `changed` (the same version, but not as the catalog lists it: other files, an edited text, or added another way).
  */
 state: string, installed_version: string | null, skill_id: string | null, 
 /**
