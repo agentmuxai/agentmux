@@ -9,6 +9,7 @@ import { census } from "@/perf/census";
 import { flightRecorder } from "@/perf/flight-recorder";
 import { commandForResponse, createSlowHandlerWatch } from "./ws-slow-handler";
 import { layoutReadProbe } from "./layout-read-probe";
+import { MessageTooLargeError } from "./message-too-large";
 import { createHandlerCostTally } from "./ws-handler-cost";
 import {
     isOperatorProofSettled,
@@ -424,12 +425,22 @@ class WSControl {
         const byteSize = new Blob([msg]).size;
         if (byteSize > MaxWebSocketSendSize) {
             console.log("ws message too large", byteSize, data.wscommand, msg.substring(0, 100));
+            this.failOversized(data);
             return;
         }
         if (byteSize > WarnWebSocketSendSize) {
             console.log("ws message large", byteSize, data.wscommand, msg.substring(0, 100));
         }
         this.wsConn.send(msg);
+    }
+
+    /** A call that can't be sent is answered here, so it ends instead of waiting for a reply srv will never send. */
+    failOversized(data: WSCommandType) {
+        const call = data.wscommand === "rpc" ? (data as WSRpcCommand).message : null;
+        if (!call?.command || !call.reqid) return;
+        // After the caller's turn: a new call starts listening for its reply just after it hands the message over.
+        const answer = { eventtype: "rpc", data: { resid: call.reqid, error: MessageTooLargeError } };
+        queueMicrotask(() => this.messageCallback?.(answer as WSEventType));
     }
 
     pushMessage(data: WSCommandType) {

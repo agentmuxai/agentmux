@@ -8,6 +8,7 @@
 
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { MessageTooLargeError } from "@/app/store/message-too-large";
 import { dispatch, snapshot, type EditorTab } from "@/app/store/editor-pane-state-store";
 import { errorSentence } from "./editor-rename-names";
 import { t } from "@/app/i18n/i18n";
@@ -65,7 +66,8 @@ export async function saveTab(host: SaveHost, opts?: { overwrite?: boolean }): P
         await recordHash(host, tab, content);
     } catch (e: unknown) {
         const message = e instanceof Error ? e.message : String(e);
-        fail(host, tab.id, t("editorModel.saveFailed", { message }));
+        const tooLarge = message.includes(MessageTooLargeError);
+        fail(host, tab.id, tooLarge ? t("editorModel.saveTooLarge") : t("editorModel.saveFailed", { message }));
     }
 }
 
