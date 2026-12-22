@@ -21,6 +21,8 @@ use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 
+use agentmux_common::browser_control_types::NOTHING_TYPED;
+
 use super::act::fail;
 use super::cdp::CdpSession;
 use super::signin_fill::{call_on_object, focused_element, frames_for, give_back_focus, object, type_into, VISIBLE};
@@ -141,7 +143,7 @@ async fn confirm_fields(cdp: &mut CdpSession, field: &str) -> Result<Vec<String>
 pub async fn signup_fill_route(State(state): State<Arc<AppState>>, Json(req): Json<SignupFillReq>) -> (StatusCode, Json<ApiResponse<SignupFillData>>) {
     let mut cdp = match super::routes::open_dedicated_pane(&state, &req.block_id, "signup-fill").await {
         Ok(c) => c,
-        Err(e) => return fail(e),
+        Err(e) => return fail(format!("{e} {NOTHING_TYPED}")),
     };
     // srv closed the list as it started this: the page's listener is told, so its keys are the page's again.
     if let Some(id) = cdp.browser_id() {
@@ -154,6 +156,7 @@ pub async fn signup_fill_route(State(state): State<Arc<AppState>>, Json(req): Js
     }
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
+        Err(e) if !typed => fail(format!("{e} {NOTHING_TYPED}")),
         Err(e) => fail(e),
     }
 }
