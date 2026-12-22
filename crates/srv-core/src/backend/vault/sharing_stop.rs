@@ -20,6 +20,7 @@ use rusqlite::{params, Connection};
 
 use super::seal::Key;
 use super::sharing::{self, Role, ShareError};
+use super::sharing_remove;
 use super::sync_capture;
 use super::sync_record::Profiles;
 use super::versions::KEPT_PREFIX;
@@ -63,12 +64,17 @@ fn as_recorded(store: &Store, key: &Key, profiles: &dyn Profiles, ids: &[String]
     Ok(out)
 }
 
-/// The ones of `recorded` whose record another machine is known to have: its newest version came from one, or one has said it holds it.
+/// The ones of `recorded` whose record another machine now in the Vault is known to have: its newest version came from one, or one
+/// has said it holds it. What a machine no longer in the Vault wrote or said counts for nothing.
 fn held_elsewhere(conn: &Connection, collection: &str, me: &str, recorded: &[(String, String)]) -> rusqlite::Result<BTreeSet<String>> {
+    let others: Vec<String> = sharing_remove::machines(conn, collection).into_iter().map(|m| m.id).filter(|id| id != me).collect();
     let acks = floor::acks(conn, collection)?;
     let mut out = BTreeSet::new();
     for (id, record) in recorded {
-        let held = log::current(conn, collection, record)?.is_some_and(|r| r.header.origin != me || acks.values().any(|v| v.get(me).is_some_and(|seq| *seq >= r.header.seq)));
+        let held = log::current(conn, collection, record)?.is_some_and(|r| {
+            let h = &r.header;
+            others.iter().any(|m| *m == h.origin || acks.get(m).and_then(|v| v.get(&h.origin)).is_some_and(|seq| *seq >= h.seq))
+        });
         if held {
             out.insert(id.clone());
         }

@@ -420,6 +420,22 @@ fn stopping_syncing_keeps_the_entries_no_other_computer_has() {
 }
 
 #[test]
+fn an_entry_held_only_by_a_computer_since_removed_is_kept() {
+    let (_a, b, c, collection, on_b, _) = three_in_work();
+    b.add_entry("entry-new", "Made here", &on_b);
+    assert_eq!(b.pass(NOW + 2).captured.written, 1);
+    // Twice: the second time c says it holds what the first brought.
+    for _ in 0..2 {
+        assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    }
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &c.id, NOW + 3).unwrap();
+
+    let stopped = sharing_stop::stop(&b.store, &identity(&b), &seal::test_key(), &Known(&[]), &on_b, NOW + 4).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(1), 1));
+    assert_eq!(b.store.vault_list().unwrap().into_iter().map(|r| r.id).collect::<Vec<_>>(), ["entry-new"]);
+}
+
+#[test]
 fn stopping_syncing_where_a_vault_was_shared_keeps_it_and_stops_offering_it() {
     let a = machine(1);
     let collection = shared_work_on_a(&a);
