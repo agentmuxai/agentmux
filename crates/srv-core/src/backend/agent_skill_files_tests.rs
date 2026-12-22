@@ -95,6 +95,27 @@ fn an_unbound_skill_is_removed_and_the_agents_own_files_stay() {
 }
 
 #[test]
+fn a_skill_file_the_person_wrote_is_neither_replaced_nor_removed() {
+    let s = store();
+    agent(&s, "a1", "host");
+    s.skill_upsert_unique_global(&skill("s1", "deploy")).unwrap();
+    s.skill_bind(&s, "a1", "s1").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let theirs = skill_md(dir.path(), "deploy");
+    std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    std::fs::write(&theirs, "written by the user").unwrap();
+
+    assert_eq!(refresh_for_block(&meta_for("a1", dir.path()), &s, &s), 0);
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "written by the user");
+    // Their edit stays, and so does the file once the skill is switched off.
+    std::fs::write(&theirs, "edited since").unwrap();
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+    s.skill_unbind("a1", "s1").unwrap();
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "edited since");
+}
+
+#[test]
 fn a_container_agent_gets_its_skills_the_same_way() {
     let s = store();
     agent(&s, "c1", "container");

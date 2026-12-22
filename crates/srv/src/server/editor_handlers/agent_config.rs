@@ -99,11 +99,13 @@ fn write_files(files: &[AgentConfigFile], base_path: &Path, on_host: bool) -> Re
         .map_err(|e| format!("failed to open working dir {}: {e}", base_path.display()))?;
     let new_managed_skill_paths = crate::backend::agent_config::managed_skill_file_paths(files.iter().map(|f| f.path.as_str()));
     crate::backend::agent_config::cleanup_stale_managed_skill_files(base_path, &new_managed_skill_paths);
+    // A skill file of the person's own is left as it is.
+    let ours = crate::backend::agent_config::writable_skill_file_paths(base_path, &new_managed_skill_paths);
 
-    for file in files {
+    for file in files.iter().filter(|f| ours.contains(&f.path) || !new_managed_skill_paths.contains(&f.path)) {
         write_file(&wd, base_path, &canonical_base, file, on_host)?;
     }
-    crate::backend::agent_config::write_managed_skill_file_manifest(base_path, &new_managed_skill_paths);
+    crate::backend::agent_config::write_managed_skill_file_manifest(base_path, &ours);
     Ok(())
 }
 
