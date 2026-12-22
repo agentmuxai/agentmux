@@ -10,7 +10,8 @@
 import { tip } from "@/app/element/tip";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { For, Show, type JSX } from "solid-js";
+import { createEffect, For, Show, type JSX } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import type { BrowserViewModel } from "./browser-model";
 import { progressText, type DownloadRow } from "./downloads";
 
@@ -27,6 +28,9 @@ function RowStatus(props: { row: DownloadRow }): JSX.Element {
             <Show when={row().state === "cancelled"}>
                 <span class="browser-download-progress">{t("downloadStrip.cancelled")}</span>
             </Show>
+            <Show when={row().state === "interrupted"}>
+                <span class="browser-download-progress">{t("downloadStrip.interrupted")}</span>
+            </Show>
             <Show when={row().state === "failed"}>
                 <span class="browser-download-failed" {...tip(row().reason ?? t("downloadStrip.failed"))}>
                     {row().reason ?? t("downloadStrip.failed")}
@@ -38,10 +42,13 @@ function RowStatus(props: { row: DownloadRow }): JSX.Element {
 
 export function DownloadStrip(props: { model: BrowserViewModel }): JSX.Element {
     const model = props.model;
+    // One store row per key: a progress update changes its fields without rebuilding its row or buttons.
+    const [rows, setRows] = createStore<DownloadRow[]>(model.downloadsAtom());
+    createEffect(() => setRows(reconcile(model.downloadsAtom(), { key: "key" })));
     return (
-        <Show when={model.downloadsAtom().length > 0}>
+        <Show when={rows.length > 0}>
             <div class="browser-downloads" role="status" aria-label={t("downloadStrip.label")}>
-                <For each={model.downloadsAtom()}>
+                <For each={rows}>
                     {(row) => (
                         <div class="browser-download-row" classList={{ "browser-download-row--failed": row.state === "failed" }}>
                             <Show
