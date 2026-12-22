@@ -33,6 +33,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::backend::storage::agent_credentials::AgentCredential;
 use crate::backend::storage::store::Store;
 use crate::muxbus::cloud_subscriber::load_valid_token;
 
@@ -58,6 +59,9 @@ const CREDENTIAL_HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const CREDENTIAL_RETRY_COOLDOWN: Duration = Duration::from_secs(60);
 
 static CREDENTIAL_COOLDOWN: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+
+/// One provisioning at a time: the lease renewal and a pull can both find the same agent without a client.
+static PROVISIONING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn credential_cooldown() -> &'static Mutex<HashMap<String, Instant>> {
     CREDENTIAL_COOLDOWN.get_or_init(|| Mutex::new(HashMap::new()))
@@ -185,20 +189,7 @@ async fn ensure_agent_credential_at(
 
     let creds = match creds {
         Some(c) if !c.client_id.is_empty() => c,
-        _ => {
-            // Not provisioned yet — do it now, once.
-            if let Err(e) = provision_agent_client(&key, mstore, http, base, user_token).await {
-                tracing::warn!(
-                    agent_id = %key, error = %e,
-                    "muxbus: agent credential provisioning failed, backing off {}s",
-                    CREDENTIAL_RETRY_COOLDOWN.as_secs(),
-                );
-                drop_unrecognized_credential(&key, "", &e, mstore);
-                record_credential_failure(&key);
-                return None;
-            }
-            mstore.agent_credential_load(&key).ok().flatten()?
-        }
+        _ => provisioned_once(&key, mstore, http, base, user_token).await?,
     };
 
     if creds.is_valid() {
@@ -218,6 +209,34 @@ async fn ensure_agent_credential_at(
             None
         }
     }
+}
+
+/// Provision `key`'s client unless another caller did while this one waited its turn.
+async fn provisioned_once(
+    key: &str,
+    mstore: &Arc<Store>,
+    http: &reqwest::Client,
+    base: &str,
+    user_token: impl std::future::Future<Output = Result<String, String>>,
+) -> Option<AgentCredential> {
+    let _turn = PROVISIONING.lock().await;
+    if let Some(there) = mstore.agent_credential_load(key).ok().flatten().filter(|c| !c.client_id.is_empty()) {
+        return Some(there);
+    }
+    if credential_recently_failed(key) {
+        return None;
+    }
+    if let Err(e) = provision_agent_client(key, mstore, http, base, user_token).await {
+        tracing::warn!(
+            agent_id = %key, error = %e,
+            "muxbus: agent credential provisioning failed, backing off {}s",
+            CREDENTIAL_RETRY_COOLDOWN.as_secs(),
+        );
+        drop_unrecognized_credential(key, "", &e, mstore);
+        record_credential_failure(key);
+        return None;
+    }
+    mstore.agent_credential_load(key).ok().flatten()
 }
 
 /// Clear the account client's cached access token — called by
