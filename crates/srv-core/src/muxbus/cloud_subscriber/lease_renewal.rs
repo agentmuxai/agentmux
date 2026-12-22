@@ -3,6 +3,9 @@
 
 //! Keeps the relay lease of every subscribed agent while a session is open. It runs beside the session, not as one of the
 //! session's steps: a pull can wait minutes on a file download, and a lease lasts 60 s.
+//!
+//! Every network step of the session is bounded in time, and the supervisor, whose beat renewal never stamps, ends the loop's
+//! task (renewal with it) if anything else hangs, so a hung session does not keep its leases.
 
 use std::collections::HashSet;
 use std::future::Future;

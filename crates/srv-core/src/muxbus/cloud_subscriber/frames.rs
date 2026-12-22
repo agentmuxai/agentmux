@@ -5,12 +5,27 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures_util::SinkExt;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 use super::{catch_up, handle_server_msg, session, ClientMsg, CtrlMsg, ServerMsg};
 use crate::backend::storage::store::Store;
+
+/// The longest one send may wait on a socket that takes nothing more.
+const SEND_WITHIN: Duration = Duration::from_secs(30);
+
+/// Send `msg`, or say why not. Never waits longer than [`SEND_WITHIN`].
+pub(super) async fn send<W>(write: &mut W, msg: Message) -> Result<(), String>
+where
+    W: futures_util::Sink<Message, Error = WsError> + Unpin,
+{
+    match tokio::time::timeout(SEND_WITHIN, write.send(msg)).await {
+        Ok(sent) => sent.map_err(|e| e.to_string()),
+        Err(_) => Err(format!("not sent in {}s", SEND_WITHIN.as_secs())),
+    }
+}
 
 /// One frame from the relay. `Some` ends the session, with how.
 pub(super) async fn on_frame<W>(
@@ -44,7 +59,7 @@ where
             }
         }
         Some(Ok(Message::Ping(data))) => {
-            let _ = write.send(Message::Pong(data)).await;
+            let _ = send(write, Message::Pong(data)).await;
         }
         Some(Ok(Message::Close(_))) => return Some(Ok(())),
         Some(Ok(_)) => {} // binary frames etc — ignore
@@ -70,7 +85,7 @@ where
         Some(CtrlMsg::AddAgent(id)) => {
             let msg = serde_json::to_string(&ClientMsg::SubscribeAdd { agents: vec![id] })
                 .unwrap_or_default();
-            let _ = write.send(Message::Text(msg.into())).await;
+            let _ = send(write, Message::Text(msg.into())).await;
             // A message may already be waiting for this agent (it
             // reached the relay before the agent was subscribed).
             return catch_up(base, token, http, agents, mstore).await;
@@ -79,11 +94,11 @@ where
             session::release_in_background(id.clone(), base.to_string(), token.to_string(), http.clone(), mstore.clone(), agents.clone());
             let msg = serde_json::to_string(&ClientMsg::SubscribeRemove { agents: vec![id] })
                 .unwrap_or_default();
-            let _ = write.send(Message::Text(msg.into())).await;
+            let _ = send(write, Message::Text(msg.into())).await;
         }
         Some(CtrlMsg::ReloadToken) => {
             // Close and let the outer loop reconnect with the new token
-            let _ = write.send(Message::Close(None)).await;
+            let _ = send(write, Message::Close(None)).await;
             return true;
         }
     }

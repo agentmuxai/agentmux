@@ -28,7 +28,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
@@ -636,7 +636,7 @@ async fn connect_and_run(
     let initial_agents: Vec<String> = agents.lock().unwrap().iter().cloned().collect();
     let sub_msg = serde_json::to_string(&ClientMsg::Subscribe { agents: initial_agents })
         .map_err(|e| format!("serialize subscribe: {e}"))?;
-    write.send(Message::Text(sub_msg.into()))
+    frames::send(&mut write, Message::Text(sub_msg.into()))
         .await
         .map_err(|e| format!("send subscribe: {e}"))?;
 
@@ -709,7 +709,7 @@ where
             _ = ping_interval.tick() => {
                 let ping_msg = serde_json::to_string(&ClientMsg::Ping)
                     .map_err(|e| format!("serialize ping: {e}"))?;
-                if let Err(e) = write.send(Message::Text(ping_msg.into())).await {
+                if let Err(e) = frames::send(&mut write, Message::Text(ping_msg.into())).await {
                     return Err(format!("send ping: {e}"));
                 }
             }

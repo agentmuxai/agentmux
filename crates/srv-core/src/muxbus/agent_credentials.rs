@@ -60,8 +60,13 @@ const CREDENTIAL_RETRY_COOLDOWN: Duration = Duration::from_secs(60);
 
 static CREDENTIAL_COOLDOWN: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
 
-/// One provisioning at a time: the lease renewal and a pull can both find the same agent without a client.
-static PROVISIONING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// One provisioning at a time for an agent: the lease renewal and a pull can both find it without a client.
+static PROVISIONING: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+
+/// `key`'s turn to provision. Each agent has its own: one whose request hangs holds up no other.
+fn provisioning_turn(key: &str) -> Arc<tokio::sync::Mutex<()>> {
+    PROVISIONING.get_or_init(Default::default).lock().unwrap().entry(key.to_string()).or_default().clone()
+}
 
 fn credential_cooldown() -> &'static Mutex<HashMap<String, Instant>> {
     CREDENTIAL_COOLDOWN.get_or_init(|| Mutex::new(HashMap::new()))
@@ -219,7 +224,8 @@ async fn provisioned_once(
     base: &str,
     user_token: impl std::future::Future<Output = Result<String, String>>,
 ) -> Option<AgentCredential> {
-    let _turn = PROVISIONING.lock().await;
+    let turn = provisioning_turn(key);
+    let _turn = turn.lock().await;
     if let Some(there) = mstore.agent_credential_load(key).ok().flatten().filter(|c| !c.client_id.is_empty()) {
         return Some(there);
     }
@@ -664,4 +670,23 @@ async fn fetch_m2m_token(
     }
 
     Ok(access_token)
+
+    #[tokio::test]
+    async fn two_agents_whose_provisioning_hangs_do_not_wait_for_each_other() {
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        let http = crate::http_client::client();
+        let reached = std::sync::atomic::AtomicUsize::new(0);
+        let count = &reached;
+        let hangs = move || async move {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::future::pending::<Result<String, String>>().await
+        };
+        let (a, b) = (unique_agent(), unique_agent());
+        let both = futures_util::future::join(
+            ensure_agent_credential_at(&a, &mstore, &http, "http://127.0.0.1:9", hangs()),
+            ensure_agent_credential_at(&b, &mstore, &http, "http://127.0.0.1:9", hangs()),
+        );
+        assert!(tokio::time::timeout(Duration::from_millis(300), both).await.is_err(), "both hang");
+        assert_eq!(reached.load(std::sync::atomic::Ordering::SeqCst), 2, "each had its own turn");
+    }
 }
