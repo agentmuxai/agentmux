@@ -158,6 +158,15 @@ pub fn note_route_without_install(msg: &str) {
     }
 }
 
+/// A copy of a recorded message leaves for a LAN peer: the install it goes to is noted ([`note_install`]). A peer whose install is not known
+/// is a route that names none ([`note_route_without_install`]): a receipt from it could not be told from another install's.
+pub fn note_lan_copy(msg: &str, install: Option<&str>) {
+    match install.filter(|i| !i.is_empty()) {
+        Some(install) => note_install(msg, install),
+        None => note_route_without_install(msg),
+    }
+}
+
 /// Whether a sent message is still pending in the outbox: kept there (`expires` set), not settled by a final receipt, and not
 /// ended by the outbox with no receipt (`ended`): an ended entry is no longer live there, so it gives way like any other.
 fn pending(sent: &Sent, kept: Option<&Kept>) -> bool {
@@ -974,6 +983,13 @@ mod tests {
         note_install("ledger-msg-install-4", "install-a");
         note_route_without_install("ledger-msg-install-4");
         let text = line("ledger-msg-install-4", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Kept(_)));
+        // LAN to a known install, then a LAN copy to a peer whose install is not known: where it went is no longer known, so the same.
+        record("ledger-msg-install-6", &hash(), "beeb", "parlo", None, NOW);
+        note_lan_copy("ledger-msg-install-6", Some("install-a"));
+        let text = line("ledger-msg-install-6", State::Delivered, None, &instance());
+        assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Dropped(_)));
+        note_lan_copy("ledger-msg-install-6", None);
         assert!(matches!(take(&text, &Proof { agent: "parlo", install: Some("install-c"), key }), Taken::Kept(_)));
         // An empty id names nothing, and a message that was never sent here gets nothing.
         record("ledger-msg-install-2", &hash(), "beeb", "parlo", None, NOW);

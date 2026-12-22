@@ -67,8 +67,8 @@ pub(super) async fn forward_inject_to_peer(
     }
     // A Jekt v2 message that leaves for a LAN peer: the install it goes to is noted, so only that install's receipt settles it.
     if crate::backend::lan::envelope_send::is_lan_forward_kind(peer.kind) && forwarded_req.message.starts_with(crate::backend::jekt_v2::PREFIX) {
-        if let (Some(msg), Some(install)) = (forwarded_req.request_id.as_deref(), crate::backend::lan::envelope_send::peer_install_id(peer.url)) {
-            crate::backend::jekt_receipts::note_install(msg, &install);
+        if let Some(msg) = forwarded_req.request_id.as_deref() {
+            crate::backend::jekt_receipts::note_lan_copy(msg, crate::backend::lan::envelope_send::peer_install_id(peer.url).as_deref());
         }
     }
     fwd = crate::backend::lan::envelope_send::attach_forward(fwd, crate::backend::lan::envelope_send::is_lan_forward_kind(peer.kind), peer.url, files_head.as_deref());
