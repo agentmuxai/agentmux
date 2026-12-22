@@ -16,7 +16,7 @@
 
 use std::path::PathBuf;
 
-use crate::registry::RetiredMark;
+use crate::registry::{Handover, RetiredMark};
 
 use agentmux_common::api_types::ImportAgentRequest;
 
@@ -352,6 +352,14 @@ fn recheck_after_consent(state: &AppState, plan: &Plan) -> Result<(), SpawnError
     if state.mstore.agent_def_get(&plan.uid).ok().flatten().is_some() {
         return Err(fail(format!("{} became an agent here while this waited; nothing was made", plan.uid)));
     }
+    recheck_restore(state, &plan.uid, plan.restores).map_err(fail)
+}
+
+/// A restore was allowed by the record its deletion kept; it is looked at again, since a mark may have been put on it since.
+fn recheck_restore(state: &AppState, uid: &str, restores: bool) -> Result<(), String> {
+    if restores && !restore::kept_record_allows(&restore::kept_record(state, uid)) {
+        return Err(format!("the record kept for {uid} changed while this waited, and it no longer allows it to come back under its id; nothing was made. Import the file again"));
+    }
     Ok(())
 }
 
@@ -361,8 +369,11 @@ fn recheck_after_consent(state: &AppState, plan: &Plan) -> Result<(), SpawnError
 fn insert_agent(state: &AppState, uid: &str, restores: bool, def: &mut AgentDefinition) -> Result<(), String> {
     let kept = if restores { Some(restore::kept_record(state, uid)) } else { None };
     if restores {
+        // Looked at once more with the record that is brought back: only a retire mark is cleared, never one that keeps an agent
+        // from running in two places.
+        recheck_restore(state, uid, true)?;
         state.mstore.agent_retired_restore(uid).map_err(|e| format!("the agent's kept record could not be brought back: {e}"))?;
-        if let Some(RetiredMark::Marked(_)) = &kept {
+        if matches!(&kept, Some(RetiredMark::Marked(h)) if h.state == Handover::RETIRED) {
             if let Err(e) = state.mstore.agent_handover_set(uid, None) {
                 let _ = state.mstore.agent_retired_keep_again(uid);
                 return Err(format!("the agent's retire mark could not be cleared: {e}"));

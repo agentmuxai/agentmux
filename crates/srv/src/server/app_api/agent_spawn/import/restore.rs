@@ -20,7 +20,7 @@ pub(super) fn keeps_its_id(origin: &Origin, id_free: bool, kept: &RetiredMark) -
 /// Whether the record a deletion kept lets the agent come back: it exists and carries no hand-over mark of any kind that
 /// says the agent lives elsewhere (`handed_over`, `moved`, or a state this build does not know). A deleted agent that was
 /// retired first keeps that mark, which does not say it went anywhere.
-fn kept_record_allows(kept: &RetiredMark) -> bool {
+pub(super) fn kept_record_allows(kept: &RetiredMark) -> bool {
     match kept {
         RetiredMark::Absent => false,
         RetiredMark::Unmarked => true,
@@ -125,8 +125,25 @@ mod tests {
         let (state, _dir, id) = deleted_agent(Some(Handover::RETIRED));
         assert!(keeps_its_id(&here(), true, &kept_record(&state, &id)));
         let mut def = crate::backend::storage::agents::test_agent_def(&id, "Restored", "claude", "host", 1, "");
-        super::insert_agent(&state, &id, true, &mut def).unwrap();
+        super::super::insert_agent(&state, &id, true, &mut def).unwrap();
         assert_eq!(state.mstore.agent_handover_get(&id).unwrap(), None, "no mark is left on the record");
         assert_eq!(crate::backend::agent_admission::handed_over_check(&state.mstore, &id, "Restored"), None, "the start gate lets it start");
+    }
+
+    #[test]
+    fn a_record_marked_moved_after_the_plan_stops_the_import_and_nothing_is_made() {
+        let (state, dir, id) = deleted_agent(None);
+        assert!(keeps_its_id(&here(), true, &kept_record(&state, &id)), "the plan was allowed");
+        assert_eq!(super::super::recheck_restore(&state, &id, true), Ok(()));
+        // The mark is put on the kept record while the person decides.
+        let path = dir.path().join("definitions").join("retired").join(format!("{id}.json"));
+        let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        value["data"]["handover"] = serde_json::json!({ "state": Handover::MOVED, "to": "charlie", "at_ms": 9, "manifest_hash": "" });
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(super::super::recheck_restore(&state, &id, true).is_err(), "the look after the yes refuses");
+        let mut def = crate::backend::storage::agents::test_agent_def(&id, "Restored", "claude", "host", 1, "");
+        assert!(super::super::insert_agent(&state, &id, true, &mut def).is_err(), "and so does the making of the agent");
+        assert!(state.mstore.agent_def_get(&id).unwrap().is_none(), "nothing was made");
+        assert!(matches!(kept_record(&state, &id), RetiredMark::Marked(h) if h.state == Handover::MOVED), "the mark is still on the kept record");
     }
 }
