@@ -439,8 +439,6 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "people.shared",
     "people.split",
     "pins.adopt",
-    "pins.ask.answer",
-    "pins.asks",
     "pins.forget",
     "pins.list",
     "presence.publish-now",

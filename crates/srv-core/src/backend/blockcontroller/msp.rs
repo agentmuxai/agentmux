@@ -643,6 +643,7 @@ impl Controller for MspController {
         if cmd.is_empty() {
             return Err("MSP controller: no cmd specified in block meta".to_string());
         }
+        let cmd = crate::backend::cli_saved_path::cli_for_start(&cmd, crate::backend::cli_saved_path::PaneHandles { broker: self.broker.as_ref(), filestore: self.filestore.as_ref(), mstore: self.mstore.as_ref(), block_id: &self.block_id });
         let working_dir = meta_get_string(&block_meta, super::META_KEY_CMD_CWD, "");
         let args = super::acp::meta_string_list(&block_meta, super::META_KEY_CMD_ARGS);
         let resume = resume_id(&block_meta, &self.inner.lock().unwrap().retired_sessions);
