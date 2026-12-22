@@ -333,8 +333,13 @@ impl Store {
         let target = self.existing_blob(id)?;
         let link = self.named_path(id, name);
         std::fs::create_dir_all(link.parent()?).ok()?;
-        let tmp = link.with_extension(format!("part-{}", uuid::Uuid::new_v4()));
-        std::fs::copy(&target, &tmp).ok()?;
+        // A short name of its own: the link's name can leave no room for a suffix.
+        let tmp = link.with_file_name(format!(".part-{}", uuid::Uuid::new_v4()));
+        if let Err(e) = std::fs::copy(&target, &tmp) {
+            tracing::warn!(id, error = %e, "attachment: can't make its named copy");
+            let _ = std::fs::remove_file(&tmp);
+            return link.is_file().then_some(link);
+        }
         if std::fs::rename(&tmp, &link).is_err() {
             let _ = std::fs::remove_file(&tmp);
             // The old copy may be open in an agent's editor (Windows keeps it
@@ -1039,6 +1044,27 @@ pub fn text_cache_ids(text: &str) -> Vec<String> {
     out
 }
 
+/// A name's most characters, and most bytes: Linux and macOS allow 255 bytes, which a name in a non-Latin
+/// script reaches long before 255 characters.
+const NAME_CHARS: usize = 120;
+const NAME_BYTES: usize = 200;
+
+/// `name` within [`NAME_CHARS`] and [`NAME_BYTES`], cut before its extension.
+fn cap_name(name: &str) -> String {
+    let dot = name.rfind('.').filter(|&at| at > 0 && name.len() - at <= 17);
+    let (stem, extension) = name.split_at(dot.unwrap_or(name.len()));
+    let mut short = String::new();
+    for c in stem.chars().take(NAME_CHARS.saturating_sub(extension.chars().count())) {
+        if short.len() + c.len_utf8() + extension.len() > NAME_BYTES {
+            break;
+        }
+        short.push(c);
+    }
+    short.push_str(extension);
+    // A cut can leave what Windows won't take at the end.
+    short.trim_end_matches(['.', ' ']).to_string()
+}
+
 /// A user's file name made safe as a single path component: separators,
 /// control characters and Windows-reserved characters replaced, leading
 /// dots and trailing dots/spaces trimmed, length bounded.
@@ -1057,7 +1083,7 @@ pub fn safe_file_name(name: &str) -> String {
         .trim_start_matches('.')
         .trim_end_matches(['.', ' '])
         .trim();
-    let short: String = trimmed.chars().take(120).collect();
+    let short = cap_name(trimmed);
     if short.is_empty() {
         "file".to_string()
     } else {
@@ -1356,6 +1382,20 @@ mod tests {
         assert_eq!(s.sweep_counted(thirty), (0, 5), "four files and the marker are kept, and counted");
         assert!(s.meta(&sent, &fp).is_some(), "a year untouched, it still opens");
         assert!(s.file(&sent, &fp, Kind::Original).is_some_and(|(p, _)| p.is_file()));
+    }
+
+    /// Linux allows 255 bytes for a name, and a name of a few dozen characters can be longer than that.
+    #[test]
+    fn a_long_non_latin_name_still_gets_a_named_link() {
+        let (dir, s) = store();
+        let (id, _) = ingest(&s, &png(dir.path(), "a.png", 5)).unwrap();
+        for characters in [80, 120, 300] {
+            let name = format!("{}.pdf", "日".repeat(characters));
+            let link = s.named_link(&id, &name).unwrap_or_else(|| panic!("{characters} characters"));
+            assert!(link.is_file());
+            let file = link.file_name().unwrap().to_str().unwrap();
+            assert!(file.ends_with(".pdf") && file.len() <= 200, "{file}");
+        }
     }
 
     #[test]
