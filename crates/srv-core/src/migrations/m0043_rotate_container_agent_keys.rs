@@ -236,7 +236,7 @@ fn remove_agent_keys(store: &Store, wan: &Wan, host: Option<&HostLanKeys>, agent
     for (id, slug) in agents {
         let name = slug.to_lowercase();
         let old_name = store.agent_lan_public_key_stored(&name).map_err(|e| format!("rotate_agent_keys: LAN key of {slug}: {e}"))?;
-        let old_uid = store.agent_uid_lan_public_key_load(&id).map_err(|e| format!("rotate_agent_keys: UID LAN key of {slug}: {e}"))?;
+        let old_uid = store.agent_uid_lan_public_key_stored(&id).map_err(|e| format!("rotate_agent_keys: UID LAN key of {slug}: {e}"))?;
         // The host's first, as in a rotation: a failure leaves this channel's rows for the next run to match.
         if let Some(host) = host {
             if let Some(old) = &old_name {
@@ -384,6 +384,29 @@ mod tests {
         assert_eq!(store.agent_jekt_key_load(&other).unwrap().unwrap(), kept);
         assert_eq!(remove_agent_keys(&store, &Wan::Unavailable, Some(&host), agents).unwrap(), 0);
         assert_ne!(store.agent_lan_key_ensure(&boxed).unwrap().private_key, exposed.private_key);
+    }
+
+    #[test]
+    fn a_sealed_host_key_that_cannot_be_opened_does_not_stop_the_removal() {
+        let store = Store::open_in_memory().unwrap();
+        let boxed = agent(&store, "Boxed", "container");
+        let id = store.agent_def_list().unwrap().into_iter().find(|d| d.slug == boxed).unwrap().id;
+        let uid_key = store.agent_uid_keys_ensure(&id).unwrap().unwrap().0.lan;
+        let (dir, host) = host_table();
+        let pair = AgentLanKeypair { public_key: uid_key.public_key, private_key: uid_key.private_key };
+        host.replace(HostKeyKind::Uid, &id, &HostKey { pair, created_at: 1 }).unwrap();
+        // Sealed with a key this machine does not have.
+        rusqlite::Connection::open(dir.path().join("identity-store.db"))
+            .unwrap()
+            .execute("UPDATE db_host_lan_keys SET private_key = '', sealed = x'00112233'", [])
+            .unwrap();
+        let host = std::sync::Arc::new(host);
+        store.set_host_lan_keys(std::sync::Arc::clone(&host));
+        assert!(store.agent_uid_lan_public_key_load(&id).is_err(), "the load that opens it fails");
+
+        let agents = vec![(id.clone(), boxed)];
+        assert_eq!(remove_agent_keys(&store, &Wan::Unavailable, Some(&*host), agents).unwrap(), 1);
+        assert!(store.agent_uid_lan_public_key_stored(&id).unwrap().is_none());
     }
 
     fn host_table() -> (tempfile::TempDir, HostLanKeys) {
