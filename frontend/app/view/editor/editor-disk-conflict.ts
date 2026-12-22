@@ -7,8 +7,8 @@
  *
  * "Changed on disk" means the file's current content hashes differently from what the tab last loaded or saved
  * (`tab.contentHash`), so the watcher's echo of the Editor's own save, or a touch that changes nothing, is not a
- * change. A file that cannot be read now (deleted, moved) is not a conflict either: a save then writes it afresh.
- * Scratch buffers have no other writer and are never checked.
+ * change. Before a save, a file the tab loaded that cannot be read now (deleted, moved, grown too large) is asked about
+ * too: nothing says what the save would replace. Scratch buffers have no other writer and are never checked.
  */
 
 import { createSignal } from "solid-js";
@@ -59,12 +59,13 @@ export class DiskConflicts {
 
     /** The watcher saw the file of a tab with unsaved edits change: ask if it really differs from what the tab started from. */
     async noteChange(tab: DiskConflictTab): Promise<void> {
-        if ((await this.diverged(tab)) && this.host.current(tab.id)?.dirty) this.setFlag(tab.id, true);
+        // A read that fails here is left to the next save: a file being replaced is briefly not there.
+        if ((await this.diverged(tab, false)) && this.host.current(tab.id)?.dirty) this.setFlag(tab.id, true);
     }
 
     /** Before a save writes: true to go ahead, false when the file changed under the edits (the question is shown). */
     async guardSave(tab: DiskConflictTab): Promise<boolean> {
-        if (this.has(tab.id) || (await this.diverged(tab))) {
+        if (this.has(tab.id) || (await this.diverged(tab, true))) {
             this.saving.add(tab.id);
             this.setFlag(tab.id, true);
             return false;
@@ -89,12 +90,14 @@ export class DiskConflicts {
         await this.host.reload(tab);
     }
 
-    private async diverged(tab: DiskConflictTab): Promise<boolean> {
+    private async diverged(tab: DiskConflictTab, unreadable: boolean): Promise<boolean> {
         if (tab.isScratch || !tab.contentHash) return false;
         const disk = await this.diskHash(tab);
         // Against the tab as it is after the read: a save that finished meanwhile moved its hash to what is on disk.
         const now = this.host.current(tab.id);
-        return disk !== null && !!now && disk !== now.contentHash && disk !== this.kept.get(tab.id);
+        if (!now) return false;
+        if (disk === null) return unreadable;
+        return disk !== now.contentHash && disk !== this.kept.get(tab.id);
     }
 
     /** The hash of the file as it is now, or null when it cannot be read. */
