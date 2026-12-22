@@ -15,7 +15,7 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::attach_bridge::windows_to_read;
+use super::attach_bridge::{pinned_window, windows_to_read};
 use super::cdp::CdpSession;
 use super::shortcuts::{reply, Reply};
 use crate::state::AppState;
@@ -45,14 +45,6 @@ pub struct AttachProfileReq {
 /// `POST /agentmux/browser/attach_profile`
 pub async fn attach_profile(State(state): State<Arc<AppState>>, Json(req): Json<AttachProfileReq>) -> Reply {
     reply(run(&state, &req).await)
-}
-
-/// The window a profile was started in, if it is still one of AgentMux's own (an app window or floater, never an approval window).
-fn pinned_window(state: &Arc<AppState>, label: &str) -> Result<String, String> {
-    if state.is_approval_window(label) || !state.top_level_labels().iter().any(|l| l == label) {
-        return Err("the window the profile ran in is gone".to_string());
-    }
-    Ok(label.to_string())
 }
 
 async fn run(state: &Arc<AppState>, req: &AttachProfileReq) -> Result<Value, String> {
