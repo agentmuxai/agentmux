@@ -358,9 +358,9 @@ async fn always_is_kept_for_this_agent_on_this_site_and_the_next_account_asks_no
     let (status, body) = generate(&s).await;
     ask.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(perms::may_make_accounts(&s.auth.agent_id, &s.site), "the person's Always is kept");
-    assert!(!perms::may_make_accounts("someone-else", &s.site), "for this agent only");
-    assert!(!perms::may_make_accounts(&s.auth.agent_id, "https://other.example.com"), "and this site only");
+    assert!(perms::may_make_accounts(&s.state, &s.auth.agent_id, &s.site), "the person's Always is kept");
+    assert!(!perms::may_make_accounts(&s.state, "someone-else", &s.site), "for this agent only");
+    assert!(!perms::may_make_accounts(&s.state, &s.auth.agent_id, "https://other.example.com"), "and this site only");
 
     // The second account: no prompt, but the countdown still shows before the password is typed.
     let (state, block) = (s.state.clone(), s.block.clone());
@@ -387,7 +387,7 @@ async fn revoking_the_row_makes_the_next_account_ask_again() {
     use crate::server::browser_site_permissions as perms;
     let s = setup(None).await;
     let row = perms::add_kind(&s.state, &s.auth.agent_id, &s.site, perms::ACCOUNTS).unwrap();
-    assert!(perms::may_make_accounts(&s.auth.agent_id, &s.site));
+    assert!(perms::may_make_accounts(&s.state, &s.auth.agent_id, &s.site));
     assert!(perms::revoke(&s.state, &row.id).unwrap());
     let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Deny));
     let (status, body) = generate(&s).await;
@@ -415,7 +415,7 @@ async fn a_no_keeps_no_row() {
     let (status, _) = generate(&s).await;
     ask.await.unwrap();
     assert_eq!(status, StatusCode::FORBIDDEN);
-    assert!(!crate::server::browser_site_permissions::may_make_accounts(&s.auth.agent_id, &s.site), "a no keeps nothing");
+    assert!(!crate::server::browser_site_permissions::may_make_accounts(&s.state, &s.auth.agent_id, &s.site), "a no keeps nothing");
 }
 
 #[tokio::test]

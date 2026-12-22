@@ -15,11 +15,11 @@
 //! row flagged `standing` for the first use in a pane.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
+use crate::server::browser_row_file::{self as row_file, RowFile};
 use crate::server::AppState;
 
 /// The file the rows are kept in, in the config folder.
@@ -46,43 +46,18 @@ pub(crate) struct Row {
     pub kinds: Vec<String>,
     /// Milliseconds since the Unix epoch.
     pub granted_at_ms: i64,
+    /// The uid of the agent the row was made for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<String>,
 }
 
-/// The rows, and where they are kept (None: nowhere, for tests).
-struct Store {
-    path: Option<PathBuf>,
-    rows: Vec<Row>,
-}
-
-impl Store {
-    fn open(path: PathBuf) -> Store {
-        let rows = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice::<Vec<Row>>(&bytes).unwrap_or_else(|e| {
-                // A file nobody can read allows nothing: the person sees an empty list.
-                tracing::warn!(error = %e, "[browser-site-permissions] the file is unreadable; none are in force");
-                Vec::new()
-            }),
-            Err(_) => Vec::new(),
-        };
-        Store { path: Some(path), rows }
-    }
-
-    /// Make `rows` the rows: written to the file first, and kept in memory only once that worked, so a
-    /// failed write leaves the person's view and the file the same.
-    fn commit(&mut self, rows: Vec<Row>) -> Result<(), String> {
-        crate::server::browser_standing::write_rows(self.path.as_deref(), &rows)?;
-        self.rows = rows;
-        Ok(())
-    }
-}
-
-fn store() -> std::sync::MutexGuard<'static, Store> {
-    static S: OnceLock<Mutex<Store>> = OnceLock::new();
+fn store() -> std::sync::MutexGuard<'static, RowFile<Row>> {
+    static S: OnceLock<Mutex<RowFile<Row>>> = OnceLock::new();
     // Tests that go through here keep the rows in memory, never in the real config folder.
     #[cfg(test)]
-    let open = || Store { path: None, rows: Vec::new() };
+    let open = RowFile::in_memory;
     #[cfg(not(test))]
-    let open = || Store::open(crate::backend::base::get_mux_config_dir().join(FILE_NAME));
+    let open = || RowFile::at(crate::backend::base::get_mux_config_dir().join(FILE_NAME));
     S.get_or_init(|| Mutex::new(open())).lock().unwrap_or_else(|p| p.into_inner())
 }
 
@@ -127,7 +102,7 @@ fn upsert_in(rows: &mut Vec<Row>, agent: &str, site: &str, kinds: &[String], now
     if rows.len() >= MAX_ROWS {
         return Err(format!("there are already {MAX_ROWS} site permissions: revoke some first"));
     }
-    let row = Row { id: uuid::Uuid::new_v4().to_string(), agent, site, kinds, granted_at_ms: now_ms };
+    let row = Row { id: uuid::Uuid::new_v4().to_string(), agent, site, kinds, granted_at_ms: now_ms, uid: None };
     rows.push(row.clone());
     Ok(row)
 }
@@ -138,19 +113,21 @@ fn covering<'a>(rows: &'a [Row], agent: &str, site: &str, kinds: &[&str]) -> Opt
 }
 
 pub(crate) fn list() -> Vec<Row> {
-    store().rows.clone()
+    store().rows()
 }
 
 /// Add a row, or change the kinds of the one for this agent and site. The caller has checked that the
 /// person is the one asking.
 pub(crate) fn upsert(state: &AppState, agent: &str, site: &str, kinds: &[String]) -> Result<Row, String> {
-    let row = {
-        let mut s = store();
-        let mut next = s.rows.clone();
-        let row = upsert_in(&mut next, agent, site, kinds, chrono::Utc::now().timestamp_millis())?;
-        s.commit(next)?;
-        row
-    };
+    let uid = row_file::uid_of(state, agent.trim());
+    let row = store().change(|rows| {
+        let mut row = upsert_in(rows, agent, site, kinds, chrono::Utc::now().timestamp_millis())?;
+        row.uid = uid;
+        if let Some(kept) = rows.iter_mut().find(|r| r.id == row.id) {
+            kept.uid = row.uid.clone();
+        }
+        Ok(row)
+    })?;
     tracing::info!(agent = %row.agent, site = %row.site, kinds = ?row.kinds, "[browser-site-permissions] a site permission was set");
     state.broker.publish_event::<crate::backend::mps_events::BrowserGrantsChanged>(&(), vec![], 0);
     Ok(row)
@@ -161,29 +138,26 @@ pub(crate) fn upsert(state: &AppState, agent: &str, site: &str, kinds: &[String]
 /// prompt, a window no agent's click reaches, so this is their write as much as one from Settings.
 pub(crate) fn add_kind(state: &AppState, agent: &str, site: &str, kind: &str) -> Result<Row, String> {
     let site = parse_site(site)?;
-    let mut kinds: Vec<String> = list().into_iter().find(|r| r.agent.eq_ignore_ascii_case(agent.trim()) && r.site == site).map(|r| r.kinds).unwrap_or_default();
+    let uid = row_file::uid_of(state, agent.trim());
+    let its = |r: &Row| r.agent.eq_ignore_ascii_case(agent.trim()) && r.site == site && row_file::same_agent(r.uid.as_deref(), uid.as_deref());
+    let mut kinds: Vec<String> = list().into_iter().find(its).map(|r| r.kinds).unwrap_or_default();
     kinds.push(kind.to_string());
     upsert(state, agent, &site, &kinds)
 }
 
 /// Whether the person has let `agent` make accounts on `site` (the origin the host found the sign-up form on).
-pub(crate) fn may_make_accounts(agent: &str, site: &str) -> bool {
-    parse_site(site).is_ok_and(|site| allowed(agent, &site, &[ACCOUNTS]))
+pub(crate) fn may_make_accounts(state: &AppState, agent: &str, site: &str) -> bool {
+    parse_site(site).is_ok_and(|site| allowed(state, agent, &site, &[ACCOUNTS]))
 }
 
 /// Remove row `id`. Returns whether it was there; an error when the file could not be written, in which
 /// case the row stays (it would be back after a restart anyway). The next request from the page asks again.
 pub(crate) fn revoke(state: &AppState, id: &str) -> Result<bool, String> {
-    let removed = {
-        let mut s = store();
-        let mut next = s.rows.clone();
-        next.retain(|r| r.id != id);
-        let gone = next.len() != s.rows.len();
-        if gone {
-            s.commit(next)?;
-        }
-        gone
-    };
+    let removed = store().change(|rows| {
+        let before = rows.len();
+        rows.retain(|r| r.id != id);
+        Ok(rows.len() != before)
+    })?;
     if removed {
         state.broker.publish_event::<crate::backend::mps_events::BrowserGrantsChanged>(&(), vec![], 0);
         tracing::info!(row = %id, "[browser-site-permissions] a site permission was revoked");
@@ -192,8 +166,23 @@ pub(crate) fn revoke(state: &AppState, id: &str) -> Result<bool, String> {
 }
 
 /// Whether the person has allowed `agent` all of `kinds` on `site` for good.
-pub(crate) fn allowed(agent: &str, site: &str, kinds: &[&str]) -> bool {
-    covering(&store().rows, agent, site, kinds).is_some()
+pub(crate) fn allowed(state: &AppState, agent: &str, site: &str, kinds: &[&str]) -> bool {
+    let uid = row_file::uid_of(state, agent);
+    let rows: Vec<Row> = store().rows().into_iter().filter(|r| row_file::same_agent(r.uid.as_deref(), uid.as_deref())).collect();
+    covering(&rows, agent, site, kinds).is_some()
+}
+
+/// The agent `uid`, of the slug `slug`, was deleted: its rows go.
+pub(crate) fn forget_agent(state: &AppState, uid: &str, slug: &str) -> Result<usize, String> {
+    let gone = store().change(|rows| {
+        let before = rows.len();
+        rows.retain(|r| !(r.uid.as_deref() == Some(uid) || (!slug.is_empty() && r.agent.eq_ignore_ascii_case(slug))));
+        Ok(before - rows.len())
+    })?;
+    if gone > 0 {
+        state.broker.publish_event::<crate::backend::mps_events::BrowserGrantsChanged>(&(), vec![], 0);
+    }
+    Ok(gone)
 }
 
 /// Whether this is the first use of the permission in `target` since AgentMux started, which is the one
@@ -250,9 +239,9 @@ mod tests {
         let row = add_kind(&state, &agent, site, ACCOUNTS).unwrap();
         assert_eq!(row.kinds, ["camera", "accounts"]);
         assert_eq!(list().iter().filter(|r| r.agent == agent).count(), 1, "one row, not two");
-        assert!(may_make_accounts(&agent, "https://keep.example.com"));
-        assert!(!may_make_accounts(&agent, "https://keep.example.com:8443"), "another port is another site");
-        assert!(!may_make_accounts(&agent, "not a site"));
+        assert!(may_make_accounts(&state, &agent, "https://keep.example.com"));
+        assert!(!may_make_accounts(&state, &agent, "https://keep.example.com:8443"), "another port is another site");
+        assert!(!may_make_accounts(&state, &agent, "not a site"));
     }
 
     #[test]
@@ -289,28 +278,22 @@ mod tests {
     fn rows_survive_a_restart_and_an_unreadable_file_allows_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
-        let mut s = Store { path: Some(path.clone()), rows: Vec::new() };
-        let mut next = Vec::new();
-        upsert_in(&mut next, "posa", "https://meet.example.com", &kinds(&["camera"]), 1).unwrap();
-        s.commit(next).unwrap();
-        assert_eq!(Store::open(path.clone()).rows, s.rows);
+        let mut s: RowFile<Row> = RowFile::at(path.clone());
+        s.change(|r| upsert_in(r, "posa", "https://meet.example.com", &kinds(&["camera"]), 1)).unwrap();
+        assert_eq!(RowFile::<Row>::at(path.clone()).rows(), s.rows());
         std::fs::write(&path, b"{ not json").unwrap();
-        assert!(Store::open(path).rows.is_empty());
+        assert!(s.rows().is_empty());
     }
 
     #[test]
-    fn a_change_the_file_could_not_record_does_not_happen_in_memory_either() {
+    fn a_change_the_file_could_not_record_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         // A folder that cannot be made: its parent is a file.
         let blocker = dir.path().join("blocker");
         std::fs::write(&blocker, b"x").unwrap();
-        let mut s = Store { path: Some(blocker.join(FILE_NAME)), rows: Vec::new() };
-        let mut one = Vec::new();
-        upsert_in(&mut one, "posa", "https://meet.example.com", &kinds(&["camera"]), 1).unwrap();
-        s.rows = one.clone();
-        let err = s.commit(Vec::new()).unwrap_err();
+        let mut s: RowFile<Row> = RowFile::at(blocker.join(FILE_NAME));
+        let err = s.change(|r| upsert_in(r, "posa", "https://meet.example.com", &kinds(&["camera"]), 1)).unwrap_err();
         assert!(err.contains("couldn't save") && err.contains("nothing was changed"), "{err}");
-        assert_eq!(s.rows, one, "a revoke that could not be written leaves the row, as the file has it");
     }
 
     #[test]

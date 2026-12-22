@@ -134,7 +134,7 @@ fn use_request(agent: &str, agent_pane: String, origin: &str, reason: &str, inco
 /// Ask the person, unless they have said "Always" for this agent on this site (not in an Incognito tab);
 /// `Ok(true)` when nobody answered and it went ahead.
 async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: String, origin: &str, reason: &str, incognito: bool) -> Result<bool, (Ended, StatusCode, How, String)> {
-    if !incognito && super::browser_site_permissions::may_make_accounts(agent, origin) {
+    if !incognito && super::browser_site_permissions::may_make_accounts(state, agent, origin) {
         return Ok(false);
     }
     let headline = format!("{agent} wants to create an account on {origin}");

@@ -848,6 +848,7 @@ pub(crate) async fn delete_agent_definition(state: &AppState, id: &str, via: &'s
     // A key account's gateway token ends with the agent, before the container's own cleanup (which also ends it) runs.
     crate::backend::model_gateway::token::revoke(id, crate::backend::model_gateway::catalog::KEY_ROUTE_ID);
     super::purge_identity_store_rows(&state.identity_store, &state.id_store, id, via);
+    super::forget_permissions_of(state, id, &slug, def.as_ref().map(|d| d.name.as_str()).unwrap_or_default());
     // A container agent's container and volumes (a developer agent's build output is gigabytes) go with it.
     // The container is named by the definition's id, a UUID that no later agent is given, so a new agent
     // created meanwhile cannot meet this cleanup; it runs detached so the delete does not wait out a stop.
