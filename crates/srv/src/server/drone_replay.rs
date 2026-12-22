@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::backend::storage::drone_store::DroneStore;
 use crate::backend::storage::drone_types::{DroneRun, RunStatus};
 use crate::drone::checkpoint::{Checkpoint, Fork};
-use crate::drone::executor::replay_drone;
+use crate::drone::executor::replay_drone_with_capacity;
 use crate::drone::recorder::{load, Persist};
 use crate::drone::replay::{fork_checkpoint, Replay};
 use crate::server::drone_handlers::spawn_run_drain;
@@ -100,10 +100,11 @@ pub(crate) async fn replay_drone_run_as(state: &AppState, cmd: ReplayRunReq, by:
     let trigger = first.trigger.clone();
     // What the graph this replay executes reads, before it is moved: the saved drone may no longer read it.
     let graph_reads_vault = !crate::server::drone_agent::tree_entries(state, &graph).is_empty();
-    let handle = replay_drone(graph, first, persist, Arc::new(Replay { fork, original, bits })).await.map_err(why)?;
+    let ledger = state.cron_scheduler.runs().cloned();
+    let capacity = ledger.as_ref().map(|l| l.agent_capacity());
+    let handle = replay_drone_with_capacity(graph, first, persist, Arc::new(Replay { fork, original, bits }), capacity).await.map_err(why)?;
     let started_at = now_ms();
     crate::server::drone_handlers::insert_run_placeholder(state, &run_id, &drone_id, started_at).map_err(why)?;
-    let ledger = state.cron_scheduler.runs().cloned();
     let by = by.unwrap_or(crate::backend::jobs::BY_OPERATOR);
     let ledger_run = ledger.and_then(|l| l.drone_started_by(&run_id, &drone_id, &wf.name, started_at, &trigger, by).map(|id| (l, id)));
     let reads_vault = graph_reads_vault || crate::server::chat_drones::saved_reads_vault(state, &drone_id);

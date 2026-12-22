@@ -34,7 +34,7 @@ use crate::backend::rpc::actor::{actor_of, Actor};
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::RpcContext;
 use crate::backend::drone_decision::{self, Decision};
-use crate::drone::executor::{run_drone, RunEvent};
+use crate::drone::executor::{run_drone_with_capacity, RunEvent};
 use crate::drone::access::DroneAccessStore;
 use crate::drone::storage::DroneStore;
 use crate::drone::types::{RunStatus, DroneDefinition, DroneRun};
@@ -720,10 +720,11 @@ async fn launch_loaded_inner(
         return Err(format!("rundrone: the input is {size} bytes; at most {MAX_INPUT_BYTES}"));
     }
     let ledger = state.cron_scheduler.runs().cloned();
+    let capacity = ledger.as_ref().map(|l| l.agent_capacity());
     let started_at = now_ms();
     // The run keeps its checkpoints beside its row, and the graph version it started on.
     let persist = Persist { sink: state.mstore.clone(), graph: graph_ref_of(state, &wf) };
-    let handle = run_drone(wf.id.clone(), wf.graph.clone(), trigger.clone(), (run_cap_usd, Some(persist)))
+    let handle = run_drone_with_capacity(wf.id.clone(), wf.graph.clone(), trigger.clone(), (run_cap_usd, Some(persist)), capacity)
         .await
         .map_err(|e| format!("rundrone: {e}"))?;
     let run_id = handle.run_id.clone();

@@ -56,7 +56,7 @@ impl RunLedger {
     /// heard of; `Skipped` is a fire that Pause all, the rate limit, overlap policy or a cap refused (it has its row).
     /// An event that starts no run stays heard but does not count toward the rate limit.
     pub fn admit_event(&self, job: &CronJob, event_id: &str, source: &str, input: &Value) -> Admission {
-        let _one_at_a_time = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let _one_at_a_time = self.agent_capacity.lock_admission();
         let now = now_ms();
         let id = uuid::Uuid::new_v4().to_string();
         match self.store.job_event_claim(&job.id, event_id, &id, now) {
