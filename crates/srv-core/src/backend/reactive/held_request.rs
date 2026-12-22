@@ -62,11 +62,13 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
         req.delivery_tier = Some("wan".to_string());
         req.v2 = Some(delivery);
     }
+    // Proven here, so the inbox's marker says what the replay's does.
+    req.prove_drone();
     req
 }
 
 /// The drone run a held message of a drone's own Message block was proven to come from, as `held_row` kept it when the hold ran (the
-/// hold is before the handler proves it). Only a host-tier row from the sender `drone` gives one, and only with a drone id; the replay's
+/// hold is before the handler proves it). Only a host-tier row from the sender `drone` gives one, and only with a drone id;
 /// `prove_drone` still decides whether it counts, as for a delivery. Nothing else gives a row this fact.
 fn drone_of(row: &HeldJekt) -> Option<Box<crate::backend::reactive::types::DroneRun>> {
     if row.source_agent != crate::backend::reactive::types::DRONE_SENDER || matches!(row.delivery_tier.as_str(), "lan" | "wan") {
@@ -184,6 +186,20 @@ mod tests {
             hold_reason: String::new(),
             wan_json: String::new(),
         }
+    }
+
+    /// A drone run's message that waited is shown in the inbox as it would have arrived: proven, naming its drone. The name alone,
+    /// with no fact in the row, proves nothing.
+    #[test]
+    fn a_held_message_of_a_drone_run_shows_its_proof_in_the_inbox() {
+        let mut held = row("", None, "the sweep found 3 stale branches");
+        held.source_agent = "drone".into();
+        held.wan_json = r#"{"drone":{"drone_id":"sweep","run_id":"run-1234567890","owner":"","editor":""}}"#.into();
+        let marker = held_marker(&held, None).marker;
+        assert!(marker.contains("TRUST=host-verified") && marker.contains("JOB=drone:sweep~run-1234"), "{marker}");
+        held.wan_json = String::new();
+        let marker = held_marker(&held, None).marker;
+        assert!(marker.contains("TRUST=self-declared") && !marker.contains("JOB="), "{marker}");
     }
 
     /// An outside assistant's message that waited comes back as the service delivery it was: the same TRUST, SERVICE and tier as
