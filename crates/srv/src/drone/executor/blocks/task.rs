@@ -556,8 +556,8 @@ mod tests {
         assert_ne!(owner_tag("d1"), owner_tag("d2"));
     }
 
-    #[test]
-    fn a_task_of_another_kind_is_filed_and_deduped_and_can_take_a_note() {
+    #[tokio::test]
+    async fn a_task_of_another_kind_is_filed_and_deduped_and_can_take_a_note() {
         let state = crate::server::tests::test_state();
         let scope = ExecutionScope::for_drone("d-kind", Value::Null);
         let research = compose(
