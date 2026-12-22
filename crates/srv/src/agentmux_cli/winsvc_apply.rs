@@ -288,7 +288,7 @@ fn commit(channel: &str, a: &ApplyArgs, layout: &Layout, stage: Option<&Path>, r
             return Err(e);
         }
     };
-    let port = a.port.unwrap_or(super::settings::DEFAULT_PORT);
+    let port = service_port(a.port, &layout.data_root, channel);
     let done = commit_into(channel, layout, stage, readers, port, &service, report);
     if done.is_err() {
         if made {
@@ -298,6 +298,12 @@ fn commit(channel: &str, a: &ApplyArgs, layout: &Layout, stage: Option<&Path>, r
         }
     }
     done
+}
+
+/// The web port the service will serve on, resolved as `cmd_run` does: the one it is given, else the one its channel's
+/// settings keep, else the default (settings that do not read stop the server, which says so).
+fn service_port(asked: Option<u16>, data_root: &Path, channel: &str) -> u16 {
+    asked.unwrap_or_else(|| super::settings::read(&data_root.join("channels").join(channel)).map_or(super::settings::DEFAULT_PORT, |s| s.port))
 }
 
 fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[String], port: u16, service: &Service, report: &mut Report) -> Result<(), String> {
@@ -585,6 +591,17 @@ mod tests {
     }
 
     /// Needs an elevated token (the take-over uses the right to take ownership), so it does nothing in a terminal that is not.
+    #[test]
+    fn the_firewall_is_given_the_port_the_service_will_serve_on() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(service_port(None, root.path(), "headless"), 7380);
+        let channel = root.path().join("channels").join("headless");
+        std::fs::create_dir_all(&channel).unwrap();
+        std::fs::write(super::super::settings::settings_path(&channel), r#"{ "port": 7500 }"#).unwrap();
+        assert_eq!(service_port(None, root.path(), "headless"), 7500);
+        assert_eq!(service_port(Some(7600), root.path(), "headless"), 7600, "a port that is given wins");
+    }
+
     #[test]
     fn purge_deletes_a_tree_and_never_follows_a_link_out_of_it() {
         if !owner_only::is_elevated() {

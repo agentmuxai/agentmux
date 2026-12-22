@@ -97,6 +97,30 @@ pub fn specs(server_ports: &[u16]) -> [Spec; 2] {
     [tcp, udp]
 }
 
+/// The rule that replaces `replaced`: `spec`, and in the TCP rule the ports those rules named beyond the range, which a
+/// server of another channel on this computer may serve on. The run's own ports come first, and no more than
+/// [`MAX_EXTRA_PORTS`] are held in all. A list widened past that, or one naming a privileged port, hands nothing on.
+fn keeping_ports(spec: &Spec, replaced: &[&Existing]) -> Spec {
+    let mut kept = spec.clone();
+    let (Some(range), Some(mut ports)) = (port_set(TCP_PORTS), port_set(&spec.local_ports)) else { return kept };
+    if spec.protocol != PROTO_TCP {
+        return kept;
+    }
+    for have in replaced.iter().filter_map(|r| port_set(&r.local_ports)) {
+        let added: Vec<u16> = have.difference(&range).copied().collect();
+        if added.len() > MAX_EXTRA_PORTS || added.iter().any(|&p| p < 1024) {
+            continue;
+        }
+        for port in added {
+            if ports.difference(&range).count() < MAX_EXTRA_PORTS {
+                ports.insert(port);
+            }
+        }
+    }
+    kept.local_ports = Cow::Owned(port_list(&ports));
+    kept
+}
+
 /// A rule the machine already has, as far as the plan needs to know it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Existing {
@@ -236,7 +260,7 @@ pub fn plan_for(mode: Mode, existing: &[Existing], server_ports: &[u16]) -> Vec<
                 if !ours.is_empty() {
                     removals.push(Op::RemoveNamed(spec.name));
                 }
-                additions.push(Op::Add(spec.clone()));
+                additions.push(Op::Add(keeping_ports(spec, &ours)));
             }
             _ => {}
         }
@@ -460,6 +484,26 @@ mod tests {
         assert_eq!(ops, vec![Op::RemoveNamed(TCP_RULE_NAME), Op::RemoveNamed(UDP_RULE_NAME)]);
         assert_eq!(plan(Mode::Remove, &apply(rules, &ops)), Vec::new());
         assert_eq!(plan(Mode::Remove, &[]), Vec::new(), "nothing to remove asks for no elevation");
+    }
+
+    #[test]
+    fn replacing_the_tcp_rule_keeps_the_ports_another_channels_server_added() {
+        let after = |have: &str, ports: &[u16], disabled: bool| {
+            let mut old = both();
+            old[0].local_ports = have.into();
+            old[0].enabled = !disabled;
+            plan_for(Mode::Configure, &old, ports)
+        };
+        let replaced_by = |ports: &str| vec![Op::RemoveNamed(TCP_RULE_NAME), Op::Add(Spec { name: TCP_RULE_NAME, protocol: PROTO_TCP, local_ports: ports.to_string().into() })];
+        let one = "7380-7381,29700-29799";
+        assert_eq!(after(one, &[7500, 7501], false), replaced_by("7380-7381,7500-7501,29700-29799"));
+        // A desktop run that has to replace the rule hands the server's ports on too.
+        assert_eq!(after(one, &[], true), replaced_by(one));
+        // A third server: its own ports come first, within the few a rule may hold.
+        assert_eq!(after("7380-7381,7500-7501,29700-29799", &[7600, 7601], false), replaced_by("7380-7381,7600-7601,29700-29799"));
+        // A list no run of the helper makes hands nothing on.
+        assert_eq!(after("1-65535", &[7500, 7501], false), replaced_by("7500-7501,29700-29799"));
+        assert_eq!(after("445,29700-29799", &[7500, 7501], false), replaced_by("7500-7501,29700-29799"));
     }
 
     #[test]
