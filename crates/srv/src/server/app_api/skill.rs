@@ -777,6 +777,9 @@ fn register_skill_catalog_import_preview(engine: &Arc<WshRpcEngine>, state: &App
                 let scan = read_skill_source(&source).await.map_err(|e| format!("{E}: {e}"))?;
                 let catalog = mstore.skill_list_global(&identity_store).map_err(|e| format!("{E}: {e}"))?;
                 let mut warnings = scan.warnings;
+                // A check of one skill says nothing of the source's others.
+                let left_out = scan.left_out.into_iter().filter(|(key, _)| only_key.as_deref().is_none_or(|k| k == key));
+                warnings.extend(left_out.map(|(_, files)| files));
                 let mut items = Vec::new();
                 for c in scan.candidates {
                     if only_key.as_deref().is_some_and(|k| k != c.key) {
