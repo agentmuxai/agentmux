@@ -35,7 +35,7 @@ use crate::backend::widget::packages as wp;
 use crate::backend::widget::signature::{self as sig, Pins, WidgetPublisherPin, WidgetSignatureInfo};
 
 const APPROVALS_FILE: &str = "job-template-approvals.json";
-const PUBLISHERS_FILE: &str = "job-template-publishers.json";
+pub(crate) const PUBLISHERS_FILE: &str = "job-template-publishers.json";
 const CATALOGS_FILE: &str = "job-template-catalogs.json";
 
 /// The publisher of the templates AgentMux ships; no other template may

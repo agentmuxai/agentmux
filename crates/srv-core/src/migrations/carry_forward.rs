@@ -225,7 +225,14 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
 ///   such name" (`backend/lan/seen_agents.rs`); without it the first answers after an upgrade are wrong until every machine is seen again.
 /// - `sessions.bin`: the browser sign-ins of a Headless server (`server/local_session_file.rs`); without it every browser is signed out
 ///   by each upgrade. Owner-only as it was (the reader refuses a file others can open).
-const DATA_ROOT_FILES: [&str; 2] = ["lan-seen-agents.json", "sessions.bin"];
+/// - the two publisher pin files of widgets and job templates: the key pinned for each publisher, so that a package signed
+///   with another key is still shown as a changed key after an upgrade.
+const DATA_ROOT_FILES: [&str; 4] = [
+    "lan-seen-agents.json",
+    "sessions.bin",
+    crate::backend::widget::packages::PUBLISHERS_FILE,
+    crate::backend::job_templates::PUBLISHERS_FILE,
+];
 
 /// Copies [`DATA_ROOT_FILES`] from the data root of `source` (a previous version's `data/db/`) into the one of `db_dir`. Best-effort,
 /// one at a time: a file that is missing is nothing to carry, one that is already here stays, and one that cannot be copied is logged and
@@ -366,6 +373,26 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(new_data.join("sessions.bin")).unwrap().permissions().mode() & 0o077, 0, "owner-only");
+        }
+    }
+
+    #[test]
+    fn a_publisher_pinned_in_the_previous_version_is_pinned_in_the_new_one() {
+        use crate::backend::widget::signature::{read_pins, write_pins, Pins};
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old_data = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        let pins: Pins = [("acme".to_string(), "a-public-key".to_string())].into_iter().collect();
+        let files = [crate::backend::widget::packages::PUBLISHERS_FILE, crate::backend::job_templates::PUBLISHERS_FILE];
+        for file in files {
+            write_pins(&old_data.join(file), &pins).unwrap();
+        }
+        let new = db_dir(root.path(), "0.59.27");
+
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+
+        for file in files {
+            assert_eq!(read_pins(&new.parent().unwrap().join(file)), pins, "{file}");
         }
     }
 

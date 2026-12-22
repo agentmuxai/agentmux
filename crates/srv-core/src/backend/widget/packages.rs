@@ -32,7 +32,7 @@ pub const MAX_COMMANDS: usize = 20;
 pub const MAX_STATUS_ITEMS: usize = 4;
 const APPROVALS_FILE: &str = "widget-approvals.json";
 /// Publisher → the key its first approved signed package was signed with.
-const PUBLISHERS_FILE: &str = "widget-publishers.json";
+pub(crate) const PUBLISHERS_FILE: &str = "widget-publishers.json";
 
 /// Every permission a manifest may ask for (spec §6.4). `net:<origin>` is
 /// checked separately.
