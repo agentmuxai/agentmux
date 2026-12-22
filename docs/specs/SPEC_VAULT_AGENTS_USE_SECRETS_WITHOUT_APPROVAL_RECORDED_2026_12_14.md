@@ -60,7 +60,7 @@ For each point above:
 - **A14:** unchanged (decision D1). Cards, IDs and bank accounts remain a person's yes.
 - **A17:** unchanged: the person still chooses which Vaults an agent can reach.
 
-**The `person-only` tag.** The existing `master` tag (never leased) becomes the way a person keeps one entry behind a card: an entry tagged `person-only` (the `master` tag keeps meaning the same) asks every time, exactly as today. It is how a person says "this one is not for agents to use alone", and it works for any kind.
+**The `person-only` tag.** The existing `master` tag (never leased) becomes the way a person keeps one entry behind a card: an entry tagged `person-only` (the `master` tag keeps meaning the same) asks every time, exactly as today. It is how a person says "this one is not for agents to use alone", and it works for any kind. No "Always" is offered for such an entry and silence on its card is a no; putting the tag on, or taking it off, ends the entry's grants and remembered sign-in. An entry that can't be read keeps its card: nothing about it goes ahead on silence or an earlier "Always".
 
 ## 4. What stays a person's step
 
@@ -80,7 +80,7 @@ The card was also the only thing that stopped a misled agent. The replacements:
    - An entry that records no site (a plain API key) has no destination to check. For it the guard is the record, the pace and the notice below, and decision D3 asks the person whether to require a site for any entry an agent uses in a command.
 2. **A pace for uses**, like the one for adds and edits (`pace.rs`): uses per agent per hour, per entry per hour, and distinct new entries per hour. A call over the budget is refused at once with the time it has room again, and the refusal is a record row. The budget resets by itself.
 3. **A notice on unusual use**, shown in the Vault as a quiet strip and in the entry's History, never as a card: an agent's **first use of an entry**, a **burst** (several uses of one entry in a short time), a use from **another host** than before, and a use of an entry the person has **never opened**. A notice carries *Turn off for this agent* and *This is fine*.
-4. **Turning an agent off.** One action stops an agent from using any Vault secret (and a second stops it for one entry). It takes effect on the next call and is a row. This is the list *Accounts agents can use* made general: it now lists every agent that has used a secret recently, with its last use, how many, and the switch.
+4. **Turning an agent off.** One action stops an agent from using any Vault secret (and a second stops it for one entry). It takes effect on the next call and is a row. This is the list *Accounts agents can use* made general: it now lists every agent that has used a secret recently, with its last use, how many, and the switch. It wins over every earlier yes: an "Always", a remembered sign-in or an Auto-approve does not count for an agent that is off, and an "Always" given before does not count again when it is turned back on.
 5. **The record cannot be edited.** History rows are hash-chained and the Vault says when the chain breaks; a use is written before the value moves, so a use that happened always has a row.
 6. **Reasons are visible.** A row shows the agent's words, or "(no reason given)", and the person can read the whole trail for an entry.
 
