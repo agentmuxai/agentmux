@@ -32,6 +32,18 @@ function snippet(file, name) {
 
 const CURRENT_OF = snippet("../browser_api/signup_fill.rs", "CURRENT_OF");
 
+// The test a field passes to take a saved password by its ref, as the host sends it.
+function namedSource() {
+    const found = read("../browser_api/signin_named.rs").match(/r#"(function \(\) \{\{[\s\S]*?\}\})"#/);
+    if (!found) throw new Error("current_password_js is no longer one raw string in signin_named.rs: update this test");
+    return found[1]
+        .replaceAll("{{", "{")
+        .replaceAll("}}", "}")
+        .replace("{VISIBLE}", snippet("../browser_api/signin_fill.rs", "VISIBLE"))
+        .replace("{SHOWN}", snippet("../browser_api/signup_fill.rs", "SHOWN"))
+        .replace("{CURRENT_OF}", CURRENT_OF);
+}
+
 // The probe's `format!` raw string, as the JavaScript the host sends.
 function probeSource() {
     const found = read("../browser_api/signup_probe.rs").match(/r#"(function \(\) \{\{[\s\S]*?\}\})"#/);
@@ -208,6 +220,22 @@ describe("a field for a new password: the page's listener and the agent's probe 
             }
         });
     }
+
+    it("a saved password goes by ref into the current field only", () => {
+        const takes = (id) => new Function(`return (${namedSource()});`)().call(field(id));
+        const forms = [
+            `<form><input id=cur type=password autocomplete="current-password"><input id=pw type=password autocomplete="new-password"><input id=pw2 type=password></form>`,
+            `<form><input id=cur type=password><input id=pw type=password><input id=pw2 type=password></form>`,
+        ];
+        for (const html of forms) {
+            document.body.innerHTML = html;
+            expect([takes("cur"), takes("pw"), takes("pw2")]).toEqual([true, false, false]);
+        }
+        document.body.innerHTML = `<form><input id=pw type=password></form>`;
+        expect(takes("pw")).toBe(true);
+        document.body.innerHTML = `<form><input id=pw type=password autocomplete="new-password"></form>`;
+        expect(takes("pw")).toBe(false);
+    });
 
     it("the listener holds the filler's rule for the current field, word for word", () => {
         const flat = (text) => text.replace(/\s+/g, " ");

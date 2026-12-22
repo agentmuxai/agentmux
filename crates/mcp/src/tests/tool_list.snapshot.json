@@ -556,7 +556,7 @@
           "type": "string"
         },
         "ref": {
-          "description": "click, fill, select, check, set_files, capture, scroll: an element's ref from the latest snapshot or a find, e.g. \"e12\" or \"n1e2\"",
+          "description": "click, fill, select, check, set_files, capture, scroll: an element's ref from the latest snapshot or a find, e.g. \"e12\" or \"n1e2\". signin: only for a form with several password fields (a password change): the field for the current password",
           "type": "string"
         },
         "request": {

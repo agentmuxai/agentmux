@@ -20,7 +20,7 @@
 //!   ([`form_back`]) and asks in the same way;
 //! - an Incognito tab keeps no sign-ins, so there is nothing saved to change there.
 //!
-//! The agent fills the current password with `signin` (a saved sign-in, as it asks today), fills the
+//! The agent fills the current password with `signin`, naming its field (`ref`; a saved sign-in, as it asks today), fills the
 //! rest itself and clicks the form's button, which asks as any committing click does.
 
 use std::collections::HashMap;
