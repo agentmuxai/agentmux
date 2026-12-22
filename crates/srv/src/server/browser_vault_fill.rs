@@ -405,19 +405,19 @@ async fn field_of(state: &AppState, block_id: &str, ref_: &str) -> Result<Field,
 /// Whether the field is refused, filled on a standing grant, or the person is asked, and what they answered.
 async fn approve(fill: &Fill<'_>, caller: Option<&crate::server::caller::Caller>, auth: &UiAutomationAuth) -> Result<Approval, Response> {
     let (state, target, field) = (fill.state, fill.target, fill.field);
-    let store = state.identity_store.clone();
-    let (entry, origin) = (target.id.clone(), field.grant_key());
-    let site_granted = !target.typed && tokio::task::spawn_blocking(move || store.vault_grant_check(&entry, &origin).unwrap_or(false)).await.unwrap_or(false);
+    let (store, entry, origin, who) = (state.identity_store.clone(), target.id.clone(), field.grant_key(), fill.agent.to_string());
+    let stored = move || (vault::agent_off::yes_stands(&store, &who, &entry, &origin), vault::agent_off::may_skip_card(&store, &who, &entry));
+    let (site_granted, may_skip) = if target.typed { (false, false) } else { tokio::task::spawn_blocking(stored).await.unwrap_or((false, false)) };
     // The agent's own standing grant, for this site: another agent, or a new site, doesn't have it.
     let agent_uid = vault_agent_grant::uid_for(state, fill.agent, target.kind).filter(|_| !target.typed);
     let standing = match &agent_uid {
-        Some(uid) => vault_agent_grant::held(state, &target.id, uid, vault::agent_grants::FILL, &field.grant_key()).await,
+        Some(uid) => vault_agent_grant::held(state, &target.id, (fill.agent, uid), vault::agent_grants::FILL, &field.grant_key()).await,
         None => false,
     };
     // An Auto-approve grant on this pane covers a login's fill into the granted site's own page: a login is the one
     // kind whose entry is checked against the site it is typed into (`login_user_name_fits`), so the person has
     // already said it is for this site. An API key or a note carries no such site, so it keeps asking.
-    let by_auto_approve = !target.typed
+    let by_auto_approve = may_skip
         && covered_by_auto_approve(target.kind)
         && crate::server::browser_bypass_routes::covers_vault_fill(fill.block_id, fill.agent, &field.origin, &field.page_origin);
     let granted = site_granted || standing || by_auto_approve;

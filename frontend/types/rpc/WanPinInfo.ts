@@ -12,4 +12,8 @@ instance: string, pinned_at: number,
 /**
  * The last other install whose message for the name was refused, if any.
  */
-refused?: RefusedInstanceInfo, };
+refused?: RefusedInstanceInfo, 
+/**
+ * The id of a request to change this pin that is under review.
+ */
+review_id?: string, };

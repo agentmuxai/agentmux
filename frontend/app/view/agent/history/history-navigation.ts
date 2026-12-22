@@ -73,11 +73,20 @@ export function useHistoryNavigation(s: HistoryReader): void {
         if (untrack(s.mode) !== "archive") s.setMode("jumped");
         void s.act.loadStatic(line);
     };
+    Object.assign(s.act, { loadNewer, backToLatest, openArchive, jumpTo });
+    useStartAt(s);
+}
 
-    // The Audit's "In history": scroll to the message. A byte locates exactly, a time to the nearest line.
+/** Lines loaded past the point Up asked from, so the message it lands on has something under it to scroll against. */
+const LINES_PAST_LANDING = 600;
+
+/** A position asked for from outside: the Audit's "In history", and Up from the conversation. */
+function useStartAt(s: HistoryReader): void {
     let appliedAt = -1;
+    // The Audit's "In history": scroll to the message. A byte locates exactly, a time to the nearest line.
     const openAt = async (at: HistoryAt): Promise<void> => {
         const archive = at.zone && !at.zone.endsWith(":current") ? at.zone : null;
+        if (at.prompt === "before") return openBefore(at, archive);
         try {
             const loc = await RpcApi.HistoryLocateCommand(TabRpcClient, {
                 block_id: s.readBlockId,
@@ -96,11 +105,32 @@ export function useHistoryNavigation(s: HistoryReader): void {
             s.props.onStartAtApplied?.();
         }
     };
+    // Up from the conversation: what came before a position, landing on the person's newest message there.
+    const openBefore = async (at: HistoryAt, archive: string | null): Promise<void> => {
+        try {
+            // The reader's own first load has started by now, so this one supersedes it.
+            await Promise.resolve();
+            let line = at.at_line;
+            if (line === undefined && at.at_ms !== undefined && !archive) {
+                line = (await RpcApi.HistoryLocateCommand(TabRpcClient, { block_id: s.readBlockId, at_ms: at.at_ms })).line;
+            }
+            if (s.disposed) return;
+            batch(() => {
+                s.setArchiveZone(archive);
+                s.setMode(archive ? "archive" : "jumped");
+            });
+            await s.act.loadStatic(line === undefined ? undefined : line + LINES_PAST_LANDING, { stay: true });
+            if (!s.disposed) s.landOnNewest?.(line);
+        } catch (err) {
+            if (!s.disposed) s.setLoadError((err as Error | undefined)?.message ?? String(err));
+        } finally {
+            s.props.onStartAtApplied?.();
+        }
+    };
     createEffect(() => {
         const at = parseHistoryAt(s.props.startAt?.());
         if (!at || at.n === appliedAt) return;
         appliedAt = at.n;
         void openAt(at);
     });
-    Object.assign(s.act, { loadNewer, backToLatest, openArchive, jumpTo });
 }

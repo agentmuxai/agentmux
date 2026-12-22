@@ -69,8 +69,9 @@ type WSEventCallback = (arg0: WSEventType) => void;
 
 type WSAuthOpts = {
     authKey: string;
-    /** Asks srv for a single-use ticket to open one connection with, read again at every connect. When it gives none the
-     *  connection is opened with `authKey`, as before. */
+    /** Asks srv for a single-use ticket to open one connection with, read again at every connect. A connection that has this
+     *  never opens with `authKey`: when it gives no ticket, the connection waits and asks again (the window's channel is not
+     *  the key's). `authKey` is for a connection that has no way to ask. */
     ticket?: () => Promise<string | null>;
     windowLabel?: string;
 };
@@ -167,9 +168,17 @@ class WSControl {
             this.gettingTicket = false;
         }
         // A connection made while the ticket was awaited stands; a second one would leave it open beside it.
-        if (!this.open && !this.opening) {
-            this.connectNow(desc);
+        if (this.open || this.opening) {
+            return;
         }
+        if (!this.pendingTicket) {
+            // No ticket: the window's credential is not there yet (srv answers the host's registration a moment after it
+            // starts) or srv refused it. The instance key does not open this socket, so ask again after the usual wait.
+            dlog("no ticket for the socket; asking again");
+            this.reconnect();
+            return;
+        }
+        this.connectNow(desc);
     }
 
     connectNow(desc: string) {
@@ -187,7 +196,7 @@ class WSControl {
         }
         this.wsConn = ticket
             ? newWebSocket(url + "&ticket=" + encodeURIComponent(ticket), null)
-            : newWebSocket(url, this.authOpts ? { [AUTH_KEY_HEADER]: this.authOpts.authKey } : null);
+            : newWebSocket(url, this.authOpts && !this.authOpts.ticket ? { [AUTH_KEY_HEADER]: this.authOpts.authKey } : null);
         this.wsConn.onopen = (e: Event) => {
             this.onopen(e);
         };

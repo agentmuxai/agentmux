@@ -344,6 +344,15 @@ fn a_dreams_pass_is_held_when_the_agents_environment_cannot_be_opened() {
 }
 
 #[test]
+fn the_placeholder_is_the_text_the_pane_launch_checks_for() {
+    // frontend/app/view/agent/agent-env.ts (SEALED_ENV_PLACEHOLDER) refuses a pane launch from exactly this text: change both together.
+    assert_eq!(
+        SEALED_PLACEHOLDER,
+        "# This environment is sealed with the Vault key, which is not available to AgentMux right now, so it can't be shown.\n# Saving this text unchanged keeps it as it is.\n"
+    );
+}
+
+#[test]
 fn the_placeholder_is_never_saved_as_an_environment_where_there_is_none_to_keep() {
     seal::use_test_key();
     let (store, _registry, _tmp) = store_with_agent("agent-1");

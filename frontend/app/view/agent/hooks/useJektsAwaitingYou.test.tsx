@@ -3,7 +3,7 @@
 
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { createRoot, createSignal } from "solid-js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const started = vi.fn();
 const ended = vi.fn();
@@ -45,7 +45,14 @@ const jekt = (over: Partial<JektMessageNode> = {}): JektMessageNode => ({
     ...over,
 });
 const user = (): DocumentNode => ({ type: "user_message", id: `u${++n}`, message: "go on" }) as DocumentNode;
+/** srv's word that these messages of pane `blockId` were passed to the person. */
+const raise = (blockId: string, ...nodes: JektMessageNode[]) =>
+    noteJektWait({ block_id: blockId, led: [], waiting: 0, lead: "", raised: nodes.map((node) => node.msgId), collided: [] });
 
+beforeEach(() => {
+    sync.mockReset();
+    sync.mockResolvedValue({ panes: [] });
+});
 afterEach(() => {
     cleanup();
     __resetPaneRequests();
@@ -69,7 +76,9 @@ describe("useJektsAwaitingYou", () => {
         const [doc, setDoc] = createSignal<DocumentNode[]>([]);
         mount("p1", doc);
         expect(paneRequests.of("p1")).toEqual([]);
-        setDoc([jekt()]);
+        const arrived = jekt();
+        setDoc([arrived]);
+        raise("p1", arrived);
         expect(paneRequests.of("p1")).toHaveLength(1);
         expect(started).toHaveBeenCalledWith(
             "p1",
@@ -98,8 +107,8 @@ describe("useJektsAwaitingYou", () => {
         // The lead answered it: still not the person's.
         noteJektWait({ block_id: "p10", led: [waiting.msgId], waiting: 0, lead: "", raised: [], collided: [] });
         expect(person()).toEqual([]);
-        // Raised: srv stops naming it, and the person's card comes.
-        noteJektWait({ block_id: "p10", led: [], waiting: 0, lead: "", raised: [], collided: [] });
+        // Raised: the person's card comes.
+        raise("p10", waiting);
         expect(person()).toHaveLength(1);
         expect(started).toHaveBeenCalledTimes(1);
     });
@@ -124,8 +133,9 @@ describe("useJektsAwaitingYou", () => {
         render(() => <PaneRequestDock blockId="p12" />);
         fireEvent.click(screen.getByText("Dismiss"));
         expect(person()).toEqual([]);
-        expect(sync).toHaveBeenCalledTimes(1);
-        expect(sync).toHaveBeenCalledWith({}, { block_id: "p12", seen: ["old-2"] });
+        // Once to ask about it before srv had named it, then to say it was put away.
+        expect(sync).toHaveBeenCalledTimes(2);
+        expect(sync).toHaveBeenLastCalledWith({}, { block_id: "p12", seen: ["old-2"] });
         dispose();
     });
 
@@ -165,12 +175,17 @@ describe("useJektsAwaitingYou", () => {
         dispose();
     });
 
-    it("tells srv nothing when the person dismisses a message that was not passed to them", () => {
-        sync.mockReset();
-        const dispose = mount("p13", () => [jekt()]);
-        render(() => <PaneRequestDock blockId="p13" />);
-        fireEvent.click(screen.getByText("Dismiss"));
-        expect(sync).not.toHaveBeenCalled();
+    it("draws no card for a message srv has not named, and asks srv", () => {
+        const unnamed = jekt();
+        const [doc, setDoc] = createSignal<DocumentNode[]>([unnamed]);
+        const dispose = mount("p13", doc);
+        // srv has not named it: no card, and srv is asked once how the pane stands.
+        expect(paneRequests.of("p13")).toEqual([]);
+        expect(started).not.toHaveBeenCalled();
+        expect(sync).toHaveBeenCalledTimes(1);
+        expect(sync).toHaveBeenCalledWith({}, { block_id: "p13", seen: [] });
+        setDoc([...doc()]);
+        expect(sync).toHaveBeenCalledTimes(1);
         dispose();
     });
 
@@ -192,8 +207,10 @@ describe("useJektsAwaitingYou", () => {
     });
 
     it("shows one card for several, naming the older ones, and its Dismiss ends the wait for all of them", () => {
-        const [doc, setDoc] = createSignal<DocumentNode[]>([jekt(), jekt()]);
+        const first = [jekt(), jekt()];
+        const [doc, setDoc] = createSignal<DocumentNode[]>(first);
         mount("p4", doc);
+        raise("p4", ...first);
         render(() => <PaneRequestDock blockId="p4" />);
         expect(paneRequests.of("p4")).toHaveLength(1);
         expect(screen.getByText("1 earlier message waits too.")).toBeTruthy();
@@ -201,7 +218,9 @@ describe("useJektsAwaitingYou", () => {
         expect(paneRequests.of("p4")).toEqual([]);
         expect(ended).toHaveBeenCalledTimes(1);
         // A third one is new, and waits.
-        setDoc([...doc(), jekt()]);
+        const third = jekt();
+        setDoc([...doc(), third]);
+        raise("p4", third);
         expect(paneRequests.of("p4")).toHaveLength(1);
     });
 
@@ -209,6 +228,7 @@ describe("useJektsAwaitingYou", () => {
         const jumpTo = vi.fn();
         const waiting = jekt();
         mount("p5", () => [waiting], jumpTo);
+        raise("p5", waiting);
         render(() => <PaneRequestDock blockId="p5" />);
         fireEvent.click(screen.getByText("Show message"));
         expect(jumpTo).toHaveBeenCalledWith(waiting.id);
@@ -217,6 +237,7 @@ describe("useJektsAwaitingYou", () => {
     it("keeps its card across a mount: a pane shown again finds it, and its jump is the new mount's", () => {
         const waiting = jekt();
         const first = mount("p6", () => [waiting]);
+        raise("p6", waiting);
         first();
         const jumpTo = vi.fn();
         mount("p6", () => [waiting], jumpTo);
@@ -228,7 +249,9 @@ describe("useJektsAwaitingYou", () => {
     });
 
     it("says whether the sender was proven", () => {
-        mount("p7", () => [jekt({ trust: "host-verified" })]);
+        const proven = jekt({ trust: "host-verified" });
+        mount("p7", () => [proven]);
+        raise("p7", proven);
         render(() => <PaneRequestDock blockId="p7" />);
         expect(screen.getByText("Sender proven (host-verified)")).toBeTruthy();
     });
