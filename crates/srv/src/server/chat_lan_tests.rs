@@ -568,3 +568,21 @@ async fn a_conversation_first_arrives_only_with_its_keepers_person_in_it() {
     apply(&state, &bob, &ids, conv(&[ME, "loc:cy"])).unwrap();
     assert_eq!(state.mstore.chat_conversation_for("G2", &local_person()).unwrap().members.len(), 2);
 }
+
+#[tokio::test]
+async fn a_member_is_told_who_left_when_nobody_can_be_added_any_more() {
+    let state = crate::server::tests::test_state();
+    crate::server::lan_gate::test_support::peer_id(&state);
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    wan(&state).unwrap().lan_pairing_put(&bob).unwrap();
+    copy_of(&state, "COPY1", "install-bob");
+    // Bob's machine says who is in it now: Bob is not.
+    let members = [ME, "loc:cy"].map(|p| WireMember { person: p.into(), name: p.into(), owner: false }).to_vec();
+    let conversation = WireConversation { id: "COPY1".into(), kind: ChatConversationKind::Group, name: String::new(), topic: String::new(), created: 5, members };
+    apply(&state, &bob, &ids_of(ME, &bob), WireOp::Conv { v: WIRE_VERSION, conversation }).unwrap();
+    let handle = crate::server::chat_handlers::ChatHandle::new(&state);
+    let asked = members_in_copy(&state, &handle, "install-bob", "COPY1", MemberChange::Add(principal("loc_dee"))).await;
+    let told = "Bob's computer keeps this group and Bob has left, so nobody can be added. Start a new group.";
+    assert!(matches!(&asked, Err(ChatError::Forbidden(why)) if why == told), "{asked:?}");
+    assert_eq!(state.mstore.chat_conversation_for("COPY1", &local_person()).unwrap().members.len(), 2);
+}

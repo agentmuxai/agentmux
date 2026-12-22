@@ -173,12 +173,27 @@ pub(crate) enum MemberChange {
     Remove(String),
 }
 
+/// Nobody is added to a conversation whose keeper's person has left it (their machine refuses, and the newcomer's would refuse a
+/// conversation without them): the person is told so, by name, without asking.
+fn keeper_is_in(conversation: &ChatConversation, keeper: &Pairing) -> Result<(), ChatError> {
+    let Some(person) = ids_of("", keeper).author(&keeper.person_name) else { return Ok(()) };
+    if conversation.members.iter().any(|m| m.principal.key() == person.key()) {
+        return Ok(());
+    }
+    let what = if conversation.kind == ChatConversationKind::Channel { "channel" } else { "group" };
+    let name = if person.name.is_empty() { "That person" } else { person.name.as_str() };
+    Err(ChatError::Forbidden(format!("{name}'s computer keeps this {what} and {name} has left, so nobody can be added. Start a new {what}.")))
+}
+
 /// The window changes who is in a conversation this machine only holds a copy of: the machine that keeps it (`home`) is asked, as the local person, and
 /// its own rules say whether that is allowed; the copy is then made as the home says it is now. None when the caller is no longer in it.
 pub(crate) async fn members_in_copy(state: &AppState, handle: &crate::server::chat_handlers::ChatHandle, home: &str, conversation: &str, change: MemberChange) -> Result<Option<ChatConversation>, ChatError> {
     let me = local_person();
-    state.mstore.chat_conversation_for(conversation, &me)?;
+    let here = state.mstore.chat_conversation_for(conversation, &me)?;
     let peer = pairing_of(state, home).ok_or_else(|| ChatError::Forbidden("the machine that keeps this conversation is not paired with this one any more".to_string()))?;
+    if matches!(change, MemberChange::Add(_)) {
+        keeper_is_in(&here, &peer)?;
+    }
     let my_id = my_person(state).await.ok_or_else(|| ChatError::Forbidden("this machine has no person yet".to_string()))?;
     let ids = ids_of(&my_id, &peer);
     let named = |who: &ChatPrincipal| ids.to_wire(who).ok_or_else(|| ChatError::Forbidden("only people are in a conversation shared with other machines".to_string()));
