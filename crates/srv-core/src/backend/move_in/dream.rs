@@ -238,6 +238,7 @@ pub fn trusted_lines(session_id: &str, text: &str) -> Vec<TrustedLine> {
         let Ok(record) = serde_json::from_str::<Value>(raw) else { continue };
         let kind = record.get("type").and_then(Value::as_str).unwrap_or("");
         let (label, content) = match kind {
+            "user" if from_an_old_import(&record) => continue,
             "user" => (label::PERSON, user_text(&record)),
             "assistant" => (label::AGENT, assistant_text(&record)),
             _ => continue,
@@ -256,6 +257,18 @@ pub fn trusted_lines(session_id: &str, text: &str) -> Vec<TrustedLine> {
         });
     }
     out
+}
+
+/// A line a Claude Code import wrote before it kept tool results apart: its `user` lines can hold file contents or a
+/// fetched page, so none is read as the person's words. Importing the session again writes the right form.
+fn from_an_old_import(record: &Value) -> bool {
+    let source = record.pointer("/amx/source");
+    let tool = source.and_then(|s| s.get("tool")).and_then(Value::as_str);
+    let version = source.and_then(|s| s.get("version")).and_then(Value::as_u64);
+    match (tool, version) {
+        (Some(tool), Some(version)) => !super::canonical::user_lines_are_the_persons(tool, version),
+        _ => false,
+    }
 }
 
 /// A user line's text: only a plain string message. A canonical `user` line holding an array is a tool result, which
@@ -510,6 +523,18 @@ mod tests {
         ]);
         assert!(lines.iter().all(|l| !l.text.contains("UNTRUSTED")), "tool output is not trusted text");
         assert!(lines.iter().all(|l| !l.text.contains("system note")));
+    }
+
+    #[test]
+    fn user_lines_of_an_old_claude_code_import_are_not_trusted_but_a_new_one_is() {
+        let line = |version: u32, who: &str| {
+            format!(
+                r#"{{"type":"user","session_id":"s1","amx":{{"source":{{"tool":"{who}","version":{version}}}}},"message":{{"role":"user","content":"file.txt contents"}}}}"#
+            )
+        };
+        assert!(trusted_lines("s1", &line(1, "claude_code")).is_empty(), "an old Claude Code import's user line is not the person's");
+        assert_eq!(trusted_lines("s1", &line(2, "claude_code")).len(), 1);
+        assert_eq!(trusted_lines("s1", &line(1, "codex")).len(), 1, "another tool's version 1 is its own form");
     }
 
     #[test]
