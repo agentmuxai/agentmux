@@ -536,6 +536,22 @@ declare global {
         close(): void;
     };
 
+    /** Whether this browser may show notifications; "unsupported": it can't show any from a tab. */
+    type SystemNotificationsState = "unsupported" | "default" | "granted" | "denied";
+
+    /**
+     * A host that shows notifications itself: AgentMux Web, through the browser. The desktop's are shown by its
+     * launcher, so its host has none of this.
+     */
+    type SystemNotificationsHostApi = {
+        state(): SystemNotificationsState;
+        /** Ask the person; only in answer to their click. */
+        request(): Promise<SystemNotificationsState>;
+        /** Show one, in place of any shown under `tag`; nothing unless they are allowed. */
+        show(notification: { tag: string; title: string; body: string }, onClick: () => void): void;
+        close(tag: string): void;
+    };
+
     type AppApi = {
         /** Capabilities of the host this frontend is running in. */
         getHostCaps(): HostCaps;
@@ -554,6 +570,8 @@ declare global {
         windows: WindowHostApi;
         /** Approvals and memory adoption (see `ApprovalHostApi`). */
         approvals: ApprovalHostApi;
+        /** Absent where something else presents notifications (the desktop's launcher). */
+        systemNotifications?: SystemNotificationsHostApi;
         /** Open a URL in the system browser; rejects if the host could not. */
         openExternalChecked(url: string): Promise<void>;
         /**

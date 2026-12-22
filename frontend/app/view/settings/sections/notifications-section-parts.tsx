@@ -6,7 +6,7 @@
 
 import { t } from "@/app/i18n/i18n";
 import { Button, Select, TextInput } from "@/app/element/ui";
-import { Show, type JSX } from "solid-js";
+import { Match, Show, Switch, type JSX } from "solid-js";
 
 import { hostHas } from "@/util/host-caps";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -14,7 +14,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import type { SettingsIndexEntry } from "../settings-model";
 import { SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
 import { NOTIFICATIONS_SETTINGS } from "./notifications-settings-index";
-import { s, type AutostartState } from "./notifications-section-state";
+import { s, type AutostartState, type HostNotifications } from "./notifications-section-state";
 
 const kindRow = (entry: SettingsIndexEntry, key: string, fallback = true) => (
     <SettingRow
@@ -29,12 +29,45 @@ const kindRow = (entry: SettingsIndexEntry, key: string, fallback = true) => (
     />
 );
 
-/** The desktop notifications: their switch, and while it is on when to notify, which events, the quiet hours and the preview. */
-export function OsNotificationsGroup(): JSX.Element {
+const blockedText = () => <span class="setting-devices-muted">{t("settings.notifications.browser.blocked")}</span>;
+
+/** AgentMux Web: whether this browser may notify, and the button that asks it. */
+function BrowserPermissionRow({ browser }: { browser: NonNullable<HostNotifications> }): JSX.Element {
+    return (
+        <SettingRow
+            label={t("settings.notifications.browser.label")}
+            description={t("settings.notifications.browser.description")}
+            control={
+                <Switch>
+                    <Match when={browser.state() === "default"}>
+                        <Button onClick={() => void browser.request()}>{t("settings.notifications.browser.allow")}</Button>
+                    </Match>
+                    <Match when={browser.state() === "granted"}>
+                        <span class="setting-devices-muted">{t("settings.notifications.browser.allowed")}</span>
+                    </Match>
+                    <Match when={browser.state() === "denied"}>{blockedText()}</Match>
+                </Switch>
+            }
+        />
+    );
+}
+
+/** The desktop notifications: their switch, and while it is on when to notify, which events, the quiet hours and the
+ *  preview. In AgentMux Web (`browser`) they are the browser's, or a line saying it has none. */
+export function OsNotificationsGroup({ browser }: { browser: HostNotifications }): JSX.Element {
+    if (browser?.state() === "unsupported") {
+        return (
+            <>
+                <SectionHeader label={t("settings.notifications.group.notifications")} />
+                <div class="setting-devices-muted">{t("settings.notifications.browser.unsupported")}</div>
+            </>
+        );
+    }
     const osOn = () => (s()["notify:os:enabled"] as boolean | undefined) ?? true;
     return (
         <>
             <SectionHeader label={t("settings.notifications.group.notifications")} />
+            {browser && <BrowserPermissionRow browser={browser} />}
             <SettingRow
                 settingKey="notify:os:enabled"
                 id={NOTIFICATIONS_SETTINGS.osEnabled.id}
@@ -72,7 +105,8 @@ export function OsNotificationsGroup(): JSX.Element {
                 {kindRow(NOTIFICATIONS_SETTINGS.osJobFailed, "notify:os:jobfailed")}
                 {kindRow(NOTIFICATIONS_SETTINGS.osVaultExpiring, "notify:os:vaultexpiring")}
                 {kindRow(NOTIFICATIONS_SETTINGS.osSummary, "notify:os:summary")}
-                {kindRow(NOTIFICATIONS_SETTINGS.taskbarAttention, "notify:taskbar:attention")}
+                {/* A tab has no taskbar button of its own to badge. */}
+                {!browser && kindRow(NOTIFICATIONS_SETTINGS.taskbarAttention, "notify:taskbar:attention")}
                 <SettingRow
                     settingKey="notify:quiethours"
                     id={NOTIFICATIONS_SETTINGS.quietHours.id}
@@ -125,8 +159,13 @@ export function OsNotificationsGroup(): JSX.Element {
     );
 }
 
-/** The button that sends a test notification. */
-export function TestNotificationRow(): JSX.Element {
+/** The button that sends a test notification. A browser is asked first, and one that can't show it gets no button. */
+export function TestNotificationRow({ browser }: { browser: HostNotifications }): JSX.Element {
+    if (browser?.state() === "unsupported") return <></>;
+    const send = async () => {
+        if (browser && browser.state() !== "granted" && (await browser.request()) !== "granted") return;
+        await RpcApi.NotifyTestCommand(TabRpcClient);
+    };
     return (
         <>
             <SettingRow
@@ -134,11 +173,9 @@ export function TestNotificationRow(): JSX.Element {
                 label={NOTIFICATIONS_SETTINGS.osTest.label}
                 description={NOTIFICATIONS_SETTINGS.osTest.description}
                 control={
-                    <Button
-                        onClick={() => RpcApi.NotifyTestCommand(TabRpcClient).catch(() => {})}
-                    >
-                        {t("settings.notifications.test.send")}
-                    </Button>
+                    <Show when={browser?.state() !== "denied"} fallback={blockedText()}>
+                        <Button onClick={() => void send().catch(() => {})}>{t("settings.notifications.test.send")}</Button>
+                    </Show>
                 }
             />
         </>
