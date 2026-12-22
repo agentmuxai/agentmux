@@ -304,8 +304,9 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
 ///   (`backend/dev_keepalive.rs`).
 /// - `turn_gate_marks.json`: which agents still wait on their person (`backend/turn_gate.rs`); without it an upgrade forgets them.
 ///   It is read when the server's services start, after this copy.
+/// - `last-download-dir.txt`: where the person last saved a download (`cef/src/client/download_place.rs`).
 /// The viewer's certificate and key go along too, as a pair ([`carry_viewer_certificate`]).
-const DATA_ROOT_FILES: [&str; 11] = [
+const DATA_ROOT_FILES: [&str; 12] = [
     "lan-seen-agents.json",
     "sessions.bin",
     "tower-peers.json",
@@ -317,11 +318,19 @@ const DATA_ROOT_FILES: [&str; 11] = [
     "job-reporters.json",
     "dev-servers.json",
     "turn_gate_marks.json",
+    "last-download-dir.txt",
 ];
 
 /// The folder of the viewer's certificate under a data root, and its two files (`backend/viewer/cert.rs`).
 const VIEWER_DIR: &str = "viewer";
 const VIEWER_FILES: [&str; 2] = ["key.der", "cert.der"];
+
+/// Folders of a data root that hold what was made while a version ran and is not made again: Move in's plan, its undo and
+/// its waiting requests (`move-in`, which can hold found secrets), the archives of retired agents (`retired-agents`), the
+/// Antigravity folder of an agent that uses its own API key, its conversations with it (`agy-keys`), and the masked sign-in
+/// pictures the Vault's history points to (`audit/signin-shots`). They are copied, so the older version keeps its own;
+/// [`DATA_ROOT_DIRS`] are moved instead. `scripts/data-dir.json` says what becomes of every name kept under a data root.
+const DATA_ROOT_COPIED_DIRS: [&str; 4] = ["move-in", "retired-agents", "agy-keys", "audit/signin-shots"];
 
 /// Copies [`DATA_ROOT_FILES`] from the data root of `source` (a previous version's `data/db/`) into the one of `db_dir`. Best-effort,
 /// one at a time: a file that is missing is nothing to carry, one that is already here stays, and one that cannot be copied is logged and
@@ -338,6 +347,47 @@ fn carry_data_root_files(source: &Path, db_dir: &Path) {
         }
     }
     carry_viewer_certificate(from, to);
+    carry_data_root_copies(from, to);
+}
+
+/// Copies [`DATA_ROOT_COPIED_DIRS`] from one data root into another. Best-effort, each folder whole or not at all: one that this
+/// version already has stays, and one that cannot be copied is logged and left.
+fn carry_data_root_copies(from: &Path, to: &Path) {
+    for name in DATA_ROOT_COPIED_DIRS {
+        let (src, dst) = (from.join(name), to.join(name));
+        if !src.is_dir() || dst.exists() {
+            continue;
+        }
+        let part = to.join(format!("{name}.carrying"));
+        let _ = std::fs::remove_dir_all(&part);
+        let done = copy_private_dir(&src, &part).and_then(|()| std::fs::rename(&part, &dst).map_err(|e| e.to_string()));
+        if let Err(e) = done {
+            let _ = std::fs::remove_dir_all(&part);
+            tracing::warn!(folder = name, error = %e, "carry-forward: couldn't carry the folder forward; this version starts without it");
+        }
+    }
+}
+
+/// `src`'s files and folders under `dst`, owner-only. A link is neither followed nor copied: what it points at is not
+/// this folder's.
+fn copy_private_dir(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dst, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    }
+    for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        let to = dst.join(entry.file_name());
+        if kind.is_dir() {
+            copy_private_dir(&entry.path(), &to)?;
+        } else if kind.is_file() {
+            copy_private(&entry.path(), &to)?;
+        }
+    }
+    Ok(())
 }
 
 /// The viewer's certificate and its key, together or not at all, and only when this version has neither yet: a device paired with the
@@ -417,9 +467,8 @@ fn make_dir_private(dir: &Path) -> Result<(), String> {
 /// `src` as `dst` through a temporary file in the same folder, so a reader never sees half of it; owner-only, as every file here is
 /// (mode 0600 from the start, the user's own access list on Windows).
 fn copy_private(src: &Path, dst: &Path) -> Result<(), String> {
-    use std::io::Write;
     let tmp = dst.with_extension("carrying");
-    let bytes = std::fs::read(src).map_err(|e| e.to_string())?;
+    let mut from = std::fs::File::open(src).map_err(|e| e.to_string())?;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -430,7 +479,7 @@ fn copy_private(src: &Path, dst: &Path) -> Result<(), String> {
     let done = opts
         .open(&tmp)
         .and_then(|mut f| {
-            f.write_all(&bytes)?;
+            std::io::copy(&mut from, &mut f)?;
             f.sync_all()
         })
         .map_err(|e| e.to_string());
@@ -491,6 +540,9 @@ fn set_aside(db_dir: &Path) -> Result<(), String> {
         for name in DATA_ROOT_FILES {
             let _ = std::fs::remove_file(data.join(name));
         }
+        for name in DATA_ROOT_COPIED_DIRS {
+            let _ = std::fs::remove_dir_all(data.join(name));
+        }
         return Ok(());
     }
     std::fs::rename(db_dir, &aside).map_err(|e| format!("can't set {} aside: {e}", db_dir.display()))?;
@@ -501,6 +553,18 @@ fn set_aside(db_dir: &Path) -> Result<(), String> {
         }
         if let Err(e) = std::fs::rename(&from, &to) {
             tracing::warn!(file = name, error = %e, "carry-forward: couldn't set a carried file aside");
+        }
+    }
+    for name in DATA_ROOT_COPIED_DIRS {
+        let (from, to) = (data.join(name), aside.join(name));
+        if !from.is_dir() {
+            continue;
+        }
+        if let Some(parent) = to.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Err(e) = std::fs::rename(&from, &to) {
+            tracing::warn!(folder = name, error = %e, "carry-forward: couldn't set a carried folder aside");
         }
     }
     tracing::warn!(to = %aside.display(), "carry-forward: set aside the copy an unfinished update left");
@@ -694,6 +758,25 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(new_data.join("move-archives")).unwrap().permissions().mode() & 0o077, 0, "owner-only folder");
             assert_eq!(std::fs::metadata(new_data.join("move-archives").join("worker-5.abf")).unwrap().permissions().mode() & 0o077, 0, "owner-only file");
+        }
+    }
+
+    #[test]
+    fn what_a_version_keeps_in_its_data_folders_goes_to_the_next_one() {
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        for dir in DATA_ROOT_COPIED_DIRS {
+            std::fs::create_dir_all(old.join(dir).join("nested")).unwrap();
+            std::fs::write(old.join(dir).join("nested").join("kept.json"), dir).unwrap();
+        }
+        let new = db_dir(root.path(), "0.59.27");
+
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+
+        for dir in DATA_ROOT_COPIED_DIRS {
+            let kept = new.parent().unwrap().join(dir).join("nested").join("kept.json");
+            assert_eq!(std::fs::read_to_string(&kept).unwrap(), dir, "{dir}");
         }
     }
 

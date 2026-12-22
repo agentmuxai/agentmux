@@ -1476,6 +1476,10 @@ jobs:
       # docs/shared-paths.json, with what it shares, its gate and its lock.
       - name: Shared paths are declared
         run: node scripts/check-shared-paths.mjs
+      # Every name kept under one version's data folder has an answer in
+      # scripts/data-dir.json for what an update does with it.
+      - name: Data folder names are answered for
+        run: node scripts/check-data-dir.mjs
 
       # The layers may not erode further: srv's backend/ naming server/, frontend
       # import cycles, and a lower frontend layer importing a higher one. Each holds
@@ -1747,7 +1751,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: generator and classifier tests
-        run: npx vitest run scripts/gen-docs-index.test.mjs scripts/ci-classify-changes.test.mjs scripts/cli-probe/fake-anthropic.test.mjs scripts/cli-probe/probe-safety.test.mjs scripts/release-manifest.test.mjs scripts/release-gate.test.mjs scripts/release-subject-patterns.test.mjs scripts/release-publish-needs.test.mjs scripts/check-rust-pin.test.mjs scripts/check-shared-paths.test.mjs scripts/check-test-support-off.test.mjs scripts/test-release/lib.test.mjs scripts/check-release-binary-strings.test.mjs scripts/ci-main-stalled.test.mjs scripts/ci-main-range.test.mjs scripts/branch-changes.test.mjs scripts/preflight.test.mjs scripts/check-locale-order.test.mjs scripts/check-no-swarm-strings.test.mjs
+        run: npx vitest run scripts/gen-docs-index.test.mjs scripts/ci-classify-changes.test.mjs scripts/cli-probe/fake-anthropic.test.mjs scripts/cli-probe/probe-safety.test.mjs scripts/release-manifest.test.mjs scripts/release-gate.test.mjs scripts/release-subject-patterns.test.mjs scripts/release-publish-needs.test.mjs scripts/check-rust-pin.test.mjs scripts/check-shared-paths.test.mjs scripts/check-data-dir.test.mjs scripts/check-test-support-off.test.mjs scripts/test-release/lib.test.mjs scripts/check-release-binary-strings.test.mjs scripts/ci-main-stalled.test.mjs scripts/ci-main-range.test.mjs scripts/branch-changes.test.mjs scripts/preflight.test.mjs scripts/check-locale-order.test.mjs scripts/check-no-swarm-strings.test.mjs
       - name: Specs index is current (changed specs only)
         run: node scripts/gen-docs-index.mjs --check
       - name: bash wrapper reaches the same generator
