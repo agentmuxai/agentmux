@@ -3,6 +3,7 @@
 
 /** The panel's rows and what the keyboard and the mouse do with them: build the list, move, apply, open. */
 
+import { t } from "@/app/i18n/i18n";
 import { getProvider } from "../providers";
 import { refreshClaudeModels } from "../providers/claude-models-refresh";
 import { refreshCodexModels } from "../providers/codex-models-refresh";
@@ -11,6 +12,7 @@ import { dismissModelUndone } from "../model-undone";
 import { runningModelNote } from "../resolved-model";
 import { isPersistentLaunch } from "../launch-args";
 import {
+    CONTAINER_MODES,
     codexModeFor,
     codexModes,
     effortApplies,
@@ -45,7 +47,7 @@ import {
 } from "./runtime-dropup-options";
 import type { DropupState } from "./runtime-dropup-state";
 
-/** The mode section's options: Codex's own three sandbox modes, or Claude's five with what each does for this controller. */
+/** The mode section's options: Codex's own three sandbox modes, or Claude's (those this pane can run) with what each does for this controller. */
 function modeOptions(s: DropupState) {
     // What each mode does depends on the controller: a persistent agent's
     // permission prompts are answered for the user (see permissionModeText).
@@ -55,9 +57,9 @@ function modeOptions(s: DropupState) {
     // Codex: its own three sandbox modes; a Claude-only mode it holds shows as the one it runs.
     return s.isCodex()
         ? codexModes().map((m) => ({ value: m.value, label: m.label, menuLabel: m.menuLabel, description: m.note }))
-        : MODE_OPTIONS.map((o) => {
-              const t = permissionModeText(o.value, autoAnswers, s.props.providerId);
-              return { ...o, menuLabel: t.label, description: t.note, detail: t.detail };
+        : MODE_OPTIONS.filter((o) => !s.containerModes() || CONTAINER_MODES.includes(o.value)).map((o) => {
+              const text = permissionModeText(o.value, autoAnswers, s.props.providerId);
+              return { ...o, menuLabel: text.label, description: text.note, detail: text.detail };
           });
 }
 
@@ -184,6 +186,7 @@ function buildRows(s: DropupState, a: DropupAgreement): { rows: Row[]; options: 
     };
 
     addSection("mode", modeOptions(s), s.isCodex() ? codexModeFor(r.permissionMode).value : r.permissionMode, true);
+    if (s.containerModes()) rows.push({ kind: "note", section: "mode", text: t("runtimeModes.containerOnly") });
     addModelSection(s, rows, options, r.model);
     rows.push(runningModelRow(s, a));
     // Claude: the five rows whether or not effort applies (Haiku), so picking

@@ -299,7 +299,7 @@ impl RuntimeAdapter for ContainerAdapter {
         // The container runs the image's own CLI with its own working directory: the host's resolved
         // command and path mean nothing there.
         let mut base_cmd = vec![launch.container_command.clone()];
-        base_cmd.extend(super::container::argv::container_argv(std::mem::take(&mut config.cli_args), &launch.provider_id));
+        base_cmd.extend(super::container::argv::container_turn_argv(std::mem::take(&mut config.cli_args), &launch.provider_id));
         config.cli_command = String::new();
         config.working_dir = String::new();
         ctrl.spawn_container_turn(launch.cm.clone(), launch.container_name.clone(), base_cmd, config)

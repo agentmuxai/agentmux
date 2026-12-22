@@ -20,7 +20,15 @@ import { t } from "@/app/i18n/i18n";
 import { getRuntimeConfig } from "../../buildRuntimeArgs";
 import { patchRuntime } from "../../runtime-apply";
 import { isPersistentLaunch, PROVIDER_FLAGS_META_KEY } from "../../launch-args";
-import { effectiveModel, effectiveRuntime, effortLevels, effortNotUsedReason, permissionModeText } from "../../runtime-capabilities";
+import {
+    CONTAINER_MODES,
+    effectiveModel,
+    effectiveRuntime,
+    effortLevels,
+    effortNotUsedReason,
+    hasContainerModes,
+    permissionModeText,
+} from "../../runtime-capabilities";
 import type { AgentRuntimeConfig, EffortLevel, PermissionMode } from "../../../../agent-model/types";
 import type { SlashChoice, SlashCommand, SlashCommandContext, SlashResult } from "../types";
 
@@ -60,7 +68,21 @@ function runtimeError(error: string): SlashResult {
  */
 function shownRuntime(ctx: SlashCommandContext): AgentRuntimeConfig {
     const meta = ctx.block()?.meta;
-    return effectiveRuntime(getRuntimeConfig(meta), meta?.[PROVIDER_FLAGS_META_KEY]);
+    return effectiveRuntime(getRuntimeConfig(meta), meta?.[PROVIDER_FLAGS_META_KEY], containerModes(ctx));
+}
+
+function containerModes(ctx: SlashCommandContext): boolean {
+    return hasContainerModes(ctx.provider()?.id, ctx.block()?.meta?.["agentMode"]);
+}
+
+/** Change the permission mode, unless this pane cannot run the one asked for. */
+async function setPermissionMode(ctx: SlashCommandContext, mode: PermissionMode): Promise<SlashResult> {
+    if (containerModes(ctx) && !CONTAINER_MODES.includes(mode)) {
+        return { kind: "error", message: t("runtimeModes.containerOnly") };
+    }
+    const result = await updateRuntime(ctx, { permissionMode: mode });
+    if (result.ok === false) return runtimeError(result.error);
+    return { kind: "ok", message: t("slashCmd.permission-mode.set", { mode: result.updated.permissionMode }) };
 }
 
 // ── /model ────────────────────────────────────────────────────────────
@@ -177,7 +199,7 @@ function permissionChoices(ctx: SlashCommandContext): SlashChoice[] {
             aliases,
         };
     };
-    return [
+    const choices = [
         make("default", t("permissionMode.default"), t("slashCmd.permission-mode.default"), "default"),
         make("auto", t("permissionMode.auto"), t("slashCmd.permission-mode.auto"), "auto"),
         make("acceptEdits", t("permissionMode.acceptEdits"), t("slashCmd.permission-mode.acceptEdits"), "acceptEdits", [
@@ -192,6 +214,7 @@ function permissionChoices(ctx: SlashCommandContext): SlashChoice[] {
             "dangerously-skip-permissions",
         ]),
     ];
+    return containerModes(ctx) ? choices.filter((c) => CONTAINER_MODES.includes(c.value as PermissionMode)) : choices;
 }
 
 const permissionModeCommand: SlashCommand = {
@@ -203,14 +226,7 @@ const permissionModeCommand: SlashCommand = {
     },
     arg: { kind: "enum", required: true, choices: permissionChoices },
     availability: "any-agent",
-    handler: async (ctx, arg): Promise<SlashResult> => {
-        const result = await updateRuntime(ctx, { permissionMode: arg as PermissionMode });
-        if (result.ok === false) return runtimeError(result.error);
-        return {
-            kind: "ok",
-            message: t("slashCmd.permission-mode.set", { mode: result.updated.permissionMode }),
-        };
-    },
+    handler: (ctx, arg): Promise<SlashResult> => setPermissionMode(ctx, arg as PermissionMode),
 };
 
 // ── /bypass ───────────────────────────────────────────────────────────
@@ -228,23 +244,9 @@ const bypassCommand: SlashCommand = {
     availability: "any-agent",
     handler: async (ctx, arg): Promise<SlashResult> => {
         const key = arg.toLowerCase();
-        let patch: Partial<AgentRuntimeConfig>;
-        if (key === "") {
-            patch = { permissionMode: "bypass" };
-        } else if (key === "off" || key === "default") {
-            patch = { permissionMode: "default" };
-        } else {
-            return {
-                kind: "error",
-                message: t("slashCmd.bypass.unknownArg", { arg }),
-            };
-        }
-        const result = await updateRuntime(ctx, patch);
-        if (result.ok === false) return runtimeError(result.error);
-        return {
-            kind: "ok",
-            message: t("slashCmd.permission-mode.set", { mode: result.updated.permissionMode }),
-        };
+        if (key === "") return setPermissionMode(ctx, "bypass");
+        if (key === "off" || key === "default") return setPermissionMode(ctx, "default");
+        return { kind: "error", message: t("slashCmd.bypass.unknownArg", { arg }) };
     },
 };
 

@@ -534,11 +534,14 @@ describe("AgentRuntimeDropup — the Mode section doesn't promise prompting that
         expect(plan.querySelector(".agent-runtime-dropup-text .agent-runtime-dropup-description")?.textContent).toMatch(/does NOT stop edits/);
     });
 
-    it("a container agent has no one to ask, so the CLI refuses: Default says so, and Plan really is read-only", async () => {
+    it("a container agent is offered only what its turns run, says why, and shows a saved Default as Bypass", async () => {
         const rows = await open("container");
-        expect(rows.find((r) => /^Default/.test(r))).toMatch(/refused/);
-        expect(rows.find((r) => /^Default/.test(r))).not.toMatch(/prompt all/i);
+        expect(rows.filter((r) => /^(Bypass|Auto|Accept|Plan|Default)/.test(r))).toHaveLength(2);
         expect(rows.find((r) => /^Plan/.test(r))).toContain("read-only");
+        expect(document.body.textContent).toContain("A container agent runs in Bypass or Plan only");
+        const selected = screen.getAllByRole("option").filter((o) => o.getAttribute("aria-selected") === "true");
+        expect(selected.some((o) => /^Bypass/.test(o.textContent ?? ""))).toBe(true);
+        expect(screen.getByRole("button", { name: /Runtime settings/i }).textContent).toMatch(/^Bypass/);
     });
 
 });
