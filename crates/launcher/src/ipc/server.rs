@@ -108,6 +108,15 @@ pub fn bind_first_pipe_instance(pipe_name: &str) -> std::io::Result<NamedPipeSer
         .create(pipe_name)
 }
 
+/// End the server and give up its pipe name, so that the next launcher can claim it.
+#[cfg(target_os = "windows")]
+pub(crate) async fn stop(server: tokio::task::JoinHandle<()>) {
+    server.abort();
+    let _ = server.await;
+    // The handle closes once the IO driver has cancelled the pending connect.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+}
+
 /// Run the named-pipe IPC server until cancelled (or task panics).
 ///
 /// Returns a JoinHandle the caller (main.rs) holds for the life of
@@ -123,15 +132,6 @@ pub fn bind_first_pipe_instance(pipe_name: &str) -> std::io::Result<NamedPipeSer
 /// `NamedPipeServer` instance for the next client BEFORE spawning
 /// the handler — without this, a slow handler could starve the next
 /// connect. Standard Win32 named-pipe pattern.
-/// End the server and give up its pipe name, so that the next launcher can claim it.
-#[cfg(target_os = "windows")]
-pub(crate) async fn stop(server: tokio::task::JoinHandle<()>) {
-    server.abort();
-    let _ = server.await;
-    // The handle closes once the IO driver has cancelled the pending connect.
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-}
-
 #[cfg(target_os = "windows")]
 pub fn run_ipc_server(
     pipe_name: String,
