@@ -44,6 +44,7 @@ pub mod cdp;
 pub mod chooser_files;
 pub mod click_delivery;
 pub mod clickable;
+mod click_gate;
 pub mod combobox;
 pub mod dates;
 pub mod file_chooser;

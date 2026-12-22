@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 
 use super::cdp::CdpSession;
 use super::choice_facts::{add_option_owners, describe_scope};
+use super::click_gate::{self, Approval, Checked};
 use super::click_delivery;
 use super::combobox;
 pub(super) use super::hidden_choices::hidden_choices;
@@ -1094,29 +1095,15 @@ async fn act(
         "select" => {
             let option = req.option.clone().ok_or("select needs `option`")?;
             if facts.local_name != "select" && combobox::is_combobox(cdp, &obj).await {
-                return combobox::select(cdp, root, frame, frame_id, &obj, &facts, &option).await;
+                return combobox::select(cdp, root, frame, &obj, &facts, &option, Approval::of(frame, &now, req)).await;
             }
             call_on(cdp, &obj, SELECT_OPTION, vec![json!(option)]).await?;
             call_on(cdp, &obj, READ_BACK, vec![]).await
         }
-        "check" => {
-            let want = req.checked.ok_or("check needs `checked`")?;
-            let before = call_on(cdp, &obj, READ_BACK, vec![]).await?;
-            if before.get("checked").and_then(|v| v.as_bool()) == Some(want) {
-                // Nothing was clicked: redact on the facts from before.
-                return Ok(redact_secret(before, &facts));
-            }
-            click_element(cdp, root, frame, &obj).await?;
-            let after = super::filled::mark_then_read(cdp, &obj).await?;
-            if after.get("checked").and_then(|v| v.as_bool()) != Some(want) {
-                return Err(format!(
-                    "clicked {}, but it is still {}checked; it may be controlled by another element (a label or a custom switch): take a new snapshot",
-                    req.ref_,
-                    if want { "not " } else { "" }
-                ));
-            }
-            Ok(after)
-        }
+        "check" => match click_gate::check(cdp, root, frame, &obj, &facts, req, Approval::of(frame, &now, req)).await? {
+            Checked::Answer(answer) => return Ok(answer),
+            Checked::Clicked(after) => Ok(after),
+        },
         other => Err(format!("unknown action {other:?}: use click, fill, select or check")),
     }?;
     if re_found { super::refind::note_re_rendered(&mut after); }
