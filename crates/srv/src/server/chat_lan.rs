@@ -59,7 +59,6 @@ fn ids_of(me: &str, pairing: &Pairing) -> Ids {
     let peer_says = crate::backend::lan_seal::announced_person(pairing).unwrap_or_else(|| pairing.person_id.clone());
     Ids { me: me.to_string(), peer: pairing.person_id.clone(), peer_says, peer_is_me: pairing.relation == Relation::Own, held: Vec::new() }
 }
-}
 
 /// The ids this machine's person has had. A failed read is an error: what a peer sent is then not applied, so a copy is
 /// never removed because an earlier id of mine could not be read.
