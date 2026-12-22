@@ -2,8 +2,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// A page in a browser has nobody to restart its connection for it: it keeps trying for as long as it is open, and tries at
-// once when the network comes back or the person returns to the tab. The app's own window keeps its limit.
+// A page in a browser has nobody to restart its connection for it: it keeps trying for as long as it is in view, and tries at
+// once when the network comes back or the person returns to the tab. A hidden tab stops after a while. The app's own window keeps its limit.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WSControl } from "./ws";
@@ -136,6 +136,35 @@ describe("a page in a browser that lost its connection", () => {
         await vi.advanceTimersByTimeAsync(10);
         expect(ws.open).toBe(true);
         expect(FakeSocket.live()).toBe(1);
+    });
+
+    it("stops trying after a while in a hidden tab, and starts again when the person comes back to it", async () => {
+        const ws = browserPage();
+        setVisibility("hidden");
+        void ws.connectWithTicket("start");
+        await vi.advanceTimersByTimeAsync(60 * MINUTE);
+        expect(FakeSocket.made.length).toBe(21);
+        // The server is there again: a tab nobody looks at leaves it alone, also when the network changes.
+        FakeSocket.answers = true;
+        window.dispatchEvent(new Event("online"));
+        ws.retryNow();
+        await vi.advanceTimersByTimeAsync(60 * MINUTE);
+        expect(FakeSocket.made.length).toBe(21);
+        setVisibility("visible");
+        await vi.advanceTimersByTimeAsync(10);
+        expect(ws.open).toBe(true);
+        expect(FakeSocket.live()).toBe(1);
+    });
+
+    it("gives a hidden tab no new tries when the network keeps changing", async () => {
+        const ws = browserPage();
+        setVisibility("hidden");
+        void ws.connectWithTicket("start");
+        for (let i = 0; i < 120; i++) {
+            window.dispatchEvent(new Event("online"));
+            await vi.advanceTimersByTimeAsync(MINUTE / 2);
+        }
+        expect(FakeSocket.made.length).toBe(21);
     });
 
     it("starts the short waits again once the network is back, for a server that needs a few seconds more", async () => {
