@@ -207,13 +207,20 @@ fn an_older_codex_thread_that_was_written_lately_is_not_ended_because_a_newer_on
 }
 
 #[test]
-fn the_newest_codex_session_waits_for_the_idle_limit_like_claudes_does() {
+fn the_newest_codex_session_is_kept_however_long_it_is_idle_and_ends_when_the_agent_is_deleted() {
+    // The Codex controller resumes it on the next turn and cannot go on without its rollout.
     let e = Env::new();
     let (sid, file) = e.codex_put(now() - 1_000, ROLLOUT);
     e.codex_start(1_000, &sid);
-    assert!(e.ended(&on(60), later()).is_empty(), "40 days of idle is not 60");
+    assert!(e.ended(&on(1), later()).is_empty(), "40 days idle, and still the thread the agent is in");
+    let r = sweep(&e.fs, &e.roots, &on(1), later(), &e.admit);
+    assert_eq!((r.ended, r.removed_files), (0, 0));
+    assert!(file.exists());
+    let defs = definitions(&e);
+    defs.upsert(&definition(DEF)).unwrap();
+    defs.retire(DEF).unwrap();
     let ended = e.ended(&on(7), later());
-    assert_eq!(ended.iter().map(|x| (x.harness, x.reason, x.files.jsonl.clone())).collect::<Vec<_>>(), [(Harness::Codex, Reason::Idle, file)]);
+    assert_eq!(ended.iter().map(|x| (x.harness, x.reason, x.files.jsonl.clone())).collect::<Vec<_>>(), [(Harness::Codex, Reason::Deleted, file)]);
 }
 
 #[test]
@@ -268,8 +275,8 @@ fn a_claude_session_and_a_codex_session_of_one_agent_end_on_their_own() {
     e.put(SID1, "the claude conversation");
     let ended = e.ended(&on(7), later());
     let by: Vec<_> = ended.iter().map(|x| (x.harness, x.reason)).collect();
-    assert_eq!(by, [(Harness::Claude, Reason::Idle), (Harness::Codex, Reason::Idle)], "{ended:?}");
-    assert!(codex_file.exists(), "ended is not removed: the sweep does that");
+    assert_eq!(by, [(Harness::Claude, Reason::Idle)], "the later Codex thread does not replace Claude's, and is itself kept: {ended:?}");
+    assert!(codex_file.exists());
 }
 
 fn on(days: u32) -> Policy {

@@ -201,8 +201,8 @@ pub enum Reason {
 pub enum Harness {
     /// `<project folder>/<id>.jsonl` and `<id>/`; its records are matched against the store.
     Claude,
-    /// One rollout file under the agent's `CODEX_HOME/sessions/<year>/<month>/<day>/`; it is imported whole and read back. It
-    /// ends only when it is also idle for the limit, even after a newer thread began.
+    /// One rollout file under the agent's `CODEX_HOME/sessions/<year>/<month>/<day>/`; it is imported whole and read back. A
+    /// thread ends once a newer one began and it is idle for the limit, or when the agent is deleted; never the newest.
     Codex,
 }
 
@@ -306,6 +306,10 @@ fn ended_of(harness: Harness, uid: &str, segments: &[Segment], roots: &Roots, po
             Reason::Replaced
         } else if *deleted.entry(def.clone()).or_insert_with(|| roots.agent_deleted(&def)) {
             Reason::Deleted
+        } else if harness == Harness::Codex {
+            // The controller resumes this thread on the agent's next turn and has no way on if its rollout is gone, so it
+            // stays while the agent does. Claude's controller starts a fresh session with the conversation's context.
+            continue;
         } else if now_ms - written.max(last_seen) >= i64::from(policy.idle_days) * DAY_MS {
             Reason::Idle
         } else {
