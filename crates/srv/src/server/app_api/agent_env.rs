@@ -397,6 +397,9 @@ pub(crate) fn save_by_client(state: &AppState, content: &AgentContent) -> Result
 fn update_panes(state: &AppState, agent_id: &str, old_text: &str, new_text: &str) -> usize {
     let Ok(blocks) = super::agent_block::agent_blocks_by_uid(&state.mstore, agent_id) else { return 0 };
     let (old, new) = (agent_env::effective(old_text), agent_env::effective(new_text));
+    // The launch gives the definition's structured model vendor URL precedence over the text: a pane that holds that value
+    // holds it for the definition, whatever the text says, so taking a line of the text away never takes it from the pane.
+    let vendor_url = state.mstore.agent_def_get(agent_id).ok().flatten().map(|d| d.model_vendor_base_url.trim().to_string()).unwrap_or_default();
     let mut updated = 0;
     for found in blocks {
         let Some(mut env) = found.block.meta.get("cmd:env").and_then(|v| v.as_object()).cloned() else { continue };
@@ -413,7 +416,8 @@ fn update_panes(state: &AppState, agent_id: &str, old_text: &str, new_text: &str
             }
         }
         for (name, was) in &old {
-            if !new.contains_key(name) && env.get(name).and_then(Value::as_str) == Some(was.as_str()) {
+            let vendors_own = !vendor_url.is_empty() && name.eq_ignore_ascii_case("ANTHROPIC_BASE_URL") && was.trim() == vendor_url;
+            if !vendors_own && !new.contains_key(name) && env.get(name).and_then(Value::as_str) == Some(was.as_str()) {
                 env.remove(name);
             }
         }

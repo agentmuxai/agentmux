@@ -846,3 +846,51 @@ async fn a_key_is_never_written_into_an_agent_pointed_at_a_server_by_any_harness
     let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": wired.id, "set": { "GOOGLE_API_KEY": format!("vault:{key}") } })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
+
+/// A parked pane of `agent` with this launch environment.
+fn pane_with_env(state: &AppState, agent: &AgentDefinition, env: Value) -> String {
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    block.meta.insert("agentId".into(), json!(agent.id));
+    block.meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), json!(true));
+    block.meta.insert("cmd:env".into(), env);
+    state.mstore.insert(&mut block).unwrap();
+    block.oid
+}
+
+fn pane_env(state: &AppState, block_id: &str) -> Value {
+    state.mstore.get::<crate::backend::obj::Block>(block_id).unwrap().unwrap().meta.get("cmd:env").cloned().unwrap()
+}
+
+/// The pane holds the address from the definition's model vendor URL, which the launch puts first. The text naming the same
+/// address and then taking it away again (an Undo) must not take the provider's own address from the pane.
+#[test]
+fn taking_a_line_out_of_the_text_keeps_the_address_the_model_vendor_url_gave_the_pane() {
+    let state = test_state();
+    let mut served = agent(&state, "host", false);
+    served.model_vendor_base_url = SERVER.to_string();
+    state.mstore.agent_def_update(&mut served).unwrap();
+    let pane = pane_with_env(&state, &served, json!({ "ANTHROPIC_BASE_URL": SERVER, "TZ": "1" }));
+    let with_line = format!("ANTHROPIC_BASE_URL={SERVER}
+TZ=1
+");
+
+    assert_eq!(update_panes(&state, &served.id, "TZ=1
+", &with_line), 0, "the pane already has the address: nothing to write");
+    assert_eq!(update_panes(&state, &served.id, &with_line, "TZ=1
+"), 0, "and the undo takes nothing from it");
+    assert_eq!(pane_env(&state, &pane), json!({ "ANTHROPIC_BASE_URL": SERVER, "TZ": "1" }));
+}
+
+/// An address only the text gave the pane goes back out with the text, as before.
+#[test]
+fn an_address_only_the_text_gave_the_pane_is_taken_out_with_it() {
+    let state = test_state();
+    let plain = agent(&state, "host", false);
+    let pane = pane_with_env(&state, &plain, json!({ "ANTHROPIC_BASE_URL": SERVER, "TZ": "1" }));
+    let with_line = format!("ANTHROPIC_BASE_URL={SERVER}
+TZ=1
+");
+    assert_eq!(update_panes(&state, &plain.id, &with_line, "TZ=1
+"), 1);
+    assert_eq!(pane_env(&state, &pane), json!({ "TZ": "1" }));
+}
