@@ -101,6 +101,9 @@ async fn ask(
 ) -> Result<Result<AgentRunResult, String>, String> {
     #[cfg(test)]
     if let Ok(stream) = FAKE_CLI.try_with(Clone::clone) {
+        if task.prompt == "never answers" {
+            std::future::pending::<()>().await;
+        }
         let read = crate::agents::runner::drain_async_reader(tokio::io::BufReader::new(stream.as_bytes()), &tx).await;
         return Ok(read.and_then(|r| match r.error_frame {
             Some(_) => Err("agent block: agent run failed: the CLI reported an error".to_string()),
@@ -118,6 +121,22 @@ async fn ask(
         Ok(result) => result.map_err(|e| format!("agent block: agent run failed: {e}")),
         Err(e) => Err(format!("agent block: runner cancelled: {e}")),
     })
+}
+
+/// Notes an agent run as of unknown cost when it is dropped while the CLI runs: the step's time limit, or a stopped
+/// run, kills the CLI before it says what it spent.
+struct Unsaid<'a> {
+    scope: &'a mut ExecutionScope,
+    id: &'a str,
+    answered: bool,
+}
+
+impl Drop for Unsaid<'_> {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.scope.note_failed_spend(self.id, None);
+        }
+    }
 }
 
 pub async fn run(node: &FlowNode, scope: &mut ExecutionScope) -> Result<Value, String> {
@@ -170,7 +189,11 @@ pub async fn run(node: &FlowNode, scope: &mut ExecutionScope) -> Result<Value, S
         }
         said
     });
-    let result = match ask(agent_ref, task, tx).await? {
+    let mut unsaid = Unsaid { scope: &mut *scope, id: &node.id, answered: false };
+    let answer = ask(agent_ref, task, tx).await;
+    unsaid.answered = true;
+    drop(unsaid);
+    let result = match answer? {
         Ok(result) => result,
         Err(e) => {
             scope.note_failed_spend(&node.id, cost.await.unwrap_or_default());

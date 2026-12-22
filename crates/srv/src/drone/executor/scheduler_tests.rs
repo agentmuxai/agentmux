@@ -590,3 +590,22 @@ async fn every_pass_of_a_looped_step_is_in_the_runs_cost() {
     assert_eq!((spent, crate::backend::jobs::drone_cost(&states).cost_usd), (4.0, 4.0));
 }
 
+#[tokio::test]
+async fn a_step_stopped_by_its_time_limit_leaves_the_runs_cost_unknown() {
+    // The first step says what it cost; the second one's CLI never answers.
+    let graph = DroneGraph {
+        nodes: vec![
+            node("ask", json!({ "kind": "agent", "task": "hi" })),
+            node("slow", json!({ "kind": "agent", "task": "never answers", "timeout_seconds": 1 })),
+        ],
+        edges: vec![edge("e1", "ask", "slow", None)],
+    };
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let states: States = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+    let run = execute_costed("r", (&graph, Value::Null, Limits::default(), "d"), &tx, &states);
+    let (ended, spent) = crate::drone::executor::blocks::agent::FAKE_CLI.scope(two_dollars(), run).await;
+    assert!(why(ended).contains("timed out"));
+    let cost = crate::backend::jobs::drone_cost(&*states.lock().await);
+    assert_eq!((spent, cost.cost_usd, cost.cost_known), (2.0, 2.0, false));
+}
+
