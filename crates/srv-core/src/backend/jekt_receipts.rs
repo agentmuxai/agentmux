@@ -55,6 +55,8 @@ struct Sent {
     /// The outbox ended it with no receipt that settled it (`gave up`, or expired): told to its sender, no more attempts. It keeps
     /// `expires`, so its status still reads as it ended; it is only no longer pending.
     ended: bool,
+    /// The sending agent cancelled it (`cancel`): no more attempts. A copy already on its way may still be delivered, and a receipt that says so is kept.
+    cancelled: bool,
 }
 
 /// The latest state of a message, from the receipts that checked.
@@ -115,7 +117,7 @@ pub fn record(msg: &str, hash: &str, from: &str, agent: &str, install: Option<&s
     if l.sent.len() >= MAX_SENT {
         make_room(&mut l.sent, &mut l.kept, now);
     }
-    l.sent.insert(msg.to_string(), Sent { attempts: 1, max_attempts: 1, last_at: now, hop_life_secs: 0, expires: None, resend: false, ended: false, hashes: vec![hash.to_string()], from: from.to_lowercase(), agent: agent.to_lowercase(), install: install.map(str::to_string), at: now });
+    l.sent.insert(msg.to_string(), Sent { attempts: 1, max_attempts: 1, last_at: now, hop_life_secs: 0, expires: None, resend: false, ended: false, cancelled: false, hashes: vec![hash.to_string()], from: from.to_lowercase(), agent: agent.to_lowercase(), install: install.map(str::to_string), at: now });
 }
 
 /// Whether a sent message is still pending in the outbox: kept there (`expires` set), not settled by a final receipt, and not
@@ -296,7 +298,7 @@ pub fn state_of(msg: &str) -> Option<Kept> {
 /// Where a message sent from here stands, as the agent that sent it is told (`Message` with action `receipt`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
-    /// `sent` (no receipt yet), `resending`, `accepted`, `delivered`, `delivered (probably)`, `refused`, `expired` or `gave up`.
+    /// `sent` (no receipt yet), `resending`, `accepted`, `delivered`, `delivered (probably)`, `refused`, `expired`, `gave up` or `cancelled`.
     pub state: &'static str,
     /// The refusal code, with `refused`.
     pub reason: Option<String>,
@@ -324,6 +326,9 @@ fn status_at(from: &str, msg: &str, now: i64) -> Option<Status> {
     let next_at = reliable::next_attempt_at(&entry, chance);
     let phase = |label: &'static str| Status { state: label, reason: None, at: None, to: sent.agent.clone(), attempts: sent.attempts, next_at };
     let Some(k) = kept.filter(|k| k.state.is_terminal()) else {
+        if sent.cancelled {
+            return Some(phase("cancelled"));
+        }
         return Some(match sent.expires {
             Some(_) => match reliable::phase(&entry, now, chance) {
                 reliable::Phase::Resending { .. } => phase("resending"),
@@ -355,7 +360,7 @@ impl Sent {
             hop_life_secs: self.hop_life_secs,
             expires: self.expires.unwrap_or(i64::MAX),
             accepted: kept.is_some_and(|k| k.state == State::Accepted),
-            terminal: kept.is_some_and(|k| k.state.is_terminal()),
+            terminal: self.cancelled || kept.is_some_and(|k| k.state.is_terminal()),
         }
     }
 }
@@ -398,6 +403,9 @@ pub struct Restored {
     /// The outbox ended it with no receipt that settled it: no longer pending (see `Sent::ended`).
     #[serde(default)]
     pub ended: bool,
+    /// The sending agent cancelled it (see `Sent::cancelled`).
+    #[serde(default)]
+    pub cancelled: bool,
 }
 
 /// Put a message the outbox kept back in the ledger, so a receipt that arrives after a restart checks.
@@ -421,6 +429,7 @@ pub fn restore(r: Restored) {
             expires: Some(r.expires),
             resend: r.resend,
             ended: r.ended,
+            cancelled: r.cancelled,
         },
     );
 }
@@ -432,6 +441,22 @@ pub fn note_ended(msg: &str) {
     if let Some(sent) = ledger().sent.get_mut(msg) {
         sent.ended = true;
     }
+}
+
+/// The agent `from` cancels its message `msg` (Jekt 2.1, section 4.1): it is sent no more, and its state reads `cancelled` unless a receipt had
+/// settled it. Only a message in the outbox (kept for resending) is cancelled, and only by the agent that sent it; for any other the state
+/// is returned as it is. A copy already on its way may still be delivered, and a receipt that says so is kept (`status` then reads `delivered`).
+pub fn cancel(from: &str, msg: &str) -> Option<Status> {
+    {
+        let mut guard = ledger();
+        let l = &mut *guard;
+        let sent = l.sent.get_mut(msg).filter(|s| s.from == from.to_lowercase())?;
+        if sent.expires.is_some() && !l.kept.get(msg).is_some_and(|k| k.state.is_terminal()) {
+            sent.cancelled = true;
+            sent.ended = true;
+        }
+    }
+    status(from, msg)
 }
 
 /// The message as the schedule sees it now: its attempts, and what the receipts gave it.
@@ -459,6 +484,7 @@ pub fn to_keep(msg: &str) -> Option<Restored> {
         resend: s.resend,
         kept: l.kept.get(msg).cloned(),
         ended: s.ended,
+        cancelled: s.cancelled,
     })
 }
 
@@ -788,7 +814,7 @@ mod tests {
     }
 
     fn sent_at(at: i64, expires: Option<i64>, ended: bool) -> Sent {
-        Sent { hashes: vec!["h".into()], from: "beeb".into(), agent: "parlo".into(), install: None, at, attempts: 1, max_attempts: 1, last_at: at, hop_life_secs: 0, expires, resend: false, ended }
+        Sent { hashes: vec!["h".into()], from: "beeb".into(), agent: "parlo".into(), install: None, at, attempts: 1, max_attempts: 1, last_at: at, hop_life_secs: 0, expires, resend: false, ended, cancelled: false }
     }
 
     #[test]
