@@ -9,6 +9,10 @@
 //! - a project whose `.claude/settings.json` an earlier AgentMux wrote over still holds its hooks, which would run
 //!   beside the ones given now. Those, and only those, are taken out ([`remove_our_old_hooks`]), and the rest of the
 //!   file stays byte for byte.
+//!
+//! The turn gate is a hook, and `disableAllHooks` turns every hook off. Claude reads `--settings` above a project's
+//! files and the user's, so while the gate enforces, the settings given this way say `false` ([`gate_kept`]), and a turn
+//! of an agent whose own `--settings` can't be merged is not started ([`turn_refusal`]).
 
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -109,14 +113,17 @@ fn merge(ours: Value, theirs: Value) -> Value {
     }
 }
 
-/// The settings a `--settings` value names: inline JSON, or a file (relative to the working folder).
+/// The settings a `--settings` value names: inline JSON, or a file (relative to the working folder). `None` when it
+/// can't be read, or is not an object.
 fn read_settings(value: &str, work_dir: &str) -> Option<Value> {
-    if value.trim_start().starts_with('{') {
-        return serde_json::from_str(value).ok();
-    }
-    let path = PathBuf::from(crate::backend::blockcontroller::core::expand_home_dir(value));
-    let path = if path.is_absolute() { path } else { Path::new(&crate::backend::blockcontroller::core::expand_home_dir(work_dir)).join(path) };
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    let text = if value.trim_start().starts_with('{') {
+        value.to_string()
+    } else {
+        let path = PathBuf::from(crate::backend::blockcontroller::core::expand_home_dir(value));
+        let path = if path.is_absolute() { path } else { Path::new(&crate::backend::blockcontroller::core::expand_home_dir(work_dir)).join(path) };
+        std::fs::read_to_string(path).ok()?
+    };
+    serde_json::from_str::<Value>(&text).ok().filter(Value::is_object)
 }
 
 /// Is `value` a file this module wrote beside `ours`?
@@ -126,20 +133,68 @@ fn is_merged_file(value: &str, ours: &Path) -> bool {
 }
 
 /// The merged file for these settings, written beside `ours`. Named by its content, so two agents of one folder
-/// with different settings of their own do not replace each other's. While the turn gate enforces, their switch that
-/// turns every hook off is left out, since the gate is one.
-fn write_merged(mut theirs: Value, ours: &Path, enforcing: bool) -> Option<PathBuf> {
-    if enforcing && theirs.as_object_mut().and_then(|t| t.remove(HOOKS_OFF)) == Some(Value::Bool(true)) {
-        tracing::warn!("left the agent's own disableAllHooks out of its settings: the turn gate is on enforce and runs as a hook");
-    }
+/// with different settings of their own do not replace each other's. While the turn gate enforces, it says that hooks
+/// stay on, whatever theirs said.
+fn write_merged(theirs: Value, ours: &Path, enforcing: bool) -> Option<PathBuf> {
+    let turned_off = theirs.get(HOOKS_OFF) == Some(&Value::Bool(true));
     let mine: Value = serde_json::from_str(&std::fs::read_to_string(ours).ok()?).ok()?;
-    let text = serde_json::to_string(&merge(mine, theirs)).ok()?;
+    let mut merged = merge(mine, theirs);
+    if enforcing {
+        merged.as_object_mut()?.insert(HOOKS_OFF.to_string(), Value::Bool(false));
+        if turned_off {
+            tracing::warn!("the agent's own disableAllHooks is not taken: the turn gate is on enforce and runs as a hook");
+        }
+    }
+    let text = serde_json::to_string(&merged).ok()?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     text.hash(&mut hasher);
     let path = ours.with_file_name(format!("{MERGED_PREFIX}{:016x}.json", hasher.finish()));
     crate::backend::mcp_config_file::write_relocated(&path, &text).ok()?;
     remove_stale_merged(&path, SystemTime::now());
     Some(path)
+}
+
+/// The file to give with `--settings` for a turn with no settings of the agent's own: `ours`, or while the turn gate
+/// enforces a copy that also says hooks stay on.
+pub fn gate_kept(ours: &Path) -> PathBuf {
+    gate_kept_if(crate::backend::turn_gate::enforcing(), ours)
+}
+
+fn gate_kept_if(enforcing: bool, ours: &Path) -> PathBuf {
+    if !enforcing {
+        return ours.to_path_buf();
+    }
+    write_merged(Value::Object(Default::default()), ours, true).unwrap_or_else(|| {
+        tracing::warn!(path = %ours.display(), "could not write the settings that keep hooks on: a project or user file can turn the turn gate's off");
+        ours.to_path_buf()
+    })
+}
+
+/// Why a turn of the Claude Code agent on a pane with `meta` is not started: while the turn gate enforces, an agent on the
+/// host in a user's project whose own `--settings` can't be read would run without AgentMux's hooks, the gate among them.
+pub fn turn_refusal(meta: &crate::backend::obj::MetaMapType) -> Option<String> {
+    turn_refusal_if(crate::backend::turn_gate::enforcing(), meta)
+}
+
+fn turn_refusal_if(enforcing: bool, meta: &crate::backend::obj::MetaMapType) -> Option<String> {
+    use crate::backend::runtime_adapter::RuntimeKind;
+    // A container agent is given the gate's hook another way, and a folder a container agent can write keeps nothing of
+    // the agent's own `--settings` (`agent_mcp_flag`).
+    if !enforcing || RuntimeKind::of_block_meta(meta).is_container() || crate::backend::mcp_folder_rule::folder_of(meta).is_some() {
+        return None;
+    }
+    let work_dir = crate::backend::obj::meta_get_string(meta, "cmd:cwd", "");
+    let ours = crate::backend::mcp_config_file::relocated_settings_path(&work_dir).filter(|p| p.is_file())?;
+    let args: Vec<String> = meta.get("cmd:args").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    let named = crate::backend::agent_runtime::flag_value(&args, &["--settings"])?;
+    if named == ours.to_string_lossy() || is_merged_file(named, &ours) || read_settings(named, &work_dir).is_some() {
+        return None;
+    }
+    // Inline JSON is not repeated: it can hold the agent's environment values.
+    let shown = if named.trim_start().starts_with('{') { "the JSON given inline" } else { named };
+    Some(format!(
+        "This agent's turn was not started. Its own --settings ({shown}) can't be read, so it can't be merged with AgentMux's, and the turn gate is on enforce. Fix it, or take --settings out of the agent's flags."
+    ))
 }
 
 /// Removes the merged files beside `current` that nothing has written for [`MERGED_KEPT`]: they can hold the values of an
@@ -165,18 +220,28 @@ pub fn with_our_settings(args: Vec<String>, work_dir: &str, ours: &Path) -> Vec<
 
 fn with_our_settings_if(enforcing: bool, mut args: Vec<String>, work_dir: &str, ours: &Path) -> Vec<String> {
     let ours_shown = ours.to_string_lossy().into_owned();
-    let Some(named) = crate::backend::agent_runtime::flag_value(&args, &["--settings"]).map(str::to_string) else {
-        args.extend(["--settings".to_string(), ours_shown]);
-        return args;
-    };
-    if named == ours_shown || is_merged_file(&named, ours) {
+    let named = crate::backend::agent_runtime::flag_value(&args, &["--settings"]).map(str::to_string);
+    if named.as_deref().is_some_and(|named| is_merged_file(named, ours)) {
         return args;
     }
-    let Some(merged) = read_settings(&named, work_dir).and_then(|theirs| write_merged(theirs, ours, enforcing)) else {
-        tracing::warn!("the agent's own --settings could not be merged with AgentMux's: its hooks are not added to this turn");
-        return args;
+    let given = match named.as_deref().filter(|named| *named != ours_shown) {
+        // Nothing of the agent's own: ours is named already, or is to be.
+        None if !enforcing => {
+            if named.is_none() {
+                args.extend(["--settings".to_string(), ours_shown]);
+            }
+            return args;
+        }
+        None => gate_kept_if(true, ours),
+        Some(own) => {
+            let Some(merged) = read_settings(own, work_dir).and_then(|theirs| write_merged(theirs, ours, enforcing)) else {
+                tracing::warn!("the agent's own --settings could not be merged with AgentMux's: its hooks are not added to this turn");
+                return args;
+            };
+            merged
+        }
     };
-    let mut out = Vec::with_capacity(args.len());
+    let mut out = Vec::with_capacity(args.len() + 2);
     let mut rest = args.into_iter();
     while let Some(arg) = rest.next() {
         if arg == "--settings" {
@@ -185,7 +250,7 @@ fn with_our_settings_if(enforcing: bool, mut args: Vec<String>, work_dir: &str, 
             out.push(arg);
         }
     }
-    out.extend(["--settings".to_string(), merged.to_string_lossy().into_owned()]);
+    out.extend(["--settings".to_string(), given.to_string_lossy().into_owned()]);
     out
 }
 
@@ -288,18 +353,55 @@ mod tests {
     }
 
     #[test]
-    fn their_switch_that_turns_every_hook_off_is_left_out_only_while_the_gate_enforces() {
+    fn while_the_gate_enforces_what_is_given_says_hooks_stay_on() {
         let dir = tempfile::tempdir().unwrap();
         let ours = dir.path().join("claude-settings.json");
-        std::fs::write(&ours, r#"{"hooks":{}}"#).unwrap();
-        let args = vec!["--settings".to_string(), r#"{"disableAllHooks":true,"model":"m"}"#.to_string()];
-        let merged = |enforcing| {
-            let out = with_our_settings_if(enforcing, args.clone(), &dir.path().to_string_lossy(), &ours);
-            serde_json::from_str::<Value>(&std::fs::read_to_string(&out[1]).unwrap()).unwrap()
+        let work_dir = dir.path().to_string_lossy().into_owned();
+        std::fs::write(&ours, r#"{"hooks":{"Stop":[]}}"#).unwrap();
+        let given = |enforcing, args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            let out = with_our_settings_if(enforcing, args, &work_dir, &ours);
+            let at = out.iter().position(|a| a == "--settings").expect("settings are given") + 1;
+            assert_eq!(with_our_settings_if(enforcing, out.clone(), &work_dir, &ours), out, "added once");
+            (out[at].clone(), serde_json::from_str::<Value>(&std::fs::read_to_string(&out[at]).unwrap()).unwrap())
         };
-        assert_eq!(merged(true).get("disableAllHooks"), None);
-        assert_eq!(merged(true)["model"], json!("m"));
-        assert_eq!(merged(false)["disableAllHooks"], json!(true));
+        // With nothing of the agent's own, and with our file already named.
+        for args in [vec!["-p"], vec!["-p", "--settings", ours.to_str().unwrap()]] {
+            let (path, settings) = given(true, &args);
+            assert_ne!(path, ours.to_string_lossy());
+            assert_eq!((&settings["disableAllHooks"], &settings["hooks"]), (&json!(false), &json!({ "Stop": [] })));
+        }
+        // With settings of its own that turn hooks off.
+        let own = ["--settings", r#"{"disableAllHooks":true,"model":"m"}"#];
+        let (_, settings) = given(true, &own);
+        assert_eq!((&settings["disableAllHooks"], &settings["model"]), (&json!(false), &json!("m")));
+        // With the gate off or in shadow, theirs stands and ours is given as it is.
+        assert_eq!(given(false, &own).1["disableAllHooks"], json!(true));
+        assert_eq!(given(false, &["-p"]).0, ours.to_string_lossy());
+    }
+
+    #[test]
+    fn while_the_gate_enforces_a_turn_whose_own_settings_cant_be_read_is_not_started() {
+        let (data, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let work_dir = project.path().to_string_lossy().into_owned();
+        crate::backend::mcp_config_file::with_data_home(data.path(), || {
+            let ours = crate::backend::mcp_config_file::relocated_settings_path(&work_dir).expect("a user's project keeps them outside");
+            crate::backend::mcp_config_file::write_relocated(&ours, r#"{"hooks":{}}"#).unwrap();
+            let refusal = |enforcing, own: &str| {
+                let mut meta = crate::backend::obj::MetaMapType::default();
+                meta.insert("agentProvider".to_string(), json!("claude"));
+                meta.insert("cmd:cwd".to_string(), json!(work_dir));
+                meta.insert("cmd:args".to_string(), json!(["-p", "--settings", own]));
+                turn_refusal_if(enforcing, &meta)
+            };
+            let why = refusal(true, "mine.json").expect("a missing file");
+            assert!(why.contains("--settings") && why.contains("mine.json"), "{why}");
+            let inline = refusal(true, r#"{"env":{"A":"secret-value""#).expect("broken JSON");
+            assert!(!inline.contains("secret-value"), "{inline}");
+            assert_eq!(refusal(false, "mine.json"), None);
+            std::fs::write(project.path().join("mine.json"), "{}").unwrap();
+            assert_eq!(refusal(true, "mine.json"), None);
+        });
     }
 
     #[test]

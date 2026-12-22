@@ -48,9 +48,11 @@ impl Node {
     }
 }
 
-/// `text` as places, or `None` when it is not JSON.
+/// `text` as places, or `None` when it is not JSON, or is nested deeper than `serde_json` reads into a value (128).
 pub(crate) fn read(text: &str) -> Option<Node> {
-    serde_json::from_str::<serde::de::IgnoredAny>(text).ok()?;
+    // Read as a value first: that stops at a fixed depth, which keeps `value`'s recursion off the end of the stack.
+    // (Skipping over the text, as `IgnoredAny` does, has no such limit.)
+    serde_json::from_str::<serde_json::Value>(text).ok()?;
     Some(value(text, &mut 0))
 }
 
@@ -98,8 +100,7 @@ fn string(text: &str, at: &mut usize) -> String {
     serde_json::from_str(&text[from..*at]).unwrap_or_default()
 }
 
-/// The value at `at`. The text has already been read as JSON, so its shape is not checked again (nor its depth, which
-/// that reading bounds).
+/// The value at `at`. `read` has read the text as JSON, so neither its shape nor its depth is checked again.
 fn value(text: &str, at: &mut usize) -> Node {
     let bytes = text.as_bytes();
     skip_space(bytes, at);
@@ -139,4 +140,17 @@ fn value(text: &str, at: &mut usize) -> Node {
     }
     node.end = *at;
     node
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_text_nested_past_any_stack_is_refused_not_walked() {
+        let deep = |n: usize| "[".repeat(n) + &"]".repeat(n);
+        assert!(read(&deep(100_000)).is_none());
+        assert!(read(&format!("{{\"a\":{}}}", deep(100_000))).is_none());
+        assert!(read(&deep(100)).is_some());
+    }
 }

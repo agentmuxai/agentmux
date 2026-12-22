@@ -97,7 +97,9 @@ fn with_nothing_of_the_folder(args: Vec<String>, work_dir: &str) -> Vec<String> 
     let config = crate::backend::mcp_config_file::host_config_path(work_dir);
     let dir = own::dir_of(work_dir);
     let given = |path: std::path::PathBuf, there: bool| there.then(|| path.to_string_lossy().into_owned());
-    let settings = dir.as_deref().and_then(|d| given(own::settings_path(d), own::settings_path(d).is_file()));
+    // While the turn gate enforces, what is given also says hooks stay on: the user's own settings load there too.
+    let kept = |path: std::path::PathBuf| crate::backend::claude_project_settings::gate_kept(&path).to_string_lossy().into_owned();
+    let settings = dir.as_deref().map(own::settings_path).filter(|path| path.is_file()).map(kept);
     let instructions = dir.as_deref().and_then(|d| given(own::instructions_dir(d), own::instructions_path(d).is_file()));
     let plugin = dir.as_deref().and_then(|d| given(own::plugin_dir(d), own::plugin_dir(d).join(".claude-plugin").join("plugin.json").is_file()));
     let is_ours = |value: &str| [&instructions, &plugin].into_iter().flatten().any(|path| path == value);
