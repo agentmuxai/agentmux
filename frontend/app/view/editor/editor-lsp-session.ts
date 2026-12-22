@@ -26,6 +26,7 @@ export class LspSession {
     private changeDebounce: ReturnType<typeof setTimeout> | null = null;
     private lastFilePath = "";
     private lastLanguage = "";
+    private turn = 0;
     private readonly state = createSignal<LspState | null>(null);
     readonly lspState: Accessor<LspState | null> = this.state[0];
 
@@ -36,6 +37,7 @@ export class LspSession {
     ) {}
 
     async teardown(): Promise<void> {
+        this.turn++;
         if (this.stopReconnect) {
             this.stopReconnect();
             this.stopReconnect = null;
@@ -95,9 +97,12 @@ export class LspSession {
             return;
         }
 
+        const gone = this.teardown();
+        const turn = this.turn;
+        await gone;
+        if (this.turn !== turn) return;
         this.lastFilePath = filePath;
         this.lastLanguage = language;
-        await this.teardown();
 
         const client = new LspClient(language, filePath);
         this.client = client;
@@ -128,11 +133,14 @@ export class LspSession {
     private async restartAfterReconnect(): Promise<void> {
         const state = this.client?.getState().kind;
         if (state !== "ready" && state !== "initializing") return;
+        const gone = this.teardown();
+        const turn = this.turn;
+        await gone;
+        if (this.turn !== turn) return;
         const filePath = this.model.filePathAtom() || this.lastFilePath;
         const language = this.model.languageAtom() || this.lastLanguage;
         if (!filePath || !language) return;
         const content = this.cm.view?.state.doc.toString() ?? this.model.contentAtom();
-        await this.teardown();
         await this.startIfSupported(filePath, language, content);
     }
 
