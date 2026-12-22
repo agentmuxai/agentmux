@@ -459,6 +459,27 @@ async fn srv_get_json_says_when_agentmux_cannot_be_reached() {
     assert!(err.contains("can't reach AgentMux"), "{err}");
 }
 
+/// A browser call srv bounds itself waits longer than srv does, past the client's shared limit, so srv's words arrive.
+#[tokio::test]
+async fn a_call_that_outlasts_srv_hears_why_it_refused() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 1024];
+        let _ = conn.read(&mut buf).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let body = "the pane was not drawn";
+        let response = format!("HTTP/1.1 409 Conflict\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        conn.write_all(response.as_bytes()).unwrap();
+    });
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_millis(50)).build().unwrap();
+    let resp = outlasting(client.post(&url), std::time::Duration::from_millis(500)).send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::CONFLICT);
+    assert_eq!(resp.text().await.unwrap(), "the pane was not drawn");
+}
+
 #[test]
 fn a_missing_key_tells_the_agent_to_ask_not_to_search() {
     let msg = require_agent_env("http://127.0.0.1:1", "", "blk").unwrap_err().to_string();
