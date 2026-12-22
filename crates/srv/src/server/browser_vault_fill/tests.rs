@@ -934,7 +934,7 @@ async fn always_is_this_agents_own_on_this_site_and_a_new_site_or_another_agent_
     let shown = ask.await.unwrap();
     assert!(shown.offer_always && shown.agent_grant, "the card says Accept always for <agent>");
     let store = &s.state.identity_store;
-    assert!(agent_grants::held(store, &s.entry, &uid, agent_grants::FILL, "https://mail.example"), "kept under the agent's uid and the site");
+    assert!(agent_grants::held(store, &s.entry, (&s.auth.agent_id, &uid), agent_grants::FILL, "https://mail.example"), "kept under the agent's uid and the site");
     assert!(!store.vault_grant_check(&s.entry, "https://mail.example").unwrap(), "not a grant any agent may use");
     let log = activity_text(&s);
     assert!(log.contains("let an agent fill it without asking"), "the grant is in the history: {log}");
