@@ -23,6 +23,7 @@ use super::sync_capture_kinds as kinds;
 use super::sync_links;
 use super::sync_record::{stays_here, EntryBody, Profiles};
 use super::sync_store::links_of;
+use super::tidy;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
 use super::sync_merge::{Decision, Side};
@@ -277,6 +278,20 @@ fn seen_of(conn: &Connection, entry_id: &str) -> rusqlite::Result<Option<Seen>> 
     .optional()
 }
 
+/// Forgets what was written of the entries the cleanup of the archive removed here: it is this machine's, as the archive
+/// was, so their records and grants are not ended. The cleanup forgets them as it removes them; this is for the ones
+/// removed before it did, told by their history. An entry whose newest such line is a Delete is not one of them.
+fn forget_cleaned_up(conn: &Connection) -> Result<(), String> {
+    for table in ["db_sync_vault_seen", "db_sync_vault_grants_seen"] {
+        let sql = format!(
+            "DELETE FROM {table} WHERE NOT EXISTS (SELECT 1 FROM db_vault_entries e WHERE e.id = {table}.entry_id) AND \
+             (SELECT a.action FROM db_vault_activity a WHERE a.entry_id = {table}.entry_id AND a.action IN (?1, ?2) ORDER BY a.seq DESC LIMIT 1) = ?1"
+        );
+        conn.execute(&sql, params![tidy::REMOVED, tidy::DELETED]).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /// Ends a record, if it is live.
 pub(super) fn tombstone(conn: &Connection, signer: &mut Signer, collection: &str, record: &str, now_ms: i64) -> Result<bool, String> {
     match log::current(conn, collection, record).map_err(|e| e.to_string())? {
@@ -354,6 +369,7 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
     let now_here: std::collections::HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
     let mut out = Captured::default();
     log::ensure_collection(&conn, &collection, KIND, now_ms).map_err(|e| e.to_string())?;
+    forget_cleaned_up(conn)?;
     // Records that an entry has left for another machine's: ended once.
     let mut ended = conn.prepare("SELECT record FROM db_sync_vault_ended WHERE vault = ?1").map_err(|e| e.to_string())?;
     let ended: Vec<String> = ended.query_map(params![collection], |r| r.get(0)).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
