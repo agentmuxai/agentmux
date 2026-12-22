@@ -605,6 +605,8 @@ async fn admit(
     // What the sending agent asked of the message (kind, reply, times) is settled, and refused when the Jekt v2 draft does not allow it.
     if let Some(refused) = super::jekt_terms::settle_terms(auth_via, req) { return Err(refused); }
     // The person's words it quotes and the chain it acts on reach a receiver on this machine, as they reach one on another.
+    // Both sign the receiver's name: an agent here is named by its id first.
+    super::jekt_terms::address_by_id(&state.mstore, state.reactive_handler.has_live_name(&req.target_agent), auth_via, req);
     if let Some(refused) = super::jekt_terms::attach_attested(&state.mstore, caller_uid, auth_via, req) { return Err(refused); }
     // An agent that needs the person (`turn_gate`) may reach its lead, the front door and whoever messaged it; the rest waits for the person.
     if let Some(held) = super::turn_gate_layer::hold_send(state, caller_uid, req) { return Err(held); }
