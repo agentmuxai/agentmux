@@ -176,6 +176,8 @@ fn write_file(wd: &crate::backend::workdir_fs::Workdir, base_path: &Path, canoni
         if let Some(path) = crate::backend::mcp_config_file::relocated_settings_path(&base_path.to_string_lossy()) {
             crate::backend::mcp_config_file::write_relocated(&path, &file.content)
                 .map_err(|e| format!("failed to write the agent's Claude settings: {e}"))?;
+            // Hooks an earlier AgentMux wrote into the project's file would run beside these.
+            crate::backend::claude_project_settings::remove_our_old_hooks(wd);
             tracing::debug!(path = %path.display(), "wrote config file (relocated, owner-only)");
             return Ok(());
         }
