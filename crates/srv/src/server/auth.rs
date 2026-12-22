@@ -169,7 +169,7 @@ fn request_external_host(req: &Request<Body>) -> Option<AuthHost> {
     super::external_host::host().map(AuthHost::Registered)
 }
 
-fn request_mode(req: &Request<Body>) -> super::dispatch_guard::Mode {
+pub(super) fn request_mode(req: &Request<Body>) -> super::dispatch_guard::Mode {
     #[cfg(test)]
     if let Some(mode) = req.extensions().get::<super::dispatch_guard::Mode>() {
         return *mode;

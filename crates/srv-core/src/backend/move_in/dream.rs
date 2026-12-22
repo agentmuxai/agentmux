@@ -678,6 +678,7 @@ mod tests {
             version: 1,
             plan_id: "p1".into(),
             updated_ms: 1,
+            privacy: Default::default(),
             domains: vec![Domain {
                 id: "d-1".into(),
                 name: "Site".into(),

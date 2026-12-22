@@ -349,6 +349,11 @@ pub(crate) async fn handle_domains(_state: State<AppState>, Json(body): Json<Dom
 
 /// One edit to the map: rename, mark private or skipped, merge, move a session, split or add.
 pub(crate) async fn handle_domains_edit(_state: State<AppState>, Json(body): Json<DomainsEditBody>) -> Response {
+    edit_domains(body, crate::backend::move_in::privacy::Editor::Person).await
+}
+
+/// One edit of the map: the person's, from the panel, or an agent's, from its `plan` action.
+pub(crate) async fn edit_domains(body: DomainsEditBody, editor: crate::backend::move_in::privacy::Editor) -> Response {
     let data_dir = get_mux_data_dir();
     let Some(edit) = body.edit else {
         return fail(StatusCode::BAD_REQUEST, "an edit is needed");
@@ -367,7 +372,7 @@ pub(crate) async fn handle_domains_edit(_state: State<AppState>, Json(body): Jso
             return Err("that is not a plan id this build wrote".to_string());
         }
         let mut state = plan::read_domains(&data_dir, &plan_id)?.ok_or("build the map first")?;
-        domains::apply(&mut state, &edit).map_err(|e| format!("that change could not be applied: {e}"))?;
+        crate::backend::move_in::privacy::apply_as(&mut state, &edit, editor).map_err(|e| format!("that change could not be applied: {e}"))?;
         state.updated_ms = agentmux_common::time::now_ms();
         plan::write_domains(&data_dir, &state).map_err(|e| format!("the map could not be written: {e}"))?;
         Ok(json!({ "ok": true, "planId": plan_id, "domains": state }))
