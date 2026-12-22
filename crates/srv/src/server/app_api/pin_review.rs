@@ -51,6 +51,9 @@ pub(crate) struct Held {
     /// The pinned key's fingerprint or install label, and the refused one, as shown.
     pub from: String,
     pub to: String,
+    /// The same, whole: what the end of the countdown compares.
+    pub from_full: String,
+    pub to_full: String,
     pub asker_slug: String,
 }
 
@@ -117,13 +120,28 @@ fn take(id: &str) -> Option<Held> {
     Some(t.held.remove(at).1)
 }
 
+fn forget_key(key: &Key) {
+    table().keys.retain(|(k, _)| k != key);
+}
+
 /// Where this agent's request for this change stands, if it has one that is not forgotten: what the agent's call is answered with.
+/// A request that ended (made, stopped or expired) is told once, and the same call after that files afresh; a no is told again
+/// for `DECLINED_FOR_MS`.
 pub(crate) fn status(key: &Key, now_ms: i64) -> Option<Value> {
     let id = table().keys.iter().find(|(k, _)| k == key).map(|(_, id)| id.clone())?;
     let Some(r) = requests::registry().get(&id) else {
-        table().keys.retain(|(k, _)| k != key);
+        forget_key(key);
         return None;
     };
+    let declined_until = r.ended_ms.unwrap_or(now_ms) + DECLINED_FOR_MS;
+    match r.status {
+        Status::Done | Status::Failed | Status::Expired => forget_key(key),
+        Status::Denied | Status::Vetoed if now_ms >= declined_until => {
+            forget_key(key);
+            return None;
+        }
+        _ => {}
+    }
     let by = r.decided_by.as_deref().map_or("no super agent reviewed it".to_string(), |a| format!("approved by {a}"));
     Some(match r.status {
         Status::Asked => json!({ "status": "in_review", "request_id": id, "note": "the super agent has it; ask again with the same arguments to see where it stands" }),
@@ -134,13 +152,13 @@ pub(crate) fn status(key: &Key, now_ms: i64) -> Option<Value> {
         Status::Done => json!({ "status": "allowed", "request_id": id, "note": "the pin was changed" }),
         Status::Failed => json!({ "status": "refused", "request_id": id, "reason": window::status(&id).and_then(|w| w.error).unwrap_or_else(|| "it could not be done".to_string()) }),
         Status::Denied | Status::Vetoed => {
-            let retry = ((r.ended_ms.unwrap_or(now_ms) + DECLINED_FOR_MS - now_ms).max(0) + 999) / 1000;
+            let retry = ((declined_until - now_ms).max(0) + 999) / 1000;
             let why = if r.status == Status::Vetoed { "the person stopped it".to_string() } else { r.deny_reason.clone() };
             json!({ "status": "declined", "request_id": id, "reason": why, "retry_after_seconds": retry, "note": "it is not asked again for a while" })
         }
         Status::Expired => json!({ "status": "expired", "request_id": id, "note": "nobody reviewed it in time; ask again if the change is still needed" }),
         Status::Cancelled => {
-            table().keys.retain(|(k, _)| k != key);
+            forget_key(key);
             return None;
         }
     })
@@ -154,24 +172,51 @@ pub(crate) fn open_for(kind: &str, agent: &str, channel: &str) -> Option<String>
     })
 }
 
+/// One pin log line for a change that was refused, at filing or when the countdown ended: who asked, which pin, from what to
+/// what, and why.
+pub(crate) fn note_refused(held: &Held, why: &str, when: &str, approved_by: Option<&str>) {
+    let entry = json!({
+        "action": "refused",
+        "change": held.change,
+        "kind": held.kind,
+        "agent": held.agent_id,
+        "channel": (!held.channel.is_empty()).then_some(&held.channel),
+        "from": held.from,
+        "to": (!held.to.is_empty()).then_some(&held.to),
+        "by": held.asker_slug,
+        "approved_by": approved_by,
+        "when": when,
+        "why": why,
+    });
+    crate::server::reactive::lan_continuity::audit(&entry);
+}
+
 /// The countdown ended unvetoed: makes the change, as the agent that asked, if it is still exactly what was shown.
 pub(crate) async fn run_after_countdown(state: AppState, request: Request) -> Result<(), String> {
     let held = take(&request.id).ok_or("the request this was filed for is no longer known; ask again with Agents ask_pin_change")?;
+    let done = apply(&state, &held, &request);
+    if let Err(why) = &done {
+        note_refused(&held, why, "countdown_ended", request.decided_by.as_deref());
+    }
+    done
+}
+
+fn apply(state: &AppState, held: &Held, request: &Request) -> Result<(), String> {
     let how = how_of(&held.change);
     let expect = if how == Change::Adopt { held.to.clone() } else { held.from.clone() };
-    let shown = describe(&state, &held.kind, Some(&expect), how, &held.agent_id, &held.channel)
+    let shown = describe(state, &held.kind, Some(&expect), how, &held.agent_id, &held.channel)
         .map_err(|r| format!("the pin or what was refused for {} is not what was shown ({}), so nothing was changed; ask again", held.agent_id, r.message))?;
-    if shown.from != held.from || (how == Change::Adopt && shown.to != held.to) {
+    if shown.from_full != held.from_full || shown.to_full != held.to_full {
         return Err(format!("the pin for {} is not the one that was shown, so nothing was changed; ask again", held.agent_id));
     }
-    let refused = super::pin_checks::refuse_retired(&state, &held.kind, &held.agent_id, how)
+    let refused = super::pin_checks::refuse_retired(state, &held.kind, &held.agent_id, how)
         .or_else(|| super::pin_checks::refuse_reason(&held.kind, &held.agent_id, &held.channel, how, agentmux_common::time::now_secs()));
     if let Some(why) = refused {
         return Err(format!("stopped when the countdown ended: {why}"));
     }
     let req = CommandPinsChangeData { kind: held.kind.clone(), agent_id: held.agent_id.clone(), channel: (!held.channel.is_empty()).then(|| held.channel.clone()), expect: (how == Change::Adopt).then(|| held.to.clone()) };
     let review = Review { asker: &held.asker_slug, approver: request.decided_by.as_deref(), request_id: &request.id };
-    change(&state, &req, how, Some(&review))
+    change(state, &req, how, Some(&review))
 }
 
 /// A pin just changed, whichever way: ends the requests still open for it (the person moved it in the window, say), so none runs a

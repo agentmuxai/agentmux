@@ -108,7 +108,7 @@ async fn an_ask_is_filed_for_review_from_srvs_own_record_and_nothing_moves() {
     assert_eq!(first["status"], "in_review", "{first}");
     let r = filed(&first);
     assert_eq!((r.op.as_str(), r.status), ("sender_key_repin", Status::Asked));
-    let want = [("agent", "pinrev-a".to_string()), ("pin", "lan".to_string()), ("from", fingerprint("key-a")), ("to", fingerprint("key-b"))];
+    let want = [("agent", "pinrev-a".to_string()), ("pin", "lan".to_string()), ("from", fingerprint("key-a")), ("to", fingerprint("key-b")), ("host", "did not confirm it".to_string())];
     assert_eq!(r.facts, want.into_iter().map(|(k, v)| (k.to_string(), v)).collect(), "only srv's own record is a fact");
     assert_eq!(r.reason, "charlie now runs the stable install", "the agent's own words are only the reason");
     assert_eq!(pinned(&state, "pinrev-a").as_deref(), Some("key-a"), "filing moves nothing");
@@ -228,6 +228,11 @@ async fn what_is_checked_again_at_the_end_of_the_countdown_stops_a_change_that_n
     let told = ask(&state, &fenn(), &move_req("pinrev-g", "key-b"), now()).await.unwrap();
     assert_eq!(told["status"], "refused", "the asker is told: {told}");
     assert!(told["reason"].as_str().unwrap().contains("stopped when the countdown ended"), "{told}");
+    // Told once: the same call after that files afresh, now that the host stands behind the new key.
+    lan_refusals::set_host_says("pinrev-g", "key-b", HostSays::HoldsRefusedKey);
+    let again = ask(&state, &fenn(), &move_req("pinrev-g", "key-b"), now()).await.unwrap();
+    assert_eq!(again["status"], "in_review", "{again}");
+    assert_ne!(again["request_id"].as_str(), Some(id.as_str()));
 
     // The pin moves another way meanwhile: the request is not about the pin that is held now.
     seed(&state, "pinrev-h", "key-a", "key-b");
@@ -249,7 +254,7 @@ async fn forgetting_takes_the_same_path_and_a_forget_the_pin_no_longer_matches_i
     let first = ask(&state, &fenn(), &forget_req("pinrev-i", "key-a"), now()).await.unwrap();
     let r = filed(&first);
     assert_eq!(r.op, "sender_pin_forget");
-    assert_eq!(r.facts.keys().map(String::as_str).collect::<Vec<_>>(), ["agent", "from", "pin"]);
+    assert_eq!(r.facts.keys().map(String::as_str).collect::<Vec<_>>(), ["agent", "from", "host", "pin"]);
     assert_eq!(pinned(&state, "pinrev-i").as_deref(), Some("key-a"), "asking forgets nothing");
     let id = r.id.clone();
     approve_and_count_down(&state, &id, 30);
@@ -258,6 +263,23 @@ async fn forgetting_takes_the_same_path_and_a_forget_the_pin_no_longer_matches_i
     assert_eq!(pinned(&state, "pinrev-i-other").as_deref(), Some("key-x"));
     let entry = logged("pinrev-i", "forget");
     assert_eq!((entry["by"].as_str(), entry["approved_by"].as_str(), entry["countdown"].as_str()), (Some("fenn"), Some("boss"), Some("ended")));
+    // That it was made is told once; the same call after that is about the pin as it is now.
+    assert_eq!(ask(&state, &fenn(), &forget_req("pinrev-i", "key-a"), now()).await.unwrap()["status"], "allowed");
+    let after = ask(&state, &fenn(), &forget_req("pinrev-i", "key-a"), now()).await.unwrap_err();
+    assert!(after.message.contains("no lan pin"), "{}", after.message);
+}
+
+#[tokio::test]
+async fn a_no_is_answered_again_for_a_while_and_then_the_same_call_files_afresh() {
+    let state = crate::server::tests::test_state();
+    seed(&state, "pinrev-s", "key-a", "key-b");
+    let first = ask(&state, &fenn(), &move_req("pinrev-s", "key-b"), now()).await.unwrap();
+    requests::registry().deny(first["request_id"].as_str().unwrap(), "boss", "not now", now()).unwrap();
+    let soon = ask(&state, &fenn(), &move_req("pinrev-s", "key-b"), now() + 60_000).await.unwrap();
+    assert_eq!((soon["status"].as_str(), soon["reason"].as_str()), (Some("declined"), Some("not now")));
+    let later = ask(&state, &fenn(), &move_req("pinrev-s", "key-b"), now() + 11 * 60_000).await.unwrap();
+    assert_eq!(later["status"], "in_review", "{later}");
+    assert_ne!(later["request_id"], first["request_id"]);
 }
 
 #[tokio::test]
@@ -317,6 +339,77 @@ async fn a_request_that_does_not_fit_what_srv_holds_is_refused_before_anything_i
     assert!(requests::registry().open_matching("sender_key_repin", "agent", "pinrev-l").is_empty(), "none of them was filed");
 }
 
+#[tokio::test]
+async fn a_forget_is_refused_when_the_host_still_holds_the_pinned_key_or_two_installs_speak() {
+    let state = crate::server::tests::test_state();
+    seed(&state, "pinrev-m", "key-a", "key-b");
+    lan_refusals::set_host_says("pinrev-m", "key-b", HostSays::HoldsPinnedKey);
+    let answer = ask(&state, &fenn(), &forget_req("pinrev-m", "key-a"), now()).await.unwrap();
+    assert_eq!(answer["status"], "refused", "{answer}");
+    assert!(answer["reason"].as_str().unwrap().contains("nothing to forget"), "{answer}");
+
+    seed(&state, "pinrev-n", "key-a", "key-b");
+    crate::backend::pin_seen::note("lan", "pinrev-n", "");
+    let answer = ask(&state, &fenn(), &forget_req("pinrev-n", "key-a"), now()).await.unwrap();
+    assert_eq!(answer["status"], "refused", "{answer}");
+    assert!(answer["reason"].as_str().unwrap().contains("quiet for 10 minutes"), "{answer}");
+
+    for name in ["pinrev-m", "pinrev-n"] {
+        assert!(requests::registry().open_matching("sender_pin_forget", "agent", name).is_empty(), "nobody is asked");
+        assert_eq!(pinned(&state, name).as_deref(), Some("key-a"));
+        let entry = logged(name, "refused");
+        assert_eq!((entry["by"].as_str(), entry["change"].as_str(), entry["when"].as_str(), entry["from"].as_str()), (Some("fenn"), Some("forget"), Some("filing"), Some(fingerprint("key-a").as_str())));
+    }
+}
+
+#[tokio::test]
+async fn a_forget_that_goes_to_review_is_shown_what_else_spoke_for_the_name() {
+    let state = crate::server::tests::test_state();
+    seed(&state, "pinrev-o", "key-a", "key-b");
+    lan_refusals::set_host_says("pinrev-o", "key-b", HostSays::HoldsOtherKey);
+    let first = ask(&state, &fenn(), &forget_req("pinrev-o", "key-a"), now()).await.unwrap();
+    assert_eq!(first["status"], "in_review", "{first}");
+    let shown = describe(&state, "lan", Some(&fingerprint("key-a")), Change::Forget, "pinrev-o", "").ok().expect("the pin as filed");
+    let text = super::super::pin_checks::evidence("lan", "pinrev-o", "", Change::Forget, &shown, agentmux_common::time::now_secs());
+    for part in [format!("refused for the name: {}", fingerprint("key-b")), "shown 1 times".into(), "what the name's host says: ".into(), "forgetting lets the next key shown for the name be accepted".into()] {
+        assert!(text.contains(&part), "{part}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn the_countdown_is_longer_and_says_so_when_the_names_computer_did_not_confirm_it() {
+    let state = crate::server::tests::test_state();
+    let spec = crate::backend::sensitive_ops::spec("sender_key_repin").unwrap();
+    seed(&state, "pinrev-p", "key-a", "key-b");
+    let silent = filed(&ask(&state, &fenn(), &move_req("pinrev-p", "key-b"), now()).await.unwrap());
+    assert_eq!((spec.window_secs_for(&silent.facts), spec.fallback_window_secs_for(&silent.facts)), (60, 120));
+    assert!(silent.summary.ends_with("; the name's computer did not confirm it"), "{}", silent.summary);
+    // The host answering afterwards joins the open request: one change, one countdown.
+    lan_refusals::set_host_says("pinrev-p", "key-b", HostSays::HoldsRefusedKey);
+    let joined = ask(&state, &asker("korp"), &move_req("pinrev-p", "key-b"), now()).await.unwrap();
+    assert_eq!(joined["request_id"].as_str(), Some(silent.id.as_str()));
+
+    seed(&state, "pinrev-q", "key-a", "key-b");
+    lan_refusals::set_host_says("pinrev-q", "key-b", HostSays::HoldsRefusedKey);
+    let answered = filed(&ask(&state, &fenn(), &move_req("pinrev-q", "key-b"), now()).await.unwrap());
+    assert_eq!((spec.window_secs_for(&answered.facts), spec.fallback_window_secs_for(&answered.facts)), (30, 60));
+    assert!(!answered.summary.contains("confirm") && !answered.summary.contains("host"), "{}", answered.summary);
+}
+
+#[tokio::test]
+async fn a_change_stopped_when_the_countdown_ends_is_written_to_the_pin_log() {
+    let state = crate::server::tests::test_state();
+    seed(&state, "pinrev-r", "key-a", "key-b");
+    let id = ask(&state, &fenn(), &move_req("pinrev-r", "key-b"), now()).await.unwrap()["request_id"].as_str().unwrap().to_string();
+    approve_and_count_down(&state, &id, 300);
+    lan_refusals::set_host_says("pinrev-r", "key-b", HostSays::HoldsOtherKey);
+    assert_eq!(ended(&id).await, "failed");
+    let entry = logged("pinrev-r", "refused");
+    assert_eq!((entry["by"].as_str(), entry["approved_by"].as_str(), entry["when"].as_str()), (Some("fenn"), Some("boss"), Some("countdown_ended")));
+    assert_eq!((entry["from"].as_str(), entry["to"].as_str()), (Some(fingerprint("key-a").as_str()), Some(fingerprint("key-b").as_str())));
+    assert!(entry["why"].as_str().unwrap().contains("stopped when the countdown ended"), "{entry}");
+}
+
 #[test]
 fn a_reason_is_one_line_of_plain_text() {
     assert_eq!(clean_reason("charlie\nnow runs\t the   stable install\u{7}").unwrap(), "charlie now runs the stable install");
@@ -324,7 +417,7 @@ fn a_reason_is_one_line_of_plain_text() {
 
 #[test]
 fn the_two_operations_are_reviewed_thirty_second_countdowns_and_the_super_agent_is_shown_srvs_evidence_in_one_line() {
-    for (op, facts) in [("sender_key_repin", vec!["agent", "pin", "from", "to"]), ("sender_pin_forget", vec!["agent", "pin", "from"])] {
+    for (op, facts) in [("sender_key_repin", vec!["agent", "pin", "from", "to", "host"]), ("sender_pin_forget", vec!["agent", "pin", "from", "host"])] {
         let spec = crate::backend::sensitive_ops::spec(op).unwrap();
         assert_eq!((spec.reviewed, spec.window_secs, spec.facts.to_vec()), (true, 30, facts), "{op}");
         assert_eq!(spec.fallback_window_secs(), 60, "with no super agent the countdown doubles");
@@ -335,10 +428,10 @@ fn the_two_operations_are_reviewed_thirty_second_countdowns_and_the_super_agent_
 
 fn seed_free_evidence() {
     lan_refusals::pin_mismatch("pinrev-evidence", "key-b");
-    let shown = Shown { from: "aaaa".into(), from_install: "charlie~2vb2zq00".into(), to: "bbbb".into(), to_install: "charlie~iavk4jc0".into() };
+    let shown = Shown { from: "aaaa".into(), from_install: "charlie~2vb2zq00".into(), to: String::new(), to_install: String::new(), from_full: String::new(), to_full: String::new() };
     let text = super::super::pin_checks::evidence("lan", "pinrev-evidence", "", Change::Adopt, &shown, agentmux_common::time::now_secs());
     assert!(!text.contains('\n') && text.starts_with("AgentMux's own record:"), "{text}");
-    assert!(text.contains("pinned aaaa (bound to charlie~2vb2zq00)") && text.contains("refused for the name: bbbb") && text.contains("cause: "), "{text}");
+    assert!(text.contains("pinned aaaa (bound to charlie~2vb2zq00)") && text.contains(&format!("refused for the name: {}", fingerprint("key-b"))) && text.contains("cause: "), "{text}");
     assert!(text.contains("what the name's host says: not asked yet (no answer)") && text.contains("no refusal check stands against it"), "{text}");
     lan_refusals::clear("pinrev-evidence");
 }

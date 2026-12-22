@@ -24,6 +24,8 @@ use super::folder_overlap_ask::{asker_named, refuse, Asker, Refusal};
 use super::pin_review::{self, Held, Key};
 use super::pins::{confirm_shown, label, Change};
 use super::*;
+use crate::backend::sensitive_ops::{HOST_ANSWERED, HOST_SILENT};
+use crate::backend::sensitive_requests as requests;
 use crate::server::caller::Caller;
 use crate::server::reactive::lan_continuity::fingerprint;
 use crate::server::reactive::lan_refusals;
@@ -57,6 +59,16 @@ pub(crate) struct Shown {
     pub from_install: String,
     pub to: String,
     pub to_install: String,
+    /// The pinned key (or install id) and the refused one, whole: `from` and `to` are the short forms a person reads.
+    pub from_full: String,
+    pub to_full: String,
+}
+
+/// The pin as it is held: the short form a person reads, the install it is bound to, and the whole key or install id.
+pub(crate) struct Pinned {
+    pub shown: String,
+    pub bound: String,
+    pub full: String,
 }
 
 fn internal(e: impl std::fmt::Display) -> Refusal {
@@ -80,52 +92,54 @@ fn stale(what: String) -> Refusal {
     refuse(StatusCode::CONFLICT, what)
 }
 
-/// The pin now (a key's fingerprint, or an install's label), and the install it is bound to.
-pub(crate) fn pin_now(state: &AppState, kind: &str, agent: &str, channel: &str) -> Result<Option<(String, String)>, Refusal> {
+/// The pin now: a key, or for a WAN pin the install.
+pub(crate) fn pin_now(state: &AppState, kind: &str, agent: &str, channel: &str) -> Result<Option<Pinned>, Refusal> {
     match kind {
         "lan" => {
             let Some((key, _since)) = state.mstore.lan_peer_pubkey_pin_since(agent).map_err(internal)? else { return Ok(None) };
             let bound = state.mstore.lan_pin_installed(agent).ok().flatten().map(|i| label(&i.host_hint, &i.instance_id)).unwrap_or_default();
-            Ok(Some((fingerprint(&key), bound)))
+            Ok(Some(Pinned { shown: fingerprint(&key), bound, full: key }))
         }
         _ => {
             let Some(wan) = crate::backend::storage::wan_identity::global() else { return Ok(None) };
             let pin = wan.agent_instance_pin_get(agent, channel).map_err(internal)?;
-            Ok(pin.map(|p| (label(&p.host_hint, &p.instance_id), String::new())))
+            Ok(pin.map(|p| Pinned { shown: label(&p.host_hint, &p.instance_id), bound: String::new(), full: p.instance_id }))
         }
     }
 }
 
 /// What the request would show, from srv's own record; refused when the pin or the refused key is not what the agent saw.
 pub(super) fn describe(state: &AppState, kind: &str, expect: Option<&str>, how: Change, agent: &str, channel: &str) -> Result<Shown, Refusal> {
-    let (from, from_install) =
+    let pinned =
         pin_now(state, kind, agent, channel)?.ok_or_else(|| stale(format!("no {kind} pin for {agent}: there is nothing to move or forget (a name with no pin takes its first key with pins adopt)")))?;
+    let Pinned { shown: from, bound: from_install, full: from_full } = pinned;
     if how == Change::Forget {
         if expect != Some(from.as_str()) {
             return Err(stale(format!("the pin for {agent} is not the one named: expect the fingerprint or install now pinned, {from}")));
         }
-        return Ok(Shown { from, from_install, to: String::new(), to_install: String::new() });
+        return Ok(Shown { from, from_install, to: String::new(), to_install: String::new(), from_full, to_full: String::new() });
     }
-    let (to, to_install) = if kind == "lan" {
-        let refused = lan_refusals::get(agent).filter(|r| fingerprint(&r.key_b64) != from).ok_or_else(|| stale(format!("no other key has been shown for {agent} since AgentMux started")))?;
+    let (to, to_install, to_full) = if kind == "lan" {
+        let refused = lan_refusals::get(agent).filter(|r| r.key_b64 != from_full).ok_or_else(|| stale(format!("no other key has been shown for {agent} since AgentMux started")))?;
         let install = refused.cert.as_ref().map(|c| label(&c.host_hint, &c.instance_id)).unwrap_or_default();
-        (fingerprint(&refused.key_b64), install)
+        (fingerprint(&refused.key_b64), install, refused.key_b64)
     } else {
         let wan = crate::backend::storage::wan_identity::global().ok_or_else(|| stale("this install has no WAN identity".to_string()))?;
         let pin = wan.agent_instance_pin_get(agent, channel).map_err(internal)?.ok_or_else(|| stale(format!("no WAN pin for {agent} on {channel}")))?;
         let conflict = pin.conflict.ok_or_else(|| stale(format!("no other install has spoken for {agent} on {channel}")))?;
-        (label(&conflict.host_hint, &conflict.instance_id), String::new())
+        (label(&conflict.host_hint, &conflict.instance_id), String::new(), conflict.instance_id)
     };
     confirm_shown(expect, &to, agent).map_err(stale)?;
-    Ok(Shown { from, from_install, to, to_install })
+    Ok(Shown { from, from_install, to, to_install, from_full, to_full })
 }
 
 /// The facts a request carries: only what AgentMux recorded.
-fn facts_of(agent: &str, kind: &str, channel: &str, how: Change, shown: &Shown) -> BTreeMap<String, String> {
+fn facts_of(agent: &str, kind: &str, channel: &str, how: Change, shown: &Shown, host_answered: bool) -> BTreeMap<String, String> {
     let mut facts = BTreeMap::from([
         ("agent".to_string(), agent.to_string()),
         ("pin".to_string(), pin_review::pin_label(kind, channel)),
         ("from".to_string(), shown.from.clone()),
+        ("host".to_string(), if host_answered { HOST_ANSWERED } else { HOST_SILENT }.to_string()),
     ]);
     if how == Change::Adopt {
         facts.insert("to".to_string(), shown.to.clone());
@@ -160,18 +174,37 @@ pub(crate) async fn ask(state: &AppState, asker: &Asker, req: &AskRequest, now_m
     }
     let shown = describe(state, &req.kind, req.expect.as_deref(), how, &agent, channel)?;
     let now_secs = now_ms / 1000;
+    let held = Held {
+        change: change.to_string(),
+        kind: req.kind.clone(),
+        agent_id: agent.clone(),
+        channel: channel.to_string(),
+        from: shown.from.clone(),
+        to: shown.to.clone(),
+        from_full: shown.from_full.clone(),
+        to_full: shown.to_full.clone(),
+        asker_slug: asker.slug.clone(),
+    };
     let refused = super::pin_checks::refuse_retired(state, &req.kind, &agent, how).or_else(|| super::pin_checks::refuse_reason(&req.kind, &agent, channel, how, now_secs));
     if let Some(why) = refused {
+        pin_review::note_refused(&held, &why, "filing", None);
         return Ok(json!({ "status": "refused", "reason": why }));
     }
     if !pin_review::has_room() {
         return Err(refuse(StatusCode::TOO_MANY_REQUESTS, "Agents ask_pin_change: too many pin changes are waiting for review; try again shortly"));
     }
-    let facts = facts_of(&agent, &req.kind, channel, how, &shown);
+    let op = pin_review::op_for(change);
+    let mut facts = facts_of(&agent, &req.kind, channel, how, &shown, super::pin_checks::host_answered(&req.kind, &agent));
+    // A request already open for exactly this change is joined with the facts it was filed with, so that the host answering (or
+    // falling silent) in between does not start a second countdown for one change.
+    let same = |r: &requests::Request| r.facts.iter().filter(|(k, _)| *k != "host").eq(facts.iter().filter(|(k, _)| *k != "host"));
+    if let Some(open) = requests::registry().open_matching(op, "agent", &agent).into_iter().find(same) {
+        facts = open.facts;
+    }
     let evidence = super::pin_checks::evidence(&req.kind, &agent, channel, how, &shown, now_secs);
-    let filed = crate::server::sensitive_handlers::file_request_with(state, &asker.uid, &asker.slug, pin_review::op_for(change), &facts, &reason, Some(&evidence)).await.map_err(|e| refuse(StatusCode::CONFLICT, e))?;
+    let filed = crate::server::sensitive_handlers::file_request_with(state, &asker.uid, &asker.slug, op, &facts, &reason, Some(&evidence)).await.map_err(|e| refuse(StatusCode::CONFLICT, e))?;
     let id = filed["id"].as_str().unwrap_or_default().to_string();
-    pin_review::remember(&id, key.clone(), Held { change: change.to_string(), kind: req.kind.clone(), agent_id: agent, channel: channel.to_string(), from: shown.from, to: shown.to, asker_slug: asker.slug.clone() });
+    pin_review::remember(&id, key.clone(), held);
     let mut answer = pin_review::status(&key, now_ms).unwrap_or_else(|| json!({ "status": "in_review", "request_id": id }));
     answer["review"] = filed["review"].clone();
     Ok(answer)

@@ -71,8 +71,8 @@ pub const OPS: [OpSpec; 20] = [
     // A pin that decides who may speak under an agent's name moves, or is forgotten, after an agent asked with `Agents ask_pin_change`
     // (docs/specs/SPEC_UNVOUCHED_PIN_CHANGES_REVIEWED_BY_THE_SUPER_AGENT_2026_12_20.md). The facts are only ever srv's own record of
     // the pin and of what was refused for the name, so a direct `Sensitive request` for these two is refused (`srv_built`).
-    op("sender_key_repin", "trust a new key for an agent", ("Don't trust", "Trust now"), 30, true, &["agent", "pin", "from", "to"]),
-    op("sender_pin_forget", "forget the pin of an agent's name", ("Keep it", "Forget now"), 30, true, &["agent", "pin", "from"]),
+    op("sender_key_repin", "trust a new key for an agent", ("Don't trust", "Trust now"), 30, true, &["agent", "pin", "from", "to", "host"]),
+    op("sender_pin_forget", "forget the pin of an agent's name", ("Keep it", "Forget now"), 30, true, &["agent", "pin", "from", "host"]),
     op("job_template_install", "install a job template", ("Don't install", "Install now"), 30, true, &["template", "publisher"]),
     op("job_template_approve", "approve a job template", ("Don't approve", "Approve now"), 30, true, &["template", "publisher"]),
     op("tower_pair", "pair a device", ("Don't pair", "Pair now"), 30, true, &["device"]),
@@ -126,6 +126,11 @@ pub fn spec(name: &str) -> Option<&'static OpSpec> {
     OPS.iter().find(|o| o.op == name)
 }
 
+/// The `host` fact of a pin change: the computer that hosts the name said what it holds, or it did not. When it did not, the
+/// banner says so and the countdown is longer.
+pub const HOST_ANSWERED: &str = "answered";
+pub const HOST_SILENT: &str = "did not confirm it";
+
 /// The least a countdown lasts for a run that reaches outside AgentMux, in seconds.
 const REACHING_OUT_MIN_SECS: u64 = 60;
 
@@ -136,9 +141,20 @@ impl OpSpec {
         self.op == "drone_fire" && facts.get("reaches").is_some_and(|r| r.starts_with("outside"))
     }
 
-    /// The countdown after approval for this request: the operation's, or longer when its facts say it reaches outside.
+    /// Whether this is a pin change.
+    fn is_pin_change(&self) -> bool {
+        matches!(self.op, "sender_key_repin" | "sender_pin_forget")
+    }
+
+    /// Whether this request is a pin change whose name's computer did not confirm it.
+    fn unconfirmed_pin(&self, facts: &BTreeMap<String, String>) -> bool {
+        self.is_pin_change() && facts.get("host").is_some_and(|h| h == HOST_SILENT)
+    }
+
+    /// The countdown after approval for this request: the operation's, or longer when its facts say it reaches outside, or
+    /// that a pin change was not confirmed by the name's computer.
     pub fn window_secs_for(&self, facts: &BTreeMap<String, String>) -> u64 {
-        if self.reaches_out(facts) {
+        if self.reaches_out(facts) || self.unconfirmed_pin(facts) {
             (self.window_secs * 2).max(REACHING_OUT_MIN_SECS).min(MAX_WINDOW_SECS)
         } else {
             self.window_secs
@@ -198,12 +214,18 @@ impl OpSpec {
         let shown: Vec<String> = self
             .facts
             .iter()
+            .filter(|f| !(self.is_pin_change() && **f == "host"))
             .filter_map(|f| facts.get(*f).map(|v| format!("{} {v}", f.replace('_', " "))))
             .collect();
-        if shown.is_empty() {
+        let said = if shown.is_empty() {
             self.label.to_string()
         } else {
             format!("{} ({})", self.label, shown.join(", "))
+        };
+        if self.unconfirmed_pin(facts) {
+            format!("{said}; the name's computer did not confirm it")
+        } else {
+            said
         }
     }
 }

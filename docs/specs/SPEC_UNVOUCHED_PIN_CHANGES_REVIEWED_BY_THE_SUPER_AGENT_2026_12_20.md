@@ -7,7 +7,7 @@ Author: Lazo, 2026-12-20. Read against main at `0ddc63e4f7`.
 ## 1. What this guarantees (the whole public contract)
 
 1. **An agent can ask to change a pin, and nobody has to click.** When an agent asks, through `Agents ask_pin_change`, to move a pin to the key or install that was refused for a name, or to forget a pin, AgentMux files it as a sensitive request. The super agent reviews it against what AgentMux itself knows. If it approves, the person sees a banner naming the agent that asked and the super agent that approved, with a countdown and a Veto button. When the countdown ends unvetoed the pin changes. No click is required.
-2. **Some requests are refused at once, with no countdown.** When what AgentMux knows says the change would let a different party speak for the name (the name's own computer answers and holds it under another key; the same name is arriving from two installs at the same time; the key is one the name moved off before), the request ends refused, the pin stays, and the agent that asked is told why in one sentence. The super agent is not asked.
+2. **Some requests are refused at once, with no countdown.** When what AgentMux knows says the change would let a different party speak for the name (the name's own computer answers and holds it under another key; the same name is arriving from two installs at the same time; the key is one the name moved off before). A forget is held to the same: it lets the next key shown for the name be accepted, the request ends refused, the pin stays, and the agent that asked is told why in one sentence. The super agent is not asked.
 3. **It is recorded as the agent that decided, never as the person.** The pin log names the agent that asked, the super agent that approved, and that the countdown ended unvetoed. A veto is recorded as the person's.
 4. **A name with a pending change stays unproven.** Messages from the agent keep the unproven mark until the change is applied or ended. Nothing about a message gets more trusted because a request is open.
 5. **The common causes of "nobody vouched" are fixed at their source**, so most agents never need this path (section 3).
@@ -56,7 +56,7 @@ C, D and E are separate PRs after the review path (section 9), so that the revie
 3. srv runs the refusal checks (section 5). A refusal ends it here.
 4. srv files the request, as the agent, with `sensitive_handlers::file_request`, and keeps what the runner needs in a side table keyed by request id (the pin shown, the refused key or install shown, the asker). A request for the same change that is already open joins it (the registry's rule); the countdown's clock never restarts.
 5. The super agent is sent the request with the **evidence**, built by srv: pinned and refused fingerprints or installs, how long ago and how often each was seen, the refusal's cause (3.3 A), what the host says (3.3 B), and whether the refusal checks passed. It approves or denies with a reason, as for any sensitive request. It may check more, as it can for a widget or a Vault entry.
-6. Approved: the banner and the countdown (30 s; 60 s and saying so when no super agent reviewed it in 2 minutes), the person's Veto, as in `SPEC_SUPER_AGENT`.
+6. Approved: the banner and the countdown (30 s; twice that, and saying so, when the name's computer did not confirm it; twice again, up to 2 minutes, when no super agent reviewed it in 2 minutes), the person's Veto, as in `SPEC_SUPER_AGENT`.
 7. At the end of an unvetoed countdown the runner checks again that the pin is the one shown and the refused key or install the one shown, and re-runs the refusal checks (what was true at filing may not be true now). If any fails, nothing changes and the asker is told. Otherwise it applies the change with the same code the person's window uses (`pins::change`), and records it (section 7).
 8. The agent calls `ask_pin_change` again with the same arguments for the answer, as now:
 
@@ -79,17 +79,19 @@ A request is refused with no review and no countdown when what AgentMux holds sa
 - **The same name arrives from two installs at once.** The pinned install and another install both speak for the name within a short window.
 - **The key was retired.** The name moved off this key before. Only the person's window can take it back.
 
+A forget is refused too, when the host still holds the name under the pinned key or the name arrives from two installs at once; one that goes to review is shown the same evidence as a move. Every refusal, at filing or when the countdown ends, is written to the pin log.
+
 An answer from the host that cannot be had (unreachable, rate-limited, a directory that cannot be read) is stated in the evidence as "no answer" and does not refuse by itself. The windows and what each check compares with are in the build's code and its tests.
 
 ## 6. Facts, wording and where it shows
 
-- `sender_key_repin` (a move; LAN or WAN) takes the facts: `agent`, `pin` (`lan`, or `wan <channel>`), `from` (fingerprint or install now pinned), `to` (fingerprint or install refused). New row `sender_pin_forget` takes `agent`, `pin`, `from`. Both are `reviewed`, 30 s, buttons "Don't trust / Trust now" and "Keep it / Forget now". The old facts (`old_fingerprint`, `new_fingerprint`) go; nothing else refers to them (alpha: no legacy).
+- `sender_key_repin` (a move; LAN or WAN) takes the facts: `agent`, `pin` (`lan`, or `wan <channel>`), `from` (fingerprint or install now pinned), `to` (fingerprint or install refused), `host` (whether the name's computer answered about it). New row `sender_pin_forget` takes `agent`, `pin`, `from`, `host`. When the computer did not answer, and for a WAN pin, the banner says it did not confirm the change and the countdown is twice as long. The whole key or install id, not the short form shown, is compared when the countdown ends. Both are `reviewed`, 30 s, buttons "Don't trust / Trust now" and "Keep it / Forget now". The old facts (`old_fingerprint`, `new_fingerprint`) go; nothing else refers to them (alpha: no legacy).
 - The banner's words are built by AgentMux from these facts: "Lazo asks to trust a new key for example-agent (lan, from aaaaaaaaaa to bbbbbbbbbb)", never from the agent's words. The volatile evidence (counts, times) is not a fact, so the same change asked twice joins the open request instead of making a second one; it is in the message to the super agent only.
 - The card in the asking agent's pane, `pins.ask` / `pins.asks` / `pins.ask.answer` and `backend/pin_asks.rs`'s waiting list are removed, with their frontend. The person's pins screen (`pins.change`, window only) stays and is the way a person acts at once.
 
 ## 7. Recording
 
-- `logs/pin-changes.log` gets, for a change made by the review path, `by` (the agent that asked), `approved_by` (the super agent), and `countdown: "ended"`; for a veto, `vetoed_by: "person"`. A change the person makes in the window is as now. The audit log has the request's own steps under the agents that took them (`sensitive.*`).
+- `logs/pin-changes.log` gets, for a change that was refused, who asked, which pin, from what to what and why; for a change made by the review path, `by` (the agent that asked), `approved_by` (the super agent), and `countdown: "ended"`; for a veto, `vetoed_by: "person"`. A change the person makes in the window is as now. The audit log has the request's own steps under the agents that took them (`sensitive.*`).
 - A pending change shows on the pins screen beside the name ("a change is under review"), with its request id.
 
 ## 8. What does not change
