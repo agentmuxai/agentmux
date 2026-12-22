@@ -21,6 +21,9 @@ export const META_TITLE_TURN = "term:ambient_summary_turn";
 /** The terminal's own title (OSC 0/2), the free fallback when there is no session title. */
 export const META_OSC_TITLE = "term:osc_title";
 
+/** The agent name a terminal pane's shell reports (OSC 16162 `E`). For display: the pane's identity is its `cmd:env`. */
+export const META_REPORTED_AGENT = "term:reported_agent";
+
 /** The composer's next-message suggestion (useNextPromptSuggestion.ts). */
 export const META_SUGGESTION = "term:next_prompt_suggestion";
 
