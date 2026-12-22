@@ -201,7 +201,7 @@ impl SubprocessController {
         // clears any recorded by an earlier run on the host.
         core::attach_model_api(&self.block_id, &std::collections::HashMap::new(), &self.mstore, &self.event_bus);
 
-        let resumed = super::resume_gone::resumed_by(&cmd, config).map(|sid| (sid, config.clone()));
+        let resumed = super::super::resume_gone::resumed_by(&cmd, config).map(|sid| (sid, config.clone()));
         // Snapshot container params for the queue-drain path before base_cmd is consumed.
         let cm_for_drain = cm.clone();
         let container_name_for_drain = container_name.clone();
@@ -645,10 +645,10 @@ impl Turn {
     /// in the queue, on a new session (resume_gone.rs), and the turn ends here as any other does. False for any other end.
     fn start_over_if_session_missing(&self, exit_code: i32, read: &Read) -> bool {
         let Some((sid, config)) = self.resumed.clone().filter(|_| !read.killed && !read.yielded && exit_code != 0) else { return false };
-        if !super::resume_gone::is_missing(&read.stderr_tail, read.last_result_frame.as_ref()) {
+        if !super::super::resume_gone::is_missing(&read.stderr_tail, read.last_result_frame.as_ref()) {
             return false;
         }
-        let controller = super::resume_gone::Controller {
+        let controller = super::super::resume_gone::Controller {
             inner: &self.inner_arc,
             block_id: &self.block_id,
             mstore: &self.mstore,
@@ -656,7 +656,7 @@ impl Turn {
             broker: &self.broker,
             filestore: &self.filestore,
         };
-        super::resume_gone::start_over(&controller, &sid, config);
+        super::super::resume_gone::start_over(&controller, &sid, config);
         self.mark_done(exit_code, &None);
         core::persist_last_failure(&self.block_id, None, &self.mstore, &self.event_bus);
         self.release_and_drain();
