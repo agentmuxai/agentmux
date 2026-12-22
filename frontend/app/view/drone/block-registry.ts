@@ -95,6 +95,7 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
             body: "",
             target: "",
             board: "",
+            task_kind: "drone",
             dedupe: "",
         },
         inputs: [{ id: "in", label: "in", type: "any" }],
