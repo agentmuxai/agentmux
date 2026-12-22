@@ -1038,6 +1038,9 @@ pub(super) fn why_not_claimed(state: &AppState, id: &str, filter: &ClaimFilter, 
     if !item.target_group.is_empty() && !groups.contains(&item.target_group) {
         return format!("{name} is for group {}, which you aren't in", item.target_group);
     }
+    if let Ok(Some((stage, reason))) = state.work_store.work_hold_of(id) {
+        return format!("{name} is on stage {stage}, which is held: {reason}");
+    }
     if let Some(kind) = filter.kind.as_deref().filter(|k| !k.is_empty() && *k != item.kind) {
         return format!("{name} is not of kind {kind}");
     }

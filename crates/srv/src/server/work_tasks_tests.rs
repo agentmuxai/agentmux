@@ -110,6 +110,29 @@ async fn finishing_a_task_names_the_next_one_waiting_for_the_agent() {
 }
 
 #[tokio::test]
+async fn a_held_stage_is_not_offered_as_next_and_a_claim_by_id_names_the_hold() {
+    let (app, state) = app_and_state();
+    post(&app, "/agentmux/work", json!({"title": "first", "payload": "p", "target_agent": "a1"})).await;
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1"})).await;
+    let (first, attempt) = (c["num"].as_i64().unwrap(), c["attempt"].as_i64().unwrap());
+    let (_, second) = post(&app, "/agentmux/work", json!({"title": "second", "payload": "p", "target_agent": "a1"})).await;
+    let second_num = second["num"].as_i64().unwrap().to_string();
+    let board = state.work_store.work_board_resolve(None, 1_800_000_000_000).unwrap();
+    state.work_store.factory_stage_hold(&board.id, "backlog", "freeze", "a1", 1_800_000_000_000).unwrap();
+
+    let (s, v) = post(&app, &format!("/agentmux/work/{first}/complete"), json!({"agent_id": "a1", "attempt": attempt, "text": "done"})).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(v["next"].is_null(), "a task on a held stage is not offered as next: {v}");
+    assert_eq!(v["waiting"], 0, "{v}");
+
+    let (s, v) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1", "id": second_num})).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["claimed"], false);
+    let why = v["why"].as_str().unwrap_or("");
+    assert!(why.contains("backlog") && why.contains("freeze"), "the refusal names the hold: {v}");
+}
+
+#[tokio::test]
 async fn a_task_that_needs_review_is_handed_in_not_done_and_ask_blocks_it() {
     let app = app();
     post(&app, "/agentmux/work", json!({"title": "t", "payload": "p", "review": true})).await;
