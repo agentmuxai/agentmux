@@ -289,6 +289,24 @@ describe("the address bar and the page's URL", () => {
         expect(rig.input.value).toBe("https://accounts.example/sign-in");
     });
 
+    it("keeps the whole address selected when the page moves, so typing still replaces it", () => {
+        const rig = mount();
+        focus(rig.input);
+        rig.input.select();
+        rig.setUrl("https://example.com/redirected/further");
+        expect(rig.input.value).toBe("https://example.com/redirected/further");
+        expect([rig.input.selectionStart, rig.input.selectionEnd]).toEqual([0, rig.input.value.length]);
+    });
+
+    it("selects nothing when the page moves and only the caret was placed in the address", () => {
+        const rig = mount();
+        focus(rig.input);
+        rig.input.setSelectionRange(3, 3);
+        rig.setUrl("https://example.com/redirected/further");
+        expect(rig.input.value).toBe("https://example.com/redirected/further");
+        expect(rig.input.selectionStart).toBe(rig.input.selectionEnd);
+    });
+
     it("keeps what is being typed while the page moves, and shows the page's address once the field is left", () => {
         const rig = mount();
         focus(rig.input);

@@ -80,7 +80,16 @@ function usePageAddressSync(
             return;
         }
         endEdit();
-        if (modelUrl !== addressBar()) setAddressBar(modelUrl);
+        if (modelUrl === addressBar()) return;
+        // A new value drops the selection. A whole one, as the click that focuses the bar makes, is put back:
+        // otherwise what the person types next lands after the address instead of replacing it.
+        const el = focused ? input() : undefined;
+        const allSelected = !!el && el.value !== "" && el.selectionStart === 0 && el.selectionEnd === el.value.length;
+        setAddressBar(modelUrl);
+        if (el && allSelected) {
+            el.value = modelUrl;
+            el.select();
+        }
     });
     return {
         noteEdit: () => {
