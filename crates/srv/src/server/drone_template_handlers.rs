@@ -7,9 +7,12 @@
 //! The template's graph is rendered with the parameters given (the defaults
 //! for the rest) and saved as a new drone, so it is an ordinary drone from
 //! then on: editable, versioned, and the thing a job's `drone` action runs.
-//! The template's trigger and limits come with it. Making it starts nothing: a
-//! trigger that would start it by itself is saved paused. The template must be
-//! approved, exactly as a job made from a brief-based template must.
+//! The template's trigger and limits come with it, and making it runs nothing.
+//! A schedule or event trigger is on when the person makes the drone from its
+//! settings form, which says when it runs; it is saved paused when the drone is
+//! built to be filled in on the canvas, or by anyone but the person's window.
+//! The template must be approved, exactly as a job made from a brief-based
+//! template must.
 
 use std::sync::Arc;
 
@@ -17,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::backend::job_templates::{self as jt, manifest::{JobTemplateKind, JobTemplateManifest}};
+use crate::backend::rpc::actor::{actor_of, Actor};
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::storage::drone_store::DroneStore;
 use crate::drone::types::{DroneDefinition, DroneTrigger, DroneViewport};
@@ -54,8 +58,8 @@ pub struct MakeDroneResult {
 }
 
 /// The template's "When to run" as the drone's trigger: the settings filled into it, and the template's limits as its
-/// policy. By hand is stored only when it carries a limit, as for any drone.
-fn template_triggers(manifest: &JobTemplateManifest, params: &Map<String, Value>) -> Result<Option<Vec<DroneTrigger>>, String> {
+/// policy. By hand is stored only when it carries a limit, as for any drone. `on`: whether a schedule or event trigger is on.
+fn template_triggers(manifest: &JobTemplateManifest, params: &Map<String, Value>, on: bool) -> Result<Option<Vec<DroneTrigger>>, String> {
     let mut value = manifest.trigger.clone().unwrap_or_else(|| json!({ "kind": "manual" }));
     jt::graph::render_value(&mut value, params)?;
     if let (Some(trigger), Some(mut policy)) = (value.as_object_mut(), manifest.policy.clone()) {
@@ -67,7 +71,7 @@ fn template_triggers(manifest: &JobTemplateManifest, params: &Map<String, Value>
     }
     let mut trigger: DroneTrigger = serde_json::from_value(value).map_err(|e| format!("{}: its trigger can't be read: {e}", manifest.id))?;
     let by_hand = trigger.kind == "manual";
-    trigger.enabled = by_hand;
+    trigger.enabled = by_hand || on;
     Ok((!by_hand || trigger.is_constrained_manual()).then(|| vec![trigger]))
 }
 
@@ -88,7 +92,9 @@ pub(crate) fn build(svc: &jt::JobTemplates, req: &MakeDroneReq) -> Result<(Drone
     let graph = approved.graph.as_ref().ok_or_else(|| format!("{id} has no graph"))?;
     let given = if req.fill_on_canvas == Some(true) { jt::manifest::blank_required(&approved.manifest, &req.params) } else { req.params.clone() };
     let rendered = jt::graph::render(graph, &approved.manifest, &given)?;
-    let triggers = template_triggers(&approved.manifest, &jt::manifest::resolve_params(&approved.manifest, &given)?)?;
+    // Built to be filled in on the canvas: its settings may be empty and nothing has said when it runs, so it is paused.
+    let params = jt::manifest::resolve_params(&approved.manifest, &given)?;
+    let triggers = template_triggers(&approved.manifest, &params, req.fill_on_canvas != Some(true))?;
     let name = req.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&approved.manifest.name);
     let drone = DroneDefinition {
         id: String::new(),
@@ -113,8 +119,12 @@ fn free_name(state: &AppState, wanted: &str) -> String {
     (2u32..).map(|n| format!("{wanted} {n}")).find(|c| !taken.contains(c)).unwrap_or_else(|| wanted.to_string())
 }
 
-pub(crate) fn make_drone(state: &AppState, svc: &jt::JobTemplates, req: &MakeDroneReq) -> Result<MakeDroneResult, String> {
+/// `by_person`: the person's own window asked, whose form said when the drone runs.
+pub(crate) fn make_drone(state: &AppState, svc: &jt::JobTemplates, req: &MakeDroneReq, by_person: bool) -> Result<MakeDroneResult, String> {
     let (mut drone, template_version, template_hash) = build(svc, req)?;
+    if !by_person {
+        drone.triggers.iter_mut().flatten().filter(|t| t.kind != "manual").for_each(|t| t.enabled = false);
+    }
     if req.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).is_none() {
         drone.name = free_name(state, &drone.name);
     }
@@ -125,11 +135,11 @@ pub(crate) fn make_drone(state: &AppState, svc: &jt::JobTemplates, req: &MakeDro
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
-    engine.register_typed("jobs.templates.make_drone", move |req: MakeDroneReq, _ctx| {
+    engine.register_typed("jobs.templates.make_drone", move |req: MakeDroneReq, ctx| {
         let s = s.clone();
         async move {
             let svc = jt::service().ok_or_else(|| "job templates aren't available on this AgentMux".to_string())?;
-            make_drone(&s, svc, &req)
+            make_drone(&s, svc, &req, matches!(actor_of(&ctx), Actor::Operator | Actor::Person(_)))
         }
     });
 }
@@ -172,6 +182,11 @@ mod tests {
         svc
     }
 
+    /// `make_drone` as the person's window calls it.
+    fn make(state: &AppState, svc: &JobTemplates, req: &MakeDroneReq) -> Result<MakeDroneResult, String> {
+        make_drone(state, svc, req, true)
+    }
+
     fn req(params: Value) -> MakeDroneReq {
         MakeDroneReq { id: "acme.report".into(), version: None, params: params.as_object().cloned().unwrap(), name: None, fill_on_canvas: None }
     }
@@ -182,18 +197,18 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let svc = service(tmp.path());
         let r = req(json!({ "repo": "acme/site" }));
-        assert!(make_drone(&state, &svc, &r).unwrap_err().contains("isn't approved"), "the operator approves first");
+        assert!(make(&state, &svc, &r).unwrap_err().contains("isn't approved"), "the operator approves first");
         let hash = svc.get("acme.report").unwrap().0.hash;
         svc.approve("acme.report", &hash, "").unwrap();
 
-        let made = make_drone(&state, &svc, &r).unwrap();
+        let made = make(&state, &svc, &r).unwrap();
         assert_eq!((made.drone.name.as_str(), made.template_version.as_str(), made.template_hash.as_str()), ("Report", "1.0.0", hash.as_str()));
         let data = &made.drone.graph.nodes[0].data;
         // The parameters are filled in; the drone's own references are left for the run.
         assert_eq!(data["to"], "loap");
         assert_eq!(data["body"], "Look at acme/site: {{trigger.kind}}");
         assert!(state.id_store.drone_get(&made.drone.id).unwrap().is_some(), "it is a saved drone now");
-        let other = make_drone(&state, &svc, &MakeDroneReq { name: Some("Mine".into()), ..r.clone() }).unwrap();
+        let other = make(&state, &svc, &MakeDroneReq { name: Some("Mine".into()), ..r.clone() }).unwrap();
         assert_ne!(other.drone.id, made.drone.id, "each use makes its own drone");
         assert_eq!(other.drone.name, "Mine");
     }
@@ -206,10 +221,10 @@ mod tests {
         let hash = svc.get("acme.report").unwrap().0.hash;
         svc.approve("acme.report", &hash, "").unwrap();
         let r = req(json!({ "repo": "acme/site" }));
-        let names: Vec<String> = (0..3).map(|_| make_drone(&state, &svc, &r).unwrap().drone.name).collect();
+        let names: Vec<String> = (0..3).map(|_| make(&state, &svc, &r).unwrap().drone.name).collect();
         assert_eq!(names, ["Report", "Report 2", "Report 3"]);
         // A name the caller gives is kept as given.
-        let named = make_drone(&state, &svc, &MakeDroneReq { name: Some("Report".into()), ..r.clone() }).unwrap();
+        let named = make(&state, &svc, &MakeDroneReq { name: Some("Report".into()), ..r.clone() }).unwrap();
         assert_eq!(named.drone.name, "Report");
     }
 
@@ -221,27 +236,33 @@ mod tests {
         let hash = svc.get("acme.report").unwrap().0.hash;
         svc.approve("acme.report", &hash, "").unwrap();
         let none = req(json!({}));
-        assert!(make_drone(&state, &svc, &none).unwrap_err().contains("required"), "the settings form still needs it");
-        let made = make_drone(&state, &svc, &MakeDroneReq { fill_on_canvas: Some(true), ..none.clone() }).unwrap();
+        assert!(make(&state, &svc, &none).unwrap_err().contains("required"), "the settings form still needs it");
+        let made = make(&state, &svc, &MakeDroneReq { fill_on_canvas: Some(true), ..none.clone() }).unwrap();
         // The text is left empty, where a person fills it in; what has a default keeps it.
         let data = &made.drone.graph.nodes[0].data;
         assert_eq!(data["to"], "loap");
         assert_eq!(data["body"], "Look at : {{trigger.kind}}");
         // A value that is given is still used.
-        let given = make_drone(&state, &svc, &MakeDroneReq { fill_on_canvas: Some(true), ..req(json!({ "repo": "acme/site" })) }).unwrap();
+        let given = make(&state, &svc, &MakeDroneReq { fill_on_canvas: Some(true), ..req(json!({ "repo": "acme/site" })) }).unwrap();
         assert_eq!(given.drone.graph.nodes[0].data["body"], "Look at acme/site: {{trigger.kind}}");
     }
 
-    /// The template's trigger and limits come with the drone, its settings filled in. A trigger that would start the drone
-    /// by itself is saved paused; By hand with no limit is not stored.
+    /// The template's trigger and limits come with the drone, its settings filled in. A schedule or event trigger is on only
+    /// when the person made the drone from its settings; By hand with no limit is not stored.
     #[tokio::test]
     async fn a_drone_made_from_a_template_has_the_templates_trigger_and_limits() {
         let limits = json!({ "overlap": "skip", "catch_up": "skip", "max_turns": 5, "caps": { "run_usd": 1.0 } });
-        for (trigger, policy, stored) in [
-            (json!({ "kind": "cron", "cron": "0 8 * * 1-5", "tz": "UTC" }), Some(limits.clone()), Some(("cron", false))),
-            (json!({ "kind": "event", "source": "file_watch", "filter": { "path": "{{param.repo}}" } }), Some(limits.clone()), Some(("event", false))),
-            (json!({ "kind": "manual" }), Some(limits.clone()), Some(("manual", true))),
-            (json!({ "kind": "manual" }), None, None),
+        let cron = json!({ "kind": "cron", "cron": "0 8 * * 1-5", "tz": "UTC" });
+        let watch = json!({ "kind": "event", "source": "file_watch", "filter": { "path": "{{param.repo}}" } });
+        let by_hand = json!({ "kind": "manual" });
+        // (trigger, limits, built to fill in on the canvas, made by the person's window, the stored kind and whether it is on)
+        for (trigger, policy, on_canvas, by_person, stored) in [
+            (cron.clone(), Some(limits.clone()), false, true, Some(("cron", true))),
+            (watch.clone(), Some(limits.clone()), false, true, Some(("event", true))),
+            (cron.clone(), Some(limits.clone()), true, true, Some(("cron", false))),
+            (cron.clone(), Some(limits.clone()), false, false, Some(("cron", false))),
+            (by_hand.clone(), Some(limits.clone()), true, true, Some(("manual", true))),
+            (by_hand.clone(), None, false, true, None),
         ] {
             let state = crate::server::tests::test_state();
             let tmp = tempfile::tempdir().unwrap();
@@ -249,14 +270,15 @@ mod tests {
             let hash = svc.get("acme.report").unwrap().0.hash;
             svc.approve("acme.report", &hash, "").unwrap();
 
-            let made = make_drone(&state, &svc, &req(json!({ "repo": "acme/site" }))).unwrap();
+            let asked = MakeDroneReq { fill_on_canvas: on_canvas.then_some(true), ..req(json!({ "repo": "acme/site" })) };
+            let made = make_drone(&state, &svc, &asked, by_person).unwrap();
             let Some((kind, enabled)) = stored else {
                 assert!(made.drone.triggers().is_empty(), "{trigger}");
                 continue;
             };
             assert_eq!(made.drone.triggers().len(), 1, "{trigger}");
             let t = &made.drone.triggers()[0];
-            assert_eq!((t.kind.as_str(), t.enabled), (kind, enabled), "{trigger}");
+            assert_eq!((t.kind.as_str(), t.enabled), (kind, enabled), "{trigger} {on_canvas} {by_person}");
             assert_eq!(t.policy.caps.as_ref().and_then(|c| c.run_usd), Some(1.0), "{trigger}");
             match kind {
                 "cron" => assert_eq!(t.cron, "0 8 * * 1-5"),
@@ -279,7 +301,7 @@ mod tests {
             (json!({ "repo": "x", "colour": "red" }), "takes no parameter"),
             (json!({ "repo": "{{trigger.job.name}}" }), "can't contain"),
         ] {
-            let err = make_drone(&state, &svc, &req(params.clone())).unwrap_err();
+            let err = make(&state, &svc, &req(params.clone())).unwrap_err();
             assert!(err.contains(why), "{params}: {err}");
         }
         assert_eq!(state.id_store.drone_list().unwrap().len(), before);
