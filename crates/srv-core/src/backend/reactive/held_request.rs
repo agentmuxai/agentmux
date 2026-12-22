@@ -40,6 +40,7 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
     // verdict, restored above), and a replayed `Some(true)` without its key id
     // would read as a failed verification.
     req.reagent_verified = None;
+    req.drone_run = drone_of(row);
     req.lan_verified = row.lan_verified;
     req.channel_verified = row.channel_verified;
     req.is_transcript_request = row.is_transcript_request;
@@ -62,6 +63,20 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
         req.v2 = Some(delivery);
     }
     req
+}
+
+/// The drone run a held message of a drone's own Message block was proven to come from, as `held_row` kept it when the hold ran (the
+/// hold is before the handler proves it). Only a host-tier row from the sender `drone` gives one, and only with a drone id; the replay's
+/// `prove_drone` still decides whether it counts, as for a delivery. Nothing else gives a row this fact.
+fn drone_of(row: &HeldJekt) -> Option<Box<crate::backend::reactive::types::DroneRun>> {
+    if row.source_agent != crate::backend::reactive::types::DRONE_SENDER || matches!(row.delivery_tier.as_str(), "lan" | "wan") {
+        return None;
+    }
+    let kept: serde_json::Value = serde_json::from_str(&row.wan_json).ok()?;
+    let run = kept.get("drone")?;
+    let text = |key: &str| run.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let drone_id = text("drone_id");
+    (!drone_id.trim().is_empty()).then(|| Box::new(crate::backend::reactive::types::DroneRun { drone_id, run_id: text("run_id"), owner: text("owner"), editor: text("editor") }))
 }
 
 /// The service delivery of a held message of an outside assistant, from what the assistant hold wrote in the row: its sender is an
