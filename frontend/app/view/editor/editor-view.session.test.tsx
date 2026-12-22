@@ -513,6 +513,89 @@ describe("editing the open tab", () => {
         expect(v.model.dirtyAtom()).toBe(true);
     });
 
+    /** Another program writes `path`, which is open in a tab. */
+    const changeOnDisk = async (model: EditorViewModel, path: string, text: string) => {
+        h.files.set(path, text);
+        await (model as any)._handleExternalFileChanged(path);
+        await settle();
+    };
+
+    it("another tab's file changing on disk leaves the text being typed, its caret and its undo history alone", async () => {
+        const v = await mountView();
+        await open(v.model, "/home/u/b.ts");
+        await open(v.model, "/home/u/a.ts");
+        await type(v.model, 0, "x");
+        const before = cm(v.model);
+        const mark = h.log.length;
+        await changeOnDisk(v.model, "/home/u/b.ts", "export const b = 20;\n");
+        expect(cm(v.model)).toBe(before);
+        expect(docOf(v.model)).toBe("xexport const a = 1;\n");
+        expect(cm(v.model)!.state.selection.main.head).toBe(1);
+        expect(lspSince(mark)).toEqual([]);
+        undo(cm(v.model)!);
+        expect(docOf(v.model)).toBe("export const a = 1;\n");
+    });
+
+    it("the same after switching away and back: the text from before the switch doesn't return over what was typed since", async () => {
+        const v = await mountView();
+        const a = await open(v.model, "/home/u/a.ts");
+        const b = await open(v.model, "/home/u/b.ts");
+        v.model.switchTab(a);
+        await settle();
+        await type(v.model, 0, "x");
+        await changeOnDisk(v.model, "/home/u/b.ts", "export const b = 20;\n");
+        expect(docOf(v.model)).toBe("xexport const a = 1;\n");
+        v.model.switchTab(b);
+        await settle();
+        expect(docOf(v.model)).toBe("export const b = 20;\n");
+        v.model.switchTab(a);
+        await settle();
+        expect(docOf(v.model)).toBe("xexport const a = 1;\n");
+    });
+
+    it("Reload of a tab that was left and returned to shows the file's text, not the text from before it was left", async () => {
+        const v = await mountView();
+        const a = await open(v.model, "/home/u/a.ts");
+        await open(v.model, "/home/u/b.ts");
+        v.model.switchTab(a);
+        await settle();
+        await type(v.model, 0, "x");
+        await changeOnDisk(v.model, "/home/u/a.ts", "export const a = 100;\n");
+        expect(docOf(v.model)).toBe("xexport const a = 1;\n");
+        await v.model.diskConflicts.reload(v.model.activeTabAtom()!);
+        await settle();
+        expect(docOf(v.model)).toBe("export const a = 100;\n");
+        expect(v.model.dirtyAtom()).toBe(false);
+    });
+
+    it("a renamed file keeps its view too when another tab's file changes", async () => {
+        const v = await mountView();
+        await open(v.model, "/home/u/b.ts");
+        await open(v.model, "/home/u/a.ts");
+        await type(v.model, 0, "x");
+        await v.model.renameFile("/home/u/a.ts", "z.ts");
+        await settle();
+        await type(v.model, 1, "y");
+        const before = cm(v.model);
+        await changeOnDisk(v.model, "/home/u/b.ts", "export const b = 20;\n");
+        expect(cm(v.model)).toBe(before);
+        expect(docOf(v.model)).toBe("xyexport const a = 1;\n");
+    });
+
+    it("a preview tab that moves on to a file with the same text is built for that file", async () => {
+        h.files.set("/home/u/one.ts", "same = 1\n");
+        h.files.set("/home/u/two.py", "same = 1\n");
+        const v = await mountView();
+        await v.model.openFilePreview("/home/u/one.ts");
+        await settle();
+        const before = cm(v.model);
+        await v.model.openFilePreview("/home/u/two.py");
+        await settle();
+        expect(v.model.tabsAtom().length).toBe(1);
+        expect(cm(v.model)).not.toBe(before);
+        expect(cm(v.model)!.state.facet(language)?.name).toBe("python");
+    });
+
     it("switching to another tab and back rebuilds the view for the other file and restores this one's edit", async () => {
         const v = await mountView();
         const a = await open(v.model, "/home/u/a.ts");
