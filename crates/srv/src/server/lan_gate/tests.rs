@@ -1124,3 +1124,28 @@ async fn an_install_listed_before_the_first_listed_time_was_kept_counts_as_long_
     wan.lan_live_seen(&fresh, now()).unwrap();
     assert_eq!(wan.lan_live_first_at(&fresh).unwrap(), Some(now()));
 }
+
+#[tokio::test]
+async fn a_computer_reads_the_fleet_feed_only_while_computers_are_let_in() {
+    use crate::backend::storage::viewer_devices::DeviceKind;
+    use crate::backend::viewer::pairing::{new_token, token_hash};
+    let (state, _d, wan, _me) = machine();
+    observe_one_agent(&state);
+    let app = crate::server::build_router(state.clone());
+    let token = new_token();
+    state.mstore.viewer_device_insert_kind("dev-computer", &token_hash(&token), "studio", "a2V5", agentmux_common::time::now_ms(), DeviceKind::Computer).unwrap();
+    let bearer = vec![("authorization", format!("Bearer {token}"))];
+    let allow = |on: bool| {
+        let mut settings = state.config_watcher.get_settings();
+        settings.extra.insert(crate::server::http_viewer_computers::SETTING_ALLOW_COMPUTERS.to_string(), serde_json::json!(on));
+        state.config_watcher.update_settings(settings);
+    };
+    // Off (the default): refused, inside the grace as after it.
+    assert_eq!(call(&app, &state, "GET", "/agentmux/fleet", "", bearer.clone()).await.0, StatusCode::FORBIDDEN);
+    allow(true);
+    assert_eq!(call(&app, &state, "GET", "/agentmux/fleet", "", bearer.clone()).await.0, StatusCode::OK);
+    end_the_grace(&wan);
+    assert_eq!(call(&app, &state, "GET", "/agentmux/fleet", "", bearer.clone()).await.0, StatusCode::OK);
+    allow(false);
+    assert_eq!(call(&app, &state, "GET", "/agentmux/fleet", "", bearer).await.0, StatusCode::FORBIDDEN);
+}

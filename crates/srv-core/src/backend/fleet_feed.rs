@@ -23,7 +23,7 @@
 //! absent while `swarm:sharesummaries` is off. The cloud presence publisher
 //! (`muxbus::wan_presence`) reads the same snapshot.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -66,6 +66,8 @@ pub struct FleetSnapshot {
     pub agent_status: Arc<BTreeMap<String, AgentStatus>>,
     /// Each agent's summary line, by name, for agents that have one.
     pub agent_lines: Arc<BTreeMap<String, String>>,
+    /// The agents hidden from paired devices, left out of the minimal view.
+    pub hidden_from_devices: Arc<BTreeSet<String>>,
     /// The viewer listener's port while it is up (`backend::viewer`), so a
     /// paired device finds it again after an address change.
     pub viewer_port: Option<u16>,
@@ -80,6 +82,8 @@ pub struct FleetObservation {
     pub channels_running: u32,
     pub agent_status: BTreeMap<String, AgentStatus>,
     pub agent_lines: BTreeMap<String, String>,
+    /// The names of the agents hidden from paired devices.
+    pub hidden_from_devices: BTreeSet<String>,
 }
 
 /// The `/agentmux/fleet` body, in the contract's field order.
@@ -158,6 +162,7 @@ impl FleetFeed {
             channels_running: 1,
             agent_status: Arc::new(BTreeMap::new()),
             agent_lines: Arc::new(BTreeMap::new()),
+            hidden_from_devices: Arc::new(BTreeSet::new()),
             viewer_port: None,
         });
         Self {
@@ -235,26 +240,30 @@ impl FleetFeed {
     }
 
     /// The body for a caller this machine does not know (`minimal`): the names, where each runs and each one's state, and nothing
-    /// else: no summary lines and no viewer port.
+    /// else: no summary lines, no viewer port, and no agent hidden from paired devices.
     pub fn body_json_as(&self, snapshot: &FleetSnapshot, minimal: bool) -> String {
         self.body_json_at(snapshot, agentmux_common::time::now_ms_u64(), minimal)
     }
 
     fn body_json_at(&self, snapshot: &FleetSnapshot, now_ms: u64, minimal: bool) -> String {
         let no_lines = BTreeMap::new();
+        let shown = |name: &String| !(minimal && snapshot.hidden_from_devices.contains(name));
+        let agents: Vec<String> = snapshot.agents.iter().filter(|n| shown(n)).cloned().collect();
+        let kinds: BTreeMap<String, AgentKind> = snapshot.agent_kinds.iter().filter(|(n, _)| shown(n)).map(|(n, k)| (n.clone(), *k)).collect();
+        let status: BTreeMap<String, AgentStatus> = snapshot.agent_status.iter().filter(|(n, _)| shown(n)).map(|(n, s)| (n.clone(), *s)).collect();
         serde_json::to_string(&FleetBody {
             epoch: &self.epoch,
             rev: snapshot.rev,
             hostname: &self.hostname,
             channel: &self.channel,
             version: &self.version,
-            agents: &snapshot.agents,
+            agents: &agents,
             os: &self.os,
             install_id: self.install_id.as_deref(),
             channels_running: snapshot.channels_running,
-            agent_kinds: &snapshot.agent_kinds,
+            agent_kinds: &kinds,
             now_ms,
-            agent_status: &snapshot.agent_status,
+            agent_status: &status,
             agent_lines: if minimal { &no_lines } else { &snapshot.agent_lines },
             viewer_port: if minimal { None } else { snapshot.viewer_port },
         })
@@ -271,6 +280,9 @@ impl FleetFeed {
         status.retain(|name, _| names.contains(name));
         let mut lines = observation.agent_lines;
         lines.retain(|name, _| names.contains(name));
+        // Names that differ by case are one agent: it is hidden when either is.
+        let hidden_lower: BTreeSet<String> = observation.hidden_from_devices.iter().map(|n| n.to_lowercase()).collect();
+        let hidden: BTreeSet<String> = names.iter().filter(|n| hidden_lower.contains(&n.to_lowercase())).cloned().collect();
         let viewer_port = Some(self.viewer_port.load(Ordering::Relaxed)).filter(|p| *p != 0);
         self.tx.send_if_modified(|current| {
             if *current.agents == names
@@ -278,6 +290,7 @@ impl FleetFeed {
                 && current.channels_running == channels_running
                 && *current.agent_status == status
                 && *current.agent_lines == lines
+                && *current.hidden_from_devices == hidden
                 && current.viewer_port == viewer_port
             {
                 return false;
@@ -288,6 +301,7 @@ impl FleetFeed {
             current.channels_running = channels_running;
             current.agent_status = Arc::new(status);
             current.agent_lines = Arc::new(lines);
+            current.hidden_from_devices = Arc::new(hidden);
             current.viewer_port = viewer_port;
             true
         })
@@ -303,6 +317,7 @@ impl FleetFeed {
             channels_running,
             agent_status: BTreeMap::new(),
             agent_lines: BTreeMap::new(),
+            hidden_from_devices: BTreeSet::new(),
         })
     }
 
@@ -513,6 +528,24 @@ mod tests {
             channels_running,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_agent_hidden_from_devices_is_left_out_of_the_minimal_view_only() {
+        let f = FleetFeed::new("host".into(), "stable".into(), "1".into());
+        let seen = |hidden: &[&str]| FleetObservation {
+            hidden_from_devices: hidden.iter().map(|n| n.to_string()).collect(),
+            ..with_status(&["AgentY", "Camper"], &[("Camper", status(AgentState::Working, 1))])
+        };
+        assert!(f.observe_fleet(seen(&[])));
+        let rev = f.snapshot().rev;
+        assert!(f.observe_fleet(seen(&["camper"])), "hiding alone is a change");
+        assert_eq!(f.snapshot().rev, rev + 1);
+        let full: serde_json::Value = serde_json::from_str(&f.body_json_as(&f.snapshot(), false)).unwrap();
+        assert_eq!(full["agents"], serde_json::json!(["AgentY", "Camper"]));
+        let minimal = f.body_json_as(&f.snapshot(), true);
+        assert!(!minimal.contains("Camper"), "{minimal}");
+        assert!(minimal.contains("AgentY"), "{minimal}");
     }
 
     fn status(state: AgentState, since_ms: u64) -> AgentStatus {

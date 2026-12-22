@@ -108,7 +108,10 @@ pub(super) async fn handle_viewer_terminal_feed(
         return refused(StatusCode::NOT_FOUND, "no such terminal");
     }
     let lease = match state.viewer.open_feed(&caller.device_id, None) {
-        Ok(lease) => super::http_viewer::audited_feed(&state, &caller.device_id, &format!("terminal {block_id}"), lease),
+        Ok(lease) => match super::http_viewer::audited_feed(&state, &caller.device_id, &format!("terminal {block_id}"), lease) {
+            Ok(lease) => lease,
+            Err(refused) => return refused,
+        },
         Err(why) => return super::http_viewer::feed_refused(why),
     };
     let last_event_id = headers
