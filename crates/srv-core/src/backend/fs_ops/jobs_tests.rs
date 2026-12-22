@@ -264,6 +264,47 @@ fn keep_both_moves_past_names_taken_meanwhile() {
     assert_eq!(read(&dir.path().join("a (2).txt")), "taken", "never overwritten");
 }
 
+// ── What hangs off a file ────────────────────────────────────────────────
+
+/// An extended attribute; a data stream on Windows. `false`: this filesystem keeps none.
+#[cfg(unix)]
+fn mark(path: &Path) -> bool {
+    xattr::set(path, "user.agentmux.test", b"kept").is_ok()
+}
+
+#[cfg(unix)]
+fn mark_of(path: &Path) -> Option<Vec<u8>> {
+    xattr::get(path, "user.agentmux.test").ok().flatten()
+}
+
+#[cfg(windows)]
+fn mark(path: &Path) -> bool {
+    std::fs::write(format!("{}:agentmux.test", path.display()), b"kept").is_ok()
+}
+
+#[cfg(windows)]
+fn mark_of(path: &Path) -> Option<Vec<u8>> {
+    std::fs::read(format!("{}:agentmux.test", path.display())).ok()
+}
+
+#[test]
+fn a_move_to_another_volume_keeps_what_hangs_off_a_file_and_a_folder() {
+    let (src, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folder = src.path().join("proj");
+    std::fs::create_dir(&folder).unwrap();
+    write(&folder.join("a.txt"), "a");
+    if !(mark(&folder.join("a.txt")) && mark(&folder)) {
+        return;
+    }
+    let jobs = jobs_with(|c| c.assume_cross_volume = true);
+    let (_, rec) = start(&jobs, req(FsOpKind::Move, &[&folder], dest.path()));
+    assert_done_cleanly(&rec.final_event());
+    assert!(!folder.exists());
+    let moved = dest.path().join("proj");
+    assert_eq!(mark_of(&moved.join("a.txt")).as_deref(), Some(&b"kept"[..]));
+    assert_eq!(mark_of(&moved).as_deref(), Some(&b"kept"[..]));
+}
+
 // ── Conflicts ────────────────────────────────────────────────────────────
 
 /// `src/a.txt` = "new" and `dest/a.txt` = "old".
