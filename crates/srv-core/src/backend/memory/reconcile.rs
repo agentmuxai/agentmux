@@ -32,6 +32,8 @@
 //! - MEMORY.md is edited (to index a conflict file) only when disk, the
 //!   head and this directory's projection all agree on it; otherwise a
 //!   later pass adds the line.
+//! - What the agent deleted in a folder it used before is recorded first, so
+//!   another account's folder isn't filled with it again.
 //! - A deletion re-reads the file and removes it only if it still holds the
 //!   projected content, and only in a pass that finished everything else.
 //! - The pass has a time budget; exclusivity that can't be proven in time
@@ -347,6 +349,8 @@ fn reconcile_dir(
         Err(e) => tracing::warn!(uid, error = %e, "memory reconcile: history import failed; retried next pass"),
     }
 
+    record_deletions_elsewhere(fs, uid, &dir_id, budget.deadline, report)?;
+
     // A folder that doesn't exist, or exists but holds none of the files
     // projected into it, no longer holds what was written there: forget
     // those projections first (in the record, so a refill cut short by the
@@ -393,6 +397,54 @@ fn reconcile_dir(
         delete_if_unchanged(fs, uid, dir, &dir_id, &d, report)?;
     }
     index_conflict_files(fs, uid, dir, &dir_id)?;
+    Ok(())
+}
+
+/// Record the files the agent deleted in its other folders since those were last in step with the record, before this
+/// folder is filled from it: a start under another account or working directory would write them back.
+///
+/// The folder rule for a deletion (SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.3) holds for each: the record still
+/// has the version written there, and the agent holds the folder alone. One that is gone, or holds none of its files,
+/// says nothing about deletions. Out of time, the pass writes nothing either, and the next one asks again.
+fn record_deletions_elsewhere(fs: &FileStore, uid: &str, dir_id: &str, deadline: Instant, report: &mut Report) -> Result<(), StoreError> {
+    let heads = record::heads(fs, uid)?;
+    for (other_id, projected) in heads.projected.iter().filter(|(id, _)| id.as_str() != dir_id) {
+        if Instant::now() > deadline {
+            return Ok(());
+        }
+        // A projection's key is the folder's own path ([`claims::dir_id`]).
+        let other = Path::new(other_id);
+        // A file that can't be looked at is neither there nor deleted.
+        let there = |name: &str| other.join(name).try_exists().ok();
+        if !projected.keys().any(|name| there(name) == Some(true)) {
+            continue;
+        }
+        let live_here = |name: &str, version: &str| heads.files.get(name).is_some_and(|h| h.sha256.is_some() && h.version == version);
+        let deleted: Vec<(&String, &String)> =
+            projected.iter().filter(|(name, version)| live_here(name, version) && there(name) == Some(false)).collect();
+        if deleted.is_empty() || !claims::held_exclusively(fs, uid, other)? {
+            continue;
+        }
+        for (name, version) in deleted {
+            let outcome = record::append_version(
+                fs,
+                uid,
+                NewVersion {
+                    file: name,
+                    body: None,
+                    expected_parent: Some(version),
+                    merged_parent: None,
+                    conflicts_with: None,
+                    source: "provider",
+                    source_detail: "deleted in the folder used before",
+                    project_to: Some(other_id),
+                },
+            )?;
+            if matches!(outcome, AppendOutcome::Appended(_)) {
+                report.captured += 1;
+            }
+        }
+    }
     Ok(())
 }
 
