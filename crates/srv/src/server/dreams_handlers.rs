@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    AgentMoveAnswer, CommandDreamsMetricsData, CommandPollinationData, COMMAND_POLLINATION, CommandHistoryLayerData, CommandHistoryUndoPassData, COMMAND_DREAMS_METRICS, COMMAND_HISTORY_LAYER, COMMAND_HISTORY_UNDO_PASS, CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
+    AgentMoveAnswer, CommandDreamGroupsData, COMMAND_DREAM_GROUPS, CommandDreamsMetricsData, CommandPollinationData, COMMAND_POLLINATION, CommandHistoryLayerData, CommandHistoryUndoPassData, COMMAND_DREAMS_METRICS, COMMAND_HISTORY_LAYER, COMMAND_HISTORY_UNDO_PASS, CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
     DreamDecisionResult, DreamGetResult, DreamNowResult, DreamOpView, DreamsListResult, HistoryUndoPassResult, RpcContext, COMMAND_DREAMS_LIST,
     COMMAND_DREAM_APPLY, COMMAND_DREAM_GET, COMMAND_DREAM_NOW, COMMAND_DREAM_REJECT, COMMAND_DREAM_REVERT,
 };
@@ -26,6 +26,7 @@ use super::AppState;
 
 const WHY: &str = "only the person reads the record of Dreams, in the Mind pane";
 const WHY_POLLINATION: &str = "only the person reads the offers between agents, in the Mind pane";
+const WHY_GROUPS: &str = "only the person reads which agents dream under which group, in the Mind pane";
 const WHY_DECIDE: &str = "only the person decides about a dream, in the Mind pane";
 /// The most dreams a page holds, and what a list with no limit returns.
 const PAGE: u32 = 50;
@@ -48,6 +49,16 @@ fn dreams_list(state: &AppState, ctx: &RpcContext, cmd: CommandDreamsListData) -
 fn pollination(state: &AppState, ctx: &RpcContext, cmd: CommandPollinationData) -> Result<AgentMoveAnswer, String> {
     ctx.operator_only(WHY_POLLINATION)?;
     Ok(AgentMoveAnswer { answer: super::app_api::dream_pollination::offers(state, cmd.limit)? })
+}
+
+/// The dream groups with their previews (`app_api::dream_groups_view`). It reads the roster from the store, so it runs off the async threads.
+async fn dream_groups(state: &AppState, ctx: &RpcContext, cmd: CommandDreamGroupsData) -> Result<AgentMoveAnswer, String> {
+    ctx.operator_only(WHY_GROUPS)?;
+    let s = state.clone();
+    let answer = tokio::task::spawn_blocking(move || super::app_api::dream_groups_view::view(&s, cmd.draft.as_ref(), agentmux_common::time::now_ms()))
+        .await
+        .map_err(|e| format!("agent:memory:dream_groups: {e}"))?;
+    Ok(AgentMoveAnswer { answer })
 }
 
 /// An agent's history layer (`app_api::dream_history::layer`). The store reads are small and indexed, so it runs inline.
@@ -181,6 +192,11 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     engine.register_typed(COMMAND_POLLINATION, move |cmd: CommandPollinationData, ctx| {
         let s = s.clone();
         async move { pollination(&s, &ctx, cmd) }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_GROUPS, move |cmd: CommandDreamGroupsData, ctx| {
+        let s = s.clone();
+        async move { dream_groups(&s, &ctx, cmd).await }
     });
     let s = state.clone();
     engine.register_typed(COMMAND_HISTORY_LAYER, move |cmd: CommandHistoryLayerData, ctx| {

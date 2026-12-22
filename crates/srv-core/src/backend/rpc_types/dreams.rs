@@ -147,6 +147,19 @@ pub struct CommandPollinationData {
     pub limit: Option<u32>,
 }
 
+/// `agent:memory:dream_groups`: the dream groups, in the order that ranks them. The answer is `AgentMoveAnswer`'s object:
+/// `{ groups: [{ id, name, selector, mode, order, proposers, checkers, preview }], never, error, draft }`; `preview` is the
+/// selector's answer (`count`, `agents`, `excluded`) plus `dreams_here`, the agents that dream under the group. With `draft`
+/// (a `dreams:groups` value not yet saved) it answers for that, so a panel previews an edit; a draft that cannot be read gives
+/// `error` and no groups.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamGroupsData {
+    #[serde(default)]
+    #[ts(optional, type = "any")]
+    pub draft: Option<serde_json::Value>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct DreamsListResult {

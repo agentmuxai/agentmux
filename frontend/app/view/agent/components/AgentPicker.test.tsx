@@ -53,6 +53,7 @@ vi.mock("@/app/store/rpc-api", () => {
         ListBundlesCommand: vi.fn().mockResolvedValue([]),
         // Fork flow (#2721 Phase 1 — continueSessionId/forkSession wiring).
         ForkAgentDefinitionCommand: vi.fn(),
+        CopyForkHistoryCommand: vi.fn().mockResolvedValue({}),
         // A pane that srv held an open for (a shared folder) asks, then opens the agent into itself.
         FolderOverlapCheckCommand: vi.fn().mockResolvedValue({ overlaps: [] }),
         FolderOverlapAcceptCommand: vi.fn().mockResolvedValue({ chosen: true }),
