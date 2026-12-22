@@ -146,6 +146,14 @@ fn only_a_plain_markdown_name_in_the_memory_folder_can_be_touched() {
 }
 
 #[test]
+fn a_name_the_memory_write_would_refuse_is_dropped_here_and_the_rest_is_kept() {
+    let note = |file: &str| json!({"op": "add", "file": file, "new_text": "Ask first.\n"});
+    let out = run(json!({"ops": [note("api.v2.md"), note("api-v2.md")]}));
+    assert_eq!(out.ops.iter().map(|o| o.filename.as_str()).collect::<Vec<_>>(), ["api-v2.md"]);
+    assert!(out.dropped[0].why.contains("api.v2.md"), "{}", out.dropped[0].why);
+}
+
+#[test]
 fn a_file_is_touched_once_and_a_write_is_bounded() {
     let out = run(json!({"ops": [
         {"op": "rewrite", "file": "tests.md", "new_text": "A.\n"},
