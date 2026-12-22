@@ -491,7 +491,8 @@ impl Controller for ShellController {
         let mut child = self.spawn_child(&pair, cmd, &cmd_str, is_agent)?;
 
         let spawn_ts_ms = agentmux_common::time::now_ms();
-        self.record_spawn(child.process_id(), is_agent, &prog_name, agent_id_for_jekt.clone(), spawn_ts_ms);
+        // An empty `cmd` runs the login shell (`build_command`).
+        self.record_spawn(child.process_id(), is_agent, cmd_str.is_empty(), &prog_name, agent_id_for_jekt.clone(), spawn_ts_ms);
 
         // Re-publish now that the spawn metadata exists. The `running` status
         // above goes out BEFORE the PTY child is created, so it carries no
@@ -542,17 +543,17 @@ impl Controller for ShellController {
     fn stop(&self, _graceful: bool, new_status: &str) -> Result<(), String> {
         // Extract what we need from the lock, release it before any async work.
         #[allow(unused_variables)] // used under #[cfg(unix)] only
-        let pid_to_kill = {
+        let (pid_to_kill, runs_shell) = {
             let mut inner = self.inner.lock().unwrap();
             if inner.proc_status == new_status {
                 return Ok(());
             }
             let pid = inner.child_pid;
             // Drop the input channel: the input task closes the PTY, typing nothing
-            // into it (pty_tasks.rs); the hang-up below is what ends the shell.
+            // into it (pty_tasks.rs); for a shell, the hang-up below is what ends it.
             inner.input_tx = None;
             Self::set_status(&mut inner, new_status);
-            pid
+            (pid, inner.runs_shell)
         };
 
         // Send SIGTERM to the process group so that child processes spawned by
@@ -560,13 +561,16 @@ impl Controller for ShellController {
         // are also signalled. Negative pid targets the whole process group.
         // Schedule SIGKILL after KILL_GRACE_SECS as a backstop for processes
         // that ignore or delay on SIGTERM.
-        // SIGHUP first, as a terminal closing sends: an interactive shell ignores
-        // SIGTERM, and on a hang-up it exits and hangs up its own jobs.
+        // A shell gets SIGHUP first, as a terminal closing sends: an interactive
+        // shell ignores SIGTERM, and on a hang-up it exits and hangs up its own
+        // jobs. A pane's own command gets SIGTERM alone, so its cleanup runs.
         #[cfg(unix)]
         if let Some(pid) = pid_to_kill {
             // SAFETY: kill() is a well-defined POSIX syscall.
             unsafe {
-                libc::kill(-(pid as libc::pid_t), libc::SIGHUP);
+                if runs_shell {
+                    libc::kill(-(pid as libc::pid_t), libc::SIGHUP);
+                }
                 libc::kill(-(pid as libc::pid_t), libc::SIGTERM);
             };
             tokio::spawn(async move {
@@ -635,7 +639,7 @@ impl Controller for ShellController {
         // descendant (e.g. `task dev`) survives. See
         // docs/specs/SPEC_BACKGROUND_TASK_TEARDOWN_SURVIVAL_2026_08_20.md.
         #[allow(unused_variables)] // used under #[cfg(unix)] only
-        let pid_to_kill = {
+        let (pid_to_kill, runs_shell) = {
             let mut inner = self.inner.lock().unwrap();
             if inner.proc_status == new_status {
                 return Ok(());
@@ -643,7 +647,7 @@ impl Controller for ShellController {
             let pid = inner.child_pid;
             inner.input_tx = None;
             Self::set_status(&mut inner, new_status);
-            pid
+            (pid, inner.runs_shell)
         };
 
         let Some(pid) = pid_to_kill else { return Ok(()) };
@@ -682,10 +686,13 @@ impl Controller for ShellController {
         // SIGKILLs the pid itself and returns `true`.
         #[cfg(unix)]
         {
-            // SIGHUP first, as in stop(): an interactive shell ignores SIGTERM.
+            // As in stop(): a shell gets SIGHUP first (it ignores SIGTERM), a
+            // pane's own command SIGTERM alone.
             // SAFETY: kill() is a well-defined POSIX syscall.
             unsafe {
-                libc::kill(pid as libc::pid_t, libc::SIGHUP);
+                if runs_shell {
+                    libc::kill(pid as libc::pid_t, libc::SIGHUP);
+                }
                 libc::kill(pid as libc::pid_t, libc::SIGTERM);
             };
             tokio::spawn(async move {

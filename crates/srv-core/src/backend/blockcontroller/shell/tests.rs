@@ -1241,9 +1241,13 @@ mod close_never_types {
             .expect("spawn a shell that ignores SIGTERM")
     }
 
+    /// A shell pane (no command of its own) running `pid`.
     fn controller_holding(block: &str, pid: u32) -> ShellController {
         let ctrl = ShellController::new("shell".into(), "tab-1".into(), block.into(), None, None, None, None, String::new());
-        ctrl.inner.lock().unwrap().child_pid = Some(pid);
+        let mut inner = ctrl.inner.lock().unwrap();
+        inner.child_pid = Some(pid);
+        inner.runs_shell = true;
+        drop(inner);
         ctrl
     }
 
@@ -1285,6 +1289,40 @@ mod close_never_types {
         let ended = ends_within(&mut child, Duration::from_secs(2)).await;
         let _ = child.kill();
         assert!(ended, "stop_for_replace() must end the shell by hanging it up, not leave it for the SIGKILL");
+    }
+
+    /// A pane's own command that cleans up on SIGTERM and keeps the default hang-up action.
+    fn command_that_cleans_up(done: &std::path::Path) -> std::process::Child {
+        std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("trap 'touch \"{}\"; exit 0' TERM; sleep 30 & wait", done.display())])
+            .process_group(0)
+            .spawn()
+            .expect("spawn a command that cleans up on SIGTERM")
+    }
+
+    async fn command_pane_cleans_up(block: &str, stop: impl FnOnce(&ShellController)) {
+        let dir = tempfile::tempdir().unwrap();
+        let done = dir.path().join("cleaned-up");
+        let mut child = command_that_cleans_up(&done);
+        // A pane with a command of its own: nothing marks it as a shell.
+        let ctrl = ShellController::new("cmd".into(), "tab-1".into(), block.into(), None, None, None, None, String::new());
+        ctrl.inner.lock().unwrap().child_pid = Some(child.id());
+        still_running(&mut child).await;
+        stop(&ctrl);
+        let ended = ends_within(&mut child, Duration::from_secs(2)).await;
+        let _ = child.kill();
+        assert!(ended, "the command must end on SIGTERM");
+        assert!(done.exists(), "a command pane must get SIGTERM alone, so its cleanup runs; a hang-up killed it first");
+    }
+
+    #[tokio::test]
+    async fn stop_lets_a_command_pane_clean_up_on_sigterm() {
+        command_pane_cleans_up("close-never-types-cmd-stop", |c| Controller::stop(c, true, STATUS_DONE).unwrap()).await;
+    }
+
+    #[tokio::test]
+    async fn stop_for_replace_lets_a_command_pane_clean_up_on_sigterm() {
+        command_pane_cleans_up("close-never-types-cmd-replace", |c| Controller::stop_for_replace(c, STATUS_DONE).unwrap()).await;
     }
 
     /// The input task ends (the pane closes) while a command is typed but not entered: the line must never run.
