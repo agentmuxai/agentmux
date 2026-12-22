@@ -135,6 +135,15 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
     const busy = () => props.m.busy() === props.row.id;
     const paused = () => props.row.status === "paused";
     const status = () => rowStatus(props.row);
+    // The recorded leader may have lost the leader seat since. It still receives the messages, so it is listed, marked.
+    const leaderChoices = () => {
+        const { leader, leaders } = props.row;
+        const choices = leaders.map((l) => ({ value: l, label: l }));
+        if (leader && !leaders.includes(leader)) {
+            choices.unshift({ value: leader, label: t("connectors.assistants.leader.noSeat", { name: leader }) });
+        }
+        return choices;
+    };
     const used = () => usedLabel(props.row);
     return (
         <li class="assistants-row" data-assistant={props.row.id} data-status={props.row.status}>
@@ -149,7 +158,7 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
             </div>
             <div class="assistants-board">{t("connectors.assistants.board", { name: props.row.name })}</div>
             <p class="assistants-permissions">{permissionsLine(props.row.scopes)}</p>
-            <Show when={props.row.leaders.length > 1} fallback={
+            <Show when={leaderChoices().length > 1} fallback={
                 <Show when={props.row.leader}>
                     <p class="assistants-note">{t("connectors.assistants.leader", { name: props.row.leader ?? "" })}</p>
                 </Show>
@@ -157,7 +166,7 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
                 <Field label={t("connectors.assistants.leader.choose")} description={t("connectors.assistants.leader.tip")} layout="compact">
                     <Select
                         value={props.row.leader ?? ""}
-                        options={props.row.leaders.map((l) => ({ value: l, label: l }))}
+                        options={leaderChoices()}
                         disabled={props.m.busy() === props.row.id}
                         onChange={(leader) => void props.m.setLeader(props.row.id, leader)}
                     />

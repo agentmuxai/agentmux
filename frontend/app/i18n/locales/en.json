@@ -5032,6 +5032,7 @@
     "connectors.assistants.tallyReads.other": "{{count}} reads",
     "connectors.assistants.leader": "Leader: {{name}}",
     "connectors.assistants.leader.choose": "Leader",
+    "connectors.assistants.leader.noSeat": "{{name}} (no longer a leader)",
     "connectors.assistants.leader.tip": "The leader agent that receives its messages and may answer it.",
     "connectors.assistants.briefChanged": "The brief changed {{when}}.",
     "connectors.assistants.pausedAbuse": "Paused by AgentMux for repeated refused calls, until {{when}}.",
