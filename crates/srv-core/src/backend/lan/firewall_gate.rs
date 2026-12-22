@@ -31,16 +31,18 @@ pub(crate) fn note_verdict(status: Option<FirewallStatus>) {
 pub fn health_entry() -> Option<serde_json::Value> {
     let status = VERDICT.read().ok().and_then(|v| *v)?;
     let helper = std::env::current_exe().ok().and_then(|exe| super::firewall_setup::helper_exe(&exe));
-    Some(entry_for(status, helper.as_deref()))
+    Some(entry_for(status, helper.as_deref(), super::firewall_setup::server_ports()))
 }
 
 /// The verdict and, when the setup can fix it, the one step that does, for someone at the computer.
-fn entry_for(status: FirewallStatus, helper: Option<&Path>) -> serde_json::Value {
+fn entry_for(status: FirewallStatus, helper: Option<&Path>, server_ports: &[u16]) -> serde_json::Value {
     let mut entry = serde_json::json!({ "status": status.wire() });
     if matches!(status, FirewallStatus::NeedsSetup | FirewallStatus::Blocked) {
         let program = helper.map_or_else(|| "agentmux.exe".to_string(), |p| format!("\"{}\"", p.display()));
+        let ports = super::firewall_setup::port_args(server_ports).join(" ");
+        let ports = if ports.is_empty() { ports } else { format!(" {ports}") };
         entry["admin_step"] = format!(
-            "Other computers cannot reach this one. Run once on it, and allow the administrator prompt: {program} {CONFIGURE_FLAG}"
+            "Other computers cannot reach this one. Run once on it, and allow the administrator prompt: {program} {CONFIGURE_FLAG}{ports}"
         )
         .into();
     }
@@ -271,7 +273,7 @@ pub fn fallback_addresses(
 
 #[cfg(test)]
 mod tests {
-    use super::super::firewall::{lan_needs, FwRule, LocalScope, PortSpec, Remote, PROFILE_PRIVATE};
+    use super::super::firewall::{lan_needs, report, FwRule, LocalScope, PortSpec, Remote, PROFILE_PRIVATE};
     use super::*;
 
     fn adapter(ip: &str, category: Category) -> super::super::firewall::Adapter {
@@ -429,11 +431,38 @@ mod tests {
     #[test]
     fn app_health_names_the_one_admin_step() {
         let helper = Path::new(r"C:\AgentMux\0.60.91\bin\agentmux.exe");
-        let said = entry_for(FirewallStatus::NeedsSetup, Some(helper));
+        let said = entry_for(FirewallStatus::NeedsSetup, Some(helper), &[]);
         assert_eq!(said["status"], "needs-setup");
         let step = said["admin_step"].as_str().unwrap();
         assert!(step.contains(r#""C:\AgentMux\0.60.91\bin\agentmux.exe" --configure-lan-firewall"#), "{step}");
-        assert!(entry_for(FirewallStatus::Blocked, None)["admin_step"].as_str().unwrap().ends_with("agentmux.exe --configure-lan-firewall"));
-        assert!(entry_for(FirewallStatus::Ok, Some(helper)).get("admin_step").is_none());
+        assert!(entry_for(FirewallStatus::Blocked, None, &[])["admin_step"].as_str().unwrap().ends_with("agentmux.exe --configure-lan-firewall"));
+        assert!(entry_for(FirewallStatus::Ok, Some(helper), &[]).get("admin_step").is_none());
+        let headless = entry_for(FirewallStatus::NeedsSetup, None, &[7380, 7381]);
+        assert!(headless["admin_step"].as_str().unwrap().ends_with("--configure-lan-firewall --lan-tcp-ports 7380,7381"), "{headless}");
+    }
+
+    /// The rules the admin step leaves on a computer that had none, read as the firewall check reads them.
+    fn rules_after_the_step(server_ports: &[u16]) -> Vec<FwRule> {
+        use agentmux_common::lan_firewall_rules::{plan_for, Mode, Op, PROTO_TCP};
+        plan_for(Mode::Configure, &[], server_ports)
+            .into_iter()
+            .filter_map(|op| match op {
+                Op::Add(spec) => Some(FwRule { remote: Remote::LocalSubnet, ..allow(None, if spec.protocol == PROTO_TCP { Proto::Tcp } else { Proto::Udp }, &spec.local_ports) }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// AgentMux Headless serves on 7380 and 7381, outside the desktop's range.
+    #[test]
+    fn after_the_admin_step_a_headless_server_is_ok_and_binds() {
+        let needs = lan_needs(7380, 7381, None);
+        let after = |server_ports: &[u16]| Snapshot { adapters: vec![adapter("203.0.113.5", Category::Private)], rules: rules_after_the_step(server_ports), ..Default::default() };
+        let without = after(&[]);
+        assert_eq!(report(&without, PROGRAM, &needs).status, FirewallStatus::NeedsSetup, "the range alone does not reach it");
+        assert!(covered_addresses(&without, PROGRAM, &needs).is_empty());
+        let with = after(&[7380, 7381]);
+        assert_eq!(report(&with, PROGRAM, &needs).status, FirewallStatus::Ok);
+        assert_eq!(covered_addresses(&with, PROGRAM, &needs), set(&["203.0.113.5"]));
     }
 }
