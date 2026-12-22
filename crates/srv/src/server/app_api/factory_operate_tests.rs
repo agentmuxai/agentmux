@@ -7,6 +7,7 @@ use super::*;
 use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_boards::BoardEdit;
 use crate::backend::storage::work_card_prs::WorkCardPr;
+use crate::backend::storage::work_factory::FactoryRecord;
 use crate::backend::storage::work_factory_gates::{mark_state, NewMark};
 use crate::backend::storage::work_queue::{ClaimFilter, WorkItem};
 
@@ -658,4 +659,125 @@ fn advance_to_merged_names_the_finished_task_so_its_followers_are_told() {
     assert_eq!(accepted.answer["to"], "merged");
     assert!(accepted.changed);
     assert_eq!(accepted.unlocked.as_deref(), Some("job"));
+}
+
+#[test]
+fn a_stage_named_like_a_source_it_does_not_take_is_not_that_source() {
+    let (s, _d) = store();
+    let takes = [("backlog", "backlog"), ("progress", "research"), ("research", "progress"), ("specd", "specd"), ("needs", "needs"), ("review", "review"), ("merged", "merged"), ("released", "released")];
+    let rows: Vec<Value> = takes.iter().map(|(id, source)| json!({ "id": id, "name": id, "colour": "muted", "takes": [source] })).collect();
+    let edit = BoardEdit { stages: Some(json!({ "version": 1, "stages": rows })), stages_rev: Some(board(&s).stages_rev), ..BoardEdit::default() };
+    s.work_board_edit(&board(&s).id, &edit, NOW).unwrap();
+    let b = board(&s);
+    assert_eq!(stage_id(&b, "progress"), "research");
+    assert_eq!(stage_id(&b, "research"), "progress");
+    wip(&s, me(), &json!({ "stage": "research", "limit": 0, "enforce": true }), NOW).unwrap();
+    add(&s, "job", "build");
+    let err = advance(&s, "job").unwrap_err();
+    assert!(err.contains("stage research is at its limit"), "{err}");
+}
+
+/// A factory record on the default board whose plan gives these stages these settings.
+fn plan_of(s: &Store, stages: Value) {
+    let record = json!({ "stages": stages });
+    s.factory_record_put(&FactoryRecord { board_id: board(s).id, template: "custom".into(), template_version: 1, record, rev: 1, created_by: "agent-a".into(), created_at: NOW, updated_at: NOW }).unwrap();
+}
+
+#[test]
+fn a_limit_and_a_seat_in_the_factorys_plan_are_enforced() {
+    let (s, _d) = store();
+    plan_of(&s, json!([{ "id": "backlog", "seat": "builder" }, { "id": "progress", "wip": 2, "enforce": true }]));
+    add(&s, "job", "build");
+    let started = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[cand("bee", "builder", "", "idle", 0)], NOW).unwrap();
+    assert_eq!(started.answer["agent"], "bee", "the plan's seat is what assign_next matches");
+    ["two", "three"].iter().for_each(|id| add(&s, id, "build"));
+    advance(&s, "two").unwrap();
+    let err = advance(&s, "three").unwrap_err();
+    assert!(err.contains("stage progress is at its limit of 2"), "{err}");
+    // A hold and a release keep it.
+    hold_stage(&s, me(), &json!({ "stage": "progress", "reason": "freeze" }), NOW).unwrap();
+    release_stage(&s, me(), &json!({ "stage": "progress" }), NOW).unwrap();
+    let op = s.factory_stage_get(&board(&s).id, "progress").unwrap().unwrap();
+    assert_eq!((op.wip, op.enforce), (Some(2), true));
+    // Cleared stays cleared, whatever the plan says.
+    wip(&s, me(), &json!({ "stage": "progress", "limit": null }), NOW).unwrap();
+    advance(&s, "three").unwrap();
+}
+
+#[test]
+fn a_wip_call_changes_only_what_it_names() {
+    let (s, _d) = store();
+    wip(&s, me(), &json!({ "stage": "progress", "limit": 4, "enforce": true }), NOW).unwrap();
+    let aged = wip(&s, me(), &json!({ "stage": "progress", "age_limit_s": 3600 }), NOW).unwrap();
+    assert_eq!((aged["limit"].as_i64(), aged["enforce"].as_bool()), (Some(4), Some(true)));
+    let b = board(&s);
+    let op = s.factory_stage_get(&b.id, "progress").unwrap().unwrap();
+    assert_eq!((op.wip, op.age_limit_s, op.enforce), (Some(4), Some(3600), true));
+    wip(&s, me(), &json!({ "stage": "progress", "age_limit_s": null }), NOW).unwrap();
+    let op = s.factory_stage_get(&b.id, "progress").unwrap().unwrap();
+    assert_eq!((op.wip, op.age_limit_s, op.enforce), (Some(4), None, true));
+}
+
+#[test]
+fn an_advisory_limit_is_reported_once_the_stage_is_over_it() {
+    let (s, _d) = store();
+    let set = wip(&s, me(), &json!({ "stage": "progress", "limit": 1 }), NOW).unwrap();
+    assert_eq!((set["count"].as_i64(), set["over"].as_bool()), (Some(0), Some(false)));
+    add(&s, "one", "build");
+    add(&s, "two", "build");
+    assert!(advance(&s, "one").unwrap().get("over_limit").is_none());
+    let over = advance(&s, "two").unwrap();
+    assert_eq!(over["over_limit"], json!({ "stage": "progress", "limit": 1, "count": 2 }));
+    let again = wip(&s, me(), &json!({ "stage": "progress", "limit": 1 }), NOW).unwrap();
+    assert_eq!(again["over"], true);
+}
+
+#[test]
+fn moves_and_limits_read_every_task_of_a_large_board() {
+    let (s, _d) = store();
+    let b = board(&s);
+    s.factory_stage_put_seat(&b.id, "backlog", "builder", "agent-a", NOW).unwrap();
+    add(&s, "oldest", "build");
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET created_at = 0 WHERE id = 'oldest'", []).unwrap();
+    for n in 0..2001 {
+        add(&s, &format!("t{n}"), "build");
+    }
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET updated_at = 5 WHERE id <> 'oldest'", []).unwrap();
+    let low = wip(&s, me(), &json!({ "stage": "backlog", "limit": 2001, "enforce": true }), NOW).unwrap_err();
+    assert!(low.contains("below the 2002"), "{low}");
+    let started = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "backlog" }), &[cand("bee", "builder", "", "idle", 0)], NOW).unwrap();
+    assert_eq!(started.answer["task"], s.work_board_get("oldest").unwrap().unwrap().card.task_ref);
+}
+
+#[test]
+fn two_moves_at_once_cannot_both_take_the_last_place() {
+    let (s, _d) = store();
+    wip(&s, me(), &json!({ "stage": "progress", "limit": 1, "enforce": true }), NOW).unwrap();
+    for round in 0..20 {
+        let ids = [format!("a{round}"), format!("b{round}")];
+        ids.iter().for_each(|id| add(&s, id, "build"));
+        let moved = std::thread::scope(|scope| {
+            let runs: Vec<_> = ids
+                .iter()
+                .map(|id| scope.spawn(|| run(&s, "advance", me(), &json!({ "task": id }), &[], &[], NOW).is_ok()))
+                .collect();
+            runs.into_iter().filter_map(|r| r.join().ok()).filter(|ok| *ok).count()
+        });
+        assert_eq!(moved, 1, "round {round}");
+        // Hand the winner in, so the stage is empty for the next round. The other task stays waiting.
+        for id in &ids {
+            if s.work_queue_get(id).unwrap().unwrap().state == work_state::CLAIMED {
+                advance(&s, id).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_note_reaches_a_running_agent_or_one_ready_for_its_next_turn() {
+    assert!(reaches(true, None));
+    assert!(reaches(false, Some("idle")));
+    assert!(!reaches(false, Some("stopped")));
+    assert!(!reaches(false, Some("error")));
+    assert!(!reaches(false, None));
 }
