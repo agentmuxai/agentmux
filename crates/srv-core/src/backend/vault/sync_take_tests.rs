@@ -435,6 +435,29 @@ fn a_rotation_waiting_here_is_not_overwritten_and_the_change_waits_beside_it() {
 }
 
 #[test]
+fn a_change_here_that_is_in_no_log_yet_is_kept_when_a_record_replaces_the_entry() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    a.edit("entry-a", "sk_test_invented_from_a", "[\"prod\"]", NOW + 100);
+    a.capture(VAULT, NOW + 100);
+    b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\"]", NOW + 150);
+    ship(&a, &mut b, &p, NOW + 200);
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_a"));
+    assert_eq!(b.versions(&on_b), [(format!("{KEPT_PREFIX}changed on b at the same time"), true)], "kept for good, not for 7 days");
+}
+
+#[test]
+fn a_delete_does_not_take_a_change_here_that_is_in_no_log_yet() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    a.store.vault_delete("entry-a").unwrap();
+    a.capture(VAULT, NOW + 100);
+    b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\"]", NOW + 150);
+    ship(&a, &mut b, &p, NOW + 200);
+    settle(&b, NOW + 210);
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_b"), "the entry stays");
+    assert_eq!(b.capture(VAULT, NOW + 220).written, 1, "and is written again");
+}
+
+#[test]
 fn a_kind_this_machine_does_not_know_is_not_taken() {
     let mut a = machine("a", 1);
     let mut b = machine("b", 2);
