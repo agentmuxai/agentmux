@@ -122,6 +122,19 @@ describe("the Supervisor section", () => {
         ]);
     });
 
+    it("the judge's text fields are the usual wide text field, and the address of a model server a wider one", () => {
+        const { container } = render(() => <SupervisorSection />);
+        const field = (id: string) => container.querySelector<HTMLInputElement>(`#setting-supervisor\\.${id} input`)!;
+        for (const id of ["judge_route", "judge_model"]) {
+            expect(field(id).classList.contains("setting-text")).toBe(true);
+            expect(field(id).classList.contains("setting-text--address")).toBe(false);
+            expect(field(id).classList.contains("setting-number")).toBe(false);
+        }
+        expect(field("judge_local").classList.contains("setting-text")).toBe(true);
+        expect(field("judge_local").classList.contains("setting-text--address")).toBe(true);
+        expect(field("judge_local").placeholder).toBe("http://127.0.0.1:11434");
+    });
+
     it("the judge's choice and text write their keys, an empty text clears it, and the workers' default is on until turned off", () => {
         withSettings({ "supervisor:judge": "route", "supervisor:judge:route": "openrouter", "supervisor:autoworkers": false });
         const { container } = render(() => <SupervisorSection />);
