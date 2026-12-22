@@ -283,6 +283,9 @@ async fn trying_the_reopen_again_leaves_the_agents_that_are_back_in_place() {
 
     close(state, &t.other.oid).await;
     assert!(rpc(state, "TakeClosedWindow", vec![json!(t.other.workspaceid)]).await.success);
+    // A second take while it opens is refused; the host that could not open the window releases it first.
+    assert!(!rpc(state, "TakeClosedWindow", vec![json!(t.other.workspaceid)]).await.success, "already opening");
+    assert!(rpc(state, "ReleaseClosedWindow", vec![json!(t.other.workspaceid)]).await.success);
     assert!(rpc(state, "TakeClosedWindow", vec![json!(t.other.workspaceid)]).await.success, "tried again");
 
     assert_eq!(in_tab(state, &t.agent).await.as_deref(), Some(t.tab.as_str()));
