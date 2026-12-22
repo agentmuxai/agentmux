@@ -69,6 +69,11 @@ pub fn for_launch_as(store: &Store, entry_id: &str, agent_id: &str, agent_slug: 
     if let Some(why) = problem(store, entry_id, agent_id) {
         return Err(why);
     }
+    // The person's switch, kept under the agent's name, stops this use as any other.
+    if store.vault_agent_is_off(agent_slug, entry_id).map_err(|e| e.to_string())? {
+        tracing::info!(entry = %entry_id, agent = %agent_slug, "a Vault key was not put to use: the agent is turned off");
+        return Err(NOT_AVAILABLE.to_string());
+    }
     let row = store.vault_get(entry_id).map_err(|e| e.to_string())?.ok_or_else(|| format!("the Vault has no entry {entry_id}"))?;
     let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
     let key = seal::key(false)?;
