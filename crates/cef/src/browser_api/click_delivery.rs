@@ -5,15 +5,17 @@
 //! not being shown (its window minimized or covered, or its tab in the background) takes none of them: the old
 //! answer was "done" for a click that did nothing (#47534). Before the click the page is asked whether it is shown;
 //! after it, whether a mouse event arrived on the element, something in it or its label (`scripts/click_watch.js`,
-//! `scripts/click_seen.js`). The element is measured at the size the page has when the click is sent.
+//! `scripts/click_seen.js`). The element is measured at the size the page has when the click is sent. For an element in a
+//! frame the page is watched too, on that frame's `<iframe>`: a click that misses the frame lands there, where the frame
+//! can't see it.
 
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::act::{call, call_on, explain_unclickable, CLICK_POINT};
+use super::act::{call, call_on, explain_unclickable, isolated_context, resolve, CLICK_POINT};
 use super::cdp::CdpSession;
-use super::frames::{self, FrameRef};
+use super::frames::{self, FrameRef, RawFrame};
 use super::layout_note;
 
 /// Before a click: whether the page is being shown, and start counting the mouse events that reach its window.
@@ -47,6 +49,14 @@ pub(super) const PAGE_HIDDEN: &str = "this page is not being shown (its window i
 pub(super) const NOT_DELIVERED: &str = "the click was sent but the page never received it, so nothing was clicked: \
     take a new snapshot and try again (check the page before acting as if it was done)";
 
+/// The answer for a click no watch saw when something unwatched could have taken it.
+const CANT_TELL: &str = "the click was sent but was not seen where AgentMux can watch (a frame on the page may have \
+    taken it), so it can't be told whether anything was clicked: check the page (a new snapshot or a screenshot) before \
+    going on, and don't repeat the click until you know";
+
+/// Whether the page shows the element `this` at that point.
+const SHOWN_AT: &str = "function (x, y) { return this.getRootNode().elementFromPoint(x, y) === this; }";
+
 /// Before a click on `object_id`: `Err` for a page that is not being shown, else whether the delivery check can run
 /// after (a page that can't be asked is clicked as before, without it). With `guard`, a click that starts anywhere else
 /// is held back before the page acts on it.
@@ -68,8 +78,9 @@ pub(super) enum Delivery {
     Reached,
     /// The page took no mouse event.
     Nothing,
-    /// It landed on something else (`hit`, in general words); `held` when it was stopped there.
-    Elsewhere { hit: String, held: bool },
+    /// It landed on something else (`hit`, in general words); `held` when it was stopped there. `outside` when that was
+    /// in the page, outside the element's frame.
+    Elsewhere { hit: String, held: bool, outside: bool },
 }
 
 /// What one look at the watch says, or `None` to look again. A page that can't say (the click replaced it) took it.
@@ -80,27 +91,61 @@ fn read(v: &Value, last: bool) -> Option<Delivery> {
     }
     if v.get("stray").and_then(Value::as_u64).unwrap_or(0) > 0 {
         let hit = v.get("hit").and_then(Value::as_str).unwrap_or("another element").to_string();
-        return Some(Delivery::Elsewhere { hit, held: v.get("held").and_then(Value::as_bool) == Some(true) });
+        return Some(Delivery::Elsewhere { hit, held: v.get("held").and_then(Value::as_bool) == Some(true), outside: false });
     }
     last.then_some(Delivery::Nothing)
 }
 
+/// What the two watches say together, or `None` to look again. `page` is what the page saw, for an element in a frame:
+/// whatever reached it there went outside the frame, so that is looked at first.
+fn judge(page: Option<&Value>, element: &Value, last: bool) -> Option<Delivery> {
+    let count = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64).unwrap_or(0);
+    if let Some(page) = page {
+        let in_frame = count(element, "seen") > 0;
+        if count(page, "stray") > 0 {
+            let hit = page.get("hit").and_then(Value::as_str).unwrap_or("another element").to_string();
+            let held = page.get("held").and_then(Value::as_bool) == Some(true) && !in_frame;
+            return Some(Delivery::Elsewhere { hit, held, outside: true });
+        }
+        // On the `<iframe>` itself, at its edge: not in the frame.
+        if count(page, "seen") > 0 && !in_frame {
+            return Some(Delivery::Elsewhere { hit: "the edge of the element's frame".to_string(), held: false, outside: true });
+        }
+    }
+    read(element, last)
+}
+
 /// After a click: where it went. A page the click replaced (it navigated) can't be asked, and that counts as reached:
 /// only a page that answered with no event, for as long as `DELIVERY_WAIT`, did not get the click. Not watching (the
-/// page couldn't be asked) also counts as reached.
-pub(super) async fn delivered(cdp: &mut CdpSession, object_id: &str, watching: bool) -> Delivery {
-    if !watching {
+/// page couldn't be asked) also counts as reached. `page` is the page's session and the frame's `<iframe>` in it, when
+/// that is watched as well.
+pub(super) async fn delivered(cdp: &mut CdpSession, object_id: &str, watching: bool, mut page: Option<(&mut CdpSession, &str)>) -> Delivery {
+    if !watching && page.is_none() {
         return Delivery::Reached;
     }
     let started = Instant::now();
-    loop {
+    let delivery = loop {
         let last = started.elapsed() >= DELIVERY_WAIT;
-        let Ok(v) = call_on(cdp, object_id, CLICK_SEEN, vec![json!(last)]).await else { return Delivery::Reached };
-        if let Some(delivery) = read(&v, last) {
-            return delivery;
+        let outside = match page.as_mut() {
+            Some((root, iframe)) => call_on(root, iframe, CLICK_SEEN, vec![json!(last)]).await.ok(),
+            None => None,
+        };
+        let element = if watching {
+            call_on(cdp, object_id, CLICK_SEEN, vec![json!(last)]).await.unwrap_or_default()
+        } else {
+            Value::Null
+        };
+        if let Some(delivery) = judge(outside.as_ref(), &element, last) {
+            break delivery;
         }
         tokio::time::sleep(DELIVERY_POLL).await;
+    };
+    // With two watches the answer can come from one while the other is still running, and it must not go on holding.
+    if let Some((root, iframe)) = page {
+        stop(root, iframe).await;
+        stop(cdp, object_id).await;
     }
+    delivery
 }
 
 /// Ends the watch of a click that was never read, so it holds back nothing more.
@@ -180,10 +225,11 @@ async fn aim(cdp: &mut CdpSession, root: &mut CdpSession, frame: Option<&FrameRe
     }
 }
 
-/// Measures the element and sends the click there, through the page's session.
-async fn send(cdp: &mut CdpSession, root: &mut CdpSession, frame: Option<&FrameRef>, object_id: &str) -> Result<(), String> {
+/// Measures the element and sends the click there, through the page's session. Answers the point.
+async fn send(cdp: &mut CdpSession, root: &mut CdpSession, frame: Option<&FrameRef>, object_id: &str) -> Result<(f64, f64), String> {
     let (x, y) = aim(cdp, root, frame, object_id).await?;
-    click_at(root, x, y).await
+    click_at(root, x, y).await?;
+    Ok((x, y))
 }
 
 async fn click_at(cdp: &mut CdpSession, x: f64, y: f64) -> Result<(), String> {
@@ -200,9 +246,95 @@ async fn click_at(cdp: &mut CdpSession, x: f64, y: f64) -> Result<(), String> {
     Ok(())
 }
 
+/// The `<iframe>` in the page that holds an element's frame (the outermost, for frames inside frames), to watch it too.
+async fn frame_box(root: &mut CdpSession, f: &FrameRef) -> Option<String> {
+    let hop = f.chain.first()?;
+    let ctx = isolated_context(root, None).await.ok()?;
+    resolve(root, hop.owner_backend, ctx, "the frame").await.ok()
+}
+
+/// Which watches of a click are running: the element's, and for one in a frame the page's, on its frame's `<iframe>`.
+#[derive(Clone, Copy)]
+struct Watching {
+    element: bool,
+    page: bool,
+}
+
+/// Starts them ([`begin`]). `iframe` is the frame's `<iframe>` in the page, `None` for an element of the page itself.
+async fn watch(cdp: &mut CdpSession, root: &mut CdpSession, object_id: &str, iframe: Option<&str>, guard: bool) -> Result<Watching, String> {
+    let element = begin(cdp, object_id, guard).await?;
+    let page = match iframe {
+        None => false,
+        Some(iframe) => match begin(root, iframe, guard).await {
+            Ok(on) => on,
+            Err(e) => {
+                stop(cdp, object_id).await;
+                return Err(e);
+            }
+        },
+    };
+    Ok(Watching { element, page })
+}
+
+/// Ends both without reading them.
+async fn unwatch(cdp: &mut CdpSession, root: &mut CdpSession, object_id: &str, iframe: Option<&str>) {
+    stop(cdp, object_id).await;
+    if let Some(iframe) = iframe {
+        stop(root, iframe).await;
+    }
+}
+
+/// Whether a frame that isn't watched could have taken a click. Watched are the page and, for an element in a frame,
+/// that frame (`own`). No frames to be had (`all` is empty) counts as could.
+fn could_take(all: &[RawFrame], own: Option<&str>) -> bool {
+    all.is_empty() || all.iter().skip(1).any(|f| Some(f.id.as_str()) != own)
+}
+
+/// The answer for a click no watch saw: "nothing was clicked" only when there is nowhere else it can have gone.
+pub(super) async fn unseen(root: &mut CdpSession, frame: Option<&FrameRef>, page_watched: bool) -> String {
+    let (all, _) = frames::current_frames(root).await;
+    let nowhere_else = page_watched && !could_take(&all, frame.map(|f| f.frame_id.as_str()));
+    if nowhere_else { NOT_DELIVERED } else { CANT_TELL }.to_string()
+}
+
+/// Whether a click no watch saw may be sent again through the frame's own session. For an approved one, only when the
+/// page is watched and shows the element's own frame at that point, directly: then nothing beside it took the first.
+async fn may_send_again(root: &mut CdpSession, iframe: Option<&str>, f: &FrameRef, approved: bool, at: (f64, f64)) -> bool {
+    if !approved {
+        return true;
+    }
+    let Some(iframe) = iframe else { return false };
+    f.chain.len() == 1
+        && call_on(root, iframe, SHOWN_AT, vec![json!(at.0), json!(at.1)]).await.is_ok_and(|v| v.as_bool() == Some(true))
+}
+
+/// Sends the click once more through the frame's own session, measured and hit-tested again: the wait gave the page time
+/// to move or cover the element. `None` when the element can't be measured any more.
+async fn send_in_frame(
+    cdp: &mut CdpSession,
+    root: &mut CdpSession,
+    object_id: &str,
+    iframe: Option<&str>,
+    approved: bool,
+) -> Result<Option<Delivery>, String> {
+    let Ok(p) = call_on(cdp, object_id, CLICK_POINT, vec![]).await else { return Ok(None) };
+    let Some((x, y)) = p.get("x").and_then(Value::as_f64).zip(p.get("y").and_then(Value::as_f64)) else { return Ok(None) };
+    let watching = watch(cdp, root, object_id, iframe, approved).await?;
+    if let Err(e) = click_at(cdp, x, y).await {
+        unwatch(cdp, root, object_id, iframe).await;
+        return Err(e);
+    }
+    let page = match iframe {
+        Some(iframe) if watching.page => Some((root, iframe)),
+        _ => None,
+    };
+    Ok(Some(delivered(cdp, object_id, watching.element, page).await))
+}
+
 /// Click an element. `cdp` reaches its frame; `root` is the page's session, which the mouse events go through. The click
 /// counts only if the element, something in it or its label takes it. For one the person `approved`, the page has its
-/// size back before the element is measured, and a click that would start elsewhere is held back and made once more.
+/// size back before the element is measured, and a click that would start elsewhere is held back; one held back where the
+/// element is, rather than in the page around its frame, is made once more.
 pub(super) async fn click_element(
     cdp: &mut CdpSession,
     root: &mut CdpSession,
@@ -210,45 +342,51 @@ pub(super) async fn click_element(
     object_id: &str,
     approved: bool,
 ) -> Result<(), String> {
+    let iframe = match frame {
+        Some(f) => frame_box(root, f).await,
+        None => None,
+    };
+    let iframe = iframe.as_deref();
     let mut held_before = false;
-    loop {
+    let (at, page_watched) = loop {
         if approved {
             settle(root).await;
         }
-        let watching = begin(cdp, object_id, approved).await?;
-        if let Err(e) = send(cdp, root, frame, object_id).await {
-            stop(cdp, object_id).await;
-            return Err(e);
-        }
-        match delivered(cdp, object_id, watching).await {
-            Delivery::Reached => return Ok(()),
-            Delivery::Elsewhere { held: true, .. } if !held_before => held_before = true,
-            Delivery::Elsewhere { hit, held } => return Err(elsewhere(&hit, held)),
-            Delivery::Nothing => break,
-        }
-    }
-    // Not received: in a frame of its own process, send once more through that frame's own session
-    // (the watch proved nothing arrived, so this cannot double-click), re-measuring and re-hit-testing
-    // the point first: the wait gave the page time to move or cover the element.
-    if let Some(f) = frame.filter(|f| f.session.is_some()) {
-        let retry = match call_on(cdp, object_id, CLICK_POINT, vec![]).await {
-            Ok(p) => p.get("x").and_then(Value::as_f64).zip(p.get("y").and_then(Value::as_f64)),
-            Err(_) => None,
-        };
-        if let Some((x, y)) = retry {
-            let watching = begin(cdp, object_id, approved).await?;
-            if let Err(e) = click_at(cdp, x, y).await {
-                stop(cdp, object_id).await;
+        let watching = watch(cdp, root, object_id, iframe, approved).await?;
+        let at = match send(cdp, root, frame, object_id).await {
+            Ok(at) => at,
+            Err(e) => {
+                unwatch(cdp, root, object_id, iframe).await;
                 return Err(e);
             }
-            return match delivered(cdp, object_id, watching).await {
-                Delivery::Reached => Ok(()),
-                Delivery::Elsewhere { hit, held } => Err(elsewhere(&hit, held)),
-                Delivery::Nothing => Err(frame_not_delivered(&f.origin)),
-            };
+        };
+        let page = match iframe {
+            Some(iframe) if watching.page => Some((&mut *root, iframe)),
+            _ => None,
+        };
+        match delivered(cdp, object_id, watching.element, page).await {
+            Delivery::Reached => return Ok(()),
+            Delivery::Elsewhere { held: true, outside: false, .. } if !held_before => held_before = true,
+            Delivery::Elsewhere { hit, held, .. } => return Err(elsewhere(&hit, held)),
+            // For an element of the page itself, its own watch is the page's.
+            Delivery::Nothing => break (at, frame.is_none() || watching.page),
+        }
+    };
+    // Not received: in a frame of its own process, send once more through that frame's own session.
+    if let Some(f) = frame.filter(|f| f.session.is_some()) {
+        if may_send_again(root, iframe, f, approved, at).await {
+            match send_in_frame(cdp, root, object_id, iframe, approved).await? {
+                Some(Delivery::Reached) => return Ok(()),
+                Some(Delivery::Elsewhere { hit, held, .. }) => return Err(elsewhere(&hit, held)),
+                Some(Delivery::Nothing) => {
+                    let said = unseen(root, frame, page_watched).await;
+                    return Err(if said == NOT_DELIVERED { frame_not_delivered(&f.origin) } else { said });
+                }
+                None => {}
+            }
         }
     }
-    Err(NOT_DELIVERED.to_string())
+    Err(unseen(root, frame, page_watched).await)
 }
 
 /// The not-delivered answer for an element inside a frame of its own process (`origin`): both ways of
@@ -269,9 +407,45 @@ mod tests {
         assert_eq!(read(&seen(5, 0, false), false), Some(Delivery::Reached));
         assert_eq!(read(&seen(1, 4, false), false), Some(Delivery::Reached), "it started on the element");
         assert_eq!(read(&json!({ "seen": null }), false), Some(Delivery::Reached), "the click replaced the page");
-        assert_eq!(read(&seen(0, 5, true), false), Some(Delivery::Elsewhere { hit: "a field's label".into(), held: true }));
+        let label = Delivery::Elsewhere { hit: "a field's label".into(), held: true, outside: false };
+        assert_eq!(read(&seen(0, 5, true), false), Some(label));
         assert_eq!(read(&seen(0, 0, false), false), None, "look again");
         assert_eq!(read(&seen(0, 0, false), true), Some(Delivery::Nothing));
+    }
+
+    #[test]
+    fn what_the_page_saw_of_an_element_in_a_frame_comes_first() {
+        let nothing = json!({ "seen": 0, "stray": 0 });
+        let reached = json!({ "seen": 5, "stray": 0 });
+        let strayed = json!({ "seen": 0, "stray": 3, "held": true, "hit": "a button" });
+        let button = |held| Some(Delivery::Elsewhere { hit: "a button".into(), held, outside: true });
+        assert_eq!(judge(Some(&strayed), &nothing, false), button(true));
+        assert_eq!(judge(Some(&strayed), &Value::Null, false), button(true), "the frame was replaced by something else");
+        assert_eq!(judge(Some(&strayed), &reached, false), button(false), "it started in the frame: not all of it was held");
+        let edge = json!({ "seen": 5, "stray": 0 });
+        assert!(matches!(judge(Some(&edge), &nothing, false), Some(Delivery::Elsewhere { outside: true, held: false, .. })));
+        assert_eq!(judge(Some(&nothing), &reached, false), Some(Delivery::Reached));
+        assert_eq!(judge(Some(&nothing), &nothing, false), None, "look again");
+        assert_eq!(judge(Some(&nothing), &nothing, true), Some(Delivery::Nothing));
+        assert_eq!(judge(None, &reached, false), Some(Delivery::Reached));
+    }
+
+    #[test]
+    fn nothing_was_clicked_is_said_only_when_no_unwatched_frame_is_there() {
+        let frame = |id: &str| RawFrame {
+            id: id.into(),
+            parent_id: None,
+            url: String::new(),
+            fragment: String::new(),
+            origin: String::new(),
+            session: None,
+        };
+        assert!(!could_take(&[frame("M")], None), "a page with no frames");
+        assert!(could_take(&[frame("M"), frame("ad")], None), "a page element, and a frame that could be over it");
+        assert!(!could_take(&[frame("M"), frame("pay")], Some("pay")), "the element's own frame is watched");
+        assert!(could_take(&[frame("M"), frame("pay"), frame("ad")], Some("pay")));
+        assert!(could_take(&[], None), "the frames can't be listed");
+        assert!(!CANT_TELL.contains("nothing was clicked"));
     }
 
     #[test]

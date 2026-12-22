@@ -331,10 +331,10 @@ async fn make(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn:
         click_delivery::stop(cdp, &canvas).await;
         return Err(e);
     }
-    match click_delivery::delivered(cdp, &canvas, watching).await {
+    match click_delivery::delivered(cdp, &canvas, watching, None).await {
         Delivery::Reached => Ok(()),
-        Delivery::Elsewhere { hit, held } => Err(click_delivery::elsewhere(&hit, held)),
-        Delivery::Nothing => Err(click_delivery::NOT_DELIVERED.to_string()),
+        Delivery::Elsewhere { hit, held, .. } => Err(click_delivery::elsewhere(&hit, held)),
+        Delivery::Nothing => Err(click_delivery::unseen(cdp, None, true).await),
     }
 }
 
