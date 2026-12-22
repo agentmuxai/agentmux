@@ -232,6 +232,35 @@ async fn the_first_look_is_remembered_past_the_weeks_sweep_of_event_ids() {
     assert_eq!(rig.store.job_events_since("j-marker", 0).unwrap(), 0, "and it is not a run the job admitted");
 }
 
+/// What a job has handled stays handled for as long as it is on the list: each look keeps its id through the week's
+/// sweep, so a restart weeks later starts nothing again. An id that left the list goes with the sweep, as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_still_on_the_list_is_not_new_again_after_the_weeks_sweep_and_a_restart() {
+    use crate::backend::storage::job_events::KEEP_MS;
+    let day = 24 * 60 * MIN;
+    let rig = rig();
+    allow_runs(&rig);
+    // One job took note of the first list, the other ran for it: both have to remember it.
+    let noted = poll_job(&rig, "j-noted", json!({ "query": "tasks", "every_minutes": 5 }));
+    let ran = poll_job(&rig, "j-ran", json!({ "query": "tasks", "every_minutes": 5, "include_existing": true }));
+    let answer = Arc::new(Mutex::new(tasks(&[1, 2, 9])));
+    let check = fake(&answer, &Arc::default());
+    let all = [noted, ran];
+    let t0 = agentmux_common::time::now_ms();
+    let mut before = PollState::default();
+    assert_eq!(poll::poll_due(&rig.sched, &all, &check, &mut before, t0).await, 3, "only the job that runs for what is there");
+    until_runs(&rig, "j-ran", 3).await;
+    *answer.lock().unwrap() = tasks(&[1, 2]);
+    for at in [3, 6, 8] {
+        assert_eq!(poll::poll_due(&rig.sched, &all, &check, &mut before, t0 + at * day).await, 0);
+    }
+    rig.store.job_events_forget_before(t0 + 8 * day - KEEP_MS).unwrap();
+
+    let mut after = PollState::default();
+    assert_eq!(poll::poll_due(&rig.sched, &all, &check, &mut after, t0 + 8 * day + 5 * MIN).await, 0, "nothing on the list is new");
+    assert!(rig.store.job_event_claim("j-ran", "poll:tasks:9", "", t0 + 8 * day).unwrap(), "what left the list a week ago is forgotten");
+}
+
 /// A poll of a site outside AgentMux: written out, https, asked at most every few minutes, with no key of the call's own.
 #[test]
 fn a_poll_of_api_writes_its_site_out_and_asks_it_at_most_every_few_minutes() {
