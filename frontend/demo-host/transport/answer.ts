@@ -14,9 +14,12 @@ import {
     seedKanban,
     seedNeutralAgentLines,
     seedObjects,
+    seedRuntime,
     seedStageCounts,
+    seedTaskDetail,
     seededCreatedBlock,
     spikeWidgets,
+    STORY_DONE,
 } from "./seed";
 
 export type ServiceCall = { service: string; method: string; args: unknown[] };
@@ -35,6 +38,7 @@ export function createStore(mode: "empty" | "seed"): {
     put: (obj: Obj) => void;
     seeded: (oref: string) => boolean;
     nextBlockId: () => string;
+    made: { agents: number };
     story: DemoStoryState;
 } {
     const seed = mode === "seed" ? seedObjects() : new Map<string, Obj>();
@@ -49,7 +53,9 @@ export function createStore(mode: "empty" | "seed"): {
         },
         seeded: (oref) => seeded.has(oref),
         nextBlockId: () => `block-made-${++blockSeq}`,
-        story: { paymentProvider: null, movedCard: false },
+        /** How many second views of an agent have been made, so each shows the next teammate. */
+        made: { agents: 0 },
+        story: { paymentProvider: null, movedCard: false, phase: 0, moves: {}, started: {} },
     };
 }
 
@@ -92,7 +98,8 @@ function answerCreateBlock(def: unknown, store: DemoStore, mode: "empty" | "seed
     if (mode === "empty") return { body: { data: null }, answer: "empty" };
     const requestedMeta = (def as { meta?: Obj } | null)?.meta ?? {};
     const requestedView = typeof requestedMeta.view === "string" ? requestedMeta.view : "";
-    const seeded = seededCreatedBlock(def);
+    const seeded = seededCreatedBlock(def, shownBlocks(store), store.made.agents);
+    if (seeded && !seeded.oid) store.made.agents++;
     const leftOut = Boolean(requestedView) && !DEMO_ALLOWED_VIEWS.has(requestedView);
     const meta: Obj = leftOut
         ? { view: DEMO_UNAVAILABLE_VIEW, "demo-unavailable:view": requestedView }
@@ -140,16 +147,34 @@ function answerUpdateMeta(oref: unknown, meta: unknown, store: DemoStore): Servi
     return { body: { data: null }, answer: "copy", target: key };
 }
 
-/** One RPC's `data`. A challenge needs a nonce; the full config needs the two widgets the tour clicks. */
+/** The blocks the demo's one tab shows now. */
+function shownBlocks(store: DemoStore): Set<string> {
+    const shown = new Set<string>();
+    const visit = (node?: Obj) => {
+        if (!node) return;
+        const data = node.data as { blockId?: unknown; blockStack?: unknown[] } | undefined;
+        for (const block of [data?.blockId, ...(data?.blockStack ?? [])]) if (typeof block === "string") shown.add(block);
+        treeChildren(node).forEach(visit);
+    };
+    visit(store.get(`layout:${DEMO.layout}`)?.rootnode as Obj | undefined);
+    return shown;
+}
+
+/** An event the demo sends a while after the request that caused it. */
+export type LaterEvents = { after: number; make: () => Obj[] };
+
+/** One RPC's `data`. A challenge needs a nonce; the full config needs the widgets and the demo's two settings. */
 export function answerRpc(
     command: string,
     mode: "empty" | "seed",
     data?: unknown,
     store?: DemoStore
-): { data: unknown; answer: AnswerKind; notice?: string; events?: Obj[] } {
+): { data: unknown; answer: AnswerKind; notice?: string; events?: Obj[]; later?: LaterEvents[] } {
     if (command === "operator.challenge") return { data: { nonce: "demo-nonce" }, answer: "shape" };
     if (command === "getfullconfig" && mode === "seed") {
-        return { data: { settings: {}, widgets: spikeWidgets(), connections: {} }, answer: "shape" };
+        // No first-run factory card over the board, and no countdown that answers for the visitor: the question waits.
+        const settings = { "factory:offer": "chosen", "agent:askquestiontimeoutms": 2_000_000_000 };
+        return { data: { settings, widgets: spikeWidgets(), connections: {} }, answer: "shape" };
     }
     if (mode !== "seed") {
         if (commandLooksLikeRead(command) || command.includes(".") || command.includes(":")) {
@@ -170,7 +195,7 @@ export function answerRpc(
         const selected = Object.values(answers)[0];
         const provider = Array.isArray(selected) ? selected[0] : selected;
         if (typeof provider === "string" && provider.trim()) {
-            return { data: null, answer: "copy", events: answerQuestion(store, provider.trim()) };
+            return { data: null, answer: "copy", ...answerQuestion(store, provider.trim()) };
         }
         return { data: null, answer: "empty" };
     }
@@ -179,10 +204,20 @@ export function answerRpc(
         return { data: result, answer: "copy" };
     }
     if (command === "kanban.act" && store && data && typeof data === "object") {
-        const req = data as { action?: string; id?: string; agent?: string; text?: string };
+        const req = data as { action?: string; id?: string; agent?: string; text?: string; rank?: number };
+        const known = AGENTS.some((a) => a.name === req.agent);
         if (req.action === "move" && req.id === "demo-task-2" && req.agent === "web-frontend") {
             store.story.movedCard = true;
-            return { data: { ok: true, id: "demo-task-2" }, answer: "copy" };
+            return { data: { ok: true, id: "demo-task-2" }, answer: "copy", events: [boardChanged()] };
+        }
+        // A card dropped on an agent's name is started on it; one dropped in a waiting column or group stays there.
+        if (req.action === "start" && req.id && known) {
+            (store.story.started ??= {})[req.id] = req.agent!;
+            return { data: { ok: true, id: req.id }, answer: "copy", events: [boardChanged()] };
+        }
+        if (req.action === "move" && req.id && typeof req.agent === "string" && (known || req.agent === "")) {
+            (store.story.moves ??= {})[req.id] = { agent: req.agent, rank: req.rank };
+            return { data: { ok: true, id: req.id }, answer: "copy", events: [boardChanged()] };
         }
         if (req.action === "answer" && req.id === "demo-task-5" && typeof req.text === "string") {
             const lower = req.text.toLowerCase();
@@ -194,15 +229,7 @@ export function answerRpc(
                     ? "Manual test double"
                     : null;
             if (!provider) return { data: { ok: false }, answer: "empty", notice: "Changes are off in the demo." };
-            const events = answerQuestion(store, provider);
-            return { data: { ok: true, id: "demo-task-5" }, answer: "copy", events };
-        }
-        if (req.action === "move") {
-            return {
-                data: { ok: false },
-                answer: "empty",
-                notice: "Only the cart-total build card moves in this demo; the other cards snap back.",
-            };
+            return { data: { ok: true, id: "demo-task-5" }, answer: "copy", ...answerQuestion(store, provider) };
         }
         return { data: { ok: false }, answer: "empty", notice: "Changes are off in the demo." };
     }
@@ -214,32 +241,60 @@ export function answerRpc(
     return { data: null, answer: "empty" };
 }
 
+/** The board re-reads on this, the same event srv publishes when a task changes. */
+function boardChanged(): Obj {
+    return { event: "workqueue:changed", data: null };
+}
+
+/** The tests agent's row, so the status bar and the Swarm follow what it is doing. */
+function runtimeChanged(story: DemoStoryState): Obj {
+    const row = seedRuntime(story).find((r) => r.name === "endpoint-tests")!;
+    return { event: `agentruntime:changed:${String(row.agent_id)}`, data: row };
+}
+
 /**
- * Record the answer and, the first time, return the transcript append the open agent pane needs: the pane
- * reads its history once, so without a live event the agent's reply would only show after a reload.
+ * The transcript append the open agent pane needs to show the lines added since `from`: the pane reads its
+ * history once, so without a live event the agent's reply would only show after a reload.
  */
-function answerQuestion(store: DemoStore, provider: string): Obj[] | undefined {
-    const first = store.story.paymentProvider === null;
-    store.story.paymentProvider = provider;
-    if (!first) return undefined;
+function appended(story: DemoStoryState, from: number): Obj {
     const now = Date.now();
-    const before = seedAgentLines(now, { ...store.story, paymentProvider: null }).length;
-    const lines = seedAgentLines(now, store.story);
+    const before = seedAgentLines(now, { ...story, phase: from, ...(from === 0 ? { paymentProvider: null } : {}) }).length;
+    const lines = seedAgentLines(now, story);
     const text = lines.slice(before).map((line) => `${line}\n`).join("");
     const block = DEMO.agentBlock;
-    return [
-        {
-            event: "blockfile",
-            scopes: [`block:${block}`],
-            data: {
-                zoneid: block,
-                filename: "output",
-                fileop: "append",
-                data64: btoa(String.fromCharCode(...new TextEncoder().encode(text))),
-                pos: [{ stream: `b:${block}`, gen: "demo-gen-1", line: before, lines: lines.length }],
-            },
+    return {
+        event: "blockfile",
+        scopes: [`block:${block}`],
+        data: {
+            zoneid: block,
+            filename: "output",
+            fileop: "append",
+            data64: btoa(String.fromCharCode(...new TextEncoder().encode(text))),
+            pos: [{ stream: `b:${block}`, gen: "demo-gen-1", line: before, lines: lines.length }],
         },
-    ];
+    };
+}
+
+/** When each later step of the story happens after the answer, in milliseconds. */
+const STORY_STEPS = [2500, 5500, 8000];
+
+/** Record the answer and, the first time, move the card on and have the agent carry on where the visitor can see it. */
+function answerQuestion(store: DemoStore, provider: string): { events?: Obj[]; later?: LaterEvents[] } {
+    const first = store.story.paymentProvider === null;
+    store.story.paymentProvider = provider;
+    if (!first) return {};
+    store.story.phase = 1;
+    const later = STORY_STEPS.map((after, i) => ({
+        after,
+        make: () => {
+            const from = store.story.phase ?? 1;
+            store.story.phase = i + 2;
+            const events = [appended(store.story, from)];
+            if (store.story.phase >= STORY_DONE) events.push(boardChanged(), runtimeChanged(store.story));
+            return events;
+        },
+    }));
+    return { events: [appended(store.story, 0), boardChanged(), runtimeChanged(store.story)], later };
 }
 
 function treeChildren(node: Obj): Obj[] {
@@ -289,7 +344,7 @@ function replaceInTree(node: Obj, nodeId: string, next: Obj): boolean {
 function insertIntoTree(root: Obj, parentId: string | undefined, index: number | undefined, node: Obj, actionId: unknown): { root: Obj; ok: boolean } {
     if (!parentId) {
         if (!Array.isArray(root.children)) {
-            return { root: { id: `demo-branch-${String(actionId)}`, flexDirection: "row", size: 1, children: [root, node] }, ok: true };
+            return { root: { id: `demo-branch-${String(actionId)}`, flexDirection: "row", size: 10, children: [root, node] }, ok: true };
         }
         (root.children as Obj[]).push(node);
         return { root, ok: true };
@@ -300,7 +355,7 @@ function insertIntoTree(root: Obj, parentId: string | undefined, index: number |
         const branch: Obj = {
             id: `demo-branch-${String(actionId)}`,
             flexDirection: "row",
-            size: 1,
+            size: 10,
             children: typeof index === "number" && index <= 0 ? [node, target] : [target, node],
         };
         if (root.id === parentId) return { root: branch, ok: true };
@@ -315,7 +370,7 @@ function insertIntoTree(root: Obj, parentId: string | undefined, index: number |
 
 function layoutNewRoot(root: Obj, node: Obj, actionId: unknown): Obj {
     if (!Array.isArray(root.children)) {
-        return { id: `demo-branch-${String(actionId)}`, flexDirection: "row", size: 1, children: [root, node] };
+        return { id: `demo-branch-${String(actionId)}`, flexDirection: "row", size: 10, children: [root, node] };
     }
     if (treeChildren(root).length === 0) return { ...root, children: [node] };
     return insertIntoTree(root, undefined, undefined, node, actionId).root;
@@ -351,7 +406,7 @@ function moveLayoutToEdge(root: Obj, intent: Obj, actionId: unknown): Obj | null
     return {
         id: `demo-branch-${String(actionId)}`,
         flexDirection: edge === "left" || edge === "right" ? "row" : "column",
-        size: 1,
+        size: 10,
         children: before ? [found.node, root] : [root, found.node],
     };
 }
@@ -362,7 +417,7 @@ function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; ve
     if (!layout) return { applied: false, version: 0, error: "layout not found" };
     const intent = (data.intent ?? {}) as Obj;
     const type = String(intent.type ?? "");
-    let root = (layout.rootnode as Obj | undefined) ?? { id: "demo-root", flexDirection: "row", size: 1, children: [] };
+    let root = (layout.rootnode as Obj | undefined) ?? { id: "demo-root", flexDirection: "row", size: 10, children: [] };
     const actionId = data.action_id ?? Date.now();
     if (type === "insert" || type === "insertatindex") {
         const inserted = applyLayoutInsert(root, intent, type, actionId);
@@ -395,7 +450,7 @@ function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; ve
             const branch: Obj = {
                 id: `demo-branch-${String(data.action_id ?? Date.now())}`,
                 flexDirection: axis,
-                size: 1,
+                size: 10,
                 children: intent.position === "before" ? [added, target] : [target, added],
             };
             if (root.id === targetId) root = branch;
@@ -440,6 +495,13 @@ function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; ve
 
 function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unknown; answer: AnswerKind } | null {
     if (command === "agent.tracked-blocks") return { data: { block_ids: AGENT_BLOCK_IDS }, answer: "seed" };
+    // An agent pane checks for its command-line tool as it opens; the demo's is always there.
+    if (command === "resolvecli") return { data: { cli_path: "/acme-web/bin/agent", version: "1.0.0", source: "system" }, answer: "shape" };
+    if (command === "agentruntime.list") return { data: seedRuntime(store?.story), answer: "seed" };
+    if (command === "kanban.task") {
+        const detail = seedTaskDetail(String(data?.id ?? ""), Date.now(), store?.story);
+        return detail ? { data: detail, answer: "seed" } : null;
+    }
     if (command === "swarm.other-instances") return { data: { hostname: "acme-web", channel: "demo", hosts: [], cloud: "off" }, answer: "shape" };
     if (command === "kanban.list") return { data: seedKanban(Date.now(), store?.story), answer: "seed" };
     if (command === "kanban.stage-counts") return { data: seedStageCounts(Date.now(), store?.story), answer: "seed" };

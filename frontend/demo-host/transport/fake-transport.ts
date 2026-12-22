@@ -136,6 +136,11 @@ class DemoSocket {
             active.log.note("rpc", command, answered.answer);
             if (answered.notice) showNotice(answered.notice);
             for (const event of answered.events ?? []) setTimeout(() => this.deliver(eventFrame(event)), REPLY_DELAY_MS);
+            for (const step of answered.later ?? []) {
+                setTimeout(() => {
+                    for (const event of step.make()) this.deliver(eventFrame(event));
+                }, step.after);
+            }
             if (msg.message?.reqid) {
                 // Answer on the next microtask: the app registers its open request after it sends,
                 // so a synchronous answer would arrive before the request is in the table.
