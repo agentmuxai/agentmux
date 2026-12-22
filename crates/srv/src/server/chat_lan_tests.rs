@@ -550,3 +550,21 @@ async fn a_file_is_read_a_chunk_at_a_time_to_its_end() {
     assert_eq!([first, rest].concat(), bytes);
     assert!(read_chunk(&path, total + 5).await.unwrap().0.is_empty());
 }
+
+#[tokio::test]
+async fn a_conversation_first_arrives_only_with_its_keepers_person_in_it() {
+    let state = crate::server::tests::test_state();
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let conv = |people: &[&str]| {
+        let members = people.iter().map(|p| WireMember { person: (*p).into(), name: (*p).into(), owner: false }).collect();
+        let conversation = WireConversation { id: "G2".into(), kind: ChatConversationKind::Group, name: "Crew".into(), topic: String::new(), created: 5, members };
+        WireOp::Conv { v: WIRE_VERSION, conversation }
+    };
+    assert!(matches!(apply(&state, &bob, &ids, conv(&[ME, "loc:cy"])), Err(ChatError::Forbidden(_))));
+    assert!(state.mstore.chat_conversation_for("G2", &local_person()).is_err(), "nothing was stored");
+    apply(&state, &bob, &ids, conv(&["loc:bob", ME, "loc:cy"])).unwrap();
+    // Once here it stays, also when the person who keeps it has left.
+    apply(&state, &bob, &ids, conv(&[ME, "loc:cy"])).unwrap();
+    assert_eq!(state.mstore.chat_conversation_for("G2", &local_person()).unwrap().members.len(), 2);
+}

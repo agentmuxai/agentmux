@@ -723,6 +723,11 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
             let members: Vec<(ChatPrincipal, ChatRole)> =
                 conversation.members.iter().take(MAX_WIRE_MEMBERS).filter_map(|m| Some((ids.to_local(&m.person, &m.name)?, role_of(m.owner)))).collect();
             let mirror = Mirror { id: conversation.id.clone(), kind: conversation.kind, name: conversation.name, topic: conversation.topic, created: conversation.created, members };
+            // The first time a conversation arrives, the person whose machine keeps it has to be in it. One already here stays when they leave.
+            let keeper = ids.author(&peer.person_name).map(|p| p.key());
+            if state.mstore.chat_conversation_any(&mirror.id).is_err() && !mirror.members.iter().any(|(p, _)| Some(p.key()) == keeper) {
+                return Err(ChatError::Forbidden("the person whose computer keeps a conversation is one of its members".to_string()));
+            }
             state.mstore.chat_mirror_conversation(&mirror, &peer.install_id, &local_person(), now_ms())?;
             handle.changed(&local_person(), &conversation.id, None, true);
             Ok(())
