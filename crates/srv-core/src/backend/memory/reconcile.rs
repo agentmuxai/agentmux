@@ -96,7 +96,7 @@ fn settings_flag_overrides_memory_dir(args: &[String]) -> bool {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if a == "--settings" {
-            values.extend(it.next());
+            values.extend(it.next().map(String::as_str));
         } else if let Some(v) = a.strip_prefix("--settings=") {
             values.push(v);
         }
