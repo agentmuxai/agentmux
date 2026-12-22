@@ -16,8 +16,7 @@ use super::{SubprocessController, SubprocessSpawnConfig};
 use crate::backend::blockcontroller::{Controller, STATUS_DONE, STATUS_RUNNING};
 use crate::backend::mps::Broker;
 
-#[path = "container_fake_docker.rs"]
-mod fake;
+use crate::backend::blockcontroller::subprocess::fake_docker as fake;
 use fake::{FakeDocker, InspectReply, Kind, Turn};
 
 const INIT: &str = r#"{"type":"system","subtype":"init","session_id":"sid-one"}"#;
