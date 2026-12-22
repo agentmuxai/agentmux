@@ -30,6 +30,8 @@
     "signin.openPage": "Open the sign-in page (in this browser, or on another computer)",
     "signin.workspaceProvided": "This workspace receives its AgentMux Cloud account from AgentMux Cloud. Sign-in and relay connections are not available here.",
     "signin.timedOut": "The sign-in did not finish in time. Try again.",
+    "signin.signOut.notRevoked": "Signed out on this computer, but the sign-in was not revoked: {{why}}.",
+    "signin.signOut.openPage": "To sign your browser out too, open {{url}}",
     "signin.scopes.title": "What each sign-in shares with AgentMux",
     "signin.scopes.google": "<strong>Google:</strong> your name, email address and profile picture (the <code>openid</code>, <code>email</code> and <code>profile</code> permissions).",
     "signin.scopes.apple": "<strong>Apple:</strong> your name, if you choose to share it, and your email address, or a private relay address if you choose Hide My Email (the <code>name</code> and <code>email</code> permissions). While AgentMux Cloud is invitation-only, choose Share My Email.",

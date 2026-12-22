@@ -52,7 +52,13 @@ pub(crate) enum AccountAnswer {
     Begun { url: String },
     /// `waiting` says whether a sign-in was under way to cancel.
     Cancelled { waiting: bool },
-    SignedOut,
+    /// What is left for the person: the sign-out page's address, and why the sign-in was not revoked if it was not.
+    SignedOut {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sign_out_url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        not_revoked: Option<String>,
+    },
     /// Nothing happened, and why.
     Unavailable { message: String },
     /// The caller is not the person's own run: nothing was changed.
@@ -89,7 +95,7 @@ async fn answer(state: &AppState, how: &ConfirmHow, req: &AccountBody) -> Accoun
         "begin" => begin(state, req.provider.clone()).await,
         "cancel" => AccountAnswer::Cancelled { waiting: muxbus_login_cancel().is_ok_and(|r| r.cancelled) },
         _ => match muxbus_disconnect(state).await {
-            Ok(_) => AccountAnswer::SignedOut,
+            Ok(done) => AccountAnswer::SignedOut { sign_out_url: done.sign_out_url, not_revoked: done.not_revoked },
             Err(message) => AccountAnswer::Unavailable { message },
         },
     }
