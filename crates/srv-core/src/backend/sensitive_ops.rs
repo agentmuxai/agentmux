@@ -56,7 +56,7 @@ const fn op(
 
 /// The operations. 30 s by default; a restart of AgentMux is critical and
 /// gets the longest window.
-pub const OPS: [OpSpec; 19] = [
+pub const OPS: [OpSpec; 20] = [
     op("stop_agents", "stop agents", ("Keep running", "Close now"), 15, false, &["target"]),
     op("close_pane", "close a pane", ("Keep running", "Close now"), 15, false, &["target"]),
     op("quit_agentmux", "close this AgentMux", ("Keep open", "Close now"), MAX_WINDOW_SECS, true, &[]),
@@ -68,7 +68,11 @@ pub const OPS: [OpSpec; 19] = [
     op("desktop_control_grant", "let an agent control the desktop", ("Don't allow", "Allow now"), 30, true, &["scope"]),
     op("vault_use", "use a Vault entry", ("Don't allow", "Allow now"), 30, true, &["entry", "kind"]),
     op("vault_always_allow", "always allow a Vault entry", ("Don't allow", "Allow now"), 30, true, &["entry", "kind"]),
-    op("sender_key_repin", "trust a new key for an agent", ("Don't trust", "Trust now"), 30, true, &["agent", "old_fingerprint", "new_fingerprint"]),
+    // A pin that decides who may speak under an agent's name moves, or is forgotten, after an agent asked with `Agents ask_pin_change`
+    // (docs/specs/SPEC_UNVOUCHED_PIN_CHANGES_REVIEWED_BY_THE_SUPER_AGENT_2026_12_20.md). The facts are only ever srv's own record of
+    // the pin and of what was refused for the name, so a direct `Sensitive request` for these two is refused (`srv_built`).
+    op("sender_key_repin", "trust a new key for an agent", ("Don't trust", "Trust now"), 30, true, &["agent", "pin", "from", "to"]),
+    op("sender_pin_forget", "forget the pin of an agent's name", ("Keep it", "Forget now"), 30, true, &["agent", "pin", "from"]),
     op("job_template_install", "install a job template", ("Don't install", "Install now"), 30, true, &["template", "publisher"]),
     op("job_template_approve", "approve a job template", ("Don't approve", "Approve now"), 30, true, &["template", "publisher"]),
     op("tower_pair", "pair a device", ("Don't pair", "Pair now"), 30, true, &["device"]),
@@ -107,6 +111,15 @@ pub const OPS: [OpSpec; 19] = [
         &["agent", "from", "asked_by", "runs", "carries", "size", "move"],
     ),
 ];
+
+/// The operations whose request only srv builds, from its own record: the `Sensitive` tool refuses a request for one, and
+/// says which tool to ask with instead.
+pub fn srv_built(name: &str) -> Option<&'static str> {
+    match name {
+        "sender_key_repin" | "sender_pin_forget" => Some("ask with Agents ask_pin_change: AgentMux builds this request from what it recorded"),
+        _ => None,
+    }
+}
 
 /// The operation named `name`.
 pub fn spec(name: &str) -> Option<&'static OpSpec> {

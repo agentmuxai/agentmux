@@ -6387,6 +6387,7 @@
     "settings.pins.none": "Nothing is pinned yet. A name is pinned the first time another computer speaks for it.",
     "settings.pins.onNetwork": "on your network",
     "settings.pins.wan.through": "through your account, {{channel}}",
+    "settings.pins.underReview": "A change to this pin is under review: an agent asked, and you can still veto it when its countdown shows.",
     "settings.pins.wan.pinned": "Pinned to {{instance}} {{ago}}",
     "settings.pins.wan.refused.one": "{{instance}} spoke for it {{count}} time and was refused; last {{ago}}.",
     "settings.pins.wan.refused.other": "{{instance}} spoke for it {{count}} times and was refused; last {{ago}}.",
