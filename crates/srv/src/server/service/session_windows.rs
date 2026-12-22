@@ -210,19 +210,26 @@ pub(crate) fn snapshot_session_of(store: &Store, for_quit: bool, open: Option<&s
         None => all,
     };
     let live_ws: std::collections::HashSet<String> = live.iter().map(|(_, ws)| ws.clone()).collect();
-    let windows: Vec<Value> = live
-        .into_iter()
-        .filter_map(|(w, ws)| {
-            let mut entry = super::session_restore::snapshot_workspace(store, &ws)?;
-            entry["window"] = super::session_closed::placement_of(store, &w);
-            // A close keeps the window's contents (`session_closed`): the
-            // restore reopens them, and rebuilds them from this entry only if
-            // they are gone.
-            entry["workspaceid"] = json!(ws);
-            Some(entry)
-        })
-        .chain(waiting_windows(store, &live_ws))
-        .collect();
+    let entries = |contents: fn(&Store, &str) -> Option<Value>| -> Vec<Value> {
+        live.iter()
+            .filter_map(|(w, ws)| {
+                let mut entry = contents(store, ws)?;
+                entry["window"] = super::session_closed::placement_of(store, w);
+                // A close keeps the window's contents (`session_closed`): the
+                // restore reopens them, and rebuilds them from this entry only if
+                // they are gone.
+                entry["workspaceid"] = json!(ws);
+                Some(entry)
+            })
+            .collect()
+    };
+    let mut windows = entries(super::session_restore::snapshot_workspace);
+    windows.extend(waiting_windows(store, &live_ws));
+    if windows.is_empty() {
+        // Every open window is empty. Recorded so: with no record made, the one from before their panes were closed
+        // would be kept, and would bring them back.
+        windows = entries(super::session_restore::snapshot_empty_workspace);
+    }
     let mut record = windows.first()?.clone();
     if let Some(obj) = record.as_object_mut() {
         obj.remove("window");
@@ -317,7 +324,9 @@ pub(crate) fn save_on_last_close(
         tracing::info!(workspace_id = %ws_id, "session_restore: keeping the record the quit saved for every window");
         return;
     }
-    if let Some(mut snapshot) = super::session_restore::snapshot_workspace(store, ws_id) {
+    let contents = super::session_restore::snapshot_workspace(store, ws_id)
+        .or_else(|| super::session_restore::snapshot_empty_workspace(store, ws_id));
+    if let Some(mut snapshot) = contents {
         let mut window = serde_json::Map::new();
         if let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) {
             window.insert("name".to_string(), json!(name));
