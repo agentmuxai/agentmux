@@ -17,6 +17,9 @@ import { museSandboxBlocksCreate, museSandboxSetupNeeded, resetMuseSandboxForTes
 import { runVendorInstaller } from "@/app/view/agent/flows/run-vendor-installer";
 import { PROVIDERS } from "@/app/view/agent/providers/catalog";
 import { codexModeFor, codexModes, codexSandbox } from "@/app/view/agent/runtime-capabilities";
+import { runsWhenOpenedByOs } from "@/app/view/files/files-open";
+import { windowsNames } from "@/app/view/files/files-model";
+import { appPlatform } from "@/app/view/skill/skill-app-model";
 import { isModKey, isWindows, setPlatform } from "@/util/platformutil";
 import { onSrvInfo, srvPlatform } from "./srv-info";
 import { currentPlatform } from "./toolchain-catalog";
@@ -57,6 +60,19 @@ describe("a Windows browser on a Linux server", () => {
         expect(museSandboxNote()).toContain("Bubblewrap");
     });
 
+    it("asks before opening what the server's system runs, not what the browser's does", () => {
+        expect(runsWhenOpenedByOs("start.desktop")).toBe(true);
+        expect(runsWhenOpenedByOs("build.bat")).toBe(false);
+    });
+
+    it("allows the file names the server allows", () => {
+        expect(windowsNames()).toBe(false);
+    });
+
+    it("says where a skill was verified for the system it runs on", () => {
+        expect(appPlatform()).toBe("linux");
+    });
+
     it("keeps the browser's own keys", () => {
         expect(isWindows()).toBe(true);
         expect(isModKey({ metaKey: false, ctrlKey: true })).toBe(true);
@@ -71,6 +87,10 @@ describe("a Mac browser on a Windows server", () => {
         expect(codexSandbox("acceptEdits")).toBe("read-only");
         resetMuseSandboxForTest("setup_required");
         expect(museSandboxBlocksCreate()).toBe(true);
+        expect(runsWhenOpenedByOs("build.bat")).toBe(true);
+        expect(runsWhenOpenedByOs("run.command")).toBe(false);
+        expect(windowsNames()).toBe(true);
+        expect(appPlatform()).toBe("windows");
     });
 });
 

@@ -27,7 +27,8 @@ import type { FsOpResult } from "@/types/rpc/FsOpResult";
 import type { FsGitState } from "@/types/rpc/FsGitState";
 import type { FsGitStatus } from "@/types/rpc/FsGitStatus";
 import type { FsPlace } from "@/types/rpc/FsPlace";
-import { isMacOS, isWindows } from "@/util/platformutil";
+import { srvOnWindows } from "@/app/store/srv-info";
+import { isMacOS } from "@/util/platformutil";
 import { loadConsentedFolders, macProtectedFolderIn, rememberConsentedFolder } from "@/util/mac-protected-folders";
 import { isSshConnection } from "@/app/view/term/ssh-connection";
 import { isValidAgentColor, pickAgentColor } from "@/app/view/agent/agent-color";
@@ -1463,5 +1464,5 @@ export function errorText(err: unknown): string {
     return msg.replace(/^(Error:\s*)+/, "").replace(/^fs\.[a-z]+:\s*/, "");
 }
 
-/** Windows rules for names, on Windows. */
-export const windowsNames = (): boolean => isWindows();
+/** Windows rules for names, where the files are on Windows. */
+export const windowsNames = (): boolean => srvOnWindows();
