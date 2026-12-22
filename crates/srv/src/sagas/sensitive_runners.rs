@@ -243,7 +243,7 @@ mod tests {
         let other_version = filed(&pkg);
         crate::server::widget_agent_handlers::remember_target(&other_version.id, target("another-version"));
 
-        *state.host_ipc.lock().await = Some(crate::server::state::HostIpc { port: 1, token: "host-ipc-token".into() });
+        *state.host_ipc.lock().await = Some(crate::server::HostIpc { port: 1, token: "host-ipc-token".into() });
         let cancel = HttpRequest::builder()
             .uri("/api/v1/host/widget_approval")
             .method("POST")

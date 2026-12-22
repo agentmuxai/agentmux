@@ -170,7 +170,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(top);
     }
 
-    /// A Windows junction needs no privilege: made with `mklink /J`.
+    /// A junction at `at` leading to `to`, made with `mklink /J` in a hidden console.
+    #[cfg(windows)]
+    fn junction(at: &Path, to: &Path) -> bool {
+        use agentmux_common::win32::NoWindow;
+        std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", &at.to_string_lossy(), &to.to_string_lossy()])
+            .no_window()
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+
+    /// A Windows junction needs no privilege.
     #[cfg(windows)]
     #[test]
     fn a_junction_swapped_in_after_the_pane_opened_is_refused() {
@@ -178,12 +189,7 @@ mod tests {
         let dir = root.join("src");
         assert!(confine(&root, &dir.to_string_lossy()).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
-        let made = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J", &dir.to_string_lossy(), &outside.to_string_lossy()])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        assert!(made, "mklink /J failed");
+        assert!(junction(&dir, &outside), "mklink /J failed");
         let err = confine(&root, &dir.to_string_lossy()).unwrap_err();
         assert!(err.contains("outside it"), "{err}");
         let _ = std::fs::remove_dir_all(top);
@@ -208,10 +214,7 @@ mod tests {
         #[cfg(unix)]
         let linked = std::os::unix::fs::symlink(&outside, &dir).is_ok();
         #[cfg(windows)]
-        let linked = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J", &dir.to_string_lossy(), &outside.to_string_lossy()])
-            .output()
-            .is_ok_and(|o| o.status.success());
+        let linked = junction(&dir, &outside);
         assert!(linked, "a link could not be made");
         assert!(open_checked(&root, &checked).is_err(), "the person's file is not opened");
         let _ = std::fs::remove_dir_all(top);
