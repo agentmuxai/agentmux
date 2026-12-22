@@ -13,6 +13,8 @@ use crate::drone::recorder::{MemorySink, Persist};
 use crate::drone::types::{DroneDefinition, DroneGraph, FlowEdge, FlowNode, NodePosition, RunStatus};
 use crate::drone::versions::{DroneVersionStore, Pin};
 use crate::server::drone_handlers::{start_agent_drone_run, upsert_drone};
+use crate::backend::rpc_types::RpcContext;
+use crate::server::drone_approval_handlers::{answer_approval, AnswerDroneApprovalReq};
 use crate::server::drone_resume::resume_runs;
 
 fn node(id: &str, data: Value) -> FlowNode {
@@ -172,12 +174,61 @@ async fn a_wait_for_an_event_is_ended_with_the_key_the_run_holds() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert!(seen, "the run holds a key for its wait");
+    let shown = call(&state, "run", json!({ "run_id": run_id })).await.unwrap();
+    assert!(shown["checkpoint"]["waiting"][0]["resume_key"].is_string(), "a Wait's key is shown: {shown:#}");
 
     let err = call(&state, "resume", json!({ "run_id": run_id, "key": "not-this-runs-key" })).await.unwrap_err();
     assert!(err.starts_with("CONFLICT") && err.contains("that you named"), "a key that is not the run's: {err}");
     let said = call(&state, "resume", json!({ "run_id": run_id, "payload": { "ok": true } })).await.unwrap();
     assert_eq!((said["resumed"].as_str(), said["recorded_as"].as_str()), (Some("hold"), Some("agent:opaz")), "{said:#}");
     status_of(&state, &drone, &run_id, "done").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approval_is_answered_by_the_person_and_not_by_an_agents_resume_or_its_key() {
+    let state = crate::server::tests::test_state();
+    let graph = DroneGraph {
+        nodes: vec![
+            node("ask", json!({ "kind": "approval", "title": "Send it" })),
+            node("done", json!({ "kind": "response", "template": "sent" })),
+        ],
+        edges: vec![edge("e1", "ask", "done")],
+    };
+    let drone = saved(&state, "Asks first", graph);
+    let run_id = start_agent_drone_run(&state, &drone, Value::Null, "agent-uid-1").await.unwrap();
+    let mut key = None;
+    for _ in 0..200 {
+        key = newest(&state, &run_id).and_then(|c| c.resume_on.get("ask").cloned());
+        if key.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let key = key.expect("the run waits at its Approval");
+
+    let yes = json!({ "approve": true, "by": "operator" });
+    for body in [
+        json!({ "run_id": run_id, "payload": yes }),
+        json!({ "run_id": run_id, "node": "ask", "payload": yes }),
+        json!({ "run_id": run_id, "key": key, "payload": yes }),
+    ] {
+        let err = call(&state, "resume", body).await.unwrap_err();
+        assert!(err.starts_with("FORBIDDEN") && err.contains("only the person answers"), "{err}");
+    }
+    // What `resumedronewait` does with the key.
+    let err = resume_drone_wait_as(ResumeWaitReq { key, payload: Some(yes) }, "agent:opaz").unwrap_err();
+    assert!(err.contains("only the person answers it"), "{err}");
+
+    let shown = call(&state, "run", json!({ "run_id": run_id })).await.unwrap();
+    let waiting = &shown["checkpoint"]["waiting"][0];
+    assert!(waiting.get("resume_key").is_none(), "no key for an Approval: {shown:#}");
+    assert!(waiting["answered_by"].as_str().is_some_and(|w| w.starts_with("the person")), "{shown:#}");
+
+    // The run still waits, and the person's answer is what ends it.
+    let ask = AnswerDroneApprovalReq { run_id: run_id.clone(), block_id: "ask".to_string(), approve: true };
+    answer_approval(&RpcContext::operator_for_tests(), ask).unwrap();
+    let row = status_of(&state, &drone, &run_id, "done").await;
+    assert_eq!(row.block_states["ask"].output, Some(json!({ "approved": true, "by": "operator" })));
 }
 
 #[tokio::test(flavor = "multi_thread")]
