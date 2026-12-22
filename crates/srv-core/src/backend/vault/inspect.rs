@@ -221,10 +221,10 @@ pub(super) fn agent_origin(site: &str) -> Result<String, String> {
 }
 
 /// Tags that are the person's or AgentMux's to set, never an agent's: AgentMux keeps a sign-in from being offered (the site
-/// refused it, or it was made on a sign-up and not yet sent), and the person says which logins are test accounts, which a
+/// refused it, or it was made on a sign-up and not yet sent) and marks the sign-in box the person said yes to, and the person says which logins are test accounts, which a
 /// lease is given on at once, which are master, which are never leased, and which are person-only, which always ask the
 /// person before an agent uses them. An agent can neither add nor clear them.
-const RESERVED_TAGS: [&str; 5] = [signins::REFUSED, signups::UNCONFIRMED, super::login_tags::TEST_TAG, super::login_tags::MASTER_TAG, super::no_card::PERSON_ONLY_TAG];
+const RESERVED_TAGS: [&str; 6] = [signins::REFUSED, signups::UNCONFIRMED, signins::APPROVED_USE, super::login_tags::TEST_TAG, super::login_tags::MASTER_TAG, super::no_card::PERSON_ONLY_TAG];
 
 /// Whether `tag` is one of [`RESERVED_TAGS`], however it is written (a lease reads its tags without regard to case).
 fn reserved(tag: &str) -> bool {
@@ -320,12 +320,13 @@ fn created_by(store: &Store, row: &VaultRow, agent: &str, kind: impl Fn(&str) ->
     first.is_some_and(|line| line.actor_kind == "agent" && history::actor_label(&line.actor) == history::actor_label(agent) && is_creation(&line, row) && kind(&line.action))
 }
 
-/// Whether an api-key's `service` may be changed from `current` to `wanted` at once: removed, or a host of the same registrable
-/// domain as the host it already names. A name (`Stripe`) or no service names no host to compare with, so a host is held.
+/// Whether an api-key's `service` may be changed from `current` to `wanted` at once: to a host of the same registrable
+/// domain as the host it already names. A name (`Stripe`) or no service names no host to compare with, so a host is held;
+/// removing what is recorded is held too, since a key with no service is filled on any site.
 fn service_is_free(current: &str, wanted: &str) -> bool {
     let wanted = wanted.trim();
     if wanted.is_empty() {
-        return true;
+        return current.trim().is_empty();
     }
     match (super::no_card::host_in(current), super::no_card::host_in(wanted)) {
         (Some(old), Some(new)) => agentmux_common::popup_rules::same_site(&format!("https://{old}"), &format!("https://{new}")),

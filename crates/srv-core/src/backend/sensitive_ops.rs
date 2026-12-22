@@ -87,7 +87,7 @@ pub const OPS: [OpSpec; 19] = [
     // An agent adds, to a Vault login, a site of another registrable domain than any the login has (docs/specs/
     // SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14.md): a place a password can then be typed into. A
     // site of the same registrable domain is added at once, recorded. The change is made when the countdown ends unvetoed.
-    op("vault_place_add", "add a site to a Vault login for an agent", ("Don't add", "Add now"), 30, true, &["agent", "entry", "field", "place", "reason"]),
+    op("vault_place_add", "change where a Vault entry may be used, for an agent", ("Don't change", "Change now"), 30, true, &["agent", "entry", "field", "place", "reason"]),
     // Removes only what a build recreates (cargo `target` folders of idle clones, old incremental caches).
     op("disk_cleanup", "clear idle agents' build folders on this computer", ("Keep them", "Clear now"), 30, true, &[]),
     // An agent runs a drone that needs the person's say (docs/specs/SPEC_DRONE_AGENT_FIRST_2026_12_05.md §4): one it did not
