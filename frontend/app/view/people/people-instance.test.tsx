@@ -18,6 +18,7 @@ import type { ChatPrincipal } from "../chat/chat-model";
 import { create } from "./people-instance";
 import { registerChatSlots } from "../chat/chat-slots";
 import { resetChatStore } from "../chat/chat-store";
+import { conversationInViewAndFocused, resetChatViews } from "@/app/chat/chat-visibility";
 import { registerPeopleSection, registerPersonPage } from "./people-sections";
 
 const ann: ChatPrincipal = { kind: "person", id: "ann", name: "Ann" };
@@ -336,5 +337,32 @@ describe("starting a conversation and its members, in the People pane", () => {
         expect(await screen.findByRole("region", { name: "Members" })).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: /^Build crew/ }));
         await waitFor(() => expect(screen.queryByRole("region", { name: "Members" })).toBeNull());
+    });
+});
+
+describe("the conversation the People pane is showing", () => {
+    const inView = (id: string) => conversationInViewAndFocused(id, () => true);
+    afterEach(() => resetChatViews());
+
+    it("is reported, so its messages raise no toast, and taken back when the pane closes", async () => {
+        setBlockMeta({ "chat:conversation": "gen" });
+        const { unmount, instance } = mount();
+        await screen.findByRole("log");
+        expect(inView("gen")).toBe(true);
+        expect(inView("ann")).toBe(false);
+        setBlockMeta({ "chat:conversation": "ann" });
+        expect(inView("ann")).toBe(true);
+        expect(inView("gen")).toBe(false);
+        unmount();
+        void instance;
+    });
+
+    it("is none while a person's page is in its place", async () => {
+        const off = registerPersonPage((id) => <div>page of {id}</div>);
+        setBlockMeta({ "chat:conversation": "gen", "people:person": "p1" });
+        mount();
+        await screen.findByText("page of p1");
+        expect(inView("gen")).toBe(false);
+        off();
     });
 });
