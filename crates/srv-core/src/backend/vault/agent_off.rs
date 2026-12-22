@@ -57,10 +57,12 @@ pub fn refuses(store: &Store, req: &UseRequest) -> bool {
     !req.agent.is_empty() && store.vault_agent_is_off(key_of(&req.agent), &req.entry_id).unwrap_or(false)
 }
 
-/// Whether anything may let `agent` use entry `entry_id` with no question: not while the person has it turned off, and
-/// never for an entry they keep behind a card (`person-only` or `master`).
+/// Whether anything may let `agent` use entry `entry_id` with no question: not while the person has it turned off, never
+/// for an entry they keep behind a card (`person-only` or `master`), and not for one that can't be read. A request with
+/// no saved entry yet (a new account) names none.
 pub fn may_skip_card(store: &Store, agent: &str, entry_id: &str) -> bool {
-    !store.vault_agent_is_off(key_of(agent), entry_id).unwrap_or(true) && !no_card::holds_back(store, entry_id)
+    !store.vault_agent_is_off(key_of(agent), entry_id).unwrap_or(true)
+        && (entry_id.is_empty() || matches!(store.vault_get(entry_id), Ok(Some(row)) if !no_card::holds_back_row(&row)))
 }
 
 /// Whether the "Always" kept under `key` on entry `entry_id` still lets `agent` use it: [`may_skip_card`], and given

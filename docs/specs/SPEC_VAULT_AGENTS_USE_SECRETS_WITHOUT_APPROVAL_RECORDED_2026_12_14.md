@@ -60,7 +60,7 @@ For each point above:
 - **A14:** unchanged (decision D1). Cards, IDs and bank accounts remain a person's yes.
 - **A17:** unchanged: the person still chooses which Vaults an agent can reach.
 
-**The `person-only` tag.** The existing `master` tag (never leased) becomes the way a person keeps one entry behind a card: an entry tagged `person-only` (the `master` tag keeps meaning the same) asks every time, exactly as today. It is how a person says "this one is not for agents to use alone", and it works for any kind. No "Always" is offered for such an entry and silence on its card is a no; putting the tag on, or taking it off, ends the entry's grants and remembered sign-in.
+**The `person-only` tag.** The existing `master` tag (never leased) becomes the way a person keeps one entry behind a card: an entry tagged `person-only` (the `master` tag keeps meaning the same) asks every time, exactly as today. It is how a person says "this one is not for agents to use alone", and it works for any kind. No "Always" is offered for such an entry and silence on its card is a no; putting the tag on, or taking it off, ends the entry's grants and remembered sign-in. An entry that can't be read keeps its card: nothing about it goes ahead on silence or an earlier "Always".
 
 ## 4. What stays a person's step
 

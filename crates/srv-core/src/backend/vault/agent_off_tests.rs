@@ -199,3 +199,10 @@ fn keeping_an_entry_behind_a_card_ends_its_grants_however_the_tag_changes() {
         assert!(!s.vault_grant_check(&id, KEY).unwrap(), "{tag}: nor after the tag is taken off");
     }
 }
+
+#[test]
+fn an_entry_that_cannot_be_read_is_never_used_without_its_card() {
+    let s = store();
+    assert!(!agent_off::may_skip_card(&s, "pulp", "no-such-entry"));
+    assert!(agent_off::may_skip_card(&s, "pulp", ""), "a new account names no entry yet");
+}
