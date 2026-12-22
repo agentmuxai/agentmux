@@ -637,9 +637,8 @@ impl Supervisor {
             return;
         }
 
-        Self::hold_at_tripwire(judged.as_mut(), &activity.text, &held);
         let verdict = judged.as_ref().map(|j| (j.verdict, j.reason.as_str()));
-        let action = policy::decide(&state, mode, verdict, &facts).explained(why_not);
+        let action = policy::decide(&state, mode, verdict, &facts).explained(why_not).held_if(Self::at_tripwire(judged.as_ref(), &activity.text));
         let judged_verdict = judged.as_ref().map(|j| j.verdict);
         let next = judged.as_ref().map(|j| j.next.clone()).unwrap_or_default();
         // A continuation waits `supervisor:cooldown` seconds after its turn ended, twice as long after each one it sent in
@@ -710,15 +709,11 @@ impl Supervisor {
         true
     }
 
-    /// The judgement under the tripwire (spec §8): a continue into a release, a deploy to production, a deletion, a payment,
-    /// a secret or mail as the person is a stop for them. Best effort: it reads the agent's last words, what the judge wrote
-    /// and the titles of the tasks it holds.
-    fn hold_at_tripwire(judged: Option<&mut Judgement>, digest: &str, held: &[task_facts::HeldTask]) {
-        let Some(j) = judged.filter(|j| j.verdict == Verdict::Continue) else { return };
-        let text = format!("{}\n{}\n{}\n{}", policy::last_words(digest), j.reason, j.next, task_facts::titles(held));
-        if let Some(what) = policy::tripwire(&text) {
-            j.held_for_you(what);
-        }
+    /// The tripwire (spec §8): whether what the judge wants continued runs into a release, a deploy to production, a
+    /// deletion, a payment, a secret or mail as the person, which only the person decides. Best effort: it reads the
+    /// agent's last words and what the judge wrote.
+    fn at_tripwire(judged: Option<&Judgement>, digest: &str) -> bool {
+        judged.is_some_and(|j| policy::tripwire(&format!("{}\n{}\n{}", policy::last_words(digest), j.reason, j.next)).is_some())
     }
 
     /// Say the continuation waits `wait` seconds, then send it unless something has taken the pane over.
@@ -885,7 +880,7 @@ impl Supervisor {
                     self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
                 }
             }
-            Action::Done(_) | Action::Wait(_) | Action::NoVerdict(_) => self.notify_finished(block_id, trigger),
+            Action::Done(_) | Action::Wait(_) | Action::NoVerdict(_) | Action::Held(_) => self.notify_finished(block_id, trigger),
         }
     }
 

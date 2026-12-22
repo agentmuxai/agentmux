@@ -99,7 +99,9 @@ impl Supervisor {
 
     fn log_one(&self, block_id: &str, block: &Block, state: &SupervisorState, d: &SupervisorDecision) {
         let judged = d.verdict.is_some() || d.action == SupervisorAction::NoVerdict;
-        let row = self.row(block_id, block, state, d, judged, outcome_of(d.action));
+        // A continue that left the pane waiting was held back at the tripwire.
+        let held = d.verdict == Some(Verdict::Continue) && d.action == SupervisorAction::Waited;
+        let row = self.row(block_id, block, state, d, judged, if held { "held" } else { outcome_of(d.action) });
         self.write_row(block_id, row, judged);
     }
 

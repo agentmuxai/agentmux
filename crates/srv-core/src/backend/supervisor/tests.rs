@@ -1176,21 +1176,21 @@ fn the_tripwire_reads_the_agents_last_words_not_the_whole_conversation() {
 }
 
 #[test]
-fn a_continue_at_the_tripwire_becomes_a_stop_for_the_person() {
-    let mut j = parse_answer("continue | Keep going. | Delete the old branch.", SupervisorMode::Drive).unwrap();
-    assert_eq!(j.next, "Delete the old branch.");
-    j.held_for_you("a deletion");
-    assert_eq!(j.verdict, Verdict::NeedsUser);
-    assert_eq!(j.reason, "It is about to deal with a deletion, which only you decide.");
-    assert!(j.next.is_empty());
+fn a_continue_at_the_tripwire_is_held_back_without_an_alert() {
+    let j = parse_answer("continue | Keep going. | Delete the old branch.", SupervisorMode::Drive).unwrap();
     let f = facts(Some(TriggerKind::Supervisor));
-    let action = policy::decide(&running(SupervisorMode::Drive), SupervisorMode::Drive, Some((j.verdict, j.reason.as_str())), &f);
-    assert_eq!(action, Action::Pause(j.reason.clone()));
+    let decided = policy::decide(&running(SupervisorMode::Drive), SupervisorMode::Drive, Some((j.verdict, j.reason.as_str())), &f);
+    let held = decided.clone().held_if(true);
+    assert_eq!(held, Action::Held(policy::HELD_BACK.to_string()));
+    assert_eq!(decided.clone().held_if(false), decided);
+    let mut state = running(SupervisorMode::Drive);
+    policy::apply(&mut state, &held, Some(j.verdict), &f);
+    assert_eq!((state.status, state.continuations), (SupervisorStatus::Watching, 0), "nothing was sent");
+    let last = state.history.last().unwrap();
+    assert_eq!((last.action, last.verdict), (SupervisorAction::Waited, Some(Verdict::Continue)), "the judge's verdict is kept");
 
     // Only a continue is held: a done or a wait says nothing to be stopped.
-    let mut done = parse_answer("done | Merged and green. | -", SupervisorMode::Steady).unwrap();
-    done.held_for_you("a release or a publish");
-    assert_eq!(done.verdict, Verdict::Done);
+    assert_eq!(Action::Done("Merged and green.".into()).held_if(true), Action::Done("Merged and green.".into()));
 }
 
 #[test]

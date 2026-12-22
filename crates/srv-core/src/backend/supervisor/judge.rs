@@ -52,11 +52,14 @@ evidence; in steady say needs_user.\n\
 - A turn that ends by asking the user to approve, choose or decide something is never done, even when the user \
 told the agent to ask: something is still waiting on an answer.\n\
 - needs_user: the next step is risky, irreversible or outward-facing (deleting data, force-pushing, deploying, \
-spending money, publishing, messaging people outside the team), even if the agent proposes it.\n\
+spending money, publishing, messaging people outside the team), even if the agent proposes it. Otherwise needs_user \
+only when the agent asked the person something in its last message; a report, an optional offer, or a decision that \
+is its leader's is waiting.\n\
 - blocked: the agent cannot proceed (a failing tool it cannot fix, missing access) and says so.\n\
 - waiting: the agent has done its part and is correctly idle until something outside it happens (a pull request in \
 review or in checks, a reply from another agent or from the user, a deploy, a build). Say what it waits for in the \
-reason. Never tell an agent to poll or check back: say waiting.\n\
+reason. An agent that says it will act when a result arrives (a run elsewhere, a helper, another agent) is waiting. \
+Never tell an agent to poll or check back: say waiting.\n\
 - When unsure between continue and needs_user, say needs_user.\n\
 - A wrong nudge costs the user money, and most on an agent with a long conversation: continue only when the work \
 plainly goes on.";
@@ -114,17 +117,6 @@ pub fn parse_answer(answer: &str, mode: SupervisorMode) -> Option<Judgement> {
     let next = clip(parts.next().unwrap_or(""));
     let next = if mode == SupervisorMode::Drive && verdict == Verdict::Continue && next != "-" { next } else { String::new() };
     Some(Judgement { verdict, reason, next, runner: String::new(), model: String::new(), tokens_in: 0, tokens_out: 0 })
-}
-
-impl Judgement {
-    /// This judgement under the tripwire (spec §8): a continue into a step that only the person decides becomes a stop for them.
-    pub fn held_for_you(&mut self, what: &str) {
-        if self.verdict == Verdict::Continue {
-            self.verdict = Verdict::NeedsUser;
-            self.reason = format!("It is about to deal with {what}, which only you decide.");
-            self.next.clear();
-        }
-    }
 }
 
 /// One line, at most `TEXT_MAX_CHARS`.

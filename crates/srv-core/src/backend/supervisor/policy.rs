@@ -108,6 +108,8 @@ pub enum Action {
     /// The judge gave no usable verdict: send nothing, notify as usual. The string says why when it is known (empty: it is
     /// not, and the decision says only that the turn was not judged).
     NoVerdict(String),
+    /// A continuation the tripwire holds back: nothing is sent and nobody is alerted; the pane says why (the string).
+    Held(String),
 }
 
 impl Action {
@@ -118,7 +120,18 @@ impl Action {
             other => other,
         }
     }
+
+    /// This action, held back when it is a continuation and `held` says the tripwire caught it.
+    pub fn held_if(self, held: bool) -> Action {
+        match self {
+            Action::Continue { .. } if held => Action::Held(HELD_BACK.to_string()),
+            other => other,
+        }
+    }
 }
+
+/// What a pane says when the tripwire holds its continuation back.
+pub const HELD_BACK: &str = "Held back: the next step may be yours.";
 
 /// The action for a verdict, after the limits (spec §3.4). `None` is no verdict.
 pub fn decide(state: &SupervisorState, mode: SupervisorMode, verdict: Option<(Verdict, &str)>, facts: &TurnFacts) -> Action {
@@ -244,6 +257,7 @@ pub fn apply(state: &mut SupervisorState, action: &Action, verdict: Option<Verdi
         Action::Done(why) => (SupervisorStatus::Done, A::Done, why.clone()),
         Action::Wait(what) => (SupervisorStatus::Waiting, A::Waited, format!("Waiting: {what}")),
         Action::NoVerdict(why) => (SupervisorStatus::Watching, A::NoVerdict, no_verdict_reason(why)),
+        Action::Held(why) => (SupervisorStatus::Watching, A::Waited, why.clone()),
     };
     state.last_reply = facts.reply.clone();
     state.status = status;

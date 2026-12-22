@@ -116,11 +116,6 @@ pub fn prompt_text(tasks: &[HeldTask]) -> String {
     lines.join("\n")
 }
 
-/// The tasks' titles, one per line: what the tripwire reads of the work the agent was given.
-pub fn titles(tasks: &[HeldTask]) -> String {
-    tasks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>().join("\n")
-}
-
 /// Whether the agent's seat makes it a worker for `supervisor:autoworkers`: a worker or a specialist, spawned or seated.
 fn is_task_worker(mstore: &Store, block_id: &str) -> bool {
     let Some(uid) = uid_of(block_id) else { return false };
@@ -157,7 +152,6 @@ mod tests {
     #[test]
     fn no_task_is_no_text() {
         assert_eq!(prompt_text(&[]), "");
-        assert_eq!(titles(&[]), "");
     }
 
     #[test]
@@ -185,7 +179,6 @@ mod tests {
         let brief = one_line(&"word ".repeat(200), BRIEF_CHARS);
         assert_eq!(brief.chars().count(), BRIEF_CHARS);
         assert!(brief.ends_with('…'));
-        assert_eq!(titles(&tasks).lines().count(), 5, "the tripwire reads every title");
     }
 
     #[test]
