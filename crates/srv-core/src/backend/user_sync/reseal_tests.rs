@@ -246,14 +246,17 @@ fn written_by_one_that_did_not_sign() -> (N, N, N, N) {
 fn a_change_by_a_machine_that_did_not_sign_the_removal_waits_then_reaches_the_others() {
     let (mut a, mut b, mut c, mut e) = written_by_one_that_did_not_sign();
     assert_eq!(super::reseal::held_back(&e.conn, C), Some((1, vec![c.id.clone()])));
+    // e knows the removal lost, so what it writes from here waits too, whatever record it is of.
     e.write("task.3", "after");
+    assert_eq!(super::reseal::held_back(&e.conn, C), Some((2, vec![c.id.clone()])));
     assert!(round(&mut a, &mut e).peer_asks, "a is told that e holds something back");
     assert_eq!(read(&a, "task.2"), None);
-    assert_eq!(read(&a, "task.3").as_deref(), Some("after"), "what else e writes still goes");
+    assert_eq!(read(&a, "task.3"), None);
     catch_up(&mut c, &mut a);
     ask(&mut c, &mut e);
     ask(&mut c, &mut a);
     kept_from(&c, &e, "task.2");
+    kept_from(&c, &e, "task.3");
     // The machine that signed the removal signs it again.
     round(&mut b, &mut a);
     round(&mut e, &mut b);
@@ -266,6 +269,44 @@ fn a_change_by_a_machine_that_did_not_sign_the_removal_waits_then_reaches_the_ot
     }
     ask(&mut c, &mut a);
     kept_from(&c, &a, "task.2");
+    kept_from(&c, &a, "task.3");
+}
+
+#[test]
+fn an_edit_made_once_the_loss_is_known_waits_though_nothing_was_written_under_the_removal() {
+    let (mut a, mut b, mut c) = three();
+    let mut e = n(4);
+    join(&mut a, &mut e, "kanban");
+    catch_up(&mut b, &mut a);
+    catch_up(&mut c, &mut a);
+    let seen = ended(&[(&a, 0), (&b, 0), (&e, 0)]);
+    remove(&mut b, &c.id, seen);
+    round(&mut e, &mut b);
+    changes_apart(&mut a);
+    round(&mut e, &mut a);
+    assert_eq!(super::reseal::held_back(&e.conn, C), None, "nothing waits yet");
+    e.write("task.3", "a new password");
+    assert_eq!(super::reseal::held_back(&e.conn, C), Some((1, vec![c.id.clone()])));
+    round(&mut a, &mut e);
+    catch_up(&mut c, &mut a);
+    ask(&mut c, &mut e);
+    ask(&mut c, &mut a);
+    kept_from(&c, &e, "task.3");
+    // The machine that signed the removal signs it again, and what waited goes.
+    round(&mut b, &mut a);
+    round(&mut e, &mut b);
+    round(&mut b, &mut e);
+    round(&mut a, &mut b);
+    for node in [&a, &b, &e] {
+        assert_eq!(read(node, "task.3").as_deref(), Some("a new password"));
+    }
+    // And later writes are sent as ever.
+    e.write("task.4", "after it stood");
+    assert_eq!(super::reseal::held_back(&e.conn, C), None);
+    round(&mut a, &mut e);
+    assert_eq!(read(&a, "task.4").as_deref(), Some("after it stood"));
+    ask(&mut c, &mut a);
+    kept_from(&c, &a, "task.3");
 }
 
 #[test]

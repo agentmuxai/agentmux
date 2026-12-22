@@ -6,8 +6,9 @@
 //! What was written under a removal is never sealed under a key that a machine it took out holds or is given while that
 //! machine is a member. So what this machine wrote under the lost key is **held back** (`db_sync_waiting`): the rows stay
 //! and open here with that key (`KeyDelivery::park`), are sent to nobody, and the floor a peer is told covers them. So is
-//! what this machine writes to those records meanwhile. Once every machine the lost removal took out is removed in the
-//! chain held here, they are sealed again under the key that stands and sent ([`settle`]).
+//! everything this machine writes to the collection once it knows the removal lost, whether or not it wrote anything
+//! under it. Once every machine the lost removal took out is removed in the chain held here (`db_sync_waiting_for`),
+//! they are sealed again under the key that stands and sent ([`settle`]).
 //!
 //! What others wrote under the lost key is let go of, with the floor that names the hole (`floor::let_go`), and a record
 //! left without a state by that is looked at again (`log::recheck`): its origin sends it again.
@@ -74,20 +75,24 @@ pub(super) fn carry_over(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, col
             params![collection, record],
         )?;
     }
-    if any_waiting(conn, collection)? {
-        for l in lost {
-            conn.execute(
-                "INSERT INTO db_sync_waiting_for (collection, target, at) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (collection, target) DO UPDATE SET at = MAX(at, excluded.at)",
-                params![collection, l.target, l.at as i64],
-            )?;
-        }
+    // A removal of this machine itself keeps nothing from it, so it waits on none.
+    for l in lost.iter().filter(|l| l.target != me.id) {
+        conn.execute(
+            "INSERT INTO db_sync_waiting_for (collection, target, at) VALUES (?1, ?2, ?3)
+             ON CONFLICT (collection, target) DO UPDATE SET at = MAX(at, excluded.at)",
+            params![collection, l.target, l.at as i64],
+        )?;
     }
     Ok(waiting)
 }
 
-/// Holds back a row this machine just wrote when the record it is of already has one held back: it carries what that one did.
+/// Holds back a row this machine just wrote while a machine that was to be removed is still in: the key the row is
+/// sealed under is one that machine holds. Also when the record already has a row held back: it carries what that one did.
 pub(super) fn hold_if_waiting(conn: &Connection, h: &Header) -> rusqlite::Result<()> {
+    if waits_on_a_removal(conn, &h.collection)? {
+        conn.execute("INSERT OR IGNORE INTO db_sync_waiting (collection, origin, seq) VALUES (?1, ?2, ?3)", params![h.collection, h.origin, h.seq as i64])?;
+        return Ok(());
+    }
     conn.execute(
         "INSERT OR IGNORE INTO db_sync_waiting (collection, origin, seq)
          SELECT ?1, ?2, ?3 WHERE EXISTS (
@@ -103,7 +108,29 @@ pub(super) fn any_waiting(conn: &Connection, collection: &str) -> rusqlite::Resu
     conn.query_row("SELECT EXISTS (SELECT 1 FROM db_sync_waiting WHERE collection = ?1)", params![collection], |r| r.get(0))
 }
 
-/// The machines that were to be removed, and are not yet, that something held back waits on.
+/// Whether a removal of `collection` that lost its place is recorded here and not yet settled.
+fn has_lost_removals(conn: &Connection, collection: &str) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM db_sync_waiting_for WHERE collection = ?1)", params![collection], |r| r.get(0))
+}
+
+/// Whether there is anything to settle here: rows held back, or a lost removal that new writes wait on.
+pub(super) fn waiting(conn: &Connection, collection: &str) -> rusqlite::Result<bool> {
+    Ok(any_waiting(conn, collection)? || has_lost_removals(conn, collection)?)
+}
+
+/// Whether a machine a lost removal took out is still in the chain held here. A chain that can't be read counts as yes.
+fn waits_on_a_removal(conn: &Connection, collection: &str) -> rusqlite::Result<bool> {
+    if !has_lost_removals(conn, collection)? {
+        return Ok(false);
+    }
+    let chains = chain_store::load_all(conn).ok();
+    match chains.as_ref().and_then(|c| c.get(collection)) {
+        Some(chain) => Ok(!still_in(conn, collection, chain)?.is_empty()),
+        None => Ok(true),
+    }
+}
+
+/// The machines that were to be removed, and are not yet.
 fn still_in(conn: &Connection, collection: &str, chain: &Chain) -> rusqlite::Result<Vec<String>> {
     let mut stmt = conn.prepare("SELECT target, at FROM db_sync_waiting_for WHERE collection = ?1 ORDER BY target")?;
     let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
@@ -140,7 +167,7 @@ pub fn held_back(conn: &Connection, collection: &str) -> Option<(usize, Vec<Stri
 /// written. Not while this machine is taking back what it wrote (its next sequence is not known), while the epoch is
 /// contested, or before the key of the epoch is here.
 pub(super) fn settle(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> {
-    if !ctx.active || !any_waiting(ctx.conn, collection)? || log::is_held(ctx.conn, collection)? {
+    if !ctx.active || !waiting(ctx.conn, collection)? || log::is_held(ctx.conn, collection)? {
         return Ok(0);
     }
     let Some(chain) = ctx.chains.get(collection) else { return Ok(0) };
@@ -154,8 +181,9 @@ pub(super) fn settle(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> 
     }
     let (conn, me, clock, now_ms) = (ctx.conn, &ctx.me, &mut *ctx.clock, ctx.now_ms);
     let written = ops::atomically(conn, |c| Ok(write_again(c, me, clock, &ring, collection, state.epoch, now_ms)?))?;
+    // The machines are out: new writes are no longer held, whether or not every held row could be opened.
+    conn.execute("DELETE FROM db_sync_waiting_for WHERE collection = ?1", params![collection])?;
     if !any_waiting(conn, collection)? {
-        conn.execute("DELETE FROM db_sync_waiting_for WHERE collection = ?1", params![collection])?;
         ctx.keys.drop_parked(collection);
     }
     Ok(written)

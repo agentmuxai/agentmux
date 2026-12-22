@@ -577,7 +577,7 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
         }
         // What this machine holds back for a removal of its own that lost goes out as soon as that is signed again: now,
         // if it can be. If not, it stays held.
-        if super::reseal::any_waiting(ctx.conn, &req.collection)? {
+        if super::reseal::waiting(ctx.conn, &req.collection)? {
             if let Err(e) = redo_removals(ctx, &req.collection).and_then(|_| super::reseal::settle(ctx, &req.collection)) {
                 tracing::warn!(error = ?e, "sync: a change held back for a removal stays held");
             }
