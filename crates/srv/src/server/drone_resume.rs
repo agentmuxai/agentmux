@@ -16,10 +16,11 @@ use std::sync::Arc;
 
 use crate::backend::jobs::RunLedger;
 use crate::backend::storage::drone_store::DroneStore;
+use crate::backend::storage::job_runs::{infra, JobRun};
 use crate::drone::checkpoint::{Checkpoint, GraphRef};
 use crate::drone::executor::resume_drone;
 use crate::drone::recorder::{load, Persist};
-use crate::drone::types::{DroneGraph, DroneRun};
+use crate::drone::types::{DroneGraph, DroneRun, RunStatus};
 use crate::drone::versions::{graph_hash, DroneVersionStore};
 use crate::server::AppState;
 
@@ -37,6 +38,10 @@ pub(crate) async fn resume_runs(state: &AppState, ledger: Option<&Arc<RunLedger>
         }
     };
     for run in running {
+        if let Some(ended) = ledger.and_then(|l| l.ended_run_of_drone(&run.id)) {
+            close_as_ledger_says(state, &run, &ended);
+            continue;
+        }
         match checkpoint_and_graph(state, &run) {
             Ok(Some(_)) if ledger.is_some_and(|l| l.close_if_past_timeout(&run.id)) => {
                 tracing::info!(run_id = %run.id, "drone: a run is not taken up again: its job's timeout ran out while AgentMux was stopped");
@@ -70,6 +75,24 @@ pub(crate) async fn resume_runs(state: &AppState, ledger: Option<&Arc<RunLedger>
         }
     }
     resumed
+}
+
+/// A run its own row calls running and the shared ledger calls ended: a newer AgentMux finished it before the person
+/// went back to this one. It is closed here as the ledger has it, and nothing of it runs again.
+fn close_as_ledger_says(state: &AppState, run: &DroneRun, ended: &JobRun) {
+    let status = if ended.infra == infra::ERROR || ended.outcome == "failed" {
+        RunStatus::Failed
+    } else if ended.infra == infra::OK {
+        RunStatus::Done
+    } else {
+        RunStatus::Cancelled
+    };
+    let error = if matches!(status, RunStatus::Done) { String::new() } else { ended.summary.clone() };
+    let row = DroneRun { status: status.as_str().to_string(), ended_at: ended.ended_at_ms.unwrap_or_default(), error, ..run.clone() };
+    tracing::info!(run_id = %run.id, "drone: a run is not taken up again: the ledger says it ended");
+    if let Err(e) = state.mstore.drone_run_update(&row) {
+        tracing::warn!(run_id = %run.id, error = %e, "drone: couldn't close a run the ledger says ended");
+    }
 }
 
 /// The newest checkpoint of `run` and the graph it was written on; `None` when
