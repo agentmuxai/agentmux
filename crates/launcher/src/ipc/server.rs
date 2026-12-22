@@ -108,6 +108,15 @@ pub fn bind_first_pipe_instance(pipe_name: &str) -> std::io::Result<NamedPipeSer
         .create(pipe_name)
 }
 
+/// End the server and give up its pipe name, so that the next launcher can claim it.
+#[cfg(target_os = "windows")]
+pub(crate) async fn stop(server: tokio::task::JoinHandle<()>) {
+    server.abort();
+    let _ = server.await;
+    // The handle closes once the IO driver has cancelled the pending connect.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+}
+
 /// Run the named-pipe IPC server until cancelled (or task panics).
 ///
 /// Returns a JoinHandle the caller (main.rs) holds for the life of
@@ -1157,4 +1166,23 @@ async fn send_event_shared(
     w.write_all(&buf).await?;
     w.flush().await?;
     Ok(())
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod stop_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_stopped_server_gives_up_its_pipe_name() {
+        let name = format!(r"\\.\pipe\agentmux-test-stop-{}", std::process::id());
+        let first = bind_first_pipe_instance(&name).expect("first bind");
+        let server = tokio::spawn(async move {
+            let _ = first.connect().await;
+            std::future::pending::<()>().await;
+        });
+        tokio::task::yield_now().await;
+        assert!(bind_first_pipe_instance(&name).is_err(), "held while the server runs");
+        stop(server).await;
+        assert!(bind_first_pipe_instance(&name).is_ok());
+    }
 }
