@@ -534,6 +534,25 @@ mod tests {
         );
         assert_eq!(mstore.agent_credential_load(&b).unwrap().unwrap().client_id, "account-client");
     }
+
+    #[tokio::test]
+    async fn two_agents_whose_provisioning_hangs_do_not_wait_for_each_other() {
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        let http = crate::http_client::client();
+        let reached = std::sync::atomic::AtomicUsize::new(0);
+        let count = &reached;
+        let hangs = move || async move {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::future::pending::<Result<String, String>>().await
+        };
+        let (a, b) = (unique_agent(), unique_agent());
+        let both = futures_util::future::join(
+            ensure_agent_credential_at(&a, &mstore, &http, "http://127.0.0.1:9", hangs()),
+            ensure_agent_credential_at(&b, &mstore, &http, "http://127.0.0.1:9", hangs()),
+        );
+        assert!(tokio::time::timeout(Duration::from_millis(300), both).await.is_err(), "both hang");
+        assert_eq!(reached.load(std::sync::atomic::Ordering::SeqCst), 2, "each had its own turn");
+    }
 }
 
 /// The human's own PKCE token, which provisioning is authenticated with.
@@ -670,23 +689,4 @@ async fn fetch_m2m_token(
     }
 
     Ok(access_token)
-
-    #[tokio::test]
-    async fn two_agents_whose_provisioning_hangs_do_not_wait_for_each_other() {
-        let mstore = Arc::new(Store::open_in_memory().unwrap());
-        let http = crate::http_client::client();
-        let reached = std::sync::atomic::AtomicUsize::new(0);
-        let count = &reached;
-        let hangs = move || async move {
-            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            std::future::pending::<Result<String, String>>().await
-        };
-        let (a, b) = (unique_agent(), unique_agent());
-        let both = futures_util::future::join(
-            ensure_agent_credential_at(&a, &mstore, &http, "http://127.0.0.1:9", hangs()),
-            ensure_agent_credential_at(&b, &mstore, &http, "http://127.0.0.1:9", hangs()),
-        );
-        assert!(tokio::time::timeout(Duration::from_millis(300), both).await.is_err(), "both hang");
-        assert_eq!(reached.load(std::sync::atomic::Ordering::SeqCst), 2, "each had its own turn");
-    }
 }
