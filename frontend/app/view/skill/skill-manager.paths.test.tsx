@@ -365,10 +365,22 @@ describe("a skill's details", () => {
         );
     });
 
+    it("asks before deleting, and Cancel keeps the skill", async () => {
+        await openSkill();
+        fireEvent.click(btn("Delete"));
+        expect(screen.getByRole("group", { name: "Delete pdf-extraction?" }).textContent).toContain("There is no undo.");
+        expect(rpc.SkillCatalogDeleteCommand).not.toHaveBeenCalled();
+        fireEvent.click(btn("Cancel"));
+        expect(screen.queryByRole("group", { name: "Delete pdf-extraction?" })).toBeNull();
+        expect(btn("Delete")).toBeInTheDocument();
+        expect(rpc.SkillCatalogDeleteCommand).not.toHaveBeenCalled();
+    });
+
     it("deletes the skill and goes back to the list", async () => {
         await openSkill();
         rpc.SkillCatalogListCommand.mockResolvedValue([]);
         fireEvent.click(btn("Delete"));
+        fireEvent.click(btn("Delete skill"));
         await waitFor(() => expect(rpc.SkillCatalogDeleteCommand).toHaveBeenCalledWith({}, { id: "k1" }));
         expect(await screen.findByText("No skills yet")).toBeInTheDocument();
     });
@@ -377,6 +389,7 @@ describe("a skill's details", () => {
         await openSkill();
         rpc.SkillCatalogDeleteCommand.mockRejectedValue(new Error("in use"));
         fireEvent.click(btn("Delete"));
+        fireEvent.click(btn("Delete skill"));
         expect(await screen.findByText("Delete failed: in use")).toBeInTheDocument();
         expect(screen.getAllByText("Delete failed: in use")).toHaveLength(1);
         expect(screen.getByRole("heading", { name: "pdf-extraction" })).toBeInTheDocument();
@@ -386,6 +399,7 @@ describe("a skill's details", () => {
         await openSkill();
         rpc.SkillCatalogDeleteCommand.mockRejectedValue(new Error("in use"));
         fireEvent.click(btn("Delete"));
+        fireEvent.click(btn("Delete skill"));
         await screen.findByText("Delete failed: in use");
         fireEvent.click(btn("Skills"));
         await screen.findByText("+ New skill");

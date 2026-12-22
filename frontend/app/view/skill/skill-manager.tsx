@@ -30,6 +30,7 @@ import { appHereFact, appPlatform, appStatus, filterSkills, firstRoute, type App
 import "./skill-import.scss";
 import "../agent/components/AgentPrimitiveModal.scss";
 import { Button, Card, CardGrid, Pill, Switch, TextArea, TextInput } from "@/app/element/ui";
+import { ConfirmPanel } from "@/app/element/ui/ConfirmPanel";
 import { focusOnOpen } from "@/util/focusutil";
 
 /** The agents a skill is bound to, each with Unbind. */
@@ -289,17 +290,56 @@ function SkillCheck(p: { m: ManagerState; imp: Importing; skill: SkillCatalogIte
     );
 }
 
+const usedByText = (skill: SkillCatalogItem): string =>
+    skill.all_agents ? t("skill.manager.usedByEvery") : t("skill.manager.usedBy", { count: skill.bound_count });
+
+/** Delete and Edit. Delete asks first, in place: there is no undo, and every agent that has the skill loses it. */
+function SkillActions(p: { model: SkillCatalogModel; skill: Accessor<SkillCatalogItem> }): JSX.Element {
+    // The skill Delete was pressed on: another one opened meanwhile is not asked about.
+    const [deleting, setDeleting] = createSignal("");
+    const skill = p.skill;
+    return (
+        <Show
+            when={deleting() === skill().id}
+            fallback={
+                <div class="agent-primitive-modal-actions">
+                    <Button
+                        tone="danger"
+                        class="agent-primitive-modal-btn agent-primitive-modal-btn-danger"
+                        onClick={() => setDeleting(skill().id)}
+                    >
+                        {t("skill.manager.delete")}
+                    </Button>
+                    <Button class="agent-primitive-modal-btn" onClick={() => p.model.startEdit(skill())}>
+                        {t("skill.manager.edit")}
+                    </Button>
+                </div>
+            }
+        >
+            <ConfirmPanel
+                title={t("skill.manager.deleteTitle", { name: skill().name })}
+                confirmLabel={t("skill.manager.deleteConfirm")}
+                cancelLabel={t("skill.manager.cancel")}
+                destructive
+                onConfirm={async () => {
+                    await p.model.deleteSkill(skill().id);
+                    setDeleting("");
+                }}
+                onCancel={() => setDeleting("")}
+            >
+                {usedByText(skill())}. {t("skill.manager.deleteBody")}
+            </ConfirmPanel>
+        </Show>
+    );
+}
+
 function SkillReadOnly(p: { m: ManagerState; skill: Accessor<SkillCatalogItem> }): JSX.Element {
     const model = p.m.model;
     const skill = p.skill;
     return (
         <div class="agent-primitive-modal-readonly">
             <h3 class="agent-primitive-modal-name">{skill().name}</h3>
-            <p class="agent-primitive-modal-global-note">
-                {skill().all_agents
-                    ? t("skill.manager.usedByEvery")
-                    : t("skill.manager.usedBy", { count: skill().bound_count })}
-            </p>
+            <p class="agent-primitive-modal-global-note">{usedByText(skill())}</p>
             <Show when={skill().app}>{(app) => <SkillAppDetail skillId={skill().id} app={app()} here={p.m.appHere()[skill().id]} agents={model.agentsAtom()} />}</Show>
             <SkillReach model={model} skill={skill()} />
             <SkillBoundAgents model={model} skill={skill()} />
@@ -356,18 +396,7 @@ function SkillReadOnly(p: { m: ManagerState; skill: Accessor<SkillCatalogItem> }
                     {t("skill.manager.bind")}
                 </Button>
             </div>
-            <div class="agent-primitive-modal-actions">
-                <Button
-                    tone="danger"
-                    class="agent-primitive-modal-btn agent-primitive-modal-btn-danger"
-                    onClick={() => model.deleteSkill(skill().id)}
-                >
-                    {t("skill.manager.delete")}
-                </Button>
-                <Button class="agent-primitive-modal-btn" onClick={() => model.startEdit(skill())}>
-                    {t("skill.manager.edit")}
-                </Button>
-            </div>
+            <SkillActions model={model} skill={skill} />
         </div>
     );
 }
