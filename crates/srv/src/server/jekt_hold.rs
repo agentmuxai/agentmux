@@ -556,9 +556,17 @@ pub(super) fn hold_applies(
     resp: &crate::backend::reactive::types::InjectionResponse,
 ) -> bool {
     auth_via == super::ReactiveAuthVia::FullAuthKey
+        && !carries_service(req)
         && req.delivery_tier.as_deref() == Some("host")
         && req.source_agent.as_deref() != Some("cron")
         && !resp.request_id.is_empty()
+}
+
+/// Whether `req` carries a service's delivery (`TRUST=service-verified`, `SERVICE=`). A held row keeps neither the service nor its tier, so a
+/// replay would show such a message as `self-declared`, `coord`: the generic hold does not keep one. The one hold that keeps a service is an
+/// outside assistant's message to its leader (`held_assistant_row`), built by the assistant gate and judged apart from this check.
+pub(super) fn carries_service(req: &InjectionRequest) -> bool {
+    req.v2.as_ref().is_some_and(|d| d.service.is_some())
 }
 
 /// A verified WAN message to an agent here that can't work: kept for 24 h, as a local one is, and
@@ -579,6 +587,7 @@ pub(crate) fn hold_wan_for_unavailable(
     };
     if req.delivery_tier.as_deref() != Some("wan")
         || !verified_peer(req)
+        || carries_service(req)
         || req.source_agent.as_deref() == Some("cron")
         || (req.files.is_none() && req.files_delivery.is_some())
     {
@@ -644,7 +653,7 @@ fn hold_applies_to_peer(
     req: &InjectionRequest,
     resp: &crate::backend::reactive::types::InjectionResponse,
 ) -> bool {
-    verified_peer(req) && req.source_agent.as_deref() != Some("cron") && !resp.request_id.is_empty()
+    verified_peer(req) && !carries_service(req) && req.source_agent.as_deref() != Some("cron") && !resp.request_id.is_empty()
 }
 
 /// Whether a message with files from another machine, to an agent here that can't work, waits for it
@@ -805,6 +814,24 @@ mod tests {
         assert!(hold_applies_to_peer(&with_files, &resp), "its files are kept in the store first, so it is held with them");
         let no_id = crate::backend::reactive::types::InjectionResponse { request_id: String::new(), ..resp };
         assert!(!hold_applies_to_peer(&lan, &no_id));
+    }
+
+    /// A held row keeps neither a service's name nor its tier, so a replay would show the message as `self-declared`, `coord`: a request that
+    /// carries a service is not kept by the generic hold. The one hold that keeps a service (`held_assistant_row`, an outside assistant's message to its
+    /// leader, built by the assistant gate) is built apart from this check and still keeps it.
+    #[test]
+    fn a_request_that_carries_a_service_is_not_held_by_the_generic_hold_and_the_assistants_own_row_still_keeps_it() {
+        let resp = answer("agent not found: lazo", "id-svc");
+        let plain = InjectionRequest { target_agent: "lazo".into(), source_agent: Some("a".into()), delivery_tier: Some("host".into()), request_id: Some("id-svc".into()), ..Default::default() };
+        assert!(hold_applies(crate::server::ReactiveAuthVia::FullAuthKey, &plain, &resp), "control: an ordinary request is held");
+        let service = InjectionRequest { v2: crate::backend::jekt_v2::outside_assistant_delivery("assistant-x", "info", false), ..plain.clone() };
+        assert!(carries_service(&service) && !carries_service(&plain));
+        assert!(!hold_applies(crate::server::ReactiveAuthVia::FullAuthKey, &service, &resp), "a service's message is not kept without its name");
+        let lan = InjectionRequest { lan_verified: Some(true), ..peer("lan") };
+        let lan_service = InjectionRequest { v2: service.v2.clone(), ..lan.clone() };
+        assert!(hold_applies_to_peer(&lan, &resp) && !hold_applies_to_peer(&lan_service, &resp));
+        let row = held_assistant_row(&service, "r-assistant".into(), 1);
+        assert!(row.wan_json.contains("assistant-x"), "the assistant's own hold keeps what makes it one: {}", row.wan_json);
     }
 
     #[test]
