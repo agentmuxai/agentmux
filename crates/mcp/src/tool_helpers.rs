@@ -361,7 +361,7 @@ pub(crate) fn send_message_outcome(to: &str, result: &Value) -> Result<String> {
 /// What to add when srv left the `quote_of` off a message: the peer did not take it as a Jekt v2 envelope, which is the only way a quote travels.
 fn quote_note(result: &Value) -> &'static str {
     if result.get("quote_left_off").and_then(|v| v.as_bool()) == Some(true) {
-        " Your quote_of did NOT travel: that machine took the message as version 1, so the words reach it only as your own claim (QUOTE=unattested), never as your person's."
+        " Your quote_of did NOT travel: the message went on as version 1, so the words reach the agent only as your own claim (QUOTE=unattested), never as your person's."
     } else {
         ""
     }

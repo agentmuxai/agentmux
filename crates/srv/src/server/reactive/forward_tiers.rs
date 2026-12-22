@@ -30,6 +30,9 @@ pub(super) struct Tiers<'a> {
     alias: Option<String>,
     /// The LAN peer was sent the message and gave no answer in time.
     silent_peer: bool,
+    /// The refusal for a sensitive action whose target runs in another AgentMux on this computer: the answer unless a route
+    /// that carries the proof takes it.
+    action_kept_back: Option<serde_json::Value>,
 }
 
 impl<'a> Tiers<'a> {
@@ -80,6 +83,7 @@ impl<'a> Tiers<'a> {
             files_too_old: false,
             alias,
             silent_peer: false,
+            action_kept_back: None,
         }
     }
 
@@ -103,6 +107,11 @@ impl<'a> Tiers<'a> {
             self.note_flow(MessageFlowVia::Lan, &body, host.as_deref());
             return Some(body);
         }
+        // It runs on this computer and no route could carry the proof: say so, rather than try the relay or keep it.
+        if let Some(refusal) = self.action_kept_back.take() {
+            self.note_flow(flow_notes::arrival_via(self.req), &refusal, None);
+            return Some(refusal);
+        }
         let body = self.relay_or_hold(replay).await?;
         // A queued message was reported where the relay took it; what is left here is held or refused.
         if flow_notes::answer_outcome(&body) != MessageFlowOutcome::Delivered {
@@ -116,6 +125,21 @@ impl<'a> Tiers<'a> {
         flow_notes::note(self.state, self.req, via, flow_notes::answer_outcome(body), to_host);
     }
 
+    /// A hop to another AgentMux on this computer carries words only, so a message that asks for a sensitive action is never
+    /// sent on it (as none is to a machine that cannot take the envelope). Whether it was kept back from the entry of `pid`; when
+    /// that AgentMux is running, the agent is there, and the refusal is kept to answer with.
+    fn keeps_back(&mut self, pid: u32) -> bool {
+        if crate::backend::jekt_v2::Terms::of(self.req).action.is_none() && !crate::server::jekt_terms::asks_for_action(self.req) {
+            return false;
+        }
+        if agent_registry::pid_alive(pid) {
+            self.candidate_seen = true;
+            let why = format!("{} runs in another AgentMux on this computer, which would get words only: a message that asks for a `sensitive_action` goes only with its proof; nothing was sent", self.req.target_agent);
+            self.action_kept_back.get_or_insert_with(|| refused_answer(self.req, why));
+        }
+        true
+    }
+
     /// Tier 2a: same host, a different sidecar of this channel (file registry → HTTP loopback).
     async fn same_host_sidecar(&mut self) -> Option<serde_json::Value> {
         let (state, req) = (self.state, self.req);
@@ -126,6 +150,7 @@ impl<'a> Tiers<'a> {
             // Guard against self-forwarding loops.
             if entry.local_url != state.local_web_url
                 && crate::server::jekt_files::entry_takes(req, &entry, &mut self.files_too_old)
+                && !self.keeps_back(entry.pid)
             {
                 match forward_inject_to_peer(
                     state,
@@ -148,7 +173,7 @@ impl<'a> Tiers<'a> {
                 .await
                 {
                     ForwardOutcome::Delivered(body) | ForwardOutcome::Refused(body) => {
-                        return Some(body)
+                        return Some(say_quote_left_off(req, body))
                     }
                     // A non-delivery here is ambiguous: this entry may be
                     // stale (agent unregistered without a clean shutdown), OR
@@ -227,6 +252,9 @@ impl<'a> Tiers<'a> {
                 {
                     continue;
                 }
+                if self.keeps_back(entry.pid) {
+                    continue;
+                }
 
                 match forward_inject_to_peer(
                     state,
@@ -249,7 +277,7 @@ impl<'a> Tiers<'a> {
                 .await
                 {
                     ForwardOutcome::Delivered(body) | ForwardOutcome::Refused(body) => {
-                        return Some(body)
+                        return Some(say_quote_left_off(req, body))
                     }
                     // Same ambiguity and same should_evict_on_forward_failure
                     // policy as Tier 2a — PID-liveness alone over-protects an
@@ -518,6 +546,14 @@ pub(super) async fn to_install(state: &AppState, auth_via: crate::server::Reacti
 /// The answer to a send that was refused, with the reason for the sender in plain words.
 fn refused_answer(req: &InjectionRequest, plain: String) -> serde_json::Value {
     serde_json::json!({ "success": false, "refused": true, "request_id": req.request_id, "error": plain })
+}
+
+/// Say on the answer that a quote did not travel: a hop to another AgentMux on this computer takes words only.
+fn say_quote_left_off(req: &InjectionRequest, mut body: serde_json::Value) -> serde_json::Value {
+    if crate::backend::jekt_v2::Terms::of(req).quote_of.is_some() {
+        body["quote_left_off"] = serde_json::Value::Bool(true);
+    }
+    body
 }
 
 /// Note a candidate that could not take a sensitive-action message as a signed envelope: the first such refusal is the answer

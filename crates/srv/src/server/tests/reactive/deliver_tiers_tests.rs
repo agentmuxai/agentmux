@@ -105,3 +105,50 @@ async fn a_request_at_the_hop_limit_is_not_forwarded() {
     assert_eq!(out["success"], false, "a peer that would have taken it was not asked: {out}");
     assert!(out["error"].as_str().unwrap().starts_with("agent not found"), "{out}");
 }
+
+/// The forwarding tiers alone, for a message with `terms`: `deliver` attests a sensitive action first, which needs a real sender.
+async fn forwarded(target: &str, terms: agentmux_common::message_terms::MessageTerms) -> serde_json::Value {
+    let state = test_state();
+    let mut req = request(target);
+    req.terms = Some(Box::new(terms));
+    let none_here = crate::backend::reactive::types::InjectionResponse { success: false, request_id: "deliver-tiers".into(), block_id: None, error: Some(format!("agent not found: {target}")), timestamp: 0, effective_tier: None, requires_stop: None, channel_verified: None, deferred: None };
+    let mut replay = replay::reserve(&mut req, 0);
+    let answer = forward_tiers::Tiers::new(&state, crate::server::ReactiveAuthVia::FullAuthKey, "", &req, &none_here).run(&mut replay).await;
+    answer.unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_sensitive_action_is_never_sent_on_as_words_to_another_agentmux_here() {
+    let _guard = lock();
+    let home = tempfile::TempDir::new().unwrap();
+    std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
+    // Both stubs would take it, so a refusal means nothing was posted.
+    let (url, _peer) = stub_peer(StatusCode::OK, TAKEN).await;
+    let (sidecar, channel) = (unknown_agent(), unknown_agent());
+    agent_registry::write(home.path(), &sidecar, &url, "block-sidecar");
+    agent_registry::write_shared(&home.path().join("shared").join("agents").join("reactive"), &channel, &url, "block-shared", "dev-a");
+    let asks = || agentmux_common::message_terms::MessageTerms { action: Some("deploy".into()), ..Default::default() };
+    let answers = [forwarded(&sidecar, asks()).await, forwarded(&channel, asks()).await];
+    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+    for out in answers {
+        assert_eq!((out["success"].as_bool(), out["refused"].as_bool()), (Some(false), Some(true)), "{out}");
+        assert!(out["error"].as_str().unwrap().contains("another AgentMux on this computer"), "{out}");
+    }
+}
+
+#[tokio::test]
+async fn a_quote_that_cannot_go_on_to_another_agentmux_here_is_said_to_the_sender() {
+    let _guard = lock();
+    let home = tempfile::TempDir::new().unwrap();
+    std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
+    let (url, _peer) = stub_peer(StatusCode::OK, TAKEN).await;
+    let (sidecar, channel) = (unknown_agent(), unknown_agent());
+    agent_registry::write(home.path(), &sidecar, &url, "block-sidecar");
+    agent_registry::write_shared(&home.path().join("shared").join("agents").join("reactive"), &channel, &url, "block-shared", "dev-a");
+    let quoting = || agentmux_common::message_terms::MessageTerms { quote_of: Some("1800000000".into()), ..Default::default() };
+    let answers = [forwarded(&sidecar, quoting()).await, forwarded(&channel, quoting()).await];
+    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+    for out in answers {
+        assert_eq!((out["success"].as_bool(), out["quote_left_off"].as_bool()), (Some(true), Some(true)), "{out}");
+    }
+}
