@@ -475,3 +475,51 @@ fn a_zip_with_a_symlink_entry_is_refused_and_nothing_is_written_through_it() {
     assert!(!widgets.join("acme.link").exists(), "a refused package publishes nothing");
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing is written through the link");
 }
+
+/// Finder writes .DS_Store into a folder it shows, and ._ files beside files on some disks: they are not part of the
+/// package, so they never change its hash (the widget stays approved) and are never served to it.
+#[test]
+fn files_the_system_adds_leave_an_approved_widget_approved_and_are_never_served() {
+    let tmp = tempfile::tempdir().unwrap();
+    let svc = service(tmp.path());
+    let dir = package(&svc.widgets_dir, "acme.test");
+    let p = svc.rescan(&HashMap::new())[0].clone();
+    svc.approve("acme.test", &p.hash, "").unwrap();
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join(".DS_Store"), "finder").unwrap();
+    std::fs::write(dir.join("sub").join(".DS_Store"), "finder").unwrap();
+    std::fs::write(dir.join("._index.html"), "resource fork").unwrap();
+    std::fs::create_dir_all(dir.join("__MACOSX")).unwrap();
+    std::fs::write(dir.join("__MACOSX").join("._index.html"), "resource fork").unwrap();
+    let after = svc.rescan(&HashMap::new())[0].clone();
+    assert_eq!(after.state, WidgetState::Approved);
+    assert_eq!(after.hash, p.hash);
+    let key = after.files_url.clone().unwrap().trim_end_matches('/').rsplit('/').next().unwrap().to_string();
+    for skipped in [".DS_Store", "._index.html", "__MACOSX/._index.html", "sub/.DS_Store"] {
+        assert!(svc.read_file("acme.test", &after.hash, &key, skipped).is_err(), "{skipped} is served");
+    }
+}
+
+/// A package compressed in Finder: the zip holds the package's folder and a __MACOSX folder beside it, and ._ files.
+#[test]
+fn a_zip_made_by_finder_installs_without_its_system_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let widgets = tmp.path().join("widgets");
+    let zip_path = tmp.path().join("acme.finder.zip");
+    {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file("acme.finder/widget.json", opts).unwrap();
+        std::io::Write::write_all(&mut z, manifest("acme.finder").to_string().as_bytes()).unwrap();
+        z.start_file("acme.finder/index.html", opts).unwrap();
+        std::io::Write::write_all(&mut z, b"<p>f</p>").unwrap();
+        z.start_file("acme.finder/.DS_Store", opts).unwrap();
+        std::io::Write::write_all(&mut z, b"finder").unwrap();
+        z.start_file("__MACOSX/acme.finder/._index.html", opts).unwrap();
+        std::io::Write::write_all(&mut z, b"resource fork").unwrap();
+        z.finish().unwrap();
+    }
+    assert_eq!(install(&widgets, &zip_path, false).unwrap(), "acme.finder");
+    assert!(widgets.join("acme.finder/index.html").exists());
+    assert!(!widgets.join("acme.finder/.DS_Store").exists());
+}

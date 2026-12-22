@@ -1,27 +1,39 @@
 # AgentMux shell integration for zsh
 # Deployed to: ~/.agentmux/shell/zsh/.zshrc
-# Loaded via: ZDOTDIR=~/.agentmux/shell/zsh (zsh picks up .zshrc automatically)
+# Loaded via: ZDOTDIR=~/.agentmux/shell/zsh (zsh picks up .zshrc automatically, after .zshenv beside it)
 
 # wsh has been retired — AGENTMUX is now a plain "1" sentinel.
 # See docs/specs/archive/SPEC_RETIRE_WSH_2026_04_12.md.
 
 # macOS's /etc/zshrc, read before this file, puts the history in ZDOTDIR: our folder, which is one AgentMux version's.
-# The person's history stays in their own file, shared with every other terminal. Anything their own files set wins.
+# The person's history stays in their own file (in their zsh folder, or their home), shared with every other terminal.
+# Anything their own files set wins.
+_agentmux_si_ours="$ZDOTDIR"
+_agentmux_si_theirs="${AGENTMUX_USER_ZDOTDIR:-}"
 _agentmux_si_history() {
-    if [[ -n "$ZDOTDIR" && "$HISTFILE" == "$ZDOTDIR"/* ]]; then
-        HISTFILE="$HOME/.zsh_history"
+    if [[ -n "$_agentmux_si_ours" && "$HISTFILE" == "$_agentmux_si_ours"/* ]]; then
+        HISTFILE="${_agentmux_si_theirs:-$HOME}/.zsh_history"
     fi
 }
 _agentmux_si_history
 
+# The person's own zsh folder, which AgentMux's .zshenv recorded (none: their home). ZDOTDIR is theirs again from
+# here on, so their files, the installers they run and zsh itself (.zlogin, a later `exec zsh`) see their folder.
+if [[ -n "${AGENTMUX_USER_ZDOTDIR:-}" ]]; then
+    export ZDOTDIR="$AGENTMUX_USER_ZDOTDIR"
+else
+    unset ZDOTDIR
+fi
+unset AGENTMUX_USER_ZDOTDIR
+
 # Source login profile (Homebrew shellenv and other login-shell setup live here)
-if [ -f ~/.zprofile ]; then
-    source ~/.zprofile
+if [ -f "${ZDOTDIR:-$HOME}/.zprofile" ]; then
+    source "${ZDOTDIR:-$HOME}/.zprofile"
 fi
 
-# Source the user's real ~/.zshrc (since ZDOTDIR overrides it)
-if [ -f ~/.zshrc ]; then
-    source ~/.zshrc
+# Source the person's own .zshrc (zsh read AgentMux's instead, through ZDOTDIR)
+if [ -f "${ZDOTDIR:-$HOME}/.zshrc" ]; then
+    source "${ZDOTDIR:-$HOME}/.zshrc"
 fi
 # A ~/.zshrc written for ZDOTDIR (${ZDOTDIR:-$HOME}/.zsh_history) points into our folder too.
 _agentmux_si_history

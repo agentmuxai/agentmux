@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 
 const BASH_SCRIPT: &str = include_str!("shellintegration/bash.sh");
 const ZSH_SCRIPT: &str = include_str!("shellintegration/zsh.sh");
+/// The .zshenv beside it: reads the person's own .zshenv, then points zsh back at AgentMux's folder.
+const ZSHENV_SCRIPT: &str = include_str!("shellintegration/zshenv.zsh");
 const PWSH_SCRIPT: &str = include_str!("shellintegration/pwsh.ps1");
 const FISH_SCRIPT: &str = include_str!("shellintegration/fish.fish");
 /// Shared muxlog core (Node). Deployed once at `<shell>/muxlog.mjs`; every
@@ -61,6 +63,7 @@ fn version_marker() -> String {
     let mut hasher = DefaultHasher::new();
     BASH_SCRIPT.hash(&mut hasher);
     ZSH_SCRIPT.hash(&mut hasher);
+    ZSHENV_SCRIPT.hash(&mut hasher);
     PWSH_SCRIPT.hash(&mut hasher);
     FISH_SCRIPT.hash(&mut hasher);
     MUXLOG_JS.hash(&mut hasher);
@@ -184,6 +187,7 @@ pub fn deploy_scripts(shell_root: &Path) {
     let deploys: &[(&str, &str, &str)] = &[
         ("bash", ".bashrc", BASH_SCRIPT),
         ("zsh", ".zshrc", ZSH_SCRIPT),
+        ("zsh", ".zshenv", ZSHENV_SCRIPT),
         ("pwsh", "wavepwsh.ps1", PWSH_SCRIPT),
         ("fish", "wave.fish", FISH_SCRIPT),
     ];
@@ -290,6 +294,13 @@ pub fn get_deployed_shell_startup(shell_type: ShellType, shell_root: &Path) -> O
     get_shell_startup(shell_type, shell_root)
 }
 
+/// The person's own ZDOTDIR from AgentMux's environment: none when it is unset, empty, or AgentMux's own zsh folder
+/// (AgentMux started from a pane of an older version, which left ZDOTDIR at its folder).
+fn person_zdotdir(env_zdotdir: Option<String>, ours: &Path) -> Option<String> {
+    let an_agentmux_folder = |z: &Path| z.file_name().is_some_and(|n| n == "zsh") && z.parent().and_then(Path::parent).is_some_and(|p| p.ends_with(".agentmux/shell"));
+    env_zdotdir.filter(|z| !z.is_empty() && Path::new(z) != ours && !an_agentmux_folder(Path::new(z)))
+}
+
 /// Get the startup configuration for launching an interactive shell with
 /// AgentMux integration. Returns `None` for unknown shell types.
 pub fn get_shell_startup(
@@ -309,14 +320,13 @@ pub fn get_shell_startup(
         }
         ShellType::Zsh => {
             let zdotdir = shell_root.join("zsh");
-            Some(ShellStartup {
-                extra_args: vec![],
-                env_vars: vec![
-                    ("ZDOTDIR".to_string(), zdotdir.to_string_lossy().into_owned()),
-                    // Preserve original ZDOTDIR so the integration script can source ~/.zshrc
-                    ("AGENTMUX_ZDOTDIR".to_string(), zdotdir.to_string_lossy().into_owned()),
-                ],
-            })
+            let mut env_vars = vec![("ZDOTDIR".to_string(), zdotdir.to_string_lossy().into_owned())];
+            // The person's own zsh folder, if they have one: AgentMux's .zshenv and .zshrc read their files from it
+            // and give ZDOTDIR back to them.
+            if let Some(own) = person_zdotdir(std::env::var("ZDOTDIR").ok(), &zdotdir) {
+                env_vars.push(("AGENTMUX_USER_ZDOTDIR".to_string(), own));
+            }
+            Some(ShellStartup { extra_args: vec![], env_vars })
         }
         ShellType::Pwsh => {
             let script = shell_root
@@ -606,5 +616,69 @@ mod tests {
         }
         assert!(get_deployed_shell_startup(ShellType::Unknown, &root).is_none());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+}
+
+/// A zsh pane runs with ZDOTDIR at AgentMux's folder so zsh reads AgentMux's .zshrc; the person's own files must still
+/// be read from their own folder, .zshenv included, and ZDOTDIR must be theirs again once their set-up runs.
+#[cfg(all(test, unix))]
+mod zsh_person_files {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn zsh() -> Option<PathBuf> {
+        ["/bin/zsh", "/usr/bin/zsh"].iter().map(PathBuf::from).find(|p| p.is_file())
+    }
+
+    /// What `print` says in an interactive zsh started as a pane starts it, with `home` as HOME.
+    fn pane_zsh_says(home: &Path) -> Option<String> {
+        let zsh = zsh()?;
+        let root = tempfile::tempdir().unwrap();
+        deploy_scripts(root.path());
+        let startup = get_shell_startup(ShellType::Zsh, root.path()).unwrap();
+        let mut cmd = std::process::Command::new(zsh);
+        cmd.env_clear()
+            .env("HOME", home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("TERM", "dumb")
+            .args(["-i", "-c", r#"print -r -- "R:${AM_FROM_ZSHENV-}|${AM_FROM_ZSHRC-}|${ZDOTDIR-unset}""#]);
+        // What the person's own environment held is passed on by srv's own; here they had none.
+        for (k, v) in startup.env_vars.iter().filter(|(k, _)| k == "ZDOTDIR") {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        Some(text.lines().find_map(|l| l.strip_prefix("R:")).unwrap_or_default().to_string())
+    }
+
+    #[test]
+    fn a_zsh_pane_reads_the_persons_zshenv_and_zshrc_and_leaves_zdotdir_theirs() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join(".zshenv"), "export AM_FROM_ZSHENV=yes\n").unwrap();
+        std::fs::write(home.path().join(".zshrc"), "export AM_FROM_ZSHRC=yes\n").unwrap();
+        let Some(said) = pane_zsh_says(home.path()) else { return };
+        assert_eq!(said, "yes|yes|unset");
+    }
+
+    #[test]
+    fn a_zsh_pane_reads_the_persons_files_from_the_folder_their_zshenv_names() {
+        let home = tempfile::tempdir().unwrap();
+        let own = home.path().join(".config").join("zsh");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(home.path().join(".zshenv"), "ZDOTDIR=$HOME/.config/zsh\n").unwrap();
+        std::fs::write(own.join(".zshrc"), "export AM_FROM_ZSHRC=own\n").unwrap();
+        let Some(said) = pane_zsh_says(home.path()) else { return };
+        assert_eq!(said, format!("|own|{}", own.display()));
+    }
+
+    #[test]
+    fn the_persons_own_zdotdir_is_passed_on_but_never_an_agentmux_folder() {
+        let ours = Path::new("/Users/me/.agentmux/shell/0123456789abcdef/zsh");
+        assert_eq!(person_zdotdir(Some("/Users/me/.config/zsh".into()), ours).as_deref(), Some("/Users/me/.config/zsh"));
+        assert_eq!(person_zdotdir(None, ours), None);
+        assert_eq!(person_zdotdir(Some(String::new()), ours), None);
+        assert_eq!(person_zdotdir(Some(ours.display().to_string()), ours), None);
+        // Another instance's folder, left by a pane of an older version that started this AgentMux.
+        assert_eq!(person_zdotdir(Some("/Users/me/.agentmux/shell/fedcba9876543210/zsh".into()), ours), None);
     }
 }

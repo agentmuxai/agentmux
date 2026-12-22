@@ -330,9 +330,17 @@ fn validate_contributions(m: &Manifest) -> Result<(), String> {
 
 // ── Files and the content hash (spec §5.1, §8.2) ────────────────────────────
 
+/// A file or folder the system adds to a folder, which is never part of a package: Finder's `.DS_Store`, the `._`
+/// files it writes beside others on some disks, and the `__MACOSX` folder of a zip it makes. Left out of the hash,
+/// the copy and the unzip alike, so it never changes an approval and is never served (a name that is left out has
+/// no approved hash to be served under). The signing tool in sdk/widget-sdk leaves out the same names.
+pub(crate) fn is_system_litter(name: &str) -> bool {
+    name == ".DS_Store" || name.starts_with("._") || name == "__MACOSX"
+}
+
 /// Every file in `dir` (relative path → SHA-256 hex), within the limits, with
 /// no symlinks. `widget.sig` at the root is left out: it signs the hash of
-/// the rest (SPEC_WIDGET_SHARING_2026_10_10.md §2.1).
+/// the rest (SPEC_WIDGET_SHARING_2026_10_10.md §2.1), and so is [`is_system_litter`].
 pub fn hash_files(dir: &Path) -> Result<BTreeMap<String, String>, String> {
     hash_files_except(dir, sig::WIDGET.sig_file)
 }
@@ -347,6 +355,9 @@ pub fn hash_files_except(dir: &Path, sig_file: &str) -> Result<BTreeMap<String, 
         let entries = std::fs::read_dir(&d).map_err(|e| format!("can't read {}: {e}", d.display()))?;
         for entry in entries {
             let entry = entry.map_err(|e| e.to_string())?;
+            if is_system_litter(&entry.file_name().to_string_lossy()) {
+                continue;
+            }
             let ft = entry.file_type().map_err(|e| e.to_string())?;
             let path = entry.path();
             if ft.is_symlink() {
@@ -1162,7 +1173,11 @@ pub(crate) fn package_root(stage: &Path, manifest_file: &str) -> Result<PathBuf,
     if stage.join(manifest_file).exists() {
         return Ok(stage.to_path_buf());
     }
-    let mut dirs = std::fs::read_dir(stage).map_err(|e| e.to_string())?.flatten().filter(|e| e.path().is_dir());
+    // A zip made by Finder holds a `__MACOSX` folder beside the package's: not a second top folder.
+    let mut dirs = std::fs::read_dir(stage)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .filter(|e| e.path().is_dir() && !is_system_litter(&e.file_name().to_string_lossy()));
     match (dirs.next(), dirs.next()) {
         (Some(d), None) if d.path().join(manifest_file).exists() => Ok(d.path()),
         _ => Err(format!("no {manifest_file} at the package's top level")),
@@ -1317,6 +1332,9 @@ fn copy_tree_beneath(dir: &std::os::fd::OwnedFd, to: &Path, budget: &mut Budget)
     use super::beneath::Kind;
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     for (name, kind) in super::beneath::entries(dir).map_err(|e| format!("can't read the folder: {e}"))? {
+        if is_system_litter(&name.to_string_lossy()) {
+            continue;
+        }
         let target = to.join(&name);
         let shown = || name.to_string_lossy().into_owned();
         match kind {
@@ -1344,6 +1362,9 @@ fn copy_tree(from: &Path, to: &Path, budget: &mut Budget, within: Option<&Path>)
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
     for entry in std::fs::read_dir(from).map_err(|e| format!("can't read {}: {e}", from.display()))? {
         let entry = entry.map_err(|e| e.to_string())?;
+        if is_system_litter(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
         let ft = entry.file_type().map_err(|e| e.to_string())?;
         let target = to.join(entry.file_name());
         if ft.is_symlink() {
@@ -1379,6 +1400,9 @@ fn unzip_from(file: std::fs::File, to: &Path) -> Result<(), String> {
             None if crate::backend::bundle_export::is_root_zip_entry(&raw_name) => continue,
             None => return Err(format!("unsafe path in the zip: {raw_name}")),
         };
+        if rel.split('/').any(is_system_litter) {
+            continue;
+        }
         if f.is_symlink() {
             return Err(format!("{raw_name} is a link; a package can't contain links"));
         }
