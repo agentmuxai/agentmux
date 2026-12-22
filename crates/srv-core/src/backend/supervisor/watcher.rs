@@ -1268,7 +1268,8 @@ impl Supervisor {
 
     /// A continuation starts being delivered at the pane's present generation.
     pub(super) fn start_delivery_for_test(&self, block_id: &str) {
-        let generation = self.generations.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).copied().unwrap_or(0);
+        // A pane nothing has asked about yet gets its entry here: a delivery at a generation that is not stored is not current.
+        let generation = *self.generations.lock().unwrap_or_else(|e| e.into_inner()).entry(block_id.to_string()).or_insert(0);
         self.delivering.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), generation);
     }
 
