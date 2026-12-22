@@ -141,12 +141,12 @@ fn asks_no_turn(req: &InjectionRequest) -> bool {
     req.reply.as_deref() == Some("none") && !crate::backend::cold_hold::asks_to_wake(req.priority.as_deref())
 }
 
-/// Whether the agent `uid` is recorded as stopped (`agent:desired`): somebody stopped it, so a message is not a reason to run it.
+/// Whether somebody stopped the agent `uid` (not AgentMux by itself): then a message is not a reason to run it.
 fn wanted_stopped(state: &AppState, uid: &str) -> bool {
     super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid)
         .ok()
         .flatten()
-        .is_some_and(|b| super::app_api::agent_attach::desired_of(&b.block).as_deref() == Some(super::app_api::agent_attach::DESIRED_STOPPED))
+        .is_some_and(|b| super::app_api::agent_attach::stopped_on_purpose(&b.block))
 }
 
 /// An urgent message from one of the agent's own leads: what starts an agent that is stopped on purpose.
