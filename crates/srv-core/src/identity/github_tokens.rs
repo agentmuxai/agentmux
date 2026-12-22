@@ -469,6 +469,17 @@ pub fn apply_agent_git(env: &mut HashMap<String, String>) {
     apply_agent_git_in(env, |k| std::env::var(k).ok(), enabled, hooks.as_deref());
 }
 
+/// [`Tokens::token_for`] as a task of its own, waited for: it runs to the end even when whoever asked stops waiting
+/// (a `git` that is stopped closes its request). A stale link is checked with the person's GitHub grant, whose refresh
+/// token works once, so a refresh that has started has to be saved.
+pub async fn token_for_to_the_end<B>(tokens: &'static Tokens, backend: B, want: Want, now: i64) -> Result<Minted, TokenError>
+where
+    B: Backend + Send + Sync + 'static,
+{
+    let lookup = tokio::spawn(async move { tokens.token_for(&backend, &want, now).await });
+    lookup.await.unwrap_or_else(|e| Err(TokenError::Broker(BrokerError::Unavailable(format!("the token lookup stopped: {e}")))))
+}
+
 /// srv's tokens: one cache for the process.
 pub fn global() -> &'static Tokens {
     static TOKENS: OnceLock<Tokens> = OnceLock::new();
@@ -890,6 +901,46 @@ mod tests {
         let minted = tokens.token_for(&fake, &want("o", "r"), NOW).await.unwrap();
         assert_eq!(minted.expires_at, NOW + 3600);
         assert_eq!((*fake.revalidated.lock().unwrap(), fake.asked.lock().unwrap().len()), (1, 2));
+    }
+
+    /// A broker whose revalidation takes a while between changing the grant and saving it, as a refresh does.
+    struct SlowSave {
+        fake: Fake,
+        changed: Arc<tokio::sync::Notify>,
+        go_on: Arc<tokio::sync::Notify>,
+        saved: Arc<tokio::sync::Notify>,
+    }
+
+    impl Backend for SlowSave {
+        async fn installations(&self) -> Result<Vec<LinkedInstallation>, BrokerError> {
+            self.fake.installations().await
+        }
+        async fn mint(&self, request: MintRequest) -> Result<InstallationToken, BrokerError> {
+            self.fake.mint(request).await
+        }
+        async fn connection(&self) -> Result<String, TokenError> {
+            self.fake.connection().await
+        }
+        async fn revalidate(&self) -> Result<(), TokenError> {
+            self.changed.notify_one();
+            self.go_on.notified().await;
+            self.saved.notify_one();
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_dropped_during_a_refresh_still_saves_it() {
+        let fake = Fake::new(vec![vec![link(5, "o", "active", "active")]], vec![Err(BrokerError::LinkStale), Ok(ok_for(3600))]);
+        let (changed, go_on, saved) = (Arc::default(), Arc::default(), Arc::default());
+        let backend = SlowSave { fake, changed: Arc::clone(&changed), go_on: Arc::clone(&go_on), saved: Arc::clone(&saved) };
+        let tokens: &'static Tokens = Box::leak(Box::default());
+        let request = tokio::spawn(token_for_to_the_end(tokens, backend, want("o", "r"), NOW));
+        changed.notified().await;
+        request.abort();
+        assert!(request.await.is_err(), "the request is gone between the change and the save");
+        go_on.notify_one();
+        tokio::time::timeout(std::time::Duration::from_secs(5), saved.notified()).await.expect("the new grant is saved");
     }
 
     #[tokio::test]

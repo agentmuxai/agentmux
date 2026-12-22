@@ -177,7 +177,8 @@ pub(crate) async fn handle_github_token(
     }
     let backend = github_tokens::Live { mstore: state.id_store.clone(), identity_store: state.identity_store.clone() };
     let want = Want { agent: slug, owner: req.owner, repo: req.repo, workflows };
-    match github_tokens::global().token_for(&backend, &want, chrono::Utc::now().timestamp()).await {
+    // In a task of its own: a `git` that is stopped must not stop a refresh of the GitHub grant half way.
+    match github_tokens::token_for_to_the_end(github_tokens::global(), backend, want.clone(), chrono::Utc::now().timestamp()).await {
         Ok(minted) => {
             // (A native agent never has a line up, so this is a lookup that finds nothing.)
             credential_notice::worked(&state, &uid, &want.agent, Cause::Github);
