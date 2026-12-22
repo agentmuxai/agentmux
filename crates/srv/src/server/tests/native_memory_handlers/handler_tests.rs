@@ -72,6 +72,27 @@ async fn a_written_file_reads_back_and_is_listed_with_the_index_first() {
     assert!(list.files[0].is_index);
 }
 
+fn create_req(filename: &str, content: &str) -> CommandNativeMemoryWriteFileData {
+    CommandNativeMemoryWriteFileData { create_only: Some(true), ..write_req(filename, content) }
+}
+
+#[tokio::test]
+async fn a_create_only_write_never_replaces_a_file() {
+    let f = fixture().await;
+    native_memory_write_file(&f.state, create_req("MEMORY.md", "the agent's index")).unwrap();
+
+    let err = native_memory_write_file(&f.state, create_req("MEMORY.md", "a template")).unwrap_err();
+    assert!(err.contains("already exists"), "{err}");
+    let read = native_memory_read_file(&f.state, read_req("MEMORY.md")).unwrap();
+    assert_eq!(read.content, "the agent's index");
+
+    // Where the file system ignores capitals, "memory.md" is the same file.
+    if native_memory_write_file(&f.state, create_req("memory.md", "a template")).is_err() {
+        let read = native_memory_read_file(&f.state, read_req("MEMORY.md")).unwrap();
+        assert_eq!(read.content, "the agent's index");
+    }
+}
+
 #[tokio::test]
 async fn write_refuses_an_invalid_filename() {
     let f = fixture().await;

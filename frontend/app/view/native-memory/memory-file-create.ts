@@ -52,7 +52,8 @@ which Claude loads on demand.
 /**
  * Normalizes and checks `rawFilename`, then writes it as a human-authored file.
  * Resolves to the filename on success, or an error message to show: an invalid
- * name, a name `existing` already holds, or the write failing.
+ * name, a name `existing` already holds, or the write failing. `existing` may
+ * be out of date, so srv also refuses the write when the file is already there.
  */
 export async function createMemoryFile(
     agentId: string,
@@ -70,6 +71,7 @@ export async function createMemoryFile(
             filename,
             content,
             provenance: { source: "human" },
+            create_only: true,
         });
         return { filename };
     } catch (e) {
