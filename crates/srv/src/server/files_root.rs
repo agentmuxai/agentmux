@@ -43,6 +43,20 @@ pub(crate) fn confine(root: &Path, path: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// The file `path` names, for reading from the pane confined to `root`: resolved inside the root ([`confine`]) and then
+/// opened from the root without following a link, so a link put in place after the check is refused, not read.
+pub(crate) fn open_confined(root: &Path, path: &str) -> Result<(PathBuf, std::fs::File), String> {
+    let real = confine(root, path)?;
+    let file = open_checked(root, &real)?;
+    Ok((real, file))
+}
+
+/// `real`, as [`confine`] answered it, opened from `root` without following a link on the way.
+fn open_checked(root: &Path, real: &Path) -> Result<std::fs::File, String> {
+    let root = crate::server::browser_uploads::canonical(root).map_err(|_| "The folder this pane shows can't be read any more.".to_string())?;
+    crate::backend::workspace_copy::open_beneath(&root, real)
+}
+
 /// `path` as the pane `block_id` may use it: for a confined pane, resolved now and inside its root (else
 /// the reason); for any other, as asked.
 pub(crate) async fn bound_path(state: &AppState, block_id: Option<&str>, path: &str) -> Result<String, String> {
@@ -172,6 +186,34 @@ mod tests {
         assert!(made, "mklink /J failed");
         let err = confine(&root, &dir.to_string_lossy()).unwrap_err();
         assert!(err.contains("outside it"), "{err}");
+        let _ = std::fs::remove_dir_all(top);
+    }
+
+    /// The file was inside the root when it was checked and a link was put on its path before it was opened.
+    #[test]
+    fn a_link_put_in_place_after_the_check_is_not_followed_by_the_open() {
+        let (top, root, outside) = folders();
+        let dir = root.join("src");
+        std::fs::write(dir.join("secret.txt"), "the workspace's own file").unwrap();
+        let asked = dir.join("secret.txt").to_string_lossy().into_owned();
+
+        let (_, mut file) = open_confined(&root, &asked).unwrap();
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut file, &mut text).unwrap();
+        assert_eq!(text, "the workspace's own file");
+        drop(file);
+
+        let checked = confine(&root, &asked).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&outside, &dir).is_ok();
+        #[cfg(windows)]
+        let linked = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", &dir.to_string_lossy(), &outside.to_string_lossy()])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        assert!(linked, "a link could not be made");
+        assert!(open_checked(&root, &checked).is_err(), "the person's file is not opened");
         let _ = std::fs::remove_dir_all(top);
     }
 
