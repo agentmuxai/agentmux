@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_KEYBINDINGS } from "./defaults";
 import { formatKey, matchKey, parseKey, type KeyEventLike } from "./keys";
 import { helpSections } from "./help";
-import { _rowsForTests, commandForKey, findConflicts, formatCommand, keybindingsVersion, matchPaneKey, resolveKey, setUserKeybindings, whenDisjoint, type KeyContext } from "./registry";
+import { _rowsForTests, commandForKey, findConflicts, formatCommand, keybindingsVersion, matchPaneKey, resolveKey, setUserKeybindings, validEntries, whenDisjoint, type KeyContext } from "./registry";
 
 function ev(key: string, code: string, mods: Partial<KeyEventLike> = {}): KeyEventLike {
     return { key, code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...mods };
@@ -247,6 +247,12 @@ describe("pane rows", () => {
 
 describe("the keybindings setting", () => {
     afterEach(() => setUserKeybindings([]));
+
+    it("takes a command by the name it is being renamed to", () => {
+        const known = (id: string) => id === "open:swarm";
+        expect(setUserKeybindings([{ key: "ctrl+shift+e", command: "open:fleet" }], known)).toEqual([]);
+        expect(validEntries([{ key: "ctrl+shift+e", command: "-open:fleet" }])).toEqual([{ key: "ctrl+shift+e", command: "-open:swarm" }]);
+    });
     const CSE = ev("E", "KeyE", { ctrlKey: true, shiftKey: true });
     const CST = ev("T", "KeyT", { ctrlKey: true, shiftKey: true });
 

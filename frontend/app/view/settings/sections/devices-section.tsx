@@ -111,6 +111,13 @@ export const DEVICES_SETTINGS = {
     }),
 } satisfies Record<string, SettingsIndexEntry>;
 
+/** "Share what my agents are working on": on unless turned off, under today's name or the Fleet one
+ *  (today's wins). srv reads it the same way (`agent_line::sharing_on`). */
+function sharesSummaries(settings: object | null | undefined): boolean {
+    const held = (settings ?? {}) as Record<string, unknown>;
+    return (held["swarm:sharesummaries"] ?? held["fleet:sharesummaries"]) !== false;
+}
+
 /** Paired machines, with its header, only where there is a host to pair through. */
 function PairedMachinesBlock(): JSX.Element {
     return (
@@ -144,7 +151,7 @@ function CloudToggles(): JSX.Element {
                 description={DEVICES_SETTINGS.shareSummaries.description}
                 control={
                     <ToggleControl
-                        checked={settingsAtom()?.["swarm:sharesummaries"] !== false}
+                        checked={sharesSummaries(settingsAtom())}
                         onChange={(v) => set("swarm:sharesummaries", v)}
                     />
                 }

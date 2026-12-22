@@ -1182,6 +1182,26 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                 "{job}"
             ],
             hidden: true
+        },
+        {
+            from: [
+                "fleet"
+            ],
+            to: [
+                "swarm"
+            ],
+            hidden: true
+        },
+        {
+            from: [
+                "fleet",
+                "{section}"
+            ],
+            to: [
+                "swarm",
+                "{section}"
+            ],
+            hidden: true
         }
     ],
     unlinked: [

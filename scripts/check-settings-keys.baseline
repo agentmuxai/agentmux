@@ -6,3 +6,4 @@ no-description	conn:askbeforewshinstall	nothing reads this setting, so there is 
 no-description	conn:wshenabled	nothing reads this setting, so there is nothing to describe (see its schema-not-read entry)
 schema-not-read	conn:askbeforewshinstall	nothing reads it: only the schema, the template or the typed settings declare it. Wire it up or remove it (which settings exist is the owner's call)
 schema-not-read	conn:wshenabled	nothing reads it: only the schema, the template or the typed settings declare it. Wire it up or remove it (which settings exist is the owner's call)
+read-not-in-schema	fleet:sharesummaries	the name swarm:sharesummaries is being renamed to, read as a fallback so a rollback keeps the person's choice; the schema takes it when the stored names change

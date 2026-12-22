@@ -17,7 +17,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { getSettingPref, setSettingPref } from "@/app/store/ui-pref";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
-import { MOS } from "@/app/store/global";
+import { MOS, settingsAtom } from "@/app/store/global";
 import { callBackendService } from "@/store/mos";
 import { BlockService } from "@/app/store/services";
 import { readSwarmSummary } from "@/app/store/activitySummary";
@@ -559,7 +559,9 @@ function legacyRetiredRows(): [string, number][] | undefined {
 }
 
 export function loadRetiredRowKeysFromStorage(): Map<string, number> {
-    const stored: unknown = getSettingPref("swarm:retiredrows", legacyRetiredRows);
+    // A list saved under the setting's Fleet name is read before the older browser key, which then isn't carried over.
+    const newer = (settingsAtom() as Record<string, unknown> | null | undefined)?.["fleet:retiredrows"];
+    const stored: unknown = getSettingPref("swarm:retiredrows", newer === undefined ? legacyRetiredRows : () => undefined) ?? newer;
     if (!Array.isArray(stored)) return new Map();
     return new Map(stored.filter((e): e is [string, number] => Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "number"));
 }

@@ -560,6 +560,7 @@ fn the_import_preview_names_panes_with_a_capital_not_the_raw_view_id() {
     let home = tempfile::tempdir().unwrap();
     for (entry, label) in [
         (json!({ "type": "swarm" }), "Swarm"),
+        (json!({ "type": "fleet" }), "Swarm"),
         (json!({ "type": "settings" }), "Settings"),
         (json!({ "type": "vault" }), "Vault"),
         (json!({ "type": "kanban" }), "Kanban"),
