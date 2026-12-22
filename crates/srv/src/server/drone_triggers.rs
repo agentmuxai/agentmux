@@ -27,6 +27,27 @@ fn kind_label(kind: &str) -> &str {
     }
 }
 
+/// Who is saving, as `(slug, uid)`, for the authorship a trigger does not name. Authorship defaults come from who is
+/// saving, never from nothing: an agent is its slug and uid; the operator has neither (a person-made drone or trigger
+/// has no owner).
+fn saving_agent(state: &AppState, saved_by: &str) -> (String, String) {
+    let actor_raw = saved_by.strip_prefix("agent:").unwrap_or(saved_by.trim());
+    let actor_is_agent = saved_by.starts_with("agent:")
+        || (!actor_raw.is_empty() && !actor_raw.eq_ignore_ascii_case("operator") && !actor_raw.eq_ignore_ascii_case("scheduler"));
+    let actor_slug = if actor_is_agent && !actor_raw.is_empty() { actor_raw.to_string() } else { String::new() };
+    let actor_uid = if actor_slug.is_empty() {
+        String::new()
+    } else {
+        state
+            .mstore
+            .agent_def_list()
+            .ok()
+            .and_then(|defs| defs.into_iter().find(|d| d.slug.eq_ignore_ascii_case(&actor_slug)).map(|d| d.id))
+            .unwrap_or_default()
+    };
+    (actor_slug, actor_uid)
+}
+
 /// Fill in ids, names and authorship on `cmd.triggers` and check them, before the drone is stored. `None` triggers
 /// (an old caller that did not send the list) keeps the stored triggers. A trigger copied in from another drone (its id
 /// already exists elsewhere on a new drone) gets a new id and starts paused, so two drones do not fire the same schedule
@@ -42,22 +63,7 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
     };
     let now = now_ms();
     let fresh_drone = existing.is_none();
-    // Authorship defaults come from who is saving, never from nothing: an agent is its slug and uid; the operator has
-    // neither (a person-made drone/trigger has no owner).
-    let actor_raw = saved_by.strip_prefix("agent:").unwrap_or(saved_by.trim());
-    let actor_is_agent = saved_by.starts_with("agent:")
-        || (!actor_raw.is_empty() && !actor_raw.eq_ignore_ascii_case("operator") && !actor_raw.eq_ignore_ascii_case("scheduler"));
-    let actor_slug = if actor_is_agent && !actor_raw.is_empty() { actor_raw.to_string() } else { String::new() };
-    let actor_uid = if actor_slug.is_empty() {
-        String::new()
-    } else {
-        state
-            .mstore
-            .agent_def_list()
-            .ok()
-            .and_then(|defs| defs.into_iter().find(|d| d.slug.eq_ignore_ascii_case(&actor_slug)).map(|d| d.id))
-            .unwrap_or_default()
-    };
+    let (actor_slug, actor_uid) = saving_agent(state, saved_by);
     let mut used_by_other: HashSet<String> = HashSet::new();
     if let Ok(drones) = state.id_store.drone_list() {
         for d in drones {
