@@ -435,8 +435,8 @@ mod tests {
     fn a_new_sign_in_still_sweeps_an_orphaned_folder_with_the_shared_store() {
         isolated(|paths| {
             let orphan = saved_sign_in(paths, "abandoned");
-            let tmp = tempfile::TempDir::new().unwrap();
-            let shared = Store::open_shared(&tmp.path().join("store.db")).unwrap();
+            // The sweep acts only on the shared store beside the identities folder.
+            let shared = Store::open_shared(&paths.identities_dir().parent().unwrap().join("store.db")).unwrap();
             assert!(shared.holds_shared_accounts());
             // Some other account: a sweep may remove nothing from a store that lists none.
             shared
