@@ -147,6 +147,12 @@ async fn a_sensitive_action_is_refused_and_never_held_for_a_machine_that_is_down
     silent.v2 = req.v2.clone();
     assert_eq!(hold_for_silent_peer(&state, ReactiveAuthVia::FullAuthKey, &silent, &resp, "").await, None);
     assert!(state.mstore.jekt_held_for_target("peer:pholdaction", 10).unwrap().is_empty(), "nothing was held for the silent one");
+    // The silent one's poll may go stale before the down branch runs: the down branch (which would refuse it as "not sent") is not
+    // tried for it, nor after a candidate that answered inconclusively.
+    assert!(down_hold_may_follow(false, false), "a machine that did not answer at all");
+    assert!(!down_hold_may_follow(false, true), "a silent peer is never refused as not sent by the down branch");
+    assert!(!down_hold_may_follow(true, false));
+    assert!(!down_hold_may_follow(true, true));
     // A quote alone is held as words, as before.
     let (mut quoting, resp) = request("Pholdaction", "req-peer-action-2");
     quoting.terms = Some(Box::new(agentmux_common::message_terms::MessageTerms { quote_of: Some("1".into()), ..Default::default() }));

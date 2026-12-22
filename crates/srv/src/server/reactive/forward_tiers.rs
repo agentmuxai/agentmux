@@ -469,7 +469,7 @@ impl<'a> Tiers<'a> {
         }
         // An agent of a LAN peer that is down: kept here for 24 h, not left to the relay's 30 minutes
         // (`peer_hold`).
-        if !self.candidate_seen {
+        if peer_hold::down_hold_may_follow(self.candidate_seen, self.silent_peer) {
             if let Some(held) = peer_hold::hold_for_down_peer(state, auth_via, req, resp, caller_uid).await {
                 return Some(held);
             }
