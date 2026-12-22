@@ -301,8 +301,9 @@ export function useMuxBusStatus(): MuxBusController {
         setError(null);
         setLoading(true);
         try {
-            // Longer than the usual wait: srv revokes the sign-in at the sign-in service before it answers.
-            const ended = await RpcApi.MuxBusDisconnectCommand(TabRpcClient, { timeout: 30_000 });
+            // Longer than the usual wait: srv revokes the sign-in at the sign-in service before it answers (two, on a channel
+            // that belonged to another gateway). The same as `agentmux account sign-out` waits.
+            const ended = await RpcApi.MuxBusDisconnectCommand(TabRpcClient, { timeout: 45_000 });
             await refresh();
             refreshOthers(refresh);
             setError(await afterSignOut(ended));
