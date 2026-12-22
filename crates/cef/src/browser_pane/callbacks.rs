@@ -492,7 +492,7 @@ pub fn on_load_start_browser_pane(state: &Arc<AppState>, browser: &Browser) {
 ///
 /// Does NOT force focus anywhere: the input owner decides whether focus the
 /// page took stays (CEF's `on_got_focus` reports it too).
-pub fn on_load_end_browser_pane(state: &Arc<AppState>, browser: &Browser) {
+pub fn on_load_end_browser_pane(state: &Arc<AppState>, browser: &Browser, http_status: i32) {
     tracing::info!("[pane-load-end] pane page loaded; reinstalling focus subclass");
     let pane_block_id = resolve_pane_block_id(state, browser);
     if let Some(block_id) = &pane_block_id {
@@ -506,6 +506,7 @@ pub fn on_load_end_browser_pane(state: &Arc<AppState>, browser: &Browser) {
         // (filtered at the `client::navigation::on_load_end` call site).
         set_pane_main_frame_loading(state, block_id, browser, &url, false);
 
+        crate::credential_broker::page_loaded(block_id, &url, http_status);
         crate::browser_pane::identity::flush_profile_of_block(block_id);
     }
 
