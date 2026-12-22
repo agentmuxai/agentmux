@@ -39,20 +39,20 @@ run "a compile error is not retried" 101 1 "$COUNT; exit 101"
 run "a stalled attempt is retried once and can pass" 0 2 "$COUNT; if [ \$n -eq 0 ]; then sleep 20; fi" 1
 run "a stall twice fails with the timeout status" 124 2 "$COUNT; sleep 20" 1
 run "a signal (the runner's shutdown) is retried" 0 2 "$COUNT; if [ \$n -eq 0 ]; then exit 143; fi"
-echo "$out" | grep -q "stalled" && ok "the retry is announced" || bad "the retry is announced" "$out"
+grep -q "stalled" <<< "$out" && ok "the retry is announced" || bad "the retry is announced" "$out"
 
 echo "the stall message names where the trace is"
 run "a second stall says so" 124 2 "$COUNT; sleep 20" 1
-echo "$out" | grep -q "stalled twice" && ok "second stall is named" || bad "second stall is named" "$out"
+grep -q "stalled twice" <<< "$out" && ok "second stall is named" || bad "second stall is named" "$out"
 
 echo "another step under the same guard"
 # CI_STEP_NAME puts the step's name in the messages, which say "nextest" when it is not set (the server package build uses it).
 out=$(STUB="$TMP/named" CI_STEP_NAME="server package build" CI_MONITOR=0 CI_CEILING=0 CI_TRACE_FILE="$TMP/named.trace" CI_BUILD_LOG="$TMP/named.build" \
     CI_ATTEMPT1_SECONDS=1 CI_ATTEMPT2_SECONDS=1 CI_ATTEMPT_CMD="sleep 20" bash "$SCRIPT" 2>&1)
-echo "$out" | grep -q "The server package build step stalled twice" && ok "the step's name is in the stall message" || bad "the step's name is in the stall message" "$out"
-echo "$out" | grep -q "nextest" && bad "no stray nextest in the messages" "$out" || ok "no stray nextest in the messages"
+grep -q "The server package build step stalled twice" <<< "$out" && ok "the step's name is in the stall message" || bad "the step's name is in the stall message" "$out"
+grep -q "nextest" <<< "$out" && bad "no stray nextest in the messages" "$out" || ok "no stray nextest in the messages"
 run "the default name is nextest" 124 2 "$COUNT; sleep 20" 1
-echo "$out" | grep -q "The nextest step stalled" && ok "the default name is nextest" || bad "the default name is nextest" "$out"
+grep -q "The nextest step stalled" <<< "$out" && ok "the default name is nextest" || bad "the default name is nextest" "$out"
 
 echo "memory pressure"
 # shellcheck source=ci-nextest-run.sh
@@ -100,7 +100,7 @@ judge 2 4000 15000 5
 
 echo "the sampler starts no process and reads real figures"
 sample
-echo "$SAMPLE" | grep -Eq '^\[resources\] [0-9]{2}:[0-9]{2}:[0-9]{2} mem_avail=[0-9]+MB swap_free=[0-9]+MB mem_used=[0-9]+MB swap_used=[0-9]+MB demand=[0-9]+MB top=[^ ]+:[0-9]+MB top2=[^ ]+:[0-9]+MB psi_full10=[0-9.na]+$' && ok "a sample line has every field" || bad "a sample line has every field" "$SAMPLE"
+grep -Eq '^\[resources\] [0-9]{2}:[0-9]{2}:[0-9]{2} mem_avail=[0-9]+MB swap_free=[0-9]+MB mem_used=[0-9]+MB swap_used=[0-9]+MB demand=[0-9]+MB top=[^ ]+:[0-9]+MB top2=[^ ]+:[0-9]+MB psi_full10=[0-9.na]+$' <<< "$SAMPLE" && ok "a sample line has every field" || bad "a sample line has every field" "$SAMPLE"
 read_mem
 [ "$MEM_AVAIL_MB" -gt 0 ] && [ "$MEM_USED_MB" -gt 0 ] && [ "$SWAP_USED_MB" -ge 0 ] && ok "memory figures are read" || bad "memory figures are read" "$MEM_AVAIL_MB $MEM_USED_MB $SWAP_USED_MB"
 top_process
@@ -128,11 +128,11 @@ echo "the last build of a PR attempt (2026-11-16: two rustc at once peaked at 14
 log="$TMP/final-pr.log"
 rm -f "$log"
 env PATH="$STUB_BIN:$PATH" IN_QUEUE="" CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/final.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
-if grep -E -- '--no-run --profile ci' "$log" | grep -q 'CARGO_BUILD_JOBS=1$'; then ok "the PR lane's last build runs with one job"; else bad "the PR lane's last build runs with one job" "$(cat "$log")"; fi
-if grep -E -- 'nextest run --profile ci' "$log" | grep -v -- '--no-run' | grep -q 'CARGO_BUILD_JOBS=2$'; then ok "the run after it keeps the attempt's jobs"; else bad "the run after it keeps the attempt's jobs" "$(cat "$log")"; fi
+if grep -q 'CARGO_BUILD_JOBS=1$' <<< "$(grep -E -- '--no-run --profile ci' "$log")"; then ok "the PR lane's last build runs with one job"; else bad "the PR lane's last build runs with one job" "$(cat "$log")"; fi
+if grep -q 'CARGO_BUILD_JOBS=2$' <<< "$(grep -E -- 'nextest run --profile ci' "$log" | grep -v -- '--no-run')"; then ok "the run after it keeps the attempt's jobs"; else bad "the run after it keeps the attempt's jobs" "$(cat "$log")"; fi
 rm -f "$log"
 env PATH="$STUB_BIN:$PATH" IN_QUEUE="" CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/final.trace" CI_FINAL_JOBS=2 bash "$SCRIPT" --attempt > /dev/null 2>&1
-if grep -E -- '--no-run --profile ci' "$log" | grep -q 'CARGO_BUILD_JOBS=2$'; then ok "CI_FINAL_JOBS sets the last build's jobs"; else bad "CI_FINAL_JOBS sets the last build's jobs" "$(cat "$log")"; fi
+if grep -q 'CARGO_BUILD_JOBS=2$' <<< "$(grep -E -- '--no-run --profile ci' "$log")"; then ok "CI_FINAL_JOBS sets the last build's jobs"; else bad "CI_FINAL_JOBS sets the last build's jobs" "$(cat "$log")"; fi
 rm -f "$log"
 env PATH="$STUB_BIN:$PATH" IN_QUEUE="" CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/final.trace" bash "$SCRIPT" --attempt 1 > /dev/null 2>&1
 if ! grep -q 'CARGO_BUILD_JOBS=2' "$log" && grep -q 'CARGO_BUILD_JOBS=1' "$log"; then ok "the retry builds everything with one job"; else bad "the retry builds everything with one job" "$(cat "$log")"; fi
@@ -160,7 +160,7 @@ for mode in pr queue; do
         # server layer's build, then the run.
         [ "${#calls[@]}" -eq 2 ] && [ "$sets" = 1 ] && ok "queue lane: the server layer's build and the run name the same packages"             || bad "queue lane: the server layer's build and the run name the same packages" "$(cat "$log")"
         case "${calls[0]:-}" in *"--no-run"*"--bin agentmux-srv") ok "queue lane: the server layer's harness is built first" ;; *) bad "queue lane: the server layer's harness is built first" "${calls[0]:-}" ;; esac
-        if grep "^cargo nextest run --no-run" "$log" | grep -q -- "--lib"; then bad "queue lane: no call builds the core's harness on its own" "$(cat "$log")"; else ok "queue lane: no call builds the core's harness on its own"; fi
+        if grep -q -- "--lib" <<< "$(grep "^cargo nextest run --no-run" "$log")"; then bad "queue lane: no call builds the core's harness on its own" "$(cat "$log")"; else ok "queue lane: no call builds the core's harness on its own"; fi
         case "${calls[1]:-}" in *"--profile queue"*"--lib"*"--bin agentmux-srv"*"--bin agentmux-mcp"*"--test spawn_no_window_inventory"*) ok "queue lane: the run names every target" ;; *) bad "queue lane: the run names every target" "${calls[1]:-}" ;; esac
         want_calls=2
     else
@@ -170,14 +170,14 @@ for mode in pr queue; do
         [ "${#calls[@]}" -eq "$want_calls" ] && [ "$sets" = 1 ] && ok "$mode lane: the one build and the run name the same packages" \
             || bad "$mode lane: the one build and the run name the same packages" "$(cat "$log")"
         case "${calls[0]:-}" in *"--no-run"*"--profile ci"*) ok "$mode lane: the build is of every target" ;; *) bad "$mode lane: the build is of every target" "${calls[0]:-}" ;; esac
-        if grep "^cargo nextest run --no-run" "$log" | grep -q -e "--lib" -e "--bin agentmux-srv"; then bad "$mode lane: no staged build of the core or the server layer alone" "$(cat "$log")"; else ok "$mode lane: no staged build of the core or the server layer alone"; fi
+        if grep -q -e "--lib" -e "--bin agentmux-srv" <<< "$(grep "^cargo nextest run --no-run" "$log")"; then bad "$mode lane: no staged build of the core or the server layer alone" "$(cat "$log")"; else ok "$mode lane: no staged build of the core or the server layer alone"; fi
     fi
     last="${calls[$((want_calls - 1))]:-}"
     case "$last" in *"--no-run"*) bad "$mode lane: the run comes last" "$last" ;; *"--profile"*) ok "$mode lane: the run comes last" ;; *) bad "$mode lane: the run comes last" "$last" ;; esac
 done
-echo "cargo nextest run --profile queue -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-mcp" | packages | grep -q "^agentmux-common agentmux-mcp agentmux-srv agentmux-srv-core $" \
+grep -q "^agentmux-common agentmux-mcp agentmux-srv agentmux-srv-core $" <<< "$(echo "cargo nextest run --profile queue -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-mcp" | packages)" \
     && ok "the package list of a call is read" || bad "the package list of a call is read"
-grep -q -- "-p agentmux-mcp" "$TMP/order-queue.log" && grep -q -- "-p agentmux-launcher" "$TMP/order-pr.log" && ! grep "^cargo nextest" "$TMP/order-queue.log" | grep -q -- "-p agentmux-launcher" \
+grep -q -- "-p agentmux-mcp" "$TMP/order-queue.log" && grep -q -- "-p agentmux-launcher" "$TMP/order-pr.log" && ! grep -q -- "-p agentmux-launcher" <<< "$(grep "^cargo nextest" "$TMP/order-queue.log")" \
     && ok "the queue names its four packages, a PR all of them" || bad "the queue names its four packages, a PR all of them" "$(cat "$TMP/order-queue.log")"
 
 echo "the memory ceiling"
@@ -211,20 +211,20 @@ ceiling() { # ceiling <name> [env assignments...]: the real script's main with a
 ceiling default
 [ "$CEILING_STATUS" -eq 0 ] && grep -q "MemoryMax=14G" "$SUDO_LOG" && grep -q "MemorySwapMax=7G" "$SUDO_LOG" && grep -q -- "--unit=ci-nextest-.*-1 " "$SUDO_LOG" \
     && ok "the attempt runs in a scope with 14 GB and 7 GB of swap" || bad "the attempt runs in a scope with 14 GB and 7 GB of swap" "$out / $(cat "$SUDO_LOG")"
-echo "$out" | grep -q "memory ceiling: the build runs in its own cgroup, 14G" && ok "the log says the ceiling is on" || bad "the log says the ceiling is on" "$out"
+grep -q "memory ceiling: the build runs in its own cgroup, 14G" <<< "$out" && ok "the log says the ceiling is on" || bad "the log says the ceiling is on" "$out"
 grep -q "systemctl kill --signal=KILL ci-nextest-.*-1.scope" "$SUDO_LOG" && ok "what the attempt left in its scope is killed" || bad "what the attempt left in its scope is killed" "$(cat "$SUDO_LOG")"
 grep -q -- "--setenv=PATH=" "$SUDO_LOG" && grep -q -- "--setenv=HOME=" "$SUDO_LOG" && ok "PATH and HOME reach the build through sudo" || bad "PATH and HOME reach the build through sudo" "$(cat "$SUDO_LOG")"
 grep -q -- "--preserve-env=[^ ]*CI_NEXTEST_PROBE" "$SUDO_LOG" && ok "the environment's variable names are passed to sudo" || bad "the environment's variable names are passed to sudo" "$(cat "$SUDO_LOG")"
 ceiling override CI_MEM_MAX=9G CI_SWAP_MAX=3G
 grep -q "MemoryMax=9G" "$SUDO_LOG" && grep -q "MemorySwapMax=3G" "$SUDO_LOG" && ok "CI_MEM_MAX and CI_SWAP_MAX set the ceiling" || bad "CI_MEM_MAX and CI_SWAP_MAX set the ceiling" "$(cat "$SUDO_LOG")"
 ceiling refused SUDO_FAIL=1
-{ [ "$CEILING_STATUS" -eq 0 ] && [ "$(cat "$TMP/c-refused/n")" = 1 ] && echo "$out" | grep -q "memory ceiling not available, the build runs without it: sudo: a password is required"; } \
+{ [ "$CEILING_STATUS" -eq 0 ] && [ "$(cat "$TMP/c-refused/n")" = 1 ] && grep -q "memory ceiling not available, the build runs without it: sudo: a password is required" <<< "$out"; } \
     && ok "a refused sudo leaves the step as it was, and says why" || bad "a refused sudo leaves the step as it was, and says why" "$out"
 ceiling dropenv SUDO_DROP_ENV=1
-{ [ "$CEILING_STATUS" -eq 0 ] && [ "$(cat "$TMP/c-dropenv/n")" = 1 ] && echo "$out" | grep -q "memory ceiling not available, the build runs without it: the environment did not arrive in the scope"; } \
+{ [ "$CEILING_STATUS" -eq 0 ] && [ "$(cat "$TMP/c-dropenv/n")" = 1 ] && grep -q "memory ceiling not available, the build runs without it: the environment did not arrive in the scope" <<< "$out"; } \
     && ok "a sudo that drops the environment is detected, and the build runs without the ceiling" || bad "a sudo that drops the environment is detected" "$out"
 ceiling off CI_CEILING=0
-{ echo "$out" | grep -q "memory ceiling: off" && [ ! -s "$SUDO_LOG" ]; } && ok "CI_CEILING=0 starts no sudo" || bad "CI_CEILING=0 starts no sudo" "$out / $(cat "$SUDO_LOG")"
+{ grep -q "memory ceiling: off" <<< "$out" && [ ! -s "$SUDO_LOG" ]; } && ok "CI_CEILING=0 starts no sudo" || bad "CI_CEILING=0 starts no sudo" "$out / $(cat "$SUDO_LOG")"
 
 echo "the attempt's cgroup in the trace"
 CGROOT="$TMP/cgroot"
