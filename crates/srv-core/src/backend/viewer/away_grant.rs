@@ -114,8 +114,16 @@ impl PinnedKeys {
     }
 }
 
-/// The staging cloud's grant keys. None is pinned yet: AgentMux Away is staging-only, and the key does not exist until staging has it.
-pub const STAGING_KEYS: PinnedKeys = PinnedKeys { current: None, next: None };
+/// The public half of the staging cloud's grant key (P-256, uncompressed point).
+const STAGING_CURRENT: [u8; 65] = [
+    0x04, 0x14, 0x01, 0xeb, 0x83, 0xba, 0xff, 0x32, 0x86, 0x77, 0xdf, 0xa0, 0x3e, 0x98, 0x9e, 0xa1,
+    0xd5, 0xc4, 0x99, 0x0c, 0x5e, 0x7a, 0x02, 0x0b, 0x67, 0xb1, 0xe1, 0x52, 0xf0, 0xf6, 0x5f, 0xd8,
+    0x00, 0xee, 0xe1, 0x8c, 0x2f, 0x13, 0x8d, 0xe9, 0x76, 0x1d, 0xcb, 0xe0, 0x62, 0x8a, 0x41, 0x5f,
+    0x17, 0xb5, 0xb3, 0x22, 0x5a, 0x95, 0xaf, 0x9b, 0x5d, 0xdc, 0x92, 0x44, 0xbe, 0x08, 0xcb, 0xe2,
+    0xa8,
+];
+/// The staging cloud's grant keys. AgentMux Away is staging-only.
+pub const STAGING_KEYS: PinnedKeys = PinnedKeys { current: Some(STAGING_CURRENT), next: None };
 /// The production cloud's grant keys. None: AgentMux Away is not on production.
 pub const PRODUCTION_KEYS: PinnedKeys = PinnedKeys { current: None, next: None };
 
@@ -265,6 +273,17 @@ pub(crate) mod tests {
     fn with(mut claims: serde_json::Value, key: &str, value: serde_json::Value) -> serde_json::Value {
         claims[key] = value;
         claims
+    }
+
+    #[test]
+    fn the_pinned_staging_key_is_the_one_the_key_service_holds_and_production_has_none() {
+        use base64::engine::general_purpose::STANDARD;
+        // The key as the key service gives it (a SubjectPublicKeyInfo).
+        let spki = STANDARD.decode("MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEFAHrg7r/MoZ336A+mJ6h1cSZDF56AgtnseFS8PZf2ADu4YwvE43pdh3L4GKKQV8XtbMiWpWvm13ckkS+CMviqA==").unwrap();
+        let point = point_from_spki(&spki).unwrap();
+        assert_eq!(STAGING_KEYS.points(), vec![point]);
+        assert!(p256::PublicKey::from_sec1_bytes(&point).is_ok(), "a point on the curve");
+        assert!(PRODUCTION_KEYS.points().is_empty());
     }
 
     #[test]

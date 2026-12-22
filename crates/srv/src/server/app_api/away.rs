@@ -476,7 +476,7 @@ mod tests {
         let id = "k".repeat(32);
         set_allowed(&state, true);
         state.mstore.away_offer_insert(&id, 1).unwrap();
-        // Nothing is pinned yet in this build: a well-formed grant from any key still gets nowhere.
+        // Tests talk to the production cloud, which has no key pinned: a well-formed grant from any key gets nowhere.
         assert_eq!(open_view_as(&state, &cloud.grant(&id, SUB, &jti(1)), &pinned_grant_keys(), &who(), "agent").err(), Some(ViewRefused::Grant(GrantRefused::NoKey)));
     }
 
