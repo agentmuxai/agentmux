@@ -35,6 +35,12 @@ use super::{
 };
 
 impl SubprocessController {
+    /// The CLI this AgentMux pins, whatever path the pane saved when it was opened.
+    fn cli_to_start(&self, saved: &str) -> String {
+        let pane = crate::backend::cli_saved_path::PaneHandles { broker: self.broker.as_ref(), filestore: self.filestore.as_ref(), mstore: self.mstore.as_ref(), block_id: &self.block_id };
+        crate::backend::cli_saved_path::cli_for_start(saved, pane)
+    }
+
     /// The argv of one turn, the same without anything not to be logged (the
     /// Codex MCP overrides, codex_mcp.rs, are in the first only), and the
     /// variables those overrides forward, which the process is launched with, and
@@ -148,9 +154,9 @@ impl SubprocessController {
         self.health_monitor.note_spawned();
         self.publish_status();
 
-        // Build command — on Windows, .cmd batch wrappers can't be reliably spawned
-        // via cmd.exe /C with piped stdio. Resolve to node <script> instead.
-        let mut cmd = crate::backend::pane_env::make_cli_cmd(&config.cli_command);
+        // The pinned CLI; `make_cli_cmd` resolves a Windows .cmd wrapper to node <script> (piped stdio through cmd.exe is unreliable).
+        let cli_command = self.cli_to_start(&config.cli_command);
+        let mut cmd = crate::backend::pane_env::make_cli_cmd(&cli_command);
         cmd.args(&args);
 
         // On Windows: suppress console-window allocation. Without CREATE_NO_WINDOW,
@@ -212,7 +218,7 @@ impl SubprocessController {
         tracing::info!(
             block_id = %self.block_id,
             pid = pid,
-            cmd = %config.cli_command,
+            cmd = %cli_command,
             args = ?args_for_log(&logged_args, prompt_in_argv),
             "subprocess spawned"
         );
