@@ -24,7 +24,6 @@ vi.mock("@/app/store/global", async (orig) => ({
     setActiveTab: () => {},
     settingsAtom: () => ({}),
 }));
-vi.mock("@/util/platformutil", async (orig) => ({ ...(await orig<typeof import("@/util/platformutil")>()), isMacOS: () => true }));
 vi.mock("@/app/store/rpc-api", () => {
     const track = <T,>(p: Promise<T>): Promise<T> => {
         h.inflight.add(p);
@@ -65,6 +64,7 @@ vi.mock("@/app/drag/file-drop", () => ({ registerFileDropTarget: () => () => {} 
 vi.mock("@/app/drag/file-drop-actions", () => ({ notifyDrop: { cantOpen: () => {}, cantMove: () => {} } }));
 vi.mock("@/app/util/reveal-block", () => ({ showBlockWithoutFocus: async () => {} }));
 
+import { onSrvInfo } from "@/app/store/srv-info";
 import { EditorViewComponent } from "./editor-view";
 import { EditorViewModel } from "./editor-model";
 import { gatedPlaceOf } from "./editor-protected-gate";
@@ -107,6 +107,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     cleanup();
+    onSrvInfo({ version: "0.0.1", platform: "" });
     for (const m of models.splice(0)) m.dispose();
 });
 
@@ -137,6 +138,14 @@ describe("a restored tab in a folder macOS asks about", () => {
         expect(v.model.dirtyAtom()).toBe(true);
         expect(v.container.querySelector(".editor-protected-notice")).toBeNull();
         expect(h.reads).toEqual([]);
+    });
+
+    it("is read at once when the server it is on is not a Mac", async () => {
+        onSrvInfo({ version: "0.0.1", platform: "linux" });
+        const v = restoredPane("/Users/u/Documents/proj/a.ts");
+        await settle();
+        expect(h.reads).toEqual(["/Users/u/Documents/proj/a.ts"]);
+        expect(gatedPlaceOf(v.model)).toBeNull();
     });
 
     it("is never revealed in the tree by listing the folder, whichever of the roots and the gate arrives first", async () => {

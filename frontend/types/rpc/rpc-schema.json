@@ -1005,6 +1005,25 @@
     }
   },
   {
+    "command": "agent:memory:dream_groups",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamGroupsData",
+    "requestName": "CommandDreamGroupsData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamGroupsData"
+      ],
+      "name": "CommandDreamGroupsData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
+    "responseName": "AgentMoveAnswer",
+    "responseTs": {
+      "imports": [
+        "AgentMoveAnswer"
+      ],
+      "name": "AgentMoveAnswer"
+    }
+  },
+  {
     "command": "agent:memory:dream_now",
     "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamNowData",
     "requestName": "CommandDreamNowData",

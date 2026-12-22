@@ -7,6 +7,7 @@
  */
 
 import { t } from "@/app/i18n/i18n";
+import { srvPlatform } from "@/app/store/srv-info";
 import type { AppSkillCatalogEntry } from "@/types/rpc/AppSkillCatalogEntry";
 import type { AppSkillCatalogItem } from "@/types/rpc/AppSkillCatalogItem";
 import type { AppSkillHere } from "@/types/rpc/AppSkillHere";
@@ -14,7 +15,6 @@ import type { SkillApp } from "@/types/rpc/SkillApp";
 import type { SkillCatalogItem } from "@/types/rpc/SkillCatalogItem";
 import type { VerifiedRecord } from "@/types/rpc/VerifiedRecord";
 import type { WidgetSignatureInfo } from "@/types/rpc/WidgetSignatureInfo";
-import { getPlatform } from "@/util/platformutil";
 
 export type AppFilter = "all" | "app";
 type AppTone = "ok" | "warn" | "idle" | "error";
@@ -28,9 +28,9 @@ interface AppStatus {
 /** What an installed skill says when it is exactly what the AgentMux catalog listed (the widget catalog's line, for skills). */
 export const fromCatalogLine = (): string => t("skillModel.fromCatalog");
 
-/** The manifest's platform name for this machine. */
+/** The manifest's platform name for the machine a skill runs on: the server's. */
 export function appPlatform(): "windows" | "macos" | "linux" {
-    const p = getPlatform();
+    const p = srvPlatform();
     return p === "win32" ? "windows" : p === "darwin" ? "macos" : "linux";
 }
 

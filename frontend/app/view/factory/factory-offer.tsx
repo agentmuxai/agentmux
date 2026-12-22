@@ -13,6 +13,7 @@ import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { atoms } from "@/app/store/global";
 import { getSettingPref } from "@/app/store/ui-pref";
 
 import {
@@ -38,7 +39,7 @@ function useFactoryOfferAgent() {
         Promise.resolve()
             .then(() => RpcApi.AgentOpenPanesCommand(TabRpcClient, {}))
             .then((res) => {
-                const target = factoryOfferTarget(res.panes);
+                const target = factoryOfferTarget(res.panes, atoms.activeTabId());
                 setBlockId(target.blockId);
                 setStatus(target.status);
                 return target;
