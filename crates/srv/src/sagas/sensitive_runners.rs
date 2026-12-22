@@ -28,6 +28,10 @@ pub fn register_all() {
         "vault_place_add",
         Arc::new(|state, request| Box::pin(async move { crate::server::vault_place_hold::run_after_countdown(&state, &request.id).await })),
     );
+    // A pin change an agent asked for (`Agents ask_pin_change`): made when the countdown ends unvetoed, as the agent that asked.
+    for op in [crate::server::app_api::pin_review::OP_MOVE, crate::server::app_api::pin_review::OP_FORGET] {
+        window::register_default_runner(op, Arc::new(|state, request| Box::pin(crate::server::app_api::pin_review::run_after_countdown(state, request))));
+    }
     window::register_default_runner("widget_install", Arc::new(|state, request| Box::pin(widget_install(state, request))));
     window::register_default_runner(
         "resume_agent_browsing",

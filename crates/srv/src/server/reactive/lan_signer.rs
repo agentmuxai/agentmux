@@ -78,8 +78,13 @@ pub(crate) async fn resolve(state: &AppState, claimed: &str) -> SignerKey {
     };
     match pin {
         Some((pinned_key_b64, _)) => {
-            if pinned_key_b64 != observed_key_b64 && !lan_continuity::on_mismatch(state, claimed, &observed_key).await {
-                return SignerKey::Refused;
+            if pinned_key_b64 != observed_key_b64 {
+                if !lan_continuity::on_mismatch(state, claimed, &observed_key).await {
+                    return SignerKey::Refused;
+                }
+            } else {
+                // The pinned key is the one this name shows: a change asked for at the same time is two installs speaking for it.
+                crate::backend::pin_seen::note("lan", claimed, "");
             }
         }
         None if !lan_continuity::on_first_contact(state, claimed, &observed_key).await => return SignerKey::Unproven,
