@@ -18,8 +18,17 @@ pub const MARK_RECTS: [[f32; 4]; 4] = [
     [288.0, 192.0, 192.0, 128.0],
     [288.0, 352.0, 192.0, 128.0],
 ];
-/// The colour the four blocks share.
-pub const MARK_RGB: [u8; 3] = [107, 130, 222];
+/// How thick a block is while it turns, in the mark's units.
+pub const DEPTH: f32 = 40.0;
+/// The colour of each face of a block: front (the logo's own), back, top, bottom, left, right.
+pub const FACE_RGB: [[u8; 3]; 6] = [
+    [107, 130, 222],
+    [107, 130, 222],
+    [86, 104, 178],
+    [64, 78, 133],
+    [77, 94, 160],
+    [59, 72, 122],
+];
 
 /// One block's flip: the axis it turns on, the wind-up counter-turn (degrees), the whole turn, the overshoot, the
 /// stops as fractions of the cycle (wind-up from t0 to t1, spin to t2, settle to t3) and the easing of each part.

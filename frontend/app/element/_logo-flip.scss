@@ -6,19 +6,28 @@
 
 $logo-flip-cycle: 1.5s;
 
-/// Put the flip on the four rects of the mark's svg. Include it inside the svg's rule; the caller adds the reduced treatment.
-@mixin logo-flip-rects {
-    rect {
-        transform-box: fill-box;
-        transform-origin: center;
-        animation-duration: $logo-flip-cycle;
-        animation-timing-function: linear;
-        animation-iteration-count: infinite;
-        // Its own GPU layer, so the turn is composited and not re-rasterised every frame.
-        will-change: transform;
-    }
-    rect:nth-of-type(1) { animation-name: logo-flip-1; }
-    rect:nth-of-type(2) { animation-name: logo-flip-2; }
-    rect:nth-of-type(3) { animation-name: logo-flip-3; }
-    rect:nth-of-type(4) { animation-name: logo-flip-4; }
+/// Style the turning mark's boxes (logo-flip-boxes.ts). Include it inside the rule that holds them; the caller adds the
+/// reduced treatment. Each box is its own GPU layer (will-change), so the turn is composited.
+@mixin logo-flip-boxes {
+    .logo-boxes { position: relative; width: 96px; height: 96px; flex: none; opacity: 0.9; }
+    .logo-box { position: absolute; transform-style: preserve-3d; animation-duration: $logo-flip-cycle; animation-timing-function: linear; animation-iteration-count: infinite; will-change: transform; }
+    .logo-box:nth-child(1) { left: 6px; top: 6px; width: 84px; height: 24px; animation-name: logo-flip-1; }
+    .logo-box:nth-child(2) { left: 6px; top: 36px; width: 42px; height: 54px; animation-name: logo-flip-2; }
+    .logo-box:nth-child(3) { left: 54px; top: 36px; width: 36px; height: 24px; animation-name: logo-flip-3; }
+    .logo-box:nth-child(4) { left: 54px; top: 66px; width: 36px; height: 24px; animation-name: logo-flip-4; }
+    .logo-box i { position: absolute; backface-visibility: hidden; }
+    .face-front, .face-back { inset: 0; }
+    .face-back { transform: translateZ(-7.5px) rotateY(180deg); }
+    .face-top { left: 0; top: -3.75px; width: 100%; height: 7.5px; transform: translateZ(-3.75px) rotateX(90deg); }
+    .face-bottom { left: 0; bottom: -3.75px; width: 100%; height: 7.5px; transform: translateZ(-3.75px) rotateX(-90deg); }
+    .face-left { left: -3.75px; top: 0; width: 7.5px; height: 100%; transform: translateZ(-3.75px) rotateY(-90deg); }
+    .face-right { right: -3.75px; top: 0; width: 7.5px; height: 100%; transform: translateZ(-3.75px) rotateY(90deg); }
+    // The mark's own colour, as logo-mark.svg has it: the same in every theme.
+    // stylelint-disable color-no-hex
+    .face-front, .face-back { background: rgb(107, 130, 222); }
+    .face-top { background: rgb(86, 104, 178); }
+    .face-bottom { background: rgb(64, 78, 133); }
+    .face-left { background: rgb(77, 94, 160); }
+    .face-right { background: rgb(59, 72, 122); }
+    // stylelint-enable color-no-hex
 }

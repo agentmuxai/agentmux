@@ -30,7 +30,7 @@ describe("BrainSpinner's fixed mark", () => {
         expect(animated.length).toBeGreaterThan(0);
         for (const r of animated) {
             for (const selector of r.selectors) {
-                expect(selector, selector).toMatch(/\.brain-spinner\.is-flipping svg rect/);
+                expect(selector, selector).toMatch(/\.brain-spinner\.is-flipping \.logo-box/);
             }
         }
         // Each of the four blocks has its own flip rule, and all four are behind the class.
@@ -40,7 +40,7 @@ describe("BrainSpinner's fixed mark", () => {
     it("draws the fixed mark at full opacity, and the turning one at 0.9", () => {
         const fixed = all.find((r) => r.selectors.includes(".brain-spinner svg"));
         expect(fixed?.body).toMatch(/opacity:\s*1\b/);
-        const turning = all.find((r) => r.selectors.includes(".brain-spinner.is-flipping svg"));
+        const turning = all.find((r) => r.selectors.includes(".brain-spinner.is-flipping .logo-boxes"));
         expect(turning?.body).toMatch(/opacity:\s*0\.9/);
     });
 

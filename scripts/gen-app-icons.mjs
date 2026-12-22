@@ -244,7 +244,7 @@ const hex = (rgb) => `#${rgb.map((v) => v.toString(16).padStart(2, "0")).join(""
 /** The rectangles of the mark inside the app: the tiled icon's four blocks, without the tile. */
 export const markRects = (tile) => tile.slice(1);
 
-/** The mark as an SVG (also inlined by hand in index.html's pre-splash; a test keeps the two equal). */
+/** The mark as an SVG. index.html's pre-splash draws the same rectangles as boxes (scripts/gen-logo-flip.mjs). */
 export function markSvg(tile) {
     const rects = markRects(tile).map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${hex(r.fill)}"/>`);
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">${rects.join("")}</svg>

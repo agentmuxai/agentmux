@@ -6,17 +6,19 @@
 //! same stops.
 //!
 //! Each block turns on its own axis in perspective: a short counter-turn first, the whole turn, a little
-//! overshoot, then it settles. `logo_flip_table.rs` is generated from `scripts/gen-logo-flip.mjs` (a test there
+//! overshoot, then it settles. While it turns it is a thin box, each face in its own fixed shade; at rest only its
+//! front shows, which is the flat logo. `logo_flip_table.rs` is generated from `scripts/gen-logo-flip.mjs` (a test there
 //! keeps it in step), so the three drawings cannot drift apart. This file is the part the browser does for the
-//! other two: easing, the `rotate3d` and `perspective` maths, and filling the projected block.
+//! other two: easing, the `rotate3d` and `perspective` maths, leaving out the faces turned away, and filling the
+//! others.
 //!
 //! The drawing is a scanline fill with four sub-scanlines per pixel row and exact horizontal coverage, so an edge is
-//! smooth and a frame costs a few thousand operations, not a rasterised image.
+//! smooth and a frame costs a few thousand operations, not a rasterised image. A frame fills at most twelve faces.
 
 #[path = "logo_flip_table.rs"]
 mod table;
 
-use table::{CYCLE_S, MARK_RECTS, MARK_RGB, MARK_UNITS};
+use table::{CYCLE_S, DEPTH, FACE_RGB, MARK_RECTS, MARK_UNITS};
 use table::{Block, BLOCKS, PERSPECTIVE};
 
 /// The easing of the settle at the end of a block's spin (CSS `ease-out`).
@@ -24,6 +26,20 @@ const EASE_OUT: [f32; 4] = [0.0, 0.0, 0.58, 1.0];
 
 /// Sub-scanlines per pixel row.
 const SUB_ROWS: usize = 4;
+
+/// The corners of a box's faces, each as -1 or 1 of half its width, height and depth, the faces in `FACE_RGB`'s order:
+/// front, back, top, bottom, left, right. They go round so that a face turned to the eye has a positive area on screen.
+const FACES: [[[f32; 3]; 4]; 6] = [
+    [[-1.0, -1.0, 1.0], [1.0, -1.0, 1.0], [1.0, 1.0, 1.0], [-1.0, 1.0, 1.0]],
+    [[1.0, -1.0, -1.0], [-1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [1.0, 1.0, -1.0]],
+    [[-1.0, -1.0, -1.0], [1.0, -1.0, -1.0], [1.0, -1.0, 1.0], [-1.0, -1.0, 1.0]],
+    [[-1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, -1.0], [-1.0, 1.0, -1.0]],
+    [[-1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, 1.0], [-1.0, 1.0, -1.0]],
+    [[1.0, -1.0, 1.0], [1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [1.0, 1.0, 1.0]],
+];
+
+/// A face on screen: four corners, going round.
+pub type Quad = [(f32, f32); 4];
 
 /// The y of CSS's `cubic-bezier(x1, y1, x2, y2)` at progress `x` (0 to 1).
 fn cubic_bezier(e: [f32; 4], x: f32) -> f32 {
@@ -69,52 +85,65 @@ fn angle(b: &Block, phase: f32) -> f32 {
     }
 }
 
-/// The four corners (top left, top right, bottom right, bottom left) of `rect` in the mark's units, after
-/// `perspective(PERSPECTIVE) rotate3d(axis, deg)` about its centre.
-fn projected(rect: [f32; 4], axis: [f32; 3], deg: f32) -> [(f32, f32); 4] {
+/// Twice the area of `q`, positive when its corners go round as the eye sees a face turned to it.
+fn winding(q: &Quad) -> f32 {
+    (0..4).map(|i| q[i].0 * q[(i + 1) % 4].1 - q[(i + 1) % 4].0 * q[i].1).sum()
+}
+
+/// Where the faces of the box on `rect` land, in the mark's units, after it turns `deg` about `axis` through its
+/// centre, in perspective: each face turned to the eye is given to `draw` with its place in `FACES`. The box's front is
+/// on the mark's own plane, so at rest it is `rect` itself. The same maths as the CSS
+/// `perspective translateZ(-d/2) rotate3d translateZ(d/2)`.
+fn box_faces(rect: [f32; 4], axis: [f32; 3], deg: f32, mut draw: impl FnMut(usize, Quad)) {
     let [x, y, w, h] = rect;
     let (cx, cy) = (x + w * 0.5, y + h * 0.5);
+    let (hw, hh, hd) = (w * 0.5, h * 0.5, DEPTH * 0.5);
     let len = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
     let k = [axis[0] / len, axis[1] / len, axis[2] / len];
     let (sin, cos) = deg.to_radians().sin_cos();
-    let corner = |px: f32, py: f32| {
-        // Rodrigues' rotation of (px, py, 0) about k.
-        let dot = k[0] * px + k[1] * py;
-        let cross = [-k[2] * py, k[2] * px, k[0] * py - k[1] * px];
-        let rx = px * cos + cross[0] * sin + k[0] * dot * (1.0 - cos);
-        let ry = py * cos + cross[1] * sin + k[1] * dot * (1.0 - cos);
-        let rz = cross[2] * sin + k[2] * dot * (1.0 - cos);
-        let w = 1.0 - rz / PERSPECTIVE;
-        (cx + rx / w, cy + ry / w)
+    let corner = |[sx, sy, sz]: [f32; 3]| {
+        // Rodrigues' rotation of the corner, taken from the box's centre, about k.
+        let p = [sx * hw, sy * hh, sz * hd];
+        let dot = k[0] * p[0] + k[1] * p[1] + k[2] * p[2];
+        let cross = [k[1] * p[2] - k[2] * p[1], k[2] * p[0] - k[0] * p[2], k[0] * p[1] - k[1] * p[0]];
+        let turned: [f32; 3] = std::array::from_fn(|i| p[i] * cos + cross[i] * sin + k[i] * dot * (1.0 - cos));
+        // The centre is half a depth behind the front face.
+        let w = 1.0 - (turned[2] - hd) / PERSPECTIVE;
+        (cx + turned[0] / w, cy + turned[1] / w)
     };
-    let (hw, hh) = (w * 0.5, h * 0.5);
-    [corner(-hw, -hh), corner(hw, -hh), corner(hw, hh), corner(-hw, hh)]
+    for (face, corners) in FACES.iter().enumerate() {
+        let quad = corners.map(corner);
+        if winding(&quad) > 1e-3 {
+            draw(face, quad);
+        }
+    }
 }
 
-/// The four blocks' corners in the mark's units, `elapsed_s` seconds into the animation (it loops), or at rest
-/// when `still`.
-pub fn quads(elapsed_s: f32, still: bool) -> [[(f32, f32); 4]; 4] {
+/// The faces to draw `elapsed_s` seconds into the animation (it loops), or at rest when `still`: the block, the face's
+/// place in `FACE_RGB` and its corners in the mark's units, block after block.
+pub fn faces(elapsed_s: f32, still: bool, mut draw: impl FnMut(usize, usize, Quad)) {
     let phase = if still { 1.0 } else { (elapsed_s.max(0.0) % CYCLE_S) / CYCLE_S };
-    let mut out = [[(0.0, 0.0); 4]; 4];
     for (i, b) in BLOCKS.iter().enumerate() {
-        out[i] = projected(MARK_RECTS[i], b.axis, if still { 0.0 } else { angle(b, phase) });
+        let deg = if still { 0.0 } else { angle(b, phase) };
+        box_faces(MARK_RECTS[i], b.axis, deg, |face, quad| draw(i, face, quad));
     }
-    out
 }
 
 /// Paint the mark over the pre-multiplied BGRA pixels in `buf` (`buf_w` by `buf_h`): its top left at `(left, top)`,
 /// `size` pixels across, `elapsed_s` seconds into the animation, or at rest when `still`.
 pub fn paint(buf: &mut [u8], buf_w: i32, buf_h: i32, left: f32, top: f32, size: f32, elapsed_s: f32, still: bool) {
     let scale = size / MARK_UNITS;
-    let [r, g, b] = MARK_RGB;
-    for quad in quads(elapsed_s, still) {
+    // One row of coverage, reused by every face.
+    let mut coverage = Vec::with_capacity(buf_w.max(0) as usize);
+    faces(elapsed_s, still, |_, face, quad| {
         let pts = quad.map(|(x, y)| (left + x * scale, top + y * scale));
-        fill_convex(buf, buf_w, buf_h, &pts, [b, g, r]);
-    }
+        let [r, g, b] = FACE_RGB[face];
+        fill_convex(buf, buf_w, buf_h, &pts, [b, g, r], &mut coverage);
+    });
 }
 
 /// Fill a convex quadrilateral with `bgr` over the pre-multiplied BGRA pixels in `buf`.
-fn fill_convex(buf: &mut [u8], buf_w: i32, buf_h: i32, pts: &[(f32, f32); 4], bgr: [u8; 3]) {
+fn fill_convex(buf: &mut [u8], buf_w: i32, buf_h: i32, pts: &Quad, bgr: [u8; 3], coverage: &mut Vec<f32>) {
     let min_y = pts.iter().map(|p| p.1).fold(f32::MAX, f32::min).floor().max(0.0) as i32;
     let max_y = pts.iter().map(|p| p.1).fold(f32::MIN, f32::max).ceil().min(buf_h as f32) as i32;
     let min_x = pts.iter().map(|p| p.0).fold(f32::MAX, f32::min).floor().max(0.0) as i32;
@@ -122,7 +151,8 @@ fn fill_convex(buf: &mut [u8], buf_w: i32, buf_h: i32, pts: &[(f32, f32); 4], bg
     if min_y >= max_y || min_x >= max_x || (buf_w as usize) * (buf_h as usize) * 4 > buf.len() {
         return;
     }
-    let mut coverage = vec![0.0f32; (max_x - min_x) as usize];
+    coverage.clear();
+    coverage.resize((max_x - min_x) as usize, 0.0);
     for row in min_y..max_y {
         coverage.iter_mut().for_each(|c| *c = 0.0);
         let mut any = false;
@@ -212,34 +242,56 @@ mod tests {
         (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01
     }
 
+    /// Every face drawn at one moment: block, face, corners.
+    fn drawn(elapsed_s: f32, still: bool) -> Vec<(usize, usize, Quad)> {
+        let mut out = Vec::new();
+        faces(elapsed_s, still, |block, face, quad| out.push((block, face, quad)));
+        out
+    }
+
+    fn same(a: &[(usize, usize, Quad)], b: &[(usize, usize, Quad)]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.0 == b.0 && a.1 == b.1 && a.2.iter().zip(b.2.iter()).all(|(p, q)| near(*p, *q)))
+    }
+
     #[test]
     fn the_mark_rests_whole_at_the_start_and_the_end_of_every_cycle() {
-        let rest = quads(0.0, true);
+        let rest = drawn(0.0, true);
+        // At rest only the fronts show, each block's own rectangle: the flat logo, with no side to be seen.
+        assert_eq!(rest.len(), MARK_RECTS.len());
         for (i, rect) in MARK_RECTS.iter().enumerate() {
-            // At rest each block is its own rectangle.
             let [x, y, w, h] = *rect;
-            assert!(near(rest[i][0], (x, y)) && near(rest[i][2], (x + w, y + h)));
+            let (block, face, quad) = rest[i];
+            assert_eq!((block, face), (i, 0));
+            assert!(near(quad[0], (x, y)) && near(quad[1], (x + w, y)) && near(quad[2], (x + w, y + h)) && near(quad[3], (x, y + h)));
         }
         for t in [0.0, CYCLE_S - 0.0001] {
-            for (a, b) in quads(t, false).iter().zip(rest.iter()) {
-                for (p, q) in a.iter().zip(b.iter()) {
-                    assert!(near(*p, *q), "at {t} s the blocks are whole");
-                }
-            }
+            assert!(same(&drawn(t, false), &rest), "at {t} s the blocks are whole");
         }
     }
 
     #[test]
     fn the_blocks_turn_in_between_and_loop() {
-        let mid = quads(CYCLE_S * 0.35, false);
-        let rest = quads(0.0, true);
-        assert!(mid.iter().zip(rest.iter()).any(|(a, b)| a.iter().zip(b.iter()).any(|(p, q)| !near(*p, *q))));
+        assert!(!same(&drawn(CYCLE_S * 0.35, false), &drawn(0.0, true)));
         // The animation loops: one cycle later is the same frame.
-        for (a, b) in quads(0.4, false).iter().zip(quads(0.4 + CYCLE_S, false).iter()) {
-            for (p, q) in a.iter().zip(b.iter()) {
-                assert!(near(*p, *q));
+        assert!(same(&drawn(0.4, false), &drawn(0.4 + CYCLE_S, false)));
+    }
+
+    #[test]
+    fn a_turning_block_shows_the_sides_its_axis_allows_and_no_more() {
+        let mut seen = [[false; 6]; 4];
+        for i in 0..300 {
+            let mut of_block = [0; 4];
+            for (block, face, _) in drawn(CYCLE_S * i as f32 / 300.0, false) {
+                seen[block][face] = true;
+                of_block[block] += 1;
             }
+            assert!(of_block.iter().all(|n| (1..=3).contains(n)), "a box shows one to three faces, not {of_block:?}");
         }
+        // Front, back, top, bottom, left, right. The first block turns on x, the second on y, the small ones on both.
+        assert_eq!(seen[0], [true, true, true, true, false, false]);
+        assert_eq!(seen[1], [true, true, false, false, true, true]);
+        assert_eq!(seen[2], [true; 6]);
+        assert_eq!(seen[3], [true; 6]);
     }
 
     #[test]
@@ -265,7 +317,7 @@ mod tests {
     fn a_still_frame_is_the_mark_in_its_colour_with_the_card_around_it() {
         let buf = frame(0.0, true);
         let px = |x: usize, y: usize| &buf[(y * 256 + x) * 4..(y * 256 + x) * 4 + 4];
-        let [r, g, b] = MARK_RGB;
+        let [r, g, b] = FACE_RGB[0];
         // The middle of the top bar (units 256, 96 of 512) is the mark's colour, full strength.
         assert_eq!(px(128, 48), &[b, g, r, 0xFF]);
         // The gap between the top bar and the lower blocks (unit y 176 of 512) is the card.

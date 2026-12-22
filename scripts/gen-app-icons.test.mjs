@@ -157,12 +157,10 @@ describe("the mark the app draws for itself", () => {
         expect(img.at(60, 160)).toEqual([107, 130, 222, 255]); // the tall block
     });
 
-    it("the SVG is the tiled icon's four blocks, and index.html's pre-splash inlines the same rectangles", () => {
+    // index.html's pre-splash draws these rectangles as boxes, generated from this file (gen-logo-flip.test.mjs).
+    it("the SVG is the tiled icon's four blocks", () => {
         const svg = out("frontend/app/asset/logo-mark.svg").toString();
         expect(readRects(svg)).toEqual(readRects(read("assets/icon/agentmux-tile.svg")).slice(1));
-        const html = read("index.html");
-        const splash = html.slice(html.indexOf('<div id="startup-loading">'), html.indexOf('id="startup-loading-headline"'));
-        expect(readRects(splash)).toEqual(readRects(svg));
     });
 });
 

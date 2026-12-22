@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BLOCKS, INDEX_HTML, KEYFRAMES_SCSS, keyframesCss, keyframesRegion, MARK_SVG, markOf, OUT_SCSS, RUST_TABLE, rustTable, scss, SPIN_S, splashCss, STILL_S, stops, withKeyframes, withSplash } from "./gen-logo-flip.mjs";
+import { BLOCKS, boxesHtml, boxesModule, DEPTH, facesOf, INDEX_HTML, KEYFRAMES_SCSS, keyframesCss, keyframesRegion, MARK_PX, MARK_SVG, markOf, OUT_BOXES, OUT_SCSS, PERSPECTIVE, RUST_TABLE, rustTable, scss, SPIN_S, splashCss, STILL_S, stops, withKeyframes, withSplash } from "./gen-logo-flip.mjs";
 
 describe("the logo flip's stops", () => {
     it("are percentages of the cycle: the spin is spin / (spin + still) of it", () => {
@@ -43,7 +43,60 @@ describe("the logo flip's stops", () => {
     });
 });
 
+describe("the boxes", () => {
+    const mark = markOf(readFileSync(MARK_SVG, "utf8"));
+    const px = (units) => `${Number(((units * MARK_PX) / 512).toFixed(2))}px`;
+
+    it("are thin: one depth, 40 of the mark's 512 units", () => {
+        expect(DEPTH).toBe(40);
+    });
+
+    it("rest as exactly the flat logo: the turn is about the box's centre, and its two shifts cancel at a whole turn", () => {
+        const h = px(DEPTH / 2);
+        const stopsOf = [...keyframesCss().matchAll(/transform: ([^;]+);/g)].map((m) => m[1]);
+        expect(stopsOf.length).toBeGreaterThan(BLOCKS.length * 3);
+        for (const t of stopsOf) {
+            expect(t.startsWith(`perspective(${px(PERSPECTIVE)}) translateZ(-${h}) rotate3d(`), t).toBe(true);
+            expect(t.endsWith(` translateZ(${h})`), t).toBe(true);
+        }
+    });
+
+    it("stand where the mark's own rectangles are, on whole pixels", () => {
+        const css = splashCss();
+        mark.rects.forEach(([x, y, w, hh], i) => {
+            expect(css).toContain(`.logo-box:nth-child(${i + 1}) { left: ${px(x)}; top: ${px(y)}; width: ${px(w)}; height: ${px(hh)}; animation-name: logo-flip-${i + 1}; }`);
+            for (const v of [x, y, w, hh]) expect((v * MARK_PX) % 512).toBe(0);
+        });
+    });
+
+    it("have only the faces a turn can show: four for a block that turns on x or y, six for the others, twenty in all", () => {
+        expect(BLOCKS.map((b) => facesOf(b).length)).toEqual([4, 4, 6, 6]);
+        expect(facesOf(BLOCKS[0])).toEqual(["front", "back", "top", "bottom"]);
+        expect(facesOf(BLOCKS[1])).toEqual(["front", "back", "left", "right"]);
+        const html = boxesHtml();
+        expect(html.match(/class="logo-box"/g)).toHaveLength(4);
+        expect(html.match(/<i /g)).toHaveLength(20);
+    });
+
+    it("show the logo's own colour on the front and the back, and darker sides", () => {
+        const css = splashCss();
+        const rgb = (k) => `rgb(${mark.color.map((c) => Math.round(c * k)).join(", ")})`;
+        expect(css).toContain(rgb(1));
+        const shades = [...css.matchAll(/\.face-(top|bottom|left|right) \{ background: rgb\((\d+), (\d+), (\d+)\); \}/g)];
+        expect(shades).toHaveLength(4);
+        for (const s of shades) expect(Number(s[4])).toBeLessThan(mark.color[2]);
+    });
+});
+
 describe("the generated files", () => {
+    it("the app's boxes are what the generator writes, and the splash draws the same ones", () => {
+        expect(readFileSync(OUT_BOXES, "utf8")).toBe(boxesModule());
+        const html = readFileSync(INDEX_HTML, "utf8");
+        expect(html).toContain(boxesHtml());
+        expect(html.match(/class="logo-boxes"/g)).toHaveLength(1);
+        expect(html).not.toMatch(/<svg/);
+    });
+
     it("the stylesheet partial is what the generator writes", () => {
         expect(readFileSync(OUT_SCSS, "utf8")).toBe(scss());
     });
@@ -82,7 +135,8 @@ describe("the launcher's native splash table", () => {
         expect(rust.match(/Block \{ axis:/g)).toHaveLength(BLOCKS.length);
         const mark = markOf(readFileSync(MARK_SVG, "utf8"));
         expect(mark.rects).toHaveLength(BLOCKS.length);
-        expect(rust).toContain(`MARK_RGB: [u8; 3] = [${mark.color.join(", ")}]`);
+        expect(rust).toContain(`FACE_RGB: [[u8; 3]; 6] = [\n    [${mark.color.join(", ")}],`);
+        expect(rust).toContain(`pub const DEPTH: f32 = ${DEPTH}.0;`);
     });
 
     it("carries each block's stops as fractions of the cycle, in order", () => {

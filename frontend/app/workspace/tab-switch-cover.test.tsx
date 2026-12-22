@@ -55,6 +55,8 @@ describe("the tab-switch cover on screen", () => {
         expect(el).not.toBeNull();
         expect(el!.classList.contains("is-hidden")).toBe(true);
         expect(spinner()!.classList.contains("is-flipping")).toBe(false);
+        expect(el!.querySelector("svg")).not.toBeNull();
+        expect(el!.querySelector(".logo-box")).toBeNull();
         expect(overlayRect()).toBeUndefined();
         expect(mocks.flushNow).not.toHaveBeenCalled();
     });
@@ -67,7 +69,9 @@ describe("the tab-switch cover on screen", () => {
         expect(el.classList.contains("is-hidden")).toBe(false);
         expect(el.classList.contains("is-fading")).toBe(false);
         expect(el.getAttribute("aria-hidden")).toBe("true");
-        expect(el.querySelector("svg")).not.toBeNull();
+        // Turning, the mark is its four boxes; at any other time it is the plain svg (no faces are built).
+        expect(el.querySelectorAll(".logo-box")).toHaveLength(4);
+        expect(el.querySelector("svg")).toBeNull();
         expect(spinner()!.classList.contains("is-flipping")).toBe(true);
         expect(overlayRect()).toEqual({ x: 10, y: 20, w: 800, h: 600 });
         // Sent in the click's own task, not at the frame boundary: the host has to cut a native pane before this
