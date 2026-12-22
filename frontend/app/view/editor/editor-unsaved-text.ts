@@ -60,9 +60,16 @@ export function unsavedTextOf(blockId: string): UnsavedText[] {
     });
 }
 
+const paneOf = (key: string): string => key.slice(PREFIX.length).split(":", 1)[0];
+
 /** The panes with kept text, also those not shown since the reload. */
 export function blocksWithUnsavedText(): string[] {
-    return [...new Set(keysUnder(PREFIX).map((key) => key.slice(PREFIX.length).split(":", 1)[0]))];
+    return [...new Set(keysUnder(PREFIX).map(paneOf))];
+}
+
+/** How many texts are kept for panes with no Editor yet (`hasEditor`): nothing else in the page holds those. */
+export function keptWithoutEditor(hasEditor: (blockId: string) => boolean): number {
+    return keysUnder(PREFIX).filter((key) => !hasEditor(paneOf(key))).length;
 }
 
 /** Forget what is kept for one pane, or for all of them (a page about to be another window). */

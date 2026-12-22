@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
@@ -39,6 +40,7 @@ describe("publishUnsavedFiles", () => {
     beforeEach(() => {
         h.writes = [];
         h.failNext = false;
+        sessionStorage.clear();
         resetAllSlots();
     });
     afterEach(() => {
@@ -79,5 +81,24 @@ describe("publishUnsavedFiles", () => {
         dispatch("ed-1", { type: "MarkDirty", tabId: a });
         await vi.advanceTimersByTimeAsync(5000);
         expect(counts()).toEqual([0, 1]);
+    });
+
+    it("counts text a reload kept in a pane not shown since, then what its Editor holds once it is there", async () => {
+        const keep = (path: string) => sessionStorage.setItem(`agentmux:editor-unsaved:ed-1:${path}`, JSON.stringify({ path, text: "x", hash: "" }));
+        keep("/tmp/a.txt");
+        keep("C:\\b.txt");
+        stop = publishUnsavedFiles("win-1");
+        await settle();
+        expect(counts()).toEqual([2]);
+        // Shown: the Editor holds both files again, and the kept copies are not counted a second time.
+        const a = openFile("ed-1", "/tmp/a.txt");
+        dispatch("ed-1", { type: "MarkDirty", tabId: a });
+        const b = openFile("ed-1", "C:\\b.txt");
+        dispatch("ed-1", { type: "MarkDirty", tabId: b });
+        await settle();
+        expect(counts()).toEqual([2]);
+        dispatch("ed-1", { type: "ClearDirty", tabId: a });
+        await settle();
+        expect(counts()).toEqual([2, 1]);
     });
 });
