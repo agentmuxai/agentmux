@@ -49,6 +49,16 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<VaultVersionRow> {
     })
 }
 
+/// Writes an earlier value, on the connection of the change that replaced it.
+pub(super) fn keep(conn: &rusqlite::Connection, v: &VaultVersionRow) -> Result<(), StoreError> {
+    conn.execute(
+        "INSERT INTO db_vault_versions (entry_id, entry_created_at, sealed, replaced_at, replaced_by, how, state) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![v.entry_id, v.entry_created_at, v.sealed, v.replaced_at, v.replaced_by, v.how, v.state],
+    )?;
+    Ok(())
+}
+
 impl Store {
     /// Keeps an earlier value; returns its number. Tests only: versions are kept
     /// in the transaction that replaces the value.

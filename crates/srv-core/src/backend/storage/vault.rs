@@ -11,6 +11,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use super::error::StoreError;
 use super::seal_probe::{column_exists, table_exists, SealedProbe};
 use super::store::Store;
+use super::vault_versions::VaultVersionRow;
 
 use crate::backend::vault::seal;
 
@@ -600,8 +601,9 @@ impl Store {
     }
 
     /// Inserts and updates many entries in one transaction: all of them or none.
-    /// An update replaces the row's kind, label, fields, tags and sealed parts.
-    pub fn vault_write_many(&self, inserts: &[VaultRow], updates: &[VaultRow]) -> Result<(), StoreError> {
+    /// An update replaces the row's kind, label, fields, tags and sealed parts, and `kept` are the earlier values
+    /// the updates replace.
+    pub fn vault_write_many(&self, inserts: &[VaultRow], updates: &[VaultRow], kept: &[VaultVersionRow]) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
         for row in inserts {
@@ -618,6 +620,9 @@ impl Store {
             if n == 0 {
                 return Err(StoreError::NotFound);
             }
+        }
+        for version in kept {
+            super::vault_versions::keep(&tx, version)?;
         }
         tx.commit()?;
         Ok(())

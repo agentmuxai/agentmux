@@ -421,7 +421,7 @@ fn an_import_is_all_or_nothing() {
     // …and a write that does fail leaves nothing behind.
     let bad = [VaultRow { id: "dupe".into(), ..row.clone() }, VaultRow { id: "dupe".into(), ..row.clone() }];
     let before = s.vault_count().unwrap();
-    assert!(s.vault_write_many(&bad, &[]).is_err());
+    assert!(s.vault_write_many(&bad, &[], &[]).is_err());
     assert_eq!(s.vault_count().unwrap(), before, "the first of the two was rolled back");
 }
 
@@ -759,4 +759,66 @@ fn replacing_a_sign_in_the_browser_saved_keeps_its_profile() {
     let row = s.vault_get(&saved).unwrap().unwrap();
     let fields: BTreeMap<String, String> = serde_json::from_str(&row.fields).unwrap();
     assert_eq!(fields["profile"], "profile:work-1", "the sign-in stays in the profile it was saved for");
+}
+
+#[test]
+fn replace_keeps_what_the_file_lacks_and_an_earlier_value() {
+    let s = store();
+    let id = create(
+        &s,
+        NewEntry {
+            kind: "login".into(),
+            label: "Example".into(),
+            fields: fields(&[("site", "https://example.com"), ("username", "alex"), ("also_sites", "https://login.example.com")]),
+            tags: vec![no_card::PERSON_ONLY_TAG.into(), "mine".into()],
+            parts: parts(&[("password", "old-password-1"), ("totp", "JBSWY3DPEHPK3PXP")]),
+        },
+    )
+    .unwrap();
+    let also = fields_of(&s, &id)["also_sites"].clone();
+    let dir = tempfile::tempdir().unwrap();
+    let csv = write(&dir, "passwords.csv", "name,url,username,password,note\nExample,https://example.com/,alex,new-password-2,\n");
+    let preview = inspect(&s, &csv, None).unwrap();
+    assert_eq!(preview.duplicates, 1);
+    let done = commit(&s, &preview.token, Duplicates::Replace, PERSONAL_VAULT).unwrap();
+    assert_eq!((done.added, done.replaced), (0, 1));
+
+    let now = all_parts(&s, &id);
+    assert_eq!((now["password"].as_str(), now["totp"].as_str()), ("new-password-2", "JBSWY3DPEHPK3PXP"));
+    assert_eq!(fields_of(&s, &id)["also_sites"], also);
+    let row = s.vault_get(&id).unwrap().unwrap();
+    let tags: Vec<String> = serde_json::from_str(&row.tags).unwrap();
+    assert_eq!(tags, [no_card::PERSON_ONLY_TAG], "the Vault's own mark stays; the file's tags are the rest");
+    let versions = s.vault_versions(&id, row.created_at).unwrap();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(seal::open(&seal::test_key(), &id, &versions[0].sealed).unwrap().get("password"), Some("old-password-1"));
+
+    // The same file again changes no value, so it keeps no other earlier one.
+    let again = inspect(&s, &csv, None).unwrap();
+    commit(&s, &again.token, Duplicates::Replace, PERSONAL_VAULT).unwrap();
+    assert_eq!(s.vault_versions(&id, row.created_at).unwrap().len(), 1);
+}
+
+#[test]
+fn a_login_that_holds_only_a_code_key_survives_a_round_trip() {
+    let s = store();
+    let id = create(
+        &s,
+        NewEntry {
+            kind: "login".into(),
+            label: "Authenticator".into(),
+            fields: fields(&[("site", "https://example.com"), ("username", "alex")]),
+            tags: vec![],
+            parts: parts(&[("totp", "JBSWY3DPEHPK3PXP")]),
+        },
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("backup.vault");
+    export(&s, None, PASS, &path).unwrap();
+    wipe(&s);
+    let preview = inspect(&s, &path, Some(PASS)).unwrap();
+    assert_eq!((preview.total, preview.skipped.len()), (1, 0));
+    commit(&s, &preview.token, Duplicates::Skip, PERSONAL_VAULT).unwrap();
+    assert_eq!(all_parts(&s, &id), parts(&[("totp", "JBSWY3DPEHPK3PXP")]).0.clone());
 }
