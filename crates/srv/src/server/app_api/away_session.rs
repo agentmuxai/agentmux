@@ -28,8 +28,6 @@
 //! asked about every second and at every event: the setting, the pairing, the grant's expiry. Disconnect and turning the setting off
 //! end it at once (the feed's own cancel), whatever this loop is doing.
 
-#![allow(dead_code)] // the relay's stream carrier calls `run_session`; until it lands only the tests do
-
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -42,7 +40,7 @@ use crate::backend::viewer::away::AwayView;
 use crate::backend::viewer::away_computer::ComputerKey;
 use crate::backend::viewer::away_grant::{pinned_grant_keys, AwayGrant};
 use crate::backend::viewer::away_proof::{device_key_from_jwk, new_nonce, proof_message, thumbprints_match};
-use crate::backend::viewer::away_seal::{Channel, Ephemeral, Side};
+use crate::backend::viewer::away_seal::{Channel, Ephemeral, InOrder, Side};
 use crate::server::http_viewer::{agent_hidden, feed_stream, provider_of, AgentProbe, FeedSource, FeedTiming};
 use crate::server::AppState;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -56,6 +54,10 @@ const CHECK_EVERY: Duration = Duration::from_secs(1);
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 /// The longest message taken from a browser.
 const MAX_MESSAGE: usize = 16 * 1024;
+/// The most of the feed one message carries: what fits one of the carrier's frames once escaped and sealed.
+const MAX_EVENT: usize = 8 * 1024;
+/// How long a frame missing from the browser's is waited for.
+const GAP_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// The two ends of a session as this computer holds them.
 pub(crate) struct AwayLink {
@@ -107,13 +109,15 @@ pub(crate) struct SessionTiming {
     pub check: Duration,
     /// The longest one message waits to be taken by the carrier.
     pub send: Duration,
+    /// How long a frame missing from the browser's is waited for.
+    pub gap: Duration,
     /// The agent feed's own clocks (how often it looks for a line the agent has just written).
     pub feed: FeedTiming,
 }
 
 impl Default for SessionTiming {
     fn default() -> Self {
-        Self { step: STEP_TIMEOUT, check: CHECK_EVERY, send: SEND_TIMEOUT, feed: FeedTiming::default() }
+        Self { step: STEP_TIMEOUT, check: CHECK_EVERY, send: SEND_TIMEOUT, gap: GAP_TIMEOUT, feed: FeedTiming::default() }
     }
 }
 
@@ -180,6 +184,28 @@ fn open_frame(channel: &mut Channel, text: &str) -> Option<Inside> {
     let In::Sealed { c } = serde_json::from_str::<In>(text).ok()? else { return None };
     let plain = channel.open(&URL_SAFE_NO_PAD.decode(c).ok()?)?;
     serde_json::from_slice(&plain).ok()
+}
+
+/// The sealed frames now in order after this message, or `None` for one that ends the session.
+fn open_frames(channel: &mut Channel, inbox: &mut InOrder, text: &str) -> Option<Vec<Vec<u8>>> {
+    let In::Sealed { c } = serde_json::from_str::<In>(text).ok()? else { return None };
+    inbox.take(channel, &URL_SAFE_NO_PAD.decode(c).ok()?, std::time::Instant::now())
+}
+
+/// `text` in order, in pieces of at most `most` bytes (never splitting a character; `most` is at least 4).
+fn pieces(mut text: &str, most: usize) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let mut at = text.len().min(most);
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        let (head, tail) = text.split_at(at);
+        text = tail;
+        Some(head)
+    })
 }
 
 async fn refuse(link: &AwayLink, why: &str, wait: Duration) {
@@ -283,34 +309,41 @@ async fn watch(state: &AppState, mut link: AwayLink, held: &Held, timing: Sessio
         tokio::pin!(stream);
         let mut tick = tokio::time::interval(timing.check);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
+        let mut inbox = InOrder::default();
+        'view: loop {
             tokio::select! {
                 biased;
                 _ = view.token().cancelled() => break "ended",
                 _ = tick.tick() => {
-                    if !view_allowed(state, &view) {
+                    if !view_allowed(state, &view) || inbox.stuck(std::time::Instant::now(), timing.gap) {
                         break "ended";
                     }
                 }
-                sent = link.incoming.recv() => match sent.filter(|t| t.len() <= MAX_MESSAGE).and_then(|t| open_frame(&mut channel, &t)) {
-                    Some(Inside::Grant { grant }) => {
-                        if renew(state, &view, &grant, &held.keys, &held.who).is_err() {
-                            break "ended";
+                sent = link.incoming.recv() => {
+                    // A browser that has gone, a message in the clear or a frame that is not to be had ends it.
+                    let Some(frames) = sent.filter(|t| t.len() <= MAX_MESSAGE).and_then(|t| open_frames(&mut channel, &mut inbox, &t)) else {
+                        break "ended";
+                    };
+                    for frame in frames {
+                        match serde_json::from_slice::<Inside>(&frame) {
+                            Ok(Inside::Grant { grant }) => {
+                                if renew(state, &view, &grant, &held.keys, &held.who).is_err() {
+                                    break 'view "ended";
+                                }
+                            }
+                            // Anything else: a proof again, or goodbye.
+                            _ => break 'view "ended",
                         }
                     }
-                    // Anything else, a hello or a proof again, a message in the clear, a frame that does not open, or a browser that
-                    // has gone, ends it.
-                    _ => break "ended",
-                },
+                }
                 chunk = stream.next() => match chunk {
                     None => break "ended",
                     Some(Ok(bytes)) => {
-                        if !view_allowed(state, &view) {
-                            break "ended";
-                        }
                         let text = String::from_utf8_lossy(&bytes);
-                        if !say_while(&link, &mut channel, Said::Event { sse: &text }, &view, timing.send).await {
-                            break "ended";
+                        for piece in pieces(&text, MAX_EVENT) {
+                            if !view_allowed(state, &view) || !say_while(&link, &mut channel, Said::Event { sse: piece }, &view, timing.send).await {
+                                break 'view "ended";
+                            }
                         }
                     }
                     Some(Err(never)) => match never {},
@@ -385,6 +418,7 @@ mod tests {
             step: Duration::from_millis(1000),
             check: Duration::from_millis(40),
             send: Duration::from_millis(300),
+            gap: Duration::from_millis(500),
             // The feed looks for a new line every 100 ms here, not every 5 s, so a test hears it well inside its own wait.
             feed: FeedTiming { follow_poll: Duration::from_millis(100), ..FeedTiming::default() },
         }
@@ -920,6 +954,31 @@ mod tests {
             run.task.await.unwrap();
             assert_eq!(w.state.viewer.open_feeds(), 0, "{how}");
         }
+    }
+
+    #[tokio::test]
+    async fn two_frames_from_the_browser_that_arrive_swapped_do_not_end_the_view() {
+        let w = world();
+        let browser = Key::new();
+        let jkt = browser.thumbprint();
+        let renewal = |n: u32| serde_json::json!({ "t": "grant", "grant": w.cloud.grant(&w.pairing, SUB, &jti(n), &jkt, 120) });
+        let mut run = start(&w, quick());
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &jkt, 120);
+        assert_eq!(go(&w, &mut run, &browser, &browser, grant).await["t"], "ready");
+        let (first, second) = (run.seal_frame(renewal(2)), run.seal_frame(renewal(3)));
+        run.say_raw(second).await;
+        run.say_raw(first).await;
+        assert_eq!(run.quiet_for(1500).await, None, "the view goes on, past the time a gap is waited for");
+        assert_eq!(w.state.viewer.open_feeds(), 1);
+    }
+
+    #[test]
+    fn a_long_text_is_split_in_order_without_cutting_a_character() {
+        let text = "é".repeat(10) + "tail";
+        let split: Vec<&str> = pieces(&text, 7).collect();
+        assert!(split.iter().all(|p| p.len() <= 7 && !p.is_empty()), "{split:?}");
+        assert_eq!(split.concat(), text);
+        assert_eq!(pieces("", 7).count(), 0);
     }
 
     #[tokio::test]

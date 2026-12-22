@@ -4,6 +4,7 @@
 pub mod agent_credentials;
 pub mod assistant_wake;
 pub mod away_install;
+pub mod away_open;
 pub mod body_seal;
 pub mod cloud_installs;
 pub mod cloud_limits;
