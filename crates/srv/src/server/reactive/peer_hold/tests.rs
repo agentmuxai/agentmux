@@ -153,6 +153,12 @@ async fn a_sensitive_action_is_refused_and_never_held_for_a_machine_that_is_down
     assert!(!down_hold_may_follow(false, true), "a silent peer is never refused as not sent by the down branch");
     assert!(!down_hold_may_follow(true, false));
     assert!(!down_hold_may_follow(true, true));
+    // The hold for an agent defined here refuses a sensitive action (the person's words are not kept), so after a silent peer it is not
+    // tried for one; a plain message, and a send that no peer was silent on, are held as before.
+    assert!(!local_hold_may_follow(false, true, &silent), "a silent peer may have taken the action: it is not refused as unsent");
+    assert!(local_hold_may_follow(false, false, &silent), "no peer was silent");
+    assert!(local_hold_may_follow(false, true, &request("Pholdaction", "req-peer-plain").0), "a plain message is held for the agent here");
+    assert!(!local_hold_may_follow(true, false, &silent), "an inconclusive candidate");
     // A quote alone is held as words, as before.
     let (mut quoting, resp) = request("Pholdaction", "req-peer-action-2");
     quoting.terms = Some(Box::new(agentmux_common::message_terms::MessageTerms { quote_of: Some("1".into()), ..Default::default() }));

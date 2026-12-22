@@ -451,7 +451,7 @@ impl<'a> Tiers<'a> {
         if let Some(held) = self.hold_for_peer_cases(&mut *replay).await {
             return Some(held);
         }
-        if !self.candidate_seen
+        if peer_hold::local_hold_may_follow(self.candidate_seen, self.silent_peer, req)
             && route_for_absent(state, auth_via, req, resp).await == AbsentRoute::HoldHere
         {
             if let Some(held) = hold_for_absent_target(
@@ -485,7 +485,7 @@ impl<'a> Tiers<'a> {
         }
         // 5. No tier knew the target: hold it for the agent's return, when
         //    the durable jekt conditions hold.
-        if !self.candidate_seen {
+        if peer_hold::local_hold_may_follow(self.candidate_seen, self.silent_peer, req) {
             if let Some(held) = hold_for_absent_target(
                 state,
                 auth_via,

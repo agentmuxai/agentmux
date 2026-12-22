@@ -71,6 +71,13 @@ pub(super) fn down_hold_may_follow(candidate_seen: bool, silent_peer: bool) -> b
     !candidate_seen && !silent_peer
 }
 
+/// Whether the hold for an agent defined here that is not running is tried. Not after a candidate that answered inconclusively, and not
+/// for a message that asks for a sensitive action once a LAN peer was sent it without answering: that hold would refuse it ("send it
+/// again", the person's words are not kept), though the peer may have taken it. The caller's own answer stands then.
+pub(super) fn local_hold_may_follow(candidate_seen: bool, silent_peer: bool, req: &InjectionRequest) -> bool {
+    !candidate_seen && !(silent_peer && crate::server::jekt_terms::refuse_hold_of_action(req).is_some())
+}
+
 /// Hold `req` for an agent of a LAN peer that is down. `None` leaves it to the relay and the other
 /// holds: the hold does not apply to this sender, the agent is not a known peer's, its machine is
 /// answering, it is defined here, or the relay has it.
