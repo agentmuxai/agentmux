@@ -702,7 +702,7 @@ pub mod file {
     use std::io::Write;
 
     /// An entry's file name, which is also the name a sealed entry is bound to (`secret_sealing`).
-    fn name_of(key: &str) -> String {
+    pub(super) fn name_of(key: &str) -> String {
         Sha256::digest(key.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
     }
 

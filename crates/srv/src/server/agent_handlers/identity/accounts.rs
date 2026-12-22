@@ -99,11 +99,26 @@ pub(super) fn upsert_identity_account(
         account.created_at = now;
     }
     account.updated_at = now;
+    keep_vault_place(mstore, &mut account)?;
     mstore
         .identity_upsert_with_mirror(identity_store, &account)
         .map_err(|e| format!("upsertidentityaccount: {e}"))?;
     broker.publish_event::<crate::backend::mps_events::IdentityAccountsChanged>(&(), vec![], 0);
     Ok(account)
+}
+
+/// A form opened before the account's key moved into the Vault still holds the old keychain place, and saving it must not
+/// point the account back at an item the move deleted. This save writes no key, so a keychain place arriving over a
+/// Vault one is always that. A path that stores a new key in the keychain writes its row itself.
+fn keep_vault_place(mstore: &Store, account: &mut IdentityAccount) -> Result<(), String> {
+    if !matches!(account.secret_ref, SecretRef::Keychain { .. }) {
+        return Ok(());
+    }
+    let stored = mstore.identity_get(&account.id).map_err(|e| format!("upsertidentityaccount: {e}"))?;
+    if let Some(place @ SecretRef::Vault { .. }) = stored.map(|a| a.secret_ref) {
+        account.secret_ref = place;
+    }
+    Ok(())
 }
 
 /// What the optional live probe learned about a key.
@@ -317,6 +332,23 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         store.apply_identity_schema_for_tests().unwrap();
         Arc::new(store)
+    }
+
+    #[test]
+    fn a_form_opened_before_the_key_moved_into_the_vault_does_not_point_the_account_back() {
+        let (primary, mirror) = (vault(), vault());
+        let mut row = account("acct-1", json!({}));
+        row.secret_ref = SecretRef::Vault { entry: "e1".into(), link_id: Some("link-1".into()) };
+        primary.identity_upsert_with_mirror(&mirror, &row).unwrap();
+        let mut stale = serde_json::to_value(&row).unwrap();
+        stale["secret_ref"] = json!({ "backend": "keychain", "service": "agentmux", "account": "acct:acct-1" });
+        stale["name"] = json!("renamed");
+        upsert_identity_account(&primary, &mirror, &Broker::new(), stale).unwrap();
+        for store in [&primary, &mirror] {
+            let saved = store.identity_get("acct-1").unwrap().unwrap();
+            assert_eq!(saved.name, "renamed");
+            assert_eq!(saved.secret_ref, row.secret_ref);
+        }
     }
 
     #[tokio::test]
