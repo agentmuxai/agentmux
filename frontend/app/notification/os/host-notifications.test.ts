@@ -117,6 +117,12 @@ describe("notifications in AgentMux Web", () => {
         expect(FakeNotification.requestPermission).not.toHaveBeenCalled();
     });
 
+    it("says a page over plain http can't: the browser answers \"denied\" there whatever the person allows", () => {
+        FakeNotification.permission = "denied";
+        vi.stubGlobal("isSecureContext", false);
+        expect(buildWebApi().systemNotifications!.state()).toBe("unsupported");
+    });
+
     it("says a phone's browser can't: it shows them only from a service worker, which this page has none of", () => {
         vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile");
         expect(buildWebApi().systemNotifications!.state()).toBe("unsupported");

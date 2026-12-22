@@ -261,11 +261,13 @@ function linkAndClipboardApi() {
 
 /**
  * Notifications through the browser: srv decides what is worth one, the desktop's launcher shows them, and here the
- * tab does. A phone's browser shows them only from a service worker, which this page has none of.
+ * tab does. A phone's browser shows them only from a service worker, which this page has none of; and a page that is
+ * not a secure context (plain http) is answered "denied", which no setting of the person's changes.
  */
 function systemNotificationsApi(): SystemNotificationsHostApi {
     const shown = new Map<string, Notification>();
-    const able = () => typeof Notification === "function" && !/Android|iPhone|iPad/i.test(navigator.userAgent);
+    const able = () =>
+        typeof Notification === "function" && window.isSecureContext !== false && !/Android|iPhone|iPad/i.test(navigator.userAgent);
     const state = (): SystemNotificationsState => (able() ? Notification.permission : "unsupported");
     return {
         state,
