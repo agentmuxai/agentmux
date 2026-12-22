@@ -313,6 +313,28 @@ function watchEnvWrite(write: unknown, seq: { current: number }, writeId: number
     );
 }
 
+function withoutDraft(drafts: Record<string, string>, key: string): Record<string, string> {
+    if (!(key in drafts)) return drafts;
+    const next = { ...drafts };
+    delete next[key];
+    return next;
+}
+
+/** Match a server map against writes still in flight; an older echo drops only itself and older maps. */
+function syncEnvServer(
+    server: Record<string, string>,
+    mine: Record<string, string>[],
+    lastServer: Record<string, string>,
+): { mine: Record<string, string>[]; lastServer: Record<string, string>; forget: boolean } {
+    for (let i = mine.length - 1; i >= 0; i--) {
+        if (!sameEnvMap(mine[i], server)) continue;
+        const latest = i === mine.length - 1;
+        return { mine: latest ? [] : mine.slice(i + 1), lastServer: { ...server }, forget: latest };
+    }
+    if (sameEnvMap(lastServer, server)) return { mine, lastServer, forget: false };
+    return { mine: [], lastServer: { ...server }, forget: true };
+}
+
 export function KeyValueEditor(p: {
     value: Record<string, string>;
     onChange: (v: Record<string, string>) => void | Promise<unknown>;
@@ -322,16 +344,21 @@ export function KeyValueEditor(p: {
     const [newKey, setNewKey] = createSignal("");
     const [newVal, setNewVal] = createSignal("");
     const seq = { current: 0 };
+    let mine: Record<string, string>[] = [];
     let lastServer: Record<string, string> = { ...(p.value ?? {}) };
+    const forget = () => {
+        mine = [];
+        setSent(null);
+    };
 
     createEffect(
         on(
             () => p.value,
             (nextValue) => {
-                const server = nextValue ?? {};
-                if (sameEnvMap(lastServer, server)) return;
-                lastServer = { ...server };
-                setSent(null);
+                const synced = syncEnvServer(nextValue ?? {}, mine, lastServer);
+                mine = synced.mine;
+                lastServer = synced.lastServer;
+                if (synced.forget) forget();
             },
             { defer: true },
         ),
@@ -339,17 +366,12 @@ export function KeyValueEditor(p: {
 
     const base = () => sent() ?? p.value ?? {};
     const keys = () => Object.keys(base());
-    const clearDraft = (key: string) =>
-        setDrafts((prev) => {
-            if (!(key in prev)) return prev;
-            const next = { ...prev };
-            delete next[key];
-            return next;
-        });
+    const clearDraft = (key: string) => setDrafts((prev) => withoutDraft(prev, key));
     const send = (next: Record<string, string>) => {
+        mine.push(next);
         setSent(next);
         const writeId = ++seq.current;
-        watchEnvWrite(p.onChange(next), seq, writeId, () => setSent(null));
+        watchEnvWrite(p.onChange(next), seq, writeId, forget);
     };
     const finishEdit = (key: string, val: string) => {
         clearDraft(key);

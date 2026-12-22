@@ -349,4 +349,49 @@ describe("KeyValueEditor", () => {
         await flushPromises();
         expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("old");
     });
+
+    it("keeps a newer edit when an older write's broadcast arrives, and ignores the second echo", () => {
+        const first = deferred<boolean>();
+        const second = deferred<boolean>();
+        const onChange = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+        const [value, setValue] = createSignal<Record<string, string>>({ FOO: "old", BAR: "x" });
+        const { getByLabelText, getByRole, queryByLabelText } = render(() => (
+            <KeyValueEditor value={value()} onChange={onChange} />
+        ));
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "one" } });
+        fireEvent.blur(foo);
+        fireEvent.click(getByRole("button", { name: "Remove BAR" }));
+        expect(queryByLabelText("Value of BAR")).toBeNull();
+
+        setValue({ FOO: "one", BAR: "x" });
+        expect(queryByLabelText("Value of BAR")).toBeNull();
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("one");
+
+        const fooAgain = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(fooAgain, { target: { value: "three" } });
+        fireEvent.blur(fooAgain);
+        expect(onChange).toHaveBeenLastCalledWith({ FOO: "three" });
+        setValue({ FOO: "one" });
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("three");
+        expect(queryByLabelText("Value of BAR")).toBeNull();
+    });
+
+    it("shows a value from elsewhere that matches neither pending write", () => {
+        const first = deferred<boolean>();
+        const second = deferred<boolean>();
+        const onChange = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+        const [value, setValue] = createSignal<Record<string, string>>({ FOO: "old", BAR: "x" });
+        const { getByLabelText, getByRole } = render(() => (
+            <KeyValueEditor value={value()} onChange={onChange} />
+        ));
+        const foo = getByLabelText("Value of FOO") as HTMLInputElement;
+        fireEvent.input(foo, { target: { value: "one" } });
+        fireEvent.blur(foo);
+        fireEvent.click(getByRole("button", { name: "Remove BAR" }));
+
+        setValue({ FOO: "elsewhere", BAR: "y" });
+        expect((getByLabelText("Value of FOO") as HTMLInputElement).value).toBe("elsewhere");
+        expect((getByLabelText("Value of BAR") as HTMLInputElement).value).toBe("y");
+    });
 });
