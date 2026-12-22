@@ -1390,7 +1390,7 @@
         "debug:attach:enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Let agents attach, read-only, to this AgentMux with the Debug tool and read its timings, re-run counts, stalls and process load while you work (numbers only; a chip in the status bar shows each attach and ends it). Turn it off to refuse every attach and end the ones running. On by default.",
+          "description": "Let agents attach, read-only, to this AgentMux with the Debug tool and read its timings, re-run counts, stalls and process load while you work (numbers only; a chip in the status bar shows each attach and ends it). Turn it off to refuse every attach and end the ones running; once off, only you can turn it on again. On by default.",
           "x-section": "Agents"
         },
         "debug:attach:blocked": {
@@ -1399,7 +1399,7 @@
             "type": "string"
           },
           "default": [],
-          "description": "Agents that may not attach with the Debug tool, by id; the rest may, while debug:attach:enabled is on. An attach this agent holds ends at once. Empty: none.",
+          "description": "Agents that may not attach with the Debug tool, by id; the rest may, while debug:attach:enabled is on. An attach this agent holds ends at once. Only you can change this list. Empty: none.",
           "x-section": "Agents"
         },
         "dreams:lessons": {
