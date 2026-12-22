@@ -264,3 +264,71 @@ async fn undoing_a_limits_only_change_leaves_a_stage_edit_made_after_it() {
     let doing = rec.record["stages"].as_array().unwrap().iter().find(|s| s["id"] == "doing").unwrap().clone();
     assert!(doing["wip"].is_null(), "the limit is back to what it was");
 }
+
+/** A patch that replaces the stage set wholesale (four stages covering every source). */
+fn four_stage_patch() -> Value {
+    json!({ "stages": [
+        { "id": "todo", "name": "To do", "colour": "muted", "takes": ["backlog", "research", "specd"] },
+        { "id": "needs", "name": "Needs a person", "colour": "attention", "takes": ["needs"] },
+        { "id": "doing", "name": "Doing", "colour": "active", "takes": ["progress", "review"] },
+        { "id": "done", "name": "Done", "colour": "done", "takes": ["merged", "released"] }
+    ] })
+}
+
+/** Rename the board's first column through the board's own edit path, as the person does in the pane. */
+fn rename_first_column(state: &AppState, slug: &str, name: &str) {
+    let b = board(state, slug);
+    let mut set = stages::parse_stored(&b.stages).unwrap();
+    set.stages[0].name = name.to_string();
+    let edit = crate::backend::storage::work_boards::BoardEdit { stages: Some(serde_json::to_value(&set).unwrap()), stages_rev: Some(b.stages_rev), ..Default::default() };
+    state.work_store.work_board_edit(&b.id, &edit, now_ms()).unwrap();
+}
+
+#[tokio::test]
+async fn undoing_a_stage_changing_change_refuses_when_the_columns_moved_since() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, _) = make(&state, &tess, "blank", "Plain");
+    let changed = change(&state, &tess, patch(&slug, four_stage_patch())).unwrap()["change_set"].as_str().unwrap().to_string();
+
+    rename_first_column(&state, &slug, "Edited");
+
+    let err = undo(&state, &tess, undo_req(&slug, &changed)).unwrap_err();
+    assert!(err.message.contains("columns changed since"), "{err:?}");
+    assert!(err.reasons.iter().any(|r| r.contains("todo") && r.contains("Edited")), "the difference is named: {:?}", err.reasons);
+    // Nothing was overwritten: the person's edit is still on the board.
+    let after = stages::parse_stored(&board(&state, &slug).stages).unwrap();
+    assert_eq!(after.stages.len(), 4);
+    assert_eq!(after.stages[0].name, "Edited");
+}
+
+#[tokio::test]
+async fn undoing_a_stage_changing_change_still_works_while_the_columns_stand() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, _) = make(&state, &tess, "blank", "Plain");
+    let before_set = stages::parse_stored(&board(&state, &slug).stages).unwrap();
+    let changed = change(&state, &tess, patch(&slug, four_stage_patch())).unwrap()["change_set"].as_str().unwrap().to_string();
+    assert_eq!(stages::parse_stored(&board(&state, &slug).stages).unwrap().stages.len(), 4);
+
+    undo(&state, &tess, undo_req(&slug, &changed)).unwrap_or_else(|e| panic!("{}", e.text()));
+    assert_eq!(stages::parse_stored(&board(&state, &slug).stages).unwrap(), before_set, "the set the change replaced is back");
+}
+
+#[tokio::test]
+async fn a_change_set_from_before_stages_were_kept_still_says_what_it_wrote() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, _) = make(&state, &tess, "blank", "Plain");
+    let b = board(&state, &slug);
+    let changed = change(&state, &tess, patch(&slug, four_stage_patch())).unwrap()["change_set"].as_str().unwrap().to_string();
+    let stored = state.work_store.factory_change_get(&b.id, &changed).unwrap().unwrap();
+    let current = stages::parse_stored(&board(&state, &slug).stages).unwrap();
+
+    // As recorded now, and as a change set recorded without stages_written would replay it.
+    let prev_record = stored.previous["record"].clone();
+    assert_eq!(super::written_stages(&stored, &prev_record).unwrap(), current);
+    let mut legacy = stored.clone();
+    legacy.previous.as_object_mut().unwrap().remove("stages_written");
+    assert_eq!(super::written_stages(&legacy, &prev_record).unwrap(), current);
+}
