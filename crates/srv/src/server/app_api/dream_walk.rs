@@ -239,7 +239,7 @@ fn capped(state: &AppState, cfg: &RunnerConfig, agent_id: &str, now_ms: i64) -> 
     let spent = |agent: Option<&str>| -> f64 {
         let filter = RunFilter { agent_id: agent, runner: Some(&cfg.id), outcome: None, since_ms: Some(now_ms - DAY_MS) };
         match state.id_store.dream_runs_list(&filter, 2000) {
-            Ok(rows) => rows.iter().filter(|r| r.cost_known).map(|r| r.cost_usd).sum(),
+            Ok(rows) => rows.iter().map(rec::counted_usd).sum(),
             Err(e) => {
                 tracing::warn!("dream walk: spend of {}: {e}", cfg.id);
                 0.0
