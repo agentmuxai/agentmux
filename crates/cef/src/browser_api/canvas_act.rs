@@ -16,9 +16,10 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::act::{describe_markup, fail, page_now, page_url, ActData, ActReq};
+use super::act::{describe_markup, fail, isolated_context, page_now, page_url, resolve, ActData, ActReq};
 use super::canvas_clip;
 use super::cdp::CdpSession;
+use super::click_delivery::{self, Delivery};
 use super::nav_settle::NavWatch;
 use super::ref_tables::RefTable;
 use super::types::{ApiResponse, ScreenshotReq};
@@ -280,22 +281,35 @@ const NOT_IN_VIEW: &str = "that point of the canvas is outside the visible part 
 /// gave up to it back a moment later: a point that is not in view is looked for again this often, this far apart.
 const SETTLE_TRIES: u32 = 10;
 const SETTLE_PAUSE: Duration = Duration::from_millis(200);
+/// How often the points are taken again when the page changes size under them.
+const RESIZE_TRIES: u32 = 3;
 
-/// The click or the drag, the canvas scrolled into view and the points taken from where it is now.
-async fn make(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<(), String> {
-    let mut tries = 0;
-    let at = loop {
-        match placed(cdp, backend, name, g, drawn).await {
-            Err(e) if e == NOT_IN_VIEW && tries < SETTLE_TRIES => {
-                tries += 1;
+/// The points of `g` in the viewport once the page has its size back after the card, each still reaching the canvas.
+async fn aimed(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<(f64, f64)>, String> {
+    let (mut hidden, mut resized) = (0, 0);
+    loop {
+        click_delivery::settle(cdp).await;
+        let before = click_delivery::page_size(cdp).await;
+        let at = match placed(cdp, backend, name, g, drawn).await {
+            Err(e) if e == NOT_IN_VIEW && hidden < SETTLE_TRIES => {
+                hidden += 1;
                 tokio::time::sleep(SETTLE_PAUSE).await;
+                continue;
             }
-            done => break done?,
+            done => done?,
+        };
+        for v in &at {
+            reaches_canvas(cdp, backend, *v).await?;
         }
-    };
-    for v in &at {
-        reaches_canvas(cdp, backend, *v).await?;
+        if resized >= RESIZE_TRIES || click_delivery::page_size(cdp).await == before {
+            return Ok(at);
+        }
+        resized += 1;
     }
+}
+
+/// The mouse events of `g` at the viewport points `at`.
+async fn send(cdp: &mut CdpSession, g: Gesture, at: &[(f64, f64)]) -> Result<(), String> {
     match g {
         Gesture::Click(_) => {
             mouse(cdp, "mouseMoved", at[0], false).await?;
@@ -303,6 +317,24 @@ async fn make(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn:
             mouse(cdp, "mouseReleased", at[0], false).await
         }
         Gesture::Drag(..) => drag(cdp, at[0], at[1]).await,
+    }
+}
+
+/// The click or the drag, the canvas scrolled into view and the points taken from where it is now. It counts only if the
+/// canvas takes it, and one that would start elsewhere is held back.
+async fn make(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<(), String> {
+    let ctx = isolated_context(cdp, None).await?;
+    let canvas = resolve(cdp, backend, ctx, name).await?;
+    let at = aimed(cdp, backend, name, g, drawn).await?;
+    let watching = click_delivery::begin(cdp, &canvas, true).await?;
+    if let Err(e) = send(cdp, g, &at).await {
+        click_delivery::stop(cdp, &canvas).await;
+        return Err(e);
+    }
+    match click_delivery::delivered(cdp, &canvas, watching).await {
+        Delivery::Reached => Ok(()),
+        Delivery::Elsewhere { hit, held } => Err(click_delivery::elsewhere(&hit, held)),
+        Delivery::Nothing => Err(click_delivery::NOT_DELIVERED.to_string()),
     }
 }
 

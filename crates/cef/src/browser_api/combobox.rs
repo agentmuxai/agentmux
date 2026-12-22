@@ -137,7 +137,7 @@ pub(super) async fn select(
         if let Some(ask) = approval.ask_for(cdp, obj, facts).await? {
             return Ok(json!({ "needs_approval": ask }));
         }
-        click_element(cdp, root, frame, obj).await?;
+        click_element(cdp, root, frame, obj, approval.approved()).await?;
         for _ in 0..6 {
             if expanded(cdp, obj).await {
                 break;
@@ -198,7 +198,7 @@ async fn click_option(
     if let Some(ask) = approval.ask_for(cdp, option, facts).await? {
         return Ok(json!({ "needs_approval": ask }));
     }
-    click_element(cdp, root, frame, option).await?;
+    click_element(cdp, root, frame, option, approval.approved()).await?;
     tokio::time::sleep(Duration::from_millis(150)).await;
     call_on(cdp, obj, COMBO_READ, vec![]).await
 }

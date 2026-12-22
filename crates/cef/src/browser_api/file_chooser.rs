@@ -218,7 +218,7 @@ async fn choose(
     req: &SetFilesReq,
 ) -> Result<Value, String> {
     let frame_session = frame.and_then(|f| f.session.as_deref());
-    click_element(cdp, root, frame, obj).await?;
+    click_element(cdp, root, frame, obj, false).await?;
     let event = loop {
         match tokio::time::timeout(CHOOSER_WAIT, opened.recv()).await {
             Ok(Some(e)) if chooser_event_is_ours(&e, frame_session) => break e,

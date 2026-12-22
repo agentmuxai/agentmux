@@ -34,6 +34,11 @@ impl<'a> Approval<'a> {
         }
     }
 
+    /// Whether this request carries the person's yes.
+    pub(super) fn approved(&self) -> bool {
+        self.approved
+    }
+
     /// For an action that may make more than one click. `None`: `obj` may be clicked, because it commits nothing or
     /// the person's yes was for exactly this click. `Some`: what the person is asked, with nothing clicked. A yes
     /// answers one question, so a second one that needs it is refused and left to `click`.
@@ -103,7 +108,7 @@ pub(super) async fn check(
     if let ClickCheck::Ask(ask) = check_click(cdp, obj, facts, &in_a_frame, &own_url, now, approved_as, approved).await? {
         return Ok(Checked::Answer(json!({ "needs_approval": ask })));
     }
-    click_element(cdp, root, frame, obj).await?;
+    click_element(cdp, root, frame, obj, approved).await?;
     let after = super::filled::mark_then_read(cdp, obj).await?;
     if after.get("checked").and_then(|v| v.as_bool()) != Some(want) {
         return Err(format!(

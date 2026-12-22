@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 
 use super::cdp::CdpSession;
 use super::choice_facts::{add_option_owners, describe_scope};
+pub(super) use super::click_delivery::click_element;
 use super::click_gate::{self, Approval, Checked};
-use super::click_delivery;
 use super::combobox;
 pub(super) use super::hidden_choices::hidden_choices;
 use super::dates;
@@ -144,7 +144,7 @@ pub(super) async fn page_now(cdp: &mut CdpSession, before: &str) -> Option<Value
 
 /// Scroll into view and report where to click, in viewport coordinates, or why a click can't land
 /// (`scripts/click_point.js`).
-const CLICK_POINT: &str = include_str!("scripts/click_point.js");
+pub(super) const CLICK_POINT: &str = include_str!("scripts/click_point.js");
 
 /// Focus and select the current contents, so inserted text replaces them.
 pub(super) const PREPARE_FILL: &str = r#"function () {
@@ -478,20 +478,6 @@ pub(super) async fn page_url(cdp: &mut CdpSession) -> String {
         .unwrap_or_default()
 }
 
-async fn click_at(cdp: &mut CdpSession, x: f64, y: f64) -> Result<(), String> {
-    let (x, y) = super::zoom::scale_point(cdp.label(), x, y);
-    for event_type in ["mouseMoved", "mousePressed", "mouseReleased"] {
-        let (button, buttons) = if event_type == "mouseMoved" { ("none", 0) } else { ("left", 1) };
-        call(
-            cdp,
-            "Input.dispatchMouseEvent",
-            json!({ "type": event_type, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": 1 }),
-        )
-        .await?;
-    }
-    Ok(())
-}
-
 /// What a click on an element may do: be made, or wait for the person to approve it.
 pub(super) enum ClickCheck {
     Click,
@@ -583,54 +569,8 @@ pub(super) async fn check_click(
     Ok(ClickCheck::Click)
 }
 
-/// Click an element. `cdp` reaches its frame; `root` is the page's session, which the mouse events go through.
-pub(super) async fn click_element(
-    cdp: &mut CdpSession,
-    root: &mut CdpSession,
-    frame: Option<&FrameRef>,
-    object_id: &str,
-) -> Result<(), String> {
-    let watching = click_delivery::begin(cdp, object_id).await?;
-    let p = match call_on(cdp, object_id, CLICK_POINT, vec![]).await {
-        Ok(p) => p,
-        Err(e) => return Err(explain_unclickable(cdp, object_id, e).await),
-    };
-    let x = p.get("x").and_then(|v| v.as_f64()).ok_or("no click point")?;
-    let y = p.get("y").and_then(|v| v.as_f64()).ok_or("no click point")?;
-    let (mut px, mut py) = (x, y);
-    if let Some(f) = frame {
-        // Scrolling the element into view moves the frames around it too (a beat later for another process's frame).
-        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
-        let (ox, oy) = frames::frame_offset(root, f).await?;
-        px += ox;
-        py += oy;
-    }
-    click_at(root, px, py).await?;
-    if click_delivery::delivered(cdp, object_id, watching).await {
-        return Ok(());
-    }
-    // Not received: in a frame of its own process, send once more through that frame's own session
-    // (the watch proved nothing arrived, so this cannot double-click), re-measuring and re-hit-testing
-    // the point first: the wait gave the page time to move or cover the element.
-    if let Some(f) = frame.filter(|f| f.session.is_some()) {
-        let retry = match call_on(cdp, object_id, CLICK_POINT, vec![]).await {
-            Ok(p) => p.get("x").and_then(Value::as_f64).zip(p.get("y").and_then(Value::as_f64)),
-            Err(_) => None,
-        };
-        if let Some((rx, ry)) = retry {
-            let watching = click_delivery::begin(cdp, object_id).await?;
-            click_at(cdp, rx, ry).await?;
-            if click_delivery::delivered(cdp, object_id, watching).await {
-                return Ok(());
-            }
-            return Err(click_delivery::frame_not_delivered(&f.origin));
-        }
-    }
-    Err(click_delivery::NOT_DELIVERED.to_string())
-}
-
 /// An element that can't be clicked, as the agent should read it (§3.4 of the form-filling plan).
-async fn explain_unclickable(cdp: &mut CdpSession, object_id: &str, error: String) -> String {
+pub(super) async fn explain_unclickable(cdp: &mut CdpSession, object_id: &str, error: String) -> String {
     let attached = call_on(cdp, object_id, "function () { return { v: this.isConnected }; }", vec![])
         .await
         .ok()
@@ -986,7 +926,7 @@ async fn act(
                 ClickCheck::Click => {}
                 ClickCheck::Ask(ask) => return Ok(json!({ "needs_approval": ask })),
             }
-            click_element(cdp, root, frame, &obj).await?;
+            click_element(cdp, root, frame, &obj, req.approved).await?;
             Ok(call_on(cdp, &obj, READ_BACK, vec![]).await.unwrap_or(Value::Null))
         }
         // A secret field falls through to the plain fill, which refuses it.
