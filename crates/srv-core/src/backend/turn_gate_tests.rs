@@ -138,7 +138,7 @@ fn a_mark_is_still_there_after_an_upgrade() {
     rusqlite::Connection::open(old_data.join("db").join("objects.db")).unwrap().execute_batch("CREATE TABLE t (v TEXT)").unwrap();
     let mut before = Marks::default();
     before.open(old_data.join("turn_gate_marks.json"));
-    before.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5, root: String::new() }).unwrap().write();
+    before.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5, root: String::new(), earlier: Vec::new() }).unwrap().write();
 
     let new_data = versions.join("0.59.27").join("data");
     assert!(crate::migrations::carry_forward::from_previous_version(&new_data.join("db"), "0.59.27").is_some());

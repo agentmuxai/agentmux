@@ -578,7 +578,7 @@ fn an_agent_made_again_under_a_deleted_agents_name_is_in_none_of_its_conversatio
     agent_row(&s, "bo");
 
     assert!(s.chat_member_conversations(&agent("bo")).unwrap().is_empty());
-    assert!(s.chat_read(&dm, &agent("bo"), None, None).is_err(), "nor the old history");
+    assert!(s.chat_read(&dm, &agent("bo"), None, None, None).is_err(), "nor the old history");
     assert!(s.chat_member_conversations(&agent("cy")).unwrap().contains(&room), "the others stay");
     assert!(s.chat_member_conversations(&me).unwrap().contains(&dm), "and the person keeps what was said");
 }
