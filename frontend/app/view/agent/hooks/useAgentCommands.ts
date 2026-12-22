@@ -1379,7 +1379,8 @@ function stopAgent(opts: UseAgentCommandsOptions): boolean {
 }
 
 function stopRetrying(opts: UseAgentCommandsOptions): void {
-    if (workingFromPhase(paneSnapshot(opts.blockId)?.turnPhase ?? { kind: "Idle" })) return stopAgent(opts);
+    // A working turn is stopped as Stop does it.
+    if (stopAgent(opts)) return;
     // No turn to show as "Stopping…": srv only drops the retry it is waiting on.
     RpcApi.ControllerInputCommand(TabRpcClient, { blockid: opts.blockId, signame: "SIGINT" }).catch((err) => {
         opts.log("warn", `stop failed: ${err?.message ?? String(err)}`, "warn");
