@@ -72,7 +72,7 @@ async fn upsert_memory_records_who_wrote_it() {
 async fn delete_memory_reports_whether_a_row_went() {
     let state = test_state();
     let saved = upsert_memory(&state, &user_ctx(), upsert_req(serde_json::json!({ "id": "", "name": "Doomed" }))).unwrap();
-    let del = |id: &str| delete_memory(&state, serde_json::from_value(serde_json::json!({ "id": id })).unwrap()).unwrap().deleted;
+    let del = |id: &str| delete_memory(&state, &user_ctx(), serde_json::from_value(serde_json::json!({ "id": id })).unwrap()).unwrap().deleted;
     assert!(del(&saved.id));
     assert!(state.id_store.bundle_get(&saved.id).unwrap().is_none());
     assert!(!del(&saved.id));
@@ -86,7 +86,7 @@ async fn system_memory_save_answers_with_the_stored_row_and_ordinary_delete_refu
     let saved = upsert_system_memory(&state, &user_ctx(), upsert_req(serde_json::json!({ "id": "sys-direct", "name": "Sys" }))).unwrap();
     assert!(saved.is_system, "the stored row is system-tier, whatever the request carried");
 
-    let err = delete_memory(&state, serde_json::from_value(serde_json::json!({ "id": "sys-direct" })).unwrap()).unwrap_err();
+    let err = delete_memory(&state, &user_ctx(), serde_json::from_value(serde_json::json!({ "id": "sys-direct" })).unwrap()).unwrap_err();
     assert_eq!(err, "deletememory: cannot delete a system Global Memory entry via the generic delete path; use bundle_delete_system");
     assert!(state.id_store.bundle_get("sys-direct").unwrap().is_some(), "the refused delete removed nothing");
     let system = delete_system_memory(&state, serde_json::from_value(serde_json::json!({ "id": "sys-direct" })).unwrap()).unwrap();
