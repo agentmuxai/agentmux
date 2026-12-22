@@ -532,6 +532,7 @@ impl ContainerManager {
             Some(status) => match self.container_drift(container_name, image, spec).await {
                 Some(reason) => {
                     tracing::info!(container = container_name, reason, "container spec drift detected — recreating");
+                    observe(StartEvent::Rebuilding);
                     let _ = self.stop(container_name, 10).await;
                     self.remove(container_name, true).await?;
                     self.restage_login(container_name, spec).await;

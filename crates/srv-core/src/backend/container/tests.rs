@@ -723,6 +723,35 @@ fn the_tools_folder_is_a_read_only_mount_and_drift_only_where_the_host_sets_it()
     assert!(ContainerManager::mounts_match(&made_for(&without), "agentmux-a-1", &without), "a host that shares no AWS rebuilds nothing");
 }
 
+/// Losing GitHub must not rebuild a container, which would lose what was installed in it; a container that lacks the
+/// hooks is still rebuilt once the host asks for them. git is set up for a container (`apply_container_git`) only when
+/// the same answer asks for the mount, so every container given that setup has the push scan.
+#[test]
+fn the_git_hooks_are_drift_only_where_the_host_asks_for_them() {
+    use crate::identity::github_tokens::{apply_container_git, CONTAINER_HOOKS_DIR};
+    use bollard::models::{ContainerInspectResponse, MountPoint};
+    let spec_of = |hooks: Option<&str>| ContainerMountSpec { workspace_host_dir: Some("/work/a".into()), github_hooks_host_dir: hooks.map(Into::into), ..Default::default() };
+    let (with, without, moved) = (spec_of(Some("/root/github-hooks")), spec_of(None), spec_of(Some("/elsewhere/github-hooks")));
+    let made_for = |spec: &ContainerMountSpec| ContainerInspectResponse {
+        mounts: Some(
+            ContainerManager::desired_owned_mounts("agentmux-a-1", spec)
+                .into_iter()
+                .map(|(target, source)| MountPoint { destination: Some(target), source: Some(source), ..Default::default() })
+                .collect(),
+        ),
+        ..Default::default()
+    };
+    let matches = |made: &ContainerMountSpec, asked: &ContainerMountSpec| ContainerManager::mounts_match(&made_for(made), "agentmux-a-1", asked);
+    assert!(matches(&with, &without), "no longer asked for: the container stays, hooks and all");
+    assert!(!matches(&without, &with), "the scan is not mounted yet");
+    assert!(!matches(&with, &moved), "the hooks come from somewhere else now");
+
+    let mut env = std::collections::HashMap::new();
+    apply_container_git(&mut env);
+    assert!(env.values().any(|v| v == CONTAINER_HOOKS_DIR), "git is pointed at the mounted hooks: {env:?}");
+    assert!(agent_home_mounts("agentmux-a-1", &with).iter().any(|m| m.target.as_deref() == Some(CONTAINER_HOOKS_DIR) && m.read_only == Some(true)));
+}
+
 // ── An agent's container drops NET_RAW; a key account's token ends with the container ──
 
 fn unreachable_daemon() -> ContainerManager {

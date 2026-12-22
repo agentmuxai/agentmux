@@ -21,10 +21,14 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+use crate::backend::container::StartEvent;
 
 pub const INSTALL_SUBTYPE: &str = "agentmux_cli_install";
 /// Subtype of the frames that say how a container agent's container is coming up.
@@ -163,6 +167,43 @@ pub fn container_start_frame(
         frame["error"] = json!(e);
     }
     frame
+}
+
+/// One start-up's `agentmux_container_start` row: the frames share a `start_id`, and once the container manager has
+/// said it is making the container again, every later frame says so (`rebuilt`).
+pub struct ContainerStartRow {
+    start_id: String,
+    provider: String,
+    began: Instant,
+    rebuilt: AtomicBool,
+}
+
+impl ContainerStartRow {
+    pub fn new(provider: &str) -> Self {
+        Self { start_id: uuid::Uuid::new_v4().to_string(), provider: provider.to_string(), began: Instant::now(), rebuilt: AtomicBool::new(false) }
+    }
+
+    /// The frame for `state`; a `ready` one says how long the start-up took.
+    pub fn frame(&self, state: ContainerStartState, percent: Option<u8>, image: &str, error: Option<&str>) -> Value {
+        let seconds = matches!(state, ContainerStartState::Ready).then(|| self.began.elapsed().as_secs_f64());
+        let mut frame = container_start_frame(&self.start_id, &self.provider, image, state, percent, seconds, error);
+        if self.rebuilt.load(Ordering::Relaxed) {
+            frame["rebuilt"] = json!(true);
+        }
+        frame
+    }
+
+    /// The frame for a step the container manager reports; `image` is the one being started.
+    pub fn on(&self, event: StartEvent<'_>, image: &str) -> Value {
+        match event {
+            StartEvent::Pulling { image, progress } => self.frame(ContainerStartState::Pulling, progress.map(|p| p.percent()), image, None),
+            StartEvent::Starting => self.frame(ContainerStartState::Starting, None, image, None),
+            StartEvent::Rebuilding => {
+                self.rebuilt.store(true, Ordering::Relaxed);
+                self.frame(ContainerStartState::Starting, None, image, None)
+            }
+        }
+    }
 }
 
 /// An `agentmux_agent_ready` frame: a container agent's container and CLI are up and nothing is on
@@ -428,6 +469,18 @@ mod tests {
     }
 
     /// The pane (`frontend/app/view/agent/cli-notice.ts`) reads these field names.
+    #[test]
+    fn a_start_up_that_rebuilds_the_container_says_so_on_every_later_frame() {
+        let row = ContainerStartRow::new("claude");
+        assert!(row.on(StartEvent::Starting, "img:1").get("rebuilt").is_none());
+        let first = row.on(StartEvent::Rebuilding, "img:1");
+        assert_eq!((first["rebuilt"].as_bool(), first["state"].as_str()), (Some(true), Some("starting")));
+        let ready = row.frame(ContainerStartState::Ready, None, "img:1", None);
+        assert_eq!(ready["rebuilt"], true);
+        assert_eq!(ready["start_id"], first["start_id"], "one row, updated in place");
+        assert!(ready["seconds"].is_number());
+    }
+
     #[test]
     fn a_container_start_frame_carries_what_the_pane_reads() {
         let f = container_start_frame("s1", "claude", "img:1", ContainerStartState::Pulling, Some(150), None, None);
