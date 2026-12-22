@@ -143,7 +143,13 @@ pub(super) fn open_panes(state: &AppState, def_id: &str) -> Vec<Block> {
 /// the host's says whether it can run, and a move to another account would leave its container without a sign-in: AgentMux
 /// never moves one by itself (failover, a lost login, a merge). A person's own switch still can.
 pub(super) fn runs_in_container(state: &AppState, def_id: &str) -> bool {
-    open_panes(state, def_id).iter().any(|b| crate::backend::container::container_of_meta(&b.meta).is_some())
+    let panes = open_panes(state, def_id);
+    if !panes.is_empty() {
+        return panes.iter().any(|b| crate::backend::container::container_of_meta(&b.meta).is_some());
+    }
+    // With no pane, the agent's definition says where it runs.
+    let defs = state.mstore.agent_def_list().unwrap_or_default();
+    defs.iter().any(|d| d.id == def_id && crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&d.agent_type).is_container())
 }
 
 fn set_pending(state: &AppState, blocks: &[Block], pending: Option<(&str, &str)>) {

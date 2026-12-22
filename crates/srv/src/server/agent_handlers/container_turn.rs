@@ -337,10 +337,16 @@ fn before_the_container_has_the_folder(dir: &str) {
     crate::backend::mcp_json_identity::strip_workspace_signing_keys(dir);
 }
 
-/// The containers whose CLI has answered that it is signed in to Claude, so a turn does not ask again.
-fn signed_in_containers() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
-    static SIGNED_IN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
-    SIGNED_IN.get_or_init(Default::default)
+/// The containers whose CLI has answered that it is signed in to Claude, so a turn does not ask again. Each is kept with the
+/// login folder it answered for: an agent moved to another account gets a container of the same name on another folder.
+fn signed_in_containers() -> std::sync::MutexGuard<'static, std::collections::HashSet<(String, String)>> {
+    static SIGNED_IN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<(String, String)>>> = std::sync::OnceLock::new();
+    SIGNED_IN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A container started anew is asked again.
+fn forget_signed_in(container: &str) {
+    signed_in_containers().retain(|(name, _)| name != container);
 }
 
 /// The container's own Claude login folder is there to be mounted. A mount that would expose the other accounts' logins is
@@ -511,11 +517,13 @@ impl ContainerStartup {
     /// read the login folder. A CLI that can't be asked, or an agent that needs no Claude login (a gateway route, a key, another
     /// harness), is let through.
     async fn require_sign_in(&self, report_failure: bool) -> Result<(), String> {
-        if self.login_optional || self.provider_id != "claude" || self.mount_spec.claude_config_host_dir.is_none() {
+        let Some(login) = self.mount_spec.claude_config_host_dir.clone() else { return Ok(()) };
+        if self.login_optional || self.provider_id != "claude" {
             return Ok(());
         }
+        let asked = (self.container_name.clone(), login);
         // Asked until it answers signed in: a sign-in is not lost between turns, and a turn that fails on a refused login says so itself.
-        if signed_in_containers().lock().unwrap_or_else(|e| e.into_inner()).contains(&self.container_name) {
+        if signed_in_containers().contains(&asked) {
             return Ok(());
         }
         use crate::backend::container::acp_channel::{DockerExec, ExecApi, ExecRequest, AGENT_USER};
@@ -526,7 +534,7 @@ impl ContainerStartup {
             Ok(run) if run.exit.is_some_and(|code| code != 0) => Err(self.fail(&ContainerError::NoLogin(own_login::sign_in_message()), report_failure)),
             Ok(run) => {
                 if run.exit == Some(0) {
-                    signed_in_containers().lock().unwrap_or_else(|e| e.into_inner()).insert(self.container_name.clone());
+                    signed_in_containers().insert(asked);
                 }
                 Ok(())
             }
@@ -539,6 +547,7 @@ impl ContainerStartup {
     async fn ensure_container(&self, image: &str, mount_spec: &ContainerMountSpec, observe: StartObserver<'_>) -> Result<(), ContainerError> {
         let started = self.cm.ensure_running_observed(&self.container_name, image, &self.volumes, &[], mount_spec, observe).await?;
         if started {
+            forget_signed_in(&self.container_name);
             crate::backend::background_task_exit::end_for_restarted_container(&self.mstore, &self.broker, &self.block_id);
         }
         self.cm.check_image_tools(&self.container_name, image).await
@@ -600,6 +609,15 @@ impl ContainerStartup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_in_answered_for_one_login_folder_says_nothing_of_another_or_of_a_container_started_anew() {
+        let name = format!("signed-in-test-{}", uuid::Uuid::new_v4());
+        signed_in_containers().insert((name.clone(), "/logins/a".to_string()));
+        assert!(!signed_in_containers().contains(&(name.clone(), "/logins/b".to_string())), "moved to another account: asked again");
+        forget_signed_in(&name);
+        assert!(!signed_in_containers().contains(&(name, "/logins/a".to_string())), "started anew: asked again");
+    }
 
     #[test]
     fn the_containers_login_file_is_mounted_unless_it_would_expose_the_others() {
