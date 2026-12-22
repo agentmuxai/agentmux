@@ -45,7 +45,7 @@ pub(crate) fn start(state: AppState) {
 }
 
 /// The name this computer gives Cloud for the calls it takes: letters, digits and a few separators, at most 80.
-fn instance_name() -> String {
+pub(super) fn instance_name() -> String {
     let label = crate::backend::reactive::registry::local_host_label();
     let clean: String = label.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-') { c } else { '-' }).take(80).collect();
     if clean.is_empty() { "local".to_string() } else { clean }

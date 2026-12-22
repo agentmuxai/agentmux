@@ -253,7 +253,7 @@ pub const GATED: &[(&str, &[&str])] = &[
     ("Google", &["connect", "grant", "ungrant", "disconnect"]),
     ("MoveIn", &["run", "undo"]),
     ("Supervisor", &["set_mode", "mute", "limits"]),
-    ("Assistants", &["pause", "resume", "revoke", "scopes", "ask_scopes", "leader"]),
+    ("Assistants", &["pause", "resume", "revoke", "scopes", "ask_scopes", "leader", "answer_here"]),
     ("Gmail", &["send_draft", "trash_thread"]),
 ];
 

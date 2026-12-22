@@ -98,6 +98,16 @@ export function waitingForAssistant(row: { status: string; last_used_at: number 
     return row.status === "active" && row.last_used_at == null;
 }
 
+/** Which computer answers the connection's calls. */
+export function answersLine(row: { answers: string; answers_on: string }): string {
+    if (row.answers === "here") return t("connectors.assistants.answers.here");
+    if (row.answers === "this_computer") return t("connectors.assistants.answers.thisComputer");
+    if (row.answers === "none") return t("connectors.assistants.answers.none");
+    return row.answers_on
+        ? t("connectors.assistants.answers.elsewhere", { name: row.answers_on })
+        : t("connectors.assistants.answers.unnamed");
+}
+
 /** What srv answered, without its code ("UNAVAILABLE: sign in to ..." reads "sign in to ..."). */
 export function plainError(e: unknown): string {
     const raw = e instanceof Error ? e.message : String(e);
@@ -117,6 +127,8 @@ export interface AssistantsModel {
     resume: (id: string) => Promise<boolean>;
     revoke: (id: string) => Promise<boolean>;
     dismiss: (id: string) => Promise<boolean>;
+    /** Makes this computer the one that answers the connection's calls. */
+    answerHere: (id: string) => Promise<boolean>;
     setScopes: (id: string, scopes: string[]) => Promise<boolean>;
     /** Marks the board of a public-only assistant as holding public work only (the person's), or takes the mark away. */
     setPublic: (id: string, on: boolean) => Promise<boolean>;
@@ -184,6 +196,7 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
         resume: act("resume"),
         revoke: act("revoke"),
         dismiss: act("dismiss"),
+        answerHere: act("answer_here"),
         setPublic: (id, on) => act(on ? "public" : "private")(id),
         setLeader: (id, leader) => change(id, () => RpcApi.AssistantActCommand(TabRpcClient, { id, action: "leader", leader })),
         setScopes: (id, scopes) => change(id, () => RpcApi.AssistantScopesCommand(TabRpcClient, { id, scopes })),

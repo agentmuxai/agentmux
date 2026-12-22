@@ -17,6 +17,7 @@ import { AssistantActivity, AssistantTally } from "./assistants-activity";
 import { Address, ConnectCard } from "./assistants-connect";
 import {
     ageOf,
+    answersLine,
     scopesOfferedTo,
     briefStatus,
     clockOf,
@@ -149,6 +150,7 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
             </div>
             <div class="assistants-board">{t("connectors.assistants.board", { name: props.row.name })}</div>
             <p class="assistants-permissions">{permissionsLine(props.row.scopes)}</p>
+            <p class="assistants-note" data-answers={props.row.answers}>{answersLine(props.row)}</p>
             <Show when={props.row.leaders.length > 1} fallback={
                 <Show when={props.row.leader}>
                     <p class="assistants-note">{t("connectors.assistants.leader", { name: props.row.leader ?? "" })}</p>
@@ -193,6 +195,11 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
                 >
                     <Button density="compact" tone="accent" disabled={busy()} onClick={() => props.m.resume(props.row.id)}>
                         {t("connectors.assistants.resume")}
+                    </Button>
+                </Show>
+                <Show when={props.row.answers !== "here"}>
+                    <Button density="compact" disabled={busy()} onClick={() => props.m.answerHere(props.row.id)}>
+                        {t("connectors.assistants.answerHere")}
                     </Button>
                 </Show>
                 <Button density="compact" tone="danger" disabled={busy() || ending()} onClick={() => setEnding(true)}>
