@@ -409,6 +409,49 @@ fn an_edit_not_yet_sent_is_kept_whatever_the_clocks_say() {
 }
 
 #[test]
+fn an_entry_with_a_later_record_not_yet_in_the_vault_is_kept() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    let mine = b.store.vault_list().unwrap().remove(0);
+    let mut row = a.store.vault_list().unwrap().remove(0);
+    row.label = "Changed on a".into();
+    row.updated_at = NOW + 2;
+    a.store.vault_update(&row).unwrap();
+    assert_eq!(a.pass(NOW + 3).captured.written, 1);
+    // It is in b's log and not yet in b's Vault.
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+
+    let stopped = stop(&b, &arrival.vault_id, NOW + 4).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
+    assert_eq!(b.store.vault_get(&mine.id).unwrap().unwrap().label, mine.label, "what b had is what it keeps");
+}
+
+#[test]
+fn an_entry_added_or_changed_after_it_was_judged_is_moved_to_personal_not_deleted() {
+    let a = machine(1);
+    a.add_vault(WORK, "Work");
+    a.add_entry("entry-same", "Left as it was", WORK);
+    a.add_entry("entry-changed", "Before", WORK);
+    let key = seal::test_key();
+    let judged = sharing_stop::held_now(&a.store, vec!["entry-same".into(), "entry-changed".into()], &key, &Known(&[])).unwrap();
+    // Between the judging and the delete.
+    let mut row = a.store.vault_get("entry-changed").unwrap().unwrap();
+    row.label = "After".into();
+    a.store.vault_update(&row).unwrap();
+    a.add_entry("entry-late", "Added late", WORK);
+
+    assert_eq!(sharing_stop::delete_judged(&a.store, WORK, &judged, &key, &Known(&[]), false).unwrap(), (1, 2));
+    assert!(a.store.vault_get("entry-same").unwrap().is_none());
+    for id in ["entry-changed", "entry-late"] {
+        assert_eq!(a.store.vault_get(id).unwrap().unwrap().vault_id, "personal", "{id}");
+    }
+}
+
+#[test]
 fn stopping_syncing_keeps_what_no_other_machine_has() {
     let (a, b) = (machine(1), machine(2));
     let collection = shared_work_on_a(&a);
