@@ -132,6 +132,30 @@ async fn agent_content_is_set_read_back_and_listed() {
     assert!(resp.data.is_none() && resp.error.starts_with("setagentcontent: "), "a type only AgentMux writes is refused: {resp:?}");
 }
 
+/// A save from My Agents reaches the pane the agent already has, and the window is told of it.
+#[tokio::test]
+async fn an_env_save_reaches_the_agents_open_pane() {
+    let state = test_state();
+    add(&state, "agent-e", 0, 0);
+    let save = |text: &str| serde_json::json!({ "agent_id": "agent-e", "content_type": "env", "content": text });
+    call(&state, COMMAND_SET_AGENT_CONTENT, save("RUST_LOG=info\nTZ=UTC\n")).await;
+
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    block.meta.insert("agentId".into(), serde_json::json!("agent-e"));
+    block.meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), serde_json::json!(true));
+    block.meta.insert("cmd:env".into(), serde_json::json!({ "RUST_LOG": "info", "TZ": "UTC", "LANG": "provider" }));
+    state.mstore.insert(&mut block).unwrap();
+    let mut events = state.event_bus.register_ws("env-save", "");
+
+    let resp = call(&state, COMMAND_SET_AGENT_CONTENT, save("RUST_LOG=debug\n")).await;
+    assert!(resp.error.is_empty(), "{resp:?}");
+    let after = state.mstore.get::<crate::backend::obj::Block>(&block.oid).unwrap().unwrap();
+    assert_eq!(after.meta.get("cmd:env"), Some(&serde_json::json!({ "RUST_LOG": "debug", "LANG": "provider" })));
+    let mut sent: Vec<String> = std::iter::from_fn(|| events.priority.try_recv().ok()).map(|e| e.to_string()).collect();
+    sent.extend(std::iter::from_fn(|| events.background.try_recv().ok()).map(|e| e.to_string()));
+    assert!(sent.iter().any(|e| e.contains(&block.oid)), "the window is told: {sent:?}");
+}
+
 fn import_row(id: &str, name: &str) -> serde_json::Value {
     serde_json::json!({
         "id": id, "name": name, "icon": "I", "description": "d", "provider": "codex", "shell": "sh",
