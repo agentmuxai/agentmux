@@ -347,6 +347,21 @@ describe("useAgentFailure auto-retry budget (§6)", () => {
         });
     });
 
+    it("drops the countdown when a fresh message takes the row away, so that message is not sent again", async () => {
+        await createRoot(async (dispose) => {
+            const onRetry = vi.fn();
+            const { model } = mkUI(onRetry);
+            await Promise.resolve();
+
+            failingTurn(); // the countdown is running
+            simulateFreshTurnStartClearingFailure(model);
+            vi.advanceTimersByTime(600000);
+            expect(onRetry).not.toHaveBeenCalled();
+
+            dispose();
+        });
+    });
+
     it("does NOT reset the budget when Retry itself clears the row (same episode)", async () => {
         await createRoot(async (dispose) => {
             const onRetry = vi.fn();
