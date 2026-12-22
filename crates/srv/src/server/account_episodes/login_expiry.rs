@@ -155,6 +155,10 @@ pub(super) fn run(state: &AppState, panes: &[BlockedPane]) {
             if open.is_empty() || open.iter().any(|b| b.meta.get(META_PENDING_ACCOUNT).is_some_and(|v| v.is_string())) {
                 continue;
             }
+            // A container agent has a sign-in of its own, which the host's lost login does not touch.
+            if super::switch::runs_in_container(state, def_id) {
+                continue;
+            }
             let Some(to) = choose(&accounts, &blocked, &left, from) else {
                 tracing::debug!(def_id = %def_id, "login expiry: no valid login to move to");
                 continue;

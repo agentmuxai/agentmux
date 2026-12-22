@@ -52,27 +52,37 @@ fn mount_at<'a>(mounts: &'a [Mount], target: &str) -> Option<&'a Mount> {
     mounts.iter().find(|m| m.target.as_deref() == Some(target))
 }
 
-/// THE fix: the bound account's `.credentials.json` is bind-mounted into the
-/// container, so the CLI there reads the same token the account login wrote.
-/// Without it a container agent authenticates NEVER — `CLAUDE_CONFIG_DIR` is
-/// a host path and is host-only (`agent_env_scope`), so it is not passed to the exec.
+/// The bound account's container login folder is bind-mounted into the container, so the CLI there signs in and refreshes in
+/// the folder every container of the account shares (`own_login`). `CLAUDE_CONFIG_DIR` is a host path and is host-only
+/// (`agent_env_scope`), so it is not passed to the exec; the CLI is pointed at the folder by `CLAUDE_SECURESTORAGE_CONFIG_DIR`.
 #[test]
-fn a_bound_accounts_credentials_file_is_bind_mounted_into_the_container() {
+fn a_bound_accounts_login_folder_is_bind_mounted_into_the_container() {
     let spec = ContainerMountSpec {
         claude_config_host_dir: Some(r"C:\Users\me\.agentmux\identities\acct\claude".into()),
         workspace_host_dir: None, ..Default::default()
     };
     let mounts = agent_home_mounts("agentmux-x", &spec);
 
-    let creds = mount_at(&mounts, "/home/agent/.claude/.credentials.json")
-        .expect("credentials must be mounted");
+    let creds = mount_at(&mounts, crate::backend::container::own_login::CONTAINER_LOGIN_DIR)
+        .expect("the login folder must be mounted");
     assert_eq!(creds.typ, Some(MountTypeEnum::BIND));
     assert_eq!(
         creds.source.as_deref(),
-        Some("C:/Users/me/.agentmux/identities/acct/claude/.credentials.json"),
+        Some("C:/Users/me/.agentmux/identities/acct/claude"),
         "backslashes are not accepted in a Docker bind source",
     );
-    assert_eq!(creds.read_only, Some(false), "an in-place token refresh must reach the host");
+    assert_eq!(creds.read_only, Some(false), "a sign-in or a token refresh must reach the shared folder");
+    assert!(mount_at(&mounts, "/home/agent/.claude/.credentials.json").is_none(), "no file of the host's account is mounted");
+}
+
+/// A container with a bound account is made with the variable that points Claude Code's secure storage at the shared login
+/// folder, so the login and the refresh lock the account's containers share are found by every exec in it.
+#[test]
+fn a_container_with_a_bound_account_is_made_with_the_storage_variable() {
+    let bound = ContainerMountSpec { claude_config_host_dir: Some("/host/acct/claude".into()), ..Default::default() };
+    let own = |spec: &ContainerMountSpec| container_env(&[("A".to_string(), "b".to_string())], spec);
+    assert_eq!(own(&bound), ["A=b", "CLAUDE_SECURESTORAGE_CONFIG_DIR=/home/agent/.claude-login"]);
+    assert_eq!(own(&ContainerMountSpec::default()), ["A=b"], "no account, no variable");
 }
 
 /// The named volume must REMAIN at ~/.claude. Binding the account's whole
@@ -140,13 +150,10 @@ fn unbinding_an_account_drops_the_credentials_mount_from_the_desired_set() {
         workspace_host_dir: None, ..Default::default()
     };
     let unbound = ContainerMountSpec::default();
-    let creds_target = format!("{CONTAINER_CLAUDE_DIR}/{CLAUDE_CREDENTIALS_FILE}");
+    let creds_target = crate::backend::container::own_login::CONTAINER_LOGIN_DIR.to_string();
 
     let while_bound = ContainerManager::desired_owned_mounts("agentmux-x", &bound);
-    assert_eq!(
-        while_bound.get(&creds_target).map(String::as_str),
-        Some("/host/acct/claude/.credentials.json"),
-    );
+    assert_eq!(while_bound.get(&creds_target).map(String::as_str), Some("/host/acct/claude"));
 
     let after_unbind = ContainerManager::desired_owned_mounts("agentmux-x", &unbound);
     assert!(
@@ -181,7 +188,7 @@ fn only_this_modules_own_mount_targets_are_compared() {
     let owned = ContainerManager::owned_mount_targets();
     assert!(owned.contains(&CONTAINER_CLAUDE_DIR.to_string()));
     assert!(owned.contains(&CONTAINER_WORKSPACE_DIR.to_string()));
-    assert!(owned.contains(&format!("{CONTAINER_CLAUDE_DIR}/{CLAUDE_CREDENTIALS_FILE}")));
+    assert!(owned.contains(&crate::backend::container::own_login::CONTAINER_LOGIN_DIR.to_string()));
     assert!(owned.contains(&crate::identity::github_tokens::CONTAINER_HOOKS_DIR.to_string()));
     assert!(owned.contains(&crate::identity::aws_broker::container::CONTAINER_AWS_DIR.to_string()));
     assert!(owned.contains(&crate::identity::aws_broker::tools::CONTAINER_TOOLS_DIR.to_string()));

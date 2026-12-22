@@ -293,6 +293,8 @@ fn blocking_failure(block: &Block) -> Option<agent_state::StoredFailure> {
     // A route out of credits is no account's limit: no account moves or wakes for it (`backend::route_credits`).
     failure_of_block(block)
         .filter(|f| matches!(f.code, FailureClass::UsageLimit | FailureClass::Auth) && f.title != crate::agents::failure::ROUTE_CREDITS_TITLE)
+        // A container agent's own sign-in is no mark against the host's account (`agent_state::counts_against_account`).
+        .filter(|f| agent_state::counts_against_account(block, f))
 }
 
 fn signature(f: &agent_state::StoredFailure) -> String {
@@ -678,7 +680,7 @@ pub(crate) fn clear_signed_out(mstore: &Arc<Store>, identity: &Store, event_bus:
 fn clear_signed_out_panes(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc<EventBus>, account_id: &str) -> Vec<Failed> {
     let mut cleared = Vec::new();
     for block in tab_blocks(mstore) {
-        let Some(failure) = failure_of_block(&block).filter(|f| f.code == FailureClass::Auth) else { continue };
+        let Some(failure) = failure_of_block(&block).filter(|f| f.code == FailureClass::Auth && agent_state::counts_against_account(&block, f)) else { continue };
         if !run_accounts_of_block(identity, &block).iter().any(|a| a == account_id) {
             continue;
         }

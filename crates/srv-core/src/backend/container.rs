@@ -142,6 +142,17 @@ fn normalize_host_path(path: &str) -> String {
 /// The credentials file inside the account's config dir, and inside the image.
 pub const CLAUDE_CREDENTIALS_FILE: &str = ".credentials.json";
 
+/// The environment a new container is made with: the caller's, and for a bound account the variable that points Claude Code's
+/// secure storage at the account's shared login folder, so every exec in the container (a turn, the Shell drawer's
+/// `claude auth login`) finds the one login and the one refresh lock there.
+fn container_env(env_vars: &[(String, String)], spec: &ContainerMountSpec) -> Vec<String> {
+    let mut env: Vec<String> = env_vars.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    if spec.claude_config_host_dir.as_deref().is_some_and(|d| !d.is_empty()) {
+        env.push(format!("{}={}", own_login::STORAGE_DIR_ENV, own_login::CONTAINER_LOGIN_DIR));
+    }
+    env
+}
+
 /// Rewrite a host-loopback `AGENTMUX_LOCAL_URL` (e.g. `http://127.0.0.1:PORT`)
 /// into something a container's network namespace can actually reach.
 ///
@@ -1202,9 +1213,7 @@ impl ContainerManager {
         self.inner.exec_identities.lock().await.remove(container_name);
         self.forget_cli_ready(container_name).await;
 
-        let env: Vec<String> = env_vars.iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect();
+        let env = container_env(env_vars, spec);
         let hostname = host_name_for_new_container();
 
         let mounts: Vec<Mount> = volumes.iter().filter_map(|spec| {

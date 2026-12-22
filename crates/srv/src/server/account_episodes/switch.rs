@@ -139,6 +139,13 @@ pub(super) fn open_panes(state: &AppState, def_id: &str) -> Vec<Block> {
     tab_blocks(&state.mstore).into_iter().filter(|b| obj::meta_get_string(&b.meta, "agentId", "") == def_id).collect()
 }
 
+/// Whether the agent `def_id` runs in a container. A container agent signs in on its own (`container::own_login`), so no login of
+/// the host's says whether it can run, and a move to another account would leave its container without a sign-in: AgentMux
+/// never moves one by itself (failover, a lost login, a merge). A person's own switch still can.
+pub(super) fn runs_in_container(state: &AppState, def_id: &str) -> bool {
+    open_panes(state, def_id).iter().any(|b| crate::backend::container::container_of_meta(&b.meta).is_some())
+}
+
 fn set_pending(state: &AppState, blocks: &[Block], pending: Option<(&str, &str)>) {
     // Clearing touches only the panes that carry one.
     let ids: Vec<&str> =

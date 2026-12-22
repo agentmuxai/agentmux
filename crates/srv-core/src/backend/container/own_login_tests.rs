@@ -10,25 +10,26 @@ fn an_account_has_one_folder_and_another_account_another() {
 }
 
 #[test]
-fn a_login_file_is_made_signed_out_and_an_existing_one_is_never_touched() {
+fn a_login_folder_is_made_empty_and_what_is_in_it_is_never_touched() {
     let root = tempfile::tempdir().unwrap();
     let dir = login_dir(root.path(), "/acct/a");
-    ensure_file_under(root.path(), dir.to_str().unwrap()).unwrap();
-    let file = dir.join(CLAUDE_CREDENTIALS_FILE);
-    assert_eq!(std::fs::read(&file).unwrap(), SIGNED_OUT);
-    // A sign-in the CLI wrote stays exactly as it is through every later start.
-    std::fs::write(&file, b"signed in").unwrap();
-    ensure_file_under(root.path(), dir.to_str().unwrap()).unwrap();
-    assert_eq!(std::fs::read(&file).unwrap(), b"signed in");
+    ensure_dir_under(root.path(), dir.to_str().unwrap()).unwrap();
+    assert!(dir.is_dir());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "nothing is put in it: a missing file is signed out");
+    // A sign-in the CLI wrote, and the lock beside it, stay exactly as they are through every later start.
+    std::fs::write(dir.join(".credentials.json"), b"signed in").unwrap();
+    std::fs::create_dir(dir.join(".oauth_refresh.lock")).unwrap();
+    ensure_dir_under(root.path(), dir.to_str().unwrap()).unwrap();
+    assert_eq!(std::fs::read(dir.join(".credentials.json")).unwrap(), b"signed in");
+    assert!(dir.join(".oauth_refresh.lock").is_dir());
 }
 
 #[test]
-fn only_a_folder_under_the_login_root_gets_a_file() {
+fn only_a_folder_under_the_login_root_is_made() {
     let root = tempfile::tempdir().unwrap();
     let elsewhere = root.path().join("not-a-login-folder");
-    std::fs::create_dir_all(&elsewhere).unwrap();
-    ensure_file_under(root.path(), elsewhere.to_str().unwrap()).unwrap();
-    assert!(!elsewhere.join(CLAUDE_CREDENTIALS_FILE).exists());
+    ensure_dir_under(root.path(), elsewhere.to_str().unwrap()).unwrap();
+    assert!(!elsewhere.exists());
 }
 
 #[test]
@@ -43,4 +44,11 @@ fn a_folder_that_holds_or_is_above_the_logins_is_exposed() {
 fn the_sign_in_message_says_what_to_run_and_where() {
     let message = sign_in_message();
     assert!(message.contains("claude auth login") && message.contains("Shell drawer"));
+    assert!(message.contains("every container agent on this Claude account"), "one login for the account, not one per container");
+}
+
+#[test]
+fn the_login_folder_is_outside_the_agents_own_claude_volume() {
+    assert!(!CONTAINER_LOGIN_DIR.starts_with("/home/agent/.claude/"), "a mount inside the volume would be hidden by it");
+    assert_eq!(STORAGE_DIR_ENV, "CLAUDE_SECURESTORAGE_CONFIG_DIR");
 }

@@ -581,7 +581,8 @@ pub(crate) fn account_blocks_at(state: &AppState, accounts: &[IdentityAccount], 
         return blocked;
     };
     for (block, _) in blocks {
-        let failure = crate::backend::agent_state::failure_of_block(&block);
+        // A container agent's refused sign-in is its own: it blocks no account for the host's agents (`counts_against_account`).
+        let failure = crate::backend::agent_state::failure_of_block(&block).filter(|f| crate::backend::agent_state::counts_against_account(&block, f));
         let why = match failure.map(|f| (f.code, f.resets_at_ms)) {
             Some((FailureClass::UsageLimit, reset)) if reset.is_none_or(|r| r > now_ms) => {
                 "is out of quota (a pane on it hit the plan's usage limit)"

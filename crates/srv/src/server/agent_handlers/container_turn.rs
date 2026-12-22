@@ -343,8 +343,8 @@ fn signed_in_containers() -> &'static std::sync::Mutex<std::collections::HashSet
     SIGNED_IN.get_or_init(Default::default)
 }
 
-/// The container's own Claude login file is there to be mounted. A mount that would expose the other accounts' logins is
-/// refused for every agent; a file that can't be made stops a plan agent with the reason, and only drops the mount for an
+/// The container's own Claude login folder is there to be mounted. A mount that would expose the other accounts' logins is
+/// refused for every agent; a folder that can't be made stops a plan agent with the reason, and only drops the mount for an
 /// agent on a gateway route, which has no Claude login to use.
 fn own_login_outcome(spec: &ContainerMountSpec, optional: bool) -> Result<Option<String>, ContainerError> {
     let Some(dir) = spec.claude_config_host_dir.clone() else { return Ok(None) };
@@ -353,10 +353,10 @@ fn own_login_outcome(spec: &ContainerMountSpec, optional: bool) -> Result<Option
             return Err(ContainerError::NoLogin("the folder that holds the containers' Claude logins would be visible inside a container".to_string()));
         }
     }
-    match own_login::ensure_file(&dir) {
+    match own_login::ensure_dir(&dir) {
         Ok(()) => Ok(Some(dir)),
         Err(reason) if optional => {
-            tracing::info!(reason = %reason, "container agent: no login file to mount; it runs on its route's key");
+            tracing::info!(reason = %reason, "container agent: no login folder to mount; it runs on its route's key");
             Ok(None)
         }
         Err(reason) => Err(ContainerError::NoLogin(reason)),
@@ -508,7 +508,7 @@ impl ContainerStartup {
 
     /// A plan agent whose container has no Claude sign-in stops here with what to do, in plain words, instead of failing its turn
     /// on a refused request. The container's own CLI is asked (`claude auth status`, its exit code only): AgentMux does not
-    /// read the login file. A CLI that can't be asked, or an agent that needs no Claude login (a gateway route, a key, another
+    /// read the login folder. A CLI that can't be asked, or an agent that needs no Claude login (a gateway route, a key, another
     /// harness), is let through.
     async fn require_sign_in(&self, report_failure: bool) -> Result<(), String> {
         if self.login_optional || self.provider_id != "claude" || self.mount_spec.claude_config_host_dir.is_none() {

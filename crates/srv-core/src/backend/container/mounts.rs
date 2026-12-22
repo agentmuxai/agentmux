@@ -14,9 +14,9 @@ use bollard::models::{Mount, MountTypeEnum};
 use futures_util::StreamExt as _;
 
 use super::{
-    normalize_host_path, ContainerManager, ContainerMountSpec, CLAUDE_CREDENTIALS_FILE, CONTAINER_CLAUDE_DIR,
-    CONTAINER_WORKSPACE_DIR,
+    normalize_host_path, ContainerManager, ContainerMountSpec, CONTAINER_CLAUDE_DIR, CONTAINER_WORKSPACE_DIR,
 };
+use super::own_login::CONTAINER_LOGIN_DIR;
 
 /// Where Claude in the container reads and writes the agent's Personal Memory: the folder
 /// it names for its working directory, [`CONTAINER_WORKSPACE_DIR`], under its config dir.
@@ -196,49 +196,20 @@ pub fn claude_volume_name_for(container_name: &str, server: Option<&str>) -> Str
 
 /// The mounts that make up the agent's home dir inside the container.
 ///
-/// The per-agent named volume stays mounted at [`CONTAINER_CLAUDE_DIR`] exactly
-/// as before, and a bound account contributes ONE extra mount: this container's own
-/// login file (`own_login`), bind-mounted as a single file on top of that volume.
+/// The per-agent named volume stays mounted at [`CONTAINER_CLAUDE_DIR`] exactly as before, and a bound account contributes ONE
+/// extra mount: the account's container login folder (`own_login`), bind-mounted at [`CONTAINER_LOGIN_DIR`], which the CLI is
+/// pointed at with `CLAUDE_SECURESTORAGE_CONFIG_DIR`. It holds the login and the refresh lock, so every container of the
+/// account shares both. It is a folder, not the credentials file alone, because the lock is a folder beside the file and the
+/// CLI may replace the file by renaming it, which a single-file bind does not follow.
 ///
-/// Binding the account's whole config dir over `…/.claude` would be the more
-/// obvious shape, and it does NOT work — both failures verified live on
-/// 2026-09-02 against `ghcr.io/agentmuxai/agent-claude:latest`:
+/// Binding the account's whole config dir over `…/.claude` would be the more obvious shape, and it does NOT work: that dir's
+/// `projects` entry is a symlink into the shared identities tree, which does not resolve in-container, and a nested volume
+/// cannot shadow a symlink inside a bind mount (both verified live on 2026-09-02). The login folder is outside `~/.claude`,
+/// so the volume keeps projects and sessions writable by uid 1000.
 ///
-///  1. That dir's `projects` entry is a symlink into the shared identities tree,
-///     which does not resolve in-container (`ls` → "No such file or directory").
-///  2. Shadowing it with a nested volume at `…/.claude/projects` SILENTLY does
-///     not mount — Docker will not mount over a path that is a symlink inside a
-///     bind mount. `mount` shows only the parent 9p bind, and the CLI is left
-///     writing session state through the broken link. Chowning does not help;
-///     there is nothing there to chown.
-///
-/// Keeping the volume and binding just the credential file avoids both, and
-/// preserves the existing ownership story: the volume is initialised from the
-/// image, so `projects`/`sessions` stay writable by uid 1000. Verified end to
-/// end — a container agent using this shape completed a real turn against the
-/// bound account (`"result":"AUTH_OK"`, `is_error: false`).
-///
-/// Known limitation — HOST UID PARITY. A bind preserves the host file's owner
-/// and mode (`.credentials.json` is typically 0600), while the image always
-/// execs as `agent`, uid 1000. On a host whose AgentMux user is not uid 1000,
-/// the container cannot read the token and authentication stays broken there.
-///
-/// That is deliberately NOT worked around here. It is the container design's
-/// pre-existing, documented assumption — "`agent` non-root user (UID 1000) …
-/// Host filesystem UID parity" (SPEC_CONTAINER_PANE_SUPPORT_2026_06_11.md §
-/// "What claw's containers provide"; the Dockerfile renames node:22-slim's
-/// uid-1000 user for exactly this) — and the `/workspace` bind below has the
-/// identical problem: at uid != 1000 the agent cannot write its own workspace
-/// either. Special-casing credentials would fix one symptom of that assumption
-/// and leave the other, while adding a second provisioning path to maintain.
-/// The real fix is to exec as the host uid/gid, which is an architectural change
-/// affecting every mount, and belongs in its own PR.
-///
-/// Known limitation: a single-file bind follows the inode. If the CLI ever
-/// replaces `.credentials.json` by atomic rename rather than writing in place, a
-/// refreshed token would land on the host but not be seen by the running
-/// container until it is recreated. Reads — the case that was totally broken —
-/// are unaffected.
+/// Known limitation: HOST UID PARITY. A bind preserves the host folder's owner and mode, while the image execs as `agent`,
+/// uid 1000. On a host whose AgentMux user is not uid 1000, the container cannot write its login. That is the container
+/// design's documented assumption (`/workspace` has the same problem), not worked around here.
 pub(super) fn agent_home_mounts(container_name: &str, spec: &ContainerMountSpec) -> Vec<Mount> {
     let mut mounts = vec![Mount {
         target: Some(CONTAINER_CLAUDE_DIR.to_string()),
@@ -251,8 +222,8 @@ pub(super) fn agent_home_mounts(container_name: &str, spec: &ContainerMountSpec)
     if let Some(host_dir) = spec.claude_config_host_dir.as_deref().filter(|d| !d.is_empty()) {
         let host_dir = normalize_host_path(host_dir);
         mounts.push(Mount {
-            target: Some(format!("{CONTAINER_CLAUDE_DIR}/{CLAUDE_CREDENTIALS_FILE}")),
-            source: Some(format!("{}/{CLAUDE_CREDENTIALS_FILE}", host_dir.trim_end_matches('/'))),
+            target: Some(CONTAINER_LOGIN_DIR.to_string()),
+            source: Some(host_dir.trim_end_matches('/').to_string()),
             typ: Some(MountTypeEnum::BIND),
             // Writable: the CLI signs in and refreshes its own token in it. The source is the account's container login
             // (`own_login`), shared by the account's containers and never the host's file; AgentMux does not read or sync it.
@@ -312,7 +283,7 @@ pub(super) fn agent_home_mounts(container_name: &str, spec: &ContainerMountSpec)
 pub(super) fn owned_mount_targets() -> [String; 7] {
     [
         CONTAINER_CLAUDE_DIR.to_string(),
-        format!("{CONTAINER_CLAUDE_DIR}/{CLAUDE_CREDENTIALS_FILE}"),
+        CONTAINER_LOGIN_DIR.to_string(),
         CONTAINER_WORKSPACE_DIR.to_string(),
         crate::backend::container::CONTAINER_MCP_CONFIG_DIR.to_string(),
         crate::identity::github_tokens::CONTAINER_HOOKS_DIR.to_string(),
@@ -338,6 +309,7 @@ mod itest;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::container::CLAUDE_CREDENTIALS_FILE;
     use std::collections::HashMap;
 
     fn bind_at<'a>(mounts: &'a [Mount], target: &str) -> Option<&'a Mount> {
