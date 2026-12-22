@@ -149,3 +149,27 @@ async fn a_persons_revert_demotes_the_proposer_that_answered_the_pass_and_nobody
     store.dream_insert(&Dream::queued("d2", memory_kind::PERSONAL, "a", trigger::NIGHTLY, NOW)).unwrap();
     record_revert(&state, "d2", NOW);
 }
+
+#[tokio::test]
+async fn an_assistants_revert_demotes_it_under_its_connection_and_every_row_of_it_names_the_connection() {
+    use super::super::dream_run_record::{assistant_runner, record};
+    use crate::backend::memory::dream_runner::{CallFailed, ModelAnswer};
+    use crate::backend::storage::dream_runs::role;
+    let state = crate::server::tests::test_state();
+    let store = &state.id_store;
+    store.dream_insert(&Dream::queued("d1", memory_kind::PERSONAL, "a", trigger::NIGHTLY, NOW)).unwrap();
+    let settings = std::collections::HashMap::new();
+    let asked = assistant_runner(&settings, role::PROPOSER, "assist", "conn-1", "claude-sonnet-5-5");
+    // The first attempt failed with no answer to report from: its row still names the connection.
+    record(store, "d1", 1, &asked, 1, 2, &Err(CallFailed { reason: "no claim".into(), spent: None, skip: false }));
+    // An answer that does not report a connection leaves the row with the one the runner named.
+    let unnamed = Ok(ModelAnswer { text: String::new(), model: "claude-sonnet-5-5".into(), account_id: String::new(), input_tokens: 1, output_tokens: 1, cost_usd: None });
+    record(store, "d1", 2, &asked, 3, 4, &unnamed);
+    let runs = store.dream_runs_of("d1").unwrap();
+    assert!(runs.iter().all(|r| r.account_stable_id == "conn-1"), "every row of an assistant runner names its connection");
+    let config = RunnerConfig { id: "assist".into(), kind: Kind::Assistant, harness: String::new(), route: String::new(), connection: "conn-1".into(), model: "claude-sonnet-5-5".into(), credential: Credential::Own, caps: Caps::default(), spend_down: false };
+    let k = key_of(&config);
+    assert_eq!(trust_of(store, &k).state, State::New);
+    record_revert(&state, "d1", NOW);
+    assert_eq!(trust_of(store, &k).state, State::Demoted, "a revert finds the assistant under the key a pass would have credited");
+}

@@ -256,7 +256,7 @@ fn record_runner(extra: &HashMap<String, Value>, role: &'static str, cfg: &Runne
             extra,
             &rec::RouteRunner { role, id: &cfg.id, route: &cfg.route, model: &cfg.model, key_label: key_label(cfg) },
         ),
-        Kind::Assistant => rec::assistant_runner(extra, role, &cfg.id, &cfg.model),
+        Kind::Assistant => rec::assistant_runner(extra, role, &cfg.id, &cfg.connection, &cfg.model),
         Kind::Harness => {
             let credential_kind = match cfg.credential {
                 Credential::Own => credential::OWN,
