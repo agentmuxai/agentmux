@@ -117,6 +117,7 @@ pub mod agent_runtime;
 /// The latest `agentruntime` event of each pane, readable without subscribing (the live facts).
 pub mod agent_runtime_container;
 pub mod agent_runtime_latest;
+mod codex_turn_sandbox;
 /// A short name for a model id ("Sonnet 5.5").
 pub mod model_label;
 /// Move in: discovery and the read-only inventory of a person's other agent tools.
