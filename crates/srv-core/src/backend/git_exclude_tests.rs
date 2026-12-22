@@ -290,6 +290,23 @@ fn without_the_copy_of_what_was_written_the_whole_edited_file_is_theirs() {
     assert!(theirs.starts_with("# Memory\nmy rules"), "{theirs}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_copy_that_is_a_link_is_not_read() {
+    let dir = repo();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nfirst rules").unwrap();
+    let copy = dir.path().join(".claude/.agentmux-written-CLAUDE.md");
+    let elsewhere = dir.path().join("elsewhere");
+    fs::rename(&copy, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &copy).unwrap();
+    let made = read(dir.path(), "CLAUDE.md");
+    fs::write(dir.path().join("CLAUDE.md"), made.replace("first rules", "my rules")).unwrap();
+
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nsecond rules").unwrap();
+    let theirs = read(dir.path(), "CLAUDE.md");
+    assert!(theirs.starts_with("# Memory\nmy rules"), "{theirs}");
+}
+
 #[test]
 fn the_copy_and_the_saved_file_are_kept_out_of_git() {
     let (dir, _) = edited_then_rewritten(|made| made.replace("alpha\n", ""));
