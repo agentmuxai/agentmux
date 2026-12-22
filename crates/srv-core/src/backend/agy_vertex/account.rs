@@ -36,7 +36,12 @@ impl ServiceAccount {
     /// (an `authorized_user` file is a person's own sign-in and is never used here), names another token address
     /// than Google's, or holds a private key that cannot sign.
     pub fn parse(json: &str) -> Result<Self, String> {
-        let doc: Value = serde_json::from_str(json).map_err(|_| "it is not JSON".to_string())?;
+        let mut doc: Value = serde_json::from_str(json).map_err(|_| "it is not JSON".to_string())?;
+        // The private key is moved out of the parsed document, so no copy of it stays in `doc` when it is dropped.
+        let mut pem = match doc.get_mut("private_key").map(Value::take) {
+            Some(Value::String(pem)) => pem,
+            _ => String::new(),
+        };
         let text = |name: &str| doc.get(name).and_then(Value::as_str).map(str::trim).unwrap_or("").to_string();
         if text("type") != "service_account" {
             return Err("it is not a service account key (its type must be service_account)".to_string());
@@ -52,8 +57,8 @@ impl ServiceAccount {
         if !project_ok(&project_id) {
             return Err("its project id is not a Google Cloud project id".to_string());
         }
-        let mut pem = text("private_key");
-        let key = key_from_pem(&pem);
+        withhold_pem(&pem);
+        let key = key_from_pem(pem.trim());
         pem.zeroize();
         Ok(Self { client_email, project_id, key_id, key: key? })
     }
@@ -68,6 +73,15 @@ impl ServiceAccount {
         self.key.sign(&RSA_PKCS1_SHA256, &SystemRandom::new(), input.as_bytes(), &mut signature).map_err(|_| "its private key could not sign".to_string())?;
         Ok(format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature)))
     }
+}
+
+/// Withholds the key's PEM from every transcript and log line from now on: the PEM as a whole, and each line of it (a line is what a
+/// transcript is read by). The file the key came from is withheld already (`mod.rs`), but a tool that printed the key by itself would
+/// print it as the PEM, with its real line breaks, which the file's JSON spelling does not match.
+fn withhold_pem(pem: &str) {
+    let pem = pem.trim();
+    let lines = pem.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("-----"));
+    crate::backend::transcript::withhold::register_all(std::iter::once(pem).chain(lines));
 }
 
 /// The PEM of a 2048-bit RSA key that protects nothing: it is public, in this source, and belongs to no account. The credentials file an
@@ -131,6 +145,22 @@ pub(super) mod tests {
         assert_eq!(claims["exp"], 1_003_600);
         let header: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).unwrap()).unwrap();
         assert_eq!((header["alg"].as_str(), header["kid"].as_str()), (Some("RS256"), Some("kid-1")));
+    }
+
+    #[test]
+    fn the_keys_pem_and_each_line_of_it_are_withheld_once_it_is_read() {
+        let (one, two) = ("WITHHELDLINEONE0123456789abcdefghijklmnopqrstuvwxyz0123456789ABCD", "WITHHELDLINETWO0123456789abcdefghijklmnopqrstuvwxyz0123456789ABCD");
+        let pem = format!("-----BEGIN {k}-----
+{one}
+{two}
+-----END {k}-----
+", k = "PRIVATE KEY");
+        let file = json!({ "type": "service_account", "project_id": "p-1", "private_key_id": "k", "client_email": "a@b", "private_key": pem.as_str() }).to_string();
+        let _ = ServiceAccount::parse(&file);
+        let seen = crate::backend::transcript::withhold::text(&format!("cat key.pem\n{pem}\ndone"));
+        assert!(!seen.contains("WITHHELDLINEONE") && !seen.contains("WITHHELDLINETWO"), "{seen}");
+        let one_line = crate::backend::transcript::withhold::text(one);
+        assert!(!one_line.contains("WITHHELDLINEONE"), "a line of the key printed alone is withheld too: {one_line}");
     }
 
     #[test]

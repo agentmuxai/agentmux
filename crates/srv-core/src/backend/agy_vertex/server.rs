@@ -150,15 +150,19 @@ impl Minter {
         let form = [("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", assertion.as_str())];
         let reply = self.http.post(&self.token_uri).form(&form).send().await.map_err(|_| "the token service could not be reached".to_string())?;
         let status = reply.status();
-        let body: serde_json::Value = reply.json().await.map_err(|_| format!("the token service answered {status} with something that is not a token"))?;
+        let mut body: serde_json::Value = reply.json().await.map_err(|_| format!("the token service answered {status} with something that is not a token"))?;
         if !status.is_success() {
             return Err(format!("the token service refused the key ({status}: {})", body.get("error").and_then(|e| e.as_str()).unwrap_or("no reason given")));
         }
-        let token = body.get("access_token").and_then(|t| t.as_str()).filter(|t| !t.is_empty()).ok_or("the token service gave no token")?;
         let lives = body.get("expires_in").and_then(|e| e.as_u64()).unwrap_or(3600);
+        // Moved out of the parsed answer, so the only copy left to clear is the one returned.
+        let token = match body.get_mut("access_token").map(serde_json::Value::take) {
+            Some(serde_json::Value::String(t)) if !t.is_empty() => Zeroizing::new(t),
+            _ => return Err("the token service gave no token".to_string()),
+        };
         // Withheld from the first moment it exists, until it stops working: the set holds the hour's tokens and no more.
-        crate::backend::transcript::withhold::hold_until(&self.owner, token, agentmux_common::time::now_ms() + (lives as i64 + 60) * 1000);
-        Ok((Zeroizing::new(token.to_string()), lives))
+        crate::backend::transcript::withhold::hold_until(&self.owner, token.as_str(), agentmux_common::time::now_ms() + (lives as i64 + 60) * 1000);
+        Ok((token, lives))
     }
 }
 
