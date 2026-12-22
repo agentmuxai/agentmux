@@ -145,7 +145,6 @@ pub(crate) fn record(store: &Store, dream_id: &str, attempt: u32, runner: &Runne
         account_stable_id: used.map(|a| a.account_id.clone()).filter(|id| !id.is_empty()).unwrap_or_else(|| runner.account_id.clone()),
         vault_label: runner.vault_label.clone(),
         privacy_level: runner.privacy_level.to_string(),
-        account_id: String::new(),
         outcome: state.to_string(),
         reason: reason.chars().take(REASON_CHARS).collect(),
         input_tokens: used.map_or(0, |a| a.input_tokens),

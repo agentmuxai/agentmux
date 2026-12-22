@@ -172,4 +172,13 @@ async fn an_assistants_revert_demotes_it_under_its_connection_and_every_row_of_i
     assert_eq!(trust_of(store, &k).state, State::New);
     record_revert(&state, "d1", NOW);
     assert_eq!(trust_of(store, &k).state, State::Demoted, "a revert finds the assistant under the key a pass would have credited");
+    // A row of an assistant written before rows named their connection has none: a revert touches nothing.
+    store.dream_insert(&Dream::queued("d2", memory_kind::PERSONAL, "a", trigger::NIGHTLY, NOW)).unwrap();
+    let mut old_row = store.dream_runs_of("d1").unwrap().into_iter().find(|r| r.outcome == crate::backend::storage::dream_runs::outcome::OK).unwrap();
+    old_row.id = "old-row".into();
+    old_row.dream_id = "d2".into();
+    old_row.account_stable_id = String::new();
+    store.dream_run_insert(&old_row).unwrap();
+    record_revert(&state, "d2", NOW);
+    assert!(store.dream_trust_get("assistant", "", "claude-sonnet-5-5").unwrap().is_none(), "no row is kept under an empty connection");
 }
