@@ -162,6 +162,7 @@ fn feed() -> FleetFeed {
         ]
         .into(),
         agent_lines: [("AgentX".to_string(), "Fixing the login race".to_string())].into(),
+        ..Default::default()
     });
     f
 }

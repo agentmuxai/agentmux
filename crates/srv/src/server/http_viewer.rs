@@ -119,7 +119,9 @@ async fn viewer_auth_middleware(State(state): State<AppState>, mut req: Request<
         Ok(d) => d,
         Err(e) => {
             tracing::warn!(error = %e, "viewer: could not read paired devices");
-            return unauthorized();
+            // Not a 401: the app takes that to mean it was unpaired, and forgets the pairing for good.
+            let body = json!({ "error": "the paired device could not be read; try again" });
+            return (StatusCode::SERVICE_UNAVAILABLE, Json(body)).into_response();
         }
     };
     let mut device_id = None;
@@ -277,18 +279,10 @@ async fn handle_viewer_hello(State(state): State<AppState>, Extension(caller): E
     Json(out).into_response()
 }
 
-/// Whether the agent in `block_id` is hidden from paired devices: its
-/// definition (the block's `agentId`) has `hide_from_devices` set. A store
-/// that can't answer hides it: a device never sees, or sends to, an agent
-/// because a read failed.
+/// Whether the agent in `block_id` is hidden from paired devices
+/// (`backend::viewer::hidden`, which the fleet feed asks too).
 pub(crate) fn agent_hidden(state: &AppState, block_id: &str) -> bool {
-    let block = match state.mstore.get::<crate::backend::obj::Block>(block_id) {
-        Ok(Some(block)) => block,
-        Ok(None) => return false,
-        Err(_) => return true,
-    };
-    let def_id = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
-    !def_id.is_empty() && state.mstore.agent_hide_from_devices_get(&def_id).unwrap_or(true)
+    crate::backend::viewer::hidden::agent_hidden(&state.mstore, block_id)
 }
 
 /// Who the agent registered as `name` is, for the top of a device's pane
@@ -297,7 +291,7 @@ pub(crate) fn agent_hidden(state: &AppState, block_id: &str) -> bool {
 pub(crate) fn identity_of(state: &AppState, name: &str) -> serde_json::Value {
     let registration = state.reactive_handler.get_agent(name);
     let mut agent = json!({ "name": registration.as_ref().map_or(name, |a| a.agent_id.as_str()) });
-    // Its definition, as `agent_hidden` finds it: the block's `agentId`, else the registration's.
+    // Its definition: the block's `agentId`, else the registration's.
     let of_block = |block_id: &str| {
         let block = state.mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten()?;
         Some(crate::backend::obj::meta_get_string(&block.meta, "agentId", ""))
@@ -483,7 +477,10 @@ async fn handle_viewer_feed(
         return refused;
     }
     let lease = match state.viewer.open_feed(&caller.device_id, Some(&agent.agent_id)) {
-        Ok(lease) => audited_feed(&state, &caller.device_id, &agent.agent_id, lease),
+        Ok(lease) => match audited_feed(&state, &caller.device_id, &agent.agent_id, lease) {
+            Ok(lease) => lease,
+            Err(refused) => return refused,
+        },
         Err(refused) => return feed_refused(refused),
     };
     let last_event_id = headers.get("last-event-id").and_then(|v| v.to_str().ok()).map(str::to_string);
@@ -527,13 +524,20 @@ pub(crate) fn feed_refused(refused: FeedRefused) -> Response {
 /// `lease`, with the feed's Audit rows: opened now, closed when the lease drops. `what` names what it shows (the
 /// agent, or a terminal). A computer's feed open is signed (`http_viewer_computers::refuse_unsigned_open`); a
 /// phone's carries its token.
-pub(crate) fn audited_feed(state: &AppState, device_id: &str, what: &str, lease: FeedLease) -> FeedLease {
+///
+/// The device is read again here, with the lease already held: a device revoked since its token was checked is
+/// refused and the feed dropped, and one revoked after this has a lease for the revoke to close.
+pub(crate) fn audited_feed(state: &AppState, device_id: &str, what: &str, lease: FeedLease) -> Result<FeedLease, Response> {
     match state.mstore.viewer_device_get(device_id) {
         Ok(Some(device)) => {
             let proof = if device.kind == DeviceKind::Computer { Proof::Signed } else { Proof::Token };
-            audit::feed_opened(ViewerActor::of(&device, None), what, proof, lease)
+            Ok(audit::feed_opened(ViewerActor::of(&device, None), what, proof, lease))
         }
-        _ => lease,
+        Ok(None) => Err((StatusCode::UNAUTHORIZED, Json(json!({ "error": "this device is not paired" }))).into_response()),
+        Err(error) => {
+            tracing::warn!(%error, "viewer: the device could not be read; no feed");
+            Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "try again" }))).into_response())
+        }
     }
 }
 

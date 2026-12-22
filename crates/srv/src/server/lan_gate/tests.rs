@@ -1019,6 +1019,33 @@ async fn another_persons_install_is_never_given_the_fleet_feed_until_sharing_fil
     }
 }
 
+/// "Stop viewing" is a pause: the device is told so, and never that it is not paired.
+#[tokio::test]
+async fn a_stopped_device_is_told_it_was_stopped_and_never_that_it_is_not_paired() {
+    let (state, _d, wan, _me) = machine();
+    observe_one_agent(&state);
+    let app = crate::server::build_router(state.clone());
+    let phone = paired_phone(&state);
+    let bearer = vec![("authorization", format!("Bearer {phone}"))];
+    let recheck = recheck_of(LanOrigin::NoEnvelope, Some(&format!("Bearer {phone}")));
+    let id = state.mstore.viewer_device_token_hashes().unwrap().remove(0).0;
+    state.viewer.stop_viewing(&id);
+    for grace_over in [false, true] {
+        if grace_over {
+            end_the_grace(&wan);
+        }
+        for path in ["/agentmux/fleet", "/agentmux/fleet/events"] {
+            let (status, answer) = call(&app, &state, "GET", path, "", bearer.clone()).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {answer}");
+            assert_eq!(answer["reason"], "stopped_by_host", "{path}: {answer}");
+        }
+        assert!(!super::fleet::admitted(&state, &recheck).await);
+    }
+    assert!(guard_ends(&state, &recheck).await, "an open stream ends");
+    state.viewer.allow_viewing(&id);
+    assert_eq!(call(&app, &state, "GET", "/agentmux/fleet", "", bearer).await.0, StatusCode::OK, "allowed again");
+}
+
 // ── An open fleet stream asks again ──────────────────────────────────────────────────────────────
 
 /// The `Recheck` of a request with this origin and `Authorization` value.
@@ -1123,4 +1150,31 @@ async fn an_install_listed_before_the_first_listed_time_was_kept_counts_as_long_
     let (_, fresh) = peer(73);
     wan.lan_live_seen(&fresh, now()).unwrap();
     assert_eq!(wan.lan_live_first_at(&fresh).unwrap(), Some(now()));
+}
+
+#[tokio::test]
+async fn a_computer_reads_the_fleet_feed_only_while_computers_are_let_in() {
+    use crate::backend::storage::viewer_devices::DeviceKind;
+    use crate::backend::viewer::pairing::{new_token, token_hash};
+    let (state, _d, wan, _me) = machine();
+    observe_one_agent(&state);
+    let app = crate::server::build_router(state.clone());
+    let token = new_token();
+    state.mstore.viewer_device_insert_kind("dev-computer", &token_hash(&token), "studio", "a2V5", agentmux_common::time::now_ms(), DeviceKind::Computer).unwrap();
+    let bearer = vec![("authorization", format!("Bearer {token}"))];
+    let allow = |on: bool| {
+        let mut settings = state.config_watcher.get_settings();
+        settings.extra.insert(crate::server::http_viewer_computers::SETTING_ALLOW_COMPUTERS.to_string(), serde_json::json!(on));
+        state.config_watcher.update_settings(settings);
+    };
+    // Off (the default): refused, inside the grace as after it, without saying it is not paired.
+    let (status, answer) = call(&app, &state, "GET", "/agentmux/fleet", "", bearer.clone()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(answer["reason"].is_string() && answer["reason"] != "not_paired", "{answer}");
+    allow(true);
+    assert_eq!(call(&app, &state, "GET", "/agentmux/fleet", "", bearer.clone()).await.0, StatusCode::OK);
+    end_the_grace(&wan);
+    assert_eq!(call(&app, &state, "GET", "/agentmux/fleet", "", bearer.clone()).await.0, StatusCode::OK);
+    allow(false);
+    assert_eq!(call(&app, &state, "GET", "/agentmux/fleet", "", bearer).await.0, StatusCode::FORBIDDEN);
 }

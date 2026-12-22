@@ -54,13 +54,12 @@ pub fn cert_dir(data_dir: &Path) -> PathBuf {
 }
 
 /// Load the certificate kept under `data_dir`, or make and keep a new one when
-/// there is none or what is there can't be used.
+/// there is none or what is there can't be used. A file that can't be read now
+/// is an error, and both files are left as they are: a later call reads them.
 pub fn load_or_create(data_dir: &Path) -> Result<ViewerTls, String> {
     let dir = cert_dir(data_dir);
-    match load(&dir) {
-        Ok(Some(tls)) => return Ok(tls),
-        Ok(None) => {}
-        Err(e) => tracing::warn!(error = %e, "viewer certificate unreadable; making a new one (paired devices must pair again)"),
+    if let Some(tls) = load(&dir)? {
+        return Ok(tls);
     }
     let tls = generate()?;
     store(&dir, &tls).map_err(|e| format!("could not keep the viewer certificate: {e}"))?;
@@ -68,18 +67,33 @@ pub fn load_or_create(data_dir: &Path) -> Result<ViewerTls, String> {
     Ok(tls)
 }
 
+/// The kept pair, or `None` when there is none or it can't be used.
 fn load(dir: &Path) -> Result<Option<ViewerTls>, String> {
-    let (cert, key) = (dir.join(CERT_FILE), dir.join(KEY_FILE));
-    if !cert.exists() && !key.exists() {
-        return Ok(None);
-    }
-    let cert_der = std::fs::read(&cert).map_err(|e| e.to_string())?;
-    let key_der = std::fs::read(&key).map_err(|e| e.to_string())?;
+    let (cert_der, key_der) = match (read_kept(&dir.join(CERT_FILE))?, read_kept(&dir.join(KEY_FILE))?) {
+        (Some(cert), Some(key)) => (cert, key),
+        (None, None) => return Ok(None),
+        _ => {
+            tracing::warn!("viewer certificate: one of its two files is missing; making a new one (paired devices must pair again)");
+            return Ok(None);
+        }
+    };
     let tls = ViewerTls { fingerprint: fingerprint(&cert_der), cert_der, key_der };
     // A pair that doesn't make a working configuration (truncated file, a key
     // from another certificate) is as good as none.
-    tls.server_config()?;
+    if let Err(e) = tls.server_config() {
+        tracing::warn!(error = %e, "viewer certificate unusable; making a new one (paired devices must pair again)");
+        return Ok(None);
+    }
     Ok(Some(tls))
+}
+
+/// A kept file's bytes, or `None` when there is no such file.
+fn read_kept(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("couldn't read the viewer certificate ({}): {e}", path.display())),
+    }
 }
 
 fn generate() -> Result<ViewerTls, String> {
@@ -154,6 +168,27 @@ mod tests {
         let second = load_or_create(dir.path()).unwrap();
         assert_ne!(second.fingerprint, first.fingerprint);
         second.server_config().unwrap();
+    }
+
+    #[test]
+    fn a_certificate_that_cannot_be_read_now_is_not_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        load_or_create(dir.path()).unwrap();
+        let (cert, key) = (cert_dir(dir.path()).join(CERT_FILE), cert_dir(dir.path()).join(KEY_FILE));
+        let kept = std::fs::read(&key).unwrap();
+        // A folder in the file's place: a read error that is not "not found", on every platform.
+        std::fs::remove_file(&cert).unwrap();
+        std::fs::create_dir(&cert).unwrap();
+        assert!(load_or_create(dir.path()).is_err());
+        assert_eq!(std::fs::read(&key).unwrap(), kept, "the key is as it was");
+    }
+
+    #[test]
+    fn a_certificate_with_a_file_missing_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = load_or_create(dir.path()).unwrap();
+        std::fs::remove_file(cert_dir(dir.path()).join(CERT_FILE)).unwrap();
+        assert_ne!(load_or_create(dir.path()).unwrap().fingerprint, first.fingerprint);
     }
 
     #[test]

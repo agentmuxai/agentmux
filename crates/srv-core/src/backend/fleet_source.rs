@@ -89,6 +89,7 @@ type AgentList = Box<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
 type KindOfBlock = Box<dyn Fn(&str) -> Option<AgentKind> + Send + Sync>;
 type StateOfBlock = Box<dyn Fn(&str) -> Option<AgentState> + Send + Sync>;
 type LineOfBlock = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+type HiddenOfBlock = Box<dyn Fn(&str) -> bool + Send + Sync>;
 type RegistryRead = Box<dyn Fn() -> Vec<AgentEntry> + Send + Sync>;
 
 /// The fleet feed's view of this instance.
@@ -102,6 +103,8 @@ pub struct FleetSource {
     /// The block's summary line now (`agent_line`), `None` while sharing is
     /// off; read on every look.
     line_of_block: LineOfBlock,
+    /// Whether the block's agent is hidden from paired devices; read on every look.
+    hidden_of_block: HiddenOfBlock,
     /// When each state began; a block no longer listed is forgotten.
     since: &'static SinceTracker,
     shared_registry: RegistryRead,
@@ -125,6 +128,7 @@ impl FleetSource {
         crate::backend::background_set::watch(Arc::clone(&mstore));
         let state_store = Arc::clone(&mstore);
         let line_store = Arc::clone(&mstore);
+        let hidden_store = Arc::clone(&mstore);
         Self::new(
             Box::new(move || {
                 handler
@@ -140,6 +144,7 @@ impl FleetSource {
                     .then(|| crate::backend::agent_line::agent_line_of_block(&line_store, block_id))
                     .flatten()
             }),
+            Box::new(move |block_id| crate::backend::viewer::hidden::agent_hidden(&hidden_store, block_id)),
             crate::backend::agent_state::global_tracker(),
             Box::new(|| {
                 crate::registry::resolve_shared_reactive_dir()
@@ -156,6 +161,7 @@ impl FleetSource {
         kind_of_block: KindOfBlock,
         state_of_block: StateOfBlock,
         line_of_block: LineOfBlock,
+        hidden_of_block: HiddenOfBlock,
         since: &'static SinceTracker,
         shared_registry: RegistryRead,
         own_channel: String,
@@ -166,6 +172,7 @@ impl FleetSource {
             kind_of_block,
             state_of_block,
             line_of_block,
+            hidden_of_block,
             since,
             shared_registry,
             own_channel,
@@ -195,6 +202,7 @@ impl FleetSource {
             .iter()
             .filter_map(|(name, block_id)| Some((name.clone(), (self.line_of_block)(block_id)?)))
             .collect();
+        let hidden_from_devices = listed.iter().filter(|(_, block_id)| (self.hidden_of_block)(block_id)).map(|(name, _)| name.clone()).collect();
         let agents = {
             let mut cache = self.kinds.lock();
             cache.retain(|block_id, _| listed.iter().any(|(_, b)| b == block_id));
@@ -220,6 +228,7 @@ impl FleetSource {
             channels_running: self.channels_running(),
             agent_status,
             agent_lines,
+            hidden_from_devices,
         }
     }
 
@@ -316,6 +325,7 @@ mod tests {
             }),
             Box::new(|_| None),
             Box::new(|_| None),
+            Box::new(|_| false),
             tracker(),
             Box::new(Vec::new),
             "stable".into(),
@@ -360,6 +370,7 @@ mod tests {
             Box::new(|_| Some("host")),
             Box::new(move |b| read.lock().get(b).copied()),
             Box::new(|_| None),
+            Box::new(|_| false),
             since,
             Box::new(Vec::new),
             "stable".into(),

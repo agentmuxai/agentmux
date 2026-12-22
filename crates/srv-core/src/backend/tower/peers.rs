@@ -198,11 +198,27 @@ impl Peers {
         self.dir.as_ref().map(|d| d.join(FILE))
     }
 
+    /// The kept list: empty when there is none, or what is there is not a list. A file that can't be read now is
+    /// an error: what it holds is not known, so nothing may be written over it.
+    fn read(&self) -> Result<Vec<Peer>, String> {
+        let Some(path) = self.path() else { return Ok(Vec::new()) };
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(format!("Couldn't read the list of paired computers: {e}")),
+        };
+        Ok(serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "tower: the list of paired computers is not a list; starting empty");
+            Vec::new()
+        }))
+    }
+
+    /// [`Self::read`] for showing: none while it can't be read.
     fn load(&self) -> Vec<Peer> {
-        self.path()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        self.read().unwrap_or_else(|why| {
+            tracing::warn!(reason = %why, "tower: the paired computers are not shown");
+            Vec::new()
+        })
     }
 
     fn save(&self, peers: &[Peer]) -> Result<(), String> {
@@ -224,6 +240,12 @@ impl Peers {
         self.load().into_iter().filter(|p| p.computer).collect()
     }
 
+    /// [`Self::computers`], saying when the list can't be read: for a caller to whom "not there" means forgotten.
+    pub(crate) fn try_computers(&self) -> Result<Vec<Peer>, String> {
+        let _g = self.lock.lock().unwrap();
+        Ok(self.read()?.into_iter().filter(|p| p.computer).collect())
+    }
+
     /// Where its secrets are kept.
     pub(crate) fn tokens(&self) -> &dyn Tokens {
         self.tokens.as_ref()
@@ -234,9 +256,14 @@ impl Peers {
         self.load().into_iter().find(|p| p.id == id)
     }
 
+    fn try_get(&self, id: &str) -> Result<Option<Peer>, String> {
+        let _g = self.lock.lock().unwrap();
+        Ok(self.read()?.into_iter().find(|p| p.id == id))
+    }
+
     fn put(&self, peer: Peer) -> Result<(), String> {
         let _g = self.lock.lock().unwrap();
-        let mut all = self.load();
+        let mut all = self.read()?;
         all.retain(|p| p.id != peer.id);
         all.push(peer);
         self.save(&all)
@@ -245,7 +272,7 @@ impl Peers {
     /// Forget a peer here (its token too). The other computer still lists
     /// this device until its user revokes it.
     pub fn forget(&self, id: &str) -> Result<(), String> {
-        let Some(peer) = self.get(id) else { return Ok(()) };
+        let Some(peer) = self.try_get(id)? else { return Ok(()) };
         // The token first, with no lock held: a keychain delete may wait on
         // the OS asking the user, and must not stall every listing meanwhile.
         // If it fails the entry stays, so Forget can be tried again rather
@@ -258,7 +285,7 @@ impl Peers {
             removed(peer.signing_key_secret())?;
         }
         let _g = self.lock.lock().unwrap();
-        let mut all = self.load();
+        let mut all = self.read()?;
         all.retain(|p| p.id != id);
         self.save(&all)
     }
@@ -268,7 +295,7 @@ impl Peers {
     /// flight: then nothing is written).
     fn moved_to(&self, id: &str, host: &str, port: u16) {
         let _g = self.lock.lock().unwrap();
-        let mut all = self.load();
+        let Ok(mut all) = self.read() else { return };
         let Some(peer) = all.iter_mut().find(|p| p.id == id) else { return };
         (peer.host, peer.port) = (host.to_string(), port);
         let _ = self.save(&all);
@@ -389,7 +416,7 @@ fn unreachable(peer: &Peer, e: &reqwest::Error) -> String {
 /// A paired computer's snapshot. `moved`: the addresses LAN discovery has for
 /// its hostname, tried in turn when the kept one doesn't answer.
 pub async fn sample(peers: &'static Peers, id: &str, filter: &str, moved: Vec<String>) -> Result<TowerSnapshot, String> {
-    let mut peer = peers.get(id).filter(|p| !p.computer).ok_or("That computer is no longer paired.")?;
+    let mut peer = peers.try_get(id)?.filter(|p| !p.computer).ok_or("That computer is no longer paired.")?;
     // A keychain read (bounded, but blocking): off the async workers.
     let key = peer.secret_key();
     let token = tokio::task::spawn_blocking(move || peers.tokens.get(&key))
@@ -557,6 +584,30 @@ mod tests {
         // doesn't bring it back.
         peers.moved_to("p1", "198.51.100.30", 47901);
         assert!(peers.list().is_empty());
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_now_is_an_error_not_an_empty_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let (peers, _) = peers_in(dir.path());
+        // A folder in the file's place: a read error that is not "not found", on every platform.
+        std::fs::create_dir(dir.path().join(FILE)).unwrap();
+        assert!(peers.try_computers().is_err());
+        assert!(peers.forget("p1").unwrap_err().contains("Couldn't read"), "not \"already forgotten\"");
+        let peer = Peer {
+            id: "p1".into(),
+            hostname: "studio".into(),
+            host: "198.51.100.20".into(),
+            port: 47900,
+            fingerprint: FP.into(),
+            device_id: "d1".into(),
+            paired_ms: 5,
+            computer: false,
+            channel: String::new(),
+        };
+        assert!(peers.put(peer).unwrap_err().contains("Couldn't read"), "nothing is written over it");
+        std::fs::remove_dir(dir.path().join(FILE)).unwrap();
+        assert!(peers.try_computers().unwrap().is_empty(), "no file is an empty list");
     }
 
     /// Nothing listening: an error that says so, and nothing kept.
