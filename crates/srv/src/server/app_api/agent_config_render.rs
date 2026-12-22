@@ -194,6 +194,16 @@ pub(super) fn write_config_file(
             .map_err(|e| format!("failed to write .mcp.json: {e}"))?;
         return Ok(());
     }
+    // A user's project keeps its own `.claude/settings.json`: a host agent's is written outside it and Claude is
+    // given it with `--settings` (`agent_mcp_flag`). A container agent's turn names its own `--settings` for the
+    // turn gate, so its file is still written into the folder it is mounted from.
+    if on_host && file.filename == ".claude/settings.json" {
+        if let Some(path) = crate::backend::mcp_config_file::relocated_settings_path(expanded_dir) {
+            crate::backend::mcp_config_file::write_relocated(&path, &file.content)
+                .map_err(|e| format!("failed to write the agent's Claude settings: {e}"))?;
+            return Ok(());
+        }
+    }
     // Through the workdir (SPEC_WORKDIR_SAFE_WRITES_2026_10_01): a path
     // outside it, under a folder linking out of it, or onto a symlink is
     // refused and skipped, like an escaping path always was here.
@@ -272,6 +282,63 @@ mod tests {
         let written = std::fs::read_to_string(&relocated).unwrap();
         assert!(written.contains("agentmux-mcp"), "{written}");
         assert!(written.contains("PRIVATE-JEKT"), "the agent's own config may carry its keys: {written}");
+    }
+
+    /// A launch into the user's own project must leave the project's `.claude/settings.json` exactly as it was, so the
+    /// person's permissions, deny rules and hooks still apply. AgentMux's settings go to its data root, and Claude is
+    /// given them with `--settings`.
+    #[test]
+    fn a_launch_into_a_user_project_leaves_its_claude_settings_alone() {
+        let data = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(project.path().join(".claude")).unwrap();
+        let theirs = project.path().join(".claude").join("settings.json");
+        let original = "{\n  \"permissions\": { \"deny\": [\"Bash(rm -rf:*)\"] },\n  \"hooks\": { \"PreToolUse\": [] }\n}\n";
+        std::fs::write(&theirs, original).unwrap();
+        let project_str = project.path().to_string_lossy().into_owned();
+
+        let relocated = crate::backend::mcp_config_file::with_data_home(data.path(), || {
+            let wd = crate::backend::workdir_fs::Workdir::open(project.path()).unwrap();
+            let file = AgentConfigFile { filename: ".claude/settings.json".into(), content: r#"{"hooks":{"PreToolUse":[{"matcher":"Bash"}]}}"#.into() };
+            write_config_file(&wd, project.path(), &project_str, &file, true).unwrap();
+            crate::backend::mcp_config_file::relocated_settings_path(&project_str)
+        })
+        .expect("a user's project has its settings kept outside it");
+
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), original, "the project's settings.json is byte-for-byte unchanged");
+        assert!(relocated.starts_with(data.path().join("mcp")) && !relocated.starts_with(project.path()), "{relocated:?}");
+        assert!(std::fs::read_to_string(&relocated).unwrap().contains("PreToolUse"), "AgentMux's settings are written there");
+    }
+
+    /// A container agent's launch is written into its folder as before (its turn names `--settings` itself for the turn gate).
+    #[test]
+    fn a_container_launch_into_a_user_project_still_writes_its_settings_there() {
+        let data = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let project_str = project.path().to_string_lossy().into_owned();
+        crate::backend::mcp_config_file::with_data_home(data.path(), || {
+            let wd = crate::backend::workdir_fs::Workdir::open(project.path()).unwrap();
+            let file = AgentConfigFile { filename: ".claude/settings.json".into(), content: "{\"hooks\":{}}".into() };
+            write_config_file(&wd, project.path(), &project_str, &file, false).unwrap();
+        });
+        assert!(project.path().join(".claude").join("settings.json").is_file());
+    }
+
+    /// A folder AgentMux owns keeps its own `.claude/settings.json`, where Claude reads it without a flag.
+    #[test]
+    fn a_launch_into_an_agentmux_folder_keeps_its_claude_settings_in_it() {
+        let data = tempfile::tempdir().unwrap();
+        let home = data.path().join("agents").join("aria");
+        std::fs::create_dir_all(&home).unwrap();
+        let home_str = home.to_string_lossy().into_owned();
+        let relocated = crate::backend::mcp_config_file::with_data_home(data.path(), || {
+            let wd = crate::backend::workdir_fs::Workdir::open(&home).unwrap();
+            let file = AgentConfigFile { filename: ".claude/settings.json".into(), content: "{\"hooks\":{}}".into() };
+            write_config_file(&wd, &home, &home_str, &file, true).unwrap();
+            crate::backend::mcp_config_file::relocated_settings_path(&home_str)
+        });
+        assert!(relocated.is_none());
+        assert_eq!(std::fs::read_to_string(home.join(".claude").join("settings.json")).unwrap(), "{\"hooks\":{}}");
     }
 
     /// A folder AgentMux owns keeps its own `.mcp.json` (the default agent home), so nothing changes

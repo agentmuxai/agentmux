@@ -170,6 +170,16 @@ fn write_file(wd: &crate::backend::workdir_fs::Workdir, base_path: &Path, canoni
         tracing::debug!(path = %file_path.display(), "wrote config file (merged, owner-only)");
         return Ok(());
     }
+    // A user's project keeps its own `.claude/settings.json`: a host agent's is written outside it and Claude is
+    // given it with `--settings` (`agent_mcp_flag`). A container agent's is still written into its folder.
+    if on_host && file.path == ".claude/settings.json" {
+        if let Some(path) = crate::backend::mcp_config_file::relocated_settings_path(&base_path.to_string_lossy()) {
+            crate::backend::mcp_config_file::write_relocated(&path, &file.content)
+                .map_err(|e| format!("failed to write the agent's Claude settings: {e}"))?;
+            tracing::debug!(path = %path.display(), "wrote config file (relocated, owner-only)");
+            return Ok(());
+        }
+    }
     // Atomic, parents created inside the workdir, never through a symlinked file
     // (SPEC_WORKDIR_SAFE_WRITES_2026_10_01). A refusal skips that one file, as agent.open does (#4141); any
     // other failure fails the launch.
@@ -217,7 +227,10 @@ mod tests {
             assert!(in_folder(folder.path(), "CLAUDE.md") && in_folder(folder.path(), ".claude/settings.json"), "the container agent's own launch writes its folder");
 
             write_files(&files(), plain.path(), true).unwrap();
-            assert!(in_folder(plain.path(), "CLAUDE.md") && in_folder(plain.path(), ".claude/settings.json") && in_folder(plain.path(), ".claude/skills/review/SKILL.md"), "a folder no container agent has to do with: as before");
+            assert!(in_folder(plain.path(), "CLAUDE.md") && in_folder(plain.path(), ".claude/skills/review/SKILL.md"), "a folder no container agent has to do with: as before");
+            assert!(!in_folder(plain.path(), ".claude/settings.json"), "but the project's own Claude settings are not replaced: AgentMux's are kept outside it");
+            let outside = crate::backend::mcp_config_file::relocated_settings_path(&plain.path().to_string_lossy()).unwrap();
+            assert_eq!(std::fs::read_to_string(outside).unwrap(), "{\"hooks\":{}}");
             assert_eq!(crate::backend::host_agent_files::dir_of(&plain.path().to_string_lossy()), None);
         });
     }
