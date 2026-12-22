@@ -38,6 +38,16 @@ describe("the Save to Vault offer", () => {
     });
 });
 
+describe("a password change that could not be confirmed", () => {
+    it("says so and asks which password works", () => {
+        const offer = readSigninOffer({ "browser:signin_offer": { id: "o2", origin: "https://shop.example.com", user: "al***", update: true, saved: false, unconfirmed: true } })!;
+        expect(offer.unconfirmed).toBe(true);
+        expect(signinOfferQuestion(offer)).toBe(
+            "Couldn't tell whether https://shop.example.com took the new password (al***). If it now asks for the new one, update the saved password."
+        );
+    });
+});
+
 describe("saved sign-ins for the key button", () => {
     it("reads only well-formed entries from the meta, never anything else", () => {
         const meta = {

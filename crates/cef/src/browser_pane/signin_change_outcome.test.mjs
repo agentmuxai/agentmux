@@ -1,0 +1,146 @@
+// @vitest-environment jsdom
+//
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// What `signin_notice.js` says came of a password change: whether the page's own form posted it, whether the change
+// form went and stayed gone, and what a new document shows. srv confirms a changed password only on these.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const NOTICE = readFileSync(join(here, "signin_notice.js"), "utf8");
+
+beforeAll(() => {
+    Element.prototype.getClientRects = function () {
+        return this.closest("[hidden]") ? [] : [{}];
+    };
+});
+beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval"] }));
+afterEach(() => {
+    vi.useRealTimers();
+    document.body.innerHTML = "";
+});
+
+// The listener on a stand-in window, sent the person's own events; gives everything it reported.
+function install() {
+    const handlers = {};
+    const reports = [];
+    const extra = {
+        addEventListener: (type, fn) => (handlers[type] ||= []).push(fn),
+        agentmuxSignIn: (json) => reports.push(JSON.parse(json)),
+    };
+    const win = new Proxy(window, {
+        get: (target, key) => (key in extra ? extra[key] : typeof target[key] === "function" ? target[key].bind(target) : target[key]),
+        set: (target, key, value) => ((extra[key] = value), true),
+    });
+    new Function("window", NOTICE)(win);
+    const fire = (type, init) => {
+        const e = { isTrusted: true, defaultPrevented: false, preventDefault: () => {}, stopImmediatePropagation: () => {}, ...init };
+        for (const fn of handlers[type] || []) fn(e);
+        return e;
+    };
+    const kinds = () => reports.map((r) => r.kind).filter((k) => k !== "form" && k !== "landed");
+    return { fire, kinds, landed: () => reports.filter((r) => r.kind === "landed") };
+}
+
+const byId = (id) => document.getElementById(id);
+const CHANGE = `<form id=f>
+    <input id=old type=password autocomplete="current-password" value="the-old-one">
+    <input id=new type=password autocomplete="new-password" value="a-new-password">
+    <button id=go>Submit</button>
+</form>`;
+
+// The person sends the change form; `prevented` is a page that sends it by script instead of posting it.
+function send(l, { prevented = false } = {}) {
+    l.fire("pointerdown", { target: byId("go") });
+    l.fire("click", { target: byId("go") });
+    const submit = l.fire("submit", { target: byId("f") });
+    submit.defaultPrevented = prevented;
+    vi.advanceTimersByTime(1);
+}
+
+describe("how a password change was sent", () => {
+    it("says so when the form posts itself", () => {
+        document.body.innerHTML = CHANGE;
+        const l = install();
+        send(l);
+        expect(l.kinds()).toEqual(["change", "changeposted"]);
+    });
+
+    it("does not say a form posted that the page sends by script", () => {
+        document.body.innerHTML = CHANGE;
+        const l = install();
+        send(l, { prevented: true });
+        expect(l.kinds()).toEqual(["change"]);
+    });
+});
+
+describe("a change form that goes in the same document", () => {
+    const sendThen = (change) => {
+        document.body.innerHTML = CHANGE;
+        const l = install();
+        send(l, { prevented: true });
+        change();
+        return l;
+    };
+
+    it("is reported once it has stayed gone", () => {
+        const l = sendThen(() => (document.body.innerHTML = "<p>Your password was changed.</p>"));
+        vi.advanceTimersByTime(1000);
+        expect(l.kinds()).toEqual(["change"]);
+        vi.advanceTimersByTime(5000);
+        expect(l.kinds()).toEqual(["change", "changeleft"]);
+    });
+
+    it("is not reported when the page draws the form again with an error", () => {
+        const l = sendThen(() => (document.body.innerHTML = `<p role=alert>Refused.</p>${CHANGE}`));
+        vi.advanceTimersByTime(20000);
+        expect(l.kinds()).toEqual(["change"]);
+    });
+
+    it("is not reported when the page only hides it while it works", () => {
+        const l = sendThen(() => byId("f").setAttribute("hidden", ""));
+        vi.advanceTimersByTime(2000);
+        byId("f").removeAttribute("hidden");
+        vi.advanceTimersByTime(20000);
+        expect(l.kinds()).toEqual(["change"]);
+    });
+});
+
+describe("what a new document shows", () => {
+    const shows = (html) => {
+        document.body.innerHTML = html;
+        const l = install();
+        vi.advanceTimersByTime(5000);
+        return l.landed();
+    };
+
+    it("says the change form is back, wherever the site put it", () => {
+        expect(shows(`<p role=alert>Refused.</p>${CHANGE}`)).toEqual([{ kind: "landed", form: true, ok: true }]);
+        expect(shows(`<form><input type=password autocomplete="new-password"></form>`)).toEqual([{ kind: "landed", form: true, ok: true }]);
+    });
+
+    it("says there is no change form on a success page or a sign-in page", () => {
+        expect(shows("<p>Your password was changed.</p>")).toEqual([{ kind: "landed", form: false, ok: true }]);
+        expect(shows(`<form><input name=user><input type=password autocomplete="current-password"></form>`)).toEqual([
+            { kind: "landed", form: false, ok: true },
+        ]);
+    });
+
+    it("is not said by the document the change was sent from, even one still loading then", () => {
+        document.body.innerHTML = CHANGE;
+        const l = install();
+        send(l, { prevented: true });
+        vi.advanceTimersByTime(5000);
+        expect(l.landed()).toEqual([]);
+    });
+
+    it("says the site answered with an error", () => {
+        const entries = vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ responseStatus: 500 }]);
+        expect(shows("<p>Server error</p>")).toEqual([{ kind: "landed", form: false, ok: false }]);
+        entries.mockRestore();
+    });
+});

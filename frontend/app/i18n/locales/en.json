@@ -4368,6 +4368,7 @@
     "browserProfileMenu.savedSub": "Your saved sign-ins",
     "browserProfileMenu.browsingAs": "Profile: browsing as {{name}}",
     "browserSigninKey.menuAria": "Saved sign-ins and passwords for this page",
+    "browserSigninOffer.keepSaved": "Keep the saved one",
     "browserSigninOffer.label": "Save sign-in to the Vault",
     "browserSigninOffer.update": "Update",
     "browserSigninOffer.save": "Save",
