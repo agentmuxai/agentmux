@@ -275,6 +275,11 @@
   if (document.documentElement) observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["type", "style", "class", "hidden"] });
   lookForForm();
 
+  // The browser stops a form with a failing field at its submit button (or Enter) and sends nothing, so nothing is
+  // reported. Read from the fields: `checkValidity()` would fire events the page sees.
+  const refused = (form, button) =>
+    !!form && !form.noValidate && !(button && button.formNoValidate) && [...form.elements].some((el) => el.willValidate && !el.validity.valid);
+
   window.addEventListener(
     "submit",
     (e) => {
@@ -287,14 +292,17 @@
     (e) => {
       if (!e.isTrusted || !(e.target instanceof Element)) return;
       const button = e.target.closest("button, input[type=submit], input[type=image], [role=button]");
-      if (button && isSubmitButton(button)) sent(groupOf(button));
+      if (!button || !isSubmitButton(button)) return;
+      // Only a submit button has the browser check the form; a page's own button sends whatever it sends.
+      const submits = button.type === "submit" || button.type === "image";
+      if (!(submits && refused(button.form, button))) sent(groupOf(button));
     },
     { capture: true }
   );
   window.addEventListener(
     "keydown",
     (e) => {
-      if (e.isTrusted && e.key === "Enter" && isInput(e.target)) sent(groupOf(e.target));
+      if (e.isTrusted && e.key === "Enter" && isInput(e.target) && !refused(e.target.form, null)) sent(groupOf(e.target));
     },
     { capture: true }
   );

@@ -460,6 +460,7 @@ fn handle_settled(state: &AppState, call: &WebCallType) -> WebReturnType {
         Ok(a) => a,
         Err(e) => return WebReturnType::error(format!("credential.Settled: {e}")),
     };
+    crate::server::browser_change::settled(state, &args.block_id);
     crate::server::browser_signin_offer::settled(state, &args.block_id);
     WebReturnType::success_empty()
 }
@@ -471,6 +472,7 @@ fn handle_navigated(state: &AppState, call: &WebCallType) -> WebReturnType {
         Ok(a) => a,
         Err(e) => return WebReturnType::error(format!("credential.Navigated: {e}")),
     };
+    crate::server::browser_change::settled(state, &args.block_id);
     crate::server::browser_signin_offer::settled(state, &args.block_id);
     crate::server::browser_signin_fill::navigated(state, &args.block_id);
     crate::server::browser_signup::navigated(state, &args.block_id);

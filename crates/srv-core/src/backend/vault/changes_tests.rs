@@ -15,6 +15,14 @@ fn space() -> Space {
     Space { profile: PERSONAL.into(), origin: "https://shop.example.com".into(), realm: String::new(), proxy: false }
 }
 
+/// The form sent and the site taking it, in one step.
+fn confirm_sent(s: &Store, space: &Space, password: &str) -> Result<Option<String>, String> {
+    match sent_with(s, space, password)? {
+        Some(sent) => taken(s, &sent),
+        None => Ok(None),
+    }
+}
+
 fn saved(s: &Store, user: &str, password: &str) -> VaultRow {
     let id = signins::save(s, &space(), user, password).unwrap();
     s.vault_get(&id).unwrap().unwrap()
@@ -104,4 +112,27 @@ fn a_change_whose_form_was_never_filled_leaves_nothing_behind() {
     abandon(&s, &change).unwrap();
     assert!(versions::list(&s, &row.id).unwrap().is_empty());
     assert_eq!(confirm_sent(&s, &space(), "never-typed").unwrap(), None);
+}
+
+#[test]
+fn a_form_that_was_only_sent_changes_nothing_until_the_site_takes_it() {
+    let s = store();
+    let row = saved(&s, "alex", "the one that works");
+    start(&s, &row, "made-for-the-change", "Agent1").unwrap();
+    let sent = sent_with(&s, &space(), "made-for-the-change").unwrap().expect("the pending change");
+    assert!(current_is(&s, &row.id, "the one that works"));
+    assert_eq!(taken(&s, &sent).unwrap().as_deref(), Some(row.id.as_str()));
+    assert!(current_is(&s, &row.id, "made-for-the-change"));
+    assert_eq!(taken(&s, &sent).unwrap(), None, "once only");
+}
+
+#[test]
+fn a_change_set_aside_before_the_site_took_it_is_not_made_current() {
+    let s = store();
+    let row = saved(&s, "alex", "the one that works");
+    start(&s, &row, "first-try", "Agent1").unwrap();
+    let sent = sent_with(&s, &space(), "first-try").unwrap().unwrap();
+    start(&s, &row, "second-try", "Agent1").unwrap();
+    assert_eq!(taken(&s, &sent).unwrap(), None);
+    assert!(current_is(&s, &row.id, "the one that works"));
 }

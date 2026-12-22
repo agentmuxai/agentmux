@@ -268,6 +268,12 @@ pub(super) fn pending_is(store: &Store, row: &VaultRow, value: &str, how: &str) 
     Ok(Some(Rotation { seq: pending.seq, label: row.label.clone(), by: pending.replaced_by, how: pending.how, created_at: row.created_at, was: row.sealed.clone() }))
 }
 
+/// Whether `r`'s value still waits as the pending one: not finished, set aside or dropped since.
+pub(super) fn still_pending(store: &Store, row: &VaultRow, r: &Rotation) -> Result<bool, String> {
+    let versions = store.vault_versions(&row.id, row.created_at).map_err(|e| e.to_string())?;
+    Ok(versions.iter().any(|v| v.seq == r.seq && v.state == PENDING))
+}
+
 /// Entry `row`'s earlier pending values started as `how` that no site is known to hold any longer: kept 7 days
 /// for the person to put in, as an interrupted rotation's is, so a new one can start.
 pub(super) fn set_aside_pending(store: &Store, row: &VaultRow, how: &str) -> Result<(), String> {

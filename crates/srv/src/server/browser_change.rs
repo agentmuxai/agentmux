@@ -10,18 +10,22 @@
 //!   `accounts` permission does not apply, and silence is a no;
 //! - the new password is a **pending version** of the saved sign-in for that site and user
 //!   (`backend::vault::changes`), not an entry of its own and not its value: the saved password stays
-//!   the one that works until the site was sent the form with the new one, when the page's listener
-//!   reports it (`credential.ChangeSent`, [`sent`]) and the old one is kept 7 days for the person to put back;
+//!   the one that works until the site has taken the form with the new one: the page's listener reports
+//!   it sent (`credential.ChangeSent`, [`sent`]), then the page moving on or the form leaving it says it was
+//!   taken ([`settled`]), and the old one is kept 7 days for the person to put back;
 //! - an Incognito tab keeps no sign-ins, so there is nothing saved to change there.
 //!
 //! The agent fills the current password with `signin` (a saved sign-in, as it asks today), fills the
 //! rest itself and clicks the form's button, which asks as any committing click does.
 
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use parking_lot::Mutex;
 use serde_json::json;
 use zeroize::Zeroizing;
 
@@ -40,6 +44,11 @@ const NOTICE: Duration = Duration::from_secs(10);
 #[cfg(test)]
 const NOTICE: Duration = Duration::from_millis(150);
 const HOST_WAIT: Duration = Duration::from_secs(20);
+/// How long after a change form was sent a page that moves on is still the site's answer to it: the listener
+/// watches the sent field for 15 seconds.
+const TAKEN_WITHIN: Duration = Duration::from_secs(20);
+/// Changes sent and not yet answered, by pane. No password is here: the pending one is sealed in the Vault.
+static SENT: LazyLock<Mutex<HashMap<String, (Instant, changes::Sent)>>> = LazyLock::new(Default::default);
 /// What the Activity line is called when the person was asked, and when the password was typed.
 const ASKED: &str = "asked to change the password";
 const FILLED: &str = "filled on password change";
@@ -142,7 +151,7 @@ pub(crate) async fn handle(state: &AppState, a: Asked<'_>) -> Response {
                 "site": origin,
                 "profile": a.profile,
                 "password": "[secret: hidden]",
-                "kept": "the saved password stays the one that works until the form is sent with the new one; the old one is then kept 7 days",
+                "kept": "the saved password stays the one that works until the site takes the form with the new one (the page moves on, or the form goes, soon after it is sent); the old one is then kept 7 days",
             });
             (StatusCode::OK, Json(json!({ "ok": true, "data": out }))).into_response()
         }
@@ -189,19 +198,44 @@ async fn make(state: &AppState, a: &Asked<'_>, saved: &crate::backend::storage::
 }
 
 /// A password-change form of `origin` was sent in pane `block_id` with `password`. The password an agent
-/// made for it becomes the saved sign-in's, the old one kept 7 days; any other is the person's own, offered
+/// made for it waits for the site to take the form ([`settled`]); any other is the person's own, offered
 /// "Update password?" as a sign-in is. Never logged.
 pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>) {
     if let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) {
         let space = Space { profile, origin: origin.to_string(), realm: String::new(), proxy: false };
-        match changes::confirm_sent(&state.identity_store, &space, &password) {
-            Ok(Some(_)) => {
-                super::vault_handlers::publish(state);
+        match changes::sent_with(&state.identity_store, &space, &password) {
+            Ok(Some(change)) => {
+                let mut waiting = SENT.lock();
+                waiting.retain(|_, (at, _)| at.elapsed() <= TAKEN_WITHIN);
+                waiting.insert(block_id.to_string(), (Instant::now(), change));
                 return;
             }
             Ok(None) => {}
-            Err(e) => tracing::warn!(error = %e, "[change] couldn't confirm the changed password"),
+            Err(e) => tracing::warn!(error = %e, "[change] couldn't look for the pending password"),
         }
     }
     super::browser_signin_offer::offer(state, block_id, origin, username, Some(password));
+}
+
+/// Pane `block_id` sent something else: a change it sent before is not what the next page answers.
+pub(crate) fn forget(block_id: &str) {
+    SENT.lock().remove(block_id);
+}
+
+/// Pane `block_id`'s page moved on, or the sent field left it: the site took the change sent just before.
+pub(crate) fn settled(state: &AppState, block_id: &str) {
+    settled_at(state, block_id, Instant::now());
+}
+
+/// [`settled`], at `now`.
+pub(crate) fn settled_at(state: &AppState, block_id: &str, now: Instant) {
+    let Some((at, change)) = SENT.lock().remove(block_id) else { return };
+    if now.duration_since(at) > TAKEN_WITHIN {
+        return;
+    }
+    match changes::taken(&state.identity_store, &change) {
+        Ok(Some(_)) => super::vault_handlers::publish(state),
+        Ok(None) => {}
+        Err(e) => tracing::warn!(error = %e, "[change] couldn't make the changed password current"),
+    }
 }
