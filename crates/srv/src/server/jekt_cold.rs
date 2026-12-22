@@ -124,6 +124,9 @@ fn outside_the_hold(auth_via: super::ReactiveAuthVia, req: &InjectionRequest) ->
     if req.request_id.as_deref().is_none_or(str::is_empty) {
         return Some("it has no request id".to_string());
     }
+    if super::jekt_hold::carries_service(req) {
+        return Some("it carries a service, whose name a held copy would lose".to_string());
+    }
     match req.source_agent.as_deref() {
         None | Some("") => return Some("it has no named sender".to_string()),
         Some("cron") => return Some("it is a cron fire".to_string()),
@@ -613,6 +616,9 @@ mod tests {
         nobody.source_agent = None;
         assert!(outside_the_hold(host, &nobody).unwrap().contains("no named sender"));
         assert!(outside_the_hold(host, &with_id(req("hi"), "cross-channel")).unwrap().contains("cross-channel"));
+        let mut service = with_id(req("hi"), "host");
+        service.v2 = crate::backend::jekt_v2::outside_assistant_delivery("assistant-x", "info", false);
+        assert!(outside_the_hold(host, &service).unwrap().contains("service"), "a held copy would lose the service's name");
     }
 
     #[test]
