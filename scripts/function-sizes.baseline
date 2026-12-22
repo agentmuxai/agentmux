@@ -190,7 +190,7 @@
 123 crates/srv-core/src/backend/tower/memory.rs::build
 147 crates/srv-core/src/backend/tower/sampler.rs::group
 184 crates/srv-core/src/backend/tower/sampler.rs::render
-110 crates/srv-core/src/backend/vault/import/kdbx.rs::entry_into
+108 crates/srv-core/src/backend/vault/import/kdbx.rs::entry_into
 206 crates/srv-core/src/backend/vault/import/onepux.rs::item_into
 123 crates/srv-core/src/backend/widget/packages.rs::describe
 154 crates/srv-core/src/broker/state.rs::update

@@ -846,3 +846,27 @@ fn two_rows_of_one_file_never_write_over_the_same_login() {
     assert_eq!(all_parts(&s, &id)["password"], "pw-first");
     assert_eq!(s.vault_count().unwrap(), 2, "the second is kept beside it");
 }
+
+#[test]
+fn a_login_that_holds_only_a_code_key_survives_a_round_trip() {
+    let s = store();
+    let id = create(
+        &s,
+        NewEntry {
+            kind: "login".into(),
+            label: "Authenticator".into(),
+            fields: fields(&[("site", "https://example.com"), ("username", "alex")]),
+            tags: vec![],
+            parts: parts(&[("totp", "JBSWY3DPEHPK3PXP")]),
+        },
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("backup.vault");
+    export(&s, None, PASS, &path).unwrap();
+    wipe(&s);
+    let preview = inspect(&s, &path, Some(PASS)).unwrap();
+    assert_eq!((preview.total, preview.skipped.len()), (1, 0));
+    commit(&s, &preview.token, Duplicates::Skip, PERSONAL_VAULT).unwrap();
+    assert_eq!(all_parts(&s, &id), parts(&[("totp", "JBSWY3DPEHPK3PXP")]).0.clone());
+}

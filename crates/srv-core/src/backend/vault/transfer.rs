@@ -437,8 +437,7 @@ pub fn inspect_keyed(store: &Store, path: &Path, passphrase: Option<&str>, mappi
             skipped.push(Skipped { label: e.label, reason: why });
             continue;
         }
-        // A linked entry is the place it names and holds nothing (`validate` saw to both).
-        if !linked::is_linked(&fields) && parts.get(kind.parts[0]).is_none() {
+        if lacks_its_value(kind, &fields, &parts) {
             skipped.push(Skipped { label: e.label, reason: format!("it has no {}", kind.parts[0]) });
             continue;
         }
@@ -626,6 +625,13 @@ pub fn commit_for(store: &Store, token: &str, duplicates: Duplicates, vault_id: 
 fn settle_incoming(kind: &kinds::Kind, fields: &mut BTreeMap<String, String>, parts: &mut Parts) -> Result<(), String> {
     super::expiry::settle_imported(kind, fields);
     super::card::settle(kind.name, fields, parts)
+}
+
+/// Whether an incoming entry is without the value its kind needs. Two need none: a linked entry, which is the place it
+/// names (`validate` saw that it holds nothing), and a login that holds only a one-time code key, its password to come.
+fn lacks_its_value(kind: &kinds::Kind, fields: &BTreeMap<String, String>, parts: &Parts) -> bool {
+    let code_only = kind.name == "login" && parts.get("totp").is_some();
+    !linked::is_linked(fields) && !code_only && parts.get(kind.parts[0]).is_none()
 }
 
 /// Writes `incoming`, all of it or none of it.
