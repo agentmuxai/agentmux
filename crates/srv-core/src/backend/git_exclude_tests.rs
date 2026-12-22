@@ -204,3 +204,71 @@ fn a_folder_that_is_a_link_into_a_repository_is_searched_from_where_it_leads() {
     keep_out_of_git(&link, &["CLAUDE.md"]);
     assert_eq!(lines(&exclude_of(dir.path())), ["/sub/CLAUDE.md"]);
 }
+
+fn read(dir: &Path, name: &str) -> String {
+    fs::read_to_string(dir.join(name)).unwrap()
+}
+
+#[test]
+fn what_a_person_adds_to_the_claude_md_agentmux_made_stays_and_git_shows_it() {
+    let dir = repo();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nfirst rules").unwrap();
+    let made = read(dir.path(), "CLAUDE.md");
+    fs::write(dir.path().join("CLAUDE.md"), format!("{made}\nUse tabs.\n")).unwrap();
+
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nsecond rules").unwrap();
+    let theirs = read(dir.path(), "CLAUDE.md");
+    assert!(theirs.starts_with("Use tabs."), "{theirs}");
+    assert!(!theirs.contains("first rules"), "{theirs}");
+    assert!(theirs.contains(&format!("@{AGENTMUX_MEMORY_FILENAME}")), "{theirs}");
+    assert_eq!(read(dir.path(), AGENTMUX_MEMORY_FILENAME), "# Memory\nsecond rules");
+    assert_eq!(lines(&exclude_of(dir.path())), ["/.claude/AGENTMUX_MEMORY.md"]);
+    // Theirs from now on: nothing more is written into it.
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nthird rules").unwrap();
+    assert_eq!(read(dir.path(), "CLAUDE.md"), theirs);
+}
+
+#[test]
+fn a_claude_md_edited_inside_the_written_text_is_kept_whole() {
+    let dir = repo();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nfirst rules").unwrap();
+    let made = read(dir.path(), "CLAUDE.md");
+    fs::write(dir.path().join("CLAUDE.md"), made.replace("first rules", "my rules")).unwrap();
+
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nsecond rules").unwrap();
+    let theirs = read(dir.path(), "CLAUDE.md");
+    assert!(theirs.starts_with("# Memory\nmy rules"), "{theirs}");
+}
+
+#[test]
+fn an_editors_line_endings_are_no_edit() {
+    let dir = repo();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nfirst rules\n").unwrap();
+    let made = read(dir.path(), "CLAUDE.md");
+    fs::write(dir.path().join("CLAUDE.md"), format!("{}\r\n\r\n", made.replace('\n', "\r\n"))).unwrap();
+
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nsecond rules\n").unwrap();
+    assert!(read(dir.path(), "CLAUDE.md").contains("second rules"));
+}
+
+#[test]
+fn a_claude_md_whose_marker_the_person_removed_is_shown_to_git() {
+    let dir = repo();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nrules").unwrap();
+    fs::write(dir.path().join("CLAUDE.md"), "# Mine now\n").unwrap();
+
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nrules").unwrap();
+    assert_eq!(lines(&exclude_of(dir.path())), ["/.claude/AGENTMUX_MEMORY.md"]);
+}
+
+#[test]
+fn an_edited_startup_file_of_another_harness_is_left_and_shown_to_git() {
+    let dir = repo();
+    write_startup_instructions_respecting_existing(dir.path(), "AGENTS.md", "first rules").unwrap();
+    let edited = format!("{}\nUse tabs.\n", read(dir.path(), "AGENTS.md"));
+    fs::write(dir.path().join("AGENTS.md"), &edited).unwrap();
+
+    write_startup_instructions_respecting_existing(dir.path(), "AGENTS.md", "second rules").unwrap();
+    assert_eq!(read(dir.path(), "AGENTS.md"), edited);
+    assert!(lines(&exclude_of(dir.path())).is_empty());
+}

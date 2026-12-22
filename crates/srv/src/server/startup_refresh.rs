@@ -343,7 +343,7 @@ pub(crate) fn refresh_pane(state: &AppState, block_id: &str) -> Refresh {
         };
     }
     // A file that already holds this text is left alone: a pass over every pane at boot writes only what is stale.
-    let current = format!("{CLAUDE_MD_MANAGED_MARKER}\n\n{}", claude_md.content);
+    let current = crate::backend::agent_config::managed_file(CLAUDE_MD_MANAGED_MARKER, &claude_md.content);
     if std::fs::read_to_string(dir.join("CLAUDE.md")).is_ok_and(|existing| existing == current) {
         return Refresh::Current;
     }

@@ -852,6 +852,9 @@ pub(crate) fn unique_skill_slug(name: &str, used: &mut HashSet<String>) -> Strin
     }
 }
 
+mod edited_startup_file;
+pub use edited_startup_file::managed_file;
+use edited_startup_file::{hand_over_claude_md, offer_side_file, persons_text};
 mod managed_skill_files;
 pub use managed_skill_files::{
     cleanup_stale_managed_skill_files, managed_skill_file_paths, writable_skill_file_paths, write_managed_skill_file_manifest,
@@ -1041,8 +1044,9 @@ const STARTUP_INSTRUCTIONS_MANAGED_MARKER: &str = "<!-- agentmux:managed-startup
 /// `write_startup_instructions_respecting_existing`'s to rewrite. This helper
 /// answers the broader question, which is the one a read-only tracker asks.
 pub fn is_agentmux_managed_instructions(content: &str) -> bool {
-    content.starts_with(CLAUDE_MD_MANAGED_MARKER)
-        || content.starts_with(STARTUP_INSTRUCTIONS_MANAGED_MARKER)
+    [CLAUDE_MD_MANAGED_MARKER, STARTUP_INSTRUCTIONS_MANAGED_MARKER]
+        .iter()
+        .any(|marker| content.starts_with(marker) && persons_text(marker, content).is_none())
 }
 
 /// Write a NON-`CLAUDE.md` startup-instructions file (`AGENTS.md`,
@@ -1094,8 +1098,14 @@ pub fn write_startup_instructions_respecting_existing(
     let agentmux_owns_it =
         matches!(&existing, Some(Ok(content)) if content.starts_with(STARTUP_INSTRUCTIONS_MANAGED_MARKER));
 
-    if agentmux_owns_it || existing.is_none() {
-        let marked_content = format!("{STARTUP_INSTRUCTIONS_MANAGED_MARKER}\n\n{content}");
+    // What a person put into a file AgentMux wrote makes it theirs: left as it is, and git shows it again.
+    let edited = matches!(&existing, Some(Ok(content)) if persons_text(STARTUP_INSTRUCTIONS_MANAGED_MARKER, content).is_some());
+    if edited {
+        crate::backend::git_exclude::show_to_git(base_path, &[filename]);
+    }
+
+    if (agentmux_owns_it && !edited) || existing.is_none() {
+        let marked_content = managed_file(STARTUP_INSTRUCTIONS_MANAGED_MARKER, content);
         crate::backend::git_exclude::keep_out_of_git(base_path, &[filename]);
         // Through the workdir: never written through a symlink (dangling or
         // not), nor under a folder that links out of it (`.pi/` for pi).
@@ -1381,71 +1391,23 @@ pub fn write_claude_md_respecting_ownership(
     // PR #2747): a foreign CLAUDE.md created between the read above and this
     // write would be replaced once. Closing it needs file locking across the
     // read-decide-write, which no sibling write here has either.
+    // What a person put into the file AgentMux wrote makes it theirs from now on.
+    if let (true, Some(Ok(content))) = (agentmux_owns_it, &existing) {
+        if let Some(theirs) = persons_text(CLAUDE_MD_MANAGED_MARKER, content) {
+            return hand_over_claude_md(base_path, &wd, &theirs, generated_content);
+        }
+    }
     if agentmux_owns_it || existing.is_none() {
-        let content = format!("{CLAUDE_MD_MANAGED_MARKER}\n\n{generated_content}");
+        let content = managed_file(CLAUDE_MD_MANAGED_MARKER, generated_content);
+        if existing.is_none() {
+            // A file made anew: if the person takes it over, the import line is offered again.
+            let _ = wd.remove_file(CLAUDE_MD_OWNERSHIP_MARKER_PATH);
+        }
         crate::backend::git_exclude::keep_out_of_git(base_path, &["CLAUDE.md"]);
         return wd.write("CLAUDE.md", content.as_bytes(), false);
     }
 
-    // Foreign (or unreadable) file — CLAUDE.md's own content is never
-    // written to from here on. Everything from here down is best-effort
-    // (see doc comment): a failure must not fail the whole agent launch.
-    crate::backend::git_exclude::keep_out_of_git(base_path, &[AGENTMUX_MEMORY_FILENAME]);
-    if let Err(e) = wd.write(AGENTMUX_MEMORY_FILENAME, generated_content.as_bytes(), false) {
-        tracing::warn!(work_dir = %base_path.display(), error = %e, "write_claude_md_respecting_ownership: failed to write AGENTMUX_MEMORY.md this launch");
-        return Ok(());
-    }
-
-    // Unreadable (not just "no marker") — nothing safe to check
-    // idempotency against or append to. Skip the @import offer this
-    // launch; the side file above is still fresh and ready whenever the
-    // file becomes readable again.
-    let Some(Ok(existing_content)) = existing else {
-        tracing::warn!(path = %claude_md_path.display(), "write_claude_md_respecting_ownership: existing CLAUDE.md unreadable; treating as foreign, skipping @import offer this launch");
-        return Ok(());
-    };
-
-    // Atomic "am I the first to offer this" gate, not a read-then-write
-    // check: `create_new` reports an existing marker if another concurrent
-    // call already won this race. Two agents sharing a working directory
-    // (agent_open.rs's shared-workdir fallback, `~/.agentmux/agents/<slug>`,
-    // launching concurrently) previously could both read "not yet offered"
-    // and both append the import line, duplicating it (reagent P2, second
-    // review round on PR #2747). Only the caller that creates the marker
-    // proceeds to append; every other caller skips straight past.
-    let marker_json = serde_json::to_string(&ClaudeMdOwnershipMarker { import_line_offered: true })
-        .unwrap_or_default();
-    match wd.create_new(CLAUDE_MD_OWNERSHIP_MARKER_PATH, marker_json.as_bytes()) {
-        Ok(true) => {
-            let import_needle = format!("@{AGENTMUX_MEMORY_FILENAME}");
-            // Idempotent even having won the race: don't duplicate if
-            // the import somehow already appears (e.g. a user copied it
-            // in by hand before AgentMux ever ran here).
-            if !existing_content.contains(&import_needle) {
-                let import_block = format!("\n\n{CLAUDE_MD_IMPORT_MARKER_COMMENT}\n{import_needle}\n");
-                // True append (never a read-modify-write of the whole
-                // file) — an edit racing this function's earlier read is
-                // preserved (codex P2 on PR #2747).
-                if let Err(e) = wd.append("CLAUDE.md", import_block.as_bytes()) {
-                    tracing::warn!(path = %claude_md_path.display(), error = %e, "write_claude_md_respecting_ownership: failed to append the @import line this launch");
-                    // Roll back the marker we just created — winning the
-                    // race doesn't mean the offer completed; a marker left
-                    // behind would record "offered" forever with no retry
-                    // (reagent P1 + codex, third review round on PR #2747).
-                    let _ = wd.remove_file(CLAUDE_MD_OWNERSHIP_MARKER_PATH);
-                }
-            }
-        }
-        Ok(false) => {
-            // Already offered — by us on a prior launch, or a concurrent
-            // racer that won just now. Nothing to do.
-        }
-        Err(e) => {
-            tracing::warn!(work_dir = %base_path.display(), error = %e, "write_claude_md_respecting_ownership: failed to create ownership marker");
-        }
-    }
-
-    Ok(())
+    offer_side_file(base_path, &wd, existing, generated_content)
 }
 
 /// Copy a legacy `CLAUDE.md` to [`CLAUDE_MD_PRE_ADOPT_BACKUP`] before it is
