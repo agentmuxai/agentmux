@@ -216,8 +216,12 @@ impl ChatHandle {
         if conversation.kind == ChatConversationKind::System && conversation.system_ref.is_some() {
             return Ok(ChatUnread { conversation: conversation.id, unread: 0, mentions: 0 });
         }
+        let before = self.store.chat_unread(&cmd.conversation, me)?;
         let unread = self.store.chat_mark_read(&cmd.conversation, me, &cmd.up_to)?;
-        self.changed(me, &cmd.conversation, None, false);
+        // Only a count that moved is told: a pane marks again on a change, so telling of none would loop.
+        if unread != before {
+            self.changed(me, &cmd.conversation, None, false);
+        }
         Ok(unread)
     }
 

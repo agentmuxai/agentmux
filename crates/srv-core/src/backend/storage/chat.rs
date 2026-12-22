@@ -510,10 +510,12 @@ impl Store {
     pub fn chat_mark_read(&self, conversation: &str, me: &ChatPrincipal, up_to: &str) -> Result<ChatUnread, ChatError> {
         let conn = self.conn().lock().unwrap();
         require_visible(&conn, conversation, me)?;
-        let seq: i64 = conn
-            .query_row("SELECT seq FROM chat_message WHERE id = ?1 AND conversation = ?2", params![up_to, conversation], |r| r.get(0))
+        conn.query_row("SELECT 1 FROM chat_message WHERE id = ?1 AND conversation = ?2", params![up_to, conversation], |_| Ok(()))
             .optional()?
             .ok_or_else(|| ChatError::NotFound("that message".to_string()))?;
+        // A reader sees messages in id order, and an id carries its author's clock: what is shown above `up_to` may have
+        // arrived after it. Read through the latest arrival of them all, or it stays unread for ever.
+        let seq: i64 = conn.query_row("SELECT MAX(seq) FROM chat_message WHERE conversation = ?1 AND id <= ?2", params![conversation, up_to], |r| r.get(0))?;
         conn.execute(
             "UPDATE chat_member SET read_seq = MAX(read_seq, ?4) WHERE conversation = ?1 AND kind = ?2 AND id = ?3",
             params![conversation, me.kind.as_str(), me.id, seq],

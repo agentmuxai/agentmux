@@ -162,6 +162,8 @@ fn unread_counts_leave_out_your_own_and_deleted_messages_and_count_mentions() {
     let c = channel(&s, "dev", &me, vec![jory.clone()]);
     say(&s, &c, &me, "mine", 9);
     let first = say(&s, &c, &jory, "one", 10);
+    // Ids sort by the millisecond they are made in: what follows must sort after `first`, which is read up to below.
+    std::thread::sleep(std::time::Duration::from_millis(2));
     let mention = NewMessage { body: "for you".into(), mentions: vec!["person:me".into(), "bogus".into()], ..Default::default() };
     let (second, _) = s.chat_post(&c, &jory, &mention, 11).unwrap();
     assert_eq!(second.mentions, vec!["person:me".to_string()], "a mention that names no principal is dropped");
@@ -571,4 +573,18 @@ fn a_post_under_the_id_of_ones_own_message_answers_that_message() {
     let (theirs, fresh) = s.chat_post(&c, &other, &again, 12).unwrap();
     assert!(fresh);
     assert_ne!(theirs.id, mine);
+}
+
+#[test]
+fn reading_the_last_shown_message_reads_one_that_arrived_after_it_and_sorts_above() {
+    let s = store();
+    let me = person("me");
+    let other = person("other");
+    let c = channel(&s, "dev", &me, vec![other.clone()]);
+    let post = |who: &ChatPrincipal, id: &str, at: i64| s.chat_post(&c, who, &NewMessage { body: id.into(), id: Some(id.into()), ..Default::default() }, at).unwrap();
+    post(&me, "01B", 10);
+    // Theirs arrives after mine, with an id from a clock that is behind.
+    post(&other, "01A", 11);
+    assert_eq!(s.chat_unread(&c, &me).unwrap().unread, 1);
+    assert_eq!(s.chat_mark_read(&c, &me, "01B").unwrap().unread, 0);
 }
