@@ -806,7 +806,7 @@ describe("while saving and when it fails", () => {
         expect(onClose).not.toHaveBeenCalled();
     });
 
-    it("wipes the typed secrets after a failed save, and keeps the rest", async () => {
+    it("keeps everything typed after a failed save, the secrets too", async () => {
         h.createEntry.mockRejectedValue(new Error("nope"));
         mountNew("cards");
         type(field("Label"), "Visa");
@@ -814,9 +814,20 @@ describe("while saving and when it fails", () => {
         type(field("Whose"), "Alex");
         fireEvent.click(btn("Save to Vault"));
         await screen.findByRole("alert");
-        expect(field("Card number").value).toBe("");
+        expect(field("Card number").value.replace(/ /g, "")).toBe("4111");
         expect(field("Label").value).toBe("Visa");
         expect(field("Whose").value).toBe("Alex");
+    });
+
+    it("sends a typed secret with the next Save after a refused change", async () => {
+        h.updateEntry.mockRejectedValueOnce("refused");
+        mountEdit();
+        type(field("Key"), "sk-new");
+        fireEvent.click(btn("Save changes"));
+        await screen.findByRole("alert");
+        fireEvent.click(btn("Save changes"));
+        await waitFor(() => expect(onClose).toHaveBeenCalled());
+        expect(h.updateEntry.mock.calls[1][0].parts).toEqual({ value: "sk-new" });
     });
 
     it("wipes the typed secrets after a good save too", async () => {
