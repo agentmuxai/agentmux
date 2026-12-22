@@ -25,26 +25,208 @@ pub fn managed_file(marker: &str, body: &str) -> String {
     format!("{marker}\n{WRITTEN}{} sha256={} -->\n\n{body}", written.len(), digest(written))
 }
 
-/// What a person put into a file written under `marker`: `None` when it is as written, or carries no record (an
-/// older AgentMux wrote it). Their own words when the written text is still whole, else all below the header. Line
-/// endings and blank lines at the end are not edits.
-pub(super) fn persons_text(marker: &str, existing: &str) -> Option<String> {
-    let text = existing.replace("\r\n", "\n");
+/// A written file split at its record line: what was put above it, what is below, and the length and digest it records.
+struct Split<'a> {
+    above: &'a str,
+    below: &'a str,
+    record: Option<(usize, &'a str)>,
+}
+
+/// `text` (its line endings plain) split; `None` without the marker or the record line (an older AgentMux wrote it).
+fn split<'a>(marker: &str, text: &'a str) -> Option<Split<'a>> {
     let rest = text.strip_prefix(marker)?;
     let (above, from_record) = rest.split_at(rest.find(WRITTEN)?);
-    let (record, below) = from_record.split_once('\n').unwrap_or((from_record, ""));
-    let below = below.strip_prefix('\n').unwrap_or(below);
-    let whole = record
+    let (line, below) = from_record.split_once('\n').unwrap_or((from_record, ""));
+    let record = line
         .strip_prefix(WRITTEN)
         .and_then(|r| r.strip_suffix(" -->"))
         .and_then(|r| r.split_once(" sha256="))
-        .and_then(|(len, hash)| {
-            let len = len.parse::<usize>().ok()?;
-            below.get(..len).filter(|written| digest(written) == hash).map(|_| len)
-        });
-    let added = below[whole.unwrap_or(0)..].trim();
-    let theirs: Vec<&str> = [above.trim(), added].into_iter().filter(|t| !t.is_empty()).collect();
-    (whole.is_none() || !theirs.is_empty()).then(|| theirs.join("\n\n"))
+        .and_then(|(len, hash)| Some((len.parse::<usize>().ok()?, hash)));
+    Some(Split { above, below: below.strip_prefix('\n').unwrap_or(below), record })
+}
+
+/// The length of the written text at the start of `below`, while it is whole and ends on a line of its own.
+fn whole(below: &str, record: Option<(usize, &str)>) -> Option<usize> {
+    let (len, hash) = record?;
+    let written = below.get(..len)?;
+    let rest = &below[len..];
+    ((rest.is_empty() || rest.starts_with('\n')) && digest(written) == hash).then_some(len)
+}
+
+/// Is what AgentMux wrote under `marker` still there as written? (A file with no record counts.)
+pub(super) fn written_text_whole(marker: &str, existing: &str) -> bool {
+    let text = existing.replace("\r\n", "\n");
+    split(marker, &text).is_none_or(|s| whole(s.below, s.record).is_some())
+}
+
+/// What stands in a startup file AgentMux wrote.
+pub(super) enum Found {
+    /// Nothing of a person's to keep: it is written over.
+    Ours,
+    /// A person's own lines, told apart from ours.
+    Lines(String),
+    /// Edited, with nothing to tell their lines by: all of it is theirs.
+    Whole(String),
+    /// Edited, and it could not be saved first: it is left as it is.
+    Leave,
+}
+
+/// Where AgentMux keeps something about `filename`, beside the agent's config and out of git.
+fn kept_path(what: &str, filename: &str) -> String {
+    format!(".claude/.agentmux-{what}-{}", filename.replace('/', "-"))
+}
+
+/// Keeps `body`, just written to `filename`, to tell a later edit from it line by line.
+pub(super) fn keep_copy(base_path: &std::path::Path, wd: &Workdir, filename: &str, body: &str) {
+    let path = kept_path("written", filename);
+    crate::backend::git_exclude::keep_out_of_git(base_path, &[&path]);
+    if let Err(e) = wd.write(&path, body.as_bytes(), false) {
+        tracing::warn!(work_dir = %base_path.display(), error = %e, "could not keep a copy of {filename} as written");
+    }
+}
+
+/// Saves an edited file whole, before any of it is written over.
+fn back_up(base_path: &std::path::Path, wd: &Workdir, filename: &str, content: &str) -> bool {
+    let path = format!("{}-{}.bak", kept_path("edited", filename), &digest(content)[..8]);
+    crate::backend::git_exclude::keep_out_of_git(base_path, &[&path]);
+    match wd.write(&path, content.as_bytes(), false) {
+        Ok(()) => {
+            tracing::info!(work_dir = %base_path.display(), backup = %path, "{filename} was edited inside AgentMux's text: the lines added or changed are kept, and the whole file is saved");
+            true
+        }
+        Err(e) => {
+            tracing::warn!(work_dir = %base_path.display(), error = %e, "{filename} was edited and could not be saved; leaving it as it is");
+            false
+        }
+    }
+}
+
+/// The most cells the comparison of two texts may take.
+const MOST_CELLS: usize = 4_000_000;
+
+/// The lines of `now` that are not in `written` in that order (a longest common subsequence), each run of them apart
+/// from the next; `None` when the two are too long to compare.
+fn added_lines(written: &str, now: &str) -> Option<String> {
+    let a: Vec<&str> = written.lines().map(str::trim_end).collect();
+    let b: Vec<&str> = now.lines().map(str::trim_end).collect();
+    let head = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let tail = a[head..].iter().rev().zip(b[head..].iter().rev()).take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[head..a.len() - tail], &b[head..b.len() - tail]);
+    let cols = b.len() + 1;
+    let cells = (a.len() + 1).checked_mul(cols).filter(|cells| *cells <= MOST_CELLS)?;
+    // common[i * cols + j]: the length of the longest common subsequence of a[i..] and b[j..].
+    let mut common = vec![0u32; cells];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            common[i * cols + j] = if a[i] == b[j] {
+                common[(i + 1) * cols + j + 1] + 1
+            } else {
+                common[(i + 1) * cols + j].max(common[i * cols + j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let mut runs: Vec<Vec<&str>> = vec![Vec::new()];
+    while j < b.len() {
+        if i < a.len() && a[i] == b[j] {
+            runs.push(Vec::new());
+            i += 1;
+            j += 1;
+        } else if i < a.len() && common[(i + 1) * cols + j] >= common[i * cols + j + 1] {
+            i += 1;
+        } else {
+            if let Some(run) = runs.last_mut() {
+                run.push(b[j]);
+            }
+            j += 1;
+        }
+    }
+    let runs: Vec<String> = runs
+        .iter()
+        .map(|run| run.join("\n").trim_matches('\n').to_string())
+        .filter(|run| !run.trim().is_empty())
+        .collect();
+    Some(runs.join("\n\n"))
+}
+
+/// What was put above the record line and what was added below, as one text; line endings and blank lines around it
+/// are not part of it.
+fn their_words(above: &str, added: &str) -> String {
+    [above, added]
+        .into_iter()
+        .map(|t| t.trim_start_matches('\n').trim_end())
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// What a person put into `filename`, written under `marker` and now reading `existing`. An edit inside the written
+/// text is compared with the copy kept of it, and the file is saved whole first.
+pub(super) fn find_edit(base_path: &std::path::Path, wd: &Workdir, marker: &str, filename: &str, existing: &str) -> Found {
+    let text = existing.replace("\r\n", "\n");
+    let Some(file) = split(marker, &text) else {
+        return Found::Ours;
+    };
+    let lines = |theirs: String| if theirs.is_empty() { Found::Ours } else { Found::Lines(theirs) };
+    if let Some(len) = whole(file.below, file.record) {
+        return lines(their_words(file.above, &file.below[len..]));
+    }
+    let added = std::fs::read_to_string(base_path.join(kept_path("written", filename)))
+        .ok()
+        .map(|copy| copy.replace("\r\n", "\n"))
+        // Only the copy of this very text: another agent in the folder may have written since.
+        .filter(|copy| file.record == Some((copy.trim_end().len(), digest(copy.trim_end()).as_str())))
+        .and_then(|copy| added_lines(copy.trim_end(), file.below));
+    match added {
+        None => Found::Whole(their_words(file.above, file.below)),
+        Some(_) if !back_up(base_path, wd, filename, existing) => Found::Leave,
+        Some(added) => lines(their_words(file.above, &added)),
+    }
+}
+
+/// The text to write over a startup file of ours that has no side file to import (`AGENTS.md` and the like): a
+/// person's own lines are kept under it. `None` leaves the file as it is.
+fn rewritten(
+    base_path: &std::path::Path,
+    wd: &Workdir,
+    marker: &str,
+    filename: &str,
+    existing: &str,
+    body: &str,
+) -> Option<String> {
+    match find_edit(base_path, wd, marker, filename, existing) {
+        Found::Ours => Some(managed_file(marker, body)),
+        Found::Lines(theirs) => Some(format!("{}\n\n{theirs}\n", managed_file(marker, body).trim_end())),
+        // Theirs, and git shows it again.
+        Found::Whole(_) => {
+            crate::backend::git_exclude::show_to_git(base_path, &[filename]);
+            None
+        }
+        Found::Leave => None,
+    }
+}
+
+/// Writes a startup file of ours that has no side file, over `old` when one is there. Through the workdir: never
+/// written through a symlink (dangling or not), nor under a folder that links out of it (`.pi/` for pi).
+pub(super) fn write_ours(
+    base_path: &std::path::Path,
+    marker: &str,
+    filename: &str,
+    old: Option<&str>,
+    body: &str,
+) -> std::io::Result<()> {
+    let wd = Workdir::open(base_path)?;
+    let text = match old {
+        Some(old) => rewritten(base_path, &wd, marker, filename, old, body),
+        None => Some(managed_file(marker, body)),
+    };
+    let Some(text) = text else {
+        return Ok(());
+    };
+    crate::backend::git_exclude::keep_out_of_git(base_path, &[filename]);
+    wd.write(filename, text.as_bytes(), false)?;
+    keep_copy(base_path, &wd, filename, body);
+    Ok(())
 }
 
 /// `CLAUDE.md` becomes the person's: what they put in it stays there, the composed text goes to the side file it

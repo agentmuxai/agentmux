@@ -854,7 +854,7 @@ pub(crate) fn unique_skill_slug(name: &str, used: &mut HashSet<String>) -> Strin
 
 mod edited_startup_file;
 pub use edited_startup_file::managed_file;
-use edited_startup_file::{hand_over_claude_md, offer_side_file, persons_text};
+use edited_startup_file::{find_edit, hand_over_claude_md, keep_copy, offer_side_file, write_ours, written_text_whole, Found};
 mod managed_skill_files;
 pub use managed_skill_files::{
     cleanup_stale_managed_skill_files, managed_skill_file_paths, writable_skill_file_paths, write_managed_skill_file_manifest,
@@ -1046,7 +1046,7 @@ const STARTUP_INSTRUCTIONS_MANAGED_MARKER: &str = "<!-- agentmux:managed-startup
 pub fn is_agentmux_managed_instructions(content: &str) -> bool {
     [CLAUDE_MD_MANAGED_MARKER, STARTUP_INSTRUCTIONS_MANAGED_MARKER]
         .iter()
-        .any(|marker| content.starts_with(marker) && persons_text(marker, content).is_none())
+        .any(|marker| content.starts_with(marker) && written_text_whole(marker, content))
 }
 
 /// Write a NON-`CLAUDE.md` startup-instructions file (`AGENTS.md`,
@@ -1098,20 +1098,9 @@ pub fn write_startup_instructions_respecting_existing(
     let agentmux_owns_it =
         matches!(&existing, Some(Ok(content)) if content.starts_with(STARTUP_INSTRUCTIONS_MANAGED_MARKER));
 
-    // What a person put into a file AgentMux wrote makes it theirs: left as it is, and git shows it again.
-    let edited = matches!(&existing, Some(Ok(content)) if persons_text(STARTUP_INSTRUCTIONS_MANAGED_MARKER, content).is_some());
-    if edited {
-        crate::backend::git_exclude::show_to_git(base_path, &[filename]);
-    }
-
-    if (agentmux_owns_it && !edited) || existing.is_none() {
-        let marked_content = managed_file(STARTUP_INSTRUCTIONS_MANAGED_MARKER, content);
-        crate::backend::git_exclude::keep_out_of_git(base_path, &[filename]);
-        // Through the workdir: never written through a symlink (dangling or
-        // not), nor under a folder that links out of it (`.pi/` for pi).
-        // A refusal leaves the file alone, like a foreign one.
-        let written = crate::backend::workdir_fs::Workdir::open(base_path)
-            .and_then(|wd| wd.write(filename, marked_content.as_bytes(), false));
+    if agentmux_owns_it || existing.is_none() {
+        let old = existing.as_ref().and_then(|read| read.as_deref().ok());
+        let written = write_ours(base_path, STARTUP_INSTRUCTIONS_MANAGED_MARKER, filename, old, content);
         return match written {
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
                 tracing::warn!(path = %path.display(), error = %e, "write_startup_instructions_respecting_existing: not writing");
@@ -1393,8 +1382,12 @@ pub fn write_claude_md_respecting_ownership(
     // read-decide-write, which no sibling write here has either.
     // What a person put into the file AgentMux wrote makes it theirs from now on.
     if let (true, Some(Ok(content))) = (agentmux_owns_it, &existing) {
-        if let Some(theirs) = persons_text(CLAUDE_MD_MANAGED_MARKER, content) {
-            return hand_over_claude_md(base_path, &wd, &theirs, generated_content);
+        match find_edit(base_path, &wd, CLAUDE_MD_MANAGED_MARKER, "CLAUDE.md", content) {
+            Found::Lines(theirs) | Found::Whole(theirs) => {
+                return hand_over_claude_md(base_path, &wd, &theirs, generated_content)
+            }
+            Found::Leave => return Ok(()),
+            Found::Ours => {}
         }
     }
     if agentmux_owns_it || existing.is_none() {
@@ -1404,7 +1397,9 @@ pub fn write_claude_md_respecting_ownership(
             let _ = wd.remove_file(CLAUDE_MD_OWNERSHIP_MARKER_PATH);
         }
         crate::backend::git_exclude::keep_out_of_git(base_path, &["CLAUDE.md"]);
-        return wd.write("CLAUDE.md", content.as_bytes(), false);
+        wd.write("CLAUDE.md", content.as_bytes(), false)?;
+        keep_copy(base_path, &wd, "CLAUDE.md", generated_content);
+        return Ok(());
     }
 
     offer_side_file(base_path, &wd, existing, generated_content)
