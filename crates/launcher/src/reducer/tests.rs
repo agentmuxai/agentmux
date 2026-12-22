@@ -4444,3 +4444,26 @@ fn a_tools_snapshot_drops_nothing() {
     update(&mut state, Command::GetSnapshot, &tool);
     assert_eq!(listed(&state), ["main", "w1"]);
 }
+
+/// Background mode keeps a last window's close from arming the teardown backstop, until a quit asked for from inside
+/// the app says the mode no longer holds: then the close arms it as any quit's does.
+#[test]
+fn a_quit_in_background_mode_arms_the_backstop_and_a_plain_close_does_not() {
+    for quitting in [false, true] {
+        let (mut state, host_ctx) = registered_host_state();
+        update(&mut state, Command::ReportBackgroundServiceEnabled { enabled: true }, &host_ctx);
+        update(
+            &mut state,
+            Command::ReportWindowOpened { label: "main".into(), kind: WindowKind::FullInstance, parent_label: None },
+            &host_ctx,
+        );
+        if quitting {
+            update(&mut state, Command::ReportBackgroundServiceEnabled { enabled: false }, &host_ctx);
+        }
+        let events = update(&mut state, Command::ReportWindowClosed { label: "main".into() }, &host_ctx);
+        let arms = events
+            .iter()
+            .any(|e| crate::teardown_backstop::arm_reason(e, state.background_service_enabled).is_some());
+        assert_eq!(arms, quitting, "quitting={quitting}: {events:?}");
+    }
+}

@@ -700,3 +700,47 @@ async fn an_empty_window_beside_one_with_panes_is_left_out() {
     assert_eq!(windows_of(&record).len(), 1);
     assert_eq!(entry_views(&record), ["agent"]);
 }
+
+/// A pane floated out of the only window: the host lists no window for the floating one, so the quit would leave its
+/// row out while the main window holds nothing. Recording that window as empty would bring the pane back nowhere.
+#[tokio::test]
+async fn a_pane_floated_out_of_the_only_window_comes_back_after_a_quit() {
+    let state = test_state();
+    no_windows(&state);
+    let (main_id, main_ws) = window(&state, "main", "sysinfo", 0, 0).await;
+    window(&state, "floating-1", "agent", 30, 40).await;
+    close_all_panes(&state, &main_ws);
+    let open: std::collections::HashSet<String> = [main_id.clone()].into();
+
+    if let Some(record) = snapshot_session_of(&state.mstore, true, Some(&open)) {
+        save_last_session_snapshot(&state.mstore, record);
+    }
+    // The quit closes the main window; the floating window's close never reaches srv.
+    state.mstore.delete::<Window>(&main_id).unwrap();
+    let mut client = state.mstore.get_all::<Client>().unwrap().into_iter().next().unwrap();
+    client.windowids.retain(|id| *id != main_id);
+    state.mstore.update(&mut client).unwrap();
+
+    // The next start: the first window takes a listed row, else restores the record.
+    forget_windows_left_by_quit(&state.mstore);
+    let client = state.mstore.get_all::<Client>().unwrap().into_iter().next().unwrap();
+    let shown = match client.windowids.first() {
+        Some(id) => state.mstore.get::<Window>(id).unwrap().unwrap().workspaceid,
+        None => restore_last_session(&state).await.unwrap().expect("a window comes back").0,
+    };
+    assert_eq!(views(&state, &shown), ["agent"], "the floating pane is in the window that opens");
+}
+
+#[tokio::test]
+async fn no_empty_record_is_made_while_a_subwindow_holds_a_pane() {
+    let state = test_state();
+    no_windows(&state);
+    let (_, main_ws) = window(&state, "main", "sysinfo", 0, 0).await;
+    let (sub_id, _) = window(&state, "sub", "agent", 30, 40).await;
+    let mut sub = state.mstore.get::<Window>(&sub_id).unwrap().unwrap();
+    sub.kind = Some("subwindow".into());
+    state.mstore.update(&mut sub).unwrap();
+    close_all_panes(&state, &main_ws);
+
+    assert!(snapshot_session(&state.mstore, true).is_none());
+}
