@@ -5,6 +5,7 @@
 // function it calls on the element, so it must stay one function expression; select_option.test.mjs runs the
 // same text. A label (or value) that two options have chooses neither: "A" under two groups is two answers.
 function (want) {
+  if (this.isConnected === false) return { error: "the element is gone from the page; take a new snapshot" };
   if (this.tagName !== "SELECT") return { error: "not a <select>; click the control to open it, then click the option" };
   if (this.disabled || this.matches(":disabled")) return { error: "the dropdown is disabled" };
   const w = String(want).trim().toLowerCase();
