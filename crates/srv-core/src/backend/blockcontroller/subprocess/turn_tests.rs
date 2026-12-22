@@ -158,6 +158,31 @@ fn slow_stub(dir: &std::path::Path) -> std::path::PathBuf {
     script
 }
 
+/// A queued message that can't start is reported, and the one behind it still runs.
+#[tokio::test]
+async fn a_queued_message_that_cannot_start_does_not_strand_the_ones_behind_it() {
+    let dir = scratch("strand");
+    let ctrl = Arc::new(controller("turn-strand"));
+    SubprocessController::set_self_ref(&ctrl);
+    let script = slow_stub(&dir);
+    ctrl.spawn_turn(config(&script, "first")).unwrap();
+    let mut cannot = config(&script, "second");
+    cannot.cli_command = "/nonexistent/agentmux-no-such-cli".into();
+    ctrl.spawn_turn(cannot).unwrap();
+    ctrl.spawn_turn(config(&script, "third")).unwrap();
+    assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 2);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while log_lines(&dir).len() < 2 {
+        assert!(std::time::Instant::now() < deadline, "the message behind the failed one never ran: {:?}", log_lines(&dir));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    wait_done(&ctrl).await;
+    assert_eq!(log_lines(&dir), vec!["heard=first", "heard=third"].into_iter().map(String::from).collect::<Vec<_>>());
+    assert!(ctrl.inner.lock().unwrap().pending_messages.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The host path queues behind a running turn exactly as the container path does, so the person's ArrowUp takes a
 /// message back from it the same way, and only theirs.
 #[tokio::test]

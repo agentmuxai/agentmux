@@ -421,6 +421,23 @@ impl SubprocessController {
         yield_to_queue::watch_urgent(&self.inner, &self.block_id, &self.health_monitor);
     }
 
+    /// Start `next`, taken from the queue; one that can't start is reported (`failed`) and the one behind it is tried, so
+    /// nothing is left waiting with nothing running. `start` queues it again if a turn has started meanwhile.
+    fn start_queued(
+        &self,
+        mut next: Option<SubprocessSpawnConfig>,
+        mut start: impl FnMut(SubprocessSpawnConfig) -> Result<(), String>,
+        mut failed: impl FnMut(&str),
+    ) {
+        while let Some(config) = next {
+            match start(config) {
+                Ok(()) => return,
+                Err(error) => failed(&error),
+            }
+            next = self.inner.lock().unwrap().pending_messages.pop_front();
+        }
+    }
+
     /// Put `config` in the queue, under the lock the caller already holds: where it went (`ahead` messages in front of
     /// it) and its message id, for the notice [`Self::emit_message_queued`] sends once the lock is released.
     fn insert_queued(&self, inner: &mut SubprocessControllerInner, config: SubprocessSpawnConfig, what: &str) -> (Option<String>, usize) {
