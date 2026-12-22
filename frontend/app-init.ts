@@ -68,6 +68,7 @@ import {
     replacedWindow,
 } from "@/app/init/reload-window-id";
 import { isHostApp } from "@/app/init/host-detect";
+import { dropUnsavedText } from "@/app/view/editor/editor-unsaved-text";
 import { failStartup, showStartupError, StartupFailureHandled } from "@/app/init/error-display";
 import { describeError, formatDescribedError } from "@/app/errors/error-report";
 import { withTimeout } from "@/app/init/timeout";
@@ -548,6 +549,12 @@ export function initApp(): Promise<void> {
     return (initAppOnce ??= initAppInner());
 }
 
+/** Whatever window this renderer was before, it is about to be another. */
+function forgetThisWindow(): void {
+    forgetWindowId();
+    dropUnsavedText();
+}
+
 async function initAppInner() {
     // window.api is guaranteed to exist here — bootstrap.ts calls
     // setupCefApi() before calling initApp().
@@ -667,8 +674,7 @@ async function initAppInner() {
         // initHostNewWindow branches on workspaceId presence automatically.
         const { isPoolMode, awaitPoolPromote, isPanePoolMode, awaitPanePoolPromote, markPoolWaiting } = await import("@/app/init/pool");
         if (isPoolMode()) {
-            // Whatever window this renderer was before, it's about to be another.
-            forgetWindowId();
+            forgetThisWindow();
             markPoolWaiting("window");
             getApi().sendLog("[initApp] pool mode — deferring init until pool:promote or pool:new-window");
             const { initialView, initialMeta } = await awaitPoolPromote();
@@ -679,7 +685,7 @@ async function initAppInner() {
             // Window" on a widget opens with ONLY that widget.
             await initHostNewWindow(initialView, initialMeta);
         } else if (isPanePoolMode()) {
-            forgetWindowId();
+            forgetThisWindow();
             markPoolWaiting("pane");
             // Pane pool: wait for pool:pane-promote which injects floatingPaneId+workspaceId
             // into the URL, then initHostNewWindow reattaches and wave renders FloatingPaneWorkspace.

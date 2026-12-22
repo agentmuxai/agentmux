@@ -18,6 +18,7 @@
  * SPEC_PANE_TAB_DRAG_AND_DROP_2026_09_19.md §3.5.
  */
 
+import { askBeforeMoving } from "@/app/view/editor/editor-unsaved-reveal";
 import { WorkspaceService } from "@/app/store/services";
 import { removeMovedBlock } from "@/layout/lib/layoutMagnify";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
@@ -177,6 +178,7 @@ export async function tearOffPaneTab(
     // Any tab that stays behind in the pane — the rollback target.
     const survivor = members.find((m) => m !== blockId);
 
+    if (!(await askBeforeMoving([blockId]))) return "skipped";
     // Measure BEFORE TearOffBlock: the source DOM goes away with it.
     const { width, height } = payload.paneSize ? floaterSizeFromRect(payload.paneSize) : measureSourcePaneSize(blockId);
     // The pane's picture for the floater (Windows), taken before the drag;

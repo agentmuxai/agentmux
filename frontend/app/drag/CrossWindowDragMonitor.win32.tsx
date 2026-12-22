@@ -20,6 +20,7 @@
  * was over any native app — even during an active hover with no drop intended.
  */
 
+import { askBeforeMoving, blocksOfTab } from "@/app/view/editor/editor-unsaved-reveal";
 import { atoms, getApi } from "@/store/global";
 import { sleep } from "@/util/util";
 import { WorkspaceService } from "@/app/store/services";
@@ -368,6 +369,7 @@ async function performTearOff(
                 }).catch(() => {}),
         });
     } else if (dragType === "tab" && payload.tabId) {
+        if (!(await askBeforeMoving(blocksOfTab(payload.tabId)))) return;
         // The window's picture, taken before the drag; any wait overlaps
         // TearOffTab. SPEC_TEAROFF_PAINT_LATENCY §4 3.1.
         const snapshotTaken = takeWindowTabSnapshot(payload.tabId);
