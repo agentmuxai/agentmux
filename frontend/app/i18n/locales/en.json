@@ -7080,6 +7080,7 @@
     "windowClose.stops.one": "This stops {{count}} agent. The window stays in {{workspace}}, and you can reopen it from the version panel. An agent's own task dev build stops with its pane.",
     "windowClose.stops.other": "This stops {{count}} agents. The window stays in {{workspace}}, and you can reopen it from the version panel. An agent's own task dev build stops with its pane.",
     "windowClose.removeTitle": "{{working}}. Remove this window from {{workspace}}?",
+    "windowClose.removeNamedTitle": "{{working}}. Remove {{name}} from {{workspace}}?",
     "windowClose.removeKeeps.one": "This deletes the window's tabs and panes. Its {{count}} agent keeps running and stays in My Agents, with its conversation.",
     "windowClose.removeKeeps.other": "This deletes the window's tabs and panes. Its {{count}} agents keep running and stay in My Agents, with their conversations.",
     "windowClose.removeClosedTitle": "Remove this closed window from {{workspace}}?",
