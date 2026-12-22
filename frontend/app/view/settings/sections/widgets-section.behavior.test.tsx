@@ -87,6 +87,10 @@ vi.mock("./widget-approval-details", () => ({
 
 import { refreshWidgetPackages, setWidgetPackages } from "@/app/store/widget-packages-store";
 import { WidgetsSection } from "./widgets-section";
+import { CEF_HOST_CAPS } from "@/util/host-caps";
+
+// The desktop host, whose file dialogs and folder buttons these pin.
+beforeEach(() => ((window as unknown as { api: unknown }).api = { getHostCaps: () => CEF_HOST_CAPS }));
 
 const T = h.log;
 const log = (line: string) => T.push(line);

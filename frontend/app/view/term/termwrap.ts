@@ -23,7 +23,7 @@ import { debugLog } from "@/util/debuglog";
 import { deferWhileSizesHeld, paneSizesHeld } from "@/app/platform/pane-size-hold";
 import { debounce, throttle } from "throttle-debounce";
 import { LARGE_BUFFER_COLS_THROTTLE_MS, liveRefit, liveRefits, PTY_RESIZE_DEBOUNCE_MS } from "./term-resize-policy";
-import { FilePathLinkProvider, makeFilePathHandler } from "./filelinkprovider";
+import { registerFilePathLinks } from "./filelinkprovider";
 import { FitAddon } from "@xterm/addon-fit";
 import { registeredAgentsByBlock, unregisterAgent } from "./termagent";
 import { handleOsc7Command, handleOsc16162Command, handleOscTitleCommand, handleOscMuxCommand } from "./termosc";
@@ -221,9 +221,7 @@ export class TermWrap {
                 return undefined;
             }
         };
-        this.terminal.registerLinkProvider(
-            new FilePathLinkProvider(this.terminal, makeFilePathHandler(getCwd))
-        );
+        registerFilePathLinks(this.terminal, getCwd);
         this.loadRendererAddon(muxOptions.useWebGl);
 
         this.registerOscHandlers();
