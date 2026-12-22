@@ -67,7 +67,7 @@ Read on `main` at v0.59.38. Scope: **host** = `~/.agentmux/shared`, **channel** 
 | K10 | `gh-<slug>` GitHub config folder | `AGENTMUX_AGENT_SLUG` | channel | a new empty folder |
 | K11 | bashwrap cwd file `state/bashwrap-cwd/<key>.cwd` | `AGENTMUX_INSTANCE_SLUG`, else the agent id | host | stale file |
 | K12 | persisted `cmd:env` on the agent's blocks (`AGENTMUX_AGENT_ID`, `AGENTMUX_AGENT_SLUG`, git email) and the workspace `.mcp.json` | the slug | version, workspace | **wins on respawn** (`identity_env.rs`), so the agent keeps the old id |
-| K13 | name-only rows: cron jobs with no `target_uid`, work-queue items with no uid, `db_conversation_trust_grants` | name | host, version | silently stop matching |
+| K13 | name-only rows: cron jobs with no `target_uid`, work-queue items with no uid, `db_conversation_trust_grants`, the Vault switch and turn-off time (`db_vault_agent_off`, `db_vault_yes_ended`) | name | host, version | silently stop matching |
 | K14 | `db_agent_former_names` | old display and instance names | version | records `name` and `instance_name` changes only, never `slug`; nothing routes by it |
 | K15 | outside AgentMux: open PR bodies (`agentmux:agent_id=`), other agents' notes, commit trailers | the slug | GitHub, workspaces | unchanged |
 
@@ -206,7 +206,7 @@ The steps:
 | S3 | Retire name-keyed signing keys (K3, K4, legacy K5 rows) under the old name: delete them, and tombstone the old name | **Rotate, don't carry:** fresh keys are minted under the new name at the next spawn. Signed identity follows the name, and old-name keys can never be inherited (#3633 class) |
 | S4 | `wan.db`: mark the old name's key and publications retired; ask the account's key directory to drop the old record where the API allows it | the new name's key is certified and published at the next spawn |
 | S5 | `store.db`: keep the old name's MuxBus credential for the grace subscription; the subscriber provisions the new name by itself | removed at contract |
-| S6 | Rewrite name-only rows (K13) from the old to the new name, and backfill the uid where it's missing | trust grants, cron jobs with an empty `target_uid`, queue items with no uid. History rows (Kanban `filed_by`, coordination posts) are left as written |
+| S6 | Rewrite name-only rows (K13) from the old to the new name, and backfill the uid where it's missing | trust grants, cron jobs with an empty `target_uid`, queue items with no uid, the Vault switch and turn-off time (moved, the later time kept). History rows (Kanban `filed_by`, coordination posts) are left as written |
 | S7 | Persisted identity (K12): rewrite `AGENTMUX_AGENT_ID`, `AGENTMUX_AGENT_SLUG` and the git email in `cmd:env` on the agent's blocks, in every `objects.db`, including layout snapshots (`session:last_topology`); delete the workspace `.mcp.json` so it's regenerated | belt and braces with P0.3 |
 | S8 | Files: move `gh-<old>` to `gh-<new>` per channel (if the target exists, keep both and log); move the bashwrap cwd file; delete stale `data/agents/<old>.json` and `shared/agents/reactive/<old>/` entries | moves, not copies |
 

@@ -3433,6 +3433,7 @@
     "vault.agentUse.turnOff": "Turn off",
     "vault.agentUse.turnOn": "Turn back on",
     "vault.agentUse.offForEntry": "Turned off for {{label}}.",
+    "vault.agentUse.routeKey": "The switch does not cover a model route's key: the model gateway uses that key and the agent never holds it. A vault: key in the launch environment is covered.",
     "vault.notices.label": "Uses that stand out",
     "vault.notices.countOne": "use stands out",
     "vault.notices.countMany": "uses stand out",

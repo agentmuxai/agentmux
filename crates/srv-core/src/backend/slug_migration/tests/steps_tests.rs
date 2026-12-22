@@ -152,6 +152,42 @@ fn s6_and_s7_rewrite_names_and_keep_everything_else() {
     assert_eq!(mcp["mcpServers"]["mine"]["command"], "my-server");
 }
 
+/// S6 moves the Vault switch and the time the agent was turned off to the new id: it stays off, an "Always" given
+/// before stays ended, and the undo puts both back, with any later turn-off.
+#[test]
+fn s6_carries_the_vault_switch_and_the_turn_off_time() {
+    let fx = Fx::standard();
+    let db = fx.home.shared.join("identity-store.db");
+    fx.exec(
+        &db,
+        "INSERT INTO db_vault_agent_off (agent, entry_id, at) VALUES ('loap-loap-2', '', 40);
+         INSERT INTO db_vault_agent_off (agent, entry_id, at) VALUES ('naki', 'e1', 20);
+         INSERT INTO db_vault_yes_ended (agent, entry_id, at) VALUES ('loap-loap-2', '', 40);
+         INSERT INTO db_vault_yes_ended (agent, entry_id, at) VALUES ('loap-loap-2', 'e1', 30);",
+    );
+    let installs = fx.home.installs().unwrap();
+    let ctx = Ctx { home: &fx.home, installs: &installs, run_dir: Default::default(), backups: &[], retired_at: 1 };
+    let a = loap2();
+    let at = |table: &str, agent: &str, entry: &str| query::<i64>(&db, &format!("SELECT at FROM {table} WHERE agent = '{agent}' AND entry_id = '{entry}'"));
+    let original = fx.snapshot();
+    let before = steps::before(&ctx, &a, Step::S6).unwrap();
+    steps::apply(&ctx, &a, Step::S6, &before).unwrap();
+    assert_eq!(at("db_vault_agent_off", "loap-2", ""), Some(40), "off under the new id");
+    assert_eq!(at("db_vault_agent_off", "loap-loap-2", ""), None);
+    assert_eq!(at("db_vault_yes_ended", "loap-2", ""), Some(40));
+    assert_eq!(at("db_vault_yes_ended", "loap-2", "e1"), Some(30), "turned on again since, and the time is still kept");
+    assert_eq!(at("db_vault_yes_ended", "loap-loap-2", ""), None);
+    assert_eq!(at("db_vault_agent_off", "naki", "e1"), Some(20), "another agent's switch stays");
+    steps::undo(&ctx, &a, Step::S6, &before).unwrap();
+    assert_eq!(fx.snapshot(), original);
+    // Turned off again under the new id, then the rename undone: the old id keeps the later time.
+    steps::apply(&ctx, &a, Step::S6, &before).unwrap();
+    fx.exec(&db, "UPDATE db_vault_yes_ended SET at = 90 WHERE agent = 'loap-2' AND entry_id = '';");
+    steps::undo(&ctx, &a, Step::S6, &before).unwrap();
+    assert_eq!(at("db_vault_yes_ended", "loap-loap-2", ""), Some(90));
+    assert_eq!(at("db_vault_yes_ended", "loap-2", ""), None);
+}
+
 /// A pane whose `cmd:env` is stored sealed is renamed like any other: S7 opens it to match and seals it again, and
 /// its undo gives the old identity back, sealed.
 #[test]

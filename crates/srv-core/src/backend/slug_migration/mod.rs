@@ -42,6 +42,7 @@ pub mod stamp;
 pub mod steps;
 pub mod steps_db;
 pub mod steps_files;
+mod vault_switch;
 pub mod verify;
 
 #[cfg(test)]

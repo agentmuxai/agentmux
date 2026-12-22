@@ -3,7 +3,7 @@
 
 //! The database steps: S2 (every `objects.db`'s slug and former slugs), S3
 //! (name-keyed signing keys), S4 (`wan.db`), S5 (the MuxBus credential, kept),
-//! S6 (name-only rows) and S7's rows (persisted `cmd:env`). Each runs in one
+//! S6 (name-only rows, the Vault switch among them) and S7's rows (persisted `cmd:env`). Each runs in one
 //! transaction per database, through a raw connection, so another version's
 //! `objects.db` is changed only where the step says and is never upgraded.
 
@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use super::home::{fold, has_column, in_tx, open_ro, open_rw, table_exists};
 use super::steps::{parse, to_value, Agent, Ctx};
+use super::vault_switch;
 
 const KEY_TABLES: [&str; 3] = ["db_agent_jekt_keys", "db_agent_lan_keys", "db_agent_wan_keys"];
 
@@ -383,6 +384,8 @@ struct S6Grant {
 struct S6Before {
     updates: Vec<S6Update>,
     grants: Vec<S6Grant>,
+    #[serde(default)]
+    switches: Vec<vault_switch::Row>,
 }
 
 /// The name-only rules: (table, the name column, its uid column, extra filter).
@@ -405,6 +408,7 @@ pub(super) fn s6_before(ctx: &Ctx, a: &Agent) -> Result<Value, String> {
     let mut b = S6Before::default();
     for db in ctx.host_stores().into_iter().chain(ctx.objects_dbs()) {
         let conn = open_ro(&db)?;
+        b.switches.extend(vault_switch::rows(&conn, &path_str(&db), &a.old, &a.new).map_err(err)?);
         for (table, col, uid_col, filter) in NAME_ONLY {
             if !table_exists(&conn, table) || !has_column(&conn, table, uid_col) {
                 continue;
@@ -469,17 +473,28 @@ fn by_db<T>(items: &[T], db: impl Fn(&T) -> &str) -> BTreeMap<String, Vec<&T>> {
     out
 }
 
+/// Every database S6 has a row in, once each.
+fn s6_dbs(b: &S6Before) -> Vec<String> {
+    let mut dbs: Vec<String> = b.updates.iter().map(|u| &u.db).chain(b.grants.iter().map(|g| &g.db)).chain(b.switches.iter().map(|s| &s.db)).cloned().collect();
+    dbs.sort();
+    dbs.dedup();
+    dbs
+}
+
 pub(super) fn s6_apply(_ctx: &Ctx, a: &Agent, before: &Value) -> Result<Vec<String>, String> {
     let b: S6Before = parse(before)?;
     let mut changes = Vec::new();
-    let mut dbs: Vec<String> = b.updates.iter().map(|u| u.db.clone()).chain(b.grants.iter().map(|g| g.db.clone())).collect();
-    dbs.sort();
-    dbs.dedup();
+    let dbs = s6_dbs(&b);
     let updates = by_db(&b.updates, |u| &u.db);
     let grants = by_db(&b.grants, |g| &g.db);
+    let switches = by_db(&b.switches, |s| &s.db);
     for db in dbs {
         let conn = open_rw(Path::new(&db))?;
+        let mut moved = 0;
         let n = in_tx(&conn, |c| {
+            for s in switches.get(&db).into_iter().flatten() {
+                moved += vault_switch::apply(c, s, &a.new).map_err(err)?;
+            }
             let mut n = 0;
             for u in updates.get(&db).into_iter().flatten() {
                 let (name_col, old_name) = &u.set[0];
@@ -509,6 +524,9 @@ pub(super) fn s6_apply(_ctx: &Ctx, a: &Agent, before: &Value) -> Result<Vec<Stri
         if n > 0 {
             changes.push(format!("{db}: {n} row(s) naming {} now name {} and carry its uid", fold(&a.old), fold(&a.new)));
         }
+        if moved > 0 {
+            changes.push(format!("{db}: the Vault switch of {} is now kept under {}", fold(&a.old), fold(&a.new)));
+        }
     }
     Ok(changes)
 }
@@ -516,14 +534,16 @@ pub(super) fn s6_apply(_ctx: &Ctx, a: &Agent, before: &Value) -> Result<Vec<Stri
 pub(super) fn s6_undo(a: &Agent, before: &Value) -> Result<Vec<String>, String> {
     let b: S6Before = parse(before)?;
     let mut changes = Vec::new();
-    let mut dbs: Vec<String> = b.updates.iter().map(|u| u.db.clone()).chain(b.grants.iter().map(|g| g.db.clone())).collect();
-    dbs.sort();
-    dbs.dedup();
+    let dbs = s6_dbs(&b);
     let updates = by_db(&b.updates, |u| &u.db);
     let grants = by_db(&b.grants, |g| &g.db);
+    let switches = by_db(&b.switches, |s| &s.db);
     for db in dbs {
         let conn = open_rw(Path::new(&db))?;
         in_tx(&conn, |c| {
+            for s in switches.get(&db).into_iter().flatten() {
+                vault_switch::undo(c, s, &a.new).map_err(err)?;
+            }
             for u in updates.get(&db).into_iter().flatten() {
                 let (name_col, _) = &u.set[0];
                 let assigns = u.set.iter().map(|(col, _)| format!("{col} = ?")).collect::<Vec<_>>().join(", ");

@@ -58,6 +58,13 @@ describe("the strip", () => {
         expect(screen.getByText(/builder is turned off/)).toBeTruthy();
     });
 
+    it("says by the switches that a model route's key is not covered", async () => {
+        listed = [agent({})];
+        render(() => <VaultAgentUse />);
+        fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+        expect(screen.getByText(/does not cover a model route's key/)).toBeTruthy();
+    });
+
     it("turns an agent back on for one entry", async () => {
         listed = [agent({ off_entries: [{ id: "api-key-mail", label: "Mail key" }] })];
         render(() => <VaultAgentUse />);

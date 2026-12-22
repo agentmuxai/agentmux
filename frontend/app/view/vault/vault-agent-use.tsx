@@ -97,6 +97,7 @@ export function VaultAgentUse(): JSX.Element {
                     )}
                 </Show>
                 <Show when={open()}>
+                    <div class="vault-change__reason warden-manager-dim">{t("vault.agentUse.routeKey")}</div>
                     <ul class="vault-changes__list">
                         <For each={list()}>{(a) => <AgentRow agent={a} busy={busy()} run={run} />}</For>
                     </ul>
