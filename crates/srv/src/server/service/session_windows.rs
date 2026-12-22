@@ -537,8 +537,8 @@ pub(crate) async fn restore_all(state: &AppState, record: &Value) -> Result<Opti
 }
 
 /// The workspace a record entry names, when it is still there to reopen as it
-/// was: the reducer and the store have it, it holds a pane, no window shows
-/// it, and no earlier entry of this restore took it. `None` means rebuild the
+/// was: the reducer and the store have it, it holds a pane or an agent it parked
+/// can go back into it, no window shows it, and no earlier entry of this restore took it. `None` means rebuild the
 /// entry from the record.
 async fn reusable_workspace(
     state: &AppState,
@@ -552,7 +552,11 @@ async fn reusable_workspace(
     // A close still stopping its agents (srv kept running with no window) finishes first.
     drop(crate::sagas::close_pane::workspace_close_lock(ws_id).await);
     let store = &state.mstore;
-    super::session_restore::snapshot_workspace(store, ws_id)?;
+    // Parked agents are in no tab, so a window that held only agents looks empty.
+    let holds_a_pane = super::session_restore::snapshot_workspace(store, ws_id).is_some();
+    if !holds_a_pane && !crate::sagas::park_agents::any_can_go_back(store, ws_id, &super::session_closed::parked_of(window)) {
+        return None;
+    }
     if super::session_closed::open_workspaces(store).contains(ws_id) {
         return None;
     }
