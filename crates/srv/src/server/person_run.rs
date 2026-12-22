@@ -61,11 +61,11 @@ pub(super) fn shown(chain: &[u32]) -> Option<Proof> {
 }
 
 /// The clients on a terminal that are attached to the tmux server `chain` runs under, each with its own chain. Empty when it runs
-/// under none, or below another AgentMux server. Attached is connected to that very server, as the kernel has it: a client of
+/// under none, or below an AgentMux server. Attached is connected to that very server, as the kernel has it: a client of
 /// another tmux says nothing of this one.
 pub(super) fn tmux_clients(chain: &[u32]) -> Vec<Vec<u32>> {
     let seen = read(chain);
-    let Some(server) = tmux_server_of(&seen).filter(|_| !of_another_server(&seen, &here())) else { return Vec::new() };
+    let Some(server) = tmux_server_of(&seen, &here()) else { return Vec::new() };
     let Ok(connected) = unix_peers::connected() else { return Vec::new() };
     let served = unix_peers::sockets_of(server);
     let all = agentmux_procstats::snapshot().unwrap_or_default();
@@ -83,8 +83,7 @@ fn has_terminal(pid: u32) -> bool {
 /// The decision for one chain.
 fn shows_person(chain: &[Seen], here: &Here) -> Option<Proof> {
     let (sender, top) = (chain.first()?, chain.last()?);
-    // Whoever started the server did not start what runs below it.
-    if chain.iter().any(|p| p.pid == here.srv) || of_another_server(chain, here) {
+    if below_a_server(chain, here) {
         return None;
     }
     // Started from outside this container. A parent that has exited leaves pid 1, never 0.
@@ -126,9 +125,16 @@ fn login_program(name: &str) -> Option<Proof> {
     }
 }
 
+/// Whether the chain runs below an AgentMux server, this one or another: whoever started the server did not start what runs
+/// below it.
+fn below_a_server(chain: &[Seen], here: &Here) -> bool {
+    chain.iter().any(|p| p.pid == here.srv) || of_another_server(chain, here)
+}
+
 /// Whether the chain runs below another AgentMux server on this machine: its panes and its agents look alike from here.
+/// The process itself is not told by its name, which `agentmux-srv open` and the server's other commands share.
 fn of_another_server(chain: &[Seen], here: &Here) -> bool {
-    chain.iter().any(|p| p.pid != here.srv && p.name.starts_with("agentmux-srv"))
+    chain.iter().skip(1).any(|p| p.pid != here.srv && p.name.starts_with("agentmux-srv"))
         || chain.iter().filter_map(|p| server_group(&p.cgroup)).any(|group| Some(group) != server_group(&here.srv_cgroup))
 }
 
@@ -151,8 +157,12 @@ fn is_tmux(name: &str) -> bool {
     name == "tmux" || name.starts_with("tmux:")
 }
 
-/// The tmux server a chain runs under.
-fn tmux_server_of(chain: &[Seen]) -> Option<u32> {
+/// The tmux server a chain runs under. None for what runs below an AgentMux server: the person may be attached to the tmux they
+/// started that server in.
+fn tmux_server_of(chain: &[Seen], here: &Here) -> Option<u32> {
+    if below_a_server(chain, here) {
+        return None;
+    }
     chain.iter().skip(1).find(|p| is_tmux(&p.name)).map(|p| p.pid)
 }
 

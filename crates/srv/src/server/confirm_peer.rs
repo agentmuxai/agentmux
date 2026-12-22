@@ -8,7 +8,8 @@
 //!   a terminal pane it opened;
 //! - one in the person's own terminal pane, and the tray helper this server started, are the person's;
 //! - on Linux any other is the person's when its parents or its control group show it (`person_run`: a terminal, the
-//!   desktop, ssh, tmux), an agent's when it carries an agent's environment, and unknown otherwise;
+//!   desktop, ssh), then an agent's when it carries an agent's environment, then the person's when a client of theirs is
+//!   attached to the tmux it runs in, and unknown otherwise;
 //! - on macOS and Windows any other is the person's when it is in no agent's process tree.
 //!
 //! One whose process cannot be found (the lookup failed, or the peer is not on IPv4 loopback) and one that came through a proxy
@@ -71,16 +72,22 @@ fn classify_pid(state: &AppState, registry: &AgentProcessRegistry, pid: u32) -> 
     if let Some(how) = shown(state, registry, &chain) {
         return how;
     }
+    if let Some(block) = registry.agent_block_holding(&chain) {
+        return refused(state, block);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(block) = registry.agent_block_in_environment(&chain) {
+        return refused(state, block);
+    }
     // A tmux server has left its parents: what it runs is the person's when a client of theirs is attached to it.
     #[cfg(target_os = "linux")]
     if person_run::tmux_clients(&chain).iter().any(|client| shown(state, registry, client).is_some_and(|how| how.is_taken())) {
         return ConfirmHow::Outside(Proof::Tmux);
     }
-    match registry.agent_block_holding(&chain) {
-        Some(block) => refused(state, block),
-        None if cfg!(target_os = "linux") => ConfirmHow::Unknown,
-        None => ConfirmHow::Outside(Proof::NoAgentsTree),
+    if cfg!(target_os = "linux") {
+        return ConfirmHow::Unknown;
     }
+    ConfirmHow::Outside(Proof::NoAgentsTree)
 }
 
 /// Whose process the first of `chain` is, where something shows it.
@@ -161,6 +168,10 @@ pub(crate) mod hook {
         NEXT.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "tests/tmux_stand.rs"]
+mod tmux_stand;
 
 #[cfg(all(test, unix))]
 #[path = "tests/confirm_peer_tests.rs"]

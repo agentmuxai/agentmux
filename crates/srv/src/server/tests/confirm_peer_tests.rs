@@ -140,3 +140,41 @@ async fn a_process_with_nothing_that_shows_who_started_it_is_unknown() {
     let left = Detached::start(&[]);
     assert_eq!(classify_pid(&state, &registry, left.0), ConfirmHow::Unknown);
 }
+
+/// The server holds an agent's tree in a control group where the system has them: a process outside it that carries the
+/// agent's environment is still the agent's.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_agents_environment_is_told_where_its_tree_is_a_control_group() {
+    crate::backend::process_tracker::cgroup_linux::init().await;
+    let (state, registry) = (test_state(), AgentProcessRegistry::new(None));
+    add_block(&state, "cp-pane-8", "tab:t", Some("lazo"));
+    let cli = Running::start(&[]);
+    registry.assign_kind("cp-pane-8", cli.pid(), true).unwrap();
+    let left = Detached::start(&[("AGENTMUX_BLOCKID", "cp-pane-8")]);
+    assert_eq!(classify_pid(&state, &registry, left.0), refused("lazo"));
+    let another = Detached::start(&[("AGENTMUX_BLOCKID", "cp-pane-80")]);
+    assert_eq!(classify_pid(&state, &registry, another.0), ConfirmHow::Unknown, "no agent of this server");
+}
+
+/// A client of the person's is attached to the tmux it runs in, and it is an agent's all the same.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_agents_process_in_a_tmux_the_person_is_attached_to_is_the_agents() {
+    let (state, registry) = (test_state(), AgentProcessRegistry::new(None));
+    add_block(&state, "cp-pane-7", "tab:t", Some("lazo"));
+    add_block(&state, "cp-term-7", "tab:t", None);
+    add_block(&state, "cp-term-8", "tab:t", None);
+    let dir = tempfile::tempdir().unwrap();
+    let (Some(agents), Some(persons)) = (tmux_stand::Tmux::start(dir.path().join("a"), &[("AGENTMUX_BLOCKID", "cp-pane-7")]), tmux_stand::Tmux::start(dir.path().join("p"), &[])) else {
+        eprintln!("confirm_peer tests: tmux is not installed, skipping");
+        return;
+    };
+    let (on_agents, on_persons) = (agents.attach(), persons.attach());
+    let cli = Running::start(&[]);
+    registry.assign_kind("cp-pane-7", cli.pid(), true).unwrap();
+    registry.assign_kind("cp-term-7", on_agents.terminal(), false).unwrap();
+    registry.assign_kind("cp-term-8", on_persons.terminal(), false).unwrap();
+    assert_eq!(classify_pid(&state, &registry, persons.pane()), ConfirmHow::Outside(Proof::Tmux), "the client is the person's");
+    assert_eq!(classify_pid(&state, &registry, agents.pane()), refused("lazo"));
+}

@@ -582,6 +582,16 @@ impl AgentProcessRegistry {
         trackers.into_iter().find(|(_, t)| t.holds_by_origin(pids)).map(|(id, _)| id)
     }
 
+    /// The block of the agent whose environment tag one of `pids` carries, read from the processes themselves: a tracker that
+    /// holds its tree by the kernel's own grouping does not look at it, and one that does may answer from a moment ago.
+    #[cfg(target_os = "linux")]
+    pub fn agent_block_in_environment(&self, pids: &[u32]) -> Option<String> {
+        let blocks: Vec<String> = self.inner.lock().iter().filter(|(_, e)| e.agent).map(|(id, _)| id.clone()).collect();
+        pids.iter().filter_map(|pid| std::fs::read(format!("/proc/{pid}/environ")).ok()).find_map(|environ| {
+            blocks.iter().find(|id| environ.split(|b| *b == 0).any(|entry| entry == super::scan::block_tag(id).as_encoded_bytes())).cloned()
+        })
+    }
+
     /// The block that is not an agent's in which srv started one of `pids` (a process and its ancestors), while that process
     /// still runs: the terminal pane a command was typed in.
     pub fn terminal_block_of(&self, pids: &[u32]) -> Option<String> {

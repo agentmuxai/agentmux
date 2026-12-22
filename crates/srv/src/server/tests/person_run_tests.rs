@@ -3,8 +3,8 @@
 
 //! The chains are the ones real systems show: GNOME with Ptyxis, KDE, ssh, a console, tmux, a container, WSL.
 
+use super::super::tmux_stand::Tmux;
 use super::*;
-use std::process::{Command, Stdio};
 
 const SRV: u32 = 900;
 const MANAGER: &str = "/user.slice/user-1000.slice/user@1000.service";
@@ -127,6 +127,32 @@ fn what_runs_below_this_server_or_another_is_not_shown_to_be_the_persons() {
     assert_eq!(shows_person(&left_by_another, &here()), None);
 }
 
+/// `agentmux-srv open` and `agentmux-srv update` are run by the person, and have the name of the server's program.
+#[test]
+fn the_servers_own_commands_are_the_persons_where_another_command_is() {
+    for name in ["agentmux-srv", "agentmux-srv-0."] {
+        let in_terminal = ends(vec![
+            on_tty(p(10, name, "app.slice/ptyxis-spawn-1.scope")),
+            on_tty(p(11, "bash", "app.slice/ptyxis-spawn-1.scope")),
+            terminal(p(12, "ptyxis", "session.slice/dbus.service")),
+        ]);
+        assert_eq!(shows_person(&in_terminal, &here()), Some(Proof::Terminal), "{name}");
+        let session = "/user.slice/user-1000.slice/session-7.scope";
+        let ssh = ends_at_init(vec![on_tty(p(10, name, session)), on_tty(p(11, "bash", session)), root(p(12, "sshd-session", session))]);
+        assert_eq!(shows_person(&ssh, &here()), Some(Proof::Ssh), "{name}");
+        let in_tmux = ends(vec![on_tty(p(10, name, "app.slice/tmux-spawn-1.scope")), p(12, "tmux: server", "app.slice/ptyxis-spawn-1.scope")]);
+        assert_eq!(tmux_server_of(&in_tmux, &here()), Some(12), "{name}");
+        let below_another = ends(vec![
+            on_tty(p(10, name, "app.slice/x.scope")),
+            p(901, "agentmux-srv", "app.slice/x.scope"),
+            terminal(p(12, "ptyxis", "session.slice/dbus.service")),
+        ]);
+        assert_eq!(shows_person(&below_another, &here()), None, "{name}, run by another server");
+        let in_anothers_group = ends(vec![on_tty(p(10, name, "app.slice/agentmux-srv-901.scope/agent-1")), terminal(p(12, "ptyxis", "session.slice/dbus.service"))]);
+        assert_eq!(shows_person(&in_anothers_group, &here()), None, "{name}, in another server's group");
+    }
+}
+
 /// Without a group of its own the server stays in the login session it was started in, and so do its agents.
 #[test]
 fn in_the_servers_own_login_session_the_chain_must_reach_the_login() {
@@ -167,10 +193,10 @@ fn without_login_sessions_a_parent_run_by_root_and_a_terminal_show_the_person() 
 #[test]
 fn a_tmux_server_is_told_by_its_name() {
     let pane = ends(vec![on_tty(p(10, "agentmux", "app.slice/tmux-spawn-dc92.scope")), on_tty(p(11, "bash", "app.slice/tmux-spawn-dc92.scope")), p(12, "tmux: server", "app.slice/ptyxis-spawn-1.scope")]);
-    assert_eq!(tmux_server_of(&pane), Some(12));
+    assert_eq!(tmux_server_of(&pane, &here()), Some(12));
     assert_eq!(shows_person(&pane, &here()), None, "its clients are asked about");
     assert!(is_tmux("tmux: client") && is_tmux("tmux") && !is_tmux("tmuxinator"));
-    assert_eq!(tmux_server_of(&ends(vec![p(10, "tmux: client", "app.slice/x.scope")])), None, "the sender itself is no parent");
+    assert_eq!(tmux_server_of(&ends(vec![p(10, "tmux: client", "app.slice/x.scope")]), &here()), None, "the sender itself is no parent");
 }
 
 #[test]
@@ -209,57 +235,33 @@ fn an_entry_the_user_can_write_does_not_count() {
     assert!(!only_root_writes(&dir.path().join("x.desktop")) || unsafe { libc::geteuid() } == 0);
 }
 
-/// A tmux server with one session, ended with the test.
-struct Tmux(PathBuf);
-
-impl Tmux {
-    /// `None` where tmux is not installed.
-    fn start(socket: PathBuf) -> Option<Tmux> {
-        let tmux = Tmux(socket);
-        tmux.run(&["-f", "/dev/null", "new-session", "-d", "sleep 60"]).map(|_| tmux)
-    }
-
-    fn run(&self, args: &[&str]) -> Option<String> {
-        let out = Command::new("tmux").arg("-S").arg(&self.0).args(args).env("TERM", "xterm-256color").env_remove("TMUX").output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-    }
-
-    fn number(&self, args: &[&str]) -> Option<u32> {
-        self.run(args)?.parse().ok()
-    }
-}
-
-impl Drop for Tmux {
-    fn drop(&mut self) {
-        self.run(&["kill-server"]);
-    }
-}
-
 /// The person's tmux elsewhere says nothing of what runs in another one.
 #[test]
 fn only_a_client_attached_to_the_tmux_a_process_runs_in_is_asked_about() {
     let dir = tempfile::tempdir().unwrap();
-    let (Some(alone), Some(attached)) = (Tmux::start(dir.path().join("alone")), Tmux::start(dir.path().join("attached"))) else {
+    let (Some(alone), Some(attached)) = (Tmux::start(dir.path().join("alone"), &[]), Tmux::start(dir.path().join("attached"), &[])) else {
         eprintln!("person_run tests: tmux is not installed, skipping");
         return;
     };
-    let attach = format!("tmux -S {} attach", attached.0.display());
-    let mut terminal = Command::new("script").args(["-qc", &attach, "/dev/null"]).env("TERM", "xterm-256color").env_remove("TMUX").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().expect("start script");
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let client = loop {
-        if let Some(pid) = attached.number(&["list-clients", "-F", "#{client_pid}"]) {
-            break pid;
-        }
-        assert!(std::time::Instant::now() < until, "the client did not attach");
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    };
+    let on = attached.attach();
     let clients_of = |tmux: &Tmux| -> Vec<u32> {
-        let pane = tmux.number(&["display-message", "-p", "#{pane_pid}"]).expect("the pane's process");
-        tmux_clients(&crate::server::confirm_peer::with_ancestors(pane)).iter().map(|chain| chain[0]).collect()
+        tmux_clients(&crate::server::confirm_peer::with_ancestors(tmux.pane())).iter().map(|chain| chain[0]).collect()
     };
-    let (of_attached, of_alone) = (clients_of(&attached), clients_of(&alone));
-    let _ = terminal.kill();
-    let _ = terminal.wait();
-    assert_eq!(of_attached, [client]);
-    assert_eq!(of_alone, [0u32; 0], "nobody is attached to it");
+    assert_eq!(clients_of(&attached), [on.client]);
+    assert_eq!(clients_of(&alone), [0u32; 0], "nobody is attached to it");
+}
+
+/// The person started the server in their tmux, and is attached to it: what the server starts is not theirs for that.
+#[test]
+fn what_runs_below_this_server_is_not_asked_about_by_the_tmux_the_server_is_in() {
+    let below = |srv: u32| {
+        ends(vec![
+            on_tty(p(10, "agentmux", "app.slice/tmux-spawn-dc92.scope")),
+            on_tty(p(srv, "agentmux-srv", "app.slice/tmux-spawn-dc92.scope")),
+            on_tty(p(11, "bash", "app.slice/tmux-spawn-dc92.scope")),
+            p(12, "tmux: server", "app.slice/ptyxis-spawn-1.scope"),
+        ])
+    };
+    assert_eq!(tmux_server_of(&below(SRV), &here()), None, "this server");
+    assert_eq!(tmux_server_of(&below(901), &here()), None, "another");
 }
