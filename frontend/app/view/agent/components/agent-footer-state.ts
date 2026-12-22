@@ -9,6 +9,7 @@ import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type { AgentViewModel } from "../agent-model";
 import type { SlashCommand } from "../commands/types";
 import { getAttachmentDraft } from "../attachments/attachment-draft";
+import { claimComposer } from "../composer-owner";
 import { useComposerRestore } from "../composer-restore";
 import { getSentHistory } from "../reload-persistence";
 import { agentHistory, historyAgentId, movedCursor, watchAgentHistory } from "../agent-input-history";
@@ -123,6 +124,8 @@ export function createAgentFooter(props: AgentFooterProps) {
     // Stable for this instance's whole lifetime; undefined for callers that pass no viewModel, in which
     // case draft persistence is a no-op rather than an error.
     const draftBlockId = props.viewModel?.blockId;
+    const agentInPane = props.viewModel?.blockAtom()?.meta?.["agentId"];
+    if (draftBlockId && typeof agentInPane === "string" && agentInPane) claimComposer(draftBlockId, agentInPane);
     // Files attached to the unsent message (SPEC_AGENT_PANE_IMAGE_ATTACHMENTS_2026_09_26.md §5,
     // SPEC_AGENT_PANE_FILE_ATTACHMENTS_2026_09_26.md), per block like the composer draft.
     const attachmentDraft = draftBlockId ? getAttachmentDraft(draftBlockId) : undefined;
