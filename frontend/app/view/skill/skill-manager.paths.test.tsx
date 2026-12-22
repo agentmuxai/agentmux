@@ -407,6 +407,23 @@ describe("a skill's details", () => {
     });
 });
 
+describe("saving a skill over a change made elsewhere", () => {
+    it("is refused once, and saves when pressed again", async () => {
+        await openSkill();
+        fireEvent.click(btn("Edit"));
+        rpc.SkillCatalogListCommand.mockResolvedValue([skill({ content: "written since by an agent" })]);
+        rpc.SkillCatalogUpsertCommand.mockResolvedValue({ id: "k1" });
+
+        fireEvent.click(btn("Save"));
+        expect(await screen.findByText(/changed elsewhere/)).toBeInTheDocument();
+        expect(rpc.SkillCatalogUpsertCommand).not.toHaveBeenCalled();
+
+        await waitFor(() => expect(btn("Save").disabled).toBe(false));
+        fireEvent.click(btn("Save"));
+        await waitFor(() => expect(rpc.SkillCatalogUpsertCommand).toHaveBeenCalledTimes(1));
+    });
+});
+
 describe("who gets a skill", () => {
     it("turning on every agent also turns on new agents, whatever they were", async () => {
         await openSkill();
