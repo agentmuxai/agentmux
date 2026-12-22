@@ -49,6 +49,9 @@ pub struct SigninFillReq {
     /// it went once the fields are typed, since typing focuses each one.
     #[serde(default)]
     pub keep_focus: bool,
+    /// The ref of the one field to type the password into ([`super::signin_named`]): a form with several.
+    #[serde(default)]
+    pub field: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -179,7 +182,10 @@ pub async fn signin_fill_route(State(state): State<Arc<AppState>>, Json(req): Js
         crate::browser_pane::signin_list::clear(id).await;
     }
     let mut typed = false;
-    let result = fill(&mut cdp, &req, &mut typed).await;
+    let result = match req.field.as_deref() {
+        Some(ref_) => super::signin_named::fill_named(&state, &mut cdp, &req, ref_, &mut typed).await,
+        None => fill(&mut cdp, &req, &mut typed).await,
+    };
     // The password counts once the page has had it, also when the page then refused it; the user name is not a secret.
     if typed {
         super::typed_value::note_typed(&state, &mut cdp, &req.block_id, &req.password).await;
