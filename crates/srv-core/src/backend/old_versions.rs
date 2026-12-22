@@ -502,8 +502,15 @@ fn carry_attachments(from_version: &Path, current_data: &Path, how: &Carry) -> R
     fn copy(src: &Path, dst: &Path, how: &Carry, top: bool) -> Result<u64, String> {
         std::fs::create_dir_all(dst).map_err(|e| format!("create {}: {e}", dst.display()))?;
         let mut bytes = 0;
-        for entry in std::fs::read_dir(src).map_err(|e| format!("read {}: {e}", src.display()))? {
-            let entry = entry.map_err(|e| format!("entry of {}: {e}", src.display()))?;
+        let mut entries = std::fs::read_dir(src)
+            .and_then(Iterator::collect::<std::io::Result<Vec<_>>>)
+            .map_err(|e| format!("read {}: {e}", src.display()))?;
+        // The marks of files not opened yet go first, so that no original is in the running store without its mark,
+        // also when the copy stops part way.
+        if top {
+            entries.sort_by_key(|e| e.file_name() != "unread");
+        }
+        for entry in entries {
             let file_type = entry.file_type().map_err(|e| format!("type of {}: {e}", entry.path().display()))?;
             if file_type.is_symlink() {
                 // Its target may be outside the version folder; keep the whole folder rather than
@@ -560,9 +567,10 @@ struct Carry {
 impl Carry {
     /// An old folder's removal carries everything it has.
     const ALL: Carry = Carry { only: None, by_id: false };
-    /// Adoption takes what a conversation opens: the originals and what is derived from them. Not `incoming/` (copies still
-    /// being written, or cut short), nor `named/`, `sessions/` and `unread/`, which the running store keeps by its own rules.
-    const HISTORY: Carry = Carry { only: Some(&["blobs", "derived"]), by_id: true };
+    /// Adoption takes what a conversation opens: the originals, what is derived from them, and the marks of files stored
+    /// but not opened yet (`unread/`). Not `incoming/` (copies still being written, or cut short), nor `named/` and
+    /// `sessions/`, which the running store keeps by its own rules.
+    const HISTORY: Carry = Carry { only: Some(&["unread", "blobs", "derived"]), by_id: true };
 }
 
 /// Whether `dir` holds a file for the same id as `name` (`<id>.<ext>`, or `<id>.<fp>.<kind>` in `derived/`), if `name` is one.
