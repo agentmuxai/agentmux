@@ -212,7 +212,7 @@ fn handle_lookup(state: &AppState, call: &WebCallType) -> WebReturnType {
         Ok(Some((row, username))) => WebReturnType::success(serde_json::json!({
             "found": true,
             "username": mask_username(&username),
-            "approval": if signins::approved_use(&row) { "granted" } else { "ask" },
+            "approval": if signins::approved_for(&row, &space) { "granted" } else { "ask" },
         })),
         Ok(None) => lookup_shared(state, &space),
         Err(e) => {
