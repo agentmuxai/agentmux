@@ -638,11 +638,7 @@ impl TurnEnd {
                 let (exit_code, exit_signal) = match exit_result {
                     Ok(status) => {
                         let code = status.code().unwrap_or(-1);
-                        #[cfg(unix)]
-                        let sig = std::os::unix::process::ExitStatusExt::signal(&status);
-                        #[cfg(not(unix))]
-                        let sig: Option<i32> = None;
-                        (code, sig)
+                        (code, core::exit_signal(&status))
                     }
                     Err(e) => {
                         tracing::warn!(
