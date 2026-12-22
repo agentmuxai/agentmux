@@ -665,3 +665,23 @@ async fn a_local_folder_that_still_holds_something_is_not_removed() {
     End::Local.remove(&rt, &display_path(&folder)).unwrap();
     assert!(!folder.exists());
 }
+
+/// A move removes a source file only while it is still what was copied.
+#[tokio::test]
+async fn a_source_that_changed_during_the_copy_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("server.log");
+    std::fs::write(&path, b"one\n").unwrap();
+    let rt = Handle::current();
+    let shown = display_path(&path);
+    let before = End::Local.stamp(&rt, &shown).ok();
+    let mut log = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    log.write_all(b"two\n").unwrap();
+    drop(log);
+    assert!(End::Local.remove_copied(&rt, &shown, before, 4).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"one\ntwo\n");
+    // Unchanged since it was read, it goes.
+    let before = End::Local.stamp(&rt, &shown).ok();
+    End::Local.remove_copied(&rt, &shown, before, 8).unwrap();
+    assert!(!path.exists());
+}
