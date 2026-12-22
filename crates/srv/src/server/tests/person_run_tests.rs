@@ -1,0 +1,205 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The chains are the ones real systems show: GNOME with Ptyxis, KDE, ssh, a console, tmux, a container, WSL.
+
+use super::*;
+
+const SRV: u32 = 900;
+const MANAGER: &str = "/user.slice/user-1000.slice/user@1000.service";
+
+fn at(cgroup: &str) -> String {
+    if cgroup.starts_with('/') { cgroup.to_string() } else { format!("{MANAGER}/{cgroup}") }
+}
+
+fn p(pid: u32, name: &str, cgroup: &str) -> Seen {
+    Seen { pid, ppid: pid + 1, name: name.into(), cgroup: at(cgroup), ..Seen::default() }
+}
+
+fn on_tty(seen: Seen) -> Seen {
+    Seen { tty: true, ..seen }
+}
+
+fn root(seen: Seen) -> Seen {
+    Seen { root: true, ..seen }
+}
+
+fn terminal(seen: Seen) -> Seen {
+    Seen { terminal: true, ..seen }
+}
+
+/// The user's service manager and pid 1, where every chain ends.
+fn ends(mut chain: Vec<Seen>) -> Vec<Seen> {
+    chain.push(p(2084, "systemd", "init.scope"));
+    chain.push(root(Seen { ppid: 0, ..p(1, "systemd", "/init.scope") }));
+    chain
+}
+
+fn ends_at_init(mut chain: Vec<Seen>) -> Vec<Seen> {
+    chain.push(root(Seen { ppid: 0, ..p(1, "systemd", "/init.scope") }));
+    chain
+}
+
+fn here() -> Here {
+    Here { srv: SRV, srv_cgroup: at("app.slice/agentmux-srv-900.scope/srv"), sessions: true }
+}
+
+#[test]
+fn a_command_in_the_desktops_terminal_is_the_persons() {
+    let ptyxis = ends(vec![
+        on_tty(p(10, "agentmux", "app.slice/ptyxis-spawn-43858cb9.scope")),
+        on_tty(p(11, "bash", "app.slice/ptyxis-spawn-43858cb9.scope")),
+        p(12, "ptyxis-agent", "session.slice/dbus.service"),
+        terminal(p(13, "ptyxis", "session.slice/dbus.service")),
+    ]);
+    assert!(shows_person(&ptyxis, &here()));
+    let konsole = ends(vec![
+        on_tty(p(10, "agentmux", "app.slice/app-org.kde.konsole@1f.service")),
+        on_tty(p(11, "bash", "app.slice/app-org.kde.konsole@1f.service")),
+        terminal(p(12, "konsole", "app.slice/app-org.kde.konsole@1f.service")),
+    ]);
+    assert!(shows_person(&konsole, &here()));
+}
+
+#[test]
+fn an_app_the_desktop_started_is_the_persons() {
+    let shell = Seen { desktop_shell: true, ..p(12, "gnome-shell", "session.slice/org.gnome.Shell@ubuntu.service") };
+    let launcher = ends(vec![p(10, "agentmux", "app.slice/app-gnome-agentmux-10.scope"), shell]);
+    assert!(shows_person(&launcher, &here()));
+}
+
+#[test]
+fn a_command_over_ssh_or_at_a_console_is_the_persons() {
+    let session = "/user.slice/user-1000.slice/session-7.scope";
+    let ssh = ends_at_init(vec![
+        p(10, "agentmux", session),
+        p(11, "sshd-session", session),
+        root(p(12, "sshd-session", session)),
+        root(p(13, "sshd", "/system.slice/ssh.service")),
+    ]);
+    assert!(shows_person(&ssh, &here()), "with or without a terminal");
+    let no_session: Vec<Seen> = ssh.iter().map(|s| Seen { cgroup: "/system.slice/ssh.service".into(), ..s.clone() }).collect();
+    assert!(shows_person(&no_session, &here()), "an ssh server that opens no login session");
+    let console = ends_at_init(vec![on_tty(p(10, "agentmux", session)), on_tty(p(11, "bash", session)), root(p(12, "login", session))]);
+    assert!(shows_person(&console, &here()));
+    let window_manager = ends_at_init(vec![on_tty(p(10, "agentmux", session)), on_tty(p(11, "bash", session)), p(12, "foot", session)]);
+    assert!(shows_person(&window_manager, &here()), "a desktop that runs inside its login session");
+}
+
+#[test]
+fn a_command_through_the_service_manager_is_not_shown_to_be_the_persons() {
+    for group in ["app.slice/run-p482963-i492065.service", "app.slice/run-p483093-i466707.scope", "app.slice/mine.service"] {
+        assert!(!shows_person(&ends(vec![p(10, "agentmux", group)]), &here()), "{group}");
+        assert!(!shows_person(&ends(vec![on_tty(p(10, "agentmux", group)), on_tty(p(11, "script", group))]), &here()), "{group}, on a terminal");
+    }
+    let named_like_a_session = "app.slice/session-7.scope";
+    assert!(!shows_person(&ends(vec![on_tty(p(10, "agentmux", named_like_a_session))]), &here()));
+    assert!(!shows_person(&ends_at_init(vec![root(p(10, "sh", "/system.slice/cron.service")), root(p(11, "cron", "/system.slice/cron.service"))]), &here()));
+}
+
+#[test]
+fn a_terminal_among_the_parents_counts_only_for_a_process_on_one() {
+    let chain = ends(vec![p(10, "agentmux", "app.slice/x.scope"), terminal(p(11, "ptyxis", "session.slice/dbus.service"))]);
+    assert!(!shows_person(&chain, &here()));
+    assert!(!shows_person(&ends(vec![terminal(on_tty(p(10, "ptyxis", "app.slice/x.scope")))]), &here()), "the sender itself is no parent");
+}
+
+/// The person started the server in their terminal; that does not make what runs below the server theirs.
+#[test]
+fn what_runs_below_this_server_or_another_is_not_shown_to_be_the_persons() {
+    let below = |srv: u32| {
+        ends(vec![
+            on_tty(p(10, "agentmux", "app.slice/x.scope")),
+            on_tty(p(srv, "agentmux-srv", "app.slice/x.scope")),
+            on_tty(p(12, "bash", "app.slice/ptyxis-spawn-1.scope")),
+            terminal(p(13, "ptyxis", "session.slice/dbus.service")),
+        ])
+    };
+    assert!(!shows_person(&below(SRV), &here()));
+    assert!(!shows_person(&below(901), &here()));
+    let left_by_another = ends(vec![
+        on_tty(p(10, "agentmux", "app.slice/agentmux-srv-901.scope/agent-1")),
+        terminal(p(13, "ptyxis", "session.slice/dbus.service")),
+    ]);
+    assert!(!shows_person(&left_by_another, &here()));
+}
+
+/// Without a group of its own the server stays in the login session it was started in, and so do its agents.
+#[test]
+fn in_the_servers_own_login_session_the_chain_must_reach_the_login() {
+    let session = "/user.slice/user-1000.slice/session-7.scope";
+    let here = Here { srv_cgroup: session.into(), ..here() };
+    assert!(!shows_person(&ends_at_init(vec![p(10, "agentmux", session)]), &here), "left behind by its parent");
+    assert!(!shows_person(&ends_at_init(vec![root(p(10, "agentmux", session)), root(p(11, "sh", session))]), &here), "all of it run by root");
+    let logged_in = ends_at_init(vec![on_tty(p(10, "agentmux", session)), on_tty(p(11, "bash", session)), root(p(12, "gdm-session-wor", session))]);
+    assert!(shows_person(&logged_in, &here));
+    let other = "/user.slice/user-1000.slice/session-8.scope";
+    assert!(shows_person(&ends_at_init(vec![on_tty(p(10, "agentmux", other)), p(11, "tmux: server", other)]), &here), "another session");
+}
+
+#[test]
+fn a_command_from_outside_the_container_is_the_persons() {
+    let here = Here { srv: 1, srv_cgroup: "/".into(), sessions: false };
+    assert!(shows_person(&[Seen { ppid: 0, ..p(40, "agentmux", "/") }], &here), "docker exec");
+    let left = [p(40, "agentmux", "/"), root(Seen { ppid: 0, ..p(1, "tini", "/") })];
+    assert!(!shows_person(&left, &Here { srv: 7, ..here }), "left behind inside it");
+}
+
+#[test]
+fn without_login_sessions_a_parent_run_by_root_and_a_terminal_show_the_person() {
+    let here = Here { sessions: false, srv_cgroup: "/".into(), ..here() };
+    let wsl = |tty: bool| {
+        let sender = Seen { tty, ..p(30, "agentmux", "/") };
+        [sender, p(12, "bash", "/"), root(p(11, "Relay(12)", "/")), root(p(10, "SessionLeader", "/")), root(Seen { ppid: 0, ..p(1, "init", "/") })]
+    };
+    assert!(shows_person(&wsl(true), &here));
+    assert!(!shows_person(&wsl(false), &here));
+    assert!(!shows_person(&[on_tty(p(30, "agentmux", "/")), root(Seen { ppid: 0, ..p(1, "init", "/") })], &here), "pid 1 alone shows nothing");
+}
+
+#[test]
+fn a_multiplexer_is_told_by_its_servers_name() {
+    let pane = ends(vec![on_tty(p(10, "agentmux", "app.slice/tmux-spawn-dc92.scope")), on_tty(p(11, "bash", "app.slice/tmux-spawn-dc92.scope")), p(12, "tmux: server", "app.slice/ptyxis-spawn-1.scope")]);
+    assert_eq!(multiplexer_of(&pane), Some("tmux"));
+    assert!(!shows_person(&pane, &here()), "its clients are asked about");
+    assert_eq!(family_of("tmux: client"), Some("tmux"));
+    assert_eq!(family_of("screen"), Some("screen"));
+    assert_eq!(family_of("screensaver"), None);
+    assert_eq!(multiplexer_of(&ends(vec![p(10, "tmux: client", "app.slice/x.scope")])), None, "the sender itself is no parent");
+}
+
+#[test]
+fn the_files_under_proc_are_read() {
+    assert_eq!(parse_stat("12 (tmux: server (x)) S 2084 12 12 0 -1 4194368"), Some(("tmux: server (x)".into(), 2084, false)));
+    assert_eq!(parse_stat("12 (bash) S 11 12 12 34817 12 4194304"), Some(("bash".into(), 11, true)));
+    assert_eq!(parse_stat("12 (bash"), None);
+    assert_eq!(real_uid("Name:\tx\nUid:\t1000\t0\t0\t0\n"), Some(1000));
+    assert_eq!(cgroup_in("0::/user.slice/a\n").as_deref(), Some("/user.slice/a"));
+    assert_eq!(cgroup_in("4:memory:/m\n1:name=systemd:/user.slice/b\n0::/\n").as_deref(), Some("/user.slice/b"), "v1, or both");
+    assert_eq!(present_path("/usr/bin/ptyxis (deleted)".into()), PathBuf::from("/usr/bin/ptyxis"));
+    assert_eq!(login_session("/user.slice/user-1000.slice/session-c2.scope/x"), Some("session-c2.scope"));
+    assert_eq!(login_session("/user.slice/user-1000.slice/user@1000.service/session-7.scope"), None);
+    assert_eq!(login_session("/system.slice/session-7.scope"), None);
+}
+
+#[test]
+fn a_desktop_entry_names_a_terminal_or_an_editor() {
+    let entry = |body: &str| terminal_program(&format!("[Desktop Entry]\nName=X\n{body}\n[Desktop Action new]\nExec=other\n"));
+    assert_eq!(entry("Exec=ptyxis --tab\nCategories=GNOME;System;TerminalEmulator;").as_deref(), Some("ptyxis"));
+    assert_eq!(entry("Exec=/usr/share/code/code %F\nCategories=TextEditor;Development;IDE;").as_deref(), Some("/usr/share/code/code"));
+    assert_eq!(entry("Exec=vim %F\nTerminal=true\nCategories=TextEditor;IDE;"), None, "it runs in a terminal");
+    assert_eq!(entry("Exec=/usr/bin/python3\nCategories=Development;"), None);
+    assert_eq!(entry("Categories=TerminalEmulator;"), None);
+}
+
+/// Only entries root installed count: this test's own are not.
+#[test]
+fn an_entry_the_user_can_write_does_not_count() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("x.desktop"), "[Desktop Entry]\nExec=/bin/sh\nCategories=TerminalEmulator;\n").unwrap();
+    // SAFETY: geteuid(2) has no preconditions.
+    if unsafe { libc::geteuid() } != 0 {
+        assert!(InstalledApps::read(&[dir.path()]).programs.is_empty());
+    }
+    assert!(!only_root_writes(&dir.path().join("x.desktop")) || unsafe { libc::geteuid() } == 0);
+}

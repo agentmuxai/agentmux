@@ -582,6 +582,15 @@ impl AgentProcessRegistry {
         trackers.into_iter().find(|(_, t)| t.holds_by_origin(pids)).map(|(id, _)| id)
     }
 
+    /// The block that is not an agent's in which srv started one of `pids` (a process and its ancestors), while that process
+    /// still runs: the terminal pane a command was typed in.
+    pub fn terminal_block_of(&self, pids: &[u32]) -> Option<String> {
+        let map = self.inner.lock();
+        map.iter()
+            .find(|(_, e)| !e.agent && e.started.iter().any(|k| pids.contains(&k.pid) && agentmux_procstats::is_running(*k)))
+            .map(|(id, _)| id.clone())
+    }
+
     /// The PIDs in every agent block's process tree, each with its block.
     pub fn agent_member_pids(&self) -> Vec<(String, u32)> {
         let trackers: Vec<(String, Arc<dyn TrackerHandle>)> =

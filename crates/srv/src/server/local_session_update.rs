@@ -5,11 +5,12 @@
 //! (docs/specs/SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md sections 5 and 7.2).
 //!
 //! The request proves the key the way `open` does, so a program that is not this server's own gets nothing. Reading the plan
-//! and the progress changes nothing. Starting an upgrade, or cancelling one, is the person's own act only from a process found
-//! outside every agent's process tree (the check the browser's confirm uses, unchanged); so is `rollback`, which goes back to the
-//! version folder that was current before the last switch. From inside an agent's tree it is not: nothing starts, and the request
-//! an agent's `App upgrade` files (for a rollback, the request that says it is one) is filed in the agent's name instead. A process that cannot
-//! be found, or a request that came through a proxy, is treated as the agent's, and files nothing for lack of an agent to name.
+//! and the progress changes nothing. Starting an upgrade, or cancelling one, is the person's own act only from a process shown to
+//! be the person's (the check the browser's confirm uses, `confirm_peer`); so is `rollback`, which goes back to the version
+//! folder that was current before the last switch. From an agent's process, or an agent's terminal, it is not: nothing starts, and
+//! the request an agent's `App upgrade` files (for a rollback, the request that says it is one) is filed in the agent's name
+//! instead. A process that cannot be found or placed, or a request that came through a proxy, starts nothing, and files nothing
+//! for lack of an agent to name.
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, State};

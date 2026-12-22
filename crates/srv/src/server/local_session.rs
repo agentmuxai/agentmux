@@ -115,9 +115,10 @@ struct Pending {
 /// How a confirm was made: where the process that sent it stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConfirmHow {
-    /// The sending process is in no agent's process tree.
+    /// The sending process is the person's own run (see `confirm_peer`).
     Outside,
-    /// The sending process could not be found (the lookup failed, or the peer is not on IPv4 loopback); the confirm was not taken.
+    /// The sending process could not be found (the lookup failed, or the peer is not on IPv4 loopback), or nothing shows whose it
+    /// is; the confirm was not taken.
     Unknown,
     /// The request carried forwarding headers, so it came through a proxy or a tunnel; the confirm was not taken.
     Forwarded,
@@ -126,7 +127,7 @@ pub(crate) enum ConfirmHow {
 }
 
 impl ConfirmHow {
-    /// Whether the confirm is the person's answer: only a process found outside every agent's tree is.
+    /// Whether the confirm is the person's answer: only one from the person's own run is.
     pub(crate) fn is_taken(&self) -> bool {
         matches!(self, ConfirmHow::Outside)
     }

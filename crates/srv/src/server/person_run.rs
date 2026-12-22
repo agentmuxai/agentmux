@@ -1,0 +1,280 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Whether a process was started by the person at this Linux machine, by what its parents and its control group show. It is
+//! taken for theirs only on something that shows it, never because nothing speaks against it:
+//!
+//! - a login: a parent that is the system's own ssh or login program, or that is in a login session's control group (a console,
+//!   ssh, a desktop that runs inside its session), which only the system's login service puts a process in;
+//! - the desktop: a parent that is the desktop's shell, or a terminal or code editor installed for the whole machine, with the
+//!   process on a terminal;
+//! - tmux, screen or zellij, whose server leaves its parents behind: the caller asks the same of its attached clients
+//!   ([`multiplexer_clients`]);
+//! - a container: the process was started from outside it (`docker exec`);
+//! - a system with no systemd, and WSL: a parent run by root (ssh, login, WSL's own), with the process on a terminal.
+//!
+//! What these leave out is not shown to be the person's, a command started through the user's service manager and anything
+//! below an AgentMux server included: the caller knows this server's own terminal panes.
+//!
+//! The decision is [`shows_person`], over what [`read`] gathered, so its tests need no desktop.
+
+use std::path::{Path, PathBuf};
+
+/// What is read about one process of a chain.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Seen {
+    pid: u32,
+    /// The parent's pid as the kernel gives it: 0 when the parent is outside this pid namespace (or there is none).
+    ppid: u32,
+    /// The kernel's name for it.
+    name: String,
+    /// Run by root.
+    root: bool,
+    /// It has a controlling terminal.
+    tty: bool,
+    /// Its cgroup v2 path.
+    cgroup: String,
+    /// Its program is the desktop's shell, installed for the machine.
+    desktop_shell: bool,
+    /// Its program is a terminal or a code editor, installed for the machine.
+    terminal: bool,
+}
+
+/// What is known of the machine and of this server.
+#[derive(Debug, Clone, Default)]
+struct Here {
+    /// This server's own pid and cgroup path.
+    srv: u32,
+    srv_cgroup: String,
+    /// Login sessions have control groups here (systemd, and not WSL, whose shells start outside a session).
+    sessions: bool,
+}
+
+/// Whether `chain` (a process and its parents, nearest first) shows that the person started its first process.
+pub(super) fn shown(chain: &[u32]) -> bool {
+    shows_person(&read(chain), &here())
+}
+
+/// The clients on a terminal of the multiplexer whose server `chain` runs through, each with its own chain. Empty when it runs
+/// through none, or below another AgentMux server.
+pub(super) fn multiplexer_clients(chain: &[u32]) -> Vec<Vec<u32>> {
+    let seen = read(chain);
+    let Some(family) = multiplexer_of(&seen).filter(|_| !of_another_server(&seen, &here())) else { return Vec::new() };
+    let all = agentmux_procstats::snapshot().unwrap_or_default();
+    all.iter()
+        .filter(|p| family_of(&p.name) == Some(family) && !chain.contains(&p.pid) && has_terminal(p.pid))
+        .map(|p| super::with_ancestors(p.pid))
+        .collect()
+}
+
+fn has_terminal(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|s| parse_stat(&s)).is_some_and(|(_, _, tty)| tty)
+}
+
+/// The decision for one chain.
+fn shows_person(chain: &[Seen], here: &Here) -> bool {
+    let (Some(sender), Some(top)) = (chain.first(), chain.last()) else { return false };
+    // Whoever started the server did not start what runs below it.
+    if chain.iter().any(|p| p.pid == here.srv) || of_another_server(chain, here) {
+        return false;
+    }
+    // Started from outside this container. A parent that has exited leaves pid 1, never 0.
+    if top.ppid == 0 && top.pid != 1 {
+        return true;
+    }
+    let parents = &chain[1..];
+    if parents.iter().any(|p| p.desktop_shell || (p.root && is_login_program(&p.name))) {
+        return true;
+    }
+    if sender.tty && parents.iter().any(|p| p.terminal) {
+        return true;
+    }
+    if !here.sessions {
+        return sender.tty && parents.iter().any(|p| p.root && p.pid != 1);
+    }
+    let own = login_session(&here.srv_cgroup);
+    chain.iter().any(|p| match login_session(&p.cgroup) {
+        None => false,
+        // This server runs in that session too, and so may a process an agent left behind: the chain must reach what logged
+        // the person in, which root runs.
+        Some(session) if own == Some(session) => !sender.root && parents.iter().any(|q| q.root && login_session(&q.cgroup) == own),
+        Some(_) => true,
+    })
+}
+
+/// The programs that let a person in from a console or over the network. Only one that root runs counts.
+fn is_login_program(name: &str) -> bool {
+    ["sshd", "sshd-session", "login", "dropbear", "tailscaled"].contains(&name)
+}
+
+/// Whether the chain runs below another AgentMux server on this machine: its panes and its agents look alike from here.
+fn of_another_server(chain: &[Seen], here: &Here) -> bool {
+    chain.iter().any(|p| p.pid != here.srv && p.name.starts_with("agentmux-srv"))
+        || chain.iter().filter_map(|p| server_group(&p.cgroup)).any(|group| Some(group) != server_group(&here.srv_cgroup))
+}
+
+/// The control group an AgentMux server made for itself and its agents, in a cgroup path.
+fn server_group(cgroup: &str) -> Option<&str> {
+    cgroup.split('/').find(|part| part.starts_with("agentmux-srv-") && part.ends_with(".scope"))
+}
+
+/// The login session a cgroup path is in: `/user.slice/user-<uid>.slice/session-<id>.scope`. Not a group of that name inside
+/// the user's own service manager, where the user may name groups.
+fn login_session(cgroup: &str) -> Option<&str> {
+    let mut parts = cgroup.split('/').filter(|p| !p.is_empty());
+    let (slice, user, session) = (parts.next()?, parts.next()?, parts.next()?);
+    let named = |s: &str, before: &str, after: &str| s.strip_prefix(before).and_then(|s| s.strip_suffix(after)).is_some_and(|id| !id.is_empty());
+    (slice == "user.slice" && named(user, "user-", ".slice") && named(session, "session-", ".scope")).then_some(session)
+}
+
+/// The terminal multiplexer a process name belongs to (a tmux server is `tmux: server`, its client `tmux: client`).
+fn family_of(name: &str) -> Option<&'static str> {
+    let name = name.to_ascii_lowercase();
+    ["tmux", "screen", "zellij"].into_iter().find(|f| name == *f || name.strip_prefix(f).is_some_and(|rest| rest.starts_with(':')))
+}
+
+/// The multiplexer whose server a chain runs through.
+fn multiplexer_of(chain: &[Seen]) -> Option<&'static str> {
+    chain.iter().skip(1).find_map(|p| family_of(&p.name))
+}
+
+fn here() -> Here {
+    let text = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
+    let wsl = text("/proc/sys/kernel/osrelease").to_ascii_lowercase().contains("microsoft");
+    Here {
+        srv: std::process::id(),
+        srv_cgroup: cgroup_in(&text("/proc/self/cgroup")).unwrap_or_default(),
+        sessions: !wsl && Path::new("/run/systemd/system").is_dir(),
+    }
+}
+
+/// What is read about each process of `chain`; one that exited meanwhile is left out.
+fn read(chain: &[u32]) -> Vec<Seen> {
+    let apps = InstalledApps::read(&APP_DIRS.map(Path::new));
+    chain.iter().filter_map(|pid| read_one(*pid, &apps)).collect()
+}
+
+fn read_one(pid: u32, apps: &InstalledApps) -> Option<Seen> {
+    let text = |file: &str| std::fs::read_to_string(format!("/proc/{pid}/{file}")).ok();
+    let (name, ppid, tty) = parse_stat(&text("stat")?)?;
+    let program = std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(present_path).filter(|p| only_root_writes(p));
+    Some(Seen {
+        pid,
+        ppid,
+        name,
+        tty,
+        root: text("status").and_then(|s| real_uid(&s)) == Some(0),
+        cgroup: text("cgroup").and_then(|c| cgroup_in(&c)).unwrap_or_default(),
+        desktop_shell: program.as_deref().is_some_and(is_desktop_shell),
+        terminal: program.as_deref().is_some_and(|p| is_terminal_server(p) || apps.has(p)),
+    })
+}
+
+/// The name, the parent and whether there is a controlling terminal, from `/proc/<pid>/stat`. The name is in parentheses and
+/// may hold any character, so the fields are counted from the last one.
+fn parse_stat(stat: &str) -> Option<(String, u32, bool)> {
+    let (open, close) = (stat.find('(')?, stat.rfind(')')?);
+    let mut rest = stat.get(close + 1..)?.split_whitespace();
+    let ppid = rest.nth(1)?.parse().ok()?;
+    // state, ppid, pgrp, session, tty_nr
+    let tty: i64 = rest.nth(2)?.parse().ok()?;
+    Some((stat.get(open + 1..close)?.to_string(), ppid, tty != 0))
+}
+
+/// The real uid in `/proc/<pid>/status`. Not the owner of `/proc/<pid>`, which is root for a process that hides its memory.
+fn real_uid(status: &str) -> Option<u32> {
+    status.lines().find_map(|l| l.strip_prefix("Uid:"))?.split_whitespace().next()?.parse().ok()
+}
+
+/// The cgroup path in `/proc/<pid>/cgroup`: the v2 one, or systemd's own on a system that has only v1.
+fn cgroup_in(text: &str) -> Option<String> {
+    let path = |after: &str| text.lines().find_map(|l| l.split_once(after)).map(|(_, path)| path.to_string());
+    path(":name=systemd:").or_else(|| text.lines().find_map(|l| l.strip_prefix("0::")).map(str::to_string))
+}
+
+/// Where a program is now, when a package upgrade replaced the file it was started from.
+fn present_path(exe: PathBuf) -> PathBuf {
+    match exe.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
+        Some(path) => PathBuf::from(path),
+        None => exe,
+    }
+}
+
+/// Whether root alone can change the file at `path`.
+fn only_root_writes(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0)
+}
+
+fn file_name(path: &Path) -> &str {
+    path.file_name().and_then(|n| n.to_str()).unwrap_or_default()
+}
+
+/// The desktops that start an app as their own child.
+fn is_desktop_shell(program: &Path) -> bool {
+    ["gnome-shell", "plasmashell", "cinnamon", "budgie-panel"].contains(&file_name(program))
+}
+
+/// GNOME Terminal's shells belong to its server, which no desktop entry names.
+fn is_terminal_server(program: &Path) -> bool {
+    file_name(program) == "gnome-terminal-server"
+}
+
+/// Where a machine's desktop entries are, the ones root installs.
+const APP_DIRS: [&str; 3] = ["/usr/share/applications", "/usr/local/share/applications", "/var/lib/snapd/desktop/applications"];
+
+/// The programs of the terminals and code editors installed for the whole machine, by their desktop entries.
+#[derive(Debug, Default)]
+struct InstalledApps {
+    programs: Vec<PathBuf>,
+}
+
+impl InstalledApps {
+    fn read(dirs: &[&Path]) -> Self {
+        let entries = dirs.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten().flatten().map(|e| e.path());
+        let programs = entries
+            .filter(|p| p.extension().is_some_and(|x| x == "desktop") && only_root_writes(p))
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .filter_map(|text| terminal_program(&text))
+            .filter_map(|program| resolve(&program))
+            .collect();
+        InstalledApps { programs }
+    }
+
+    fn has(&self, program: &Path) -> bool {
+        let program = std::fs::canonicalize(program).unwrap_or_else(|_| program.to_path_buf());
+        self.programs.contains(&program)
+    }
+}
+
+/// The program a desktop entry starts, when the entry is a terminal's or a code editor's with a window of its own.
+fn terminal_program(entry: &str) -> Option<String> {
+    let main = entry.lines().map(str::trim).skip_while(|l| *l != "[Desktop Entry]").skip(1).take_while(|l| !l.starts_with('['));
+    let (mut exec, mut kind, mut in_terminal) = (None, false, false);
+    for line in main {
+        let Some((key, value)) = line.split_once('=') else { continue };
+        match key.trim() {
+            "Exec" => exec = Some(value.trim()),
+            "Categories" => kind = value.split(';').any(|c| matches!(c.trim(), "TerminalEmulator" | "IDE")),
+            "Terminal" => in_terminal = value.trim() == "true",
+            _ => {}
+        }
+    }
+    if !kind || in_terminal {
+        return None;
+    }
+    let program = exec?.split_whitespace().next()?.trim_matches('"');
+    (!program.is_empty()).then(|| program.to_string())
+}
+
+/// The file a desktop entry's program is.
+fn resolve(program: &str) -> Option<PathBuf> {
+    if program.starts_with('/') {
+        return std::fs::canonicalize(program).ok();
+    }
+    ["/usr/bin", "/usr/local/bin", "/bin"].iter().find_map(|dir| std::fs::canonicalize(Path::new(dir).join(program)).ok())
+}
+
+#[cfg(test)]
+#[path = "tests/person_run_tests.rs"]
+mod tests;
