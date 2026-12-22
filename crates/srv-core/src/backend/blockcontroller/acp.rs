@@ -1036,6 +1036,8 @@ impl Controller for AcpController {
         if cmd.is_empty() && !in_container {
             return Err("ACP controller: no cmd specified in block meta".to_string());
         }
+        // A host harness runs the CLI this AgentMux pins, whatever the pane saved when it was opened.
+        let cmd = if in_container { cmd } else { crate::backend::cli_saved_path::cli_for_start(&cmd, crate::backend::cli_saved_path::PaneHandles { broker: self.broker.as_ref(), filestore: self.filestore.as_ref(), mstore: self.mstore.as_ref(), block_id: &self.block_id }) };
 
         // `cmd:args` / `cmd:env` as `agent.open` stores them (an array and an
         // object) or as a JSON string — before M4b-2 only the string form was
