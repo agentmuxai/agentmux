@@ -1188,9 +1188,10 @@ impl PlanBuilder<'_> {
     }
 }
 
-/// A pane's name in the import preview: the view id with a capital ("swarm" is "Swarm"), as the other panes' lines
-/// read ("Browser", "Files", "System info").
+/// A pane's name in the import preview: the view id with a capital, as the other panes' lines read ("Browser",
+/// "Files", "System info"). The `swarm` view is the Fleet pane.
 fn pane_label(view: &str) -> String {
+    let view = if view == "swarm" { "fleet" } else { view };
     let mut chars = view.chars();
     chars.next().map(|first| first.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
 }

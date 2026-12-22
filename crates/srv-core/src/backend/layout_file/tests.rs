@@ -554,20 +554,20 @@ fn the_shortcuts_pane_opens_under_both_of_its_names() {
     }
 }
 
-/// The preview names every pane readably: "Swarm", "Settings", not the view id.
+/// The preview names every pane readably: "Fleet", "Settings", not the view id.
 #[test]
 fn the_import_preview_names_panes_with_a_capital_not_the_raw_view_id() {
     let home = tempfile::tempdir().unwrap();
     for (entry, label) in [
-        (json!({ "type": "swarm" }), "Swarm"),
-        (json!({ "type": "fleet" }), "Swarm"),
+        (json!({ "type": "swarm" }), "Fleet"),
+        (json!({ "type": "fleet" }), "Fleet"),
         (json!({ "type": "settings" }), "Settings"),
         (json!({ "type": "vault" }), "Vault"),
         (json!({ "type": "kanban" }), "Kanban"),
         (json!({ "type": "reviews" }), "Kanban"),
         (json!({ "type": "audit" }), "Audit"),
         (json!({ "type": "history" }), "Audit"),
-        (json!({ "type": "warden", "config": { "section": "host" } }), "Swarm"),
+        (json!({ "type": "warden", "config": { "section": "host" } }), "Fleet"),
         (json!({ "type": "help" }), "Help"),
     ] {
         let plan = plan_from_doc(&Store::open_in_memory().unwrap(), &one_pane(entry.clone()), &opts(home.path(), false));

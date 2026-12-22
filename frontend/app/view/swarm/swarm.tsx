@@ -14,7 +14,7 @@ export const swarmPaneTab = lazyPaneTab({
     view: "swarm",
     // The name the pane is being renamed to opens it already (a saved pane, a widget entry, a panes.open call).
     aliases: ["fleet"],
-    label: "Swarm",
+    label: "Fleet",
     title: () => SWARM_TITLE,
     icon: "diagram-project",
     defaultColor: "red",
