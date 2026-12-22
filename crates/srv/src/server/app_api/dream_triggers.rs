@@ -100,6 +100,11 @@ fn note_taken_away(state: &AppState, agent_id: &str, pass: &Dream, read_at: i64)
     Ok(read.iter().any(|name| !dir.join(name).is_file() && !ours.iter().any(|o| o == name)))
 }
 
+/// Whether a pass over this memory waits for the person: it is theirs to decide first, and another would stack behind it.
+fn waiting_for_person(dreams: &[Dream]) -> bool {
+    dreams.iter().any(|d| d.state == dstate::READY)
+}
+
 /// Queue the nightly sweep of every agent whose memory changed and has not been swept today, when `now` is in the night.
 /// Returns how many were queued. A store error on one agent leaves that agent for the next round.
 pub(crate) fn queue_nightly(state: &AppState, now_ms: i64) -> usize {
@@ -127,9 +132,7 @@ pub(crate) fn queue_nightly_at(state: &AppState, now_ms: i64, today: LocalTime) 
             }
         };
         let last_sweep = dreams.iter().find(|d| d.trigger_kind == trigger::NIGHTLY).map(|d| local_time(d.created_at_ms).day);
-        // A pass that waits for the person is theirs to decide first; another over the same memory would stack behind it.
-        let waiting_for_person = dreams.iter().any(|d| d.state == dstate::READY);
-        if !nightly_due(last_sweep, today.day) || waiting_for_person {
+        if !nightly_due(last_sweep, today.day) || waiting_for_person(&dreams) {
             continue;
         }
         match memory_changed(state, &agent.id) {
@@ -206,12 +209,17 @@ pub(crate) fn queue_nightly_global(state: &AppState, now_ms: i64, today: LocalTi
     }
 }
 
-/// An agent's session was just compacted: queue its dream (T1), unless dreams are off or its memory is unchanged.
+/// An agent's session was just compacted: queue its dream (T1), unless dreams are off, its memory is unchanged, or a pass over
+/// it already waits for the person.
 pub(crate) fn on_compaction(state: &AppState, agent_id: &str, now_ms: i64) {
     if !settings(state).enabled {
         return;
     }
-    match memory_changed(state, agent_id) {
+    let due = || -> Result<bool, String> {
+        let dreams = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(agent_id), None, 50).map_err(|e| e.to_string())?;
+        Ok(!waiting_for_person(&dreams) && memory_changed(state, agent_id)?)
+    };
+    match due() {
         Ok(true) => {}
         Ok(false) => return,
         Err(e) => {
