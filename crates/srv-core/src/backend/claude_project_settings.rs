@@ -233,13 +233,24 @@ fn with_our_settings_if(enforcing: bool, mut args: Vec<String>, work_dir: &str, 
             return args;
         }
         None => gate_kept_if(true, ours),
-        Some(own) => {
-            let Some(merged) = read_settings(own, work_dir).and_then(|theirs| write_merged(theirs, ours, enforcing)) else {
-                tracing::warn!("the agent's own --settings could not be merged with AgentMux's: its hooks are not added to this turn");
+        Some(own) => match read_settings(own, work_dir) {
+            None => {
+                tracing::warn!("the agent's own --settings could not be read: AgentMux's hooks are not added to this turn");
                 return args;
-            };
-            merged
-        }
+            }
+            Some(theirs) => match write_merged(theirs, ours, enforcing) {
+                Some(merged) => merged,
+                // Theirs alone would run with no gate: ours goes in its place.
+                None if enforcing => {
+                    tracing::warn!("the agent's own --settings could not be merged with AgentMux's: left out of this turn, as the turn gate is on enforce");
+                    gate_kept_if(true, ours)
+                }
+                None => {
+                    tracing::warn!("the agent's own --settings could not be merged with AgentMux's: its hooks are not added to this turn");
+                    return args;
+                }
+            },
+        },
     };
     let mut out = Vec::with_capacity(args.len() + 2);
     let mut rest = args.into_iter();
@@ -402,6 +413,17 @@ mod tests {
             std::fs::write(project.path().join("mine.json"), "{}").unwrap();
             assert_eq!(refusal(true, "mine.json"), None);
         });
+    }
+
+    #[test]
+    fn while_the_gate_enforces_theirs_never_goes_alone_when_the_merge_cant_be_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let ours = dir.path().join("claude-settings.json");
+        std::fs::write(&ours, "not json").unwrap();
+        let args = vec!["--settings".to_string(), r#"{"model":"m"}"#.to_string()];
+        let out = |enforcing| with_our_settings_if(enforcing, args.clone(), &dir.path().to_string_lossy(), &ours);
+        assert_eq!(out(true), vec!["--settings".to_string(), ours.to_string_lossy().into_owned()]);
+        assert_eq!(out(false), args, "with the gate off or in shadow, theirs stays");
     }
 
     #[test]
