@@ -240,6 +240,11 @@ export interface UseAgentCommands {
      */
     stopAgent: () => void;
     /**
+     * The `Stop retrying` button. A turn srv sends again after a wait leaves
+     * the pane idle, so this signals whatever the phase.
+     */
+    stopRetrying: () => void;
+    /**
      * Inline picker state. Non-null when a slash command needs to
      * resolve a required enum/dynamic arg via the picker UI. The
      * AgentPresentationView reads this to decide whether to render
@@ -312,6 +317,7 @@ export function useAgentCommands(opts: UseAgentCommandsOptions): UseAgentCommand
         hasHeldMessages: () => s.heldQueue.length > 0,
         back: () => back(opts),
         stopAgent: () => stopAgent(opts),
+        stopRetrying: () => stopRetrying(opts),
         pickerSpec: picker.pickerSpec,
         resolvePicker: picker.resolvePicker,
         dismissPicker: picker.dismissPicker,
@@ -1370,6 +1376,14 @@ function stopAgent(opts: UseAgentCommandsOptions): boolean {
         opts.model.dispatchPane({ type: "StopFailed" });
     });
     return true;
+}
+
+function stopRetrying(opts: UseAgentCommandsOptions): void {
+    if (workingFromPhase(paneSnapshot(opts.blockId)?.turnPhase ?? { kind: "Idle" })) return stopAgent(opts);
+    // No turn to show as "Stopping…": srv only drops the retry it is waiting on.
+    RpcApi.ControllerInputCommand(TabRpcClient, { blockid: opts.blockId, signame: "SIGINT" }).catch((err) => {
+        opts.log("warn", `stop failed: ${err?.message ?? String(err)}`, "warn");
+    });
 }
 
 function sendWithState(opts: UseAgentCommandsOptions, s: CommandsState, message: string, attachments: AttachmentRef[] = [], system = false, resend = false): Promise<void> {
