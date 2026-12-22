@@ -22,6 +22,7 @@ use super::dream_target::{target_of, Target};
 use super::AppState;
 use crate::backend::memory::dream_apply::{plan_apply, plan_restore, plan_revert, Change, Plan};
 use crate::backend::rpc_types::DreamRestoreFile;
+use crate::backend::storage::agent_native_memory_versions::UNDONE_OP;
 use crate::backend::storage::dreams::{state as dstate, trigger, DreamOp};
 
 fn find(ops: &[DreamOp], op_id: &str, label: &str) -> Result<DreamOp, String> {
@@ -119,7 +120,7 @@ pub(super) fn undo_op_locked(state: &AppState, dream_id: &str, op_id: &str, rest
     }
     let n = steps.len();
     let source = if restore { "restore" } else { "revert" };
-    let result = run_steps(&*target, &steps, source, &|_| json!({ "undone_op": one[0].id, "dream_id": dream.id }).to_string(), |_| Ok(()));
+    let result = run_steps(&*target, &steps, source, &|_| json!({ UNDONE_OP: one[0].id, "dream_id": dream.id }).to_string(), |_| Ok(()));
     target.publish();
     result.map_err(|e| format!("{label}: stopped part way ({e}); try again to finish"))?;
     state.id_store.dream_op_set_undone(&one[0].id, &dream.id, by, restore, now_ms).map_err(|e| format!("{label}: store: {e}"))?;

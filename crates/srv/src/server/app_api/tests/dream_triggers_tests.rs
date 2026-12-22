@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::server::app_api::memory_write_impl;
+use crate::backend::storage::agent_native_memory_versions::content_hash;
+use crate::backend::storage::dreams::{op, DreamOp};
+use crate::server::app_api::dream_exec::{dream_apply_impl, dream_revert_impl, Ran};
+use crate::server::app_api::dream_target::target_of;
+use crate::server::app_api::dream_undo::dream_undo_op_impl;
+use crate::server::app_api::{memory_revert_impl, memory_write_impl};
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -87,7 +92,7 @@ async fn a_memory_changed_since_the_last_pass_is_found_by_its_versions_and_not_b
     passed(&state, "p-read", "a-read", trigger::PERSON, 1, i64::MAX / 2);
     assert!(!memory_changed(&state, "a-read").unwrap(), "nothing was written after the last pass ended");
 
-    // A pass's own write, and the undo of one, are written under the pass's label: no change.
+    // A pass's own write is no change.
     let tmp = tempfile::tempdir().unwrap();
     add_agent(&state, "a-own", tmp.path());
     let owner = SelfOwner::Uid("a-own").owner_id(&state.mstore).unwrap();
@@ -97,6 +102,67 @@ async fn a_memory_changed_since_the_last_pass_is_found_by_its_versions_and_not_b
     let tmp = tempfile::tempdir().unwrap();
     add_agent(&state, "a-empty", tmp.path());
     assert!(!memory_changed(&state, "a-empty").unwrap(), "no memory at all, nothing to read");
+}
+
+/// A pass of `agent` that rewrote `a.md` from `A` to `A2` and was applied, at times long before any version's.
+fn rewrote(state: &AppState, id: &str, agent: &str) -> String {
+    let op_id = format!("{id}-o1");
+    state.id_store.dream_insert(&Dream::queued(id, memory_kind::PERSONAL, agent, trigger::PERSON, 1)).unwrap();
+    assert!(state.id_store.dream_move(id, dstate::QUEUED, dstate::RUNNING, "", "", 1).unwrap());
+    assert!(state.id_store.dream_move(id, dstate::RUNNING, dstate::READY, "", "", 1).unwrap());
+    let rewrite = DreamOp {
+        id: op_id.clone(),
+        dream_id: id.into(),
+        seq: 0,
+        op: op::REWRITE.into(),
+        filename: "a.md".into(),
+        merged_from: "[]".into(),
+        base_hash: content_hash("A"),
+        base_text: "A".into(),
+        new_text: "A2".into(),
+        reason: String::new(),
+        evidence: "[]".into(),
+        flags: "[]".into(),
+        applied_version_id: String::new(),
+        merged_bases: "[]".into(),
+    };
+    state.id_store.dream_ops_insert(id, &[rewrite]).unwrap();
+    assert_eq!(dream_apply_impl(state, id, trigger::PERSON, 2).unwrap(), Ran::Done { steps: 1 });
+    op_id
+}
+
+#[tokio::test]
+async fn undoing_a_pass_is_no_change_but_a_person_putting_an_earlier_version_back_is() {
+    let state = crate::server::tests::test_state();
+    let tmp = tempfile::tempdir().unwrap();
+    add_agent(&state, "a-undo", tmp.path());
+    // Every version so far is a pass's own, so only what an undo writes can make the memory look changed.
+    let as_a_pass = |text: &str| {
+        let d = Dream::queued("d-any", memory_kind::PERSONAL, "a-undo", trigger::PERSON, 1);
+        target_of(&state, &d, "test").unwrap().write("a.md", text, "dream", "{}").unwrap();
+    };
+    as_a_pass("A");
+    let unchanged = |what: &str| assert!(!memory_changed(&state, "a-undo").unwrap(), "{what}");
+
+    let one = rewrote(&state, "d-one", "a-undo");
+    unchanged("the pass was applied");
+    assert_eq!(dream_undo_op_impl(&state, "d-one", &one, false, trigger::PERSON, 3).unwrap(), Ran::Done { steps: 1 });
+    unchanged("one operation was undone");
+
+    rewrote(&state, "d-all", "a-undo");
+    assert_eq!(dream_revert_impl(&state, "d-all", trigger::PERSON, 3).unwrap(), Ran::Done { steps: 1 });
+    unchanged("the whole pass was reverted");
+
+    let over = rewrote(&state, "d-over", "a-undo");
+    as_a_pass("A3");
+    assert_eq!(dream_undo_op_impl(&state, "d-over", &over, true, trigger::PERSON, 3).unwrap(), Ran::Done { steps: 1 });
+    unchanged("the text before the pass was put back over a later one");
+
+    let owner = SelfOwner::Uid("a-undo").owner_id(&state.mstore).unwrap();
+    let latest = state.id_store.agent_native_memory_version_latest(&owner, "a.md").unwrap().unwrap();
+    assert_eq!(latest.source, "restore");
+    memory_revert_impl(&state, SelfOwner::Uid("a-undo"), "a.md", &latest.id).unwrap();
+    assert!(memory_changed(&state, "a-undo").unwrap(), "a person put a version back by hand");
 }
 
 #[tokio::test]

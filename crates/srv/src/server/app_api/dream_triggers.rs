@@ -30,9 +30,6 @@ use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dre
 /// The local hours (`1:00` up to, not including, `6:00`) in which the nightly sweep is queued.
 pub(crate) const NIGHT_HOURS: Range<u32> = 1..6;
 
-/// The version label a pass (and the undo of one) writes under: a change under any other label is the memory's own.
-const PASS_SOURCE: &str = "dream";
-
 /// The person's local day and hour of a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LocalTime {
@@ -70,7 +67,7 @@ const READ_STATES: [&str; 6] = [dstate::READY, dstate::APPLIED, dstate::PARTLY, 
 /// change; a note file taken away since (not by a pass) is one too, though it leaves no version.
 pub(crate) fn memory_changed(state: &AppState, agent_id: &str) -> Result<bool, String> {
     let owner_id = SelfOwner::Uid(agent_id).owner_id(&state.mstore).map_err(|e| e.to_string())?;
-    let changed = state.id_store.agent_native_memory_last_change_ms(&owner_id, PASS_SOURCE).map_err(|e| e.to_string())?;
+    let changed = state.id_store.agent_native_memory_last_change_ms(&owner_id).map_err(|e| e.to_string())?;
     let Some(changed) = changed else { return Ok(false) };
     let last = state.id_store.dream_last_read(memory_kind::PERSONAL, agent_id, &READ_STATES).map_err(|e| e.to_string())?;
     let Some(pass) = last else { return Ok(true) };
