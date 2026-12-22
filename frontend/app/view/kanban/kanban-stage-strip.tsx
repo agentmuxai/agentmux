@@ -14,7 +14,6 @@ import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 import { formatAge } from "@/app/view/warden-shared/warden-shared";
 
-import { stageNameBreaks } from "./kanban-stage-name";
 import type { KanbanStage } from "./kanban-stages";
 import type { KanbanStageCounts } from "./kanban-types";
 
@@ -77,12 +76,7 @@ export function KanbanStageStrip(props: StageStripProps): JSX.Element {
                                 {...tip(words(stage))}
                                 onClick={() => props.onPick(stage.id)}
                             >
-                                <span
-                                    class="kanban-stage-strip__name"
-                                    classList={{ "kanban-stage-strip__name--break": stageNameBreaks(stage.name) }}
-                                >
-                                    {stage.name}
-                                </span>
+                                <span class="kanban-stage-strip__name">{stage.name}</span>
                                 <span class="kanban-stage-strip__count">{totals().count}</span>
                                 <Show when={totals().oldestUpdatedAt !== null}>
                                     <span class="kanban-stage-strip__oldest">
