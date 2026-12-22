@@ -38,6 +38,7 @@ pub fn register_all() {
             })
         }),
     );
+    window::register_default_runner("cloud_gateway_change", Arc::new(|state, request| Box::pin(crate::server::gateway_change::run_after_countdown(state, request))));
     window::register_default_runner("disk_cleanup", Arc::new(|state, request| Box::pin(disk_cleanup(state, request))));
     window::register_default_runner("agent_move_in", Arc::new(|state, request| Box::pin(crate::server::remote_ops::move_consent::run_after_countdown(state, request))));
     window::register_default_runner("drone_fire", Arc::new(|state, request| Box::pin(crate::server::drone_fire::run_after_countdown(state, request))));

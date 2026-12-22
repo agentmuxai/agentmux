@@ -56,7 +56,7 @@ const fn op(
 
 /// The operations. 30 s by default; a restart of AgentMux is critical and
 /// gets the longest window.
-pub const OPS: [OpSpec; 19] = [
+pub const OPS: [OpSpec; 20] = [
     op("stop_agents", "stop agents", ("Keep running", "Close now"), 15, false, &["target"]),
     op("close_pane", "close a pane", ("Keep running", "Close now"), 15, false, &["target"]),
     op("quit_agentmux", "close this AgentMux", ("Keep open", "Close now"), MAX_WINDOW_SECS, true, &[]),
@@ -106,6 +106,9 @@ pub const OPS: [OpSpec; 19] = [
         true,
         &["agent", "from", "asked_by", "runs", "carries", "size", "move"],
     ),
+    // An agent changes `cloud:gateway`, the address of the AgentMux Cloud this computer talks to from its next start. The
+    // person's own change in Settings is made at once; this one when the countdown ends unvetoed.
+    op("cloud_gateway_change", "change the AgentMux Cloud address this computer uses", ("Don't change", "Change now"), 30, true, &["gateway"]),
 ];
 
 /// The operation named `name`.
