@@ -7,7 +7,7 @@
 use agentmux_common::ipc::{Command, Event};
 use serde_json::json;
 
-use super::tab_move::{handle_move_block_to_tab, handle_promote_block_to_tab};
+use super::tab_move::{handle_move_block_to_tab, handle_move_tab_to_workspace, handle_promote_block_to_tab};
 use crate::backend::obj::{Tab, Workspace, OTYPE_TAB, OTYPE_WORKSPACE};
 use crate::backend::service::{WebCallType, WebReturnType};
 use crate::server::tests::{dispatch_apply, test_state};
@@ -188,4 +188,22 @@ async fn move_of_the_last_block_keeps_the_source_tab_when_auto_close_is_off() {
     let answer = move_block(&state, vec![json!(ws_id), json!(block), json!(source), json!(other), json!(false)]).await;
     assert!(answer.success, "{:?}", answer.error);
     assert!(tab(&state, &source).unwrap().blockids.is_empty());
+}
+
+/// A tab close holds its window's lock from the last-tab check to the delete, seconds when an agent is slow to stop. A tab
+/// dragged out meanwhile would leave the closing one as the last: refused, with its agents stopped already.
+#[tokio::test]
+async fn a_tab_is_not_dragged_out_of_a_window_while_another_of_its_tabs_closes() {
+    let state = test_state();
+    let (from, to) = (new_workspace(&state).await, new_workspace(&state).await);
+    let (_closing, dragged) = (new_tab(&state, &from).await, new_tab(&state, &from).await);
+    let call = call("MoveTabToWorkspace", vec![json!(dragged), json!(from), json!(to)]);
+    let closing = crate::sagas::close_pane::workspace_close_lock(&from).await;
+    let early = tokio::time::timeout(std::time::Duration::from_millis(200), handle_move_tab_to_workspace(&state, &call)).await;
+    assert!(early.is_err(), "it waits for the close: {early:?}");
+    assert!(state.srv_state.lock().await.workspaces[&from].tab_ids.contains(&dragged));
+    drop(closing);
+    let moved = handle_move_tab_to_workspace(&state, &call).await;
+    assert!(moved.success, "{:?}", moved.error);
+    assert!(state.srv_state.lock().await.workspaces[&to].tab_ids.contains(&dragged));
 }

@@ -107,6 +107,37 @@ pub(crate) fn keeps_block(state: &AppState, block_id: &str) -> bool {
     enabled(state) && is_parkable(state, block_id)
 }
 
+/// How often a close looks again for what was added while it waited. Each look only waits for the newly added.
+const LOOKS: usize = 5;
+
+/// The blocks a tab close dealt with, and the ones of them it parked.
+pub(super) struct Settled {
+    pub block_ids: Vec<String>,
+    pub parked: Vec<String>,
+}
+
+/// Before the records of `tab_ids` go: park the agents that stay, and stop the rest, gracefully, concurrently and under one
+/// deadline (pane-close spec §9.5). That wait can take seconds, and an agent or a person can add a pane meanwhile, so the
+/// tabs are read again until nothing new is in them: what arrives late is parked or stopped like the rest, instead of
+/// being dropped by the delete with its process killed and its agent's row left running.
+pub(super) async fn settle_tabs(ctx: &SagaCtx<'_>, tab_ids: &[String]) -> Settled {
+    let mut done = Settled { block_ids: Vec::new(), parked: Vec::new() };
+    for _ in 0..LOOKS {
+        let new: Vec<String> = {
+            let s = ctx.state.srv_state.lock().await;
+            tab_ids.iter().filter_map(|t| s.tabs.get(t)).flat_map(|t| t.block_ids.iter()).filter(|b| !done.block_ids.contains(b)).cloned().collect()
+        };
+        if new.is_empty() {
+            break;
+        }
+        let parked = park_agent_blocks(ctx, &new, false).await;
+        super::agent_teardown::run_many(ctx.state, &not_parked(&new, &parked), super::agent_teardown::Policy::close()).await;
+        done.block_ids.extend(new);
+        done.parked.extend(parked);
+    }
+    done
+}
+
 /// Park the agent blocks among `block_ids` (each in the tab the reducer has it in) and return the ids
 /// parked. A park the reducer refuses leaves that block to the close, which deletes it as before.
 /// `force` parks with the setting off too: an explicit detach.

@@ -235,6 +235,8 @@ pub(crate) async fn handle_move_tab_to_workspace(state: &AppState, call: &WebCal
     if source_ws_id == dest_ws_id {
         return WebReturnType::success_empty();
     }
+    // A tab of the source window that is closing was checked not to be its last: this move waits for that close.
+    let _close_guard = crate::sagas::close_pane::workspace_close_lock(&source_ws_id).await;
     // The last-tab guard is the reducer's (`allow_empty_source: false`),
     // so a concurrent move can't slip past a stale count.
     let dst_index = insert_index.unwrap_or(u32::MAX);
