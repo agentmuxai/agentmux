@@ -38,6 +38,7 @@ import { JumpToLastMessageButton } from "../components/JumpToLastMessageButton";
 import { useScrollToNode } from "../hooks/useScrollToNode";
 import { usePersonMessageJump } from "../hooks/usePersonMessageJump";
 import { useHistoryDormancy } from "./history-dormancy";
+import { historyEarlierMessages } from "./history-earlier";
 import { useHistoryFollowing } from "./history-following";
 import { useHistoryLoading } from "./history-loading";
 import { historyMetaText } from "./history-meta-text";
@@ -65,13 +66,24 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
     useHistoryPaging(s);
     useHistoryMount(s);
     const scroll = useScrollToNode();
+    // Opened by Up from the conversation: Down past the newest message here goes back to it.
+    let cameFromConversation = false;
     const messageJump = usePersonMessageJump(
         props.blockId,
         s.docNodes,
         s.following,
         (id) => scroll.jumpTo(id, undefined, "top"),
-        (reason) => s.scrollToBottom?.(reason),
+        (reason) => {
+            if (cameFromConversation && props.onBackToConversation) props.onBackToConversation();
+            else s.scrollToBottom?.(reason);
+        },
+        historyEarlierMessages(s),
     );
+    s.landOnNewest = () => {
+        cameFromConversation = true;
+        // Two frames: the rows are in the list before the jump aims at one.
+        requestAnimationFrame(() => requestAnimationFrame(() => !s.disposed && messageJump.newest()));
+    };
 
     return (
         <div class="agent-history-view" ref={(el) => (s.rootEl = el)}>
@@ -93,6 +105,11 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                     onShowOlder={() => void s.act.showOlder()}
                     onLatest={() => void s.act.backToLatest()}
                 />
+                <Show when={props.onBackToConversation}>
+                    <Button tone="quiet" density="compact" class="agent-history-back" onClick={() => props.onBackToConversation?.()}>
+                        {t("agentHistory.backToConversation")}
+                    </Button>
+                </Show>
                 <Show when={s.stale()}>
                     <Button class="agent-history-jump-latest" onClick={() => void s.act.jumpToLatest()}>
                         {t("agentHistory.jumpLatest")}

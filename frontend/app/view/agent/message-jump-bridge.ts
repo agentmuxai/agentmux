@@ -14,9 +14,11 @@ export interface MessageJumpControls {
     previous: () => void;
     /** Jump to the next person message, or to the bottom after the newest. */
     next: () => void;
-    /** Whether the loaded document has at least one person message. */
+    /** Jump to the newest loaded message, or look further back when none is loaded. */
+    newest: () => void;
+    /** Whether there is a person message to go to: loaded, or possibly earlier. */
     canJump: () => boolean;
-    /** The marked message is the oldest, so another previous step would not move. */
+    /** The marked message is the person's first, here and in history, so another previous step would not move. */
     atOldest: () => boolean;
     /** The message with the yellow border: the current jump target. */
     markedId: Accessor<string | null>;
