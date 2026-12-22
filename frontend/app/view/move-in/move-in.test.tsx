@@ -192,6 +192,19 @@ describe("MoveInView dry run", () => {
         expect(getByText("3 sessions · 1.5 KB · 1 projects")).toBeTruthy();
     });
 
+    it("starts a run again from what the last run was given, not from every store found", async () => {
+        status = { ok: true, inventory: { ...INVENTORY, consent: { model: true, tools: ["claude_code"], extraFolders: ["/w/extra"], exclusions: [] } } };
+        const { getByRole, getByTestId, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        expect((getByTestId("move-in-store-claude_code") as HTMLInputElement).checked).toBe(true);
+        expect((getByTestId("move-in-store-aider") as HTMLInputElement).checked).toBe(false);
+        expect((getByTestId("move-in-model-toggle") as HTMLInputElement).checked).toBe(true);
+        expect(container.textContent).toContain("/w/extra");
+    });
+
     it("applies the level the pane's zoom gives it", () => {
         const scss = fs.readFileSync(path.resolve(__dirname, "move-in.scss"), "utf8");
         expect(scss).toContain("zoom: var(--pane-zoom, 1);");
