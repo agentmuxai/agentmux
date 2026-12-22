@@ -97,16 +97,13 @@ fn write_files(files: &[AgentConfigFile], base_path: &Path, on_host: bool) -> Re
     // `write_agent_config_files` (agent_open.rs) via `agent_config.rs` so the two can't drift apart (#2322).
     let wd = crate::backend::workdir_fs::Workdir::open(base_path)
         .map_err(|e| format!("failed to open working dir {}: {e}", base_path.display()))?;
-    let new_managed_skill_paths = crate::backend::agent_config::managed_skill_file_paths(files.iter().map(|f| f.path.as_str()));
-    crate::backend::agent_config::cleanup_stale_managed_skill_files(base_path, &new_managed_skill_paths);
-    // A skill file of the person's own is left as it is.
-    let texts = files.iter().map(|f| (f.path.as_str(), f.content.as_str()));
-    let ours = crate::backend::agent_config::writable_skill_file_paths(base_path, texts);
+    let skill_files =
+        crate::backend::agent_skill_files::SkillFiles::prepare(base_path, files.iter().map(|f| (f.path.as_str(), f.content.as_str())));
 
-    for file in files.iter().filter(|f| ours.contains(&f.path) || !new_managed_skill_paths.contains(&f.path)) {
+    for file in files.iter().filter(|f| skill_files.may_write(&f.path)) {
         write_file(&wd, base_path, &canonical_base, file, on_host)?;
     }
-    crate::backend::agent_config::write_managed_skill_file_manifest(base_path, &ours);
+    skill_files.record(base_path);
     Ok(())
 }
 
