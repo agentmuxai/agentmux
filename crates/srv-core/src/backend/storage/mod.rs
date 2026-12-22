@@ -97,6 +97,7 @@ pub mod agent_intro;
 pub mod supervisor_log;
 pub mod jekt_dedup;
 pub mod jekt_outbox;
+pub mod person_kept;
 pub mod relay_watch;
 pub mod jekt_seq;
 pub mod jekt_seen;

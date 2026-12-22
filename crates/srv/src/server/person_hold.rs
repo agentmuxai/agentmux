@@ -11,11 +11,12 @@
 //! limit, otherwise "held", with the reason. Kept words are sent as soon as the agent can work,
 //! whoever cleared it (the check, a clean turn of another agent on its account, the reset), and
 //! for at most [`KEEP_MS`]. The words never ride the check turn: a check that fails leaves the agent
-//! limited and the words kept.
+//! limited and the words kept. They are stored too (`storage::person_kept`) and taken up again when
+//! AgentMux starts ([`install`]), so a restart does not lose them.
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use tokio::sync::oneshot;
@@ -43,6 +44,22 @@ struct Words {
     kept_at_ms: u64,
     /// Where the answer to the sender goes: delivered, or why it wasn't. Dropped when the sender stopped waiting.
     answer: oneshot::Sender<Result<(), String>>,
+    /// The stored copy, forgotten once these words are sent or given up.
+    stored: Option<Stored>,
+}
+
+/// The stored copy of kept words.
+struct Stored {
+    store: Arc<crate::backend::storage::store::Store>,
+    id: i64,
+}
+
+impl Stored {
+    fn forget(self) {
+        if let Err(error) = self.store.person_kept_remove(self.id) {
+            tracing::warn!(%error, "person hold: a stored message could not be removed");
+        }
+    }
 }
 
 /// The words kept per pane, oldest first.
@@ -86,6 +103,9 @@ fn expire(block_id: &str, now_ms: u64) {
     let (old, fresh): (Vec<Words>, Vec<Words>) = std::mem::take(list).into_iter().partition(|w| now_ms.saturating_sub(w.kept_at_ms) >= KEEP_MS);
     *list = fresh;
     for w in old {
+        if let Some(stored) = w.stored {
+            stored.forget();
+        }
         let _ = w.answer.send(Err(format!("{}the agent stayed out of quota for 24 hours: not sent", crate::backend::reactive::UNAVAILABLE_PREFIX)));
     }
 }
@@ -122,9 +142,22 @@ impl Pending {
 fn keep_and_check(deps: &AgentTurnDeps, block_id: &str, text: String, from: MessageOrigin, reason: String) -> Result<Pending, String> {
     let (answer, answered) = oneshot::channel();
     let now_ms = agentmux_common::time::now_ms_u64();
-    let first = keep(block_id, Words { text, from, kept_at_ms: now_ms, answer })?;
+    let stored = match deps.mstore.person_kept_add(block_id, &text, &from, now_ms as i64) {
+        Ok(id) => Some(Stored { store: deps.mstore.clone(), id }),
+        // Kept in memory all the same: better than refusing the person's words.
+        Err(error) => {
+            tracing::warn!(%error, "person hold: the message could not be stored; a restart would lose it");
+            None
+        }
+    };
+    let row = stored.as_ref().map(|s| s.id);
+    let first = keep(block_id, Words { text, from, kept_at_ms: now_ms, answer, stored }).inspect_err(|_| {
+        if let Some(id) = row {
+            Stored { store: deps.mstore.clone(), id }.forget();
+        }
+    })?;
     if first {
-        spawn_watch(deps.clone(), block_id.to_string());
+        spawn_watch(deps.clone(), block_id.to_string(), false);
     }
     match super::limit_probe::check_now(block_id, now_ms) {
         super::limit_probe::Check::Started => tracing::info!(block_id = %block_id, "person hold: started a check turn for the person's message"),
@@ -182,14 +215,52 @@ async fn hold_and_check_within(deps: &AgentTurnDeps, block_id: String, text: Str
     keep_and_check(deps, &block_id, text, from, reason.to_string())?.answer(wait).await
 }
 
-/// Watches `block_id` until it can work, then sends what is kept, oldest first.
-fn spawn_watch(deps: AgentTurnDeps, block_id: String) {
+/// Takes up again what was kept when AgentMux last stopped.
+pub(crate) fn install(state: &crate::server::AppState) {
+    restore(&AgentTurnDeps::from_state(state));
+}
+
+/// Puts the stored words back and watches their panes. Nobody waits for an answer any more, and a pane is not tried
+/// before it has a controller: a failure then would lose words that nobody would hear about.
+fn restore(deps: &AgentTurnDeps) {
+    let rows = match deps.mstore.person_kept_all() {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(%error, "person hold: the stored messages could not be read");
+            return;
+        }
+    };
+    let now_ms = agentmux_common::time::now_ms_u64();
+    for row in rows {
+        let stored = Stored { store: deps.mstore.clone(), id: row.id };
+        let kept_at_ms = u64::try_from(row.kept_at_ms).unwrap_or(0);
+        if now_ms.saturating_sub(kept_at_ms) >= KEEP_MS {
+            stored.forget();
+            continue;
+        }
+        let (answer, _) = oneshot::channel();
+        let words = Words { text: row.text, from: row.origin, kept_at_ms, answer, stored: Some(stored) };
+        if keep(&row.block_id, words) == Ok(true) {
+            spawn_watch(deps.clone(), row.block_id, true);
+        }
+    }
+}
+
+/// Watches `block_id` until it can work, then sends what is kept, oldest first. `restored`: what is kept was stored
+/// before a restart, so the pane's controller is waited for too.
+fn spawn_watch(deps: AgentTurnDeps, block_id: String, restored: bool) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
     runtime.spawn(async move {
         let (mstore, id) = (deps.mstore.clone(), block_id.clone());
         let holding = move || {
             let (mstore, id) = (mstore.clone(), id.clone());
-            async move { tokio::task::spawn_blocking(move || super::jekt_hold::holding_unavailable(&mstore, &id).is_some()).await.unwrap_or(true) }
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    super::jekt_hold::holding_unavailable(&mstore, &id).is_some() || (restored && crate::backend::blockcontroller::get_controller(&id).is_none())
+                })
+                .await
+                .unwrap_or(true)
+            }
         };
         let deliver = {
             let (deps, id) = (deps.clone(), block_id.clone());
@@ -222,12 +293,15 @@ where
         if holding().await {
             continue;
         }
-        for words in take_all(block_id) {
-            let result = deliver(words.text, words.from).await;
+        for Words { text, from, answer, stored, .. } in take_all(block_id) {
+            let result = deliver(text, from).await;
             if let Err(e) = &result {
                 tracing::info!(block_id = %block_id, error = %e, "person hold: the kept message was not delivered");
             }
-            let _ = words.answer.send(result);
+            if let Some(stored) = stored {
+                stored.forget();
+            }
+            let _ = answer.send(result);
         }
         if kept_count(block_id) == 0 {
             return;
@@ -243,7 +317,7 @@ mod tests {
 
     fn words(text: &str, kept_at_ms: u64) -> (Words, oneshot::Receiver<Result<(), String>>) {
         let (answer, rx) = oneshot::channel();
-        (Words { text: text.into(), from: MessageOrigin::broadcast(), kept_at_ms, answer }, rx)
+        (Words { text: text.into(), from: MessageOrigin::broadcast(), kept_at_ms, answer, stored: None }, rx)
     }
 
     fn limited(title: &str, state: AgentState) -> Unavailable {
@@ -333,6 +407,50 @@ mod tests {
             }
         };
         tokio::time::timeout(Duration::from_secs(5), gone).await.expect("the watcher sends what was kept once the agent can work");
+        crate::backend::blockcontroller::delete_controller(&block_id);
+    }
+
+    /// The words outlive the process: what was in memory is gone, they are taken up again, and they leave once.
+    #[tokio::test]
+    async fn kept_words_are_still_there_after_a_restart() {
+        let state = crate::server::tests::test_state();
+        let deps = AgentTurnDeps::from_state(&state);
+        let block_id = "person-hold-restart-pane".to_string();
+        let mut block = crate::backend::obj::Block { oid: block_id.clone(), ..Default::default() };
+        let now = agentmux_common::time::now_ms_u64();
+        block.meta.insert(
+            crate::backend::blockcontroller::core::META_LAST_FAILURE.to_string(),
+            serde_json::json!({"code": "usage_limit", "title": "Usage limit reached", "detail": "", "retryable": false, "resetsAtMs": now + 86_400_000, "atMs": now - 1_000}),
+        );
+        state.mstore.insert(&mut block).unwrap();
+        let _ = hold_and_check_within(&deps, block_id.clone(), "quota is back".into(), MessageOrigin::broadcast(), "Out of quota", Duration::from_millis(50)).await;
+
+        // A restart: what was in memory is gone.
+        take_all(&block_id);
+        // The first watcher finds nothing and ends, as it would have with the process.
+        tokio::time::sleep(Duration::from_millis(POLL_FAST_MS * 2)).await;
+        restore(&deps);
+        assert_eq!(kept_count(&block_id), 1, "the words are kept again");
+
+        // The limit is gone, but the pane has no controller yet: nothing is tried.
+        let mut stored = state.mstore.get::<crate::backend::obj::Block>(&block_id).unwrap().unwrap();
+        stored.meta.remove(crate::backend::blockcontroller::core::META_LAST_FAILURE);
+        state.mstore.update(&mut stored).unwrap();
+        tokio::time::sleep(Duration::from_millis(POLL_FAST_MS * 2)).await;
+        assert_eq!(kept_count(&block_id), 1);
+
+        crate::backend::agent_state::test_support::register_stub(
+            &block_id,
+            crate::backend::blockcontroller::BLOCK_CONTROLLER_PERSISTENT,
+            crate::backend::blockcontroller::STATUS_RUNNING,
+            false,
+        );
+        let gone = async {
+            while kept_count(&block_id) > 0 || !state.mstore.person_kept_all().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), gone).await.expect("sent, and not kept for the next start");
         crate::backend::blockcontroller::delete_controller(&block_id);
     }
 

@@ -47,6 +47,7 @@ pub fn install_state_hooks(state: &AppState) {
     // Durable jekt: replay messages held for an agent that was not running
     // (SPEC_DURABLE_JEKT_DELIVERY_2026_09_24.md).
     crate::server::jekt_held::install(state);
+    crate::server::person_hold::install(state);
     crate::server::reactive::lan_outbox::install(state);
     // The status bar learns of a change in the messages held for agents without asking (`jekt.held.summary`).
     crate::server::jekt_held_summary::install(state);
