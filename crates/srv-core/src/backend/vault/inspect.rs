@@ -175,8 +175,8 @@ pub struct Held {
 pub struct Updated {
     pub id: String,
     pub label: String,
-    /// A site or extra origin of another registrable domain than the login has: not made. The caller files it as a sensitive
-    /// request; the agent is told so.
+    /// A site or extra origin of another registrable domain than the login has, or a tag or label that would let a model
+    /// route use an api-key: not made. The caller files it as a sensitive request; the agent is told so.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub held: Vec<Held>,
     /// What changed, as the history line says it: `label`, `field notes`, `expires 2027-01-31`, `tags`.
@@ -420,12 +420,20 @@ fn planned(store: &Store, req: &UpdateRequest, agent: &str, own_profile: Option<
         return Err(format!("a passkey's {field} is fixed when the browser makes it: only its label, notes and tags change"));
     }
     let label = req.label.as_deref().map(str::trim).filter(|l| !l.is_empty()).unwrap_or(&row.label).to_string();
-    let (asked, held) = settle_place(store, &row, &req.fields, agent, own_profile, approved)?;
+    let (asked, mut held) = settle_place(store, &row, &req.fields, agent, own_profile, approved)?;
     let fields = apply_fields(kind, &fields_of(&row), &asked)?;
     let had: Vec<String> = serde_json::from_str(&row.tags).unwrap_or_default();
     let tags = match &req.tags {
         Some(tags) => apply_tags(&had, &tags.iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect::<Vec<_>>())?,
         None => had,
+    };
+    // What would newly let a model route use an api-key waits for review, like a site of another domain.
+    let (label, tags) = if approved {
+        (label, tags)
+    } else {
+        let (label, tags, bound) = super::route_key::hold_new_binding(&row, label, tags);
+        held.extend(bound);
+        (label, tags)
     };
     validate(kind, &label, &fields, &tags, &Parts::default())?;
     let changed = what_changed(&row, &label, &fields, &tags);
@@ -467,8 +475,27 @@ pub fn update_details_for(store: &Store, req: &UpdateRequest, agent: &str, own_p
     update_inner(store, req, agent, own_profile, false)
 }
 
-/// [`update_details_for`] for a change the super agent approved and the person did not veto (`vault_place_add`): a site or extra
-/// origin of another registrable domain is made. It is recorded as the agent's, with its reason.
+/// The update that makes one held change (`field`, `value`) of entry `id`: a site or extra origin, a route tag added
+/// to the tags the entry has now, or a label.
+pub fn held_update(store: &Store, id: &str, field: &str, value: &str, agent: &str, reason: &str) -> Result<UpdateRequest, String> {
+    let mut req = UpdateRequest { id: id.to_string(), label: None, fields: BTreeMap::new(), tags: None, reason: Some(reason.to_string()), pane: String::new() };
+    match field {
+        "label" => req.label = Some(value.to_string()),
+        "tags" => {
+            let mut tags: Vec<String> = serde_json::from_str(&entry_for(store, id, Some(agent))?.tags).unwrap_or_default();
+            tags.push(value.to_string());
+            req.tags = Some(tags);
+        }
+        _ => {
+            req.fields.insert(field.to_string(), value.to_string());
+        }
+    }
+    Ok(req)
+}
+
+/// [`update_details_for`] for a change the super agent approved and the person did not veto (`vault_place_add`,
+/// `vault_route_bind`): a site or extra origin of another registrable domain, or a model route's binding, is made. It is
+/// recorded as the agent's, with its reason.
 pub fn update_details_approved(store: &Store, req: &UpdateRequest, agent: &str, own_profile: Option<&str>) -> Result<Updated, String> {
     update_inner(store, req, agent, own_profile, true)
 }

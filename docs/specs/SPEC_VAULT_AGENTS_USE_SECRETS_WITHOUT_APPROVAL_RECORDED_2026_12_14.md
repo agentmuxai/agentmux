@@ -60,6 +60,8 @@ For each point above:
 - **A14:** unchanged (decision D1). Cards, IDs and bank accounts remain a person's yes.
 - **A17:** unchanged: the person still chooses which Vaults an agent can reach.
 
+**A model route's binding on an api-key is held, like a site of another domain.** A runner may use an api-key by name only when it is bound to the route (the tag `route:<route id>`, or a label that starts with a key label the route or harness finds its key by). An agent's `Vault update` that would newly add such a tag, or rename the entry to such a label, leaves that part unmade and files it as `vault_route_bind`: the super agent reviews it, the person can veto its countdown, and it is recorded. The rest of the change is made at once. Removing a binding is free.
+
 **The `person-only` tag.** The existing `master` tag (never leased) becomes the way a person keeps one entry behind a card: an entry tagged `person-only` (the `master` tag keeps meaning the same) asks every time, exactly as today. It is how a person says "this one is not for agents to use alone", and it works for any kind. No "Always" is offered for such an entry and silence on its card is a no; putting the tag on, or taking it off, ends the entry's grants and remembered sign-in. An entry that can't be read keeps its card: nothing about it goes ahead on silence or an earlier "Always".
 
 ## 4. What stays a person's step

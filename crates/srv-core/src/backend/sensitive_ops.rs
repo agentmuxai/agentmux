@@ -92,6 +92,9 @@ pub const OPS: [OpSpec; 20] = [
     // SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14.md): a place a password can then be typed into. A
     // site of the same registrable domain is added at once, recorded. The change is made when the countdown ends unvetoed.
     op("vault_place_add", "add a site to a Vault login for an agent", ("Don't add", "Add now"), 30, true, &["agent", "entry", "field", "place", "reason"]),
+    // An agent gives a Vault api-key entry a model route's tag, or a label a route's key is found by: the key can then be
+    // sent to that provider. Made when the countdown ends unvetoed.
+    op("vault_route_bind", "let a model route use a Vault key for an agent", ("Don't allow", "Allow now"), 30, true, &["agent", "entry", "field", "place", "reason"]),
     // Removes only what a build recreates (cargo `target` folders of idle clones, old incremental caches).
     op("disk_cleanup", "clear idle agents' build folders on this computer", ("Keep them", "Clear now"), 30, true, &[]),
     // An agent runs a drone that needs the person's say (docs/specs/SPEC_DRONE_AGENT_FIRST_2026_12_05.md §4): one it did not
