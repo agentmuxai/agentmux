@@ -18,7 +18,7 @@ beforeAll(() => {
         return this.closest("[hidden]") ? [] : [{}];
     };
 });
-beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval"] }));
+beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "Date"] }));
 afterEach(() => {
     vi.useRealTimers();
     document.body.innerHTML = "";
@@ -99,6 +99,23 @@ describe("a change form that goes in the same document", () => {
         const l = sendThen(() => (document.body.innerHTML = `<p role=alert>Refused.</p>${CHANGE}`));
         vi.advanceTimersByTime(20000);
         expect(l.kinds()).toEqual(["change"]);
+    });
+
+    it("is taken back when the form returns after it was reported gone, say a slow refusal behind a spinner", () => {
+        const l = sendThen(() => byId("f").setAttribute("hidden", ""));
+        vi.advanceTimersByTime(4000);
+        byId("f").removeAttribute("hidden");
+        byId("f").insertAdjacentHTML("beforebegin", "<p role=alert>Refused.</p>");
+        vi.advanceTimersByTime(20000);
+        expect(l.kinds()).toEqual(["change", "changeleft", "changeback"]);
+    });
+
+    it("is not taken back by a form drawn long after the watch ended", () => {
+        const l = sendThen(() => (document.body.innerHTML = "<p>Your password was changed.</p>"));
+        vi.advanceTimersByTime(70000);
+        document.body.innerHTML = CHANGE;
+        vi.advanceTimersByTime(5000);
+        expect(l.kinds()).toEqual(["change", "changeleft"]);
     });
 
     it("is not reported when the page only hides it while it works", () => {

@@ -188,3 +188,31 @@ fn a_password_the_person_saves_settles_a_sent_one() {
     assert_eq!(taken(&s, &sent).unwrap(), None);
     assert!(current_is(&s, &row.id, "typed by the person"));
 }
+
+#[test]
+fn a_taken_change_can_be_taken_back_and_neither_password_is_lost() {
+    let (s, space) = (store(), space());
+    let row = saved(&s, "alex", "the old one");
+    start(&s, &row, "the new one, long enough", "korp").unwrap();
+    let sent = sent_with(&s, &space, "the new one, long enough").unwrap().unwrap();
+    taken(&s, &sent).unwrap().unwrap();
+    assert!(current_is(&s, &row.id, "the new one, long enough"));
+
+    assert!(take_back(&s, &sent, "the new one, long enough").unwrap());
+    assert!(current_is(&s, &row.id, "the old one"));
+    assert_eq!(states(&s, &row.id), [versions::SENT]);
+    assert!(!take_back(&s, &sent, "the new one, long enough").unwrap(), "once");
+    assert!(sent_with(&s, &space, "the new one, long enough").unwrap().is_some(), "sent again, it is the same change");
+}
+
+#[test]
+fn a_change_is_not_taken_back_from_an_entry_written_since() {
+    let (s, space) = (store(), space());
+    let row = saved(&s, "alex", "the old one");
+    start(&s, &row, "the new one, long enough", "korp").unwrap();
+    let sent = sent_with(&s, &space, "the new one, long enough").unwrap().unwrap();
+    taken(&s, &sent).unwrap().unwrap();
+    super::super::signins::save(&s, &space, "alex", "one the person saved").unwrap();
+    assert!(!take_back(&s, &sent, "the new one, long enough").unwrap());
+    assert!(current_is(&s, &row.id, "one the person saved"));
+}

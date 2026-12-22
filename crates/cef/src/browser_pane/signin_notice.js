@@ -201,10 +201,18 @@
     sentChange = true;
     const until = Date.now() + CHANGE_WATCH_MS;
     let gone = 0;
+    // Once reported gone it is still watched: a slow refusal behind a spinner draws it again.
+    let left = false;
     const timer = setInterval(() => {
-      gone = changeShown() ? 0 : gone + 1;
-      if (gone >= GONE_LOOKS) report({ kind: "changeleft" });
-      if (gone >= GONE_LOOKS || Date.now() > until) clearInterval(timer);
+      const there = changeShown();
+      gone = there ? 0 : gone + 1;
+      const back = left && there;
+      if (back) report({ kind: "changeback" });
+      else if (!left && gone >= GONE_LOOKS) {
+        left = true;
+        report({ kind: "changeleft" });
+      }
+      if (back || Date.now() > until) clearInterval(timer);
     }, 500);
   };
 

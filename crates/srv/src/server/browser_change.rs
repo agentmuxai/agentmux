@@ -15,7 +15,9 @@
 //!   that answers has no change form and no error status ([`landed`]), or when a page that sends by
 //!   script takes the form down and it stays down ([`form_gone`]). Then the old one is kept 7 days for the
 //!   person to put back. A form that comes back, or an outcome that can't be told (another document, or
-//!   none in time), keeps the saved password, and the pane asks the person which one works;
+//!   none in time), keeps the saved password, and the pane asks the person which one works. A form a
+//!   script took down that is drawn again while the page is still watched takes the change back
+//!   ([`form_back`]) and asks in the same way;
 //! - an Incognito tab keeps no sign-ins, so there is nothing saved to change there.
 //!
 //! The agent fills the current password with `signin` (a saved sign-in, as it asks today), fills the
@@ -51,6 +53,9 @@ const HOST_WAIT: Duration = Duration::from_secs(20);
 const ASK_AFTER: Duration = Duration::from_secs(60);
 /// How long a form that posted itself is waited on: the site's answer can be slow.
 const POSTED_ASK_AFTER: Duration = Duration::from_secs(5 * 60);
+/// How long a change taken because its form went can still be taken back: the page's listener watches for 60 s from
+/// the send.
+const TAKE_BACK_FOR: Duration = Duration::from_secs(70);
 
 /// A change a form was sent with, not yet known to be taken.
 struct Waiting {
@@ -65,6 +70,8 @@ struct Waiting {
 
 /// Changes sent and not yet answered, by pane.
 static SENT: LazyLock<Mutex<HashMap<String, Waiting>>> = LazyLock::new(Default::default);
+/// Changes taken because their form went, while it can still come back, by pane.
+static LEFT: LazyLock<Mutex<HashMap<String, Waiting>>> = LazyLock::new(Default::default);
 /// What the Activity line is called when the person was asked, and when the password was typed.
 const ASKED: &str = "asked to change the password";
 const FILLED: &str = "filled on password change";
@@ -269,6 +276,35 @@ pub(crate) fn form_gone(state: &AppState, block_id: &str) {
     };
     if let Some(w) = done {
         confirm(state, &w);
+        keep_for_return(block_id.to_string(), w);
+    }
+}
+
+/// Holds `w` for as long as its form can still come back.
+fn keep_for_return(block_id: String, w: Waiting) {
+    let at = w.at;
+    LEFT.lock().insert(block_id.clone(), w);
+    tokio::spawn(async move {
+        tokio::time::sleep(TAKE_BACK_FOR.saturating_sub(at.elapsed())).await;
+        let mut left = LEFT.lock();
+        if left.get(&block_id).is_some_and(|w| w.at == at) {
+            left.remove(&block_id);
+        }
+    });
+}
+
+/// The change form that had left pane `block_id`'s document is there again: the site did not take it, or it can't be
+/// told. The old password is the saved one again, and the person is asked.
+pub(crate) fn form_back(state: &AppState, block_id: &str) {
+    let Some(w) = LEFT.lock().remove(block_id) else { return };
+    match changes::take_back(&state.identity_store, &w.change, &w.password) {
+        Ok(true) => {
+            super::vault_handlers::publish(state);
+            ask(state, block_id, w);
+        }
+        // Written since: whoever wrote it has the newer word.
+        Ok(false) => {}
+        Err(e) => tracing::warn!(error = %e, "[change] couldn't take back a changed password"),
     }
 }
 
@@ -310,4 +346,5 @@ fn ask(state: &AppState, block_id: &str, w: Waiting) {
 /// Pane `block_id`'s page closed or another change starts: what was sent before is not what comes next.
 pub(crate) fn forget(block_id: &str) {
     SENT.lock().remove(block_id);
+    LEFT.lock().remove(block_id);
 }

@@ -94,6 +94,7 @@ pub(super) async fn handle_credential_service(state: &AppState, call: &WebCallTy
         "ChangeSent" => handle_change_sent(state, call),
         "ChangePosted" => handle_change_posted(state, call),
         "ChangeLeft" => handle_change_left(state, call),
+        "ChangeBack" => handle_change_back(state, call),
         "ChangeLanded" => handle_change_landed(state, call),
         "FieldOpen" => handle_field_open(state, call),
         "FieldKey" => handle_field_key(state, call),
@@ -622,6 +623,16 @@ fn handle_change_left(state: &AppState, call: &WebCallType) -> WebReturnType {
     crate::server::browser_change::form_gone(state, &args.block_id);
     // A password the person changed by hand is offered as before.
     crate::server::browser_signin_offer::settled(state, &args.block_id);
+    WebReturnType::success_empty()
+}
+
+/// The change form that had left pane `block_id`'s document is there again.
+fn handle_change_back(state: &AppState, call: &WebCallType) -> WebReturnType {
+    let args: SettledArgs = match get_arg(&call.args, 0) {
+        Ok(a) => a,
+        Err(e) => return WebReturnType::error(format!("credential.ChangeBack: {e}")),
+    };
+    crate::server::browser_change::form_back(state, &args.block_id);
     WebReturnType::success_empty()
 }
 
