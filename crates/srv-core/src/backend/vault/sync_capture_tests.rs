@@ -20,6 +20,7 @@ use crate::backend::vault::sync_activity;
 use crate::backend::vault::sync_adapter::{Rotations, VaultAdapter};
 use crate::backend::vault::sync_grant;
 use crate::backend::vault::sync_record::Known;
+use crate::backend::vault::vaults::{self, VaultAgents};
 
 const NOW: i64 = 1_800_000_000_000;
 const VAULT: &str = "vault-a";
@@ -164,6 +165,20 @@ fn an_entry_moved_to_another_vault_is_written_there_and_ended_in_the_first() {
     assert!(old.header.tombstone);
     assert_eq!(a.capture("vault-b", NOW + 30), Captured::default());
     assert_eq!(a.capture(VAULT, NOW + 30), Captured::default(), "and the first does not end it a second time");
+}
+
+#[test]
+fn an_entry_moved_to_a_vault_that_is_not_shared_is_ended_at_the_move_and_a_later_delete_ends_nothing() {
+    let mut a = machine("a", 1);
+    a.store.vault_insert(&row("entry-1", "Invoice provider key", VAULT, "{}")).unwrap();
+    a.capture(VAULT, NOW);
+    let link = a.store.vault_link_primary("entry-1").unwrap().unwrap();
+    let spare = vaults::create(&a.store, "Spare", VaultAgents::All).unwrap();
+    vaults::move_entry(&a.store, "entry-1", &spare.id).unwrap();
+    assert_eq!(a.capture(VAULT, NOW + 10).tombstoned, 1);
+    assert!(log::current(&a.store.conn().lock().unwrap(), VAULT, &link).unwrap().unwrap().header.tombstone);
+    a.store.vault_delete("entry-1").unwrap();
+    assert_eq!(a.capture(VAULT, NOW + 20).tombstoned, 0, "and nothing done to it later reaches the Vault it left");
 }
 
 #[test]

@@ -93,7 +93,7 @@ Each browser profile has a **Vault for sign-ins** setting (default Personal). Sa
 
 ### 5.4 Moving an entry between Vaults
 
-The person moves an entry in the Vault pane (drag, or "Move to"). A move is a delete in one Vault and a create in the other, under the new Vault's key, keeping the entry's id, versions and grants. Activity records it in both. An agent can't move entries: a move can widen who sees a value (into a Vault with more machines or more agents), which is the person's to decide, like a reveal.
+The person moves an entry in the Vault pane (drag, or "Move to"). A move is a delete in one Vault and a create in the other, under the new Vault's key, keeping the entry's id, versions and grants. Activity records it in both. The delete is made when the new Vault is shared and writes the entry, or at the move when it isn't shared. A sign-in moved to Personal because its browser profile was deleted is not deleted for the other machines when Personal isn't shared: they keep it, and nothing done here reaches it. An agent can't move entries: a move can widen who sees a value (into a Vault with more machines or more agents), which is the person's to decide, like a reveal.
 
 ### 5.5 Creating and deleting Vaults
 

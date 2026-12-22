@@ -228,6 +228,29 @@ pub(super) fn end_record(store: &Store, vault: &str, record: &str) -> Result<(),
     Ok(())
 }
 
+/// `entry_id` was moved to the Vault `to`. A shared `to` writes it and ends the record it left. One that is not shared
+/// has no capture, so the record would stay live for the other machines and a later delete here would end it then:
+/// with `end`, the record is noted to be ended now (a move is a delete in one Vault and a create in the other); either
+/// way what was written of the entry is forgotten, so nothing done to it later reaches the Vault it left.
+pub(super) fn moved_to(store: &Store, entry_id: &str, to: &str, end: bool) -> Result<(), String> {
+    if super::sharing::list_if_any(store)?.iter().any(|s| s.vault_id == to) {
+        return Ok(());
+    }
+    let written = {
+        let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+        let made = conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'db_sync_vault_seen'", [], |_| Ok(())).is_ok();
+        if !made {
+            return Ok(());
+        }
+        seen_of(&conn, entry_id).map_err(|e| e.to_string())?
+    };
+    let Some(written) = written else { return Ok(()) };
+    if end {
+        end_record(store, &written.vault, &written.record)?;
+    }
+    forget(store, entry_id)
+}
+
 /// Forgets an entry that was deleted here because a record said so: its tombstone is already in the log.
 pub(super) fn forget(store: &Store, entry_id: &str) -> Result<(), String> {
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
