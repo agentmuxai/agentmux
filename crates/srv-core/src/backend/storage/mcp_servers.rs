@@ -19,9 +19,11 @@ use super::mcp_origin::{McpBinding, McpOrigin, UNKNOWN};
 use super::store::Store;
 
 /// Words that say a value is a secret, wherever they stand in the name of an `env` or `headers` entry.
-const SECRET_WORDS: [&str; 17] = [
-    "token", "key", "keys", "secret", "secrets", "password", "passwords", "passwd", "apikey", "pat", "credential",
-    "credentials", "bearer", "cookie", "cookies", "authtoken", "accesstoken",
+const SECRET_WORDS: [&str; 25] = [
+    "token", "tokens", "key", "keys", "secret", "secrets", "password", "passwords", "passwd", "apikey", "pat",
+    "credential", "credentials", "bearer", "cookie", "cookies", "authtoken", "accesstoken", "authorization",
+    // Joined words ending in "key", listed one by one: as an ending, "key" would take `hotkey`.
+    "secretkey", "secretaccesskey", "accesskey", "privatekey", "signingkey", "authkey",
 ];
 
 /// A word that ends in one of these says so too (`GITHUBTOKEN`, `X-Clientsecret`).
@@ -50,15 +52,18 @@ fn words(name: &str) -> Vec<String> {
 
 /// Whether an entry of a config's `env` or `headers` is named as a secret: it has one of [`SECRET_WORDS`] as a whole
 /// word (`author` is not `auth`, `keyboard` is not `key`) or a word ending in one of [`SECRET_ENDINGS`]. In `env`,
-/// `auth` counts as the last word only, and a last word of [`NOT_THE_SECRET`] rules the name out.
+/// `auth` counts only at the end (`NPM_AUTH`, `OAUTH`, `AUTH_HEADER`), and a last word of [`NOT_THE_SECRET`] rules
+/// the name out.
 fn names_a_secret(section: &str, name: &str) -> bool {
     let words = words(name);
     let secret = |w: &String| SECRET_WORDS.contains(&w.as_str()) || SECRET_ENDINGS.iter().any(|e| w.ends_with(e));
     if section != "env" {
-        return words.iter().any(|w| secret(w) || w == "auth" || w == "authorization");
+        return words.iter().any(|w| secret(w) || w == "auth" || w == "oauth");
     }
-    let last = words.last().map(String::as_str).unwrap_or_default();
-    !NOT_THE_SECRET.contains(&last) && (last == "auth" || words.iter().any(secret))
+    let mut from_end = words.iter().rev().map(String::as_str);
+    let last = from_end.next().unwrap_or_default();
+    let ends_in_auth = matches!(last, "auth" | "oauth") || (last == "header" && from_end.next() == Some("auth"));
+    !NOT_THE_SECRET.contains(&last) && (ends_in_auth || words.iter().any(secret))
 }
 
 /// A server config's secret `env` and `headers` values ([`names_a_secret`]) are never written into a transcript
