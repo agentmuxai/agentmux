@@ -43,8 +43,12 @@ impl Fixture {
     }
 
     fn start(&self) {
+        self.start_in(CWD);
+    }
+
+    fn start_in(&self, cwd: &str) {
         let cfg = self.cfg();
-        let m = SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd: CWD, overridden: false, history_stores: Some(&[]) };
+        let m = SpawnMemory { uid: UID, provider: "claude", config_dir: Some(&cfg), cwd, overridden: false, history_stores: Some(&[]) };
         reconcile_before_spawn(&self.fs, &self.store, &m, Duration::from_secs(10));
     }
 
@@ -77,6 +81,26 @@ fn a_file_deleted_from_the_folder_is_not_carried_before_or_after_the_record_says
 
     f.put("old.md", "written again");
     assert_eq!(f.carried().len(), 2, "a file of that name is back");
+}
+
+/// A new agent has no folder at its first start, so nothing is recorded until its second: only the mirror saw the file.
+#[test]
+fn a_file_deleted_in_the_first_session_is_not_carried() {
+    let f = Fixture::new();
+    f.start();
+    f.put("MEMORY.md", "index");
+    f.put("old.md", "no longer true");
+    let both = pairs(&[("MEMORY.md", "index"), ("old.md", "no longer true")]);
+    assert_eq!(f.carried(), both);
+    std::fs::remove_file(f.dir().join("old.md")).unwrap();
+    assert_eq!(f.carried(), pairs(&[("MEMORY.md", "index")]));
+
+    // An empty folder says nothing about deletions, and an agent that used another folder may have the file there.
+    std::fs::remove_file(f.dir().join("MEMORY.md")).unwrap();
+    assert_eq!(f.carried(), both);
+    f.put("MEMORY.md", "index");
+    f.start_in("/work/elsewhere");
+    assert_eq!(f.carried(), both);
 }
 
 #[test]
