@@ -94,7 +94,8 @@ async fn a_queued_sweep_over_an_unchanged_memory_is_held_and_nothing_is_sent() {
     let (_tmp, state) = seeded();
     let id = queue_dream(&state, AGENT, trigger::NIGHTLY, NOW).unwrap();
     state.id_store.dream_insert(&Dream::queued("past", memory_kind::PERSONAL, AGENT, trigger::PERSON, 1)).unwrap();
-    assert!(state.id_store.dream_move("past", dstate::QUEUED, dstate::RUNNING, "", "", 1).unwrap());
+    // The pass read the memory when it started, so it started after the note was written.
+    assert!(state.id_store.dream_move("past", dstate::QUEUED, dstate::RUNNING, "", "", i64::MAX / 2).unwrap());
     assert!(state.id_store.dream_move("past", dstate::RUNNING, dstate::READY, "", "", i64::MAX / 2).unwrap());
     let got = run_next(&state, &on(), NOW, own(&state), must_not_be_called).await.unwrap();
     assert!(got.is_none(), "no pass ran");
