@@ -66,7 +66,7 @@ fn joined(shape: &Value, text: String) -> String {
         content.insert("text".to_string(), Value::String(text));
     }
     // A withheld value can reach across pieces that were each clean: the joined line is masked as a whole.
-    super::withhold::text(&line.to_string()).into_owned()
+    super::withhold::text_while_open(&line.to_string()).into_owned()
 }
 
 /// One run of two or more chunks: the lines `first..=last` of the window, and the line that stands for them.

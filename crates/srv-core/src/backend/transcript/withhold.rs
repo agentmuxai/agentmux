@@ -821,6 +821,19 @@ pub fn text(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// [`text`] for a line srv builds from others, or compares: while matching is closed the text is left as it is, not read
+/// as the mark, which would make any two lines equal and a built line no JSON. The write path and every read still mask.
+pub fn text_while_open(text: &str) -> Cow<'_, str> {
+    unless_closed(matcher().as_ref(), text)
+}
+
+fn unless_closed<'a>(built: Option<&Built>, text: &'a str) -> Cow<'a, str> {
+    match built {
+        Some(built) if !matches!(built.small, Some(Matcher::Closed)) => replaced(built, text),
+        _ => Cow::Borrowed(text),
+    }
+}
+
 /// Whether `text` holds a registered value, in any of its spellings: the same matcher [`text`] replaces with. Always
 /// true when matching is closed.
 pub fn holds(text: &str) -> bool {
@@ -877,6 +890,13 @@ mod tests {
         super::release("short-lines-test");
         assert_eq!(second, format!(r#"{{"content":"got {} here"}}"#, super::MARK));
         assert_eq!(shorter, "got zz9qp here");
+    }
+
+    #[test]
+    fn a_line_srv_builds_or_compares_is_left_as_it_is_while_matching_is_closed() {
+        let closed = super::Built { small: Some(super::Matcher::Closed), large: Default::default(), extra: Default::default() };
+        assert_eq!(super::unless_closed(Some(&closed), "one line"), "one line");
+        assert_eq!(super::replaced(&closed, "one line"), super::MARK);
     }
 
     #[test]
