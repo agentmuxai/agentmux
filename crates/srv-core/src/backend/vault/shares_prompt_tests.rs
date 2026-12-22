@@ -147,7 +147,7 @@ fn a11_the_card_shows_the_realm_and_a_login_that_changed_meanwhile_is_not_shared
     assert!(!ask_of(&s, &form).prompt);
     // The realm is edited while the person is asked: their yes was for another prompt.
     set_field(&s, &id, "realm", Some("Staff"));
-    assert!(grant_asked(&s, &ask, PULP).unwrap_err().contains("changed while the person was asked"));
+    assert!(grant_asked(&s, &ask, PULP, PERSON).unwrap_err().contains("changed while the person was asked"));
     assert!(!names(&fields_of(&s.vault_get(&id).unwrap().unwrap()), PULP));
     // A proxy's sign-in says so on the card.
     let proxy = login_in(&s, "personal", &[("proxy", "yes"), ("username", "px")]);
@@ -161,11 +161,11 @@ fn a11_always_is_for_the_prompt_shown_and_ends_with_the_share_or_the_agent() {
     let profile = own(PULP);
     let row = |s: &Store| s.vault_get(&id).unwrap().unwrap();
     // A plain yes shares it and gives no Always.
-    grant_asked(&s, &ask_of(&s, &id), PULP).unwrap();
+    grant_asked(&s, &ask_of(&s, &id), PULP, PERSON).unwrap();
     assert!(names(&fields_of(&row(&s)), PULP) && !prompt_always(&s, &row(&s), ("pulp", PULP), &profile));
     remove(&s, &id, PULP).unwrap();
     // "Always" shares it and keeps the answer for this agent, profile, site and realm.
-    grant_asked_always(&s, &ask_of(&s, &id), PULP, &profile).unwrap();
+    grant_asked_always(&s, &ask_of(&s, &id), PULP, &profile, PERSON).unwrap();
     assert!(prompt_always(&s, &row(&s), ("pulp", PULP), &profile));
     assert!(!prompt_always(&s, &row(&s), ("other", OTHER), &own(OTHER)), "another agent holds none");
     assert!(!prompt_always(&s, &row(&s), ("pulp", PULP), "profile:work"), "nor does another profile");
@@ -180,12 +180,12 @@ fn a11_always_is_for_the_prompt_shown_and_ends_with_the_share_or_the_agent() {
     assert!(!prompt_always(&s, &row(&s), ("pulp", PULP), &profile));
     // A deleted agent loses it with its share.
     remove(&s, &id, PULP).unwrap();
-    grant_asked_always(&s, &ask_of(&s, &id), PULP, &profile).unwrap();
+    grant_asked_always(&s, &ask_of(&s, &id), PULP, &profile, PERSON).unwrap();
     assert_eq!(forget_agent(&s, PULP).unwrap(), 1);
     assert!(s.vault_grants().unwrap().get(&id).is_none_or(Vec::is_empty));
     // A form login has no Always with its share: its first sign-in asks for one.
     let form = login_in(&s, "personal", &[("username", "form-user")]);
-    assert!(grant_asked_always(&s, &ask_of(&s, &form), PULP, &profile).unwrap_err().contains("HTTP prompt"));
+    assert!(grant_asked_always(&s, &ask_of(&s, &form), PULP, &profile, PERSON).unwrap_err().contains("HTTP prompt"));
     assert!(!names(&fields_of(&s.vault_get(&form).unwrap().unwrap()), PULP), "and nothing was shared by the refusal");
 }
 
@@ -202,4 +202,14 @@ fn a11_a_use_is_the_agents_line_in_the_history_and_holds_no_value() {
     assert_eq!((used.actor.as_str(), used.target.as_str(), used.outcome.as_str()), ("agent:pulp", SITE_URL, "done"));
     assert!(!lines.iter().any(|l| [&l.actor, &l.action, &l.target, &l.outcome, &l.reason].iter().any(|v| v.as_str() == "pw")), "no line holds the password");
     assert!(signins::fill_shared(&s, &space(&own(OTHER), "Admin"), &owner("other", OTHER), "other").unwrap().is_none(), "another agent's profile is given nothing");
+}
+
+#[test]
+fn a_share_is_recorded_as_made_by_whoever_made_it() {
+    let s = store();
+    let id = prompt_login(&s);
+    grant_asked(&s, &ask_of(&s, &id), PULP, "Pulp").unwrap();
+    let lines = history::history_for(&s, &id, history::Asker::Person, 50).unwrap();
+    let share = lines.iter().find(|l| l.action == "shared").expect("the share is in the history");
+    assert_eq!((share.actor.as_str(), share.target.as_str()), ("Pulp", "an agent"), "the actor, and no word of who it was shared with");
 }
