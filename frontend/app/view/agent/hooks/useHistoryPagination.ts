@@ -272,6 +272,8 @@ interface HistoryState {
     setSnapshotIsForeignBlock: Setter<boolean>;
     /** Older pages (a scroll-up's, and the background fill's) read and prepend one at a time, so each starts where the last one ended. */
     pageChain: Promise<unknown>;
+    /** The transcript generation `historyOffset` counts lines of; a clean-up that rewrites it starts another. */
+    gen?: string;
     /** Whether the context meter needs no more seeding. A first screen that held no call turns it on, so an older page that has one seeds it instead. */
     contextSeeded: boolean;
     /** False once the pane has closed: nothing is dispatched after that. */
@@ -339,19 +341,30 @@ async function fetchOlderPage(
     if (currentOffset === 0) return null; // already at the beginning
     if (opts.remote) return fetchOlderRemotePage(opts, s, opts.remote, maxLines);
     const newOffset = Math.max(0, currentOffset - maxLines);
+    const expectGen = extra?.expectGen ?? s.gen;
     const readLines = (offset: number, limit: number, tailBytes?: number) =>
         RpcApi.BlockfileReadRangeCommand(TabRpcClient, {
             block_id: opts.blockId,
             filename: "output",
             offset,
             limit,
-            ...(extra?.expectGen ? { expect_gen: extra.expectGen } : {}),
+            ...(expectGen ? { expect_gen: expectGen } : {}),
             ...(tailBytes ? { tail_bytes: tailBytes } : {}),
         }, { timeout: 15000 });
 
     const resp = await readLines(newOffset, currentOffset - newOffset, extra?.tailBytes);
-    // The file is another generation now: these lines aren't this document's.
-    if (resp.gen_mismatch) return null;
+    if (resp.gen_mismatch) {
+        // The fill stops: these lines aren't this document's.
+        if (extra?.expectGen) return null;
+        // Rewritten under the pane (a clean-up joins lines): read below where its first line is now.
+        if (!resp.gen || typeof resp.offset !== "number") {
+            opts.log("history", "the history was rewritten; reopen the pane to read earlier messages", "warn");
+            return null;
+        }
+        s.gen = resp.gen;
+        s.setHistoryOffset(resp.offset);
+        return fetchOlderPage(opts, s, maxLines, extra);
+    }
     let readStart = typeof resp.offset === "number" ? resp.offset : newOffset;
     const trimmed = readStart > newOffset;
     let lines = resp.lines ?? [];
@@ -402,6 +415,7 @@ async function fetchOlderPage(
     }
 
     s.setHistoryOffset(readStart);
+    s.gen = resp.gen;
     return { lines: lines.length, bytes: linesBytes(lines), nodes: newNodes.length, trimmed };
 }
 
@@ -643,6 +657,7 @@ function paintFirstScreen(
         if (restored) applySnapshotOverlay(opts, snapshot);
 
         s.setHistoryOffset(tail.start_line);
+        s.gen = tail.gen;
         s.setHistoryTotal(tail.total_lines);
         opts.log(
             "history",
@@ -866,6 +881,7 @@ async function restoreV2Snapshot(opts: UseHistoryPaginationOptions, s: HistorySt
     const available = typeof rangeResp.total === "number" ? rangeResp.total : hwm;
     const clampedStart = Math.min(readStart, available);
     s.setHistoryOffset(clampedStart);
+    s.gen = rangeResp.gen;
     s.setHistoryTotal(available);
     opts.log(
         "history",
@@ -1014,6 +1030,7 @@ async function loadUsualHistory(opts: UseHistoryPaginationOptions, s: HistorySta
             // serve.
             const available = rangeResp.total ?? total;
             s.setHistoryOffset(offset);
+            s.gen = rangeResp.gen;
             s.setHistoryTotal(available);
 
             opts.log("history", `loaded ${nodes.length} of ${available} previous messages`);
