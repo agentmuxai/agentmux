@@ -4,10 +4,11 @@
 //! What runs around an agent's `git commit` and `git push` when its GitHub access goes through
 //! AgentMux.
 //!
-//! - `git-hook <name>`: the two hooks srv installs for the agent (`pre-push`, `prepare-commit-msg`).
-//!   Each runs the repository's own hook of the same name first, so a repository's husky or
-//!   pre-commit setup keeps working, then does AgentMux's part: the push scan
-//!   (`secret_scan.rs`), the `Agent:` and `Co-authored-by:` trailers.
+//! - `git-hook <name>`: the hooks srv installs for the agent. Each runs the repository's own hook
+//!   of the same name, so a repository's husky or pre-commit setup keeps working. Two have
+//!   AgentMux's part too: `prepare-commit-msg` adds the `Agent:` and `Co-authored-by:` trailers
+//!   after the repository's; `pre-push` scans the push (`secret_scan.rs`) before the repository's
+//!   runs, and starts Git LFS's push where the clone needs it.
 //! - `git-env -- <git args>`: asked by the `git` shell function before a push or a command that
 //!   makes commits. It refuses what would skip the hooks (`git push --no-verify`, a `-c
 //!   core.hooksPath` of its own) and prints the environment a commit needs: the App's bot as
@@ -253,20 +254,61 @@ fn diff_touches_workflows(diff: &str) -> bool {
     diff.lines().any(|l| matches!(l.strip_prefix("+++ b/").or_else(|| l.strip_prefix("--- a/")), Some(path) if path.starts_with(".github/workflows/")))
 }
 
-/// `pre-push <remote> <url>`, the refs on stdin.
+/// `pre-push <remote> <url>`, the refs on stdin: AgentMux's scan, then what the repository runs on a push.
 fn pre_push(args: &[String]) -> i32 {
     let mut input = Vec::new();
     let _ = std::io::stdin().read_to_end(&mut input);
-    if let Some(own) = repo_own_hook("pre-push") {
-        let code = run_script(&own, args, &input);
+    match scan_push(args, &input) {
+        0 => repository_pre_push(args, &input),
+        refused => refused,
+    }
+}
+
+/// The repository's own `pre-push`, and Git LFS's where that hook doesn't run it.
+fn repository_pre_push(args: &[String], input: &[u8]) -> i32 {
+    let own = repo_own_hook("pre-push");
+    if let Some(own) = &own {
+        let code = run_script(own, args, input);
         if code != 0 {
             return code;
         }
     }
+    let holds_lfs_files = git_output(&["rev-parse", "--git-common-dir"]).is_some_and(|dir| Path::new(&dir).join("lfs").join("objects").is_dir());
+    let own_text = own.and_then(|path| std::fs::read_to_string(path).ok());
+    if needs_lfs_push(holds_lfs_files, own_text.as_deref()) {
+        return lfs_pre_push(args, input);
+    }
+    0
+}
+
+/// Whether Git LFS's push has to be started from here. `git lfs install` leaves a hook that is already there,
+/// AgentMux's, in its place, so nothing else would upload the files the pushed pointers name.
+fn needs_lfs_push(holds_lfs_files: bool, own_hook: Option<&str>) -> bool {
+    holds_lfs_files && !own_hook.is_some_and(|text| text.contains("git lfs") || text.contains("git-lfs"))
+}
+
+fn lfs_pre_push(args: &[String], input: &[u8]) -> i32 {
+    let mut cmd = Command::new("git");
+    cmd.args(["lfs", "pre-push"]).args(args).stdin(Stdio::piped()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
+    cmd.no_window();
+    let code = cmd.spawn().ok().and_then(|mut child| {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(input);
+        }
+        child.wait().ok().and_then(|status| status.code())
+    });
+    if code != Some(0) {
+        eprintln!("agentmux: this push is refused: the clone holds Git LFS files and `git lfs pre-push` didn't upload them.");
+    }
+    code.unwrap_or(1)
+}
+
+/// AgentMux's part of a push: 0 to let it go on.
+fn scan_push(args: &[String], input: &[u8]) -> i32 {
     let remote = args.first().map(String::as_str).unwrap_or("");
     let mut findings: Vec<Finding> = Vec::new();
     let mut touches_workflows = false;
-    for line in String::from_utf8_lossy(&input).lines() {
+    for line in String::from_utf8_lossy(input).lines() {
         let mut f = line.split_whitespace();
         let (Some(_), Some(local), Some(_), Some(remote_sha)) = (f.next(), f.next(), f.next(), f.next()) else { continue };
         // A deletion adds nothing.
@@ -290,7 +332,7 @@ fn pre_push(args: &[String]) -> i32 {
             eprintln!("{WORKFLOW_HINT}");
         }
         // Then the host's publish guard, where the machine has one (`publish_scan.rs`).
-        return crate::publish_scan::check_push(remote, args.get(1).map(String::as_str).unwrap_or(""), &String::from_utf8_lossy(&input));
+        return crate::publish_scan::check_push(remote, args.get(1).map(String::as_str).unwrap_or(""), &String::from_utf8_lossy(input));
     }
     eprint!("{}", refusal_text(&findings));
     1
@@ -522,6 +564,14 @@ key = {token}
         let found = scan_diff(&push_diff(Some(repo), "origin", &head, &base).unwrap());
         assert!(found.iter().any(|f| f.file == "a.txt" && f.category == "GitHub token"), "{found:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lfs_is_pushed_from_here_when_the_clone_has_files_and_its_own_hook_does_not() {
+        assert!(needs_lfs_push(true, None));
+        assert!(needs_lfs_push(true, Some("#!/bin/sh\nnpm test\n")));
+        assert!(!needs_lfs_push(true, Some("#!/bin/sh\ngit lfs pre-push \"$@\"\n")), "not twice");
+        assert!(!needs_lfs_push(false, None), "a clone with no LFS files");
     }
 
     #[test]
