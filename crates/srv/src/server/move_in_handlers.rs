@@ -280,6 +280,13 @@ pub(crate) async fn handle_ingest(state: State<AppState>, Json(body): Json<Inges
             body.plan_id.trim().to_string()
         };
         let inventory = plan::read(&import_dir, &plan_id).ok_or("the plan could not be read")?;
+        // An undone plan stays marked undone, so a second Undo would not take back what was imported now. An
+        // import with no agents made has its mark only in the undo manifest.
+        let undone = plan::read_ready(&import_dir, &plan_id).ok().flatten().is_some_and(|r| r.undone_ms.is_some())
+            || manifest::read(&import_dir, &plan_id).ok().flatten().is_some_and(|m| m.undone_ms.is_some());
+        if undone {
+            return Err("this move-in was undone; run a new dry run to move in again".to_string());
+        }
         let report = ingest::run(&fs, &inventory, &import_dir)?;
         plan::write_ingest_report(&import_dir, &plan_id, &report)
             .map_err(|e| format!("the import report could not be written: {e}"))?;
@@ -1318,6 +1325,30 @@ mod tests {
         let job = &after["dreaming"]["jobs"][0];
         assert_eq!(job["estimate"]["sessionsFound"], json!(1));
         assert_eq!(job["canRun"], json!(true));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_undone_plan_is_not_imported_again() {
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _data = crate::data_env_tests::DataEnv::new();
+        let state = crate::server::tests::test_state();
+        let data_dir = get_mux_data_dir();
+
+        // Undone after its agents were made: the ready record says so.
+        let made = "p-ingest-undone-ready";
+        plan::write(&data_dir, &inventory(made)).unwrap();
+        plan::write_ready(&data_dir, &create::undone(&create::new_ready(made, 1), 2)).unwrap();
+        // Undone with only an import: the undo manifest says so.
+        let imported = "p-ingest-undone-manifest";
+        plan::write(&data_dir, &inventory(imported)).unwrap();
+        let mut record = manifest::build(&data_dir, imported, 1);
+        record.undone_ms = Some(2);
+        manifest::write(&data_dir, &record).unwrap();
+
+        for plan_id in [made, imported] {
+            let response = handle_ingest(State(state.clone()), Json(IngestBody { plan_id: plan_id.into() })).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{plan_id}");
+        }
     }
 
     #[test]
