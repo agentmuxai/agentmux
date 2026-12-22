@@ -12,23 +12,24 @@
  *
  * The window list is the open workspace's (a named set of windows,
  * SPEC_WORKSPACES_2026_10_23.md §5): headed by its name, renamed by
- * double-click or F2; its open windows, then its closed ones greyed. Each row
- * has one action: an open window's removes it from the workspace (disabled
- * for the only one), a closed window's reopens it; right-click a closed one
- * to remove it.
+ * double-click or F2; its open windows, then its closed ones greyed. Every
+ * line ends in a trash (disabled for the only open window): it removes an
+ * open or closed window, or closes a floating pane, and the panel stays open.
+ * A closed window's reopen sits left of its trash.
  *
  * V1 scope: about-info + windows + actions. LAN peers stay in
  * HostPopover (they already have a richer hover-rich detail view).
  * Per-window token totals deferred until token-usage is per-window.
  */
 
-import { getApi, openFloatingPaneEntriesAtom, openWindowEntriesAtom, type WindowEntry } from "@/store/global";
+import { getApi, openFloatingPaneEntriesAtom, openWindowEntriesAtom } from "@/store/global";
 import { MaintenanceSection } from "./MaintenanceSection";
 import { hostHas } from "@/util/host-caps";
 import { liveWindowOpacity, setWindowOpacityFor } from "@/app/store/window-opacity-store";
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
 import { type ClosedWindow } from "@/store/services";
-import { removeClosedWindow, reopenClosedWindow, requestRemoveWindow, type RemoveQuestion } from "@/app/window/window-close";
+import { reopenClosedWindow } from "@/app/window/window-close";
+import { useInstancePanelDeletes } from "./instance-panel-deletes";
 import { RemoveWindowPanel } from "./RemoveWindowPanel";
 import { createSignal, onCleanup, Show, type JSX } from "solid-js";
 import { DeleteWorkspacePanel } from "./DeleteWorkspacePanel";
@@ -112,6 +113,9 @@ const OpacityControl = (p: {
     </Show>
 );
 
+// The rows' right-click menu is drawn outside the popover: a press in it is not a press outside the panel.
+const inRightClickMenu = (target: Node) => !!(target instanceof Element ? target : target.parentElement)?.closest(".menu, .sub-menu");
+
 export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
     const about = useAboutDetails();
     const entries = openWindowEntriesAtom;
@@ -125,27 +129,6 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
     const reopen = (w: ClosedWindow) => {
         if (!isHeldWindow(w)) void reopenClosedWindow(w.workspaceid).then(refreshClosed);
     };
-    const removeClosed = (w: ClosedWindow) => {
-        if (!isHeldWindow(w)) void removeClosedWindow(w.workspaceid).then(refreshClosed);
-    };
-    // Asks first when an agent in it is mid-turn (window-close.ts).
-    // The question it asks while an agent in the window works: a panel in this popover, over nothing.
-    const [removeQuestion, setRemoveQuestion] = createSignal<RemoveQuestion | null>(null);
-    const removeOpen = (entry: WindowEntry) => {
-        if (onlyOpenWindow() || removeQuestion()) return;
-        // A row whose window id has not arrived (no opacity slider yet) is closed by its label, not ignored.
-        const label = entry.label;
-        void requestRemoveWindow(
-            { windowId: resolveEntryWindowId(entry), label },
-            () => {
-                discard(entry);
-                hide(label, true); // the window is certain to go: its row goes now
-            },
-            () => hide(label, false), // the close failed (it said so): the window is still there
-            setRemoveQuestion,
-        ).then(refreshClosed);
-    };
-
     const windowRename = useWindowRename(entries, resolveEntryWindowId);
     const workspaceRename = useWorkspaceRename();
     // Rename and Delete workspace…, from the logo menu and the palette, are answered here (workspace-panel-request.ts).
@@ -169,7 +152,8 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
     });
 
     const { openByKey, closedByKey, slotKeys, placeSlots, discard } = useSlotKeys(visibleEntries, closed, resolveEntryWindowId, resolveName);
-    const rowContext = { OpacityControl, entries: visibleEntries, myLabel, rename: windowRename, resolveName, onlyOpenWindow, focusWindow, remove: removeOpen };
+    const deletes = useInstancePanelDeletes({ onlyOpenWindow, resolveEntryWindowId, discard, hide, refreshClosed });
+    const rowContext = { OpacityControl, entries: visibleEntries, myLabel, rename: windowRename, resolveName, onlyOpenWindow, focusWindow, remove: deletes.removeOpen };
 
     return (
         // Portaled through AnchoredPopover like every other status bar panel.
@@ -181,6 +165,7 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
             placement="top-end"
             fitHeight
             onDismiss={props.onClose}
+            keepOpenOn={inRightClickMenu}
             class="instance-panel"
             role="dialog"
             aria-label={t("instancePanelParts.aria")}
@@ -196,15 +181,15 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
                     closedByKey={closedByKey}
                     context={rowContext}
                     reopen={reopen}
-                    removeClosed={removeClosed}
+                    removeClosed={deletes.removeClosed}
                 />
-                <RemoveWindowPanel question={removeQuestion} clear={() => setRemoveQuestion(null)} />
+                <RemoveWindowPanel question={deletes.removeQuestion} clear={deletes.clearRemoveQuestion} />
                 <Show when={deletingWorkspace()}>
                     <DeleteWorkspacePanel done={() => setDeletingWorkspace(false)} />
                 </Show>
             </div>
             <div class="instance-panel-divider" />
-            <FloatingPanesSection entries={openFloatingPaneEntriesAtom} OpacityControl={OpacityControl} />
+            <FloatingPanesSection entries={openFloatingPaneEntriesAtom} OpacityControl={OpacityControl} remove={deletes.removeFloating} />
             <div class="instance-panel-divider" />
             <div class="instance-panel-section">
                 <MaintenanceSection />

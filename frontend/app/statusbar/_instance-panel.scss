@@ -201,6 +201,11 @@
     }
 }
 
+// A closed window's trash follows its reopen, which is what takes the free space.
+.instance-panel-row-action-next {
+    margin-left: 0;
+}
+
 .instance-panel-window-row-current {
     background: rgb(from var(--accent-color) r g b / 0.08);
 }
