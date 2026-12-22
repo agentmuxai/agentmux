@@ -50,15 +50,27 @@ pub(super) const REPLACED: &str = "the sign-in was cancelled or replaced before 
 /// has ended it. Ask with the claim lock held.
 pub(super) fn still_wanted(state: &crate::state::AppState, generation: u64) -> bool {
     use std::sync::atomic::Ordering::SeqCst;
-    state.cli_login_generation.load(SeqCst) == generation && state.cli_login_cancelled.load(SeqCst) != generation
+    state.cli_login.generation.load(SeqCst) == generation && state.cli_login.cancelled.load(SeqCst) != generation
+}
+
+/// The login slot is taken only by the attempt that is still wanted: `put` puts its handles in, with the way to cancel it,
+/// under the claim lock. A slower, older attempt must neither take the slot back nor be left without a cancel.
+pub(super) fn take_slot(state: &crate::state::AppState, generation: u64, put: impl FnOnce()) -> bool {
+    let _claim = claim_lock();
+    let wanted = still_wanted(state, generation);
+    if wanted {
+        put();
+        state.cli_login_active.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    wanted
 }
 
 /// Take the next attempt number: the attempt in progress is ended first, and this one is marked as waiting to start.
 fn claim_attempt(state: &std::sync::Arc<crate::state::AppState>, id: Option<String>) -> u64 {
     let _claim = claim_lock();
     let _ = super::cli_login::cancel_cli_login_locked(state);
-    let generation = state.cli_login_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-    *state.cli_login_id.lock() = id;
+    let generation = state.cli_login.generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    *state.cli_login.id.lock() = id;
     mark_starting(&STARTING, generation);
     generation
 }
@@ -101,7 +113,7 @@ pub(super) async fn begin_attempt(
     }
     // Cancelled while it waited: the login this attempt replaced left its slots marked live, and its own reaper skips
     // them now that the number moved on. When no newer attempt has taken over, nothing is running, so clear them.
-    if state.cli_login_generation.load(std::sync::atomic::Ordering::SeqCst) == generation {
+    if state.cli_login.generation.load(std::sync::atomic::Ordering::SeqCst) == generation {
         *state.cli_login_stdin.lock() = None;
         state.cli_login_active.store(false, std::sync::atomic::Ordering::SeqCst);
     }
