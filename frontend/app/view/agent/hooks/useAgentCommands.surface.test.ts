@@ -983,6 +983,13 @@ describe("back, and stopping the agent", () => {
         expect(hub.controllerInput).toHaveBeenCalledWith(expect.anything(), { blockid: BLOCK_ID, signame: "SIGINT" });
     });
 
+    it("Stop retrying reaches srv from an idle pane, which srv's own retry leaves it", () => {
+        const m = mount();
+        m.commands.stopRetrying();
+        expect(hub.controllerInput).toHaveBeenCalledWith(expect.anything(), { blockid: BLOCK_ID, signame: "SIGINT" });
+        expect(events(m, "RequestStop")).toHaveLength(0);
+    });
+
     it("a refused signal is logged and the pane stops waiting for the stop", async () => {
         hub.controllerInput.mockRejectedValue(new Error("no process"));
         const m = mount();
