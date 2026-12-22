@@ -237,10 +237,22 @@ fn reveal_was_overtaken(status: u16) -> bool {
     status == 409
 }
 
+/// Whether the computer id this module names is the install id the signature is made as.
+fn same_install(computer: &str, signer: &str) -> Result<(), String> {
+    if computer == signer {
+        Ok(())
+    } else {
+        Err("UNAVAILABLE: this computer's identity is not the one it signs with; restart AgentMux and try again".to_string())
+    }
+}
+
 /// One POST to AgentMux Cloud that only this computer may make: the account's sign-in and this install's own signature over the request
 /// (`away_install`), so another install of the same account cannot make it. The body is sent as it is signed.
 async fn signed_post(state: &AppState, path: &str, fields: &[&str], body: &serde_json::Value) -> Result<reqwest::Response, String> {
     let who = crate::muxbus::github_broker::caller(&state.mstore).await.map_err(|_| "UNAVAILABLE: sign in to AgentMux Cloud to use AgentMux Away".to_string())?;
+    // The id this computer names (in offers, and in the lists it reads) must be the install that signs: the cloud refuses a request
+    // whose signer is not the computer it is for, so a difference is found here, with a clear error, not as a refusal for every offer.
+    same_install(&computer_id()?, &who.instance_id)?;
     let ts = agentmux_common::time::now_ms().to_string();
     let signed = away_install::headers(&who.instance_id, &who.seed, "POST", path, &ts, fields).ok_or("UNAVAILABLE: this request could not be signed")?;
     let bytes = serde_json::to_vec(body).map_err(|_| "UNAVAILABLE: this request could not be made".to_string())?;
@@ -760,6 +772,15 @@ mod tests {
         for status in [200, 404, 429, 500, 503] {
             assert!(!reveal_was_overtaken(status), "{status} is a try again, not an interception");
         }
+    }
+
+    #[test]
+    fn the_computer_it_names_must_be_the_install_that_signs() {
+        let id = "a".repeat(26);
+        assert!(same_install(&id, &id).is_ok());
+        let other = "b".repeat(26);
+        assert!(same_install(&id, &other).unwrap_err().starts_with("UNAVAILABLE"));
+        assert!(same_install(&id, "").is_err());
     }
 
     #[test]
