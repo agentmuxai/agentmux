@@ -34,7 +34,10 @@ use crate::backend::reactive::types::AgentRegistration;
 use super::AppState;
 
 const LEASE_MS: i64 = 120_000;
-const LIST_CAP: usize = 2000;
+/// Decisions read every task of the board: a capped listing would hide old waiting tasks and undercount a stage.
+const EVERY_TASK: usize = i64::MAX as usize;
+/// A move counts a stage and then writes, so moves run one at a time or two could both take the last place.
+static MOVES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// An agent `assign_next` may start. `qualifier` and `area` are its seat; either can match the stage.
 #[derive(Debug)]
@@ -235,13 +238,10 @@ fn stage_set(board: &Board) -> StageSet {
     work_board_stages::parse_stored(&board.stages).unwrap_or_else(|_| work_board_stages::default_set())
 }
 
-/// The stage id a source sits in. A board with no custom set uses the source name, which is the id.
+/// The stage id a source sits in: the stage that takes it, as the claim statements resolve it. A stage may be
+/// named like a source it does not take.
 fn stage_id(board: &Board, source: &str) -> String {
-    let set = stage_set(board);
-    if let Some(s) = set.stages.iter().find(|s| s.id == source) {
-        return s.id.clone();
-    }
-    set.stages.into_iter().find(|s| s.takes.iter().any(|t| t == source)).map(|s| s.id).unwrap_or_else(|| source.to_string())
+    stage_set(board).stages.into_iter().find(|s| s.takes.iter().any(|t| t == source)).map(|s| s.id).unwrap_or_else(|| source.to_string())
 }
 
 fn stage_known(board: &Board, stage: &str) -> bool {
@@ -327,7 +327,7 @@ fn board_stage(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Resu
 
 /// Tasks on the board. `stage_of` does not reclassify a claimed task whose holder is gone.
 fn listed(store: &Store, board_id: &str, now: i64) -> Result<Vec<BoardTask>, String> {
-    store.work_board_list_in(Some(board_id), 0, LIST_CAP, now).map_err(store_err)
+    store.work_board_list_in(Some(board_id), 0, EVERY_TASK, now).map_err(store_err)
 }
 
 fn count_in(store: &Store, board: &Board, stage: &str, now: i64) -> Result<i64, String> {
@@ -360,6 +360,17 @@ fn refuse_limit(store: &Store, board: &Board, source: &str, now: i64) -> Result<
     } else {
         Ok(())
     }
+}
+
+/// Say on a move's answer that the stage it went to is now over its limit, which an advisory limit allows.
+fn note_over_limit(store: &Store, board: &Board, source: &str, answer: &mut Value, now: i64) -> Result<(), String> {
+    let stage = stage_id(board, source);
+    let Some(limit) = store.factory_stage_get(&board.id, &stage).map_err(store_err)?.and_then(|o| o.wip) else { return Ok(()) };
+    let count = count_in(store, board, &stage, now)?;
+    if count > limit {
+        answer["over_limit"] = json!({ "stage": stage, "limit": limit, "count": count });
+    }
+    Ok(())
 }
 
 fn limit_of(body: &Value) -> Result<Option<i64>, String> {
@@ -527,7 +538,11 @@ fn advance(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str),
             refuse_ready(&task, now)?;
             let line = format!("{from} to {to}");
             return match choose(&task, &board, &seat, cands) {
-                Ok(agent) => start_on(store, &task, &route, agent, ("factory_advance", &line), who, answer, now),
+                Ok(agent) => {
+                    let mut started = start_on(store, &task, &route, agent, ("factory_advance", &line), who, answer, now)?;
+                    note_over_limit(store, &board, to, &mut started.answer, now)?;
+                    Ok(started)
+                }
                 Err(Choose::Aimed) => Err("REFUSED: the task is aimed at another agent".into()),
                 Err(Choose::Why(why)) => Err(format!("REFUSED: stage {stage} is for seat {seat}: {why}. The task waits")),
             };
@@ -543,6 +558,7 @@ fn advance(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &str),
     if matches!(to, "research" | "progress") {
         answer["holder"] = json!(who.1);
     }
+    note_over_limit(store, &board, to, &mut answer, now)?;
     let unlocked = (to == "merged").then(|| task.item.id.clone());
     Ok(Started { answer, undo: None, changed: true, unlocked })
 }
@@ -589,6 +605,11 @@ fn wip(store: &Store, who: (&str, &str), body: &Value, now: i64) -> Result<Value
     if let Some((limit, enforce)) = written {
         answer["limit"] = json!(limit);
         answer["enforce"] = json!(enforce);
+        if let Some(limit) = limit {
+            let count = count_in(store, &board, &stage, now)?;
+            answer["count"] = json!(count);
+            answer["over"] = json!(count > limit);
+        }
     }
     if let Some(name) = seat {
         answer["seat"] = json!(name);
@@ -710,7 +731,9 @@ fn assign_next(store: &Store, graph_of: &dyn Fn(&Board) -> Value, who: (&str, &s
         Err(Choose::Why(why)) => return Ok(quiet(json!({"started": false, "why": why, "stage": stage, "by": who.1}))),
     };
     let answer = json!({"started": true, "task": task.card.task_ref, "agent": agent.id, "from": stage, "to": route.to, "by": who.1});
-    start_on(store, task, &route, agent, ("factory_assign", &agent.id), who, answer, now)
+    let mut started = start_on(store, task, &route, agent, ("factory_assign", &agent.id), who, answer, now)?;
+    note_over_limit(store, &board, route.to, &mut started.answer, now)?;
+    Ok(started)
 }
 
 fn candidate(
@@ -782,6 +805,7 @@ fn groups_of(store: &Store, block: Option<&str>) -> Result<Vec<String>, String> 
 fn run(store: &Store, action: &str, who: (&str, &str), body: &Value, cands: &[SeatCandidate], groups: &[String], now: i64) -> Result<Started, String> {
     // The board's factory record when it has gates, otherwise the built-in graph.
     let graph = |board: &Board| super::kanban_counts::graph_of(store, board);
+    let _one_at_a_time = MOVES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     match action {
         "advance" => advance(store, &graph, who, body, groups, cands, now),
         "wip" => wip(store, who, body, now).map(quiet),
@@ -796,7 +820,14 @@ fn seated(state: &AppState, undo: &Undo) -> Result<AgentRegistration, String> {
         if undo.uid.is_empty() { r.agent_id == undo.agent } else { r.uid.as_deref() == Some(undo.uid.as_str()) }
     });
     let Some(reg) = reg else { return Err(format!("{} is not here", undo.agent)) };
-    if super::kanban::alive(&reg) { Ok(reg) } else { Err(format!("{} isn't running", reg.agent_id)) }
+    let idle = crate::backend::agent_state::current_state(&state.mstore, &reg.block_id).map(|s| s.as_str());
+    if reaches(super::kanban::alive(&reg), idle) { Ok(reg) } else { Err(format!("{} isn't running", reg.agent_id)) }
+}
+
+/// Whether a note reaches the agent: its process runs, or it is one that starts a process for each turn and is
+/// ready for the next one (which reads as idle).
+fn reaches(running: bool, state: Option<&str>) -> bool {
+    running || state == Some("idle")
 }
 
 async fn note_text(state: &AppState, actor: &super::kanban::Actor, undo: &Undo) -> Result<String, String> {
