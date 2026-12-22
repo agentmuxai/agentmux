@@ -12,7 +12,8 @@
 //! ```
 //!
 //! Each agent has a folder of its own there, so two agents working in one project never read each
-//! other's servers or keys. A pane of no agent uses the folder of the working directory itself.
+//! other's servers or keys. A pane of no agent has one too ([`NO_AGENT_FOLDER`]), so no folder that is given out
+//! ever holds another agent's.
 //!
 //! In a folder AgentMux owns the file stays `<working directory>/.mcp.json`, which Claude Code
 //! reads on its own. srv derives the path to write and read it; `agentmux-mcp doctor` derives
@@ -178,22 +179,21 @@ pub fn workdir_key(expanded: &Path) -> String {
     spelling_key(&normalized(expanded))
 }
 
+/// The folder of a pane of no agent. No agent's folder can have this name: it is an id without a dot, or a hex hash.
+const NO_AGENT_FOLDER: &str = "no.agent";
+
 /// The name of `agent`'s own folder inside its working directory's: the agent's id, or a hash of one that could not be a
-/// folder name. `None` for no agent.
-fn agent_folder(agent: &str) -> Option<String> {
+/// folder name, or [`NO_AGENT_FOLDER`] for none.
+fn agent_folder(agent: &str) -> String {
     let agent = agent.trim();
     if agent.is_empty() {
-        return None;
+        return NO_AGENT_FOLDER.to_string();
     }
     let plain = agent.len() <= 64 && agent.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
-    Some(if plain { agent.to_string() } else { spelling_key(agent) })
-}
-
-/// `dir`, a working directory's folder, as `agent` has it.
-fn of_agent(dir: PathBuf, agent: &str) -> PathBuf {
-    match agent_folder(agent) {
-        Some(name) => dir.join(name),
-        None => dir,
+    if plain {
+        agent.to_string()
+    } else {
+        spelling_key(agent)
     }
 }
 
@@ -206,7 +206,7 @@ pub fn relocated_dir_for(expanded: &Path, agent: &str) -> Option<PathBuf> {
         return None;
     }
     let root = crate::data_paths::agentmux_root().ok()?;
-    Some(of_agent(root.join("mcp").join(workdir_key(&expanded)), agent))
+    Some(root.join("mcp").join(workdir_key(&expanded)).join(agent_folder(agent)))
 }
 
 /// The folder, under the data root, of what AgentMux keeps for host agents alone. Nothing in it is bound into
@@ -223,7 +223,7 @@ pub fn host_only_root() -> Option<PathBuf> {
 /// `agent`'s folder under [`host_only_root`] for an expanded working directory, whoever owns that
 /// directory: where srv keeps the config of a host agent whose own folder may not hold it.
 pub fn host_only_dir_for(expanded: &Path, agent: &str) -> Option<PathBuf> {
-    Some(of_agent(host_only_root()?.join(workdir_key(&absolutize(expanded))), agent))
+    Some(host_only_root()?.join(workdir_key(&absolutize(expanded))).join(agent_folder(agent)))
 }
 
 /// The spellings one folder is compared under: as it is written (absolute, `.` and `..` and links resolved
@@ -290,7 +290,8 @@ mod tests {
         assert!(!is_agent_owned_workdir(project));
         let path = relocated_path_for(project, "").expect("a project is not AgentMux's");
         assert_eq!(path.file_name().and_then(|n| n.to_str()), Some(RELOCATED_MCP_JSON));
-        assert!(path.parent().is_some_and(|dir| dir.file_name().is_some_and(|n| n.to_str().unwrap_or("").len() == 32)), "a 16-byte hex key: {path:?}");
+        let key = path.parent().and_then(Path::parent).and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("");
+        assert_eq!(key.len(), 32, "a 16-byte hex key: {path:?}");
         assert!(!path.starts_with(project), "never under the project: {path:?}");
         assert_eq!(config_path_for(project, ""), path);
     }
@@ -306,12 +307,16 @@ mod tests {
     #[test]
     fn two_agents_in_one_project_have_a_folder_each() {
         let project = if cfg!(windows) { Path::new(r"C:\agentmux-test-project") } else { Path::new("/agentmux-test-project") };
-        let shared = relocated_dir_for(project, "").unwrap();
+        let none = relocated_dir_for(project, "").unwrap();
+        let shared = none.parent().unwrap();
         let (a, b) = (relocated_dir_for(project, "agent-a").unwrap(), relocated_dir_for(project, "agent-b").unwrap());
         assert_ne!(a, b);
-        assert_eq!((a.parent(), a.file_name().and_then(|n| n.to_str())), (Some(shared.as_path()), Some("agent-a")));
+        assert_eq!((a.parent(), a.file_name().and_then(|n| n.to_str())), (Some(shared), Some("agent-a")));
+        // A pane of no agent has a folder beside theirs, not the one that holds them all.
+        assert!(!a.starts_with(&none) && !b.starts_with(&none) && !none.starts_with(&a));
+        assert_ne!(relocated_dir_for(project, "no.agent").unwrap(), none, "no id names it");
         // An id that could not be a folder name is not used as one.
-        assert_eq!(relocated_dir_for(project, "../../x").unwrap().parent(), Some(shared.as_path()));
+        assert_eq!(relocated_dir_for(project, "../../x").unwrap().parent(), Some(shared));
         assert_ne!(host_only_dir_for(project, "agent-a"), host_only_dir_for(project, "agent-b"));
     }
 
@@ -403,9 +408,10 @@ mod tests {
         let project = if cfg!(windows) { Path::new(r"C:\agentmux-test-project") } else { Path::new("/agentmux-test-project") };
         let host_only = host_only_dir_for(project, "").unwrap();
         let relocated = relocated_dir_for(project, "").unwrap();
-        assert_eq!(host_only.file_name(), relocated.file_name(), "the same key");
-        assert_ne!(host_only.parent(), relocated.parent(), "another folder: a relocated config's is bound into a container");
-        assert!(host_only.parent().is_some_and(|dir| dir.ends_with(HOST_ONLY_DIR)));
+        let (host_key, key) = (host_only.parent().unwrap(), relocated.parent().unwrap());
+        assert_eq!(host_key.file_name(), key.file_name(), "the same key");
+        assert_ne!(host_key.parent(), key.parent(), "another folder: a relocated config's is bound into a container");
+        assert!(host_key.parent().is_some_and(|dir| dir.ends_with(HOST_ONLY_DIR)));
     }
 
     /// #47392: the writer gets `cmd:cwd` as written; ACP/MSP resolve a relative one against the

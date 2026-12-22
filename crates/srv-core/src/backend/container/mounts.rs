@@ -365,6 +365,26 @@ mod tests {
         assert!(bind_at(&agent_home_mounts("agentmux-abc", &without), crate::backend::container::CONTAINER_MCP_CONFIG_DIR).is_none());
     }
 
+    /// A container of no agent is given a folder of its own, never one that holds another agent's config.
+    #[test]
+    fn a_container_of_no_agent_is_not_given_another_agents_config() {
+        use crate::backend::mcp_config_file::{relocated_path, with_data_home};
+        let (data, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        with_data_home(data.path(), || {
+            let dir = project.path().to_string_lossy().into_owned();
+            let own = relocated_path(&dir, "").expect("a project's config");
+            let others = relocated_path(&dir, "agent-a").expect("a project's config");
+            for path in [&own, &others] {
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, "{}").unwrap();
+            }
+            let spec = ContainerMountSpec::for_agent(&HashMap::new(), &dir, "");
+            let mounted = std::path::PathBuf::from(spec.mcp_config_host_dir.expect("its own config folder"));
+            assert_eq!(Some(mounted.as_path()), own.parent());
+            assert!(!others.starts_with(&mounted), "{mounted:?} holds {others:?}");
+        });
+    }
+
     #[test]
     fn the_git_hooks_are_a_read_only_bind_and_only_when_there_are_some() {
         let with = ContainerMountSpec { github_hooks_host_dir: Some("/host/github-hooks".into()), ..Default::default() };
