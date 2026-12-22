@@ -10,12 +10,12 @@
 //! agent's files until it was launched fresh. Only the skill files are refreshed here: the startup file
 //! and `.mcp.json` carry the agent's keys and its own memory, and a resume must not rewrite them.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
 use crate::backend::agent_config::{
-    build_config_files, cleanup_stale_managed_skill_files, managed_skill_file_paths, writable_skill_file_paths,
-    write_managed_skill_file_manifest,
+    build_config_files, cleanup_stale_managed_skill_files, managed_skill_file_paths, write_managed_skill_file_manifest,
+    MANAGED_SKILL_FILES_MANIFEST,
 };
 use crate::backend::obj::{meta_get_string, MetaMapType};
 use crate::backend::storage::store::Store;
@@ -27,6 +27,61 @@ fn agent_uid_of(meta: &MetaMapType) -> String {
         .map(|key| meta_get_string(meta, key, ""))
         .find(|id| !id.is_empty())
         .unwrap_or_default()
+}
+
+/// The skill files of one materialization in a working directory. A file that was there and is not AgentMux's is the
+/// project's own skill or command of that name: it is never written, nor recorded as AgentMux's, which would delete it
+/// once the skill is no longer bound.
+pub struct SkillFiles {
+    ours: BTreeSet<String>,
+    theirs: BTreeSet<String>,
+}
+
+impl SkillFiles {
+    /// Removes what AgentMux wrote before and is not in `files` (path and content), then tells the rest apart. Call before
+    /// writing any of them.
+    pub fn prepare<'a>(base_path: &Path, files: impl Iterator<Item = (&'a str, &'a str)>) -> Self {
+        let files: HashMap<&str, &str> = files.collect();
+        let wanted = managed_skill_file_paths(files.keys().copied());
+        let before: BTreeSet<String> = std::fs::read_to_string(base_path.join(MANAGED_SKILL_FILES_MANIFEST))
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        cleanup_stale_managed_skill_files(base_path, &wanted);
+        // A skill's `SKILL.md` that reads exactly as it would be written is AgentMux's, from a launch whose manifest was
+        // lost. Never a command file: it is the skill's raw text, so a person's own command that was copied into a skill
+        // reads the same. Only a regular file is read: a link would be followed, and a pipe waited on.
+        let is_theirs = |path: &str| {
+            let at = base_path.join(path);
+            let Ok(there) = at.symlink_metadata() else {
+                return false;
+            };
+            let taken_back = path.starts_with(".claude/skills/")
+                && path.ends_with("/SKILL.md")
+                && there.is_file()
+                && std::fs::read_to_string(&at).is_ok_and(|now| Some(now.as_str()) == files.get(path).copied());
+            !before.contains(path) && !taken_back
+        };
+        let found: BTreeSet<&str> = wanted.iter().map(String::as_str).filter(|p| is_theirs(p)).collect();
+        // Nothing is added to a skill folder of the project's.
+        let folders: BTreeSet<&str> = found.iter().filter_map(|p| p.strip_suffix("SKILL.md")).filter(|f| f.starts_with(".claude/skills/")).collect();
+        let (theirs, ours): (BTreeSet<String>, BTreeSet<String>) =
+            wanted.iter().cloned().partition(|p| found.contains(p.as_str()) || folders.iter().any(|f| p.starts_with(f)));
+        for path in &theirs {
+            tracing::info!(work_dir = %base_path.display(), %path, "skill files: the project has its own file of that name; it is left as it is");
+        }
+        Self { ours, theirs }
+    }
+
+    /// Whether `path` may be written: every file but the project's own skills.
+    pub fn may_write(&self, path: &str) -> bool {
+        !self.theirs.contains(path)
+    }
+
+    /// Records what is AgentMux's, for the next launch. Call after writing.
+    pub fn record(&self, base_path: &Path) {
+        write_managed_skill_file_manifest(base_path, &self.ours);
+    }
 }
 
 /// Write the skill files the agent of a block with this `meta` is bound to, and remove the ones AgentMux
@@ -80,11 +135,9 @@ pub fn refresh_for_block(meta: &MetaMapType, mstore: &Store, identity_store: &St
         tracing::warn!(agent_id = %agent.id, work_dir = %work_dir, "skill files: could not open the working directory");
         return 0;
     };
-    cleanup_stale_managed_skill_files(base_path, &wanted);
-    // A skill file of the person's own is left as it is.
-    let ours = writable_skill_file_paths(base_path, files.iter().map(|f| (f.filename.as_str(), f.content.as_str())));
+    let skill_files = SkillFiles::prepare(base_path, files.iter().map(|f| (f.filename.as_str(), f.content.as_str())));
     let mut written = 0;
-    for file in files.into_iter().filter(|f| ours.contains(&f.filename)) {
+    for file in files.into_iter().filter(|f| skill_files.may_write(&f.filename)) {
         // Untouched when it already reads the same: the file is read by a CLI that may be about to start.
         if std::fs::read_to_string(base_path.join(&file.filename)).is_ok_and(|now| now == file.content) {
             continue;
@@ -94,7 +147,7 @@ pub fn refresh_for_block(meta: &MetaMapType, mstore: &Store, identity_store: &St
             Err(e) => tracing::warn!(agent_id = %agent.id, path = %file.filename, error = %e, "skill files: could not write"),
         }
     }
-    write_managed_skill_file_manifest(base_path, &ours);
+    skill_files.record(base_path);
     if written > 0 {
         tracing::info!(agent_id = %agent.id, written, "skill files: refreshed for a controller start");
     }

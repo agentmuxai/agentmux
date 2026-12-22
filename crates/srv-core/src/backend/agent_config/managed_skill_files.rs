@@ -19,15 +19,10 @@ pub const MANAGED_SKILL_FILES_MANIFEST: &str = ".claude/.agentmux-managed-skill-
 pub fn managed_skill_file_paths<'a>(
     filenames: impl Iterator<Item = &'a str>,
 ) -> std::collections::BTreeSet<String> {
-    filenames.filter(|f| is_skill_path(f)).map(|f| f.to_string()).collect()
-}
-
-fn is_skill_path(path: &str) -> bool {
-    path.starts_with(".claude/commands/") || path.starts_with(".claude/skills/")
-}
-
-fn is_skill_md(path: &str) -> bool {
-    path.starts_with(".claude/skills/") && path.ends_with("/SKILL.md")
+    filenames
+        .filter(|f| f.starts_with(".claude/commands/") || f.starts_with(".claude/skills/"))
+        .map(|f| f.to_string())
+        .collect()
 }
 
 /// What the last materialization recorded as its own; empty when there is no readable manifest.
@@ -36,33 +31,6 @@ fn read_managed_skill_file_manifest(base_path: &std::path::Path) -> Vec<String> 
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default()
-}
-
-/// The skill files of `files` (path and text) AgentMux may write: those on the manifest of what it wrote last,
-/// those with nothing there, and a skill's `SKILL.md` that already reads exactly as it would write it (the manifest
-/// was lost). Any other is the person's own: it is neither replaced nor listed, so
-/// [`cleanup_stale_managed_skill_files`] never deletes it. Call before writing, and record only what this returns.
-/// (A command file is never taken back by its text: it is the skill's raw text, so a person's own command that was
-/// copied into a skill reads the same.)
-pub fn writable_skill_file_paths<'a>(
-    base_path: &std::path::Path,
-    files: impl Iterator<Item = (&'a str, &'a str)>,
-) -> std::collections::BTreeSet<String> {
-    let listed = read_managed_skill_file_manifest(base_path);
-    files
-        .filter(|(path, _)| is_skill_path(path))
-        .filter(|(path, text)| {
-            let there = base_path.join(path);
-            listed.iter().any(|l| l == path)
-                || match std::fs::symlink_metadata(&there) {
-                    Err(_) => true,
-                    Ok(meta) => {
-                        is_skill_md(path) && meta.is_file() && std::fs::read_to_string(&there).is_ok_and(|now| now == *text)
-                    }
-                }
-        })
-        .map(|(path, _)| path.to_string())
-        .collect()
 }
 
 /// Delete skill-derived files a PREVIOUS materialization wrote (per the
