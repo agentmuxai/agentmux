@@ -281,6 +281,22 @@ async fn an_add_onto_a_file_the_cap_left_out_is_dropped() {
 }
 
 #[tokio::test]
+async fn a_change_to_a_note_whose_name_cannot_be_written_is_dropped_and_the_others_are_proposed() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let mut fs = files();
+    fs.push(MemoryFile { name: "api.v2.md".into(), hash: "h9".into(), text: "The second version.\n".into() });
+    let mut ops = remove_conflict_copy();
+    ops.as_array_mut().unwrap().push(json!({ "op": "remove", "file": "api.v2.md", "reason": "old",
+        "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }));
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 1, dropped: 1 });
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert!(d.caps_hit.contains("file omitted: api.v2.md"), "{}", d.caps_hit);
+}
+
+#[tokio::test]
 async fn a_merge_that_names_a_file_the_cap_left_out_is_dropped() {
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
