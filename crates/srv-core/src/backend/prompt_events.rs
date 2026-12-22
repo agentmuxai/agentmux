@@ -61,9 +61,10 @@ pub struct NoticeView {
     pub id: String,
     /// `github` and `aws` are a container agent refused a credential (`sagas::credential_notice`), `memorylimit` an
     /// agent at its memory limit (`server::agent_memory_limit`), `exchangelimit` two agents stopped from messaging each other with nobody
-    /// on this machine to tell (`server::jekt_exchange`): a line with no countdown and no buttons, kept until the person
+    /// on this machine to tell (`server::jekt_exchange`), `signin` an agent whose saved sign-in could not be read at launch
+    /// (`identity::resolver::signin_notice`): a line with no countdown and no buttons, kept until the person
     /// dismisses it, or srv takes it down (the credential works again).
-    #[ts(type = r#""spawn" | "ssh" | "google" | "memory" | "move_in" | "github" | "aws" | "memorylimit" | "exchangelimit""#)]
+    #[ts(type = r#""spawn" | "ssh" | "google" | "memory" | "move_in" | "github" | "aws" | "memorylimit" | "exchangelimit" | "signin""#)]
     pub kind: &'static str,
     pub block_id: String,
     pub agent: String,

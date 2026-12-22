@@ -42,7 +42,12 @@ pub(crate) fn empty_inherited_logins(env: &mut HashMap<String, String>, inherite
     if base_url.is_some_and(|url| !url.trim().is_empty() && !agent_env::is_anthropic_url(&url)) {
         return;
     }
-    for name in ACCOUNT_VARIABLES {
+    empty_unset(env, ACCOUNT_VARIABLES);
+}
+
+/// Sets each of `names` empty that `env` doesn't hold in any spelling.
+pub(crate) fn empty_unset(env: &mut HashMap<String, String>, names: &[&str]) {
+    for name in names {
         if !env.keys().any(|k| k.eq_ignore_ascii_case(name)) {
             env.insert(name.to_string(), String::new());
         }

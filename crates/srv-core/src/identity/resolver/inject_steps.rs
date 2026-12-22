@@ -281,9 +281,14 @@ impl BindingInjector<'_> {
                     binding.provider,
                     e,
                 );
+                // Nor a key of the same name srv inherited: the agent would run on it without a word.
+                crate::backend::spawn_env::endpoint::empty_unset(env_vars, env_keys);
+                let said = format!("AgentMux could not read the saved key of {}, so this agent started without it", account.name);
+                super::super::signin_notice::unreadable(self.broker, &self.instance.block_id, &account.id, said);
                 return;
             }
         };
+        super::super::signin_notice::readable(self.broker, &self.instance.block_id, &account.id);
         // A key placed in an agent's environment is never written into a transcript.
         crate::backend::transcript::withhold::register(&secret);
         let env_key_count = env_keys.len();
@@ -335,12 +340,18 @@ impl BindingInjector<'_> {
             let inherited = std::env::var("ANTHROPIC_BASE_URL").ok();
             crate::backend::spawn_env::endpoint::empty_inherited_logins(env_vars, inherited.as_deref());
         }
+        let mut sealed_shut = false;
         if resolve_provider_alias(&binding.provider) == "codex" {
             // The sign-in is sealed at rest; unseal it for this run (and migrate a
             // plaintext file from before this change). A failure never blocks the
             // spawn: the CLI runs signed out and says so.
             if let Err(e) = crate::identity::signin_seal::materialize(self.identity_store, "codex", &account.id, std::path::Path::new(&dir)) {
                 tracing::warn!(target: "identity", account = %account.id, error = %e, "sign-in: the sealed Codex sign-in could not be materialized");
+                sealed_shut = true;
+                let said = format!("AgentMux could not open the saved sign-in of {}, so this agent started signed out", account.name);
+                super::super::signin_notice::unreadable(self.broker, &self.instance.block_id, &account.id, said);
+            } else {
+                super::super::signin_notice::readable(self.broker, &self.instance.block_id, &account.id);
             }
         }
         if crate::identity::resolver::provider::account_is_optional(&binding.provider) {
@@ -359,7 +370,7 @@ impl BindingInjector<'_> {
             self.instance.identity_id,
             binding.account_id,
         );
-        self.refresh_oauth_status(binding, account, account_store, &dir);
+        self.refresh_oauth_status(binding, account, account_store, &dir, sealed_shut);
         Ok(())
     }
 
@@ -432,7 +443,7 @@ impl BindingInjector<'_> {
     }
 
     /// Refine the account's status from the CLI's token file on disk. Best-effort: failures are logged.
-    fn refresh_oauth_status(&self, binding: &IdentityBinding, account: &IdentityAccount, account_store: &Arc<Store>, dir: &str) {
+    fn refresh_oauth_status(&self, binding: &IdentityBinding, account: &IdentityAccount, account_store: &Arc<Store>, dir: &str, sealed_shut: bool) {
         // Per spec §4.4 — cheap on-disk expiry probe. Reads the
         // CLI's token file inside the bundle dir and refines
         // the IdentityAccount's `status` so the UI can show
@@ -466,6 +477,8 @@ impl BindingInjector<'_> {
         // genuinely-earned needs_reauth (set by some other path)
         // is never touched by this.
         let new_status: Option<&'static str> = match probed {
+            // The probe takes a sealed record for a sign-in; one that would not open is not known to be good.
+            _ if sealed_shut => Some("unknown"),
             Some(p) => Some(p.as_str()),
             None if canonical_provider == "claude"
                 && cfg!(target_os = "macos")

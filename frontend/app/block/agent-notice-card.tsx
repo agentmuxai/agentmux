@@ -116,7 +116,7 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
 
 /** Whether a notice is a sentence that stays until srv clears it or the person dismisses it (a container agent refused a credential, an agent at its memory limit, two agents stopped from messaging each other with nobody to tell), and says so in full. */
 export function isCredentialNotice(kind: NoticeView["kind"]): boolean {
-    return kind === "github" || kind === "aws" || kind === "memorylimit" || kind === "exchangelimit";
+    return kind === "github" || kind === "aws" || kind === "memorylimit" || kind === "exchangelimit" || kind === "signin";
 }
 
 export function AgentNoticeLine(props: { notice: NoticeView } & PaneRequestProps): JSX.Element {
