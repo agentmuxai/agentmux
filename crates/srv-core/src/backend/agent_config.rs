@@ -153,9 +153,8 @@ pub fn build_config_files(
 
     // ----------------------------------------------------------------
     // Write each skill as either a slash command
-    // (.claude/commands/{trigger}.md, default) or an Agent Skills-format
-    // SKILL.md (.claude/skills/{slug}/SKILL.md, skill_type ==
-    // SKILL_TYPE_AGENT_SKILL) for native Claude Code consumption.
+    // (.claude/commands/{trigger}.md) or an Agent Skills-format SKILL.md
+    // (.claude/skills/{slug}/SKILL.md, `is_written_as_skill_md`).
     // ----------------------------------------------------------------
     let slugs = crate::backend::skill_slugs::agent_skill_slugs(skills);
     for (skill, slug) in skills.iter().zip(slugs) {
@@ -716,7 +715,7 @@ fn truncate_utf16_units(s: &str, max_units: usize) -> String {
 /// requires `name` be lowercase/hyphenated and match its parent directory;
 /// callers must pass the same value used to build the `.claude/skills/<slug>/`
 /// path (reagent P1, PR #2322). `description` is validated: the spec requires
-/// a non-empty value (falls back to a placeholder) capped at 1024 **UTF-16
+/// a non-empty value (falls back to the body's first line, then a placeholder) capped at 1024 **UTF-16
 /// code units** — matching the TS mirror's `.slice(0, 1024)` (JS string
 /// indexing is UTF-16-code-unit based), since the UI permits arbitrary-length
 /// free text with no spec-awareness and non-ASCII descriptions previously
@@ -730,7 +729,8 @@ fn truncate_utf16_units(s: &str, max_units: usize) -> String {
 /// for two scalar fields.
 pub fn render_skill_md(slug: &str, description: &str, body: &str) -> String {
     let owned_description;
-    let description = if description.trim().is_empty() {
+    let description = if description.trim().is_empty() { skill_command::first_words(body).unwrap_or_default() } else { description };
+    let description = if description.is_empty() {
         "No description provided."
     } else {
         owned_description = truncate_utf16_units(description, SKILL_DESCRIPTION_MAX_LEN);
@@ -744,8 +744,7 @@ pub fn render_skill_md(slug: &str, description: &str, body: &str) -> String {
 }
 
 /// For each skill, whether `build_config_files` leaves it a file of its own
-/// that Claude Code lists natively: an Agent Skill's `SKILL.md` (slugs are
-/// made unique), or a command with a usable trigger that no later skill's
+/// that Claude Code lists natively: a `SKILL.md` (slugs are made unique), or a command with a usable trigger that no later skill's
 /// command overwrites. Triggers are compared case-insensitively, as a
 /// case-insensitive filesystem would. Trigger uniqueness isn't enforced by
 /// the skill store (Codex on #4131). A non-ASCII trigger never counts as
@@ -771,7 +770,7 @@ fn skills_with_their_own_file(skills: &[AgentSkill]) -> Vec<bool> {
             // A non-ASCII trigger maps to no key: it never owns a file here,
             // and doesn't count as overwriting anyone (it may, harmlessly).
             !s.content.is_empty()
-                && (s.skill_type == SKILL_TYPE_AGENT_SKILL || command_key(s).is_some_and(|k| last_writer.get(&k) == Some(&i)))
+                && (crate::backend::skill_slugs::is_written_as_skill_md(s) || command_key(s).is_some_and(|k| last_writer.get(&k) == Some(&i)))
         })
         .collect()
 }
@@ -1510,15 +1509,15 @@ mod tests {
         }
     }
 
-    /// "/review" is the command `review`, and a trigger that is a sentence is no file: it is left out and the rest is written.
+    /// "/review" is the command `review`, and a trigger that is a sentence is no command: the skill gets a SKILL.md instead.
     #[test]
-    fn a_trigger_with_its_slash_makes_the_command_and_a_sentence_makes_none() {
+    fn a_trigger_with_its_slash_makes_the_command_and_a_sentence_makes_a_skill_md() {
         let skills = vec![make_skill("Review", "/review", "Review it", "Steps"), make_skill("Ask", "When reviewing a PR?", "Ask", "Steps"), make_skill("Go", "go", "Go", "Steps")];
         let files = build_config_files(&HashMap::new(), &skills, "Aria", "agent-1", "aria", "/tmp/aria", "claude");
         let commands: Vec<&str> = files.iter().map(|f| f.filename.as_str()).filter(|f| f.starts_with(".claude/commands/")).collect();
         assert_eq!(commands, [".claude/commands/review.md", ".claude/commands/go.md"]);
-        let index = skills_index_text(&skills, "claude");
-        assert_eq!(index.lines().filter(|l| l.starts_with("- ")).collect::<Vec<_>>(), ["- **Ask** \u{2014} Ask"], "only the one with no command, and no `/` that runs nothing");
+        assert!(files.iter().any(|f| f.filename == ".claude/skills/ask/SKILL.md"));
+        assert_eq!(skills_index_text(&skills, "claude"), "", "each has a file of its own");
         assert!(skills_index_text(&skills, "codex").contains("- **Review** (trigger: /review)"));
     }
 
@@ -1702,13 +1701,13 @@ mod tests {
         }
     }
 
-    /// A skill with no file of its own (no usable trigger) is still indexed
-    /// for Claude: dropping it from the index would hide it entirely.
+    /// A skill with no file of its own (no text) is still indexed for
+    /// Claude: dropping it from the index would hide it entirely.
     #[test]
     fn claude_still_indexes_a_skill_that_has_no_file() {
         let skills = vec![
             make_skill("Deploy", "deploy", "Deploy the app", "Run: deploy all"),
-            make_skill("Notes", "", "Read the notes", "Look in NOTES.md"),
+            make_skill("Notes", "", "Read NOTES.md", ""),
         ];
         let files = build_config_files(&HashMap::new(), &skills, "Aria", "agent-1", "aria", "/tmp/aria", "claude");
         let claude_md = files.iter().find(|f| f.filename == "CLAUDE.md").unwrap();
@@ -2060,7 +2059,7 @@ mod tests {
         // reagent P1 (PR #2322): the Agent Skills spec requires a non-empty
         // description; the UI permits creating a skill with none.
         let content_map = HashMap::new();
-        let skills = vec![make_agent_skill("Deploy Checklist", "", "body")];
+        let skills = vec![make_agent_skill("Deploy Checklist", "", "---")];
         let files = build_config_files(&content_map, &skills, "Aria", "agent-1", "aria", "/tmp/aria", "claude");
         let skill_file = files.iter().find(|f| f.filename.ends_with("SKILL.md")).unwrap();
         assert!(!skill_file.content.contains("description: \"\""), "empty description must not reach the spec-invalid empty string: {}", skill_file.content);

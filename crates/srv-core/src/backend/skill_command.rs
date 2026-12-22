@@ -43,6 +43,12 @@ pub fn to_save(trigger: &str) -> Result<String, String> {
     }
 }
 
+/// What a skill with no description is for, as far as its text says: its first line with words in it, without the marks of a
+/// heading, a list or a quote.
+pub fn first_words(text: &str) -> Option<&str> {
+    text.lines().map(|l| l.trim().trim_start_matches(['#', '-', '*', '>']).trim()).find(|l| l.chars().any(char::is_alphanumeric))
+}
+
 /// Whether `path`, relative to the agent's folder, is a skill's own file. One that can't be written is left out with a warning;
 /// the agent starts without it.
 pub fn is_skill_file(path: &str) -> bool {
