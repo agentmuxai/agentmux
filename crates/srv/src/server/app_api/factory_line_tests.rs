@@ -235,6 +235,79 @@ async fn a_later_open_pull_request_that_is_failing_is_not_hidden_by_an_earlier_o
 }
 
 #[tokio::test]
+async fn a_failed_mark_in_the_store_counts_the_same_in_line_and_the_stage_counts() {
+    use crate::backend::storage::work_factory_gates::NewMark;
+    use crate::server::app_api::kanban_counts::{column_of, counted};
+
+    let state = test_state();
+    // A done task sits at the merged column, the stage the look-check gate waits after.
+    state
+        .work_store
+        .work_queue_enqueue(&WorkItem {
+            id: "marked-task".into(),
+            title: "looked at".into(),
+            payload: "do it".into(),
+            kind: "build".into(),
+            target_agent: String::new(),
+            target_group: String::new(),
+            priority: 0,
+            state: "done".into(),
+            claimed_by: String::new(),
+            target_agent_uid: String::new(),
+            claimed_by_uid: String::new(),
+            claim_expires: None,
+            attempts: 0,
+            max_attempts: 3,
+            created_by: "tess".into(),
+            created_by_uid: String::new(),
+            created_at: 1,
+            updated_at: 1,
+            not_before: None,
+            result: String::new(),
+        })
+        .unwrap();
+    state.work_store.work_card_ensure("marked-task", 1).unwrap();
+    let task = state.work_store.work_board_get("marked-task").unwrap().unwrap();
+    let board_id = task.card.board_id.clone();
+    state
+        .work_store
+        .factory_gate_mark(
+            &NewMark {
+                board: board_id.clone(),
+                gate: "look-check".into(),
+                work_id: "marked-task".into(),
+                state: "failed".into(),
+                by: "tess".into(),
+                note: "a note that stays out of the line".into(),
+                evidence: String::new(),
+                head_key: String::new(),
+                quote_person: String::new(),
+                quote_text: String::new(),
+                quote_at: None,
+            },
+            NOW,
+        )
+        .unwrap();
+
+    // The line reads the recorded failure: in its gates, in failing_gates, tracked, and without the mark's text.
+    let out = line(&state, &Actor::operator(), "").unwrap();
+    let gate = out["gates"].as_array().unwrap().iter().find(|g| g["id"] == "look-check").unwrap();
+    assert_eq!((gate["waiting"].clone(), gate["failing"].clone(), gate["tracked"].clone()), (json!(0), json!(1), json!(true)));
+    assert_eq!(out["failing_gates"], json!(["look-check"]));
+    assert!(!out.to_string().contains("a note that stays out"), "counts only, never a mark's text");
+
+    // The stage counts merge the same marked entries over their computed gates; the two answers cannot disagree.
+    let board = state.work_store.work_board_resolve(Some(&board_id), NOW).unwrap();
+    let c = counted(&state, Some(board.slug.as_str())).unwrap();
+    let placed: Vec<(&BoardTask, &'static str)> = c.tasks.iter().zip(&c.holders).map(|(t, h)| (t, column_of(t, *h))).collect();
+    let marks = state.work_store.factory_gate_marks(Some(&board_id), None).unwrap();
+    let graph = crate::server::app_api::kanban_counts::graph_for_board(&board);
+    let marked = crate::server::app_api::factory_gates::marked_gate_entries(&crate::server::app_api::factory_gates::rules_of(&graph), &marks, &placed, c.now);
+    let entry = marked.iter().find(|m| m["id"] == "look-check").unwrap();
+    assert_eq!((entry["waiting"].clone(), entry["failing"].clone()), (gate["waiting"].clone(), gate["failing"].clone()), "line and stage-counts count the mark alike");
+}
+
+#[tokio::test]
 async fn boards_lists_what_the_caller_sees_and_which_boards_are_factories() {
     let state = test_state();
     let made = crate::server::app_api::factory_setup::create(
