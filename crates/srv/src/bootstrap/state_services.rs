@@ -234,6 +234,12 @@ fn spawn_background_task_sweep(state: &AppState) {
     backend::background_task_sweep::start(Arc::clone(&state.mstore), Arc::clone(&state.broker), Some(Arc::new(containers)));
 }
 
+/// What is finished on a timer: ended background tasks, and a board's delete when its countdown ends.
+fn spawn_sweeps(state: &AppState) {
+    spawn_background_task_sweep(state);
+    crate::server::work_boards::start_delete_timer(state.clone());
+}
+
 /// Starts the services that run beside the server and need the app state.
 /// The panes that watch messages are told as they happen: the Audit when a row is written, the Atlas map when
 /// a message goes between two agents.
@@ -312,11 +318,9 @@ pub fn spawn_state_services(state: &AppState) {
     // srv's own memory and what holds it, logged every five minutes (`backend::mem_census`).
     crate::server::muxspect_memory::spawn_reporter(state.clone());
     spawn_spend_services(state);
-    // A board's delete is carried out when its countdown ends (SPEC_SHARED_KANBAN §9.2).
-    crate::server::work_boards::start_delete_timer(state.clone());
     // A running agent's startup file follows Global Memory (SPEC_MEMORY_DELIVERY_INDEX_NOT_FULL_TEXT_2026_11_17.md §3.1).
     crate::server::startup_refresh::start(state.clone());
-    spawn_background_task_sweep(state);
+    spawn_sweeps(state);
     // Overlap notes (an agent editing a file another agent is also changing
     // is told who): the progress watcher's edits are checked from here on.
     backend::work_facts::overlap_notes::install(
