@@ -208,11 +208,22 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         hostName: () => getHostName(),
         themeScope: () => iframe?.closest("[data-backdrop]") ?? undefined,
         srv: async (method, params) => {
-            const token = await sessionToken();
+            const call = async (token: Promise<string>) =>
+                (await RpcApi.WidgetsCallCommand(TabRpcClient, { token: await token, method, params })).result;
+            const used = sessionToken();
             try {
-                return (await RpcApi.WidgetsCallCommand(TabRpcClient, { token, method, params })).result;
+                return await call(used);
             } catch (e) {
-                throw bridgeErrorOf(e);
+                const error = bridgeErrorOf(e);
+                // srv keeps sessions in memory: after a restart the old one is gone. A new one goes through the same
+                // package check, and the refused call never ran, so it is made once more.
+                if (!error.message.includes("session ended")) throw error;
+                if (session === used) session = null;
+                try {
+                    return await call(sessionToken());
+                } catch (again) {
+                    throw bridgeErrorOf(again);
+                }
             }
         },
         pickFiles: (accept, multiple) => pickFiles(accept, multiple),
