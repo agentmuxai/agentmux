@@ -268,14 +268,17 @@ impl Taker<'_> {
 
     /// Whether this machine wrote a change of `rec`'s entry into the log after `rec` arrived and before the store took it:
     /// that change was made to a value that had never seen `rec`'s, so `rec` is the other side of a conflict, not the
-    /// entry's value. The log alone says it follows on.
+    /// entry's value. The log alone says it follows on. A record of this machine's own that is itself waiting to be
+    /// taken is not one written here: it came back from another machine (a restore from a backup).
     fn written_over_here(&self, rec: &Record) -> Result<bool, String> {
         let h = &rec.header;
         if self.store.vault_entry_of_link(&h.record).map_err(|e| e.to_string())?.is_none() {
             return Ok(false);
         }
         let current = log::current(&self.store.conn().lock().unwrap_or_else(|e| e.into_inner()), &h.collection, &h.record).map_err(|e| e.to_string())?;
-        Ok(current.is_some_and(|c| c.header.version != h.version && c.header.version.machine == self.machine))
+        let Some(current) = current.filter(|c| c.header.version != h.version && c.header.version.machine == self.machine) else { return Ok(false) };
+        let waiting = sync_capture::arrived_pending(self.store, &h.collection)?;
+        Ok(!waiting.iter().any(|a| a.origin == current.header.origin && a.seq == current.header.seq))
     }
 
     /// Takes again the records of `vault` that the log holds and the store did not take (an error, a key not here yet, a kind
