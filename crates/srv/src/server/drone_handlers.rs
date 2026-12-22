@@ -211,6 +211,23 @@ pub(crate) fn upsert_drone(state: &AppState, cmd: DroneDefinition) -> Result<Dro
     upsert_drone_as(state, cmd, crate::backend::jobs::BY_OPERATOR)
 }
 
+/// `upsertdrone` as a client sends it. A drone that was read says when it was last saved (`updated_at`), and the save is
+/// refused when it has been saved since, or deleted: a window that stayed open meanwhile neither overwrites the newer
+/// version nor brings a deleted drone back.
+pub(crate) fn upsert_drone_from_client(state: &AppState, cmd: DroneDefinition, saved_by: &str) -> Result<DroneDefinition, String> {
+    // The drone compared is the one saved over: an agent's change takes the same lock.
+    let _one_at_a_time = super::drone_agent::CHANGING.lock().unwrap_or_else(|e| e.into_inner());
+    if !cmd.id.is_empty() && cmd.updated_at != 0 {
+        match state.id_store.drone_get(&cmd.id) {
+            Ok(Some(stored)) if stored.updated_at != cmd.updated_at => return Err("upsertdrone: drone-changed: it has been saved since it was read".to_string()),
+            Ok(Some(_)) => {}
+            Ok(None) => return Err("upsertdrone: drone-deleted: it is not there any more".to_string()),
+            Err(e) => return Err(format!("upsertdrone: {e}")),
+        }
+    }
+    upsert_drone_as(state, cmd, saved_by)
+}
+
 /// `upsertdrone`: stamps the times, mints an id for a new drone, and echoes the row back. The version is saved
 /// as `saved_by`, which the registered handler takes from the connection (an agent's drone is shown as that
 /// agent's).
@@ -819,7 +836,7 @@ pub fn register_drone_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
     engine.register_typed(COMMAND_UPSERT_DRONE, move |cmd: DroneDefinition, ctx| {
         let s = s.clone();
-        async move { upsert_drone_as(&s, cmd, &recorded_as(&ctx)) }
+        async move { upsert_drone_from_client(&s, cmd, &recorded_as(&ctx)) }
     });
 
     let s = state.clone();
@@ -1058,6 +1075,25 @@ mod tests {
         assert_eq!(got.name, "nightly");
         assert!(list_drones(&state).unwrap().iter().any(|d| d.id == saved.id));
         assert!(get_drone(&state, GetDroneReq { id: "nope".into() }).unwrap().is_none());
+    }
+
+    /// A save says when the drone it was made from was last saved: over a newer save, or a deleted drone, nothing is written.
+    #[tokio::test]
+    async fn a_clients_save_of_a_drone_saved_since_or_deleted_writes_nothing() {
+        let state = crate::server::tests::test_state();
+        let saved = upsert_drone_from_client(&state, drone_named("open in a window"), "operator").unwrap();
+        let older = DroneDefinition { name: "from a stale window".into(), updated_at: saved.updated_at - 1, ..saved.clone() };
+        let err = upsert_drone_from_client(&state, older.clone(), "operator").unwrap_err();
+        assert!(err.contains("drone-changed:"), "{err}");
+        let got = get_drone(&state, GetDroneReq { id: saved.id.clone() }).unwrap().unwrap();
+        assert_eq!(got.name, "open in a window");
+        // Made from the current one, it is saved.
+        upsert_drone_from_client(&state, DroneDefinition { name: "renamed".into(), ..got }, "operator").unwrap();
+
+        delete_drone(&state, DeleteDroneReq { id: saved.id.clone() }).unwrap();
+        let err = upsert_drone_from_client(&state, older, "operator").unwrap_err();
+        assert!(err.contains("drone-deleted:"), "{err}");
+        assert!(list_drones(&state).unwrap().is_empty(), "it did not come back");
     }
 
     /// A `created_at` the caller sends is kept; only a zero one is stamped.
