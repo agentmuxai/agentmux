@@ -707,6 +707,25 @@ fn relaunch_with_env(staged: &Staged, inherited: impl IntoIterator<Item = (std::
         Staged::Package(_) => return Ok(()),
     };
     restart_env(&mut cmd, inherited);
+    // From inside a user service (started with `systemd-run`, or a unit file), the new version would still be in the
+    // service's cgroup, and systemd ends that when this launcher leaves: the next version died with the old one. So
+    // it starts in a scope of its own; if that can't start, it starts as before.
+    #[cfg(target_os = "linux")]
+    if matches!(staged, Staged::Launcher(_)) {
+        if let Some(unit) = std::fs::read_to_string("/proc/self/cgroup").ok().and_then(|t| crate::upgrade_linux::user_service_of(&t)) {
+            use std::os::unix::process::CommandExt;
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let mut scoped = crate::upgrade_linux::in_own_scope(&cmd, now);
+            scoped.process_group(0).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            match scoped.spawn() {
+                Ok(_) => {
+                    crate::log(&format!("upgrade: this AgentMux runs in the service {unit}: the next version starts in a scope of its own"));
+                    return Ok(());
+                }
+                Err(e) => crate::log(&format!("upgrade: no scope of its own for the next version ({e}); starting it in the service {unit}")),
+            }
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
