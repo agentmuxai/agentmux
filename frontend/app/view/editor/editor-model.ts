@@ -70,6 +70,7 @@ import { openRemoteFile } from "./open-from-remote";
 import { revealInFileManagerLabel } from "@/app/util/file-manager-label";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { DiskConflicts } from "./editor-disk-conflict";
+import { saveScratchAs, saveTab, type SaveHost } from "./editor-save";
 import { sha256Hex } from "./editor-hash";
 import { t } from "@/app/i18n/i18n";
 
@@ -990,66 +991,26 @@ export class EditorViewModel {
     }
 
     /** `overwrite`: the file changed on disk and the person chose to keep their edits. */
-    async saveFile(opts?: { overwrite?: boolean }): Promise<void> {
-        if (this.readOnlyAtom()) return;
-        const tab = this.activeTabAtom();
-        if (!tab) return;
-        // Only the text viewer has a buffer: never write an image's tab.
-        if (tab.viewer && tab.viewer !== "text") return;
-        if (!opts?.overwrite && !(await this.diskConflicts.guardSave(tab))) return;
+    saveFile(opts?: { overwrite?: boolean }): Promise<void> {
+        return saveTab(this._saveHost(), opts);
+    }
 
-        // Refuse to save a file that decoded with replacement characters
-        // (likely the wrong encoding) — re-encoding the lossy buffer would
-        // overwrite the original bytes (silent data loss), and is the symmetric
-        // counterpart to the encode-side lossy-write refusal. Recovery is
-        // Reopen-with-Encoding (Phase 3 of SPEC_EDITOR_FILE_ENCODINGS).
-        if (this._decodedWithErrors(tab.id)) {
-            dispatch(this.blockId, {
-                type: "TabContentLoadFailed",
-                tabId: tab.id,
-                error: t("editorModel.saveBlocked"),
-                source: "system",
-            });
-            return;
-        }
-
-        const content = this._contentByTab.get(tab.id) ?? "";
-
-        try {
-            await RpcApi.WriteEditorFileCommand(
-                TabRpcClient,
-                {
-                    path: tab.filePath,
-                    content,
-                    ...this._encodingFor(tab.id),
-                    ...this.on(tab.id),
-                },
-                this.on(tab.id).connection ? { timeout: 180_000 } : undefined
-            );
-            dispatch(this.blockId, {
-                type: "ClearDirty",
-                tabId: tab.id,
-                source: "system",
-            });
-            this.diskConflicts.forget(tab.id); // the disk holds this tab's own content now
-            // Recompute content hash since disk now matches buffer.
-            const hash = await sha256Hex(content);
-            dispatch(this.blockId, {
-                type: "TabContentLoaded",
-                tabId: tab.id,
-                contentHash: hash,
-                readOnly: tab.readOnly,
-                source: "system",
-            });
-        } catch (e: unknown) {
-            const message = e instanceof Error ? e.message : String(e);
-            dispatch(this.blockId, {
-                type: "TabContentLoadFailed",
-                tabId: tab.id,
-                error: t("editorModel.saveFailed", { message }),
-                source: "system",
-            });
-        }
+    private _saveHost(): SaveHost {
+        return {
+            blockId: this.blockId,
+            activeTab: () => this.activeTabAtom(),
+            text: (tabId) => this._contentByTab.get(tabId),
+            on: (tabId) => this.on(tabId),
+            encodingFor: (tabId) => this._encodingFor(tabId),
+            decodedWithErrors: (tabId) => this._decodedWithErrors(tabId),
+            diskConflicts: this.diskConflicts,
+            report: (action, e) => this.reportFileOpError(action, e),
+            showSaved: async (tabId, path) => {
+                await this._loadFileIntoTab(tabId, path, { keepEdits: true });
+                await this.persistMeta({ [META_LEGACY_FILE]: path });
+                this._syncWatch(tabId, canonicalizePath(path));
+            },
+        };
     }
 
     // ── Scratch buffer ──────────────────────────────────────────────────
@@ -1149,43 +1110,8 @@ export class EditorViewModel {
     /** Promote the active scratch tab to a real path (Save As). Answers why it
      *  failed, or null; `report: false` when the caller shows that itself (the
      *  tab's name box) rather than the pane's error line. */
-    async saveFileAs(destPath: string, report = true): Promise<string | null> {
-        const tab = this.activeTabAtom();
-        if (!tab?.isScratch || !tab.scratchId) return null;
-        try {
-            // Flush the live in-memory buffer to the scratch file on disk first.
-            // MoveScratchFileCommand copies from disk, so without this step any
-            // edits typed since the last auto-save would be silently discarded.
-            const liveContent = this._contentByTab.get(tab.id);
-            if (liveContent !== undefined) {
-                await RpcApi.WriteEditorFileCommand(TabRpcClient, {
-                    path: tab.filePath,
-                    content: liveContent,
-                    ...this._encodingFor(tab.id),
-                });
-            }
-            const result = await RpcApi.MoveScratchFileCommand(TabRpcClient, {
-                scratch_id: tab.scratchId,
-                destination_path: destPath,
-            });
-            dispatch(this.blockId, {
-                type: "PromoteScratch",
-                tabId: tab.id,
-                newPath: result.file_path,
-                source: "user",
-            });
-            // Clear the cached buffer so openFile reloads from disk and
-            // computes a fresh contentHash. Without this, the early-return at
-            // openFile:372 (contentLoaded && _contentByTab.has) would skip the
-            // hash update, leaving the slice with a stale hash after PromoteScratch.
-            this._contentByTab.delete(tab.id);
-            await this.openFile(result.file_path);
-            return null;
-        } catch (e: unknown) {
-            const message = errorSentence(e);
-            if (report) dispatch(this.blockId, { type: "TabContentLoadFailed", tabId: tab.id, error: t("editorModel.saveAsFailed", { message }), source: "system" });
-            return message;
-        }
+    saveFileAs(destPath: string, report = true): Promise<string | null> {
+        return saveScratchAs(this._saveHost(), destPath, report);
     }
 
     // ── File tree mutations ─────────────────────────────────────────────
