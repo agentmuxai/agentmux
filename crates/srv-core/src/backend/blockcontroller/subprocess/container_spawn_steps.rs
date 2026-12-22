@@ -278,17 +278,18 @@ impl Turn {
         // including the prompt-file cleanup. The failure paths in `fail_exec` and the closing steps
         // clear `kill_tx` again, so nothing is left dangling.
         let (kill_tx, kill_rx) = tokio::sync::oneshot::channel::<bool>();
-        {
+        let resumed = {
             let mut inner = inner_arc.lock().unwrap();
             inner.kill_tx = Some(kill_tx);
             inner.pass.begin_turn();
             SubprocessController::set_status(&mut inner, STATUS_RUNNING);
-        }
+            inner.session_id.is_some()
+        };
         // turn_active=true on the start publish — the start edge the
         // notification Router needs (same as host_spawn).
         health_monitor.set_active_turn(true);
         // Each turn runs its own exec: the watchdog's runtime counts from here.
-        health_monitor.note_spawned();
+        health_monitor.note_spawned_resuming(resumed);
         // An urgent message still waiting behind the queue the last turn left is timed from this turn's start.
         super::super::yield_to_queue::watch_urgent(&inner_arc, block_id, &health_monitor);
         if let Some(ref b) = broker {

@@ -18,12 +18,13 @@
 pub mod line;
 pub mod scrub;
 pub mod store;
+pub mod turn_cost;
 
 use serde::{Deserialize, Serialize};
 
 pub use store::{day_files, install_for_this_srv, record, DayFile};
 
-use crate::backend::rpc_types::AuditCost;
+use crate::backend::rpc_types::{audit::usd_missing, AuditCost};
 
 /// How long a day's file is kept (days). The transcript still holds the full call, so what goes is only the index.
 pub const KEEP_DAYS: u64 = 30;
@@ -52,6 +53,9 @@ pub struct ActivityRow {
     pub ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<AuditCost>,
+    /// `cost.usd` is by the turn. A row without the mark has the session's total so far there, which is no turn's cost.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turn_usd: bool,
     /// The channel that wrote the row; set by the writer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
@@ -77,6 +81,9 @@ fn rows_of(block_id: &str, zone: &str, records: &[u8], at: Option<u64>, now: u64
         offset = offset.map(|o| o + raw.len() as u64);
         let Ok(text) = std::str::from_utf8(raw) else { continue };
         for parsed in line::parse(text.trim_end()) {
+            let reported = parsed.session_usd.filter(|total| *total > 0.0);
+            let usd = reported.and_then(|total| turn_cost::of_turn(block_id, total));
+            let usd_missing = (reported.is_some() && usd.is_none()).then(|| usd_missing::AFTER_RESUME.to_string());
             rows.push(ActivityRow {
                 ts: now,
                 kind: parsed.kind.to_string(),
@@ -88,7 +95,8 @@ fn rows_of(block_id: &str, zone: &str, records: &[u8], at: Option<u64>, now: u64
                 tool: parsed.tool,
                 outcome: parsed.outcome,
                 ms: parsed.ms,
-                cost: parsed.cost,
+                cost: parsed.cost.map(|c| AuditCost { usd, usd_missing, ..c }),
+                turn_usd: reported.is_some(),
                 channel: None,
             });
         }

@@ -210,6 +210,7 @@ pub mod continuity_relocate;
 pub mod continuity_sections;
 pub mod continuity_segments;
 pub mod audit_activity;
+pub mod session_total;
 pub mod audit_live;
 pub mod audit_query;
 pub mod memory;

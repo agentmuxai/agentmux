@@ -5489,6 +5489,8 @@
     "auditSections.conversationsTip": "Each agent's kept conversations, to open and read",
     "auditSections.typedTip": "What you typed to an agent",
     "auditSections.storageTip": "Where history is kept, how much, and for how long",
+    "auditShared.usdMissing.afterResume": "cost not known for the first turn after a resume",
+    "auditShared.usdMissing.olderRow": "cost not known for turns recorded by an older version",
     "auditShared.kinds.action": "Actions",
     "auditShared.kind.action": "Action",
     "auditShared.kinds.registry": "Registrations",
