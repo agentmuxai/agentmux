@@ -54,6 +54,10 @@ export function useTurnAndLaunch(p: {
         getDocument,
         sendNote: (note: string) => late.commands.sendWithState(note, [], true),
         turnLive: () => workingFromPhase(paneModel.state.turnPhase) && !isStopping(paneModel.state.turnPhase),
+        turnStopped: () => {
+            const phase = paneModel.state.turnPhase;
+            return isStopping(phase) || (phase.kind === "Done" && phase.outcome === "stopped");
+        },
         log,
     });
 

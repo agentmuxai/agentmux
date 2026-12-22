@@ -51,12 +51,15 @@ vi.mock("@/app/store/agent-pane-state-store", () => ({
     fireEvent: vi.fn(),
 }));
 
-import { useAgentQuestions } from "./useAgentQuestions";
+import { createSignal } from "solid-js";
+import { formatDurationShort } from "@/util/format-time";
+import { resetAskedQuestionsForTests, useAgentQuestions } from "./useAgentQuestions";
 
 const BLOCK_ID = "b";
 const TOOL_USE_ID = "tu-1";
 
-function pendingQuestionNode(): ToolNode {
+/** `live`: the live stream parsed the question, so it was asked in this window's session and not read back from history. */
+function pendingQuestionNode(live = false): ToolNode {
     return {
         type: "tool",
         id: "n1",
@@ -65,6 +68,7 @@ function pendingQuestionNode(): ToolNode {
         question: {
             tool_use_id: TOOL_USE_ID,
             questions: [{ question: "Pick one", options: ["a", "b"] }],
+            ...(live ? { live: true } : {}),
         },
     } as unknown as ToolNode;
 }
@@ -75,6 +79,7 @@ function updatedNodeFromDispatch(): ToolNode | undefined {
 }
 
 beforeEach(() => {
+    resetAskedQuestionsForTests();
     hub.agentAnswer.mockReset();
     hub.agentCancel.mockReset();
     hub.dispatched.length = 0;
@@ -86,7 +91,8 @@ afterEach(() => {
 function setup(
     sendMessage: (m: string) => Promise<void>,
     log: (ch: string, msg: string) => void = () => {},
-    turnLive: () => boolean = () => true
+    turnLive: () => boolean = () => true,
+    turn: { live?: boolean; stopped?: () => boolean } = {}
 ) {
     let handleAnswer!: ReturnType<typeof useAgentQuestions>["handleAnswer"];
     let handleCancel!: ReturnType<typeof useAgentQuestions>["handleCancel"];
@@ -96,9 +102,10 @@ function setup(
         dispose = d;
         ({ handleAnswer, handleCancel, mayAutoAnswer } = useAgentQuestions({
             blockId: BLOCK_ID,
-            getDocument: () => [pendingQuestionNode()],
+            getDocument: () => [pendingQuestionNode(turn.live)],
             sendNote: sendMessage,
             turnLive,
+            turnStopped: turn.stopped ?? (() => false),
             log,
         }));
     });
@@ -365,7 +372,9 @@ describe("useAgentQuestions — what goes to the agent when the question itself 
         handleAnswer(timedOut);
         await settle();
 
-        expect(sendNote).toHaveBeenCalledWith("[AgentMux] Nobody answered your question in time, so a default was used: Pick one: a");
+        expect(sendNote).toHaveBeenCalledWith(
+            `[AgentMux] Nobody answered your question in ${formatDurationShort(30_000)}, so a default was used: Pick one: a`
+        );
         dispose();
     });
 
@@ -378,6 +387,67 @@ describe("useAgentQuestions — what goes to the agent when the question itself 
         await settle();
 
         expect(sendNote).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a; Pick two: b; c");
+        dispose();
+    });
+
+    // A one-shot agent (a container agent) ends its turn with the question open: srv never holds it.
+    const noHold = new Error("agent.answer: UNSUPPORTED_CONTROLLER");
+    const ended = () => false;
+
+    it("still sends a default, as a note, for a one-shot agent asked in this session", async () => {
+        hub.agentAnswer.mockRejectedValue(noHold);
+        const sendNote = vi.fn().mockResolvedValue(undefined);
+        const { handleAnswer, mayAutoAnswer, dispose } = setup(sendNote, () => {}, ended, { live: true });
+        expect(mayAutoAnswer(TOOL_USE_ID)).toBe(true);
+
+        handleAnswer(timedOut);
+        await settle();
+
+        expect(sendNote).toHaveBeenCalledWith(
+            `[AgentMux] Nobody answered your question in ${formatDurationShort(30_000)}, so a default was used: Pick one: a`
+        );
+        dispose();
+    });
+
+    it("sends a one-shot agent nothing for a question read back after a relaunch", async () => {
+        hub.agentAnswer.mockRejectedValue(noHold);
+        const sendNote = vi.fn().mockResolvedValue(undefined);
+        const { handleAnswer, mayAutoAnswer, dispose } = setup(sendNote, () => {}, ended);
+        expect(mayAutoAnswer(TOOL_USE_ID)).toBe(false);
+
+        handleAnswer(timedOut);
+        await settle();
+
+        expect(sendNote).not.toHaveBeenCalled();
+        dispose();
+    });
+
+    it("keeps timing a question it saw asked, after the pane mounts again and reads it from history", () => {
+        setup(vi.fn(), () => {}, ended, { live: true }).dispose();
+        const again = setup(vi.fn(), () => {}, ended);
+        expect(again.mayAutoAnswer(TOOL_USE_ID)).toBe(true);
+        again.dispose();
+    });
+
+    it("neither times nor answers a question by default once the person stopped the agent", async () => {
+        hub.agentAnswer.mockRejectedValue(noHold);
+        const sendNote = vi.fn().mockResolvedValue(undefined);
+        const [stopped, setStopped] = createSignal(false);
+        const [live, setLive] = createSignal(true);
+        const { handleAnswer, mayAutoAnswer, dispose } = setup(sendNote, () => {}, live, { live: true, stopped });
+        expect(mayAutoAnswer(TOOL_USE_ID)).toBe(true);
+
+        setStopped(true);
+        setLive(false);
+        expect(mayAutoAnswer(TOOL_USE_ID)).toBe(false);
+        setStopped(false); // a later turn
+        setLive(true);
+        expect(mayAutoAnswer(TOOL_USE_ID)).toBe(false);
+
+        handleAnswer(timedOut);
+        await settle();
+
+        expect(sendNote).not.toHaveBeenCalled();
         dispose();
     });
 

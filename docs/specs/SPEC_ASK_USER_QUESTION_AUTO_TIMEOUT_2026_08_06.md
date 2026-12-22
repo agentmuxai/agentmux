@@ -384,6 +384,6 @@ Originally left open for review; resolved on 2026-08-06 before implementation.
 
 ## Later change: who is answered for, and as what
 
-- The timer runs only while the agent's turn is running and not stopping, so a question left from before a stop or a restart waits for the person.
-- A default the timer filled in is delivered to the question itself. Where srv no longer holds the question, nothing is sent and the question waits.
+- The timer runs while the agent's turn is running, and after it for a question asked in this window's session. A question left from before a stop, a reload or a restart waits for the person.
+- A default the timer filled in is delivered to the question itself. A one-shot agent, whose turn ends with the question open, gets it as a follow-up turn. Where srv no longer holds the question otherwise, nothing is sent and the question waits.
 - Where an answer has to go as a follow-up turn instead, it is AgentMux's own note, never text the person typed, and it says whether the person chose or nobody answered.

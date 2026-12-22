@@ -12,8 +12,10 @@
  * transitions the node and delivers the answer over the persistent
  * controller. Where the question itself can no longer be answered, what the
  * person chose goes as a follow-up turn in AgentMux's own note, never as
- * words the person typed; a default the timer filled in is not sent then, and
- * the question waits for the person (`mayAutoAnswer`).
+ * words the person typed. A default the timer filled in goes that way only to a
+ * one-shot agent, whose turn ends with the question open, for a question asked
+ * in this window's session by an agent nobody stopped; otherwise it is not sent,
+ * and the question waits for the person (`mayAutoAnswer`).
  * `handleCancel` is the same shape for a REAL protocol-level decline (Cancel
  * button / Escape) — see docs/specs/SPEC_AGENT_CONTROL_PROTOCOL_2026_06_15.md.
  *
@@ -28,7 +30,7 @@
  * created in the same relative order as before.
  */
 
-import { createEffect, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, untrack } from "solid-js";
 import { dispatch as dispatchDoc } from "@/app/store/agent-document-store";
 import { endWaitingForYou, isAgentWaitingForYou, startWaitingForYou } from "@/app/notification/waiting-for-you";
 import { reconcileWhenHistoryLoads, syncAwaitingUser } from "./awaiting-user";
@@ -47,8 +49,10 @@ interface UseAgentQuestionsOptions {
     getDocument: () => DocumentNode[];
     /** The follow-up fallback: sends text of AgentMux's own to the agent, never as the person's typed words. */
     sendNote: (note: string) => Promise<void>;
-    /** Whether the agent's turn is running and not stopping: a question is timed only then. */
+    /** Whether the agent's turn is running and not stopping. */
     turnLive: () => boolean;
+    /** Whether the person's stop is in flight, or ended the last turn. */
+    turnStopped: () => boolean;
     log: LogFn;
 }
 
@@ -82,8 +86,19 @@ interface UseAgentQuestionsResult {
     pendingQuestions: () => ToolNode[];
     handleAnswer: (outcome: AnswerOutcome) => void;
     handleCancel: (toolUseId: string) => void;
-    /** Whether the timer may answer this question for the person: the turn that asked is live and its answer can reach it. */
+    /** Whether the timer may answer this question for the person. */
     mayAutoAnswer: (toolUseId: string) => boolean;
+}
+
+/** The delivery error of a one-shot agent: its turn has ended, so srv never holds its question. */
+const ONE_SHOT = "UNSUPPORTED_CONTROLLER";
+
+/** The questions this window saw asked (`true`), or saw the person stop the agent on (`false`), by block and tool use id. It
+ *  outlives a pane's unmount (a tab switch), not a reload or a relaunch. */
+const [asked, setAsked] = createSignal<ReadonlyMap<string, boolean>>(new Map<string, boolean>());
+
+export function resetAskedQuestionsForTests(): void {
+    setAsked(new Map<string, boolean>());
 }
 
 /** The one delivery error after which srv did hold the question when it was answered. */
@@ -93,13 +108,14 @@ const HELD_BUT_NOT_SENT = "control_response send failed";
  *  and none of them may start a line. */
 function answerNote(outcome: AnswerOutcome): string {
     const answers = outcome.answer_text.replace(/[\r\n\u2028\u2029]+/g, "; ");
+    const waited = outcome.autoTimeoutMs != null ? `in ${formatDurationShort(outcome.autoTimeoutMs)}` : "in time";
     const how =
         outcome.autoFilledCount === 0
             ? outcome.answers.some((a) => a.other)
                 ? "The person answered your question"
                 : "The person picked from the options you offered"
             : outcome.autoFilledCount === outcome.answers.length
-              ? "Nobody answered your question in time, so a default was used"
+              ? `Nobody answered your question ${waited}, so a default was used`
               : "The person answered part of your question and a default was used for the rest";
     return `[AgentMux] ${how}: ${answers}`;
 }
@@ -136,7 +152,23 @@ export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuest
 
     // Questions srv said it does not hold (a stop, a restart, a new process): they are no longer timed.
     const [unheld, setUnheld] = createSignal<ReadonlySet<string>>(new Set<string>());
-    const mayAutoAnswer = (toolUseId: string) => opts.turnLive() && !unheld().has(toolUseId);
+    const askedKey = (toolUseId: string) => `${opts.blockId}:${toolUseId}`;
+    createEffect(() => {
+        const stopped = opts.turnStopped();
+        for (const n of pendingQuestions()) {
+            const key = askedKey(n.question!.tool_use_id);
+            const seen = untrack(asked).get(key);
+            if (stopped ? seen !== false : n.question!.live && seen === undefined) {
+                setAsked(new Map(untrack(asked)).set(key, !stopped));
+            }
+        }
+    });
+    // Timed while the turn that asked is live, and after it for a question asked in this session (a one-shot agent's turn
+    // ends with its question open); never once the person stopped the agent, or srv said it does not hold the question.
+    const mayAutoAnswer = (toolUseId: string) => {
+        const seen = asked().get(askedKey(toolUseId));
+        return !unheld().has(toolUseId) && seen !== false && (opts.turnLive() || seen === true);
+    };
 
     // Play the waiting-ambient tone when an AskUserQuestion panel is active
     // (agent blocked waiting for the user to pick an option). Stop it when
@@ -294,9 +326,10 @@ export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuest
             // too, not just the stale-in-memory-record case. See
             // docs/reports/REPORT_WORKING_STATE_REGRESSION_AND_STUCK_QUESTION_PANEL_2026_07_27.md §2.7/§2.8.
             if (SAFE_TO_RETRY_VIA_FOLLOWUP.some((marker) => msg.includes(marker))) {
-                // A default the timer filled in goes nowhere unless srv held the question when it was answered: one left
-                // from before a stop or a restart waits for the person.
-                if (outcome.autoFilledCount > 0 && !msg.includes(HELD_BUT_NOT_SENT)) {
+                // A default the timer filled in follows up only where srv held the question, or for a one-shot agent asked
+                // in this session and not stopped. One left from before a stop or a restart waits for the person.
+                const oneShotHere = msg.includes(ONE_SHOT) && asked().get(askedKey(outcome.tool_use_id)) === true;
+                if (outcome.autoFilledCount > 0 && !msg.includes(HELD_BUT_NOT_SENT) && !oneShotHere) {
                     opts.log("agent", `The question can no longer be answered by default; it waits for you (${msg})`);
                     setUnheld((ids) => new Set(ids).add(outcome.tool_use_id));
                     applyDoc(originals);
