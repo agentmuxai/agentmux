@@ -216,7 +216,9 @@ impl Approver for HostApprover<'_> {
             .oid;
         let notice = gmail_notice(self.action, def, block.clone(), title, message);
         let sending = notice.kind == agent_notice::Kind::GoogleSend;
-        let outcome = agent_notice::announce(self.state, notice, || super::app_api::agent_spawn::requester_here(self.state, &block)).await;
+        // Silence sends nothing, so a send gives the person time to read the draft.
+        let window = if sending { SEND_WAIT } else { agent_notice::COUNTDOWN };
+        let outcome = agent_notice::announce_for(self.state, notice, || super::app_api::agent_spawn::requester_here(self.state, &block), window).await;
         if sending {
             return send_answer(outcome);
         }
@@ -227,6 +229,9 @@ impl Approver for HostApprover<'_> {
         })
     }
 }
+
+/// How long a send question waits for the person's click. The agent's own call waits longer (`agentmux-mcp`).
+const SEND_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// Whether a send goes: only on the person's click. A countdown that ends unanswered is a no, and with no window to
 /// ask in it is refused with the reason.
