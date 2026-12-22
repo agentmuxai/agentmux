@@ -1072,6 +1072,7 @@ impl AcpStdoutReader {
     fn append_line(&self, line: &str, state: &LineState) {
         if state.recovered_error {
             tracing::info!(block_id = %self.block_id_stdout, "[acp] session/load refused; opening a new session");
+            super::super::tell_conversation_gone(&self.block_id_stdout);
         } else if state.replaying {
             // Earlier turns the agent replays while loading: the pane
             // already has them, and their tool-call ids would collide.

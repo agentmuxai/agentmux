@@ -940,6 +940,12 @@ pub fn system_note_into_turn_or_hold(block_id: &str, key: &str, text: &str) -> b
     false
 }
 
+/// The one line a pane gets when the conversation it was to resume turned out not to be there.
+pub(crate) fn tell_conversation_gone(block_id: &str) {
+    let text = "[AgentMux] The conversation this pane was in could not be loaded, so this is a new session. The pane still shows it. Read your history and your Personal Memory before you go on.";
+    system_note_into_turn_or_hold(block_id, "account:conversation", text);
+}
+
 /// Is this forced replace merely a runtime-config change (model / effort /
 /// permission) on a controller that stays persistent — i.e. the one case that
 /// may be deferred to the end of an in-flight turn rather than killing it?

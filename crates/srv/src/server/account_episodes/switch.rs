@@ -230,6 +230,10 @@ fn apply(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, prov
     let label = account_label_in(to, all);
     let mut result = AgentAccountSwitchResult { status: AccountSwitchStatus::Switched, account_id: to.id.clone(), account_label: label.clone(), restarted: 0, failed: Vec::new() };
     let linked = relink(state, def_id, to, provider);
+    if linked.is_ok() {
+        let latest = crate::server::app_api::agent_open::newest_session(&state.mstore, def_id);
+        conversations::remember(state, def_id, provider, left.as_deref(), &to.id, blocks, latest);
+    }
     let signed_out = linked.clone().unwrap_or_default();
     let mut restarted_ok: Vec<&str> = Vec::new();
     let request_id = uuid::Uuid::new_v4().to_string();
