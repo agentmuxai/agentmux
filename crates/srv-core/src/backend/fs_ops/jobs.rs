@@ -562,7 +562,8 @@ struct Job<'a> {
     current: Option<String>,
     failures: Vec<FsOpResult>,
     /// An answer given with "apply to all".
-    sticky: Option<FsOpChoice>,
+    /// The answer given for every conflict, and what it was given about (source and destination a folder or not).
+    sticky: Option<(FsOpChoice, (bool, bool))>,
     /// Why the op stopped by itself, for the final `canceled` event.
     stop_reason: Option<String>,
     last_running: Option<Instant>,
@@ -813,8 +814,12 @@ impl<'a> Job<'a> {
     /// [`Self::ask`] for any two entries, local or on a host, by their display
     /// paths and what they are.
     fn ask_about(&mut self, src: &str, meta: EntrySide, dest: &str, dest_meta: EntrySide) -> Option<FsOpChoice> {
-        if let Some(choice) = self.sticky {
-            return Some(choice);
+        let kinds = (meta.is_dir, dest_meta.is_dir);
+        if let Some((choice, about)) = self.sticky {
+            // Replacing deletes what is there: a yes about one kind of thing is not a yes about another.
+            if choice != FsOpChoice::Replace || about == kinds {
+                return Some(choice);
+            }
         }
         // `waiting` is set before the event goes out, so an answer sent the
         // moment the prompt shows is never refused as "not waiting".
@@ -859,7 +864,7 @@ impl<'a> Job<'a> {
         };
         let (choice, apply_to_all) = answer?;
         if apply_to_all {
-            self.sticky = Some(choice);
+            self.sticky = Some((choice, kinds));
         }
         self.emit_now(FsOpEventState::Running);
         Some(choice)

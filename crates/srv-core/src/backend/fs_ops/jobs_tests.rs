@@ -336,6 +336,28 @@ fn apply_to_all_answers_later_conflicts() {
     assert_eq!(read(&dest.path().join("b.txt")), "new");
 }
 
+/// "Replace" for every conflict was said about a file over a file: a folder in the way is asked about again.
+#[test]
+fn a_replace_kept_for_files_does_not_replace_a_folder() {
+    let (src, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for name in ["a.txt", "b"] {
+        write(&src.path().join(name), "new");
+    }
+    write(&dest.path().join("a.txt"), "old");
+    std::fs::create_dir(dest.path().join("b")).unwrap();
+    write(&dest.path().join("b").join("keep.txt"), "kept");
+    let jobs = jobs();
+    let (op_id, rec) = start(&jobs, req(FsOpKind::Copy, &[&src.path().join("a.txt"), &src.path().join("b")], dest.path()));
+    rec.conflict(1);
+    jobs.resolve(&op_id, FsOpChoice::Replace, true).unwrap();
+    let second = rec.conflict(2).conflict.expect("the folder is asked about");
+    assert!(second.dest_is_dir && !second.source_is_dir);
+    jobs.resolve(&op_id, FsOpChoice::Skip, false).unwrap();
+    rec.final_event();
+    assert_eq!(read(&dest.path().join("b").join("keep.txt")), "kept");
+    assert_eq!(read(&dest.path().join("a.txt")), "new");
+}
+
 #[test]
 fn without_apply_to_all_each_conflict_is_asked() {
     let (src, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
