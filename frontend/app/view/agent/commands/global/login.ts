@@ -23,6 +23,7 @@ import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import { withLoginWindow } from "../../flows/login-window";
 import { notStoredNotice } from "@/app/agent-model/login-store-notice";
 import { logInAndConfirm, resolveProviderCli } from "../../flows/login-and-confirm";
+import { newLoginId } from "../../flows/login-owner";
 import type { SlashCommand, SlashCommandContext, SlashResult } from "../types";
 
 /**
@@ -199,6 +200,7 @@ async function runLogin(ctx: SlashCommandContext): Promise<SlashResult> {
         const agentDefinitionId = ctx.block()?.meta?.["agentId"] as string | undefined;
         const result = await logInAndConfirm({
             provider: prov,
+            loginId: newLoginId(ctx.blockId),
             cliPath,
             authEnv,
             setAuthUrl: ctx.setAuthUrl,

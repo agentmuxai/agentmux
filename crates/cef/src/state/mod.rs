@@ -274,6 +274,14 @@ pub struct AppState {
     /// bug, where the pasted code has nowhere to be delivered.
     pub cli_login_generation: std::sync::atomic::AtomicU64,
 
+    /// The id the running sign-in was asked for under (`run_cli_login`'s
+    /// `loginId`): `cancel_cli_login` ignores a cancel that names another one.
+    pub cli_login_id: Mutex<Option<String>>,
+
+    /// The attempt number a cancel ended last, so an attempt cancelled while its
+    /// CLI was spawning ends that CLI instead of taking the slot.
+    pub cli_login_cancelled: std::sync::atomic::AtomicU64,
+
     /// True while a CLI login child (either transport) is alive. Set by
     /// `run_cli_login`/`run_cli_login_pty` right after spawn, cleared by
     /// their reaper tasks once the child has actually exited — the SAME
@@ -745,6 +753,8 @@ impl Default for AppState {
             cli_login_pty_pid: Mutex::new(None),
             cli_login_stdin: Mutex::new(None),
             cli_login_generation: std::sync::atomic::AtomicU64::new(0),
+            cli_login_id: Mutex::new(None),
+            cli_login_cancelled: std::sync::atomic::AtomicU64::new(0),
             cli_login_active: std::sync::atomic::AtomicBool::new(false),
             cli_login_cred_baseline: Mutex::new(None),
             ipc_port: Mutex::new(0),

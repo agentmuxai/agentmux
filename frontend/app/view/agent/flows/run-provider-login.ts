@@ -82,6 +82,7 @@ import { sleep } from "@/util/util";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { mergeBlockEnv } from "@/app/store/block-meta";
 import { forceProviderLogin, type ForceLoginParams } from "./force-login";
+import { newLoginId } from "./login-owner";
 import { codeDeliveredAt, loginBackend } from "./login-backend";
 import { whyFromStoreProblem, type NotStoredWhy } from "@/app/agent-model/login-store-notice";
 import { ensureAccountDir, persistSeededAccount } from "./register-seeded-account";
@@ -221,7 +222,7 @@ async function completeInAppLogin(
         isCancelled,
     );
     if (!superseded) {
-        await loginBackend().cancel().catch(() => {});
+        await loginBackend().cancel({ loginId: p.loginId }).catch(() => {});
     }
     if (!completed) return inAppFailure(ended, notStored);
     let persisted = await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log);
@@ -579,12 +580,14 @@ function inAppFailure(ended?: boolean, notStored?: NotStoredWhy): ProviderLoginO
 }
 
 /** A container agent's sign-in that gave no link has no terminal of this computer to fall back to: the host's CLI is not the agent's. */
-async function endContainerSignIn(): Promise<ProviderLoginOutcome> {
-    await loginBackend().cancel().catch(() => {});
+async function endContainerSignIn(loginId: string | undefined): Promise<ProviderLoginOutcome> {
+    await loginBackend().cancel({ loginId }).catch(() => {});
     return "inapp-ended";
 }
 
-export async function runProviderLogin(p: RunProviderLoginParams): Promise<ProviderLoginOutcome> {
+export async function runProviderLogin(params: RunProviderLoginParams): Promise<ProviderLoginOutcome> {
+    // Every tier, and every cancel below, is about this one sign-in: a late clean-up must not end a newer one.
+    const p = { ...params, loginId: params.loginId ?? newLoginId() };
     // Mint the account dir ONCE, up front — before ANY tier runs — for
     // EVERY oauth-class provider, not just Claude. Account minting itself
     // (ensureAccountDir / persistSeededAccount) has always been
@@ -624,9 +627,9 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         // cancel, no fallback), as the awaited path does when superseded.
         if (tier1 === "superseded") return "inapp-timeout";
         if (tier1 !== "opened") {
-            if (p.containerBlockId) return endContainerSignIn();
+            if (p.containerBlockId) return endContainerSignIn(p.loginId);
             if (!p.allowTerminalFallback) {
-                await loginBackend().cancel().catch(() => {});
+                await loginBackend().cancel({ loginId: p.loginId }).catch(() => {});
                 return "browser-unavailable";
             }
         }
@@ -646,7 +649,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
     }
 
     if (!p.allowTerminalFallback) {
-        await loginBackend().cancel().catch(() => {});
+        await loginBackend().cancel({ loginId: p.loginId }).catch(() => {});
         return "browser-unavailable";
     }
 
@@ -657,7 +660,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
     // same config dir. cancelCliLogin is idempotent and host-side (safe to
     // call even if nothing is running — see useAgentControllerStatus.ts's
     // and launch-flow.ts's existing best-effort uses of the same call).
-    await loginBackend().cancel().catch(() => {});
+    await loginBackend().cancel({ loginId: p.loginId }).catch(() => {});
     // Whatever the caller displayed for tier 1 (a URL-capture countdown, or
     // nothing if skipTier1) is stale now — tier 3 from here can run for
     // up to 5 more minutes with zero further signal otherwise.
@@ -697,7 +700,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
 
     let terminal: number | undefined;
     try {
-        terminal = await loginBackend().openTerminal(p.cliPath, accountLoginArgs(p.provider.id, p.provider.authLoginCommand, terminalEnv, p.provider.authConfigDirEnvVar), terminalEnv);
+        terminal = await loginBackend().openTerminal(p.cliPath, accountLoginArgs(p.provider.id, p.provider.authLoginCommand, terminalEnv, p.provider.authConfigDirEnvVar), terminalEnv, p.loginId);
     } catch (err: any) {
         p.log("auth", `couldn't open a terminal for login: ${err?.message ?? String(err)}`, "error");
         return "terminal-unavailable";
