@@ -19,6 +19,16 @@ pub(in crate::server) async fn try_cloud_relay(state: &AppState, req: &Injection
     }
 }
 
+/// The answer when no tier took a message: the local refusal, and after it `note`, what this server can't reach. The refusal keeps
+/// its first words, which the callers read ("agent not found").
+pub(super) fn declined(mut resp: crate::backend::reactive::types::InjectionResponse, note: Option<&str>) -> serde_json::Value {
+    if let (Some(error), Some(note)) = (resp.error.as_mut(), note) {
+        error.push_str(". ");
+        error.push_str(note);
+    }
+    serde_json::to_value(&resp).unwrap_or_default()
+}
+
 /// What the cloud relay did with an injection (`cloud_relay_verdict`).
 pub(in crate::server) enum CloudVerdict {
     /// The relay took it: the answer to give (sender echo emitted).
@@ -209,4 +219,23 @@ async fn accepted(
     let peers = state.lan_discovery.get_instances().iter().map(crate::backend::lan::peer_words::describe_peer).collect();
     let body = crate::server::name_resolution::with_did_you_mean(state, &req.target_agent, crate::muxbus::relay_watch::queued_answer(request_id.clone(), target_in_account, peers, delivery_ttl_seconds, now_unix_secs().max(0) as u64)).await;
     flow_notes::queued(state, req, &request_id, body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::declined;
+    use crate::backend::reactive::types::InjectionResponse;
+
+    fn refused(error: Option<&str>) -> InjectionResponse {
+        serde_json::from_value(serde_json::json!({ "success": false, "request_id": "r1", "error": error, "timestamp": 1 })).unwrap()
+    }
+
+    #[test]
+    fn the_answer_says_what_cannot_be_reached_after_the_refusal_and_only_there() {
+        let answer = declined(refused(Some("agent not found: camper")), Some("This is a cloud workspace."));
+        assert_eq!(answer["error"], "agent not found: camper. This is a cloud workspace.");
+        assert_eq!((answer["success"].as_bool(), answer["request_id"].as_str()), (Some(false), Some("r1")));
+        assert_eq!(declined(refused(Some("agent not found: camper")), None)["error"], "agent not found: camper");
+        assert!(declined(refused(None), Some("This is a cloud workspace."))["error"].is_null(), "nothing was refused");
+    }
 }
