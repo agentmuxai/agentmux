@@ -6,7 +6,8 @@
 //!
 //! It is not an agent's container. It has no network, no host mounts besides the folders it is given
 //! (read-only unless one is marked writable), a read-only root, no capabilities, no privilege gain, a
-//! non-root user, and limits on memory, processes and CPU. The
+//! non-root user (with a folder on Linux, one that can write it: see `mounted_user`), and limits on memory,
+//! processes and CPU. The
 //! command is an argv run directly (the image's entrypoint is replaced), never through a shell. The
 //! container is removed when the command ends, and when the caller gives up (a timeout, a stop).
 
@@ -102,6 +103,31 @@ pub fn oneshot_config(spec: &OneShot) -> Config<String> {
     }
 }
 
+/// The user a step with folders runs as, because [`USER`] can't write what the person can, nor read what is private
+/// to them. `own`: this server's user and group. `None` keeps [`USER`]: off Linux, where the runtime maps ownership
+/// itself; for a server run as root; and with remapped users, where no id inside the container is the person.
+fn mounted_user(linux: bool, own: (u32, u32), root_is_the_person: bool, remapped: bool) -> Option<String> {
+    if !linux {
+        None
+    } else if root_is_the_person {
+        // Rootless Docker and Podman, and Docker Desktop: the container's root is the person, here with no capability.
+        Some("0:0".to_string())
+    } else if remapped || own.0 == 0 {
+        None
+    } else {
+        Some(format!("{}:{}", own.0, own.1))
+    }
+}
+
+/// [`oneshot_config`], run as `mounted` when the step is given a folder.
+fn config_as(spec: &OneShot, mounted: Option<String>) -> Config<String> {
+    let mut config = oneshot_config(spec);
+    if let Some(user) = mounted.filter(|_| !spec.mounts.is_empty()) {
+        config.user = Some(user);
+    }
+    config
+}
+
 fn mount_of(m: &OneShotMount) -> Mount {
     Mount { target: Some(m.target.clone()), source: Some(m.source.clone()), typ: Some(MountTypeEnum::BIND), read_only: Some(m.read_only), ..Default::default() }
 }
@@ -139,6 +165,24 @@ async fn remove(docker: &Docker, name: &str) {
 }
 
 impl ContainerManager {
+    /// [`mounted_user`] for this machine and the runtime that will run the step.
+    async fn mounted_user(&self) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        {
+            // A runtime that can't say how it maps users keeps the unprivileged one.
+            let info = self.inner.docker.info().await.ok()?;
+            let has = |option: &str| info.security_options.iter().flatten().any(|o| o.contains(option));
+            let root_is_the_person = has("name=rootless") || info.operating_system.as_deref() == Some("Docker Desktop");
+            // Safety: both only read this process's ids.
+            let own = unsafe { (libc::geteuid(), libc::getegid()) };
+            mounted_user(true, own, root_is_the_person, has("name=userns"))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            mounted_user(false, (0, 0), false, false)
+        }
+    }
+
     /// Run `spec` once and give what it said. The container is removed whatever happens, including
     /// when this future is dropped. A command that exits non-zero is an outcome, not an error.
     pub async fn run_oneshot(&self, spec: &OneShot) -> Result<OneShotOutcome, String> {
@@ -148,8 +192,9 @@ impl ContainerManager {
             spec.image = self.pull_with_fallback(&spec.image, &|_| {}).await.map_err(|e| e.to_string())?;
         }
         let name = format!("agentmux-drone-run-{}", uuid::Uuid::new_v4().simple());
+        let mounted = if spec.mounts.is_empty() { None } else { self.mounted_user().await };
         docker
-            .create_container(Some(CreateContainerOptions { name: name.as_str(), platform: None }), oneshot_config(&spec))
+            .create_container(Some(CreateContainerOptions { name: name.as_str(), platform: None }), config_as(&spec, mounted))
             .await
             .map_err(|e| format!("couldn't create the container: {e}"))?;
         let remove = Remove { docker: docker.clone(), name: name.clone(), done: false };
@@ -228,6 +273,25 @@ mod tests {
         assert!(h.binds.is_none(), "given as mounts, not as a bind string");
         assert_eq!(h.readonly_rootfs, Some(true), "the root stays read-only");
         assert_eq!(h.network_mode.as_deref(), Some("none"), "a folder is no network");
+    }
+
+    #[test]
+    fn a_step_given_a_folder_runs_as_someone_who_can_write_it() {
+        assert_eq!(mounted_user(true, (1000, 1001), false, false).as_deref(), Some("1000:1001"), "the person's own ids");
+        assert_eq!(mounted_user(true, (1000, 1001), true, false).as_deref(), Some("0:0"), "rootless: the container's root is the person");
+        assert_eq!(mounted_user(true, (0, 0), false, false), None, "a server run as root keeps the unprivileged user");
+        assert_eq!(mounted_user(true, (1000, 1001), false, true), None, "remapped users: no id inside is the person");
+        assert_eq!(mounted_user(false, (501, 20), false, false), None, "off Linux the runtime maps ownership");
+    }
+
+    #[test]
+    fn only_a_step_with_a_folder_changes_its_user() {
+        let mut one = spec(&["true"]);
+        assert_eq!(config_as(&one, Some("1000:1000".into())).user.as_deref(), Some(USER));
+        one.mounts = vec![OneShotMount { source: "/work/a".into(), target: "/out".into(), read_only: false }];
+        let config = config_as(&one, Some("1000:1000".into()));
+        assert_eq!(config.user.as_deref(), Some("1000:1000"));
+        assert_eq!(config.host_config.unwrap().cap_drop, Some(vec!["ALL".to_string()]), "the other locks stay");
     }
 
     #[test]
