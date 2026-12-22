@@ -30,7 +30,45 @@ pub fn log_address(url: &str, incognito: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::log_address;
+    use super::{log_address, trim_address, trim_addresses};
+
+    #[test]
+    fn a_record_keeps_the_path_and_no_user_info_query_or_fragment() {
+        for (address, kept) in [
+            ("https://example.com/a/b?code=s3cret", "https://example.com/a/b"),
+            ("https://example.com/a#access_token=s3cret", "https://example.com/a"),
+            ("https://someone:s3cret@example.com:8443/a", "https://example.com:8443/a"),
+            ("https://example.com/", "https://example.com/"),
+            ("https://example.com?code=s3cret", "https://example.com"),
+            ("blob:https://example.com/id?x=s3cret", "blob:https://example.com/id"),
+            ("view-source:https://s3cret@example.com/a", "view-source:https://example.com/a"),
+            ("data:text/html,s3cret", "data:"),
+            ("JavaScript:alert('s3cret')", "javascript:"),
+            ("mailto:someone@example.com?body=s3cret", "mailto:"),
+            ("about:blank", "about:blank"),
+            ("example.com/a?code=s3cret", "example.com/a"),
+            ("", ""),
+        ] {
+            assert_eq!(trim_address(address), kept, "{address}");
+        }
+    }
+
+    #[test]
+    fn addresses_inside_a_sentence_are_cut_the_same_way() {
+        for (text, kept) in [
+            ("off the pane's sites: https://a.example/x?t=s3cret was added", "off the pane's sites: https://a.example/x was added"),
+            ("Click \"https://u:s3cret@a.example/p#s3cret\"", "Click \"https://a.example/p\""),
+            ("evil.test/?token=s3cret is not on this pane's list", "evil.test/ is not on this pane's list"),
+            ("(see https://a.example/p?s3cret).", "(see https://a.example/p)."),
+            ("opened data:text/html,s3cret", "opened data:"),
+            ("page=https://a.example/p?s3cret", "page=https://a.example/p"),
+        ] {
+            assert_eq!(trim_addresses(text), kept, "{text}");
+        }
+        for same in ["ref e3", "Click #submit?", "ls /tmp/file?.txt", "what happened? a/b", "data: loaded", "two  spaces\nand a line"] {
+            assert_eq!(trim_addresses(same), same);
+        }
+    }
 
     #[test]
     fn keeps_scheme_host_and_port_only() {

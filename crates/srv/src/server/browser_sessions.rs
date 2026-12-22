@@ -495,6 +495,27 @@ mod tests {
         assert_eq!(shown_site("no address"), "");
     }
 
+    #[tokio::test]
+    async fn the_audit_does_not_name_an_incognito_panes_site() {
+        let state = crate::server::tests::test_state();
+        let (plain, private) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+        for pane in [&plain, &private] {
+            crate::server::browser_attention::tests::browser_block(&state, pane);
+            let mut meta = crate::backend::obj::MetaMapType::new();
+            meta.insert("url".to_string(), json!("https://hidden-site.example/p"));
+            if pane == &private {
+                meta.insert("browser:identity".to_string(), json!(format!("incognito:{}", uuid::Uuid::new_v4())));
+            }
+            crate::server::http_shell::broadcast_meta_update(&state, pane, &meta).unwrap();
+        }
+        assert_eq!(site_of(&state, &plain), "hidden-site.example");
+        assert_eq!(site_of(&state, &private), "incognito");
+        assert_eq!(step_site(&state, &plain, Some("https://other.example/a")), "other.example");
+        assert_eq!(step_site(&state, &plain, None), "hidden-site.example");
+        assert_eq!(step_site(&state, &private, Some("https://other.example/a")), "incognito");
+        assert_eq!(step_site(&state, &private, None), "incognito");
+    }
+
     #[test]
     fn a_list_row_names_the_driver_and_a_popup_window_its_opener() {
         let meta = crate::backend::obj::MetaMapType::new();

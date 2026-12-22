@@ -655,6 +655,51 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_keeps_no_user_info_query_or_fragment_of_an_address() {
+        let e = note("p", "naki", Kind::Navigate).url("https://u:s3cret@a.example/p?code=s3cret#s3cret").entry(How::Allowed, None);
+        assert_eq!(e.url.as_deref(), Some("https://a.example/p"));
+        // A popup window's address stands in when the call named none.
+        let e = note("p", "naki", Kind::Click)
+            .target("\"https://a.example/t?s3cret\"")
+            .detail("off the pane's sites: https://a.example?s3cret was added")
+            .entry(How::Refused("a.example/?token=s3cret is not on this pane's list".into()), Some("https://a.example/w#s3cret".into()));
+        assert_eq!(e.url.as_deref(), Some("https://a.example/w"));
+        let wire = serde_json::to_string(&e).unwrap();
+        assert!(!wire.contains("s3cret"), "{wire}");
+    }
+
+    #[tokio::test]
+    async fn the_saved_log_of_an_incognito_pane_names_no_site() {
+        let state = crate::server::tests::test_state();
+        let (plain, private) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+        crate::server::browser_attention::tests::browser_block(&state, &plain);
+        crate::server::browser_attention::tests::browser_block(&state, &private);
+        let mut jar = crate::backend::obj::MetaMapType::new();
+        jar.insert("browser:identity".to_string(), json!(format!("incognito:{}", uuid::Uuid::new_v4())));
+        crate::server::http_shell::broadcast_meta_update(&state, &private, &jar).unwrap();
+        for pane in [&plain, &private] {
+            crate::server::browser_owner::record(pane, "naki");
+            note(pane, "naki", Kind::Click)
+                .url("https://hidden-site.example/p")
+                .target("\"Sign out of hidden-site\"")
+                .detail("captured from https://hidden-site.example")
+                .how(How::Refused("hidden-site.example is off the list".into()))
+                .record(&state);
+        }
+        let saved = |pane: &str| state.mstore.must_get::<crate::backend::obj::Block>(pane).unwrap().meta[ACTIONS_META_KEY].to_string();
+        assert!(saved(&plain).contains("hidden-site.example/p"), "{}", saved(&plain));
+        let kept = saved(&private);
+        assert!(!kept.contains("hidden-site"), "{kept}");
+        assert!(kept.contains("\"click\"") && kept.contains("\"refused\""), "{kept}");
+        // The log in memory, which the driving agent reads while the tab is open, keeps the step whole.
+        assert_eq!(entries(&private).1[0].url.as_deref(), Some("https://hidden-site.example/p"));
+        for pane in [&plain, &private] {
+            crate::server::browser_owner::forget(pane);
+            drop_pane(pane);
+        }
+    }
+
+    #[test]
     fn each_pane_has_its_own_log() {
         add("ba-one", entry(1));
         add("ba-two", entry(2));
