@@ -163,3 +163,32 @@ describe("a document srv says is not a file", () => {
         expect(client.getState().kind).toBe("ready");
     });
 });
+
+describe("diagnostics for a Windows file", () => {
+    beforeEach(() => {
+        start.mockReset();
+        send.mockReset();
+        stop.mockReset();
+        hear = null;
+    });
+
+    it("takes diagnostics when the server writes the drive letter small and the colon encoded", async () => {
+        aServer();
+        const client = await aReadyClient();
+        await client.didOpen("C:\\foo\\a.ts", "", "typescript");
+        const seen: unknown[] = [];
+        client.onDiagnostics((params) => seen.push(params));
+        hear?.({
+            server_id: "srv-1",
+            message: {
+                jsonrpc: "2.0",
+                method: "textDocument/publishDiagnostics",
+                params: {
+                    uri: "file:///c%3A/foo/a.ts",
+                    diagnostics: [{ message: "Type error" }],
+                },
+            },
+        });
+        expect(seen).toHaveLength(1);
+    });
+});
