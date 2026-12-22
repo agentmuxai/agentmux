@@ -258,9 +258,13 @@ pub fn take_waiting(request_id: &str) -> Vec<Owed> {
     }
 }
 
-/// The message `request_id` was delivered to its agent: the senders of the held copies it replaced are told `delivered`.
-pub fn resend_landed(request_id: Option<&str>) {
+/// The message `request_id` was delivered to its agent: the held copies it replaced are removed from `store`, and their senders
+/// are told `delivered`.
+pub fn resend_landed(store: &crate::backend::storage::store::Store, request_id: Option<&str>) {
     let Some(id) = request_id.filter(|id| !id.is_empty()) else { return };
+    if let Err(error) = store.jekt_held_drop_replaced(id) {
+        tracing::warn!(%error, "a held copy an urgent resend replaced could not be removed");
+    }
     take_waiting(id).iter().for_each(|o| o.send(State::Delivered));
 }
 

@@ -31,7 +31,7 @@ fn owed(req: &InjectionRequest) -> Option<(String, String)> {
 /// `req` was delivered to its agent: send the sender its `delivered` receipt, when one is owed. Never waits and never fails the
 /// delivery: it is made and sent on its own.
 pub(super) fn delivered(state: &AppState, req: &InjectionRequest) {
-    jekt_receipts::resend_landed(req.request_id.as_deref());
+    jekt_receipts::resend_landed(&state.mstore, req.request_id.as_deref());
     let Some((msg, env)) = owed(req) else { return };
     if let Some(owed) = jekt_receipts::Owed::of(req) {
         crate::backend::jekt_dedup::note(&owed, State::Delivered, None, agentmux_common::time::now_secs()); // a copy of it is now answered from the record
