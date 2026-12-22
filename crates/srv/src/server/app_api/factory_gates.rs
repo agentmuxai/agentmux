@@ -78,9 +78,15 @@ pub(crate) fn rules_of(graph: &Value) -> Vec<GateRule> {
 }
 
 /// The heads of a task's pull requests, which a gate that resets on a new head compares: a change of any of them, or
-/// a new pull request, is a new head.
+/// a new pull request, is a new head. Each is the newest commit anything named (a report, the checks or a review notice),
+/// as the card's own flow reads it. This is what a mark made now is on.
 pub(crate) fn head_key(t: &BoardTask) -> String {
-    let heads: BTreeSet<String> = t.card.prs.iter().filter(|p| !p.head.is_empty()).map(|p| p.head.chars().take(12).collect()).collect();
+    head_key_since(t, None)
+}
+
+/// [`head_key`] as a mark made at `since` is compared with: a commit named after the mark counts too.
+pub(crate) fn head_key_since(t: &BoardTask, since: Option<i64>) -> String {
+    let heads: BTreeSet<String> = t.card.prs.iter().flat_map(|p| p.heads_since(since)).map(|h| h.chars().take(12).collect()).collect();
     heads.into_iter().collect::<Vec<_>>().join(",")
 }
 
@@ -100,7 +106,7 @@ pub(crate) fn marked_gate_entries(rules: &[GateRule], marks: &[GateMark], placed
         let mut shown: Vec<(&GateMark, Effect, &BoardTask)> = Vec::new();
         for &(task, source) in placed {
             let mark = of_gate.get(task.item.id.as_str()).copied();
-            let effect = mark.map(|m| effective(m, rule, &head_key(task)));
+            let effect = mark.map(|m| effective(m, rule, &head_key_since(task, Some(m.at))));
             if source == rule.after {
                 match effect {
                     Some(Effect::Passed) => {}

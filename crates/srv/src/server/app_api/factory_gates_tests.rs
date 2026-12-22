@@ -4,8 +4,8 @@
 use std::sync::Mutex;
 
 use super::*;
-use crate::backend::storage::work_card_prs::{CardPrState, PrReport, PrSource};
-use crate::backend::storage::work_queue::WorkItem;
+use crate::backend::storage::work_card_prs::{CardPrState, FlowFact, FlowNote, PrReport, PrSource};
+use crate::backend::storage::work_queue::{ClaimFilter, WorkItem};
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -250,6 +250,35 @@ fn a_new_head_undoes_a_mark_of_a_gate_that_resets_on_one() {
     set_head(&s, "t1", "bbbbbbbbbbbb2222", 6);
     let task = s.work_board_get("t1").unwrap().unwrap();
     assert_eq!(effective(&m, &rule, &head_key(&task)), Effect::Reset, "a push to the pull request is a new head");
+}
+
+#[test]
+fn a_notice_that_names_a_newer_head_undoes_a_mark_too_and_a_late_one_does_not_bring_it_back() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    let filter = ClaimFilter { agent_id: "pell".into(), ..Default::default() };
+    s.work_claim_one("t1", &filter, NOW, 60_000).unwrap().expect("claimed");
+    set_head(&s, "t1", "aaaaaaaaaaaa1111", 5);
+    mark(&s, "t1", "look-check", "passed", json!({})).unwrap();
+    let rule = rules_of(&super::super::kanban_counts::graph_for_board(&Board::default())).into_iter().find(|r| r.id == "look-check").unwrap();
+    let now_is = |s: &Store| {
+        let task = s.work_board_get("t1").unwrap().unwrap();
+        let m = s.factory_gate_mark_get(&task.card.board_id, "look-check", "t1").unwrap().unwrap();
+        effective(&m, &rule, &head_key_since(&task, Some(m.at)))
+    };
+    let checks = |id: &str, at_ms: i64, head: &str| {
+        let fact = FlowFact::Checks { state: "passing".into(), head: Some(head.into()) };
+        let note = FlowNote { id: id.into(), agent: "pell".into(), repo_id: 42, number: 7, at_ms, fact };
+        assert_eq!(s.work_card_pr_flow_apply(&note, at_ms).unwrap(), 1, "{id}");
+    };
+
+    checks("n1", NOW + 1_000, "aaaaaaa");
+    assert_eq!(now_is(&s), Effect::Passed, "an abbreviation of the same commit");
+    checks("n2", NOW + 2_000, "bbbbbbbbbbbb2222");
+    assert_eq!(now_is(&s), Effect::Reset, "a notice named a newer head than the report");
+    set_head(&s, "t1", "bbbbbbbbbbbb2222", NOW + 3_000);
+    checks("n3", NOW + 4_000, "aaaaaaaaaaaa1111");
+    assert_eq!(now_is(&s), Effect::Reset, "a late notice about the old commit does not bring the mark back");
 }
 
 #[test]
