@@ -122,6 +122,8 @@ impl SubprocessController {
             }
         };
 
+        // The pinned CLI, before the lease: an install can outlast the lease, which nothing renews until the child runs.
+        let cli_command = self.cli_to_start(&config.cli_command);
         // Claim the cross-process session-ownership lease BEFORE `emit_message_accepted` / flipping status
         // to running: a refusal must look like the turn never started at all (#2359).
         let claimed_lease = match self.claim_turn_lease(&config, session_id_hint.as_deref()) {
@@ -154,8 +156,6 @@ impl SubprocessController {
         self.health_monitor.note_spawned();
         self.publish_status();
 
-        // The pinned CLI; `make_cli_cmd` resolves a Windows .cmd wrapper to node <script> (piped stdio through cmd.exe is unreliable).
-        let cli_command = self.cli_to_start(&config.cli_command);
         let mut cmd = crate::backend::pane_env::make_cli_cmd(&cli_command);
         cmd.args(&args);
 
