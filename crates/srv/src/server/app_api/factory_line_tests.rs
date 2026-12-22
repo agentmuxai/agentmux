@@ -240,7 +240,11 @@ async fn a_failed_mark_in_the_store_counts_the_same_in_line_and_the_stage_counts
     use crate::server::app_api::kanban_counts::{column_of, counted};
 
     let state = test_state();
-    // A done task sits at the merged column, the stage the look-check gate waits after.
+    // A done task sits at the merged column, the stage the look-check gate waits after. Enqueue stores a
+    // task open or held whatever its state says, so the task gets there through the real transitions:
+    // claimed by tess, then completed by her, at the real clock (a stale updated_at would fall outside
+    // the finished window the counts read).
+    let now = agentmux_common::time::now_ms();
     state
         .work_store
         .work_queue_enqueue(&WorkItem {
@@ -248,10 +252,10 @@ async fn a_failed_mark_in_the_store_counts_the_same_in_line_and_the_stage_counts
             title: "looked at".into(),
             payload: "do it".into(),
             kind: "build".into(),
-            target_agent: String::new(),
+            target_agent: "tess".into(),
             target_group: String::new(),
             priority: 0,
-            state: "done".into(),
+            state: String::new(),
             claimed_by: String::new(),
             target_agent_uid: String::new(),
             claimed_by_uid: String::new(),
@@ -260,13 +264,17 @@ async fn a_failed_mark_in_the_store_counts_the_same_in_line_and_the_stage_counts
             max_attempts: 3,
             created_by: "tess".into(),
             created_by_uid: String::new(),
-            created_at: 1,
-            updated_at: 1,
+            created_at: now,
+            updated_at: now,
             not_before: None,
             result: String::new(),
         })
         .unwrap();
     state.work_store.work_card_ensure("marked-task", 1).unwrap();
+    let filter = crate::backend::storage::work_queue::ClaimFilter { kind: None, agent_id: "tess".into(), agent_uid: String::new(), groups: vec![] };
+    let claimed = state.work_store.work_queue_claim(&filter, now, 60_000).unwrap().expect("the enqueued task is claimable");
+    assert_eq!(claimed.id, "marked-task");
+    state.work_store.work_queue_complete("marked-task", "tess", "", claimed.attempts, "looked at", now).unwrap().expect("the holder completes it");
     let task = state.work_store.work_board_get("marked-task").unwrap().unwrap();
     let board_id = task.card.board_id.clone();
     state
@@ -285,7 +293,7 @@ async fn a_failed_mark_in_the_store_counts_the_same_in_line_and_the_stage_counts
                 quote_text: String::new(),
                 quote_at: None,
             },
-            NOW,
+            now,
         )
         .unwrap();
 
@@ -297,7 +305,7 @@ async fn a_failed_mark_in_the_store_counts_the_same_in_line_and_the_stage_counts
     assert!(!out.to_string().contains("a note that stays out"), "counts only, never a mark's text");
 
     // The stage counts merge the same marked entries over their computed gates; the two answers cannot disagree.
-    let board = state.work_store.work_board_resolve(Some(&board_id), NOW).unwrap();
+    let board = state.work_store.work_board_resolve(Some(&board_id), now).unwrap();
     let c = counted(&state, Some(board.slug.as_str())).unwrap();
     let placed: Vec<(&BoardTask, &'static str)> = c.tasks.iter().zip(&c.holders).map(|(t, h)| (t, column_of(t, *h))).collect();
     let marks = state.work_store.factory_gate_marks(Some(&board_id), None).unwrap();
