@@ -371,12 +371,26 @@ impl<'a> Scheduler<'a> {
                 self.step(id, forced).await?;
             }
             if self.held.is_empty() {
-                return Ok(());
+                return self.nothing_left_waiting();
             }
             // Nothing else can run, so the edges a loop did not take are final.
             for edge in std::mem::take(&mut self.held) {
                 self.decide(edge, false);
             }
+        }
+    }
+
+    /// A block that a taken edge leads to and that never ran waits on an edge nobody will decide: the run is not done.
+    fn nothing_left_waiting(&self) -> Result<(), String> {
+        let stuck = self
+            .incoming
+            .iter()
+            .filter(|(id, ins)| !self.finished.contains(*id) && ins.iter().any(|e| self.decided.get(e.id.as_str()) == Some(&true)))
+            .map(|(id, _)| *id)
+            .min();
+        match stuck {
+            Some(id) => Err(format!("block {id} never ran: an edge into it was never decided")),
+            None => Ok(()),
         }
     }
 
@@ -728,13 +742,17 @@ impl<'a> Scheduler<'a> {
         // Back-edges first: going round clears the decisions inside the loop, so
         // an edge decided before it would be erased.
         let (back, forward): (Vec<_>, Vec<_>) = edges.into_iter().zip(carry).partition(|(e, _)| self.plan.back_edges.contains(&e.id));
+        let went_round = back.iter().any(|(_, carries)| *carries);
         for (edge, carries) in back {
             if carries {
                 self.go_round(edge);
             }
         }
         for (edge, carries) in forward {
-            self.leave(edge, carries);
+            // A block that sent the run round runs again, so what it did not take this time is not decided yet.
+            if carries || !went_round {
+                self.leave(edge, carries);
+            }
         }
         Ok(())
     }
@@ -761,26 +779,31 @@ impl<'a> Scheduler<'a> {
         None
     }
 
-    /// A back-edge carried the run on: the loop's blocks run again, from its head.
+    /// A back-edge carried the run on: the loop's blocks run again, from its head. Those are its head and what follows
+    /// it inside the cycle, not what ran before the head or beside it: an inner loop's round leaves that decided, as
+    /// nothing runs it again until an outer loop goes round.
     fn go_round(&mut self, back: &'a FlowEdge) {
         let head = back.target.as_str();
         let group = self.plan.cycle_of.get(head).cloned().unwrap_or_default();
-        for id in &group {
-            self.finished.remove(id.as_str());
-            self.failed.remove(id.as_str());
+        let mut again: HashSet<&'a str> = HashSet::from([head]);
+        let mut next = vec![head];
+        while let Some(id) = next.pop() {
+            for edge in self.outgoing.get(id).into_iter().flatten() {
+                let target = edge.target.as_str();
+                if !self.plan.back_edges.contains(&edge.id) && group.contains(target) && again.insert(target) {
+                    next.push(target);
+                }
+            }
         }
-        let inner: Vec<&'a str> = self
-            .incoming
-            .values()
-            .flatten()
-            .filter(|e| group.contains(&e.source) && group.contains(&e.target))
-            .map(|e| e.id.as_str())
-            .collect();
-        for edge in inner {
-            self.decided.remove(edge);
+        for id in &again {
+            self.finished.remove(id);
+            self.failed.remove(id);
+            for edge in self.outgoing.get(id).into_iter().flatten().filter(|e| group.contains(&e.target)) {
+                self.decided.remove(edge.id.as_str());
+            }
         }
         // What the last iteration did not take is decided again by this one.
-        self.held.retain(|e| !group.contains(&e.source));
+        self.held.retain(|e| !again.contains(e.source.as_str()));
         self.enqueue(head, true);
     }
 }
