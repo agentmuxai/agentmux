@@ -173,6 +173,7 @@ pub struct MuxBusDisconnectReq {}
 /// Result of `muxbus.disconnect`: what is left for the caller to do, and to know.
 #[derive(Debug, Default, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "camelCase")]
 pub struct MuxBusDisconnectResp {
     /// The sign-in service's page that ends the browser's session, for the caller to open where the person is. Absent
     /// when there was no sign-in to end.
