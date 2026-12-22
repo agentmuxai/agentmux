@@ -235,7 +235,6 @@ pub fn install(state: AppState) {
             let _ = tokio::task::spawn_blocking(move || switch::clear_move_after_turn(&state, &block_id, started_at_ms)).await;
         }
     });
-    crate::identity::staged_watch::start(sign_in_watch.0.clone());
     crate::identity::sign_in_watch::start(sign_in_watch.0, sign_in_watch.1, sign_in_watch.2, in_use);
     tokio::spawn(async {
         let Some(rt) = RUNTIME.get() else { return };

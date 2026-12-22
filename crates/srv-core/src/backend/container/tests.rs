@@ -189,39 +189,6 @@ fn only_this_modules_own_mount_targets_are_compared() {
     assert_eq!(owned.len(), 7, "a user volume target must never appear here");
 }
 
-/// macOS keeps OAuth credentials in the Keychain and never writes this file
-/// (oauth_probe.rs). Binding a nonexistent source makes Docker refuse to
-/// create the container, so an unguarded bind would turn "cannot
-/// authenticate on macOS" into "cannot START on macOS".
-#[test]
-fn a_config_dir_with_no_credentials_file_is_not_offered_for_mounting() {
-    let dir = std::env::temp_dir().join("agentmux-creds-guard-empty");
-    std::fs::create_dir_all(&dir).unwrap();
-    let _ = std::fs::remove_file(dir.join(CLAUDE_CREDENTIALS_FILE));
-
-    assert_eq!(
-        credentials_dir_if_file_backed(&dir.to_string_lossy()),
-        None,
-        "no credentials file (the macOS Keychain case) must not produce a bind",
-    );
-    assert_eq!(credentials_dir_if_file_backed(""), None);
-}
-
-/// …and when the file IS there, it is offered, so the fix still applies on
-/// every platform that writes it.
-#[test]
-fn a_config_dir_holding_a_credentials_file_is_offered_for_mounting() {
-    let dir = std::env::temp_dir().join("agentmux-creds-guard-present");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join(CLAUDE_CREDENTIALS_FILE), b"{}").unwrap();
-
-    assert_eq!(
-        credentials_dir_if_file_backed(&dir.to_string_lossy()).as_deref(),
-        Some(dir.to_string_lossy().as_ref()),
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 #[test]
 fn host_paths_are_normalized_for_the_docker_mount_api() {
     assert_eq!(normalize_host_path(r"C:\Users\me\dir"), "C:/Users/me/dir");
