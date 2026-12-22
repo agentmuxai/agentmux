@@ -506,6 +506,49 @@ fn an_entry_kept_from_a_vault_closed_to_agents_is_for_the_person_only() {
 }
 
 #[test]
+fn an_entry_that_changes_as_it_is_marked_is_marked_as_it_is_then_and_the_stop_finishes() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    b.add_entry("entry-new", "Made here", &arrival.vault_id);
+    sharing_stop::before_mark::set(|store| {
+        let mut row = store.vault_get("entry-new").unwrap().unwrap();
+        let newer = Parts(BTreeMap::from([("value".to_string(), "newer".to_string())]));
+        row.sealed = seal::seal(&seal::test_key(), "entry-new", &newer).unwrap();
+        store.vault_update(&row).unwrap();
+    });
+
+    assert_eq!(stop(&b, &arrival.vault_id, NOW + 2).unwrap().entries_kept, 1);
+    let kept = b.store.vault_get("entry-new").unwrap().unwrap();
+    assert_eq!(kept.vault_id, "personal");
+    assert!(no_card::holds_back(&b.store, "entry-new"), "person-only");
+    let parts = seal::open(&seal::test_key(), "entry-new", &kept.sealed).unwrap();
+    assert_eq!(parts.0.get("value").map(String::as_str), Some("newer"), "the mark did not undo the change");
+}
+
+#[test]
+fn a_stop_that_ended_half_way_is_finished_by_stopping_again() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    b.add_entry("entry-new", "Made here", &arrival.vault_id);
+    // As an error after the first step leaves it: the collection is forgotten, the Vault still says it is shared.
+    crate::backend::user_sync::forget::forget_collection(&b.store.conn().lock().unwrap(), &collection).unwrap();
+
+    let stopped = stop(&b, &arrival.vault_id, NOW + 2).unwrap();
+    // Nothing says any more which entries another machine has, so all are kept.
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 2));
+    assert!(b.store.vault_info(&arrival.vault_id).unwrap().is_none(), "the Vault is gone here");
+    assert!(list(&b.store.conn().lock().unwrap()).unwrap().is_empty(), "and no longer says it is shared");
+}
+
+#[test]
 fn an_entry_held_only_by_a_computer_since_removed_is_kept() {
     let (_a, b, c, collection, on_b, _) = three_in_work();
     b.add_entry("entry-new", "Made here", &on_b);

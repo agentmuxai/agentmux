@@ -161,24 +161,59 @@ fn personal_opens_more(store: &Store, vault_id: &str) -> Result<bool, ShareError
     Ok(opens_to_more(&agents(from), &agents(to)))
 }
 
+/// How often the mark is tried on an entry that changes between its read and the write of the mark.
+const MARK_TRIES: usize = 5;
+
 /// Puts the entry `id` behind the person's own yes: marked person-only, and every "Always" given for it ends.
 fn hold_for_person(store: &Store, id: &str) -> Result<(), ShareError> {
     let fail = |e: crate::backend::storage::error::StoreError| ShareError::Layer(e.to_string());
-    let Some(mut row) = store.vault_get_any(id).map_err(fail)? else { return Ok(()) };
-    let mut tags = tags_of(&row);
-    if !has_tag(&tags, PERSON_ONLY_TAG) {
-        tags.push(PERSON_ONLY_TAG.to_string());
-        let (was, was_fields) = (row.sealed.clone(), row.fields.clone());
-        row.tags = serde_json::to_string(&tags).map_err(|e| ShareError::Layer(e.to_string()))?;
-        // The mark must be there before the entry moves: an entry changed since it was read stops here.
-        if !store.vault_update_kept(&row, &was, &was_fields, None).map_err(fail)? {
-            return Err(ShareError::Layer("an entry changed while it was being kept: try again".into()));
-        }
+    if !mark_person_only(store, id)? {
+        return Ok(());
     }
     for origin in store.vault_grants().map_err(fail)?.remove(id).unwrap_or_default() {
         store.vault_grant_revoke(id, &origin).map_err(fail)?;
     }
     Ok(())
+}
+
+/// Marks the entry `id` person-only, on the entry as it is when the mark is written: one changed since it was read is read
+/// again. False when there is no such entry. An `Err` leaves it unmarked, and so where it is.
+fn mark_person_only(store: &Store, id: &str) -> Result<bool, ShareError> {
+    let fail = |e: crate::backend::storage::error::StoreError| ShareError::Layer(e.to_string());
+    for _ in 0..MARK_TRIES {
+        let Some(mut row) = store.vault_get_any(id).map_err(fail)? else { return Ok(false) };
+        let mut tags = tags_of(&row);
+        if has_tag(&tags, PERSON_ONLY_TAG) {
+            return Ok(true);
+        }
+        tags.push(PERSON_ONLY_TAG.to_string());
+        let (was, was_fields) = (row.sealed.clone(), row.fields.clone());
+        row.tags = serde_json::to_string(&tags).map_err(|e| ShareError::Layer(e.to_string()))?;
+        #[cfg(test)]
+        before_mark::run(store);
+        if store.vault_update_kept(&row, &was, &was_fields, None).map_err(fail)? {
+            return Ok(true);
+        }
+    }
+    Err(ShareError::Layer("an entry kept changing, so it was left where it is".into()))
+}
+
+/// What a test runs, once, between an entry's read and the write of its mark.
+#[cfg(test)]
+pub(super) mod before_mark {
+    use crate::backend::storage::store::Store;
+
+    thread_local!(static RUN: std::cell::Cell<Option<fn(&Store)>> = const { std::cell::Cell::new(None) });
+
+    pub(crate) fn set(f: fn(&Store)) {
+        RUN.set(Some(f));
+    }
+
+    pub(super) fn run(store: &Store) {
+        if let Some(f) = RUN.take() {
+            f(store);
+        }
+    }
 }
 
 /// Moves `id` out of a Vault that is about to go, into Personal, with a line saying why; for the person only when
