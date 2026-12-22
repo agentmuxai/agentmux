@@ -396,7 +396,7 @@ fn keep_one_default(store: &Store, kind: &str, vault_id: &str, id: &str, fields:
         if other.remove(card::DEFAULT).is_none() {
             continue;
         }
-        let cleared = serde_json::to_string(&other).map_err(|e| e.to_string()).and_then(|json| store.vault_set_fields(&row.id, &json).map_err(|e| e.to_string()));
+        let cleared = serde_json::to_string(&other).map_err(|e| e.to_string()).and_then(|json| store.vault_set_fields_if(&row.id, row.created_at, &row.sealed, &row.fields, &json, now_ms()).map_err(|e| e.to_string()));
         if let Err(e) = cleared {
             failed.push(format!("{}: {e}", row.id));
         }
