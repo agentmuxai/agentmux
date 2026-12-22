@@ -43,6 +43,7 @@ import { attachmentNoun, fileKind } from "./file-kind";
 import { readSession, writeSession } from "../reload-persistence";
 
 const STORED_KEY = "agentmux:attachment-draft:";
+const ASIDE_KEY = "agentmux:attachment-aside:";
 
 /** Fallback limits until the backend reports its own (settings-driven) ones. */
 const DEFAULT_MAX_FILES = 128;
@@ -395,6 +396,18 @@ export class AttachmentDraft {
         this.uploads.clear();
         this.cappedInFlight.clear();
         this.setItems((prev) => prev.filter((i) => i.status !== "processing"));
+    }
+
+    /** Another agent took the pane: set the ready files aside for `from` and bring back any set aside for `to`.
+     *  Uploads still running stop. */
+    handOver(from: string, to: string): void {
+        const away = this.refs();
+        writeSession(`${ASIDE_KEY}${this.blockId}:${from}`, away.length > 0 ? away : undefined);
+        this.removeAll();
+        const key = `${ASIDE_KEY}${this.blockId}:${to}`;
+        const mine = readSession<AttachmentRef[]>(key);
+        writeSession(key, undefined);
+        if (Array.isArray(mine)) void this.restoreRefs(mine);
     }
 
     /** Put a recalled (un-queued) message's attachments back in the tray. */
