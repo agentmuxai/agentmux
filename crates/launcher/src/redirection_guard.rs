@@ -109,7 +109,7 @@ mod win {
         CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetProcessMitigationPolicy, InitializeProcThreadAttributeList,
         OpenProcess, OpenProcessToken, ResumeThread, TerminateProcess, UpdateProcThreadAttribute, CREATE_SUSPENDED,
         CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, PROCESS_CREATE_PROCESS, PROCESS_INFORMATION,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, STARTUPINFOEXW,
+        PROCESS_QUERY_INFORMATION, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, STARTUPINFOEXW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, GetShellWindow, GetWindowThreadProcessId};
 
@@ -183,7 +183,7 @@ mod win {
         if window.is_null() || unsafe { GetWindowThreadProcessId(window, &mut pid) } == 0 || pid == 0 {
             return Err("there is no desktop shell in this session".to_string());
         }
-        let shell = Handle(unsafe { OpenProcess(PROCESS_CREATE_PROCESS | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
+        let shell = Handle(unsafe { OpenProcess(PROCESS_CREATE_PROCESS | PROCESS_QUERY_INFORMATION, 0, pid) });
         if shell.0.is_null() {
             return Err(format!("the desktop shell could not be opened: {}", std::io::Error::last_os_error()));
         }
@@ -191,8 +191,10 @@ mod win {
         if elevated(&token)? || !same_user(&own, &token)? {
             return Err("the desktop shell runs as another user or as administrator".to_string());
         }
-        if guarded(shell.0) != Some(false) {
-            return Err("the desktop shell is guarded too".to_string());
+        match guarded(shell.0) {
+            Some(false) => {}
+            Some(true) => return Err("the desktop shell is guarded too".to_string()),
+            None => return Err(format!("the desktop shell's guard setting could not be read: {}", std::io::Error::last_os_error())),
         }
         Ok(shell)
     }
