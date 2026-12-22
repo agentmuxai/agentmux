@@ -126,6 +126,17 @@ pub(super) fn mark_seen(store: &Store, row: &VaultRow, record: &str, key: &Key, 
     Ok(())
 }
 
+/// Whether `row` was changed here since what was last seen of it, so the change is in no log yet. An entry nothing was
+/// ever seen of is not one.
+pub(super) fn changed_since_seen(store: &Store, row: &VaultRow, key: &Key, profiles: &dyn Profiles) -> Result<bool, String> {
+    let seen = {
+        let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+        seen_of(&conn, &row.id).map_err(|e| e.to_string())?
+    };
+    let Some(seen) = seen else { return Ok(false) };
+    Ok(digest(key, &body_of(store, row, key, profiles)?) != seen.hash)
+}
+
 /// Notes that the store did not take `record` of `vault`, which the log holds: `Taker::retake` takes it again.
 /// `kept` is why the side of a conflict this machine held is kept, if the record won one.
 pub(super) fn retake_mark(store: &Store, vault: &str, record: &str, kept: Option<&str>) -> Result<(), String> {

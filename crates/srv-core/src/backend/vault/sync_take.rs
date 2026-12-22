@@ -446,8 +446,9 @@ impl Taker<'_> {
         // This machine's own larger record is left for the smaller: if what the entry holds here is not what that record
         // says, this machine's value is kept beside it as a version of its own, as for a change made at the same time.
         let adopt_label = Kept::SameTime { machine: self.machine.to_string() }.label();
-        let lost = match (&adopting, &existing) {
-            (Some(_), Some(old)) if lost.is_none() && self.differs(old, &row, body) => Some(adopt_label.as_str()),
+        // So is a change made here that is in no log yet: the record was not made with it in view.
+        let lost = match &existing {
+            Some(old) if lost.is_none() && self.differs(old, &row, body) && (adopting.is_some() || self.unsent(old)?) => Some(adopt_label.as_str()),
             _ => lost,
         };
         let mut kept = Vec::new();
@@ -536,6 +537,11 @@ impl Taker<'_> {
         if moved {
             return Ok(Effect::None);
         }
+        // A change made here that is in no log yet: the delete was made without it, and a removal never beats a later
+        // edit. The next capture writes the entry again.
+        if self.unsent(&row)? {
+            return Ok(Effect::KeptInLog(format!("deleted on {} while it was changed here", h.version.machine)));
+        }
         // A rotation may have started since the tombstone came (a rotation holds a pending value beside the entry, and is not a
         // change to it): the delete does not take the pending value with it, and is kept beside the entry, as a delete that
         // came while the entry was being rotated is.
@@ -551,6 +557,10 @@ impl Taker<'_> {
             Some(why) => Effect::KeptInLog(why.to_string()),
             None => Effect::Deleted { entry: id },
         })
+    }
+
+    fn unsent(&self, row: &VaultRow) -> Result<bool, String> {
+        sync_capture::changed_since_seen(self.store, row, self.key, self.profiles)
     }
 
     /// Whether `old`, the entry as it is stored, differs from `new`, the row `body` makes of it.
@@ -586,10 +596,14 @@ impl Taker<'_> {
         let links = links_of(self.store, &id)?;
         let kept = [version(&id, row.created_at, sealed, state, machine, now_ms)];
         let write = TakeWrite { row: &next, was: Some(&row), primary: links.primary.as_deref(), aliases: &links.aliases, revive: None, kept: &kept };
+        // Asked before the write: a change made here that is in no log yet stays unseen, so the next capture sends it.
+        let unsent = self.unsent(&row)?;
         if !self.store.vault_take_write(&write).map_err(|e| e.to_string())? {
             return Err("the entry was changed here while its record was taken, so nothing was overwritten".to_string());
         }
-        sync_capture::mark_seen(self.store, &next, &h.record, self.key, self.profiles)?;
+        if !unsent {
+            sync_capture::mark_seen(self.store, &next, &h.record, self.key, self.profiles)?;
+        }
         Ok(Effect::Wrote { entry: id })
     }
 }

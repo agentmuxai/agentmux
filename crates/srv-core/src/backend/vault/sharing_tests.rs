@@ -343,6 +343,20 @@ fn what_a_pass_writes_and_a_round_brings_reaches_the_vault_on_the_other_machine_
 }
 
 #[test]
+fn a_vault_not_yet_verified_takes_no_record_until_it_is() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    let mut verified = std::collections::BTreeSet::new();
+    assert_eq!(b.pass_in(NOW + 1, &verified).taken, 0);
+    assert!(b.store.vault_list().unwrap().is_empty());
+    verified.insert(collection.clone());
+    assert_eq!(b.pass_in(NOW + 2, &verified).taken, 1);
+}
+
+#[test]
 fn a_machine_that_shares_nothing_does_nothing_in_a_pass_and_makes_no_table() {
     let a = machine(1);
     a.add_vault(WORK, "Work");
