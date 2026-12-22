@@ -59,17 +59,25 @@ fn restrict(_path: &Path, _mode: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Removes every file in `dir` that is not in `keep`; returns how many. Only files: a folder someone made there is left.
-pub(super) fn remove_unreferenced(dir: &Path, keep: &HashSet<PathBuf>) -> usize {
-    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
-    let mut removed = 0;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if entry.file_type().is_ok_and(|t| t.is_file()) && !keep.contains(&path) && std::fs::remove_file(&path).is_ok() {
-            removed += 1;
-        }
+/// The files in `dir` now.
+pub(super) fn files_in(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())).map(|e| e.path()).collect()
+}
+
+/// Removes every file of `files` that is not in `keep`; returns how many.
+pub(super) fn remove_unlisted(files: &[PathBuf], keep: &HashSet<PathBuf>) -> usize {
+    files.iter().filter(|f| !keep.contains(*f) && std::fs::remove_file(f).is_ok()).count()
+}
+
+/// Where a journal's archive is now. A journal written by another version of AgentMux names a file in that version's data
+/// folder; the archive was carried to this one's, so the file is looked for here. A file anywhere else (a move written before
+/// archives had a folder of their own) is where it was.
+pub(super) fn rebased(file: &Path, dir: &Path) -> PathBuf {
+    match (file.parent().and_then(Path::file_name), file.file_name()) {
+        (Some(folder), Some(name)) if folder == FOLDER => dir.join(name),
+        _ => file.to_path_buf(),
     }
-    removed
 }
 
 #[cfg(test)]
@@ -111,10 +119,22 @@ mod tests {
         std::fs::write(&kept, b"k").unwrap();
         std::fs::write(&stray, b"s").unwrap();
         std::fs::create_dir(dir.join("not-a-file")).unwrap();
+        let listed = files_in(&dir);
+        assert_eq!(listed.len(), 2, "a folder is not a file: {listed:?}");
         let keep: HashSet<PathBuf> = [kept.clone()].into_iter().collect();
-        assert_eq!(remove_unreferenced(&dir, &keep), 1);
+        assert_eq!(remove_unlisted(&listed, &keep), 1);
         assert!(kept.is_file() && !stray.exists() && dir.join("not-a-file").is_dir());
-        // A folder that is not there is nothing to clean.
-        assert_eq!(remove_unreferenced(&data.path().join("missing"), &keep), 0);
+        // A folder that is not there has nothing to clean.
+        assert!(files_in(&data.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn an_archive_of_another_versions_folder_is_looked_for_in_this_ones() {
+        let here = Path::new("/data/versions/0.60.92/data/move-archives");
+        let old = Path::new("/data/versions/0.60.91/data/move-archives/worker-5.abf");
+        assert_eq!(rebased(old, here), here.join("worker-5.abf"));
+        // A file anywhere else is where it was.
+        let exports = Path::new("/home/lead/work/exports/worker-5.abf");
+        assert_eq!(rebased(exports, here), exports);
     }
 }
