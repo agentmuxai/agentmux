@@ -51,16 +51,20 @@ fn error(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({ "error": message.into() }))).into_response()
 }
 
-/// Who the prompt says is asking: the agent whose signature verified, or,
-/// without one, a plain "not a verified agent" (never a name the caller chose).
+/// Who the prompt says is asking: the agent the request proves, by its token (a container agent, which sends no
+/// signature) or by its signature, or, without either, a plain "not a verified agent" (never a name the caller chose).
 /// Its pane comes with it, the one the waiting tone plays for.
-fn asking_agent(state: &AppState, auth: Option<&agentmux_common::api_types::UiAutomationAuth>) -> (String, Option<String>) {
+fn asking_agent(
+    state: &AppState,
+    caller: Option<&crate::server::caller::Caller>,
+    auth: Option<&agentmux_common::api_types::UiAutomationAuth>,
+) -> (String, Option<String>) {
     const UNVERIFIED: &str = "Something on this computer (not a verified agent)";
     match auth {
-        Some(a) => match super::ui_handlers::verified_block_id(state, None, a) {
+        Some(a) => match super::ui_handlers::verified_block_id(state, caller, a) {
             Ok(pane) => (a.agent_id.chars().take(64).collect(), Some(pane)),
             Err(e) => {
-                tracing::warn!(claimed = %a.agent_id, error = %e, "a widget install's signed identity didn't verify");
+                tracing::warn!(claimed = %a.agent_id, error = %e, "a widget install's claimed identity didn't verify");
                 (UNVERIFIED.to_string(), None)
             }
         },
@@ -133,9 +137,10 @@ pub(super) struct InstallBody {
     path: String,
     #[serde(default)]
     replace: bool,
-    /// The asking agent's signed identity, which names it in the prompt.
-    /// Anything holding the auth key can call this route, so a name in the
-    /// body proves nothing; a signature only that agent can make does.
+    /// The asking agent's identity, which names it in the prompt. Anything
+    /// holding the auth key can call this route, so a name in the body proves
+    /// nothing by itself: the request's agent token, or a signature only that
+    /// agent can make, does.
     #[serde(default)]
     auth: Option<agentmux_common::api_types::UiAutomationAuth>,
     /// How long to wait for the user's answer.
@@ -264,6 +269,7 @@ async fn ask_user_to_install(state: &AppState, agent: &str, pane: Option<&str>, 
 /// runs out, with the request left for them to answer later in Settings → Widgets).
 pub(super) async fn handle_widgets_install(
     State(state): State<AppState>,
+    caller: Option<axum::Extension<crate::server::caller::Caller>>,
     grant: Option<axum::Extension<crate::backend::container::credential::ContainerGrant>>,
     Json(body): Json<InstallBody>,
 ) -> Response {
@@ -298,7 +304,7 @@ pub(super) async fn handle_widgets_install(
         }
         _ => {}
     }
-    let (agent, pane) = asking_agent(&state, body.auth.as_ref());
+    let (agent, pane) = asking_agent(&state, caller.as_deref(), body.auth.as_ref());
     if let Some(uid) = pane.as_ref().and_then(|_| crate::backend::reactive::get_global_handler().get_agent(&agent)).and_then(|r| r.uid) {
         return file_install_request(&state, &uid, &agent, &pkg).await;
     }
@@ -325,6 +331,23 @@ mod tests {
             b = b.header(*k, *v);
         }
         b.body(Body::from(body.to_string())).unwrap()
+    }
+
+    // A container agent sends its name and no signature: its token is the proof, so the request names it.
+    #[tokio::test]
+    async fn a_container_agent_is_named_by_its_token_without_a_signature() {
+        let state = crate::server::tests::test_state();
+        let uid = uuid::Uuid::new_v4().to_string();
+        let slug = format!("boxed-{}", uuid::Uuid::new_v4().simple());
+        let mut def = crate::backend::storage::agents::test_agent_def(&uid, &slug, "claude", "agent", 1, "");
+        def.slug = slug.clone();
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        let block = uuid::Uuid::new_v4().to_string();
+        state.reactive_handler.register_agent_full(&slug, &block, None, 1, Some(&slug), Some(&uid), "test.widgets").unwrap();
+        let auth = agentmux_common::api_types::UiAutomationAuth { agent_id: slug.clone(), ts_secs: 0, sig: String::new() };
+        let caller = crate::server::caller::Caller::Agent { uid };
+        assert_eq!(asking_agent(&state, Some(&caller), Some(&auth)), (slug, Some(block)));
+        assert_eq!(asking_agent(&state, None, Some(&auth)).1, None, "without the token, an unsigned name proves nothing");
     }
 
     // §10: an agent's install waits for the user; its auth key can't answer
