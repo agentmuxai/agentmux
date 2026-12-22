@@ -305,3 +305,93 @@ async fn the_change_notice_names_each_nodes_kind() {
     after.graph.nodes.iter_mut().find(|n| n.id == "done").unwrap().data = json!({ "kind": "response", "template": "other" });
     assert!(change_summary(&before, Some(&after), "korp", "opaz").contains("changed: [done (response)]"));
 }
+
+// ── triggers a person turned on, under an agent's saves ─────────────────
+
+/// A drone `opaz` made, on which the person then turned on a nightly schedule.
+async fn with_the_persons_schedule(state: &AppState) -> DroneDefinition {
+    let mut def = crate::backend::storage::agents::test_agent_def("agent-uid-1", "opaz", "claude", "agent", 1, "");
+    def.slug = "opaz".to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let made = call(state, "create", json!({ "name": "Nightly", "graph": plain("ok"), "triggers": [] })).await.unwrap();
+    let mut drone = stored(state, made["drone_id"].as_str().unwrap());
+    let trigger = DroneTrigger {
+        id: "t-nightly".into(),
+        name: "nightly".into(),
+        kind: "cron".into(),
+        cron: "0 2 * * *".into(),
+        tz: "UTC".into(),
+        enabled: true,
+        ..Default::default()
+    };
+    drone.triggers = Some(vec![trigger]);
+    upsert_drone(state, drone).unwrap()
+}
+
+fn posts_outside() -> Value {
+    json!({
+        "nodes": [
+            node("v", json!({ "kind": "variables", "entries": [] })),
+            node("p", json!({ "kind": "api", "method": "POST", "url": "https://example.com/x", "body": "fixed" })),
+            node("done", json!({ "kind": "response", "template": "ok" })),
+        ],
+        "edges": [{ "id": "e1", "source": "v", "target": "p" }, { "id": "e2", "source": "p", "target": "done" }],
+    })
+}
+
+#[tokio::test]
+async fn pausing_in_the_same_update_does_not_skip_the_check_of_a_trigger_that_stays_on() {
+    let state = crate::server::tests::test_state();
+    let drone = with_the_persons_schedule(&state).await;
+    let mut trigger = serde_json::to_value(&drone.triggers()[0]).unwrap();
+    trigger["enabled"] = json!(false);
+    let body = json!({ "drone_id": drone.id, "expected_revision": revision_of(&drone), "graph": posts_outside(), "triggers": [trigger] });
+
+    let err = call(&state, "update", body).await.unwrap_err();
+
+    assert!(err.contains("an enabled trigger can't start this drone"), "{err}");
+    let after = stored(&state, &drone.id);
+    assert_eq!((revision_of(&after), after.triggers()[0].enabled), (revision_of(&drone), true));
+}
+
+#[tokio::test]
+async fn an_agents_save_leaves_a_persons_trigger_the_persons() {
+    let state = crate::server::tests::test_state();
+    let drone = with_the_persons_schedule(&state).await;
+    assert_eq!((drone.triggers()[0].owner.as_str(), drone.triggers()[0].created_by_uid.as_str()), ("", ""));
+
+    call(&state, "update", json!({ "drone_id": drone.id, "expected_revision": revision_of(&drone), "description": "Runs at night" })).await.unwrap();
+
+    let after = stored(&state, &drone.id);
+    assert_eq!((after.triggers()[0].owner.as_str(), after.triggers()[0].created_by_uid.as_str()), ("", ""));
+}
+
+#[tokio::test]
+async fn the_change_notice_names_what_differs_in_the_triggers() {
+    let state = crate::server::tests::test_state();
+    let before = with_the_persons_schedule(&state).await;
+    let mut faster = before.clone();
+    faster.triggers.as_mut().unwrap()[0].cron = "*/5 * * * *".into();
+    let said = change_summary(&before, Some(&faster), "a person", "opaz");
+    assert!(said.contains("triggers added: [], removed: [], changed: [nightly (cron): cron]"), "{said}");
+
+    let mut without = before.clone();
+    without.triggers = Some(Vec::new());
+    without.name = "Daily".into();
+    let said = change_summary(&before, Some(&without), "a person", "opaz");
+    assert!(said.contains("removed: [nightly (cron)]") && said.contains(r#"name: "Nightly" -> "Daily""#), "{said}");
+}
+
+#[tokio::test]
+async fn a_change_applied_after_the_countdown_raises_no_cap() {
+    let state = crate::server::tests::test_state();
+    let drone = with_the_persons_schedule(&state).await;
+    let mut next = drone.clone();
+    next.triggers.as_mut().unwrap()[0].policy.caps = serde_json::from_value(json!({ "day_usd": 9999.0 })).unwrap();
+    let change = crate::server::drone_fire::Change::Update(Box::new(next));
+
+    apply_change(&state, "opaz", &drone, &revision_of(&drone), &change).unwrap();
+
+    let caps = stored(&state, &drone.id).triggers()[0].policy.caps.clone().unwrap();
+    assert!(caps.day_usd.unwrap() < 9999.0, "{caps:?}");
+}
