@@ -138,6 +138,11 @@ fn blocking(task: &BoardTask, rules: &[GateRule], marks: &[GateMark]) -> Option<
     rules.iter().filter(|r| r.after == stage).find_map(|rule| one_gate(task, rule, marks))
 }
 
+/// Whether `task`, at the gate's `after` stage, waits at it: what the `gate_waiting_over` watch times.
+pub(super) fn waits_at(task: &BoardTask, rule: &GateRule, marks: &[GateMark]) -> bool {
+    one_gate(task, rule, marks).is_some()
+}
+
 fn one_gate(task: &BoardTask, rule: &GateRule, marks: &[GateMark]) -> Option<GateBlock> {
     if !rule.needs_marks {
         return computed_blocks(task, &rule.id).then(|| blocked(rule, "waiting"));
