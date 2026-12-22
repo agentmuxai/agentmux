@@ -21,7 +21,7 @@ That is right for the few things only the person may decide, and wasteful for th
    - *Confirm*: the lead has checked the sender against a record srv holds (section 4) and the action is one the lead may release (section 5). The receiving agent may act.
    - *Raise*: the lead passes it to the person, who sees the card as today.
 3. **The confirm is recorded as the lead's**, with its id and time, never as the person's, and shown in the receiving pane's history.
-4. **The receiving agent's own pane** shows "waiting for your leader (name)" instead of the person's card, and the person's card appears only after a Raise. The agent's wait registration (tone, badge, notification) follows the card: it starts at the Raise, not at the arrival.
+4. **The receiving agent's own pane** shows "waiting for your leader (name)" instead of the person's card, and the person's card appears only after a Raise. The window never draws that card on its own: only for a message srv names as passed to the person, which it also does at once for an agent with no lead to ask. A message srv has not named shows no card, and the pane asks srv. An agent's own send is never an incoming message to it. The agent's wait registration (tone, badge, notification) follows the card: it starts at the Raise, not at the arrival.
 
 ## 4. The record a lead confirms from
 

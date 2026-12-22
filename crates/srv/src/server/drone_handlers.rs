@@ -752,8 +752,8 @@ pub(crate) fn resume_drone_wait(cmd: ResumeWaitReq) -> Result<ResumeWaitResp, St
     resume_drone_wait_as(cmd, crate::backend::jobs::BY_OPERATOR)
 }
 
-/// `resumedronewait` with the caller named as the connection says (the log line names it): the key stays what
-/// guards the wait.
+/// `resumedronewait` with the caller named as the connection says (the log line names it): the key is what
+/// guards a Wait block's wait. An Approval's wait is not ended here (`drone_wait::open_for_person`).
 pub(crate) fn resume_drone_wait_as(cmd: ResumeWaitReq, by: &str) -> Result<ResumeWaitResp, String> {
     tracing::info!(by = %by, "resumedronewait: a wait is being ended");
     let payload = cmd.payload.unwrap_or(serde_json::Value::Null);

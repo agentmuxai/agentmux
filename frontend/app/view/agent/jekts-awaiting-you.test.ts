@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DocumentNode, JektMessageNode } from "@/app/agent-model/node-types";
-import { deliveredAt, dismissalKey, jektsAwaitingYou } from "./jekts-awaiting-you";
+import { deliveredAt, dismissalKey, jektsAwaitingYou, unnamedBySrv } from "./jekts-awaiting-you";
 
 let n = 0;
 const jekt = (over: Partial<JektMessageNode> = {}): JektMessageNode => ({
@@ -28,75 +28,74 @@ const user = (): DocumentNode => ({ type: "user_message", id: `u${++n}`, message
 const text = (): DocumentNode => ({ type: "agent_message", id: `a${++n}`, text: "ok" }) as unknown as DocumentNode;
 const none = new Set<string>();
 
+/** srv passed all of these to the person. */
+const named = (...nodes: JektMessageNode[]): Set<string> => new Set(nodes.map(dismissalKey));
+
 describe("jektsAwaitingYou", () => {
-    it("is a sensitive jekt that requires escalation, until the person next speaks", () => {
+    it("is a sensitive jekt that requires escalation and that srv passed to the person, until they next speak", () => {
         const waiting = jekt();
-        expect(jektsAwaitingYou([text(), waiting], none, 0)).toEqual([waiting]);
-        expect(jektsAwaitingYou([text(), waiting, user()], none, 0)).toEqual([]);
+        expect(jektsAwaitingYou([text(), waiting], none, named(waiting))).toEqual([waiting]);
+        expect(jektsAwaitingYou([text(), waiting, user()], none, named(waiting))).toEqual([]);
     });
 
-    it("leaves out a message that is in its leader's hands, and takes it back once srv stops naming it", () => {
+    it("is never one srv has not named: the window does not decide that by itself", () => {
         const waiting = jekt();
-        const held = new Set([dismissalKey(waiting)]);
-        expect(jektsAwaitingYou([text(), waiting], none, 0, held)).toEqual([]);
-        expect(jektsAwaitingYou([text(), waiting], none, 0, new Set(["another"]))).toEqual([waiting]);
-        expect(jektsAwaitingYou([text(), waiting], none, 0, none)).toEqual([waiting]);
+        expect(jektsAwaitingYou([text(), waiting], none)).toEqual([]);
+        expect(jektsAwaitingYou([text(), waiting], none, new Set(["another"]))).toEqual([]);
     });
 
-    it("takes a message srv passed to the person even from before the window opened, but not a replayed history it did not name", () => {
-        const old = jekt({ timestamp: 1_000 });
-        const raised = new Set([dismissalKey(old)]);
-        expect(jektsAwaitingYou([text(), old], none, 5_000)).toEqual([]);
-        expect(jektsAwaitingYou([text(), old], none, 5_000, none, raised)).toEqual([old]);
-        expect(jektsAwaitingYou([text(), old, user()], none, 5_000, none, raised)).toEqual([]);
-        expect(jektsAwaitingYou([text(), old], new Set(raised), 5_000, none, raised)).toEqual([]);
+    it("leaves out a message that is in its leader's hands", () => {
+        const waiting = jekt();
+        expect(jektsAwaitingYou([text(), waiting], none, named(waiting), named(waiting))).toEqual([]);
+    });
+
+    it("takes one from a replayed history when srv names it", () => {
+        const old = jekt({ replayed: true, timestamp: 1_000 });
+        expect(jektsAwaitingYou([text(), old], none, named(old))).toEqual([old]);
+        expect(jektsAwaitingYou([text(), old], named(old), named(old))).toEqual([]);
     });
 
     it("keeps waiting through a turn the pane wrote itself, and ends on a Swarm broadcast copy", () => {
         const waiting = jekt();
         const turn = (over: object): DocumentNode => ({ ...user(), ...over }) as DocumentNode;
         const supervisor = turn({ supervisor: { mode: "steady", n: 1, of: 3 } });
-        expect(jektsAwaitingYou([waiting, supervisor], none, 0)).toEqual([waiting]);
-        expect(jektsAwaitingYou([waiting, turn({ isStartup: true })], none, 0)).toEqual([waiting]);
-        expect(jektsAwaitingYou([waiting, turn({ system: true })], none, 0)).toEqual([waiting]);
-        expect(jektsAwaitingYou([waiting, turn({ broadcast: { recipients: 3 } })], none, 0)).toEqual([]);
+        expect(jektsAwaitingYou([waiting, supervisor], none, named(waiting))).toEqual([waiting]);
+        expect(jektsAwaitingYou([waiting, turn({ isStartup: true })], none, named(waiting))).toEqual([waiting]);
+        expect(jektsAwaitingYou([waiting, turn({ system: true })], none, named(waiting))).toEqual([waiting]);
+        expect(jektsAwaitingYou([waiting, turn({ broadcast: { recipients: 3 } })], none, named(waiting))).toEqual([]);
     });
 
     it("is not one that only informs: sensitive from a proven sender, or a lower tier", () => {
-        expect(jektsAwaitingYou([jekt({ escalate: "none" })], none, 0)).toEqual([]);
-        expect(jektsAwaitingYou([jekt({ escalate: undefined })], none, 0)).toEqual([]);
-        expect(jektsAwaitingYou([jekt({ tier: "coord" })], none, 0)).toEqual([]);
-    });
-
-    it("is not one read back from stored history, whatever time it carries", () => {
-        expect(jektsAwaitingYou([jekt({ replayed: true, timestamp: Date.now() + 5_000 })], none, 0)).toEqual([]);
+        for (const informs of [jekt({ escalate: "none" }), jekt({ escalate: undefined }), jekt({ tier: "coord" })]) {
+            expect(jektsAwaitingYou([informs], none, named(informs))).toEqual([]);
+        }
     });
 
     it("is not the agent's own outgoing echo", () => {
-        expect(jektsAwaitingYou([jekt({ direction: "outgoing" })], none, 0)).toEqual([]);
+        const echo = jekt({ direction: "outgoing" });
+        expect(jektsAwaitingYou([echo], none, named(echo))).toEqual([]);
+        expect(unnamedBySrv([echo], none, none)).toEqual([]);
     });
 
     it("lists the ones after the person's last message, oldest first", () => {
         const [old, a, b] = [jekt(), jekt(), jekt()];
-        expect(jektsAwaitingYou([old, user(), a, text(), b], none, 0)).toEqual([a, b]);
-    });
-
-    it("leaves out a jekt delivered before this window started: history is not a wait", () => {
-        const old = jekt({ timestamp: 5_000 });
-        const fresh = jekt({ timestamp: 20_000 });
-        expect(jektsAwaitingYou([old, fresh], none, 10_000)).toEqual([fresh]);
+        expect(jektsAwaitingYou([old, user(), a, text(), b], none, named(old, a, b))).toEqual([a, b]);
     });
 
     it("dates a held jekt by when it was delivered, not when it was sent", () => {
-        const held = jekt({ timestamp: 5_000, heldForSecs: 10 });
-        expect(deliveredAt(held)).toBe(15_000);
-        expect(jektsAwaitingYou([held], none, 10_000)).toEqual([held]);
+        expect(deliveredAt(jekt({ timestamp: 5_000, heldForSecs: 10 }))).toBe(15_000);
     });
 
     it("leaves out what the person dismissed, by the sender's message id", () => {
         const a = jekt({ msgId: "keep" });
         const b = jekt({ msgId: "gone" });
-        expect(jektsAwaitingYou([a, b], new Set(["gone"]), 0)).toEqual([a]);
+        expect(jektsAwaitingYou([a, b], new Set(["gone"]), named(a, b))).toEqual([a]);
         expect(dismissalKey(jekt({ msgId: "", id: "node-7" }))).toBe("node-7");
+    });
+
+    it("asks srv about a live one it has not named, and about nothing it has, or that is history", () => {
+        const [mine, led, raised, old] = [jekt(), jekt(), jekt(), jekt({ replayed: true })];
+        expect(unnamedBySrv([mine, led, raised, old], named(raised), named(led))).toEqual([dismissalKey(mine)]);
+        expect(unnamedBySrv([mine, user()], none, none)).toEqual([]);
     });
 });
