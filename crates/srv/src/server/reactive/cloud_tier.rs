@@ -138,24 +138,27 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
             let signing = (carried.is_some(), unsigned_reason);
             CloudVerdict::Accepted(accepted(state, req, source, priority, injection_id, target_in_account, signing, &msg_id, delivery_ttl_seconds).await)
         }
+        other => not_queued(other, &req.target_agent, carried.is_some(), unsigned_reason),
+    }
+}
+
+/// The verdict for a relay answer that queued nothing, logged.
+fn not_queued(outcome: crate::muxbus::relay::RelayOutcome, target: &str, signed: bool, unsigned_reason: &str) -> CloudVerdict {
+    match outcome {
         crate::muxbus::relay::RelayOutcome::Limited(plain) => {
-            tracing::warn!(target = %req.target_agent, "cloud relay refused for a limit");
+            tracing::warn!(target = %target, "cloud relay refused for a limit");
             CloudVerdict::Limited(plain)
         }
         crate::muxbus::relay::RelayOutcome::KeyUsed => {
-            tracing::info!(target = %req.target_agent, "cloud relay: it already holds a message under this id");
+            tracing::info!(target = %target, "cloud relay: it already holds a message under this id");
             CloudVerdict::KeyUsed
         }
         crate::muxbus::relay::RelayOutcome::Failed(e) => {
-            tracing::warn!(
-                target = %req.target_agent,
-                error = %e,
-                signed = carried.is_some(),
-                unsigned_reason,
-                "cloud relay failed"
-            );
+            tracing::warn!(target = %target, error = %e, signed, unsigned_reason, "cloud relay failed");
             CloudVerdict::Skipped
         }
+        // Its caller takes this one itself.
+        crate::muxbus::relay::RelayOutcome::Queued { .. } => CloudVerdict::Skipped,
     }
 }
 
