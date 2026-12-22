@@ -33,8 +33,8 @@ enum Step {
     CarryOn(&'static str),
 }
 
-/// `args` are the launcher's own, the program first.
-fn decide(guarded: bool, marked: bool, args: &[String], release: bool) -> Step {
+/// `args` are the launcher's own, the program first. `packaged`: this is the Store package.
+fn decide(guarded: bool, marked: bool, args: &[String], release: bool, packaged: bool) -> Step {
     if !guarded {
         return Step::Nothing;
     }
@@ -44,6 +44,9 @@ fn decide(guarded: bool, marked: bool, args: &[String], release: bool) -> Step {
     if !release {
         return Step::CarryOn("a debug build is not started again");
     }
+    if packaged {
+        return Step::CarryOn("it is the Store package, whose identity a copy started this way would not have");
+    }
     if args.get(1).map(String::as_str) == Some("--diag") {
         return Step::CarryOn("--diag prints here and leaves");
     }
@@ -51,10 +54,12 @@ fn decide(guarded: bool, marked: bool, args: &[String], release: bool) -> Step {
 }
 
 /// An environment block for `CreateProcessW` with `CREATE_UNICODE_ENVIRONMENT`: each `name=value` ended by a zero,
-/// and one more at the end.
+/// and one more at the end, sorted by name without regard to case as `CreateProcessW` documents it.
 #[cfg(windows)]
 fn environment_block(vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
+    let mut vars: Vec<_> = vars.collect();
+    vars.sort_by_cached_key(|(name, _)| name.to_string_lossy().to_uppercase());
     let mut block = Vec::new();
     for (name, value) in vars {
         block.extend(name.encode_wide());
@@ -73,7 +78,7 @@ pub(crate) fn relaunch_if_guarded(args: &[String]) -> bool {
     let marked = std::env::var_os(MARK_ENV).is_some();
     // Never passed on: an agent's own AgentMux must be free to do this for itself.
     std::env::remove_var(MARK_ENV);
-    match decide(win::own_guarded(), marked, args, !cfg!(debug_assertions)) {
+    match decide(win::own_guarded(), marked, args, !cfg!(debug_assertions), crate::autostart::packaged::is_packaged()) {
         Step::Nothing => false,
         Step::CarryOn(why) => {
             crate::log(&format!("redirection guard is on for this launcher, so junctions will fail for its agents: {why}"));
@@ -280,20 +285,22 @@ mod tests {
 
     #[test]
     fn only_a_guarded_release_launcher_is_started_again_and_only_once() {
-        assert_eq!(decide(false, false, &args(&[]), true), Step::Nothing);
-        assert_eq!(decide(false, true, &args(&[]), true), Step::Nothing, "the copy itself, unguarded");
-        assert_eq!(decide(true, false, &args(&[]), true), Step::Relaunch);
-        assert_eq!(decide(true, false, &args(&["--background"]), true), Step::Relaunch);
-        assert!(matches!(decide(true, true, &args(&[]), true), Step::CarryOn(_)), "no loop");
-        assert!(matches!(decide(true, false, &args(&[]), false), Step::CarryOn(_)), "task dev waits on its process");
-        assert!(matches!(decide(true, false, &args(&["--diag", "sagas"]), true), Step::CarryOn(_)));
+        assert_eq!(decide(false, false, &args(&[]), true, false), Step::Nothing);
+        assert_eq!(decide(false, true, &args(&[]), true, false), Step::Nothing, "the copy itself, unguarded");
+        assert_eq!(decide(false, false, &args(&[]), true, true), Step::Nothing);
+        assert_eq!(decide(true, false, &args(&[]), true, false), Step::Relaunch);
+        assert_eq!(decide(true, false, &args(&["--background"]), true, false), Step::Relaunch);
+        assert!(matches!(decide(true, true, &args(&[]), true, false), Step::CarryOn(_)), "no loop");
+        assert!(matches!(decide(true, false, &args(&[]), false, false), Step::CarryOn(_)), "task dev waits on its process");
+        assert!(matches!(decide(true, false, &args(&[]), true, true), Step::CarryOn(_)), "the Store package keeps its identity");
+        assert!(matches!(decide(true, false, &args(&["--diag", "sagas"]), true, false), Step::CarryOn(_)));
     }
 
     #[cfg(windows)]
     #[test]
-    fn the_environment_block_is_each_pair_ended_by_a_zero_and_one_more() {
-        let block = environment_block([("A".into(), "1".into()), ("B C".into(), "x=y".into())].into_iter());
-        assert_eq!(String::from_utf16(&block).unwrap(), "A=1\0B C=x=y\0\0");
+    fn the_environment_block_is_each_pair_ended_by_a_zero_and_one_more_sorted_by_name() {
+        let block = environment_block([("b C".into(), "x=y".into()), ("A".into(), "1".into())].into_iter());
+        assert_eq!(String::from_utf16(&block).unwrap(), "A=1\0b C=x=y\0\0");
         assert_eq!(environment_block(std::iter::empty()), [0]);
     }
 }
