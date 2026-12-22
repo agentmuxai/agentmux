@@ -266,9 +266,26 @@ describe("removing a window that holds unsaved Editor text", () => {
     it("asks for a floating pane the same way, and closes it its own way on yes", async () => {
         h.windowRecord = async () => ({ meta: { "window:unsavedfiles": 1 } });
         const close = async (label: string) => void h.calls.push(`closeByLabel:${label}`);
-        await requestRemoveWindow({ windowId: "winF", label: "floating-1" }, undefined, undefined, ask, { name: "Pane 1", close });
+        await requestRemoveWindow({ windowId: "winF", label: "floating-1" }, undefined, undefined, ask, { name: "Pane 1", close, pane: true });
+        expect(h.modals[0].props.confirmLabel).toBe("Remove pane");
         await h.modals[0].props.onConfirm();
         expect(h.calls).toEqual(["agents:winF", "discard:winF", "closeByLabel:floating-1"]);
+    });
+
+    it("calls a floating pane a pane when the question is about its agent too", async () => {
+        h.agents = [agent("Korp", true)];
+        const floating = () => requestRemoveWindow({ windowId: "winF", label: "floating-1" }, undefined, undefined, ask, { pane: true });
+        h.settings = { "agents:always_available": true };
+        await floating();
+        h.settings = { "agents:always_available": false };
+        await floating();
+        for (const m of h.modals) {
+            expect(m.props.title).toBe("Korp is working. Remove this pane from Default Workspace?");
+            expect(m.props.confirmLabel).toBe("Remove pane");
+            expect(m.props.description).not.toContain("window");
+        }
+        expect(h.modals[0].props.description).toContain("keeps running");
+        expect(h.modals[1].props.description).toContain("This stops 1 agent");
     });
 
     it("does not read the record of this window: its own Editors are asked", async () => {

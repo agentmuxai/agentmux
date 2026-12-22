@@ -54,7 +54,7 @@ export function useInstancePanelDeletes(p: PanelDeletes) {
             () => p.hideFloating(label, true),
             () => p.hideFloating(label, false),
             setRemoveQuestion,
-            { name: p.floatingNameOf(entry), close: closeIt },
+            { name: p.floatingNameOf(entry), close: closeIt, pane: true },
         );
     };
     return { removeQuestion, clearRemoveQuestion: () => void setRemoveQuestion(null), removeOpen, removeClosed, removeFloating };
