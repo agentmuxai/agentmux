@@ -853,7 +853,16 @@ fn a_machine_back_after_the_horizon_lists_what_the_others_no_longer_have_and_sen
     assert!(matches!(r.ended, Ended::Synced), "{r:?}");
     assert_eq!(r.pushed, 0, "{r:?}");
     assert_eq!(waiting(&b, &on_b), (vec!["changed while away".to_string()], Some("review".to_string())), "what b added itself is not asked about");
-    assert_eq!(round(&a, &b, &collection).pulled, 0, "nothing is given while the answer is waited for");
+    let asked = round(&a, &b, &collection);
+    assert_eq!(asked.pulled, 0, "nothing is given while the answer is waited for");
+    assert_eq!((asked.peer_asks, asked.behind), (true, 0), "a is told why, and does not count itself behind: {asked:?}");
+    let now = agentmux_common::time::now_ms();
+    status::note(&collection, &b.id, now, &asked.ended, asked.behind);
+    status::asking(&collection, &b.id);
+    let line = vaults::list_for(&a.store, Some(&a.id)).unwrap().into_iter().find(|v| v.id == WORK).unwrap().sharing.unwrap().sync.unwrap();
+    assert_eq!(line.state, "peer_review");
+    assert!(line.machine.is_some_and(|name| !name.is_empty()), "and the other one is named");
+    status::forget(&collection);
     a.pass(NOW + 5);
     assert!(a.store.vault_list().unwrap().is_empty(), "nothing came back by itself");
 }

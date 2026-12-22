@@ -325,6 +325,10 @@ pub struct PullAns {
     /// For the asker's own origin, the signed header of its last record this machine let go of, in place of a number (see `floor`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub floor_proof: Option<FloorProof>,
+    /// This machine sends nothing until its person answers what it asks of them (`away`): what it holds beyond the asker is
+    /// not on its way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asking: bool,
 }
 
 /// `sync.pull`: the records the caller lacks, capped in count and bytes.
@@ -335,8 +339,9 @@ pub fn pull(ctx: &Ctx, caller: &str, req: &PullReq) -> Result<PullAns, OpError> 
     }
     if !req.compare {
         // While this machine has not looked, or waits for an answer, after being away, it sends nothing.
-        if away::holds(ctx.conn, &req.collection, ctx.now_ms)? {
-            return Ok(PullAns { records: Vec::new(), more: false, epoch: state.epoch, n: state.n, floors: Vector::new(), floor_proof: None });
+        let asking = !away::pending(ctx.conn, &req.collection)?.is_empty();
+        if asking || away::is_away(ctx.conn, &req.collection, ctx.now_ms)? {
+            return Ok(PullAns { records: Vec::new(), more: false, epoch: state.epoch, n: state.n, floors: Vector::new(), floor_proof: None, asking });
         }
         // What the caller asks with is what it holds: that is what lets this machine let go of what it no longer needs.
         floor::record_ack(ctx.conn, &req.collection, caller, &req.vector, ctx.now_ms)?;
@@ -347,7 +352,7 @@ pub fn pull(ctx: &Ctx, caller: &str, req: &PullReq) -> Result<PullAns, OpError> 
     records.truncate(cap);
     more |= cap_bytes(&mut records);
     let (floors, floor_proof) = floor::floors_for(ctx.conn, &req.collection, &records, caller)?;
-    Ok(PullAns { records, more, epoch: state.epoch, n: state.n, floors, floor_proof })
+    Ok(PullAns { records, more, epoch: state.epoch, n: state.n, floors, floor_proof, asking: false })
 }
 
 /// Cuts a batch to the byte cap (a first record always stays): whether anything was cut.

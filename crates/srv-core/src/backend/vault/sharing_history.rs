@@ -36,14 +36,18 @@ pub struct HistoryLine {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct SyncLine {
     // `in_sync`, `behind`, `unreachable`, `waiting` (not all that came could be applied), `clock` or `refused` (not all was
-    // taken, `clock` for a date ahead), `review` (entries only here wait to be kept or deleted), or `no_agent` or `no_key`
-    // when this machine cannot share at all.
+    // taken, `clock` for a date ahead), `review` (entries only here wait to be kept or deleted), `peer_review` (another
+    // machine sends nothing until its person answers that), or `no_agent` or `no_key` when this machine cannot share at all.
     pub state: String,
     // For `behind`, how many changes the others hold that this machine has not taken yet; for `waiting`, how many could not be applied; for `review`, how many entries wait.
     pub behind: u32,
     // When the round it comes from ended, in milliseconds.
     #[ts(type = "number")]
     pub at: i64,
+    // For `peer_review`, the name of the machine that waits for its person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub machine: Option<String>,
 }
 
 /// This machine's writes to the Vault are held until records of its own that another machine still holds are back.
@@ -124,24 +128,28 @@ pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<Syn
     // Entries only this machine has wait for an answer, and until then nothing is sent (`away`): that is what to say.
     let review = away::pending(conn, collection).map_or(0, |records| records.len());
     if review > 0 {
-        return Some(SyncLine { state: "review".into(), behind: u32::try_from(review).unwrap_or(u32::MAX), at: now_ms });
+        return Some(SyncLine { state: "review".into(), behind: u32::try_from(review).unwrap_or(u32::MAX), at: now_ms, machine: None });
     }
     if let Some(block) = status::blocked() {
         let state = match block {
             Block::NoAgent => "no_agent",
             Block::NoKey => "no_key",
         };
-        return Some(SyncLine { state: state.into(), behind: 0, at: now_ms });
+        return Some(SyncLine { state: state.into(), behind: 0, at: now_ms, machine: None });
     }
     Some(match status::line(collection, now_ms)? {
         // Nothing is left to come, but not all that came is in the Vault: `behind` counts what waits.
         Line::InSync { at_ms } => match sync_capture::stuck(conn, collection) {
-            0 => SyncLine { state: "in_sync".into(), behind: 0, at: at_ms },
-            waiting => SyncLine { state: "waiting".into(), behind: waiting, at: at_ms },
+            0 => SyncLine { state: "in_sync".into(), behind: 0, at: at_ms, machine: None },
+            waiting => SyncLine { state: "waiting".into(), behind: waiting, at: at_ms, machine: None },
         },
-        Line::Refused { clock, at_ms } => SyncLine { state: if clock { "clock" } else { "refused" }.into(), behind: 0, at: at_ms },
-        Line::Behind { by, at_ms } => SyncLine { state: "behind".into(), behind: u32::try_from(by).unwrap_or(u32::MAX), at: at_ms },
-        Line::Unreachable { at_ms } => SyncLine { state: "unreachable".into(), behind: 0, at: at_ms },
+        Line::Refused { clock, at_ms } => SyncLine { state: if clock { "clock" } else { "refused" }.into(), behind: 0, at: at_ms, machine: None },
+        Line::Behind { by, at_ms } => SyncLine { state: "behind".into(), behind: u32::try_from(by).unwrap_or(u32::MAX), at: at_ms, machine: None },
+        Line::PeerAsks { peer, at_ms } => {
+            let name = super::sharing_remove::machines(conn, collection).into_iter().find(|m| m.id == peer).map(|m| m.name);
+            SyncLine { state: "peer_review".into(), behind: 0, at: at_ms, machine: name }
+        }
+        Line::Unreachable { at_ms } => SyncLine { state: "unreachable".into(), behind: 0, at: at_ms, machine: None },
     })
 }
 

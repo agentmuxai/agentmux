@@ -104,11 +104,13 @@ pub struct Round {
     pub taken_back: u64,
     /// How many changes the peer's last answer showed that this machine had not taken when the round's pulls ended.
     pub behind: u64,
+    /// The peer sends nothing until its person answers what it asks of them.
+    pub peer_asks: bool,
 }
 
 impl Round {
     fn new() -> Round {
-        Round { ended: Ended::Synced, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled: 0, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), skewed: Vec::new(), rewound: false, taken_back: 0, behind: 0 }
+        Round { ended: Ended::Synced, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled: 0, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), skewed: Vec::new(), rewound: false, taken_back: 0, behind: 0, peer_asks: false }
     }
 
     fn end(mut self, ended: Ended) -> Round {
@@ -358,6 +360,7 @@ fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
         let req = PullReq { collection: collection.to_string(), vector: before.clone(), limit: ops::MAX_BATCH_RECORDS, compare: false };
         let ans = peer.pull(&req).map_err(stop)?;
         ops::check_pull_answer(&ans, req.limit).map_err(|_| Ended::Distrusted("a pull answer over the cap".into()))?;
+        out.peer_asks |= ans.asking;
         let (after, stalled) = lent(s, |ctx| {
             let state = ctx.chains.get(collection).and_then(|c| c.state(collection).ok()).ok_or(Ended::NotHere)?;
             let pins = state.pins();
@@ -589,7 +592,8 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
         settle_voids(s, collection, source, &mut out)?;
         look_if_away(s, peer, collection, &held.vector, source)?;
         pull_all(s, peer, collection, source, &mut out)?;
-        out.behind = behind_by(s, collection, &held.vector)?;
+        // What a peer holds back until its person answers is not still to come.
+        out.behind = if out.peer_asks { 0 } else { behind_by(s, collection, &held.vector)? };
         // What the peer held of this machine's own records is taken now: its writes are let go again when none is left to take.
         settle_hold(s, collection, &held.vector)?;
         if out.rewound {

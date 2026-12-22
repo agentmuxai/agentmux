@@ -15,12 +15,14 @@ use super::round::Ended;
 pub const STALE_MS: i64 = 15 * 60 * 1000;
 
 /// What the Vault pane says of a collection's other machines.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Line {
     /// The last round with a machine that answered left nothing behind.
     InSync { at_ms: i64 },
     /// The machines that answered hold this many more changes than this machine has taken yet.
     Behind { by: u64, at_ms: i64 },
+    /// The machine `peer` sends nothing until its person answers what it asks of them.
+    PeerAsks { peer: String, at_ms: i64 },
     /// No machine answered.
     Unreachable { at_ms: i64 },
     /// A machine that answered took not all it was given, or gave what was not taken; `clock` when for a date ahead.
@@ -34,6 +36,8 @@ struct Seen {
     behind: u64,
     /// Something was refused in the round; `true` when for a date ahead.
     refused: Option<bool>,
+    /// The peer waits for its person (`Round::peer_asks`).
+    asks: bool,
 }
 
 static SEEN: Mutex<BTreeMap<(String, String), Seen>> = Mutex::new(BTreeMap::new());
@@ -51,7 +55,7 @@ pub fn note(collection: &str, peer: &str, at_ms: i64, ended: &Ended, behind: u64
         _ => return,
     };
     let distrusted = matches!(ended, Ended::Distrusted(_)).then_some(false);
-    seen().insert((collection.to_string(), peer.to_string()), Seen { at_ms, reached, behind: if reached { behind } else { 0 }, refused: distrusted });
+    seen().insert((collection.to_string(), peer.to_string()), Seen { at_ms, reached, behind: if reached { behind } else { 0 }, refused: distrusted, asks: false });
 }
 
 /// Adds to the round just noted the kinds of the records it had refused (`Round::refused`), if it had any.
@@ -61,6 +65,13 @@ pub fn refused(collection: &str, peer: &str, kinds: &[String]) {
     }
     if let Some(s) = seen().get_mut(&(collection.to_string(), peer.to_string())) {
         s.refused = Some(kinds.iter().any(|k| k == "skew"));
+    }
+}
+
+/// Adds to the round just noted that the peer sends nothing until its person answers.
+pub fn asking(collection: &str, peer: &str) {
+    if let Some(s) = seen().get_mut(&(collection.to_string(), peer.to_string())) {
+        s.asks = true;
     }
 }
 
@@ -148,7 +159,7 @@ pub fn forget(collection: &str) {
 
 /// What to say of `collection` at `now_ms`, from the rounds noted within [`STALE_MS`]; none when there are none.
 pub fn line(collection: &str, now_ms: i64) -> Option<Line> {
-    let recent: Vec<Seen> = seen().iter().filter(|((c, _), s)| c == collection && now_ms - s.at_ms <= STALE_MS).map(|(_, s)| *s).collect();
+    let (peers, recent): (Vec<String>, Vec<Seen>) = seen().iter().filter(|((c, _), s)| c == collection && now_ms - s.at_ms <= STALE_MS).map(|((_, peer), s)| (peer.clone(), *s)).unzip();
     let newest = recent.iter().map(|s| s.at_ms).max()?;
     let answered: Vec<&Seen> = recent.iter().filter(|s| s.reached).collect();
     if answered.is_empty() {
@@ -160,7 +171,14 @@ pub fn line(collection: &str, now_ms: i64) -> Option<Line> {
     }
     let by = answered.iter().map(|s| s.behind).max().unwrap_or(0);
     let at_ms = answered.iter().map(|s| s.at_ms).max().unwrap_or(newest);
-    Some(if by == 0 { Line::InSync { at_ms } } else { Line::Behind { by, at_ms } })
+    if by > 0 {
+        return Some(Line::Behind { by, at_ms });
+    }
+    let asks = peers.into_iter().zip(&recent).filter(|(_, s)| s.reached && s.asks).max_by_key(|(_, s)| s.at_ms);
+    Some(match asks {
+        Some((peer, s)) => Line::PeerAsks { peer, at_ms: s.at_ms },
+        None => Line::InSync { at_ms },
+    })
 }
 
 #[cfg(test)]

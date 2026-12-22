@@ -262,7 +262,7 @@ impl PeerCalls for Answering<'_> {
     }
     fn pull(&mut self, req: &PullReq) -> Result<PullAns, CallError> {
         match &self.pulled {
-            Some(records) => Ok(PullAns { records: records.clone(), more: false, epoch: 0, n: 3, floors: Default::default(), floor_proof: None }),
+            Some(records) => Ok(PullAns { records: records.clone(), more: false, epoch: 0, n: 3, floors: Default::default(), floor_proof: None, asking: false }),
             None => self.inner.pull(req),
         }
     }
@@ -670,7 +670,7 @@ fn a_peer_that_does_not_state_floors_still_syncs_once_it_holds_what_was_let_go_o
     assert_eq!(r.ended, Ended::Synced);
     assert!(r.refused.is_empty(), "{:?}", r.refused);
     assert_eq!(b.vector(C), a.vector(C));
-    let empty = PullAns { records: vec![], more: false, epoch: 0, n: 1, floors: Default::default(), floor_proof: None };
+    let empty = PullAns { records: vec![], more: false, epoch: 0, n: 1, floors: Default::default(), floor_proof: None, asking: false };
     assert!(!serde_json::to_string(&empty).unwrap().contains("floors"), "an answer with no floors is the answer an older version sends");
     let older = r#"{"records":[],"more":false,"epoch":0,"n":1}"#;
     assert!(serde_json::from_str::<PullAns>(older).unwrap().floors.is_empty());
