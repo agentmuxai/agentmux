@@ -52,6 +52,43 @@ function BrowserPermissionRow({ browser }: { browser: NonNullable<HostNotificati
     );
 }
 
+/** When notifications stay quiet: the quiet hours, and what still gets through a pause. */
+function QuietRows(): JSX.Element {
+    return (
+        <>
+            <SettingRow
+                settingKey="notify:quiethours"
+                id={NOTIFICATIONS_SETTINGS.quietHours.id}
+                indent
+                label={NOTIFICATIONS_SETTINGS.quietHours.label}
+                description={NOTIFICATIONS_SETTINGS.quietHours.description}
+                control={
+                    <TextInput
+                        class="setting-text"
+                        type="text"
+                        value={(s()["notify:quiethours"] as string) ?? ""}
+                        placeholder="22:00-08:00"
+                        onBlur={(e) => set("notify:quiethours", e.currentTarget.value.trim() || null)}
+                    />
+                }
+            />
+            <SettingRow
+                settingKey="notify:pause:allowattention"
+                id={NOTIFICATIONS_SETTINGS.pauseAllowAttention.id}
+                indent
+                label={NOTIFICATIONS_SETTINGS.pauseAllowAttention.label}
+                description={NOTIFICATIONS_SETTINGS.pauseAllowAttention.description}
+                control={
+                    <ToggleControl
+                        checked={!!(s()["notify:pause:allowattention"] as boolean)}
+                        onChange={(v) => set("notify:pause:allowattention", v)}
+                    />
+                }
+            />
+        </>
+    );
+}
+
 /** The desktop notifications: their switch, and while it is on when to notify, which events, the quiet hours and the
  *  preview. In AgentMux Web (`browser`) they are the browser's, or a line saying it has none. */
 export function OsNotificationsGroup({ browser }: { browser: HostNotifications }): JSX.Element {
@@ -107,35 +144,7 @@ export function OsNotificationsGroup({ browser }: { browser: HostNotifications }
                 {kindRow(NOTIFICATIONS_SETTINGS.osSummary, "notify:os:summary")}
                 {/* A tab has no taskbar button of its own to badge. */}
                 {!browser && kindRow(NOTIFICATIONS_SETTINGS.taskbarAttention, "notify:taskbar:attention")}
-                <SettingRow
-                    settingKey="notify:quiethours"
-                    id={NOTIFICATIONS_SETTINGS.quietHours.id}
-                    indent
-                    label={NOTIFICATIONS_SETTINGS.quietHours.label}
-                    description={NOTIFICATIONS_SETTINGS.quietHours.description}
-                    control={
-                        <TextInput
-                            class="setting-text"
-                            type="text"
-                            value={(s()["notify:quiethours"] as string) ?? ""}
-                            placeholder="22:00-08:00"
-                            onBlur={(e) => set("notify:quiethours", e.currentTarget.value.trim() || null)}
-                        />
-                    }
-                />
-                <SettingRow
-                    settingKey="notify:pause:allowattention"
-                    id={NOTIFICATIONS_SETTINGS.pauseAllowAttention.id}
-                    indent
-                    label={NOTIFICATIONS_SETTINGS.pauseAllowAttention.label}
-                    description={NOTIFICATIONS_SETTINGS.pauseAllowAttention.description}
-                    control={
-                        <ToggleControl
-                            checked={!!(s()["notify:pause:allowattention"] as boolean)}
-                            onChange={(v) => set("notify:pause:allowattention", v)}
-                        />
-                    }
-                />
+                <QuietRows />
                 <SettingRow
                     settingKey="notify:os:preview"
                     id={NOTIFICATIONS_SETTINGS.osPreview.id}
