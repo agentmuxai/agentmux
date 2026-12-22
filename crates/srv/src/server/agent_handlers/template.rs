@@ -133,6 +133,22 @@ pub(super) fn name_taken(defs: &[AgentDefinition], name: &str) -> bool {
     defs.iter().any(|a| a.is_seeded == 0 && (a.name.eq_ignore_ascii_case(name) || a.branch_label.eq_ignore_ascii_case(name)))
 }
 
+/// Refuse a new agent's `name` when it would give it another user agent's folder or address (`Zed Bot`, `Zed-Bot` and
+/// `zed.bot` come to one). The other's stored folder counts too: a rename leaves it as it was.
+pub(super) fn refuse_too_close(defs: &[AgentDefinition], name: &str) -> Result<(), String> {
+    use agentmux_common::slug::{agent_route_name, path_slug};
+    let (route, folder) = (agent_route_name(name), path_slug(name));
+    let its_folder = format!("/agents/{folder}");
+    let close = |other: &str| !other.trim().is_empty() && (agent_route_name(other).eq_ignore_ascii_case(&route) || path_slug(other) == folder);
+    let other = defs.iter().filter(|a| a.is_seeded == 0).find(|a| {
+        close(&a.name) || close(&a.branch_label) || close(&a.slug) || a.working_directory.replace('\\', "/").trim_end_matches('/').to_lowercase().ends_with(&its_folder)
+    });
+    match other {
+        Some(a) => Err(format!("{name:?} is too close to the agent {:?}: the two would share a folder or an address. Pick a different name", a.name)),
+        None => Ok(()),
+    }
+}
+
 /// `name_taken`, or the store's own name resolution finds it (slug, name,
 /// a launched agent's instance name, or a slug an agent was renamed from):
 /// every name a fork could take is checked against both, automatic or typed
@@ -1232,6 +1248,22 @@ mod tests {
         let mut defs = lineage(&[("f2", "Loap #2")]);
         defs[1].branch_label = "Experiment".to_string();
         assert!(name_taken(&defs, "experiment"));
+    }
+
+    #[test]
+    fn a_name_that_comes_to_another_agents_folder_or_address_is_refused() {
+        let def = |id: &str, name: &str| crate::backend::storage::agents::test_agent_def(id, name, "claude", "host", 0, "");
+        let mut renamed = def("uid-renamed", "Quill");
+        renamed.working_directory = r"C:\Users\a\.agentmux\agents\old-name".to_string();
+        let mut template = def("uid-template", "Claude");
+        template.is_seeded = 1;
+        let defs = vec![def("uid-zed", "Zed Bot"), renamed, template];
+        for name in ["Zed-Bot", "zed bot", "zed.bot", "Old Name"] {
+            assert!(refuse_too_close(&defs, name).is_err(), "{name}");
+        }
+        for name in ["Zed Bot 2", "Zedbot", "Claude"] {
+            refuse_too_close(&defs, name).unwrap();
+        }
     }
 
     /// A slug an agent was renamed from is reserved (fork slug migration
