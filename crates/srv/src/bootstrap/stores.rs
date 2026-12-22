@@ -7,6 +7,13 @@ use super::*;
 use super::store_attach::*;
 use super::store_boot::*;
 
+/// `AGENTMUX_CONFIG_HOME` for a process that has only the launcher's `AGENTMUX_CONFIG_DIR`; `None` when it is set already,
+/// or there is nothing to set it from.
+fn config_home_to_export(home: Option<std::ffi::OsString>, dir: Option<std::ffi::OsString>) -> Option<std::ffi::OsString> {
+    let set = |v: Option<std::ffi::OsString>| v.filter(|s| !s.is_empty());
+    if set(home).is_some() { None } else { set(dir) }
+}
+
 /// Step 2: Parse CLI args and build config. Dispatches the `migrate`
 /// subcommand (and exits) before touching AUTH_KEY-gated config.
 pub fn load_config() -> config::Config {
@@ -27,6 +34,10 @@ pub fn load_config() -> config::Config {
             .or_else(|| std::env::var_os("AGENTMUX_DATA_HOME").map(std::path::PathBuf::from))
             .unwrap_or_else(|| std::path::PathBuf::from(base::get_mux_data_dir()));
         let data_dir = migrate_data_dir(data_dir);
+        // The migrations look for settings.json by the name the daemon exports later (`prepare_data_dir`).
+        if let Some(dir) = config_home_to_export(std::env::var_os("AGENTMUX_CONFIG_HOME"), std::env::var_os("AGENTMUX_CONFIG_DIR")) {
+            std::env::set_var("AGENTMUX_CONFIG_HOME", dir);
+        }
         let code = migrations::run_migrate_command(&data_dir, *dry_run, *list, *verify, *prepare);
         std::process::exit(code);
     }
@@ -400,6 +411,16 @@ pub(super) fn prepare_in_process(mux_data_dir: &std::path::Path, db_dir: &std::p
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_upgrades_own_process_gets_the_config_folder_the_daemon_exports() {
+        let os = |s: &str| Some(std::ffi::OsString::from(s));
+        assert_eq!(config_home_to_export(None, os("/channels/stable/config")), os("/channels/stable/config"));
+        assert_eq!(config_home_to_export(os(""), os("/channels/stable/config")), os("/channels/stable/config"));
+        assert_eq!(config_home_to_export(os("/mine"), os("/channels/stable/config")), None, "one that is set is kept");
+        assert_eq!(config_home_to_export(None, None), None);
+        assert_eq!(config_home_to_export(None, os("")), None);
+    }
 
     /// Sets env vars for one test and puts them back after.
     struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);

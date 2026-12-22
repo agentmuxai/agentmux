@@ -345,7 +345,7 @@ fn migrated_settings(settings: &Map<String, Value>) -> Map<String, Value> {
     changed
 }
 
-fn migrate_settings_file(path: &Path) {
+pub(super) fn migrate_settings_file(path: &Path) {
     if !path.exists() {
         return;
     }
@@ -392,7 +392,7 @@ fn migrated_widgets(widgets: &Map<String, Value>) -> Option<Map<String, Value>> 
     changed.then_some(out)
 }
 
-fn migrate_widgets_file(path: &Path) {
+pub(super) fn migrate_widgets_file(path: &Path) {
     let Ok(content) = std::fs::read_to_string(path) else { return };
     if content.trim().is_empty() {
         return;

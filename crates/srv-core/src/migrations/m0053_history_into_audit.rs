@@ -142,7 +142,7 @@ fn migrate_pinned(value: &Value) -> Option<Value> {
     Some(Value::Array(out))
 }
 
-fn migrate_settings_file(path: &Path) {
+pub(super) fn migrate_settings_file(path: &Path) {
     if !path.exists() {
         return;
     }

@@ -6,25 +6,23 @@
 //! this channel:
 //! - blocks (`db_block`) saved as `view: "vault"` to `view: "warden"` on its `vault` section,
 //!   keeping the Vault's own section (`vault:section`) and an open request (`vault:request`);
-//! - the same for every block in the client's session-restore snapshot (`session:last_topology`);
-//! - widgets.json entries that open the `vault` view.
+//! - the same for every block in the client's session-restore snapshot (`session:last_topology`).
+//!
+//! 0044 moves both on to the Vault pane, which is a pane of its own again. It does not touch
+//! widgets.json, so this leaves an entry that opens the Vault as it is.
 //!
 //! `widget:pinned` needs nothing: the widget-bar entry keeps its key, `defwidget@vault`. Layout
 //! files and `.abf` bundles live outside AgentMux and are translated on import
 //! (`layout_file.rs`), and the frontend still opens a block saved as `vault` in Warden's Vault
 //! section (Warden's `vault` alias).
 //!
-//! Idempotent: a second run finds no `vault` view. The widgets file is rewritten only when
-//! something changed and left alone when it doesn't parse; the block and snapshot rewrite fails
-//! the migration (retried on the next boot) when the store can't be read.
+//! Idempotent: a second run finds no `vault` view. The block and snapshot rewrite fails the
+//! migration (retried on the next boot) when the store can't be read.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
-#[cfg(not(any(test, feature = "test-support")))]
-use crate::backend::config_watcher_fs::resolve_settings_dir;
 use crate::backend::storage::store::Store;
 
 use super::{Migration, MigrationContext, MigrationError, MigrationScope, VerifyOutcome};
@@ -48,9 +46,6 @@ impl Migration for M0039VaultIntoWarden {
                 tracing::info!(blocks, snapshots, "vault_into_warden: moved saved Vault panes to Warden");
             }
         }
-        if let Some(settings_dir) = settings_dir() {
-            migrate_widgets_file(&settings_dir.join(crate::backend::user_widgets::USER_WIDGETS_FILE));
-        }
         Ok(())
     }
 
@@ -68,17 +63,6 @@ impl Migration for M0039VaultIntoWarden {
             Err(e) => VerifyOutcome::Error(e),
         }
     }
-}
-
-/// Where widgets.json lives. Not under test, like m0037's: the runner tests apply every
-/// migration, and the real resolver would point them at the developer's own settings.
-#[cfg(not(any(test, feature = "test-support")))]
-fn settings_dir() -> Option<std::path::PathBuf> {
-    Some(resolve_settings_dir())
-}
-#[cfg(any(test, feature = "test-support"))]
-fn settings_dir() -> Option<std::path::PathBuf> {
-    None
 }
 
 /// A pane meta saved as the Vault, moved to Warden's Vault section. Returns whether it changed.
@@ -170,53 +154,6 @@ fn vault_block_count(store: &Store) -> Result<usize, String> {
         .count())
 }
 
-/// widgets.json with every entry that opens the `vault` view retargeted, or None when none does.
-/// An entry's own `"section"` (widgets.json's section field) named one of the Vault's sections;
-/// on Warden that is `vault/<it>`, or srv would write it as Warden's own section.
-fn migrated_widgets(widgets: &Map<String, Value>) -> Option<Map<String, Value>> {
-    let mut out = widgets.clone();
-    let mut changed = false;
-    for entry in out.values_mut() {
-        let moved = match entry.get_mut("blockdef").and_then(|b| b.get_mut("meta")) {
-            Some(Value::Object(meta)) => migrate_meta(meta),
-            _ => false,
-        };
-        if moved {
-            if let Some(obj) = entry.as_object_mut() {
-                let section = obj.get("section").and_then(Value::as_str).unwrap_or("").to_string();
-                if !section.is_empty() && section != "vault" && !section.starts_with("vault/") {
-                    obj.insert("section".into(), Value::String(format!("vault/{section}")));
-                }
-            }
-        }
-        changed |= moved;
-    }
-    changed.then_some(out)
-}
-
-fn migrate_widgets_file(path: &Path) {
-    let Ok(content) = std::fs::read_to_string(path) else { return };
-    if content.trim().is_empty() {
-        return;
-    }
-    let widgets: Map<String, Value> = match serde_json::from_str(&content) {
-        Ok(w) => w,
-        Err(e) => {
-            tracing::warn!(error = %e, "vault_into_warden: widgets.json doesn't parse; left alone");
-            return;
-        }
-    };
-    let Some(next) = migrated_widgets(&widgets) else { return };
-    let text = match serde_json::to_string_pretty(&next) {
-        Ok(t) => t + "\n",
-        Err(_) => return,
-    };
-    match std::fs::write(path, text) {
-        Ok(()) => tracing::info!("vault_into_warden: widgets.json moved to Warden's Vault section"),
-        Err(e) => tracing::warn!(error = %e, "vault_into_warden: couldn't write widgets.json; left as it was"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,50 +178,10 @@ mod tests {
     }
 
     #[test]
-    fn the_session_snapshot_and_widgets_file_move_too() {
+    fn the_session_snapshot_moves_too() {
         let mut snapshot = json!({ "tabs": [{ "blocks": [{ "view": "vault" }, { "view": "term" }] }] });
         assert_eq!(migrate_tree(&mut snapshot), 1);
         assert_eq!(snapshot["tabs"][0]["blocks"][0], json!({ "view": "warden", "warden:section": "vault" }));
         assert_eq!(migrate_tree(&mut snapshot), 0);
-
-        let widgets = meta(json!({
-            "my@cards": { "label": "Cards", "blockdef": { "meta": { "view": "vault", "vault:section": "cards" } } },
-            "my@term": { "label": "Term", "blockdef": { "meta": { "view": "term" } } }
-        }));
-        let next = migrated_widgets(&widgets).unwrap();
-        assert_eq!(next["my@cards"]["blockdef"]["meta"], json!({ "view": "warden", "warden:section": "vault", "vault:section": "cards" }));
-        assert_eq!(next["my@term"], widgets["my@term"]);
-        assert!(migrated_widgets(&next).is_none());
-    }
-
-    #[test]
-    fn an_entrys_own_section_becomes_the_vaults_section_on_warden() {
-        let widgets = meta(json!({
-            "my@cards": { "label": "Cards", "section": "cards", "blockdef": { "meta": { "view": "vault" } } },
-            "my@vault": { "label": "Vault", "blockdef": { "meta": { "view": "vault" } } }
-        }));
-        let next = migrated_widgets(&widgets).unwrap();
-        assert_eq!(next["my@cards"]["section"], "vault/cards");
-        assert!(next["my@vault"].get("section").is_none());
-        // And srv then opens the Vault pane on its Cards, not on a "cards" section Warden lacks.
-        let mut cards: crate::backend::wconfig::WidgetConfigType = serde_json::from_value(next["my@cards"].clone()).unwrap();
-        cards.resolve_section();
-        assert_eq!(cards.block_def.meta.get("view").and_then(|v| v.as_str()), Some("vault"));
-        assert!(cards.block_def.meta.get("warden:section").is_none());
-        assert_eq!(cards.block_def.meta.get("vault:section").and_then(|v| v.as_str()), Some("cards"));
-    }
-
-    #[test]
-    fn the_widgets_file_is_rewritten_only_when_something_moved() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("widgets.json");
-        std::fs::write(&path, r#"{"a@b":{"blockdef":{"meta":{"view":"vault"}}}}"#).unwrap();
-        migrate_widgets_file(&path);
-        let after: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(after["a@b"]["blockdef"]["meta"]["view"], "warden");
-        // Unparseable: left alone.
-        std::fs::write(&path, "{ not json").unwrap();
-        migrate_widgets_file(&path);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
     }
 }
