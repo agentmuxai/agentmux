@@ -791,11 +791,13 @@ mod tests {
         let id = "a".repeat(32);
         made_here(&store, &id);
         let (jkt, nonce) = ("t".repeat(43), URL_SAFE_NO_PAD.encode(new_nonce().unwrap()));
+        // A missing value and one of the wrong size are made here, not written out.
+        let (none, short) = (String::new(), URL_SAFE_NO_PAD.encode(&new_nonce().unwrap()[..5]));
         // Nothing, a key alone, a nonce alone, a nonce of the wrong size or a key of the wrong form: nothing is shown.
-        assert_eq!(nonce_to_show(&store, "me", &listed(&id, "", ""), 2), None);
-        assert_eq!(nonce_to_show(&store, "me", &listed(&id, &jkt, ""), 2), None);
-        assert_eq!(nonce_to_show(&store, "me", &listed(&id, "", &nonce), 2), None);
-        assert_eq!(nonce_to_show(&store, "me", &listed(&id, &jkt, "short"), 2), None);
+        assert_eq!(nonce_to_show(&store, "me", &listed(&id, &none, &none), 2), None);
+        assert_eq!(nonce_to_show(&store, "me", &listed(&id, &jkt, &none), 2), None);
+        assert_eq!(nonce_to_show(&store, "me", &listed(&id, &none, &nonce), 2), None);
+        assert_eq!(nonce_to_show(&store, "me", &listed(&id, &jkt, &short), 2), None);
         assert_eq!(nonce_to_show(&store, "me", &listed(&id, "not-a-thumbprint", &nonce), 2), None);
         // The pair the browser sent: shown, and a retry of the same pair gets the same.
         let shown = nonce_to_show(&store, "me", &listed(&id, &jkt, &nonce), 3).unwrap();
