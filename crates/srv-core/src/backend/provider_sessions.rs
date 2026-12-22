@@ -3,6 +3,10 @@
 
 //! The end of a provider session, found from the segment index (`SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md` 5.4).
 //!
+//! Two harnesses have a proof: Claude's session file is matched record by record against the store, and a Codex rollout
+//! is imported whole into the agent's own zone and read back equal before it goes ([`Harness`]). The session files of every
+//! other harness stay where they are, whatever the store holds, until each has a proof of its own.
+//!
 //! AgentMux records every provider session it starts, per agent (`continuity_segments`: the session id, the config
 //! folder, the working folder). A session has **ended** when
 //! - the agent has moved on to another session (a fresh start, or an id that could not be resumed): it is no longer
@@ -15,7 +19,7 @@
 //! A stop, a restart and a quit do not end a session: the agent resumes it. Only sessions AgentMux started are ever
 //! looked at (the ids in its own segment log), only inside folders AgentMux owns (never a person's own CLI home), and
 //! only by exact session id: `<project folder>/<id>.jsonl` and `<id>/`. For each ended session
-//! [`provider_end::end_session`](super::transcript::provider_end::end_session) proves, imports and removes.
+//! [`provider_end::end_session_as`](super::transcript::provider_end::end_session_as) proves, imports and removes.
 //!
 //! A sweep removes files, so it runs unless `history:sessionfilesweep` is set to false. Each session's files go
 //! only after the proof says the history holds what they hold; one that fails the proof is left where it is.
@@ -29,7 +33,7 @@ use crate::backend::continuity_segments::{self as segs, Segment};
 use crate::backend::history::record::AgentRecords;
 use crate::registry::LeaseStore;
 use crate::backend::storage::filestore::FileStore;
-use crate::backend::transcript::provider_end::{end_session, measure, newest_modified_ms, prove_session, FsZone, Hold, SessionFiles, Zone};
+use crate::backend::transcript::provider_end::{end_session_as, measure, newest_modified_ms, prove_session, FsZone, Hold, Proof, SessionFiles, Zone};
 
 /// The sweep's switch: on unless set to false.
 pub const KEY_SWEEP: &str = "history:sessionfilesweep";
@@ -192,13 +196,67 @@ pub enum Reason {
     Orphan,
 }
 
+/// The harnesses whose session files the sweep proves and removes, and how.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Harness {
+    /// `<project folder>/<id>.jsonl` and `<id>/`; its records are matched against the store.
+    Claude,
+    /// One rollout file under the agent's `CODEX_HOME/sessions/<year>/<month>/<day>/`; it is imported whole and read back. It
+    /// ends only when it is also idle for the limit, even after a newer thread began.
+    Codex,
+}
+
+impl Harness {
+    const ALL: [Harness; 2] = [Harness::Claude, Harness::Codex];
+
+    /// The provider id its segments carry.
+    fn provider(self) -> &'static str {
+        match self {
+            Harness::Claude => "claude",
+            Harness::Codex => "codex",
+        }
+    }
+
+    /// Whether a segment is part of the chain this harness resumes from. Claude's includes a record from before the provider
+    /// was kept; no other does.
+    fn in_chain(self, s: &Segment) -> bool {
+        match self {
+            Harness::Claude => segs::in_resume_chain(s),
+            Harness::Codex => s.start.provider == self.provider(),
+        }
+    }
+
+    fn proof(self) -> Proof {
+        match self {
+            Harness::Claude => Proof::Records,
+            Harness::Codex => Proof::Whole,
+        }
+    }
+
+    /// Where the session's file is, and the files it is made of. `None` when it is not there.
+    fn files(self, config: &str, cwd: &str, sid: &str) -> Option<SessionFiles> {
+        match self {
+            Harness::Claude => {
+                let file = crate::backend::session_backfill::session_file_path(config, cwd, sid)?;
+                SessionFiles::at(file.parent()?, sid)
+            }
+            Harness::Codex => {
+                let home = crate::backend::base::expand_home_dir_safe(config);
+                SessionFiles::lone_file(sid, crate::backend::blockcontroller::subprocess::codex_context::session_file(&home, sid)?)
+            }
+        }
+    }
+}
+
 /// An ended session whose files are there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     pub agent_uid: String,
     pub definition_id: String,
     pub sid: String,
-    pub project_dir: PathBuf,
+    pub harness: Harness,
+    /// The session's files, as found when it was seen to have ended.
+    pub files: SessionFiles,
     pub reason: Reason,
 }
 
@@ -211,31 +269,40 @@ fn definition_of(s: &Segment) -> Option<String> {
     crate::backend::agent_session::is_valid_definition_id(id).then(|| id.to_string())
 }
 
-/// The agent's ended sessions whose file is there, from its segments (oldest first). The newest session is
+/// The agent's ended sessions whose file is there, from its segments (oldest first within a harness). The newest session is
 /// ended when it has been idle for the limit; whether the agent is running now is for the lease to say.
 pub fn ended_sessions(uid: &str, segments: &[Segment], roots: &Roots, policy: &Policy, now_ms: i64) -> Vec<Ended> {
-    // Claude's sessions only: a later session of another harness (recorded as provenance) does not replace them.
-    let Some(newest) = segments.iter().rev().filter(|s| segs::in_resume_chain(s)).find_map(|s| s.start.provider_session_id.clone()) else { return Vec::new() };
+    Harness::ALL.into_iter().flat_map(|h| ended_of(h, uid, segments, roots, policy, now_ms)).collect()
+}
+
+/// [`ended_sessions`] for the sessions of one harness. What replaces a session is a later one of the same harness: a session
+/// of another harness (recorded as provenance) is one this harness was never resumed into.
+fn ended_of(harness: Harness, uid: &str, segments: &[Segment], roots: &Roots, policy: &Policy, now_ms: i64) -> Vec<Ended> {
+    let Some(newest) = segments.iter().rev().filter(|s| harness.in_chain(s)).find_map(|s| s.start.provider_session_id.clone()) else { return Vec::new() };
     // A segment with no end event is not proof that the agent runs: a crash, a kill or a power loss never
     // writes one. Whether the agent runs is the lease's to say, which the sweep holds before it removes
     // anything and looks at again under the removal. An unclosed segment counts from the time it started.
-    let last_seen = segments.iter().rfind(|s| segs::in_resume_chain(s)).map_or(0, |s| s.ended_at_ms.unwrap_or(s.start.started_at_ms));
+    let last_seen = segments.iter().rfind(|s| harness.in_chain(s)).map_or(0, |s| s.ended_at_ms.unwrap_or(s.start.started_at_ms));
     let mut seen = HashSet::new();
     let mut deleted: HashMap<String, bool> = HashMap::new();
     let mut out = Vec::new();
-    for s in segments.iter().filter(|s| s.start.provider == "claude") {
+    for s in segments.iter().filter(|s| s.start.provider == harness.provider()) {
         let (Some(sid), Some(config)) = (s.start.provider_session_id.as_deref(), s.start.config_dir.as_deref()) else { continue };
-        let (Some(def), Some(file)) = (definition_of(s), crate::backend::session_backfill::session_file_path(config, &s.start.cwd, sid)) else { continue };
+        let (Some(def), Some(files)) = (definition_of(s), harness.files(config, &s.start.cwd, sid)) else { continue };
         let config_dir = crate::backend::base::expand_home_dir_safe(config);
         if !roots.owns(&config_dir) || !seen.insert((config_dir, s.start.cwd.clone(), sid.to_string())) {
             continue;
         }
-        let Some(project_dir) = file.parent().map(Path::to_path_buf) else { continue };
-        let Some(written) = SessionFiles::at(&project_dir, sid).as_ref().and_then(newest_modified_ms) else { continue };
+        let Some(written) = newest_modified_ms(&files) else { continue };
         if now_ms - written < GRACE_MS {
             continue;
         }
         let reason = if sid != newest {
+            // A Codex thread that is not the newest one seen may still be resumed (a thread is recorded once, when it is first
+            // seen, so resuming an older one adds no segment): it ends only after it has also gone unwritten for the idle limit.
+            if harness == Harness::Codex && now_ms - written < i64::from(policy.idle_days) * DAY_MS {
+                continue;
+            }
             Reason::Replaced
         } else if *deleted.entry(def.clone()).or_insert_with(|| roots.agent_deleted(&def)) {
             Reason::Deleted
@@ -244,7 +311,7 @@ pub fn ended_sessions(uid: &str, segments: &[Segment], roots: &Roots, policy: &P
         } else {
             continue;
         };
-        out.push(Ended { agent_uid: uid.to_string(), definition_id: def, sid: sid.to_string(), project_dir, reason });
+        out.push(Ended { agent_uid: uid.to_string(), definition_id: def, sid: sid.to_string(), harness, files, reason });
     }
     out
 }
@@ -328,8 +395,9 @@ fn sweep_agent(fs: &FileStore, uid: &str, roots: &Roots, policy: &Policy, now_ms
 /// Prove, import and remove one ended session. `still_ended` is asked again under the agent's lease, just before
 /// any file is touched.
 fn end_one(fs: &FileStore, uid: &str, e: &Ended, roots: &Roots, admit: &Admission, still_ended: &dyn Fn() -> bool, report: &mut Report, text_caches: &mut Vec<String>) {
-    let (Some(write_zone), Some(files)) = (provider_zone(uid), SessionFiles::at(&e.project_dir, &e.sid)) else { return };
-    let zone_names = conversation_zones(fs, &e.definition_id);
+    let (Some(write_zone), files) = (provider_zone(uid), &e.files) else { return };
+    // A whole-file proof matches nothing against the store, so it reads none of its zones.
+    let zone_names = if e.harness.proof() == Proof::Records { conversation_zones(fs, &e.definition_id) } else { Vec::new() };
     let read: Vec<FsZone> = zone_names.iter().map(|z| FsZone { fs, zone: z }).collect();
     let read: Vec<&dyn Zone> = read.iter().map(|z| z as &dyn Zone).collect();
     // After the proof and the import, and before any file is touched: hold the agent's lease, so it cannot
@@ -342,8 +410,8 @@ fn end_one(fs: &FileStore, uid: &str, e: &Ended, roots: &Roots, admit: &Admissio
         Ok(Box::new(held))
     };
     // The session's own file says which text versions its agent was told of; read before it is removed.
-    let told = roots.attachments.as_ref().map(|_| text_caches_told(&files)).unwrap_or_default();
-    match end_session(&files, &read, &FsZone { fs, zone: &write_zone }, &mut admit_removal, &mut |_, _| {}) {
+    let told = roots.attachments.as_ref().map(|_| text_caches_told(files)).unwrap_or_default();
+    match end_session_as(files, e.harness.proof(), &read, &FsZone { fs, zone: &write_zone }, &mut admit_removal, &mut |_, _| {}) {
         Ok(o) => {
             text_caches.extend(told);
             report.removed_files += o.removed_files;
