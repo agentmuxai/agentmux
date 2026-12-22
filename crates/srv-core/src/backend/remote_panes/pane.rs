@@ -281,7 +281,8 @@ enum Lost {
 
 /// Opens the feed: the pairing kept here, the host's `hello`, then the signed open.
 async fn open(pane: &RemotePane, peers: &'static Peers, resume: bool) -> Result<reqwest::Response, Refusal> {
-    if !peers.computers().iter().any(|p| p.id == pane.peer_id) {
+    // A list that can't be read now says nothing about the pairing: try again.
+    if !peers.try_computers().map_err(Refusal::Unreachable)?.iter().any(|p| p.id == pane.peer_id) {
         let message = "This computer no longer keeps its pairing with that computer. Pair again.".to_string();
         return Err(Refusal::Refused { status: 401, reason: "forgotten".into(), error: message });
     }
