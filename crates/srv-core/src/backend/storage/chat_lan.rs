@@ -11,7 +11,7 @@ use rusqlite::{params, OptionalExtension};
 use super::chat::{conversation_of, has_remote_people, home_of, insert_member, message_by_id, role_in};
 use super::store::Store;
 use crate::backend::chat::rules::{clean_line, MAX_MEMBERS, MAX_NAME_CHARS, MAX_TOPIC_CHARS};
-use crate::backend::chat::{ChatConversation, ChatConversationKind, ChatError, ChatMessage, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole};
+use crate::backend::chat::{local_person, ChatConversation, ChatConversationKind, ChatError, ChatMessage, ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatRole};
 
 /// The most things waiting in the outbox for one peer; the oldest go first when it is full.
 pub const MAX_OUTBOX_PER_INSTALL: i64 = 500;
@@ -100,6 +100,10 @@ impl Store {
         if mirror.kind == ChatConversationKind::System {
             return Err(ChatError::Forbidden("a system conversation is made by AgentMux".to_string()));
         }
+        // Each side keeps its own direct message (`chat_lan.rs` `dm_received`): no other machine is ever its home.
+        if mirror.kind == ChatConversationKind::Dm {
+            return Err(ChatError::Forbidden("a direct message is not copied from another machine".to_string()));
+        }
         if mirror.members.len() > MAX_MEMBERS {
             return Err(ChatError::Invalid(format!("a conversation has at most {MAX_MEMBERS} members")));
         }
@@ -155,14 +159,19 @@ impl Store {
     }
 
     /// Whether `who` may read the file `hash`: it is attached to a message of a conversation they are in, after the point they joined at (the rule reads and syncs use), and not deleted.
+    /// For a person of another machine the message must also be one they did not write, and in a conversation another machine keeps, one written here.
     pub fn chat_file_visible(&self, hash: &str, who: &ChatPrincipal) -> Result<bool, ChatError> {
+        let me = local_person();
         let conn = self.conn().lock().unwrap();
         Ok(conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM chat_attachment a
                               JOIN chat_message m ON m.id = a.message
+                              JOIN chat_conversation c ON c.id = m.conversation
                               JOIN chat_member cm ON cm.conversation = m.conversation
-                             WHERE a.hash = ?1 AND cm.kind = ?2 AND cm.id = ?3 AND m.seq > cm.join_seq)",
-            params![hash, who.kind.as_str(), who.id],
+                             WHERE a.hash = ?1 AND cm.kind = ?2 AND cm.id = ?3 AND m.seq > cm.join_seq
+                               AND (?4 OR (NOT (m.author_kind = ?2 AND m.author_id = ?3)
+                                           AND (c.home_instance = '' OR (m.author_kind = ?5 AND m.author_id = ?6)))))",
+            params![hash, who.kind.as_str(), who.id, who.key() == me.key(), me.kind.as_str(), me.id],
             |r| r.get::<_, bool>(0),
         )?)
     }
