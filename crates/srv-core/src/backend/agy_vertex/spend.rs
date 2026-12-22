@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::backend::agy_vertex::usage::TurnUsage;
 use crate::backend::storage::store::Store;
 
 const MILLION: f64 = 1_000_000.0;
@@ -21,9 +22,11 @@ pub const SETTING_CONFIRMED_PROJECT: &str = "agy:vertex:confirmed_project";
 /// price change requires a new source date and review before a model is added or updated.
 pub const GOOGLE_VERTEX_PRICING_SOURCE: &str = "https://cloud.google.com/vertex-ai/generative-ai/pricing";
 pub const GOOGLE_VERTEX_PRICING_READ_DATE: &str = "2026-12-22";
-/// A ledger written under another version holds bookings made at the full-output estimate, which were never spend:
-/// a load drops them (see `load_persisted_from_connection`).
 const PRICE_TABLE_VERSION: &str = "google-vertex-global-2026-12-22";
+/// The first release of the gate booked every turn at one million output tokens and never settled it with what was used, so
+/// what a ledger written under this version holds was never spend: a load drops it (see `load_persisted_from_connection`).
+/// Rows of any other version are kept, so a later price update does not erase a month's real spend.
+const DISCARDED_VERSION: &str = "google-vertex-global-2026-12-18";
 
 pub const GEMINI_4_NEON: &str = "gemini-4-neon";
 pub const GEMINI_4_HYDROGEN: &str = "gemini-4-hydrogen";
@@ -35,32 +38,35 @@ const CALLS_PER_TURN: u64 = 3;
 /// The tokens a turn is expected to write, thinking included.
 const TURN_OUTPUT_TOKENS: u64 = 8_000;
 
-/// Google's standard prices for what agy offers on Vertex, `(model, input, output)` in dollars per million tokens.
-/// Gemini 3.6 to 3.8 Flash are at the price that holds from 2027-01-01 (half of it until then), and 3.1 Pro at its
-/// price above 200K tokens of context: a booking is never lower than the bill.
-const PRICES: [(&str, f64, f64); 12] = [
-    (GEMINI_4_NEON, 3.0, 15.0),
-    (GEMINI_4_HYDROGEN, 1.5, 7.5),
-    (GEMINI_4_ARGON, 4.0, 20.0),
-    ("gemini-4-carbon", 4.0, 20.0),
-    ("gemini-3.8-flash", 1.5, 7.5),
-    ("gemini-3.7-flash", 1.5, 7.5),
-    ("gemini-3.6-flash", 1.5, 7.5),
-    ("gemini-3.5-flash", 1.5, 9.0),
-    ("gemini-3.5-flash-medium", 1.5, 9.0),
-    ("gemini-3.5-flash-low", 1.5, 9.0),
-    ("gemini-3.1-pro-low-thinking", 4.0, 18.0),
-    ("gemini-3.1-flash-lite-preview", 0.25, 1.5),
+/// Google's standard prices for what agy offers on Vertex, `(model, input, cached input, output)` in dollars per million
+/// tokens. Gemini 3.6 to 3.8 Flash are at the price that holds from 2027-01-01 (half of it until then), and 3.1 Pro at its
+/// price above 200K tokens of context, so a booking is not under the bill for them. Cache writes are not priced by the page
+/// before 2027-01-12 (and for two models only): they are booked at the input price.
+const PRICES: [(&str, f64, f64, f64); 12] = [
+    (GEMINI_4_NEON, 3.0, 0.15, 15.0),
+    (GEMINI_4_HYDROGEN, 1.5, 0.075, 7.5),
+    (GEMINI_4_ARGON, 4.0, 0.20, 20.0),
+    ("gemini-4-carbon", 4.0, 0.20, 20.0),
+    ("gemini-3.8-flash", 1.5, 0.15, 7.5),
+    ("gemini-3.7-flash", 1.5, 0.15, 7.5),
+    ("gemini-3.6-flash", 1.5, 0.15, 7.5),
+    ("gemini-3.5-flash", 1.5, 0.15, 9.0),
+    ("gemini-3.5-flash-medium", 1.5, 0.15, 9.0),
+    ("gemini-3.5-flash-low", 1.5, 0.15, 9.0),
+    ("gemini-3.1-pro-low-thinking", 4.0, 0.40, 18.0),
+    ("gemini-3.1-flash-lite-preview", 0.25, 0.025, 1.5),
 ];
 
-/// What a Gemini model Google's page lists no standard price for is booked at: the highest price in the table, so it
-/// is over and never under. `gemini-3-flash-preview` (no standard output price) and the orchestrator are two.
-const UNLISTED_GEMINI_USD_PER_MILLION: (f64, f64) = (4.0, 20.0);
+/// What a Gemini model without a listed price here is booked at, `(input, cached input, output)`: the price Google lists for
+/// Gemini Titanium, the dearest model on its page. `gemini-3-flash-preview` (no standard output price on the page) and the
+/// orchestrator are two such models.
+const UNLISTED_GEMINI_USD_PER_MILLION: (f64, f64, f64) = (6.0, 0.30, 30.0);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModelPrice {
     pub model: String,
     pub input_usd_per_million: f64,
+    pub cached_input_usd_per_million: f64,
     pub output_usd_per_million: f64,
     /// The output a turn on this model is booked for.
     pub turn_output_tokens: u64,
@@ -70,6 +76,13 @@ impl ModelPrice {
     pub fn estimate_usd(&self, input_tokens: u64, output_tokens: u64) -> f64 {
         input_tokens as f64 * self.input_usd_per_million / MILLION
             + output_tokens as f64 * self.output_usd_per_million / MILLION
+    }
+
+    /// What a turn that used `usage` costs: fresh input and cache writes at the input price, cached reads at the cached
+    /// price, output (reasoning included) at the output price.
+    pub fn usage_usd(&self, usage: &TurnUsage) -> f64 {
+        self.estimate_usd(usage.input_tokens.saturating_add(usage.cached_write_tokens), usage.output_tokens)
+            + usage.cached_read_tokens as f64 * self.cached_input_usd_per_million / MILLION
     }
 }
 
@@ -90,10 +103,11 @@ pub struct PriceTable {
 impl PriceTable {
     pub fn google_vertex_global() -> Self {
         let mut table = Self::default();
-        for (model, input_usd_per_million, output_usd_per_million) in PRICES {
+        for (model, input_usd_per_million, cached_input_usd_per_million, output_usd_per_million) in PRICES {
             table.insert(ModelPrice {
                 model: model.to_string(),
                 input_usd_per_million,
+                cached_input_usd_per_million,
                 output_usd_per_million,
                 turn_output_tokens: TURN_OUTPUT_TOKENS,
             });
@@ -119,17 +133,19 @@ impl PriceTable {
         if !is_gemini(model) {
             return None;
         }
-        tracing::warn!(model, "Vertex spend: no listed price for this Gemini model, booking it at the highest price in the table");
+        tracing::warn!(model, "Vertex spend: no listed price for this Gemini model, booking it at the price of the dearest one Google lists");
         Some(ModelPrice {
             model: model.to_string(),
             input_usd_per_million: UNLISTED_GEMINI_USD_PER_MILLION.0,
-            output_usd_per_million: UNLISTED_GEMINI_USD_PER_MILLION.1,
+            cached_input_usd_per_million: UNLISTED_GEMINI_USD_PER_MILLION.1,
+            output_usd_per_million: UNLISTED_GEMINI_USD_PER_MILLION.2,
             turn_output_tokens: TURN_OUTPUT_TOKENS,
         })
     }
 
-    pub fn estimate_usd(&self, model: &str, input_tokens: u64, output_tokens: u64) -> Option<f64> {
-        self.price_for(model).map(|price| price.estimate_usd(input_tokens, output_tokens))
+    /// What a turn on `model` that used `usage` costs.
+    pub fn usage_usd(&self, model: &str, usage: &TurnUsage) -> Option<f64> {
+        self.price_for(model).map(|price| price.usage_usd(usage))
     }
 
     /// Whether a turn on `model` can be booked at all, with no log line.
@@ -277,14 +293,14 @@ fn load_persisted_from_connection(
     ensure_schema(conn)?;
     let mut dropped = 0usize;
     for (project, month, entry, version) in stored_entries(conn)? {
-        if version == PRICE_TABLE_VERSION {
-            ledger.entries.insert((project, month), entry);
-        } else {
+        if version == DISCARDED_VERSION {
             dropped += 1;
+        } else {
+            ledger.entries.insert((project, month), entry);
         }
     }
     for (project, month, estimate, version) in stored_reservations(conn)? {
-        if version != PRICE_TABLE_VERSION {
+        if version == DISCARDED_VERSION {
             dropped += 1;
             continue;
         }
@@ -294,9 +310,7 @@ fn load_persisted_from_connection(
         entry.settled_usd += estimate.estimated_usd;
     }
     if dropped > 0 {
-        // The old estimate booked every turn at its full output and never settled it with what was used, so what it
-        // holds was never spend. The month starts again from the real settlements made under this table.
-        tracing::warn!(dropped, current_version = PRICE_TABLE_VERSION, "Vertex spend: bookings made under an older price table were dropped");
+        tracing::warn!(dropped, version = DISCARDED_VERSION, "Vertex spend: bookings made at the full-output estimate were dropped");
     }
     persist_locked(conn, ledger)
 }
@@ -474,7 +488,7 @@ pub fn reserve_prompt(
 
 /// Settle a reservation with what the turn used (input and output tokens), or with its estimate when the harness
 /// reported nothing (a turn that was ended from outside, an answer without usage).
-pub fn settle_prompt(reservation_id: u64, usage: Option<(u64, u64)>) {
+pub fn settle_prompt(reservation_id: u64, usage: Option<TurnUsage>) {
     if let Ok(mut ledger) = process_ledger().lock() {
         if !ensure_loaded(&mut ledger) {
             tracing::error!("Vertex spend ledger unavailable while settling reservation");
@@ -547,14 +561,14 @@ impl Ledger {
     pub fn settle(
         &mut self,
         reservation_id: u64,
-        actual: Option<(u64, u64)>,
+        actual: Option<TurnUsage>,
         price_table: &PriceTable,
     ) -> Option<Settlement> {
         let reservation = self.reservations.remove(&reservation_id)?;
         let key = (reservation.project, reservation.month);
         let entry = self.entries.get_mut(&key)?;
         entry.active_usd -= reservation.estimate.estimated_usd;
-        let settlement = match actual.and_then(|(input_tokens, output_tokens)| price_table.estimate_usd(&reservation.model, input_tokens, output_tokens)) {
+        let settlement = match actual.and_then(|usage| price_table.usage_usd(&reservation.model, &usage)) {
             Some(usd) => Settlement::Actual { usd },
             None if actual.is_some() => Settlement::UnknownModel { usd: reservation.estimate.estimated_usd },
             None => Settlement::Estimated { usd: reservation.estimate.estimated_usd },
@@ -588,6 +602,7 @@ mod tests {
         table.insert(ModelPrice {
             model: "vertex-test".to_string(),
             input_usd_per_million: 1.0,
+            cached_input_usd_per_million: 0.1,
             output_usd_per_million: 2.0,
             turn_output_tokens: 100,
         });
@@ -601,6 +616,10 @@ mod tests {
 
     fn near(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-12
+    }
+
+    fn usage(input: u64, cached_read: u64, output: u64) -> TurnUsage {
+        TurnUsage { input_tokens: input, cached_read_tokens: cached_read, cached_write_tokens: 0, output_tokens: output }
     }
 
     #[test]
@@ -652,12 +671,14 @@ mod tests {
             assert!(google.can_price(model));
             let price = google.price_for(model).unwrap();
             assert!(near(price.input_usd_per_million, UNLISTED_GEMINI_USD_PER_MILLION.0), "{model}");
+            assert!(near(price.output_usd_per_million, 30.0), "{model}: Gemini Titanium's price, the dearest Google lists");
             assert!(preflight_estimate(&google, model, 10, 10, None).is_some());
         }
-        for (model, _, _) in PRICES {
+        for (model, _, _, _) in PRICES {
             let listed = google.get(model).unwrap();
             assert!(listed.input_usd_per_million <= UNLISTED_GEMINI_USD_PER_MILLION.0, "{model}");
-            assert!(listed.output_usd_per_million <= UNLISTED_GEMINI_USD_PER_MILLION.1, "{model}");
+            assert!(listed.cached_input_usd_per_million <= UNLISTED_GEMINI_USD_PER_MILLION.1, "{model}");
+            assert!(listed.output_usd_per_million <= UNLISTED_GEMINI_USD_PER_MILLION.2, "{model}");
         }
     }
 
@@ -682,7 +703,7 @@ mod tests {
         let reservation = ledger.reserve("project-a", "2026-12", "vertex-test", estimate, 0.001).unwrap();
         assert!(ledger.reserve("project-a", "2026-12", "vertex-test", estimate, 0.001).is_err());
         assert!(near(ledger.entry("project-a", "2026-12").unwrap().active_usd, 0.000575));
-        assert_eq!(ledger.settle(reservation.id, Some((125, 50)), &table()), Some(Settlement::Actual { usd: 0.000225 }));
+        assert_eq!(ledger.settle(reservation.id, Some(usage(125, 0, 50)), &table()), Some(Settlement::Actual { usd: 0.000225 }));
         let entry = ledger.entry("project-a", "2026-12").unwrap();
         assert_eq!(entry.active_usd, 0.0);
         assert!(near(entry.settled_usd, 0.000225), "what was used, not what was booked");
@@ -694,8 +715,23 @@ mod tests {
         let mut ledger = Ledger::default();
         let est = preflight_estimate(&google, "gemini-3.1-flash-lite-preview", 100, 1_000, None).unwrap();
         let booking = ledger.reserve("project-a", "2026-12", "gemini-3.1-flash-lite-preview", est, 100.0).unwrap();
-        let settled = ledger.settle(booking.id, Some((1_000_000, 100_000)), &google);
+        let settled = ledger.settle(booking.id, Some(usage(1_000_000, 0, 100_000)), &google);
         assert!(matches!(settled, Some(Settlement::Actual { usd }) if near(usd, 0.25 + 0.15)), "{settled:?}");
+    }
+
+    #[test]
+    fn cached_reads_are_priced_at_the_cached_price_and_a_live_turn_costs_cents() {
+        // The turn agy 1.6.1 reported on Gemini 4 Argon: 38926 fresh input, 36315 read from the cache, 603 output.
+        let live = usage(38_926, 36_315, 603);
+        let google = PriceTable::google_vertex_global();
+        let cost = google.usage_usd(GEMINI_4_ARGON, &live).unwrap();
+        let expected = 38_926.0 * 4.0 / 1e6 + 36_315.0 * 0.20 / 1e6 + 603.0 * 20.0 / 1e6;
+        assert!(near(cost, expected), "{cost} against {expected}");
+        assert!(cost < 0.25, "the booking was $20: {cost}");
+        let all_fresh = google.usage_usd(GEMINI_4_ARGON, &usage(38_926 + 36_315, 0, 603)).unwrap();
+        assert!(cost < all_fresh, "a cached read costs less than a fresh one");
+        let written = TurnUsage { cached_write_tokens: 1_000, ..usage(0, 0, 0) };
+        assert!(near(google.usage_usd(GEMINI_4_ARGON, &written).unwrap(), 1_000.0 * 4.0 / 1e6), "cache writes are booked at the input price");
     }
 
     #[test]
@@ -706,7 +742,7 @@ mod tests {
         assert_eq!(ledger.settle(no_usage.id, None, &table()), Some(Settlement::Estimated { usd: estimate.estimated_usd }));
         let unknown_model = ledger.reserve("project-a", "2026-12", "unknown-model", estimate, 0.01).unwrap();
         assert_eq!(
-            ledger.settle(unknown_model.id, Some((125, 50)), &table()),
+            ledger.settle(unknown_model.id, Some(usage(125, 0, 50)), &table()),
             Some(Settlement::UnknownModel { usd: estimate.estimated_usd })
         );
         assert!(near(ledger.entry("project-a", "2026-12").unwrap().settled_usd, 2.0 * estimate.estimated_usd));
@@ -765,15 +801,17 @@ mod tests {
     }
 
     #[test]
-    fn bookings_made_under_an_older_price_table_are_dropped_on_load_and_the_store_is_rewritten() {
+    fn only_bookings_made_at_the_full_output_estimate_are_dropped_on_load_and_other_versions_are_kept() {
         let dir = tempfile::tempdir().unwrap();
         let store = crate::backend::storage::store::Store::open(&dir.path().join("vertex-ledger.db")).unwrap();
         let mut conn = store.conn().lock().unwrap();
         ensure_schema(&conn).unwrap();
-        // What the first release of the gate left: a month settled at full output, and a booking still open.
+        // What the first release of the gate left: a month booked at full output, and a booking still open. Beside it a
+        // month settled with real usage under a later table.
         conn.execute_batch(
             "INSERT INTO db_agy_vertex_spend VALUES ('project-a', '2026-12', 20.14, 0.0, 20.14, 'google-vertex-global-2026-12-18');
              INSERT INTO db_agy_vertex_spend VALUES ('project-a', '2026-11', 3.0, 3.0, 0.0, 'google-vertex-global-2026-12-18');
+             INSERT INTO db_agy_vertex_spend VALUES ('project-a', '2027-01', 1.5, 1.5, 0.0, 'google-vertex-global-2027-01-01');
              INSERT INTO db_agy_vertex_reservations VALUES (1, 'project-a', '2026-12', 20.14, 36797, 1000000, 'google-vertex-global-2026-12-18');",
         )
         .unwrap();
@@ -782,9 +820,11 @@ mod tests {
         assert!(restored.entry("project-a", "2026-12").is_none(), "no inflated booking is carried into the month");
         assert!(restored.entry("project-a", "2026-11").is_none());
         assert!(restored.reservations.is_empty());
-        let left: i64 = conn.query_row("SELECT COUNT(*) FROM db_agy_vertex_spend WHERE price_table_version != ?1", [PRICE_TABLE_VERSION], |r| r.get(0)).unwrap();
+        let kept = restored.entry("project-a", "2027-01").expect("real spend under another table is kept");
+        assert!(near(kept.settled_usd, 1.5));
+        let left: i64 = conn.query_row("SELECT COUNT(*) FROM db_agy_vertex_spend WHERE month != '2027-01'", [], |r| r.get(0)).unwrap();
         let open: i64 = conn.query_row("SELECT COUNT(*) FROM db_agy_vertex_reservations", [], |r| r.get(0)).unwrap();
-        assert_eq!((left, open), (0, 0), "the store holds nothing of the old table after the load");
+        assert_eq!((left, open), (0, 0), "the store holds nothing of the full-output bookings after the load");
     }
 
     #[test]

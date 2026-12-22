@@ -1053,3 +1053,33 @@ fn a_start_over_a_running_agent_is_not_a_second_process() {
     let stopped = AcpController::new("tab".into(), "double-start-block-2".into(), None, None, None, None);
     assert!(stopped.ensure_started(Default::default()).is_err(), "not running: it tries to start, and a pane with no command cannot");
 }
+
+/// agy's answer to a `session/prompt` that made calls: what the turn used, with its cached reads apart.
+fn answer_with_usage() -> serde_json::Value {
+    json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "end_turn",
+        "usage": { "inputTokens": 38926, "outputTokens": 603, "cachedReadTokens": 36315, "cachedWriteTokens": 0, "thoughtTokens": 215, "totalTokens": 75844 } } })
+}
+
+#[test]
+fn a_vertex_turn_that_met_a_busy_answer_after_making_calls_is_settled_not_released() {
+    let used = vertex_turn_usage(&answer_with_usage());
+    assert!(used.is_some(), "the answer's usage is read");
+    assert!(!release_vertex_booking(true, used.as_ref()), "calls were made before the busy answer: they were spent");
+    assert!(release_vertex_booking(true, None), "a prompt turned away with nothing used is given back");
+    assert!(!release_vertex_booking(false, None), "an answered turn is settled, at its estimate when it reported nothing");
+    assert!(vertex_turn_usage(&json!({ "id": 3, "error": { "code": -32000 } })).is_none());
+}
+
+#[test]
+fn the_prompts_open_when_the_agent_stops_hand_over_the_last_usage_its_turn_reported() {
+    let c = AcpController::new("tab".into(), "usage-block".into(), None, None, None, None);
+    let last = crate::backend::agy_vertex::usage::TurnUsage { input_tokens: 10, cached_read_tokens: 90, cached_write_tokens: 0, output_tokens: 4 };
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.vertex_reservations.insert(7, 101);
+        inner.vertex_last_usage = Some(last);
+        let (open, usage) = take_open_vertex_prompts(&mut inner);
+        assert_eq!((open, usage), (vec![101], Some(last)));
+        assert!(inner.vertex_reservations.is_empty() && inner.vertex_last_usage.is_none(), "taken once, not twice");
+    }
+}

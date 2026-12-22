@@ -284,6 +284,9 @@ struct AcpInner {
     option_switches: HashMap<u64, (tokio::sync::oneshot::Sender<Result<(), String>>, Option<String>)>,
     /// Conservative local Vertex reservations, keyed by ACP prompt id.
     vertex_reservations: HashMap<u64, u64>,
+    /// What the running turn has used so far, from the last `usage_update` (agy reports it there as the turn goes), so a turn
+    /// that is stopped before it answers settles with it and not with its estimate.
+    vertex_last_usage: Option<crate::backend::agy_vertex::usage::TurnUsage>,
 }
 
 fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Result<Option<u64>, String> {
@@ -476,6 +479,7 @@ impl AcpController {
                 harness: Default::default(),
                 option_switches: HashMap::new(),
                 vertex_reservations: HashMap::new(),
+                vertex_last_usage: None,
             })),
             broker,
             event_bus,
@@ -1103,16 +1107,15 @@ impl Controller for AcpController {
         }
 
         // Kill the process
-        let (kill_tx, vertex_reservations) = {
+        let (kill_tx, vertex_reservations, vertex_usage) = {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
             inner.pending_model_choice = None;
             inner.agy_vertex = None;
-            (inner.kill_tx.take(), inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>())
+            let usage = inner.vertex_last_usage.take();
+            (inner.kill_tx.take(), inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>(), usage)
         };
-        for reservation in vertex_reservations {
-            crate::backend::agy_vertex::spend::settle_prompt(reservation, None);
-        }
+        spawn_steps::settle_vertex_reservations(vertex_reservations, vertex_usage);
         self.write_model_choice(None);
         if let Some(tx) = kill_tx {
             let _ = tx.send(true);

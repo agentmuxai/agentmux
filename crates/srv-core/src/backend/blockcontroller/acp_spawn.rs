@@ -311,10 +311,10 @@ impl AcpController {
                     if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
                         inner.agy_vertex = None;
                     }
-                    let reservations = inner.vertex_reservations.drain().map(|(_, id)| id).collect::<Vec<_>>();
+                    let (reservations, vertex_usage) = take_open_vertex_prompts(&mut inner);
                     AcpController::set_status(&mut inner, STATUS_DONE);
                     drop(inner);
-                    settle_vertex_reservations(reservations);
+                    settle_vertex_reservations(reservations, vertex_usage);
                     health_wait.set_active_turn(false);
                     // resync_controller (mod.rs) can REUSE this exact
                     // AcpController instance across a kill+restart cycle
@@ -357,11 +357,11 @@ impl AcpController {
                     if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
                         inner.agy_vertex = None;
                     }
-                    let reservations = inner.vertex_reservations.drain().map(|(_, id)| id).collect::<Vec<_>>();
+                    let (reservations, vertex_usage) = take_open_vertex_prompts(&mut inner);
                     AcpController::set_status(&mut inner, STATUS_DONE);
                     let in_container = inner.in_container;
                     drop(inner);
-                    settle_vertex_reservations(reservations);
+                    settle_vertex_reservations(reservations, vertex_usage);
 
                     let turn_was_active = health_wait.is_active_turn();
                     health_wait.set_active_turn(false);
@@ -532,6 +532,9 @@ impl AcpStdoutReader {
     /// it, so its leader is told, held and never waking it, when it passes a level.
     fn watch_context(&self, json: &serde_json::Value) {
         let Some(update) = json.pointer("/params/update").filter(|u| u.get("sessionUpdate").and_then(|k| k.as_str()) == Some("usage_update")) else { return };
+        if let Some(usage) = crate::backend::agy_vertex::usage::turn_usage(update) {
+            self.inner_clone.lock().unwrap().vertex_last_usage = Some(usage);
+        }
         let Some(used) = update.get("used").and_then(|u| u.as_u64()) else { return };
         crate::backend::context_reading::observe_acp(&self.block_id_stdout, used, update.get("size").and_then(|s| s.as_u64()));
         let level = CONTEXT_NOTICES.iter().filter(|at| used >= **at).count();
@@ -913,13 +916,19 @@ impl AcpStdoutReader {
             None
         };
         if let Some(resolved_id) = resolved_id {
-            let reservation = self.inner_clone.lock().unwrap().vertex_reservations.remove(&resolved_id);
+            let (reservation, last_usage) = {
+                let mut inner = self.inner_clone.lock().unwrap();
+                (inner.vertex_reservations.remove(&resolved_id), inner.vertex_last_usage.take())
+            };
             if let Some(reservation) = reservation {
+                // What the answer says the turn used, else what its last `usage_update` said.
+                let usage = vertex_turn_usage(json).or(last_usage);
                 let busy_refusal = busy::busy_refusal(json, &self.watch.lock().unwrap().reply);
-                if busy_refusal {
+                // A turn that made calls and then met a busy answer spent those calls: only one that used nothing is released.
+                if release_vertex_booking(busy_refusal, usage.as_ref()) {
                     crate::backend::agy_vertex::spend::release_prompt(reservation);
                 } else {
-                    crate::backend::agy_vertex::spend::settle_prompt(reservation, vertex_turn_usage(json));
+                    crate::backend::agy_vertex::spend::settle_prompt(reservation, usage);
                 }
             }
             // srv's own cancel (the loop guard, a restart) answers `cancelled` too: that is not a
@@ -1102,16 +1111,29 @@ impl AcpStdoutReader {
     }
 }
 
-/// A prompt that was open when the agent stopped is settled at its estimate: whether the turn ran is not known.
-fn settle_vertex_reservations(reservations: Vec<u64>) {
-    for reservation in reservations {
-        crate::backend::agy_vertex::spend::settle_prompt(reservation, None);
+/// Whether a Vertex booking is given back unspent: the provider turned the prompt away as busy and the turn reported no tokens.
+/// A turn that made calls before the busy answer spent them, so it settles with what it reported.
+fn release_vertex_booking(busy_refusal: bool, usage: Option<&crate::backend::agy_vertex::usage::TurnUsage>) -> bool {
+    busy_refusal && usage.is_none()
+}
+
+/// The Vertex bookings still open on `inner` and the usage its running turn last reported, taken for settling.
+fn take_open_vertex_prompts(inner: &mut AcpInner) -> (Vec<u64>, Option<crate::backend::agy_vertex::usage::TurnUsage>) {
+    (inner.vertex_reservations.drain().map(|(_, id)| id).collect(), inner.vertex_last_usage.take())
+}
+
+/// The prompts that were open when the agent stopped are settled: the one that ran first with what its last `usage_update`
+/// said it had used, the others (queued, never sent) at their estimates.
+pub(super) fn settle_vertex_reservations(mut reservations: Vec<u64>, usage: Option<crate::backend::agy_vertex::usage::TurnUsage>) {
+    reservations.sort_unstable();
+    for (index, reservation) in reservations.into_iter().enumerate() {
+        crate::backend::agy_vertex::spend::settle_prompt(reservation, if index == 0 { usage } else { None });
     }
 }
 
 /// What the turn that `json` (the answer to its `session/prompt`) ended says it used, for the spend ledger. A usage report that
 /// is there but cannot be read is logged with its text, so a change in its shape shows in the log and not only in the bill.
-fn vertex_turn_usage(json: &serde_json::Value) -> Option<(u64, u64)> {
+fn vertex_turn_usage(json: &serde_json::Value) -> Option<crate::backend::agy_vertex::usage::TurnUsage> {
     let result = json.get("result")?;
     let usage = crate::backend::agy_vertex::usage::turn_usage(result);
     if usage.is_none() {
