@@ -782,3 +782,31 @@ async fn an_old_message_is_refused_as_too_old_and_one_past_its_expiry_as_expired
     // The same, not yet past it.
     assert_eq!(arrives(&made(&korp_seed(), 30, Some(600), None)).await, Ok("the words".to_string()));
 }
+
+#[tokio::test]
+async fn an_envelope_passed_to_another_channel_is_checked_there_as_it_arrived() {
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    let first = test_state();
+    seed_pinned(&first, "korp", name_public.to_vec(), None);
+    let mut req = enveloped(&name_private, &name_private);
+    verify_lan_signature(&first, &mut req).await;
+    super::super::open_envelope(&mut req).unwrap();
+    super::super::lan_v2_open::as_it_can_be_checked(&mut req);
+    // The other channel gets it as a body: nothing this one concluded travels with it.
+    let mut on: InjectionRequest = serde_json::from_value(serde_json::to_value(&req).unwrap()).unwrap();
+    let second = test_state();
+    seed_pinned(&second, "korp", name_public.to_vec(), None);
+    verify_lan_signature(&second, &mut on).await;
+    assert_eq!(on.lan_verified, Some(true), "the signature was made over what it arrived as");
+    super::super::open_envelope(&mut on).unwrap();
+    assert_eq!(on.message, "the words");
+    assert!(on.v2.is_some(), "and the envelope is checked there too");
+}
+
+#[test]
+fn a_sealed_envelope_goes_on_as_its_words_with_no_signature_to_fail() {
+    let sealed = format!("{}{}", crate::backend::jekt_v2::PREFIX, r#"{"envelope":{"body":{"sealed":{"ct":"x"}}},"sig":"x"}"#);
+    let mut req = InjectionRequest { delivery_tier: Some("lan".into()), message: "the words".into(), lan_sig: Some("sig".into()), arrived_as: Some(sealed.into()), ..Default::default() };
+    super::super::lan_v2_open::as_it_can_be_checked(&mut req);
+    assert_eq!((req.message.as_str(), req.lan_sig.as_deref(), req.arrived_as.is_none()), ("the words", None, true));
+}

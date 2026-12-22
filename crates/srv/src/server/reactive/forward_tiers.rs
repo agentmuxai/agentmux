@@ -66,6 +66,8 @@ impl<'a> Tiers<'a> {
         let mut same_host_req =
             lan_v2::channel_sign_at_origin(&state.mstore, caller_uid, forwarded_req.clone());
         same_host_req.delivery_tier = Some(same_host_tier.to_string());
+        // A LAN message that was opened here goes on as it arrived, for the other AgentMux to check.
+        super::lan_v2_open::as_it_can_be_checked(&mut same_host_req);
         let alias = former_slug::delivery_alias(state, &req.target_agent);
         Self {
             state,
