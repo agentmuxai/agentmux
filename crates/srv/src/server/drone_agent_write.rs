@@ -243,7 +243,9 @@ fn create_with(state: &AppState, who: (&str, &str), body: &Value, templates: Opt
             Some(_) => return Err("INVALID_ARG: params is an object of the template's settings".to_string()),
         };
         let req = MakeDroneReq { id: template.clone(), version: None, params, name: Some(name_given.clone()).filter(|n| !n.is_empty()), fill_on_canvas: None };
-        let (drone, _version, _hash) = build(svc, &req).map_err(|e| format!("INVALID_ARG: {e}"))?;
+        let (mut drone, _version, _hash) = build(svc, &req).map_err(|e| format!("INVALID_ARG: {e}"))?;
+        // The template's triggers come paused: turning one on is a change of its own, checked as one.
+        drone.triggers.iter_mut().flatten().for_each(|t| t.enabled = false);
         drone
     };
     // Authorship of triggers always comes from the caller, never from the request body.

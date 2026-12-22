@@ -7,18 +7,19 @@
 //! The template's graph is rendered with the parameters given (the defaults
 //! for the rest) and saved as a new drone, so it is an ordinary drone from
 //! then on: editable, versioned, and the thing a job's `drone` action runs.
-//! Making it starts nothing. The template must be approved, exactly as a job
-//! made from a brief-based template must.
+//! The template's trigger and limits come with it. Making it starts nothing: a
+//! trigger that would start it by itself is saved paused. The template must be
+//! approved, exactly as a job made from a brief-based template must.
 
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
-use crate::backend::job_templates::{self as jt, manifest::JobTemplateKind};
+use crate::backend::job_templates::{self as jt, manifest::{JobTemplateKind, JobTemplateManifest}};
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::storage::drone_store::DroneStore;
-use crate::drone::types::{DroneDefinition, DroneViewport};
+use crate::drone::types::{DroneDefinition, DroneTrigger, DroneViewport};
 use crate::server::AppState;
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
@@ -52,6 +53,24 @@ pub struct MakeDroneResult {
     pub template_hash: String,
 }
 
+/// The template's "When to run" as the drone's trigger: the settings filled into it, and the template's limits as its
+/// policy. By hand is stored only when it carries a limit, as for any drone.
+fn template_triggers(manifest: &JobTemplateManifest, params: &Map<String, Value>) -> Result<Option<Vec<DroneTrigger>>, String> {
+    let mut value = manifest.trigger.clone().unwrap_or_else(|| json!({ "kind": "manual" }));
+    jt::graph::render_value(&mut value, params)?;
+    if let (Some(trigger), Some(mut policy)) = (value.as_object_mut(), manifest.policy.clone()) {
+        // This build can't run `max_turns` yet: left out, as for a job made from a template.
+        if let Some(policy) = policy.as_object_mut() {
+            policy.remove("max_turns");
+        }
+        trigger.insert("policy".into(), policy);
+    }
+    let mut trigger: DroneTrigger = serde_json::from_value(value).map_err(|e| format!("{}: its trigger can't be read: {e}", manifest.id))?;
+    let by_hand = trigger.kind == "manual";
+    trigger.enabled = by_hand;
+    Ok((!by_hand || trigger.is_constrained_manual()).then(|| vec![trigger]))
+}
+
 /// The drone `req` describes, not yet saved.
 pub(crate) fn build(svc: &jt::JobTemplates, req: &MakeDroneReq) -> Result<(DroneDefinition, String, String), String> {
     let id = req.id.trim();
@@ -69,6 +88,7 @@ pub(crate) fn build(svc: &jt::JobTemplates, req: &MakeDroneReq) -> Result<(Drone
     let graph = approved.graph.as_ref().ok_or_else(|| format!("{id} has no graph"))?;
     let given = if req.fill_on_canvas == Some(true) { jt::manifest::blank_required(&approved.manifest, &req.params) } else { req.params.clone() };
     let rendered = jt::graph::render(graph, &approved.manifest, &given)?;
+    let triggers = template_triggers(&approved.manifest, &jt::manifest::resolve_params(&approved.manifest, &given)?)?;
     let name = req.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&approved.manifest.name);
     let drone = DroneDefinition {
         id: String::new(),
@@ -76,7 +96,7 @@ pub(crate) fn build(svc: &jt::JobTemplates, req: &MakeDroneReq) -> Result<(Drone
         description: approved.manifest.description.clone(),
         graph: rendered,
         viewport: DroneViewport::default(),
-        triggers: None,
+        triggers,
         created_at: 0,
         updated_at: 0,
     };
@@ -123,18 +143,26 @@ mod tests {
     use crate::drone::storage::DroneStore;
 
     fn service(tmp: &std::path::Path) -> JobTemplates {
+        service_with(tmp, json!({ "kind": "manual" }), None)
+    }
+
+    /// A template with this trigger and policy.
+    fn service_with(tmp: &std::path::Path, trigger: Value, policy: Option<Value>) -> JobTemplates {
         let svc = JobTemplates::new(tmp.join("job-templates"), &tmp.join("data"), &[]);
         let dir = svc.templates_dir.join("acme.report");
         std::fs::create_dir_all(&dir).unwrap();
-        let manifest = json!({
+        let mut manifest = json!({
             "templateVersion": 1, "id": "acme.report", "name": "Report", "version": "1.0.0", "kind": "drone",
             "description": "Tell an agent about a repository.",
             "params": { "type": "object", "properties": {
                 "repo": { "type": "string" },
                 "owner": { "type": "string", "default": "loap" }
             }, "required": ["repo"] },
-            "trigger": { "kind": "manual" }
+            "trigger": trigger
         });
+        if let Some(policy) = policy {
+            manifest["policy"] = policy;
+        }
         let graph = json!({ "nodes": [
             { "id": "tell", "position": { "x": 0, "y": 0 },
               "data": { "kind": "message", "to": "{{param.owner}}", "body": "Look at {{param.repo}}: {{trigger.kind}}" } }
@@ -202,6 +230,40 @@ mod tests {
         // A value that is given is still used.
         let given = make_drone(&state, &svc, &MakeDroneReq { fill_on_canvas: Some(true), ..req(json!({ "repo": "acme/site" })) }).unwrap();
         assert_eq!(given.drone.graph.nodes[0].data["body"], "Look at acme/site: {{trigger.kind}}");
+    }
+
+    /// The template's trigger and limits come with the drone, its settings filled in. A trigger that would start the drone
+    /// by itself is saved paused; By hand with no limit is not stored.
+    #[tokio::test]
+    async fn a_drone_made_from_a_template_has_the_templates_trigger_and_limits() {
+        let limits = json!({ "overlap": "skip", "catch_up": "skip", "max_turns": 5, "caps": { "run_usd": 1.0 } });
+        for (trigger, policy, stored) in [
+            (json!({ "kind": "cron", "cron": "0 8 * * 1-5", "tz": "UTC" }), Some(limits.clone()), Some(("cron", false))),
+            (json!({ "kind": "event", "source": "file_watch", "filter": { "path": "{{param.repo}}" } }), Some(limits.clone()), Some(("event", false))),
+            (json!({ "kind": "manual" }), Some(limits.clone()), Some(("manual", true))),
+            (json!({ "kind": "manual" }), None, None),
+        ] {
+            let state = crate::server::tests::test_state();
+            let tmp = tempfile::tempdir().unwrap();
+            let svc = service_with(tmp.path(), trigger.clone(), policy);
+            let hash = svc.get("acme.report").unwrap().0.hash;
+            svc.approve("acme.report", &hash, "").unwrap();
+
+            let made = make_drone(&state, &svc, &req(json!({ "repo": "acme/site" }))).unwrap();
+            let Some((kind, enabled)) = stored else {
+                assert!(made.drone.triggers().is_empty(), "{trigger}");
+                continue;
+            };
+            assert_eq!(made.drone.triggers().len(), 1, "{trigger}");
+            let t = &made.drone.triggers()[0];
+            assert_eq!((t.kind.as_str(), t.enabled), (kind, enabled), "{trigger}");
+            assert_eq!(t.policy.caps.as_ref().and_then(|c| c.run_usd), Some(1.0), "{trigger}");
+            match kind {
+                "cron" => assert_eq!(t.cron, "0 8 * * 1-5"),
+                "event" => assert_eq!(t.filter["path"], "acme/site"),
+                _ => {}
+            }
+        }
     }
 
     #[tokio::test]
