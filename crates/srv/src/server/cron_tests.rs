@@ -218,7 +218,7 @@ async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
 
 /// A scheduled prompt whose target agent is stopped is a missed fire with its
 /// reason, not a delivered one counted at start and not a held copy per slot.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_scheduled_prompt_to_a_stopped_agent_is_missed_and_not_held() {
     let mut state = crate::server::tests::test_state();
     crate::server::cron::use_test_store_for_jobs(&mut state);
@@ -237,7 +237,10 @@ async fn a_scheduled_prompt_to_a_stopped_agent_is_missed_and_not_held() {
     let id = create(
         &state,
         &owner,
-        json!({ "name": "stopped prompt", "target": "stopped-target", "target_uid": "uid-stopped-target" }),
+        json!({
+            "name": "stopped prompt", "target": "stopped-target", "target_uid": "uid-stopped-target",
+            "created_by": "stopped-owner",
+        }),
     )
     .await;
     let job = state.mstore.cron_get(&id).unwrap().unwrap();
@@ -260,7 +263,7 @@ async fn a_scheduled_prompt_to_a_stopped_agent_is_missed_and_not_held() {
 
 /// The prompt a scheduled one-step Message sends carries its run id (the
 /// jobs ledger's closing line), while a slash command is left exactly as written.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_scheduled_prompt_carries_its_run_line_and_a_slash_command_stays() {
     let block = "b-scheduled-line";
     let uid = "uid-scheduled-line";
@@ -288,7 +291,7 @@ async fn a_scheduled_prompt_carries_its_run_line_and_a_slash_command_stays() {
         }
         Ok(crate::backend::reactive::types::SenderDelivery::Delivered)
     }));
-    let target = json!({ "target": "scheduled-line", "target_uid": uid });
+    let target = json!({ "target": "scheduled-line", "target_uid": uid, "created_by": "line-owner" });
     let id = create(&state, &owner, {
         let mut extra = target.clone();
         extra["prompt"] = json!("scheduled line check");
@@ -322,7 +325,7 @@ async fn a_scheduled_prompt_carries_its_run_line_and_a_slash_command_stays() {
 
 /// A migrated prompt job with no creator UID still fires and delivers, as
 /// it did before message jobs became one-step drones.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_migrated_prompt_job_with_no_creator_uid_runs_as_before() {
     let block = "b-migrated-prompt";
     let uid = "uid-migrated-prompt";
