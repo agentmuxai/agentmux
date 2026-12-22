@@ -243,7 +243,6 @@ async fn read_range_once(
 
     let limit = cmd.limit.min(10_000) as usize;
     let offset = cmd.offset as usize;
-    let end = offset.saturating_add(limit);
 
     // Cross-channel fallback: when this channel has no local `output`
     // for the block, read the agent's GLOBAL transcript zone
@@ -316,19 +315,12 @@ async fn read_range_once(
         None => read_steps::ring_buffer_lines(&broker, &cmd),
     };
 
-    let total = all_lines.len() as u64;
-    let clamped_offset = offset.min(all_lines.len());
-    let clamped_end = end.min(all_lines.len());
-    let lines: Vec<String> = if clamped_offset >= clamped_end {
-        Vec::new()
-    } else {
-        all_lines[clamped_offset..clamped_end].to_vec()
-    };
+    let window = read_steps::window_of(&all_lines, offset, limit);
 
     let lap = std::time::Instant::now();
     let gen_after = if transcript { db_generation(&filestore, &read_block).await } else { None };
     clock.gen_after_ms = ms_since(lap);
-    let result = range.finish(BlockfileReadRangeResult { lines, total, ..Default::default() }, gen_after);
+    let result = range.finish(window, gen_after);
     clock.log_done(&cmd.block_id, offset, limit, "whole_file", started, &result);
     Ok(result)
 }
