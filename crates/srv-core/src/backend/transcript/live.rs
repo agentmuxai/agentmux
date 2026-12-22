@@ -76,6 +76,25 @@ pub(crate) fn put_unshared(block_id: &str, shared: &Arc<FileStore>, zone: &str, 
     }
 }
 
+/// Send the lines only the block's own copy holds to the shared transcript `shared` now, instead of with the next
+/// append, for a caller about to take the zone as the whole conversation. Kept for that append if this fails too.
+pub(crate) fn send_unshared(block_id: &str, shared: &FileStore) {
+    let taken = {
+        let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+        states
+            .get_mut(block_id)
+            .filter(|st| !st.unshared.is_empty())
+            .and_then(|st| {
+                let held_in = st.held_shared.clone().filter(|held_in| std::ptr::eq(Arc::as_ptr(held_in), shared))?;
+                Some((held_in, st.held_zone.clone(), std::mem::take(&mut st.unshared)))
+            })
+    };
+    let Some((gfs, zone, lines)) = taken else { return };
+    if super::append::mirror_append_to_global(&gfs, &zone, &lines).is_none() {
+        put_unshared(block_id, &gfs, &zone, lines);
+    }
+}
+
 /// Take the fragments the shared live file lacks, and the block's own live file that holds them.
 fn take_held_live(block_id: &str) -> (Vec<u8>, Option<(Arc<FileStore>, String)>) {
     let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());

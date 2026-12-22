@@ -118,6 +118,10 @@ pub fn archive_session_output_with(
     block_id: &str,
     archive_dir: &Path,
 ) -> Result<(u64, i64), String> {
+    // A line whose shared write failed is only in the block's own copy, which is deleted below.
+    if let Some(gfs) = global {
+        crate::backend::transcript::live::send_unshared(block_id, gfs);
+    }
     let source = TranscriptSource::resolve_with(filestore, global, mstore, block_id);
     // The transcript and its receive-time sidecar from ONE snapshot: the compact pass rewrites the
     // end of a transcript in place (SPEC_TRANSCRIPT_STORE_COMPACT_PASS_HOLD_2026_12_03.md §4), so a
@@ -780,6 +784,19 @@ line two
         assert_eq!(r.global.read_file(&r.zone(), OUTPUT_FILENAME).unwrap().as_deref(), Some(&record[..]), "the agent's zone is not the block's to delete");
         // Archived: the export reads the archive, not the zone.
         assert_eq!(r.export(true), (record.to_vec(), 2));
+    }
+
+    #[test]
+    fn an_archive_has_a_line_whose_shared_write_had_failed() {
+        let r = rig();
+        let global = Arc::new(FileStore::open_in_memory().unwrap());
+        put(&global, &r.zone(), OUTPUT_FILENAME, b"line one\n");
+        put(&r.block_fs, &r.block_id, OUTPUT_FILENAME, b"line two\n");
+        crate::backend::transcript::live::put_unshared(&r.block_id, &global, &r.zone(), b"line two\n".to_vec());
+        let archive_dir = tempfile::tempdir().unwrap();
+        archive_session_output_with(&r.mstore, &r.block_fs, Some(&global), &r.block_id, archive_dir.path()).unwrap();
+        let gz = archive_dir.path().join(format!("{}.jsonl.gz", r.block_id));
+        assert_eq!(read_gz(&gz).unwrap(), b"line one\nline two\n".to_vec());
     }
 
     #[test]
