@@ -8,7 +8,8 @@
 //!   `status`, `result` and `question`; only a question may ask for an answer. The text is marked as an outside assistant's, as
 //!   task text is. A connection that is paused or ended cannot send (the gate refuses it first), and one may send 30 an hour.
 //! - **`inbox`** is what the leader answered, kept in a small file for a day (50 at most per connection) so a restart of AgentMux
-//!   does not lose it, and handed over once.
+//!   does not lose it, and handed over once: a message leaves it when the answer that carried it has been accepted, and one
+//!   answer carries only as many as fit.
 //! - The leader answers with `Message send` to `assistant:<connection>`. That address belongs to no agent: srv puts the text in the
 //!   connection's inbox and says plainly that it goes to the assistant's vendor, under the vendor's terms. Only the leader may.
 //!   Every answer, to every vendor, is scanned first for secrets, addresses, hosts, account ids and paths of this computer, and a
@@ -116,25 +117,71 @@ fn put_in_inbox_at(path: &Path, connection: &str, text: &str, now: i64) -> bool 
     write_inbox(path, &inbox).is_ok()
 }
 
-/// What waits for the connection, handed over once. What is handed over is taken out of the file first: an answer that was
-/// handed over is not handed over again, and one that could not be taken out is not handed over at all.
-fn take_inbox(connection: &str, now: i64) -> Vec<Value> {
-    take_inbox_at(&inbox_path(), connection, now)
+/// The most one answer carries, counted in UTF-16 units of its JSON: a longer reply is cut on its way, and what is cut
+/// is lost.
+const MAX_ANSWER: usize = 36_000;
+
+/// The mail an answer carries: it leaves the inbox when the answer has been accepted, not before.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Handed {
+    connection: String,
+    mail: Vec<(i64, String)>,
 }
 
-fn take_inbox_at(path: &Path, connection: &str, now: i64) -> Vec<Value> {
-    let Ok(_lock) = INBOX.lock() else { return Vec::new() };
+/// Accepted but still in the file, because it could not be written: not handed over again while AgentMux runs.
+static SENT_NOT_REMOVED: Mutex<Vec<(String, i64, String)>> = Mutex::new(Vec::new());
+
+/// The oldest of what waits for the connection, as much as one answer carries, and how many more wait. Nothing is taken
+/// out: `after_post` does that once the answer has been accepted.
+fn read_for(connection: &str, now: i64) -> (Vec<Value>, Handed, usize) {
+    read_for_at(&inbox_path(), connection, now)
+}
+
+fn read_for_at(path: &Path, connection: &str, now: i64) -> (Vec<Value>, Handed, usize) {
+    let mut handed = Handed { connection: connection.to_string(), mail: Vec::new() };
+    let Ok(_lock) = INBOX.lock() else { return (Vec::new(), handed, 0) };
+    let Ok(sent) = SENT_NOT_REMOVED.lock() else { return (Vec::new(), handed, 0) };
+    let mine: Vec<Mail> = read_inbox(path)
+        .into_iter()
+        .filter(|m| m.connection == connection && now - m.at < INBOX_TTL_MS)
+        .filter(|m| !sent.iter().any(|(c, at, text)| *c == m.connection && *at == m.at && *text == m.text))
+        .collect();
+    let (mut messages, mut size) = (Vec::new(), 0);
+    for m in &mine {
+        let message = json!({ "from": "your leader", "at": m.at / 1000, "text": m.text });
+        size += message.to_string().encode_utf16().count();
+        // At least one, so that the inbox always moves: the longest single message fits.
+        if size > MAX_ANSWER && !messages.is_empty() {
+            break;
+        }
+        messages.push(message);
+        handed.mail.push((m.at, m.text.clone()));
+    }
+    let waiting = mine.len() - messages.len();
+    (messages, handed, waiting)
+}
+
+/// After the post of an answer: what it carried leaves the inbox only when the post was accepted.
+pub(super) fn after_post(handed: &Handed, accepted: bool) {
+    after_post_at(&inbox_path(), handed, accepted)
+}
+
+fn after_post_at(path: &Path, handed: &Handed, accepted: bool) {
+    if !accepted || handed.mail.is_empty() {
+        return;
+    }
+    let Ok(_lock) = INBOX.lock() else { return };
     let mut inbox = read_inbox(path);
-    inbox.retain(|m| now - m.at < INBOX_TTL_MS);
-    let (mine, rest): (Vec<Mail>, Vec<Mail>) = inbox.into_iter().partition(|m| m.connection == connection);
-    if mine.is_empty() {
-        // Nothing for it: leave the file as it is, so a read of an empty inbox writes nothing.
-        return Vec::new();
+    for (at, text) in &handed.mail {
+        if let Some(i) = inbox.iter().position(|m| m.connection == handed.connection && m.at == *at && m.text == *text) {
+            inbox.remove(i);
+        }
     }
-    if write_inbox(path, &rest).is_err() {
-        return Vec::new();
+    if write_inbox(path, &inbox).is_err() {
+        if let Ok(mut sent) = SENT_NOT_REMOVED.lock() {
+            sent.extend(handed.mail.iter().map(|(at, text)| (handed.connection.clone(), *at, text.clone())));
+        }
     }
-    mine.into_iter().map(|m| json!({ "from": "your leader", "at": m.at / 1000, "text": m.text })).collect()
 }
 
 /// The service name a connection's messages carry: its vendor's id and the short suffix of its own id, so two connections of one
@@ -178,8 +225,12 @@ pub(super) async fn run(state: &AppState, entry: &Entry, args: &Value) -> Answer
     let now = agentmux_common::time::now_ms();
     match args.get("action").and_then(Value::as_str) {
         Some("inbox") => {
-            let messages = take_inbox(&entry.id, now);
-            Answer::ok(json!({ "count": messages.len(), "messages": messages }).to_string())
+            let (messages, handed, waiting) = read_for(&entry.id, now);
+            let mut out = json!({ "count": messages.len(), "messages": messages });
+            if waiting > 0 {
+                out["waiting"] = json!(waiting);
+            }
+            Answer { handed: Some(handed), ..Answer::ok(out.to_string()) }
         }
         Some("send") => send(state, entry, args, now).await,
         _ => Answer::refused("the actions are send (to your leader) and inbox"),
@@ -310,6 +361,57 @@ pub(crate) async fn reply_to_assistant(state: &AppState, caller_uid: &str, mut r
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A call whose answer was accepted: what it carried is gone from the inbox.
+    fn take_inbox_at(path: &Path, connection: &str, now: i64) -> Vec<Value> {
+        let (messages, handed, _) = read_for_at(path, connection, now);
+        after_post_at(path, &handed, true);
+        messages
+    }
+
+    #[test]
+    fn an_answer_stays_until_the_post_that_carried_it_was_accepted() {
+        let path = std::env::temp_dir().join(format!("assistant-inbox-post-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let t0 = 7_000_000_000;
+        assert!(put_in_inbox_at(&path, "conn_PostA1", "kept", t0));
+        let (first, handed, _) = read_for_at(&path, "conn_PostA1", t0 + 1);
+        assert_eq!(first.len(), 1);
+        after_post_at(&path, &handed, false);
+        let (again, handed, _) = read_for_at(&path, "conn_PostA1", t0 + 2);
+        assert_eq!(again[0]["text"].as_str(), Some("kept"), "the post failed: it is still there");
+        // One that arrives while the answer is on its way is not taken with it.
+        assert!(put_in_inbox_at(&path, "conn_PostA1", "later", t0 + 3));
+        after_post_at(&path, &handed, true);
+        let rest = take_inbox_at(&path, "conn_PostA1", t0 + 4);
+        assert_eq!((rest.len(), rest[0]["text"].as_str()), (1, Some("later")));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn one_answer_carries_only_what_fits_and_the_rest_waits_for_the_next() {
+        let path = std::env::temp_dir().join(format!("assistant-inbox-full-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let t0 = 7_500_000_000;
+        for i in 0..20 {
+            assert!(put_in_inbox_at(&path, "conn_FullA1", &format!("{i:02}{}", "x".repeat(MAX_TEXT - 2)), t0 + i));
+        }
+        let (mut seen, mut calls) = (Vec::new(), 0);
+        loop {
+            let (messages, handed, waiting) = read_for_at(&path, "conn_FullA1", t0 + 100);
+            if messages.is_empty() {
+                break;
+            }
+            calls += 1;
+            assert!(json!(messages).to_string().len() <= MAX_ANSWER + 100, "one answer holds no more than a reply carries");
+            seen.extend(messages.iter().map(|m| m["text"].as_str().unwrap_or("")[..2].to_string()));
+            assert_eq!(waiting, 20 - seen.len());
+            after_post_at(&path, &handed, true);
+        }
+        assert!(calls > 1, "eighty thousand characters are more than one answer");
+        assert_eq!(seen, (0..20).map(|i| format!("{i:02}")).collect::<Vec<_>>(), "each once, oldest first");
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn at_most_thirty_sends_an_hour_for_one_connection_and_each_has_its_own() {
