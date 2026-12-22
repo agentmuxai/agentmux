@@ -580,7 +580,8 @@ fn write_rendered_config_files(
     );
     crate::backend::agent_config::cleanup_stale_managed_skill_files(base_path, &new_managed_skill_paths);
     // A skill file of the person's own is left as it is.
-    let ours = crate::backend::agent_config::writable_skill_file_paths(base_path, &new_managed_skill_paths);
+    let texts = config_files.iter().map(|f| (f.filename.as_str(), f.content.as_str()));
+    let ours = crate::backend::agent_config::writable_skill_file_paths(base_path, texts);
 
     for file in config_files.iter().filter(|f| ours.contains(&f.filename) || !new_managed_skill_paths.contains(&f.filename)) {
         super::agent_config_render::write_config_file(&wd, base_path, &expanded_dir, file, on_host)?;

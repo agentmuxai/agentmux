@@ -82,7 +82,7 @@ pub fn refresh_for_block(meta: &MetaMapType, mstore: &Store, identity_store: &St
     };
     cleanup_stale_managed_skill_files(base_path, &wanted);
     // A skill file of the person's own is left as it is.
-    let ours = writable_skill_file_paths(base_path, &wanted);
+    let ours = writable_skill_file_paths(base_path, files.iter().map(|f| (f.filename.as_str(), f.content.as_str())));
     let mut written = 0;
     for file in files.into_iter().filter(|f| ours.contains(&f.filename)) {
         // Untouched when it already reads the same: the file is read by a CLI that may be about to start.
