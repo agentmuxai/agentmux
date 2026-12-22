@@ -251,7 +251,7 @@ fn add_history<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition,
 fn clean(text: &str, opts: &Options) -> String {
     let text = withhold::text(text);
     if opts.scrub_shape {
-        agentmux_common::secret_shape::scrub(&text)
+        super::word_scrub::scrub(&text)
     } else {
         text.into_owned()
     }
@@ -267,7 +267,7 @@ pub fn scrub_lines(compact: String) -> String {
                 scrub_value(&mut v);
                 out.push_str(&v.to_string());
             }
-            Err(_) => out.push_str(&agentmux_common::secret_shape::scrub(line)),
+            Err(_) => out.push_str(&super::word_scrub::scrub(line)),
         }
         out.push_str("\n");
     }
@@ -311,7 +311,7 @@ pub(super) fn tail_of(piece: &str, max: usize) -> &str {
 fn scrub_value(v: &mut Value) {
     match v {
         Value::String(s) => {
-            let cleaned = agentmux_common::secret_shape::scrub(s);
+            let cleaned = super::word_scrub::scrub(s);
             if cleaned != *s {
                 *s = cleaned;
             }
