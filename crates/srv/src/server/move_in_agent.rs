@@ -323,6 +323,12 @@ fn import_card_body(plan_id: &str, inv: &inventory::Inventory, approved_agents: 
     )
 }
 
+/// What both cards of `run` add about a private mark of the person's that an agent removed.
+fn privacy_note(data_dir: &Path, plan_id: &str) -> String {
+    let map = plan::read_domains(data_dir, plan_id).ok().flatten();
+    map.map(|m| crate::backend::move_in::privacy::removed_note(&m)).unwrap_or_default()
+}
+
 /// The dreaming jobs' estimates, in words for the person's cost card.
 fn dream_card_body(dreaming: &Value) -> String {
     let route = dreaming["route"]["label"]
@@ -442,7 +448,7 @@ async fn plan_action(state: &AppState, data_dir: &Path, body: &ActionBody) -> Re
             Ok(b) => b,
             Err(response) => return response,
         };
-        domains = match step_json(move_in_handlers::handle_domains_edit(State(state.clone()), Json(edit_body)).await).await {
+        domains = match step_json(move_in_handlers::edit_domains(edit_body, crate::backend::move_in::privacy::Editor::Agent).await).await {
             Ok(value) => value,
             Err(response) => return response,
         };
@@ -493,7 +499,7 @@ async fn run_action(state: &AppState, data_dir: &Path, asker: &Asker, body: &Act
         .ok()
         .flatten()
         .map(|t: team::TeamState| t.agents.iter().filter(|a| a.included).count());
-    let ask_body = import_card_body(&plan_id, &inventory, approved);
+    let ask_body = import_card_body(&plan_id, &inventory, approved) + &privacy_note(data_dir, &plan_id);
     let (outcome, approved_import, via) = match asker
         .ask(state, &body.user_instruction, "Move in: import your history and set up your agents?", ask_body)
         .await
@@ -575,7 +581,7 @@ async fn run_dreams(state: &AppState, data_dir: &Path, asker: &Asker, plan_id: &
     if dreaming.is_null() {
         return Err(fail(StatusCode::BAD_REQUEST, "there are no memory passes for this plan"));
     }
-    let cost_body = dream_card_body(&dreaming);
+    let cost_body = dream_card_body(&dreaming) + &privacy_note(data_dir, plan_id);
     let (_, approved_dream, dream_via) = asker
         .ask(state, "", "Move in: run memory passes for your agents?", cost_body.clone())
         .await?;

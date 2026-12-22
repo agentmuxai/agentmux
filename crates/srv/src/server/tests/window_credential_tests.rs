@@ -16,6 +16,8 @@ fn held() -> Credentials {
 fn the_window_credential_is_admitted_on_the_service_route_and_nowhere_else() {
     let held = held();
     assert_eq!(admits_with(&held, "window-key", "/agentmux/service"), Some(Credential::Window));
+    assert_eq!(admits_with(&held, "window-key", "/api/v1/move-in/undo"), Some(Credential::Window));
+    assert_eq!(admits_with(&held, "window-key", "/api/v1/agent/move-in"), None, "the agent tool's route is not the pane's");
     for path in ["/ws", "/agentmux/discovery", "/agentmux/reactive/inject", "/api/v1/agents"] {
         assert_eq!(admits_with(&held, "window-key", path), None, "{path}");
     }
@@ -243,4 +245,27 @@ async fn a_ticket_from_the_service_opens_the_socket_once() {
     assert_ne!(open(ticket.clone()).await, StatusCode::UNAUTHORIZED);
     assert_eq!(open(ticket).await, StatusCode::UNAUTHORIZED);
     assert_eq!(open("never-issued".to_string()).await, StatusCode::UNAUTHORIZED);
+}
+
+/// The Move in pane's routes, as a running desktop srv takes them: the window's credential reaches them, an agent's key does not.
+#[tokio::test]
+async fn the_move_in_panes_routes_refuse_the_instance_key() {
+    use crate::server::dispatch_guard::Mode;
+    let desktop = Mode { dev_open: false, headless: false, external_host: false, local_sign_in: false };
+    let status = |key: String, path: &'static str| async move {
+        let mut req = Request::builder()
+            .uri(path)
+            .method("POST")
+            .header("X-AuthKey", key)
+            .header("Content-Type", "application/json")
+            .body(Body::from(r#"{"planId":"../x","requestId":"x","action":"dismiss"}"#))
+            .unwrap();
+        req.extensions_mut().insert(desktop);
+        build_router(test_state()).oneshot(req).await.unwrap().status()
+    };
+    for path in ["/api/v1/move-in/vault/action", "/api/v1/move-in/undo", "/api/v1/move-in/status"] {
+        assert_eq!(status("test-secret-key".to_string(), path).await, StatusCode::FORBIDDEN, "{path}");
+    }
+    let window = status(window_key().to_string(), "/api/v1/move-in/vault/action").await;
+    assert!(window != StatusCode::FORBIDDEN && window != StatusCode::UNAUTHORIZED, "{window}");
 }

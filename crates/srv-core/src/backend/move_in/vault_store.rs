@@ -287,6 +287,10 @@ pub fn mark_status(
     let Some(record) = file.requests.iter_mut().find(|r| r.id == id) else {
         return Ok(None);
     };
+    // A filled, dismissed or undone request has no value left to fill a form with: it stays as it ended.
+    if matches!(status, PENDING | DEFERRED) && matches!(record.status.as_str(), FILLED | DISMISSED | UNDONE) {
+        return Err(format!("that request is {} and can't be opened again", record.status));
+    }
     record.status = status.to_string();
     record.answered_ms = Some(now_ms);
     if let Some(entry_id) = entry_id {
@@ -513,6 +517,21 @@ mod tests {
         clear_secrets(dir.path(), "p1").unwrap();
         assert!(secret_value(dir.path(), &id).is_err(), "undo clears the host-only values");
         clear_secrets(dir.path(), "p1").unwrap();
+    }
+
+    #[test]
+    fn a_settled_request_is_not_opened_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = found("hunter2hunter2", "login", Some("password"));
+        record_found(dir.path(), "p-again", "codex", "s1", "/h/s1", 1, &secret, 10).unwrap();
+        let id = request_id("p-again", &secret_id_for(&secret.value));
+        mark_status(dir.path(), "p-again", &id, DEFERRED, None, 20).unwrap();
+        mark_status(dir.path(), "p-again", &id, PENDING, None, 30).unwrap();
+        mark_status(dir.path(), "p-again", &id, DISMISSED, None, 40).unwrap();
+        for status in [PENDING, DEFERRED] {
+            assert!(mark_status(dir.path(), "p-again", &id, status, None, 50).is_err(), "{status}");
+        }
+        assert_eq!(read_requests(dir.path(), "p-again").unwrap().requests[0].status, DISMISSED);
     }
 
     #[test]

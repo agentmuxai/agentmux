@@ -5,7 +5,8 @@
 //! migration step 1: issue and accept).
 //!
 //! - The **window credential** is made by srv when it starts and given only to the host that proves itself with its registration
-//!   secret (`host_ipc.Register` answers with it); the host gives it to the app's page. It is admitted on the service route.
+//!   secret (`host_ipc.Register` answers with it); the host gives it to the app's page. It is admitted on the service route and
+//!   on the Move in pane's routes.
 //! - The **client credential** is made by the launcher for its own notification client and handed to srv in its start-up
 //!   environment, like the other start-up secrets. It is admitted on the websocket route.
 //!
@@ -25,6 +26,8 @@ use std::time::{Duration, Instant};
 const CLIENT_KEY_VAR: &str = "AGENTMUX_CLIENT_KEY";
 /// The route the window credential is admitted on.
 pub(crate) const SERVICE_ROUTE: &str = "/agentmux/service";
+/// The Move in pane's own routes, which take the window credential too and no agent's key (`move_in_routes::panel_only`).
+pub(crate) const MOVE_IN_PANEL_PREFIX: &str = "/api/v1/move-in/";
 /// The route the client credential is admitted on.
 const SOCKET_ROUTE: &str = "/ws";
 
@@ -73,7 +76,7 @@ pub(crate) fn admits(presented: &str, path: &str) -> Option<Credential> {
 }
 
 fn admits_with(held: &Credentials, presented: &str, path: &str) -> Option<Credential> {
-    if path == SERVICE_ROUTE && secret_eq(presented.as_bytes(), held.window.as_bytes()) {
+    if (path == SERVICE_ROUTE || path.starts_with(MOVE_IN_PANEL_PREFIX)) && secret_eq(presented.as_bytes(), held.window.as_bytes()) {
         return Some(Credential::Window);
     }
     let client = held.client.as_deref()?;

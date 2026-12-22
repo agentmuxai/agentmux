@@ -16,6 +16,7 @@ pub mod manifest;
 pub mod ongoing;
 pub mod parsers;
 pub mod plan;
+pub mod privacy;
 pub mod secrets;
 pub mod session;
 pub mod stores;
