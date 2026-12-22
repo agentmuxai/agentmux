@@ -213,6 +213,26 @@ fn a_merged_pr_accepts_its_task_once_and_only_from_review() {
 }
 
 #[test]
+fn a_merge_written_with_an_older_time_does_not_hide_the_task_from_a_delta() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    s.work_queue_enqueue(&item("t")).unwrap();
+    s.work_card_ensure("t", 1000).unwrap();
+    let pr = PrRef { repo: "o/r".into(), number: 12 };
+    let f = ClaimFilter { kind: None, agent_id: "Loap-3".into(), agent_uid: String::new(), groups: vec![] };
+    let c = s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
+    s.work_submit("t", "Loap-3", "", c.attempts, "PR #12", 5000).unwrap().unwrap();
+    // The window's newest stamp is 5000; the merge loop read its clock before its GitHub calls and closes with 2000.
+    assert!(close_merged(&s, "t", &pr, 2000));
+    let (since, _) = s.work_board_list_since_in(None, 0, 5000, 10, 6000).unwrap();
+    assert!(
+        since.iter().any(|t| t.item.id == "t"),
+        "a stale write time must not push the accepted task behind the window: {:?}",
+        since.iter().map(|t| (t.item.id.as_str(), t.item.updated_at)).collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn closing_on_merge_is_on_unless_turned_off() {
     assert!(close_on_merge_enabled(&HashMap::new()));
     let off = HashMap::from([(SETTING_CLOSE_ON_MERGE.to_string(), serde_json::json!(false))]);
