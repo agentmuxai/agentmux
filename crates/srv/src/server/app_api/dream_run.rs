@@ -849,9 +849,11 @@ pub(crate) fn sweep_interrupted(state: &AppState, now_ms: i64, older_than_ms: i6
             continue;
         }
         const WHY: &str = "interrupted: the pass did not end (srv quit or the pass stopped)";
-        // A checking dream whose apply began has written files: a person finishes or reverts it. Any other one fails.
+        // A checking dream whose apply began may have written files (the apply says so before its first write, and notes each
+        // operation as its files are done): a person finishes or reverts it. Any other one fails.
         let begun = d.state == dstate::CHECKING
-            && state.id_store.dream_ops(&d.id).map(|ops| ops.iter().any(|o| !o.applied_version_id.is_empty())).unwrap_or(false);
+            && (d.hold_reason == crate::backend::storage::dreams::APPLYING
+                || state.id_store.dream_ops(&d.id).map(|ops| ops.iter().any(|o| !o.applied_version_id.is_empty())).unwrap_or(false));
         let moved = if begun {
             let _ = state.id_store.dream_note(&d.id, WHY);
             state.id_store.dream_move(&d.id, dstate::CHECKING, dstate::READY, "", "", now_ms)
