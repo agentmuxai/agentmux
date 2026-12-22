@@ -85,6 +85,14 @@ pub(super) fn keep_copy(base_path: &std::path::Path, wd: &Workdir, filename: &st
     }
 }
 
+/// The copy kept of `filename` as written. An agent can write in the folder, so only a regular file inside it is
+/// read: a link would be followed, and a pipe waited on.
+fn kept_copy(wd: &Workdir, filename: &str) -> Option<String> {
+    let path = wd.resolve(&kept_path("written", filename)).ok()?;
+    std::fs::symlink_metadata(&path).ok().filter(|meta| meta.is_file())?;
+    std::fs::read_to_string(path).ok()
+}
+
 /// Saves an edited file whole, before any of it is written over.
 fn back_up(base_path: &std::path::Path, wd: &Workdir, filename: &str, content: &str) -> bool {
     let path = format!("{}-{}.bak", kept_path("edited", filename), &digest(content)[..8]);
@@ -171,8 +179,7 @@ pub(super) fn find_edit(base_path: &std::path::Path, wd: &Workdir, marker: &str,
     if let Some(len) = whole(file.below, file.record) {
         return lines(their_words(file.above, &file.below[len..]));
     }
-    let added = std::fs::read_to_string(base_path.join(kept_path("written", filename)))
-        .ok()
+    let added = kept_copy(wd, filename)
         .map(|copy| copy.replace("\r\n", "\n"))
         // Only the copy of this very text: another agent in the folder may have written since.
         .filter(|copy| file.record == Some((copy.trim_end().len(), digest(copy.trim_end()).as_str())))
