@@ -96,6 +96,21 @@ pub(crate) fn take_target(request_id: &str) -> Option<InstallTarget> {
     targets().remove(request_id)
 }
 
+/// The person said no to version `hash` of `id`: the requests filed to install it end, so none installs it afterwards.
+pub(crate) fn refuse_installs(state: &AppState, id: &str, hash: &str) {
+    let refused: Vec<String> = {
+        let mut t = targets();
+        let ids: Vec<String> = t.iter().filter(|(_, v)| v.id == id && v.hash == hash).map(|(k, _)| k.clone()).collect();
+        ids.iter().for_each(|k| {
+            t.remove(k);
+        });
+        ids
+    };
+    for request_id in refused {
+        crate::sagas::sensitive_window::refused_by_person(state, &request_id);
+    }
+}
+
 /// The facts a widget install request shows the person: every permission, who signed it, and
 /// plainly when it is a trusted widget (full access to AgentMux).
 pub(crate) fn install_facts(pkg: &WidgetPackageInfo) -> std::collections::BTreeMap<String, String> {
@@ -369,7 +384,7 @@ mod tests {
         assert_eq!(req.agent, "Something on this computer (not a verified agent)");
         assert_eq!(req.permissions, ["storage".to_string()]);
         // Only the host can answer for the user.
-        let decision = json!({ "id": "acme.agentmade", "hash": req.hash, "decision": "approve" });
+        let decision = json!({ "id": "acme.agentmade", "hash": req.hash, "decision": "approve", "kind": req.kind, "permissions": req.permissions });
         let (s, _) = send(&app, post("/api/v1/host/widget_approval", &[], decision.clone())).await;
         assert_eq!(s, StatusCode::FORBIDDEN);
         assert!(!install.is_finished(), "still waiting");
