@@ -384,6 +384,10 @@ pub(crate) async fn replay_pass(state: &AppState) {
         }
         sent_to += 1;
         for row in &rows {
+            // Its files may still be only in an older version's store: it waits, and so does what is behind it.
+            if !row.files_json.is_empty() && crate::backend::old_versions_service::attachments_pending() {
+                break;
+            }
             let sent = send_row(state, row, &lan).await;
             settle(state, row, sent).await;
             if sent == Sent::Later {
