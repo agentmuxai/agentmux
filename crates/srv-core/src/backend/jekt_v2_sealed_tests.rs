@@ -92,3 +92,55 @@ fn a_plain_body_still_opens_with_or_without_a_secret() {
         assert!(matches!(open(&wire(&env), &expect(&key, s)), Inbound::V2 { ref text, .. } if text == "plain words"));
     }
 }
+
+/// With no key to check the sender against (its key could not be proven now), a sealed body is still opened with this install's own secret, so
+/// the message is not lost. What comes out is `Unsigned`: the words of a message nothing proved, shown as version 1 with every mark of an
+/// unproven sender. Opening proves nothing of who sealed it (anyone may seal to a public key).
+fn unkeyed(secret: Option<&[u8; 32]>) -> Expect<'_> {
+    Expect { msgid: MSG, source: "beeb", target: "parlo", key: None, now: NOW + 5, window_secs: 600, quote_tie: None, seal_secret: secret }
+}
+
+#[test]
+fn a_sealed_body_with_no_key_to_check_it_against_opens_as_unsigned_words_and_nothing_more() {
+    let mut env = envelope(MSG, "the plan: ship on Friday");
+    sealed_to(&mut env, &install());
+    let secret = jekt_core::seal::secret_of(&install());
+    assert_eq!(open(&wire(&env), &unkeyed(Some(&secret))), Inbound::Unsigned("the plan: ship on Friday".into()));
+}
+
+#[test]
+fn a_sealed_body_with_no_key_is_refused_when_it_cannot_be_opened_for_this_envelope() {
+    let mut env = envelope(MSG, "private words");
+    sealed_to(&mut env, &install());
+    let text = wire(&env);
+    assert_eq!(refused(&text, &unkeyed(None)), Refusal::UnsupportedBody, "no secret here");
+    let other = jekt_core::seal::secret_of(&SigningKey::from_bytes(&[10; 32]));
+    assert!(matches!(open(&text, &unkeyed(Some(&other))), Inbound::Refused(_)), "another install's secret opens nothing");
+    let mut original = envelope("sealed-0000002", "for the first message only");
+    sealed_to(&mut original, &install());
+    let mut moved = envelope(MSG, "");
+    moved.body = original.body.clone();
+    let secret = jekt_core::seal::secret_of(&install());
+    assert!(matches!(open(&wire(&moved), &unkeyed(Some(&secret))), Inbound::Refused(_)), "the ciphertext is bound to its own envelope");
+}
+
+#[test]
+fn a_sealed_body_with_no_key_must_still_agree_with_the_transport_about_who_sent_what_to_whom() {
+    let mut env = envelope(MSG, "private words");
+    sealed_to(&mut env, &install());
+    let text = wire(&env);
+    let secret = jekt_core::seal::secret_of(&install());
+    for (id, source, target) in [("sealed-0000009", "beeb", "parlo"), (MSG, "lazo", "parlo"), (MSG, "beeb", "lazo")] {
+        let expect = Expect { msgid: id, source, target, ..unkeyed(Some(&secret)) };
+        assert_eq!(refused(&text, &expect), Refusal::Malformed, "{id} {source} {target}");
+    }
+}
+
+#[test]
+fn a_key_that_does_not_check_still_refuses_a_sealed_body_the_secret_could_open() {
+    let mut env = envelope(MSG, "private words");
+    sealed_to(&mut env, &install());
+    let secret = jekt_core::seal::secret_of(&install());
+    let wrong = SigningKey::from_bytes(&[11; 32]).verifying_key().to_bytes();
+    assert_eq!(refused(&wire(&env), &expect(&wrong, Some(&secret))), Refusal::SignatureInvalid, "decrypting is never a reason to believe it");
+}
