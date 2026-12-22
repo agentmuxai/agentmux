@@ -217,6 +217,10 @@ async fn the_ledger_row_of_a_run_that_needs_attention_says_so_until_it_is_answer
     let row = asks(true).await;
     assert!(row.links["needs_answer"]["since"].as_i64().unwrap() >= before && row.state == "running", "{row:?}");
 
+    let asked = ledger.asked();
+    assert_eq!(asked.len(), 1, "the operator is told once: {asked:?}");
+    assert!(asked[0].0 == row_id && asked[0].1.contains("\u{201c}resume\u{201d}") && !asked[0].1.contains("next runs"), "{asked:?}");
+
     resolve(&c, "skip", Some(json!({ "value": "given" }))).unwrap();
     ended(&state, &c).await;
     assert!(asks(false).await.links["needs_answer"].is_null());

@@ -811,3 +811,21 @@ async fn a_one_time_job_fires_once_and_is_then_disabled() {
     assert_eq!(rig.runs("j-once")[0].scheduled_for_ms, Some(at));
     assert_eq!(rig.fire_count("j-once"), 1);
 }
+
+/// A run that asks again after a restart keeps the time it first asked, and a job's run says what it holds up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_asks_again_keeps_when_it_first_asked_until_it_is_answered() {
+    let rig = rig();
+    let run = rig.sched.fire(&make(&rig, "j-asks", |_| {}), slot(0)).await.run_id.unwrap();
+    let wait = |id: &str| rig.store.job_run_get(id).unwrap().unwrap().links["needs_answer"].clone();
+    rig.ledger.run_asks(&run, "Morning\nreport", 1_000);
+    rig.ledger.run_asks(&run, "Morning\nreport", 5_000);
+    assert_eq!(wait(&run), json!({ "since": 1_000, "asked": 5_000 }));
+    let asked = rig.ledger.asked();
+    assert_eq!(asked.len(), 2, "each time it asks");
+    assert!(asked[0].1.starts_with("\u{201c}Morning report\u{201d}") && asked[0].1.contains("next runs are skipped"), "{asked:?}");
+    rig.ledger.run_answered(&run);
+    assert!(wait(&run).is_null());
+    rig.ledger.run_asks(&run, "Morning report", 9_000);
+    assert_eq!(wait(&run)["since"], 9_000, "a new question is a new wait");
+}
