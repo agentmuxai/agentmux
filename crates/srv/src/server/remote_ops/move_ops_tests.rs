@@ -66,7 +66,7 @@ fn make_offer_of(state: &AppState, caller: &RemoteCaller, who: (&str, &str), arc
 fn make_offer_on(state: &AppState, caller: &RemoteCaller, (uid, name): (&str, &str), (hash, bytes, chunks): (String, u64, u64), harness: &str) -> Sent {
     let dest = me(state);
     // Its own: one commit of a move runs at a time in the whole process, and the tests share it.
-    let move_id = uuid::Uuid::new_v4().simple().to_string();
+    let move_id = format!("01234567{}", &uuid::Uuid::new_v4().simple().to_string()[8..]);
     let binding = MoveBinding::new(&move_id, 1, &hash, &caller.instance_id, &dest.instance_id, chunks).unwrap();
     let key = ContentKey::generate().unwrap();
     let to = seal::recipient(&dest.public_key, crate::backend::jekt_seal::box_public(&dest.private_key).unwrap());
