@@ -80,6 +80,10 @@ pub(super) async fn claim(
     mut using_per_agent: bool,
 ) -> Result<(AckResp, String), AgentSyncOutcome> {
     let ack_url = format!("{}/reactive/ack", base);
+    // Names this claim. When its answer is lost on the way, the relay has already marked the messages claimed; asking
+    // once more under the same name is answered with what was claimed, where a new claim would be refused.
+    let attempt = uuid::Uuid::new_v4().to_string();
+    let mut asked_again = false;
     let claimed: AckResp = loop {
         // For telling a 409 from before a Take over apart (note_not_holder_since).
         let claim_resp_started = std::time::Instant::now();
@@ -88,12 +92,17 @@ pub(super) async fn claim(
             .header("Authorization", format!("Bearer {}", agent_token))
             .header("X-Agent-ID", agent_id)
             .header("X-Agent-Instance", crate::muxbus::wan_lease::instance_id())
-            .json(&serde_json::json!({ "injection_ids": all_ids }))
+            .json(&serde_json::json!({ "injection_ids": all_ids, "attempt": attempt }))
             .send()
             .await
         {
             Ok(r) => r,
             Err(e) => {
+                if !asked_again {
+                    asked_again = true;
+                    tracing::warn!(agent_id = %agent_id, error = %e, "cloud_subscriber: claim got no answer, asking once more");
+                    continue;
+                }
                 tracing::warn!(agent_id = %agent_id, error = %e, "cloud_subscriber: claim request failed");
                 delivery_status::pull_failed(agent_id, "couldn't claim messages from the relay");
                 return Err(AgentSyncOutcome::Ok); // nothing claimed — retried on the next wake/poll
@@ -137,6 +146,12 @@ pub(super) async fn claim(
         break match claim_resp.json().await {
             Ok(b) => b,
             Err(e) => {
+                // The answer was lost on the way here: ask once more, as the same claim.
+                if !asked_again {
+                    asked_again = true;
+                    tracing::warn!(agent_id = %agent_id, error = %e, "cloud_subscriber: claim answer unreadable, asking once more");
+                    continue;
+                }
                 // The server processed the claim (status was 2xx) before this
                 // body failed to parse — some subset of `all_ids` may now be
                 // flipped to "delivered" server-side with no local delivery
