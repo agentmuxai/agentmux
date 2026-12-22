@@ -230,6 +230,7 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zer
         let space = Space { profile, origin: origin.to_string(), realm: String::new(), proxy: false };
         match changes::sent_with(&state.identity_store, &space, &password) {
             Ok(Some(change)) => {
+                super::browser_signup::forget(block_id);
                 let at = Instant::now();
                 let waiting = Waiting { at, change, posted: false, origin: origin.to_string(), password };
                 SENT.lock().insert(block_id.to_string(), waiting);

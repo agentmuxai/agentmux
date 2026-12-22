@@ -479,6 +479,7 @@ fn handle_navigated(state: &AppState, call: &WebCallType) -> WebReturnType {
         Err(e) => return WebReturnType::error(format!("credential.Navigated: {e}")),
     };
     crate::server::browser_signin_offer::settled(state, &args.block_id);
+    crate::server::browser_signin_offer::navigated(&args.block_id);
     crate::server::browser_signin_fill::navigated(state, &args.block_id);
     crate::server::browser_signup::navigated(state, &args.block_id);
     crate::server::browser_signin_list::navigated(state, &args.block_id);
@@ -607,13 +608,14 @@ fn handle_change_sent(state: &AppState, call: &WebCallType) -> WebReturnType {
     WebReturnType::success_empty()
 }
 
-/// Pane `block_id`'s change form is posting itself.
+/// Pane `block_id`'s form with a new password (a change or a sign-up) is posting itself.
 fn handle_change_posted(_state: &AppState, call: &WebCallType) -> WebReturnType {
     let args: SettledArgs = match get_arg(&call.args, 0) {
         Ok(a) => a,
         Err(e) => return WebReturnType::error(format!("credential.ChangePosted: {e}")),
     };
     crate::server::browser_change::posted(&args.block_id);
+    crate::server::browser_signup::posted(&args.block_id);
     WebReturnType::success_empty()
 }
 
@@ -624,6 +626,7 @@ fn handle_change_left(state: &AppState, call: &WebCallType) -> WebReturnType {
         Err(e) => return WebReturnType::error(format!("credential.ChangeLeft: {e}")),
     };
     crate::server::browser_change::form_gone(state, &args.block_id);
+    crate::server::browser_signup::form_gone(state, &args.block_id);
     // A password the person changed by hand is offered as before.
     crate::server::browser_signin_offer::settled(state, &args.block_id);
     WebReturnType::success_empty()
@@ -636,6 +639,7 @@ fn handle_change_back(state: &AppState, call: &WebCallType) -> WebReturnType {
         Err(e) => return WebReturnType::error(format!("credential.ChangeBack: {e}")),
     };
     crate::server::browser_change::form_back(state, &args.block_id);
+    crate::server::browser_signup::form_back(state, &args.block_id);
     WebReturnType::success_empty()
 }
 
@@ -643,16 +647,20 @@ fn handle_change_back(state: &AppState, call: &WebCallType) -> WebReturnType {
 struct LandedArgs {
     block_id: String,
     form: bool,
+    /// It shows a field for a new password, as a sign-up form does.
+    #[serde(default)]
+    signup: bool,
     ok: bool,
 }
 
-/// Pane `block_id` has a new document after a change form was sent.
+/// Pane `block_id` has a new document after a form with a new password was sent.
 fn handle_change_landed(state: &AppState, call: &WebCallType) -> WebReturnType {
     let args: LandedArgs = match get_arg(&call.args, 0) {
         Ok(a) => a,
         Err(e) => return WebReturnType::error(format!("credential.ChangeLanded: {e}")),
     };
     crate::server::browser_change::landed(state, &args.block_id, args.form, args.ok);
+    crate::server::browser_signup::landed(state, &args.block_id, args.form || args.signup, args.ok);
     WebReturnType::success_empty()
 }
 

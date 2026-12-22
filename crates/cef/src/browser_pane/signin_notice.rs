@@ -204,8 +204,14 @@ enum Notice {
     ChangeLeft,
     /// After that, it is there again.
     ChangeBack,
-    /// What a new document shows: a change form or not, and whether the site answered without an error.
-    Landed { form: bool, ok: bool },
+    /// What a new document shows: a change form or not, a field for a new password or not, and whether the site
+    /// answered without an error.
+    Landed {
+        form: bool,
+        #[serde(default)]
+        signup: bool,
+        ok: bool,
+    },
     /// The document shows a sign-in form.
     Form,
     /// The person focused a field for a new password (§6.1), with its limits.
@@ -260,13 +266,13 @@ pub(crate) fn take(browser_id: i32, message: &[u8]) -> bool {
     let Ok(notice) = serde_json::from_str::<Notice>(&params.payload.0) else { return true };
     if matches!(notice, Notice::Signin { .. } | Notice::Signup { .. } | Notice::Change { .. }) {
         if let Some(frame) = frame_of(browser_id, called.session.as_deref(), params.context) {
-            if matches!(notice, Notice::Change { .. }) {
+            if matches!(notice, Notice::Change { .. } | Notice::Signup { .. }) {
                 CHANGES.lock().insert(browser_id, frame.clone());
             }
             SIGNIN_FRAME.lock().insert(browser_id, (frame, Instant::now()));
         }
     }
-    // A document is only worth telling srv about when its frame sent a password change before it.
+    // A document is only worth telling srv about when its frame sent a new password before it.
     if matches!(notice, Notice::Landed { .. }) && !answers_change(browser_id, called.session.as_deref(), params.context) {
         return true;
     }
@@ -320,7 +326,7 @@ pub(crate) fn take(browser_id: i32, message: &[u8]) -> bool {
 /// What a report about a sent password change is to srv: the method and its arguments.
 fn change_report(notice: &Notice, block_id: &str) -> Call {
     match notice {
-        Notice::Landed { form, ok } => ("ChangeLanded", serde_json::json!({ "block_id": block_id, "form": form, "ok": ok })),
+        Notice::Landed { form, signup, ok } => ("ChangeLanded", serde_json::json!({ "block_id": block_id, "form": form, "signup": signup, "ok": ok })),
         Notice::ChangeLeft => ("ChangeLeft", serde_json::json!({ "block_id": block_id })),
         Notice::ChangeBack => ("ChangeBack", serde_json::json!({ "block_id": block_id })),
         _ => ("ChangePosted", serde_json::json!({ "block_id": block_id })),

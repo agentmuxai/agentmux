@@ -49,7 +49,7 @@ export function BrowserSigninOffer(props: {
                                         </Button>
                                     </Show>
                                     <Button density="compact" tone="quiet" onClick={() => answer(o().id, "not_now")}>
-                                        {o().unconfirmed ? t("browserSigninOffer.keepSaved") : t("browserSigninOffer.notNow")}
+                                        {o().unconfirmed && o().update ? t("browserSigninOffer.keepSaved") : t("browserSigninOffer.notNow")}
                                     </Button>
                                 </>
                             }
