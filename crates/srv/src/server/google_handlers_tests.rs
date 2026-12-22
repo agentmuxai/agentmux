@@ -363,3 +363,16 @@ fn an_agent_acting_on_itself_is_told_so_in_the_notice() {
         "Tansy gave Tansy Gmail read on me@example.com"
     );
 }
+
+#[test]
+fn a_send_question_offers_no_always_and_another_says_always_leaves_sending_out() {
+    let def = crate::backend::storage::agents::test_agent_def("def-1", "Naki", "claude", "host", 1, "");
+    let asked = |action: &str| gmail_notice(action, &def, "blk".into(), "title".into(), "the draft".into());
+    let send = asked("send_draft");
+    assert!(send.agent_id.is_empty() && send.always_label.is_empty(), "no standing grant answers it, and none is offered");
+    assert!(send.body.starts_with("Sending mail is asked every time.") && send.body.ends_with("the draft"), "{}", send.body);
+    let trash = asked("trash_thread");
+    assert_eq!(trash.agent_id, "def-1");
+    assert_eq!(trash.always_label, "Always allow Naki to do this");
+    assert!(trash.body.contains("does not cover sending mail"), "{}", trash.body);
+}
