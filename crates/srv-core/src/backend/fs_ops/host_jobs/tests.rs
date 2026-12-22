@@ -650,3 +650,18 @@ fn host_paths_join_and_split_as_posix() {
     assert_eq!(file_name("C:\\x\\y.md"), "y.md");
     assert_eq!(file_name("/a/b/"), "b");
 }
+
+/// A move drops a source folder only once it is empty: what appeared in it meanwhile was never copied.
+#[tokio::test]
+async fn a_local_folder_that_still_holds_something_is_not_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("proj");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("late.txt"), b"new").unwrap();
+    let rt = Handle::current();
+    assert!(End::Local.remove(&rt, &display_path(&folder)).is_err());
+    assert_eq!(std::fs::read(folder.join("late.txt")).unwrap(), b"new");
+    std::fs::remove_file(folder.join("late.txt")).unwrap();
+    End::Local.remove(&rt, &display_path(&folder)).unwrap();
+    assert!(!folder.exists());
+}
