@@ -259,6 +259,11 @@ windows-sys = { version = "0.59", features = [
     "Win32_Networking_WinSock",
 ] }
 
+[target.'cfg(unix)'.dependencies]
+# Extended attributes, which a Files copy or move carries over (backend/fs_ops/side_data.rs). Already in the
+# tree through tar.
+xattr = "1"
+
 [dev-dependencies]
 # Installs the ring TLS provider once per test binary (tls_test_init.rs): reqwest 0.13 builds no client without one.
 ctor = "1"

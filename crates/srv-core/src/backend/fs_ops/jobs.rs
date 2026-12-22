@@ -1031,6 +1031,8 @@ impl<'a> Job<'a> {
             .map_err(|e| CopyError::Failed(describe(&e, self.verb(), src)))?;
 
         let result = self.stream(&mut from, &mut to, src).and_then(|written| {
+            // Before the time: writing a data stream on Windows changes it.
+            super::side_data::carry(src, &tmp);
             // Best effort, as a file manager does: a filesystem that can't
             // keep a time or a mode still gets the contents.
             if let Ok(mtime) = meta.modified() {
@@ -1174,6 +1176,7 @@ impl<'a> Job<'a> {
         };
         self.advance(Measure { items: 1, bytes: 0 });
         let outcome = self.copy_children(src, &created, cross);
+        super::side_data::carry(src, &created);
         // Unix folder modes, applied once the contents are in (a read-only
         // mode would refuse them). Windows' read-only flag on a folder
         // means "customized", not read-only, so it isn't copied there.
