@@ -70,6 +70,7 @@ pub mod host_spawn;
 pub(crate) mod replace;
 pub use replace::forget_left_for_replacement;
 pub mod session;
+mod session_missing;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

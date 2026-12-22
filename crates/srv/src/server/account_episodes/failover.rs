@@ -127,6 +127,16 @@ pub(super) fn run(state: &AppState, panes: &[BlockedPane]) {
         if open_panes(state, def_id).iter().any(|b| b.meta.get(META_PENDING_ACCOUNT).is_some_and(|v| v.is_string())) {
             continue;
         }
+        // The check that found it limited is a moment old: a person may have moved it since, and that choice stands.
+        if super::switch::moved_off(state, def_id, &pane.account_id) {
+            tracing::debug!(agent = %pane.agent_name, "account failover: the agent was moved since the check, so it is left where it is");
+            continue;
+        }
+        // Another account's sign-in says nothing of the container's own: it waits for its limit to lift.
+        if super::switch::runs_in_container(state, def_id) {
+            tracing::debug!(agent = %pane.agent_name, "account failover: a container agent signs in on its own, so it is not moved");
+            continue;
+        }
         let now_ms = agentmux_common::time::now_ms_u64();
         let to = match target(state, &accounts, pane, now_ms) {
             Ok(to) => to,

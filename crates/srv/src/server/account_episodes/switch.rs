@@ -20,6 +20,7 @@ use crate::server::app_api::agent_spawn::account_label_in;
 use crate::server::AppState;
 
 use super::accounts::pick;
+use super::conversations;
 use super::key_account::{can_take_a_key, is_key, is_link_of, serves};
 use super::switch_error::{SwitchError, SwitchRefusal};
 use super::moves::{busy, can_receive, relink, restart, signed_in};
@@ -139,6 +140,19 @@ pub(super) fn open_panes(state: &AppState, def_id: &str) -> Vec<Block> {
     tab_blocks(&state.mstore).into_iter().filter(|b| obj::meta_get_string(&b.meta, "agentId", "") == def_id).collect()
 }
 
+/// Whether the agent `def_id` runs in a container. A container agent signs in on its own (`container::own_login`), so no login of
+/// the host's says whether it can run, and a move to another account would leave its container without a sign-in: AgentMux
+/// never moves one by itself (failover, a lost login, a merge). A person's own switch still can.
+pub(super) fn runs_in_container(state: &AppState, def_id: &str) -> bool {
+    let panes = open_panes(state, def_id);
+    if !panes.is_empty() {
+        return panes.iter().any(|b| crate::backend::container::container_of_meta(&b.meta).is_some());
+    }
+    // With no pane, the agent's definition says where it runs.
+    let defs = state.mstore.agent_def_list().unwrap_or_default();
+    defs.iter().any(|d| d.id == def_id && crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&d.agent_type).is_container())
+}
+
 fn set_pending(state: &AppState, blocks: &[Block], pending: Option<(&str, &str)>) {
     // Clearing touches only the panes that carry one.
     let ids: Vec<&str> =
@@ -191,28 +205,63 @@ fn account_before(state: &AppState, def_id: &str, provider: &str) -> Option<(Str
     Some((account.id.clone(), account_label_in(account, &accounts)))
 }
 
+/// Whether the agent `def_id` was moved off `account_id` since a check read it there: it is linked, and none of its links is
+/// `account_id`. An agent with no link at all has not been moved.
+pub(super) fn moved_off(state: &AppState, def_id: &str, account_id: &str) -> bool {
+    let Some(def) = state.mstore.agent_def_list().ok().and_then(|defs| defs.into_iter().find(|d| d.id == def_id)) else { return false };
+    let links = crate::identity::resolver::effective_identity_links(&state.mstore, &state.identity_store, &def).unwrap_or_default();
+    !links.is_empty() && links.iter().all(|l| l.account_id != account_id)
+}
+
+/// Whether `actor` is AgentMux moving an agent by itself (a failover, an expired login, a merge of two logins).
+fn is_automatic(actor: &str) -> bool {
+    super::failover::is_actor(actor) || super::merge::is_actor(actor)
+}
+
 /// Link `agent` to `to` and restart each of `blocks` on it. `actor` is recorded. `now` ends a
 /// turn in progress; otherwise the caller has seen that no pane is in one.
 fn apply(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, provider: &str, blocks: &[Block], all: &[IdentityAccount], now: bool) -> AgentAccountSwitchResult {
     // Before the relink replaces the link: where the pane's move notice says the agent came from.
     let previous = account_before(state, def_id, provider);
+    let left = conversations::account_in_effect(state, def_id, provider);
     set_pending(state, blocks, None);
     // Before the relink clears it: the panes whose turn died on the login that expired.
     let interrupted = if actor == super::failover::ACTOR_EXPIRED { super::login_expiry::interrupted(blocks) } else { Vec::new() };
     let label = account_label_in(to, all);
     let mut result = AgentAccountSwitchResult { status: AccountSwitchStatus::Switched, account_id: to.id.clone(), account_label: label.clone(), restarted: 0, failed: Vec::new() };
     let linked = relink(state, def_id, to, provider);
+    if linked.is_ok() {
+        let latest = crate::server::app_api::agent_open::newest_session(&state.mstore, def_id);
+        conversations::remember(state, def_id, provider, left.as_deref(), &to.id, blocks, latest);
+    }
     let signed_out = linked.clone().unwrap_or_default();
     let mut restarted_ok: Vec<&str> = Vec::new();
     let request_id = uuid::Uuid::new_v4().to_string();
     let reason = format!("switched to {label}");
     for block in blocks {
+        // A move AgentMux makes by itself relinks an agent stopped on purpose and leaves it stopped: it is on the new
+        // account when it is next started. Only a move a person asks for starts it.
+        if is_automatic(actor) && super::merge::stopped(block) {
+            match &linked {
+                Ok(_) => {
+                    refresh_auth_env(state, block, to, provider);
+                    conversations::follow(state, block, provider, left.as_deref(), &to.id);
+                }
+                // Said once: with every pane stopped, nothing else would report that the link was not made.
+                Err(e) if !result.failed.contains(e) => result.failed.push(e.clone()),
+                Err(_) => {}
+            }
+            continue;
+        }
+        let mut moved_conversation = conversations::Moved::Unchanged;
         let outcome = linked.clone().and_then(|_| {
             refresh_auth_env(state, block, to, provider);
             if now && busy(state, &block.oid) {
                 stop_turn(block);
             }
-            restart(state, block).map_err(|e| format!("linked, but its pane didn't restart ({e}); it uses the new account when it next starts"))
+            let (moved, block) = conversations::follow(state, block, provider, left.as_deref(), &to.id);
+            moved_conversation = moved;
+            restart(state, &block).map_err(|e| format!("linked, but its pane didn't restart ({e}); it uses the new account when it next starts"))
         });
         state.reactive_handler.log_fleet_action_audit(
             Some(actor),
@@ -226,6 +275,7 @@ fn apply(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, prov
         );
         match outcome {
             Ok(()) => {
+                conversations::say(&block.oid, moved_conversation, &label);
                 result.restarted += 1;
                 restarted_ok.push(&block.oid);
             }
@@ -320,6 +370,12 @@ pub(super) fn switch_all_limited(state: &AppState, caller: &str, req: &AgentAcco
     }
     let mut agents = Vec::new();
     for (agent_id, agent_name) in limited {
+        // A container agent has a sign-in of its own, which another account's says nothing of: left where it is, and said so.
+        if runs_in_container(state, &agent_id) {
+            let error = Some("it runs in a container with its own Claude sign-in, so it is not moved by `all limited`; name an account for it, and it needs a sign-in inside its container there".to_string());
+            agents.push(AccountSwitchAllEntry { agent_id, agent_name, result: None, error });
+            continue;
+        }
         let one = AgentAccountSwitchReq { agent_id: Some(agent_id.clone()), account: req.account.clone(), when: req.when };
         let (result, error) = match switch(state, caller, &one) {
             Ok(r) => (Some(r), None),
@@ -378,6 +434,13 @@ pub(super) fn switch(state: &AppState, caller: &str, req: &AgentAccountSwitchReq
         .filter(|l| is_link_of(&provider, &l.provider))
         .map(|l| l.account_id)
         .collect();
+    // A container agent signs in on its own, so which account "has quota" says nothing of where it can run: a person or lead names one.
+    if runs_in_container(state, &def_id) && super::accounts::is_any_with_quota(req.account.trim()) {
+        return Err(SwitchError::new(
+            SwitchRefusal::CantRun,
+            "agent.account.switch: this agent runs in a container with its own Claude sign-in, so AgentMux does not pick an account for it; name one (it needs a sign-in inside its container there)",
+        ));
+    }
     let to = pick(state, &accounts, req.account.trim(), &on, &provider)?;
     if is_key(to) {
         can_take_a_key(state, &def_id).map_err(|e| SwitchError::new(SwitchRefusal::CantRun, e))?;
@@ -391,7 +454,21 @@ pub(super) fn switch(state: &AppState, caller: &str, req: &AgentAccountSwitchReq
         return Err(SwitchError::new(SwitchRefusal::CantRun, format!("ACCOUNT_CANT_RUN: {}: {why}", account_label_in(to, &accounts))));
     }
     let actor = actor_named(caller);
-    switch_to(state, &actor, &def_id, to, &provider, &accounts, req.when)
+    let result = switch_to(state, &actor, &def_id, to, &provider, &accounts, req.when)?;
+    if matches!(result.status, AccountSwitchStatus::Switched | AccountSwitchStatus::Queued) && runs_in_container(state, &def_id) {
+        say_container_needs_sign_in(state, &def_id, &result.account_label);
+    }
+    Ok(result)
+}
+
+/// A named move of a container agent is allowed, and the agent is told what the move leaves to do: its container signs in on
+/// its own, so on the new account it has a sign-in only if someone made one there.
+fn say_container_needs_sign_in(state: &AppState, def_id: &str, label: &str) {
+    let to = crate::backend::reactive::sanitize::quote_in_system_note(label);
+    let text = format!("[AgentMux] You were moved to {to}. A container agent signs in on its own: if your container has no Claude sign-in on that account yet, your turn stops and asks for one; open your Shell drawer and run `claude auth login`.");
+    for block in open_panes(state, def_id) {
+        crate::backend::blockcontroller::system_note_into_turn_or_hold(&block.oid, "container:sign-in", &text);
+    }
 }
 
 /// Move the agent `def_id` to `to` (a signed-in account of `provider`; `accounts` are all of the
@@ -527,6 +604,13 @@ pub(super) fn apply_pending(state: &AppState) {
             continue;
         }
         let blocks = open_panes(state, &def_id);
+        // A move AgentMux queued by itself before container agents had a sign-in of their own is not carried out now: the
+        // agent stays where it is. A person's or a lead's queued move still is.
+        if (super::failover::is_actor(&by) || super::merge::is_actor(&by)) && runs_in_container(state, &def_id) {
+            tracing::info!(def_id = %def_id, "agent.account.switch: a queued automatic move of a container agent was dropped");
+            set_pending(state, &blocks, None);
+            continue;
+        }
         if blocks.iter().any(|b| busy(state, &b.oid)) {
             continue;
         }
