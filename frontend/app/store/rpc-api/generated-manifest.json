@@ -1652,14 +1652,6 @@
             "method": "PinsAdoptCommand"
         },
         {
-            "command": "pins.ask.answer",
-            "method": "PinsAskAnswerCommand"
-        },
-        {
-            "command": "pins.asks",
-            "method": "PinsAsksCommand"
-        },
-        {
             "command": "services.ask.answer",
             "method": "ServicesAskAnswerCommand"
         },
