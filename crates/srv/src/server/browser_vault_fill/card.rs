@@ -292,8 +292,9 @@ async fn settle(state: &AppState, caller: Option<&Caller>, req: &VaultFillReques
     let site = format!("{grant_key} (card form)");
     let (store, grant_origin) = (state.identity_store.clone(), grant_key);
     let granted_id = card.as_ref().filter(|c| !c.expired).map(|c| c.fill.id.clone());
+    let who = agent.to_string();
     let granted = match granted_id {
-        Some(entry) => tokio::task::spawn_blocking(move || store.vault_grant_check(&entry, &grant_origin).unwrap_or(false)).await.unwrap_or(false),
+        Some(entry) => tokio::task::spawn_blocking(move || vault::agent_off::yes_stands(&store, &who, &entry, &grant_origin)).await.unwrap_or(false),
         None => false,
     };
     let pick = picks(&card, &picker);

@@ -59,20 +59,17 @@ pub struct Captured {
     pub ref_: String,
 }
 
-/// The element's value or text, trimmed, and whether it is a field (whose whole
-/// value is the secret). A text node is read whole.
-const READ: &str = r#"function () {
-  const el = this.nodeType === 1 ? this : this.parentElement;
-  const field = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA") && el === this;
-  const v = field ? String(this.value == null ? "" : this.value) : String(this.textContent || "");
-  return { value: v.trim(), field };
-}"#;
+/// The element's value or text, trimmed, whether it is a field (whose whole
+/// value is the secret), and whether the Vault filled it: it has a fill's mark, or it is edited text inside or
+/// around an element that has one. An element a capture marked ([`MARK`]) may be read again. A text node is read whole.
+const READ: &str = include_str!("scripts/capture_read.js");
 
 /// Marks the element (a text node's parent) as holding a Vault value: only once
-/// the value is known to be saved, so a refused capture leaves no mark.
+/// the value is known to be saved, so a refused capture leaves no mark. Its value tells it apart from a fill's "1",
+/// which it never replaces: a key the page makes again in the same element can be captured again.
 const MARK: &str = r#"function (attr) {
   const el = this.nodeType === 1 ? this : this.parentElement;
-  if (el) el.setAttribute(attr, "1");
+  if (el && !el.hasAttribute(attr)) el.setAttribute(attr, "captured");
   return true;
 }"#;
 
@@ -102,7 +99,8 @@ async fn capture(state: &Arc<AppState>, root: &mut super::cdp::CdpSession, req: 
     let cdp = &mut in_frame;
     let ctx = isolated_context(cdp, frame.as_ref().map(|f| f.frame_id.as_str())).await?;
     let obj = resolve(cdp, backend, ctx, &ref_).await?;
-    let read = call_on(cdp, &obj, READ, vec![]).await?;
+    let read = call_on(cdp, &obj, READ, vec![json!(TAINT_ATTR)]).await?;
+    refuse_marked(&read, &ref_)?;
     let Some(text) = read.get("value").and_then(Value::as_str) else {
         return Err(format!("{ref_} has no text to save"));
     };
@@ -135,6 +133,15 @@ async fn mark(state: &Arc<AppState>, root: &mut super::cdp::CdpSession, req: &Ca
     let obj = resolve(cdp, backend, ctx, &req.ref_).await?;
     call_on(cdp, &obj, MARK, vec![json!(TAINT_ATTR)]).await?;
     Ok(())
+}
+
+/// Refuses an element that holds a value from the Vault: a page may show it in another form (a card number in groups
+/// of four), and saved as a new entry it could be used where the person is asked for the one it came from.
+fn refuse_marked(read: &Value, ref_: &str) -> Result<(), String> {
+    match read.get("marked").and_then(Value::as_bool) {
+        Some(false) => Ok(()),
+        _ => Err(format!("{ref_} holds a value the Vault filled in: it is in the Vault already, so nothing was saved")),
+    }
 }
 
 /// The secret in what was read: a field's whole value; in text, its one token with
@@ -191,6 +198,15 @@ mod tests {
         assert!(none.contains("not one secret"), "{none}");
         let two = pick(&format!("{secret} and {secret}"), false, "e5", None).unwrap_err();
         assert!(two.contains("holds 2 secrets") && !two.contains(secret), "{two}");
+    }
+
+    #[test]
+    fn a_field_the_vault_filled_is_not_read_into_the_vault() {
+        assert!(refuse_marked(&json!({ "value": "4242 4242 4242 4242", "marked": false }), "e1").is_ok());
+        let err = refuse_marked(&json!({ "value": "4242 4242 4242 4242", "marked": true }), "e1").unwrap_err();
+        assert!(err.contains("in the Vault already") && !err.contains("4242"), "{err}");
+        assert!(MARK.contains("!el.hasAttribute(attr)") && MARK.contains(r#""captured""#), "a capture's own mark is not a fill's");
+        assert!(refuse_marked(&json!({ "value": "x" }), "e1").is_err(), "a read that can't tell is refused");
     }
 
     #[test]

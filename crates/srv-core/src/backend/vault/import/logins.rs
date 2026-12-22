@@ -144,6 +144,11 @@ pub fn read(text: &str, mapping: Option<&Mapping>) -> Result<Imported, ReadError
         // LastPass keeps a login's notes in `extra`.
         let notes_col = cols.notes.or(if source == Source::LastPass { cols.extra } else { None });
         if password.is_empty() {
+            let (username, totp) = (cell(row, cols.username), cell(row, cols.totp));
+            if let Some(made) = code_only_row(&label, username, site, totp, cell(row, notes_col), &mut skipped) {
+                entries.extend(made.into_iter().map(|e| e.tag(folder)));
+                continue;
+            }
             // Bitwarden's CSV puts a secure note in a row with no login: its text is the point, so it
             // is kept (sealed) with where and who it was filed under; a row with nothing but an
             // address or a name is listed as skipped.
@@ -179,6 +184,23 @@ pub fn read(text: &str, mapping: Option<&Mapping>) -> Result<Imported, ReadError
         }
     }
     Ok(Imported { source, entries, skipped, plaintext: true })
+}
+
+/// A row with no password but a one-time code key: a login with that key, and the row's notes. `None` when the row has
+/// no key that can make codes; one it has that can't is listed.
+fn code_only_row(label: &str, username: &str, site: &str, totp: &str, notes: &str, skipped: &mut Vec<(String, String)>) -> Option<Vec<Incoming>> {
+    if totp.is_empty() {
+        return None;
+    }
+    let login = match super::shared::code_only_login(label, username, site, totp) {
+        Ok(login) => login,
+        Err(why) => {
+            skipped.push((super::shared::code_label(label), why));
+            return None;
+        }
+    };
+    let notes = (!notes.is_empty()).then(|| Incoming::new("note", &format!("{label} (notes)")).part("text", notes));
+    Some(std::iter::once(login).chain(notes).collect())
 }
 
 /// Rows read with the person's own column choices.
