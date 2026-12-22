@@ -27,7 +27,7 @@ pub(super) enum Moved {
 
 /// Claude is not one of them: its conversation is copied to the new account's folder.
 fn kept_by_the_account(provider: &str) -> bool {
-    matches!(provider, "codex" | "copilot" | "grok" | "gemini")
+    matches!(provider, "agy" | "codex" | "copilot" | "grok" | "gemini")
 }
 
 /// The account of `provider` the agent runs on now, its template's link included: where its conversation is.
