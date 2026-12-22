@@ -231,3 +231,15 @@ fn a_file_is_read_only_by_someone_in_a_conversation_it_was_sent_to_and_from_when
     s.chat_delete(&message.id, &me(), 400).unwrap();
     assert!(!s.chat_file_visible(&hash, &bob).unwrap());
 }
+
+#[test]
+fn nobody_is_added_to_a_shared_group_once_its_keepers_person_has_left() {
+    let s = store();
+    let (bob, cy, dee) = (person("loc_bob"), person("loc_cy"), person("loc_dee"));
+    let new = NewConversation { kind: ChatConversationKind::Group, name: None, topic: None, members: vec![bob.clone(), cy] };
+    let group = s.chat_conversation_create(&new, &me(), 100).unwrap().id;
+    s.chat_remove_member(&group, &me(), "person:local").unwrap();
+    let refused = s.chat_add_member(&group, &bob, &dee, 300).unwrap_err();
+    assert!(matches!(&refused, ChatError::Forbidden(why) if why.contains("has left it, so nobody can be added")), "{refused:?}");
+    assert_eq!(s.chat_conversation_any(&group).unwrap().members.len(), 2, "nobody's list changed");
+}

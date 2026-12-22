@@ -17,7 +17,7 @@ use crate::backend::chat::rules::{
     MAX_MEMBERS, MAX_MENTIONS, MAX_NAME_CHARS, MAX_TOPIC_CHARS,
 };
 use crate::backend::chat::{
-    ChatAttachment, ChatAttachmentKind, ChatAttachmentRef, ChatConversation, ChatConversationKind, ChatError, ChatMember, ChatMessage,
+    local_person, ChatAttachment, ChatAttachmentKind, ChatAttachmentRef, ChatConversation, ChatConversationKind, ChatError, ChatMember, ChatMessage,
     ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatReaction, ChatRole, ChatUnread,
 };
 
@@ -629,6 +629,12 @@ impl Store {
         }
         if by.kind != ChatPrincipalKind::Person {
             return Err(ChatError::Forbidden("only a person adds members".to_string()));
+        }
+        // A conversation shared with other computers takes nobody new once this computer's person has left it: the newcomer's
+        // computer would refuse one without them.
+        if has_remote_people(&conn, conversation)? && role_in(&conn, conversation, &local_person())?.is_none() {
+            let what = if kind == ChatConversationKind::Channel { "channel" } else { "group" };
+            return Err(ChatError::Forbidden(format!("The person whose computer keeps this {what} has left it, so nobody can be added. Start a new {what}.")));
         }
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM chat_member WHERE conversation = ?1", params![conversation], |r| r.get(0))?;
         let already = role_in(&conn, conversation, member)?.is_some();
