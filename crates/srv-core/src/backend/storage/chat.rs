@@ -107,9 +107,16 @@ pub(crate) const SCHEMA: &str = "
         INSERT INTO chat_search(rowid, body) VALUES (new.seq, new.body);
     END;";
 
+/// A direct message has no home (each side keeps its own): a stored one that names another machine as its home goes, with
+/// what still waited to be sent from it.
+const DROP_HOMED_DMS: &str = "
+    DELETE FROM chat_outbox WHERE message IN (SELECT m.id FROM chat_message m JOIN chat_conversation c ON c.id = m.conversation WHERE c.kind = 'dm' AND c.home_instance <> '');
+    DELETE FROM chat_conversation WHERE kind = 'dm' AND home_instance <> '';";
+
 /// Create the tables (on an open connection), and index the messages stored before the search index existed.
 pub(crate) fn apply_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(SCHEMA)?;
+    conn.execute_batch(DROP_HOMED_DMS)?;
     let (messages, indexed): (i64, i64) =
         conn.query_row("SELECT (SELECT COUNT(*) FROM chat_message), (SELECT COUNT(*) FROM chat_search_docsize)", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
     if messages > 0 && indexed == 0 {
@@ -747,7 +754,7 @@ pub(super) fn insert_member(conn: &Connection, conversation: &str, who: &ChatPri
 fn dm_between(conn: &Connection, a: &ChatPrincipal, b: &ChatPrincipal) -> Result<Option<String>, rusqlite::Error> {
     conn.query_row(
         "SELECT c.id FROM chat_conversation c
-          WHERE c.kind = 'dm'
+          WHERE c.kind = 'dm' AND c.home_instance = ''
             AND EXISTS (SELECT 1 FROM chat_member m WHERE m.conversation = c.id AND m.kind = ?1 AND m.id = ?2)
             AND EXISTS (SELECT 1 FROM chat_member m WHERE m.conversation = c.id AND m.kind = ?3 AND m.id = ?4)
           LIMIT 1",

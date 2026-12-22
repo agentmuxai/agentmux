@@ -124,6 +124,19 @@ async fn a_conversation_comes_from_its_home_and_goes_when_the_person_is_not_list
 }
 
 #[tokio::test]
+async fn no_machine_hands_this_one_a_direct_message_to_keep_a_copy_of() {
+    let state = crate::server::tests::test_state();
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let members = [ME, "loc:cy"].map(|p| WireMember { person: p.into(), name: p.into(), owner: false }).to_vec();
+    let conversation = WireConversation { id: "D1".into(), kind: ChatConversationKind::Dm, name: String::new(), topic: String::new(), created: 5, members };
+    let told = apply(&state, &bob, &ids_of(ME, &bob), WireOp::Conv { v: WIRE_VERSION, conversation });
+    assert!(matches!(told, Err(ChatError::Forbidden(_))));
+    let new = NewConversation { kind: ChatConversationKind::Dm, name: None, topic: None, members: vec![principal("loc_cy")] };
+    let dm = state.mstore.chat_conversation_create(&new, &local_person(), 10).unwrap();
+    assert_eq!(state.mstore.chat_home(&dm.id).unwrap(), None);
+}
+
+#[tokio::test]
 async fn a_person_of_another_machine_is_a_member_only_when_paired_by_a_code() {
     let state = crate::server::tests::test_state();
     // No pairing: refused, with a sentence to read; local people need nothing.
