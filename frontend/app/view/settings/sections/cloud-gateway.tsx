@@ -44,16 +44,14 @@ export function CloudGateway(): JSX.Element {
     const [draft, setDraft] = createSignal(ownAddress(saved()));
     // The setting also changes from elsewhere (an agent's setconfig, an edit of the file, a reset): the row follows it,
     // unless the person is typing an address they have not saved.
+    // Not `defer`: a deferred `on` gives the first change no previous value. The first run has nothing to follow.
     createEffect(
-        on(
-            saved,
-            (text, before) => {
-                if (choice() === "own" && draft().trim() !== ownAddress(before ?? "")) return;
-                setChoice(choiceOf(text));
-                if (choiceOf(text) === "own") setDraft(text);
-            },
-            { defer: true }
-        )
+        on(saved, (text, before) => {
+            if (before === undefined) return;
+            if (choice() === "own" && draft().trim() !== ownAddress(before)) return;
+            setChoice(choiceOf(text));
+            if (choiceOf(text) === "own") setDraft(text);
+        })
     );
     const problem = () => (choice() === "own" ? (draft().trim() === "" ? "Type the gateway's https address." : gatewayTextProblem(draft())) : null);
 
