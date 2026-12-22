@@ -209,7 +209,11 @@ describe("Connectors as cards", () => {
         // Several accounts: none is open until one is picked.
         expect(document.querySelector(".identity-account-panel")).toBeNull();
         fireEvent.click(within(accounts).getByRole("button", { name: /^two@example\.com/ }));
-        await waitFor(() => expect(document.querySelector(".identity-account-panel")).toBeTruthy());
+        await waitFor(() => expect(document.querySelector("#identity-account-panel-g2")).toBeTruthy());
+        // Another account opens details of its own.
+        fireEvent.click(within(accounts).getByRole("button", { name: /^one@example\.com/ }));
+        await waitFor(() => expect(document.querySelector("#identity-account-panel-g1")).toBeTruthy());
+        expect(document.querySelectorAll(".identity-account-panel")).toHaveLength(1);
     });
 
     it("keeps an open card's accounts current: an account added or deleted shows without closing it", async () => {
@@ -655,5 +659,31 @@ describe("Gmail, Calendar and Drive (§4.10)", () => {
         // Google's guide is about the coding agents that sign in inside the agent: not what a service's Connect is.
         expect(within(section).queryByText(/coding agents/i)).toBeNull();
         expect(rpc.AccountOAuthStartCommand).not.toHaveBeenCalled();
+    });
+
+    it("keeps a reconnect under way when the accounts are refreshed, and shows what changed", async () => {
+        const google = (extra: Record<string, unknown> = {}) =>
+            account("g1", "google", "me@example.com", { secret_ref: { backend: "keychain" }, status: "needs_reauth", context: GOOGLE.context, ...extra });
+        rpc.ListIdentityAccountsCommand.mockImplementation(async () => [google()]);
+        rpc.AccountOAuthStartCommand.mockResolvedValue({ sessionId: "s1", status: { status: "pending" } });
+        rpc.AccountOAuthPollCommand.mockResolvedValue({ status: "pending" });
+        rpc.AccountOAuthCancelCommand.mockResolvedValue({});
+        render(() => <ConnectorsList />);
+        await waitFor(() => expect(connectedNames()).toContain("Gmail"));
+        fireEvent.click(disclosure(/^Gmail/));
+        const panel = await waitFor(() => {
+            const open = document.querySelector<HTMLElement>(".identity-account-panel");
+            expect(open).toBeTruthy();
+            return open!;
+        });
+        fireEvent.click(within(panel).getByRole("button", { name: "Reconnect" }));
+        await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
+
+        rpc.ListIdentityAccountsCommand.mockImplementation(async () => [google({ display_name: "Renamed elsewhere" })]);
+        await refreshAccountCache();
+        await waitFor(() => expect(document.querySelector(".identity-account-panel")?.textContent).toContain("Renamed elsewhere"));
+        expect(document.querySelector(".identity-account-panel")).toBe(panel);
+        expect(rpc.AccountOAuthCancelCommand).not.toHaveBeenCalled();
+        expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1);
     });
 });

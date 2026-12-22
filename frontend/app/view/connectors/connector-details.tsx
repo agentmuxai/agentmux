@@ -16,7 +16,7 @@ import { AgentMuxConnectBody, type MuxBusController } from "@/app/view/accounts/
 import { requestReconnect } from "@/app/view/accounts/oauth-account-state";
 import { failoverToggle } from "@/app/view/identity/account-failover";
 import { buildAccountRowMenu } from "@/app/view/identity/bind-to-agent-menu";
-import { AccountDetailPanel, DeleteAccountPanel } from "@/app/view/identity/identity-accounts-tab";
+import { DeleteAccountPanel, LiveAccountPanel } from "@/app/view/identity/identity-accounts-tab";
 import type { Account, IdentityViewModel } from "@/app/view/identity/identity-model";
 import type { ConnectorEntry } from "./connector-entries";
 
@@ -89,8 +89,8 @@ function Accounts(props: ConnectorDetailsProps): JSX.Element {
             )}
             renderDetail={() => (
                 // The selected account, not the grid's copy: an update from elsewhere shows in place.
-                <Show when={model.selectedAccountAtom()} keyed>
-                    {(selected) => <AccountDetailPanel model={model} account={selected} />}
+                <Show when={model.selectedAccountAtom()?.id} keyed>
+                    {(_id) => <LiveAccountPanel model={model} />}
                 </Show>
             )}
         />

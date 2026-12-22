@@ -359,4 +359,19 @@ describe("Connect GitHub with AgentMux's own App (the App choice)", () => {
         await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
         expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).not.toHaveProperty("useBuiltinClient");
     });
+
+    it("closed while the sign-in is still starting, it opens no page and cancels the session", async () => {
+        rpc.AccountOAuthClientGetCommand.mockResolvedValue(BUILTIN);
+        let answer: (value: unknown) => void = () => {};
+        rpc.AccountOAuthStartCommand.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+        const view = render(() => <OAuthConnectPanel provider="google" onConnected={() => {}} />);
+        fireEvent.click(await readyConnect());
+        await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
+        view.unmount();
+        answer({ sessionId: "s1", status: { status: "url-available", authUrl: "https://accounts.google.com/o/oauth2/v2/auth?x" } });
+        await waitFor(() => expect(rpc.AccountOAuthCancelCommand).toHaveBeenCalledTimes(1));
+        expect(rpc.AccountOAuthCancelCommand.mock.calls[0][1]).toEqual({ sessionId: "s1" });
+        expect(openLink).not.toHaveBeenCalled();
+        expect(rpc.AccountOAuthPollCommand).not.toHaveBeenCalled();
+    });
 });

@@ -59,6 +59,7 @@ function createFlowSession(props: OAuthConnectPanelProps) {
     let pollTimer: number | undefined;
     let opened = false; // guard so we auto-open the auth URL only once
     let stopped = false;
+    let closed = false; // the panel is gone
 
     const stopPolling = () => {
         stopped = true;
@@ -74,6 +75,7 @@ function createFlowSession(props: OAuthConnectPanelProps) {
     };
 
     onCleanup(() => {
+        closed = true;
         stopPolling();
         const sid = sessionId();
         // Best-effort: release the backend session if we leave mid-flow.
@@ -127,6 +129,11 @@ function createFlowSession(props: OAuthConnectPanelProps) {
     return {
         sessionId, setSessionId, status, setStatus, busy, setBusy, localError, setLocalError,
         stopPolling, applyStatus,
+        /** The panel can be closed while srv is still starting the flow: what srv answers with is then cancelled, not shown. */
+        dropIfClosed: (sid: string | null | undefined): boolean => {
+            if (closed && sid) void RpcApi.AccountOAuthCancelCommand(TabRpcClient, { sessionId: sid });
+            return closed;
+        },
         /** A new connect: the URL may open again, and polling may run. */
         begin: () => {
             opened = false;
@@ -174,6 +181,7 @@ export function createOAuthConnect(props: OAuthConnectPanelProps, info: OAuthSer
                 replaceGithubUser: opts?.replaceGithubUser || undefined,
                 ...picked.fields,
             });
+            if (flow.dropIfClosed(res.sessionId)) return;
             // srv holds the secret now; the input doesn't need it any more.
             client.state.clearSecret();
             if (res.error || !res.sessionId || !res.status) {

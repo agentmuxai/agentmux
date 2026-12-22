@@ -16,6 +16,7 @@ import { useAgentDefinitions } from "@/app/view/agent/components/AgentPicker";
 import { ProviderLogo } from "@/element/ProviderLogo";
 import type { AgentIdentityLink } from "@/types/rpc/AgentIdentityLink";
 import { createEffect, createSignal, For, on, Show, type Accessor, type JSX } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import { agentsUsingAccount, linksRevision, type AccountAgent } from "./account-agents";
 import { failoverToggle } from "./account-failover";
 import { buildAccountRowMenu } from "./bind-to-agent-menu";
@@ -95,10 +96,8 @@ export function AccountsTab({ model }: { model: IdentityViewModel }): JSX.Elemen
                                                         instead of in a modal (spec §3.2). Reads
                                                         the selected account so an update from
                                                         elsewhere shows in place. */}
-                                                    <Show when={expanded() && model.selectedAccountAtom()} keyed>
-                                                        {(selected) => (
-                                                            <AccountDetailPanel model={model} account={selected} />
-                                                        )}
+                                                    <Show when={expanded() && model.selectedAccountAtom()?.id} keyed>
+                                                        {(_id) => <LiveAccountPanel model={model} />}
                                                     </Show>
                                                 </>
                                             );
@@ -309,6 +308,21 @@ function scrollIntoViewOnOpen(s: PanelState) {
                 })
         )
     );
+}
+
+/**
+ * The selected account's details, built once for each account: a refreshed list updates them in place, so what is under
+ * way in them (a sign-in) is not ended by a rebuild. Shown under `<Show when={selected id} keyed>`.
+ */
+export function LiveAccountPanel({ model }: { model: IdentityViewModel }): JSX.Element {
+    // A copy of its own: reconciling into the model's object would change it for everyone else who holds it.
+    const copy = (a: Account) => JSON.parse(JSON.stringify(a)) as Account;
+    const [account, setAccount] = createStore<Account>(copy(model.selectedAccountAtom()!));
+    createEffect(() => {
+        const next = model.selectedAccountAtom();
+        if (next && next.id === account.id) setAccount(reconcile(copy(next)));
+    });
+    return <AccountDetailPanel model={model} account={account} />;
 }
 
 export function AccountDetailPanel({ model, account }: { model: IdentityViewModel; account: Account }): JSX.Element {
@@ -601,11 +615,12 @@ export function DeleteAccountPanel({ model, account }: { model: IdentityViewMode
     );
 }
 
-function DetailField({ label, value }: { label: string; value: string }): JSX.Element {
+/** Props are read where they show, not up front: an open account's details change in place. */
+function DetailField(props: { label: string; value: string }): JSX.Element {
     return (
         <div class="identity-detail-field">
-            <span class="identity-detail-label">{label}</span>
-            <span class="identity-detail-value">{value}</span>
+            <span class="identity-detail-label">{props.label}</span>
+            <span class="identity-detail-value">{props.value}</span>
         </div>
     );
 }
