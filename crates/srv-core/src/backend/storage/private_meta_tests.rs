@@ -120,6 +120,26 @@ fn the_start_up_scrub_takes_out_only_incognito_values_removes_no_row_and_can_run
     assert!(kept.contains("plain-site.example") && kept.contains(JAR), "{kept}");
 }
 
+/// The start-up scrub on a copy of a real database: point `SCRUB_COPY_OF` at a COPY of an `objects.db` (it is changed) and
+/// run with `--ignored`. It prints what was rewritten and how long it took, and checks that no row went.
+#[test]
+#[ignore = "needs a copy of a real database"]
+fn scrub_a_copy_of_a_real_database() {
+    let path = std::env::var("SCRUB_COPY_OF").expect("SCRUB_COPY_OF names the copy");
+    let store = Store::open(Path::new(&path)).unwrap();
+    let rows = |store: &Store| -> Vec<i64> {
+        let conn = store.conn.lock().unwrap();
+        ["db_block", "db_client", "db_workspaces"].iter().map(|t| conn.query_row(&format!("SELECT COUNT(*) FROM {t}"), [], |r| r.get(0)).unwrap()).collect()
+    };
+    let before = rows(&store);
+    let started = std::time::Instant::now();
+    let rewritten = store.scrub_incognito_saves().unwrap();
+    println!("rows (block, client, workspaces) {before:?}; rewritten {rewritten} in {:?}", started.elapsed());
+    assert_eq!(rows(&store), before);
+    assert_eq!(store.scrub_incognito_saves().unwrap(), 0);
+    assert_eq!(store.get_all::<Block>().unwrap().len() as i64, before[0], "every pane still reads");
+}
+
 #[test]
 fn the_event_log_gets_no_address_of_an_incognito_pane() {
     let store = Store::open_in_memory().unwrap();
