@@ -218,11 +218,13 @@ fn a_removal_that_loses_a_fork_leaves_no_key_behind_and_one_that_cannot_be_given
     let (gone, cid, aid) = (ended(&[(&a, 0), (&b, 0)]), c.id.clone(), a.id.clone());
     b.with(|ctx| ops::change(ctx, C, Change::Remove { id: cid, ended: gone })).unwrap();
     assert_eq!(b.epochs(), vec![0, 1]);
-    // The earlier member's entry wins at B: the removal is gone, and with it the key B made for it.
+    let lost = *SqlKeys(&b.conn).get(C, 1).unwrap();
+    // The earlier member's entry wins at B: the removal is gone with the key B made for it, and B signs it again.
     let offer = MembersReq { collection: C.into(), have_n: 3, offered: vec![policy] };
     let ans = b.with(|ctx| ops::members(ctx, &aid, &offer)).unwrap();
     assert!(matches!(ans.taken[0], Ok(super::members::Taken::Replaced(_))));
-    assert_eq!(b.epochs(), vec![0], "the key of the lost removal is forgotten");
+    assert!(!b.chains[C].state(C).unwrap().members.contains_key(&c.id), "removed again");
+    assert_ne!(*SqlKeys(&b.conn).get(C, 1).unwrap(), lost, "the key of the lost removal is forgotten");
 
     // A removal that cannot be given a key is not signed.
     let before = a.chains[C].entries.len();
@@ -282,6 +284,7 @@ fn two_removals_that_lose_in_one_batch_each_leave_no_key_whichever_is_replaced_f
     b.with(|ctx| ops::change(ctx, C, Change::Remove { id: cid, ended: with_d })).unwrap();
     b.with(|ctx| ops::change(ctx, C, Change::Remove { id: did, ended: without_d })).unwrap();
     assert_eq!(b.epochs(), vec![0, 1, 2]);
+    let lost = [*SqlKeys(&b.conn).get(C, 1).unwrap(), *SqlKeys(&b.conn).get(C, 2).unwrap()];
     // The earlier member's entries win at both places: one follows the first removal, one follows the chain they share.
     let policy = Change::SetPolicy { policy: Policy::Approve };
     let first_removal = b.chains[C].entries[4].clone();
@@ -296,7 +299,10 @@ fn two_removals_that_lose_in_one_batch_each_leave_no_key_whichever_is_replaced_f
     let offer = MembersReq { collection: C.into(), have_n: 4, offered: vec![late, early] };
     let ans = b.with(|ctx| ops::members(ctx, &aid, &offer)).unwrap();
     assert!(ans.taken.iter().all(|t| matches!(t, Ok(super::members::Taken::Replaced(_)))), "{:?}", ans.taken);
-    assert_eq!(b.epochs(), vec![0], "the keys of both lost removals are forgotten, not the first one twice");
+    assert_eq!(b.epochs(), vec![0, 1, 2], "both removals are signed again");
+    for (epoch, lost) in [1, 2].into_iter().zip(lost) {
+        assert_ne!(*SqlKeys(&b.conn).get(C, epoch).unwrap(), lost, "the keys of both lost removals are forgotten");
+    }
 }
 
 #[test]

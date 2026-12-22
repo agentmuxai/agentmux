@@ -459,11 +459,8 @@ fn a_removal_that_lost_its_place_to_a_change_made_apart_is_signed_again() {
     let gone = ended(&[(&a, 0), (&b, 0)]);
     ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
     assert_eq!(ops::redo_removals(&mut b.ctx(), C), Ok(0), "it stands so far");
-    // b learns of the add, which holds the same place and was signed by an earlier member.
+    // b learns of the add, which holds the same place and was signed by an earlier member, and signs its removal again at once.
     ops::members(&mut b.ctx(), &a.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![add] }).unwrap();
-    assert!(b.chains[C].state(C).unwrap().members.contains_key(&c.id), "the removal lost its place");
-
-    assert_eq!(ops::redo_removals(&mut b.ctx(), C), Ok(1));
     let state = b.chains[C].state(C).unwrap();
     assert!(!state.members.contains_key(&c.id) && state.members.contains_key(&d.subject.id), "removed, and the add stands");
     assert_eq!(ops::redo_removals(&mut b.ctx(), C), Ok(0));
@@ -541,9 +538,14 @@ fn a_member_whose_removal_is_among_the_entries_it_offers_sees_nothing_after_it()
 fn a_removal_that_loses_a_fork_leaves_neither_its_epoch_nor_its_ends_behind() {
     let (mut a, mut b, c) = three("kanban");
     a.write(C, "x", "1");
+    let d = node(4);
+    let add = ops::change(&mut a.ctx(), C, Change::Add { member: d.subject.clone() }).unwrap();
+    ops::members(&mut b.ctx(), &a.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![add] }).unwrap();
     let policy = ops::change(&mut a.ctx(), C, Change::SetPolicy { policy: Policy::Approve }).unwrap();
-    let gone = ended(&[(&a, 0), (&b, 0)]);
-    ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
+    // d's removal of c, which b only hears of.
+    let gone = ended(&[(&a, 0), (&b, 0), (&d, 0)]);
+    let removal = b.chains[C].next(&d.private, C, &d.id, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
+    ops::members(&mut b.ctx(), &d.id, &MembersReq { collection: C.into(), have_n: 4, offered: vec![removal] }).unwrap();
     assert_eq!(log::collection_epoch(&b.conn, C).unwrap(), Some(1));
     // The earlier member's competing entry wins at B: the removal is gone, and with it its epoch and its ends.
     let ans = ops::members(&mut b.ctx(), &a.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![policy] }).unwrap();

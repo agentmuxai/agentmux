@@ -205,9 +205,14 @@ pub fn keep(ctx: &mut Ctx, collection: &str, target: &str) -> Result<usize, OpEr
         return Err(OpError::NotActive);
     }
     let chain = ctx.chains.get(collection).ok_or(OpError::NotMember)?;
-    let member = chain.state(collection).is_ok_and(|s| s.members.contains_key(target));
-    if !member || !no_signer_left(ctx.conn, collection, chain)?.iter().any(|t| t == target) {
+    let state = chain.state(collection).map_err(|_| OpError::Bad)?;
+    if !state.members.contains_key(target) || !no_signer_left(ctx.conn, collection, chain)?.iter().any(|t| t == target) {
         return Err(OpError::Bad);
+    }
+    // Where the lost removal is still beside the head, its key epoch is in doubt and nothing is sealed (`epoch_contested`).
+    // An entry on top ends that. This one changes nothing: the policy stays as it is.
+    if chain.epoch_contested() {
+        ops::change(ctx, collection, Change::SetPolicy { policy: state.policy })?;
     }
     ctx.conn.execute("DELETE FROM db_sync_waiting_for WHERE collection = ?1 AND target = ?2", params![collection, target])?;
     settle(ctx, collection)
