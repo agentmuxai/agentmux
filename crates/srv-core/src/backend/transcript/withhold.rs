@@ -776,18 +776,25 @@ fn replaced<'a>(built: &Built, text: &'a str) -> Cow<'a, str> {
     Cow::Owned(out)
 }
 
-/// `text` with every registered value replaced by [`MARK`]; the text itself when it holds none. Never the text of a
-/// line when matching is closed: then every line is the mark.
+/// `text` with every registered value, and every Claude sign-in token by its shape, replaced by [`MARK`]; the text itself
+/// when it holds none. Never the text of a line when matching is closed: then every line is the mark.
 pub fn text(text: &str) -> Cow<'_, str> {
-    match matcher() {
+    let registered = match matcher() {
         Some(built) => replaced(&built, text),
         None => Cow::Borrowed(text),
+    };
+    match super::withhold_shape::replaced(&registered, MARK) {
+        Some(shaped) => Cow::Owned(shaped),
+        None => registered,
     }
 }
 
 /// Whether `text` holds a registered value, in any of its spellings: the same matcher [`text`] replaces with. Always
 /// true when matching is closed.
 pub fn holds(text: &str) -> bool {
+    if super::withhold_shape::holds(text) {
+        return true;
+    }
     let Some(built) = matcher() else { return false };
     let small = match &built.small {
         Some(Matcher::Pattern(regex)) => regex.is_match(text),

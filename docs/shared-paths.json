@@ -448,6 +448,19 @@
         "crates/srv-core/src/muxbus/gateway.rs"
       ],
       "scope": "state"
+    },
+    {
+      "name": "container Claude logins",
+      "paths": [
+        "container-logins/"
+      ],
+      "why": "A container agent's own Claude sign-in, one folder per account, kept across versions so that an upgrade or a rollback does not sign the containers out (SPEC_CHANNELS_FULLY_ISOLATED_2026_12_17 keeps it per channel).",
+      "gate": "No version to check: srv only makes the folders and mounts them; the files inside are the Claude CLI's own, and srv never opens them.",
+      "lock": "Claude Code's own refresh lock (.oauth_refresh.lock) in the account's folder. Srv writes no file there, so it makes and mounts the folder even while it has given the shared folder up.",
+      "users": [
+        "crates/srv-core/src/backend/container/own_login.rs"
+      ],
+      "scope": "state"
     }
   ]
 }

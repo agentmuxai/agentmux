@@ -692,6 +692,25 @@ async fn a_worker_moves_to_another_account_when_the_leaders_cannot_run() {
     assert_eq!(choose_account(&state, &leader_in(&state, &def, &block), "claude", None).unwrap().note, None);
 }
 
+/// A container worker signs in on its own, so it is not put on another account when the leader's can't run: the
+/// refusal says why, and a named account (or the leader's own, while it can run) is still allowed.
+#[tokio::test]
+async fn a_container_worker_is_not_put_on_another_account_when_the_leaders_cannot_run() {
+    let state = test_state();
+    let (def, tab, block) = seed_leader(&state, "claude", "host", json!({})).await;
+    let own = leader_account(&def);
+    state.id_store.identity_upsert(&account("spare", "spare@example.com", "valid")).unwrap();
+    let leader = leader_in(&state, &def, &block);
+    // While the leader's account can run, a container worker follows it as any worker does.
+    assert_eq!(choose_account_for(&state, &leader, "claude", None, true).unwrap().id, own.id);
+    failing_pane(&state, &tab, &own.id, "usage_limit").await;
+    let e = choose_account_for(&state, &leader, "claude", None, true).unwrap_err();
+    assert!(e.message.starts_with("NO_ACCOUNT") && e.message.contains("signs in on its own"), "{}", e.message);
+    // A host worker still moves, and a named account is still the caller's choice.
+    assert_eq!(choose_account_for(&state, &leader, "claude", None, false).unwrap().id, "spare");
+    assert_eq!(choose_account_for(&state, &leader, "claude", Some("spare@example.com"), true).unwrap().id, "spare");
+}
+
 /// An out-of-quota block lifts at its reset, with the pane still open
 /// (SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md §6.3); a sign-in refusal has no
 /// reset and stays.

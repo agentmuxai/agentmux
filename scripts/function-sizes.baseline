@@ -217,7 +217,6 @@
 104 crates/srv/src/sagas/agent_teardown.rs::close_cli
 101 crates/srv/src/sagas/delete_block.rs::run_inner
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
-104 crates/srv/src/server/agent_handlers/container_turn.rs::ContainerStartup::run_reporting
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
 198 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
