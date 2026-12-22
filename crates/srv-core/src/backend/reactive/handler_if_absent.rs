@@ -4,7 +4,7 @@
 //! A registration made only when the agent has none: for a late retry, which must not evict a registration made since it last
 //! looked.
 
-use super::sanitize::validate_agent_id;
+use crate::backend::reactive::sanitize::validate_agent_id;
 use super::ReactiveHandler;
 
 /// Why a registration made only when the agent has none did not happen.
