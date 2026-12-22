@@ -17,11 +17,11 @@ export const CONNECTORS_SECTION_KEY = sectionKeyOf(CONNECTORS_VIEW);
 export const MEMORY_SECTION_KEY = sectionKeyOf(MEMORY_VIEW);
 /** Block meta key for the agent Memory → Personal has open (an agent definition id). */
 export const MEMORY_AGENT_KEY = "memory:agent";
-/** Block meta key naming the open group inside Dreams ("passes", "history" or "metrics"). */
+/** Block meta key naming the open group inside Dreams ("passes", "groups", "history" or "metrics"). */
 export const MEMORY_DREAMS_GROUP_KEY = "memory:dreamsGroup";
 
 export type ConnectorsSection = "accounts" | "mcp" | "remotes" | "assistants";
-export type MemoryDreamsGroup = "passes" | "history" | "metrics";
+export type MemoryDreamsGroup = "passes" | "groups" | "history" | "metrics";
 export type MemoryTabSection = "skills" | "global" | "personal" | "dreams" | "pollination" | "conversation-history";
 /** The two old sections that are now groups of Dreams: their ids still open Dreams at that group. */
 export type MemoryLegacySection = "history" | "metrics";

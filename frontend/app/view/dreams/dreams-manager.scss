@@ -331,3 +331,57 @@
 .dreams-restore {
     padding: var(--space-1-5) var(--space-2) 0;
 }
+
+.dream-groups {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.dream-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+}
+
+.dream-group-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.dream-group-name {
+    font-weight: 600;
+}
+
+.dream-group-agents,
+.dream-group-note {
+    margin: 0;
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
+.dream-group-runners {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: var(--text-sm);
+
+    ol {
+        margin: 0;
+        padding-left: 18px;
+    }
+
+    li {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+}
+
+.dream-group-runners-title {
+    color: var(--secondary-text-color);
+}

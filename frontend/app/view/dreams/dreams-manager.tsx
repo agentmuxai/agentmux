@@ -57,6 +57,7 @@ import {
 import { DreamPassControls, DreamTopControls } from "./dreams-controls";
 import { DreamMetricsManager } from "./dream-metrics-manager";
 import { DreamsGroup } from "./dreams-group";
+import { DreamGroupsPanel } from "./dream-groups-panel";
 import { HistoryLayerManager } from "./history-layer-manager";
 import "./dreams-manager.scss";
 
@@ -448,7 +449,7 @@ function DreamsList(props: {
     );
 }
 
-const isDreamsGroup = (value: unknown): value is MemoryDreamsGroup => value === "passes" || value === "history" || value === "metrics";
+const isDreamsGroup = (value: unknown): value is MemoryDreamsGroup => value === "passes" || value === "groups" || value === "history" || value === "metrics";
 
 const dreamWhose = (d: DreamView, agents: AgentDefinition[]): string => {
     if (d.memory_kind === "global") return t("memory.dreams.memory.global");
@@ -486,6 +487,45 @@ function createDreamsGroups(pane?: SectionPaneModel<MemorySection>) {
         if (isDreamsGroup(wanted)) pane?.setMeta({ [MEMORY_DREAMS_GROUP_KEY]: null });
     });
     return { isOpen: (g: MemoryDreamsGroup) => open().has(g), isMounted: (g: MemoryDreamsGroup) => mounted().has(g), toggle };
+}
+
+/** The groups under Passes: the dream groups, the history dream and the metrics. */
+function DreamsOtherGroups(props: { groups: ReturnType<typeof createDreamsGroups> }): JSX.Element {
+    const groups = props.groups;
+    return (
+        <>
+            <DreamsGroup
+                id="groups"
+                label={t("memory.dreams.group.groups")}
+                description={t("memory.dreams.groups.explainer")}
+                open={groups.isOpen("groups")}
+                mounted={groups.isMounted("groups")}
+                onToggle={() => groups.toggle("groups")}
+            >
+                {() => <DreamGroupsPanel />}
+            </DreamsGroup>
+            <DreamsGroup
+                id="history"
+                label={t("memory.dreams.group.history")}
+                description={t("memory.history.explainer")}
+                open={groups.isOpen("history")}
+                mounted={groups.isMounted("history")}
+                onToggle={() => groups.toggle("history")}
+            >
+                {() => <HistoryLayerManager embedded />}
+            </DreamsGroup>
+            <DreamsGroup
+                id="metrics"
+                label={t("memory.dreams.group.metrics")}
+                description={t("memory.metrics.explainer")}
+                open={groups.isOpen("metrics")}
+                mounted={groups.isMounted("metrics")}
+                onToggle={() => groups.toggle("metrics")}
+            >
+                {() => <DreamMetricsManager embedded />}
+            </DreamsGroup>
+        </>
+    );
 }
 
 export function DreamsManager(props: { pane?: SectionPaneModel<MemorySection> } = {}): JSX.Element {
@@ -562,26 +602,7 @@ export function DreamsManager(props: { pane?: SectionPaneModel<MemorySection> } 
                         </>
                     )}
                 </DreamsGroup>
-                <DreamsGroup
-                    id="history"
-                    label={t("memory.dreams.group.history")}
-                    description={t("memory.history.explainer")}
-                    open={groups.isOpen("history")}
-                    mounted={groups.isMounted("history")}
-                    onToggle={() => groups.toggle("history")}
-                >
-                    {() => <HistoryLayerManager embedded />}
-                </DreamsGroup>
-                <DreamsGroup
-                    id="metrics"
-                    label={t("memory.dreams.group.metrics")}
-                    description={t("memory.metrics.explainer")}
-                    open={groups.isOpen("metrics")}
-                    mounted={groups.isMounted("metrics")}
-                    onToggle={() => groups.toggle("metrics")}
-                >
-                    {() => <DreamMetricsManager embedded />}
-                </DreamsGroup>
+                <DreamsOtherGroups groups={groups} />
             </PaneScroll>
         </PaneBody>
     );
