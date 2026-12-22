@@ -805,7 +805,7 @@ pub fn spawn_watcher(
             let covered = covered_addresses(&snapshot, &exe, &lan_needs(web_port, ws_port, None));
             let now_ms = agentmux_common::time::now_ms();
             // Seed once for a host upgrading from a build that bound without a proof; 24 h starts now.
-            let fallback = super::firewall_gate::bind_after_read(&snapshot, report.status, &last_good_path, &mut last_good, now_ms);
+            let fallback = super::firewall_gate::bind_after_read(&snapshot, &exe, &lan_needs(web_port, ws_port, None), report.status, &last_good_path, &mut last_good, now_ms);
             gate.set(if covered.is_empty() { fallback.clone() } else { covered.clone() });
             if !covered.is_empty() {
                 super::firewall_gate::remember_covered(&last_good_path, &covered, &mut last_good, &mut last_write_ms, now_ms);

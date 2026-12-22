@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::net::Ipv4Addr;
 use std::path::Path;
 
-use super::firewall::{coverage_with, Adapter, Category, Coverage, FirewallStatus, Need, Snapshot};
+use super::firewall::{coverage_with, Adapter, Category, Coverage, FirewallStatus, Need, Proto, Snapshot};
 
 /// The addresses LAN listeners may bind on: the IPv4 addresses of adapters whose
 /// firewall state is `Covered`. Shared between the firewall watcher (writer) and
@@ -122,9 +122,29 @@ pub(crate) fn save_last_good(path: &Path, addresses: &HashSet<Ipv4Addr>, at_ms: 
     }
 }
 
-/// Seed on a host with no saved set, then the addresses to bind behind a `NeedsSetup` verdict.
+/// Whether Windows already lets `exe` take TCP and UDP on this address: for each protocol an allow rule covers one
+/// of the ports the LAN uses. Without that, the first socket bound at a new program path opens "Windows Security
+/// Alert", which adds Block rules for the path until someone answers it. A headless server has nobody to, and a
+/// Block then beats every Allow (SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.2).
+fn binds_without_a_prompt(snapshot: &Snapshot, exe: &str, needs: &[Need], adapter: &Adapter, ip: Ipv4Addr) -> bool {
+    let Some(category) = adapter.category else {
+        return false;
+    };
+    let settings = snapshot.profiles.get(category);
+    [Proto::Tcp, Proto::Udp].iter().all(|&proto| {
+        needs
+            .iter()
+            .filter(|n| n.proto == proto)
+            .any(|&n| coverage_with(&snapshot.rules, exe, &[n], category, settings, &[ip]) == Coverage::Covered)
+    })
+}
+
+/// Seed on a host with no saved set, then the addresses to bind behind a `NeedsSetup` verdict: those of the saved
+/// set that Windows would let `exe` take without asking.
 pub(crate) fn bind_after_read(
     snapshot: &Snapshot,
+    exe: &str,
+    needs: &[Need],
     status: FirewallStatus,
     path: &Path,
     last_good: &mut Option<(HashSet<Ipv4Addr>, i64)>,
@@ -138,7 +158,14 @@ pub(crate) fn bind_after_read(
             *last_good = Some((seed, now_ms));
         }
     }
-    fallback_addresses(last_good.as_ref(), snapshot, status, now_ms, LAST_GOOD_TTL_MS)
+    let mut addresses = fallback_addresses(last_good.as_ref(), snapshot, status, now_ms, LAST_GOOD_TTL_MS);
+    addresses.retain(|&ip| {
+        snapshot
+            .adapters
+            .iter()
+            .any(|a| a.ipv4.contains(&ip) && binds_without_a_prompt(snapshot, exe, needs, a, ip))
+    });
+    addresses
 }
 
 /// A proven set refreshes the in-memory stamp on every read; it is written when it changes or hourly.
@@ -211,6 +238,7 @@ pub fn fallback_addresses(
 
 #[cfg(test)]
 mod tests {
+    use super::super::firewall::{lan_needs, FwRule, LocalScope, PortSpec, Remote, PROFILE_PRIVATE};
     use super::*;
 
     fn adapter(ip: &str, category: Category) -> super::super::firewall::Adapter {
@@ -292,5 +320,42 @@ mod tests {
             fallback_addresses(Some(&good), &unknown, FirewallStatus::NeedsSetup, 2_000, 24 * 3_600_000).is_empty(),
             "a failed category lookup may be Public"
         );
+    }
+
+    fn allow(program: Option<&str>, proto: Proto, ports: &str) -> FwRule {
+        FwRule {
+            name: "test-rule".into(),
+            enabled: true,
+            inbound: true,
+            allow: true,
+            profiles: PROFILE_PRIVATE,
+            program: program.map(str::to_string),
+            proto,
+            local_ports: PortSpec::parse(ports),
+            remote: Remote::Any,
+            local_addresses: LocalScope::Any,
+            interface_scoped: false,
+            restricted: false,
+        }
+    }
+
+    /// A new version is a new program path. Binding there with no rule for it opens Windows' Security Alert, which
+    /// adds Block rules for the path (seen on a headless upgrade: the LAN then stayed off).
+    #[test]
+    fn behind_needs_setup_nothing_is_bound_where_windows_would_ask() {
+        const EXE: &str = r"C:\AgentMux\0.60.91\bin\agentmux-srv.exe";
+        const OLD_EXE: &str = r"C:\AgentMux\0.60.90\bin\agentmux-srv.exe";
+        let needs = lan_needs(29700, 29701, None);
+        let bind = |rules: Vec<FwRule>| {
+            let snapshot = Snapshot { adapters: vec![adapter("203.0.113.5", Category::Private)], rules, ..Default::default() };
+            let mut good = Some((set(&["203.0.113.5"]), 1_000));
+            bind_after_read(&snapshot, EXE, &needs, FirewallStatus::NeedsSetup, Path::new("unused"), &mut good, 2_000)
+        };
+        assert!(bind(vec![]).is_empty(), "no rule at all");
+        assert!(bind(vec![allow(Some(OLD_EXE), Proto::Any, "*")]).is_empty(), "the old version's rule says nothing of this path");
+        assert!(bind(vec![allow(None, Proto::Tcp, "29700-29799")]).is_empty(), "the UDP socket would still ask");
+        let port_rules = vec![allow(None, Proto::Tcp, "29700-29799"), allow(None, Proto::Udp, "5353,29700,47891")];
+        assert_eq!(bind(port_rules), set(&["203.0.113.5"]), "the port rules hold at any path");
+        assert_eq!(bind(vec![allow(Some(EXE), Proto::Any, "*")]), set(&["203.0.113.5"]), "so does a rule for this one");
     }
 }
