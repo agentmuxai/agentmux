@@ -230,15 +230,16 @@ fn claimed_text(v: &Value, item: &Value, id: &str, attempt: i64, clone: &str) ->
     // Carry forward why a PREVIOUS holder handed this back (Codex P2 on
     // PR #2902). WorkRelease's description promises the next claimant
     // sees the reason; dropping it here broke that promise and let
-    // agents re-hit a known blocker with no warning. `attempt > 1` is
-    // exactly "someone has held this before me".
+    // agents re-hit a known blocker with no warning. A hand-back gives the
+    // attempt back, so the next claim can be attempt 1 again: any non-empty
+    // result is the previous holder's reason.
     let prior = item.get("result").and_then(|x| x.as_str()).unwrap_or("");
-    let handback = if attempt > 1 && !prior.is_empty() {
+    let handback = if !prior.is_empty() {
+        let which = if attempt > 1 { format!(" (attempt {} of this item)", attempt - 1) } else { String::new() };
         format!(
-            "\n\nNOTE — a previous agent held this and handed it back \
-             (attempt {} of this item). Their reason: {prior}\n\
-             Read that before repeating their approach.",
-            attempt - 1
+            "\n\nNOTE — a previous agent held this and handed it back{which}. \
+             Their reason: {prior}\n\
+             Read that before repeating their approach."
         )
     } else {
         String::new()
@@ -1294,6 +1295,16 @@ mod tests {
         assert!(rest.contains("PP"));
         let without = claimed_text(&v, &item, "i1", 1, "");
         assert!(without.contains("release for this task.\n\nTitle: TT"), "{without}");
+    }
+
+    #[test]
+    fn a_claim_shows_a_hand_back_reason_even_when_the_next_claim_is_attempt_one() {
+        let v = serde_json::json!({ "num": 12 });
+        let item = serde_json::json!({ "title": "TT", "payload": "PP", "result": "needs the web repo" });
+        let text = claimed_text(&v, &item, "i1", 1, "");
+        assert!(text.contains("needs the web repo"), "{text}");
+        assert!(text.contains("previous agent held this and handed it back"), "{text}");
+        assert!(!text.contains("attempt 0"), "{text}");
     }
 
     #[test]
