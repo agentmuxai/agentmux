@@ -152,6 +152,8 @@ const PEER_PASS_LIMIT: Duration = Duration::from_secs(60);
 pub(crate) fn install(state: &AppState) {
     // Before the first pass: a held message with files waits for the older versions' attachments.
     crate::backend::old_versions_service::expect_attachments();
+    // A person's own words kept for an agent are a held message too: take them up again.
+    super::person_hold::install(state);
     let peers = state.clone();
     tokio::spawn(async move {
         loop {
