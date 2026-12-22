@@ -48,6 +48,8 @@ export function createLoginState(props: ProviderLoginProps) {
         // no account ever having existed. useAgentControllerStatus.ts's
         // relogin() makes the same check (#2414).
         registeredAccountId: undefined as string | undefined,
+        /** The id of the sign-in this panel started last (login-owner.ts). */
+        loginId: undefined as string | undefined,
     };
 
     // Kill a genuinely orphaned login (in-flight up to 5 min) if the panel
@@ -67,7 +69,7 @@ export function createLoginState(props: ProviderLoginProps) {
         s.cancelled = true;
         s.releaseInstallWatch?.();
         if (inFlight() && !s.installing) {
-            loginBackend().cancel().catch(() => {});
+            loginBackend().cancel({ loginId: s.loginId ?? "" }).catch(() => {});
         }
     });
 
