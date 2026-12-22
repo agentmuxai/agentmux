@@ -103,10 +103,16 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
         if t.last_written_by.trim().is_empty() {
             t.last_written_by = saved_by.to_string();
         }
-        if t.tz.trim().is_empty() {
-            t.tz = "UTC".to_string();
-        }
         let was = previous.get(t.id.as_str());
+        if t.tz.trim().is_empty() {
+            // A trigger that was already there keeps the zone it ran in; a new one that names none runs in the person's.
+            t.tz = match was.map(|w| w.tz.trim()) {
+                Some("") => "UTC",
+                Some(zone) => zone,
+                None => crate::backend::person_zone::schedule_zone_name(),
+            }
+            .to_string();
+        }
         let same_definition = was.is_some_and(|w| w.revision_value() == t.revision_value());
         let fresh = was.is_none() || !same_definition;
         if same_definition {

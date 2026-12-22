@@ -305,11 +305,10 @@ pub(super) fn needs_login_refusal(body: serde_json::Value) -> serde_json::Value 
     with_refusal(body, crate::backend::agent_availability::WaitReason::NeedsLogin, None)
 }
 
-/// "Sun 7:00 PM": a reset time in this machine's zone, as the Kanban and
+/// "Sun 7:00 PM": a reset time in the person's zone, as the Kanban and
 /// Swarm show it (`agent_state::Unavailable::reason`).
 pub(super) fn local_time_label(ms: u64) -> Option<String> {
-    let t = chrono::DateTime::from_timestamp_millis(i64::try_from(ms).ok()?)?;
-    Some(t.with_timezone(&chrono::Local).format("%a %-I:%M %p").to_string())
+    crate::backend::person_zone::format(i64::try_from(ms).ok()?, "%a %-I:%M %p")
 }
 
 /// The held message is kept: its replay pass is done, the sender is told it was accepted, and the hold is counted.

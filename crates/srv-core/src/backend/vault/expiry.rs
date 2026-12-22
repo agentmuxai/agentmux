@@ -90,7 +90,7 @@ fn clip(text: &str) -> String {
 }
 
 pub fn today() -> NaiveDate {
-    chrono::Local::now().date_naive()
+    crate::backend::person_zone::today()
 }
 
 /// An entry's expiry date, if its kind has one and it holds a date.

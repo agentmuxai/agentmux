@@ -334,15 +334,13 @@ pub fn init() {
 
 /// The note for `items`, all of one agent's, stopped by the quit at `at_ms`.
 pub fn note_text(items: &[Work], at_ms: i64) -> String {
-    let at = chrono::DateTime::from_timestamp_millis(at_ms)
-        .map(|t| t.with_timezone(&chrono::Local).format(" at %H:%M").to_string())
-        .unwrap_or_default();
+    let at = crate::backend::person_zone::format(at_ms, " at %H:%M").unwrap_or_default();
     let list: Vec<String> = items
         .iter()
         .map(|w| {
-            let started = chrono::DateTime::from_timestamp_millis(w.started_at_ms as i64)
-                .filter(|_| w.started_at_ms > 0)
-                .map(|t| t.with_timezone(&chrono::Local).format(", started %H:%M").to_string())
+            let started = Some(w.started_at_ms as i64)
+                .filter(|ms| *ms > 0)
+                .and_then(|ms| crate::backend::person_zone::format(ms, ", started %H:%M"))
                 .unwrap_or_default();
             if w.agentmux {
                 format!("an AgentMux instance (`{}`{started})", w.label)

@@ -1537,6 +1537,10 @@
             "method": "CaptureMaskReportCommand"
         },
         {
+            "command": "person.timezone",
+            "method": "PersonTimeZoneCommand"
+        },
+        {
             "command": "pane.open",
             "method": "PaneOpenCommand"
         },
