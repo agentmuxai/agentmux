@@ -56,6 +56,8 @@ jobs:
       - name: Check out the repository
         if: github.event_name != 'merge_group' || matrix.language != 'rust'
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
         id: check_out_the_repository
         continue-on-error: true
       - name: Wait before retrying Check out the repository
@@ -64,6 +66,8 @@ jobs:
         run: sleep 60
       - name: Retry Check out the repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
         id: retry_check_out_the_repository
         if: ${{ steps.check_out_the_repository.outcome == 'failure' && (github.event_name != 'merge_group' || matrix.language != 'rust') }}
         continue-on-error: true
@@ -74,9 +78,26 @@ jobs:
       - name: Final Check out the repository attempt
         uses: actions/checkout@v4
         if: ${{ steps.retry_check_out_the_repository.outcome == 'failure' && (github.event_name != 'merge_group' || matrix.language != 'rust') }}
+        with:
+          fetch-depth: 2
+
+      # A pull request that changes no Rust cannot change what the Rust analysis finds: it is not run there, and the
+      # push to main analyses the merged commit. HEAD is the pull request's merge commit and HEAD^1 its base. If the
+      # changed files cannot be read, the analysis runs.
+      - name: Does the pull request change Rust?
+        id: rust
+        if: github.event_name == 'pull_request' && matrix.language == 'rust'
+        shell: bash
+        run: |
+          set -uo pipefail
+          answer=true
+          if changed="$(git diff --no-renames --name-only HEAD^1 HEAD)"; then
+            grep -qE '\.rs$|(^|/)Cargo\.(toml|lock)$|(^|/)\.cargo/|(^|/)rust-toolchain(\.toml)?$|^\.github/codeql/' <<< "$changed" || answer=false
+          fi
+          echo "changed=$answer" | tee -a "$GITHUB_OUTPUT"
 
       - name: Initialize CodeQL
-        if: github.event_name != 'merge_group' || matrix.language != 'rust'
+        if: (github.event_name != 'merge_group' || matrix.language != 'rust') && steps.rust.outputs.changed != 'false'
         uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}
@@ -84,7 +105,7 @@ jobs:
           config-file: ./.github/codeql/codeql-config.yml
 
       - name: Analyze
-        if: github.event_name != 'merge_group' || matrix.language != 'rust'
+        if: (github.event_name != 'merge_group' || matrix.language != 'rust') && steps.rust.outputs.changed != 'false'
         uses: github/codeql-action/analyze@v3
         with:
           category: "/language:${{ matrix.language }}"
