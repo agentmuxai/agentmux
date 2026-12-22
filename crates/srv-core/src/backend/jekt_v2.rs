@@ -434,6 +434,14 @@ pub fn check_quote_with(quote: &serde_json::Value, key: Option<&VerifyingKey>, m
     Quoted { status: status.as_str(), typed: Some(typed), raw: Some(quote.clone()) }
 }
 
+/// Whether `message` is an envelope whose body is sealed to one install, which no other can open.
+pub fn is_sealed(message: &str) -> bool {
+    message
+        .strip_prefix(PREFIX)
+        .and_then(|rest| envelope::parse_wire(rest.as_bytes()).ok())
+        .is_some_and(|wire| wire.get("envelope").and_then(|e| e.get("body")).and_then(|b| b.get("sealed")).is_some())
+}
+
 /// Look at `message` as the draft's section 1.2 says, with this install's own service registry.
 pub fn open(message: &str, expect: &Expect<'_>) -> Inbound {
     open_with(message, expect, &super::jekt_services::FileRegistry)

@@ -112,11 +112,11 @@ pub(super) fn open_envelope(req: &mut InjectionRequest) -> Result<(), serde_json
     match jekt_v2::open(&req.message, &expect) {
         Inbound::Plain => Ok(()),
         Inbound::Unsigned(text) => {
-            req.message = text;
+            keep_as_arrived(req, text);
             Ok(())
         }
         Inbound::V2 { text, delivery } => {
-            req.message = text;
+            keep_as_arrived(req, text);
             req.priority = Some(delivery.priority.to_string());
             if delivery.reply == "none" {
                 req.reply = Some("none".to_string());
@@ -135,6 +135,27 @@ pub(super) fn open_envelope(req: &mut InjectionRequest) -> Result<(), serde_json
                 "timestamp": agentmux_common::time::now_ms_u64(),
             }))
         }
+    }
+}
+
+/// The envelope gives way to its words, and is kept for a hop on to another AgentMux (`as_it_can_be_checked`).
+fn keep_as_arrived(req: &mut InjectionRequest, words: String) {
+    req.arrived_as = Some(std::mem::replace(&mut req.message, words).into_boxed_str());
+}
+
+/// `req` as another AgentMux on this computer can check it for itself. Its LAN signature was made over the envelope it arrived as,
+/// so that is what goes on, not the words it was opened into, which would fail the signature. A sealed body is sealed to this
+/// install, so no other could open it: its words go on with no LAN signature, unproven rather than failing one.
+pub(super) fn as_it_can_be_checked(req: &mut InjectionRequest) {
+    let Some(envelope) = req.arrived_as.take() else { return };
+    if req.delivery_tier.as_deref() != Some("lan") {
+        return;
+    }
+    if crate::backend::jekt_v2::is_sealed(&envelope) {
+        req.lan_sig = None;
+        req.lan_sig_v2 = None;
+    } else {
+        req.message = envelope.into();
     }
 }
 
