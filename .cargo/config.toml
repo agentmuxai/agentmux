@@ -3,6 +3,9 @@
 [env]
 # CEF_PATH is platform-specific — set per-developer or per-CI environment, not here.
 # Windows example: CEF_PATH = "C:/Systems/cef-runtime/cef_148.0.0_windows_x86_64"
+# The fork's CEF lines are not on the public download, so cef-dll-sys assembles the directory it builds from with this
+# script (the fork's SDK kit plus the pinned runtime, from agentmuxai/cef) unless CEF_PATH is set.
+AGENTMUX_CEF_SDK_SCRIPT = { value = "scripts/cef-build/prepare-cef-sdk.sh", relative = true }
 CMAKE_MAKE_PROGRAM = { value = "C:/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe", force = false }
 
 # Static CRT linking for Windows MSVC targets.

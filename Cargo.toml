@@ -107,7 +107,10 @@ codegen-units = 16  # Parallel codegen - uses multiple CPU cores
 strip = true
 opt-level = 2       # Still optimized, but not as aggressive as "s"
 
-# ─── CEF 156 binding patch ──────────────────────────────────────────────
+# ─── CEF binding patch (`cef` and `cef-dll-sys`, one cef-rs commit) ─────
+# Both crates are patched from the same cef-rs commit. The notes below were
+# written for the 156 patch of `cef-dll-sys`; the 160 note follows them.
+#
 # `cef-dll-sys` 156.4.0+156.0.26 on crates.io is generated from upstream
 # CEF 156 headers, which do NOT include
 # `CefWindow::BeginWindowDrag()` (the AgentMux source patch lives on
@@ -156,10 +159,16 @@ opt-level = 2       # Still optimized, but not as aggressive as "s"
 # pane's page); crates/cef/src/browser_panes/discard.rs checks the size the
 # same way.
 #
+# From CEF 160 the high-level `cef` crate is patched too: its generated
+# wrappers (cef/src/bindings) must match the fork's headers, not the stock
+# ones, so both `cef` and `cef-dll-sys` come from the same cef-rs commit.
+#
 # See: docs/specs/SPEC_CEF_148_LINUX_FORWARD_PORT_2026_06_04.md §5,
 # docs/specs/SPEC_CEF_MILESTONE_UPGRADE_148_TO_152_2026_09_07.md,
 # docs/specs/SPEC_CEF_MILESTONE_UPGRADE_152_TO_154_2026_09_27.md,
 # docs/specs/SPEC_CEF_156_UPGRADE_2026_11_10.md,
+# docs/specs/SPEC_DEPENDENCY_UPGRADES_BEFORE_BETA_2026_12_07.md (CEF 160),
 # docs/specs/SPEC_CEF_RS_BINDING_FORK_UNDER_ORG_2026_09_22.md
 [patch.crates-io]
-cef-dll-sys = { git = "https://github.com/agentmuxai/cef-rs", rev = "070a3597d238e0b45c4f4c5150db324da168b7f2" }
+cef = { git = "https://github.com/agentmuxai/cef-rs", rev = "1d876be6ba87cb2e93b54542553264fc739689dd" }
+cef-dll-sys = { git = "https://github.com/agentmuxai/cef-rs", rev = "1d876be6ba87cb2e93b54542553264fc739689dd" }

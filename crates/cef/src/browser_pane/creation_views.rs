@@ -284,10 +284,13 @@ pub fn create_browser_pane_view(
     //    can_activate=1 — pane should be able to receive keyboard focus
     //    (clicking inside the pane focuses it).
     let mut view = View::from(&pane_view);
+    // PROBE ONLY (hollis/cef-160-wayland-probe): AGENTMUX_PROBE_OVERLAY_ACTIVATE=1 passes can_activate=1.
+    let probe_can_activate: i32 =
+        if std::env::var("AGENTMUX_PROBE_OVERLAY_ACTIVATE").is_ok_and(|v| v == "1") { 1 } else { 0 };
     let overlay_controller = parent_window.add_overlay_view(
         Some(&mut view),
         DockingMode::CUSTOM,
-        0, // can_activate=0: overlay never steals key/main status.
+        probe_can_activate, // can_activate=0: overlay never steals key/main status.
            // RWHVC::mouseDown: processes clicks because we swizzle
            // NativeWidgetMacNSWindow::isMainWindow → YES in the task.
     );
