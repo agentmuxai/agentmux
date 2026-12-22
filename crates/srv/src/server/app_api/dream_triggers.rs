@@ -25,7 +25,7 @@ use super::dream_target::GLOBAL_WRITER;
 use crate::backend::memory::dream_schedule::nightly_due;
 use crate::backend::memory::dream_proposal::label;
 use crate::backend::memory::global_dream;
-use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
+use crate::backend::storage::dreams::{memory_kind, op as dream_op, state as dstate, trigger, Dream};
 
 /// The local hours (`1:00` up to, not including, `6:00`) in which the nightly sweep is queued.
 pub(crate) const NIGHT_HOURS: Range<u32> = 1..6;
@@ -96,7 +96,10 @@ fn note_taken_away(state: &AppState, agent_id: &str, pass: &Dream, read_at: i64)
     }
     let mut ours: Vec<String> = Vec::new();
     for op in state.id_store.dream_applied_deletions(memory_kind::PERSONAL, agent_id, read_at).map_err(|e| e.to_string())? {
-        ours.push(op.filename.clone());
+        // A remove takes its file away; a merge writes its file and takes only the ones it merged into it.
+        if op.op == dream_op::REMOVE {
+            ours.push(op.filename.clone());
+        }
         let merged: Vec<serde_json::Value> = serde_json::from_str(&op.merged_bases).unwrap_or_default();
         ours.extend(merged.iter().filter_map(|b| b["file"].as_str()).map(str::to_string));
     }

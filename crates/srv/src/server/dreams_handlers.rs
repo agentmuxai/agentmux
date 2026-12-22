@@ -135,18 +135,22 @@ async fn decide(
     .map_err(|e| format!("agent:memory:dream: {e}"))?
 }
 
-/// A decision about one operation of a dream: undo it, restore it, or apply it anyway.
+/// A decision about one operation of a dream: undo it, restore it, or apply it anyway. `then` reads what the answer also
+/// carries, on the same blocking thread.
 async fn decide_op(
     state: &AppState,
     ctx: &RpcContext,
     id: String,
     run: impl FnOnce(&AppState, &str, i64) -> Result<Ran, String> + Send + 'static,
+    then: impl FnOnce(&AppState, &mut DreamDecisionResult) -> Result<(), String> + Send + 'static,
 ) -> Result<DreamDecisionResult, String> {
     ctx.operator_only(WHY_DECIDE)?;
     let s = state.clone();
     tokio::task::spawn_blocking(move || {
         let ran = run(&s, &id, agentmux_common::time::now_ms());
-        decision(&s, &id, ran)
+        let mut answer = decision(&s, &id, ran)?;
+        then(&s, &mut answer)?;
+        Ok(answer)
     })
     .await
     .map_err(|e| format!("agent:memory:dream: {e}"))?
@@ -223,7 +227,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let s = s.clone();
         async move {
             match cmd.op_id {
-                Some(op) => decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_apply_op_impl(st, id, &op, trigger::PERSON, now)).await,
+                Some(op) => decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_apply_op_impl(st, id, &op, trigger::PERSON, now), |_, _| Ok(())).await,
                 None => decide(&s, &ctx, cmd.id, dream_apply_impl).await,
             }
         }
@@ -241,12 +245,14 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
                 Some(op) => {
                     let restore = cmd.restore.unwrap_or(false);
                     let (dream, undone) = (cmd.id.clone(), op.clone());
-                    let mut r = decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_undo_op_impl(st, id, &op, restore, trigger::PERSON, now)).await?;
                     // An undo a later edit stopped offers a restore: say what it would write over, file by file.
-                    if !restore && !r.stale.is_empty() {
-                        r.restore_plan = restore_preview(&s, &dream, &undone)?;
-                    }
-                    Ok(r)
+                    let preview = move |st: &AppState, r: &mut DreamDecisionResult| {
+                        if !restore && !r.stale.is_empty() {
+                            r.restore_plan = restore_preview(st, &dream, &undone)?;
+                        }
+                        Ok(())
+                    };
+                    decide_op(&s, &ctx, cmd.id.clone(), move |st, id, now| dream_undo_op_impl(st, id, &op, restore, trigger::PERSON, now), preview).await
                 }
                 None => decide(&s, &ctx, cmd.id, dream_revert_impl).await,
             }

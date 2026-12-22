@@ -454,7 +454,7 @@ async fn a_checking_dream_left_by_a_srv_that_quit_is_ended_or_handed_to_a_person
     assert_eq!(sweep_interrupted(&state, NOW + 10_000_000, 0), 3);
     assert_eq!(state.id_store.dream_get("c-none").unwrap().unwrap().state, "failed");
     let marked = state.id_store.dream_get("c-marked").unwrap().unwrap();
-    assert_eq!((marked.state.as_str(), marked.hold_reason.as_str()), ("ready", ""), "handed to a person, the marker cleared");
+    assert_eq!((marked.state.as_str(), marked.hold_reason.as_str()), ("ready", "applying"), "handed to a person, still marked");
     let begun = state.id_store.dream_get("c-begun").unwrap().unwrap();
     assert_eq!(begun.state, "ready", "files were written: a person finishes or reverts it");
     assert!(begun.caps_hit.contains("interrupted"), "{}", begun.caps_hit);
@@ -836,4 +836,19 @@ mod offers {
         let odd = [(SETTING_POLLINATION.to_string(), json!("yes"))].into_iter().collect();
         assert!(!settings_from_extra(&odd).pollination);
     }
+}
+
+#[test]
+fn the_second_check_is_priced_and_bounded_as_its_call_is_made() {
+    use crate::backend::model_gateway::bedrock::Profile;
+    // Chat Completions models answer no more than their own limit, and take no profile price.
+    let deepseek = checker_price("deepseek.v3.2", Profile::Us).unwrap();
+    assert_eq!(deepseek.max_output_tokens, 8_192);
+    let listed = bedrock_price("deepseek.v3.2").unwrap();
+    assert_eq!((deepseek.input_per_million, deepseek.output_per_million), (listed.input_per_million, listed.output_per_million));
+    // A model asked for under the person's profile costs what that profile charges.
+    let (global, us) = (checker_price(BEDROCK_PROPOSER, Profile::Global).unwrap(), checker_price(BEDROCK_PROPOSER, Profile::Us).unwrap());
+    assert_eq!(global.max_output_tokens, u64::from(MAX_OUTPUT_TOKENS));
+    assert!((us.output_per_million - global.output_per_million * 1.1).abs() < 1e-9);
+    assert!((us.input_per_million - global.input_per_million * 1.1).abs() < 1e-9);
 }

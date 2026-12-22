@@ -171,6 +171,36 @@ async fn a_note_file_taken_away_since_the_last_pass_is_a_change_unless_a_pass_to
 }
 
 #[tokio::test]
+async fn a_note_a_pass_merged_into_that_is_taken_away_since_is_a_change() {
+    let state = crate::server::tests::test_state();
+    let _t = agent_with_memory(&state, "a-merged");
+    passed(&state, "p-merge", "a-merged", trigger::PERSON, 1, i64::MAX / 2);
+    read_notes(&state, "p-merge", &["tests.md", "tests__conflict_1.md"]);
+    let op = crate::backend::storage::dreams::DreamOp {
+        id: "p-merge-op0".into(),
+        dream_id: "p-merge".into(),
+        seq: 0,
+        op: crate::backend::storage::dreams::op::MERGE.into(),
+        filename: "tests.md".into(),
+        merged_from: r#"["tests__conflict_1.md"]"#.into(),
+        base_hash: String::new(),
+        base_text: String::new(),
+        new_text: String::new(),
+        reason: String::new(),
+        evidence: "[]".into(),
+        flags: "[]".into(),
+        applied_version_id: "v1".into(),
+        merged_bases: r#"[{"file":"tests__conflict_1.md","hash":"h","text":"t"}]"#.into(),
+    };
+    state.id_store.dream_ops_insert("p-merge", &[op]).unwrap();
+    assert!(!memory_changed(&state, "a-merged").unwrap(), "the file the merge took away is its own output");
+
+    let dir = SelfOwner::Uid("a-merged").dir_for_write(&state.mstore).unwrap();
+    std::fs::remove_file(dir.join("tests.md")).unwrap();
+    assert!(memory_changed(&state, "a-merged").unwrap(), "the merge wrote this note, it did not remove it");
+}
+
+#[tokio::test]
 async fn the_nightly_sweep_is_queued_once_a_local_day_in_the_night_for_a_changed_memory() {
     let state = crate::server::tests::test_state();
     let _t = agent_with_memory(&state, "a-night");
