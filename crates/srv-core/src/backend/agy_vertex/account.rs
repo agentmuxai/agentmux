@@ -157,7 +157,8 @@ pub(super) mod tests {
 ", k = "PRIVATE KEY");
         let file = json!({ "type": "service_account", "project_id": "p-1", "private_key_id": "k", "client_email": "a@b", "private_key": pem.as_str() }).to_string();
         let _ = ServiceAccount::parse(&file);
-        let seen = crate::backend::transcript::withhold::text(&format!("cat key.pem\n{pem}\ndone"));
+        let printed = format!("cat key.pem\n{pem}\ndone");
+        let seen = crate::backend::transcript::withhold::text(&printed);
         assert!(!seen.contains("WITHHELDLINEONE") && !seen.contains("WITHHELDLINETWO"), "{seen}");
         let one_line = crate::backend::transcript::withhold::text(one);
         assert!(!one_line.contains("WITHHELDLINEONE"), "a line of the key printed alone is withheld too: {one_line}");
