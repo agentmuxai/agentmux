@@ -30,13 +30,14 @@ export const COMPACT_ORDER = ["auth", "ctx", "hostShell", "jump", "view", "stats
 
 /**
  * The jump arrow is drawn inside Shell, left of the eye, so the row layout must not also give it a slot.
- * Its measured width is added to Shell while it is showing, and the jump key is set to 0 so it takes no row
- * of its own. A Shell the strip is not drawing (0) does not gain the arrow. Widths with no jump measurement
- * are returned as they are.
+ * Its measured width, and the row's flex `gap` (`gap`, in the same zoomed pixels) that spaces it from the
+ * other Shell children, are added to Shell while it is showing, and the jump key is set to 0 so it takes no
+ * row of its own. A Shell the strip is not drawing (0) does not gain the arrow. Widths with no jump
+ * measurement are returned as they are.
  */
-export function foldJumpWidth(widths: Record<string, number>, jumpWidth: number): Record<string, number> {
+export function foldJumpWidth(widths: Record<string, number>, jumpWidth: number, gap = 0): Record<string, number> {
     const host = widths.hostShell ?? 0;
-    const add = jumpWidth > 0 && host > 0 ? jumpWidth : 0;
+    const add = jumpWidth > 0 && host > 0 ? jumpWidth + gap : 0;
     if (add === 0 && widths.jump === undefined) return widths;
     return { ...widths, jump: 0, ...(add > 0 ? { hostShell: host + add } : {}) };
 }
