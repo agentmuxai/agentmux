@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use agentmux_common::DataPaths;
 
-use super::cli_install::{find_installed_for_provider, install_key};
+use super::cli_install::{find_installed_for_provider, install_key, shared_cli_root};
 
 /// `path` with `/` separators and in lower case, to compare two paths the way Windows does.
 fn comparable(path: &str) -> String {
@@ -21,7 +21,7 @@ fn comparable(path: &str) -> String {
 /// provider, on a pin other than the current one, is answered with the current pin's install, once that is complete. Any
 /// other path (the person's own copy, a system one, a custom harness) is left as it is.
 ///
-/// `shared_cli` is `<shared_dir>/cli`; `current_for` answers the CLI of the provider's current pin, as [`find_installed_for_provider`].
+/// `shared_cli` is the folder of AgentMux's shared CLI installs ([`shared_cli_root`]); `current_for` answers the CLI of the provider's current pin, as [`find_installed_for_provider`].
 pub fn refreshed_managed_cli(shared_cli: &Path, cmd: &str, current_for: impl Fn(&str) -> Option<PathBuf>) -> Option<String> {
     let root = comparable(&shared_cli.to_string_lossy());
     let saved = comparable(cmd);
@@ -42,7 +42,7 @@ pub fn refreshed_managed_cli(shared_cli: &Path, cmd: &str, current_for: impl Fn(
 /// [`refreshed_managed_cli`] for the running srv: `cmd` as saved, or the current pin's install in its place.
 pub fn refresh_saved_cli(cmd: &str) -> String {
     let Some(paths) = DataPaths::from_env() else { return cmd.to_string() };
-    let shared_cli = paths.shared_dir.join("cli");
+    let shared_cli = shared_cli_root(&paths);
     refreshed_managed_cli(&shared_cli, cmd, |provider_id| find_installed_for_provider(&paths, provider_id)).unwrap_or_else(|| cmd.to_string())
 }
 
