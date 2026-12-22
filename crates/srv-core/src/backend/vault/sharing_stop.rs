@@ -5,19 +5,21 @@
 //! a shared Vault and does not take it again by itself. Nothing is sent: the other members hold what they hold, and a person who
 //! wants this machine out of the Vault there removes it as any machine is removed.
 //!
-//! - A Vault that arrived from another machine (a replica) loses its copy here: its entries and the Vault go.
+//! - A Vault that arrived from another machine (a replica) loses its copy here: its entries and the Vault go. An entry no other
+//!   machine is known to have as it is here is not a copy: it is moved to Personal.
 //! - A Vault made here (the origin) stays as it is, with its entries, and is no longer offered.
 //!
 //! The sync state is dropped first, before anything of the Vault, so that deleting the copy is never written into the log as a change
 //! made here (a Vault with no membership chain is not looked at by a pass). The record that the Vault is shared goes last, so a step
 //! that fails part-way is done again by asking again.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use super::sharing::{self, Role, ShareError};
 use crate::backend::storage::store::Store;
-use crate::backend::user_sync::declined;
+use crate::backend::storage::vault::PERSONAL_VAULT;
 use crate::backend::user_sync::forget::forget_collection;
+use crate::backend::user_sync::{declined, floor, log};
 use crate::backend::user_sync::within::{within, Identity};
 
 /// What stopping did.
@@ -27,6 +29,8 @@ pub struct Stopped {
     pub role: Role,
     /// The copy here was deleted (a Vault that arrived), with this many entries.
     pub entries_deleted: Option<usize>,
+    /// Entries of that Vault no other machine is known to have, moved to Personal instead.
+    pub entries_kept: usize,
 }
 
 fn db(e: rusqlite::Error) -> ShareError {
@@ -51,27 +55,82 @@ fn forget_vault_sync(conn: &Connection, collection: &str) -> rusqlite::Result<()
     Ok(())
 }
 
+/// Which of `entries` (id, when it last changed) of `collection` no other member is known to have as they are here: never
+/// written into the log, written by this machine (`me`) and not yet said to be held by any, or changed since. What a
+/// removal that has not been taken yet covers is not one.
+fn only_here(conn: &Connection, me: &str, collection: &str, entries: &[(String, i64)]) -> rusqlite::Result<Vec<String>> {
+    super::sync_capture::init(conn)?;
+    let held = floor::held_by_a_peer(conn, collection, me)?;
+    let mut out = Vec::new();
+    for (id, updated_at) in entries {
+        let record: Option<String> = conn
+            .query_row("SELECT record FROM db_sync_vault_seen WHERE entry_id = ?1 AND vault = ?2", params![id, collection], |r| r.get(0))
+            .optional()?;
+        let current = match record {
+            Some(record) => log::current(conn, collection, &record)?,
+            None => None,
+        };
+        let has_it = current.is_some_and(|c| {
+            let h = c.header;
+            h.tombstone || (*updated_at <= h.version.wall_ms && (h.origin != me || h.seq <= held))
+        });
+        if !has_it {
+            out.push(id.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// The entries of `vault_id`, the archived ones too, with when each last changed.
+fn entries_of(store: &Store, vault_id: &str) -> Result<Vec<(String, i64)>, ShareError> {
+    let fail = |e: crate::backend::storage::error::StoreError| ShareError::Layer(e.to_string());
+    let mut entries: Vec<(String, i64)> = store.vault_list().map_err(fail)?.into_iter().filter(|r| r.vault_id == vault_id).map(|r| (r.id, r.updated_at)).collect();
+    for id in store.vault_archived_in(vault_id).map_err(fail)? {
+        let updated_at = store.vault_get_any(&id).map_err(fail)?.map_or(0, |r| r.updated_at);
+        entries.push((id, updated_at));
+    }
+    Ok(entries)
+}
+
+/// Moves `id` out of a Vault that is about to go, into Personal, with a line saying why.
+fn keep_in_personal(store: &Store, id: &str) -> Result<(), ShareError> {
+    let fail = |e: crate::backend::storage::error::StoreError| ShareError::Layer(e.to_string());
+    let label = store.vault_get_any(id).map_err(fail)?.map(|r| r.label).unwrap_or_default();
+    store.vault_move_entry(id, PERSONAL_VAULT).map_err(fail)?;
+    super::record(store, id, &label, super::PERSON, "moved to another Vault", "kept in Personal: no other computer had it", "done");
+    Ok(())
+}
+
 /// Stops this machine taking part in the shared Vault `vault_id`. Refused by an install that does not hold the computer's sync lock,
 /// and for a Vault that is not shared.
 pub fn stop(store: &Store, me: &Identity, vault_id: &str, now_ms: i64) -> Result<Stopped, ShareError> {
-    let shared = within(store, me, false, now_ms, |ctx| {
+    // Read before the step, which holds the store.
+    let entries = entries_of(store, vault_id)?;
+    let (shared, unsent) = within(store, me, false, now_ms, |ctx| {
         if !ctx.active {
             return Err(ShareError::NotActive);
         }
         let conn = ctx.conn;
         let Some(s) = sharing::get(conn, vault_id).map_err(db)? else { return Err(ShareError::NotShared) };
+        // Asked while the log and what each member said it holds are still here.
+        let unsent = match s.role {
+            Role::Replica => only_here(conn, ctx.me.id, &s.collection, &entries).map_err(db)?,
+            Role::Origin => Vec::new(),
+        };
         forget_collection(conn, &s.collection).map_err(db)?;
         ctx.chains.remove(&s.collection);
         forget_vault_sync(conn, &s.collection).map_err(db)?;
         declined::decline(conn, &s.collection, now_ms).map_err(db)?;
-        Ok(s)
+        Ok((s, unsent))
     })
     .map_err(ShareError::Layer)??;
-    let mut stopped = Stopped { collection: shared.collection, role: shared.role, entries_deleted: None };
+    let mut stopped = Stopped { collection: shared.collection, role: shared.role, entries_deleted: None, entries_kept: unsent.len() };
+    for id in &unsent {
+        keep_in_personal(store, id)?;
+    }
     if shared.role == Role::Replica {
-        // Every entry, the archived ones too: the Vault is not removed while it holds any.
-        let mut ids: Vec<String> = store.vault_list().map_err(|e| ShareError::Layer(e.to_string()))?.into_iter().filter(|r| r.vault_id == vault_id).map(|r| r.id).collect();
-        ids.extend(store.vault_archived_in(vault_id).map_err(|e| ShareError::Layer(e.to_string()))?);
+        // Every entry still there, the archived ones too: the Vault is not removed while it holds any.
+        let ids: Vec<String> = entries_of(store, vault_id)?.into_iter().map(|(id, _)| id).collect();
         for id in &ids {
             super::delete(store, id).map_err(ShareError::Layer)?;
         }

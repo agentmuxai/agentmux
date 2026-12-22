@@ -380,6 +380,24 @@ fn stopping_syncing_where_a_vault_arrived_deletes_the_copy_and_the_vault_is_not_
 }
 
 #[test]
+fn stopping_syncing_keeps_what_no_other_machine_has() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    b.add_entry("entry-new", "Made here", &arrival.vault_id);
+    assert_eq!(b.pass(NOW + 2).captured.written, 1, "written, but no machine has asked for it");
+
+    let stopped = sharing_stop::stop(&b.store, &identity(&b), &arrival.vault_id, NOW + 3).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(1), 1));
+    let left: Vec<(String, String)> = b.store.vault_list().unwrap().into_iter().map(|r| (r.id, r.vault_id)).collect();
+    assert_eq!(left, [("entry-new".to_string(), "personal".to_string())]);
+    assert!(b.store.vault_info(&arrival.vault_id).unwrap().is_none());
+}
+
+#[test]
 fn stopping_syncing_where_a_vault_was_shared_keeps_it_and_stops_offering_it() {
     let a = machine(1);
     let collection = shared_work_on_a(&a);

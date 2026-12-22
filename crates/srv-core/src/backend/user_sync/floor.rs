@@ -206,6 +206,11 @@ fn acks(conn: &Connection, collection: &str) -> rusqlite::Result<BTreeMap<String
     Ok(out)
 }
 
+/// The highest sequence of `origin` that any other member has said it holds; 0 when none has.
+pub fn held_by_a_peer(conn: &Connection, collection: &str, origin: &str) -> rusqlite::Result<u64> {
+    Ok(acks(conn, collection)?.values().filter_map(|v| v.get(origin).copied()).max().unwrap_or(0))
+}
+
 /// Lets go of the rows of `collection` that nothing needs: those that are no record's state, and the tombstones past the horizon, once
 /// every one of `members` (the other machines in it) has said it holds them. A row waiting to be looked at again stays. Returns how many
 /// rows went. A member that has said nothing holds everything back; the word of a machine that is not a member any more is dropped.
