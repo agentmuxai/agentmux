@@ -119,6 +119,8 @@ describe("derived positions", () => {
         await flush();
         expect(rpc.layout).toHaveBeenCalledTimes(1);
         expect(model.derivedPositionsAtom()).toEqual({ n0: { x: 0, y: 0 }, n1: { x: 192, y: 0 }, n2: { x: 384, y: 0 } });
+        // The layout's bends land with its positions (the stub answers {}), as view state.
+        expect(model.derivedBendsAtom()).toEqual({});
         expect(model.draftAtom().graph.nodes.map((n) => ({ ...n.position }))).toEqual([{ x: 0, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0 }]);
         expect(displayedPosition(model.layoutModeAtom(), model.derivedPositionsAtom(), model.draftAtom().graph.nodes[2])).toEqual({ x: 384, y: 0 });
     });
@@ -217,6 +219,7 @@ describe("switching Auto to Manual", () => {
         await flush();
         model.setLayoutMode("manual");
         expect(model.derivedPositionsAtom()).toBeNull();
+        expect(model.derivedBendsAtom()).toBeNull();
         expect(model.draftAtom().graph.nodes.map((n) => ({ ...n.position }))).toEqual([{ x: 0, y: 0 }, { x: 192, y: 0 }, { x: 384, y: 0 }]);
         expect(displayedPosition(model.layoutModeAtom(), model.derivedPositionsAtom(), model.draftAtom().graph.nodes[2])).toEqual({ x: 384, y: 0 });
     });

@@ -53,17 +53,37 @@
 }
 
 .factory-graph__canvas {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-2);
     padding: var(--space-2);
 }
 
-.factory-graph--narrow .factory-graph__canvas {
-    flex-direction: column;
-    align-items: stretch;
-    flex-wrap: nowrap;
+// The laid-out drawing: tiles absolutely placed by the layout engine inside a stage sized to them.
+.factory-graph__stage {
+    position: relative;
+}
+
+.factory-graph__edges {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+    pointer-events: none;
+}
+
+.factory-edge {
+    stroke: var(--secondary-text-color);
+    stroke-width: 2;
+    fill: none;
+}
+
+// Mirrors FACTORY_TILE in factory-graph.ts (the fixed tile the layout engine places).
+.factory-graph__tile {
+    position: absolute;
+    width: 176px;
+    height: 88px;
+}
+
+.factory-graph__tile > * {
+    width: 100%;
+    height: 100%;
 }
 
 .factory-node {

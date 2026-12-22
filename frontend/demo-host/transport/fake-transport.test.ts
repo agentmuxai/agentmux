@@ -2,7 +2,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it } from "vitest";
+import { TranscriptCursor, type TranscriptFileEvent } from "@/app/view/agent/transcript-cursor";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { answerRpc, answerService, createStore } from "./answer";
 import { commandOp } from "./classify";
 import { installDemoTransport } from "./fake-transport";
@@ -287,8 +288,9 @@ describe("the fake transport", () => {
         expect(report.commands.some((row) => row.kind === "rpc" && row.name.startsWith("http"))).toBe(false);
         expect(report.commands.find((row) => row.name === "operator.challenge")?.kind).toBe("rpc");
         expect(report.commands.find((row) => row.name === "blockinput")?.kind).toBe("ws");
-        expect(messages[0]?.data?.resid).toBe("r1");
-        expect(messages[0]?.data?.data?.nonce).toBe("demo-nonce");
+        const reply = messages.find((m) => m.data?.resid === "r1");
+        expect(reply).toBeDefined();
+        expect(reply?.data?.data?.nonce).toBe("demo-nonce");
         expect(report.distinct).toBe(3);
         expect(report.http).toBe(1);
     });
@@ -299,5 +301,78 @@ describe("the fake transport", () => {
         console.error("call client.GetClientData error: boom");
         expect(log.calls.at(-1)?.broke).toBe(true);
         expect(log.report().commands[0]?.broke).toBe(true);
+    });
+});
+
+describe("what the open panes are told", () => {
+    const tests = "demo-agent-endpoint-tests";
+    const answer = (store: ReturnType<typeof createStore>, provider: string) =>
+        answerRpc("agentanswer", "seed", { blockid: tests, tool_use_id: "demo-tool-ask", answers: { q: provider } }, store);
+    const read = (store: ReturnType<typeof createStore>) =>
+        (answerRpc("blockfile:read_range", "seed", { block_id: tests, offset: 0, limit: 50 }, store).data as { lines: string[] }).lines;
+
+    it("appends the agent's reply to the live transcript, once", () => {
+        const store = createStore("seed");
+        const before = read(store).length;
+        const [event] = answer(store, "PayPal").events as Array<{ event: string; scopes: string[]; data: TranscriptFileEvent }>;
+        expect(event.event).toBe("blockfile");
+        expect(event.scopes).toEqual([`block:${tests}`]);
+
+        const delivered: string[] = [];
+        const cursor = new TranscriptCursor({
+            deliver: (text) => delivered.push(text),
+            echo: () => {},
+            isOwnEcho: () => false,
+            reset: () => {},
+            readRange: () => Promise.reject(new Error("no gap expected")),
+            log: () => {},
+        });
+        cursor.settle({ stream: `b:${tests}`, gen: "demo-gen-1", next: before });
+        cursor.push(event.data);
+        expect(delivered.join("")).toContain("Using PayPal as the test stub");
+        expect(JSON.parse(delivered.join("").trim().split("\n").at(-1)!)).toMatchObject({ type: "result" });
+        expect(delivered.join("").trim().split("\n")).toHaveLength(read(store).length - before);
+        expect(answer(store, "Stripe").events).toBeUndefined();
+    });
+
+    it("counts the seeded tasks under each stage", () => {
+        const store = createStore("seed");
+        const counts = answerRpc("kanban.stage-counts", "seed", undefined, store).data as { stages: Array<{ stage: string; count: number }> };
+        expect(counts.stages.map((s) => s.stage)).toEqual(["backlog", "research", "specd", "progress", "needs", "review", "merged", "released"]);
+        expect(counts.stages.find((s) => s.stage === "needs")?.count).toBe(1);
+    });
+
+    it("splits beside the target when its parent already runs that way", () => {
+        const store = createStore("seed");
+        const intent = (actionId: string, body: Record<string, unknown>) =>
+            answerRpc("layout.applyIntent", "seed", { tab_id: "demo-tab", action_id: actionId, intent: body }, store);
+        const leaf = (id: string) => ({ id, flexDirection: "column", size: 1, data: { blockId: "demo-welcome" } });
+        intent("s-0", { type: "clear" });
+        intent("s-1", { type: "insert", node: leaf("n-a") });
+        intent("s-2", { type: "insert", node: leaf("n-b") });
+        intent("s-3", { type: "splithorizontal", targetNodeId: "n-a", newNode: leaf("n-c"), position: "after" });
+        intent("s-4", { type: "splitvertical", targetNodeId: "n-b", newNode: leaf("n-d"), position: "before" });
+        const root = store.get("layout:demo-layout")?.rootnode as { flexDirection: string; children: Array<{ id: string; flexDirection: string; children?: Array<{ id: string }> }> };
+        expect(root.flexDirection).toBe("row");
+        expect(root.children.map((c) => c.id)).toEqual(["n-a", "n-c", "demo-branch-s-4"]);
+        expect(root.children[2].flexDirection).toBe("column");
+        expect(root.children[2].children?.map((c) => c.id)).toEqual(["n-d", "n-b"]);
+    });
+
+    it("says its version as soon as the socket opens, then replies after an answer", async () => {
+        vi.useFakeTimers();
+        try {
+            installDemoTransport("seed");
+            const socket = new WebSocket("ws://demo.example/ws");
+            const frames: Array<{ data: { command?: string; resid?: string; data?: { event?: string } } }> = [];
+            socket.onmessage = (event) => frames.push(JSON.parse(String(event.data)));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(frames[0].data.data?.event).toBe("srvinfo");
+            socket.send(JSON.stringify({ wscommand: "rpc", message: { command: "agentanswer", reqid: "r1", data: { answers: { q: "Stripe" } } } }));
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(frames.map((f) => f.data.resid ?? f.data.data?.event)).toEqual(["srvinfo", "r1", "blockfile"]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

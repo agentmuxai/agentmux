@@ -12,6 +12,13 @@ import { DEV_MODE_KEY, devModeOn, setDevMode } from "@/app/store/dev-mode";
 import { settingsAtom } from "@/app/store/global";
 import { KANBAN_REMINDERS_SETTING, kanbanRemindersOn } from "@/app/view/kanban/kanban-reminders";
 import { resolveSkidNotches, SKID_NOTCHES_MAX, SKID_NOTCHES_SETTING } from "@/app/view/agent/components/scroll-handoff";
+import {
+    resolveToolRowLineHeight,
+    TOOL_ROW_LINE_HEIGHT_MAX,
+    TOOL_ROW_LINE_HEIGHT_MIN,
+    TOOL_ROW_LINE_HEIGHT_SETTING,
+    TOOL_ROW_LINE_HEIGHT_STEP,
+} from "@/app/view/agent/tool-row-line-height";
 import { KeyValueEditor, NumberControl, SectionHeader, set, setMany, SettingRow, ToggleControl } from "../settings-controls";
 import { trackSave } from "../settings-saved";
 import { ADVANCED_SETTINGS, openHistoryStorage, openMoveIn } from "./advanced-settings-index";
@@ -240,6 +247,28 @@ function AgyVertexSpendSettings(): JSX.Element {
     );
 }
 
+/** The line height of the tool-call rows of an agent pane (a multiple of the font size; tool-row-line-height.ts). */
+function ToolRowLineHeightSetting(): JSX.Element {
+    return (
+        <SettingRow
+            id={ADVANCED_SETTINGS.toolRowLineHeight.id}
+            settingKey={TOOL_ROW_LINE_HEIGHT_SETTING}
+            label={ADVANCED_SETTINGS.toolRowLineHeight.label}
+            description={ADVANCED_SETTINGS.toolRowLineHeight.description}
+            control={
+                <NumberControl
+                    class="setting-number"
+                    min={TOOL_ROW_LINE_HEIGHT_MIN}
+                    max={TOOL_ROW_LINE_HEIGHT_MAX}
+                    step={TOOL_ROW_LINE_HEIGHT_STEP}
+                    value={resolveToolRowLineHeight(s()[TOOL_ROW_LINE_HEIGHT_SETTING])}
+                    onChange={(v) => set(TOOL_ROW_LINE_HEIGHT_SETTING, resolveToolRowLineHeight(Math.round(v * 100) / 100))}
+                />
+            }
+        />
+    );
+}
+
 /** Agent panes: how long a question waits, when to compact, the scroll skid, and the container limits. */
 export function AgentPaneLimits(): JSX.Element {
     return (
@@ -310,6 +339,7 @@ export function AgentPaneLimits(): JSX.Element {
                     />
                 }
             />
+            <ToolRowLineHeightSetting />
             <SettingRow
                 id={ADVANCED_SETTINGS.containerMemory.id}
                 settingKey="agent:container_memory"

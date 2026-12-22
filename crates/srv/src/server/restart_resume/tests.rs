@@ -619,3 +619,19 @@ async fn an_agent_on_both_lists_is_wanted_once_and_a_terminal_harness_not_at_all
 
     assert_eq!(extra_wanted(&state, &["ag-both".to_string(), "ag-term-auto".to_string()]), vec!["ag-both".to_string()], "a terminal view starts a terminal harness, not a start with no pane");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_running_agent_recorded_as_stopped_by_an_earlier_run_is_named_woken_not_wanted() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let woken = seed_agent_block(&state, &tabs[0], "ag-woken").await;
+    let wanted = seed_agent_block(&state, &tabs[0], "ag-wanted").await;
+    let stopped_now = seed_agent_block(&state, &tabs[0], "ag-stopping").await;
+    set_meta(&state, &woken, serde_json::json!({ "agent:desired": "stopped" }));
+    set_desired(&state.mstore, &wanted, DESIRED_RUNNING);
+    set_desired(&state.mstore, &stopped_now, DESIRED_STOPPED);
+    let block = |id: &str| state.mstore.get::<obj::Block>(id).unwrap().unwrap();
+    let blocks = [("woken", block(&woken)), ("wanted", block(&wanted)), ("stopping", block(&stopped_now))];
+    let names = woken_not_wanted(blocks.iter().map(|(n, b)| (*n, b)));
+    assert_eq!(names, vec!["woken".to_string()], "a stop decided in this run is an agent quitting, not one woken");
+}

@@ -7,7 +7,7 @@ import { mpsReconnectHandler } from "@/app/store/mps";
 import { RpcRouter } from "@/app/store/rpc-router";
 import { getWSServerEndpoint } from "@/util/endpoints";
 import { noteClosedRpc, noteOpenRpc } from "./ws-slow-handler";
-import { addWSReconnectHandler, globalWS, initGlobalWS } from "./ws";
+import { addWSSubscriptionHandler, globalWS, initGlobalWS } from "./ws";
 
 let DefaultRouter: RpcRouter;
 

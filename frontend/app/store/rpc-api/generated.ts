@@ -165,6 +165,7 @@ import type { CommandAttachmentsCancelData } from "@/types/rpc/CommandAttachment
 import type { CommandAttachmentsCopyToWorkdirData } from "@/types/rpc/CommandAttachmentsCopyToWorkdirData";
 import type { CommandAttachmentsInfoData } from "@/types/rpc/CommandAttachmentsInfoData";
 import type { CommandAttachmentsIngestData } from "@/types/rpc/CommandAttachmentsIngestData";
+import type { CommandAwayConfirmData } from "@/types/rpc/CommandAwayConfirmData";
 import type { CommandAwayRevokeData } from "@/types/rpc/CommandAwayRevokeData";
 import type { CommandBackgroundTaskCompletionData } from "@/types/rpc/CommandBackgroundTaskCompletionData";
 import type { CommandBackgroundTaskPidData } from "@/types/rpc/CommandBackgroundTaskPidData";
@@ -279,6 +280,7 @@ import type { CommandInputHistoryRestoreData } from "@/types/rpc/CommandInputHis
 import type { CommandInputHistorySearchData } from "@/types/rpc/CommandInputHistorySearchData";
 import type { CommandInputHistoryTrashData } from "@/types/rpc/CommandInputHistoryTrashData";
 import type { CommandInstallToolData } from "@/types/rpc/CommandInstallToolData";
+import type { CommandJektWaitingSyncData } from "@/types/rpc/CommandJektWaitingSyncData";
 import type { CommandLanFirewallSetupData } from "@/types/rpc/CommandLanFirewallSetupData";
 import type { CommandLayoutIntentData } from "@/types/rpc/CommandLayoutIntentData";
 import type { CommandLayoutOpenData } from "@/types/rpc/CommandLayoutOpenData";
@@ -469,6 +471,7 @@ import type { FsWatchReq } from "@/types/rpc/FsWatchReq";
 import type { FsWatchResult } from "@/types/rpc/FsWatchResult";
 import type { GetDroneAccessReq } from "@/types/rpc/GetDroneAccessReq";
 import type { GetDroneReq } from "@/types/rpc/GetDroneReq";
+import type { GetDroneRunReq } from "@/types/rpc/GetDroneRunReq";
 import type { GetEditorHomeResult } from "@/types/rpc/GetEditorHomeResult";
 import type { GetEditorRootsResult } from "@/types/rpc/GetEditorRootsResult";
 import type { GetToolStatusResult } from "@/types/rpc/GetToolStatusResult";
@@ -529,6 +532,7 @@ import type { InstallSystemToolResult } from "@/types/rpc/InstallSystemToolResul
 import type { InstallToolResult } from "@/types/rpc/InstallToolResult";
 import type { JektHeldSummaryResult } from "@/types/rpc/JektHeldSummaryResult";
 import type { JektInstallCardResult } from "@/types/rpc/JektInstallCardResult";
+import type { JektWaitSnapshot } from "@/types/rpc/JektWaitSnapshot";
 import type { JobReporterAddReq } from "@/types/rpc/JobReporterAddReq";
 import type { JobReporterForgetReq } from "@/types/rpc/JobReporterForgetReq";
 import type { JobReportersResult } from "@/types/rpc/JobReportersResult";
@@ -855,6 +859,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AccountOAuthStartResult> {
     return client.rpcCall("account.oauth.start", data, opts);
+  },
+  // command "away.confirm"
+  AwayConfirmCommand(client: RpcClient, data: CommandAwayConfirmData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("away.confirm", data, opts);
   },
   // command "away.offer"
   AwayOfferCommand(client: RpcClient, opts?: RpcOpts): Promise<AwayOfferResult> {
@@ -1917,6 +1925,10 @@ export const GeneratedApi = {
   GetDroneCommand(client: RpcClient, data: GetDroneReq, opts?: RpcOpts): Promise<DroneDefinition | null> {
     return client.rpcCall("getdrone", data, opts);
   },
+  // command "getdronerun"
+  GetDroneRunCommand(client: RpcClient, data: GetDroneRunReq, opts?: RpcOpts): Promise<DroneRun | null> {
+    return client.rpcCall("getdronerun", data, opts);
+  },
   // command "getdronestate"
   GetDroneStateCommand(client: RpcClient, data: GetDroneReq, opts?: RpcOpts): Promise<DroneStateInfo> {
     return client.rpcCall("getdronestate", data, opts);
@@ -2132,6 +2144,14 @@ export const GeneratedApi = {
   // command "installtool"
   InstallToolCommand(client: RpcClient, data: CommandInstallToolData, opts?: RpcOpts): Promise<InstallToolResult> {
     return client.rpcCall("installtool", data, opts);
+  },
+  // command "jekt.waiting.sync"
+  JektWaitingSyncCommand(
+    client: RpcClient,
+    data: CommandJektWaitingSyncData,
+    opts?: RpcOpts
+  ): Promise<JektWaitSnapshot> {
+    return client.rpcCall("jekt.waiting.sync", data, opts);
   },
   // command "jobs.act"
   JobsActCommand(client: RpcClient, data: JobsActRequest, opts?: RpcOpts): Promise<JobsActResult> {

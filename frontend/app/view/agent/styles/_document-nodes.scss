@@ -345,6 +345,9 @@ $tool-name-colors: (
             gap: var(--space-1);
             padding: var(--space-0-5) var(--space-1);
             user-select: none;
+            // The row's line height is a setting (agent:toolrowlineheight, set on the pane root as this variable): a multiple of
+            // the font size, so it follows the pane font and the chrome zoom. 1.25 is the default, for a pane that has not set it.
+            line-height: var(--agent-tool-row-line-height, 1.25);
             // Force single-line regardless of content width
             white-space: nowrap;
             overflow: hidden;

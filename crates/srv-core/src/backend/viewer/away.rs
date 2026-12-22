@@ -26,6 +26,7 @@ use std::sync::{Arc, OnceLock};
 use tokio_util::sync::CancellationToken;
 
 use super::away_grant::AwayGrant;
+use super::away_proof::thumbprints_match;
 use super::{FeedLease, FeedRefused, FeedRegistry, ViewerService};
 
 /// The setting: whether this computer lets a paired browser watch. Off by default; only the person changes it.
@@ -54,6 +55,8 @@ pub enum AwayRefused {
     BeforeStart,
     /// A renewal for another pairing than the view's.
     OtherPairing,
+    /// A renewal bound to another browser key than the one that proved itself for this view.
+    OtherKey,
     /// A feed cap (per browser, or in all).
     Feed(FeedRefused),
 }
@@ -71,8 +74,11 @@ pub fn away_decision(allowed: bool, live: bool) -> Result<(), AwayRefused> {
 
 /// One open view of a paired browser: its place under the feed caps, and until when its grant counts.
 pub struct AwayView {
-    lease: FeedLease,
+    lease: Option<FeedLease>,
+    token: CancellationToken,
     pairing_id: String,
+    /// The thumbprint of the browser key this view's grant was bound to; a renewal must be bound to the same one.
+    jkt: String,
     expires_ms: AtomicI64,
 }
 
@@ -83,7 +89,12 @@ impl AwayView {
 
     /// Cancelled when the view ends, however it ends.
     pub fn token(&self) -> &CancellationToken {
-        &self.lease.token
+        &self.token
+    }
+
+    /// The view's place under the feed caps, to hand to the feed that serves it (freed when that feed ends). Once.
+    pub fn take_lease(&mut self) -> Option<FeedLease> {
+        self.lease.take()
     }
 
     /// When the current grant stops counting (unix ms).
@@ -151,7 +162,7 @@ impl ViewerService {
         away_decision(allowed, live)?;
         self.away_grant_fresh(grant, now_ms)?;
         let lease = self.open_feed(&away_device_id(grant.pairing_id()), Some(agent)).map_err(AwayRefused::Feed)?;
-        Ok(AwayView { lease, pairing_id: grant.pairing_id().to_string(), expires_ms: AtomicI64::new(grant.expires_at_ms()) })
+        Ok(AwayView { token: lease.token.clone(), lease: Some(lease), pairing_id: grant.pairing_id().to_string(), jkt: grant.jkt().to_string(), expires_ms: AtomicI64::new(grant.expires_at_ms()) })
     }
 
     /// A grant counts once: not run out, not issued before this srv started (the grants used before a restart are not remembered), and
@@ -175,6 +186,9 @@ impl ViewerService {
         away_decision(allowed, live)?;
         if grant.pairing_id() != view.pairing_id() {
             return Err(AwayRefused::OtherPairing);
+        }
+        if !thumbprints_match(grant.jkt(), &view.jkt) {
+            return Err(AwayRefused::OtherKey);
         }
         self.away_grant_fresh(grant, now_ms)?;
         view.expires_ms.fetch_max(grant.expires_at_ms(), Ordering::Relaxed);
@@ -295,6 +309,9 @@ mod tests {
         assert_eq!(v.away_renew(true, true, &view, &grant(ID, "j3", at), at).err(), Some(AwayRefused::Expired));
         assert_eq!(v.away_renew(true, true, &view, &grant(ID, "j1", NOW + 200_000), at).err(), Some(AwayRefused::Replayed), "the grant that opened it");
         assert_eq!(v.away_renew(false, true, &view, &grant(ID, "j4", NOW + 200_000), at).err(), Some(AwayRefused::Off));
+        // A real grant for this pairing bound to another browser key does not keep this view alive.
+        let other_key = AwayGrant::for_test_jkt(ID, "j5", at, NOW + 200_000, "another-thumbprint");
+        assert_eq!(v.away_renew(true, true, &view, &other_key, at).err(), Some(AwayRefused::OtherKey));
         assert_eq!(view.expires_at_ms(), NOW + 120_000, "nothing above moved it");
     }
 

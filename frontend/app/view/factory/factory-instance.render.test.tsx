@@ -7,14 +7,14 @@
  * multi-source stage's median is labelled approximate.
  */
 
-import { cleanup, render } from "@solidjs/testing-library";
-import { createRoot, createSignal } from "solid-js";
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import { createRoot, createSignal, Show } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
-import { FactoryDetail } from "./factory-instance";
+import { FactoryDetail, FactoryGraph, useFactoryNarrow } from "./factory-instance";
 import type { FactoryGate, FactoryNode } from "./factory-graph";
 
 afterEach(() => cleanup());
@@ -129,6 +129,101 @@ describe("a marked gate's detail", () => {
     it("names a gate the app has no words for by the graph's label and shows no rule line", () => {
         const { view } = mount({ gate: { ...marked([]), id: "sources-checked", label: "Sources checked" }, node: null });
         expect(view.container.querySelector(".factory-detail h3")?.textContent).toBe("Sources checked");
+    });
+});
+
+describe("the graph canvas (fallback layout, before the worker answers)", () => {
+    const fnode = (id: string, name: string): FactoryNode =>
+        ({ id, sources: [id], stage: { id, name }, count: 2, held: 0, oldestUpdatedAt: null, medianTokens: null, drone: null }) as unknown as FactoryNode;
+
+    it("places stage and gate tiles in flow order with drawn edges between consecutive tiles", () => {
+        const view = createRoot(() =>
+            render(() => (
+                <FactoryGraph
+                    chain={[fnode("a", "Alpha"), fnode("b", "Beta")]}
+                    gates={[gate("g1", 2, { afterNodeId: "a" })]}
+                    needs={null}
+                    narrow={false}
+                    zoom={1}
+                    blockId="board-1"
+                    now={0}
+                    selected={null}
+                    onPickNode={() => undefined}
+                    onPickGate={() => undefined}
+                />
+            )),
+        );
+        const tiles = [...view.container.querySelectorAll(".factory-graph__tile")];
+        expect(tiles).toHaveLength(3);
+        // No measured width in jsdom: the fallback stacks one column at the engine's margin and pitch.
+        expect(tiles[0].getAttribute("style")).toContain("left: 12px");
+        expect(tiles[0].getAttribute("style")).toContain("top: 12px");
+        expect(tiles[1].getAttribute("style")).toContain("top: 124px");
+        expect(view.container.querySelector("[data-factory-gate='g1']")).not.toBeNull();
+        const wires = [...view.container.querySelectorAll(".factory-edge")];
+        expect(wires).toHaveLength(2);
+        expect(wires[0].getAttribute("d")).toMatch(/^M /);
+        cleanup();
+    });
+});
+
+describe("the narrow-width observer", () => {
+    function NarrowHarness() {
+        const [el, setEl] = createSignal<HTMLDivElement>();
+        const [show, setShow] = createSignal(false);
+        const [narrow, setNarrow] = createSignal(false);
+        useFactoryNarrow(el, setNarrow);
+        return (
+            <>
+                <Show when={show()}>
+                    <div data-testid="pane" ref={(d) => setEl(d)} />
+                </Show>
+                <output>{narrow() ? "narrow" : "wide"}</output>
+                <button onClick={() => setShow(true)}>show</button>
+            </>
+        );
+    }
+
+    it("attaches when the container element appears after mount, and follows its width", async () => {
+        class FakeResizeObserver {
+            static instances: FakeResizeObserver[] = [];
+            el: HTMLDivElement | undefined;
+            disconnected = false;
+            constructor(
+                private cb: (entries: Array<{ contentRect: { width: number } }>) => void,
+            ) {
+                FakeResizeObserver.instances.push(this);
+            }
+            observe(el: HTMLDivElement) {
+                this.el = el;
+            }
+            disconnect() {
+                this.disconnected = true;
+            }
+            fire(width: number) {
+                this.cb([{ contentRect: { width } }]);
+            }
+        }
+        vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+        try {
+            const view = render(() => <NarrowHarness />);
+            // No element yet: nothing to observe, and no observer burning a one-shot read.
+            expect(FakeResizeObserver.instances).toHaveLength(0);
+            // The pane renders late (tab switch, reopen): the observer must attach now.
+            fireEvent.click(view.getByText("show"));
+            await Promise.resolve();
+            expect(FakeResizeObserver.instances).toHaveLength(1);
+            const observer = FakeResizeObserver.instances[0];
+            expect(observer.el).toBe(view.getByTestId("pane"));
+            observer.fire(600);
+            expect(view.container.querySelector("output")?.textContent).toBe("narrow");
+            observer.fire(900);
+            expect(view.container.querySelector("output")?.textContent).toBe("wide");
+            cleanup();
+            expect(observer.disconnected).toBe(true);
+        } finally {
+            vi.unstubAllGlobals();
+        }
     });
 });
 

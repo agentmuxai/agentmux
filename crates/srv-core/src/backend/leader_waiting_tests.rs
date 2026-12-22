@@ -392,6 +392,43 @@ fn a_second_delivery_of_a_decided_message_tells_its_lead_nothing() {
     assert_eq!(env.told.borrow().len(), told, "no note about a message that is no longer waiting");
 }
 
+fn with_digest<'a>(msg: &'a str, sender: &'a str, digest: &'a str) -> NewWaiting<'a> {
+    NewWaiting { digest, ..waiting(msg, sender) }
+}
+
+#[test]
+fn another_message_under_a_used_id_goes_to_the_person_and_not_to_the_leaders_answer() {
+    let (s, env) = (store(), Fake::new());
+    arrive(&s, &env, &with_digest("m-1", "drone", "words-a"));
+    // The lead confirms the first one.
+    confirm_as(&s, &env, "uid-agenty", "m-1").unwrap();
+    // Another sender, under the same id: the person's, never covered by that confirm.
+    assert!(record(&s, &env, &with_digest("m-1", "someone", "words-b"), "Beeb", NOW + 5).is_none());
+    let row = s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap();
+    assert_eq!((row.state, row.decided_by.as_str()), (WaitState::Raised, "collision"));
+    assert!(env.texts().last().unwrap().contains("Two different messages arrived under the id"), "{:?}", env.texts());
+    // The pane's card is drawn for the id again: no longer left to the lead.
+    assert!(crate::backend::jekt_wait_panel::view(&s, "block-beeb").led.is_empty());
+}
+
+#[test]
+fn the_same_sender_with_other_words_under_a_used_id_is_another_message_too() {
+    let (s, env) = (store(), Fake::new());
+    arrive(&s, &env, &with_digest("m-1", "drone", "words-a"));
+    assert!(record(&s, &env, &with_digest("m-1", "drone", "words-b"), "Beeb", NOW + 5).is_none());
+    assert_eq!(s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap().state, WaitState::Raised);
+}
+
+#[test]
+fn a_repeat_of_the_same_message_changes_nothing() {
+    let (s, env) = (store(), Fake::new());
+    arrive(&s, &env, &with_digest("m-1", "drone", "words-a"));
+    let told = env.told.borrow().len();
+    assert!(record(&s, &env, &with_digest("m-1", "Drone", "words-a"), "Beeb", NOW + 5).is_none());
+    assert_eq!(s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap().state, WaitState::Waiting);
+    assert_eq!(env.told.borrow().len(), told);
+}
+
 #[test]
 fn a_late_answer_from_the_lead_after_the_person_released_the_message_changes_nothing() {
     let (s, env) = (store(), Fake::new());

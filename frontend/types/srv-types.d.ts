@@ -1110,7 +1110,6 @@ declare global {
         "files:recentplaces"?: { path: string; connection?: string }[];
         "memoryeditor:split"?: { [surface: string]: number };
         "swarm:retiredrows"?: [string, number][];
-        "toolchain:widgetports"?: { [widget: string]: number };
         "telemetry:*"?: boolean;
         "telemetry:interval"?: number;
         "telemetry:numpoints"?: number;
@@ -1238,6 +1237,7 @@ declare global {
         "agent:livefeed"?: boolean;
         "agent:livefeedturns"?: number;
         "agent:previewskidnotches"?: number;
+        "agent:toolrowlineheight"?: number;
         "agent:container_memory"?: string | number;
         "agent:container_cpus"?: string | number;
         "agent:view"?: string | { thinking?: string; tools?: string; jekts?: string; notes?: string; context?: string };

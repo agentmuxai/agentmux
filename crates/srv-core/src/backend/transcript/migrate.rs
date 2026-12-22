@@ -199,6 +199,34 @@ fn old_modts(fs: &FileStore, zone: &str) -> Result<i64, String> {
     Ok(file.map_or(0, |f| f.modts))
 }
 
+/// Whether `output` has not been written to for `opts.settle_ms`: a reply that has not finished by then will not (its
+/// agent stopped), so what is left of it is settled as the end of a turn would settle it. Never when `settle_ms` is 0.
+fn idle(fs: &FileStore, zone: &str, opts: &Options) -> bool {
+    opts.settle_ms > 0 && old_modts(fs, zone).is_ok_and(|at| at > 0 && agentmux_common::time::now_ms() - at >= opts.settle_ms)
+}
+
+/// The zones this process has already warned of a reply that never finished.
+static WARNED_STALE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Say once per zone (and process) that a pass closed the fragments of a reply that never finished, so the
+/// next one is visible. Counts only, no content.
+fn warn_stale_once(zone: &str, before: (usize, usize), after: &compact::Stats) {
+    let settled = after.interrupted_lines.saturating_sub(before.0) + after.dropped_fragments.saturating_sub(before.1);
+    if settled == 0 {
+        return;
+    }
+    let mut seen = WARNED_STALE.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.insert(zone.to_string()) {
+        tracing::warn!(
+            zone = %zone,
+            fragments = after.dropped_fragments.saturating_sub(before.1),
+            interrupted = after.interrupted_lines.saturating_sub(before.0),
+            "history migrate: a reply that never finished was closed (its agent stopped before the end of its turn)"
+        );
+    }
+}
+
 /// Where the compact form already ends in `zone`'s `output`: the byte, the counted lines before it,
 /// and the receive-time sidecar's byte for the first record at or after it, from the last pass's
 /// done record, when nothing has rewritten the file since (its generation is unchanged; only appends
@@ -514,6 +542,8 @@ impl Build<'_> {
             "k": "done", "v": 1, "at": agentmux_common::time::now_ms(),
             "gen_before": old.gen, "gen_after": new_gen,
             "bytes_before": old_size, "bytes_after": self.new_size, "tail_bytes": tail.bytes,
+            // The file's size once the swap has copied the live window (blank lines left out).
+            "size_after": self.new_size + tail.bytes - tail.dropped.iter().map(|r| r.old_len).sum::<i64>(),
             "lines_before": self.old_lines, "lines_after": self.new_lines,
             // The sidecar's byte where the copied live window's records begin: the next in-place
             // pass truncates there and keeps the prefix's records.
@@ -595,10 +625,26 @@ fn already_compact(fs: &FileStore, zone: &str, gen: &str, size: i64, opts: &Opti
     // The file the pass produced ends where it recorded (plus the lines copied from the old end,
     // which it counted in `bytes_after`); what has been appended since must hold no fragment.
     let covered = done.get("bytes_after").and_then(Value::as_i64).unwrap_or(-1);
-    if covered < 0 || covered > size || done.get("pending_fragments").and_then(Value::as_u64).unwrap_or(1) != 0 {
+    if covered < 0 || covered > size {
         return Compact::No;
     }
+    if done.get("pending_fragments").and_then(Value::as_u64).unwrap_or(1) != 0 {
+        // Fragments of a reply that had not finished when the record was written sit before `covered`, and a
+        // later line can finish it, so the file is only compact while it is the one the pass left: the same
+        // generation (checked above) and the same size. A reply that never finishes (its agent stopped
+        // mid-reply) keeps its fragments pending for good, and a whole-file build over a file nothing was
+        // appended to writes the same file again, so it is not made again (#50997). Once the zone has been
+        // idle for the settle time, the reply is not going to finish: one more pass settles it (#51011).
+        return if left_by_the_pass(&done, covered) == Some(size) && !idle(fs, zone, opts) { Compact::Yes } else { Compact::No };
+    }
     no_fragment_between(fs, zone, covered, size, opts, stop)
+}
+
+/// The size the file had when the pass that wrote `done` finished: the record's `size_after` (a record
+/// written since #50997 has it), else the covered bytes plus the live window the swap copied
+/// (`tail_bytes`), which is the size of a file whose copied tail held no blank line.
+fn left_by_the_pass(done: &Value, covered: i64) -> Option<i64> {
+    done.get("size_after").and_then(Value::as_i64).or_else(|| done.get("tail_bytes").and_then(Value::as_i64).map(|t| covered + t))
 }
 
 /// Whether no byte of `output` from `from` to `size` is a fragment line's mark. Read a chunk at a time (a mark
@@ -904,7 +950,11 @@ fn build_windows(
         }
         let remaining = size - b.pos;
         let (chunk, has_boundary) = next_window(fs, zone, &b.gen, b.pos, remaining, opts)?;
-        if !has_boundary && remaining <= opts.max_tail {
+        // The end of a zone nothing has been written to for the settle time holds no reply in progress: a reply
+        // still without its end is a stopped agent's, and is planned as a finished stretch instead of copied raw
+        // for ever (#51011).
+        let settle_idle = !has_boundary && !chunk.is_empty() && idle(fs, zone, opts);
+        if !has_boundary && remaining <= opts.max_tail && !settle_idle {
             // Everything that holds a finished turn is read: what is left is the live window.
             // An in-place pass that dropped nothing has nothing to rewrite (a reply still in
             // progress is left where it is; the next pass takes it once its turn settles).
@@ -936,7 +986,11 @@ fn build_windows(
         if chunk.is_empty() {
             return Err(format!("no whole line at byte {} (a line longer than the window, or an unterminated end)", b.pos));
         }
-        if !has_boundary {
+        if settle_idle {
+            let before = (b.report.stats.interrupted_lines, b.report.stats.dropped_fragments);
+            b.window(&chunk, WindowEnd::Final)?;
+            warn_stale_once(zone, before, &b.report.stats);
+        } else if !has_boundary {
             // The end of the file, longer than the live window the pass may copy. A reply there
             // may still continue, so the in-place pass must not advance its boundary past it; the
             // whole-file pass compacts it as Open, as it always did.
@@ -1218,6 +1272,7 @@ fn record_in_place(b: &Build<'_>, base: &SwapBase, new_gen: &str, map: &Map, old
         "k": "done", "v": 1, "at": agentmux_common::time::now_ms(),
         "gen_before": base.gen, "gen_after": new_gen,
         "bytes_before": old_size, "bytes_after": b.new_size, "tail_bytes": tail.bytes,
+        "size_after": b.new_size + tail.out.len() as i64,
         "lines_before": b.old_lines, "lines_after": b.new_lines,
         "covered_before": base.size, "stamps_at": stamps_at, "scope": "window",
         "dropped_fragments": b.report.stats.dropped_fragments,

@@ -13,7 +13,12 @@
 //! Nothing here listens on the network and nothing an assistant sends is trusted: a call's tool, action and arguments are
 //! checked as if no one had checked them.
 
-mod entry;
+mod dream_ask;
+mod dream_exchange;
+pub(crate) mod dream_inflight;
+pub(crate) mod dream_pass;
+mod dreams;
+pub(crate) mod entry;
 mod gate;
 mod leader;
 mod mail;
@@ -28,6 +33,6 @@ mod write;
 mod tests;
 
 pub(crate) use mail::reply_to_assistant;
-pub(crate) use manage::{act, ask_scopes, list, register, set_scopes, Who};
+pub(crate) use manage::{act, ask_scopes, list, register, set_leader, set_scopes, Who};
 pub(crate) use pull::start;
 pub(crate) use roster::discovery_rows;

@@ -466,6 +466,7 @@ pub const COMMAND_GET_DRONE_STATE: &str = "getdronestate";
 pub const COMMAND_UPSERT_DRONE: &str = "upsertdrone";
 pub const COMMAND_DELETE_DRONE: &str = "deletedrone";
 pub const COMMAND_RUN_DRONE: &str = "rundrone";
+pub const COMMAND_GET_DRONE_RUN: &str = "getdronerun";
 pub const COMMAND_LIST_DRONE_RUNS: &str = "listdroneruns";
 pub const COMMAND_LIST_DRONE_APPROVALS: &str = "listdroneapprovals";
 pub const COMMAND_ANSWER_DRONE_APPROVAL: &str = "answerdroneapproval";
@@ -666,6 +667,7 @@ pub const COMMAND_VIEWER_CAN_SEND: &str = "viewer.can-send";
 pub const COMMAND_VIEWER_WATCHING: &str = "viewer.watching";
 pub const COMMAND_VIEWER_STOP_WATCHING: &str = "viewer.stop-watching";
 // AgentMux Away, this computer's side (server/app_api/away.rs): pair a browser, list the paired ones, disconnect one.
+pub const COMMAND_AWAY_CONFIRM: &str = "away.confirm";
 pub const COMMAND_AWAY_OFFER: &str = "away.offer";
 pub const COMMAND_AWAY_PAIRINGS: &str = "away.pairings";
 pub const COMMAND_AWAY_REVOKE: &str = "away.revoke";

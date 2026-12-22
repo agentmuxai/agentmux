@@ -5,21 +5,25 @@ import { createRoot, createSignal } from "solid-js";
 import { describe, expect, it } from "vitest";
 
 import { setupAutoLayoutEffects } from "./drone-auto-layout-effects";
-import { boxOutsideView } from "./drone-fit";
+import { boxOutsideView, pointsBox, unionBox } from "./drone-fit";
 
 // Twelve tiles in two columns (the column count a 380 px pane keeps), laid out as the engine would at 520 px.
 const POSITIONS: Record<string, { x: number; y: number }> = {};
 const NODES = Array.from({ length: 12 }, (_, i) => {
     const id = `n${i}`;
     POSITIONS[id] = { x: 12 + (i % 2) * 164, y: 12 + Math.floor(i / 2) * 96 };
-    return { id, position: { x: 0, y: 0 } };
+    return { id, position: { x: 0, y: 0 }, data: { kind: "agent" } };
 });
 const BOX = { minX: 12, minY: 12, maxX: 12 + 164 + 144, maxY: 12 + 5 * 96 + 76 };
 
-function mount(size0: { w: number; h: number }) {
+function mount(
+    size0: { w: number; h: number },
+    opts: { bends?: Record<string, Array<{ x: number; y: number }>> | null; edges?: Array<{ id: string; source: string; target: string }> } = {},
+) {
     const [size, setSize] = createSignal(size0);
     const [view, setView] = createSignal({ x: 0, y: 0, zoom: 1 });
     const [derived, setDerived] = createSignal<Record<string, { x: number; y: number }> | null>(POSITIONS);
+    const [bends] = createSignal<Record<string, Array<{ x: number; y: number }>> | null>(opts.bends ?? null);
     const [animated, setAnimated] = createSignal<Record<string, { x: number; y: number }> | null>(null);
     const [selected, setSelected] = createSignal<string | null>(null);
     const [gestures, setGestures] = createSignal(0);
@@ -35,9 +39,10 @@ function mount(size0: { w: number; h: number }) {
         layoutModeAtom: () => "auto" as const,
         layoutOpeningAtom: () => 1,
         derivedPositionsAtom: derived,
+        derivedBendsAtom: bends,
         animatedPositionsAtom: animated,
         selectedAtom: selected,
-        draftAtom: () => ({ graph: { nodes: NODES, edges: [] } }),
+        draftAtom: () => ({ graph: { nodes: NODES, edges: opts.edges ?? [] } }),
         requestAutoLayout: (wrapWidth: number) => {
             requests.push(wrapWidth);
         },
@@ -62,6 +67,34 @@ describe("canvas framing on a resize", () => {
         resize(380, 120);
         await Promise.resolve();
         expect(boxOutsideView(BOX, view(), { w: 380, h: 120 })).toBe(false);
+        dispose();
+    });
+
+    it("frames a landed layout's edge bends too, not just its tiles", async () => {
+        // A bent edge whose gutter point falls far below the tiles: framing the tiles
+        // alone would leave that wire below the canvas.
+        const bends = { e0: [{ x: 156, y: 50 }, { x: 100, y: 900 }, { x: 12, y: 167 }] };
+        const { view, dispose } = mount({ w: 380, h: 216 }, { bends, edges: [{ id: "e0", source: "n0", target: "n2" }] });
+        await Promise.resolve();
+        await Promise.resolve();
+        const drawn = unionBox(BOX, pointsBox([{ x: 100, y: 900 }]))!;
+        expect(boxOutsideView(drawn, view(), { w: 380, h: 216 })).toBe(false);
+        dispose();
+    });
+
+    it("frames a loop channel below a drawing whose tiles all sit above y = 0", async () => {
+        // Manual positions can drag every tile above y = -76; the loop channel then
+        // runs below a negative bottom, and Fit must frame that same channel the
+        // render draws (one shared lowestTileBottom), not one clamped at y = 0.
+        const { view, setDerived, dispose } = mount({ w: 380, h: 216 }, { edges: [{ id: "loop", source: "n11", target: "n0" }] });
+        await Promise.resolve();
+        const shifted = Object.fromEntries(Object.entries(POSITIONS).map(([id, p]) => [id, { x: p.x, y: p.y - 600 }]));
+        setDerived(shifted);
+        await Promise.resolve();
+        await Promise.resolve();
+        // Tiles span y -588..-32; the lane-0 channel runs at -32 + 28 = -4.
+        const drawn = { minX: 12, minY: -588, maxX: 320, maxY: -4 };
+        expect(boxOutsideView(drawn, view(), { w: 380, h: 216 })).toBe(false);
         dispose();
     });
 
@@ -115,6 +148,20 @@ describe("canvas framing on a resize", () => {
         await Promise.resolve();
         expect(requests).toEqual([520, 580]);
         dispose();
+    });
+
+    it("asks for more columns in a short canvas, where one column would be cut at the minimum zoom", async () => {
+        // 168x128 (the floor canvas a narrow pane's wrapped trigger strip leaves): the
+        // 12-tile chain fits whole only at three columns, so the ask goes to that band's
+        // low edge (552) instead of the pane width. In a tall canvas it stays one column.
+        const short = mount({ w: 168, h: 128 });
+        await Promise.resolve();
+        expect(short.requests).toEqual([552]);
+        short.dispose();
+        const tall = mount({ w: 168, h: 900 });
+        await Promise.resolve();
+        expect(tall.requests).toEqual([168]);
+        tall.dispose();
     });
 
     it("anchors the selected node at its screen position across a resize re-flow", async () => {

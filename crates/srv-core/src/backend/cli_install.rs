@@ -82,6 +82,11 @@ pub fn install_key(provider_id: &str, pinned_version: &str) -> String {
     key
 }
 
+/// The folder every shared CLI install lives under: `<shared_dir>/cli`.
+pub fn shared_cli_root(paths: &DataPaths) -> PathBuf {
+    paths.shared_dir.join("cli")
+}
+
 /// `<shared_dir>/cli/<provider>/<install_key>/` (the pin, plus any companion
 /// pins), or None when either component isn't safe to use as a path segment.
 pub fn shared_cli_dir(

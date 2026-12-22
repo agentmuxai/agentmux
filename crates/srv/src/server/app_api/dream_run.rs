@@ -191,13 +191,13 @@ pub(crate) fn second_model_ready(state: &AppState) -> bool {
 
 /// What the last day cost, on the calls whose price is known: all agents' together, and each queued agent's own. A read that
 /// fails ends the round (logged by the caller) rather than guess zero.
-struct Spend {
-    fleet: u64,
+pub(super) struct Spend {
+    pub(super) fleet: u64,
     by_agent: std::collections::HashMap<String, u64>,
 }
 
 impl Spend {
-    fn read<'a>(state: &AppState, now_ms: i64, agents: impl Iterator<Item = &'a str>) -> Result<Self, crate::backend::storage::StoreError> {
+    pub(super) fn read<'a>(state: &AppState, now_ms: i64, agents: impl Iterator<Item = &'a str>) -> Result<Self, crate::backend::storage::StoreError> {
         let since = now_ms - dream_budget::WINDOW_MS;
         // Memory and history share one budget (SPEC_DREAMS_V2 §7.2): a history pass's spend counts here as well.
         let fleet = state.id_store.dream_spent_micro_usd(None, since)? + state.id_store.history_fleet_spent_micro_usd_since(since)?;
@@ -211,7 +211,7 @@ impl Spend {
         Ok(Self { fleet, by_agent })
     }
 
-    fn of(&self, agent: &str) -> u64 {
+    pub(super) fn of(&self, agent: &str) -> u64 {
         self.by_agent.get(agent).copied().unwrap_or(0)
     }
 }
@@ -292,6 +292,7 @@ pub(crate) struct Call {
 }
 
 /// The second model of a pass, as `run_next_with` takes it: `call` gets the dreamed agent's id and the prompt.
+#[derive(Clone)]
 pub(crate) struct Second<K> {
     pub proposer_family: String,
     pub checker_family: String,
@@ -344,7 +345,7 @@ where
     let spend = Spend::read(state, now_ms, queued.iter().map(|d| d.agent_id.as_str())).map_err(|e| format!("{L}: store: {e}"))?;
     let signals = Signals {
         paused: !settings.enabled,
-        pass_running: all.iter().any(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING),
+        pass_running: any_pass_running(state),
         person_active: settings.live.person_active,
         host_under_load: settings.live.host_under_load,
         daily_cap_micro_usd: Some(dream_budget::AGENT_DAY_MICRO_USD),
@@ -440,10 +441,22 @@ fn read_scope_sessions(state: &AppState, dream: &Dream) -> ScopedSessions {
     ScopedSessions::Sessions(sources)
 }
 
+/// The agent's account as a pass uses it: the config folder, the reason the legacy call on the agent's sign-in cannot run (only a
+/// call on that sign-in needs the account: the private route uses the route's key), and the account as a walked harness runner
+/// on the agent's own credential reads it, which is never replaced by the default.
+fn split_account(account: DreamAccount, via: Via) -> (Option<String>, Option<String>, super::dream_harness_call::OwnAccount) {
+    use super::dream_harness_call::OwnAccount;
+    match account {
+        DreamAccount::Dir(dir) => (Some(dir.clone()), None, OwnAccount::folder(dir)),
+        DreamAccount::Default => (None, None, OwnAccount::default_sign_in()),
+        DreamAccount::Unresolved(why) => (None, (via == Via::Cli).then(|| why.clone()), OwnAccount::unresolved(why)),
+    }
+}
+
 /// One pass over `files` and `sessions`: resolves the agent's account, builds the pass and the second check, runs it
 /// and applies an autonomous pass that passed both checks. `run_next_with` and the Move in runner share this core.
 #[allow(clippy::too_many_arguments)]
-async fn run_core<A, C, Fut, K, KFut>(
+pub(super) async fn run_core<A, C, Fut, K, KFut>(
     state: &AppState,
     settings: &Settings,
     now_ms: i64,
@@ -467,12 +480,7 @@ where
         (true, Via::Cli) => (Via::Bedrock, BEDROCK_PROPOSER.to_string()),
         _ => (settings.via, settings.model.clone()),
     };
-    let (config_dir, unusable) = match account(&dream.agent_id) {
-        DreamAccount::Dir(dir) => (Some(dir), None),
-        DreamAccount::Default => (None, None),
-        // Only a call on the agent's own sign-in needs the account: the private route uses the route's key.
-        DreamAccount::Unresolved(why) => (None, (via == Via::Cli).then_some(why)),
-    };
+    let (config_dir, unusable, own) = split_account(account(&dream.agent_id), via);
     let received = super::dream_offers::open_for(state, settings, dream, lessons, now_ms);
     let offers: Vec<Offered<'_>> = received.iter().map(|r| r.as_offered()).collect();
     let today = super::dream_offers::today(now_ms);
@@ -504,31 +512,41 @@ where
     };
     let extra = state.config_watcher.get_settings().extra;
     let proposer_runner = super::dream_run_record::proposer(&extra, via, &model);
-    let walked = super::dream_walk::context(state, settings, dream, &extra, !sessions.is_empty(), now_ms).map(std::sync::Arc::new);
+    let walked = super::dream_walk::context(state, settings, dream, &extra, !sessions.is_empty(), now_ms).map(|c| std::sync::Arc::new(c.with_own_account(own)));
     let second = second.filter(|_| walked.is_none());
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let parts = checker_parts(settings, dream, &extra, state, (second, walked.as_deref()));
     let has_checker = parts.is_some();
-    let walked_check = walked.clone();
+    let (walked_check, walked_trust) = (walked.clone(), walked.clone());
     let checker = parts.map(|p| Checker {
         proposer_family: p.proposer_family,
         checker_family: p.checker_family,
         model: p.model,
         autonomous: p.autonomous,
+        proposer_trusted: p.proposer_trusted,
         call: move |prompt: String| check_call(state, walked_check, p.ask, prompt),
     });
     let (store, dream_id) = (state.id_store.clone(), dream.id.clone());
-    let end = run_with(
+    let ended = run_with(
         &state.id_store,
         &pass,
         now_ms,
         move |prompt| async move { propose(state, walked.as_deref(), (&store, &dream_id, &proposer_runner), unusable, (call, route), prompt).await },
         checker,
     )
-    .await?;
+    .await;
+    // The result is recorded now: add what earlier failed proposer attempts cost, whether the pass ended well or not.
+    if let Some(w) = &walked_trust {
+        w.add_held_spend(state);
+        w.finish_assistant(state);
+    }
+    let end = ended?;
     if has_checker {
         super::dream_run_record::set_checker_verdict(&state.id_store, &dream.id);
         super::dream_run_record::name_walked_checker(&state.id_store, &dream.id, super::dream_walk::WALKED_MODEL);
+    }
+    if let Some(w) = walked_trust {
+        super::dream_trust_wire::record_pass(state, &w, now_ms);
     }
     apply_if_checked(state, &dream.id, &end);
     Ok(end)
@@ -541,6 +559,8 @@ struct CheckerParts<K> {
     checker_family: String,
     model: String,
     autonomous: bool,
+    /// A walked pass's second check reads this once the proposer has answered.
+    proposer_trusted: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     ask: Option<Ask<K>>,
 }
 
@@ -565,13 +585,13 @@ fn checker_parts<K>(
     use super::dream_walk::{WALKED_CHECKER, WALKED_MODEL, WALKED_PROPOSER};
     if let Some(w) = walked.filter(|w| w.checks()) {
         // The makers are known when the proposer has answered: the walk holds the pass itself when no checker of another one can be called.
-        return Some(CheckerParts { proposer_family: WALKED_PROPOSER.into(), checker_family: WALKED_CHECKER.into(), model: WALKED_MODEL.into(), autonomous: w.autonomous(), ask: None });
+        return Some(CheckerParts { proposer_family: WALKED_PROPOSER.into(), checker_family: WALKED_CHECKER.into(), model: WALKED_MODEL.into(), autonomous: w.autonomous(), proposer_trusted: Some(w.proposer_trusted()), ask: None });
     }
     let s = second?;
     let ask = Ask { call: s.call, runner: super::dream_run_record::checker(extra, &s.model), store: state.id_store.clone(), dream_id: dream.id.clone(), agent: dream.agent_id.clone() };
     // A memory the person put back on review first still gets both checks, and then waits for them.
     let autonomous = s.autonomous && !settings.review_first.iter().any(|id| *id == dream.agent_id);
-    Some(CheckerParts { proposer_family: s.proposer_family, checker_family: s.checker_family, model: s.model, autonomous, ask: Some(ask) })
+    Some(CheckerParts { proposer_family: s.proposer_family, checker_family: s.checker_family, model: s.model, autonomous, proposer_trusted: None, ask: Some(ask) })
 }
 
 /// The second check's call: the walk of the group's checkers for a walked pass, otherwise the pass's own second model with its
@@ -770,10 +790,9 @@ pub(crate) fn has_queued_move_in(state: &AppState) -> bool {
 fn move_in_hold_reason(state: &AppState, dream: &Dream, files: &[MemoryFile], now_ms: i64) -> Result<Option<&'static str>, String> {
     const L: &str = "dream.move_in";
     let spend = Spend::read(state, now_ms, std::iter::once(dream.agent_id.as_str())).map_err(|e| format!("{L}: store: {e}"))?;
-    let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 50).map_err(|e| format!("{L}: store: {e}"))?;
     let signals = Signals {
         paused: false,
-        pass_running: all.iter().any(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING),
+        pass_running: any_pass_running(state),
         daily_cap_micro_usd: Some(dream_budget::AGENT_DAY_MICRO_USD),
         fleet_cap_micro_usd: Some(dream_budget::FLEET_DAY_MICRO_USD),
         fleet_spent_micro_usd: spend.fleet,
@@ -794,6 +813,21 @@ fn move_in_hold_reason(state: &AppState, dream: &Dream, files: &[MemoryFile], no
     })
 }
 
+/// Whether a pass is running now: one that is only waiting for its assistant to claim the task does not count, so the other
+/// agents' dreams go on while it waits (`assistant::dream_inflight`).
+fn pass_running(all: &[Dream]) -> bool {
+    all.iter().any(|d| (d.state == dstate::RUNNING || d.state == dstate::CHECKING) && !crate::server::assistant::dream_inflight::waiting_for_claim(&d.id))
+}
+
+/// Whether a pass of any memory runs now, an agent's (a Move in pass included) or Global Memory's: each holds back the others. A
+/// store that cannot be read says yes, so a fault never lets two run at once.
+pub(super) fn any_pass_running(state: &AppState) -> bool {
+    [memory_kind::PERSONAL, memory_kind::GLOBAL].iter().any(|kind| match state.id_store.dream_list(Some(kind), None, None, RECENT_DREAMS) {
+        Ok(all) => pass_running(&all),
+        Err(_) => true,
+    })
+}
+
 /// How long a pass may be `running` before it is taken for dead: the gate and the call each have the call limit, and a
 /// minute is left for reading the notes and writing the record.
 const STALE_AFTER_MS: i64 = 2 * dream_model::CALL_TIMEOUT.as_millis() as i64 + 60_000;
@@ -802,11 +836,16 @@ const STALE_AFTER_MS: i64 = 2 * dream_model::CALL_TIMEOUT.as_millis() as i64 + 6
 /// `running` dream blocks every later pass and its agent's next dream. A dream running for `older_than_ms` or more is
 /// moved to `failed`; `0` at startup takes them all, since no pass of this srv has begun. Returns how many it ended.
 pub(crate) fn sweep_interrupted(state: &AppState, now_ms: i64, older_than_ms: i64) -> usize {
-    let Ok(all) = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 200) else { return 0 };
+    // Every kind: a Global Memory pass left running blocks the next one as a personal pass does.
+    let Ok(all) = state.id_store.dream_list(None, None, None, 200) else { return 0 };
     let mut ended = 0;
     for d in all.iter().filter(|d| d.state == dstate::RUNNING || d.state == dstate::CHECKING) {
         let since = d.started_at_ms.unwrap_or(d.created_at_ms);
         if now_ms.saturating_sub(since) < older_than_ms {
+            continue;
+        }
+        // A pass in an assistant's hands may be hours old and well; the sweep at startup (`0`) takes every one.
+        if older_than_ms > 0 && crate::server::assistant::dream_inflight::is_assistant_pass(&d.id) {
             continue;
         }
         const WHY: &str = "interrupted: the pass did not end (srv quit or the pass stopped)";
@@ -919,19 +958,8 @@ fn scan_for_nightly(state: &AppState, now_ms: i64) {
     }
 }
 
-/// One round of the loop: nothing happens while Dreams are off.
-pub(crate) async fn tick(state: &AppState) {
-    let mut settings = settings(state);
-    if !settings.enabled {
-        return;
-    }
-    let now = agentmux_common::time::now_ms();
-    settings.live = read_live(now);
-    let ended = sweep_interrupted(state, now, STALE_AFTER_MS);
-    if ended > 0 {
-        tracing::warn!(ended, "dream pass: ended passes that ran past the limit");
-    }
-    scan_for_nightly(state, now);
+/// One round of passes: the queued dream the schedule allows now, if any, run by the route and the second check the person set.
+async fn run_round(state: &AppState, settings: &Settings, now: i64) {
     let proposer_family = match settings.via {
         Via::Cli => "anthropic".to_string(),
         Via::Bedrock => family_of("bedrock", &settings.model).unwrap_or_default().to_string(),
@@ -948,13 +976,48 @@ pub(crate) async fn tick(state: &AppState) {
     });
     let called = state.clone();
     let call = move |c: Call, prompt: String| async move { call_model(&called, c, prompt).await };
-    match run_next_with(state, &settings, now, |id| agent_dream_account(&state.mstore, id), call, second).await {
+    // Global Memory's pass takes the round only when no agent's pass did; it is never applied on its own (step 5d is not built).
+    let for_global = (call.clone(), second.clone().map(|s| Second { autonomous: false, ..s }));
+    match run_next_with(state, settings, now, |id| agent_dream_account(&state.mstore, id), call, second).await {
         Ok(Some((id, end))) => tracing::info!(dream = %id, ?end, "dream pass ended"),
-        Ok(None) => {}
+        Ok(None) => match super::dream_global_run::run_next_global(state, settings, now, for_global.0, for_global.1).await {
+            Ok(Some((id, end))) => tracing::info!(dream = %id, ?end, "global dream pass ended"),
+            Ok(None) => {}
+            Err(e) => tracing::warn!("global dream pass: {e}"),
+        },
         Err(e) => tracing::warn!("dream pass: {e}"),
     }
-    // The history dream (off unless the person turned it on) comes after the memory dream's round.
-    super::dream_history::tick(state, &settings, now).await;
+}
+
+/// One round of the loop: nothing happens while Dreams are off.
+pub(crate) async fn tick(state: &AppState) {
+    let mut settings = settings(state);
+    if !settings.enabled {
+        return;
+    }
+    let now = agentmux_common::time::now_ms();
+    settings.live = read_live(now);
+    let ended = sweep_interrupted(state, now, STALE_AFTER_MS);
+    if ended > 0 {
+        tracing::warn!(ended, "dream pass: ended passes that ran past the limit");
+    }
+    scan_for_nightly(state, now);
+    // The round of passes runs on a task of its own: a pass that waits for an assistant to claim its task (hours, at most)
+    // must not hold the sweep or the nightly scan, and the next round starts a pass again at once.
+    // One round holds the loop's slot while it is busy (a round hands it on when its pass starts to wait for an assistant), so a
+    // slow round is not overtaken by the next tick's, and two ordinary passes never run at once. The history dream (off unless
+    // the person turned it on) comes after the memory dream's round, in the same slot, so it never runs beside another pass.
+    if let Some(round) = crate::server::assistant::dream_inflight::rounds().begin() {
+        let (st, settings_now) = (state.clone(), settings.clone());
+        tokio::spawn(async move {
+            round
+                .run(async {
+                    run_round(&st, &settings_now, now).await;
+                    super::dream_history::tick(&st, &settings_now, now).await;
+                })
+                .await
+        });
+    }
 }
 
 /// Start the loop once per srv: a round a minute. Without a runtime (a test that registers every handler) it starts
@@ -992,6 +1055,9 @@ pub(crate) fn start_loop(state: &AppState) {
 
 /// A pass the person asked for: queued as a `person` dream, which the loop runs at its next round.
 pub(crate) fn dream_now(state: &AppState, agent_id: &str, now_ms: i64) -> Result<String, String> {
+    if agent_id == super::dream_global_run::GLOBAL_ID {
+        return super::dream_global_run::queue_global(state, trigger::PERSON, now_ms);
+    }
     queue_dream(state, agent_id, trigger::PERSON, now_ms)
 }
 

@@ -16,6 +16,7 @@ import { createEffect, createMemo, createResource, createSignal, onCleanup, type
 import { createStore, reconcile } from "solid-js/store";
 import type { AgentSortOption } from "./AgentPickerFilterBar";
 import { compareRows } from "./my-agents-list-text";
+import { initialRowsOption, rememberSessionRows } from "./picker-cache";
 
 /** Backend hard cap (`CommandListRecentSessionsData`, instance.rs) — the
  * limit MyAgentsList requests once a name filter is active, so filtering
@@ -29,6 +30,14 @@ interface MyAgentsDataOptions {
     nameFilter?: Accessor<string | null | undefined>;
     sortBy?: Accessor<AgentSortOption>;
     onFirstLoad?: () => void;
+}
+
+/** Was a silent `catch { return []; }`: indistinguishable from "genuinely no sessions" in the UI, and left no trace
+ *  anywhere, which made a real regression look like an expected empty state. */
+function logFetchFailure(e: unknown, identityId: string): void {
+    // `Error` objects serialize to `{}` via structured/JSON clone (message/stack aren't own-enumerable): pull them out.
+    const errInfo = e instanceof Error ? { name: e.name, message: e.message, stack: e.stack } : { value: String(e) };
+    Logger.error("agent", "MyAgentsList: ListRecentSessionsCommand failed", { error: errInfo, identityId });
 }
 
 export function useMyAgentsData(props: MyAgentsDataOptions) {
@@ -81,7 +90,7 @@ export function useMyAgentsData(props: MyAgentsDataOptions) {
         // Key the resource on identity + whether a name search is active
         // (see resourceKey's own comment) so changes to either refetch.
         resourceKey,
-        async () => {
+        async (key) => {
             // Read the current values directly rather than parsing
             // `resourceKey`'s string — the key's only job is to give
             // Solid's resource-source memoization a primitive to dedupe
@@ -115,24 +124,16 @@ export function useMyAgentsData(props: MyAgentsDataOptions) {
                     if (myGeneration === fetchGeneration) setFetchError(true);
                     return [];
                 }
+                rememberSessionRows(key, result.rows);
                 return result.rows;
             } catch (e) {
-                // Was a silent `catch { return []; }` — indistinguishable from
-                // "genuinely no sessions" in the UI and left zero trace
-                // anywhere (not even a console entry), which is exactly what
-                // made a real regression here look like expected empty state.
-                // `Error` objects serialize to `{}` via structured/JSON clone
-                // (message/stack aren't own-enumerable) — pull them out explicitly.
-                const errInfo =
-                    e instanceof Error ? { name: e.name, message: e.message, stack: e.stack } : { value: String(e) };
-                Logger.error("agent", "MyAgentsList: ListRecentSessionsCommand failed", {
-                    error: errInfo,
-                    identityId: id,
-                });
+                logFetchFailure(e, id);
                 if (myGeneration === fetchGeneration) setFetchError(true);
                 return [];
             }
-        }
+        },
+        // The rows an earlier picker here loaded for this filter, drawn while srv answers again (the cover waits on `rows()`).
+        initialRowsOption(resourceKey())
     );
 
     // Mirror `rows()` into a keyed store so `<For>`/`<TransitionGroup>` can

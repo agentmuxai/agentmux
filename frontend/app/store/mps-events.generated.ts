@@ -59,6 +59,7 @@ import type { InputHistoryChangedEvent } from "@/types/rpc/InputHistoryChangedEv
 import type { InstallChunkEvent } from "@/types/rpc/InstallChunkEvent";
 import type { InstallProgressEvent } from "@/types/rpc/InstallProgressEvent";
 import type { JektHeldEvent } from "@/types/rpc/JektHeldEvent";
+import type { JektWaitView } from "@/types/rpc/JektWaitView";
 import type { JobsChangedEvent } from "@/types/rpc/JobsChangedEvent";
 import type { LanDiscoverability } from "@/types/rpc/LanDiscoverability";
 import type { LanDiscoveryError } from "@/types/rpc/LanDiscoveryError";
@@ -214,6 +215,7 @@ export type MuxEventPayloads = {
   "incident:recorded": IncidentEvent;
   install_chunk: InstallChunkEvent;
   install_progress: InstallProgressEvent;
+  "jekt:waiting": JektWaitView;
   jektheld: JektHeldEvent;
   "jobs:changed": JobsChangedEvent;
   "lan:pairing": LanPairingEvent;
@@ -375,6 +377,7 @@ export const TYPED_MUX_EVENTS = [
   "incident:recorded",
   "install_chunk",
   "install_progress",
+  "jekt:waiting",
   "jektheld",
   "jobs:changed",
   "lan:pairing",

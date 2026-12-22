@@ -3,7 +3,8 @@
 
 // The spike's host: the web host, with no sign-in and with fetch and WebSocket
 // replaced by a log. `?mode=empty` answers every read with an empty value.
-// `?tour=1` opens each view after boot. The count is the `<pre id="demo-spike-report">`.
+// `?tour=1` opens each view after boot and `?report=1` dumps the boot log; both write the
+// hidden `<pre id="demo-spike-report">`. A plain load writes no report.
 
 import type { HostModule } from "@/app/host/host-module";
 import { buildWebApi } from "@/web-host/web-api";
@@ -12,7 +13,7 @@ import { DEMO_EXTERNAL_LINK_NOTE, installDemoBanner, showDemoNotice } from "./ba
 import { installDemoGuards } from "./guards";
 import { registerDemoUnavailableView } from "./unavailable";
 import { installDemoTransport } from "./transport/fake-transport";
-import { scheduleTour, watchBoot } from "./tour";
+import { startFromQuery } from "./tour";
 
 const DEMO_UPDATES_OFF = "Updates are off in the demo.";
 
@@ -27,9 +28,7 @@ export const hostModule: HostModule = {
         const mode = spikeMode();
         const log = installDemoTransport(mode);
         installDemoGuards(log);
-        const tour = new URLSearchParams(window.location.search).get("tour") === "1";
-        if (tour) scheduleTour(log, mode);
-        else watchBoot(log, mode);
+        startFromQuery(log, mode, window.location.search);
     },
     firstPaint() {
         // No native window.

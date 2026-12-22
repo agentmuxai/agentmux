@@ -10,6 +10,7 @@
 //!   * `deletedrone`      → `{ deleted: bool }`
 //!   * `rundrone`         → `{ run_id: String }` (synchronous; SSE
 //!                              streaming added in Phase 1 PR-4)
+//!   * `getdronerun`      → `Option<DroneRun>` (one run by id, however old)
 //!   * `listdroneruns`    → `Vec<DroneRun>`
 //!
 //! Run streaming: the executor emits `RunEvent`s over an mpsc channel.
@@ -24,8 +25,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::backend::rpc_types::{
-    COMMAND_DELETE_DRONE, COMMAND_GET_DRONE, COMMAND_GET_DRONE_STATE, COMMAND_LIST_DRONE_CARDS, COMMAND_LIST_DRONES,
-    COMMAND_GET_DRONE_PAYLOAD_SCHEMA, COMMAND_LIST_DRONE_RUNS, COMMAND_REPLAY_DRONE_RUN, COMMAND_RESOLVE_DRONE_RUN, COMMAND_RESUME_DRONE_WAIT, COMMAND_RUN_DRONE, COMMAND_UPSERT_DRONE,
+    COMMAND_DELETE_DRONE, COMMAND_GET_DRONE, COMMAND_GET_DRONE_RUN, COMMAND_GET_DRONE_STATE, COMMAND_LIST_DRONE_CARDS,
+    COMMAND_LIST_DRONES, COMMAND_GET_DRONE_PAYLOAD_SCHEMA, COMMAND_LIST_DRONE_RUNS, COMMAND_REPLAY_DRONE_RUN,
+    COMMAND_RESOLVE_DRONE_RUN, COMMAND_RESUME_DRONE_WAIT, COMMAND_RUN_DRONE, COMMAND_UPSERT_DRONE,
 };
 use crate::server::AppState;
 use crate::backend::rpc::actor::{actor_of, Actor};
@@ -53,6 +55,13 @@ pub struct ListDronesReq {}
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct GetDroneReq {
     pub id: String,
+}
+
+/// Request for `getdronerun`: the trace row (`db_drone_runs.id`) a Runs detail shows.
+#[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct GetDroneRunReq {
+    pub run_id: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -766,6 +775,17 @@ pub(crate) fn list_drone_runs(state: &AppState, cmd: ListRunsReq) -> Result<Vec<
     Ok(list)
 }
 
+/// `getdronerun`: one trace row by id, regardless of how many newer runs the drone has.
+pub(crate) fn get_drone_run(state: &AppState, cmd: GetDroneRunReq) -> Result<Option<DroneRun>, String> {
+    if cmd.run_id.trim().is_empty() {
+        return Err("getdronerun: run_id is required".to_string());
+    }
+    state
+        .mstore
+        .drone_run_get(&cmd.run_id)
+        .map_err(|e| format!("getdronerun: {e}"))
+}
+
 pub fn register_drone_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
     engine.register_typed(
@@ -842,6 +862,12 @@ pub fn register_drone_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     engine.register_typed(COMMAND_LIST_DRONE_RUNS, move |cmd: ListRunsReq, _ctx| {
         let s = s.clone();
         async move { list_drone_runs(&s, cmd) }
+    });
+
+    let s = state.clone();
+    engine.register_typed(COMMAND_GET_DRONE_RUN, move |cmd: GetDroneRunReq, _ctx| {
+        let s = s.clone();
+        async move { get_drone_run(&s, cmd) }
     });
 }
 
@@ -939,6 +965,7 @@ mod tests {
 
         for (cmd, req, resp) in [
             (COMMAND_GET_DRONE, "GetDroneReq", "DroneDefinition"),
+            (COMMAND_GET_DRONE_RUN, "GetDroneRunReq", "DroneRun"),
             (COMMAND_GET_DRONE_STATE, "GetDroneReq", "DroneStateInfo"),
             (COMMAND_UPSERT_DRONE, "DroneDefinition", "DroneDefinition"),
             (COMMAND_DELETE_DRONE, "DeleteDroneReq", "DeleteResp"),
@@ -1056,6 +1083,23 @@ mod tests {
         assert!(get_drone(&state, GetDroneReq { id: saved.id.clone() }).unwrap().is_none());
         assert_eq!(state.mstore.drone_runs_for(&saved.id, 10).unwrap().len(), 1, "the run history stays in Runs");
         assert!(!delete_drone(&state, DeleteDroneReq { id: saved.id }).unwrap().deleted);
+    }
+
+    /// A trace row older than the newest 200 runs is still found by id, the lookup the Runs detail uses.
+    #[tokio::test]
+    async fn get_drone_run_finds_a_run_beyond_the_newest_page() {
+        let state = crate::server::tests::test_state();
+        state.mstore.drone_run_insert(&run_row("old-run", "d-old", 1)).unwrap();
+        for i in 2..=250 {
+            state.mstore.drone_run_insert(&run_row(&format!("new-{i}"), "d-old", i)).unwrap();
+        }
+        let newest = list_drone_runs(&state, ListRunsReq { drone_id: "d-old".into(), limit: 200 }).unwrap();
+        assert_eq!(newest.len(), 200);
+        assert!(newest.iter().all(|r| r.id != "old-run"), "the old run is outside the newest 200");
+        let got = get_drone_run(&state, GetDroneRunReq { run_id: "old-run".into() }).unwrap().unwrap();
+        assert_eq!(got.id, "old-run");
+        assert!(get_drone_run(&state, GetDroneRunReq { run_id: "missing".into() }).unwrap().is_none());
+        assert!(get_drone_run(&state, GetDroneRunReq { run_id: "  ".into() }).is_err());
     }
 
     /// `limit` is clamped into 0..=MAX_LIST_LIMIT rather than trusted.

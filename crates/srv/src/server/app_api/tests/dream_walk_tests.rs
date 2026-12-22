@@ -13,6 +13,7 @@ fn route_cfg(route: &str, model: &str) -> RunnerConfig {
         kind: Kind::Route,
         harness: String::new(),
         route: route.into(),
+        connection: String::new(),
         model: model.into(),
         credential: Credential::Vault { label: None },
         caps: Caps::default(),
@@ -26,6 +27,7 @@ fn harness_cfg(harness: &str) -> RunnerConfig {
         kind: Kind::Harness,
         harness: harness.into(),
         route: String::new(),
+        connection: String::new(),
         model: "m".into(),
         credential: Credential::Own,
         caps: Caps::default(),
@@ -102,7 +104,12 @@ fn ctx(checkers: Vec<RunnerConfig>, answered_by: &str, level: Privacy) -> Ctx {
         proposers: Vec::new(),
         checkers,
         mode: Some(Mode::Autonomous),
-        answered_by: Mutex::new(answered_by.to_string()),
+        answered: Mutex::new((!answered_by.is_empty()).then(|| Answered { maker: answered_by.to_string(), cfg: route_cfg("bedrock", "m") })),
+        trusted: Arc::new(AtomicBool::new(true)),
+        held: Mutex::new(Vec::new()),
+        assistant: tokio::sync::Mutex::new(HashMap::new()),
+        state: None,
+        own: super::super::dream_harness_call::OwnAccount::unset(),
         extra: extra(&[]),
         dream_id: "d1".into(),
         agent_id: "agent-a".into(),
@@ -112,6 +119,43 @@ fn ctx(checkers: Vec<RunnerConfig>, answered_by: &str, level: Privacy) -> Ctx {
         autonomous: true,
         now_ms: 1_800_000_000_000,
     }
+}
+
+#[test]
+fn a_walk_that_goes_away_without_finishing_ends_its_passs_hold_on_the_sweep() {
+    use crate::server::assistant::dream_inflight::{is_assistant_pass, note_pass};
+    let mut walk = ctx(Vec::new(), "", Privacy::Private);
+    walk.dream_id = "d-walk-dropped".into();
+    note_pass("d-walk-dropped");
+    assert!(is_assistant_pass("d-walk-dropped"));
+    drop(walk);
+    assert!(!is_assistant_pass("d-walk-dropped"), "a panic or an abort drops the walk, and the sweep may take the dream");
+}
+
+#[tokio::test]
+async fn a_walk_that_goes_away_closes_the_tasks_its_pass_made_for_assistants() {
+    use crate::backend::storage::work_queue::work_state;
+    use crate::server::assistant::entry::Entry;
+    let state = crate::server::tests::test_state();
+    let entry = Entry {
+        id: "conn_abcd1234".into(),
+        name: "Claude".into(),
+        vendor: "claude".into(),
+        scopes: vec!["dreams:propose".into()],
+        status: "active".into(),
+        created_at: 0,
+        last_used_at: None,
+        paused_for: None,
+        paused_until: None,
+    };
+    let work_id = crate::server::assistant::dream_pass::make_task(&state, &entry).unwrap();
+    let mut walk = ctx(Vec::new(), "", Privacy::Private);
+    walk.dream_id = "d-walk-dropped-tasks".into();
+    walk.state = Some(state.clone());
+    walk.assistant.lock().await.insert(entry.id.clone(), work_id.clone());
+    drop(walk);
+    let item = state.work_store.work_queue_get(&work_id).unwrap().unwrap();
+    assert_eq!(item.state, work_state::CANCELLED, "a panic or an abort leaves no open task for the assistant to claim");
 }
 
 fn runs(state: &AppState) -> Vec<crate::backend::storage::dream_runs::DreamRun> {
@@ -177,11 +221,13 @@ fn a_pass_checks_only_when_its_group_lists_a_checker_and_its_mode_asks_for_one()
 }
 
 #[test]
-fn until_a_checker_has_a_lab_result_a_walked_pass_is_checked_for_a_person_and_never_applies_on_its_own() {
-    assert_eq!(mode_of(Some("autonomous"), None, true), Some(Mode::Review));
-    assert_eq!(mode_of(None, Some(Mode::Autonomous), false), Some(Mode::Review));
-    assert_eq!(mode_of(Some("review"), None, true), Some(Mode::Review));
-    assert_eq!(mode_of(None, None, true), Some(Mode::Review), "nothing chosen and a checker listed: a check for a person");
+fn the_groups_mode_wins_then_the_setting_and_with_neither_a_pass_waits_for_review() {
+    assert_eq!(mode_of(Some("review"), Some(Mode::Autonomous), true), Some(Mode::Review));
+    assert_eq!(mode_of(Some("autonomous"), None, false), Some(Mode::Autonomous));
+    assert_eq!(mode_of(None, Some(Mode::Review), false), Some(Mode::Review));
+    assert_eq!(mode_of(None, None, true), Some(Mode::Review), "nothing chosen: the person reviews, nothing is applied on its own");
+    assert_eq!(mode_of(None, Some(Mode::Autonomous), true), Some(Mode::Review), "a default the setting resolved is not a choice");
+    assert_eq!(mode_of(None, Some(Mode::Autonomous), false), Some(Mode::Autonomous), "a chosen mode stands");
 }
 
 #[test]
@@ -197,4 +243,69 @@ fn a_checker_with_no_lab_result_is_kept_in_for_a_pass_that_waits_for_a_person_an
     let asked = |autonomous| plan(&runners, Role::Checker, &Need { proposer_maker: Some("openai"), autonomous, ..need(Privacy::Private) }, Order::Fixed).steps[0].refused;
     assert_eq!(asked(false), None);
     assert_eq!(asked(true), Some(reason::TRUST_REVIEW_ONLY));
+}
+
+#[tokio::test]
+async fn what_a_failed_proposer_attempt_cost_is_kept_until_the_result_is_recorded_then_added_to_it() {
+    use crate::backend::storage::dreams::DreamResult;
+    let state = crate::server::tests::test_state();
+    let store = &state.id_store;
+    store.dream_insert(&Dream::queued("d1", memory_kind::PERSONAL, "agent-a", trigger::NIGHTLY, 1)).unwrap();
+    let c = ctx(Vec::new(), "", Privacy::Private);
+    let spent = ModelAnswer { text: String::new(), model: "m".into(), account_id: "a".into(), input_tokens: 100, output_tokens: 20, cost_usd: Some(0.5) };
+    let mut failed = CallFailed { reason: "cut off".into(), spent: Some(spent), skip: false };
+    count_spent(&state, &c, &mut failed);
+    assert!(failed.spent.is_none(), "the failure no longer carries what is counted");
+    assert_eq!(store.dream_get("d1").unwrap().unwrap().input_tokens, 0, "held while no proposer has answered");
+    // The answering call's result is recorded over the totals, then the held cost is added.
+    store.dream_set_result("d1", &DreamResult { model: "m".into(), input_tokens: 10, output_tokens: 5, cost: Some(0.25), ..Default::default() }).unwrap();
+    c.add_held_spend(&state);
+    let got = store.dream_get("d1").unwrap().unwrap();
+    assert_eq!((got.input_tokens, got.output_tokens), (110, 25));
+    assert!((got.cost_usd - 0.75).abs() < 1e-9 && got.cost_known);
+    c.add_held_spend(&state);
+    assert_eq!(store.dream_get("d1").unwrap().unwrap().input_tokens, 110, "added once");
+}
+
+fn assistant_cfg(connection: &str) -> RunnerConfig {
+    RunnerConfig {
+        id: "a1".into(),
+        kind: Kind::Assistant,
+        harness: String::new(),
+        route: String::new(),
+        connection: connection.into(),
+        model: "assistant".into(),
+        credential: Credential::Own,
+        caps: Caps::default(),
+        spend_down: false,
+    }
+}
+
+#[tokio::test]
+async fn an_assistant_that_is_not_a_live_connection_is_recorded_as_kept_out_and_the_pass_waits() {
+    let state = crate::server::tests::test_state();
+    let mut c = ctx(Vec::new(), "", Privacy::Limited);
+    c.proposers = vec![assistant_cfg("conn_nobody")];
+    let failed = walk(&state, &c, "prompt".into()).await.unwrap_err();
+    assert!(failed.skip, "{}", failed.reason);
+    let rows = runs(&state);
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].role.as_str(), rows[0].kind.as_str(), rows[0].outcome.as_str(), rows[0].reason.as_str()), ("proposer", "assistant", "skipped", "assistant_not_connected"));
+    assert!(c.assistant.lock().await.is_empty(), "no task was made for a connection that is not there");
+}
+
+#[tokio::test]
+async fn a_conversation_history_or_global_pass_is_never_offered_to_an_assistant() {
+    let state = crate::server::tests::test_state();
+    for kind in [PassKind::History, PassKind::Global] {
+        let mut c = ctx(Vec::new(), "", Privacy::Limited);
+        c.kind = kind;
+        c.proposers = vec![assistant_cfg("conn_x")];
+        let failed = walk(&state, &c, "prompt".into()).await.unwrap_err();
+        assert!(failed.skip);
+        assert_eq!(failed.reason, reason::PRIVACY_REFUSED, "the floor for a pass that is not one agent's own notes keeps it out");
+        // And if the rules were ever bypassed, the call itself refuses.
+        let direct = assistant_call(&state, &c, &c.proposers[0], "prompt".into()).await.unwrap_err();
+        assert_eq!(direct.reason, "assistant_personal_notes_only");
+    }
 }

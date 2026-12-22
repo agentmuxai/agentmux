@@ -1,7 +1,7 @@
 -- a reply from another family under a process that was spawned with the selection
-trigger "Default · Opus 5.5 (asked Sonnet 5.5) · high ⚠" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--main-text-color)
+trigger "Default · Opus 5.5 (asked Sonnet 5.6) · high ⚠" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--main-text-color)
   title: The last reply came from claude-opus-5-5, not the model selected here.
-  aria: Runtime settings: Default · Opus 5.5 (asked Sonnet 5.5) · high — the last reply came from another model than the one selected
+  aria: Runtime settings: Default · Opus 5.5 (asked Sonnet 5.6) · high — the last reply came from another model than the one selected
   status kind=agrees ["Changes apply on the next turn.",""] restart[hidden=true disabled=true tab=-1]
   [mode]
   - Bypass (no prompts) {}
@@ -10,8 +10,8 @@ trigger "Default · Opus 5.5 (asked Sonnet 5.5) · high ⚠" class=[ui-button ui
   - Plan / does NOT stop edits; plan auto-approved {}
   - Default / every ask auto-approved, like Bypass {current,active}
   [model]
-  - Opus 5.5 / Highest quality {}
-  - Sonnet 5.5 / Balanced speed and quality {current}
+  - Opus 5.6 / Highest quality {}
+  - Sonnet 5.6 / Balanced speed and quality {current}
   - Haiku 5.5 / Fastest {}
   - Fable 5.2 / Long-horizon work {}
   note: ⚠ Last reply used claude-opus-5-5, not sonnet. If you changed the model since, the next reply will show it.
@@ -22,9 +22,9 @@ trigger "Default · Opus 5.5 (asked Sonnet 5.5) · high ⚠" class=[ui-button ui
   - xhigh {}
   - max {}
 -- the CLI's own report wins over the last reply
-trigger "Default · Opus 5.5 (asked Sonnet 5.5) · high ⚠" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--main-text-color)
+trigger "Default · Opus 5.5 (asked Sonnet 5.6) · high ⚠" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--main-text-color)
   title: The last reply came from claude-opus-5-5, not the model selected here.
-  aria: Runtime settings: Default · Opus 5.5 (asked Sonnet 5.5) · high — the last reply came from another model than the one selected
+  aria: Runtime settings: Default · Opus 5.5 (asked Sonnet 5.6) · high — the last reply came from another model than the one selected
   status kind=agrees ["Changes apply on the next turn.",""] restart[hidden=true disabled=true tab=-1]
   [mode]
   - Bypass (no prompts) {}
@@ -33,8 +33,8 @@ trigger "Default · Opus 5.5 (asked Sonnet 5.5) · high ⚠" class=[ui-button ui
   - Plan / does NOT stop edits; plan auto-approved {}
   - Default / every ask auto-approved, like Bypass {current,active}
   [model]
-  - Opus 5.5 / Highest quality {}
-  - Sonnet 5.5 / Balanced speed and quality {current}
+  - Opus 5.6 / Highest quality {}
+  - Sonnet 5.6 / Balanced speed and quality {current}
   - Haiku 5.5 / Fastest {}
   - Fable 5.2 / Long-horizon work {}
   note: ⚠ Last reply used claude-opus-5-5, not sonnet (the CLI reports claude-haiku-4-5) · effort low (not effort high)

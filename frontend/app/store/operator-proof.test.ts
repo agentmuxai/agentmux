@@ -24,8 +24,12 @@ vi.mock("@/app/store/rpc-util-base", () => ({
 import {
     expectOperatorProof,
     isOperatorCommand,
+    isOperatorProofSettled,
     operatorProofReady,
+    onOperatorProofAfterFailure,
+    operatorProofOutcome,
     proveOperatorConnection,
+    reproveAfterRefusedInput,
     resetOperatorProofForTests,
     sendAsOperator,
     setOperatorRefusalHandler,
@@ -120,18 +124,121 @@ describe("operator proof", () => {
         expect(attest).toHaveBeenCalledTimes(3);
     });
 
-    it("does not renew when there is no host to vouch, or after a refused proof", async () => {
+    it("does not renew when there is no host to vouch, and tries a refused proof only a few more times", async () => {
         vi.useFakeTimers();
         const challenge = vi.fn(async () => ({ nonce: "n" }));
         await proveOperatorConnection({ challenge });
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        expect(challenge).not.toHaveBeenCalled();
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         const attest = vi.fn(async (_nonce: string) => {
             throw new Error("refused");
         });
         await proveOperatorConnection({ challenge, attest });
         await vi.advanceTimersByTimeAsync(10 * 60_000);
+        // The first try and four retries, none after that.
+        expect(attest).toHaveBeenCalledTimes(5);
+        await expect(operatorProofOutcome()).resolves.toBe(false);
+        warn.mockRestore();
+    });
+
+    it("tries a failed proof again after a wait and reports it given when a later try lands", async () => {
+        vi.useFakeTimers();
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        let fail = 2;
+        const attest = vi.fn(async (_nonce: string) => {
+            if (fail-- > 0) throw new Error("host not ready");
+        });
+        const first = await proveOperatorConnection({ challenge: async () => ({ nonce: "n" }), attest });
+        expect(first).toBe(false);
+        const outcome = operatorProofOutcome();
+        let landed: boolean | null = null;
+        void outcome.then((v) => (landed = v));
+        await vi.advanceTimersByTimeAsync(4_000);
         expect(attest).toHaveBeenCalledTimes(1);
-        expect(challenge).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(attest).toHaveBeenCalledTimes(2);
+        expect(landed).toBeNull();
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(attest).toHaveBeenCalledTimes(3);
+        expect(landed).toBe(true);
+        expect(isOperatorProofSettled()).toBe(true);
+        warn.mockRestore();
+    });
+
+    it("stops trying a failed proof once the connection closed or a newer one took over", async () => {
+        vi.useFakeTimers();
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        let open = true;
+        const attest = vi.fn(async (_nonce: string) => {
+            throw new Error("refused");
+        });
+        await proveOperatorConnection({ challenge: async () => ({ nonce: "a" }), attest, connected: () => open });
+        open = false;
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        expect(attest).toHaveBeenCalledTimes(1);
+
+        const older = vi.fn(async (_nonce: string) => {
+            throw new Error("refused");
+        });
+        await proveOperatorConnection({ challenge: async () => ({ nonce: "b" }), attest: older });
+        const newer = vi.fn(async (_nonce: string) => {});
+        await proveOperatorConnection({ challenge: async () => ({ nonce: "c" }), attest: newer });
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        expect(older).toHaveBeenCalledTimes(1);
+        warn.mockRestore();
+    });
+
+    it("tells its listeners when a proof lands on a retry, and not when the first try gives it", async () => {
+        vi.useFakeTimers();
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const heard = vi.fn();
+        const stop = onOperatorProofAfterFailure(heard);
+        await proveOperatorConnection({ challenge: async () => ({ nonce: "a" }), attest: async () => {} });
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(heard).not.toHaveBeenCalled();
+        let fail = 1;
+        const attest = async () => {
+            if (fail-- > 0) throw new Error("not yet");
+        };
+        await proveOperatorConnection({ challenge: async () => ({ nonce: "b" }), attest });
+        await vi.advanceTimersByTimeAsync(5_100);
+        expect(heard).toHaveBeenCalledTimes(1);
+        stop();
+        warn.mockRestore();
+    });
+
+    it("does not run two retry loops when a re-proof takes over while an attempt is in flight", async () => {
+        vi.useFakeTimers();
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const attest = vi.fn(async (_nonce: string) => {
+            throw new Error("refused");
+        });
+        await proveOperatorConnection({ challenge: async () => ({ nonce: "n" }), attest });
+        await vi.advanceTimersByTimeAsync(5_100); // the first retry runs, and fails
+        expect(attest).toHaveBeenCalledTimes(2);
+        void reproveAfterRefusedInput(UNPROVEN); // a takeover with the same deps: a new try and a new loop
+        await vi.advanceTimersByTimeAsync(10 * 60_000);
+        // The takeover's try, then its own four retries: the old loop stopped instead of running beside it.
+        expect(attest).toHaveBeenCalledTimes(2 + 5);
+        warn.mockRestore();
+    });
+
+    it("gives a refused keystroke's re-proof the same eventual outcome, and nothing for another error or no host", async () => {
+        vi.useFakeTimers();
+        expect(reproveAfterRefusedInput("something else")).toBeNull();
+        expect(reproveAfterRefusedInput(UNPROVEN)).toBeNull();
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        let fail = 2;
+        const attest = vi.fn(async (_nonce: string) => {
+            if (fail-- > 0) throw new Error("not yet");
+        });
+        await proveOperatorConnection({ challenge: async () => ({ nonce: "n" }), attest });
+        const refused = reproveAfterRefusedInput(UNPROVEN);
+        expect(refused).not.toBeNull();
+        expect(reproveAfterRefusedInput(UNPROVEN)).toBe(refused);
+        await vi.advanceTimersByTimeAsync(10_000);
+        await expect(refused).resolves.toBe(true);
         warn.mockRestore();
     });
 

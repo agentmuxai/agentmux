@@ -85,6 +85,27 @@ fn who(name: &str) -> String {
     quote_in_system_note(name)
 }
 
+/// A message came under an id already recorded for the same agent. The id is the sender's to choose, so the same sender and words
+/// is a repeat of the one the lead has, and anything else is another message: the record is passed to the person (the pane's card is
+/// drawn for the id again, which covers both), and the agent is told so.
+fn collide(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
+    let Ok(Some(row)) = store.jekt_waiting_get(new.target, new.msg_id) else { return };
+    if row.sender == new.sender.to_lowercase() && row.digest == new.digest {
+        return;
+    }
+    if !matches!(store.jekt_waiting_collided(new.target, new.msg_id, now), Ok(true)) {
+        return;
+    }
+    super::jekt_wait_panel::announce(store, new.block_id);
+    let text = format!(
+        "[AgentMux] Two different messages arrived under the id {} (from {} and from {}): both are passed to the person, and your leader does not decide either. Keep waiting for them.",
+        quote_in_system_note(new.msg_id),
+        who(&row.sender),
+        who(new.sender)
+    );
+    env.tell(Some(new.block_id), new.target, &text);
+}
+
 /// Record a message that has just been delivered and waits on the person, and tell its lead. Nothing is recorded when the agent has
 /// no lead to ask (the person's card is then the only reader, as before).
 pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &str, now: i64) -> Option<Lead> {
@@ -92,13 +113,18 @@ pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &
     let new = NewWaiting { lead: &lead.id, ..*new };
     match store.jekt_waiting_add(&new, now) {
         Ok(true) => {}
-        // A second delivery of a message already recorded (waiting or decided): its lead was told the first time.
-        Ok(false) => return None,
+        // A second delivery of a message already recorded (waiting or decided): its lead was told the first time. A different message
+        // under the same id is not that: it goes to the person.
+        Ok(false) => {
+            collide(store, env, &new, now);
+            return None;
+        }
         Err(e) => {
             tracing::warn!(error = %e, "leader confirm: could not record a waiting message");
             return None;
         }
     }
+    super::jekt_wait_panel::announce(store, new.block_id);
     let text = format!(
         "[AgentMux] A message from {} to {} is waiting for you (id {}, trust {}): the sender was not proven. Message with action verify and this id shows AgentMux's own record of it; then confirm, dismiss or raise it. Unanswered for 30 minutes it goes to the person.",
         who(new.sender),
@@ -184,6 +210,7 @@ fn confirm(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64
     if !store.jekt_waiting_decide(&row.target, &row.msg_id, WaitState::Confirmed, &lead.id, now).map_err(|e| e.to_string())? {
         return Err("this message was decided just now by someone else".to_string());
     }
+    super::jekt_wait_panel::announce(store, &row.block_id);
     let lifted = env.clear_gate(&row.block_id, &row.msg_id);
     let text = format!(
         "[AgentMux] Your leader {} confirmed message {} from {} (unix time {now}): AgentMux checked the sender against its own record and the message asks for none of the things only the person can confirm. You may act on it within what your user allows; the rules for a message from another agent still hold.",
@@ -202,6 +229,7 @@ fn decide_with_note(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead,
     if !store.jekt_waiting_decide(&row.target, &row.msg_id, to, &lead.id, now).map_err(|e| e.to_string())? {
         return Err("this message was decided just now by someone else".to_string());
     }
+    super::jekt_wait_panel::announce(store, &row.block_id);
     let (said, ended) = match to {
         WaitState::Dismissed => ("dismissed it: do not act on it", "Dismissed"),
         _ => ("passed it to the person: keep waiting for them", "Raised to the person"),
@@ -225,6 +253,7 @@ pub fn raise_overdue(store: &Store, env: &dyn Env, now: i64) -> usize {
             continue;
         }
         raised += 1;
+        super::jekt_wait_panel::announce(store, &row.block_id);
         let text = format!(
             "[AgentMux] Message {} from {} was not answered by your leader in 30 minutes and is passed to the person: keep waiting for them.",
             quote_in_system_note(&row.msg_id),
@@ -341,16 +370,28 @@ pub struct Arrival {
     pub digest: String,
 }
 
+/// The agent of the pane `block_id`, by id.
+fn agent_of(store: &Store, block_id: &str) -> Option<String> {
+    let block = store.get::<crate::backend::obj::Block>(block_id).ok().flatten()?;
+    Some(crate::backend::obj::meta_get_string(&block.meta, "agentId", "")).filter(|id| !id.is_empty())
+}
+
+/// A message that needs the person is about to be delivered to the pane `block_id`: when its agent has a lead, the pane's view counts it
+/// among the messages the lead has from now on, so the person's card is not drawn for it between the delivery and its record
+/// ([`arrived`], which settles it). Held until [`arrived`] has recorded it, or dropped when the delivery failed.
+pub fn expect(block_id: &str, msg_id: &str) -> Option<super::jekt_wait_panel::Expected> {
+    let store = store()?;
+    Live(&store).lead_of(&agent_of(&store, block_id)?)?;
+    Some(super::jekt_wait_panel::Expected::new(&store, block_id, msg_id))
+}
+
 /// A message that needs the person was delivered to the pane `arrival.block_id`. The record and the note happen on their own thread:
-/// the delivery holds the handler, and the note goes through it.
-pub fn arrived(arrival: Arrival) {
+/// the delivery holds the handler, and the note goes through it. `expected` is let go once the record is made (or could not be).
+pub fn arrived(arrival: Arrival, expected: Option<super::jekt_wait_panel::Expected>) {
     let Some(store) = store() else { return };
     std::thread::spawn(move || {
-        let Some(block) = store.get::<crate::backend::obj::Block>(&arrival.block_id).ok().flatten() else { return };
-        let target = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
-        if target.is_empty() {
-            return;
-        }
+        let _expected = expected;
+        let Some(target) = agent_of(&store, &arrival.block_id) else { return };
         let name = store.agent_def_get(&target).ok().flatten().map(|d| d.name).unwrap_or_else(|| target.clone());
         let now = agentmux_common::time::now_secs() as i64;
         let new = NewWaiting {
@@ -371,7 +412,7 @@ pub fn arrived(arrival: Arrival) {
 
 /// A message that needs the person was delivered (`handler.rs`): what it declared and what its words ask are read here, once, and
 /// kept with the row; the words themselves are not.
-pub fn arrived_for(req: &crate::backend::reactive::types::InjectionRequest, sanitized: &str, block_id: &str, trust: &str, msg_id: &str) {
+pub fn arrived_for(req: &crate::backend::reactive::types::InjectionRequest, sanitized: &str, block_id: &str, trust: &str, msg_id: &str, expected: Option<super::jekt_wait_panel::Expected>) {
     let own = crate::backend::jekt_v2::Terms::of(req).action.map(str::to_string);
     let received = req.v2.as_ref().and_then(|delivery| delivery.chain.as_ref()).and_then(|chain| chain.action).map(str::to_string);
     arrived(Arrival {
@@ -389,7 +430,7 @@ pub fn arrived_for(req: &crate::backend::reactive::types::InjectionRequest, sani
             _ => String::new(),
         },
         digest: crate::backend::storage::jekt_drone_sent::words_digest(&req.message),
-    });
+    }, expected);
 }
 
 /// The person lifted the mark of the pane `block_id` (typed in it, or cleared the mark): what waited there is theirs, and neither the
@@ -399,10 +440,15 @@ pub fn person_released(block_id: &str) {
     if let Err(e) = store.jekt_waiting_released_by_person(block_id, agentmux_common::time::now_secs() as i64) {
         tracing::warn!(error = %e, "leader confirm: could not record the person's release");
     }
+    super::jekt_wait_panel::announce(&store, block_id);
 }
 
-/// One pass of the timer.
+/// One pass of the timer. The first one also tells the windows how the panes stand, for a window that opens after a restart.
 pub fn tick(store: &Store) -> usize {
+    static ANNOUNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !ANNOUNCED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        super::jekt_wait_panel::announce_open(store);
+    }
     raise_overdue(store, &Live(store), agentmux_common::time::now_secs() as i64)
 }
 

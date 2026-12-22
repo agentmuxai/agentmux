@@ -20,6 +20,11 @@
 //! hold or outbox sent it again after a restart, a relay copy's late twin), is dropped and answered as delivered, so the
 //! sender stops. These records live under the sender's name with a `~` before it, a space no signed message reads: a copy
 //! nobody could prove never decides what a proven message is.
+//!
+//! The record of a delivery that was proven also keeps what was said (a digest of the words). A later message under the same id
+//! with other words is not a copy of it: the id is the sender's to choose, so it is delivered as the message it is, and whoever reads
+//! messages by their id (the lead's record of a message that waits on the person) sees two messages under one id and passes both to
+//! the person, rather than the second being dropped as the first.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -51,6 +56,8 @@ pub(super) struct Claim {
     long: Option<Key>,
     /// A copy of this message was delivered here before: this one is dropped, not delivered.
     redelivery: bool,
+    /// Where a delivered copy is kept as a proven delivery (a signed network message), under the words it carried.
+    proven: Option<Key>,
 }
 
 #[derive(Default)]
@@ -70,6 +77,25 @@ impl Seen {
     /// The record of a delivery that lasts [`DELIVERED_MEMORY_SECS`]: the same message, under a name no signed message reads.
     fn long_key(key: &Key) -> Key {
         (format!("~{}", key.0), key.1.clone(), key.2.clone())
+    }
+
+    /// The record of a delivery whose sender proved who it was, for as long as a sender holds a message: a copy signed afresh after the
+    /// signature's window is that message. Apart from [`Self::long_key`], which an unproven delivery makes too: a copy nobody could prove
+    /// never decides what a proven message is. It names the words (`words`, their digest): the same id with other words is another message.
+    fn proven_key(key: &Key, words: &str) -> Key {
+        (format!("^{}", key.0), key.1.clone(), format!("{}^{words}", key.2))
+    }
+
+    /// The record a delivery made before the words were kept: it cannot say what was said, so it stays what it was (the id alone) until it ends.
+    fn proven_key_without_words(key: &Key) -> Key {
+        (format!("^{}", key.0), key.1.clone(), key.2.clone())
+    }
+
+    /// A proven delivery of this message, with these words, is on record: in this process's memory, or in the store.
+    fn proven_before(&self, key: &Key, words: &str, now: i64) -> bool {
+        [Self::proven_key(key, words), Self::proven_key_without_words(key)]
+            .iter()
+            .any(|k| self.entries.get(k).is_some_and(|e| e.taken && e.until > now) || self.delivered_before_restart(k, now))
     }
 
     /// Came over the network, where a sender's own hold or resend can bring a message again long after it was delivered.
@@ -128,7 +154,16 @@ impl Seen {
         if self.entries.get(&key).is_some_and(|e| e.until > now) || self.delivered_before_restart(&key, now) {
             Self::fail_verdicts(req);
             tracing::warn!(source = %key.0, target = %key.1, msgid = %key.2, "signed jekt already delivered here; counted as failed");
-            return Some(Claim { key, first: false, long: None, redelivery: false });
+            return Some(Claim { key, first: false, long: None, redelivery: false, proven: None });
+        }
+        // A sender that never heard how the first copy ended sends it again, signed afresh, for as long as it holds it: past the
+        // signature's window that copy is no replay of a signature, but it is still the message delivered here before.
+        let words = Self::networked(req).then(|| crate::backend::storage::jekt_drone_sent::words_digest(&req.message));
+        if let Some(words) = &words {
+            if self.proven_before(&key, words, now) {
+                tracing::info!(source = %key.0, target = %key.1, msgid = %key.2, "a signed copy of a message delivered here before: not delivered again");
+                return Some(Claim { key, first: false, long: None, redelivery: true, proven: None });
+            }
         }
         if self.entries.len() >= MAX_ENTRIES {
             self.entries.retain(|_, e| e.until > now);
@@ -140,7 +175,8 @@ impl Seen {
         }
         self.entries.insert(key.clone(), Entry { until: now + WINDOW_SECS, taken: false });
         let long = Self::networked(req).then(|| Self::long_key(&key));
-        Some(Claim { key, first: true, long, redelivery: false })
+        let proven = words.map(|words| Self::proven_key(&key, &words));
+        Some(Claim { key, first: true, long, redelivery: false, proven })
     }
 
     /// A network message no signature proves: nothing about it fails, but a copy of one delivered here before is dropped. Only a
@@ -154,10 +190,10 @@ impl Seen {
         let before = self.entries.get(&key).is_some_and(|e| e.taken && e.until > now) || self.delivered_before_restart(&key, now);
         if before {
             tracing::info!(source = %key.0, target = %key.1, msgid = %key.2, "a copy of a message delivered here before: not delivered again");
-            return Some(Claim { key, first: false, long: None, redelivery: true });
+            return Some(Claim { key, first: false, long: None, redelivery: true, proven: None });
         }
         if self.entries.get(&key).is_some_and(|e| e.until > now) {
-            return Some(Claim { key, first: false, long: None, redelivery: false });
+            return Some(Claim { key, first: false, long: None, redelivery: false, proven: None });
         }
         if self.entries.len() >= MAX_ENTRIES {
             self.entries.retain(|_, e| e.until > now);
@@ -166,7 +202,7 @@ impl Seen {
             }
         }
         self.entries.insert(key.clone(), Entry { until: now + WINDOW_SECS, taken: false });
-        Some(Claim { key, first: true, long: None, redelivery: false })
+        Some(Claim { key, first: true, long: None, redelivery: false, proven: None })
     }
 
     /// A copy of the message was delivered or held here: keep its entry, and its key in the store.
@@ -178,8 +214,16 @@ impl Seen {
         let Some(entry) = self.entries.get_mut(&claim.key) else { return };
         entry.taken = true;
         let until = if claim.key.0.starts_with('~') { now + DELIVERED_MEMORY_SECS } else { entry.until };
+        // A signed network message is also kept as a proven delivery, in this process's memory too, so a copy that comes after the
+        // signature's window is known as that message.
+        let proven = claim.proven.clone();
+        if let Some(proven) = &proven {
+            if self.entries.len() < MAX_ENTRIES {
+                self.entries.insert(proven.clone(), Entry { until: now + DELIVERED_MEMORY_SECS, taken: true });
+            }
+        }
         if let Some(store) = &self.store {
-            let kept = [Some((&claim.key, until)), claim.long.as_ref().map(|long| (long, now + DELIVERED_MEMORY_SECS))];
+            let kept = [Some((&claim.key, until)), claim.long.as_ref().map(|long| (long, now + DELIVERED_MEMORY_SECS)), proven.as_ref().map(|p| (p, now + DELIVERED_MEMORY_SECS))];
             for (key, until) in kept.into_iter().flatten() {
                 if let Err(e) = store.jekt_seen_record(&key.0, &key.1, &key.2, until, now) {
                     tracing::warn!(error = %e, "could not keep the delivered jekt in the store");

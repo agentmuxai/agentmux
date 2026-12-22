@@ -71,8 +71,10 @@ fn match_clean_line(provider_id: &str, line: &str) -> Option<AuthPatternMatch> {
     None
 }
 
+/// A harness whose sign-in links are read only by its own matchers, never by the universal fallback: Pi (other
+/// companies' sign-ins, most of which are not allowed in it) and Hermes (the Nous Portal only).
 fn is_api_key_provider(provider_id: &str) -> bool {
-    matches!(provider_id, "pi")
+    matches!(provider_id, "pi" | "hermes")
 }
 
 type LineMatcher = fn(&str) -> Option<AuthPatternMatch>;
@@ -89,9 +91,9 @@ fn patterns_for(provider_id: &str) -> &'static [LineMatcher] {
         // API-key providers don't OAuth — these patterns never match.
         // Listed here so the dispatch is exhaustive and adding a new
         // provider always lands a code edit in this table.
-        // Pi fronts other companies' sign-ins: Claude and ChatGPT print an OAuth link, GitHub Copilot (and ChatGPT
-        // without a browser) a link and a code on one line. Any other link it prints is still not read as OAuth
-        // (`is_api_key_provider`).
+        // Pi fronts other companies' sign-ins. Only ChatGPT's (OpenAI's host) is read: an OAuth link, or without a
+        // browser a link and a code on one line. Any other link it prints is not read as OAuth, and neither is
+        // another vendor's (`is_api_key_provider`, `PI_SIGN_IN_HOST`).
         "pi" => &[match_pi_device_code, match_pi_url],
         // `hermes auth add nous --no-browser`: the link (with the code in it) on one line, the code on the next.
         "hermes" => &[match_hermes_device_code, match_hermes_url],
@@ -192,26 +194,43 @@ fn match_copilot_device_code(line: &str) -> Option<AuthPatternMatch> {
     None
 }
 
-/// `pi auth login github-copilot` and `pi auth login openai-codex --no-browser` print
-/// "Open https://github.com/login/device and enter code: ABCD-1234" (ChatGPT's code is `ABCD-12345`).
+/// Whether `url` is on exactly the host `host` (no other host, no user-info trick such as `https://host@other/`).
+fn has_host(url: &str, host: &str) -> bool {
+    url.strip_prefix("https://")
+        .and_then(|rest| rest.split(['/', '?', '#']).next())
+        .is_some_and(|h| h.eq_ignore_ascii_case(host))
+}
+
+/// The only host whose sign-in link a Pi sign-in shows. A third-party harness gets a vendor's subscription sign-in
+/// only where that vendor allows it (OpenAI, for ChatGPT plan use in an open-source local app). Anthropic does not
+/// allow a Claude subscription in a harness other than Claude Code, and GitHub names OpenCode, not Pi, for Copilot:
+/// a link from any other host is not shown as a sign-in, whatever Pi prints.
+const PI_SIGN_IN_HOST: &str = "auth.openai.com";
+
+/// The only host whose link a Hermes sign-in shows: the Nous Portal, Hermes's own maker. Hermes can also sign in to
+/// other vendors' subscriptions (xAI's, for one) that those vendors do not name Hermes for; AgentMux shows none.
+const HERMES_SIGN_IN_HOST: &str = "portal.nousresearch.com";
+
+/// `pi auth login openai-codex --no-browser` prints
+/// "Open https://auth.openai.com/codex/device and enter code: ABCD-12345".
 fn match_pi_device_code(line: &str) -> Option<AuthPatternMatch> {
-    let verification_url = extract_first_https_url(line)?;
+    let verification_url = extract_first_https_url(line).filter(|u| has_host(u, PI_SIGN_IN_HOST))?;
     let (_, after) = line.split_once("enter code")?;
     let code = after.trim_start_matches(':').split_whitespace().next()?.trim_end_matches(['.', ',']);
     let shaped = (4..=32).contains(&code.len()) && code.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-');
     shaped.then(|| AuthPatternMatch::DeviceCode { code: code.to_string(), verification_url })
 }
 
-/// `pi auth login anthropic` and `openai-codex` print "Open this URL to sign in:" and the provider's OAuth link.
+/// `pi auth login openai-codex` prints "Open this URL to sign in:" and the provider's OAuth link.
 fn match_pi_url(line: &str) -> Option<AuthPatternMatch> {
     let url = extract_first_https_url(line)?;
-    url.contains("/oauth/authorize").then(|| AuthPatternMatch::OAuthUrl(url))
+    (has_host(&url, PI_SIGN_IN_HOST) && url.contains("/oauth/authorize")).then(|| AuthPatternMatch::OAuthUrl(url))
 }
 
 /// `hermes auth add nous --type oauth --no-browser` prints "  1. Open: https://portal.nousresearch.com/manage-subscription?user_code=ABCD-1234".
 fn match_hermes_url(line: &str) -> Option<AuthPatternMatch> {
     let url = extract_first_https_url(line)?;
-    url.contains("user_code=").then(|| AuthPatternMatch::OAuthUrl(url))
+    (has_host(&url, HERMES_SIGN_IN_HOST) && url.contains("user_code=")).then(|| AuthPatternMatch::OAuthUrl(url))
 }
 
 /// ...and on the next line "  2. If prompted, enter code: ABCD-1234". The link is the line before's, which the session pairs it with.
@@ -422,7 +441,7 @@ mod tests {
         // pi doesn't have an OAuth flow. Even if their output includes
         // an https URL during onboarding, we don't want to misinterpret
         // it as OAuth.
-        for provider in ["pi"] {
+        for provider in ["pi", "hermes"] {
             let m = match_line(provider, "Get your API key at https://example.com/keys");
             assert!(m.is_none(), "provider {provider} unexpectedly matched");
         }
@@ -430,14 +449,8 @@ mod tests {
 
     #[test]
     fn pi_sign_in_links_and_codes_are_matched() {
-        let claude = "  https://claude.ai/oauth/authorize?code=true&client_id=abc&response_type=code&state=xyz";
-        assert_eq!(match_line("pi", claude), Some(AuthPatternMatch::OAuthUrl(claude.trim().to_string())));
         let openai = "  https://auth.openai.com/oauth/authorize?response_type=code&client_id=abc&originator=pi";
         assert_eq!(match_line("pi", openai), Some(AuthPatternMatch::OAuthUrl(openai.trim().to_string())));
-        assert_eq!(
-            match_line("pi", "Open https://github.com/login/device and enter code: B3FC-8DA8"),
-            Some(AuthPatternMatch::DeviceCode { code: "B3FC-8DA8".to_string(), verification_url: "https://github.com/login/device".to_string() })
-        );
         assert_eq!(
             match_line("pi", "Open https://auth.openai.com/codex/device and enter code: ABCD-12345"),
             Some(AuthPatternMatch::DeviceCode { code: "ABCD-12345".to_string(), verification_url: "https://auth.openai.com/codex/device".to_string() })
@@ -446,6 +459,28 @@ mod tests {
         assert_eq!(match_line("pi", "Open this URL to sign in:"), None);
         assert_eq!(match_line("pi", "Waiting for authentication..."), None);
         assert_eq!(match_line("pi", "and enter code please"), None);
+    }
+
+    #[test]
+    fn pi_and_hermes_show_no_sign_in_link_of_a_vendor_that_does_not_allow_them() {
+        // A Claude subscription is for Claude Code only; GitHub names OpenCode, not Pi, for Copilot; xAI names
+        // OpenCode, not Pi or Hermes, for SuperGrok. Whatever the harness prints, none of these is shown.
+        let others = [
+            "  https://claude.ai/oauth/authorize?code=true&client_id=abc&response_type=code&state=xyz",
+            "  https://claude.com/cai/oauth/authorize?code=true&client_id=abc&state=xyz",
+            "  https://console.anthropic.com/oauth/authorize?response_type=code&state=xyz",
+            "  https://accounts.x.ai/oauth2/device?user_code=ABCD-1234",
+            "  https://auth.x.ai/oauth/authorize?response_type=code",
+            "Open https://github.com/login/device and enter code: B3FC-8DA8",
+            "  https://auth.openai.com.evil.example/oauth/authorize?state=x",
+            "  https://auth.openai.com@evil.example/oauth/authorize?state=x",
+        ];
+        for line in others {
+            assert_eq!(match_line("pi", line), None, "pi: {line}");
+        }
+        for line in ["  1. Open: https://accounts.x.ai/oauth2/device?user_code=ABCD-1234", "  1. Open: https://example.com/x?user_code=ABCD-1234"] {
+            assert_eq!(match_line("hermes", line), None, "hermes: {line}");
+        }
     }
 
     #[test]

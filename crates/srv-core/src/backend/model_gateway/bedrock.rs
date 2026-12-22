@@ -329,7 +329,7 @@ mod tests {
         assert_eq!(list["has_more"], false);
         assert_eq!(list["first_id"], "amazon.ergo-1.0");
         assert_eq!(list["data"][0], serde_json::json!({ "type": "model", "id": "amazon.ergo-1.0", "display_name": "Amazon Ergo", "created_at": "2026-01-01T00:00:00Z" }));
-        assert_eq!(list["data"].as_array().unwrap().len(), 6);
+        assert_eq!(list["data"].as_array().unwrap().len(), 8);
     }
 
     const MODEL: &str = "Claude Sonnet 5.5";

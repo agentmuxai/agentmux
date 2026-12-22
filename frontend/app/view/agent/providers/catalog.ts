@@ -119,7 +119,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         npmPackage: "@anthropic-ai/claude-code",
         // Keep in sync with crates/srv-core/src/backend/providers.rs `pinned_version`,
         // enforced by ./pin-consistency.test.ts.
-        pinnedVersion: "2.1.337",
+        pinnedVersion: "2.1.354",
         docsUrl: "https://docs.anthropic.com/claude-code",
         windowsInstallCommand: "irm https://claude.ai/install.ps1 | iex",
         unixInstallCommand: "curl -fsSL https://claude.ai/install.sh | bash",
@@ -177,8 +177,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // exactly what users saw — a row reading "Fable 5.1" above the text
         // "Claude Fable 5". Keep version numbers in `label` only.
         models: [
-            { value: "opus", label: "Opus 5.5", get description() { return t("providerCatalog.highestQuality"); }, aliases: ["claude-opus"] },
-            { value: "sonnet", label: "Sonnet 5.5", default: true, get description() { return t("providerCatalog.balanced"); }, aliases: ["claude-sonnet"] },
+            { value: "opus", label: "Opus 5.6", get description() { return t("providerCatalog.highestQuality"); }, aliases: ["claude-opus"] },
+            { value: "sonnet", label: "Sonnet 5.6", default: true, get description() { return t("providerCatalog.balanced"); }, aliases: ["claude-sonnet"] },
             { value: "haiku", label: "Haiku 5.5", get description() { return t("providerCatalog.fastest"); }, aliases: ["claude-haiku"] },
             // No confirmed generic "fable" alias (unlike opus/sonnet/haiku above) —
             // `claude --help` documents `--model` as taking "an alias for the latest
@@ -248,7 +248,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         authCheckCommand: ["auth", "status"],
         authLoginCommand: ["auth", "login"],
         npmPackage: "@google/gemini-cli",
-        pinnedVersion: "0.73.0",
+        pinnedVersion: "0.74.1",
         docsUrl: "https://ai.google.dev/gemini-cli",
         windowsInstallCommand: "npm install -g @google/gemini-cli",
         unixInstallCommand: "npm install -g @google/gemini-cli",
@@ -295,7 +295,7 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // The device flow finishes when the person confirms on the page: there is no code to paste back.
         pasteLoginCode: false,
         npmPackage: "@github/copilot",
-        pinnedVersion: "1.0.122",
+        pinnedVersion: "1.0.129",
         docsUrl: "https://docs.github.com/copilot/concepts/agents/about-copilot-cli",
         windowsInstallCommand: "npm install -g @github/copilot",
         unixInstallCommand: "npm install -g @github/copilot",
@@ -340,6 +340,8 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // OAuth providers and signs in through the app's panel, as the other harnesses do. `--no-browser` has Pi print
         // the link and wait, instead of opening a browser of its own beside the app's. Google is not here: Pi asks it
         // for an API key, not a sign-in. Any other provider is the Pi window's `/login` ("Sign in with terminal").
+        // Only a sign-in the vendor allows in a third-party harness is offered. Anthropic does not allow a Claude
+        // subscription in one (API key or a cloud provider only), and GitHub names OpenCode, not Pi, for Copilot.
         get loginChoices() {
             const choice = (id: string, label: string, more: Partial<LoginChoice> = {}): LoginChoice => ({
                 id,
@@ -350,9 +352,15 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
                 ...more,
             });
             return [
-                choice("anthropic", t("providerCatalog.piChoice.anthropic"), { apiKeyService: "anthropic" }),
-                choice("openai-codex", t("providerCatalog.piChoice.openaiCodex"), { apiKeyService: "openai" }),
-                choice("github-copilot", t("providerCatalog.piChoice.githubCopilot"), { enterFirst: true, signInOnlyVia: "GitHub" }),
+                choice("anthropic", t("providerCatalog.piChoice.anthropic"), {
+                    apiKeyService: "anthropic",
+                    keyOnly: true,
+                    note: t("providerCatalog.piChoice.anthropicNote"),
+                }),
+                choice("openai-codex", t("providerCatalog.piChoice.openaiCodex"), {
+                    apiKeyService: "openai",
+                    note: t("providerCatalog.piChoice.openaiCodexNote"),
+                }),
                 choice("openrouter", t("providerCatalog.piChoice.openrouter"), { apiKeyService: "openrouter", keyOnly: true }),
             ];
         },

@@ -15,12 +15,26 @@ import { DroneRunsSection } from "./drone-runs-section";
 import { MoreFields } from "./drone-more-fields";
 import { AgentPicker } from "./drone-agent-picker";
 import { nodeLabel, nodeSummary, readAgentRef, truncate, type AgentRefShape } from "./drone-node-summary";
-import { EDITOR_W, editorOverlayStyle } from "./drone-node-editor-placement";
+import { EDITOR_W, editorDocksAtBottom, editorOverlayStyle } from "./drone-node-editor-placement";
 import { clampZoom, fitView, setupAutoLayoutEffects } from "./drone-auto-layout-effects";
 
 export { nodeSummary };
 import type { DroneViewModel } from "./drone-model";
-import { bezierPath, displayPos, nodeCopyEntries, portFlowPos, portOffsetY, runCopyEntries, TILE_W } from "./drone-canvas-helpers";
+import {
+    bezierPath,
+    displayPos,
+    edgeDrawPoints,
+    loopEdgeLanes,
+    lowestTileBottom,
+    nodeCopyEntries,
+    polylinePathD,
+    portFlowPos,
+    portOffsetY,
+    runCopyEntries,
+    TILE_H,
+    TILE_W,
+} from "./drone-canvas-helpers";
+import { boxBeyondEdges, boxOf } from "./drone-fit";
 
 export { nodeCopyEntries, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-helpers";
 import { DroneChangedNotice } from "./drone-changed-notice";
@@ -539,6 +553,40 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
 
     setupAutoLayoutEffects(s);
 
+    // Whether the drawn graph continues past the canvas's top/bottom edges (a short
+    // canvas at the minimum zoom shows only some rows): the edge fades below say so
+    // instead of leaving tiles cut mid-tile at the edge.
+    const beyond = () => {
+        const size = m.canvasSizeAtom();
+        if (size.w <= 0 || size.h <= 0) return { top: false, bottom: false };
+        const box = boxOf(
+            m.draftAtom().graph.nodes.map((n) => displayPos(m, n)),
+            { width: TILE_W, height: TILE_H },
+        );
+        if (!box) return { top: false, bottom: false };
+        const edges = boxBeyondEdges(box, m.viewportAtom(), size);
+        // The selected node's editor lives inside the viewport's stacking context, so
+        // no fade z-index can stay below it: where the editor sits, it wins instead.
+        // Bottom: it docks across the canvas bottom in a narrow pane
+        // (editorDocksAtBottom). Top: beside the tile, clamped to the canvas top when
+        // the tile is cut above — the fade band is 1.75rem (28px) tall (drone-view.scss).
+        const selectedId = m.selectedAtom();
+        if (selectedId && (edges.bottom || edges.top)) {
+            const node = m.draftAtom().graph.nodes.find((n) => n.id === selectedId);
+            if (node) {
+                const vp = m.viewportAtom();
+                if (edges.bottom && editorDocksAtBottom(size.w, vp.zoom, TILE_W, EDITOR_W)) edges.bottom = false;
+                if (edges.top && vp.zoom > 0) {
+                    const pos = displayPos(m, node);
+                    const style = editorOverlayStyle({ node: pos, tileW: TILE_W, editorW: EDITOR_W, canvas: size, viewport: vp });
+                    const editorTop = (pos.y + parseFloat(style.top)) * vp.zoom + vp.y;
+                    if (editorTop < 28) edges.top = false;
+                }
+            }
+        }
+        return edges;
+    };
+
     return (
         <div class="drone-canvas-frame">
             <CanvasControls s={s} />
@@ -561,28 +609,66 @@ const Canvas = (p: { model: DroneViewModel }): JSX.Element => {
                         {t("drone.view.hint")}
                     </div>
                 </Show>
+                <Show when={beyond().top}>
+                    <div class="drone-canvas-fade drone-canvas-fade--top" />
+                </Show>
+                <Show when={beyond().bottom}>
+                    <div class="drone-canvas-fade drone-canvas-fade--bottom" />
+                </Show>
             </div>
         </div>
     );
 };
 
-const EdgesLayer = (p: { model: DroneViewModel; conn: Accessor<ConnDrag | null> }): JSX.Element => (
-    <svg class="drone-canvas-edges">
-        <For each={p.model.draftAtom().graph.edges}>{(edge) => <DroneEdge model={p.model} edge={edge} />}</For>
-        <Show when={p.conn()}>
-            {(c) => <path class="drone-edge-preview" d={bezierPath(c().x1, c().y1, c().x2, c().y2)} />}
-        </Show>
-    </svg>
-);
+const EdgesLayer = (p: { model: DroneViewModel; conn: Accessor<ConnDrag | null> }): JSX.Element => {
+    // Loop (back) edges by lane, from the graph's shape alone: loop classification
+    // needs no layout, so their arcs draw in Manual too, and before the first
+    // Auto layout lands.
+    const lanes = createMemo(() => loopEdgeLanes(p.model.draftAtom().graph));
+    // The lowest tile bottom as drawn: loop arcs channel below it. The shared
+    // helper (lowestTileBottom) keeps this the same value Fit frames.
+    const drawingBottomY = createMemo(() =>
+        lowestTileBottom(
+            p.model.draftAtom().graph.nodes.map((n) => displayPos(p.model, n)),
+            TILE_H,
+        ),
+    );
+    return (
+        <svg class="drone-canvas-edges">
+            <For each={p.model.draftAtom().graph.edges}>
+                {(edge) => <DroneEdge model={p.model} edge={edge} laneOf={(id) => lanes().get(id)} drawingBottomY={drawingBottomY} />}
+            </For>
+            <Show when={p.conn()}>
+                {(c) => <path class="drone-edge-preview" d={bezierPath(c().x1, c().y1, c().x2, c().y2)} />}
+            </Show>
+        </svg>
+    );
+};
 
-const DroneEdge = (p: { model: DroneViewModel; edge: FlowEdge }): JSX.Element => {
+const DroneEdge = (p: {
+    model: DroneViewModel;
+    edge: FlowEdge;
+    laneOf: (edgeId: string) => number | undefined;
+    drawingBottomY: Accessor<number>;
+}): JSX.Element => {
     const m = p.model;
     const edge = p.edge;
     const src = () => m.draftAtom().graph.nodes.find((n) => n.id === edge.source);
     const dst = () => m.draftAtom().graph.nodes.find((n) => n.id === edge.target);
     const d = () => {
-        const a = portFlowPos(src()!, "out", edge.sourceHandle ?? "out", displayPos(m, src()!));
-        const b = portFlowPos(dst()!, "in", edge.targetHandle ?? "in", displayPos(m, dst()!));
+        const s = src()!;
+        const t = dst()!;
+        const sp = displayPos(m, s);
+        const tp = displayPos(m, t);
+        // Settled Auto layouts draw through the engine's bends; while a glide runs
+        // (animated positions non-null) or in Manual, the wire follows the ports.
+        const lane = p.laneOf(edge.id);
+        const bends =
+            lane === undefined && m.layoutModeAtom() === "auto" && !m.animatedPositionsAtom() ? m.derivedBendsAtom()?.[edge.id] : undefined;
+        const drawn = edgeDrawPoints(edge, s, t, sp, tp, { bends, lane, drawingBottomY: p.drawingBottomY() });
+        if (drawn) return polylinePathD(drawn);
+        const a = portFlowPos(s, "out", edge.sourceHandle ?? "out", sp);
+        const b = portFlowPos(t, "in", edge.targetHandle ?? "in", tp);
         return bezierPath(a.x, a.y, b.x, b.y);
     };
     return (
@@ -1078,12 +1164,13 @@ const MessageFields = (p: { node: FlowNode; update: (patch: Record<string, unkno
     </>
 );
 
-/** The Task block's fields: the title, the text, who it is for, and the key that makes it one task per incident. */
+/** The Task block's fields: the title, the text, who it is for, the board it is filed on, and the key that makes it one task per incident. */
 const TaskFields = (p: { node: FlowNode; update: (patch: Record<string, unknown>) => void }): JSX.Element => (
     <>
         <NodeText node={p.node} update={p.update} label={t("drone.field.title")} key="title" description={t("drone.field.taskTitleHint")} />
         <NodeLongText node={p.node} update={p.update} label={t("drone.field.text")} key="body" description={t("drone.field.taskTextHint")} />
         <NodeAgent node={p.node} update={p.update} label={t("drone.field.for")} key="target" description={t("drone.field.forHint")} />
+        <NodeText node={p.node} update={p.update} label={t("drone.field.board")} key="board" description={t("drone.field.boardHint")} />
         <NodeText node={p.node} update={p.update} label={t("drone.field.key")} key="dedupe" description={t("drone.field.keyHint")} />
         <NodeText node={p.node} update={p.update} label={t("drone.node.noteTask")} key="note_task" description={t("drone.node.noteTaskHint")} />
         <NodeLongText node={p.node} update={p.update} label={t("drone.node.note")} key="note" description={t("drone.node.noteHint")} />

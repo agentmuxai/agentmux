@@ -356,6 +356,28 @@
     }
 }
 
+// Edge fades for a graph that continues past the canvas (a short canvas at the minimum
+// zoom cannot show every row): the tiles cut at the edge dissolve into the stage colour
+// instead of ending mid-tile. Below the editor overlay, above the tiles.
+.drone-canvas-fade {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 1.75rem;
+    pointer-events: none;
+    z-index: var(--z-over-content);
+
+    &--bottom {
+        bottom: 0;
+        background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--main-text-color) 2%, var(--main-bg-color)));
+    }
+
+    &--top {
+        top: 0;
+        background: linear-gradient(to top, transparent, color-mix(in srgb, var(--main-text-color) 2%, var(--main-bg-color)));
+    }
+}
+
 .drone-canvas-hint {
     position: absolute;
     top: 50%;
@@ -1239,6 +1261,23 @@ div.drone-trigger-tile {
     padding: var(--space-3);
     border: 1px dashed var(--border-color);
     font-size: var(--text-sm);
+}
+
+// No drones yet: the picture beside the explanation, wrapping under it when the pane is narrow.
+.drone-landing-empty {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-3);
+
+    .art-picture {
+        flex: 0 0 auto;
+        width: 140px;
+    }
+
+    .drone-landing-explain {
+        flex: 1 1 240px;
+    }
 }
 
 .drone-landing-dev-toggle {

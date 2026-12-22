@@ -29,6 +29,7 @@ const MAX_TOKEN_CHARS: usize = 4096;
 pub struct AwayGrant {
     pairing_id: String,
     jti: String,
+    jkt: String,
     issued_ms: i64,
     expires_ms: i64,
 }
@@ -43,6 +44,11 @@ impl AwayGrant {
         &self.jti
     }
 
+    /// The thumbprint of the browser key the grant is bound to.
+    pub fn jkt(&self) -> &str {
+        &self.jkt
+    }
+
     /// When the cloud issued the grant (unix ms, whole seconds).
     pub fn issued_at_ms(&self) -> i64 {
         self.issued_ms
@@ -55,7 +61,12 @@ impl AwayGrant {
 
     #[cfg(test)]
     pub(crate) fn for_test(pairing_id: &str, jti: &str, issued_ms: i64, expires_ms: i64) -> Self {
-        Self { pairing_id: pairing_id.to_string(), jti: jti.to_string(), issued_ms, expires_ms }
+        Self::for_test_jkt(pairing_id, jti, issued_ms, expires_ms, "test-thumbprint")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_jkt(pairing_id: &str, jti: &str, issued_ms: i64, expires_ms: i64, jkt: &str) -> Self {
+        Self { pairing_id: pairing_id.to_string(), jti: jti.to_string(), jkt: jkt.to_string(), issued_ms, expires_ms }
     }
 }
 
@@ -183,7 +194,7 @@ pub fn verify_grant(token: &str, expect: &GrantExpect) -> Result<AwayGrant, Gran
     }
 
     let jkt = non_empty(claims.get("cnf").and_then(|c| c.get("jkt")));
-    let (Some(sub), Some(computer), Some(pairing), Some(jti), Some(_jkt)) = (
+    let (Some(sub), Some(computer), Some(pairing), Some(jti), Some(jkt)) = (
         non_empty(claims.get("sub")),
         non_empty(claims.get("computerId")),
         non_empty(claims.get("pairingId")),
@@ -202,7 +213,7 @@ pub fn verify_grant(token: &str, expect: &GrantExpect) -> Result<AwayGrant, Gran
     if computer != expect.computer_id {
         return Err(GrantRefused::Computer);
     }
-    Ok(AwayGrant { pairing_id: pairing.to_string(), jti: jti.to_string(), issued_ms: iat * 1000, expires_ms: exp * 1000 })
+    Ok(AwayGrant { pairing_id: pairing.to_string(), jti: jti.to_string(), jkt: jkt.to_string(), issued_ms: iat * 1000, expires_ms: exp * 1000 })
 }
 
 #[cfg(test)]
@@ -263,6 +274,7 @@ pub(crate) mod tests {
         let g = verify_grant(&k.token(claims()), &expect(&point)).unwrap();
         assert_eq!(g.pairing_id(), "pairing-one");
         assert_eq!(g.issued_at_ms(), NOW_MS / 1000 * 1000);
+        assert_eq!(g.jkt(), "thumb");
         assert_eq!(g.expires_at_ms(), (NOW_MS / 1000 + 120) * 1000);
     }
 

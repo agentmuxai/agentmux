@@ -100,34 +100,3 @@ export function toolNotes(row: ToolFacts, drift: DriftResult): ToolNote[] {
     }
     return notes;
 }
-
-interface WidgetFacts {
-    cliLoading: boolean;
-    cliFound: boolean;
-    healthLoading: boolean;
-    running: boolean;
-    installKind: "pip" | "npm" | "manual";
-}
-
-/** The card's dot and subtitle for an external widget. */
-export function widgetStatus(w: WidgetFacts, port: number): { tone: StatusTone; label: string; subtitle: string } {
-    if (w.running) {
-        return { tone: "ok", label: t("swarm.bucket.running"), subtitle: t("toolchainStatus.runningOnPort", { port: String(port) }) };
-    }
-    if (w.cliLoading || w.healthLoading) {
-        return { tone: "busy", label: t("memory.dreams.state.checking"), subtitle: t("toolchain.prune.checking") };
-    }
-    if (w.cliFound) {
-        const stopped = t("toolchainStatus.installedNotRunning");
-        return { tone: "idle", label: stopped, subtitle: stopped };
-    }
-    const text = t(w.installKind === "manual" ? "toolchainStatus.notDetected" : "toolchainStatus.notInstalled");
-    return { tone: "idle", label: text, subtitle: text };
-}
-
-/** A port as typed; null when it is not a whole number from 1 to 65535. */
-export function parsePort(raw: string): number | null {
-    if (!/^\d{1,5}$/.test(raw.trim())) return null;
-    const n = parseInt(raw, 10);
-    return n >= 1 && n <= 65535 ? n : null;
-}

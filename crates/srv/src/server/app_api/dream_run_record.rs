@@ -100,6 +100,22 @@ pub(crate) fn harness_runner(settings: &HashMap<String, Value>, role: &'static s
     }
 }
 
+/// An assistant runner of a group: an outside assistant the person connected, which is Claude (the only vendor that takes passes).
+pub(crate) fn assistant_runner(settings: &HashMap<String, Value>, role: &'static str, id: &str, model: &str) -> Runner {
+    Runner {
+        role,
+        runner_id: id.to_string(),
+        kind: kind::ASSISTANT,
+        harness: "",
+        route: String::new(),
+        model: model.to_string(),
+        maker: super::dream_walk::harness_maker("claude").to_string(),
+        credential_kind: credential::ACCOUNT,
+        vault_label: String::new(),
+        privacy_level: privacy_of(settings, Subject::Provider("claude")).as_str(),
+    }
+}
+
 /// Keep the row of one attempt. A store failure is logged: the record never stops a pass.
 pub(crate) fn record(store: &Store, dream_id: &str, attempt: u32, runner: &Runner, started_ms: i64, ended_ms: i64, result: &Result<ModelAnswer, CallFailed>) {
     let (state, reason, used) = match result {
@@ -117,6 +133,7 @@ pub(crate) fn record(store: &Store, dream_id: &str, attempt: u32, runner: &Runne
         harness: runner.harness.to_string(),
         route: runner.route.clone(),
         model: used.map(|a| a.model.clone()).filter(|m| !m.is_empty()).unwrap_or_else(|| runner.model.clone()),
+        asked_model: runner.model.clone(),
         maker: runner.maker.clone(),
         credential_kind: runner.credential_kind.to_string(),
         account_stable_id: used.map(|a| a.account_id.clone()).unwrap_or_default(),

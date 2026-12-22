@@ -7,9 +7,9 @@
 
 import { createEffect, untrack } from "solid-js";
 
-import { displayPos, TILE_H, TILE_W } from "./drone-canvas-helpers";
-import { boxOf, boxOutsideView, fitViewFor } from "./drone-fit";
-import { columnsFor, columnsWithHysteresis, wrapWidthWithinColumns, type LayoutPoint } from "./drone-layout";
+import { displayPos, edgeDrawPoints, loopEdgeLanes, lowestTileBottom, TILE_H, TILE_W } from "./drone-canvas-helpers";
+import { boxOf, boxOutsideView, fitViewFor, pointsBox, unionBox } from "./drone-fit";
+import { columnsFor, columnsForCanvas, columnsWithHysteresis, wrapWidthWithinColumns, type LayoutPoint } from "./drone-layout";
 import type { DroneLayoutMode, DroneViewModel } from "./drone-model";
 
 export const ZMIN = 0.2,
@@ -22,9 +22,39 @@ export interface CanvasFitState {
     el: HTMLDivElement;
 }
 
-/** The box the drawn tiles cover: in Auto the derived positions, in Manual the stored ones. */
+/**
+ * The box the drawn graph covers: in Auto the derived positions, in Manual the stored
+ * ones, plus the extents of the edges as drawn — a settled Auto layout's bends run in
+ * the gutter between rows past the tiles, and a loop edge's arc drops below its tiles,
+ * so framing the tiles alone would leave those wires clipped at the canvas edge.
+ * Bend extents count only once settled (mid-glide the wires follow the moving tiles).
+ */
 function drawnBox(s: CanvasFitState) {
-    return boxOf(s.m.draftAtom().graph.nodes.map((n) => displayPos(s.m, n)), { width: TILE_W, height: TILE_H });
+    const m = s.m;
+    const graph = m.draftAtom().graph;
+    const drawnPos = new Map(graph.nodes.map((n) => [n.id, displayPos(m, n)] as const));
+    let box = boxOf([...drawnPos.values()], { width: TILE_W, height: TILE_H });
+    const settled = untrack(() => m.layoutModeAtom() === "auto" && !m.animatedPositionsAtom());
+    const bends = settled ? untrack(() => m.derivedBendsAtom()) : null;
+    const lanes = loopEdgeLanes(graph);
+    if (box && (bends || lanes.size > 0)) {
+        const byId = new Map(graph.nodes.map((n) => [n.id, n] as const));
+        const drawingBottomY = lowestTileBottom([...drawnPos.values()], TILE_H);
+        const points: LayoutPoint[] = [];
+        for (const e of graph.edges) {
+            const src = byId.get(e.source);
+            const dst = byId.get(e.target);
+            if (!src || !dst) continue;
+            const drawn = edgeDrawPoints(e, src, dst, drawnPos.get(src.id)!, drawnPos.get(dst.id)!, {
+                bends: bends?.[e.id],
+                lane: lanes.get(e.id),
+                drawingBottomY,
+            });
+            if (drawn) points.push(...drawn);
+        }
+        box = unionBox(box, pointsBox(points));
+    }
+    return box;
 }
 
 export function fitView(s: CanvasFitState): void {
@@ -125,9 +155,26 @@ function askForLayout(s: CanvasFitState, w: AutoLayoutWiring): void {
     const structureChanged = structureKey !== w.prevStructureKey || w.prevMode !== "auto";
     // Hysteresis holds the count across a threshold the width only just crossed; a new
     // structure takes the count the width plainly gives.
-    const cols =
+    const widthCols =
         w.appliedCols === 0 || structureChanged ? columnsFor(wrapWidth, TILE_W) : columnsWithHysteresis(wrapWidth, w.appliedCols, TILE_W);
-    w.appliedCols = cols;
+    w.appliedCols = widthCols;
+    // A short canvas (its floor, reached whenever the wrapped trigger strip eats the pane
+    // height) cannot show a tall one-column drawing even at the minimum zoom: raise the
+    // count while the drawing is too tall, width permitting. The raised count is not
+    // stored in appliedCols — hysteresis stays about width thresholds, and the height
+    // raise follows the canvas height each ask.
+    const cols =
+        size.h > 0
+            ? columnsForCanvas({
+                  nodeCount: graph.nodes.length,
+                  widthCols,
+                  canvasWidth: size.w,
+                  canvasHeight: size.h,
+                  tileWidth: TILE_W,
+                  tileHeight: TILE_H,
+                  minZoom: ZMIN,
+              })
+            : widthCols;
     const key = `${mode}|${cols}|${structureKey}`;
     if (key === w.lastLayoutKey) return;
     w.lastLayoutKey = key;

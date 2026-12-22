@@ -824,6 +824,8 @@ declare global {
          *  merge to clean up the dragged window after its tab is moved
          *  into the destination workspace. */
         closeWindowByLabel: (label: string) => Promise<void>;
+        /** Hide a floating window now, before its close tears it down (a floater whose last pane the person closed). */
+        hideFloater: (label: string) => Promise<void>;
         /** Cross-window tab remount (SPEC_CROSS_WINDOW_TAB_REMOUNT §4.1):
          *  arm the global mouse hook for an ordinary in-strip tab drag.
          *  On release over another AgentMux window, that window receives

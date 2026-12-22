@@ -3,4 +3,13 @@
 /**
  * One browser paired with this computer in `away.pairings`.
  */
-export type AwayPairingInfo = { pairing_id: string, created_ms: number, revoked: boolean, };
+export type AwayPairingInfo = { pairing_id: string, created_ms: number, revoked: boolean, 
+/**
+ * The check code this computer works out for the pairing (24 digits in six groups): the person compares it with the one the
+ * browser shows. Absent while the cloud has no browser key for the pairing.
+ */
+check_code: string | null, 
+/**
+ * The person has compared the codes and confirmed: the browser can be let in.
+ */
+confirmed: boolean, };

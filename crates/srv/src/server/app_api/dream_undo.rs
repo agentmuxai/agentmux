@@ -21,7 +21,7 @@ use super::dream_offers;
 use super::dream_target::{target_of, Target};
 use super::AppState;
 use crate::backend::memory::dream_apply::{plan_apply, plan_restore, plan_revert, Plan};
-use crate::backend::storage::dreams::{state as dstate, DreamOp};
+use crate::backend::storage::dreams::{state as dstate, trigger, DreamOp};
 
 fn find(ops: &[DreamOp], op_id: &str, label: &str) -> Result<DreamOp, String> {
     ops.iter().find(|o| o.id == op_id).cloned().ok_or_else(|| format!("{label}: the dream has no operation {op_id}"))
@@ -32,7 +32,12 @@ fn find(ops: &[DreamOp], op_id: &str, label: &str) -> Result<DreamOp, String> {
 pub(crate) fn dream_undo_op_impl(state: &AppState, dream_id: &str, op_id: &str, restore: bool, by: &str, now_ms: i64) -> Result<Ran, String> {
     let lock = decision_lock(dream_id);
     let _one = guard(&lock);
-    undo_op_locked(state, dream_id, op_id, restore, by, now_ms)
+    let ran = undo_op_locked(state, dream_id, op_id, restore, by, now_ms)?;
+    // A person undoing one operation of a pass tells the same of its proposer as reverting the whole pass (a restore does not).
+    if !restore && by == trigger::PERSON && matches!(ran, Ran::Done { .. }) {
+        super::dream_trust_wire::record_revert(state, dream_id, now_ms);
+    }
+    Ok(ran)
 }
 
 /// The files an undo (or a restore) of one operation would find edited since, without changing anything: none when it would run,

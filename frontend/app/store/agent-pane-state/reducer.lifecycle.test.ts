@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { update } from "./reducer";
-import { isWorking } from "./types";
+import { isWorking, LIVENESS_RECOVERY_MS } from "./types";
 import { streaming, mk, ready } from "./reducer-test-fixtures";
 
 describe("agent-pane-state reducer", () => {
@@ -149,6 +149,39 @@ describe("agent-pane-state reducer", () => {
             const r = update(s, { type: "ReconcileTurnActive", at: 200, active: false });
             expect(r.state).toBe(s);
             expect(r.events).toEqual([]);
+        });
+
+        describe("a long silent think (the backend still reports the turn active)", () => {
+            const SILENT_MS = 600_000;
+
+            it("keeps a Streaming turn working past the liveness bound while the backend keeps reporting it active", () => {
+                let s = streaming(100);
+                // No stream events at all, only the backend's report every 20 s, for ten minutes.
+                for (let at = 20_100; at <= SILENT_MS; at += 20_000) {
+                    s = update(s, { type: "ReconcileTurnActive", at, active: true }).state;
+                    s = update(s, { type: "StreamWatchdogTick", nowMs: at + 1_000 }).state;
+                    expect(s.turnPhase.kind).toBe("Streaming");
+                }
+                expect(isWorking(s)).toBe(true);
+            });
+
+            it("still recovers a hung turn once the reports stop too", () => {
+                let s = streaming(100);
+                s = update(s, { type: "ReconcileTurnActive", at: 20_100, active: true }).state;
+                const r = update(s, { type: "StreamWatchdogTick", nowMs: 20_100 + LIVENESS_RECOVERY_MS + 1 });
+                expect(r.state.turnPhase.kind).toBe("Idle");
+                expect(r.events[0]).toMatchObject({ type: "working-recovered" });
+            });
+
+            it("does not subscribe a pane that has no stream, and leaves a rate-limit wait to its own bound", () => {
+                const start = mk();
+                expect(update(start, { type: "ReconcileTurnActive", at: 100, active: true }).state.lastEventMs).toBe(null);
+                const limited = update(streaming(100), { type: "ProviderWaiting", reason: "rate_limited", retryAfterMs: 1000, at: 200 } as never).state;
+                if (limited.turnPhase.kind === "Streaming" && limited.turnPhase.waitingReason === "rate_limited") {
+                    const r = update(limited, { type: "ReconcileTurnActive", at: 60_000, active: true });
+                    expect(r.state.lastEventMs).toBe(limited.lastEventMs);
+                }
+            });
         });
 
         it("active: true still promotes from Idle after a prior demote (round-trip)", () => {
