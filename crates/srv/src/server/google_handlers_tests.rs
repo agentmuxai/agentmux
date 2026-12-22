@@ -370,9 +370,29 @@ fn a_send_question_offers_no_always_and_another_says_always_leaves_sending_out()
     let asked = |action: &str| gmail_notice(action, &def, "blk".into(), "title".into(), "the draft".into());
     let send = asked("send_draft");
     assert!(send.agent_id.is_empty() && send.always_label.is_empty(), "no standing grant answers it, and none is offered");
-    assert!(send.body.starts_with("Sending mail is asked every time.") && send.body.ends_with("the draft"), "{}", send.body);
+    assert!(send.body.starts_with("Sending mail is asked every time,") && send.body.ends_with("the draft"), "{}", send.body);
     let trash = asked("trash_thread");
     assert_eq!(trash.agent_id, "def-1");
     assert_eq!(trash.always_label, "Always allow Naki to do this");
     assert!(trash.body.contains("does not cover sending mail"), "{}", trash.body);
+}
+
+#[tokio::test]
+async fn a_send_goes_only_on_a_click() {
+    use crate::sagas::agent_notice::{announce_for, Go, Outcome};
+    let state = crate::server::tests::test_state();
+    let def = crate::backend::storage::agents::test_agent_def("def-1", "Naki", "claude", "host", 1, "");
+    let question = || gmail_notice("send_draft", &def, "blk".into(), "title".into(), "the draft".into());
+    let short = std::time::Duration::from_millis(50);
+    // No window to ask in: refused, with the reason.
+    let outcome = announce_for(&state, question(), || true, short).await;
+    assert!(matches!(send_answer(outcome), Err(why) if why.contains("no AgentMux window")));
+    // A window, and nobody answers before the countdown ends.
+    *state.host_ipc.lock().await = Some(crate::server::state::HostIpc { port: 1, token: HOST_TOKEN.into() });
+    let outcome = announce_for(&state, question(), || true, short).await;
+    assert!(matches!(send_answer(outcome), Ok(Answer::Unanswered)));
+    // Only the click says yes.
+    assert!(matches!(send_answer(Outcome::Go(Go::Now)), Ok(Answer::Yes)));
+    assert!(matches!(send_answer(Outcome::Stopped), Ok(Answer::No)));
+    assert!(matches!(send_answer(Outcome::Gone), Ok(Answer::Unanswered)));
 }

@@ -198,9 +198,9 @@ pub(crate) async fn handle_google_gmail(
     }
 }
 
-/// Tells the person in the agent's own pane that it is about to act, with a countdown that goes ahead
-/// on its own (`agent_notice`): they can stop it, hurry it, or (not for sending mail) say "Always" for this agent.
-/// With no pane for the agent there is nowhere to tell them and nothing is done.
+/// Tells the person in the agent's own pane that it is about to act (`agent_notice`). Trashing goes ahead when the
+/// countdown ends unless they stop it, and they can say "Always" for this agent. Sending mail waits for their click
+/// ([`send_answer`]). With no pane for the agent there is nowhere to tell them and nothing is done.
 struct HostApprover<'a> {
     state: &'a AppState,
     /// The Gmail write being asked about.
@@ -215,7 +215,11 @@ impl Approver for HostApprover<'_> {
             .block
             .oid;
         let notice = gmail_notice(self.action, def, block.clone(), title, message);
+        let sending = notice.kind == agent_notice::Kind::GoogleSend;
         let outcome = agent_notice::announce(self.state, notice, || super::app_api::agent_spawn::requester_here(self.state, &block)).await;
+        if sending {
+            return send_answer(outcome);
+        }
         Ok(match outcome {
             Outcome::Go(_) => Answer::Yes,
             Outcome::Stopped => Answer::No,
@@ -224,20 +228,34 @@ impl Approver for HostApprover<'_> {
     }
 }
 
+/// Whether a send goes: only on the person's click. A countdown that ends unanswered is a no, and with no window to
+/// ask in it is refused with the reason.
+fn send_answer(outcome: crate::sagas::agent_notice::Outcome) -> Result<Answer, String> {
+    use crate::sagas::agent_notice::{Go, Outcome};
+    match outcome {
+        Outcome::Go(Go::Now) => Ok(Answer::Yes),
+        Outcome::Go(Go::Headless) => Err("no AgentMux window is open to ask the person in, so sending was not done".to_string()),
+        Outcome::Stopped => Ok(Answer::No),
+        _ => Ok(Answer::Unanswered),
+    }
+}
+
 /// The question as the pane shows it. Sending mail is asked every time, as the Google connector spec says: it names no
 /// agent an "Always" could belong to, so none is offered and an earlier one doesn't answer it. Every other question's
 /// "Always" leaves sending out, and says so.
 fn gmail_notice(action: &str, def: &AgentDefinition, block_id: String, title: String, message: String) -> crate::sagas::agent_notice::Notice {
-    let (agent_id, always_label, terms) = match action {
-        "send_draft" => (String::new(), String::new(), "Sending mail is asked every time."),
+    use crate::sagas::agent_notice::Kind;
+    let (kind, agent_id, always_label, terms) = match action {
+        "send_draft" => (Kind::GoogleSend, String::new(), String::new(), "Sending mail is asked every time, and waits for your answer."),
         _ => (
+            Kind::Google,
             def.id.clone(),
             format!("Always allow {} to do this", super::app_api::connections::one_line(&def.name, 40)),
             "\"Always\" does not cover sending mail, which is asked every time.",
         ),
     };
     crate::sagas::agent_notice::Notice {
-        kind: crate::sagas::agent_notice::Kind::Google,
+        kind,
         block_id,
         agent_id,
         agent: def.name.clone(),

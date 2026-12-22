@@ -3,7 +3,8 @@
 
 /**
  * An agent starting an agent, told to the person in the agent's own pane
- * (docs/specs/SPEC_AGENT_SPAWN_NOTICE_IN_THE_PANE_2026_11_08.md §2). Nothing waits for a click:
+ * (docs/specs/SPEC_AGENT_SPAWN_NOTICE_IN_THE_PANE_2026_11_08.md §2). Nothing waits for a click, except a Move in step
+ * and sending mail:
  * - `AgentNoticeCard`: the first start, with a countdown that goes ahead on its own. Stop it,
  *   Start now, and Always allow this agent (which belongs to the agent that was shown).
  * - `AgentNoticeLine`: a start that needs no answer (the person's own turn, the "Agents may start
@@ -75,11 +76,11 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
             <PromptHeader class={promptClassOf("agent.start")} />
             <h3 class="agent-notice-title" data-testid="agent-notice-headline">{n.headline}</h3>
             <p class="agent-notice-deadline" role="timer">
-                {/* A start says Start, anything that goes ahead on its own says Goes ahead; Move in waits
-                    for the person and refuses on silence, so it says so. */}
+                {/* A start says Start, anything that goes ahead on its own says Goes ahead; Move in and sending mail
+                    wait for the person and refuse on silence, so they say so. */}
                 {n.kind === "spawn" ? (
                     <Rich k="agentNotice.startsIn" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
-                ) : n.kind === "move_in" ? (
+                ) : n.kind === "move_in" || n.kind === "google_send" ? (
                     <Rich k="agentNotice.answerWithin" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
                 ) : (
                     <Rich k="agentNotice.goesAheadIn" params={{ time: mmss(Math.ceil(left() / 1000)) }} />

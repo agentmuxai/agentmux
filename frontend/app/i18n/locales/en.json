@@ -1157,7 +1157,7 @@
     "agentBodyMenu.containerLimits": "Container limits…",
     "agentBodyMenu.personalMemory": "Personal memory",
     "agentBodyMenu.startsWithoutAsking": "Starts agents without asking",
-    "agentBodyMenu.googleWithoutAsking": "Uses Google without asking",
+    "agentBodyMenu.googleWithoutAsking": "Uses Google without asking, except to send mail",
     "agentJump.previous": "Jump to your last message",
     "agentJump.previousTip": "Jump to your last message ({{key}})",
     "agentJump.noEarlier": "No earlier message",
