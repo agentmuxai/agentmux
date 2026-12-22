@@ -18,6 +18,7 @@ import { t } from "@/app/i18n/i18n";
 import { For } from "solid-js/web";
 import { eventBelongsToPaneOf } from "@/util/focusutil";
 import { consumeKey } from "./consume-key";
+import { isComposingKey } from "./use-panel-keys";
 import type { SlashChoice, SlashPickerSpec } from "../commands/types";
 import { isModifiedArrow } from "./arrow-keys";
 
@@ -52,7 +53,7 @@ export function SlashCommandPicker(props: SlashCommandPickerProps): JSX.Element 
         // Keys typed in ANOTHER pane are not for this picker — without this,
         // an open picker here swallowed arrows/letters/Enter from a composer
         // in the pane next to it.
-        if (!eventBelongsToPaneOf(e, containerRef) || isModifiedArrow(e)) return;
+        if (!eventBelongsToPaneOf(e, containerRef) || isModifiedArrow(e) || isComposingKey(e)) return;
         if (e.key === "ArrowDown") {
             consumeKey(e);
             move(1);

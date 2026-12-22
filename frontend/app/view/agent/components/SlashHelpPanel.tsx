@@ -20,6 +20,7 @@ import { For } from "solid-js/web";
 import { CloseButton } from "@/app/element/ui";
 import { eventBelongsToPaneOf } from "@/util/focusutil";
 import { consumeKey } from "./consume-key";
+import { isComposingKey } from "./use-panel-keys";
 import type { SlashCommand, SlashCommandCategory } from "../commands/types";
 
 interface SlashHelpPanelProps {
@@ -85,7 +86,7 @@ export function SlashHelpPanel(props: SlashHelpPanelProps): JSX.Element {
     let rootRef: HTMLDivElement | undefined;
     const handleKeyDown = (e: KeyboardEvent): void => {
         // Escape in another pane must not close this pane's help.
-        if (!eventBelongsToPaneOf(e, rootRef)) return;
+        if (!eventBelongsToPaneOf(e, rootRef) || isComposingKey(e)) return;
         if (e.key === "Escape") {
             consumeKey(e);
             props.onClose();
