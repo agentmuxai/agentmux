@@ -249,7 +249,7 @@ export function BoardArea(props: Part): JSX.Element {
     return (
         <Show
             when={s.board()}
-            fallback={<p class="warden-manager-dim">{s.model.error() ? "" : t("kanbanBoard.loading")}</p>}
+            fallback={<p class="warden-manager-dim">{s.model.loadError() ? "" : t("kanbanBoard.loading")}</p>}
         >
             <Show when={s.lanes()} fallback={<SectionBoard s={s} tasks={s.tasks()} untracked={s.untracked()} sectionBar />}>
                 <LanesView s={s} />

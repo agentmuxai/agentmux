@@ -53,20 +53,28 @@ export class KanbanModel {
     readonly everything: Accessor<KanbanBoard | null>;
     /** The selected board's tasks, with every board's info and the agents. */
     readonly board: Accessor<KanbanBoard | null>;
+    /** Why the last move or action was refused, or its detail failed to open: kept until the person dismisses
+     *  it or the next action succeeds, so a poll or change-triggered read doesn't wipe the reason away. */
     readonly error: Accessor<string | null>;
+    /** Why the board could not be read: cleared by the next successful read. */
+    readonly loadError: Accessor<string | null>;
     private readonly setBoard: (b: KanbanBoard | null) => void;
     private readonly setError: (e: string | null) => void;
+    private readonly setLoadError: (e: string | null) => void;
     private unfollow: (() => void) | null = null;
 
     /** `selected` is the board the pane shows, by slug (none: the default board). */
     constructor(selected: Accessor<string | null | undefined> = () => null) {
         const [everything, setBoard] = createSignal<KanbanBoard | null>(null);
         const [error, setError] = createSignal<string | null>(null);
+        const [loadError, setLoadError] = createSignal<string | null>(null);
         this.everything = everything;
         this.board = createMemo(() => viewOfBoard(everything(), selected()));
         this.error = error;
+        this.loadError = loadError;
         this.setBoard = setBoard;
         this.setError = setError;
+        this.setLoadError = setLoadError;
     }
 
     /** Follow the queue while the section is shown; stop when it isn't. */
@@ -76,9 +84,9 @@ export class KanbanModel {
             this.unfollow = followBoard({
                 onBoard: (board) => {
                     this.setBoard(keepUnchanged(this.everything(), board));
-                    this.setError(null);
+                    this.setLoadError(null);
                 },
-                onError: (e) => this.setError(`Couldn't load the Kanban: ${String((e as Error)?.message ?? e)}`),
+                onError: (e) => this.setLoadError(`Couldn't load the Kanban: ${String((e as Error)?.message ?? e)}`),
                 pollMs: POLL_MS,
             });
         } else if (!visible && this.unfollow) {
@@ -129,6 +137,7 @@ export class KanbanModel {
 
     dismissError(): void {
         this.setError(null);
+        this.setLoadError(null);
     }
 
     dispose(): void {

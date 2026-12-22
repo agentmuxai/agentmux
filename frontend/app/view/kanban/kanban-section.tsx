@@ -35,7 +35,7 @@ export const KanbanSection = (props: SectionProps): JSX.Element => {
             <div class="warden-manager-body kanban">
                 <KanbanToolbar s={s} />
 
-                <Show when={s.model.error()}>
+                <Show when={s.model.error() ?? s.model.loadError()}>
                     {(e) => (
                         <div class="warden-manager-error kanban-error" role="alert">
                             {e()}
