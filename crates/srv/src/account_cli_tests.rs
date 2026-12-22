@@ -283,6 +283,15 @@ async fn sign_out_with_no_account_says_so_and_asks_nothing() {
 }
 
 #[tokio::test]
+async fn clearing_another_gateways_state_still_says_what_was_not_revoked() {
+    let mut server = Fake::new(vec![Ok(standing_of(false, "", "other_gateway"))]);
+    server.disconnect = Ok(AccountAnswer::SignedOut { sign_out_url: None, not_revoked: Some("for staging, the sign-in service could not be reached".into()) });
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &Action::SignOut { yes: true }).await, 0);
+    assert!(screen.said_has("Cleared.") && screen.said_has("was not revoked: for staging, the sign-in service could not be reached"), "{:?}", screen.said);
+}
+
+#[tokio::test]
 async fn a_sign_out_the_server_cannot_do_says_so_even_when_no_account_shows() {
     let mut server = Fake::new(vec![Ok(standing_of(false, "", "idle"))]);
     server.disconnect = Ok(AccountAnswer::Unavailable { message: "the keychain is locked".into() });

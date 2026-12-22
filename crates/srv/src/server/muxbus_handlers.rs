@@ -675,9 +675,9 @@ pub(crate) async fn muxbus_disconnect(state: &AppState) -> Result<MuxBusDisconne
     // until `signed_out`, which runs whether or not the clear
     // below works.
     let said_goodbye = crate::muxbus::wan_presence::goodbye_before_sign_out().await;
-    // The sign-in as it stands, to end it at the sign-in service once it is gone from here.
+    // The sign-ins as they stand, the recorded gateway's too, to end them at their sign-in services once they are gone from here.
     let load_store = mstore.clone();
-    let signed_in = tokio::task::spawn_blocking(move || load_store.muxbus_load_waiting(SIGN_OUT_LOAD_WAIT)).await;
+    let signed_in = tokio::task::spawn_blocking(move || load_store.muxbus_sign_ins_to_end(SIGN_OUT_LOAD_WAIT)).await;
     // spawn_blocking — reagent P1 on #2260: muxbus_clear does a
     // synchronous OS-keychain delete, same concern as every
     // other muxbus call site in this module. The recorded gateway's
@@ -704,21 +704,19 @@ pub(crate) async fn muxbus_disconnect(state: &AppState) -> Result<MuxBusDisconne
         sub.reload_token();
     }
     // Last, so that a slow sign-in service delays nothing that is done here.
-    Ok(end_sign_in(state, signed_in).await)
+    Ok(end_sign_ins(state, signed_in).await)
 }
 
-/// Ends the sign-in that was stored, at the sign-in service.
-async fn end_sign_in(
-    state: &AppState,
-    signed_in: Result<Result<Option<crate::backend::storage::muxbus::MuxBusCredentials>, crate::backend::storage::error::StoreError>, tokio::task::JoinError>,
-) -> MuxBusDisconnectResp {
-    let creds = match signed_in {
-        Ok(Ok(Some(creds))) => creds,
-        Ok(Ok(None)) => return MuxBusDisconnectResp::default(),
-        _ => return MuxBusDisconnectResp { sign_out_url: None, not_revoked: Some("the stored sign-in could not be read".to_string()) },
+/// Ends the sign-ins that were stored, at their sign-in services.
+async fn end_sign_ins(state: &AppState, signed_in: Result<Vec<crate::backend::storage::muxbus_clear::SignInToEnd>, tokio::task::JoinError>) -> MuxBusDisconnectResp {
+    let Ok(found) = signed_in else {
+        return MuxBusDisconnectResp { sign_out_url: None, not_revoked: Some("the stored sign-in could not be read".to_string()) };
     };
+    if found.is_empty() {
+        return MuxBusDisconnectResp::default();
+    }
     let console = crate::muxbus::discovery::cloud_settings(&state.http_client).await.map(|s| s.console).unwrap_or_default();
-    let ended = crate::muxbus::sign_out::end_session(&state.http_client, &creds, &console).await;
+    let ended = crate::muxbus::sign_out::end_all(&state.http_client, found, &console).await;
     if let Some(why) = &ended.not_revoked {
         tracing::warn!(why = %why, "muxbus.disconnect: the sign-in was not revoked");
     }
