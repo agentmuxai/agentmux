@@ -438,7 +438,7 @@ fn an_agent_is_shown_the_vendors_fixed_name_and_a_suffix_never_the_free_text_nam
     let (title, text) = super::gate::first_task(&e);
     assert!(!title.contains("Ignore") && !text.contains("Ignore") && !text.contains("JEKT"), "{text}");
     // Each vendor has a fixed name, and one this build does not know is only "Assistant".
-    for (vendor, shown) in [("claude", "Claude"), ("chatgpt", "ChatGPT"), ("gemini", "Gemini"), ("grok", "Grok"), ("muse", "Meta Muse"), ("something-else", "Assistant")] {
+    for (vendor, shown) in [("claude", "Claude"), ("chatgpt", "ChatGPT"), ("gemini", "Gemini"), ("grok", "Grok"), ("muse", "Meta Muse"), ("meta-muse", "Meta Muse"), ("something-else", "Assistant")] {
         e.vendor = vendor.into();
         assert_eq!(e.label(), format!("{shown} (3456)"));
     }
@@ -621,11 +621,11 @@ async fn memory_passes_need_the_scope_and_a_vendor_that_may_have_it() {
     let args = json!({ "action": "next", "id": "1" });
     let without = run(&state, &entry(&["tasks", "tasks:write"], "active"), "Dreams", &args).await;
     assert!(without.is_error && without.text.contains("dreams:propose"), "{}", without.text);
-    for vendor in ["grok", "muse", "chatgpt", ""] {
+    for vendor in ["grok", "muse", "meta-muse", "chatgpt", ""] {
         let e = Entry { vendor: vendor.into(), ..entry(&["tasks", "tasks:write", "dreams:propose"], "active") };
         let refused = run(&state, &e, "Dreams", &args).await;
         // A vendor held to public work is stopped by the gate's own rule before the tool is reached; the others by the tool's.
-        let why = if matches!(vendor, "grok" | "muse") { "public work only" } else { "may not take memory passes" };
+        let why = if matches!(vendor, "grok" | "muse" | "meta-muse") { "public work only" } else { "may not take memory passes" };
         assert!(refused.is_error && refused.text.contains(why), "{vendor}: {}", refused.text);
     }
 }
