@@ -41,6 +41,7 @@ export function createStore(mode: "empty" | "seed"): {
     seeded: (oref: string) => boolean;
     nextBlockId: () => string;
     made: { agents: number };
+    settings: Obj;
     saved: Record<string, string>;
     shells: Record<string, ShellState>;
     story: DemoStoryState;
@@ -59,6 +60,8 @@ export function createStore(mode: "empty" | "seed"): {
         nextBlockId: () => `block-made-${++blockSeq}`,
         /** How many second views of an agent have been made, so each shows the next teammate. */
         made: { agents: 0 },
+        // No first-run factory card over the board, no countdown that answers for the visitor, and no language server.
+        settings: { "factory:offer": "chosen", "agent:askquestiontimeoutms": 2_000_000_000, "editor:lsp.enabled": false } as Obj,
         /** Files saved in the editor, by path, and each terminal pane's pretend shell: both live in the page. */
         saved: {} as Record<string, string>,
         shells: {} as Record<string, ShellState>,
@@ -176,6 +179,10 @@ function shownBlocks(store: DemoStore): Set<string> {
 /** An event the demo sends a while after the request that caused it. */
 export type LaterEvents = { after: number; make: () => Obj[] };
 
+function fullConfig(store?: DemoStore): Obj {
+    return { settings: { ...(store ?? createStore("seed")).settings }, widgets: spikeWidgets(), connections: {} };
+}
+
 /** One RPC's `data`. A challenge needs a nonce; the full config needs the widgets and the demo's two settings. */
 export function answerRpc(
     command: string,
@@ -185,9 +192,15 @@ export function answerRpc(
 ): { data: unknown; answer: AnswerKind; notice?: string; events?: Obj[]; later?: LaterEvents[] } {
     if (command === "operator.challenge") return { data: { nonce: "demo-nonce" }, answer: "shape" };
     if (command === "getfullconfig" && mode === "seed") {
-        // No first-run factory card over the board, and no countdown that answers for the visitor: the question waits.
-        const settings = { "factory:offer": "chosen", "agent:askquestiontimeoutms": 2_000_000_000, "editor:lsp.enabled": false };
-        return { data: { settings, widgets: spikeWidgets(), connections: {} }, answer: "shape" };
+        return { data: fullConfig(store), answer: "shape" };
+    }
+    // Pinning, unpinning and hiding a widget are settings: keep them in the page and tell the app, as srv does.
+    if (command === "setconfig" && mode === "seed" && store && data && typeof data === "object") {
+        for (const [name, value] of Object.entries(data as Obj)) {
+            if (value === null) delete store.settings[name];
+            else store.settings[name] = value;
+        }
+        return { data: null, answer: "copy", events: [{ event: "config", data: { fullconfig: fullConfig(store) } }] };
     }
     if (mode !== "seed") {
         if (commandLooksLikeRead(command) || command.includes(".") || command.includes(":")) {

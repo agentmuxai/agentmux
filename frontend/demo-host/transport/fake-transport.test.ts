@@ -484,3 +484,15 @@ it("answers a stored-output read with no file, so a terminal pane goes on to sta
     const resp = await fetch("http://demo.local/agentmux/file?zoneid=t&name=term");
     expect(resp.status).toBe(204);
 });
+
+it("keeps a changed widget setting and tells the app", () => {
+    const store = createStore("seed");
+    const set = answerRpc("setconfig", "seed", { "widget:pinned": ["agent"] }, store);
+    const sent = set.events?.[0] as { event: string; data: { fullconfig: { settings: Record<string, unknown> } } };
+    expect(sent.event).toBe("config");
+    expect(sent.data.fullconfig.settings["widget:pinned"]).toEqual(["agent"]);
+    answerRpc("setconfig", "seed", { "widget:pinned": null }, store);
+    const full = answerRpc("getfullconfig", "seed", undefined, store).data as { settings: Record<string, unknown> };
+    expect(full.settings).not.toHaveProperty("widget:pinned");
+    expect(full.settings["editor:lsp.enabled"]).toBe(false);
+});
