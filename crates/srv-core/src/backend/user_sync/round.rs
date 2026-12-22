@@ -16,6 +16,7 @@
 
 use super::adapter::AdapterSource;
 use super::aside;
+use super::away;
 use super::chain_store;
 use super::floor;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
@@ -323,11 +324,38 @@ fn reissue<S: Session>(s: &mut S, collection: &str, out: &mut Round) -> Result<(
     Ok(())
 }
 
+/// A machine that was away longer than removals are kept looks at everything the peer holds, applying none of it, before it
+/// sends anything, and lists what the peers had and no longer do (`away`). A look that did not reach the end is made again.
+fn look_if_away<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, have: &Vector, source: &dyn AdapterSource) -> Result<(), Ended> {
+    if !lent(s, |ctx| away::is_away(ctx.conn, collection, ctx.now_ms))?.map_err(db)? {
+        return Ok(());
+    }
+    let mut theirs = away::Theirs::default();
+    for _ in 0..MAX_BATCHES {
+        let req = PullReq { collection: collection.to_string(), vector: theirs.asked.clone(), limit: ops::MAX_BATCH_RECORDS, compare: true };
+        let ans = peer.pull(&req).map_err(stop)?;
+        ops::check_pull_answer(&ans, req.limit).map_err(|_| Ended::Distrusted("a pull answer over the cap".into()))?;
+        let moved = lent(s, |ctx| theirs.read(ctx.conn, collection, &ans))?.map_err(db)?;
+        if !ans.more {
+            lent(s, |ctx| {
+                let conn = ctx.conn;
+                source.using(conn, |adapter| away::list_missing(conn, collection, &theirs, have, |record| adapter.asks_about(record), ctx.now_ms))
+            })?
+            .map_err(db)?;
+            break;
+        }
+        if !moved {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// Pulls and applies, batch by batch, until the peer has no more or a batch changes nothing.
 fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, source: &dyn AdapterSource, out: &mut Round) -> Result<(), Ended> {
     for _ in 0..MAX_BATCHES {
         let before = lent(s, |ctx| log::vector(ctx.conn, collection))?.map_err(db)?;
-        let req = PullReq { collection: collection.to_string(), vector: before.clone(), limit: ops::MAX_BATCH_RECORDS };
+        let req = PullReq { collection: collection.to_string(), vector: before.clone(), limit: ops::MAX_BATCH_RECORDS, compare: false };
         let ans = peer.pull(&req).map_err(stop)?;
         ops::check_pull_answer(&ans, req.limit).map_err(|_| Ended::Distrusted("a pull answer over the cap".into()))?;
         let (after, stalled) = lent(s, |ctx| {
@@ -348,9 +376,15 @@ fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
                         continue;
                     }
                     match aside::apply_in_batch(conn, rec, &ans.records[i + 1..], &pins, ctx.clock, ctx.now_ms, adapter, &claims.usable) {
-                        Ok(Outcome::Applied) => out.pulled += 1,
-                        Ok(Outcome::KeptLocal) => out.kept_local += 1,
-                        Ok(Outcome::Conflict) => out.conflicts += 1,
+                        Ok(outcome @ (Outcome::Applied | Outcome::KeptLocal | Outcome::Conflict)) => {
+                            match outcome {
+                                Outcome::Applied => out.pulled += 1,
+                                Outcome::KeptLocal => out.kept_local += 1,
+                                _ => out.conflicts += 1,
+                            }
+                            // The peer has the record after all: nothing to ask about.
+                            away::resolve(conn, collection, &rec.header.record).map_err(db)?;
+                        }
                         Ok(Outcome::Duplicate | Outcome::Void) => {}
                         Err(SyncError::Refused(why)) => {
                             out.refuse(&why);
@@ -553,6 +587,7 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
         }
         take_keys(s, peer, collection, &mut out)?;
         settle_voids(s, collection, source, &mut out)?;
+        look_if_away(s, peer, collection, &held.vector, source)?;
         pull_all(s, peer, collection, source, &mut out)?;
         out.behind = behind_by(s, collection, &held.vector)?;
         // What the peer held of this machine's own records is taken now: its writes are let go again when none is left to take.
@@ -562,9 +597,20 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
         }
         // After the pull: what the others wrote to the same record meanwhile is then in its state, and a write this
         // machine made that it no longer is the state of is not written again over it.
-        reissue(s, collection, &mut out)?;
-        push_all(s, peer, collection, held.vector.clone(), &mut out)?;
-        sweep(s, collection)
+        // Nothing is sent while a look after being away is not finished, or its person has not answered.
+        if !lent(s, |ctx| away::holds(ctx.conn, collection, ctx.now_ms))?.map_err(db)? {
+            reissue(s, collection, &mut out)?;
+            push_all(s, peer, collection, held.vector.clone(), &mut out)?;
+        }
+        sweep(s, collection)?;
+        // A round that finished has brought every removal here. One that could not finish its look stays away.
+        lent(s, |ctx| -> rusqlite::Result<()> {
+            if !away::is_away(ctx.conn, collection, ctx.now_ms)? {
+                away::contacted(ctx.conn, collection, ctx.now_ms)?;
+            }
+            Ok(())
+        })?
+        .map_err(db)
     })();
     match steps {
         Ok(()) => out,

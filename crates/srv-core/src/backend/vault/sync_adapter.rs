@@ -94,6 +94,11 @@ impl Adapter for Noting<'_> {
         super::sync_capture::arrived_mark(self.0.conn, incoming, &decision);
         merge_of(&decision)
     }
+
+    // An entry that is here, which its person can keep or delete. Lines and site grants go with their entry.
+    fn asks_about(&self, record: &str) -> bool {
+        super::sharing_review::is_entry_here(self.0.conn, record)
+    }
 }
 
 /// Every version of `record` this machine knows, from any origin: the ones its log holds, and the ones those say they

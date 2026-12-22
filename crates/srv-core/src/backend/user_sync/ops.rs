@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::adapter::Adapter;
 use super::aside;
+use super::away;
 use super::chain_store;
 use super::floor;
 use super::hlc::Clock;
@@ -304,6 +305,10 @@ pub struct PullReq {
     pub collection: String,
     pub vector: Vector,
     pub limit: usize,
+    /// The asker only looks at what is held here and applies none of it (`away`): it is answered in full even while this machine
+    /// sends nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compare: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -328,8 +333,14 @@ pub fn pull(ctx: &Ctx, caller: &str, req: &PullReq) -> Result<PullAns, OpError> 
     if req.vector.len() > MAX_NAMES {
         return Err(OpError::TooBig);
     }
-    // What the caller asks with is what it holds: that is what lets this machine let go of what it no longer needs.
-    floor::record_ack(ctx.conn, &req.collection, caller, &req.vector, ctx.now_ms)?;
+    if !req.compare {
+        // While this machine has not looked, or waits for an answer, after being away, it sends nothing.
+        if away::holds(ctx.conn, &req.collection, ctx.now_ms)? {
+            return Ok(PullAns { records: Vec::new(), more: false, epoch: state.epoch, n: state.n, floors: Vector::new(), floor_proof: None });
+        }
+        // What the caller asks with is what it holds: that is what lets this machine let go of what it no longer needs.
+        floor::record_ack(ctx.conn, &req.collection, caller, &req.vector, ctx.now_ms)?;
+    }
     let cap = req.limit.clamp(1, MAX_BATCH_RECORDS);
     let mut records = log::since(ctx.conn, &req.collection, &req.vector, cap + 1)?;
     let mut more = records.len() > cap;
@@ -877,14 +888,20 @@ pub fn adopt(conn: &Connection, chains: &mut BTreeMap<String, Chain>, collection
 pub fn reissue(conn: &Connection, signer: &mut Signer, ring: &KeyRing, collection: &str, now_ms: i64) -> Result<usize, SyncError> {
     let cut = log::cut_off(conn, collection, signer.machine)?;
     for rec in &cut {
-        // On top of the newest version of the record the others hold, which is not the one that was cut off: they never had it.
-        let base = log::counted_version(conn, collection, &rec.header.record)?;
-        if rec.header.tombstone {
-            log::append_local_after(conn, signer, collection, &rec.header.record, true, now_ms, base, |_| Ok(Vec::new()))?;
-        } else {
-            let plain = seal::open(ring, &rec.header, &rec.body).map_err(|e| SyncError::Seal(format!("{e:?}")))?;
-            log::append_local_after(conn, signer, collection, &rec.header.record, false, now_ms, base, seal::sealer(ring, &plain))?;
-        }
+        write_over_counted(conn, signer, ring, collection, rec, now_ms)?;
     }
     Ok(cut.len())
+}
+
+/// Writes `rec`'s content again at the current key epoch, on top of the newest version of the record that counts: the one the
+/// others hold, not `rec`'s own, which they never had or have let go of.
+pub(super) fn write_over_counted(conn: &Connection, signer: &mut Signer, ring: &KeyRing, collection: &str, rec: &Record, now_ms: i64) -> Result<(), SyncError> {
+    let base = log::counted_version(conn, collection, &rec.header.record)?;
+    if rec.header.tombstone {
+        log::append_local_after(conn, signer, collection, &rec.header.record, true, now_ms, base, |_| Ok(Vec::new()))?;
+    } else {
+        let plain = seal::open(ring, &rec.header, &rec.body).map_err(|e| SyncError::Seal(format!("{e:?}")))?;
+        log::append_local_after(conn, signer, collection, &rec.header.record, false, now_ms, base, seal::sealer(ring, &plain))?;
+    }
+    Ok(())
 }

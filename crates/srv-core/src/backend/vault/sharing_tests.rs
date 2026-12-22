@@ -26,6 +26,7 @@ use crate::backend::vault::seal::{self, Parts};
 use crate::backend::vault::sync_adapter::VaultSource;
 use crate::backend::vault::sharing_rejoin;
 use crate::backend::vault::sharing_remove;
+use crate::backend::vault::sharing_review;
 use crate::backend::vault::sharing_stop;
 use crate::backend::vault::sync_pass::{self, Pass};
 use crate::backend::vault::vaults;
@@ -803,4 +804,106 @@ fn the_pane_does_not_say_in_sync_while_changes_wait_and_its_history_names_whose_
     clocks.sort();
     assert_eq!(clocks, vec![("clock", now + 2), ("clockHere", now + 1)], "one line for each machine, at the last time");
     assert!(history.iter().find(|l| l.kind == "clock").is_some_and(|l| !l.machine.is_empty()), "and the other one is named");
+}
+
+/// A moment longer ago than removals are kept for, and then some.
+const LONG_AGO: i64 = NOW - 91 * 86_400_000;
+
+/// `m`'s last round of `collection` ended long ago.
+fn was_away(m: &Machine, collection: &str) {
+    let changed = m.store.conn().lock().unwrap().execute("UPDATE db_sync_contact SET at_ms = ?2 WHERE collection = ?1", rusqlite::params![collection, LONG_AGO]).unwrap();
+    assert_eq!(changed, 1, "a round that finished was noted");
+}
+
+/// b holds a's entry; then a deletes it and lets the removal go, as it does once it is old enough. The entry's record, the
+/// Vault's id on b, and the collection.
+fn b_misses_a_removal(a: &Machine, b: &Machine) -> (String, String, String) {
+    let collection = shared_work_on_a(a);
+    a.pass(NOW);
+    let on_b = b_joins(a, b, "maple-laptop").vault_id;
+    assert!(matches!(round(b, a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    let record = crate::backend::vault::link_ids(&a.store, &["entry-1"]).unwrap()["entry-1"].clone();
+    crate::backend::vault::delete(&a.store, "entry-1").unwrap();
+    a.pass(NOW + 2);
+    let gone = crate::backend::user_sync::floor::compact(&a.store.conn().lock().unwrap(), &collection, &[], NOW + 91 * 86_400_000).unwrap();
+    assert!(gone > 0, "a let the removal go");
+    (record, on_b, collection)
+}
+
+fn waiting(m: &Machine, vault: &str) -> (Vec<String>, Option<String>) {
+    let shared = vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == vault).unwrap().sharing.unwrap();
+    (shared.only_here.unwrap_or_default().into_iter().map(|l| l.label).collect(), shared.sync.map(|l| l.state))
+}
+
+#[test]
+fn a_machine_back_after_the_horizon_lists_what_the_others_no_longer_have_and_sends_nothing_until_answered() {
+    let (a, b) = (machine(1), machine(2));
+    let (record, on_b, collection) = b_misses_a_removal(&a, &b);
+    // Changed and added on b while it was away.
+    b_edits(&b, &on_b, &record, "changed while away", NOW + 3);
+    b.add_entry("entry-2", "Added while away", &on_b);
+    b.pass(NOW + 4);
+    was_away(&b, &collection);
+
+    // a asks b first: b has not looked yet, so it gives nothing.
+    assert_eq!(round(&a, &b, &collection).pulled, 0);
+
+    let r = round(&b, &a, &collection);
+    assert!(matches!(r.ended, Ended::Synced), "{r:?}");
+    assert_eq!(r.pushed, 0, "{r:?}");
+    assert_eq!(waiting(&b, &on_b), (vec!["changed while away".to_string()], Some("review".to_string())), "what b added itself is not asked about");
+    assert_eq!(round(&a, &b, &collection).pulled, 0, "nothing is given while the answer is waited for");
+    a.pass(NOW + 5);
+    assert!(a.store.vault_list().unwrap().is_empty(), "nothing came back by itself");
+}
+
+#[test]
+fn an_entry_that_is_kept_reaches_the_others_again_and_one_that_is_deleted_goes_here() {
+    for keep in [true, false] {
+        let (a, b) = (machine(1), machine(2));
+        let (record, on_b, collection) = b_misses_a_removal(&a, &b);
+        was_away(&b, &collection);
+        round(&b, &a, &collection);
+        let id = b.store.vault_entry_of_link(&record).unwrap().unwrap();
+        if keep {
+            sharing_review::keep(&b.store, &identity(&b), &seal::test_key(), &on_b, &id, NOW + 3).unwrap();
+        } else {
+            sharing_review::delete(&b.store, &identity(&b), &on_b, &id, NOW + 3).unwrap();
+        }
+        assert_eq!(waiting(&b, &on_b).0, Vec::<String>::new());
+        b.pass(NOW + 4);
+        let r = round(&b, &a, &collection);
+        assert!(matches!(r.ended, Ended::Synced) && r.refused.is_empty(), "{r:?}");
+        a.pass(NOW + 5);
+        assert_eq!(a.store.vault_list().unwrap().len(), usize::from(keep), "keep: {keep}");
+        assert_eq!(b.store.vault_list().unwrap().len(), usize::from(keep), "keep: {keep}");
+    }
+}
+
+#[test]
+fn a_machine_away_that_missed_nothing_is_asked_nothing() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    round(&b, &a, &collection);
+    b.pass(NOW + 1);
+    b.add_entry("entry-2", "Added while away", &on_b);
+    b.pass(NOW + 2);
+    was_away(&b, &collection);
+    let r = round(&b, &a, &collection);
+    assert_eq!(waiting(&b, &on_b).0, Vec::<String>::new(), "{r:?}");
+    a.pass(NOW + 3);
+    assert_eq!(a.store.vault_list().unwrap().len(), 2, "what b added reaches a");
+}
+
+#[test]
+fn stopping_syncing_keeps_an_entry_that_waits_for_an_answer() {
+    let (a, b) = (machine(1), machine(2));
+    let (_, on_b, collection) = b_misses_a_removal(&a, &b);
+    was_away(&b, &collection);
+    round(&b, &a, &collection);
+    let stopped = sharing_stop::stop(&b.store, &identity(&b), &seal::test_key(), &Known(&[]), &on_b, NOW + 3).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
 }

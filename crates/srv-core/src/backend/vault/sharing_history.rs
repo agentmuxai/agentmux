@@ -14,7 +14,7 @@ use super::sharing::{self, clean_label};
 use super::sync_capture;
 use crate::backend::user_sync::members::{Change, Kind};
 use crate::backend::user_sync::status::{self, Block, Line};
-use crate::backend::user_sync::{chain_store, log};
+use crate::backend::user_sync::{away, chain_store, log};
 
 /// A machine that joined or was removed, or whose change was refused for its date, as the history of the Vault's machines reads.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -36,9 +36,10 @@ pub struct HistoryLine {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct SyncLine {
     // `in_sync`, `behind`, `unreachable`, `waiting` (not all that came could be applied), `clock` or `refused` (not all was
-    // taken, `clock` for a date ahead), or `no_agent` or `no_key` when this machine cannot share at all.
+    // taken, `clock` for a date ahead), `review` (entries only here wait to be kept or deleted), or `no_agent` or `no_key`
+    // when this machine cannot share at all.
     pub state: String,
-    // For `behind`, how many changes the others hold that this machine has not taken yet; for `waiting`, how many could not be applied.
+    // For `behind`, how many changes the others hold that this machine has not taken yet; for `waiting`, how many could not be applied; for `review`, how many entries wait.
     pub behind: u32,
     // When the round it comes from ended, in milliseconds.
     #[ts(type = "number")]
@@ -120,6 +121,11 @@ pub fn lines(conn: &Connection, collection: &str, me: Option<&str>) -> Vec<Histo
 
 /// What the last rounds said of the Vault `collection`, if there has been one lately.
 pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<SyncLine> {
+    // Entries only this machine has wait for an answer, and until then nothing is sent (`away`): that is what to say.
+    let review = away::pending(conn, collection).map_or(0, |records| records.len());
+    if review > 0 {
+        return Some(SyncLine { state: "review".into(), behind: u32::try_from(review).unwrap_or(u32::MAX), at: now_ms });
+    }
     if let Some(block) = status::blocked() {
         let state = match block {
             Block::NoAgent => "no_agent",

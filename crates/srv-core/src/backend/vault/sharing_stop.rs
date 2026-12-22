@@ -25,7 +25,7 @@ use super::sync_capture;
 use super::sync_record::Profiles;
 use super::versions::KEPT_PREFIX;
 use crate::backend::storage::store::Store;
-use crate::backend::user_sync::declined;
+use crate::backend::user_sync::{away, declined};
 use crate::backend::user_sync::forget::forget_collection;
 use crate::backend::user_sync::{floor, log};
 use crate::backend::user_sync::within::{within, Identity};
@@ -66,11 +66,16 @@ fn as_recorded(store: &Store, key: &Key, profiles: &dyn Profiles, ids: &[String]
 
 /// The ones of `recorded` whose record another machine now in the Vault is known to have: its newest version came from one, or one
 /// has said it holds it. What a machine no longer in the Vault wrote or said counts for nothing.
-fn held_elsewhere(conn: &Connection, collection: &str, me: &str, recorded: &[(String, String)]) -> rusqlite::Result<BTreeSet<String>> {
+fn held_elsewhere(conn: &Connection, collection: &str, me: &str, recorded: &[(String, String)], now_ms: i64) -> rusqlite::Result<BTreeSet<String>> {
     let others: Vec<String> = sharing_remove::machines(conn, collection).into_iter().map(|m| m.id).filter(|id| id != me).collect();
     let acks = floor::acks(conn, collection)?;
     let mut out = BTreeSet::new();
-    for (id, record) in recorded {
+    // Back after being away, this machine does not know what the others still have: nothing of it is taken to be theirs.
+    if away::is_away(conn, collection, now_ms)? {
+        return Ok(out);
+    }
+    let only_here = away::pending(conn, collection)?;
+    for (id, record) in recorded.iter().filter(|(_, record)| !only_here.contains(record)) {
         let held = log::current(conn, collection, record)?.is_some_and(|r| {
             let h = &r.header;
             others.iter().any(|m| *m == h.origin || acks.get(m).and_then(|v| v.get(&h.origin)).is_some_and(|seq| *seq >= h.seq))
@@ -120,7 +125,7 @@ pub fn stop(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, va
         let conn = ctx.conn;
         let Some(s) = sharing::get(conn, vault_id).map_err(db)? else { return Err(ShareError::NotShared) };
         // Asked before the log that answers it is dropped.
-        let elsewhere = held_elsewhere(conn, &s.collection, ctx.me.id, &recorded).map_err(db)?;
+        let elsewhere = held_elsewhere(conn, &s.collection, ctx.me.id, &recorded, ctx.now_ms).map_err(db)?;
         forget_collection(conn, &s.collection).map_err(db)?;
         ctx.chains.remove(&s.collection);
         forget_vault_sync(conn, &s.collection).map_err(db)?;

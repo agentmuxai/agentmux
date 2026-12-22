@@ -15,6 +15,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::{VaultInfoRow, PERSONAL_VAULT};
 
 use super::sharing_history::{self, ForkLine, HeldLine, HistoryLine, RestoredLine, SyncLine};
+use super::sharing_review::{self, OnlyHereLine};
 use super::{record, PERSON};
 
 const MAX_NAME: usize = 60;
@@ -86,6 +87,11 @@ pub struct VaultSharing {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub sync: Option<SyncLine>,
+    // Entries only this machine still has after it was away longer than removals are kept for: its person keeps or deletes
+    // each, and nothing is sent until all are answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub only_here: Option<Vec<OnlyHereLine>>,
 }
 
 
@@ -236,8 +242,9 @@ fn sharing_line(store: &Store, s: &super::sharing::Sharing, me: Option<&str>) ->
     let restored = sharing_history::restored_line(&s.collection, agentmux_common::time::now_ms(), &names);
     let forks = Some(sharing_history::fork_lines(&conn, &s.collection, &names)).filter(|lines| !lines.is_empty());
     let sync = sharing_history::sync_line(&conn, &s.collection, agentmux_common::time::now_ms());
+    let only_here = Some(sharing_review::lines(&conn, &s.collection)).filter(|lines| !lines.is_empty());
     let rejoining = removed && super::sharing_rejoin::is_asking(&conn, &s.collection);
-    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), held, restored, forks, history, joins: Vec::new(), machines, removed, rejoining, sync }
+    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), held, restored, forks, history, joins: Vec::new(), machines, removed, rejoining, sync, only_here }
 }
 
 fn clean_name(store: &Store, name: &str, besides: Option<&str>) -> Result<String, String> {

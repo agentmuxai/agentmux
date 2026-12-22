@@ -166,6 +166,7 @@ pub struct Signer<'a> {
 pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA)?;
     conn.execute_batch(super::floor::SCHEMA)?;
+    conn.execute_batch(super::away::SCHEMA)?;
     conn.execute_batch(super::lock::SCHEMA)?;
     conn.execute_batch(super::chain_store::SCHEMA)?;
     conn.execute_batch(super::declined::SCHEMA)?;
@@ -311,7 +312,7 @@ fn settle_noted(tx: &Connection, collection: &str, me: &str, adapter: &dyn Adapt
 
 /// The last sequence its origin had written at the epoch `h` is at, as the membership change that ended the epoch
 /// named it; none if that epoch ended without the origin being a remaining member.
-fn epoch_end(conn: &Connection, h: &Header) -> rusqlite::Result<Option<i64>> {
+pub(super) fn epoch_end(conn: &Connection, h: &Header) -> rusqlite::Result<Option<i64>> {
     conn.query_row(
         "SELECT last_seq FROM db_sync_epoch_cut WHERE collection = ?1 AND epoch = ?2 AND origin = ?3",
         params![h.collection, h.epoch, h.origin],

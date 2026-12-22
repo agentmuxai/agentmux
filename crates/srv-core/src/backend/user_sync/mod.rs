@@ -8,6 +8,7 @@
 
 pub mod adapter;
 pub mod aside;
+pub mod away;
 pub mod chain_store;
 pub mod declined;
 pub mod floor;

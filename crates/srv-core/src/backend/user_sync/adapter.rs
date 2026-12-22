@@ -31,6 +31,12 @@ pub enum Side {
 /// One kind of collection's merge rule.
 pub trait Adapter {
     fn merge(&self, local: Option<&Header>, incoming: &Header) -> Merge;
+
+    /// Whether a person can be asked to keep or delete `record` (`away`): it is something they see here, such as a Vault's
+    /// entry. Not unless a kind says so.
+    fn asks_about(&self, _record: &str) -> bool {
+        false
+    }
 }
 
 /// Where a round gets the adapter of the collection it syncs. A Vault's adapter reads the layer's own log, which is the

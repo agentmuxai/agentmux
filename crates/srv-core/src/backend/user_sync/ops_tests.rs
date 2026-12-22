@@ -138,7 +138,7 @@ impl Node {
     }
 
     pub(super) fn pull_req(&self, collection: &str, limit: usize) -> PullReq {
-        PullReq { collection: collection.to_string(), vector: self.vector(collection), limit }
+        PullReq { collection: collection.to_string(), vector: self.vector(collection), limit, compare: false }
     }
 }
 
@@ -208,7 +208,7 @@ fn an_install_without_the_lock_answers_nothing() {
 fn a_caller_that_is_not_a_member_gets_the_same_answer_as_for_a_collection_that_does_not_exist() {
     let (mut a, _, _) = three("kanban");
     let stranger = node(9);
-    let req = |c: &str| PullReq { collection: c.into(), vector: log::Vector::new(), limit: 10 };
+    let req = |c: &str| PullReq { collection: c.into(), vector: log::Vector::new(), limit: 10, compare: false };
     assert_eq!(ops::pull(&a.ctx(), &stranger.id, &req(C)), Err(OpError::NotMember));
     assert_eq!(ops::pull(&a.ctx(), &stranger.id, &req("board.nothing")), Err(OpError::NotMember));
     let push = PushReq { collection: C.into(), records: vec![] };
