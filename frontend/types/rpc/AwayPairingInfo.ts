@@ -12,11 +12,11 @@ check_code: string | null,
 /**
  * The person has compared the codes and confirmed: the browser can be let in.
  */
-confirmed: boolean,
+confirmed: boolean, 
 /**
  * Disconnected on this computer, which already refuses it, while the cloud still lists it as paired: Disconnect again.
  */
-ended_here: boolean,
+ended_here: boolean, 
 /**
  * The device id to allow again, when the person stopped this browser's viewing.
  */
