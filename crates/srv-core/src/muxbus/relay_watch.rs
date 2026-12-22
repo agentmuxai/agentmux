@@ -13,11 +13,12 @@
 //! `Message` with action `receipt` ([`receipt_of`]). An ended entry is kept for a day so it can
 //! be asked for, then goes.
 //!
-//! Nothing here learns whether a message was picked up: the one thing srv can see is the target
-//! writing to the sender, which shows the target is reachable and so cancels the note. Every other
-//! queued message is reported as unconfirmed, in those words, never as lost. A queued relay
-//! message is never reported as accepted or delivered: at most `sent` until its window ends
-//! `gave up` (Jekt 2.1, section 4.7).
+//! No note is given for a message there is word of: the target wrote to the sender, a receipt for
+//! the message was kept ([`receipted`]), or the relay, asked when the window ends
+//! ([`set_delivery_check`]), says it was picked up. Every other queued message is reported as
+//! unconfirmed, in those words, never as lost. A queued relay message is never reported as accepted
+//! or delivered here: `sent`, until its window ends with no word of it and it is `gave up`
+//! (Jekt 2.1, section 4.7).
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
@@ -44,6 +45,16 @@ const SLACK_MS: u64 = 60 * 1000;
 const MAX_WATCHED: usize = 4096;
 
 static STORE: OnceLock<std::sync::Arc<Store>> = OnceLock::new();
+
+/// Asks the relay whether the injection `id` that `from` sent was picked up; `None` when it can't be asked.
+pub type DeliveryCheck = fn(String, String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<bool>> + Send>>;
+
+static DELIVERY_CHECK: OnceLock<DeliveryCheck> = OnceLock::new();
+
+/// Give the watch the way to ask the relay, before it gives up on a message.
+pub fn set_delivery_check(check: DeliveryCheck) {
+    let _ = DELIVERY_CHECK.set(check);
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Watched {
@@ -74,6 +85,9 @@ struct Watched {
     /// handler yet, so the first hold can fail for a reason that clears minutes later.
     #[serde(default)]
     noted: bool,
+    /// There was word of the message (a receipt, or the relay's own): no note is given.
+    #[serde(default)]
+    picked_up: bool,
 }
 
 impl Watched {
@@ -166,6 +180,17 @@ impl Book {
     /// The entry `id`, ended or live.
     fn get(&self, id: &str) -> Option<Watched> {
         self.entries.iter().find(|w| w.id == id).cloned()
+    }
+
+    /// There is word of `id`: it is ended and owes no note. `None` when it is not there, or that was already known.
+    fn picked_up(&mut self, id: &str) -> Option<Watched> {
+        let w = self.entries.iter_mut().find(|w| w.id == id && !w.picked_up)?;
+        if !w.ended {
+            w.ended = true;
+            w.ended_ms = agentmux_common::time::now_ms_u64();
+        }
+        (w.picked_up, w.noted) = (true, true);
+        Some(w.clone())
     }
 
     /// Mark the ended entry `id` noted (its sender has the note held for its next turn).
@@ -267,6 +292,33 @@ async fn retry_note(handler: &'static ReactiveHandler, id: &str) {
     }
 }
 
+/// There is word of `id`: keep it, askable, with no note owed.
+fn settle_picked_up(id: &str) {
+    let Some(w) = book().picked_up(id) else { return };
+    keep(&w);
+}
+
+/// A receipt for the message `msgid` was kept: whatever the relay holds under that id is not reported.
+pub fn receipted(msgid: &str) {
+    let ids: Vec<String> = book().entries.iter().filter(|w| w.msgid.as_deref() == Some(msgid)).map(|w| w.id.clone()).collect();
+    for id in &ids {
+        settle_picked_up(id);
+    }
+}
+
+/// At the end of `id`'s window: ask the relay first, and [`expire`] it only when it does not say the message was picked up.
+async fn expire_unless_picked_up(handler: &'static ReactiveHandler, id: &str, check: Option<DeliveryCheck>) {
+    let now = agentmux_common::time::now_ms_u64();
+    let due = book().live(id).filter(|w| now >= w.due_ms());
+    if let (Some(w), Some(check)) = (due, check) {
+        if check(w.from, w.id).await == Some(true) {
+            settle_picked_up(id);
+            return;
+        }
+    }
+    expire(handler, id);
+}
+
 /// End `id`'s watch at the end of its window: kept as `gave up`, noted to its sender once.
 /// Kept ended before the note is held, so a restart in between still knows it ended; while
 /// unnoted, the note is retried — the sender may not be registered yet (at startup).
@@ -295,7 +347,7 @@ fn arm(handler: &'static ReactiveHandler, w: Watched) {
     let id = w.id.clone();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(wait)).await;
-        expire(handler, &id);
+        expire_unless_picked_up(handler, &id, DELIVERY_CHECK.get().copied()).await;
     });
 }
 
@@ -359,6 +411,7 @@ pub fn watch(handler: &'static ReactiveHandler, from: &str, to: &str, id: &str, 
         ended: false,
         ended_ms: 0,
         noted: false,
+        picked_up: false,
     };
     // Bound first so the book guard drops before `forget` (which touches the store, not the
     // book, but the pattern keeps lock scope obvious).
@@ -390,6 +443,8 @@ pub struct RelayReceipt {
     pub injection_id: String,
     pub msgid: Option<String>,
     pub state: &'static str,
+    /// There was word of the message: a receipt, or the relay's own.
+    pub picked_up: bool,
 }
 
 /// The relay watch's word on `any_id` (either id) `sender` queued: `None` when this machine
@@ -400,7 +455,8 @@ pub fn receipt_of(sender: &str, any_id: &str) -> Option<RelayReceipt> {
         to: w.to.clone(),
         injection_id: w.id.clone(),
         msgid: w.msgid.clone(),
-        state: if w.ended { "gave up" } else { "sent" },
+        state: if w.ended && !w.picked_up { "gave up" } else { "sent" },
+        picked_up: w.picked_up,
     })
 }
 
@@ -417,6 +473,7 @@ pub fn seed_for_test(from: &str, to: &str, id: &str, msgid: Option<&str>) {
         ended: false,
         ended_ms: 0,
         noted: false,
+        picked_up: false,
     });
 }
 
@@ -461,7 +518,47 @@ mod tests {
     use super::*;
 
     fn w(id: &str, from: &str, to: &str) -> Watched {
-        Watched { id: id.into(), msgid: None, from: from.into(), to: to.into(), queued_ms: 1, ttl_ms: 0, ended: false, ended_ms: 0, noted: false }
+        Watched { id: id.into(), msgid: None, from: from.into(), to: to.into(), queued_ms: 1, ttl_ms: 0, ended: false, ended_ms: 0, noted: false, picked_up: false }
+    }
+
+    fn make_due(id: &str) {
+        book().entries.iter_mut().find(|w| w.id == id).expect("seeded").queued_ms = 1;
+    }
+
+    #[tokio::test]
+    async fn a_message_the_relay_says_was_picked_up_gets_no_note() {
+        fn yes(_: String, _: String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<bool>> + Send>> {
+            Box::pin(async { Some(true) })
+        }
+        seed_for_test("watch-picked-sender", "lazo", "inj-picked-1", Some("origin-picked-1"));
+        make_due("inj-picked-1");
+        let handler: &'static ReactiveHandler = Box::leak(Box::new(ReactiveHandler::new()));
+        expire_unless_picked_up(handler, "inj-picked-1", Some(yes)).await;
+        let w = book().get("inj-picked-1").expect("kept");
+        assert!(w.ended && w.noted && w.picked_up, "{w:?}");
+        let receipt = receipt_of("watch-picked-sender", "origin-picked-1").unwrap();
+        assert_eq!((receipt.state, receipt.picked_up), ("sent", true), "never reported as given up");
+    }
+
+    #[tokio::test]
+    async fn a_message_the_relay_cannot_vouch_for_still_ends_as_given_up() {
+        fn unknown(_: String, _: String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<bool>> + Send>> {
+            Box::pin(async { None })
+        }
+        seed_for_test("watch-unknown-sender", "lazo", "inj-unknown-1", None);
+        make_due("inj-unknown-1");
+        let handler: &'static ReactiveHandler = Box::leak(Box::new(ReactiveHandler::new()));
+        expire_unless_picked_up(handler, "inj-unknown-1", Some(unknown)).await;
+        assert_eq!(receipt_of("watch-unknown-sender", "inj-unknown-1").unwrap().state, "gave up");
+    }
+
+    #[test]
+    fn a_receipt_ends_the_watch_with_no_note() {
+        seed_for_test("watch-receipted-sender", "lazo", "inj-receipted-1", Some("origin-receipted-1"));
+        receipted("origin-receipted-1");
+        assert!(book().live("inj-receipted-1").is_none());
+        let w = book().get("inj-receipted-1").expect("kept");
+        assert!(w.noted && w.picked_up, "{w:?}");
     }
 
     #[test]

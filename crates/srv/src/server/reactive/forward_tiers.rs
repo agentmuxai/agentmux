@@ -483,7 +483,7 @@ impl<'a> Tiers<'a> {
             CloudVerdict::Accepted(body) => return Some(body),
             CloudVerdict::Limited(plain) => limited = Some(plain),
             CloudVerdict::Refused(plain) => return Some(refused_answer(req, plain)),
-            CloudVerdict::Skipped => {}
+            CloudVerdict::Skipped | CloudVerdict::KeyUsed => {}
         }
         // 5. No tier knew the target: hold it for the agent's return, when
         //    the durable jekt conditions hold.
