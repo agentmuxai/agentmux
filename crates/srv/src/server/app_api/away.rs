@@ -74,6 +74,11 @@ struct RelayPairing {
     /// This computer's key and nonce are already with the cloud for this pairing.
     #[serde(default)]
     revealed: bool,
+    /// The key and nonce the cloud holds as this computer's (base64url), once revealed: whoever wrote them, not necessarily this computer.
+    #[serde(rename = "computerKey", default)]
+    computer_key: Option<String>,
+    #[serde(rename = "computerNonce", default)]
+    computer_nonce: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -235,13 +240,44 @@ fn reveal_was_overtaken(status: u16) -> bool {
     status == 409
 }
 
+/// What the cloud's list says of this computer's reveal for a pairing, against the key and nonce this computer showed.
+#[derive(Debug, PartialEq)]
+enum Revealed {
+    /// Nothing yet: this computer shows its own.
+    NotYet,
+    /// The cloud holds exactly what this computer showed.
+    Ours,
+    /// The cloud holds other values (or none it can name) as this computer's: something else wrote them first.
+    Foreign,
+}
+
+fn revealed_state(p: &RelayPairing, key: &[u8], nonce: &[u8]) -> Revealed {
+    if !p.revealed {
+        return Revealed::NotYet;
+    }
+    let ours = p.computer_key.as_deref() == Some(URL_SAFE_NO_PAD.encode(key).as_str())
+        && p.computer_nonce.as_deref() == Some(URL_SAFE_NO_PAD.encode(nonce).as_str());
+    if ours {
+        Revealed::Ours
+    } else {
+        Revealed::Foreign
+    }
+}
+
 /// Shows this computer's key and nonce to the cloud, for the browsers that sent theirs (once each, see `nonce_to_show`). A failure is
 /// tried again at the next read: the same pair gets the same answer.
 async fn show_to_browsers(state: &AppState, mine: &str, key: &ComputerKey, listed: &[RelayPairing]) {
     for p in listed {
         let Some(nonce) = nonce_to_show(&state.mstore, mine, p, agentmux_common::time::now_ms()) else { continue };
-        if p.revealed {
-            continue;
+        match revealed_state(p, key.public(), &nonce) {
+            Revealed::Ours => continue,
+            // The cloud already holds another key or nonce for this pairing than the ones shown here, so the browser would be given
+            // those: the offer is ended without waiting for this computer's own reveal to be refused.
+            Revealed::Foreign => {
+                let _ = end_pairing(state, &p.pairing_id, Ended::OtherKey).await;
+                continue;
+            }
+            Revealed::NotYet => {}
         }
         let Ok((base, token)) = cloud(state).await else { return };
         let sent = state
@@ -255,9 +291,9 @@ async fn show_to_browsers(state: &AppState, mine: &str, key: &ComputerKey, liste
         match sent {
             Ok(r) if r.status().is_success() => {}
             // The cloud already holds other values for this pairing than the ones this computer showed: something else wrote them
-            // first. Treated as a possible interception, like a mismatch the person reports: the offer is ended.
+            // first. Treated as a possible interception: the offer is ended.
             Ok(r) if reveal_was_overtaken(r.status().as_u16()) => {
-                let _ = revoke(state, &p.pairing_id, true).await;
+                let _ = end_pairing(state, &p.pairing_id, Ended::OtherKey).await;
             }
             _ => tracing::warn!("away: AgentMux Cloud did not take this computer's key for a paired browser; it is tried again"),
         }
@@ -300,7 +336,21 @@ async fn confirm(state: &AppState, pairing_id: &str, typed: &str) -> Result<(), 
     }
 }
 
+/// Why a pairing is ended from this computer: only the log differs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ended {
+    Disconnected,
+    /// The person compared the check codes and they did not match.
+    NoMatch,
+    /// The cloud holds another key or nonce for this pairing than this computer showed.
+    OtherKey,
+}
+
 async fn revoke(state: &AppState, pairing_id: &str, mismatch: bool) -> Result<(), String> {
+    end_pairing(state, pairing_id, if mismatch { Ended::NoMatch } else { Ended::Disconnected }).await
+}
+
+async fn end_pairing(state: &AppState, pairing_id: &str, why: Ended) -> Result<(), String> {
     // Only a pairing this computer made is this computer's to end. One already disconnected here may be sent again: the cloud
     // may not have taken it.
     if !state.mstore.away_offer_known(pairing_id).unwrap_or(false) {
@@ -311,8 +361,10 @@ async fn revoke(state: &AppState, pairing_id: &str, mismatch: bool) -> Result<()
     let marked = state.mstore.away_offer_end(pairing_id, agentmux_common::time::now_ms());
     // Whatever this was, this offer's nonce is not kept, and it is not used again: a new pairing is a new offer with a new nonce.
     let _ = state.mstore.away_commit_drop(pairing_id);
-    if mismatch {
-        tracing::warn!("away: the person says the check codes of a paired browser do not match: a possible interception; the pairing is ended");
+    match why {
+        Ended::NoMatch => tracing::warn!("away: the person says the check codes of a paired browser do not match: a possible interception; the pairing is ended"),
+        Ended::OtherKey => tracing::warn!("away: AgentMux Cloud holds another key for a paired browser than the one this computer showed: a possible interception; the pairing is ended"),
+        Ended::Disconnected => {}
     }
     let ended = state.viewer.away_end(pairing_id);
     if ended > 0 {
@@ -442,7 +494,7 @@ mod tests {
     use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 
     fn p(id: &str, computer: &str, created: i64, revoked: bool) -> RelayPairing {
-        RelayPairing { pairing_id: id.to_string(), computer_id: computer.to_string(), created_ms: created, revoked, jkt: None, browser_nonce: None, revealed: false }
+        RelayPairing { pairing_id: id.to_string(), computer_id: computer.to_string(), created_ms: created, revoked, jkt: None, browser_nonce: None, revealed: false, computer_key: None, computer_nonce: None }
     }
 
     #[test]
@@ -689,6 +741,38 @@ mod tests {
         assert!(reveal_was_overtaken(409));
         for status in [200, 404, 429, 500, 503] {
             assert!(!reveal_was_overtaken(status), "{status} is a try again, not an interception");
+        }
+    }
+
+    #[test]
+    fn a_reveal_that_is_not_this_computers_is_told_apart_from_its_own() {
+        let (key, nonce) = ([4u8; 65], new_nonce().unwrap());
+        let mut pairing = p("x", "me", 5, false);
+        assert_eq!(revealed_state(&pairing, &key, &nonce), Revealed::NotYet);
+        // The cloud says revealed and holds exactly what was shown: ours, nothing to do.
+        pairing.revealed = true;
+        pairing.computer_key = Some(URL_SAFE_NO_PAD.encode(key));
+        pairing.computer_nonce = Some(URL_SAFE_NO_PAD.encode(nonce));
+        assert_eq!(revealed_state(&pairing, &key, &nonce), Revealed::Ours);
+        // Another nonce, another key, or revealed with nothing the cloud can name: something else wrote it first.
+        let mut other_nonce = pairing.computer_nonce.clone();
+        other_nonce = other_nonce.map(|n| URL_SAFE_NO_PAD.encode(&URL_SAFE_NO_PAD.decode(n).unwrap().iter().map(|b| b ^ 1).collect::<Vec<u8>>()));
+        assert_eq!(revealed_state(&RelayPairing { computer_nonce: other_nonce, ..clone_of(&pairing) }, &key, &nonce), Revealed::Foreign);
+        assert_eq!(revealed_state(&RelayPairing { computer_key: Some(URL_SAFE_NO_PAD.encode([5u8; 65])), ..clone_of(&pairing) }, &key, &nonce), Revealed::Foreign);
+        assert_eq!(revealed_state(&RelayPairing { computer_key: None, computer_nonce: None, ..clone_of(&pairing) }, &key, &nonce), Revealed::Foreign);
+    }
+
+    fn clone_of(p: &RelayPairing) -> RelayPairing {
+        RelayPairing {
+            pairing_id: p.pairing_id.clone(),
+            computer_id: p.computer_id.clone(),
+            created_ms: p.created_ms,
+            revoked: p.revoked,
+            jkt: p.jkt.clone(),
+            browser_nonce: p.browser_nonce.clone(),
+            revealed: p.revealed,
+            computer_key: p.computer_key.clone(),
+            computer_nonce: p.computer_nonce.clone(),
         }
     }
 
