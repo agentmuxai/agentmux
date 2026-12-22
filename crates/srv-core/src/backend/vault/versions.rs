@@ -175,6 +175,7 @@ pub fn restore(store: &Store, id: &str, seq: i64) -> Result<(), String> {
     }
     // The person said which value is right.
     settle_sent(store, &row);
+    super::signins::offer_again(store, &row.id, &row.sealed);
     if let Err(e) = super::resettle_card(store, &row.id) {
         tracing::warn!(entry = %row.id, error = %e, "vault: a restored card's brand and expiry date could not be worked out again");
     }
@@ -272,6 +273,7 @@ pub fn finish_rotation(store: &Store, id: &str, r: &Rotation, outcome: Result<()
         return Err(changed());
     }
     settle_sent(store, &row);
+    super::signins::offer_again(store, &row.id, &r.was);
     if let Err(e) = super::resettle_card(store, &row.id) {
         tracing::warn!(entry = %row.id, error = %e, "vault: a rotated card's brand and expiry date could not be worked out again");
     }

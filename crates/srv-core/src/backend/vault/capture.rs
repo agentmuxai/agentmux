@@ -572,6 +572,11 @@ impl Capture {
         if !store.vault_capture_commit(&writes).map_err(|e| e.to_string())? {
             return Err("an entry it replaces changed while the command ran, so nothing was stored".into());
         }
+        for write in &writes {
+            if let CaptureWrite::Replace { row, was, .. } = write {
+                super::signins::offer_again(store, &row.id, was);
+            }
+        }
         let target = clip(&self.cmd, 160);
         for (id, label) in &made {
             record_line(store, Line { entry_id: id, label, actor: &self.agent, action: CAPTURED, target: &target, outcome: "done", reason: &self.reason });
