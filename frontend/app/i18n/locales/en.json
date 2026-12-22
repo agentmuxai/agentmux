@@ -7836,6 +7836,7 @@
     "attachmentTray.undo": "Undo",
     "downloadStrip.saved": "saved",
     "downloadStrip.cancelled": "cancelled",
+    "downloadStrip.interrupted": "interrupted",
     "downloadStrip.failed": "The download failed.",
     "downloadStrip.label": "Downloads",
     "downloadStrip.stop": "Stop this download",

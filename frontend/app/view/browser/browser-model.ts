@@ -32,6 +32,7 @@ import {
     DONE_ROW_MS,
     dismissDownload,
     IGNORED_KEY,
+    interruptDownloads,
     type DownloadRow,
     justFinished,
     type DownloadUpdate,
@@ -1002,6 +1003,7 @@ export class BrowserViewModel {
 
     setPageLive(live: boolean): void {
         this.pageLive = live;
+        if (!live) this._downloads[1]((rows) => interruptDownloads(rows));
     }
 
     giveFocus(): boolean {

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
     applyDownloadUpdate,
     dismissDownload,
+    interruptDownloads,
     MAX_ROWS,
     progressText,
     type DownloadRow,
@@ -96,6 +97,17 @@ describe("applyDownloadUpdate", () => {
     it("ignores an update with no download id that isn't the flood line", () => {
         const rows: DownloadRow[] = [];
         expect(applyDownloadUpdate(rows, upd({ download_id: null }))).toBe(rows);
+    });
+});
+
+describe("interruptDownloads", () => {
+    it("turns only the running rows into interrupted rows", () => {
+        let rows = applyDownloadUpdate([], upd({ download_id: 1 }));
+        rows = applyDownloadUpdate(rows, upd({ download_id: 2, state: "done", path: "/d/b.pdf" }));
+        const next = interruptDownloads(rows);
+        expect(next.map((r) => r.state)).toEqual(["interrupted", "done"]);
+        expect(next[1].path).toBe("/d/b.pdf");
+        expect(interruptDownloads(next)).toBe(next);
     });
 });
 

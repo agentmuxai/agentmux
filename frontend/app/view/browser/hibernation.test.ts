@@ -248,6 +248,7 @@ describe("when a hidden pane sleeps", () => {
         expect(awakeReason({ ...idle, lastAgentActionAt: now - 60_000 }, now)).toBe("an agent used it recently");
         expect(awakeReason({ ...idle, lastAgentActionAt: now - 11 * 60_000 }, now)).toBeNull();
         expect(awakeReason({ ...idle, capturing: true }, now)).toBe("capturing media");
+        expect(awakeReason({ ...idle, downloading: true }, now)).toBe("a download is running");
         expect(awakeReason({ ...idle, activeWhileHidden: true }, now)).toBe("active while hidden");
         expect(awakeReason(idle, now, ["github.com"])).toBe("site kept awake");
     });
