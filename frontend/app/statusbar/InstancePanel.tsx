@@ -124,6 +124,7 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
 
     const { resolveEntryWindowId, resolveName } = useWindowIdentity(myLabel);
     const { visibleEntries, hide } = useTrashedWindows(entries); // a window just removed leaves the list at once
+    const floating = useTrashedWindows(openFloatingPaneEntriesAtom);
     const { closed, refreshClosed } = useClosedWindows(() => visibleEntries().length, () => placeSlots());
     const onlyOpenWindow = () => visibleEntries().length <= 1;
     const reopen = (w: ClosedWindow) => {
@@ -152,7 +153,7 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
     });
 
     const { openByKey, closedByKey, slotKeys, placeSlots, discard } = useSlotKeys(visibleEntries, closed, resolveEntryWindowId, resolveName);
-    const deletes = useInstancePanelDeletes({ onlyOpenWindow, resolveEntryWindowId, discard, hide, refreshClosed });
+    const deletes = useInstancePanelDeletes({ onlyOpenWindow, resolveEntryWindowId, discard, hide, hideFloating: floating.hide, refreshClosed });
     const rowContext = { OpacityControl, entries: visibleEntries, myLabel, rename: windowRename, resolveName, onlyOpenWindow, focusWindow, remove: deletes.removeOpen };
 
     return (
@@ -189,7 +190,7 @@ export const InstancePanel = (props: InstancePanelProps): JSX.Element => {
                 </Show>
             </div>
             <div class="instance-panel-divider" />
-            <FloatingPanesSection entries={openFloatingPaneEntriesAtom} OpacityControl={OpacityControl} remove={deletes.removeFloating} />
+            <FloatingPanesSection entries={floating.visibleEntries} OpacityControl={OpacityControl} remove={deletes.removeFloating} />
             <div class="instance-panel-divider" />
             <div class="instance-panel-section">
                 <MaintenanceSection />

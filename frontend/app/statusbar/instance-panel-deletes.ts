@@ -15,6 +15,7 @@ interface PanelDeletes {
     /** A window being removed gives up its slot, and leaves the list (or comes back when its close fails). */
     discard: (entry: WindowEntry) => void;
     hide: (label: string, hidden: boolean) => void;
+    hideFloating: (label: string, hidden: boolean) => void;
     refreshClosed: () => void;
 }
 
@@ -43,7 +44,14 @@ export function useInstancePanelDeletes(p: PanelDeletes) {
     const removeFloating = (entry: FloatingPaneEntry) => {
         if (removeQuestion()) return;
         const closeIt = (label: string) => getApi().closeWindowByLabel(label);
-        void requestRemoveWindow({ windowId: entry.windowId, label: entry.label }, undefined, undefined, setRemoveQuestion, closeIt);
+        const label = entry.label;
+        void requestRemoveWindow(
+            { windowId: entry.windowId, label },
+            () => p.hideFloating(label, true),
+            () => p.hideFloating(label, false),
+            setRemoveQuestion,
+            closeIt,
+        );
     };
     return { removeQuestion, clearRemoveQuestion: () => void setRemoveQuestion(null), removeOpen, removeClosed, removeFloating };
 }
