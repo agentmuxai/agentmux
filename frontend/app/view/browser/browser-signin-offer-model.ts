@@ -15,17 +15,22 @@ export interface SigninOffer {
     update: boolean;
     /** Already kept in the Vault as the strip shows: the strip says so, and Undo puts it back. */
     saved: boolean;
+    /** A password change that couldn't be confirmed: the person says which password works. */
+    unconfirmed?: boolean;
 }
 
 export function readSigninOffer(meta: Record<string, unknown> | undefined): SigninOffer | undefined {
     const v = meta?.["browser:signin_offer"] as Partial<SigninOffer> | null | undefined;
     return v && typeof v === "object" && typeof v.id === "string" && typeof v.origin === "string"
-        ? { id: v.id, origin: v.origin, user: typeof v.user === "string" ? v.user : "", update: v.update === true, saved: v.saved === true }
+        ? { id: v.id, origin: v.origin, user: typeof v.user === "string" ? v.user : "", update: v.update === true, saved: v.saved === true, ...(v.unconfirmed === true ? { unconfirmed: true } : {}) }
         : undefined;
 }
 
 export function signinOfferQuestion(o: SigninOffer): string {
     const who = o.user ? ` (${o.user})` : "";
+    if (o.unconfirmed) {
+        return `Couldn't tell whether ${o.origin} took the new password${who}. If it now asks for the new one, update the saved password.`;
+    }
     if (o.saved) return o.update ? `Updated the saved password for ${o.origin}${who}.` : `Saved the sign-in for ${o.origin}${who} to the Vault.`;
     return o.update ? `Update the saved password for ${o.origin}${who}?` : `Save the sign-in for ${o.origin}${who} to the Vault?`;
 }

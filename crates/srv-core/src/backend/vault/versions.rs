@@ -278,6 +278,23 @@ pub fn finish_rotation(store: &Store, id: &str, r: &Rotation, outcome: Result<()
     Ok(())
 }
 
+/// Undoes a [`finish_rotation`] that made `value` the entry's: the value `r` replaced is the entry's again, and
+/// `value` waits as sent. `false`, with nothing changed, when the entry no longer holds `value` or the replaced one
+/// is gone: something else has written it since.
+pub(super) fn undo_rotation(store: &Store, id: &str, r: &Rotation, value: &str) -> Result<bool, String> {
+    let _writing = super::write_lock();
+    let Some(row) = store.vault_get(id).map_err(|e| e.to_string())?.filter(|row| row.created_at == r.created_at) else { return Ok(false) };
+    let kind = kinds::kind(&row.kind).ok_or_else(|| format!("entry {} has an unknown kind", row.id))?;
+    if seal::open(&seal::key(false)?, &row.id, &row.sealed)?.get(kind.parts[0]) != Some(value) {
+        return Ok(false);
+    }
+    let versions = store.vault_versions(&row.id, row.created_at).map_err(|e| e.to_string())?;
+    let Some(replaced) = versions.into_iter().find(|v| v.state == PREVIOUS && v.sealed == r.was) else { return Ok(false) };
+    let now = now_ms();
+    let sent = VaultVersionRow { state: SENT.to_string(), ..of(&row, &r.by, &r.how) };
+    store.vault_version_swap(&row.id, replaced.seq, &sent, now, now - KEEP_MS).map_err(|e| e.to_string())
+}
+
 /// A pending value of entry `row` that is exactly `value`, started as `how`: the change a site was just sent.
 /// Found in the Vault, not in memory, so it counts across an srv restart. The pending value is never given back.
 pub(super) fn pending_is(store: &Store, row: &VaultRow, value: &str, how: &str) -> Result<Option<Rotation>, String> {

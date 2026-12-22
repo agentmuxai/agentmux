@@ -10,9 +10,14 @@
 //!   `accounts` permission does not apply, and silence is a no;
 //! - the new password is a **pending version** of the saved sign-in for that site and user
 //!   (`backend::vault::changes`), not an entry of its own and not its value: the saved password stays
-//!   the one that works until the site has taken the form with the new one: the page's listener reports
-//!   it sent (`credential.ChangeSent`, [`sent`]), then the page moving on or the form leaving it says it was
-//!   taken ([`settled`]), and the old one is kept 7 days for the person to put back;
+//!   the one that works until the change form is seen to be gone. The page's listener reports the form
+//!   sent (`credential.ChangeSent`, [`sent`]). It is taken when the form posted itself and the document
+//!   that answers has no change form and no error status ([`landed`]), or when a page that sends by
+//!   script takes the form down and it stays down ([`form_gone`]). Then the old one is kept 7 days for the
+//!   person to put back. A form that comes back, or an outcome that can't be told (another document, or
+//!   none in time), keeps the saved password, and the pane asks the person which one works. A form a
+//!   script took down that is drawn again while the page is still watched takes the change back
+//!   ([`form_back`]) and asks in the same way;
 //! - an Incognito tab keeps no sign-ins, so there is nothing saved to change there.
 //!
 //! The agent fills the current password with `signin` (a saved sign-in, as it asks today), fills the
@@ -44,11 +49,29 @@ const NOTICE: Duration = Duration::from_secs(10);
 #[cfg(test)]
 const NOTICE: Duration = Duration::from_millis(150);
 const HOST_WAIT: Duration = Duration::from_secs(20);
-/// How long after a change form was sent a page that moves on is still the site's answer to it: the listener
-/// watches the sent field for 15 seconds.
-pub(super) const TAKEN_WITHIN: Duration = Duration::from_secs(20);
-/// Changes sent and not yet answered, by pane. No password is here: the pending one is sealed in the Vault.
-static SENT: LazyLock<Mutex<HashMap<String, (Instant, changes::Sent)>>> = LazyLock::new(Default::default);
+/// How long a change sent by the page's script is waited on before the person is asked.
+const ASK_AFTER: Duration = Duration::from_secs(60);
+/// How long a form that posted itself is waited on: the site's answer can be slow.
+const POSTED_ASK_AFTER: Duration = Duration::from_secs(5 * 60);
+/// How long a change taken because its form went can still be taken back: the page's listener watches for 60 s from
+/// the send.
+const TAKE_BACK_FOR: Duration = Duration::from_secs(70);
+
+/// A change a form was sent with, not yet known to be taken.
+struct Waiting {
+    at: Instant,
+    change: changes::Sent,
+    /// The page's own form is sending it: the document that answers says what came of it.
+    posted: bool,
+    origin: String,
+    /// For asking the person, if it comes to that; in memory only.
+    password: Zeroizing<String>,
+}
+
+/// Changes sent and not yet answered, by pane.
+static SENT: LazyLock<Mutex<HashMap<String, Waiting>>> = LazyLock::new(Default::default);
+/// Changes taken because their form went, while it can still come back, by pane.
+static LEFT: LazyLock<Mutex<HashMap<String, Waiting>>> = LazyLock::new(Default::default);
 /// What the Activity line is called when the person was asked, and when the password was typed.
 const ASKED: &str = "asked to change the password";
 const FILLED: &str = "filled on password change";
@@ -151,7 +174,7 @@ pub(crate) async fn handle(state: &AppState, a: Asked<'_>) -> Response {
                 "site": origin,
                 "profile": a.profile,
                 "password": "[secret: hidden]",
-                "kept": "the saved password stays the one that works until the site takes the form with the new one (the page moves on, or the form goes, soon after it is sent); the old one is then kept 7 days",
+                "kept": "the saved password stays the one that works until the change form is seen to be gone from the site's answer; if that can't be told, the person is asked which password works. The old one is then kept 7 days",
             });
             (StatusCode::OK, Json(json!({ "ok": true, "data": out }))).into_response()
         }
@@ -200,17 +223,18 @@ async fn make(state: &AppState, a: &Asked<'_>, saved: &crate::backend::storage::
 }
 
 /// A password-change form of `origin` was sent in pane `block_id` with `password`. The password an agent
-/// made for it waits for the site to take the form ([`settled`]); any other is the person's own, offered
-/// "Update password?" as a sign-in is. Never logged.
+/// made for it waits for the change form to be gone ([`landed`], [`form_gone`]); any other is the person's own,
+/// offered "Update password?" as a sign-in is. Never logged.
 pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>) {
     if let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) {
         let space = Space { profile, origin: origin.to_string(), realm: String::new(), proxy: false };
         match changes::sent_with(&state.identity_store, &space, &password) {
             Ok(Some(change)) => {
                 super::browser_signup::forget(block_id);
-                let mut waiting = SENT.lock();
-                waiting.retain(|_, (at, _)| at.elapsed() <= TAKEN_WITHIN);
-                waiting.insert(block_id.to_string(), (Instant::now(), change));
+                let at = Instant::now();
+                let waiting = Waiting { at, change, posted: false, origin: origin.to_string(), password };
+                SENT.lock().insert(block_id.to_string(), waiting);
+                ask_later(state.clone(), block_id.to_string(), at);
                 return;
             }
             Ok(None) => {}
@@ -220,25 +244,108 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zer
     super::browser_signin_offer::offer(state, block_id, origin, username, Some(password));
 }
 
-/// Pane `block_id` sent something else: a change it sent before is not what the next page answers.
-pub(crate) fn forget(block_id: &str) {
-    SENT.lock().remove(block_id);
+/// Asks the person about the change sent at `at` in pane `block_id`, if nothing has said what came of it in time.
+fn ask_later(state: AppState, block_id: String, at: Instant) {
+    let posted = move |block_id: &str| SENT.lock().get(block_id).filter(|w| w.at == at).map(|w| w.posted);
+    tokio::spawn(async move {
+        tokio::time::sleep(ASK_AFTER).await;
+        if posted(&block_id) == Some(true) {
+            tokio::time::sleep(POSTED_ASK_AFTER - ASK_AFTER).await;
+        }
+        if posted(&block_id).is_some() {
+            give_up(&state, &block_id);
+        }
+    });
 }
 
-/// Pane `block_id`'s page moved on, or the sent field left it: the site took the change sent just before.
-pub(crate) fn settled(state: &AppState, block_id: &str) {
-    settled_at(state, block_id, Instant::now());
-}
-
-/// [`settled`], at `now`.
-pub(crate) fn settled_at(state: &AppState, block_id: &str, now: Instant) {
-    let Some((at, change)) = SENT.lock().remove(block_id) else { return };
-    if now.duration_since(at) > TAKEN_WITHIN {
-        return;
+/// Pane `block_id`'s form is posting the change it was just sent with.
+pub(crate) fn posted(block_id: &str) {
+    if let Some(w) = SENT.lock().get_mut(block_id) {
+        w.posted = true;
     }
-    match changes::taken(&state.identity_store, &change) {
+}
+
+/// The change form left pane `block_id`'s document and stayed gone. A form that is posting itself may only be hidden
+/// while it waits: its answer says ([`landed`]).
+pub(crate) fn form_gone(state: &AppState, block_id: &str) {
+    let done = {
+        let mut waiting = SENT.lock();
+        match waiting.get(block_id) {
+            Some(w) if !w.posted => waiting.remove(block_id),
+            _ => None,
+        }
+    };
+    if let Some(w) = done {
+        confirm(state, &w);
+        keep_for_return(block_id.to_string(), w);
+    }
+}
+
+/// Holds `w` for as long as its form can still come back.
+fn keep_for_return(block_id: String, w: Waiting) {
+    let at = w.at;
+    LEFT.lock().insert(block_id.clone(), w);
+    tokio::spawn(async move {
+        tokio::time::sleep(TAKE_BACK_FOR.saturating_sub(at.elapsed())).await;
+        let mut left = LEFT.lock();
+        if left.get(&block_id).is_some_and(|w| w.at == at) {
+            left.remove(&block_id);
+        }
+    });
+}
+
+/// The change form that had left pane `block_id`'s document is there again: the site did not take it, or it can't be
+/// told. The old password is the saved one again, and the person is asked.
+pub(crate) fn form_back(state: &AppState, block_id: &str) {
+    let Some(w) = LEFT.lock().remove(block_id) else { return };
+    match changes::take_back(&state.identity_store, &w.change, &w.password) {
+        Ok(true) => {
+            super::vault_handlers::publish(state);
+            ask(state, block_id, w);
+        }
+        // Written since: whoever wrote it has the newer word.
+        Ok(false) => {}
+        Err(e) => tracing::warn!(error = %e, "[change] couldn't take back a changed password"),
+    }
+}
+
+/// Pane `block_id` has a new document after a change was sent: `form` if it shows a change form, `ok` unless the site
+/// answered with an error. It is the site's answer to the change only when the form posted itself.
+pub(crate) fn landed(state: &AppState, block_id: &str, form: bool, ok: bool) {
+    let Some(w) = SENT.lock().remove(block_id) else { return };
+    if w.posted && ok && !form {
+        confirm(state, &w);
+    } else {
+        ask(state, block_id, w);
+    }
+}
+
+/// What came of the change pane `block_id` sent can't be told any more: ask the person.
+pub(crate) fn give_up(state: &AppState, block_id: &str) {
+    let waiting = SENT.lock().remove(block_id);
+    if let Some(w) = waiting {
+        ask(state, block_id, w);
+    }
+}
+
+/// The site took the change: its password becomes the saved one.
+fn confirm(state: &AppState, w: &Waiting) {
+    match changes::taken(&state.identity_store, &w.change) {
         Ok(Some(_)) => super::vault_handlers::publish(state),
         Ok(None) => {}
         Err(e) => tracing::warn!(error = %e, "[change] couldn't make the changed password current"),
     }
+}
+
+/// The saved password stays, and the pane asks which one works. The sent one is also kept in the sign-in's earlier
+/// values until the person says, so neither is lost.
+fn ask(state: &AppState, block_id: &str, w: Waiting) {
+    let username = Zeroizing::new(w.change.username().to_string());
+    super::browser_signin_offer::ask_change(state, block_id, &w.origin, username, w.password);
+}
+
+/// Pane `block_id`'s page closed or another change starts: what was sent before is not what comes next.
+pub(crate) fn forget(block_id: &str) {
+    SENT.lock().remove(block_id);
+    LEFT.lock().remove(block_id);
 }
