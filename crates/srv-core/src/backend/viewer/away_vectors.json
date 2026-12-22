@@ -1,0 +1,42 @@
+{
+  "about": "AgentMux Away version 1, shared test values made with a third implementation. The keys are for these tests only.",
+  "browserSessionScalar": "R6Z9PsdpGhuAHsd08N1jPM4lNEpJyBAnv1mG9jHr0Pg",
+  "browserEpk": "BIYJWjjzpy33t6jGTBjlP5o9ArrhCzKjQM0wjgAyjiiuiKPrmc6la7iBrlPvpErLfysLTb08tW0iXb-9ZcR-ASc",
+  "computerSessionScalar": "c3-VXzsjnuNdQFaoT12bFOn1AssMFAmyo0aCIygCecQ",
+  "computerEpk": "BBdrl8tB36kk_TN_FC7_caNBWqhi6QfNNqZJ92elov5mfvfIijWLi1QmI-TMsG968kqGp3E9k4m9EaQIIQ5SEw4",
+  "nonce": "-NN996DB_5Rug1gJ3eBMQFfpUKMONqxP3BFTRqoimMU",
+  "jti": "5s7C4P7RkHwipIP99Z7sCg",
+  "agent": "agent-one",
+  "computerKey": "BPGGaTU3JzsClZxxvqVjNjBz1WrWmvACUTns1_Yn36i5dLQ-u-1lRuxCJu1A7lB05uwcPP46cDcdOU1i8-2ltHs",
+  "challengeMessage": "AAAAGWFnZW50bXV4LWF3YXktdjEgY29tcHV0ZXIAAAAg-NN996DB_5Rug1gJ3eBMQFfpUKMONqxP3BFTRqoimMUAAAAWNXM3QzRQN1JrSHdpcElQOTlaN3NDZwAAAEEEhglaOPOnLfe3qMZMGOU_mj0CuuELMqNAzTCOADKOKK6Io-uZzqVruIGuU--kSst_KwtNvTy1bSJdv71lxH4BJwAAAEEEF2uXy0HfqST9M38ULv9xo0FaqGLpB802pkn3Z6Wi_mZ-98iKNYuLVCYj5Mywb3rySoancT2Tib0RpAghDlITDg",
+  "csig": "ajYfrfPl9GJKXBCAj5-uFxCaAjYuctVxdXKlPeaSkln5a2N96ul_hgNAT6pEnh_f9j2gDP-QM9-KZ9areQ63iQ",
+  "deviceJwk": {
+    "kty": "EC",
+    "crv": "P-256",
+    "x": "2-9Qxf99zGQmQVnuvkMvzLPU2GFHKS7J0lvNAWNxJs8",
+    "y": "_KgYGegXmacN8YVSXtA3FPpvUoqxMNWHyG61SyiOkOc"
+  },
+  "deviceThumbprint": "ywcOUPsInf02t2YU34ZQbF1e76ZEEBH9IpM_oXpKZ1E",
+  "proofMessage": "AAAAEGFnZW50bXV4LWF3YXktdjEAAAAg-NN996DB_5Rug1gJ3eBMQFfpUKMONqxP3BFTRqoimMUAAAAWNXM3QzRQN1JrSHdpcElQOTlaN3NDZwAAAEEEhglaOPOnLfe3qMZMGOU_mj0CuuELMqNAzTCOADKOKK6Io-uZzqVruIGuU--kSst_KwtNvTy1bSJdv71lxH4BJwAAAEEEF2uXy0HfqST9M38ULv9xo0FaqGLpB802pkn3Z6Wi_mZ-98iKNYuLVCYj5Mywb3rySoancT2Tib0RpAghDlITDgAAACB5xDbkbN2Mc85eXnBCvkgEXCx3RWQoek4CxvWv2cRk6Q",
+  "proofSignature": "i4qScBbHKzeiJJ8X_-lPq5NfnFKW-ph3P24iKSoDDwQT8ybX8gdzWl0bm65wh4IK65AgJf6LcpwVamjZ735ghg",
+  "toComputer": [
+    {
+      "plain": "first from the browser",
+      "sealed": "t3td3ZUOE5rg_6MqnlsIrrS9UIjcLvPIRMMBakdSt7hDQA5-veU"
+    },
+    {
+      "plain": "{\"t\":\"bye\"}",
+      "sealed": "Ki27B7sFnlGbuM7gtxnBvldhEGBQT0uPox8S"
+    }
+  ],
+  "toBrowser": [
+    {
+      "plain": "{\"t\":\"ready\"}",
+      "sealed": "43t_e-vVXOjtRks6PCrGGuEekNicUDwxIHDoqZ4"
+    },
+    {
+      "plain": "second from the computer",
+      "sealed": "ZxXfGNa1-3HbFM1ceKJ2NKIRBqJZfsGDlvEFwjwPEWTC2tU30VE9TQ"
+    }
+  ]
+}
