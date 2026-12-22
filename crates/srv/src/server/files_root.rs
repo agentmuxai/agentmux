@@ -214,9 +214,28 @@ mod tests {
                 path: file.to_string_lossy().into_owned(),
                 block_id: Some("confined".into()),
                 confirmed: None,
+                run_confirmed: None,
             };
             let err = crate::server::fs_handlers::open_or_reveal_bound(&state, cmd, reveal).await.unwrap_err();
             assert_eq!(err, NO_PROGRAMS);
+        }
+        let _ = std::fs::remove_dir_all(top);
+    }
+
+    /// Only the refusal is driven: with the yes the file would be opened.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_with_the_executable_bit_is_not_opened_before_the_person_says_yes() {
+        use std::os::unix::fs::PermissionsExt;
+        let (top, root, _outside) = folders();
+        let file = root.join("src").join("build-tool");
+        std::fs::write(&file, "x").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let state = state_with_panes(&root);
+        for confirmed in [None, Some(true)] {
+            let cmd = crate::backend::rpc_types::FsPathReq { path: file.to_string_lossy().into_owned(), block_id: None, confirmed, run_confirmed: None };
+            let err = crate::server::fs_handlers::open_or_reveal_bound(&state, cmd, false).await.unwrap_err();
+            assert_eq!(err, crate::server::fs_handlers::RUNS_FIRST);
         }
         let _ = std::fs::remove_dir_all(top);
     }

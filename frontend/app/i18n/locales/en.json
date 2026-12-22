@@ -4475,6 +4475,8 @@
     "editorViewerBar.following": "Following newer files in this folder (click to stop)",
     "editorViewerBar.follow": "Follow newer files in this folder",
     "editorViewerBar.openSystem": "Open with the system's app",
+    "editorViewerBar.cancel": "Cancel",
+    "editorViewerBar.runBody": "Opening this file with your computer's app runs it.",
     "filesResizer.aria": "Resize the {{column}} column",
     "filesPreview.aria": "Preview",
     "filesPreview.openFolder": "Open folder",

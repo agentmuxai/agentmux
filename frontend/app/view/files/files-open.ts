@@ -90,9 +90,15 @@ export function openInEditor(model: FilesModel, path: string): Promise<void> {
 }
 
 /** `path` with the system's default app. `confirmed`: the person has been asked and said yes (a file a container
- *  agent can write is opened only then). */
-export async function openWithOs(path: string, blockId?: string, confirmed?: boolean): Promise<void> {
-    await RpcApi.FsOpenCommand(TabRpcClient, { path, block_id: blockId, ...(confirmed ? { confirmed: true } : {}) });
+ *  agent can write is opened only then). `runConfirmed`: they said yes to running it (srv opens a file that would
+ *  run only then). */
+export async function openWithOs(path: string, blockId?: string, confirmed?: boolean, runConfirmed?: boolean): Promise<void> {
+    await RpcApi.FsOpenCommand(TabRpcClient, {
+        path,
+        block_id: blockId,
+        ...(confirmed ? { confirmed: true } : {}),
+        ...(runConfirmed ? { run_confirmed: true } : {}),
+    });
 }
 
 export async function revealInOs(path: string, blockId?: string): Promise<void> {
