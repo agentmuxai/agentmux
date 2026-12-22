@@ -575,16 +575,16 @@ fn write_rendered_config_files(
     // skill was renamed/removed. Shared with `writeagentconfig` (editor_handlers.rs)
     // so the two RPC paths that materialize config files never drift out of sync
     // on this (reagent P1 + Codex P1/P2, PR #2322).
-    let new_managed_skill_paths = crate::backend::agent_config::managed_skill_file_paths(
-        config_files.iter().map(|f| f.filename.as_str()),
+    let skill_files = crate::backend::agent_skill_files::SkillFiles::prepare(
+        base_path,
+        config_files.iter().map(|f| (f.filename.as_str(), f.content.as_str())),
     );
-    crate::backend::agent_config::cleanup_stale_managed_skill_files(base_path, &new_managed_skill_paths);
 
-    for file in &config_files {
+    for file in config_files.iter().filter(|f| skill_files.may_write(&f.filename)) {
         super::agent_config_render::write_config_file(&wd, base_path, &expanded_dir, file, on_host)?;
     }
 
-    crate::backend::agent_config::write_managed_skill_file_manifest(base_path, &new_managed_skill_paths);
+    skill_files.record(base_path);
 
     // Record what this agent will read as project instructions, now that
     // AgentMux's own files are in their final state for this launch — observed
