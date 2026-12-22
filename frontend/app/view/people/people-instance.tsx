@@ -73,6 +73,12 @@ function createDrafts(ctx: PaneTabHostContext) {
     return { drafts, onDraft };
 }
 
+/** Tells what this pane has on screen, so that a message there raises no toast. */
+function reportShownConversation(ctx: PaneTabHostContext, onScreen: Accessor<string | null>) {
+    createEffect(() => reportChatView(ctx.blockId, ctx.visibility() === "active" ? onScreen() : null));
+    onCleanup(() => reportChatView(ctx.blockId, null));
+}
+
 /** The pane's width, watched, and whether it is narrow. */
 function createPaneWidth() {
     const [width, setWidth] = createSignal(Number.POSITIVE_INFINITY);
@@ -282,13 +288,10 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     createEffect(on([shownId, personId], () => setCreating(false), { defer: true }));
     const showRail = () => (narrow() ? onRail() : railOpen());
     const showMain = () => !narrow() || !onRail();
-    // What this pane has on screen, so that a message there raises no toast.
-    createEffect(() => {
+    reportShownConversation(ctx, () => {
         const covered = creating() || Boolean(personId() && registeredPersonPage());
-        const shown = ctx.visibility() === "active" && showMain() && !covered ? (current()?.id ?? null) : null;
-        reportChatView(ctx.blockId, shown);
+        return showMain() && !covered ? (current()?.id ?? null) : null;
     });
-    onCleanup(() => reportChatView(ctx.blockId, null));
     const head = () => (
         <BackOrRail narrow={narrow()} railOpen={railOpen()} onBack={() => setOnRail(true)} onToggleRail={() => ctx.setMeta({ "chat:rail": railOpen() ? false : null })} />
     );
