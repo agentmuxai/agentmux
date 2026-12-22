@@ -372,7 +372,11 @@ pub(crate) async fn mint(state: &AppState, who: &Who, ask: &AssistantMintReq) ->
     if !who.is_person() {
         return Err("FORBIDDEN: a connection token is a credential: only the person makes one, in Connectors, Assistants".to_string());
     }
-    let body = mint_body(ask)?;
+    let mut body = mint_body(ask)?;
+    // Which install the token is made on.
+    if let Some(id) = crate::backend::fleet_source::install_id() {
+        body["install"] = json!(id);
+    }
     let made = post_mint(state, body).await;
     let id = made.as_ref().map(|m| m.id.clone()).unwrap_or_default();
     audit(state, who, &id, "mint", &made.as_ref().map(|_| ()).map_err(|e| e.clone()));

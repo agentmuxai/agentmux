@@ -51,6 +51,12 @@ fn instance_name() -> String {
     if clean.is_empty() { "local".to_string() } else { clean }
 }
 
+/// Where the calls waiting for this computer are pulled: the name it answers them under, and which install it is.
+fn calls_url(base: &str, instance: &str, install: Option<&str>) -> String {
+    let install = install.map(|id| format!("&install={id}")).unwrap_or_default();
+    format!("{base}/api/assistant/v1/calls?instance={instance}{install}")
+}
+
 async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option<Instant>) {
     let Some(scheduler) = crate::broker::get_global() else { return };
     let Some(token) = crate::muxbus::cloud_subscriber::load_valid_token(&state.id_store, &scheduler).await else { return };
@@ -77,7 +83,7 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
         return;
     }
 
-    let url = format!("{base}/api/assistant/v1/calls?instance={}", instance_name());
+    let url = calls_url(&base, &instance_name(), crate::backend::fleet_source::install_id().as_deref());
     let Some(body) = get_text(state, &url, &token).await else { return };
     let Ok(pulled) = serde_json::from_str::<Value>(&body) else { return };
     for call in pulled.get("calls").and_then(Value::as_array).into_iter().flatten() {
@@ -134,5 +140,16 @@ async fn post_answer(state: &AppState, base: &str, token: &str, call_id: &str, a
     let sent = state.http_client.post(&url).bearer_auth(token).timeout(HTTP_TIMEOUT).json(&body).send().await;
     if !matches!(&sent, Ok(r) if r.status().is_success()) {
         tracing::warn!("assistant: an answer could not be posted to Cloud");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pull_names_this_computer_and_its_install() {
+        assert_eq!(calls_url("https://c", "desk", Some("abc234")), "https://c/api/assistant/v1/calls?instance=desk&install=abc234");
+        assert_eq!(calls_url("https://c", "desk", None), "https://c/api/assistant/v1/calls?instance=desk");
     }
 }
