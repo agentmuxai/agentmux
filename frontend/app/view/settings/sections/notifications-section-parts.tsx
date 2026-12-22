@@ -33,6 +33,12 @@ const kindRow = (entry: SettingsIndexEntry, key: string, fallback = true) => (
 /** Quiet hours: validate with srv's HH:MM-HH:MM rule before saving; an invalid value stays unsaved and shows the example. */
 function QuietHoursRow(): JSX.Element {
     const [quietError, setQuietError] = createSignal<string>();
+    const [edited, setEdited] = createSignal(false);
+    const stored = () => ((s()["notify:quiethours"] as string | undefined) ?? "").trim();
+    const storedError = () =>
+        !edited() && stored() && !isValidQuietHours(stored())
+            ? t("settings.notifications.quietHours.storedInvalid")
+            : undefined;
     const saveQuietHours = (raw: string) => {
         const value = raw.trim();
         if (!value) {
@@ -54,7 +60,7 @@ function QuietHoursRow(): JSX.Element {
             indent
             label={NOTIFICATIONS_SETTINGS.quietHours.label}
             description={NOTIFICATIONS_SETTINGS.quietHours.description}
-            error={quietError()}
+            error={quietError() ?? storedError()}
             control={
                 <TextInput
                     class="setting-text"
@@ -62,6 +68,7 @@ function QuietHoursRow(): JSX.Element {
                     value={(s()["notify:quiethours"] as string) ?? ""}
                     placeholder="22:00-08:00"
                     onInput={() => {
+                        setEdited(true);
                         if (quietError()) setQuietError(undefined);
                     }}
                     onBlur={(e) => saveQuietHours(e.currentTarget.value)}
