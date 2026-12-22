@@ -197,7 +197,9 @@ async fn no_chunk_is_taken_before_the_move_is_allowed_and_only_the_offering_pair
     let ours = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
     state.move_staging.as_ref().unwrap().decide(&sent.move_id, &ours, 1, true).unwrap();
     let after = chunk(&state, &caller, chunk_params(&first)).await.unwrap();
-    assert_eq!((after["received"].as_u64(), after["missing"].clone()), (Some(1), json!([1])), "{after}");
+    assert_eq!((after["received"].as_u64(), after.get("missing")), (Some(1), None), "a chunk's answer is short, however many there are: {after}");
+    let stands = status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap();
+    assert_eq!((stands["received"].as_u64(), stands["missing"].clone()), (Some(1), json!([1])), "{stands}");
     // Sent again: nothing changes.
     assert_eq!(chunk(&state, &caller, chunk_params(&first)).await.unwrap()["received"], json!(1));
 
@@ -409,6 +411,12 @@ async fn a_staged_archive_that_is_what_was_offered_is_registered_here_stopped_on
     let again = commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1 })).await.unwrap();
     assert_eq!((again["status"].as_str(), again["agent"]["uid"].as_str()), (Some("registered"), Some("uid-arrives")));
     assert_eq!(rows_for(&state, "registered", "Arriver"), 1, "the arrival is one row, however often the answer is asked for");
+
+    // Asked again days later, after the old moves were cleaned up: still the same answer, so the source can finish.
+    state.move_staging.as_ref().unwrap().sweep(agentmux_common::time::now_ms() + 3 * 24 * 60 * 60 * 1000);
+    assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["state"], json!("committed"));
+    let late = commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1 })).await.unwrap();
+    assert_eq!((late["status"].as_str(), late["agent"]["uid"].as_str()), (Some("registered"), Some("uid-arrives")));
 }
 
 #[tokio::test]
