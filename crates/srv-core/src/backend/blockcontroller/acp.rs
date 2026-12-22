@@ -289,6 +289,16 @@ struct AcpInner {
     vertex_last_usage: Option<crate::backend::agy_vertex::usage::TurnUsage>,
 }
 
+/// Book `reservation` for prompt `prompt_id`. When no other prompt is open this one starts a new turn, so what the last turn
+/// reported is cleared: a `usage_update` that landed after that turn's answer must not be taken for this one's. A queued prompt
+/// behind a running turn leaves the running turn's numbers alone.
+fn register_vertex_reservation(inner: &mut AcpInner, prompt_id: u64, reservation: u64) {
+    if inner.vertex_reservations.is_empty() {
+        inner.vertex_last_usage = None;
+    }
+    inner.vertex_reservations.insert(prompt_id, reservation);
+}
+
 fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Result<Option<u64>, String> {
     let Some(vertex) = inner.agy_vertex.as_ref() else {
         return Ok(None);
@@ -762,7 +772,7 @@ impl AcpController {
         let Some(reservation) = reserve_vertex_prompt(inner, &self.block_id, prompt)? else {
             return Ok(());
         };
-        inner.vertex_reservations.insert(prompt_id, reservation);
+        register_vertex_reservation(inner, prompt_id, reservation);
         Ok(())
     }
 

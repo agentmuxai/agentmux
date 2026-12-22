@@ -1083,3 +1083,30 @@ fn the_prompts_open_when_the_agent_stops_hand_over_the_last_usage_its_turn_repor
         assert!(inner.vertex_reservations.is_empty() && inner.vertex_last_usage.is_none(), "taken once, not twice");
     }
 }
+
+#[test]
+fn a_late_usage_update_after_an_answer_is_not_taken_for_the_next_turn() {
+    let c = AcpController::new("tab".into(), "late-usage-block".into(), None, None, None, None);
+    let late = crate::backend::agy_vertex::usage::TurnUsage { input_tokens: 500, cached_read_tokens: 0, cached_write_tokens: 0, output_tokens: 50 };
+    let mut inner = c.inner.lock().unwrap();
+    // The last turn answered and settled; then a usage_update of it arrived late.
+    inner.vertex_last_usage = Some(late);
+    // A new prompt is booked: it starts a new turn, so the late numbers are gone.
+    register_vertex_reservation(&mut inner, 8, 202);
+    assert!(inner.vertex_last_usage.is_none());
+    // The provider turns it away as busy with nothing used: it is released, not settled on the old turn's numbers.
+    let busy = json!({ "jsonrpc": "2.0", "id": 8, "error": { "code": -32000, "data": { "http_status": 429 } } });
+    let usage = vertex_turn_usage(&busy).or(inner.vertex_last_usage.take());
+    assert!(release_vertex_booking(true, usage.as_ref()));
+}
+
+#[test]
+fn a_queued_prompt_behind_a_running_turn_leaves_the_running_turns_numbers_alone() {
+    let c = AcpController::new("tab".into(), "queued-usage-block".into(), None, None, None, None);
+    let running = crate::backend::agy_vertex::usage::TurnUsage { input_tokens: 9, cached_read_tokens: 1, cached_write_tokens: 0, output_tokens: 2 };
+    let mut inner = c.inner.lock().unwrap();
+    register_vertex_reservation(&mut inner, 1, 101);
+    inner.vertex_last_usage = Some(running);
+    register_vertex_reservation(&mut inner, 2, 102);
+    assert_eq!(inner.vertex_last_usage, Some(running), "another prompt is open: the running turn keeps its numbers");
+}

@@ -51,16 +51,13 @@ pub fn report(holder: &Value) -> Option<&Value> {
 /// turn that ran is never free).
 pub fn turn_usage(holder: &Value) -> Option<TurnUsage> {
     let report = report(holder)?;
-    let input = count(report, &["inputTokens", "input_tokens"]);
-    let output = count(report, &["outputTokens", "output_tokens"]);
-    if input.is_none() && output.is_none() {
-        return None;
-    }
+    // Both sides or nothing: a renamed field must not settle a turn on its output alone, far under the bill.
+    let (input, output) = (count(report, &["inputTokens", "input_tokens"])?, count(report, &["outputTokens", "output_tokens"])?);
     let usage = TurnUsage {
-        input_tokens: input.unwrap_or(0),
+        input_tokens: input,
         cached_read_tokens: count(report, &["cachedReadTokens", "cached_read_tokens"]).unwrap_or(0),
         cached_write_tokens: count(report, &["cachedWriteTokens", "cached_write_tokens"]).unwrap_or(0),
-        output_tokens: output.unwrap_or(0),
+        output_tokens: output,
     };
     (!usage.is_empty()).then_some(usage)
 }
@@ -102,5 +99,7 @@ mod tests {
         assert_eq!(turn_usage(&odd), None);
         assert!(report(&odd).is_some(), "an unreadable report is still seen, so it can be logged");
         assert_eq!(turn_usage(&json!({ "usage": { "inputTokens": 0, "outputTokens": 0, "cachedReadTokens": 0 } })), None);
+        assert_eq!(turn_usage(&json!({ "usage": { "inputTokens": 5 } })), None, "both sides or nothing");
+        assert_eq!(turn_usage(&json!({ "usage": { "outputTokens": 5, "cachedReadTokens": 9 } })), None, "a renamed input is not a turn with none");
     }
 }
