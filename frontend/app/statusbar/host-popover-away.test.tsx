@@ -17,6 +17,7 @@ const rpc = vi.hoisted(() => ({
     AwayPairingsCommand: vi.fn(async (_c: unknown): Promise<unknown> => ({ pairings: [] })),
     AwayRevokeCommand: vi.fn(async (_c: unknown, _d: unknown): Promise<unknown> => undefined),
     AwayConfirmCommand: vi.fn(async (_c: unknown, _d: unknown): Promise<unknown> => undefined),
+    ViewerStopWatchingCommand: vi.fn(async (_c: unknown, _d: unknown): Promise<unknown> => ({ feeds_closed: 0 })),
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: { tab: true } }));
@@ -43,11 +44,13 @@ describe("AgentMux Away in the host popover", () => {
     });
     afterEach(cleanup);
 
-    it("is off by default: the switch is there and nothing can be paired", () => {
+    it("is off by default: the switch is there and nothing can be paired", async () => {
         render(() => <AwayRows />);
         expect(screen.getByRole("switch", { name: "Allow AgentMux Away" })).toBeInTheDocument();
         expect(screen.queryByTestId("away-pair")).not.toBeInTheDocument();
-        expect(rpc.AwayPairingsCommand).not.toHaveBeenCalled();
+        // The list is read (srv answers without the cloud when nothing was ever paired); no code is made.
+        await waitFor(() => expect(rpc.AwayPairingsCommand).toHaveBeenCalled());
+        expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument();
         expect(rpc.AwayOfferCommand).not.toHaveBeenCalled();
     });
 
@@ -263,7 +266,7 @@ describe("AgentMux Away in the host popover", () => {
         expect(screen.queryByTestId("away-code")).not.toBeInTheDocument();
     });
 
-    it("turning the switch off clears the code and the list at once", async () => {
+    it("turning the switch off clears the code, and keeps the paired browsers with Disconnect", async () => {
         rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing("c".repeat(32), 1_700_000_000_000)] }));
         setSettings({ "away:allow": true });
         render(() => <AwayRows />);
@@ -272,8 +275,59 @@ describe("AgentMux Away in the host popover", () => {
         expect(await screen.findByTestId("away-paired")).toBeInTheDocument();
         setSettings({});
         await waitFor(() => expect(screen.queryByTestId("away-code")).not.toBeInTheDocument());
-        expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument();
+        expect(screen.getByTestId("away-paired")).toBeInTheDocument();
+        expect(screen.queryByTestId("away-check")).not.toBeInTheDocument();
         expect(screen.queryByTestId("away-pair")).not.toBeInTheDocument();
+    });
+
+    it("lists the paired browsers with the switch off, and Disconnect works there", async () => {
+        const id = "o".repeat(32);
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [pairing(id, 1_700_000_000_000)] }));
+        render(() => <AwayRows />);
+        fireEvent.click(await screen.findByTestId("away-disconnect"));
+        await waitFor(() => expect(rpc.AwayRevokeCommand).toHaveBeenCalledWith({ tab: true }, { pairing_id: id }));
+    });
+
+    it("drops an older list answer that arrives after the one read since a Disconnect", async () => {
+        const id = "s".repeat(32);
+        const still = { pairings: [pairing(id, 1_700_000_000_000, false, { confirmed: true })] };
+        let release: (v: unknown) => void = () => {};
+        rpc.AwayPairingsCommand.mockImplementationOnce(async () => still);
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        await screen.findByTestId("away-paired");
+        // A slow read starts (the switch goes off and on), then the person disconnects and the read after that answers first.
+        rpc.AwayPairingsCommand.mockImplementationOnce(() => new Promise((r) => (release = r)));
+        setSettings({});
+        fireEvent.click(screen.getByTestId("away-disconnect"));
+        await waitFor(() => expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument());
+        release(still);
+        await new Promise((r) => setTimeout(r, 0));
+        expect(screen.queryByTestId("away-paired")).not.toBeInTheDocument();
+    });
+
+    it("says a Disconnect the cloud has not taken is not confirmed, and keeps Disconnect", async () => {
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({
+            pairings: [{ ...pairing("e".repeat(32), 1_700_000_000_000), ended_here: true }],
+        }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        expect(await screen.findByTestId("away-paired")).toHaveTextContent("Disconnecting, not confirmed: try again");
+        expect(screen.getByTestId("away-disconnect")).toBeInTheDocument();
+        expect(screen.queryByTestId("away-check")).not.toBeInTheDocument();
+    });
+
+    it("offers Allow viewing for a browser whose viewing was stopped, and reads the list again", async () => {
+        const id = "f".repeat(32);
+        const row = pairing(id, 1_700_000_000_000, false, { confirmed: true });
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [{ ...row, stopped_device: `away:${id}` }] }));
+        setSettings({ "away:allow": true });
+        render(() => <AwayRows />);
+        const allow = await screen.findByTestId("away-allow-viewing");
+        rpc.AwayPairingsCommand.mockImplementation(async () => ({ pairings: [row] }));
+        fireEvent.click(allow);
+        await waitFor(() => expect(rpc.ViewerStopWatchingCommand).toHaveBeenCalledWith({ tab: true }, { device_id: `away:${id}`, resume: true }));
+        await waitFor(() => expect(screen.queryByTestId("away-allow-viewing")).not.toBeInTheDocument());
     });
 
     it("shows why the switch failed under it", async () => {

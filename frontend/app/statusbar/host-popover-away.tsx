@@ -72,16 +72,61 @@ function CheckPanel(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.E
     );
 }
 
+/**
+ * One paired browser: Disconnect, always (also with the setting off), and under it what there is to do: compare the check code,
+ * or let a browser the person stopped watch again.
+ */
+function PairedRow(props: { pairing: AwayPairingInfo; away: AwayPanel }): JSX.Element {
+    const open = () => awayAllowed() && !props.pairing.ended_here;
+    return (
+        <>
+            <div class="status-bar-popover-row" data-testid="away-paired" style={{ "flex-wrap": "wrap" }}>
+                <span>
+                    {t(props.pairing.ended_here ? "statusBar.hostPanel.awayEnding" : "statusBar.hostPanel.awayPairedAt", {
+                        when: when(props.pairing.created_ms),
+                    })}
+                </span>
+                <Button
+                    variant="link"
+                    data-testid="away-disconnect"
+                    style={{ "margin-left": "auto" }}
+                    onClick={() => props.away.disconnect(props.pairing.pairing_id)}
+                >
+                    {t("statusBar.hostPanel.awayDisconnect")}
+                </Button>
+            </div>
+            <Show when={open() && props.pairing.stopped_device}>
+                {(device) => (
+                    <div class="status-bar-popover-row" data-testid="away-stopped" style={{ "padding-left": "12px", "flex-wrap": "wrap" }}>
+                        <span style={{ "font-size": "0.85em" }}>{t("statusBar.hostPanel.awayStopped")}</span>
+                        <Button
+                            variant="link"
+                            data-testid="away-allow-viewing"
+                            style={{ ...HIT, "margin-left": "auto" }}
+                            onClick={() => props.away.allowViewing(device())}
+                        >
+                            {t("statusBar.hostPanel.awayAllowViewing")}
+                        </Button>
+                    </div>
+                )}
+            </Show>
+            <Show when={open() && !props.pairing.confirmed && !props.pairing.revoked}>
+                <CheckPanel pairing={props.pairing} away={props.away} />
+            </Show>
+        </>
+    );
+}
+
 export function AwayRows(): JSX.Element {
-    const away = createAwayPanel();
+    const away = createAwayPanel(awayAllowed);
     // The switch's own failure shows under it, apart from a pairing's.
     const [switchError, setSwitchError] = createSignal<string | null>(null);
 
-    // Reads the list when the switch comes on; clears everything when it goes off.
+    // Reads the list on open and whenever the switch changes; turned off, the code and the polling end.
     createEffect(
         on(awayAllowed, (allowed) => {
-            if (allowed) void away.refresh();
-            else away.reset();
+            if (!allowed) away.turnedOff();
+            void away.refresh();
         }),
     );
 
@@ -131,40 +176,21 @@ export function AwayRows(): JSX.Element {
                         </div>
                     )}
                 </Show>
-                <Show when={away.error()}>
-                    <div
-                        class="status-bar-popover-row"
-                        data-testid="away-error"
-                        style={{ "padding-left": "12px", "font-size": "0.85em", color: "var(--warning-text-color)" }}
-                    >
-                        <span>⚠ {away.error()}</span>
-                    </div>
-                </Show>
-                <Show when={away.pairings().length > 0}>
-                    <div class="status-bar-popover-row" data-testid="away-paired-title" style={{ "padding-top": "8px" }}>
-                        <span class="status-bar-popover-label">{t("statusBar.hostPanel.awayPaired")}</span>
-                    </div>
-                    <For each={away.pairings()}>
-                        {(pairing) => (
-                            <>
-                                <div class="status-bar-popover-row" data-testid="away-paired">
-                                    <span>{t("statusBar.hostPanel.awayPairedAt", { when: when(pairing.created_ms) })}</span>
-                                    <Button
-                                        variant="link"
-                                        data-testid="away-disconnect"
-                                        style={{ "margin-left": "auto" }}
-                                        onClick={() => away.disconnect(pairing.pairing_id)}
-                                    >
-                                        {t("statusBar.hostPanel.awayDisconnect")}
-                                    </Button>
-                                </div>
-                                <Show when={!pairing.confirmed && !pairing.revoked}>
-                                    <CheckPanel pairing={pairing} away={away} />
-                                </Show>
-                            </>
-                        )}
-                    </For>
-                </Show>
+            </Show>
+            <Show when={away.error()}>
+                <div
+                    class="status-bar-popover-row"
+                    data-testid="away-error"
+                    style={{ "padding-left": "12px", "font-size": "0.85em", color: "var(--warning-text-color)" }}
+                >
+                    <span>⚠ {away.error()}</span>
+                </div>
+            </Show>
+            <Show when={away.pairings().length > 0}>
+                <div class="status-bar-popover-row" data-testid="away-paired-title" style={{ "padding-top": "8px" }}>
+                    <span class="status-bar-popover-label">{t("statusBar.hostPanel.awayPaired")}</span>
+                </div>
+                <For each={away.pairings()}>{(pairing) => <PairedRow pairing={pairing} away={away} />}</For>
             </Show>
         </>
     );
