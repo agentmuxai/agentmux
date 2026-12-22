@@ -183,13 +183,26 @@ export async function requestRemoveWindow(
     openModal(RemoveWindowConfirm, { ...removeWarningText(agents, currentWorkspaceName()), onConfirm: remove });
 }
 
+/** The closed windows being opened from here: a double-click on a row is one reopen. */
+const reopening = new Set<string>();
+
 /** Reopen a closed window where it was; its agents resume. */
 export async function reopenClosedWindow(workspaceId: string): Promise<void> {
+    if (reopening.has(workspaceId)) return;
+    reopening.add(workspaceId);
     try {
         const at = await WindowService.TakeClosedWindow(workspaceId);
-        await getApi().openRestoredWindow(at);
+        try {
+            await getApi().openRestoredWindow(at);
+        } catch (err) {
+            // srv holds a taken window as opening for a while; this one is not going to open.
+            await WindowService.ReleaseClosedWindow(workspaceId).catch(() => {});
+            throw err;
+        }
     } catch (err) {
         notifyError(t("windowClose.reopenFailed"), err);
+    } finally {
+        reopening.delete(workspaceId);
     }
 }
 
