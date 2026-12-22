@@ -31,12 +31,32 @@ fn agent_with_memory(state: &AppState, id: &str) -> tempfile::TempDir {
     tmp
 }
 
-/// A pass of `agent` that read its memory and was applied: it began at `created` and ended at `ended`.
+/// A pass of `agent` that read its memory and was applied: it was queued at `created`, read the memory at `ended`.
 fn passed(state: &AppState, id: &str, agent: &str, kind: &str, created: i64, ended: i64) {
+    passed_between(state, id, agent, kind, created, ended, ended);
+}
+
+/// A pass that was queued at `created`, started (and read the memory) at `started` and ended at `ended`.
+fn passed_between(state: &AppState, id: &str, agent: &str, kind: &str, created: i64, started: i64, ended: i64) {
     state.id_store.dream_insert(&Dream::queued(id, memory_kind::PERSONAL, agent, kind, created)).unwrap();
-    assert!(state.id_store.dream_move(id, dstate::QUEUED, dstate::RUNNING, "", "", created).unwrap());
+    assert!(state.id_store.dream_move(id, dstate::QUEUED, dstate::RUNNING, "", "", started).unwrap());
     assert!(state.id_store.dream_move(id, dstate::RUNNING, dstate::CHECKING, "", "", ended).unwrap());
     assert!(state.id_store.dream_move(id, dstate::CHECKING, dstate::APPLIED, "", "", ended).unwrap());
+}
+
+/// Record that the pass `id` read the note files `names`.
+fn read_notes(state: &AppState, id: &str, names: &[&str]) {
+    let rows: Vec<_> = names.iter().map(|n| serde_json::json!({ "kind": "memory", "name": n, "bytes": 1 })).collect();
+    let result = crate::backend::storage::dreams::DreamResult {
+        model: "m".into(),
+        account_id: String::new(),
+        read_set: serde_json::Value::Array(rows).to_string(),
+        caps_hit: "[]".into(),
+        input_tokens: 0,
+        output_tokens: 0,
+        cost: None,
+    };
+    assert!(state.id_store.dream_set_result(id, &result).unwrap());
 }
 
 /// The night of the day `NOW` falls on, in the zone the tests run in.
@@ -87,6 +107,67 @@ async fn a_held_or_failed_pass_read_nothing_so_the_memory_is_still_changed() {
     state.id_store.dream_insert(&held).unwrap();
     assert!(state.id_store.dream_move("p-held", dstate::QUEUED, dstate::HELD, "x", "", i64::MAX / 2).unwrap());
     assert!(memory_changed(&state, "a-held").unwrap());
+}
+
+#[tokio::test]
+async fn the_last_pass_that_read_the_memory_is_found_behind_newer_held_dreams() {
+    let state = crate::server::tests::test_state();
+    let _t = agent_with_memory(&state, "a-many");
+    let read_at = i64::MAX / 2;
+    passed(&state, "p-read", "a-many", trigger::PERSON, 1, read_at);
+    for i in 0..60 {
+        let id = format!("p-held-{i}");
+        state.id_store.dream_insert(&Dream::queued(&id, memory_kind::PERSONAL, "a-many", trigger::NIGHTLY, read_at + 10 + i)).unwrap();
+        assert!(state.id_store.dream_move(&id, dstate::QUEUED, dstate::HELD, "x", "", read_at + 10 + i).unwrap());
+    }
+    assert!(!memory_changed(&state, "a-many").unwrap(), "sixty newer held dreams do not hide the pass that read the memory");
+}
+
+#[tokio::test]
+async fn a_note_written_while_the_pass_ran_is_a_change_the_pass_did_not_read() {
+    let state = crate::server::tests::test_state();
+    let _t = agent_with_memory(&state, "a-during");
+    // The pass started long before the note was written and ended long after it: it read the memory as it began.
+    passed_between(&state, "p-long", "a-during", trigger::PERSON, 1, 2, i64::MAX / 2);
+    assert!(memory_changed(&state, "a-during").unwrap());
+}
+
+#[tokio::test]
+async fn a_note_file_taken_away_since_the_last_pass_is_a_change_unless_a_pass_took_it() {
+    let state = crate::server::tests::test_state();
+    let (_a, _b) = (agent_with_memory(&state, "a-gone"), agent_with_memory(&state, "a-ours"));
+    for (agent, pass) in [("a-gone", "p-gone"), ("a-ours", "p-ours")] {
+        passed(&state, pass, agent, trigger::PERSON, 1, i64::MAX / 2);
+        read_notes(&state, pass, &["tests.md"]);
+    }
+    assert!(!memory_changed(&state, "a-gone").unwrap(), "the note is still there");
+
+    for agent in ["a-gone", "a-ours"] {
+        let dir = SelfOwner::Uid(agent).dir_for_write(&state.mstore).unwrap();
+        assert!(dir.join("tests.md").is_file(), "the memory write put the note on disk");
+        std::fs::remove_file(dir.join("tests.md")).unwrap();
+    }
+    assert!(memory_changed(&state, "a-gone").unwrap(), "a note taken away out of band leaves no version but is a change");
+
+    // The pass removed it itself, and the removal was applied: its own output is no change.
+    let op = crate::backend::storage::dreams::DreamOp {
+        id: "p-ours-op0".into(),
+        dream_id: "p-ours".into(),
+        seq: 0,
+        op: crate::backend::storage::dreams::op::REMOVE.into(),
+        filename: "tests.md".into(),
+        merged_from: String::new(),
+        base_hash: String::new(),
+        base_text: String::new(),
+        new_text: String::new(),
+        reason: String::new(),
+        evidence: "[]".into(),
+        flags: "[]".into(),
+        applied_version_id: "removed".into(),
+        merged_bases: "[]".into(),
+    };
+    state.id_store.dream_ops_insert("p-ours", &[op]).unwrap();
+    assert!(!memory_changed(&state, "a-ours").unwrap(), "a note a pass removed is not taken away by someone else");
 }
 
 #[tokio::test]
