@@ -94,23 +94,6 @@ async fn check_deletable(state: &AppState, workspace_id: &str, tab_id: &str) -> 
     Ok(())
 }
 
-/// Stop every agent in the tab — gracefully, concurrently, one deadline —
-/// before its records go (pane-close spec §9.5). The persist step's
-/// `delete_tab_inner` still calls `delete_controller` per block; it finds
-/// nothing left to stop.
-/// Not the agents' blocks that stay: with `agents:always_available` on they are parked first, so
-/// neither this stop nor the tab's delete reaches them. Returns the parked blocks.
-async fn stop_tab_agents(ctx: &SagaCtx<'_>, block_ids: &[String]) -> Vec<String> {
-    let parked = super::park_agents::park_agent_blocks(ctx, block_ids, false).await;
-    super::agent_teardown::run_many(
-        ctx.state,
-        &super::park_agents::not_parked(block_ids, &parked),
-        super::agent_teardown::Policy::close(),
-    )
-    .await;
-    parked
-}
-
 /// If the tab is gone from reducer state, the reducer dispatched
 /// (whether or not SQLite apply succeeded). Kill controllers for
 /// every block that was in the tab. Idempotent on missing
@@ -141,22 +124,12 @@ pub async fn run(
 
     check_deletable(state, &workspace_id, &tab_id).await?;
 
-    // Capture the tab's block_ids before dispatch — we'll use these
-    // to clean up PTY controllers if the saga partially succeeds
-    // (reducer dispatched, SQLite apply failed). (codex P2 PR #633
-    // round 3.)
-    let block_ids_to_cleanup: Vec<String> = {
-        let s = state.srv_state.lock().await;
-        s.tabs
-            .get(&tab_id)
-            .map(|t| t.block_ids.clone())
-            .unwrap_or_default()
-    };
-
     let saga_id = alloc_saga_id(state);
     emit_saga_started(state, saga_id, "delete_tab", json!({ "workspace_id": &workspace_id, "tab_id": &tab_id })).await?;
     let ctx = SagaCtx::new(state, saga_id);
-    let parked = stop_tab_agents(&ctx, &block_ids_to_cleanup).await;
+    // The persist step's `delete_tab_inner` still calls `delete_controller` per block; it finds nothing left to stop. The ids
+    // are kept to clean up PTY controllers if the saga partially succeeds (reducer dispatched, SQLite apply failed; #633).
+    let super::park_agents::Settled { block_ids: block_ids_to_cleanup, parked } = super::park_agents::settle_tabs(&ctx, std::slice::from_ref(&tab_id)).await;
     let result = run_saga("delete_tab", run_inner(ctx, workspace_id, tab_id.clone())).await;
     discard_unparked_if_gone(state, &tab_id, &block_ids_to_cleanup, &parked).await;
     for block_id in &block_ids_to_cleanup {

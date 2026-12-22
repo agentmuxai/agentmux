@@ -174,6 +174,12 @@ async fn run_inner(
         return Err(report_failed_close(ctx.state, &tab_id, &block_ids, &gone, &failed, opts.frontend_waits).await);
     }
 
+    // The stop can take seconds. A view added to the pane meanwhile keeps the pane: without this it stayed in the tab with
+    // no place on screen.
+    let leaf_to_delete = match leaf_to_delete {
+        Some((node_id, _)) if leaf_has_others(ctx.state, &tab_id, &node_id, &block_ids).await => None,
+        unchanged => unchanged,
+    };
     let leaf_removed = leaf_to_delete.is_some();
     // A kept pane loses just these tabs in srv's own tree too, before any
     // frontend is told: the frontend shows srv's stored tree whenever its own
@@ -199,6 +205,14 @@ async fn run_inner(
         "block_ids": block_ids,
         "leaf_removed": leaf_removed,
     }))
+}
+
+/// Whether the pane `node_id` of `tab_id` holds a live member besides `closing`.
+async fn leaf_has_others(state: &AppState, tab_id: &str, node_id: &str, closing: &[String]) -> bool {
+    let s = state.srv_state.lock().await;
+    let leaf = s.tabs.get(tab_id).and_then(|t| t.rootnode.as_ref()).and_then(|root| crate::backend::layout::find_node_by_id(root, node_id));
+    leaf.and_then(|l| l.data.as_ref())
+        .is_some_and(|data| crate::backend::layout::leaf_members(data).iter().any(|m| !closing.contains(m) && s.blocks.contains_key(m)))
 }
 
 /// `DeleteBlock` for each block of `closing`. Returns the ones that failed, each with its reason.
@@ -326,7 +340,8 @@ async fn tell_frontend(
 }
 
 /// Serialises tab closes within one workspace, from `delete_tab`'s last-tab
-/// pre-check through its `DeleteTab` dispatch (spec §9.5). One lock per
+/// pre-check through its `DeleteTab` dispatch (spec §9.5), and the moves that take
+/// a tab out of it, which could make the closing tab the last one. One lock per
 /// workspace id; entries are tiny and bounded by the number of workspaces.
 pub(crate) async fn workspace_close_lock(workspace_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
     static LOCKS: std::sync::LazyLock<

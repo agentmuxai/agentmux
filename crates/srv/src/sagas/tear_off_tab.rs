@@ -56,6 +56,8 @@ pub async fn run(
     tab_id: String,
     source_workspace_id: String,
 ) -> Result<Value, String> {
+    // A tab of the source that is closing was checked not to be its last: this one waits for that close.
+    let _close_guard = super::close_pane::workspace_close_lock(&source_workspace_id).await;
     // Fast-fail pre-check: source workspace must have more than one
     // tab. Advisory only; the reducer's `MoveTab` guard in step 2 is
     // the authority, so a concurrent move between this read and the
