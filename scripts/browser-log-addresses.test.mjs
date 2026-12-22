@@ -93,7 +93,7 @@ describe("page addresses and titles stay out of the logs", () => {
     it("in the host and srv", () => {
         const rust = (name) => name.endsWith(".rs") && !name.includes("tests");
         const paths = [
-            ...["browser_pane", "browser_panes", "client", "browser_api"].flatMap((d) => files(join(ROOT, "crates/cef/src", d), rust)),
+            ...["browser_pane", "browser_panes", "client", "browser_api", "wrr"].flatMap((d) => files(join(ROOT, "crates/cef/src", d), rust)),
             ...files(join(ROOT, "crates/srv/src/server"), (name) => rust(name) && /^(browser|ui_)/.test(name)),
         ];
         expect(offenders(paths, /(?:tracing::(?:info|warn|error|debug|trace)!|pane_trace)\(/g, true)).toEqual([]);

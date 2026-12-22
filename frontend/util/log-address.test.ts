@@ -26,7 +26,12 @@ describe("what a log may hold of an address", () => {
 
     it("names nothing of an Incognito tab's address", () => {
         expect(logAddress("https://example.com/a?code=s3cret", INCOGNITO)).toBe("incognito");
-        expect(logText("could not load https://example.com/a?code=s3cret", INCOGNITO)).toBe("could not load incognito");
+    });
+
+    it("keeps only an error code of a message about an Incognito tab, which can name a host on its own", () => {
+        expect(logText("could not load https://example.com/a?code=s3cret", INCOGNITO)).toBe("(incognito)");
+        expect(logText("example.com: net::ERR_NAME_NOT_RESOLVED", INCOGNITO)).toBe("(incognito) net::ERR_NAME_NOT_RESOLVED");
+        expect(logText("ERR_ABORTED loading example.com", INCOGNITO)).toBe("(incognito) ERR_ABORTED");
     });
 
     it("cuts down each address inside a message", () => {

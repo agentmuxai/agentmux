@@ -589,7 +589,9 @@ pub(crate) fn report_frame_sites(state: &std::sync::Arc<crate::state::AppState>,
         move || {
             let answer = crate::client::backend_browser_navigation(&web_endpoint, &auth_key, &ipc_token, &body);
             if frame_question_lost(&answer) {
-                tracing::info!(pane = %pane, site = %address_for_log(&pane, &site), answer = ?answer, "srv didn't take the report about a frame's site; reporting it again at the next snapshot");
+                // Only the outcome: srv's words can name the site.
+                let settled = answer.as_ref().map(|data| data.get("settled").and_then(|v| v.as_str()).unwrap_or(""));
+                tracing::info!(pane = %pane, site = %address_for_log(&pane, &site), settled = ?settled, "srv didn't take the report about a frame's site; reporting it again at the next snapshot");
                 forget_frame_site(&state.site_limits, &pane, &site);
             }
         }

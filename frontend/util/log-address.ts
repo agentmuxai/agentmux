@@ -24,8 +24,13 @@ export function logAddress(url: unknown, identity?: unknown): string {
     }
 }
 
-/** A message with each address in it cut down the same way, for an error that names the page it is about. */
+/** A message with each address in it cut down the same way, for an error that names the page it is about. Of a message about
+ *  an Incognito tab only an error code is kept: the rest can name a host without its scheme. */
 export function logText(text: unknown, identity?: unknown): string {
     if (typeof text !== "string") return "";
+    if (typeof identity === "string" && identity.startsWith("incognito:")) {
+        const code = /\b(?:net::)?ERR_[A-Z0-9_]+\b/.exec(text)?.[0];
+        return code ? `(incognito) ${code}` : "(incognito)";
+    }
     return text.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, (address) => logAddress(address.replace(/[):,."']+$/, ""), identity));
 }
