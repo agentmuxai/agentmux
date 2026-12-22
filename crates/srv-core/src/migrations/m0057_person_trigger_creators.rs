@@ -124,7 +124,8 @@ fn leftovers(shared: &std::path::Path) -> Result<usize, String> {
         .query_map([], |r| r.get::<_, String>(0))
         .map_err(|e| format!("person_trigger_creators: read triggers: {e}"))?;
     for text in rows {
-        let Ok(value) = serde_json::from_str::<Value>(&text.flatten()) else { continue };
+        let Ok(text) = text else { continue };
+        let Ok(value) = serde_json::from_str::<Value>(&text) else { continue };
         if let Some(array) = value.as_array() {
             for trigger in array {
                 for key in ["created_by", "last_written_by"] {
