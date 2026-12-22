@@ -82,6 +82,8 @@ pub struct GateRule {
     pub needs_marks: bool,
     /// How old a quote may be when the mark is made.
     pub window_secs: i64,
+    /// The agents (ids or slugs) that may mark a gate an agent attests; empty: any agent that can see the board.
+    pub by: Vec<String>,
 }
 
 /// One mark: what was recorded about one gate of one task.
@@ -251,6 +253,25 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(mark)
+    }
+
+    /// Tie the person's words of a passing mark to its gate and task. `None` when they were free (now tied) or already tied
+    /// to this gate of this task; else the gate and task they passed before. Kept when the mark is cleared or reset.
+    pub fn factory_quote_use(&self, m: &NewMark, now_ms: i64) -> Result<Option<(String, String)>, StoreError> {
+        let Some(quote_at) = m.quote_at.filter(|_| !m.quote_text.trim().is_empty()) else { return Ok(None) };
+        let (person, text) = (clip(&m.quote_person, 80), clip(&m.quote_text, MAX_QUOTE_CHARS));
+        let conn = self.conn().lock().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO db_factory_quote_uses (quote_person, quote_at, quote_text, board, gate, work_id, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![person, quote_at, text, m.board, m.gate, m.work_id, now_ms],
+        )?;
+        let (board, gate, work_id): (String, String, String) = conn.query_row(
+            "SELECT board, gate, work_id FROM db_factory_quote_uses WHERE quote_person = ?1 AND quote_at = ?2 AND quote_text = ?3",
+            params![person, quote_at, text],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        Ok((board != m.board || gate != m.gate || work_id != m.work_id).then_some((gate, work_id)))
     }
 
     /// Return a task's gate to `waiting`. Whether there was a mark to clear.

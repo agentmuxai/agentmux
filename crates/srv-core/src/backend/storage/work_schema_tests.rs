@@ -134,6 +134,7 @@ fn the_oldest_released_shape_upgrades_with_its_rows_and_the_api_reads_them() {
         "db_factory_records",
         "db_factory_changes",
         "db_factory_stage_ops",
+        "db_factory_quote_uses",
     ] {
         assert!(table_exists(&conn, table).unwrap(), "{table} is missing after the upgrade");
     }
@@ -259,6 +260,7 @@ fn a_middle_released_shape_keeps_every_row_and_field_it_had() {
         "db_factory_records",
         "db_factory_changes",
         "db_factory_stage_ops",
+        "db_factory_quote_uses",
     ] {
         assert!(table_exists(&conn, table).unwrap(), "{table} is missing after the upgrade");
     }
@@ -326,6 +328,7 @@ fn every_current_table_and_column_is_there_after_an_upgrade_from_nothing() {
         ("db_factory_records", &["board_id", "template", "template_version", "record", "rev", "created_by", "created_at", "updated_at"]),
         ("db_factory_changes", &["id", "board_id", "at", "actor", "actor_kind", "kind", "summary", "patch", "previous", "undone_by"]),
         ("db_factory_stage_ops", &["board", "stage", "held_reason", "wip", "age_limit_s", "enforce", "seat", "by_agent", "at"]),
+        ("db_factory_quote_uses", &["quote_person", "quote_at", "quote_text", "board", "gate", "work_id", "at"]),
         ("db_kanban_schema", &["id", "version"]),
     ];
     for (table, want) in expected {
