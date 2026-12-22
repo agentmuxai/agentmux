@@ -134,6 +134,52 @@ afterEach(() => {
 });
 
 describe("a trash on every window line", () => {
+    // The panel is anchored at the bottom: when a line goes, the one above slides under the pointer.
+    describe("a second click at the same spot, before the lines have settled", () => {
+        let now = 1_000_000;
+        beforeEach(() => {
+            now += 1_000_000;
+            vi.spyOn(Date, "now").mockImplementation(() => now);
+            setEntries([1, 2, 3, 4].map((n) => ({ label: n === 1 ? "main" : `window-${n}`, windowId: `win${n}` })));
+        });
+        afterEach(() => vi.restoreAllMocks());
+
+        /** A real mouse click: it says where it was, and that it was a click. */
+        async function pressAt(el: Element, clientX: number, clientY: number) {
+            fireEvent.mouseDown(el);
+            fireEvent.click(el, { detail: 1, clientX, clientY });
+            await flush();
+        }
+        const trash = () => screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ });
+
+        it("removes nothing: not the line that slid there, while another line or a later click still does", async () => {
+            await renderPanel();
+            await pressAt(trash()[3], 500, 300);
+            expect(h.calls).toEqual(["discard:win4", "close:window-4"]);
+            now += 300;
+            await pressAt(trash()[2], 502, 301);
+            expect(h.calls).toHaveLength(2);
+            // Moving to another line is a choice, however soon.
+            await pressAt(trash()[1], 500, 270);
+            expect(h.calls).toContain("discard:win2");
+            // So is the same spot once the lines have settled.
+            now += 1000;
+            await pressAt(trash()[1], 500, 270);
+            expect(h.calls).toContain("discard:win3");
+        });
+
+        it("counts the button of the question too, since its panel going moves the lines", async () => {
+            h.unsaved = 1;
+            await renderPanel();
+            await pressAt(trash()[3], 500, 300);
+            h.unsaved = 0;
+            await pressAt(button("Remove window"), 450, 400);
+            expect(h.calls).toEqual(["discard:win4", "close:window-4"]);
+            await pressAt(trash()[2], 450, 400);
+            expect(h.calls).toHaveLength(2);
+        });
+    });
+
     it("puts a closed window's reopen directly left of its trash, the line's last control", async () => {
         h.closed = [closedWindow("ws-2", "Scratch")];
         await renderPanel();
