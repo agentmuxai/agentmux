@@ -6992,6 +6992,7 @@
     "jobsFormat.in.days": "in {{n}} d",
     "jobsFormat.reason.pauseAll": "Pause all",
     "jobsFormat.reason.appOff": "AgentMux was off",
+    "jobsFormat.reason.asleep": "the computer was asleep",
     "jobsFormat.reason.superseded": "replaced by a newer fire",
     "jobsFormat.reason.expired": "agent didn't come back in time",
     "jobsFormat.reason.overlap": "previous run still going",

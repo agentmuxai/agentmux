@@ -497,16 +497,16 @@ impl RunLedger {
         Pane { found: true, agent_uid, account, provider }
     }
 
-    /// Write the collapsed skip for slots missed while AgentMux was off
-    /// (`app_not_running`, §3.2): `count` slots from `first_slot_ms`.
-    pub fn record_missed_while_off(&self, job: &crate::backend::storage::cron::CronJob, first_slot_ms: i64, count: i64) {
+    /// Write the collapsed skip for slots missed while AgentMux was off or the
+    /// computer slept (`why`, §3.2): `count` slots from `first_slot_ms`.
+    pub fn record_missed(&self, job: &crate::backend::storage::cron::CronJob, first_slot_ms: i64, count: i64, why: &str) {
         if count <= 0 {
             return;
         }
         let Begin::Run(id) = self.begin_cron(job, TRIGGER_SCHEDULE, Some(first_slot_ms), BY_SCHEDULER) else {
             return;
         };
-        if let Err(e) = self.store.job_run_skip(&id, reason::APP_NOT_RUNNING, count, now_ms()) {
+        if let Err(e) = self.store.job_run_skip(&id, why, count, now_ms()) {
             tracing::warn!(job_id = %job.id, error = %e, "jobs: couldn't record missed slots");
         }
         self.changed(&job.id);

@@ -719,16 +719,16 @@ async fn two_schedulers_count_the_same_downtime_once() {
     let b = RunLedger::new(a.store.clone(), None, Arc::new(Broker::new()));
     let job = a.job("j-down", CATCH_UP_SKIP);
     let first = 1_800_000_000_000;
-    a.ledger.record_missed_while_off(&job, first, 5);
-    b.record_missed_while_off(&job, first, 5);
+    a.ledger.record_missed(&job, first, 5, reason::APP_NOT_RUNNING);
+    b.record_missed(&job, first, 5, reason::APP_NOT_RUNNING);
     let skips = a.runs("j-down");
     assert_eq!(skips.iter().map(|r| r.skip_count).collect::<Vec<_>>(), vec![5]);
 
     // The next downtime folds into that row; the second scheduler still finds
     // its first slot leased and adds nothing.
     let later = first + 10 * HOUR;
-    a.ledger.record_missed_while_off(&job, later, 3);
-    b.record_missed_while_off(&job, later, 3);
+    a.ledger.record_missed(&job, later, 3, reason::APP_NOT_RUNNING);
+    b.record_missed(&job, later, 3, reason::APP_NOT_RUNNING);
     let skips = a.runs("j-down");
     assert_eq!(skips.len(), 1, "consecutive skips show as one row");
     assert_eq!(skips[0].skip_count, 8, "each downtime counted once");

@@ -22,13 +22,15 @@
 //! On startup, a `latest` job whose next scheduled time after `last_fired`
 //! is already in the past fires once as catch-up (FIRE_ONCE_NOW — never
 //! replay all missed fires, never cause a cron storm); the slots missed
-//! while AgentMux was off are one collapsed `skipped` row.
+//! while AgentMux was off are one collapsed `skipped` row. Slots missed while
+//! the computer slept are treated the same way when it wakes ([`wake`]).
 //!
 //! See `docs/specs/SPEC_CRON_LOOP_ROBUSTNESS_2026_06_25.md §3.2`.
 
 pub mod expr;
 pub mod schedule;
 pub mod start;
+mod wake;
 
 pub use start::{ActionOutcome, ActionRunner};
 
@@ -49,7 +51,7 @@ use crate::backend::reactive::types::{InjectionRequest, SchedulerFire, SCHEDULER
 /// Abort handles for every currently scheduled cron task.
 type HandleMap = Mutex<HashMap<String, tokio::task::AbortHandle>>;
 
-/// Missed slots counted at startup, at most (`jobs::missed_slots`).
+/// Missed slots counted at startup or on waking, at most (`jobs::missed_slots`).
 const MISSED_SLOTS_CAP: usize = 100_000;
 
 /// How often pending fires are checked when no agent registers meanwhile.
@@ -147,7 +149,7 @@ pub(crate) fn fire_message(prompt: &str, run_id: Option<&str>, late_for: Option<
 pub enum Slot {
     /// A scheduled slot, ms epoch.
     Scheduled(i64),
-    /// The newest slot missed while AgentMux was off, fired at startup.
+    /// The newest slot missed while AgentMux was off or the computer slept, fired at startup or on waking.
     CatchUp(i64),
     /// Run now, by the operator or an agent uid. Doesn't count toward
     /// `fire_count` or `last_fired`: those are the schedule's.
@@ -178,8 +180,8 @@ pub struct Fired {
     pub waiting: Option<&'static str>,
 }
 
-/// What `start` found for a job: the newest missed slot, and the earlier
-/// ones as `(first, count)`.
+/// What `start`, or the wait for a slot, found for a job: the newest missed
+/// slot, and the earlier ones as `(first, count)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Missed {
     newest_ms: i64,
@@ -352,21 +354,9 @@ impl CronScheduler {
             // skips a slot.
             let mut last_slot: Option<i64> = None;
             if let Some(m) = missed {
-                // `latest` catches up the newest missed slot; `skip` leaves
-                // every missed slot in the collapsed skip row.
-                let latest = job.catch_up == jobs::CATCH_UP_LATEST;
-                let skipped = match (latest, m.earlier) {
-                    (true, earlier) => earlier,
-                    (false, Some((first, n))) => Some((first, n + 1)),
-                    (false, None) => Some((m.newest_ms, 1)),
-                };
-                if let (Some(runs), Some((first, n))) = (sched.runs(), skipped) {
-                    let (runs, job) = (runs.clone(), job.clone());
-                    let _ = tokio::task::spawn_blocking(move || runs.record_missed_while_off(&job, first, n)).await;
-                }
                 // FIRE_ONCE_NOW, before the first sleep, so the catch-up
                 // counts toward max_fires only when it was delivered.
-                if latest && sched.fire(&job, Slot::CatchUp(m.newest_ms)).await.outcome.is_some_and(|o| o.delivered()) {
+                if sched.catch_up(&job, m, crate::backend::storage::job_runs::reason::APP_NOT_RUNNING).await {
                     fires += 1;
                 }
             }
@@ -389,8 +379,7 @@ impl CronScheduler {
                     break;
                 }
                 let now_ms = agentmux_common::time::now_ms();
-                let from = last_slot.map_or(now_ms, |l| l.max(now_ms - jitter));
-                let Some(next_ms) = schedule.next_after(from) else {
+                let Some(next_ms) = schedule.next_after(wake::look_from(last_slot, now_ms, jitter)) else {
                     // A one-time job has had its time.
                     if matches!(schedule, schedule::JobSchedule::Once { .. }) {
                         sched.disable_job(&job.id, "once fired");
@@ -411,9 +400,7 @@ impl CronScheduler {
                     sched.disable_job(&job.id, "max_age_secs would be reached before the next scheduled fire");
                     break;
                 }
-                let due = next_ms + jitter - agentmux_common::time::now_ms();
-                tokio::time::sleep(std::time::Duration::from_millis(due.max(0) as u64)).await;
-                last_slot = Some(next_ms);
+                wake::until(next_ms + jitter, agentmux_common::time::now_ms).await;
                 // A pending fire may have been delivered meanwhile: count from
                 // the DB, so max_fires holds across both.
                 if let Some(n) = sched.persisted_fire_count(&job.id) {
@@ -423,7 +410,10 @@ impl CronScheduler {
                     sched.disable_job(&job.id, "max_fires reached");
                     break;
                 }
-                if sched.fire(&job, Slot::Scheduled(next_ms)).await.outcome.is_some_and(|o| o.delivered()) {
+                let now_ms = agentmux_common::time::now_ms();
+                let (slot, delivered) = sched.fire_after_wait(&job, &schedule, next_ms, jitter, now_ms).await;
+                last_slot = Some(slot);
+                if delivered {
                     fires += 1;
                 }
                 // Post-fire check: enforce max_fires. The top-of-loop guard

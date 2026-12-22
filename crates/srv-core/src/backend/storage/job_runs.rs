@@ -114,6 +114,8 @@ pub mod state {
 /// (§3.1; the ones P1 writes).
 pub mod reason {
     pub const APP_NOT_RUNNING: &str = "app_not_running";
+    /// The computer slept through the slot, with AgentMux running.
+    pub const COMPUTER_ASLEEP: &str = "computer_asleep";
     /// A cloud job's expected slot and its grace passed with no event for it (§4.4).
     pub const NO_REPORT: &str = "no_report";
     /// A local job's slot passed while AgentMux was running and nothing started it: the job's
