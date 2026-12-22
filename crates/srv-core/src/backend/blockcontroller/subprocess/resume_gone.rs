@@ -22,6 +22,7 @@ use serde_json::Value;
 use super::{SubprocessControllerInner, SubprocessSpawnConfig, SUBPROCESS_OUTPUT_SUBJECT};
 use crate::backend::blockcontroller::{core, persistent, session_recovery, shell};
 use crate::backend::eventbus::EventBus;
+use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
 use crate::backend::mps::Broker;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
@@ -75,6 +76,12 @@ pub(super) fn start_over(c: &Controller, dead_sid: &str, mut config: SubprocessS
         config.message = crate::backend::continuity::prefix_user_message(&config.message, packet).unwrap_or_else(|| format!("{packet}\n\n{}", config.message));
     }
     config.session_id = None;
+    // The failed turn already put the message in the transcript when its exec started. The retry sends it again (with the
+    // record of the conversation in front of it, which belongs to the agent and not to the transcript), so it is flagged as
+    // sent again: delivered, and not recorded a second time.
+    let mut record = config.record.take().unwrap_or_else(|| RecordOrigin::new(MessageOrigin::system()));
+    record.resend = true;
+    config.record = Some(record);
     tracing::warn!(
         block_id = %c.block_id,
         session_id = %dead_sid,
@@ -160,5 +167,27 @@ mod tests {
         assert_eq!(i.retired_sessions, vec!["dead".to_string()]);
         let queued: Vec<_> = i.pending_messages.iter().map(|m| (m.message.as_str(), m.session_id.as_deref())).collect();
         assert_eq!(queued, vec![("hello", None), ("waiting", None)], "the failed turn's message runs first, on no session");
+    }
+
+    /// The failed turn recorded the message when its exec started, and the retry's text may carry the conversation record in
+    /// front of it: the retry is flagged as sent again, so the transcript keeps its one copy and never shows the record.
+    #[test]
+    fn the_retry_is_not_recorded_a_second_time_whether_or_not_the_message_carried_an_origin() {
+        for typed in [None, Some(RecordOrigin::new(MessageOrigin::user()))] {
+            let controller = super::super::SubprocessController::new("tab".into(), "block".into(), None, None, None, None, None, Arc::from("boot"));
+            let inner = Arc::clone(&controller.inner);
+            let (mstore, event_bus, broker, filestore) = (None, None, None, None);
+            let c = Controller { inner: &inner, block_id: "block", mstore: &mstore, event_bus: &event_bus, broker: &broker, filestore: &filestore };
+
+            start_over(&c, "dead", SubprocessSpawnConfig { record: typed.clone(), ..config("--resume", "flag") });
+
+            let i = inner.lock().unwrap();
+            let retry = i.pending_messages.front().expect("the retry is queued");
+            let record = retry.record.as_ref().expect("it carries a record flag");
+            assert!(record.resend, "{typed:?}");
+            if let Some(typed) = &typed {
+                assert_eq!(record.origin, typed.origin, "the origin it had is kept");
+            }
+        }
     }
 }
