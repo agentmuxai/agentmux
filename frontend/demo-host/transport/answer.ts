@@ -22,7 +22,7 @@ import {
     spikeWidgets,
     STORY_DONE,
 } from "./seed";
-import { newShell, terminalEvent, type ShellState, typeInto } from "./shell";
+import { attachShell, runsShell, terminalEvent, type ShellState, typeInto } from "./shell";
 import { addToTab, answerTabs, tabFor } from "./tabs";
 
 export type ServiceCall = { service: string; method: string; args: unknown[] };
@@ -235,10 +235,19 @@ export function answerRpc(
     if (command === "controllerresync" && store && data && typeof data === "object") {
         const id = String((data as { blockid?: unknown }).blockid ?? "");
         const meta = store.get(`block:${id}`)?.meta as Obj | undefined;
-        if (meta?.view !== "term") return { data: null, answer: "empty" };
-        // A screen reset and then the whole session, so a pane that is shown again reads as it did.
-        const shell = (store.shells[id] ??= newShell());
-        return { data: null, answer: "seed", events: [terminalEvent(id, `\x1bc${shell.out}`)] };
+        if (!runsShell(meta)) return { data: null, answer: "empty" };
+        return { data: null, answer: "seed", events: [attachShell(store.shells, id)] };
+    }
+    // A block inside a pane, with no place of its own in the layout: an agent pane's shell drawer.
+    if (command === "createsubblock" && store && data && typeof data === "object") {
+        const { parentblockid, blockdef } = data as { parentblockid?: unknown; blockdef?: { meta?: Obj } };
+        const oid = store.nextBlockId();
+        store.put({ otype: "block", oid, version: 1, meta: blockdef?.meta ?? {}, parentoref: `block:${String(parentblockid)}` });
+        return { data: `block:${oid}`, answer: "shape" };
+    }
+    if (command === "deletesubblock" && store && data && typeof data === "object") {
+        delete store.shells[String((data as { blockid?: unknown }).blockid ?? "")];
+        return { data: null, answer: "copy" };
     }
     if (command === "agentinput" && data && typeof data === "object") {
         return { data: null, answer: "empty", notice: "This is a demo — nothing you type leaves the page." };
@@ -574,6 +583,8 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
     if (command === "globalmemory:import_sources") return { data: { list_id: "demo", scope: "", sources: [] }, answer: "shape" };
     if (command === "agent:memory:dreams_list") return { data: { dreams: [], second_model: false }, answer: "shape" };
     if (command === "agent:memory:pollination") return { data: { answer: {} }, answer: "shape" };
+    // The shell drawer's header lists what the agent left running: nothing, here.
+    if (command === "agent.process-list") return { data: { block_id: String(data?.block_id ?? ""), confidence: "high", processes: [] }, answer: "shape" };
     if (command === "agent.tracked-blocks") return { data: { block_ids: AGENT_BLOCK_IDS }, answer: "seed" };
     // An agent pane checks for its command-line tool as it opens; the demo's is always there.
     if (command === "resolvecli") return { data: { cli_path: "/acme-web/bin/agent", version: "1.0.0", source: "system" }, answer: "shape" };
