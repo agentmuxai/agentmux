@@ -9,9 +9,6 @@ type Mode = "empty" | "seed";
 
 let active: { store: DemoStore; mode: Mode; log: DemoLog } | null = null;
 
-/** How long after an answer the agent's reply arrives. */
-const REPLY_DELAY_MS = 600;
-
 /** Replace `fetch` and `WebSocket` so the app talks to the log instead of a server. */
 export function installDemoTransport(mode: Mode): DemoLog {
     const log = createLog();
@@ -137,7 +134,7 @@ class DemoSocket {
             const answered = answerRpc(command, active.mode, msg.message?.data, active.store);
             active.log.note("rpc", command, answered.answer);
             if (answered.notice) showNotice(answered.notice);
-            for (const event of answered.events ?? []) setTimeout(() => this.deliver(eventFrame(event)), REPLY_DELAY_MS);
+            for (const event of answered.events ?? []) setTimeout(() => this.deliver(eventFrame(event)), answered.delay ?? 0);
             for (const step of answered.later ?? []) {
                 setTimeout(() => {
                     for (const event of step.make()) this.deliver(eventFrame(event));
