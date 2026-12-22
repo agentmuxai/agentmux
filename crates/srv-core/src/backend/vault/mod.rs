@@ -1183,7 +1183,7 @@ pub fn list_for_agent_as(store: &Store, agent: Option<&str>, uid: Option<&str>) 
         .into_iter()
         .filter_map(|r| {
             let vault = vaults.iter().find(|v| v.id == r.vault_id);
-            if !vault.is_none_or(|v| vaults::may_use(v, agent)) {
+            if !vaults::open_to(vault, &r.vault_id, agent) {
                 return None;
             }
             let section = kinds::kind(&r.kind)?.section;

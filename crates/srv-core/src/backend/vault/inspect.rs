@@ -33,7 +33,7 @@ pub type KeyResult = Result<seal::Key, String>;
 pub(super) fn usable(store: &Store, agent: Option<&str>) -> Result<Vec<VaultRow>, String> {
     let vaults = store.vaults().map_err(|e| e.to_string())?;
     let rows = store.vault_list().map_err(|e| e.to_string())?;
-    Ok(rows.into_iter().filter(|r| vaults.iter().find(|v| v.id == r.vault_id).is_none_or(|v| vaults::may_use(v, agent))).collect())
+    Ok(rows.into_iter().filter(|r| vaults::open_to(vaults.iter().find(|v| v.id == r.vault_id), &r.vault_id, agent)).collect())
 }
 
 /// `id`'s entry if `agent` may use it; anything else is "no entry", as for an id that isn't there.
