@@ -294,6 +294,7 @@ async fn run_work_update(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "note": str_arg("note"),
         "checklist": arguments.get("checklist").filter(|c| c.is_array()),
         "pr_url": links.get("pr").and_then(|v| v.as_str()),
+        "unpr": links.get("unpr").and_then(|v| v.as_str()),
         "branch": links.get("branch").and_then(|v| v.as_str()),
         "doc": links.get("doc").and_then(|v| v.as_str()),
         "text": text,

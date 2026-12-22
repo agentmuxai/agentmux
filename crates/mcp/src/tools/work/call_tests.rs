@@ -66,10 +66,10 @@ fn cases() -> Vec<Case> {
         ),
         c(
             "WorkUpdate",
-            json!({ "id": "#7", "attempt": 1, "note": "n", "links": { "pr": "https://x/pr/1", "branch": "b" } }),
+            json!({ "id": "#7", "attempt": 1, "note": "n", "links": { "pr": "https://x/pr/1", "branch": "b", "unpr": "https://x/pr/2" } }),
             json!({}),
             "/agentmux/work/7/update",
-            json!({ "agent_id": "tester", "attempt": 1, "note": "n", "pr_url": "https://x/pr/1", "branch": "b" }),
+            json!({ "agent_id": "tester", "attempt": 1, "note": "n", "pr_url": "https://x/pr/1", "branch": "b", "unpr": "https://x/pr/2" }),
             &["Updated task 7."],
         ),
         c(
