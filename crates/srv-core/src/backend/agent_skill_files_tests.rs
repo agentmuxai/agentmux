@@ -133,6 +133,30 @@ fn our_own_skill_file_is_taken_back_when_the_list_of_what_we_wrote_is_lost() {
 }
 
 #[test]
+fn an_identical_command_file_of_the_persons_is_not_taken_over() {
+    let s = store();
+    agent(&s, "a1", "host");
+    let command = Skill { skill_type: "prompt".to_string(), trigger: "deploy".to_string(), ..skill("s1", "deploy") };
+    s.skill_upsert_unique_global(&command).unwrap();
+    s.skill_bind(&s, "a1", "s1").unwrap();
+    let command_file = |dir: &std::path::Path| dir.join(".claude").join("commands").join("deploy.md");
+    // What AgentMux writes for this skill, in a folder with no file of that name.
+    let fresh = tempfile::tempdir().unwrap();
+    refresh_for_block(&meta_for("a1", fresh.path()), &s, &s);
+    let same = std::fs::read_to_string(command_file(fresh.path())).unwrap();
+
+    // The person's own file reads the same, and is on no list.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(command_file(dir.path()).parent().unwrap()).unwrap();
+    std::fs::write(command_file(dir.path()), &same).unwrap();
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+    s.skill_unbind("a1", "s1").unwrap();
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+
+    assert_eq!(std::fs::read_to_string(command_file(dir.path())).unwrap(), same);
+}
+
+#[test]
 fn a_container_agent_gets_its_skills_the_same_way() {
     let s = store();
     agent(&s, "c1", "container");

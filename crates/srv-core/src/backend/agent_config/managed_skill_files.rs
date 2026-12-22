@@ -26,6 +26,10 @@ fn is_skill_path(path: &str) -> bool {
     path.starts_with(".claude/commands/") || path.starts_with(".claude/skills/")
 }
 
+fn is_skill_md(path: &str) -> bool {
+    path.starts_with(".claude/skills/") && path.ends_with("/SKILL.md")
+}
+
 /// What the last materialization recorded as its own; empty when there is no readable manifest.
 fn read_managed_skill_file_manifest(base_path: &std::path::Path) -> Vec<String> {
     std::fs::read_to_string(base_path.join(MANAGED_SKILL_FILES_MANIFEST))
@@ -35,9 +39,11 @@ fn read_managed_skill_file_manifest(base_path: &std::path::Path) -> Vec<String> 
 }
 
 /// The skill files of `files` (path and text) AgentMux may write: those on the manifest of what it wrote last,
-/// those with nothing there, and those that already read exactly as it would write them (the manifest was lost). Any
-/// other is the person's own: it is neither replaced nor listed, so [`cleanup_stale_managed_skill_files`] never
-/// deletes it. Call before writing, and record only what this returns.
+/// those with nothing there, and a skill's `SKILL.md` that already reads exactly as it would write it (the manifest
+/// was lost). Any other is the person's own: it is neither replaced nor listed, so
+/// [`cleanup_stale_managed_skill_files`] never deletes it. Call before writing, and record only what this returns.
+/// (A command file is never taken back by its text: it is the skill's raw text, so a person's own command that was
+/// copied into a skill reads the same.)
 pub fn writable_skill_file_paths<'a>(
     base_path: &std::path::Path,
     files: impl Iterator<Item = (&'a str, &'a str)>,
@@ -50,7 +56,9 @@ pub fn writable_skill_file_paths<'a>(
             listed.iter().any(|l| l == path)
                 || match std::fs::symlink_metadata(&there) {
                     Err(_) => true,
-                    Ok(meta) => meta.is_file() && std::fs::read_to_string(&there).is_ok_and(|now| now == *text),
+                    Ok(meta) => {
+                        is_skill_md(path) && meta.is_file() && std::fs::read_to_string(&there).is_ok_and(|now| now == *text)
+                    }
                 }
         })
         .map(|(path, _)| path.to_string())
