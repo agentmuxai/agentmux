@@ -55,7 +55,7 @@ async fn the_window_shares_lists_and_stops_sharing() {
 
     let out = h.call(COMMAND_PEOPLE_GRANT, json!({ "person_id": SAM, "kind": "kanban_board", "ref": "board-a", "mode": "read" })).await.unwrap();
     assert_eq!(out["share"]["mode"], "read");
-    h.call(COMMAND_PEOPLE_GRANT, json!({ "person_id": SAM, "kind": "agent_message", "ref": "agent-1", "mode": "message" })).await.unwrap();
+    h.call(COMMAND_PEOPLE_GRANT, json!({ "person_id": SAM, "kind": "audit_agents", "ref": "agent-1", "mode": "read" })).await.unwrap();
     assert!(h.state.work_store.people_may(SAM, "kanban_board", "board-a", "read"));
 
     let who = h.call(COMMAND_PEOPLE_SHARED, json!({ "kind": "kanban_board", "ref": "board-a" })).await.unwrap();
@@ -66,7 +66,7 @@ async fn the_window_shares_lists_and_stops_sharing() {
     let got = h.call(COMMAND_PEOPLE_GET, json!({ "person_id": SAM })).await.unwrap();
     assert_eq!(got["person"]["you_share"], 2);
     assert_eq!(got["shares"].as_array().unwrap().len(), 2);
-    assert_eq!(got["agents"], json!(["agent-1"]));
+    assert_eq!(got["agents"], json!([]), "no computer of theirs is paired");
 
     assert_eq!(h.call(COMMAND_PEOPLE_REVOKE, share("kanban_board", "board-a")).await.unwrap()["done"], true);
     assert!(!h.state.work_store.people_may(SAM, "kanban_board", "board-a", "read"));

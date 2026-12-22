@@ -19,7 +19,7 @@ use crate::backend::mps_events::PeopleChanged;
 use crate::backend::people_events::PeopleChangedEvent;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::storage::people::{PersonRow, ShareRow};
-use crate::server::people_editor_path;
+use crate::server::{people_editor_path, people_pairings};
 use crate::server::AppState;
 use agentmux_common::time::now_ms;
 
@@ -176,6 +176,19 @@ fn changed(state: &AppState, person_id: Option<&str>) {
 
 const WINDOW_ONLY: &str = "only the person can change who they share with";
 
+/// The share kind for an agent a person may message. Its list is the pairing's (`people_pairings`), not a row here.
+const AGENT_MESSAGE: &str = "agent_message";
+
+/// What is shared with a person now: the shares kept here, and the agents they may message.
+fn shared_with_person(state: &AppState, person_id: &str) -> Result<(Vec<ShareRow>, Vec<String>), String> {
+    let store = &state.work_store;
+    let mut shares = store.people_shares(person_id).map_err(|e| e.to_string())?;
+    shares.retain(|s| s.kind != AGENT_MESSAGE);
+    let ids = store.people_ids_of(person_id).map_err(|e| e.to_string())?;
+    let agents = people_pairings::shared_agents(state, &ids).iter().map(|name| people_pairings::agent_ref(state, name)).collect();
+    Ok((shares, agents))
+}
+
 /// Register `people.*`. All of them are the window's own.
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
@@ -183,9 +196,17 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let state = s.clone();
         async move {
             ctx.operator_only(WINDOW_ONLY)?;
-            let counts = state.work_store.people_share_counts().map_err(|e| e.to_string())?;
-            let people = state.work_store.people_person_list().map_err(|e| e.to_string())?;
-            Ok(PeopleListResult { people: people.into_iter().map(|p| { let n = counts.get(&p.person_id).copied().unwrap_or(0); person_view(p, n) }).collect() })
+            people_pairings::list_paired(&state, now_ms());
+            let store = &state.work_store;
+            let people = store.people_person_list().map_err(|e| e.to_string())?;
+            let people = people
+                .into_iter()
+                .map(|p| {
+                    let (shares, agents) = shared_with_person(&state, &p.person_id)?;
+                    Ok(person_view(p, (shares.len() + agents.len()) as i64))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(PeopleListResult { people })
         }
     });
     let s = state.clone();
@@ -195,9 +216,8 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             ctx.operator_only(WINDOW_ONLY)?;
             let store = &state.work_store;
             let person = store.people_person_get(&cmd.person_id).map_err(|e| e.to_string())?.ok_or_else(|| "NOT_FOUND: not one of your people".to_string())?;
-            let shares = store.people_shares(&cmd.person_id).map_err(|e| e.to_string())?;
-            let agents = shares.iter().filter(|s| s.kind == "agent_message").map(|s| s.r#ref.clone()).collect();
-            let n = shares.len() as i64;
+            let (shares, agents) = shared_with_person(&state, &cmd.person_id)?;
+            let n = (shares.len() + agents.len()) as i64;
             Ok(PeopleGetResult { person: person_view(person, n), shares: shares.into_iter().map(share_view).collect(), agents })
         }
     });
@@ -206,7 +226,18 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let state = s.clone();
         async move {
             ctx.operator_only(WINDOW_ONLY)?;
-            Ok(PeopleSharedResult { people: state.work_store.people_with(&cmd.kind, &cmd.r#ref).map_err(|e| e.to_string())? })
+            let store = &state.work_store;
+            if cmd.kind != AGENT_MESSAGE {
+                return Ok(PeopleSharedResult { people: store.people_with(&cmd.kind, &cmd.r#ref).map_err(|e| e.to_string())? });
+            }
+            let mut people = Vec::new();
+            for p in store.people_person_list().map_err(|e| e.to_string())? {
+                let (_, agents) = shared_with_person(&state, &p.person_id)?;
+                if agents.iter().any(|a| a.eq_ignore_ascii_case(&cmd.r#ref)) {
+                    people.push(p.person_id);
+                }
+            }
+            Ok(PeopleSharedResult { people })
         }
     });
     let s = state.clone();
@@ -214,6 +245,9 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let state = s.clone();
         async move {
             ctx.operator_only(WINDOW_ONLY)?;
+            if cmd.kind == AGENT_MESSAGE {
+                return Err("INVALID_ARG: the agents a person may message are chosen on their paired computer".to_string());
+            }
             let note = cmd.note.unwrap_or_default();
             // A shared path is stored as the real path (links, case and short names resolved), a folder with its `/`.
             let shared_ref = if cmd.kind == "editor_path" { people_editor_path::grant_ref(&cmd.r#ref)? } else { cmd.r#ref.clone() };
@@ -227,7 +261,12 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let state = s.clone();
         async move {
             ctx.operator_only(WINDOW_ONLY)?;
-            let done = state.work_store.people_revoke(&cmd.person_id, &cmd.kind, &cmd.r#ref, now_ms()).map_err(|e| e.to_string())?;
+            let done = if cmd.kind == AGENT_MESSAGE {
+                let ids = state.work_store.people_ids_of(&cmd.person_id).map_err(|e| e.to_string())?;
+                people_pairings::stop_sharing_agent(&state, &ids, &cmd.r#ref).await?
+            } else {
+                state.work_store.people_revoke(&cmd.person_id, &cmd.kind, &cmd.r#ref, now_ms()).map_err(|e| e.to_string())?
+            };
             if done {
                 changed(&state, Some(&cmd.person_id));
             }
@@ -268,8 +307,13 @@ fn register_manage(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let state = s.clone();
         async move {
             ctx.operator_only(WINDOW_ONLY)?;
-            let done = state.work_store.people_remove(&cmd.person_id).map_err(|e| e.to_string())?;
+            let store = &state.work_store;
+            let done = store.people_person_get(&cmd.person_id).map_err(|e| e.to_string())?.is_some();
             if done {
+                // Their computers first: a person must not leave the page while one of them is still paired.
+                let ids = store.people_ids_of(&cmd.person_id).map_err(|e| e.to_string())?;
+                people_pairings::end_all(&state, &ids).await;
+                store.people_remove(&cmd.person_id).map_err(|e| e.to_string())?;
                 changed(&state, Some(&cmd.person_id));
             }
             Ok(PeopleDoneResult { done })
