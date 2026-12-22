@@ -41,6 +41,10 @@ pub(in crate::server) async fn cloud_relay_verdict(state: &AppState, req: &Injec
     if req.delivery_tier.as_deref() == Some("wan") {
         return CloudVerdict::Skipped;
     }
+    // Another person's message is never relayed on: the relay's copy would carry no `PERSON` and no cap on its tier.
+    if req.person_other() {
+        return CloudVerdict::Skipped;
+    }
 
     // The cloud route derives the sender from `X-Agent-ID` and 400s without it,
     // so a caller with no source agent (cron, external bridge) has no tier 4.

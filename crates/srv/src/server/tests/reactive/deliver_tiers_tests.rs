@@ -105,3 +105,32 @@ async fn a_request_at_the_hop_limit_is_not_forwarded() {
     assert_eq!(out["success"], false, "a peer that would have taken it was not asked: {out}");
     assert!(out["error"].as_str().unwrap().starts_with("agent not found"), "{out}");
 }
+
+fn person(relation: crate::backend::message_origin::OriginRelation) -> crate::backend::reactive::types::LanPerson {
+    crate::backend::reactive::types::LanPerson { id: "acct:0123456789abcdef".into(), name: "Someone".into(), handle: "someone".into(), relation, paired: true }
+}
+
+/// A forwarded copy would arrive without the fact of whose message it is (`PERSON`, the cap on its tier), so a message from another
+/// person's computer is answered here and never passed on to another channel or machine.
+#[tokio::test]
+async fn another_persons_message_is_not_passed_on_and_is_told_the_agent_is_not_running_here() {
+    use crate::backend::message_origin::OriginRelation::{Other, Own};
+    let _guard = lock();
+    let home = tempfile::TempDir::new().unwrap();
+    std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
+    let (url, _peer) = stub_peer(StatusCode::OK, TAKEN).await;
+    let target = unknown_agent();
+    agent_registry::write(home.path(), &target, &url, "block-person");
+    let mut theirs = request(&target);
+    theirs.lan_person = Some(person(Other));
+    let out = deliver(&test_state(), crate::server::ReactiveAuthVia::FullAuthKey, "", theirs).await;
+    assert_eq!(out["success"], false, "a peer that would have taken it was not asked: {out}");
+    assert!(out["error"].as_str().unwrap().contains("not running here"), "{out}");
+    assert_eq!(out["refused_reason"], "not_running_here", "{out}");
+    // The person's own other machine is still passed on, as before.
+    let mut own = request(&target);
+    own.lan_person = Some(person(Own));
+    let out = deliver(&test_state(), crate::server::ReactiveAuthVia::FullAuthKey, "", own).await;
+    std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
+    assert_eq!(out["success"], true, "{out}");
+}
