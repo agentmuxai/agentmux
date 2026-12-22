@@ -60,3 +60,40 @@ fn nothing_is_removed_when_the_discarded_text_cannot_be_kept() {
     assert!(result.is_err());
     assert_eq!(seal_discard::find(&paths, None).unwrap().len(), before);
 }
+
+#[test]
+fn a_backup_of_the_new_key_is_not_checked_against_the_entries_left_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("identity-store.db");
+    let old: Key = Zeroizing::new([1u8; 32]);
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE db_vault_entries (id TEXT PRIMARY KEY, sealed BLOB NOT NULL);
+         CREATE TABLE db_vault_versions (entry_id TEXT, sealed BLOB NOT NULL);",
+    )
+    .unwrap();
+    let add = |table: &str, key: &Key, id: &str| {
+        let sealed = seal::seal(key, id, &Default::default()).unwrap();
+        conn.execute(&format!("INSERT INTO {table} VALUES (?1, ?2)"), rusqlite::params![id, sealed]).unwrap();
+    };
+    add("db_vault_entries", &old, "e1");
+    add("db_vault_versions", &old, "e1");
+    let paths = ProbePaths { home_dir: None, shared_dir: None, extra: vec![file.clone()] };
+    let installed: RefCell<Option<Key>> = RefCell::new(None);
+    reset_in(&paths, None, dir.path(), 1, &|key| {
+        *installed.borrow_mut() = Some(key.clone());
+        Ok(())
+    })
+    .unwrap();
+    let new = installed.into_inner().unwrap();
+    let probe = |key: &Key| seal_probe::probe_connection(&conn, key).unwrap();
+
+    assert!(probe(&new).passed());
+    assert_eq!(probe(&new).checked, 0);
+    assert_eq!(probe(&old).checked, 2, "the old key still opens what was left");
+
+    add("db_vault_entries", &new, "e2");
+    assert!(probe(&new).passed());
+    assert_eq!(probe(&new).checked, 1);
+    assert!(!probe(&old).passed(), "what is sealed after the reset is checked");
+}

@@ -26,7 +26,8 @@ On the person's yes, in this order:
 1. Lists every row sealed with the Vault key, in the same places a restore checks: every channel's and installed version's stores on this computer, the shared identity store, the shared definitions, and the file store's entries sealed with the key.
 2. Writes that sealed text to one owner-only file beside the identity store (`vault-key-reset-<time>.json`). AgentMux never reads it. If it can't be written, nothing is removed.
 3. Removes those rows. **The Vault's entries and their earlier versions are not removed**: they stay, listed as unopenable.
-4. Makes a new key and records "reset the Vault key" in the Vault's activity as the person.
+4. Records the kept entries, in the store that holds each, as left behind by a reset (a digest of each sealed value).
+5. Makes a new key and records "reset the Vault key" in the Vault's activity as the person.
 
 If a step fails, the later ones don't run, and running the reset again finishes what is left.
 
@@ -37,6 +38,8 @@ If a step fails, the later ones don't run, and running the reset again finishes 
 | Agent identity tokens | made again when the agent next starts |
 | Agent and pane environments | typed again |
 | Connected accounts and provider sign-ins | connected or signed in again |
+
+A later restore is not checked against the entries left behind, so a backup of the new key can be restored. They are still opened, and counted, by a key that can open them.
 
 After a reset, a backup of the old key is refused once anything is sealed with the new one, so the person is told to restore a backup **first** if they have one. AgentMux should be restarted afterwards so running agents pick up their new identity.
 
@@ -50,4 +53,4 @@ One plain panel in the Vault pane (no modal) says the key is missing, lists what
 
 ## 6. Tests
 
-Refused while the key can be had; refused from another secret store than the recorded one, and while another AgentMux runs; refused without the yes; not reachable by an agent; the Vault's entries and plain rows are left alone; every other sealed row is removed; its sealed text is written first; nothing is removed when it can't be written.
+Refused while the key can be had; refused from another secret store than the recorded one, and while another AgentMux runs; refused without the yes; not reachable by an agent; the Vault's entries and plain rows are left alone; every other sealed row is removed; its sealed text is written first; nothing is removed when it can't be written; a backup of the new key is not checked against the entries left behind, while the old key still opens them and whatever is sealed afterwards is checked; a stored key that opens no sealed row does not block a restore.

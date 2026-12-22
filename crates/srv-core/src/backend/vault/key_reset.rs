@@ -124,6 +124,8 @@ fn reset_in(
     let items = seal_discard::find(scope, secrets)?;
     let kept_file = keep(keep_dir, &items)?;
     seal_discard::discard(&items)?;
+    // Before the new key, so a backup of it never has to open what stays unopenable.
+    seal_discard::leave_vault_behind(scope)?;
     let key = seal::random_key()?;
     install(&key)?;
     Ok(Done { discarded: seal_discard::counts(&items), vault_entries, kept_file })

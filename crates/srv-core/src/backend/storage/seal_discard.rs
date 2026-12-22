@@ -349,6 +349,15 @@ pub fn discard(items: &[Item]) -> Result<(), String> {
     Ok(())
 }
 
+/// Records the Vault values in every store under `paths` as left behind (see [`super::vault::leave_behind`]).
+pub fn leave_vault_behind(paths: &ProbePaths) -> Result<(), String> {
+    for file in sealed_places(paths).0 {
+        let conn = open_db(&file, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        super::vault::leave_behind(&conn).map_err(|e| format!("could not record the Vault entries kept ({e})"))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[path = "seal_discard_tests.rs"]
 pub(crate) mod tests;

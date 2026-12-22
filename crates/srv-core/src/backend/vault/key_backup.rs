@@ -237,9 +237,10 @@ fn decide_restore(
         Some(stored) => {
             if backup_probe.checked > 0 {
                 // A different key that opens the data now is the working key; replacing it would lock
-                // that data out. (If the backup opened every row, this fails on the same rows.)
+                // that data out. (If the backup opened every row, this fails on the same rows.) A stored key
+                // that opens no sealed row at all has nothing to lock out.
                 let stored_probe = probe(stored)?;
-                if stored_probe.passed() {
+                if stored_probe.passed() && stored_probe.checked > 0 {
                     return Err(
                         "this machine already has a Vault key that opens its sealed data: restoring this backup would lock that data out; nothing was changed"
                             .to_string(),
@@ -474,6 +475,16 @@ mod tests {
         let probe = |_: &Key| Ok(SealedProbe { checked: 1, first_failure: None });
         let err = decide_restore(Some(&key(3)), true, opened, &probe).unwrap_err();
         assert!(err.contains("already has a Vault key") && err.contains("nothing was changed"), "{err}");
+    }
+
+    #[test]
+    fn a_stored_key_that_opens_no_sealed_row_does_not_stand_in_the_way() {
+        // After a key reset, before anything is sealed with the new key: the old key's backup still opens the
+        // Vault entries left behind, and the new key has nothing to lose.
+        let opened = read_backup(&backup(&key(2), "correct horse battery").1, "correct horse battery").unwrap();
+        let probe = |k: &Key| Ok(SealedProbe { checked: usize::from(k[0] == 2), first_failure: None });
+        let d = decide_restore(Some(&key(3)), true, opened, &probe).unwrap();
+        assert!(matches!(d, Decision::Install { replaced: true, checked: 1 }));
     }
 
     #[test]
