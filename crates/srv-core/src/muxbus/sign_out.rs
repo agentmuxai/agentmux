@@ -8,6 +8,7 @@
 use std::time::Duration;
 
 use crate::backend::storage::muxbus::MuxBusCredentials;
+use crate::backend::storage::muxbus_clear::SignInToEnd;
 
 /// How long a revoke is waited for.
 const REVOKE_WITHIN: Duration = Duration::from_secs(10);
@@ -32,6 +33,33 @@ pub async fn end_session(http: &reqwest::Client, creds: &MuxBusCredentials, cons
     }
     let not_revoked = if creds.refresh_token.is_empty() { None } else { revoke(http, creds).await.err() };
     Ended { page: page_url(&creds.cognito_domain, &creds.client_id, console), not_revoked }
+}
+
+/// End every sign-in a sign-out cleared. `console` is the Console of the gateway in use; a sign-in under another gateway
+/// returns to the app's own address. The page is the first there is, the gateway in use's before the other's, and every
+/// token left valid is said.
+pub async fn end_all(http: &reqwest::Client, found: Vec<SignInToEnd>, console: &str) -> Ended {
+    let mut page = None;
+    let mut left = Vec::new();
+    for one in found {
+        let console = if one.other_gateway.is_some() { "" } else { console };
+        let ended = match (one.creds, one.keep) {
+            (Err(e), _) => {
+                tracing::warn!(error = %e, "muxbus: sign-out couldn't read a stored sign-in");
+                Ended { page: None, not_revoked: Some("the stored sign-in could not be read".to_string()) }
+            }
+            (Ok(creds), Some(why)) => Ended { page: page_url(&creds.cognito_domain, &creds.client_id, console), not_revoked: Some(why) },
+            (Ok(creds), None) => end_session(http, &creds, console).await,
+        };
+        page = page.or(ended.page);
+        if let Some(why) = ended.not_revoked {
+            left.push(match one.other_gateway {
+                Some(label) => format!("for {label}, {why}"),
+                None => why,
+            });
+        }
+    }
+    Ended { page, not_revoked: (!left.is_empty()).then(|| left.join("; ")) }
 }
 
 async fn revoke(http: &reqwest::Client, creds: &MuxBusCredentials) -> Result<(), String> {
@@ -108,6 +136,31 @@ mod tests {
         let ended = end_session(&reqwest::Client::new(), &signed_in_at(&base), "").await;
         assert!(ended.not_revoked.is_some_and(|why| why.contains("HTTP 400")));
         assert_eq!(ended.page, Some(format!("{base}/logout?client_id=client-1&logout_uri=agentmux%3A%2F%2Fauth%2Flogout")));
+    }
+
+    fn to_end(domain: &str, other_gateway: Option<&str>, keep: Option<&str>) -> SignInToEnd {
+        SignInToEnd { other_gateway: other_gateway.map(str::to_string), creds: Ok(signed_in_at(domain)), keep: keep.map(str::to_string) }
+    }
+
+    #[tokio::test]
+    async fn each_gateways_sign_in_is_revoked_at_its_own_service_and_the_one_in_uses_page_is_named() {
+        let (in_use, seen_in_use) = sign_in_service(200).await;
+        let (other, seen_other) = sign_in_service(400).await;
+        let found = vec![to_end(&in_use, None, None), to_end(&other, Some("staging"), None)];
+        let ended = end_all(&reqwest::Client::new(), found, "https://console.example.test").await;
+        assert_eq!((seen_in_use.lock().unwrap().len(), seen_other.lock().unwrap().len()), (1, 1));
+        assert!(ended.page.is_some_and(|p| p.starts_with(&format!("{in_use}/logout?")) && p.contains("console.example.test")));
+        assert!(ended.not_revoked.is_some_and(|why| why.starts_with("for staging, ") && why.contains("HTTP 400")));
+    }
+
+    #[tokio::test]
+    async fn a_token_to_keep_is_not_sent_for_revoking_and_the_reason_is_said() {
+        let (base, seen) = sign_in_service(200).await;
+        let ended = end_all(&reqwest::Client::new(), vec![to_end(&base, None, Some("someone else uses it"))], "").await;
+        assert!(seen.lock().unwrap().is_empty());
+        assert_eq!(ended.not_revoked.as_deref(), Some("someone else uses it"));
+        assert!(ended.page.is_some_and(|p| p.contains("agentmux%3A%2F%2Fauth%2Flogout")));
+        assert_eq!(end_all(&reqwest::Client::new(), Vec::new(), "").await, Ended::default());
     }
 
     #[tokio::test]

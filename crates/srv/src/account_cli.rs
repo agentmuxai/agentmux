@@ -180,8 +180,9 @@ async fn sign_out<S: AccountServer, T: Terminal>(server: &S, terminal: &mut T, y
                 return Ok(1);
             }
             // A channel signed out because its cloud state belongs to another gateway: this is how it starts fresh on the one in use.
-            Ok(AccountAnswer::SignedOut { .. }) if before.login_state == "other_gateway" => {
+            Ok(AccountAnswer::SignedOut { sign_out_url, not_revoked }) if before.login_state == "other_gateway" => {
                 terminal.say("Cleared. This channel now belongs to the gateway cloud:gateway names; sign in to connect it.");
+                after_sign_out(terminal, sign_out_url, not_revoked).await;
                 return Ok(0);
             }
             // A sign-in that held only a refresh token was still there to end.
@@ -234,12 +235,8 @@ async fn after_sign_out<T: Terminal>(terminal: &mut T, page: Option<String>, not
 impl AccountServer for crate::update_cli::Remote {
     async fn ask(&self, action: &str, provider: Option<&str>) -> Result<AccountAnswer, String> {
         // Starting a sign-in can take the server up to 30 s to get the address (the cloud's settings, the relay), then a little more.
-        // Signing out revokes the sign-in at the sign-in service, which can take as long again.
-        let patience = Duration::from_secs(match action {
-            "begin" => 45,
-            "disconnect" => 30,
-            _ => 10,
-        });
+        // Signing out revokes the sign-in at the sign-in service (two, on a channel that belonged to another gateway).
+        let patience = Duration::from_secs(if matches!(action, "begin" | "disconnect") { 45 } else { 10 });
         let body = serde_json::json!({ "action": action, "provider": provider });
         let v = self.ask_at_patiently("/auth/account", body, patience).await?;
         serde_json::from_value(v["answer"].clone()).map_err(|_| "the server's answer was not one this command knows (is it an older version?)".to_string())
