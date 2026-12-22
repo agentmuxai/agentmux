@@ -820,6 +820,31 @@ async fn a_drone_run_is_written_to_the_ledger_with_its_cost() {
     assert_eq!(rig.store.job_runs_for_job("d-9", 10, None).unwrap().len(), 2);
 }
 
+/// A run that is stopped closes before its turn says what it cost. The cost still counts toward the day.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_runs_cost_counts_when_its_turn_ends() {
+    let rig = rig();
+    let job = rig.job("j-stop", CATCH_UP_SKIP);
+    let run_id = rig.sched.fire(&job, Slot::Scheduled(1_800_000_000_000)).await.run_id.unwrap();
+    let started = agentmux_common::time::now_ms();
+    let turn = |end: serde_json::Value, ended: serde_json::Value, cost: f64| {
+        json!({ "block_id": "b1", "turn_id": started, "started_at_ms": started, "ended_at_ms": ended, "active": end.is_null(), "end": end,
+            "cost_usd": cost, "output_tokens": 10, "steps": 1 })
+    };
+    rig.publish_turn(turn(Value::Null, Value::Null, 0.0));
+    let run = rig.wait_for(&run_id, |r| r.turn_id.is_some()).await;
+    assert!(rig.ledger.stop_run(&run, infra::TIMEOUT, reason::TIMEOUT, "stopped after 5 minutes (timeout_minutes)"));
+
+    rig.publish_turn(turn(json!("interrupted"), json!(started + 1), 3.0));
+    let run = rig.wait_for(&run_id, |r| r.cost_known).await;
+    assert_eq!((run.cost_usd, run.infra.as_str(), run.reason.as_str()), (3.0, infra::TIMEOUT, reason::TIMEOUT));
+    assert_eq!(rig.store.job_runs_cost_since(&job.id, 0).unwrap(), (3.0, true));
+
+    // A cost already known is not written over.
+    let again = RunCost { cost_usd: 9.0, cost_known: true, output_tokens: 0, steps: 0 };
+    assert!(!rig.store.job_run_late_cost(&run_id, again).unwrap());
+}
+
 #[path = "policy_runs_tests.rs"]
 mod policy_runs;
 

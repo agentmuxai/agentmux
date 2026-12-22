@@ -545,11 +545,19 @@ impl RunLedger {
                     }
                 }
             }
-            Ok(false) => {}
+            // Closed already (a stop): the money was spent all the same, and the daily caps count it.
+            Ok(false) => self.late_cost(run_id, cost),
             Err(e) => tracing::warn!(run_id, error = %e, "jobs: couldn't close a run"),
         }
         self.run_changed(run_id);
         pending_wake().notify_one();
+    }
+
+    fn late_cost(&self, run_id: &str, cost: Option<RunCost>) {
+        let Some(cost) = cost else { return };
+        if let Err(e) = self.store.job_run_late_cost(run_id, cost) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't record a stopped run's cost");
+        }
     }
 
     pub(crate) fn turn_bound(&self, run_id: &str, turn_id: i64, partial: bool) {
