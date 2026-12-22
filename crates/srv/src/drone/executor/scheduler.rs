@@ -26,6 +26,7 @@ use tokio::sync::mpsc;
 
 use super::blocks;
 use super::engine::{mark_state, Cancel, RunEnd, RunEvent};
+use crate::backend::jobs::agent_capacity::{AgentCapacity, AgentSlot};
 use super::retry;
 use super::schedule::{self, Guard, OnCap, Plan};
 use crate::drone::checkpoint::{Checkpoint, GraphRef};
@@ -75,6 +76,10 @@ pub(super) struct Limits {
     pub(super) lookup: Option<Arc<dyn DroneLookup>>,
     /// Set on a run that replays an earlier one: what its blocks with effects say instead of doing them.
     pub(super) replay: Option<Arc<Replay>>,
+    /// Shared agent slots the Agent and Spawn blocks reserve (`agent_capacity.rs`).
+    pub(super) capacity: Option<Arc<AgentCapacity>>,
+    /// The run id the reservations belong to: the root run when one drone calls another.
+    pub(super) capacity_owner: Option<String>,
 }
 
 /// How long a block may run when its graph does not say (`timeout_seconds`): an
@@ -117,6 +122,11 @@ pub(super) fn over_run_cap(spent: f64, cap: Option<f64>) -> Option<String> {
 fn kind_of(node: &FlowNode) -> Result<BlockKind, String> {
     let kind = node.data.get("kind").and_then(|v| v.as_str()).ok_or_else(|| format!("node {} has no `kind` field", node.id))?;
     BlockKind::parse(kind).ok_or_else(|| format!("unknown block kind: {kind}"))
+}
+
+/// Whether a block starts an agent (an Agent block runs one; a Spawn block opens a worker).
+pub(super) fn starts_an_agent(kind: BlockKind) -> bool {
+    matches!(kind, BlockKind::Agent | BlockKind::Spawn)
 }
 
 /// Whether `edge` carries the run on once its source has run: a Condition's
@@ -190,6 +200,9 @@ struct Scheduler<'a> {
     /// What callees spent that nobody was waiting for any more, by child run: counted at the next block.
     late_spend: Arc<call::LateSpend>,
     replay: Option<Arc<Replay>>,
+    /// Shared agent slots the Agent and Spawn blocks reserve, and the run id they belong to.
+    capacity: Arc<AgentCapacity>,
+    capacity_owner: String,
     /// Writes the run's checkpoints, with the graph version they say the run is on.
     recorder: Option<(Recorder, GraphRef)>,
     started: Instant,
@@ -300,6 +313,8 @@ impl<'a> Scheduler<'a> {
     ) -> Self {
         let mut scope = scope;
         scope.run_id = run_id.to_string();
+        let capacity = limits.capacity.clone().unwrap_or_else(AgentCapacity::isolated);
+        let capacity_owner = limits.capacity_owner.clone().unwrap_or_else(|| run_id.to_string());
         let mut incoming: HashMap<&str, Vec<&FlowEdge>> = HashMap::new();
         let mut outgoing: HashMap<&str, Vec<&FlowEdge>> = HashMap::new();
         for e in &graph.edges {
@@ -340,6 +355,8 @@ impl<'a> Scheduler<'a> {
             lookup: limits.lookup,
             late_spend: Arc::default(),
             replay: limits.replay,
+            capacity,
+            capacity_owner,
             recorder: limits.persist.map(|p| (Recorder::new(p.sink, run_id), p.graph)),
             started: Instant::now(),
             elapsed_before_ms: 0,
@@ -575,13 +592,36 @@ impl<'a> Scheduler<'a> {
         // A replay does not repeat the world: a block with effects says what it said before.
         let (stubbed, result) = match self.stub_of(node, kind) {
             Some(said) => (true, said),
-            None => (false, self.guarded(node, kind).await),
+            None => {
+                let (slot, result) = match self.acquire_agent_slot(kind).await {
+                    Ok(slot) => (slot, self.guarded(node, kind).await),
+                    Err(e) => {
+                        self.cancelled = true;
+                        (None, Err(e))
+                    }
+                };
+                drop(slot);
+                (false, result)
+            }
         };
         let ended = self.end_block(node, kind, result, (started_at, spent_before)).await;
         if stubbed && ended.is_ok() {
             self.keep_stub_bits(&node.id);
         }
         ended
+    }
+
+    /// Take a shared agent slot for `kind` when it starts an agent; stopped with the run when
+    /// cancellation arrives while waiting for one.
+    async fn acquire_agent_slot(&self, kind: BlockKind) -> Result<Option<AgentSlot>, String> {
+        if !starts_an_agent(kind) {
+            return Ok(None);
+        }
+        self.capacity
+            .acquire(&self.capacity_owner, &self.cancel)
+            .await
+            .map(Some)
+            .ok_or_else(|| format!("stopped: {}", self.cancel.reason()))
     }
 
     /// A block starts: its event and its running state. Gives when it started, which the

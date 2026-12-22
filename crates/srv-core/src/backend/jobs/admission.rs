@@ -99,45 +99,101 @@ impl RunLedger {
         }
     }
 
+    fn pending_claims_snapshot(&self, occupying: &std::collections::HashSet<String>) -> Vec<(String, String)> {
+        self.pending_claims
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(run_id, _)| !occupying.contains(*run_id))
+            .map(|(run_id, job_id)| (run_id.clone(), job_id.clone()))
+            .collect()
+    }
+
+    /// Unattended agent slots occupied now, given the Drone runs' held reservations:
+    /// a Drone run's row counts as its reservations (at least one), every other
+    /// unattended job run (or pending fire) counts one, and reservations not tied to
+    /// an occupying row (a manual run, or one whose row is not written yet) count too.
+    fn slots_occupied(
+        &self,
+        held: &std::collections::HashMap<String, usize>,
+        rows: &[JobRun],
+        pending: &[(String, String)],
+        known: &mut std::collections::HashMap<String, Option<CronJob>>,
+    ) -> usize {
+        let mut total = 0;
+        let mut matched: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for r in rows {
+            let other = known.entry(r.job_id.clone()).or_insert_with(|| self.job(&r.job_id)).clone();
+            if other.as_ref().is_none_or(policy::starts_an_agent) {
+                let slots = r.links["drone_run_id"]
+                    .as_str()
+                    .map(|id| {
+                        let count = held.get(id).copied().unwrap_or(0);
+                        if count > 0 {
+                            matched.insert(id.to_string());
+                        }
+                        count
+                    })
+                    .unwrap_or(0);
+                total += slots.max(1);
+            }
+        }
+        for (_, job_id) in pending {
+            let other = known.entry(job_id.clone()).or_insert_with(|| self.job(job_id)).clone();
+            if other.as_ref().is_none_or(policy::starts_an_agent) {
+                total += 1;
+            }
+        }
+        for (owner, count) in held {
+            if !matched.contains(owner) {
+                total += *count;
+            }
+        }
+        total
+    }
+
+    /// Slots occupied by other jobs and the held reservations, for the capacity check.
+    pub(super) fn agents_running_given(&self, held: &std::collections::HashMap<String, usize>) -> usize {
+        let rows = self.store.job_runs_occupying().unwrap_or_default();
+        let occupying: std::collections::HashSet<String> = rows.iter().map(|r| r.id.clone()).collect();
+        let pending = self.pending_claims_snapshot(&occupying);
+        let mut known = std::collections::HashMap::new();
+        self.slots_occupied(held, &rows, &pending, &mut known)
+    }
+
     /// Who is running, for the next run of `job`.
     fn occupancy(&self, job: &CronJob) -> Occupancy {
         let mut occ = Occupancy::default();
         let group = policy::group_of(job);
         let mut known: std::collections::HashMap<String, Option<CronJob>> = std::collections::HashMap::new();
-        for r in self.store.job_runs_occupying().unwrap_or_default() {
+        let rows = self.store.job_runs_occupying().unwrap_or_default();
+        let occupying: std::collections::HashSet<String> = rows.iter().map(|r| r.id.clone()).collect();
+        for r in &rows {
             let other = known.entry(r.job_id.clone()).or_insert_with(|| self.job(&r.job_id)).clone();
             if r.job_id == job.id {
                 occ.job_running += 1;
-                let elsewhere = r.state == state::RUNNING && self.run_followed_elsewhere(&r);
+                let elsewhere = r.state == state::RUNNING && self.run_followed_elsewhere(r);
                 occ.job_started += usize::from(r.state == state::RUNNING && !elsewhere);
                 occ.job_remote += usize::from(elsewhere);
             }
             if group.is_some() && other.as_ref().and_then(policy::group_of) == group {
                 occ.group_running += 1;
             }
-            if other.as_ref().is_none_or(policy::starts_an_agent) {
-                occ.agents_running += 1;
-            }
         }
         // A pending fire being delivered holds its place until the delivery's
         // row says so.
-        let occupying: std::collections::HashSet<String> =
-            self.store.job_runs_occupying().unwrap_or_default().into_iter().map(|r| r.id).collect();
-        for (run_id, job_id) in self.pending_claims.lock().unwrap_or_else(|e| e.into_inner()).iter() {
-            if occupying.contains(run_id) {
-                continue;
-            }
+        let pending = self.pending_claims_snapshot(&occupying);
+        for (_, job_id) in &pending {
             let other = known.entry(job_id.clone()).or_insert_with(|| self.job(job_id)).clone();
-            if *job_id == job.id {
+            if job_id == &job.id {
                 occ.job_running += 1;
             }
             if group.is_some() && other.as_ref().and_then(policy::group_of) == group {
                 occ.group_running += 1;
             }
-            if other.as_ref().is_none_or(policy::starts_an_agent) {
-                occ.agents_running += 1;
-            }
         }
+        let held = self.agent_capacity.held();
+        occ.agents_running = self.slots_occupied(&held, &rows, &pending, &mut known);
         let waiting = self.store.job_runs_waiting().unwrap_or_default();
         let own = || waiting.iter().filter(|r| r.job_id == job.id);
         occ.job_buffered = own().filter(|r| r.reason == reason::OVERLAP).count();
@@ -149,7 +205,7 @@ impl RunLedger {
     /// module doc). A scheduled slot that policy skips is a collapsed
     /// `skipped (overlap)` row; Run now is refused.
     pub fn admit_cron(&self, job: &CronJob, trigger: &str, scheduled_for_ms: Option<i64>, triggered_by: &str) -> Admission {
-        let _one_at_a_time = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let _one_at_a_time = self.agent_capacity.lock_admission();
         let decision = self.decide(job, false);
         if decision == Decision::SkipOverlap {
             return match scheduled_for_ms {
@@ -313,7 +369,7 @@ impl RunLedger {
     /// is gone or paused end; a retry waits out its backoff first. The
     /// caller starts the returned runs.
     pub fn start_waiting(&self) -> Vec<Started> {
-        let _one_at_a_time = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let _one_at_a_time = self.agent_capacity.lock_admission();
         if self.paused_all().is_some() {
             return Vec::new();
         }
@@ -370,7 +426,7 @@ impl RunLedger {
     /// answer a waiting run gets (overlap, group, the global limit). A job that
     /// would cancel its own running run does so here, as a new slot would.
     pub fn pending_may_start(&self, job: &CronJob, run_id: &str) -> bool {
-        let _one_at_a_time = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let _one_at_a_time = self.agent_capacity.lock_admission();
         let decision = self.decide(job, true);
         self.ask_remote_stops(job, decision);
         let start = match decision {
@@ -399,6 +455,7 @@ impl RunLedger {
     /// be retried): its place is the ledger's again.
     pub fn pending_delivery_done(&self, run_id: &str) {
         self.pending_claims.lock().unwrap_or_else(|e| e.into_inner()).remove(run_id);
+        self.agent_capacity.wake();
     }
 
     /// A run ended: if it failed in the infrastructure and its job has
