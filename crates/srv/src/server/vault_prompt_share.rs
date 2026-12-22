@@ -18,6 +18,7 @@ use parking_lot::Mutex;
 
 use crate::backend::browser_profiles_store::agent_profile_id;
 use crate::backend::vault::shares;
+use crate::backend::vault::no_card;
 use crate::backend::vault::prompt_match;
 use crate::backend::vault::signins::{self, ProfileOwner, Space};
 
@@ -65,6 +66,12 @@ pub(crate) fn owner_of(state: &AppState, profile: &str) -> Option<(ProfileOwner,
     Some((ProfileOwner { names: vec![def.slug.clone(), def.id.clone()], uid: def.id }, def.name))
 }
 
+/// Whether `space` is in the profile of an agent the person turned off for entry `entry_id`: nothing from the Vault
+/// answers a prompt there.
+pub(crate) fn turned_off(state: &AppState, space: &Space, entry_id: &str) -> bool {
+    owner_of(state, &space.profile).is_some_and(|(owner, _)| owner.names.iter().any(|n| state.identity_store.vault_agent_is_off(n, entry_id).unwrap_or(true)))
+}
+
 /// What the host is told of a shared sign-in that answers a prompt: never the password, and the user name masked.
 pub(crate) struct Found {
     pub username: String,
@@ -79,7 +86,11 @@ pub(crate) fn lookup(state: &AppState, space: &Space) -> Result<Option<Found>, S
     let Some((owner, agent)) = owner_of(state, &space.profile) else { return Ok(None) };
     let store = &state.identity_store;
     let Some((row, username)) = signins::find_shared(store, space, &owner)? else { return Ok(None) };
-    let granted = shares::prompt_always(store, &row, &owner.uid, &space.profile) || yes_waits(&row.id, &owner.uid);
+    if turned_off(state, space, &row.id) {
+        return Ok(None);
+    }
+    let name = owner.names.first().map(String::as_str).unwrap_or_default();
+    let granted = !no_card::holds_back_row(&row) && (shares::prompt_always(store, &row, (name, &owner.uid), &space.profile) || yes_waits(&row.id, &owner.uid));
     Ok(Some(Found { username: signins::mask(&username), agent, granted }))
 }
 
@@ -88,6 +99,10 @@ pub(crate) fn lookup(state: &AppState, space: &Space) -> Result<Option<Found>, S
 pub(crate) fn fill(state: &AppState, space: &Space) -> Result<Option<(String, zeroize::Zeroizing<String>)>, String> {
     let Some((owner, _)) = owner_of(state, &space.profile) else { return Ok(None) };
     let actor = owner.names.first().cloned().unwrap_or_default();
+    let Some((shared, _)) = signins::find_shared(&state.identity_store, space, &owner)? else { return Ok(None) };
+    if turned_off(state, space, &shared.id) {
+        return Ok(None);
+    }
     let Some((row, username, password)) = signins::fill_shared(&state.identity_store, space, &owner, &actor)? else { return Ok(None) };
     yes_used(&row.id, &owner.uid);
     Ok(Some((username, password)))
@@ -119,7 +134,7 @@ pub(crate) fn lookup_first(state: &AppState, space: &Space) -> Result<Option<Fir
     let owner = owner_of(state, &space.profile);
     let found = prompt_match::resolve(&state.identity_store, space, owner.as_ref().map(|(o, _)| o))?;
     Ok(match found {
-        Ok(m) if m.first => {
+        Ok(m) if m.first && !turned_off(state, space, &m.row.id) => {
             // The question is asked: the `Fill` that follows may take this login, once, and nothing else.
             super::prompt_realm::offer(space, &m.row.id);
             Some(First { username: signins::mask(&m.username), agent: m.shared.then(|| owner.map(|(_, name)| name)).flatten() })
@@ -137,7 +152,7 @@ pub(crate) fn fill_first(state: &AppState, space: &Space) -> Result<Option<(Stri
     let o = owner.as_ref().map(|(o, _)| o);
     let Ok(found) = prompt_match::resolve(store, space, o)? else { return Ok(None) };
     // Only the login `Lookup` offered, once: a `Fill` that follows no question gives nothing, whoever calls it.
-    if !found.first || !super::prompt_realm::take_offer(space, &found.row.id) {
+    if !found.first || turned_off(state, space, &found.row.id) || !super::prompt_realm::take_offer(space, &found.row.id) {
         return Ok(None);
     }
     let agent_actor = o.and_then(|o| o.names.first().cloned()).unwrap_or_default();

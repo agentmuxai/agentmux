@@ -361,7 +361,7 @@ impl Ended {
     /// didn't happen ("nothing was typed").
     pub fn refusal(self, nothing: &str) -> String {
         match self {
-            Self::Expired => format!("an ID or card entry is used only on a yes, and nobody gave one: {nothing}; ask the person"),
+            Self::Expired => format!("this use goes ahead only on a yes, and nobody gave one: {nothing}; ask the person"),
             Self::Crowded => format!("too many of your Vault requests were waiting, and this was the oldest: {nothing}; ask again"),
             Self::NoAnswer => format!("the person didn't answer in time: {nothing}; ask again when they are there"),
             Self::NeedsReason => format!("say what this is for: a use of the Vault goes ahead without a card only with your reason, which is written in the entry's record: {nothing}; ask again with a reason"),

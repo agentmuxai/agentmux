@@ -162,22 +162,22 @@ fn a11_always_is_for_the_prompt_shown_and_ends_with_the_share_or_the_agent() {
     let row = |s: &Store| s.vault_get(&id).unwrap().unwrap();
     // A plain yes shares it and gives no Always.
     grant_asked(&s, &ask_of(&s, &id), PULP).unwrap();
-    assert!(names(&fields_of(&row(&s)), PULP) && !prompt_always(&s, &row(&s), PULP, &profile));
+    assert!(names(&fields_of(&row(&s)), PULP) && !prompt_always(&s, &row(&s), ("pulp", PULP), &profile));
     remove(&s, &id, PULP).unwrap();
     // "Always" shares it and keeps the answer for this agent, profile, site and realm.
     grant_asked_always(&s, &ask_of(&s, &id), PULP, &profile).unwrap();
-    assert!(prompt_always(&s, &row(&s), PULP, &profile));
-    assert!(!prompt_always(&s, &row(&s), OTHER, &own(OTHER)), "another agent holds none");
-    assert!(!prompt_always(&s, &row(&s), PULP, "profile:work"), "nor does another profile");
+    assert!(prompt_always(&s, &row(&s), ("pulp", PULP), &profile));
+    assert!(!prompt_always(&s, &row(&s), ("other", OTHER), &own(OTHER)), "another agent holds none");
+    assert!(!prompt_always(&s, &row(&s), ("pulp", PULP), "profile:work"), "nor does another profile");
     // The realm is edited: the answer was for another prompt, so the next use asks again.
     set_field(&s, &id, "realm", Some("Staff"));
-    assert!(!prompt_always(&s, &row(&s), PULP, &profile));
+    assert!(!prompt_always(&s, &row(&s), ("pulp", PULP), &profile));
     set_field(&s, &id, "realm", Some("Admin"));
     // Removing the share ends it, and a share made again starts by asking.
     assert!(remove(&s, &id, PULP).unwrap());
     assert!(s.vault_grants().unwrap().get(&id).is_none_or(Vec::is_empty), "no Always is left on the entry");
     add(&s, &id, PULP).unwrap();
-    assert!(!prompt_always(&s, &row(&s), PULP, &profile));
+    assert!(!prompt_always(&s, &row(&s), ("pulp", PULP), &profile));
     // A deleted agent loses it with its share.
     remove(&s, &id, PULP).unwrap();
     grant_asked_always(&s, &ask_of(&s, &id), PULP, &profile).unwrap();

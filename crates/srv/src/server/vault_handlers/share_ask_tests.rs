@@ -387,6 +387,13 @@ async fn a11_the_browsers_credential_calls_answer_a_prompt_from_a_share_the_agen
     let personal = Space { profile: "personal".into(), ..space.clone() };
     let own = broker(&state, "Lookup", &personal, Some(HOST_SECRET)).await.data.unwrap();
     assert_eq!((own["found"].as_bool(), own.get("shared")), (Some(true), None), "{own}");
+
+    // Turned off, the agent gets nothing from the Always it holds; turned on again, the person is asked again.
+    vault::agent_off::turn_off(&state.identity_store, "vid-pr-d", "", agentmux_common::time::now_ms()).unwrap();
+    assert_eq!(broker(&state, "Lookup", &space, Some(HOST_SECRET)).await.data.unwrap()["found"].as_bool(), Some(false), "off");
+    assert!(!broker(&state, "Fill", &space, Some(HOST_SECRET)).await.success, "off");
+    vault::agent_off::turn_on(&state.identity_store, "vid-pr-d", "").unwrap();
+    assert_eq!(broker(&state, "Lookup", &space, Some(HOST_SECRET)).await.data.unwrap()["approval"].as_str(), Some("ask"), "the Always does not come back");
 }
 
 #[tokio::test]

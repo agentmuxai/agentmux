@@ -116,7 +116,7 @@ async fn always_is_a_grant_for_this_agent_and_the_entry_and_asks_nothing_again()
     let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Always));
     assert!(run(&s, &wanted(&s), false).await.is_ok());
     ask.await.unwrap();
-    let held = |uid: &str| vault::agent_grants::held(&s.state.identity_store, &s.entry, uid, vault::agent_grants::COMMAND, "value");
+    let held = |uid: &str| vault::agent_grants::held(&s.state.identity_store, &s.entry, (&s.auth.agent_id, uid), vault::agent_grants::COMMAND, "value");
     assert!(held(&s.uid), "kept under the agent's uid");
     assert!(!held("uid-someone-else"), "a grant is one agent's");
     assert!(!s.state.identity_store.vault_grant_check(&s.entry, &grant_key(&s.auth.agent_id, "value")).unwrap(), "not under its name");
@@ -144,6 +144,42 @@ async fn the_card_offers_always_as_this_agents_own_and_a_command_that_echoes_the
     assert!(log.contains("ran a command stripe balance retrieve done, under its standing grant"), "{log}");
     assert!(log.contains("let an agent run commands with it without asking"), "the grant is in the history: {log}");
     assert!(!log.contains(VALUE), "{log}");
+}
+
+/// Gives the agent an "Always" for the setup's entry, the way the card does.
+async fn give_always(s: &Setup) {
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Always));
+    assert!(run(s, &wanted(s), false).await.is_ok());
+    ask.await.unwrap();
+}
+
+#[tokio::test]
+async fn turning_the_agent_off_beats_its_always_and_the_always_does_not_come_back() {
+    let s = setup().await;
+    give_always(&s).await;
+    let (store, agent) = (&s.state.identity_store, s.auth.agent_id.as_str());
+    vault::agent_off::turn_off(store, agent, "", agentmux_common::time::now_ms()).unwrap();
+    let refused = tokio::time::timeout(Duration::from_secs(5), run(&s, &wanted(&s), false)).await.expect("refused, not asked").err().expect("refused");
+    assert!(refused.1.contains(vault::agent_off::REFUSAL), "{refused:?}");
+
+    vault::agent_off::turn_on(store, agent, "").unwrap();
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    assert!(run(&s, &wanted(&s), false).await.is_ok());
+    assert!(ask.await.unwrap().offer_always, "asked again");
+}
+
+#[tokio::test]
+async fn an_entry_kept_for_the_person_after_an_always_asks_and_silence_is_a_no() {
+    let s = setup().await;
+    give_always(&s).await;
+    let row = s.state.identity_store.vault_get(&s.entry).unwrap().unwrap();
+    let change = vault::EntryChange { id: row.id, label: row.label, fields: Default::default(), tags: vec!["person-only".into()], parts: Default::default(), clear: Vec::new() };
+    vault::update(&s.state.identity_store, change).unwrap();
+    let ask = tokio::spawn(silence_when_asked(s.auth.agent_id.clone(), Decision::Deny));
+    let err = run(&s, &wanted(&s), false).await.err().expect("nobody said yes");
+    let shown = ask.await.unwrap();
+    assert!(!shown.offer_always && shown.silence_is_no && !uses::goes_ahead(&shown), "{shown:?}");
+    assert!(err.1.contains("only on a yes"), "the agent is told: {err:?}");
 }
 
 #[tokio::test]
