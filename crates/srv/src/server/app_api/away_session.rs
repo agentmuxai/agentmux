@@ -498,7 +498,7 @@ mod tests {
 
     struct Run {
         to: mpsc::Sender<String>,
-        from: mpsc::Receiver<String>,
+        from: mpsc::Receiver<Outgoing>,
         task: tokio::task::JoinHandle<()>,
         /// The browser's end of the sealed channel, once it has proved its key.
         ch: Option<Sealing>,
