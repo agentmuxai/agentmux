@@ -174,6 +174,8 @@ async fn approve(state: &AppState, a: &Asked<'_>, origin: &str) -> Result<(), (E
 
 /// Make the password, keep it as the saved sign-in's pending change, then type it into the page.
 async fn make(state: &AppState, a: &Asked<'_>, saved: &crate::backend::storage::vault::VaultRow) -> Result<(), String> {
+    // A change sent from this pane before is not what the page answers from here on.
+    forget(a.block_id);
     let password = super::browser_signup::new_password(&a.field)?;
     let (store, row, value, who) = (state.identity_store.clone(), saved.clone(), password.clone(), a.agent.to_string());
     let change = tokio::task::spawn_blocking(move || changes::start(&store, &row, &value, &who)).await.map_err(|e| e.to_string())??;

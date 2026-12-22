@@ -10,8 +10,9 @@
 //! page's listener reports a password-change form sent with exactly the pending value ([`sent_with`]);
 //! when the page then moves on, or the form leaves it, the pending value becomes the entry's ([`taken`])
 //! and the old one is kept 7 days, replaced by the agent that made the change, for the person to put
-//! back. A form never sent, or one that stays on the page, leaves the saved password as it was; the
-//! pending value stays for the person in the entry's earlier values, as an interrupted rotation's does.
+//! back. A form never sent, or one that stays on the page, leaves the saved password as it was. A value
+//! that was sent stays in the entry's earlier values with no end ([`versions::SENT`]), since the site may
+//! have taken it, until another change is taken or the person settles it.
 
 use super::signins::{self, Space};
 use super::versions::{self, Rotation};
@@ -72,6 +73,7 @@ pub struct Sent {
 pub fn sent_with(store: &Store, s: &Space, password: &str) -> Result<Option<Sent>, String> {
     for row in signins::held(store, s)? {
         if let Some(change) = versions::pending_is(store, &row, password, HOW)? {
+            versions::mark_sent(store, &change)?;
             return Ok(Some(Sent { entry: row.id, origin: s.origin.clone(), change }));
         }
     }

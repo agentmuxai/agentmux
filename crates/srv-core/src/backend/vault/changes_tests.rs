@@ -126,13 +126,65 @@ fn a_form_that_was_only_sent_changes_nothing_until_the_site_takes_it() {
     assert_eq!(taken(&s, &sent).unwrap(), None, "once only");
 }
 
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// The states of the entry's earlier values, newest first.
+fn states(s: &Store, id: &str) -> Vec<String> {
+    versions::list(s, id).unwrap().into_iter().map(|v| v.state).collect()
+}
+
+/// Moves every earlier value of `id` eight days into the past.
+fn age(s: &Store, id: &str) {
+    let row = s.vault_get(id).unwrap().unwrap();
+    for v in s.vault_versions(id, row.created_at).unwrap() {
+        s.vault_version_restate(v.seq, &v.state, v.replaced_at - 8 * DAY).unwrap();
+    }
+}
+
 #[test]
-fn a_change_set_aside_before_the_site_took_it_is_not_made_current() {
+fn a_password_that_was_sent_and_not_confirmed_is_still_there_after_eight_days() {
+    let s = store();
+    let row = saved(&s, "alex", "the one that works");
+    start(&s, &row, "sent-to-the-site", "Agent1").unwrap();
+    sent_with(&s, &space(), "sent-to-the-site").unwrap().unwrap();
+    age(&s, &row.id);
+    let kept = versions::list(&s, &row.id).unwrap();
+    assert_eq!((kept.len(), kept[0].state.as_str(), kept[0].restorable), (1, versions::SENT, true));
+    versions::restore(&s, &row.id, kept[0].seq).unwrap();
+    assert!(current_is(&s, &row.id, "sent-to-the-site"), "the person can put it in");
+}
+
+#[test]
+fn a_password_that_was_never_sent_keeps_its_seven_days() {
+    let s = store();
+    let row = saved(&s, "alex", "the one that works");
+    start(&s, &row, "never-sent", "Agent1").unwrap();
+    age(&s, &row.id);
+    assert!(states(&s, &row.id).is_empty());
+}
+
+#[test]
+fn a_sent_password_is_settled_by_a_later_change_the_site_takes_and_not_by_one_that_only_starts() {
     let s = store();
     let row = saved(&s, "alex", "the one that works");
     start(&s, &row, "first-try", "Agent1").unwrap();
-    let sent = sent_with(&s, &space(), "first-try").unwrap().unwrap();
+    let first = sent_with(&s, &space(), "first-try").unwrap().unwrap();
     start(&s, &row, "second-try", "Agent1").unwrap();
+    assert_eq!(states(&s, &row.id), [versions::PENDING, versions::SENT], "the site may still hold the first");
+    confirm_sent(&s, &space(), "second-try").unwrap().unwrap();
+    assert!(!states(&s, &row.id).iter().any(|v| v == versions::SENT), "{:?}", states(&s, &row.id));
+    assert_eq!(taken(&s, &first).unwrap(), None);
+    assert!(current_is(&s, &row.id, "second-try"));
+}
+
+#[test]
+fn a_password_the_person_saves_settles_a_sent_one() {
+    let s = store();
+    let row = saved(&s, "alex", "the one that works");
+    start(&s, &row, "sent-to-the-site", "Agent1").unwrap();
+    let sent = sent_with(&s, &space(), "sent-to-the-site").unwrap().unwrap();
+    signins::save(&s, &space(), "alex", "typed by the person").unwrap();
+    assert!(!states(&s, &row.id).iter().any(|v| v == versions::SENT), "{:?}", states(&s, &row.id));
     assert_eq!(taken(&s, &sent).unwrap(), None);
-    assert!(current_is(&s, &row.id, "the one that works"));
+    assert!(current_is(&s, &row.id, "typed by the person"));
 }
