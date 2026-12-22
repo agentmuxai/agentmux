@@ -496,12 +496,13 @@ async fn click_at(cdp: &mut CdpSession, x: f64, y: f64) -> Result<(), String> {
     let (x, y) = super::zoom::scale_point(cdp.label(), x, y);
     for event_type in ["mouseMoved", "mousePressed", "mouseReleased"] {
         let (button, buttons) = if event_type == "mouseMoved" { ("none", 0) } else { ("left", 1) };
-        call(
+        let sent = call(
             cdp,
             "Input.dispatchMouseEvent",
             json!({ "type": event_type, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": 1 }),
         )
-        .await?;
+        .await;
+        click_delivery::button_reply(event_type, sent)?;
     }
     Ok(())
 }

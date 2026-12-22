@@ -8,7 +8,8 @@
 
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use agentmux_common::browser_control_types::CLICK_UNANSWERED;
+use serde_json::{json, Value};
 
 use super::act::call_on;
 use super::cdp::CdpSession;
@@ -81,9 +82,29 @@ pub(super) fn frame_not_delivered(origin: &str) -> String {
     format!("{NOT_DELIVERED} The element is inside a frame from {origin}, and the click was also sent through that frame's own session without reaching it: another frame may cover it (a captcha or challenge frame appearing is one cause). Take a new snapshot; if a challenge is showing, hand the pane to the person to clear it, then click again")
 }
 
+/// A mouse event's reply. A page that asks "Are you sure?" from the click holds the button's reply until the person
+/// answers: the click was sent then, and calling it failed would have it made twice.
+pub(super) fn button_reply(event_type: &str, sent: Result<Value, String>) -> Result<(), String> {
+    match sent {
+        Ok(_) => Ok(()),
+        Err(e) if event_type != "mouseMoved" && e.contains("CDP timeout") => Err(CLICK_UNANSWERED.to_string()),
+        Err(e) => Err(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_button_event_with_no_reply_says_the_click_was_sent() {
+        let timeout = || Err("CDP Input.dispatchMouseEvent: CDP timeout waiting for reply".to_string());
+        assert_eq!(button_reply("mouseReleased", timeout()), Err(CLICK_UNANSWERED.to_string()));
+        assert_eq!(button_reply("mousePressed", timeout()), Err(CLICK_UNANSWERED.to_string()));
+        // Moving there clicks nothing, and any other failure is still a failure.
+        assert!(button_reply("mouseMoved", timeout()).unwrap_err().contains("CDP timeout"));
+        assert_eq!(button_reply("mouseReleased", Err("no node".to_string())), Err("no node".to_string()));
+    }
 
     #[test]
     fn a_frame_not_delivered_answer_names_the_frame_and_what_may_cover_it() {
