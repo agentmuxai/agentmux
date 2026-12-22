@@ -306,3 +306,25 @@ async fn a_dry_run_history_note_counts_the_reserve_and_memory_files_against_the_
     let note = history_facts_with_limits(&state, &other, limits)["note"].as_str().unwrap().to_string();
     assert!(note.contains("all of it would be carried"), "{note}");
 }
+
+#[tokio::test]
+async fn the_audit_names_the_person_for_what_they_did_with_the_leader_as_through() {
+    let (state, _keep) = seated_state();
+    let lead = agent(&state, "Audit-lead");
+    let worker = agent(&state, "Audit-worker");
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let mark = crate::registry::Handover { state: crate::registry::Handover::HANDED_OVER.to_string(), to: "a file".into(), at_ms: 1, manifest_hash: "h".into() };
+    state.mstore.agent_handover_set(&worker.id, Some(&mark)).unwrap();
+    let req: crate::server::app_api::agent_handover::HandoverRequest = serde_json::from_value(json!({ "agent": worker.slug })).unwrap();
+    let answered = crate::server::app_api::agent_handover::handle_agent_bring_back(State(state.clone()), None, Json(req)).await;
+    assert_eq!(answered.status(), StatusCode::OK);
+    let mut dry = request(Some(&worker.slug), "nowhere-on-this-lan");
+    dry.dry_run = true;
+    run(&state, None, dry).await.unwrap_err();
+    let rows: Vec<_> = state.reactive_handler.get_audit_log(usize::MAX).into_iter().filter(|e| e.target_agent == worker.slug).collect();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in rows {
+        assert_eq!(row.source_agent.as_deref(), Some("you"), "{row:?}");
+        assert!(row.reason.as_deref().unwrap_or("").starts_with(&format!("the person, through {} ", lead.slug)), "{row:?}");
+    }
+}
