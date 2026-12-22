@@ -293,7 +293,34 @@ pub fn try_from_previous_version(db_dir: &Path, version: &str) -> Result<Option<
 ///   such name" (`backend/lan/seen_agents.rs`); without it the first answers after an upgrade are wrong until every machine is seen again.
 /// - `sessions.bin`: the browser sign-ins of a Headless server (`server/local_session_file.rs`); without it every browser is signed out
 ///   by each upgrade. Owner-only as it was (the reader refuses a file others can open).
-const DATA_ROOT_FILES: [&str; 2] = ["lan-seen-agents.json", "sessions.bin"];
+/// - `tower-peers.json`: the computers paired with this one (`backend/tower/peers.rs`); their rows are in `objects.db`, so without the file
+///   they would show as paired and be refused.
+/// - `widget-approvals.json`, `widget-publishers.json`: the widgets the person approved and the publisher names pinned to their keys
+///   (`backend/widget/packages.rs`); without them each widget asks again and the next signer of a name is pinned afresh.
+/// - `job-template-approvals.json`, `job-template-publishers.json`, `job-template-catalogs.json`, `job-reporters.json`: the same for job
+///   templates, their catalogs and the reporters the person pinned (`backend/job_templates`, `backend/jobs/reporters.rs`).
+/// - `dev-servers.json`: the dev servers kept up for container agents, which the module's own text says an upgrade keeps
+///   (`backend/dev_keepalive.rs`).
+/// - `turn_gate_marks.json`: which agents still wait on their person (`backend/turn_gate.rs`); without it an upgrade forgets them.
+///   It is read when the server's services start, after this copy.
+/// The viewer's certificate and key go along too, as a pair ([`carry_viewer_certificate`]).
+const DATA_ROOT_FILES: [&str; 11] = [
+    "lan-seen-agents.json",
+    "sessions.bin",
+    "tower-peers.json",
+    "widget-approvals.json",
+    "widget-publishers.json",
+    "job-template-approvals.json",
+    "job-template-publishers.json",
+    "job-template-catalogs.json",
+    "job-reporters.json",
+    "dev-servers.json",
+    "turn_gate_marks.json",
+];
+
+/// The folder of the viewer's certificate under a data root, and its two files (`backend/viewer/cert.rs`).
+const VIEWER_DIR: &str = "viewer";
+const VIEWER_FILES: [&str; 2] = ["key.der", "cert.der"];
 
 /// Copies [`DATA_ROOT_FILES`] from the data root of `source` (a previous version's `data/db/`) into the one of `db_dir`. Best-effort,
 /// one at a time: a file that is missing is nothing to carry, one that is already here stays, and one that cannot be copied is logged and
@@ -308,6 +335,35 @@ fn carry_data_root_files(source: &Path, db_dir: &Path) {
         if let Err(e) = copy_private(&src, &dst) {
             tracing::warn!(file = name, error = %e, "carry-forward: couldn't carry the file forward; this version starts without it");
         }
+    }
+    carry_viewer_certificate(from, to);
+}
+
+/// The viewer's certificate and its key, together or not at all, and only when this version has neither yet: a device paired with the
+/// viewer pinned the certificate's fingerprint, so a new certificate refuses every paired device while its row still shows as paired.
+/// A pair whose one half is missing here, or that this version already has any half of, is left as it is (this version makes its own).
+/// Owner-only, key first: a copy cut short leaves nothing the viewer would read as a certificate.
+fn carry_viewer_certificate(from: &Path, to: &Path) {
+    let (src_dir, dst_dir) = (from.join(VIEWER_DIR), to.join(VIEWER_DIR));
+    let both_here = VIEWER_FILES.iter().all(|name| src_dir.join(name).is_file());
+    let any_there = VIEWER_FILES.iter().any(|name| dst_dir.join(name).exists());
+    if !both_here || any_there {
+        return;
+    }
+    let mut copied: Vec<PathBuf> = Vec::new();
+    let result = std::fs::create_dir_all(&dst_dir).map_err(|e| e.to_string()).and_then(|()| {
+        for name in VIEWER_FILES {
+            let dst = dst_dir.join(name);
+            copy_private(&src_dir.join(name), &dst)?;
+            copied.push(dst);
+        }
+        Ok(())
+    });
+    if let Err(e) = result {
+        for dst in copied {
+            let _ = std::fs::remove_file(dst);
+        }
+        tracing::warn!(error = %e, "carry-forward: couldn't carry the viewer certificate forward; this version makes its own (paired devices pair again)");
     }
 }
 
@@ -480,6 +536,89 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(new_data.join("sessions.bin")).unwrap().permissions().mode() & 0o077, 0, "owner-only");
         }
+    }
+
+    /// What a version's data root holds of the pairings and approvals, each file with bytes of its own.
+    fn seed_approvals(data: &Path, tag: &str) {
+        for name in DATA_ROOT_FILES.iter().filter(|n| **n != "lan-seen-agents.json" && **n != "sessions.bin") {
+            std::fs::write(data.join(name), format!("{name}:{tag}")).unwrap();
+        }
+        std::fs::create_dir_all(data.join(VIEWER_DIR)).unwrap();
+        for name in VIEWER_FILES {
+            std::fs::write(data.join(VIEWER_DIR).join(name), format!("{name}:{tag}")).unwrap();
+        }
+    }
+
+    #[test]
+    fn pairings_approvals_pins_and_the_viewer_certificate_come_along() {
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old_data = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        seed_approvals(&old_data, "old");
+        let new = db_dir(root.path(), "0.59.27");
+        let new_data = new.parent().unwrap().to_path_buf();
+
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+
+        for name in DATA_ROOT_FILES.iter().filter(|n| **n != "lan-seen-agents.json" && **n != "sessions.bin") {
+            assert_eq!(std::fs::read_to_string(new_data.join(name)).unwrap(), format!("{name}:old"), "{name}");
+            assert!(old_data.join(name).is_file(), "{name} stays in the previous version");
+        }
+        for name in VIEWER_FILES {
+            let carried = std::fs::read_to_string(new_data.join(VIEWER_DIR).join(name)).unwrap();
+            assert_eq!(carried, format!("{name}:old"), "the viewer's {name}");
+            assert!(old_data.join(VIEWER_DIR).join(name).is_file());
+        }
+        assert!(std::fs::read_dir(&new_data).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".carrying")));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for name in VIEWER_FILES {
+                let mode = std::fs::metadata(new_data.join(VIEWER_DIR).join(name)).unwrap().permissions().mode();
+                assert_eq!(mode & 0o077, 0, "the viewer's {name} is owner-only");
+            }
+        }
+    }
+
+    #[test]
+    fn the_viewer_certificate_and_key_are_carried_together_or_not_at_all() {
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old_data = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        seed_approvals(&old_data, "old");
+        let new = db_dir(root.path(), "0.59.27");
+        let new_data = new.parent().unwrap().to_path_buf();
+        // This version already has a certificate of its own: neither file of the old pair replaces or joins it.
+        std::fs::create_dir_all(new_data.join(VIEWER_DIR)).unwrap();
+        std::fs::write(new_data.join(VIEWER_DIR).join("cert.der"), b"mine").unwrap();
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        assert_eq!(std::fs::read(new_data.join(VIEWER_DIR).join("cert.der")).unwrap(), b"mine");
+        assert!(!new_data.join(VIEWER_DIR).join("key.der").exists(), "no key of the old pair beside a certificate of this version's own");
+
+        // The old version has only one half: nothing is carried.
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old_data = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(old_data.join(VIEWER_DIR)).unwrap();
+        std::fs::write(old_data.join(VIEWER_DIR).join("cert.der"), b"cert only").unwrap();
+        let new = db_dir(root.path(), "0.59.27");
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        assert!(!new.parent().unwrap().join(VIEWER_DIR).join("cert.der").exists());
+    }
+
+    #[test]
+    fn an_approval_file_this_version_already_has_is_not_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let _prev = seed(root.path(), "0.59.26", "previous");
+        let old_data = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
+        seed_approvals(&old_data, "old");
+        let new = db_dir(root.path(), "0.59.27");
+        let new_data = new.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&new_data).unwrap();
+        std::fs::write(new_data.join("widget-approvals.json"), b"mine").unwrap();
+        assert!(from_previous_version(&new, "0.59.27").is_some());
+        assert_eq!(std::fs::read(new_data.join("widget-approvals.json")).unwrap(), b"mine");
+        assert_eq!(std::fs::read_to_string(new_data.join("tower-peers.json")).unwrap(), "tower-peers.json:old", "the others still come");
     }
 
     #[test]
