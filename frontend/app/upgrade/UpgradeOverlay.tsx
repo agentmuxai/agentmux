@@ -3,9 +3,9 @@
 //
 // The full-page cover while a Headless server upgrades itself, from the moment it is restarting until the new version
 // answers (store/headless-upgrade.ts says when and what): this tab then reloads by itself. When the new version did not
-// start, it says so, with the reason the server has, and the old version is running again. Any other open Headless page
-// gets the same cover when its connection is down (after a short grace), when it was signed out, or when it cannot
-// rejoin the server that answers.
+// start, it says so, with the reason the server has, and the old version is running again. Any other open Headless page, and
+// any AgentMux Web page, gets the same cover when its connection is down (after a short grace), when it was signed out,
+// or when it cannot rejoin the server that answers.
 
 import { createEffect, createMemo, Match, onCleanup, Switch, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
@@ -20,11 +20,13 @@ import {
     pulseClock,
     RECONNECT_GRACE_MS,
     refreshOnFreshServer,
+    serverAnswering,
     startWatching,
     upgradeView,
     type View,
 } from "@/app/store/headless-upgrade";
 import { freshSrvVersion, srvLinkDown } from "@/app/store/srv-info";
+import { retryWS } from "@/app/store/ws";
 import { getApi } from "@/util/app-api";
 import "./UpgradeOverlay.scss";
 
@@ -193,6 +195,10 @@ const UpgradeOverlay = (): JSX.Element => {
     });
     createEffect(() => {
         if (covered()) onCleanup(startWatching());
+    });
+    // The server answers again: connect now rather than when the next try is due, which can be a minute away.
+    createEffect(() => {
+        if (serverAnswering()) retryWS();
     });
     const of = <K extends View["kind"]>(kind: K) => {
         const v = view();
