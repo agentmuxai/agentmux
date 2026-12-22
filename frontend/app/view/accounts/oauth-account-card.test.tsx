@@ -103,7 +103,7 @@ describe("a Google account's card", () => {
         render(() => <ConnectorsList />);
         fireEvent.click(await screen.findByRole("button", { name: "Reconnect Gmail" }));
         await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
-        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).toEqual({
+        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).toEqual({ sessionId: expect.stringMatching(/^oauth-/),
             provider: "google",
             name: undefined,
             accountId: "g1",

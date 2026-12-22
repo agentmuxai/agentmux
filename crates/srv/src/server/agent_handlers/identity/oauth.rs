@@ -160,7 +160,7 @@ pub(super) fn poll_oauth(req: &OAuthSessionReq) -> Result<serde_json::Value, Str
 }
 
 pub(super) fn cancel_oauth(req: &OAuthSessionReq) -> AccountOAuthCancelResult {
-    AccountOAuthCancelResult { cancelled: crate::identity::oauth_client::manager().cancel(&req.session_id) }
+    AccountOAuthCancelResult { cancelled: crate::identity::oauth_client::manager().cancel_ahead(&req.session_id) }
 }
 
 #[cfg(test)]
