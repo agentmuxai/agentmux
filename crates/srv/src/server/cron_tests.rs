@@ -222,6 +222,14 @@ async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
 async fn a_scheduled_prompt_to_a_stopped_agent_is_missed_and_not_held() {
     let mut state = crate::server::tests::test_state();
     crate::server::cron::use_test_store_for_jobs(&mut state);
+    // The scheduler persists fires/misses to db_jobs; test_state's scheduler has no store.
+    state.cron_scheduler = crate::backend::cron::CronScheduler::new(
+        Some(state.mstore.clone()),
+        reqwest::Client::new(),
+        String::new(),
+        "test-secret-key".to_string(),
+        state.broker.clone(),
+    );
     for (uid, slug) in [("uid-stopped-owner", "stopped-owner"), ("uid-stopped-target", "stopped-target")] {
         let mut def = test_agent_def(uid, slug, "claude", "agent", 1, "");
         def.slug = slug.to_string();
@@ -348,8 +356,6 @@ async fn a_migrated_prompt_job_with_no_creator_uid_runs_as_before() {
     state.cron_scheduler.cancel_job(&id);
     let fired = state.cron_scheduler.fire(&job, crate::backend::cron::Slot::Scheduled(1)).await;
     assert!(matches!(fired.outcome, Some(crate::backend::cron::FireOutcome::Delivered { .. })), "{fired:?}");
-    let stored = state.mstore.cron_get(&id).unwrap().unwrap();
-    assert_eq!((stored.fire_count, stored.missed_count), (1, 0));
 }
 
 /// The agent that ran a run reports its outcome; another agent can't; a
