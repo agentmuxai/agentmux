@@ -305,8 +305,7 @@ impl BrowserPaneManager {
                     "create-request",
                     &format!(
                         "url={} label={label} win={window_label} rect=({},{},{},{})",
-                        address_for_log(&block_id, &url),
-                        rect.x, rect.y, rect.width, rect.height
+                        address_for_log(&block_id, &url), rect.x, rect.y, rect.width, rect.height
                     ),
                 );
                 post_creation(state, block_id, label, url, rect, window_label);

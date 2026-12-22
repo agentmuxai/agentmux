@@ -219,7 +219,7 @@ impl AgentMuxHandler {
     pub(super) fn popup_from_our_page(&self, browser: &Browser, url: &str) -> bool {
         let ours = super::navigation::on_marked_page(browser);
         if ours {
-            super::lifecycle::open_popup_in_system_browser(url, &self.log_pane_of(Some(browser)));
+            super::popup_system_browser::open_popup_in_system_browser(url, &self.log_pane_of(Some(browser)));
         }
         ours
     }
@@ -553,11 +553,11 @@ fn replay_stopped_popup(state: &std::sync::Arc<crate::state::AppState>, opener: 
         }
         Ok(data) => {
             tracing::info!(opener = %opener, url = %address_for_log(&opener, &url), reason = %data.get("reason").and_then(|v| v.as_str()).unwrap_or(""), "browser-pane stopped popup not opened as a pane");
-            super::lifecycle::open_popup_in_system_browser(url, opener);
+            super::popup_system_browser::open_popup_in_system_browser(url, opener);
         }
         Err(e) => {
             tracing::warn!(opener = %opener, url = %address_for_log(&opener, &url), error = %e, "couldn't ask srv about a stopped browser-pane popup");
-            super::lifecycle::open_popup_in_system_browser(url, opener);
+            super::popup_system_browser::open_popup_in_system_browser(url, opener);
         }
     }
 }
