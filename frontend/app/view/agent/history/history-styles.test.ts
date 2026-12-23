@@ -26,8 +26,11 @@ describe("the History tab's styles", () => {
         expect(select).toMatch(/max-width:\s*min\(28em,\s*100%\);/);
     });
 
-    it("marks the jump's target in the accent colour", () => {
-        const mark = rule(compile("..", "agent-view.scss"), /\.agent-jump-target::after/);
-        expect(mark).toMatch(/box-shadow:\s*inset 0 0 0 2px var\(--accent-color\);/);
+    it("marks the jump's target in the accent colour, in the live pane and in the History tab", () => {
+        // Each has its own rule, so every one is checked: the first alone is the live pane's.
+        const css = compile("..", "agent-view.scss");
+        const marks = [...css.matchAll(/([^{}]*\.agent-jump-target::after)\s*\{([^}]*)\}/g)];
+        expect(marks.map((m) => m[1].trim().split(" ")[0])).toEqual([".agent-view", ".agent-history-view"]);
+        for (const mark of marks) expect(mark[2]).toMatch(/box-shadow:\s*inset 0 0 0 2px var\(--accent-color\);/);
     });
 });
