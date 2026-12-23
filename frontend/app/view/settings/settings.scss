@@ -903,6 +903,15 @@
     overflow-y: auto;
 }
 
+.setting-lobby-request + .setting-lobby-request {
+    border-top: 1px solid var(--border-color);
+    padding-top: var(--space-2);
+}
+
+.setting-lobby-heading {
+    margin-top: var(--space-4);
+}
+
 .setting-lobby-key {
     font-weight: 400;
     color: var(--secondary-text-color);

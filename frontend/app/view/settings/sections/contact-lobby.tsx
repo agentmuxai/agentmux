@@ -130,7 +130,7 @@ function RequestCard(props: {
 }): JSX.Element {
     const [asking, setAsking] = createSignal<"accept" | "block" | null>(null);
     return (
-        <li class="setting-pin">
+        <li class="setting-pin setting-lobby-request">
             <div class="setting-pin-name">
                 <bdi>{props.request.name}</bdi> <code class="setting-lobby-key">{props.request.fingerprint}</code>
                 <Show when={props.request.invited}>
@@ -234,7 +234,7 @@ export function ContactLobby(): JSX.Element {
                             </ul>
                         </Show>
                         <Show when={all().contacts.length > 0}>
-                            <div class="setting-devices-muted">{t("settings.lobby.contacts")}</div>
+                            <div class="setting-devices-muted setting-lobby-heading">{t("settings.lobby.contacts")}</div>
                             <ul class="setting-pins">
                                 <For each={all().contacts}>
                                     {(contact) => (
@@ -255,7 +255,7 @@ export function ContactLobby(): JSX.Element {
                             </ul>
                         </Show>
                         <Show when={all().blocked.length > 0}>
-                            <div class="setting-devices-muted">{t("settings.lobby.blocked")}</div>
+                            <div class="setting-devices-muted setting-lobby-heading">{t("settings.lobby.blocked")}</div>
                             <ul class="setting-pins">
                                 <For each={all().blocked}>
                                     {(blocked) => (
