@@ -5132,6 +5132,7 @@
     "connectors.gmailEarly.full": "Gmail early access is full for now. AgentMux is arranging Google's security review, which opens Gmail to everyone.",
     "connectors.control.howToNamed": "How to connect {{name}}",
     "connectors.control.reconnectNamed": "Reconnect {{name}}",
+    "editor.diskConflict.deleted": "{{name}} was deleted or moved on disk. Its text is still here; saving writes it again.",
     "editor.diskConflict.message": "{{name}} changed on disk. Reload loses your unsaved edits; Keep mine keeps them.",
     "editor.diskConflict.reload": "Reload",
     "editor.diskConflict.keepMine": "Keep mine",

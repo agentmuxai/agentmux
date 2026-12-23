@@ -82,7 +82,7 @@ function hold(gate: "readGate" | "writeGate"): () => Promise<void> {
 const tabOf = (model: EditorViewModel) => snapshot(model.blockId)!.tabs.find((t) => t.id === model.activeIdAtom())!;
 const textOf = (model: EditorViewModel) => model.contentAtom();
 const buffer = (model: EditorViewModel): string => (model as any)._contentByTab.get(model.activeIdAtom()!);
-const changedOnDisk = (model: EditorViewModel, path: string): Promise<void> => (model as any)._handleExternalFileChanged(path);
+const changedOnDisk = (model: EditorViewModel, path: string, removed?: boolean): Promise<void> => (model as any)._handleExternalFileChanged(path, removed);
 
 beforeEach(() => {
     h.files.clear();
@@ -118,6 +118,39 @@ describe("a reload that was in flight while the person typed", () => {
         // The tab still says what it was loaded from, so a save asks too.
         await model.saveFile();
         expect(h.writes).toEqual([]);
+    });
+});
+
+describe("an open file deleted on disk", () => {
+    it("is marked so, keeps its text, and saving writes it again", async () => {
+        const model = modelOf();
+        await model.openFile("/home/u/a.txt");
+        const { id } = tabOf(model);
+        h.files.delete("/home/u/a.txt");
+        await changedOnDisk(model, "/home/u/a.txt", true);
+        expect(model.diskConflicts.isGone(id)).toBe(true);
+        expect(buffer(model)).toBe("one");
+        await model.saveFile();
+        expect(h.writes).toEqual([{ path: "/home/u/a.txt", content: "one" }]);
+        expect(model.diskConflicts.isGone(id)).toBe(false);
+    });
+
+    it("is no longer marked when the file is back, and a save over other text still asks", async () => {
+        const model = modelOf();
+        await model.openFile("/home/u/a.txt");
+        const { id } = tabOf(model);
+        model.onContentChange("one and typed");
+        h.files.delete("/home/u/a.txt");
+        await changedOnDisk(model, "/home/u/a.txt", true);
+        // Back with other text before the watcher says so: a save still reads it first.
+        h.files.set("/home/u/a.txt", "someone else's");
+        await model.saveFile();
+        expect(h.writes).toEqual([]);
+        await changedOnDisk(model, "/home/u/a.txt");
+        await flush();
+        expect(model.diskConflicts.isGone(id)).toBe(false);
+        expect(model.diskConflicts.has(id)).toBe(true);
+        expect(buffer(model)).toBe("one and typed");
     });
 });
 

@@ -9,9 +9,11 @@
  * (`tab.contentHash`), so the watcher's echo of the Editor's own save, or a touch that changes nothing, is not a
  * change. Before a save, a file the tab loaded that cannot be read now (deleted, moved, grown too large) is asked about
  * too: nothing says what the save would replace. Scratch buffers have no other writer and are never checked.
+ *
+ * A file the watcher saw removed is marked deleted on its tab instead: the text stays, and a save writes it again.
  */
 
-import { createSignal } from "solid-js";
+import { createSignal, type Signal } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { editorText, sha256Hex } from "./editor-hash";
@@ -40,6 +42,8 @@ export class DiskConflicts {
     private readonly flagged = createSignal<ReadonlySet<string>>(new Set());
     /** The disk version a person chose to overwrite ("Keep mine"): not asked about again until the file changes again. */
     private readonly kept = new Map<string, string>();
+    /** Tabs whose file is gone from disk. */
+    private readonly gone = createSignal<ReadonlySet<string>>(new Set());
     /** Tabs whose Save is waiting on the answer. */
     private readonly saving = new Set<string>();
 
@@ -50,11 +54,29 @@ export class DiskConflicts {
         return !!tabId && this.flagged[0]().has(tabId);
     }
 
+    /** True while the tab's file is deleted on disk. Reactive. */
+    isGone(tabId: string | undefined): boolean {
+        return !!tabId && this.gone[0]().has(tabId);
+    }
+
+    /** The watcher saw the tab's file removed: nothing is left to reload, so no question about it stays. */
+    noteGone(tab: DiskConflictTab): void {
+        if (tab.isScratch) return;
+        this.forget(tab.id);
+        setMember(this.gone, tab.id, true);
+    }
+
+    /** The tab's file is there again. */
+    noteBack(tabId: string): void {
+        setMember(this.gone, tabId, false);
+    }
+
     /** A tab closed, or a save of it went through (the disk holds its own content): nothing more to ask about it. */
     forget(tabId: string): void {
         this.kept.delete(tabId);
         this.saving.delete(tabId);
         this.setFlag(tabId, false);
+        this.noteBack(tabId);
     }
 
     /** The watcher saw the file of a tab with unsaved edits change: ask if it really differs from what the tab started from. */
@@ -65,6 +87,8 @@ export class DiskConflicts {
 
     /** Before a save writes: true to go ahead, false when the file changed under the edits (the question is shown). */
     async guardSave(tab: DiskConflictTab): Promise<boolean> {
+        // The tab says the file is deleted: the save writes it again. Unless it is back and not yet reported.
+        if (this.isGone(tab.id) && (await this.diskHash(tab)) === null) return true;
         if (this.has(tab.id) || (await this.diverged(tab, true))) {
             this.saving.add(tab.id);
             this.setFlag(tab.id, true);
@@ -115,11 +139,15 @@ export class DiskConflicts {
     }
 
     private setFlag(tabId: string, on: boolean): void {
-        const [flagged, setFlagged] = this.flagged;
-        if (flagged().has(tabId) === on) return;
-        const next = new Set(flagged());
-        if (on) next.add(tabId);
-        else next.delete(tabId);
-        setFlagged(next);
+        setMember(this.flagged, tabId, on);
     }
+}
+
+/** Puts `id` in the set a signal holds, or takes it out. */
+function setMember([get, set]: Signal<ReadonlySet<string>>, id: string, on: boolean): void {
+    if (get().has(id) === on) return;
+    const next = new Set(get());
+    if (on) next.add(id);
+    else next.delete(id);
+    set(next);
 }

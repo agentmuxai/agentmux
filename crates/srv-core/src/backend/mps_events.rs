@@ -461,6 +461,10 @@ pub struct SingletonClaimEvent {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct PathChangedEvent {
     pub path: String,
+    /// `true` when the file is no longer there (editor only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub removed: Option<bool>,
 }
 
 /// Publish a path-changed event of type `E` to every block in `block_ids`.
@@ -468,9 +472,10 @@ pub(crate) fn publish_path_changed<E: Event<Payload = PathChangedEvent>>(
     broker: &crate::backend::mps::Broker,
     path: &std::path::Path,
     block_ids: &[String],
+    removed: bool,
 ) {
     broker.publish_event::<E>(
-        &PathChangedEvent { path: path.to_string_lossy().into_owned() },
+        &PathChangedEvent { path: path.to_string_lossy().into_owned(), removed: removed.then_some(true) },
         block_ids.iter().map(|id| format!("block:{id}")).collect(),
         0,
     );

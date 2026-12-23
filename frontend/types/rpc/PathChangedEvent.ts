@@ -3,4 +3,8 @@
 /**
  * `editor:file_changed` / `media:file_changed`: the file that changed.
  */
-export type PathChangedEvent = { path: string, };
+export type PathChangedEvent = { path: string,
+/**
+ * `true` when the file is no longer there (editor only).
+ */
+removed?: boolean, };

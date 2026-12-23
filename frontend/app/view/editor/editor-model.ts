@@ -333,7 +333,7 @@ export class EditorViewModel {
         // Live-reload: one subscription per pane, scoped to this block.
         // Fires when a path open in one of this pane's tabs changes on disk.
         this._unsubFileChanged = onMuxEvent(WpsEvent.EditorFileChanged, (data) => {
-                if (data.path) void this._handleExternalFileChanged(data.path);
+                if (data.path) void this._handleExternalFileChanged(data.path, data.removed);
             }, makeORef("block", blockId));
 
         // Pane-reuse (SPEC_EDITOR_MCP_OPEN_BLANK_PREVIEW_AND_PANE_REUSE_2026_08_03.md
@@ -870,12 +870,18 @@ export class EditorViewModel {
 
     /** Handler for `editor:file_changed` MPS events. Reloads every open tab
      *  in this pane pointing at the changed path — but only if it's clean.
-     *  A dirty tab is never auto-clobbered: it asks Reload or Keep mine. */
-    private async _handleExternalFileChanged(rawPath: string): Promise<void> {
+     *  A dirty tab is never auto-clobbered: it asks Reload or Keep mine. A
+     *  removed file marks its tabs deleted; there is nothing to reload. */
+    private async _handleExternalFileChanged(rawPath: string, removed?: boolean): Promise<void> {
         const canonical = canonicalizePath(rawPath);
         const tabs = snapshot(this.blockId)?.tabs ?? [];
         for (const tab of tabs) {
             if (canonicalizePath(tab.filePath) !== canonical) continue;
+            if (removed) {
+                this.diskConflicts.noteGone(tab);
+                continue;
+            }
+            this.diskConflicts.noteBack(tab.id);
             if (tab.dirty) {
                 void this.diskConflicts.noteChange(tab);
                 continue;
