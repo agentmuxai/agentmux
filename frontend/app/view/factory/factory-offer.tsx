@@ -142,7 +142,7 @@ export function FactoryOfferLive(props: { mode: "card" | "reach"; onMade?: (slug
     const { templates, failed } = useFactoryTemplates();
     const made = (slug: string, summary: string) => {
         if (props.onMade) return props.onMade(slug, summary);
-        // From the card on the Kanban or a new tab: the new factory is shown in its pane.
+        // From the card on the Kanban: the new factory is shown in its pane.
         void openFactoryPane(slug);
     };
     return (
@@ -157,7 +157,7 @@ export function FactoryOfferLive(props: { mode: "card" | "reach"; onMade?: (slug
     );
 }
 
-/** The one-time card, at the top of the Kanban and the new-tab surface. Hidden once dismissed or chosen. */
+/** The one-time card, at the top of the Kanban. Hidden once dismissed or chosen. */
 export function FactoryOfferSlot() {
     const stored = () => getSettingPref("factory:offer", () => undefined);
     return (

@@ -31,7 +31,6 @@ import { tip } from "@/app/element/tip";
 import { paneZoom } from "@/app/store/pane-zoom-local";
 import { closeInOwnTab, moveOpenPaneHere } from "./move-singleton-here";
 import { fitGrid } from "./shortcuts-fit";
-import { FactoryOfferSlot } from "@/app/view/factory/factory-offer";
 import "./shortcuts.scss";
 
 function sortByDisplayOrder(
@@ -142,8 +141,6 @@ export class ShortcutsViewModel {
 
     keyDownHandler(e: MuxKeyboardEvent): boolean {
         if (this.gridLayout == null) return false;
-        // A key pressed on the factory card is the card's (Enter presses its button, the arrows scroll); Escape stays here.
-        if (!checkKeyPressed(e, "Escape") && document.activeElement?.closest(".factory-offer")) return false;
         const gridLayout = this.gridLayout;
         const filteredWidgets = this.filteredWidgets();
         const selectedIndex = this.selectedIndex();
@@ -392,7 +389,6 @@ function ShortcutsView(props: { model: ShortcutsViewModel; zoom?: () => number }
     return (
         <div class="shortcuts-view" style={{ zoom: zoom() }}>
             <div class="shortcuts-body" data-testid="shortcuts-body">
-                <FactoryOfferSlot />
                 {/* Faded logo behind the tiles, as in an empty Editor */}
                 <EmptyPaneLogo />
                 <div class="shortcuts-top">
