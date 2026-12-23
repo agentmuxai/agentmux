@@ -502,6 +502,25 @@
             "group": "widgets",
             "places": [{ "id": "pane", "label": "deeplinks.places.ext.pane", "segments": [{ "var": "pane", "kind": "id" }] }],
             "requiresPlace": true
+        },
+        {
+            "id": "people",
+            "label": "deeplinks.views.people",
+            "icon": "users",
+            "build": 1,
+            "effect": "none",
+            "sensitivity": "private",
+            "agent": "no",
+            "surfaces": ["desktop", "web"],
+            "keywords": ["chat", "conversation", "messages", "person"],
+            "group": "views",
+            "places": [
+                {
+                    "id": "conversation",
+                    "label": "deeplinks.places.people.conversation",
+                    "segments": ["conversation", { "var": "conversation", "kind": "name" }]
+                }
+            ]
         }
     ],
     "aliases": [
@@ -518,7 +537,6 @@
         { "from": ["fleet", "{section}"], "to": ["swarm", "{section}"], "hidden": true }
     ],
     "unlinked": [
-        { "view": "identity", "reason": "retired: its parts live in Connectors and the agent pane" },
-        { "view": "people", "reason": "new: its conversation and person places are added with the parts that open them" }
+        { "view": "identity", "reason": "retired: its parts live in Connectors and the agent pane" }
     ]
 }

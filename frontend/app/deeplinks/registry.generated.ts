@@ -1085,6 +1085,39 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                 }
             ],
             requiresPlace: true
+        },
+        {
+            id: "people",
+            labelKey: "deeplinks.views.people",
+            icon: "users",
+            build: 1,
+            effect: "none",
+            sensitivity: "private",
+            agent: "no",
+            surfaces: [
+                "desktop",
+                "web"
+            ],
+            keywords: [
+                "chat",
+                "conversation",
+                "messages",
+                "person"
+            ],
+            group: "views",
+            places: [
+                {
+                    id: "conversation",
+                    labelKey: "deeplinks.places.people.conversation",
+                    segments: [
+                        "conversation",
+                        {
+                            var: "conversation",
+                            kind: "name"
+                        }
+                    ]
+                }
+            ]
         }
     ],
     aliases: [
@@ -1209,10 +1242,6 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
         {
             view: "identity",
             reason: "retired: its parts live in Connectors and the agent pane"
-        },
-        {
-            view: "people",
-            reason: "new: its conversation and person places are added with the parts that open them"
         }
     ]
 };

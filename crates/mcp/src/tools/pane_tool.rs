@@ -149,14 +149,14 @@ mod tests {
         assert_eq!(route(&json!({ "action": "open", "view": "editor", "path": "/w/a.rs" })).unwrap().0[0].tool, "OpenEditor");
     }
 
-    /// The schema's views are the deep-link registry's views of this build, so a model is offered every place
-    /// srv can open and none it can't.
+    /// The schema's views are the deep-link registry's views of this build that an agent may open, so a model is
+    /// offered every place srv can open for it and none it can't.
     #[test]
     fn the_views_offered_are_the_registrys_of_this_build() {
-        use agentmux_common::deeplinks::REGISTRY;
+        use agentmux_common::deeplinks::{AgentRule, REGISTRY};
         let schema: Value = serde_json::from_str(crate::tool_schemas::PANE_TOOL).unwrap();
         let mut offered: Vec<&str> = schema["inputSchema"]["properties"]["view"]["enum"].as_array().unwrap().iter().filter_map(|v| v.as_str()).collect();
-        let mut openable: Vec<&str> = REGISTRY.views.iter().filter(|v| v.build <= REGISTRY.build && !v.prefix).map(|v| v.id).collect();
+        let mut openable: Vec<&str> = REGISTRY.views.iter().filter(|v| v.build <= REGISTRY.build && !v.prefix && v.agent != AgentRule::No).map(|v| v.id).collect();
         offered.sort();
         openable.sort();
         assert_eq!(offered, openable);

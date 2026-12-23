@@ -235,6 +235,15 @@ Agents: an approved package only. Surfaces: desktop. Not yet available: this vie
 |---|---|
 | `agentmux://ext.<package>/<pane: id>` | Widget pane |
 
+## People (`people`)
+
+Agents: no. Surfaces: desktop, web.
+
+| Link | Opens |
+|---|---|
+| `agentmux://people` | People |
+| `agentmux://people/conversation/<conversation: name>` | Conversation |
+
 ## Other written forms
 
 | Link | Is the same as |

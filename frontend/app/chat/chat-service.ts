@@ -49,13 +49,13 @@ export function openChat(conversation: string | null): boolean {
 
 /** The People pane, brought to the front (or made) and showing `conversation`, or left as it is with null. */
 function openChatPane(conversation: string | null): void {
-    const show = conversation ? { "chat:conversation": conversation, "people:person": null } : undefined;
-    const meta = { view: "people", ...(conversation ? { "chat:conversation": conversation } : {}) };
-    // Loaded here: the pane registry reaches most of the app, and the status bar and the composer read this module.
-    void import("@/app/store/block-component-registry")
-        .then((r) => r.openOrFocusPaneIdByView("people", { meta } as BlockDef, show as MetaType | undefined, { switchTabs: true }))
-        .then((pane) => {
-            if (pane && conversation) askChatPane(pane);
+    const dest = conversation ? { view: "people", place: "conversation", values: { conversation } } : { view: "people" };
+    // Loaded here: the status bar and the composer read this module.
+    void Promise.all([import("@/app/deeplinks/open"), import("@/app/deeplinks/refusal-notice")])
+        .then(async ([{ openDestination }, { showRefusal }]) => {
+            const out = await openDestination(dest, { source: { kind: "person", via: conversation ? "toast" : "click" } });
+            showRefusal(out, out.label);
+            if (out.blockId && conversation) askChatPane(out.blockId);
         })
         .catch((e) => console.warn("[chat] couldn't open the People pane", e));
 }

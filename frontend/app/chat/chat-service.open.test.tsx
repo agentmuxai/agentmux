@@ -21,6 +21,13 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 vi.mock("@/app/window/window-focus", () => ({ makeWindowFocusSignal: () => () => true }));
 vi.mock("./chat-attachment-slots", () => ({ startChatAttachments: () => () => {} }));
+// The open is the real `openDestination`: only the window it looks in for a pane is made up (no panes yet).
+vi.mock("@/app/store/global", () => ({
+    atoms: { activeTabId: () => "tab-1" },
+    lanInstancesAtom: () => [],
+    workspace: () => undefined,
+    MOS: { makeORef: (type: string, id: string) => `${type}:${id}`, getObjectValue: () => ({ blockids: [] }), getMuxObjectAtom: () => () => undefined },
+}));
 
 import { ChatStatus } from "@/app/statusbar/ChatStatus";
 import { openChat, startChat } from "./chat-service";
@@ -39,7 +46,7 @@ describe("opening Chat from outside a pane", () => {
         render(() => <ChatStatus />);
         fireEvent.click(await screen.findByRole("button"));
         await vi.waitFor(() => expect(opened).toHaveBeenCalled());
-        expect(opened.mock.calls[0]).toEqual(["people", { meta: { view: "people" } }, undefined, { switchTabs: true }]);
+        expect(opened.mock.calls[0]).toEqual(["people", { meta: { view: "people" } }, {}, { switchTabs: true }]);
     });
 
     it("shows the conversation a toast is about, in the pane already open or a new one", async () => {
@@ -47,7 +54,7 @@ describe("opening Chat from outside a pane", () => {
         expect(openChat("c1")).toBe(true);
         await vi.waitFor(() => expect(opened).toHaveBeenCalled());
         const show = { "chat:conversation": "c1", "people:person": null };
-        expect(opened.mock.calls[0]).toEqual(["people", { meta: { view: "people", "chat:conversation": "c1" } }, show, { switchTabs: true }]);
+        expect(opened.mock.calls[0]).toEqual(["people", { meta: { view: "people", ...show } }, show, { switchTabs: true }]);
         // A pane already on this conversation is asked too: its meta does not change.
         await vi.waitFor(() => expect(chatPaneAsked()).toEqual({ paneId: "block-1" }));
     });

@@ -17,6 +17,9 @@ describe("a link's place is the pane's own meta (R14)", () => {
     // Each row: the link, and the meta the pane's own opener (or a saved layout) holds for the same place.
     const rows: [string, Record<string, unknown>][] = [
         ["agentmux://settings/recording", { view: "settings", "settings:section": "recording" }],
+        // openChat(null), then openChat(conversation): the conversation takes the place of a person's page.
+        ["agentmux://people", { view: "people" }],
+        ["agentmux://people/conversation/01J9ZK3QF0000000000000000A", { view: "people", "chat:conversation": "01J9ZK3QF0000000000000000A", "people:person": null }],
         // openSettingsAt("kanban", "work"): the board and its ask stamp.
         ["agentmux://settings/kanban?board=work", { view: "settings", "settings:section": "kanban", "settings:kanban-board": "work", "settings:kanban-ask": 7 }],
         // openSettingsAt("kanban"): forgets the board an earlier cog asked for.
@@ -91,6 +94,12 @@ describe("a link's place is the pane's own meta (R14)", () => {
         // The ask's time is the link's claim on the pane's focus, from the pane's first moment (SPEC_DEEP_LINK_FOCUS F1).
         expect(p.focusMeta).toMatchObject({ "vault:entry-link": "e_ab12cd34", "deeplink:claim": expect.any(Number) });
         expect(p.missing).toBeUndefined();
+    });
+
+    it("goes to the People pane in whichever tab holds it", () => {
+        expect(plan("agentmux://people").switchTabs).toBe(true);
+        expect(plan("agentmux://people/conversation/c1").switchTabs).toBe(true);
+        expect(plan("agentmux://kanban").switchTabs).toBeUndefined();
     });
 
     it("is one pane: never more than one view in the plan (G10)", () => {

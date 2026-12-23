@@ -127,12 +127,8 @@ async function openPersonPane(
         );
         return res?.block_id;
     }
-    return openOrFocusPaneIdByView(
-        plan.view,
-        def,
-        plan.focusMeta as MetaType,
-        how.originBlockId ? { originBlockId: how.originBlockId } : undefined
-    );
+    const opts = { ...(how.originBlockId ? { originBlockId: how.originBlockId } : {}), ...(plan.switchTabs ? { switchTabs: true } : {}) };
+    return openOrFocusPaneIdByView(plan.view, def, plan.focusMeta as MetaType, opts);
 }
 
 export function windowDeps(): ExecutorDeps {

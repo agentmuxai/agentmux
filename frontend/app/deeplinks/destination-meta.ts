@@ -59,6 +59,8 @@ export const DEST_META = {
     droneJob: "drone:job",
     filesPath: "files:path",
     filesSelect: "files:select",
+    chatConversation: "chat:conversation",
+    peoplePerson: "people:person",
 } as const;
 
 /** What the executor opens for a destination. */
@@ -75,6 +77,8 @@ export interface PanePlan {
     vaultEntry?: string;
     /** A Connectors card to show, by its key (the anchor of a Connectors section). */
     connectorCard?: string;
+    /** A person's open goes to the pane of the view in whichever tab holds it, switching tabs, before it makes one. */
+    switchTabs?: boolean;
     /**
      * The place can't be shown by this build, so the view opens at its nearest place (§8): the words say which
      * part. The pane's own notice says it too where the pane has one.
@@ -253,6 +257,10 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
         case "drone":
             droneMeta(link, paneView, focus);
             break;
+        case "people":
+            // A conversation takes the place of a person's page on a pane that shows one.
+            if (link.place === "conversation") Object.assign(focus, { [DEST_META.chatConversation]: str(v.conversation), [DEST_META.peoplePerson]: null });
+            break;
         case "editor":
         case "media":
         case "files":
@@ -268,7 +276,7 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
     const meta = movedMeta({ view: paneView, ...focus });
     const finalView = typeof meta.view === "string" ? meta.view : paneView;
     const { view: _v, ...focusMeta } = meta;
-    return { view: finalView, meta: { ...meta, view: finalView }, focusMeta, ...(revealSetting ? { revealSetting } : {}), ...(vaultEntry ? { vaultEntry } : {}), ...(connectorCard ? { connectorCard } : {}), ...(missing ? { missing } : {}) };
+    return { view: finalView, meta: { ...meta, view: finalView }, focusMeta, ...(link.view === "people" ? { switchTabs: true } : {}), ...(revealSetting ? { revealSetting } : {}), ...(vaultEntry ? { vaultEntry } : {}), ...(connectorCard ? { connectorCard } : {}), ...(missing ? { missing } : {}) };
 }
 
 /**
@@ -279,6 +287,8 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
  */
 export function clearSelectionMeta(view: string, now: number): Record<string, unknown> {
     switch (view) {
+        case "people":
+            return { [DEST_META.chatConversation]: null, [DEST_META.peoplePerson]: null };
         case "memory":
             return { [DEST_META.memoryAgent]: null, [DEST_META.selectionReset]: now };
         case "audit":

@@ -20,8 +20,6 @@ const FRAMEWORK = ["app/deeplinks/", "app/store/block-component-registry.ts", "a
 
 /** Today's openers outside the framework, by file: [calls of `openOrFocusPane(Id)ByView`, hand-written section keys]. */
 const TODAY: Record<string, [number, number]> = {
-    // The resolver has no People places yet (registry.ts lists the view as unlinked), so a pop-up's Open can't be a destination.
-    "app/chat/chat-service.ts": [1, 0],
     "app/store/command-registry.ts": [0, 1],
     "app/store/keyboard-focus-request.ts": [1, 1],
     "app/store/palette-open-pane.ts": [1, 0],

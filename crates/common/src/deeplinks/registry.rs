@@ -651,6 +651,30 @@ const VIEWS: &[View] = &[
             },
         ],
     },
+    View {
+        id: "people",
+        pane_view: Some("people"),
+        label_key: "deeplinks.views.people",
+        icon: "users",
+        build: 1,
+        effect: Effect::None,
+        sensitivity: Sensitivity::Private,
+        agent: AgentRule::No,
+        surfaces: &["desktop", "web"],
+        command: None,
+        prefix: false,
+        requires_place: false,
+        places: &[
+            Place {
+                id: "conversation",
+                label_key: Some("deeplinks.places.people.conversation"),
+                segments: &[Segment::Lit("conversation"), Segment::Var(Var { name: "conversation", kind: Kind::Name, values: &[], min: None, max: None, agent_own: false })],
+                sections: false,
+                anchor: None,
+                params: &[],
+            },
+        ],
+    },
 ];
 
 const ALIASES: &[Alias] = &[
@@ -669,7 +693,6 @@ const ALIASES: &[Alias] = &[
 
 const UNLINKED: &[Unlinked] = &[
     Unlinked { view: "identity", reason: "retired: its parts live in Connectors and the agent pane" },
-    Unlinked { view: "people", reason: "new: its conversation and person places are added with the parts that open them" },
 ];
 
 const ERRORS: &[(&str, &str)] = &[
