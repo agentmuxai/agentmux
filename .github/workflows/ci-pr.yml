@@ -1966,6 +1966,62 @@ jobs:
           AGENTMUX_NOTICES_SKIP_RUST: "1"
         run: bash scripts/vite-build.sh --mode production --config vite.config.ts
 
+  demo:
+    name: landing demo tour
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.frontend != 'false' || needs.changes.outputs.rust != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: demo host unit tests
+        run: npx vitest run frontend/demo-host scripts/lib/demo-bundle.test.mjs scripts/demo-tape --maxWorkers=2
+      - name: typecheck
+        run: npx tsc --noEmit -p tsconfig.citypecheck.json
+      - name: privacy scan (story data)
+        run: node scripts/demo-tape/verify.mjs
+      - name: build demo bundle
+        env:
+          AGENTMUX_NOTICES_SKIP_RUST: "1"
+        run: node scripts/build-demo.mjs
+      - name: fixed tour in headless Chromium
+        run: node scripts/demo-spike-run.mjs
+      - name: privacy scan (built bundle)
+        run: node scripts/demo-tape/verify.mjs --bundle dist/demo
+      - name: package release asset smoke test
+        run: node scripts/package-demo.mjs --version 0.0.0 --skip-build --out dist/agentmux-demo-0.0.0.tar.gz
+      - name: upload demo tour report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: landing-demo-tour-report
+          path: dist/demo/spike-report.json
+          if-no-files-found: ignore
+
   # Single context for branch protection to point at, instead of pinning
   # `rust` and `frontend` individually. #3506: `rust` is a matrix job, and a
   # matrix job skipped by a job-level `if:` reports under its UNEXPANDED name
@@ -2010,7 +2066,7 @@ jobs:
   # evaluateRequiredJobs already treats `failure` as fatal.
   ci-required:
     name: CI required
-    needs: [changes, docs, docs-index, rust, frontend, advisories, cef-windows]
+    needs: [changes, docs, docs-index, rust, frontend, demo, advisories, cef-windows]
     if: always()
     runs-on: ubuntu-latest
     steps:
