@@ -350,6 +350,9 @@ pub(crate) fn append_transcript(
             live::Run::Fragments(lines) => {
                 live::append_fragments(block_id, &targets, &lines, global_only);
                 publish_fragments(broker, block_id, &lines);
+                if let Some((_, zone)) = global {
+                    crate::backend::token_ledger::note_fragments(zone, &lines);
+                }
             }
             live::Run::ClearLive => {
                 live::clear(&targets);

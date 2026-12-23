@@ -30,7 +30,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::token_cause::{self, CauseState};
 use crate::backend::storage::work_spend::{stage_at, CallKnown, CountedCall, SpendAdd, SpendKey, SpendMove, AFTER_RELEASE};
 use crate::backend::storage::work_waste::{count, ToolGrowth, WasteBatch, WasteCount};
-use crate::backend::usage_of::{usage_of, Buckets, CallKind, CallUsage, Source};
+use crate::backend::usage_of::{buckets_of, usage_of, Buckets, CallKind, CallUsage, Source};
 
 /// How many calls of a zone are kept in memory: the lines of one call are close together.
 const RING: usize = 32;
@@ -84,6 +84,8 @@ struct Inner {
     last: HashMap<String, (String, u64)>,
     /// Tool-result weights and waste counts not yet written.
     waste: WasteBatch,
+    /// The message each zone's stream is in, by the `parent_tool_use_id` it runs under (empty for the agent's own).
+    streaming: HashMap<(String, String), String>,
 }
 
 #[derive(Default)]
@@ -100,6 +102,12 @@ pub fn note_records(zone: &str, records: &[u8]) {
     let Some(store) = crate::backend::work_store_handle::get() else { return };
     LEDGER.note(&store, local_host(), &Live, zone, records, agentmux_common::time::now_ms());
     start_flusher();
+}
+
+/// Takes in the fragments of replies in progress an agent wrote to `zone`: Claude gives a call's final output only there.
+pub fn note_fragments(zone: &str, records: &[u8]) {
+    let Some(store) = crate::backend::work_store_handle::get() else { return };
+    LEDGER.note_fragments(&store, zone, records, agentmux_common::time::now_ms());
 }
 
 /// Takes in the records srv wrote for a prompt it delivered, for the cause of the call that answers it.
@@ -296,29 +304,16 @@ impl Ledger {
     #[allow(clippy::too_many_arguments)]
     fn count(&self, store: &Store, host: &str, dir: &dyn Directory, (zone, agent): (&str, &str), id: &str, call: &CallUsage, text: &str, at_ms: i64) -> usize {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let add = match recall(&mut inner, store, zone, id) {
+        match recall(&mut inner, store, zone, id) {
             CallKnown::Counted(mut c) => {
                 // A later line of a call that was counted without a task of its own (overhead, or a worker's call
                 // under its leader's) may show the task it names: the call moves there.
                 let moved = matches!(c.key.basis.as_str(), "unattributed" | "spawned") && rename(&mut inner, store, &mut c, text, at_ms);
-                let grown = growth(&call.buckets, &c.counted);
-                if grown == Buckets::default() && !moved {
+                if growth(&call.buckets, &c.counted) == Buckets::default() && !moved {
                     return 0;
                 }
-                c.counted = highest(&c.counted, &call.buckets);
-                // The growth of a call whose task has closed since (released, cancelled or failed) is later spend, not
-                // part of the final figure: it goes to its own line, while the call keeps the stage it was counted in.
-                let mut key = c.key.clone();
-                let closed = key.stage != AFTER_RELEASE && !key.work_id.is_empty() && placed(store, &key.work_id, "", at_ms).is_some_and(|p| p.stage == AFTER_RELEASE);
-                if closed && grown != Buckets::default() {
-                    key.stage = AFTER_RELEASE.to_string();
-                }
-                let add = SpendAdd { key, calls: 0, buckets: grown, at: at_ms };
-                remember(&mut inner, c);
-                if grown == Buckets::default() {
-                    return 0;
-                }
-                add
+                grow(&mut inner, store, c, &call.buckets, at_ms);
+                return 0;
             }
             CallKnown::Unreadable => return 0,
             CallKnown::No => {
@@ -337,11 +332,42 @@ impl Ledger {
                 note_weight(&mut inner, zone, id, &key, call);
                 remember(&mut inner, CountedCall { zone: zone.to_string(), id: id.to_string(), at: at_ms, key: key.clone(), counted: call.buckets });
                 inner.pending.push(SpendAdd { key, calls: 1, buckets: call.buckets, at: at_ms });
-                return 1;
+                1
             }
-        };
-        inner.pending.push(add);
-        0
+        }
+    }
+
+    /// A `message_delta` holds a call's final output and names no message: it is the one the last `message_start` under
+    /// the same parent opened. It adds to a call already counted from its line, and never makes one.
+    pub fn note_fragments(&self, store: &Store, zone: &str, records: &[u8], at_ms: i64) {
+        for raw in records.split(|b| *b == b'\n') {
+            let Ok(text) = std::str::from_utf8(raw) else { continue };
+            if !(text.contains("message_start") || text.contains("message_delta")) {
+                continue;
+            }
+            let Ok(line) = serde_json::from_str::<Value>(text) else { continue };
+            if line.get("type").and_then(Value::as_str) != Some("stream_event") {
+                continue;
+            }
+            let at = (zone.to_string(), line.get("parent_tool_use_id").and_then(Value::as_str).unwrap_or_default().to_string());
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            match line.pointer("/event/type").and_then(Value::as_str) {
+                Some("message_start") => {
+                    if let Some(id) = line.pointer("/event/message/id").and_then(Value::as_str) {
+                        inner.streaming.insert(at, id.to_string());
+                    }
+                }
+                Some("message_delta") => {
+                    let Some((buckets, _)) = line.pointer("/event/usage").and_then(buckets_of) else { continue };
+                    let Some(message) = inner.streaming.remove(&at) else { continue };
+                    let counted = inner.zones.get(zone).and_then(|ring| ring.iter().rev().find(|c| c.id.split('|').next() == Some(message.as_str()))).cloned();
+                    if let Some(c) = counted {
+                        grow(&mut inner, store, c, &buckets, at_ms);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Write what has been counted. A write that fails is kept for the next one.
@@ -375,6 +401,24 @@ impl Ledger {
             }
         }
     }
+}
+
+/// Add what `buckets` holds beyond what was counted for the call `c`.
+fn grow(inner: &mut Inner, store: &Store, mut c: CountedCall, buckets: &Buckets, at_ms: i64) {
+    let grown = growth(buckets, &c.counted);
+    c.counted = highest(&c.counted, buckets);
+    // The growth of a call whose task has closed since (released, cancelled or failed) is later spend, not part of the
+    // final figure: it goes to its own line, while the call keeps the stage it was counted in.
+    let mut key = c.key.clone();
+    let closed = key.stage != AFTER_RELEASE && !key.work_id.is_empty() && placed(store, &key.work_id, "", at_ms).is_some_and(|p| p.stage == AFTER_RELEASE);
+    remember(inner, c);
+    if grown == Buckets::default() {
+        return;
+    }
+    if closed {
+        key.stage = AFTER_RELEASE.to_string();
+    }
+    inner.pending.push(SpendAdd { key, calls: 0, buckets: grown, at: at_ms });
 }
 
 /// How much the prompt grew between the zone's previous main call and this new one, when the call follows a tool's
