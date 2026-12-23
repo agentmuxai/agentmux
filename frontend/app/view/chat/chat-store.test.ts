@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setChatClient, type ChatPostRequest } from "./chat-client";
 import { conversation, createFakeChat, ME, type FakeChat } from "./chat-fake-client";
 import type { ChatPrincipal } from "./chat-model";
@@ -23,6 +23,15 @@ import {
     sendMessage,
 } from "./chat-store";
 
+/** What the store asked to have run after the websocket reconnects. */
+const reconnect = vi.hoisted(() => new Set<() => void>());
+vi.mock("@/app/store/domain-store", () => ({
+    onReconnectRefresh: (refresh: () => void) => {
+        reconnect.add(refresh);
+        return () => void reconnect.delete(refresh);
+    },
+}));
+
 const ann: ChatPrincipal = { kind: "person", id: "ann", name: "Ann" };
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -43,6 +52,18 @@ afterEach(() => {
 });
 
 describe("the chat store", () => {
+    it("reads what was posted while the connection was down, without the pane closing", async () => {
+        await loadMessages("gen");
+        // Stored by srv, but its event never reached this window.
+        const missed = { id: "01J99999999", conversation: "gen", author: ann, body: "while down", state: "delivered" as const, deleted: false, reactions: [], created: Date.now() };
+        fake.messages.set("gen", [...(fake.messages.get("gen") ?? []), missed]);
+        for (const run of reconnect) run();
+        await settle();
+        expect(messagesOf("gen").map((m) => m.body)).toContain("while down");
+        release();
+        expect(reconnect.size).toBe(0);
+    });
+
     it("says it is unavailable with no client, and loads the conversations and who you are with one", async () => {
         expect(chatStatus()).toBe("ready");
         expect(chatConversations().map((c) => c.id)).toEqual(["gen", "dm1"]);

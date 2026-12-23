@@ -5,6 +5,7 @@
 // conversation, and one subscription to the store's pushed event. A pane holds the store while it is open (`retainChat`)
 // and the subscription lives as long as one does. Nothing polls (spec §4.6).
 
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { batch, createSignal } from "solid-js";
 import { ChatRefusal, getChatClient, onChatClientChange, type ChatClient, type ChatSearchPage } from "./chat-client";
 import { mentionsIn } from "./chat-mentions";
@@ -48,6 +49,7 @@ const stale = new Set<string>();
 let closes = 0;
 let stop: (() => void) | null = null;
 let stopWatch: (() => void) | null = null;
+let stopReconnect: (() => void) | null = null;
 let generation = 0;
 
 function client(): ChatClient | null {
@@ -175,6 +177,16 @@ function onChanged(event: ChatChanged): void {
     });
 }
 
+/** The websocket came back: what was pushed while it was down is lost, so the list and the cached messages are read again. */
+function catchUp(): void {
+    void refresh();
+    for (const conversation of Object.keys(messages())) {
+        stale.add(conversation);
+        // A read that fails leaves it stale: it is read again when it is next opened.
+        void loadMessages(conversation).catch(() => {});
+    }
+}
+
 function connect(): void {
     stop?.();
     stop = client()?.subscribe(onChanged) ?? null;
@@ -186,6 +198,7 @@ export function retainChat(): () => void {
     holders += 1;
     if (holders === 1) {
         connect();
+        stopReconnect = onReconnectRefresh(catchUp);
         stopWatch = onChatClientChange(() => {
             // A different client: what was read from the old one is not this one's.
             stale.clear();
@@ -206,6 +219,8 @@ export function retainChat(): () => void {
             stop = null;
             stopWatch?.();
             stopWatch = null;
+            stopReconnect?.();
+            stopReconnect = null;
             for (const conversation of Object.keys(messages())) stale.add(conversation);
             closes += 1;
             // The list's counts go out of date too. A pane opened later waits for the list as it is then: a timeline
@@ -453,6 +468,8 @@ export function resetChatStore(): void {
     stop = null;
     stopWatch?.();
     stopWatch = null;
+    stopReconnect?.();
+    stopReconnect = null;
     generation += 1;
     stale.clear();
     clearTimeout(jumpTimer);
