@@ -82,7 +82,7 @@ export function SentFiles(): JSX.Element {
                 label={ADVANCED_SETTINGS.sentFiles.label}
                 description={ADVANCED_SETTINGS.sentFiles.description}
                 control={
-                    <Button busy={busy() && !asking()} disabled={busy() || asking()} onClick={() => void measure()}>
+                    <Button busy={busy() && !asking()} disabled={busy() || asking()} onClick={() => measure()}>
                         {busy() && !asking() ? t("historyUsage.measuring") : usage() ? t("historyUsage.measureAgain") : t("sentFiles.measure")}
                     </Button>
                 }
