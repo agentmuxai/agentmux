@@ -8,7 +8,7 @@ import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 
-const h = vi.hoisted(() => ({ files: new Map<string, string>(), reads: [] as string[], watched: [] as string[], written: [] as Record<string, unknown>[] }));
+const h = vi.hoisted(() => ({ files: new Map<string, string>(), gone: false, reads: [] as string[], watched: [] as string[], written: [] as Record<string, unknown>[] }));
 
 vi.mock("@/app/store/global", () => ({
     pushNotification: () => {},
@@ -41,6 +41,13 @@ vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {}, muxEventSubscrib
 vi.mock("@/app/drag/file-drop", () => ({ registerFileDropTarget: () => () => {} }));
 vi.mock("@/app/drag/file-drop-actions", () => ({ notifyDrop: { cantOpen: () => {}, cantMove: () => {} } }));
 vi.mock("@/app/util/reveal-block", () => ({ showBlockWithoutFocus: async () => {} }));
+vi.mock("@/app/store/mos", async (original) => ({
+    ...(await original<typeof import("@/app/store/mos")>()),
+    reloadMuxObject: async (oref: string) => {
+        if (h.gone) throw new Error(`not found: ${oref}`);
+        return {};
+    },
+}));
 
 import { snapshot, unregisterEditorPane } from "@/app/store/editor-pane-state-store";
 import { EditorViewModel } from "./editor-model";
@@ -245,5 +252,32 @@ describe("a close after a reload", () => {
         await vi.waitFor(() => expect(live[0]?.unsavedQuestion.names()).toEqual(["a.ts"]));
         live[0].unsavedQuestion.answer(false);
         expect(await closing).toBe(false);
+    });
+
+    /** A reload, then a close of a pane whose Editor never gets built. */
+    async function closedUnbuilt(gone: boolean): Promise<boolean> {
+        await typed(A, "one, edited\n");
+        pageGoes();
+        for (const model of live.splice(0)) model["_disposeUnsaved"]();
+        h.gone = gone;
+        vi.useFakeTimers();
+        try {
+            const closing = confirmClosingUnsaved(["pane-1"], async () => {});
+            await vi.advanceTimersByTimeAsync(6000);
+            return await closing;
+        } finally {
+            vi.useRealTimers();
+            h.gone = false;
+        }
+    }
+
+    it("does not close over kept text when the pane's Editor never comes", async () => {
+        expect(await closedUnbuilt(false)).toBe(false);
+        expect(unsavedTextOf("pane-1").map((kept) => kept.text)).toEqual(["one, edited\n"]);
+    });
+
+    it("goes ahead, and forgets the text, when the pane is not there any more", async () => {
+        expect(await closedUnbuilt(true)).toBe(true);
+        expect(unsavedTextOf("pane-1")).toEqual([]);
     });
 });

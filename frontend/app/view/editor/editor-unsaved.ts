@@ -10,7 +10,8 @@
 
 import { createSignal, type Accessor } from "solid-js";
 import { registerEditorPane, snapshot } from "@/app/store/editor-pane-state-store";
-import { blocksWithUnsavedText } from "./editor-unsaved-text";
+import { makeORef, reloadMuxObject } from "@/app/store/mos";
+import { blocksWithUnsavedText, dropUnsavedText } from "./editor-unsaved-text";
 
 /** One Editor's question before a close that would lose its unsaved text. */
 export class UnsavedQuestion {
@@ -73,10 +74,20 @@ export function unsavedBlocks(blockIds?: readonly string[]): string[] {
     return all.filter((id) => (editors.has(id) ? editors.get(id)!.names().length > 0 : kept.includes(id)));
 }
 
-/** The Editor of a pane that was just shown, once it is built; undefined when none comes (the pane is gone). */
+/** The Editor of a pane that was just shown, once it is built; undefined when none comes in time. */
 async function editorShown(blockId: string): Promise<UnsavedEditor | undefined> {
     for (let waited = 0; !editors.has(blockId) && waited < SHOWN_WITHIN_MS; waited += 50) await new Promise((r) => setTimeout(r, 50));
     return editors.get(blockId);
+}
+
+/** True only when the server says the pane is not there: a read that fails for another reason says nothing about it. */
+async function paneIsGone(blockId: string): Promise<boolean> {
+    const oref = makeORef("block", blockId);
+    try {
+        return (await reloadMuxObject<Block>(oref)) == null;
+    } catch (e) {
+        return e instanceof Error && e.message.includes(`not found: ${oref}`);
+    }
 }
 
 /**
@@ -87,7 +98,14 @@ export async function confirmClosingUnsaved(blockIds: readonly string[], reveal:
     for (const blockId of unsavedBlocks(blockIds)) {
         await reveal(blockId);
         const editor = editors.get(blockId) ?? (await editorShown(blockId));
-        if (!editor) continue;
+        if (!editor) {
+            // Nobody to ask: the pane was not built in time, or another tab was picked meanwhile. Text kept for it goes
+            // only with a pane that is not there; otherwise the close does not happen.
+            if (!blocksWithUnsavedText().includes(blockId)) continue;
+            if (!(await paneIsGone(blockId))) return false;
+            dropUnsavedText(blockId);
+            continue;
+        }
         if (!(await editor.question.ask(editor.names()))) return false;
     }
     return true;
