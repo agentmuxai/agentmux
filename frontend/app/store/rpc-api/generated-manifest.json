@@ -365,6 +365,10 @@
             "method": "AttachmentsIngestCommand"
         },
         {
+            "command": "attachments.save-as",
+            "method": "AttachmentsSaveAsCommand"
+        },
+        {
             "command": "attachments.sent-files",
             "method": "AttachmentsSentFilesCommand"
         },

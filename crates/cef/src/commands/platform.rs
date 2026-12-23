@@ -1052,6 +1052,44 @@ pub async fn show_open_bundle_dialog(
     })
 }
 
+/// The two save dialogs: a file the page holds, and a layout or workspace.
+pub async fn show_save_dialog(cmd: &str, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if cmd == "show_save_file_dialog" {
+        show_save_file_dialog(args).await
+    } else {
+        show_save_layout_dialog(args).await
+    }
+}
+
+/// Save dialog for a file the page holds (a conversation's export, a Chat attachment): AgentMux's own windows
+/// have no download handler, so the page asks here and srv writes the file. Returns the chosen absolute path, or
+/// `null` on cancel. Writes nothing itself.
+pub async fn show_save_file_dialog(args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let name = save_file_name(args.get("defaultName").and_then(|v| v.as_str()).unwrap_or(""));
+    let spec = DialogSpec::new(Kind::Save, "Save file").file_name(name);
+    let path = super::file_dialog::ask(spec, "show_save_file_dialog").await?;
+    Ok(match path {
+        Some(p) => serde_json::json!(p.to_string_lossy()),
+        None => serde_json::Value::Null,
+    })
+}
+
+/// A suggested file name: path separators and characters Windows rejects become `-`, a leading dot stays,
+/// trailing dots and spaces go; empty becomes `file`.
+fn save_file_name(name: &str) -> String {
+    let safe: String = name
+        .trim()
+        .chars()
+        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '-' } else { c })
+        .collect();
+    let safe = safe.trim_end_matches(['.', ' ']);
+    if safe.is_empty() {
+        "file".to_string()
+    } else {
+        safe.to_string()
+    }
+}
+
 /// The extension every layout file carries
 /// (docs/specs/SPEC_LAYOUT_FILES_2026_09_25.md §3.1). Mirrors
 /// `agentmux-srv`'s `layout_file::LAYOUT_EXTENSION`, which refuses any other.
@@ -1191,6 +1229,15 @@ pub async fn show_open_layout_dialog(args: &serde_json::Value) -> Result<serde_j
 mod layout_dialog_tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn a_suggested_file_name_is_safe_and_keeps_its_extension() {
+        assert_eq!(save_file_name("page.html"), "page.html");
+        assert_eq!(save_file_name(".env"), ".env");
+        assert_eq!(save_file_name("../a\\b:c.txt"), "..-a-b-c.txt");
+        assert_eq!(save_file_name(".."), "file");
+        assert_eq!(save_file_name("  "), "file");
+    }
 
     #[test]
     fn names_become_safe_file_stems() {

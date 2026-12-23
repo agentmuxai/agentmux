@@ -502,6 +502,8 @@ pub const COMMAND_ATTACHMENTS_CLEAN_UP_SENT_FILES: &str = "attachments.clean-up-
 /// Copy a stored attachment into a pane's working folder (container panes,
 /// SPEC_AGENT_PANE_FILE_ATTACHMENTS_2026_09_26.md §7).
 pub const COMMAND_ATTACHMENTS_COPY_TO_WORKDIR: &str = "attachments.copy-to-workdir";
+/// Write a stored attachment to the path the person chose ("Save file" in Chat).
+pub const COMMAND_ATTACHMENTS_SAVE_AS: &str = "attachments.save-as";
 /// List every block currently tracked (for the swarm aggregate view).
 /// Returns `AgentTrackedBlocksResult`.
 pub const COMMAND_AGENT_TRACKED_BLOCKS: &str = "agent.tracked-blocks";

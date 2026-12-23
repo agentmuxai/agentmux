@@ -165,6 +165,7 @@ import type { CommandAttachmentsCancelData } from "@/types/rpc/CommandAttachment
 import type { CommandAttachmentsCopyToWorkdirData } from "@/types/rpc/CommandAttachmentsCopyToWorkdirData";
 import type { CommandAttachmentsInfoData } from "@/types/rpc/CommandAttachmentsInfoData";
 import type { CommandAttachmentsIngestData } from "@/types/rpc/CommandAttachmentsIngestData";
+import type { CommandAttachmentsSaveAsData } from "@/types/rpc/CommandAttachmentsSaveAsData";
 import type { CommandAwayConfirmData } from "@/types/rpc/CommandAwayConfirmData";
 import type { CommandAwayRevokeData } from "@/types/rpc/CommandAwayRevokeData";
 import type { CommandBackgroundTaskCompletionData } from "@/types/rpc/CommandBackgroundTaskCompletionData";
@@ -1317,6 +1318,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AttachmentsIngestResult> {
     return client.rpcCall("attachments.ingest", data, opts);
+  },
+  // command "attachments.save-as"
+  AttachmentsSaveAsCommand(client: RpcClient, data: CommandAttachmentsSaveAsData, opts?: RpcOpts): Promise<any> {
+    return client.rpcCall("attachments.save-as", data, opts);
   },
   // command "attachments.sent-files"
   AttachmentsSentFilesCommand(client: RpcClient, opts?: RpcOpts): Promise<SentFilesUsage> {

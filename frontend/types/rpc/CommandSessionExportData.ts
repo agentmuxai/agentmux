@@ -3,4 +3,9 @@
 /**
  * Request for session:export — read session output and return as base64 JSONL.
  */
-export type CommandSessionExportData = { block_id: string, };
+export type CommandSessionExportData = { block_id: string,
+/**
+ * Where to write the export: the path the person chose in the window's save dialog. The answer then carries
+ * no content.
+ */
+path?: string, };

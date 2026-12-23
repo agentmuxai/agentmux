@@ -13,10 +13,14 @@
 import { CloseButton, IconButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { authHeaders } from "@/app/store/auth-headers";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
+import { saveWithDialog } from "@/app/util/save-with-dialog";
 import { useAttachmentUrl } from "@/app/view/agent/attachments/attachment-url";
 import type { ChatAttachment } from "@/types/rpc/ChatAttachment";
 import { getWebServerEndpoint } from "@/util/endpoints";
 import { formatBytes } from "@/util/format-bytes";
+import { hostHas } from "@/util/host-caps";
 import { For, Match, Show, Switch, type JSX } from "solid-js";
 import type { ChatAttachmentDrafts, DraftFile } from "./chat-attachments";
 import "./chat-attachments.scss";
@@ -29,8 +33,14 @@ export function attachmentPresentation(a: Pick<ChatAttachment, "kind" | "mime">)
     return a.kind === "image" && RASTER.has(a.mime.toLowerCase()) ? "inline" : "chip";
 }
 
-/** Saves the stored file under its name. It is handed to the browser as bytes of no type, so it is downloaded and never opened. */
+/**
+ * Saves the stored file under its name: in the desktop app where the person chooses, written by srv. A browser is
+ * handed bytes of no type, so it is downloaded and never opened.
+ */
 export async function saveAttachment(a: Pick<ChatAttachment, "hash" | "name">): Promise<boolean> {
+    if (hostHas("nativeDialogs")) {
+        return saveWithDialog(a.name, (path) => RpcApi.AttachmentsSaveAsCommand(TabRpcClient, { id: a.hash, path }));
+    }
     try {
         const res = await fetch(`${getWebServerEndpoint()}/api/v1/attachments/${a.hash}/original`, { headers: authHeaders() });
         if (!res.ok) return false;

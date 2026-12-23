@@ -2133,6 +2133,25 @@
     }
   },
   {
+    "command": "attachments.save-as",
+    "request": "agentmux_srv_core::backend::rpc_types::attachments::CommandAttachmentsSaveAsData",
+    "requestName": "CommandAttachmentsSaveAsData",
+    "requestTs": {
+      "imports": [
+        "CommandAttachmentsSaveAsData"
+      ],
+      "name": "CommandAttachmentsSaveAsData"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
     "command": "attachments.sent-files",
     "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
     "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",

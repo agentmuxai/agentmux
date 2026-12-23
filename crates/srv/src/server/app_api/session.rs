@@ -310,7 +310,18 @@ pub(crate) async fn export_session(state: &AppState, cmd: CommandSessionExportDa
     )?;
 
     let byte_count = raw_bytes.len() as u64;
-    let content = base64::engine::general_purpose::STANDARD.encode(&raw_bytes);
+    // With a path, the file is written here: an AgentMux window has no download handler to do it.
+    let content = match cmd.path.as_deref() {
+        Some(path) => {
+            let path = std::path::Path::new(path);
+            if !path.is_absolute() {
+                return Err("Not a full path to a file.".to_string());
+            }
+            agentmux_common::settings_file::write_atomic(path, &raw_bytes).map_err(|e| e.to_string())?;
+            String::new()
+        }
+        None => base64::engine::general_purpose::STANDARD.encode(&raw_bytes),
+    };
 
     Ok(SessionExportResult { content, line_count, byte_count })
 }

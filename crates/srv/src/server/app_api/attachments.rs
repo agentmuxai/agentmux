@@ -48,6 +48,22 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         },
     );
 
+    let save_svc = svc.clone();
+    engine.register_typed(
+        COMMAND_ATTACHMENTS_SAVE_AS,
+        move |req: CommandAttachmentsSaveAsData, _ctx| {
+            let svc = save_svc.clone();
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    attachments::save_as::save_as(svc.store(), &req.id, &req.path)
+                })
+                .await
+                .map_err(|e| format!("attachments.save-as: {e}"))??;
+                Ok(serde_json::Value::Null)
+            }
+        },
+    );
+
     let copy_svc = svc.clone();
     let mstore = state.mstore.clone();
     engine.register_typed(

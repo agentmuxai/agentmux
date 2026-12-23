@@ -118,6 +118,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "attachments.copy-to-workdir",
     "attachments.info",
     "attachments.ingest",
+    "attachments.save-as",
     "attachments.sent-files",
     "audit.query",
     "auth.cancel",
