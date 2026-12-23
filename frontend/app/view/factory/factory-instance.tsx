@@ -46,6 +46,7 @@ import {
     type FactoryNode,
 } from "./factory-graph";
 import { FactoryLedgerList, FactoryNewPanel, type FactoryLedgerData } from "./factory-templates";
+import { FactoryRunSlot, useFactoryRun } from "./factory-run";
 import { FactoryOfferReach } from "./factory-offer";
 
 import "./factory.scss";
@@ -161,6 +162,8 @@ function FactoryToolbar(props: {
     onBoard: (slug: string) => void;
     onZoom: (zoom: number) => void;
     onNewFactory: () => void;
+    /** Present when the factory shown can be run. */
+    onRun?: () => void;
 }) {
     return (
         <div class="factory-toolbar">
@@ -174,6 +177,11 @@ function FactoryToolbar(props: {
             <Button density="compact" tone="quiet" icon="plus" onClick={() => props.onNewFactory()}>
                 {t("factory.newFactory")}
             </Button>
+            <Show when={props.onRun}>
+                <Button density="compact" tone="accent" onClick={() => props.onRun?.()}>
+                    {t("factory.run.button")}
+                </Button>
+            </Show>
             <Show when={!props.narrow}>
                 <span class="factory-zoom">
                     <IconButton icon="minus" label={t("factory.zoomOut")} onClick={() => props.onZoom(Math.max(0.5, props.zoom - 0.25))} />
@@ -755,6 +763,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     useFactoryBoardMeta(ctx, slug, setSlug, setSelected);
     useFactoryNewMeta(ctx, setShowNew);
     useFactorySetupMeta(ctx, slug, setShowSetup);
+    const run = useFactoryRun(() => ledger()?.factory?.template, slug);
 
     const { stages, model, now, chain, needsNode, selectedNode, selectedGate, gateAfterNode } = useFactorySelection(boards, slug, counts, selected);
     const { openStageInKanban, onFactoryCreated, onUndoChange, undoError, switchBoard } = useFactoryActions({
@@ -785,11 +794,13 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                 onBoard={switchBoard}
                 onZoom={setZoomLevel}
                 onNewFactory={() => setShowNew(true)}
+                onRun={run.onRun()}
             />
+            <FactoryRunSlot run={run} slug={slug()} boards={boards()} onSent={setCreatedNote} />
             <Show when={showNew()}>
                 <FactoryNewPanel onCreated={onFactoryCreated} onClose={() => setShowNew(false)} />
             </Show>
-            <FactoryOfferReach ledger={ledger()} creating={showNew()} forced={showSetup()} />
+            <FactoryOfferReach ledger={ledger()} creating={showNew()} forced={showSetup()} onMade={onFactoryCreated} />
             <FactoryCreatedNote note={createdNote()} onDismiss={() => setCreatedNote(null)} />
             <KanbanStageStrip
                 stages={stages()}

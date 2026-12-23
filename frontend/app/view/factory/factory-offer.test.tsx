@@ -3,20 +3,22 @@
 
 /**
  * The first-run factory offer (SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §5, §8 item 5):
- * the card shows only while unseen, "Not now" stores dismissed, the card is not a dialog, every type
- * stays in the scrolling list, and a click sends the template id and nothing else.
+ * the card shows only while unseen, "Not now" stores dismissed, the card is not a dialog, every type stays in the
+ * scrolling list, a click on a type only shows it, and only "Create this factory" makes anything.
  */
 
 import { cleanup, render } from "@solidjs/testing-library";
 import { Show } from "solid-js";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
     stored: undefined as string | undefined,
     set: vi.fn(),
     templates: vi.fn(),
-    panes: vi.fn(),
+    plan: vi.fn(),
+    create: vi.fn(),
     input: vi.fn(),
+    now: 0,
     openPane: vi.fn(),
     openExternal: vi.fn(),
     activeTab: "",
@@ -30,15 +32,12 @@ vi.mock("@/app/store/ui-pref", () => ({
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         FactoryTemplatesCommand: (...args: unknown[]) => h.templates(...args),
-        AgentOpenPanesCommand: (...args: unknown[]) => h.panes(...args),
+        FactoryTemplateCommand: (...args: unknown[]) => h.plan(...args),
+        FactoryCreateCommand: (...args: unknown[]) => h.create(...args),
         AgentInputCommand: (...args: unknown[]) => h.input(...args),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/store/global", async (orig) => {
-    const real = await orig<typeof import("@/app/store/global")>();
-    return { ...real, atoms: { ...real.atoms, activeTabId: () => h.activeTab } };
-});
 vi.mock("@/util/app-api", () => ({
     getApi: () => ({
         openExternal: (...args: unknown[]) => h.openExternal(...args),
@@ -51,15 +50,20 @@ vi.mock("@/app/store/palette-open-pane", () => ({
 
 import {
     FACTORY_DOCS_URL,
-    factoryOfferBrief,
-    factoryOfferTarget,
     factoryOfferDismissRecord,
     factoryOfferReachVisible,
     factoryOfferRecord,
     factoryOfferVisible,
 } from "./factory-offer-state";
 import { FactoryOfferCard, FactoryOfferLive, FactoryOfferSlot } from "./factory-offer";
-import type { FactoryTemplateOption } from "./factory-templates";
+import { MAKE_GUARD_MS, type FactoryTemplateOption } from "./factory-templates";
+
+beforeEach(() => {
+    h.now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => h.now);
+    h.plan.mockResolvedValue({ template: { stages: [{ id: "backlog", name: "Backlog", takes: ["backlog"] }], gates: [] } });
+    h.create.mockResolvedValue({ ok: true, board: { id: "b1", slug: "made", name: "Made" }, summary: "Made it", steps: [], staffing: [] });
+});
 
 afterEach(() => {
     cleanup();
@@ -68,11 +72,12 @@ afterEach(() => {
     h.about = { version: "0.60.90", buildLabel: "0.60.90" };
     h.set.mockClear();
     h.templates.mockReset();
-    h.panes.mockReset();
+    h.plan.mockReset();
+    h.create.mockReset();
     h.input.mockReset();
     h.openPane.mockClear();
     h.openExternal.mockClear();
-    h.activeTab = "";
+    vi.restoreAllMocks();
 });
 
 function template(id: string, name: string): FactoryTemplateOption {
@@ -111,31 +116,6 @@ describe("factory offer state", () => {
         expect(factoryOfferDismissRecord("  ")).toBe("dismissed");
     });
 
-    it("builds the brief from the template id alone", () => {
-        const brief = factoryOfferBrief("software");
-        expect(brief).toContain("software");
-        expect(brief).toContain("Factory create");
-        expect(brief).toContain("staff: create");
-        expect(brief).not.toContain("purpose");
-    });
-
-    it("sends the brief to the current tab's agent pane when one is open there", () => {
-        const panes = [
-            { block_id: "elsewhere", tab_id: "other-tab" },
-            { block_id: "here", tab_id: "this-tab" },
-        ];
-        expect(factoryOfferTarget(panes, "this-tab")).toEqual({ status: "ready", blockId: "here" });
-        // No pane in the current tab (or no tab known): the first usable pane, as before.
-        expect(factoryOfferTarget(panes, "no-such-tab")).toEqual({ status: "ready", blockId: "elsewhere" });
-        expect(factoryOfferTarget(panes)).toEqual({ status: "ready", blockId: "elsewhere" });
-        expect(factoryOfferTarget(panes, "")).toEqual({ status: "ready", blockId: "elsewhere" });
-        // Blank block ids never take the brief, in-tab or not.
-        expect(factoryOfferTarget([{ block_id: " ", tab_id: "this-tab" }, { block_id: "there", tab_id: "other" }], "this-tab")).toEqual({ status: "ready", blockId: "there" });
-        expect(factoryOfferTarget([{ block_id: " ", tab_id: "this-tab" }], "this-tab")).toEqual({ status: "stopped", blockId: null });
-        expect(factoryOfferTarget(null)).toEqual({ status: "stopped", blockId: null });
-        expect(factoryOfferTarget(undefined, "this-tab")).toEqual({ status: "stopped", blockId: null });
-    });
-
     it("treats a loaded board with no factory as empty, and a loading ledger as not empty", () => {
         expect(factoryOfferReachVisible({ ledger: null, creating: false, forced: false })).toBe(false);
         expect(factoryOfferReachVisible({ ledger: { factory: null }, creating: false, forced: false })).toBe(true);
@@ -146,17 +126,15 @@ describe("factory offer state", () => {
 });
 
 describe("the offer card", () => {
-    const card = (stored: string | null | undefined, agent: "ready" | "stopped" = "ready") =>
+    const card = (stored: string | null | undefined) =>
         render(() => (
             <Show when={factoryOfferVisible(stored)}>
                 <FactoryOfferCard
                     mode="card"
                     templates={TYPES}
                     failed={false}
-                    agent={agent}
-                    onPick={() => undefined}
+                    onMade={() => undefined}
                     onDismiss={() => undefined}
-                    onStart={() => undefined}
                     onDocs={() => undefined}
                 />
             </Show>
@@ -165,7 +143,7 @@ describe("the offer card", () => {
     it("shows when unseen and hides when dismissed or chosen", () => {
         const unseen = card(null);
         expect(unseen.container.textContent).toContain("Set up a factory");
-        expect(unseen.container.textContent).toContain("A factory is a board where agents hand work from idea to done, with checks along the way");
+        expect(unseen.container.textContent).toContain("A factory is a set path that work follows from start to finish");
         cleanup();
         expect(card("dismissed").container.textContent).toBe("");
         cleanup();
@@ -182,24 +160,6 @@ describe("the offer card", () => {
         for (const name of ["Software", "Research", "Docs", "Support", "Personal", "Blank"]) {
             expect(list?.textContent).toContain(name);
         }
-    });
-
-    it("reports a pick as the template id and nothing else", () => {
-        const onPick = vi.fn();
-        const view = render(() => (
-            <FactoryOfferCard
-                mode="card"
-                templates={[template("software", "Software")]}
-                failed={false}
-                agent="ready"
-                onPick={onPick}
-                onDismiss={() => undefined}
-                onStart={() => undefined}
-                onDocs={() => undefined}
-            />
-        ));
-        clickNamed(view.container, ".factory-template-option", "Software");
-        expect(onPick.mock.calls).toEqual([["software"]]);
     });
 
     it("links to the docs page", () => {
@@ -257,102 +217,105 @@ describe("the offer card", () => {
     });
 });
 
-describe("the live offer", () => {
+const buttonNamed = (root: HTMLElement, text: string) =>
+    Array.from(root.querySelectorAll("button")).find((el) => el.textContent?.trim() === text);
+const press = (node: Element | undefined, detail = 1) => node?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+const rows = (root: HTMLElement) => Array.from(root.querySelectorAll(".factory-template-option"));
+
+async function offer(mode: "card" | "reach", onMade?: (slug: string, summary: string) => void) {
+    h.templates.mockResolvedValue({ templates: TYPES });
+    const view = render(() => <FactoryOfferLive mode={mode} onMade={onMade} />);
+    await vi.waitFor(() => expect(rows(view.container).length).toBe(TYPES.length));
+    return view;
+}
+
+describe("looking at a template", () => {
     it("persists Not now as dismissed at this release, and the card stays hidden for that record", async () => {
         h.templates.mockResolvedValue({ templates: TYPES });
-        h.panes.mockResolvedValue({ panes: [{ block_id: "blk", agent_id: "lead", tab_id: "t", tab_name: "Lead", window_ids: [] }] });
         const view = render(() => <FactoryOfferSlot />);
-        await vi.waitFor(() => expect(view.container.querySelector("[data-agent=ready]")).not.toBeNull());
         clickNamed(view.container, "button", "Not now");
         await vi.waitFor(() => expect(h.set).toHaveBeenCalledWith("factory:offer", "dismissed@0.60.90"));
         expect(factoryOfferVisible("dismissed@0.60.90")).toBe(false);
     });
 
-    it("sends the template id in the fixed brief and nothing else about the template", async () => {
-        h.templates.mockResolvedValue({ templates: [template("software", "Software")] });
-        h.panes.mockResolvedValue({ panes: [{ block_id: "blk", agent_id: "lead", tab_id: "t", tab_name: "Lead", window_ids: [] }] });
-        h.input.mockResolvedValue(undefined);
-        const view = render(() => <FactoryOfferLive mode="card" />);
-        await vi.waitFor(() => expect(view.container.querySelector("[data-agent=ready]")).not.toBeNull());
-        clickNamed(view.container, ".factory-template-option", "Software");
-        await vi.waitFor(() => expect(h.set).toHaveBeenCalledWith("factory:offer", "chosen"));
-        expect(h.input).toHaveBeenCalledTimes(1);
-        expect(h.input.mock.calls[0][1]).toEqual({ blockid: "blk", message: factoryOfferBrief("software") });
-        const message = String(h.input.mock.calls[0][1].message);
-        expect(message).not.toContain("must not be sent");
-    });
-
-    it("does not send or choose while no agent is running, and Start opens an agent pane", async () => {
-        h.templates.mockResolvedValue({ templates: [template("software", "Software")] });
-        h.panes.mockResolvedValue({ panes: [] });
-        const view = render(() => <FactoryOfferLive mode="card" />);
-        await vi.waitFor(() => expect(view.container.textContent).toContain("No agent is running"));
-        clickNamed(view.container, ".factory-template-option", "Software");
+    it("sends and creates nothing for clicks, double-clicks and Enter across templates", async () => {
+        const view = await offer("card");
+        for (let round = 0; round < 2; round++) {
+            for (let i = 0; i < TYPES.length; i++) {
+                const row = rows(view.container)[i];
+                row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+                press(row);
+                press(row, 2);
+                // What the person sees now: that one template, the question, and the way out.
+                expect(view.container.textContent).toContain(`Create the “${TYPES[i].name}” factory?`);
+                expect(rows(view.container).length).toBe(0);
+                view.container.querySelector(".factory-look")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+                press(buttonNamed(view.container, "Back"));
+            }
+        }
+        expect(h.create).not.toHaveBeenCalled();
         expect(h.input).not.toHaveBeenCalled();
         expect(h.set).not.toHaveBeenCalled();
-        clickNamed(view.container, "button", "Start an agent");
-        await vi.waitFor(() => expect(h.openPane).toHaveBeenCalledWith({ meta: { view: "agent" } }, true));
+    });
+
+    it("explains the factory, then the template: what goes in, what happens, where it waits and what comes out", async () => {
+        const view = await offer("reach");
+        expect(view.container.textContent).toContain("waits until a check passes or a person approves");
+        press(rows(view.container)[0]);
+        for (const heading of ["What goes in", "What happens", "Where it waits for you", "What comes out"]) {
+            expect(view.container.textContent).toContain(heading);
+        }
+        expect(view.container.textContent).toContain("A person approves the spec before it is built");
+    });
+
+    it("ignores the second click of a double-click that lands on Create", async () => {
+        const view = await offer("card");
+        press(rows(view.container)[0]);
+        h.now += MAKE_GUARD_MS - 1;
+        press(buttonNamed(view.container, "Create this factory"), 2);
+        expect(h.create).not.toHaveBeenCalled();
+    });
+
+    it("creates once however fast Create is pressed, with no agent, then shows the factory", async () => {
+        const view = await offer("card");
+        press(rows(view.container)[0]);
+        h.now += MAKE_GUARD_MS;
+        const create = buttonNamed(view.container, "Create this factory");
+        for (let i = 0; i < 4; i++) press(create);
+        await vi.waitFor(() => expect(h.openPane).toHaveBeenCalledWith({ meta: { view: "factory", "factory:board": "made" } }, true));
+        expect(h.create).toHaveBeenCalledTimes(1);
+        expect(h.create.mock.calls[0][1]).toEqual({ template: "software", name: "Software", staff: "none" });
+        expect(h.input).not.toHaveBeenCalled();
+        expect(h.set).toHaveBeenCalledWith("factory:offer", "chosen");
+    });
+
+    it("leaves nothing behind on Escape", async () => {
+        const view = await offer("card");
+        press(rows(view.container)[0]);
+        view.container.querySelector(".factory-look")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        expect(rows(view.container).length).toBe(TYPES.length);
+        expect(h.create).not.toHaveBeenCalled();
         expect(h.set).not.toHaveBeenCalled();
     });
 
-    it("reads the panes again after Start, so a type can be sent once an agent is running", async () => {
-        let running = false;
-        h.templates.mockResolvedValue({ templates: [template("software", "Software")] });
-        h.panes.mockImplementation(() =>
-            Promise.resolve({
-                panes: running ? [{ block_id: "blk", agent_id: "lead", tab_id: "t", tab_name: "Lead", window_ids: [] }] : [],
-            }),
-        );
-        h.openPane.mockImplementation(() => {
-            running = true;
-            return Promise.resolve();
-        });
-        h.input.mockResolvedValue(undefined);
-        const view = render(() => <FactoryOfferLive mode="card" />);
-        await vi.waitFor(() => expect(view.container.textContent).toContain("No agent is running"));
-        clickNamed(view.container, "button", "Start an agent");
-        await vi.waitFor(() => expect(view.container.querySelector("[data-agent=ready]")).not.toBeNull());
-        clickNamed(view.container, ".factory-template-option", "Software");
-        await vi.waitFor(() => expect(h.set).toHaveBeenCalledWith("factory:offer", "chosen"));
-        expect(h.input).toHaveBeenCalledTimes(1);
-    });
-
-    it("keeps the card unseen when the brief does not arrive, and says so", async () => {
-        h.templates.mockResolvedValue({ templates: [template("software", "Software")] });
-        h.panes.mockResolvedValue({ panes: [{ block_id: "blk", agent_id: "lead", tab_id: "t", tab_name: "Lead", window_ids: [] }] });
-        h.input.mockRejectedValue(new Error("closed"));
-        const view = render(() => <FactoryOfferLive mode="card" />);
-        await vi.waitFor(() => expect(view.container.querySelector("[data-agent=ready]")).not.toBeNull());
-        clickNamed(view.container, ".factory-template-option", "Software");
-        await vi.waitFor(() => expect(view.container.textContent).toContain("That did not reach the agent. Try again."));
+    it("in the Factory pane hands the new board to the pane, without changing the one-time record", async () => {
+        const onMade = vi.fn();
+        const view = await offer("reach", onMade);
+        press(rows(view.container)[0]);
+        h.now += MAKE_GUARD_MS;
+        press(buttonNamed(view.container, "Create this factory"));
+        await vi.waitFor(() => expect(onMade).toHaveBeenCalledWith("made", "Made it"));
+        expect(h.openPane).not.toHaveBeenCalled();
         expect(h.set).not.toHaveBeenCalled();
     });
 
-    it("sends the brief to the agent in the current tab, not the first pane anywhere", async () => {
-        h.activeTab = "here";
-        h.templates.mockResolvedValue({ templates: [template("software", "Software")] });
-        h.panes.mockResolvedValue({
-            panes: [
-                { block_id: "blk-elsewhere", agent_id: "other", tab_id: "elsewhere", tab_name: "Other", window_ids: [] },
-                { block_id: "blk-here", agent_id: "lead", tab_id: "here", tab_name: "Here", window_ids: [] },
-            ],
-        });
-        h.input.mockResolvedValue(undefined);
-        const view = render(() => <FactoryOfferLive mode="card" />);
-        await vi.waitFor(() => expect(view.container.querySelector("[data-agent=ready]")).not.toBeNull());
-        clickNamed(view.container, ".factory-template-option", "Software");
-        await vi.waitFor(() => expect(h.set).toHaveBeenCalledWith("factory:offer", "chosen"));
-        expect(h.input.mock.calls[0][1]).toEqual({ blockid: "blk-here", message: factoryOfferBrief("software") });
-    });
-
-    it("sends from the always-reachable list without changing the one-time record", async () => {
-        h.templates.mockResolvedValue({ templates: [template("software", "Software")] });
-        h.panes.mockResolvedValue({ panes: [{ block_id: "blk", agent_id: "lead", tab_id: "t", tab_name: "Lead", window_ids: [] }] });
-        h.input.mockResolvedValue(undefined);
-        const view = render(() => <FactoryOfferLive mode="reach" />);
-        await vi.waitFor(() => expect(view.container.querySelector("[data-agent=ready]")).not.toBeNull());
-        clickNamed(view.container, ".factory-template-option", "Software");
-        await vi.waitFor(() => expect(h.input).toHaveBeenCalledTimes(1));
+    it("says why when the factory could not be created, and stays on the template", async () => {
+        h.create.mockRejectedValue(new Error("no room"));
+        const view = await offer("card");
+        press(rows(view.container)[0]);
+        h.now += MAKE_GUARD_MS;
+        press(buttonNamed(view.container, "Create this factory"));
+        await vi.waitFor(() => expect(view.container.textContent).toContain("Could not create the factory: no room"));
         expect(h.set).not.toHaveBeenCalled();
     });
 });

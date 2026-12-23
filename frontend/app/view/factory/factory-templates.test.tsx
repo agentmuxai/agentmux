@@ -60,7 +60,7 @@ describe("the template options", () => {
         const view = render(() => <FactoryTemplateOptions templates={[template(), template({ id: "legacy-porting", name: "Legacy porting", preview: true })]} onPick={onPick} />);
         expect(view.container.textContent).toContain("Software factory");
         expect(view.container.textContent).toContain("Ideas to shipped releases.");
-        expect(view.container.textContent).toContain("Backlog → Building · 2 gates");
+        expect(view.container.textContent).toContain("Backlog → Building · 2 checkpoints");
         expect(view.container.textContent).toContain("Preview");
         view.container.querySelectorAll(".factory-template-option")[1].dispatchEvent(new MouseEvent("click", { bubbles: true }));
         expect(onPick).toHaveBeenCalledWith("legacy-porting");

@@ -25,8 +25,17 @@
     padding: var(--space-1) var(--space-2);
 }
 
-.factory-offer[data-compact] .factory-offer__line,
-.factory-offer[data-compact] .factory-offer__stopped {
+.factory-offer[data-compact] .factory-offer__line {
+    display: none;
+}
+
+// A template being looked at needs more of the pane than the list does, and carries its own name and question.
+.factory-offer[data-looking] {
+    max-height: 85%;
+}
+
+.factory-offer[data-looking] .factory-offer__title,
+.factory-offer[data-looking] .factory-offer__line {
     display: none;
 }
 
@@ -47,7 +56,6 @@
 }
 
 .factory-offer__line,
-.factory-offer__stopped,
 .factory-offer__error {
     margin: 0;
     min-width: 0;
@@ -83,8 +91,7 @@
     min-width: 0;
 }
 
-// At a very narrow pane the link labels may wrap rather than widen the card; this also lets the
-// Start an agent button wrap in compact mode.
+// At a very narrow pane the link labels may wrap rather than widen the card.
 .factory-offer .ui-button.ui-button--link,
 .factory-offer__links .factory-offer__docs {
     max-width: 100%;

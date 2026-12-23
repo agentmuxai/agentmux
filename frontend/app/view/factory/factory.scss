@@ -272,14 +272,7 @@
     margin: var(--space-1) 0 var(--space-2);
 }
 
-// The template rows live in factory-template-options.scss, imported by the component.
-.factory-new__create {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    flex-wrap: wrap;
-    margin-top: var(--space-2);
-}
+// The template rows and the look at one live in factory-template-options.scss, imported by the component.
 
 .factory-new__error {
     color: var(--error-text-color);

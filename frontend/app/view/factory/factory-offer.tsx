@@ -3,57 +3,26 @@
 //
 // The first-run factory card and the always-reachable type list
 // (SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §5).
-// The card is inline. It is never a dialog. A pick reports only the template id.
-//
-// reactive-coverage: one-shot the open agent panes are read when the offer mounts, after Start, and when a type is picked.
+// The card is inline. It is never a dialog. A click on a type shows it; only "Create this factory" in that view makes anything.
 
 import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { RpcApi } from "@/app/store/rpc-api";
-import { TabRpcClient } from "@/app/store/rpc-util";
-import { atoms } from "@/app/store/global";
 import { getSettingPref } from "@/app/store/ui-pref";
 
 import {
-    factoryOfferTarget,
     factoryOfferReachVisible,
     factoryOfferVisible,
     FACTORY_DOCS_URL,
     chooseFactoryOffer,
     openFactoryOfferDocs,
+    openFactoryPane,
     persistFactoryOfferDismiss,
-    sendFactoryOffer,
-    startFactoryOfferAgent,
 } from "./factory-offer-state";
-import { FactoryTemplateOptions, useFactoryTemplates, type FactoryTemplateOption } from "./factory-templates";
+import { FactoryTemplateLook, FactoryTemplateOptions, useFactoryTemplates, type FactoryTemplateOption } from "./factory-templates";
 
 import "./factory-offer.scss";
-
-/** The open agent pane that can take the brief, or stopped when none is running. */
-function useFactoryOfferAgent() {
-    const [status, setStatus] = createSignal<"ready" | "stopped" | "unknown">("unknown");
-    const [blockId, setBlockId] = createSignal<string | null>(null);
-    const refresh = (): Promise<{ status: "ready" | "stopped"; blockId: string | null }> =>
-        Promise.resolve()
-            .then(() => RpcApi.AgentOpenPanesCommand(TabRpcClient, {}))
-            .then((res) => {
-                const target = factoryOfferTarget(res.panes, atoms.activeTabId());
-                setBlockId(target.blockId);
-                setStatus(target.status);
-                return target;
-            })
-            .catch(() => {
-                setBlockId(null);
-                setStatus("stopped");
-                return { status: "stopped" as const, blockId: null };
-            });
-    onMount(() => {
-        void refresh();
-    });
-    return { status, blockId, refresh };
-}
 
 /** The type list, shared by the one-time card and the always-reachable places. */
 function FactoryOfferTypes(props: { templates: FactoryTemplateOption[]; failed: boolean; onPick: (id: string) => void }) {
@@ -78,13 +47,12 @@ export function FactoryOfferCard(props: {
     mode: "card" | "reach";
     templates: FactoryTemplateOption[];
     failed: boolean;
-    agent: "ready" | "stopped" | "unknown";
-    onPick: (id: string) => void;
+    onMade: (slug: string, summary: string) => void;
     onDismiss: () => void;
-    onStart: () => void;
     onDocs: () => void;
-    sendError?: boolean;
 }) {
+    const [pickedId, setPickedId] = createSignal<string | null>(null);
+    const picked = () => props.templates.find((next) => next.id === pickedId());
     const [compact, setCompact] = createSignal(false);
     let root: HTMLElement | undefined;
     let paneHeight = 0;
@@ -124,80 +92,68 @@ export function FactoryOfferCard(props: {
     createEffect(() => {
         props.templates;
         props.failed;
-        props.agent;
         props.mode;
-        props.sendError;
+        pickedId();
         update();
     });
     return (
         <section
             ref={root}
             class="factory-offer"
-            data-agent={props.agent}
             data-mode={props.mode}
             data-compact={compact() ? "true" : undefined}
+            data-looking={picked() ? "true" : undefined}
             aria-label={t("factory.offer.title")}
         >
             <Show when={props.mode === "card"}>
                 <h3 class="factory-offer__title">{t("factory.offer.title")}</h3>
-                <p class="factory-offer__line">{t("factory.offer.line")}</p>
             </Show>
-            <FactoryOfferTypes templates={props.templates} failed={props.failed} onPick={props.onPick} />
-            <Show when={props.sendError}>
-                <p class="factory-offer__error" role="alert">{t("factory.offer.sendFailed")}</p>
-            </Show>
-            <Show when={props.agent === "stopped"}>
-                <p class="factory-offer__stopped">{t("factory.offer.stopped")}</p>
-                <Button variant="link" onClick={() => props.onStart()}>
-                    {t("factory.offer.start")}
-                </Button>
-            </Show>
-            <Show when={props.mode === "card"}>
-                <div class="factory-offer__links">
-                    <a class="factory-offer__docs" href={FACTORY_DOCS_URL} onClick={(event) => { event.preventDefault(); props.onDocs(); }}>
-                        {t("factory.offer.docs")}
-                    </a>
-                    <Button variant="link" onClick={() => props.onDismiss()}>
-                        {t("factory.offer.notNow")}
-                    </Button>
-                </div>
+            <p class="factory-offer__line">{t("factory.what")}</p>
+            <Show
+                when={picked()}
+                keyed
+                fallback={
+                    <>
+                        <FactoryOfferTypes templates={props.templates} failed={props.failed} onPick={setPickedId} />
+                        <Show when={props.mode === "card"}>
+                            <div class="factory-offer__links">
+                                <a class="factory-offer__docs" href={FACTORY_DOCS_URL} onClick={(event) => { event.preventDefault(); props.onDocs(); }}>
+                                    {t("factory.offer.docs")}
+                                </a>
+                                <Button variant="link" onClick={() => props.onDismiss()}>
+                                    {t("factory.offer.notNow")}
+                                </Button>
+                            </div>
+                        </Show>
+                    </>
+                }
+            >
+                {(template) => (
+                    <div class="factory-offer__types">
+                        <FactoryTemplateLook template={template} onMade={props.onMade} onBack={() => setPickedId(null)} />
+                    </div>
+                )}
             </Show>
         </section>
     );
 }
 
-/** Loads the types and the agent, then renders the card or the reachable list. */
-export function FactoryOfferLive(props: { mode: "card" | "reach" }) {
+/** Loads the types, then renders the card or the reachable list. */
+export function FactoryOfferLive(props: { mode: "card" | "reach"; onMade?: (slug: string, summary: string) => void }) {
     const { templates, failed } = useFactoryTemplates();
-    const agent = useFactoryOfferAgent();
-    const [sendError, setSendError] = createSignal(false);
-    const pick = (id: string) => {
-        setSendError(false);
-        void agent.refresh().then((target) => {
-            if (target.status !== "ready" || target.blockId === null) return;
-            return sendFactoryOffer(target.blockId, id).then(
-                () => {
-                    if (props.mode === "card") chooseFactoryOffer();
-                },
-                () => setSendError(true),
-            );
-        });
+    const made = (slug: string, summary: string) => {
+        if (props.onMade) return props.onMade(slug, summary);
+        // From the card on the Kanban or a new tab: the card is done with, and the new factory is shown in its pane.
+        void openFactoryPane(slug);
+        if (props.mode === "card") chooseFactoryOffer();
     };
     return (
         <FactoryOfferCard
             mode={props.mode}
             templates={templates()}
             failed={failed()}
-            agent={agent.status()}
-            sendError={sendError()}
-            onPick={pick}
+            onMade={made}
             onDismiss={() => void persistFactoryOfferDismiss()}
-            onStart={() => {
-                void startFactoryOfferAgent().then(
-                    () => agent.refresh(),
-                    () => undefined,
-                );
-            }}
             onDocs={() => void openFactoryOfferDocs()}
         />
     );
@@ -214,10 +170,15 @@ export function FactoryOfferSlot() {
 }
 
 /** The Factory pane's empty state, and the palette's "Set up a factory" place. */
-export function FactoryOfferReach(props: { ledger: { factory?: unknown } | null; creating: boolean; forced: boolean }) {
+export function FactoryOfferReach(props: {
+    ledger: { factory?: unknown } | null;
+    creating: boolean;
+    forced: boolean;
+    onMade: (slug: string, summary: string) => void;
+}) {
     return (
         <Show when={factoryOfferReachVisible(props)}>
-            <FactoryOfferLive mode="reach" />
+            <FactoryOfferLive mode="reach" onMade={props.onMade} />
         </Show>
     );
 }
