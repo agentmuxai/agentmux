@@ -205,9 +205,18 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
         // A free model that has used its requests: one sentence that names the limit, not the provider's bare 429.
         Ok(response) if model.is_free() && response.status() == StatusCode::TOO_MANY_REQUESTS => {
             let reset = response.headers().get("x-ratelimit-reset").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<i64>().ok());
-            let said = free_limit::refusal(model.label, reset, agentmux_common::time::now_ms());
-            tracing::info!(agent = %grant.agent, model = model.id, "model gateway: a free model's request limit is reached");
-            refuse(StatusCode::TOO_MANY_REQUESTS, said.kind, &said.message)
+            let retry_after = response.headers().get(header::RETRY_AFTER).cloned();
+            // No reset time: not OpenRouter's own limit but the model's provider, busy for now.
+            let said = match reset {
+                Some(_) => free_limit::refusal(model.label, reset, agentmux_common::time::now_ms()),
+                None => free_limit::provider_busy(model.label, &response.text().await.unwrap_or_default()),
+            };
+            tracing::info!(agent = %grant.agent, model = model.id, has_reset = reset.is_some(), "model gateway: a free model was refused for its rate");
+            let mut answer = refuse(StatusCode::TOO_MANY_REQUESTS, said.kind, &said.message);
+            if let (None, Some(wait)) = (reset, retry_after) {
+                answer.headers_mut().insert(header::RETRY_AFTER, wait);
+            }
+            answer
         }
         Ok(response) => relay(response, &grant, model, price_factor),
         Err(e) => {

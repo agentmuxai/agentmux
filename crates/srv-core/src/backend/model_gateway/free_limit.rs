@@ -17,6 +17,33 @@ pub struct Refusal {
 /// A reset this near is the per-minute window; a later one is the day's.
 const MINUTE_WINDOW_MS: i64 = 120_000;
 
+/// What a 429 with no reset time says. OpenRouter's own free-model limits send one (its errors page); a limit at the
+/// model's provider does not, so it is that provider being busy, which a short wait fixes. `body` is the refusal's JSON:
+/// the provider's reason is passed on, one line of it.
+pub fn provider_busy(model_label: &str, body: &str) -> Refusal {
+    let parsed: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let error = &parsed["error"];
+    let reason: String = error["metadata"]["raw"]
+        .as_str()
+        .or_else(|| error["message"].as_str())
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MAX_REASON)
+        .collect();
+    let said = if reason.is_empty() { String::new() } else { format!(" It said: {reason}") };
+    Refusal {
+        status: 429,
+        kind: "rate_limit_error",
+        message: format!("The provider of {model_label} is busy. Wait a little and try again, or pick another model.{said}"),
+    }
+}
+
+/// How much of the provider's reason is passed on.
+const MAX_REASON: usize = 200;
+
 /// The sentence for a free model's 429. `reset_ms` is the provider's `X-RateLimit-Reset` (milliseconds since the Unix epoch),
 /// when it sent one; `now_ms` is now. Nothing the person sent and no key is repeated.
 pub fn refusal(model_label: &str, reset_ms: Option<i64>, now_ms: i64) -> Refusal {
@@ -61,7 +88,17 @@ mod tests {
     }
 
     #[test]
-    fn no_reset_still_says_both_limits_and_is_never_a_sign_in() {
+    fn a_429_with_no_reset_is_the_provider_being_busy_not_the_free_limit() {
+        let body = r#"{"error":{"message":"Provider returned error","metadata":{"raw":"temporarily rate-limited\nupstream"}}}"#;
+        let r = provider_busy("Flint 1.1", body);
+        assert_eq!((r.status, r.kind), (429, "rate_limit_error"));
+        assert!(r.message.contains("busy") && r.message.contains("temporarily rate-limited upstream"), "{}", r.message);
+        assert!(!r.message.contains("50 a day") && !r.message.contains("credits"), "{}", r.message);
+        assert!(!provider_busy("Flint 1.1", "not json").message.contains("It said"));
+    }
+
+    #[test]
+    fn an_unreadable_reset_still_says_both_limits_and_is_never_a_sign_in() {
         for reset in [None, Some(5)] {
             let r = refusal("Flint 1.1", reset, 1_000_000);
             assert!(r.message.contains("20 requests a minute") && r.message.contains("50 a day"), "{}", r.message);
