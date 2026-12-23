@@ -872,3 +872,71 @@ fn a_push_that_had_a_record_refused_does_not_move_the_receivers_own_sequence_on(
         assert_eq!(log::have(&h.conn, C, &h.id).unwrap(), moved_on, "refuse: {refuse}");
     }
 }
+
+/// Answers a first pull with a record of another collection ahead of the real ones, which is refused.
+struct FirstStray<'a> {
+    inner: Link<'a>,
+    pulls: usize,
+    stray: bool,
+}
+
+impl PeerCalls for FirstStray<'_> {
+    fn hello(&mut self, collections: &[String]) -> Result<Vec<Held>, CallError> {
+        self.inner.hello(collections)
+    }
+    fn members(&mut self, req: &MembersReq) -> Result<MembersAns, CallError> {
+        self.inner.members(req)
+    }
+    fn keys(&mut self, req: &KeysReq) -> Result<KeysAns, CallError> {
+        self.inner.keys(req)
+    }
+    fn pull(&mut self, req: &PullReq) -> Result<PullAns, CallError> {
+        let first = self.pulls == 0;
+        self.pulls += 1;
+        // Room is left for the stray one, so the answer stays within what was asked.
+        let mut asked = req.clone();
+        if first {
+            asked.limit -= 1;
+        }
+        let mut ans = self.inner.pull(&asked)?;
+        if first && self.stray {
+            let mut other = ans.records[0].clone();
+            other.header.collection = "board.other".into();
+            ans.records.insert(0, other);
+        }
+        Ok(ans)
+    }
+    fn push(&mut self, req: &PushReq) -> Result<PushAns, CallError> {
+        self.inner.push(req)
+    }
+}
+
+#[test]
+fn a_pull_that_had_a_record_refused_does_not_move_the_askers_own_sequence_on() {
+    for stray in [false, true] {
+        let (mut a, mut h) = (n(1), n(2));
+        a.found("kanban", Policy::AutoProven);
+        join(&mut a, &mut h, "kanban");
+        // More than one page of h's own, and a last one of h's that a writes over and lets go of.
+        let filled = ops::MAX_BATCH_RECORDS as u64;
+        for i in 0..filled {
+            h.write(&format!("task.{i}"), "x");
+        }
+        h.write("task.last", "from h");
+        round(&mut a, &mut h);
+        a.write("task.last", "from a");
+        floor::let_go(&a.conn, C, &[(h.id.clone(), filled + 1)]).unwrap();
+        // h is put back to before it wrote any of them, and asks.
+        for table in ["db_sync_log", "db_sync_state"] {
+            h.conn.execute(&format!("DELETE FROM {table} WHERE collection = ?1"), [C]).unwrap();
+        }
+        let asker = h.id.clone();
+        let mut peer = FirstStray { inner: Link { asker, host: &mut a }, pulls: 0, stray };
+        let r = sync_collection(&mut Mine(&mut h), &mut peer, C, &NewestWins);
+        assert_eq!(r.ended, Ended::Synced, "{r:?}");
+        assert!(peer.pulls > 1, "{}", peer.pulls);
+        assert_eq!(r.refused.is_empty(), !stray, "{r:?}");
+        let moved_on = if stray { filled } else { filled + 1 };
+        assert_eq!(log::have(&h.conn, C, &h.id).unwrap(), moved_on, "stray: {stray}");
+    }
+}

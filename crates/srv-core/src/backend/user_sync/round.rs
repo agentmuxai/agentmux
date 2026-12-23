@@ -353,6 +353,8 @@ fn look_if_away<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &
 
 /// Pulls and applies, batch by batch, until the peer has no more or a batch changes nothing.
 fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, source: &dyn AdapterSource, out: &mut Round) -> Result<(), Ended> {
+    // Whether anything of this pull was refused, on any page.
+    let mut refused = false;
     for _ in 0..MAX_BATCHES {
         let before = lent(s, |ctx| log::vector(ctx.conn, collection))?.map_err(db)?;
         let req = PullReq { collection: collection.to_string(), vector: before.clone(), limit: ops::MAX_BATCH_RECORDS, compare: false };
@@ -367,12 +369,14 @@ fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
             // The floors the peer states are used only as far as the records it sends (and what is held) reach.
             let claims = floor::check_claims(conn, collection, &ans.records, &ans.floors, ans.floor_proof.as_ref(), &pins, ctx.me.id, ctx.me.private, ctx.now_ms).map_err(db)?;
             for origin in &claims.inflated {
+                refused = true;
                 out.refuse(&Refused::Floor { origin: origin.clone() });
             }
             source.using(conn, |adapter| {
                 for (i, rec) in ans.records.iter().enumerate() {
                     // Only the collection asked about: its members' pins say nothing of another collection's.
                     if rec.header.collection != collection {
+                        refused = true;
                         out.refuse(&Refused::UnknownCollection);
                         continue;
                     }
@@ -388,6 +392,7 @@ fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
                         }
                         Ok(Outcome::Duplicate | Outcome::Void) => {}
                         Err(SyncError::Refused(why)) => {
+                            refused = true;
                             out.refuse(&why);
                             if matches!(why, Refused::Skew(_)) {
                                 out.dated_ahead(&rec.header.origin);
@@ -401,8 +406,8 @@ fn pull_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
                     }
                 }
                 // This machine is the only writer of its own origin: once the last page has brought its records back, it goes on
-                // from what the others hold of it, whatever they have let go of.
-                if let (false, Some(own)) = (ans.more, claims.own) {
+                // from what the others hold of it, whatever they have let go of. Not after a refusal, on this page or an earlier one.
+                if let (false, false, Some(own)) = (ans.more, refused, claims.own) {
                     floor::raise_floor(conn, collection, ctx.me.id, own).map_err(db)?;
                 }
                 Ok((log::vector(conn, collection).map_err(db)?, stalled))
