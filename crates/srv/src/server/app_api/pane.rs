@@ -627,7 +627,7 @@ pub(crate) fn resolve_placement(
 /// when the user started the current turn, nothing else got in, and the
 /// quote is theirs (§6.3). The quit then waits for the turn to end (§4.2):
 /// 202 now, the tab closes after. Anything else is an external shutdown: 202
-/// `pending_user_override`, and the user has 15 s to keep the agent (§6.5).
+/// `pending_user_override`, and the user has 10 s to keep the agent (§6.5).
 pub(crate) async fn handle_quit_self(
     axum::extract::State(state): axum::extract::State<AppState>,
     caller: Option<axum::Extension<crate::server::caller::Caller>>,
@@ -647,7 +647,7 @@ pub(crate) async fn handle_quit_self(
 /// An agent ending its own session — `QuitSelf`, or `ClosePane` with no
 /// arguments (§7), which has no quote and so always asks the user. A
 /// user-started, untainted turn with the user's quote quits when the turn
-/// ends; anything else waits 15 s for the user to keep it (§6.5).
+/// ends; anything else waits 10 s for the user to keep it (§6.5).
 fn quit_self(
     state: &AppState,
     block_id: &str,
@@ -760,7 +760,7 @@ pub(crate) async fn handle_close_pane(
 
     // No arguments: the agent closing itself. That is `QuitSelf` without its
     // quote (§7): its own tab only, siblings keep running, and only after the
-    // user's 15 s window. An explicit block_id closes that tab, and the pane with it only when it was the last.
+    // user's 10 s window. An explicit block_id closes that tab, and the pane with it only when it was the last.
     if req.block_id.is_none() {
         let reason = req.reason.clone().unwrap_or_default();
         return quit_self(&state, &verified_own_block_id, &caller_agent_id, "ClosePane", reason.trim(), "");
@@ -945,7 +945,7 @@ mod close_pane_tests {
     }
 
     /// §7: with no arguments, ClosePane is the agent quitting itself — no
-    /// quote, so always the user's 15 s window, then its own tab only.
+    /// quote, so always the user's 10 s window, then its own tab only.
     #[tokio::test]
     async fn no_argument_close_is_a_self_quit_behind_the_user_s_window() {
         let state = test_state();

@@ -190,5 +190,6 @@ fn stop_and_agents_name_the_stop_window() {
     for tool in [crate::tool_schemas::STOP_TOOL, crate::tool_schemas::AGENTS_TOOL] {
         assert!(tool.contains(&window), "{window}");
         assert!(!tool.contains("30-second window"));
+        assert!(!tool.contains("15-second window"));
     }
 }

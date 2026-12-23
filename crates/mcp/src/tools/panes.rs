@@ -671,7 +671,7 @@ async fn run_quit_self(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     if status.as_u16() != 202 || body["status"] != "pending_user_override" {
         return quit_self_result(status.as_u16(), &body);
     }
-    // Not the user's own ask: the user has 15 s to keep this agent
+    // Not the user's own ask: the user has 10 s to keep this agent
     // (SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5). Poll for the answer —
     // one long request would outlast the client's timeout.
     let request_id = body["request_id"].as_str().unwrap_or_default();
