@@ -29,6 +29,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -54,6 +55,11 @@ const CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 /// A session whose shell exited with no client attached keeps its last output
 /// this long for a reattach to replay, then goes.
 const EXITED_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// Once the shell has ended, the exit is sent when its output has been quiet this long, and at the latest after
+/// `EXIT_DRAIN`. A job left in the background can hold the terminal open for good, so its end can't be waited for.
+const EXIT_QUIET: Duration = Duration::from_millis(200);
+const EXIT_DRAIN: Duration = Duration::from_secs(2);
 
 /// `<base>/run`, the daemon's private directory, and its socket.
 pub fn run_dir(base: &Path) -> PathBuf {
@@ -460,10 +466,15 @@ fn release(session: &Session, generation: u64) {
     }
 }
 
-/// Read the session's terminal into its ring and to its client, until the
-/// shell exits.
+/// Read the session's terminal into its ring and to its client, and report the
+/// shell's exit, which a job left holding the terminal open must not delay.
 fn start_reader(session: Arc<Session>, mut child: std::process::Child, sessions: Sessions) {
+    // Dropped when the reading ends.
+    let (reading_done, done) = mpsc::channel::<()>();
+    let reading = session.clone();
     std::thread::spawn(move || {
+        let _reading_done = reading_done;
+        let session = reading;
         let mut master = match session.master.try_clone() {
             Ok(m) => m,
             Err(_) => return,
@@ -489,7 +500,10 @@ fn start_reader(session: Arc<Session>, mut child: std::process::Child, sessions:
                 }
             }
         }
+    });
+    std::thread::spawn(move || {
         let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+        wait_for_last_output(&session, &done);
         let mut inner = session.inner.lock().unwrap();
         inner.exited = Some(code);
         // Tell an attached client, but keep the session (its last output and
@@ -513,4 +527,19 @@ fn start_reader(session: Arc<Session>, mut child: std::process::Child, sessions:
         std::thread::sleep(EXITED_TTL);
         remove_if_same(&sessions, &session);
     });
+}
+
+/// Returns when the output of an ended shell is in: the terminal closed, or nothing more has come for a moment.
+fn wait_for_last_output(session: &Session, reading_done: &mpsc::Receiver<()>) {
+    let started = Instant::now();
+    let mut seen = None;
+    while started.elapsed() < EXIT_DRAIN {
+        let end = session.inner.lock().unwrap().ring.end();
+        if seen.replace(end) == Some(end) {
+            return;
+        }
+        if reading_done.recv_timeout(EXIT_QUIET) != Err(mpsc::RecvTimeoutError::Timeout) {
+            return;
+        }
+    }
 }
