@@ -65,6 +65,10 @@ pub(crate) struct SigninRequest {
     /// What to type: the login's `password` (the default), or its one-time code, `totp`.
     #[serde(default)]
     part: Option<String>,
+    /// With `part` password: the ref of the field for the current password, for a form with several password
+    /// fields (a password change). Only that field is typed into.
+    #[serde(default, rename = "ref")]
+    field: Option<String>,
 }
 
 /// The key "Always for <agent> on this site" is kept under, in the grants table
@@ -412,7 +416,7 @@ pub(crate) async fn handle_signin(
         return err_response(code, e);
     }
 
-    let filled = super::browser_signin_fill::fill_detail(&state, &block_id, &c.entry, &profile, &agent, Some((c.created, c.origin.clone(), c.updated)), &reason, false).await;
+    let filled = super::browser_signin_fill::fill_detail(&state, &block_id, &c.entry, &profile, &agent, Some((c.created, c.origin.clone(), c.updated)), &reason, false, req.field.as_deref()).await;
     match filled {
         Ok((site, username_filled, page_accounts, account_warning)) => {
             noted(&state, &block_id, &agent, How::Allowed);

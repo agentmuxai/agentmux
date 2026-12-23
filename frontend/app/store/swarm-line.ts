@@ -270,6 +270,12 @@ export function awaitsBrowserAnswer(meta: Record<string, unknown> | undefined, s
     return status !== "running" && meta?.[META_AWAITING_BROWSER] === true;
 }
 
+/** The title of the failure srv keeps on the block while the agent's last turn is the one that failed. */
+function lastFailureTitle(meta: Record<string, unknown> | undefined): string | null {
+    const title = (meta?.["agent:last_failure"] as { title?: unknown } | null | undefined)?.title;
+    return typeof title === "string" && title.trim() ? title.trim() : null;
+}
+
 /** The line for one agent row. Always returns something. */
 export function resolveSwarmLine(input: SwarmLineInput): SwarmLine {
     const { meta, currentTool, contextTokens } = input;
@@ -303,6 +309,8 @@ export function resolveSwarmLine(input: SwarmLineInput): SwarmLine {
     if (status.kind === "working") {
         return { text: currentTool ? STATUS_WORKING : STATUS_THINKING, source: "status" };
     }
+    const failure = lastFailureTitle(meta);
+    if (failure) return { text: failure, source: "status" };
     return {
         // Any transcript counts as history: a context reading exists only for
         // providers that report one (Claude), and only once the pane mirrored it.

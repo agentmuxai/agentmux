@@ -30,7 +30,8 @@ impl ShellController {
         meta.insert(super::super::META_KEY_CMD_ENV.to_string(), serde_json::json!(env));
         let meta_str = |key, default| crate::backend::obj::meta_get_string(block_meta, key, default);
         let (cwd, mode) = (meta_str(super::super::META_KEY_CMD_CWD, ""), meta_str("agentMode", "host"));
-        crate::backend::mcp_json_identity::realign_workspace_mcp_json(mstore, &cwd, &mode, &slug);
+        let agent = crate::backend::mcp_config_file::agent_of(block_meta);
+        crate::backend::mcp_json_identity::realign_workspace_mcp_json(mstore, &cwd, &agent, &mode, &slug);
         meta
     }
 }

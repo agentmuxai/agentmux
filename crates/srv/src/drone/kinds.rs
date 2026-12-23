@@ -174,7 +174,7 @@ pub struct Kind {
 
 const OUT: &[&str] = &["out"];
 const TIMEOUT: Param = p("timeout_seconds", Ty::Int, "Timeout", "Seconds this node may take, 1 to 86400. Left out, the engine's own limit for the kind applies.").range(1.0, 86_400.0);
-const RETRY: Param = p("retry", Ty::Object, "Retry", "{ \"max\": 1 to 3, \"backoff_seconds\": 1 to 300 }: run again after a 429 or a 5xx answer, the wait doubling each time.");
+const RETRY: Param = p("retry", Ty::Object, "Retry", "{ \"max\": 1 to 3, \"backoff_seconds\": 1 to 300 }: run again after a failed request, a 429 or a 5xx answer, the wait doubling each time. A call that changes things (POST, PUT, PATCH, DELETE) is run again only after a 429 or when it could not connect.");
 
 const VARIABLES: &[Param] = &[
     p("entries", Ty::List, "Entries", "A list of { name, value, reducer? }. Read later as {{var.name}}. A value may use {{references}} and filters ({{a.log | tail:20 | lower}}). reducer says how a name set again in a loop combines with its old value: replace (the default), append, merge or add.")

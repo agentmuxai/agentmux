@@ -8,7 +8,7 @@
 
 import type { FsEntry } from "@/types/rpc/FsEntry";
 import { errorText } from "./files-model";
-import { askedFirstAgent } from "@/app/util/open-asks-first";
+import { askedFirstAgent, asksToRun } from "@/app/util/open-asks-first";
 import { openFolderInNewTab, openInEditor, openInPane, openTargetOf, openWithOs, runsWhenOpenedByOs } from "./files-open";
 import type { FilesLocal } from "./files-view-state";
 import { t } from "@/app/i18n/i18n";
@@ -19,17 +19,25 @@ export type FilesOpening = ReturnType<typeof useFilesOpening>;
 export function useFilesOpening(fv: FilesLocal) {
     const { model, setConfirm } = fv;
 
-    /** A file with the system's default app. A program, a shortcut or a script asks first (`mustAsk`); and a file a
-     *  container agent can write asks first too, naming the agent (srv says so, and the answer is sent again as
-     *  confirmed). Both are panels in this pane. */
+    /** A file with the system's default app. A program, a shortcut or a script asks first (`mustAsk`, or srv saying
+     *  the system would run it); and a file a container agent can write asks first too, naming the agent (srv says
+     *  so). Each yes is sent with the open. Both are panels in this pane. */
     const openWithDefaultApp = (entry: FsEntry, mustAsk: boolean = runsWhenOpenedByOs(entry.name)): void => {
         if (model.refuseInRoot(t("filesWhat.openingOther"))) return;
         // AgentMux Web: the app would start on srv's machine.
         if (hostLacks("nativeDialogs")) return model.setStatus({ text: t("filesModel.needsDesktop"), tone: "error" });
         const path = model.pathOf(entry.name);
         const fail = (err: unknown) => model.setStatus({ text: t("filesModel.openFailed", { name: entry.name, error: errorText(err) }), tone: "error" });
-        const go = (confirmed: boolean): void => {
-            void openWithOs(path, model.blockId, confirmed).catch((err) => {
+        const askToRun = (confirmed: boolean): void =>
+            void setConfirm({
+                title: t("filesOpening.runTitle", { name: entry.name }),
+                message: t("filesOpening.program", { name: entry.name }),
+                confirmLabel: t("infoCard.run"),
+                onConfirm: () => go(confirmed, true),
+            });
+        const go = (confirmed: boolean, runConfirmed: boolean): void => {
+            void openWithOs(path, model.blockId, confirmed, runConfirmed).catch((err) => {
+                if (asksToRun(err)) return askToRun(confirmed);
                 const agent = askedFirstAgent(err);
                 if (agent === null) return fail(err);
                 setConfirm({
@@ -38,17 +46,12 @@ export function useFilesOpening(fv: FilesLocal) {
                         ? t("filesOpening.byAgent", { name: entry.name, agent })
                         : t("filesOpening.byAnAgent", { name: entry.name }),
                     confirmLabel: t("kanban.drawer.open"),
-                    onConfirm: () => go(true),
+                    onConfirm: () => go(true, runConfirmed),
                 });
             });
         };
-        if (!mustAsk) return go(false);
-        setConfirm({
-            title: t("filesOpening.runTitle", { name: entry.name }),
-            message: t("filesOpening.program", { name: entry.name }),
-            confirmLabel: t("infoCard.run"),
-            onConfirm: () => go(false),
-        });
+        if (!mustAsk) return go(false, false);
+        askToRun(false);
     };
 
     const openEntry = (entry: FsEntry): void => {

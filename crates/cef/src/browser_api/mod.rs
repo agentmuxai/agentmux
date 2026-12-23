@@ -91,6 +91,7 @@ pub mod attach_bridge;
 pub mod attach_profile;
 pub mod shown_once;
 pub mod signin_fill;
+pub mod signin_named;
 pub mod signup_fill;
 pub mod signup_probe;
 pub mod snapshot;

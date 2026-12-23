@@ -20,7 +20,7 @@
 //!   ([`form_back`]) and asks in the same way;
 //! - an Incognito tab keeps no sign-ins, so there is nothing saved to change there.
 //!
-//! The agent fills the current password with `signin` (a saved sign-in, as it asks today), fills the
+//! The agent fills the current password with `signin`, naming its field (`ref`; a saved sign-in, as it asks today), fills the
 //! rest itself and clicks the form's button, which asks as any committing click does.
 
 use std::collections::HashMap;
@@ -32,6 +32,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use parking_lot::Mutex;
 use serde_json::json;
+use agentmux_common::browser_control_types::NOTHING_TYPED;
 use zeroize::Zeroizing;
 
 use crate::backend::vault::signins::Space;
@@ -170,6 +171,7 @@ pub(crate) async fn handle(state: &AppState, a: Asked<'_>) -> Response {
         Ok(()) => {
             note(a.block_id, a.agent, Kind::Fill).detail(DETAIL).how(How::Allowed).record(state);
             let out = json!({
+                "change": true,
                 "entry": saved.id,
                 "site": origin,
                 "profile": a.profile,
@@ -205,20 +207,19 @@ async fn make(state: &AppState, a: &Asked<'_>, saved: &crate::backend::storage::
     let body = json!({ "block_id": a.block_id, "origin": a.field.origin, "field": a.field.field, "password": password.as_str() });
     let filled = super::ui_handlers::proxy_value(state, "signup_fill", body, HOST_WAIT).await;
     drop(password);
+    // Dropped only when it is known that no page saw it: the host says so, or was never there to ask. A lost or late
+    // answer is not that.
+    let unseen = matches!(&filled, Err((code, e)) if *code == StatusCode::SERVICE_UNAVAILABLE || e.contains(NOTHING_TYPED));
+    let store = state.identity_store.clone();
+    let settled = tokio::task::spawn_blocking(move || if unseen { changes::abandon(&store, &change) } else { changes::typed(&store, &change) });
+    if let Err(e) = settled.await.map_err(|e| e.to_string()).and_then(|r| r) {
+        tracing::warn!(error = %e, unseen, "[change] couldn't settle the password change just made");
+    }
+    line(state, &saved.id, &saved.label, a, FILLED, if filled.is_ok() { "done" } else { "failed" });
     match filled {
-        Ok(_) => {
-            line(state, &saved.id, &saved.label, a, FILLED, "done");
-            Ok(())
-        }
-        Err((_, e)) => {
-            // No page saw it: nothing to keep.
-            let store = state.identity_store.clone();
-            if let Err(e) = tokio::task::spawn_blocking(move || changes::abandon(&store, &change)).await.map_err(|e| e.to_string()).and_then(|r| r) {
-                tracing::warn!(error = %e, "[change] couldn't drop a password change that was never typed");
-            }
-            line(state, &saved.id, &saved.label, a, FILLED, "failed");
-            Err(format!("the password wasn't typed, so none was kept: {e}"))
-        }
+        Ok(_) => Ok(()),
+        Err((_, e)) if unseen => Err(format!("the password wasn't typed, so none was kept: {e}")),
+        Err((_, e)) => Err(format!("the page may have the new password, so it is kept in the Vault beside the saved one, which is unchanged: {e}")),
     }
 }
 
@@ -297,7 +298,7 @@ fn keep_for_return(block_id: String, w: Waiting) {
 /// The change form that had left pane `block_id`'s document is there again: the site did not take it, or it can't be
 /// told. The old password is the saved one again, and the person is asked.
 pub(crate) fn form_back(state: &AppState, block_id: &str) {
-    let Some(w) = LEFT.lock().remove(block_id) else { return };
+    let Some(w) = LEFT.lock().remove(block_id).filter(|w| w.at.elapsed() <= TAKE_BACK_FOR) else { return };
     match changes::take_back(&state.identity_store, &w.change, &w.password) {
         Ok(true) => {
             super::vault_handlers::publish(state);
@@ -348,4 +349,12 @@ fn ask(state: &AppState, block_id: &str, w: Waiting) {
 pub(crate) fn forget(block_id: &str) {
     SENT.lock().remove(block_id);
     LEFT.lock().remove(block_id);
+}
+
+/// Puts the change pane `block_id` still holds past its watch, as time would.
+#[cfg(test)]
+pub(crate) fn end_watch(block_id: &str) {
+    if let Some(w) = LEFT.lock().get_mut(block_id) {
+        w.at = Instant::now().checked_sub(TAKE_BACK_FOR + Duration::from_secs(1)).expect("the machine has been up that long");
+    }
 }

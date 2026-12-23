@@ -162,6 +162,8 @@ fn unread_counts_leave_out_your_own_and_deleted_messages_and_count_mentions() {
     let c = channel(&s, "dev", &me, vec![jory.clone()]);
     say(&s, &c, &me, "mine", 9);
     let first = say(&s, &c, &jory, "one", 10);
+    // Ids sort by the millisecond they are made in: what follows must sort after `first`, which is read up to below.
+    std::thread::sleep(std::time::Duration::from_millis(2));
     let mention = NewMessage { body: "for you".into(), mentions: vec!["person:me".into(), "bogus".into()], ..Default::default() };
     let (second, _) = s.chat_post(&c, &jory, &mention, 11).unwrap();
     assert_eq!(second.mentions, vec!["person:me".to_string()], "a mention that names no principal is dropped");
@@ -555,4 +557,89 @@ fn a_message_may_be_only_files_and_stores_what_the_attachment_store_said() {
     assert!(s.chat_post(&c, &me, &NewMessage { body: " ".into(), ..Default::default() }, 21).is_err());
     let loud = NewMessage { body: "x".repeat(100_000), attachments: refs, ..Default::default() };
     assert!(s.chat_post(&c, &me, &loud, 22).is_err(), "an over-long text is refused with or without files");
+}
+
+fn agent_row(s: &Store, id: &str) {
+    let mut def = super::agents::test_agent_def(id, id, "claude", "host", 1, "");
+    s.agent_def_insert(&mut def).unwrap();
+}
+
+#[test]
+fn an_agent_made_again_under_a_deleted_agents_name_is_in_none_of_its_conversations() {
+    let s = store();
+    let me = person("me");
+    agent_row(&s, "bo");
+    let room = channel(&s, "plans", &me, vec![agent("bo"), agent("cy")]);
+    let direct = NewConversation { kind: ChatConversationKind::Dm, name: None, topic: None, members: vec![agent("bo")] };
+    let dm = s.chat_conversation_create(&direct, &me, 1_000).unwrap().id;
+    say(&s, &dm, &me, "for bo only", 2_000);
+
+    assert!(s.agent_def_delete("bo").unwrap());
+    agent_row(&s, "bo");
+
+    assert!(s.chat_member_conversations(&agent("bo")).unwrap().is_empty());
+    assert!(s.chat_read(&dm, &agent("bo"), None, None, None).is_err(), "nor the old history");
+    assert!(s.chat_member_conversations(&agent("cy")).unwrap().contains(&room), "the others stay");
+    assert!(s.chat_member_conversations(&me).unwrap().contains(&dm), "and the person keeps what was said");
+}
+
+#[test]
+fn memberships_left_by_an_agent_deleted_earlier_are_ended_and_a_newer_agents_are_not() {
+    let s = store();
+    let me = person("me");
+    let old = channel(&s, "old", &me, vec![agent("bo")]);
+    let later = channel(&s, "later", &me, vec![agent("bo")]);
+    {
+        let conn = s.conn().lock().unwrap();
+        conn.execute("INSERT INTO db_agent_key_tombstones (name, deleted_uid, deleted_at) VALUES ('bo', 'gone', 5)", []).unwrap();
+        conn.execute("UPDATE chat_member SET joined = 9000000 WHERE conversation = ?1 AND id = 'bo'", [&later]).unwrap();
+        assert_eq!(super::chat_departed::end_deleted_agents_memberships(&conn, None).unwrap(), 1);
+    }
+    let mine = s.chat_member_conversations(&agent("bo")).unwrap();
+    assert_eq!(mine, [later], "joined after the deletion: a newer agent's");
+    assert!(!mine.contains(&old));
+}
+
+#[test]
+fn a_tombstone_of_a_living_agents_old_name_ends_nothing() {
+    let s = store();
+    let me = person("me");
+    agent_row(&s, "uid-live");
+    let room = channel(&s, "plans", &me, vec![agent("old-name")]);
+    let conn = s.conn().lock().unwrap();
+    conn.execute("INSERT INTO db_agent_key_tombstones (name, deleted_uid, deleted_at) VALUES ('old-name', 'uid-live', 9999999999)", []).unwrap();
+
+    assert_eq!(super::chat_departed::end_deleted_agents_memberships(&conn, None).unwrap(), 0);
+    let left: i64 = conn.query_row("SELECT COUNT(*) FROM chat_member WHERE conversation = ?1 AND id = 'old-name'", [&room], |r| r.get(0)).unwrap();
+    assert_eq!(left, 1, "the agent is alive, under its new id");
+}
+
+#[test]
+fn a_post_under_the_id_of_ones_own_message_answers_that_message() {
+    let s = store();
+    let me = person("me");
+    let other = person("other");
+    let c = channel(&s, "dev", &me, vec![other.clone()]);
+    let mine = say(&s, &c, &me, "one", 10);
+    let again = NewMessage { body: "one".into(), client_id: Some(mine.clone()), ..Default::default() };
+    let (found, fresh) = s.chat_post(&c, &me, &again, 11).unwrap();
+    assert_eq!((found.id.as_str(), fresh), (mine.as_str(), false));
+    // Another member's id names nothing of mine: it is an ordinary client id, and a new message.
+    let (theirs, fresh) = s.chat_post(&c, &other, &again, 12).unwrap();
+    assert!(fresh);
+    assert_ne!(theirs.id, mine);
+}
+
+#[test]
+fn reading_the_last_shown_message_reads_one_that_arrived_after_it_and_sorts_above() {
+    let s = store();
+    let me = person("me");
+    let other = person("other");
+    let c = channel(&s, "dev", &me, vec![other.clone()]);
+    let post = |who: &ChatPrincipal, id: &str, at: i64| s.chat_post(&c, who, &NewMessage { body: id.into(), id: Some(id.into()), ..Default::default() }, at).unwrap();
+    post(&me, "01B", 10);
+    // Theirs arrives after mine, with an id from a clock that is behind.
+    post(&other, "01A", 11);
+    assert_eq!(s.chat_unread(&c, &me).unwrap().unread, 1);
+    assert_eq!(s.chat_mark_read(&c, &me, "01B").unwrap().unread, 0);
 }

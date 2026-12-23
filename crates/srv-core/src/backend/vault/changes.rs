@@ -15,6 +15,7 @@
 //! that was sent stays in the entry's earlier values with no end ([`versions::SENT`]), since the site may
 //! have taken it, until another change is taken or the person settles it.
 
+use super::setting_key::AGENTMUX;
 use super::signins::{self, Space};
 use super::versions::{self, Rotation};
 use super::{record, seal, EntryChange, Parts};
@@ -63,6 +64,12 @@ pub fn abandon(store: &Store, change: &Rotation) -> Result<(), String> {
     versions::abandon_rotation(store, change)
 }
 
+/// The page was given `change`'s password, or may have been: the site can take it whether or not a sent form is
+/// ever seen, so it is kept like one that was sent, until another change is taken or the person settles it.
+pub fn typed(store: &Store, change: &Rotation) -> Result<(), String> {
+    versions::mark_sent(store, change)
+}
+
 /// A pending change a form was just sent with, waiting for the site to take it. Holds no password.
 pub struct Sent {
     entry: String,
@@ -104,7 +111,8 @@ pub fn taken(store: &Store, sent: &Sent) -> Result<Option<String>, String> {
     let row = store.vault_get(&sent.entry).map_err(|e| e.to_string())?.ok_or_else(|| format!("no entry {}", sent.entry))?;
     let tags: Vec<String> = signins::tags_of(&row).into_iter().filter(|t| t != signins::REFUSED).collect();
     if tags != signins::tags_of(&row) {
-        super::update(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields: signins::fields_of(&row), tags, parts: Parts::default(), clear: Vec::new() })?;
+        let change = EntryChange { id: row.id.clone(), label: row.label.clone(), fields: signins::fields_of(&row), tags, parts: Parts::default(), clear: Vec::new() };
+        super::update_as(store, change, AGENTMUX, "", None)?;
     }
     record(store, &row.id, &row.label, &sent.change.by, CHANGED, &sent.origin, "done");
     Ok(Some(row.id))
@@ -117,7 +125,7 @@ pub fn take_back(store: &Store, sent: &Sent, password: &str) -> Result<bool, Str
         return Ok(false);
     }
     let Some(row) = store.vault_get(&sent.entry).map_err(|e| e.to_string())? else { return Ok(false) };
-    record(store, &row.id, &row.label, &sent.change.by, TAKEN_BACK, &sent.origin, "done");
+    record(store, &row.id, &row.label, AGENTMUX, TAKEN_BACK, &sent.origin, "done");
     Ok(true)
 }
 

@@ -4,10 +4,40 @@
 //! The address bar's side of a streamed pane: where the page is, whether it can go back or forward,
 //! and the moves the bar asks for. docs/specs/SPEC_STREAMED_BROWSER_PANE_DEMO_2026_11_15.md §4.
 
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
 use serde_json::{json, Value};
 
-use super::cdp::Cdp;
+use super::cdp::{Cdp, Event};
 use super::protocol::{check_url, Go};
+
+/// How long after a move a page's "Leave site?" is still that move's.
+const ASKED_FOR: Duration = Duration::from_secs(5);
+
+/// The moves the bar asked for, by window session: a page that then asks "Leave site?" is told to leave. Read where the
+/// browser's messages arrive, not in the pane's loop, which may be waiting on the very navigation the question holds.
+#[derive(Default)]
+pub struct Leaving(Mutex<HashMap<String, Instant>>);
+
+impl Leaving {
+    /// The bar asked `session` for `go`. Stop asks for no move.
+    pub fn asked(&self, session: &str, go: Go, now: Instant) {
+        let mut moves = self.0.lock().unwrap();
+        match go {
+            Go::Stop => moves.remove(session),
+            _ => moves.insert(session.to_string(), now),
+        };
+    }
+
+    /// Whether `event` is the "Leave site?" of a move just asked of `session`. One question per move.
+    pub fn answers(&self, session: &str, event: &Event, now: Instant) -> bool {
+        event.method == "Page.javascriptDialogOpening"
+            && event.params.get("type").and_then(Value::as_str) == Some("beforeunload")
+            && self.0.lock().unwrap().remove(session).is_some_and(|at| now.duration_since(at) < ASKED_FOR)
+    }
+}
 
 /// The `nav` message for the pane: its address, title and what the buttons may do.
 pub fn nav_message(history: &Value, loading: bool) -> Value {
@@ -83,6 +113,23 @@ mod tests {
         let m = nav_message(&first, false);
         assert_eq!((m["canGoBack"].as_bool(), m["canGoForward"].as_bool()), (Some(false), Some(false)));
         assert_eq!(nav_message(&Value::Null, false)["url"], "");
+    }
+
+    #[test]
+    fn only_a_recent_move_of_that_window_answers_a_leave_question_and_only_once() {
+        let ask = |kind: &str| Event { method: "Page.javascriptDialogOpening".into(), params: json!({ "type": kind }) };
+        let (leaving, now) = (Leaving::default(), Instant::now());
+        assert!(!leaving.answers("S1", &ask("beforeunload"), now), "nothing was asked");
+        leaving.asked("S1", Go::Reload, now);
+        assert!(!leaving.answers("S2", &ask("beforeunload"), now), "another window");
+        assert!(!leaving.answers("S1", &ask("confirm"), now), "another kind of dialog");
+        assert!(leaving.answers("S1", &ask("beforeunload"), now));
+        assert!(!leaving.answers("S1", &ask("beforeunload"), now), "once");
+        leaving.asked("S1", Go::Back, now);
+        assert!(!leaving.answers("S1", &ask("beforeunload"), now + ASKED_FOR), "too long ago");
+        leaving.asked("S1", Go::Url, now);
+        leaving.asked("S1", Go::Stop, now);
+        assert!(!leaving.answers("S1", &ask("beforeunload"), now), "stopped");
     }
 
     #[test]

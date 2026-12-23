@@ -40,8 +40,9 @@ pub fn app_of(path: &Path) -> Option<PathBuf> {
 
 /// Why `app` can't be replaced where it is, or `None` when it can: macOS runs
 /// a quarantined app from a read-only copy (App Translocation), an app opened
-/// straight from its mounted `.dmg` is on a read-only volume, and the folder
-/// that holds it must be one this user can write.
+/// straight from its mounted `.dmg` is on a read-only volume, the folder
+/// that holds it must be one this user can write, and so must the app itself:
+/// moving a folder to another parent (the Trash) takes write access to it.
 pub fn not_replaceable(app: &Path) -> Option<String> {
     if app.to_string_lossy().contains("/AppTranslocation/") {
         return Some(format!(
@@ -59,6 +60,12 @@ pub fn not_replaceable(app: &Path) -> Option<String> {
         return Some(format!(
             "{} can't be written (a mounted .dmg, or a folder this user can't change); move AgentMux to Applications to upgrade it in place",
             parent.display()
+        ));
+    }
+    if app.is_dir() && !can_write_in(app) {
+        return Some(format!(
+            "{} was installed by another account, so this user can't move it; upgrade it from that account, or replace it in Applications with the new version's .dmg",
+            app.display()
         ));
     }
     None
@@ -345,6 +352,26 @@ mod tests {
         assert!(not_replaceable(&dir.path().join("AgentMux.app")).unwrap().contains("every account"));
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(not_replaceable(&dir.path().join("AgentMux.app")), None);
+    }
+
+    /// Moving a folder to another parent (the old app to the Trash) takes write access to the folder itself, which an
+    /// administrator who didn't install it lacks: said before anything is downloaded or stopped.
+    #[cfg(unix)]
+    #[test]
+    fn an_app_this_user_cannot_move_is_not_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let app = dir.path().join("AgentMux.app");
+        std::fs::create_dir(&app).unwrap();
+        assert_eq!(not_replaceable(&app), None);
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let why = not_replaceable(&app);
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // SAFETY: geteuid has no preconditions. Root may write whatever the mode says.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(why.as_deref().is_some_and(|w| w.contains("another account")), "{why:?}");
+        }
     }
 
     fn layout(root: &Path, version: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
