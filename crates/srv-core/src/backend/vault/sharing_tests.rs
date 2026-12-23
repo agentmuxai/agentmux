@@ -459,7 +459,7 @@ fn an_entry_added_or_changed_after_it_was_judged_is_kept_not_deleted() {
     a.store.vault_update(&row).unwrap();
     a.add_entry("entry-late", "Added late", WORK);
 
-    assert_eq!(sharing_stop::delete_judged(&a.store, WORK, &judged, &key, &Known(&[]), false).unwrap(), (1, 2));
+    assert_eq!(sharing_stop::delete_judged(&a.store, WORK, &judged, &key, &Known(&[])).unwrap(), (1, 2));
     assert!(a.store.vault_get("entry-same").unwrap().is_none());
     for id in ["entry-changed", "entry-late"] {
         assert_eq!(a.store.vault_get(id).unwrap().unwrap().vault_id, WORK, "{id}");

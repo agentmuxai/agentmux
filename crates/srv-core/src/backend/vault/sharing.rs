@@ -59,6 +59,11 @@ pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS db_vault_rejoin (
         collection TEXT PRIMARY KEY,
         asked_at   INTEGER NOT NULL
+    );
+    -- A stop that has not finished: the entries of the Vault judged to be on the other machines, each with what it held then.
+    CREATE TABLE IF NOT EXISTS db_vault_stopping (
+        vault_id TEXT PRIMARY KEY,
+        held     TEXT NOT NULL
     );";
 
 /// Where a shared Vault came from.

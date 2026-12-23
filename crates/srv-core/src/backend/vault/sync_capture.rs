@@ -292,6 +292,17 @@ fn forget_cleaned_up(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the log holds something of `record` that the Vault here has not taken.
+pub(super) fn not_taken(conn: &Connection, collection: &str, record: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM db_sync_vault_arrived a JOIN db_sync_log l ON l.collection = a.collection AND l.origin = a.origin AND l.seq = a.seq
+                       WHERE a.collection = ?1 AND l.record = ?2)
+             OR EXISTS(SELECT 1 FROM db_sync_vault_retake WHERE vault = ?1 AND record = ?2)",
+        params![collection, record],
+        |r| r.get(0),
+    )
+}
+
 /// Ends a record, if it is live.
 pub(super) fn tombstone(conn: &Connection, signer: &mut Signer, collection: &str, record: &str, now_ms: i64) -> Result<bool, String> {
     match log::current(conn, collection, record).map_err(|e| e.to_string())? {
