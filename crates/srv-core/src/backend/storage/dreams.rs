@@ -128,6 +128,9 @@ pub mod trigger {
     pub const LESSONS: &str = "lessons";
 }
 
+/// The hold reason a `checking` dream carries from the moment its automatic apply begins to write files (`dream_mark_applying`).
+pub const APPLYING: &str = "applying";
+
 /// A dream's states (§9; v2 §2.1). `held` carries a `hold_reason`, `failed` and `refused` an `error`.
 ///
 /// v2 adds `checking` (proposed and recorded, the second model reading it, or an autonomous apply running), `refused` (a
@@ -421,6 +424,33 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// The pass of `agent_id` that read its memory last: of the dreams in one of `states`, the one that started latest (a pass
+    /// that never started falls back to its end, then its creation). Asked of the record directly, so newer held or failed
+    /// dreams cannot push it out of a page of the newest few.
+    pub fn dream_last_read(&self, memory_kind: &str, agent_id: &str, states: &[&str]) -> Result<Option<Dream>, StoreError> {
+        let marks = (0..states.len()).map(|i| format!("?{}", i + 3)).collect::<Vec<_>>().join(",");
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {DREAM_COLS} FROM db_dreams WHERE memory_kind = ?1 AND agent_id = ?2 AND state IN ({marks})
+             ORDER BY COALESCE(started_at_ms, ended_at_ms, created_at_ms) DESC, id DESC LIMIT 1"
+        ))?;
+        let args = std::iter::once(memory_kind).chain(std::iter::once(agent_id)).chain(states.iter().copied());
+        Ok(stmt.query_row(rusqlite::params_from_iter(args), dream_from).optional()?)
+    }
+
+    /// The applied operations of `agent_id`'s dreams, decided at or after `since_ms`, that took a file away (a remove, or a
+    /// merge that took its sources): the deletions a pass made itself, which are no change to the memory it left.
+    pub fn dream_applied_deletions(&self, memory_kind: &str, agent_id: &str, since_ms: i64) -> Result<Vec<DreamOp>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {OP_COLS} FROM db_dream_ops WHERE op IN (?1, ?2) AND applied_version_id != ''
+               AND dream_id IN (SELECT id FROM db_dreams WHERE memory_kind = ?3 AND agent_id = ?4 AND decided_at_ms >= ?5)
+             ORDER BY dream_id, seq"
+        ))?;
+        let rows = stmt.query_map(params![op::REMOVE, op::MERGE, memory_kind, agent_id, since_ms], op_from)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Move a dream from `from` to `to` in one conditional update, so two callers that both saw it queued cannot both start
     /// it. `Ok(false)` when it was no longer in `from`, or the move is not one `state::can_move` allows. `detail` is the
     /// hold reason for `held`, the error for `failed`, and ignored otherwise. A move out of `running` stamps `ended_at_ms`,
@@ -575,6 +605,16 @@ impl Store {
                  cost_usd = cost_usd + ?4, cost_known = CASE WHEN ?5 AND cost_known = 1 THEN 1 ELSE 0 END WHERE id = ?1",
             params![id, input_tokens, output_tokens, cost.unwrap_or(0.0), cost.is_some()],
         )?;
+        Ok(n == 1)
+    }
+
+    /// Note, before its first file is written, that the automatic apply of a `checking` dream has begun: a srv that quits
+    /// part way leaves this on the dream, so the sweep of interrupted passes hands it to a person instead of failing it with
+    /// files already changed. It is the dream's hold reason, which any move out of `checking` clears. `Ok(false)` when the
+    /// dream is not `checking`.
+    pub fn dream_mark_applying(&self, id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute("UPDATE db_dreams SET hold_reason = ?2 WHERE id = ?1 AND state = ?3", params![id, APPLYING, state::CHECKING])?;
         Ok(n == 1)
     }
 

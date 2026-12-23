@@ -1275,7 +1275,7 @@
     "name": "Tasks"
   },
   {
-    "description": "Your memory and the workspace's shared memory. Every call takes an action and a scope. scope \"personal\" (the default) is your own private memory: markdown files only you see, kept for your future self across conversations. scope \"global\" is Global Memory: entries inherited by every agent in this workspace at launch, workspace-wide shared state, so write there only what every agent should know. Global Memory belongs to the AgentMux you run in: channels that share its identity store share it, and an isolated channel (a dev or test build) keeps its own. Each entry has a reach: \"fleet\" (a new entry's default) is sent to every proven machine on the LAN and kept in step, the newest write winning, and \"machine\" stays on this machine. The entries that existed before reach was added are \"machine\"; list shows each entry's reach (read returns the text alone, so it can be written back as it is). Lists return metadata only — personal: each file's filename, size and modified time; global: each entry's id, name, size and updated time — never content, so read one with read. Narrow either list with query (case-insensitive substring of a personal filename or a global entry's name or description) and changed_since (only entries modified or changed after this unix time in milliseconds; since is accepted as an alias); global list also takes limit (at most this many non-system entries; system entries are always listed) and include (\"removed\" lists entries taken out of Global Memory and not restored; \"sync\" adds fleet sync status; both are omitted unless asked); a long list says how many entries there are and tells you to narrow it. Entries marked system are AgentMux's own Operator Config: listed so you know what is already in your context, never read, changed or removed here. Actions: list; read (filename, or id for global); write (filename and content; for global, name and content, with id to update an entry instead of creating one); reach (global only: id and reach \"fleet\" or \"machine\" set where an existing entry goes; write takes reach too, for a new entry that should stay here); remove (global only: takes the entry out of Global Memory, as the Mind pane's Remove does; the removal is kept as a version under your name, list include \"removed\" shows it under removed, and history, diff and revert still reach it, so a revert restores it); history (every recorded version, newest first, with who or what wrote it); diff (two versions); revert (restore a version: it records a new version, history is never lost). Every write is kept as a version. What reaches you after a compaction or in a new session: your Global Memory only where your startup instructions lack it, and your Personal Memory as an index, one line per file (its description, so write a description that says when the file applies: \"when X, do Y\") that you read when it is relevant. A personal file whose frontmatter has `deliver: always` is sent in full every time, for a rule that must hold whatever you are doing: at most 5 files and 6,000 characters in all, the rest are listed in the index with the reason, never dropped.",
+    "description": "Your memory and the workspace's shared memory. Every call takes an action and a scope. scope \"personal\" (the default) is your own private memory: markdown files only you see, kept for your future self across conversations. scope \"global\" is Global Memory: entries inherited by every agent in this workspace at launch, workspace-wide shared state, so write there only what every agent should know. Global Memory belongs to the AgentMux you run in: channels that share its identity store share it, and an isolated channel (a dev or test build) keeps its own. Each entry has a reach: \"fleet\" (a new entry's default) is sent to every proven machine on the LAN and kept in step, the newest write winning, and \"machine\" stays on this machine. The entries that existed before reach was added are \"machine\"; list shows each entry's reach (read returns the text alone, so it can be written back as it is). Lists return metadata only — personal: each file's filename, size and modified time; global: each entry's id, name, size and updated time — never content, so read one with read. Narrow either list with query (case-insensitive substring of a personal filename or a global entry's name or description) and changed_since (only entries modified or changed after this unix time in milliseconds; since is accepted as an alias); global list also takes limit (at most this many non-system entries; system entries are always listed) and include (\"removed\" lists entries taken out of Global Memory and not restored; \"sync\" adds fleet sync status; both are omitted unless asked); a long list says how many entries there are and tells you to narrow it. Entries marked system are AgentMux's own Operator Config: listed so you know what is already in your context, never read, changed or removed here. Actions: list; read (filename, or id for global); write (filename and content; for global, name and content, with id to update an entry instead of creating one); history_search (personal only: query, with kind, topic and limit, searches your own Dreams history layer and returns its matching topics and current entries); reach (global only: id and reach \"fleet\" or \"machine\" set where an existing entry goes; write takes reach too, for a new entry that should stay here); remove (global only: takes the entry out of Global Memory, as the Mind pane's Remove does; the removal is kept as a version under your name, list include \"removed\" shows it under removed, and history, diff and revert still reach it, so a revert restores it); history (every recorded version, newest first, with who or what wrote it); diff (two versions); revert (restore a version: it records a new version, history is never lost). Every write is kept as a version. What reaches you after a compaction or in a new session: your Global Memory only where your startup instructions lack it, and your Personal Memory as an index, one line per file (its description, so write a description that says when the file applies: \"when X, do Y\") that you read when it is relevant. A personal file whose frontmatter has `deliver: always` is sent in full every time, for a rule that must hold whatever you are doing: at most 5 files and 6,000 characters in all, the rest are listed in the index with the reason, never dropped.",
     "inputSchema": {
       "properties": {
         "action": {
@@ -1287,6 +1287,7 @@
             "remove",
             "reach",
             "history",
+            "history_search",
             "diff",
             "revert"
           ],
@@ -1323,8 +1324,18 @@
           },
           "type": "array"
         },
+        "kind": {
+          "description": "history_search (personal): only entries of this kind",
+          "enum": [
+            "decision",
+            "outcome",
+            "open_question",
+            "fact"
+          ],
+          "type": "string"
+        },
         "limit": {
-          "description": "global list: at most this many non-system entries (system entries are always listed and do not count)",
+          "description": "global list: at most this many non-system entries (system entries are always listed and do not count); history_search: at most this many matching entries (default 50, at most 200; total counts every match)",
           "type": "integer"
         },
         "name": {
@@ -1336,7 +1347,7 @@
           "type": "object"
         },
         "query": {
-          "description": "list (both scopes): only entries whose personal filename or global name/description contains this (case-insensitive)",
+          "description": "list (both scopes): only entries whose personal filename or global name/description contains this (case-insensitive); history_search (personal): text to find in your own history layer's entries and topics",
           "type": "string"
         },
         "reach": {
@@ -1361,6 +1372,10 @@
         },
         "to_version_id": {
           "description": "diff: the later version (from history)",
+          "type": "string"
+        },
+        "topic": {
+          "description": "history_search (personal): only this topic's entries, and the topic when its own words match",
           "type": "string"
         },
         "version_id": {
@@ -3935,7 +3950,7 @@
     "name": "Supervisor"
   },
   {
-    "description": "The assistants the person has connected to their AgentMux (Claude, ChatGPT, Gemini and others, each working on a board of its own): see them, and make one do less. Every call takes an action. list: each connected assistant with its id, name, status (active or paused), the scopes it holds, when it was last used and the scopes an agent has asked for. pause, resume: stop its calls without ending the connection, or let them through again (id). revoke: end the connection at once; any task it held goes back to the board (id). scopes: set what it may do to the list you give, which may only take scopes away (id, scopes: the ones to keep, from tasks, tasks:write, memory:own, memory:brief, message:leader, status, dreams:propose); a wider list is refused, because giving an assistant more is the person's consent, as it is on the page they connected it from. ask_scopes: ask for more (id, scopes: the ones it lacks); nothing changes, the request shows on that connection's row in Connectors, Assistants, where the person allows or dismisses it. leader: choose which of this computer's leader agents receives its messages and may answer it (id, leader: that agent's id). Each change is recorded as you.",
+    "description": "The assistants the person has connected to their AgentMux (Claude, ChatGPT, Gemini and others, each working on a board of its own): see them, and make one do less. Every call takes an action. list: each connected assistant with its id, name, status (active or paused), the scopes it holds, when it was last used and the scopes an agent has asked for. pause, resume: stop its calls without ending the connection, or let them through again (id). revoke: end the connection at once; any task it held goes back to the board (id). scopes: set what it may do to the list you give, which may only take scopes away (id, scopes: the ones to keep, from tasks, tasks:write, memory:own, memory:brief, message:leader, status, dreams:propose); a wider list is refused, because giving an assistant more is the person's consent, as it is on the page they connected it from. ask_scopes: ask for more (id, scopes: the ones it lacks); nothing changes, the request shows on that connection's row in Connectors, Assistants, where the person allows or dismisses it. leader: choose which of this computer's leader agents receives its messages and may answer it (id, leader: that agent's id). answer_here: make this computer the one that answers its calls (id), when they go to another computer or to one that is gone; list shows which does (answers: here, this_computer, elsewhere or none; answers_on). Each change is recorded as you.",
     "inputSchema": {
       "properties": {
         "action": {
@@ -3947,12 +3962,13 @@
             "revoke",
             "scopes",
             "ask_scopes",
-            "leader"
+            "leader",
+            "answer_here"
           ],
           "type": "string"
         },
         "id": {
-          "description": "The connection's id from list. pause, resume, revoke, scopes, ask_scopes, leader",
+          "description": "The connection's id from list. pause, resume, revoke, scopes, ask_scopes, leader, answer_here",
           "type": "string"
         },
         "leader": {

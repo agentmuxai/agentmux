@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::server::app_api::memory_write_impl;
+use crate::backend::storage::agent_native_memory_versions::content_hash;
+use crate::backend::storage::dreams::{op, DreamOp};
+use crate::server::app_api::dream_exec::{dream_apply_impl, dream_revert_impl, Ran};
+use crate::server::app_api::dream_target::target_of;
+use crate::server::app_api::dream_undo::dream_undo_op_impl;
+use crate::server::app_api::{memory_revert_impl, memory_write_impl};
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -31,12 +36,32 @@ fn agent_with_memory(state: &AppState, id: &str) -> tempfile::TempDir {
     tmp
 }
 
-/// A pass of `agent` that read its memory and was applied: it began at `created` and ended at `ended`.
+/// A pass of `agent` that read its memory and was applied: it was queued at `created`, read the memory at `ended`.
 fn passed(state: &AppState, id: &str, agent: &str, kind: &str, created: i64, ended: i64) {
+    passed_between(state, id, agent, kind, created, ended, ended);
+}
+
+/// A pass that was queued at `created`, started (and read the memory) at `started` and ended at `ended`.
+fn passed_between(state: &AppState, id: &str, agent: &str, kind: &str, created: i64, started: i64, ended: i64) {
     state.id_store.dream_insert(&Dream::queued(id, memory_kind::PERSONAL, agent, kind, created)).unwrap();
-    assert!(state.id_store.dream_move(id, dstate::QUEUED, dstate::RUNNING, "", "", created).unwrap());
+    assert!(state.id_store.dream_move(id, dstate::QUEUED, dstate::RUNNING, "", "", started).unwrap());
     assert!(state.id_store.dream_move(id, dstate::RUNNING, dstate::CHECKING, "", "", ended).unwrap());
     assert!(state.id_store.dream_move(id, dstate::CHECKING, dstate::APPLIED, "", "", ended).unwrap());
+}
+
+/// Record that the pass `id` read the note files `names`.
+fn read_notes(state: &AppState, id: &str, names: &[&str]) {
+    let rows: Vec<_> = names.iter().map(|n| serde_json::json!({ "kind": "memory", "name": n, "bytes": 1 })).collect();
+    let result = crate::backend::storage::dreams::DreamResult {
+        model: "m".into(),
+        account_id: String::new(),
+        read_set: serde_json::Value::Array(rows).to_string(),
+        caps_hit: "[]".into(),
+        input_tokens: 0,
+        output_tokens: 0,
+        cost: None,
+    };
+    assert!(state.id_store.dream_set_result(id, &result).unwrap());
 }
 
 /// The night of the day `NOW` falls on, in the zone the tests run in.
@@ -67,7 +92,7 @@ async fn a_memory_changed_since_the_last_pass_is_found_by_its_versions_and_not_b
     passed(&state, "p-read", "a-read", trigger::PERSON, 1, i64::MAX / 2);
     assert!(!memory_changed(&state, "a-read").unwrap(), "nothing was written after the last pass ended");
 
-    // A pass's own write, and the undo of one, are written under the pass's label: no change.
+    // A pass's own write is no change.
     let tmp = tempfile::tempdir().unwrap();
     add_agent(&state, "a-own", tmp.path());
     let owner = SelfOwner::Uid("a-own").owner_id(&state.mstore).unwrap();
@@ -79,6 +104,67 @@ async fn a_memory_changed_since_the_last_pass_is_found_by_its_versions_and_not_b
     assert!(!memory_changed(&state, "a-empty").unwrap(), "no memory at all, nothing to read");
 }
 
+/// A pass of `agent` that rewrote `a.md` from `A` to `A2` and was applied, at times long before any version's.
+fn rewrote(state: &AppState, id: &str, agent: &str) -> String {
+    let op_id = format!("{id}-o1");
+    state.id_store.dream_insert(&Dream::queued(id, memory_kind::PERSONAL, agent, trigger::PERSON, 1)).unwrap();
+    assert!(state.id_store.dream_move(id, dstate::QUEUED, dstate::RUNNING, "", "", 1).unwrap());
+    assert!(state.id_store.dream_move(id, dstate::RUNNING, dstate::READY, "", "", 1).unwrap());
+    let rewrite = DreamOp {
+        id: op_id.clone(),
+        dream_id: id.into(),
+        seq: 0,
+        op: op::REWRITE.into(),
+        filename: "a.md".into(),
+        merged_from: "[]".into(),
+        base_hash: content_hash("A"),
+        base_text: "A".into(),
+        new_text: "A2".into(),
+        reason: String::new(),
+        evidence: "[]".into(),
+        flags: "[]".into(),
+        applied_version_id: String::new(),
+        merged_bases: "[]".into(),
+    };
+    state.id_store.dream_ops_insert(id, &[rewrite]).unwrap();
+    assert_eq!(dream_apply_impl(state, id, trigger::PERSON, 2).unwrap(), Ran::Done { steps: 1 });
+    op_id
+}
+
+#[tokio::test]
+async fn undoing_a_pass_is_no_change_but_a_person_putting_an_earlier_version_back_is() {
+    let state = crate::server::tests::test_state();
+    let tmp = tempfile::tempdir().unwrap();
+    add_agent(&state, "a-undo", tmp.path());
+    // Every version so far is a pass's own, so only what an undo writes can make the memory look changed.
+    let as_a_pass = |text: &str| {
+        let d = Dream::queued("d-any", memory_kind::PERSONAL, "a-undo", trigger::PERSON, 1);
+        target_of(&state, &d, "test").unwrap().write("a.md", text, "dream", "{}").unwrap();
+    };
+    as_a_pass("A");
+    let unchanged = |what: &str| assert!(!memory_changed(&state, "a-undo").unwrap(), "{what}");
+
+    let one = rewrote(&state, "d-one", "a-undo");
+    unchanged("the pass was applied");
+    assert_eq!(dream_undo_op_impl(&state, "d-one", &one, false, trigger::PERSON, 3).unwrap(), Ran::Done { steps: 1 });
+    unchanged("one operation was undone");
+
+    rewrote(&state, "d-all", "a-undo");
+    assert_eq!(dream_revert_impl(&state, "d-all", trigger::PERSON, 3).unwrap(), Ran::Done { steps: 1 });
+    unchanged("the whole pass was reverted");
+
+    let over = rewrote(&state, "d-over", "a-undo");
+    as_a_pass("A3");
+    assert_eq!(dream_undo_op_impl(&state, "d-over", &over, true, trigger::PERSON, 3).unwrap(), Ran::Done { steps: 1 });
+    unchanged("the text before the pass was put back over a later one");
+
+    let owner = SelfOwner::Uid("a-undo").owner_id(&state.mstore).unwrap();
+    let latest = state.id_store.agent_native_memory_version_latest(&owner, "a.md").unwrap().unwrap();
+    assert_eq!(latest.source, "restore");
+    memory_revert_impl(&state, SelfOwner::Uid("a-undo"), "a.md", &latest.id).unwrap();
+    assert!(memory_changed(&state, "a-undo").unwrap(), "a person put a version back by hand");
+}
+
 #[tokio::test]
 async fn a_held_or_failed_pass_read_nothing_so_the_memory_is_still_changed() {
     let state = crate::server::tests::test_state();
@@ -87,6 +173,67 @@ async fn a_held_or_failed_pass_read_nothing_so_the_memory_is_still_changed() {
     state.id_store.dream_insert(&held).unwrap();
     assert!(state.id_store.dream_move("p-held", dstate::QUEUED, dstate::HELD, "x", "", i64::MAX / 2).unwrap());
     assert!(memory_changed(&state, "a-held").unwrap());
+}
+
+#[tokio::test]
+async fn the_last_pass_that_read_the_memory_is_found_behind_newer_held_dreams() {
+    let state = crate::server::tests::test_state();
+    let _t = agent_with_memory(&state, "a-many");
+    let read_at = i64::MAX / 2;
+    passed(&state, "p-read", "a-many", trigger::PERSON, 1, read_at);
+    for i in 0..60 {
+        let id = format!("p-held-{i}");
+        state.id_store.dream_insert(&Dream::queued(&id, memory_kind::PERSONAL, "a-many", trigger::NIGHTLY, read_at + 10 + i)).unwrap();
+        assert!(state.id_store.dream_move(&id, dstate::QUEUED, dstate::HELD, "x", "", read_at + 10 + i).unwrap());
+    }
+    assert!(!memory_changed(&state, "a-many").unwrap(), "sixty newer held dreams do not hide the pass that read the memory");
+}
+
+#[tokio::test]
+async fn a_note_written_while_the_pass_ran_is_a_change_the_pass_did_not_read() {
+    let state = crate::server::tests::test_state();
+    let _t = agent_with_memory(&state, "a-during");
+    // The pass started long before the note was written and ended long after it: it read the memory as it began.
+    passed_between(&state, "p-long", "a-during", trigger::PERSON, 1, 2, i64::MAX / 2);
+    assert!(memory_changed(&state, "a-during").unwrap());
+}
+
+#[tokio::test]
+async fn a_note_file_taken_away_since_the_last_pass_is_a_change_unless_a_pass_took_it() {
+    let state = crate::server::tests::test_state();
+    let (_a, _b) = (agent_with_memory(&state, "a-gone"), agent_with_memory(&state, "a-ours"));
+    for (agent, pass) in [("a-gone", "p-gone"), ("a-ours", "p-ours")] {
+        passed(&state, pass, agent, trigger::PERSON, 1, i64::MAX / 2);
+        read_notes(&state, pass, &["tests.md"]);
+    }
+    assert!(!memory_changed(&state, "a-gone").unwrap(), "the note is still there");
+
+    for agent in ["a-gone", "a-ours"] {
+        let dir = SelfOwner::Uid(agent).dir_for_write(&state.mstore).unwrap();
+        assert!(dir.join("tests.md").is_file(), "the memory write put the note on disk");
+        std::fs::remove_file(dir.join("tests.md")).unwrap();
+    }
+    assert!(memory_changed(&state, "a-gone").unwrap(), "a note taken away out of band leaves no version but is a change");
+
+    // The pass removed it itself, and the removal was applied: its own output is no change.
+    let op = crate::backend::storage::dreams::DreamOp {
+        id: "p-ours-op0".into(),
+        dream_id: "p-ours".into(),
+        seq: 0,
+        op: crate::backend::storage::dreams::op::REMOVE.into(),
+        filename: "tests.md".into(),
+        merged_from: String::new(),
+        base_hash: String::new(),
+        base_text: String::new(),
+        new_text: String::new(),
+        reason: String::new(),
+        evidence: "[]".into(),
+        flags: "[]".into(),
+        applied_version_id: "removed".into(),
+        merged_bases: "[]".into(),
+    };
+    state.id_store.dream_ops_insert("p-ours", &[op]).unwrap();
+    assert!(!memory_changed(&state, "a-ours").unwrap(), "a note a pass removed is not taken away by someone else");
 }
 
 #[tokio::test]
@@ -131,6 +278,24 @@ async fn a_compaction_queues_nothing_while_dreams_are_off() {
     let _t = agent_with_memory(&state, "a-compact");
     on_compaction(&state, "a-compact", NOW);
     assert_eq!(open_dreams(&state, "a-compact"), 0, "Dreams are off until the person turns them on");
+}
+
+#[tokio::test]
+async fn a_compaction_queues_no_pass_while_one_waits_for_the_person() {
+    let state = crate::server::tests::test_state();
+    state.config_watcher.update_settings(serde_json::from_value(serde_json::json!({ "dreams:enabled": true })).unwrap());
+    let _t = agent_with_memory(&state, "a-compact");
+    // The pass ended long before the note was written, so the memory has changed since.
+    state.id_store.dream_insert(&Dream::queued("d-ready", memory_kind::PERSONAL, "a-compact", trigger::NIGHTLY, 1)).unwrap();
+    assert!(state.id_store.dream_move("d-ready", dstate::QUEUED, dstate::RUNNING, "", "", 1).unwrap());
+    assert!(state.id_store.dream_move("d-ready", dstate::RUNNING, dstate::READY, "", "", 2).unwrap());
+    assert!(memory_changed(&state, "a-compact").unwrap());
+    on_compaction(&state, "a-compact", NOW);
+    assert_eq!(open_dreams(&state, "a-compact"), 1, "the waiting pass is the person's to decide first");
+
+    assert!(state.id_store.dream_move("d-ready", dstate::READY, dstate::REJECTED, "", trigger::PERSON, 3).unwrap());
+    on_compaction(&state, "a-compact", NOW);
+    assert_eq!(open_dreams(&state, "a-compact"), 2, "once it is decided a compaction queues the next");
 }
 
 
