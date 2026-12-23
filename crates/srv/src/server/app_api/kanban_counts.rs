@@ -172,7 +172,8 @@ pub(super) fn gate_counts(tasks: &[BoardTask]) -> Vec<(&'static str, i64)> {
         }
     };
     for t in tasks {
-        if t.item.state == work_state::REVIEW && is_research_kind(&t.item.kind) {
+        let for_a_check = t.card.done.as_ref().is_some_and(|d| d.waiting);
+        if t.item.state == work_state::REVIEW && is_research_kind(&t.item.kind) && !for_a_check {
             bump(&mut out, "spec-approval");
         }
         for gate in ["checks", "review", "merge-queue"] {

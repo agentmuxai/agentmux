@@ -212,6 +212,7 @@ pub async fn run_reminder_loop() {
                 let _ = identity.work_prs_prune();
                 let _ = identity.work_card_prs_prune();
                 let _ = identity.factory_gates_prune();
+                let _ = identity.work_done_prune();
                 prune_media(&identity, now);
                 identity.work_events_prune(now)
             })

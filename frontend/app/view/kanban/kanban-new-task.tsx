@@ -11,6 +11,7 @@ import { t } from "@/app/i18n/i18n";
 
 import { agentsByRecentUse } from "./kanban-agent-order";
 import { agentLabel, parseAfter } from "./kanban-columns";
+import { DoneWhenBox, parseDoneWhen } from "./kanban-done";
 import type { KanbanModel } from "./kanban-model";
 import type { KanbanAgent } from "./kanban-types";
 import { tip } from "@/app/element/tip";
@@ -24,6 +25,7 @@ export function KanbanNewTask(props: { model: KanbanModel; agents: KanbanAgent[]
     // A feature starts as a spec, then its build (the stages spec §5.1); untick for a small fix.
     const [specFirst, setSpecFirst] = createSignal(true);
     const [after, setAfter] = createSignal("");
+    const [doneWhen, setDoneWhen] = createSignal("");
     const [busy, setBusy] = createSignal(false);
 
     const submit = async (e?: Event) => {
@@ -39,6 +41,7 @@ export function KanbanNewTask(props: { model: KanbanModel; agents: KanbanAgent[]
             after: parseAfter(after()).length ? parseAfter(after()) : undefined,
             first: specFirst() ? "spec" : undefined,
             board: props.board || undefined,
+            done_when: doneWhen().trim() ? parseDoneWhen(doneWhen()) : undefined,
         });
         setBusy(false);
         if (res) props.onDone();
@@ -62,6 +65,7 @@ export function KanbanNewTask(props: { model: KanbanModel; agents: KanbanAgent[]
                 value={payload()}
                 onInput={(e) => setPayload(e.currentTarget.value)}
             />
+            <DoneWhenBox value={doneWhen()} onInput={setDoneWhen} />
             <div class="kanban-drawer__row">
                 <TextInput
                     density="compact"

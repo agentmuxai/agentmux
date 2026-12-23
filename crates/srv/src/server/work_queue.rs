@@ -100,6 +100,9 @@ pub(super) struct EnqueueRequest {
     /// Which board to file it on, by name or slug; the default board when absent.
     #[serde(default)]
     pub board: Option<String>,
+    /// The "done means" points (SPEC_KANBAN_DONE_MEANS_2026_12_22.md §3).
+    #[serde(default)]
+    pub done_when: Option<Vec<Value>>,
 }
 
 /// Who files a task: a caller on this machine (its token says who it is and what it was asked), or an
@@ -155,6 +158,11 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
 
     let now = now_ms();
     let ui_change = req.ui_change;
+    let done_when = match super::work_done::parse_done_when(req.done_when.as_deref()) {
+        Ok(points) => points.filter(|p| !p.is_empty()),
+        Err(why) => return err(StatusCode::BAD_REQUEST, why),
+    };
+    let by = (item_filer(&req.created_by, &remote), "agent");
     // Who to tell the filer about if the target can't work now: looked up by the UID it was carried with,
     // else by its name, and named in the note as the filer typed it.
     let target = (if target_agent_uid.is_empty() { req.target_agent.clone() } else { target_agent_uid.clone() }, req.target_agent.clone());
@@ -187,15 +195,19 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
                 let _ = state.work_store.work_ui_set(&item.id, ui_change, None, 0, now);
                 publish_changed(&state);
                 let note = super::availability_view::enqueue_note(&state, &target.0, &target.1).await;
-                let body = json!({ "id": item.id, "num": num, "ref": num.map(|n| board.task_ref(n)), "board": board.slug });
+                let mut body = json!({ "id": item.id, "num": num, "ref": num.map(|n| board.task_ref(n)), "board": board.slug });
+                file_points(&state, &item.id, done_when, (&by.0, by.1), &mut body);
                 let body = super::availability_view::with_note(body, note);
                 (StatusCode::OK, Json(super::availability_view::with_note(body, privacy)))
             }
             Err(e) => e,
         };
     };
-    let (status, answer) = file_pair(&state, item, first, &after, &card, (&board, ui_change, now), &target).await;
+    let (status, mut answer) = file_pair(&state, item, first, &after, &card, (&board, ui_change, now), &target).await;
     filer.remember_filed(&answer);
+    if let Some(build) = answer.0["build_id"].as_str().map(str::to_string) {
+        file_points(&state, &build, done_when, (&by.0, by.1), &mut answer.0);
+    }
     (status, Json(super::availability_view::with_note(answer.0, privacy)))
 }
 
@@ -213,6 +225,26 @@ fn unfileable(req: &EnqueueRequest) -> Option<(StatusCode, Json<Value>)> {
         return Some(err(StatusCode::BAD_REQUEST, "specify target_agent or target_group, not both"));
     }
     None
+}
+
+/// Whose name the history of a filing carries.
+fn item_filer(created_by: &str, remote: &Option<String>) -> String {
+    remote.clone().unwrap_or_else(|| created_by.to_string())
+}
+
+/// Put the points on a task just filed, and echo them: an answer without them tells the caller they were not taken.
+fn file_points(
+    state: &AppState,
+    id: &str,
+    points: Option<Vec<(crate::backend::storage::work_done_rules::PointKind, String)>>,
+    by: (&str, &str),
+    body: &mut Value,
+) {
+    let Some(points) = points else { return };
+    match super::work_done::set_points(state, id, &points, by, false) {
+        Ok(lines) => body["done_when"] = json!(lines),
+        Err(e) => tracing::warn!(task = %id, error = %e, "workqueue: a filed task's points were not kept"),
+    }
 }
 
 /// The item a request files, as of `now`.
@@ -352,6 +384,7 @@ fn claimed_body(state: &AppState, item: &WorkItem, num: Option<i64>) -> Value {
             body["repo"] = json!(task.card.repo);
         }
     }
+    super::work_tasks::with_done_when(state.work_store.as_ref(), &item.id, &mut body);
     if item.target_agent.is_empty() && item.target_agent_uid.is_empty() && item.target_group.is_empty() {
         body["unaimed"] = json!(
             "This task was not aimed at you. If it is outside your area, hand it back with Tasks release (id, attempt, \
@@ -759,6 +792,9 @@ pub(super) struct HolderRequest {
     /// given back (never parked as failed) and is not offered to this agent by an unnamed claim again.
     #[serde(default)]
     pub handback: bool,
+    /// complete: how each "done means" point was met. Absent from a caller that knows nothing of points.
+    #[serde(default)]
+    pub done: Option<Vec<crate::backend::storage::work_done::Answer>>,
 }
 
 /// The caller's UID for a holder check (identity M4c-2, spec §6.5.9): the
@@ -837,7 +873,7 @@ pub(super) async fn handle_work_complete(
     // A task that needs review goes to Review instead of done (the agent
     // can't accept its own work); either way the answer names the agent's
     // next waiting task (Kanban §6.5).
-    let done = super::work_tasks::finish(&state, caller.as_deref(), &id, &req.agent_id, req.attempt, &req.result, None).await;
+    let done = super::work_tasks::finish(&state, caller.as_deref(), &id, &req.agent_id, req.attempt, &req.result, None, req.done.clone()).await;
     if done.0.is_success() {
         // The agent's build caches are cleared in the background (SPEC_BUILD_CACHE_CLEANUP_2026_10_26.md).
         crate::backend::build_cache_service::agent_task_done(state.mstore.clone(), state.config_watcher.clone(), req.agent_id.clone());

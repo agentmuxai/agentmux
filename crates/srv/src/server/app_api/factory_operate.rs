@@ -468,6 +468,9 @@ fn perform(store: &Store, task: &BoardTask, route: &Route, who: (&str, &str), gr
             Ok((before, row.state))
         }
         "merged" => {
+            if let Some(why) = crate::server::work_done::unmet_refusal(store, id) {
+                return Err(format!("REFUSED: {why}"));
+            }
             let moved = store.work_accept(id, now).map_err(store_err)?.ok_or("REFUSED: only a task in review can be accepted")?;
             Ok((moved.from, moved.to))
         }

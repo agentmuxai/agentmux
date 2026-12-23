@@ -32,6 +32,7 @@ import {
     waitingOn,
 } from "./kanban-columns";
 import { refOf } from "./kanban-boards";
+import { DonePills } from "./kanban-done";
 import { surfaceOf } from "./kanban-links";
 import { CardMedia } from "./kanban-media";
 import { PrChip, prChip, PrFlowLine, WaitingOnLine } from "./kanban-prs";
@@ -431,6 +432,7 @@ function FactPills({ s }: { s: CardState }) {
                 )}
             </Show>
             <Show when={checklistProgress(t())}>{(p) => <Pill icon="list-check">{p()}</Pill>}</Show>
+            <DonePills task={t()} />
             <Show
                 when={prChip(t().card)}
                 fallback={

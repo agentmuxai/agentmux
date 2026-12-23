@@ -139,6 +139,8 @@ pub mod github_unlinked;
 pub mod google_grants;
 pub mod people;
 pub mod work_deps;
+pub mod work_done;
+pub mod work_done_rules;
 pub mod work_factory;
 pub mod work_factory_gates;
 pub mod work_factory_stages;

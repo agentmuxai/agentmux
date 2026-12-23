@@ -24,6 +24,7 @@ import { DrawerTokens } from "./kanban-tokens";
 import { Linkified } from "@/app/links/linkified";
 import { holdPlace, markPlace } from "@/app/deeplinks/place-mark";
 import { agentStateWords, AgentChip } from "./kanban-card";
+import { AcceptButton, DoneSection } from "./kanban-done";
 import { surfaceOf } from "./kanban-links";
 import { agentLabel, columnOf, isFinishedColumn, isResearchKind, needsReason, ownerLabel, requestedBy } from "./kanban-columns";
 import type { KanbanModel } from "./kanban-model";
@@ -336,6 +337,8 @@ function DrawerAbout(props: { m: DrawerState }): JSX.Element {
                 </div>
             </section>
 
+            <DoneSection task={t()} />
+
             <Show when={t().card.checklist.length > 0}>
                 <section class="kanban-drawer__section">
                     <h4>{tr("kanban.drawer.checklist")}</h4>
@@ -529,16 +532,13 @@ function MoveButtons(props: { m: DrawerState }): JSX.Element {
                 </Button>
             </Show>
             <Show when={t().state === "review"}>
-                <Button
-                    density="compact"
-                    tone="accent"
-                    icon="check"
-                    disabled={m.busy()}
+                <AcceptButton
+                    task={t()}
+                    label={isResearchKind(t().kind) ? tr("kanban.drawer.acceptKind", { kind: t().kind.trim().toLowerCase() }) : tr("kanban.drawer.accept")}
                     title={m.specUnlocks() || undefined}
-                    onClick={() => m.act({ action: "accept" })}
-                >
-                    {isResearchKind(t().kind) ? tr("kanban.drawer.acceptKind", { kind: t().kind.trim().toLowerCase() }) : tr("kanban.drawer.accept")}
-                </Button>
+                    busy={m.busy()}
+                    onAccept={() => m.act({ action: "accept" })}
+                />
                 <Button density="compact" icon="rotate-left" disabled={m.busy()} onClick={() => m.act({ action: "send_back", text: m.text() })}>
                     {tr("kanban.drawer.sendBack")}
                 </Button>

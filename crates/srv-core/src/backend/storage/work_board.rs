@@ -133,6 +133,9 @@ pub struct WorkCard {
     /// What the task's agents used, counted by srv (`work_spend.rs`); absent from an older srv.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<super::work_spend::CardTokens>,
+    /// Its "done means" points and where they stand (`work_done.rs`); absent for a card without any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<super::work_done::CardDone>,
 }
 
 /// A task as the board shows it: the queue row and its card.
@@ -226,6 +229,7 @@ fn row_to_card(row: &Row) -> rusqlite::Result<WorkCard> {
         doc: String::new(),
         media: Default::default(),
         tokens: None,
+        done: None,
     })
 }
 
@@ -368,6 +372,7 @@ impl Store {
         attach_after(&conn, &mut one)?;
         super::work_prs::attach_prs(&conn, &mut one)?;
         super::work_card_prs::attach_card_prs(&conn, &mut one)?;
+        super::work_done::attach_done(&conn, &mut one)?;
         super::work_media::attach_media(&conn, &mut one)?;
         super::work_spend::attach_tokens(&conn, &mut one)?;
         let [t] = one;
@@ -421,6 +426,7 @@ impl Store {
         attach_after(&conn, &mut out)?;
         super::work_prs::attach_prs(&conn, &mut out)?;
         super::work_card_prs::attach_card_prs(&conn, &mut out)?;
+        super::work_done::attach_done(&conn, &mut out)?;
         super::work_media::attach_media(&conn, &mut out)?;
         super::work_spend::attach_tokens(&conn, &mut out)?;
         Ok(out)
@@ -480,6 +486,7 @@ impl Store {
         attach_after(&conn, &mut out)?;
         super::work_prs::attach_prs(&conn, &mut out)?;
         super::work_card_prs::attach_card_prs(&conn, &mut out)?;
+        super::work_done::attach_done(&conn, &mut out)?;
         super::work_media::attach_media(&conn, &mut out)?;
         super::work_spend::attach_tokens(&conn, &mut out)?;
         let q: i64 = conn.query_row("SELECT COALESCE(MAX(updated_at), 0) FROM db_work_queue", [], |r| r.get(0))?;
@@ -547,6 +554,7 @@ impl Store {
         attach_after(&conn, &mut out)?;
         super::work_prs::attach_prs(&conn, &mut out)?;
         super::work_card_prs::attach_card_prs(&conn, &mut out)?;
+        super::work_done::attach_done(&conn, &mut out)?;
         super::work_media::attach_media(&conn, &mut out)?;
         super::work_spend::attach_tokens(&conn, &mut out)?;
         Ok((out, more))
@@ -1243,6 +1251,22 @@ impl Store {
             work_state::OPEN,
             "target_agent = claimed_by, target_agent_uid = claimed_by_uid, claimed_by = '', claimed_by_uid = '', \
              claim_expires = NULL, max_attempts = MAX(max_attempts, attempts + 1)",
+            &[],
+            now_ms,
+        )?;
+        self.factory_gates_undone_by_send_back(work_id, moved.is_some(), now_ms);
+        Ok(moved)
+    }
+
+    /// A task sent back too often on one point: on hold, for the agent that had it, its marks undone.
+    pub fn work_done_hold(&self, work_id: &str, now_ms: i64) -> Result<Option<Moved>, StoreError> {
+        let moved = self.work_move(
+            work_id,
+            &[work_state::REVIEW, work_state::CLAIMED, work_state::BLOCKED],
+            work_state::HELD,
+            "target_agent = CASE WHEN claimed_by = '' THEN target_agent ELSE claimed_by END, \
+             target_agent_uid = CASE WHEN claimed_by_uid = '' THEN target_agent_uid ELSE claimed_by_uid END, \
+             claimed_by = '', claimed_by_uid = '', claim_expires = NULL, max_attempts = MAX(max_attempts, attempts + 1)",
             &[],
             now_ms,
         )?;

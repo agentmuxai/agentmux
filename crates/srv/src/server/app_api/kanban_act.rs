@@ -101,6 +101,13 @@ impl Act<'_> {
         // First: a refused list changes nothing.
         let payload = req.payload.as_deref().map(crate::server::work_tasks::payload_text).transpose()?;
         let after = req.after.as_ref().map(|given| resolve_after(state, given)).transpose()?;
+        let done_when = crate::server::work_done::parse_done_when(req.done_when.as_deref())?;
+        if let Some(points) = &done_when {
+            // The holder may edit its own task's points, and the card says it did.
+            let holds = !actor.is_operator
+                && (t.item.claimed_by.eq_ignore_ascii_case(&actor.name) || (!actor.uid.is_empty() && t.item.claimed_by_uid == actor.uid));
+            crate::server::work_done::set_points(state, id, points, (&actor.name, actor.kind()), holds)?;
+        }
         if let Some(after) = &after {
             if let Some(why) = store.work_deps_set(id, after).map_err(|e| e.to_string())? {
                 return Err(why);

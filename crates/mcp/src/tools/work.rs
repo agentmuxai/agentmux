@@ -91,6 +91,7 @@ async fn run_work_enqueue(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
         "first": arguments.get("first").and_then(|v| v.as_str()),
         "ui_change": arguments.get("ui_change").and_then(|v| v.as_bool()),
         "board": arguments.get("board").and_then(|v| v.as_str()),
+        "done_when": arguments.get("done_when").filter(|a| a.is_array()),
     });
     let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&body).send().await
         .map_err(|e| anyhow::anyhow!("work enqueue request failed: {e}"))?;
@@ -104,6 +105,7 @@ async fn run_work_enqueue(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
     let name = task_name(&v, &id);
     // srv adds a note when the target can't work now (limited or signed out): the task still waits.
     let wait = v.get("note").and_then(|n| n.as_str()).map(|n| format!(" Note: {n}")).unwrap_or_default();
+    let wait = format!("{wait}{}", points_not_taken(arguments, &v));
     if let Some(build) = v.get("build_num").and_then(|n| n.as_i64()) {
         let whose = if for_me { "your backlog" } else { "the queue" };
         let build = v.get("build_ref").and_then(|r| r.as_str()).map(str::to_string).unwrap_or_else(|| format!("#{build}"));
@@ -273,11 +275,12 @@ fn claimed_text(v: &Value, item: &Value, id: &str, attempt: i64, clone: &str) ->
         None => v.get("num").and_then(|n| n.as_i64()).map(|n| n.to_string()).unwrap_or_else(|| id.to_string()),
     };
     let after = starts_after_text(v.get("after"));
+    let points = done_when_text(v);
     let clone = if clone.is_empty() { String::new() } else { format!("{clone}\n\n") };
     format!(
         "Claimed {name} (attempt {attempt}): pass id={short} and attempt={attempt} to \
          Tasks update, ask, submit, complete and release for this task.\n\n\
-         {clone}Title: {title}\n\n{payload}{after}{handback}"
+         {clone}Title: {title}\n\n{payload}{points}{after}{handback}"
     )
 }
 
@@ -325,6 +328,7 @@ async fn run_work_update(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "media": media,
         "ui_change": arguments.get("ui_change").and_then(|v| v.as_bool()),
         "no_media_reason": str_arg("no_media_reason"),
+        "done": (segment == "submit").then(|| done_answers(arguments)),
     });
     let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&body).send().await
         .map_err(|e| anyhow::anyhow!("work {segment} request failed: {e}"))?;
@@ -402,6 +406,7 @@ async fn run_work_heartbeat(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> 
         "result": result_text,
         "lease_ms": arguments.get("lease_ms").and_then(|v| v.as_i64()).filter(|&n| n > 0),
         "handback": segment == "release" && arguments.get("handback").and_then(|v| v.as_bool()).unwrap_or(false),
+        "done": (segment == "complete").then(|| done_answers(arguments)),
     });
     let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&body).send().await
         .map_err(|e| anyhow::anyhow!("work {segment} request failed: {e}"))?;
@@ -529,6 +534,7 @@ const MOVE_FIELDS: &[(&str, &[&str])] = &[
     ("repo", &["edit"]),
     ("review", &["edit"]),
     ("after", &["edit"]),
+    ("done_when", &["edit"]),
     ("target_agent", &["move", "start", "reassign"]),
     ("hold", &["move"]),
     ("rank", &["move"]),
@@ -586,7 +592,7 @@ async fn run_work_edit(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Resul
     };
     let text = arguments.get("text").or_else(|| arguments.get("reason")).and_then(|v| v.as_str()).unwrap_or("");
     let mut body = serde_json::json!({ "agent_id": self_id, "action": action, "id": id, "text": text });
-    for key in ["title", "payload", "kind", "priority", "repo", "review", "after", "hold", "rank", "confirm", "followers", "board", "drop_deps"] {
+    for key in ["title", "payload", "kind", "priority", "repo", "review", "after", "hold", "rank", "confirm", "followers", "board", "drop_deps", "done_when"] {
         if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
             body[key] = v.clone();
         }
@@ -827,6 +833,7 @@ fn task_text(v: &Value, id: &str, now_ms: i64) -> String {
     if !result.is_empty() {
         out.push_str(&format!("\nResult recorded on it: {result}\n"));
     }
+    out.push_str(&points_text(card.get("done")));
     out.push_str(&starts_after_text(card.get("after")));
     if let Some(events) = v.get("history").and_then(|h| h.as_array()).filter(|h| !h.is_empty()) {
         out.push_str(&format!("\n\nHistory (last {}):\n", events.len()));
@@ -1199,7 +1206,9 @@ fn hold_text(id: &str, segment: &str, v: &Value) -> String {
 /// agent goes on through its backlog).
 fn finished_text(id: &str, v: &Value) -> String {
     let state = v.get("state").and_then(|s| s.as_str()).unwrap_or("done");
-    let mut out = if state == "review" {
+    let mut out = if v.get("waiting_for_check").and_then(Value::as_bool) == Some(true) {
+        format!("Handed in task {id}: it waits in Review for its check to turn true. Nothing for you or the operator to do.")
+    } else if state == "review" {
         format!("Handed in task {id}: it waits for the operator's review in the Kanban.")
     } else {
         format!("Completed task {id}.")
@@ -1225,6 +1234,55 @@ fn finished_text(id: &str, v: &Value) -> String {
             ));
         }
         None => out.push_str(" Your backlog is empty."),
+    }
+    out
+}
+
+/// What a hand-in says about the "done means" points: always sent, empty when there is nothing, so srv can tell this tool
+/// from one that knows nothing of points.
+fn done_answers(arguments: &Value) -> Value {
+    arguments.get("done").filter(|d| d.is_array()).cloned().unwrap_or_else(|| Value::Array(Vec::new()))
+}
+
+/// An AgentMux that doesn't know "done means" takes the task and drops the points: say so.
+fn points_not_taken(arguments: &Value, reply: &Value) -> &'static str {
+    let asked = arguments.get("done_when").and_then(Value::as_array).is_some_and(|p| !p.is_empty());
+    if asked && reply.get("done_when").is_none() {
+        " The \"done means\" points were NOT taken (that AgentMux doesn't know them): put them in the payload."
+    } else {
+        ""
+    }
+}
+
+/// The numbered points of a claimed task, with how to hand them in.
+fn done_when_text(v: &Value) -> String {
+    let lines: Vec<&str> = v.get("done_when").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("\n\nDone means (hand it in with done: [{{point, evidence}}], by number):\n  {}", lines.join("\n  "))
+}
+
+/// A card's points and where they stand, for `get`.
+fn points_text(done: Option<&Value>) -> String {
+    let Some(points) = done.and_then(|d| d.get("points")).and_then(Value::as_array).filter(|p| !p.is_empty()) else { return String::new() };
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut out = "\n\nDone means:".to_string();
+    for (i, p) in points.iter().enumerate() {
+        let standing = s(p, "standing");
+        let mark = if standing == "met" { "x" } else { " " };
+        out.push_str(&format!("\n  [{mark}] {}. {}", i + 1, s(p, "text")));
+        if standing == "failed" || standing == "waiting" {
+            out.push_str(&format!(" ({standing})"));
+        }
+        let evidence = s(p, "evidence");
+        if !evidence.is_empty() {
+            out.push_str(&format!(" - {} says: {evidence}", s(p, "by")));
+        }
+    }
+    let sent_back = done.map(|d| s(d, "sent_back")).unwrap_or_default();
+    if !sent_back.is_empty() {
+        out.push_str(&format!("\n  Sent back: {sent_back}"));
     }
     out
 }

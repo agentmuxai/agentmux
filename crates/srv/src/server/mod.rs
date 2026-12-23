@@ -188,6 +188,7 @@ pub(crate) mod jobs_remote_stop;
 pub(crate) mod quit_question;
 pub(crate) mod work_queue;
 pub(crate) mod work_boards;
+pub(crate) mod work_done;
 mod work_media;
 pub(crate) mod work_tasks;
 // The Kanban's remote operations (tasks.enqueue, tasks.list), served through remote_ops.

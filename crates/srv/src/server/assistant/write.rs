@@ -153,7 +153,7 @@ pub(super) async fn complete(state: &AppState, entry: &Entry, id: &str, args: &s
     // The same finish as the agents' own `complete`: to Review when the task needs review, else done. The answer is
     // cut down to the state: what `finish` adds (the agent's next task) is not the assistant's to see.
     let result = labelled(entry, &result);
-    let (status, axum::response::Json(body)) = finish(state, None, &work_id, &entry.holder(), item.attempts, &result, None).await;
+    let (status, axum::response::Json(body)) = finish(state, None, &work_id, &entry.holder(), item.attempts, &result, None, None).await;
     if status.is_success() {
         let to = body.get("state").and_then(Value::as_str).unwrap_or("done");
         Answer::ok(format!("handed in; the task is now {to}"))
