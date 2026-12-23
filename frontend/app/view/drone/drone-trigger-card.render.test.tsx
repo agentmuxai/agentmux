@@ -226,6 +226,19 @@ describe("the When-to-run card", () => {
         expect(tileNamed(container, "Nightly").textContent).toContain("Resume");
     });
 
+    it("says why srv refused a Resume", async () => {
+        jobsAct.mockRejectedValue(new Error("the drone's Agent step names no agent it may run as"));
+        const { container } = mount([trigger({ id: "a", name: "Nightly", enabled: false })]);
+        (model as any).setDraftStore("id", "drone-1");
+        const resume = [...tileNamed(container, "Nightly").querySelectorAll("button")].find((b) => b.textContent?.trim() === "Resume")!;
+        fireEvent.click(resume);
+        await waitFor(() =>
+            expect(container.querySelector(".drone-trigger-note-error")?.textContent).toBe(
+                "That didn't happen: the drone's Agent step names no agent it may run as"
+            )
+        );
+    });
+
     it("deletes a trigger from the draft", async () => {
         const { container } = mount([trigger({ id: "a", name: "Nightly" })]);
         const del = [...tileNamed(container, "Nightly").querySelectorAll("button")].find((b) => b.textContent?.trim() === "Delete")!;

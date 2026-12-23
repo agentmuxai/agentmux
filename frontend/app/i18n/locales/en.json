@@ -6007,6 +6007,7 @@
     "drone.when.paused": "Paused",
     "drone.when.none": "Nothing starts this drone on its own yet. Add a trigger, or press Run.",
     "drone.when.actFailed": "That didn't happen. Try again.",
+    "drone.when.actRefused": "That didn't happen: {{reason}}",
     "drone.when.kindCron": "On a schedule",
     "drone.when.kindEvery": "Every",
     "drone.when.kindOnce": "Once",

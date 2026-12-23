@@ -84,8 +84,10 @@ export const WhenToRunCard = (p: { model: DroneViewModel }): JSX.Element => {
         try {
             const result = await m.actOnTrigger(trigger.id, action);
             if (!result.ok) setActError(result.error || t("drone.when.actFailed"));
-        } catch {
-            setActError(t("drone.when.actFailed"));
+        } catch (e) {
+            // srv refuses with a sentence that says why (jobs.act answers it as the error).
+            const reason = e instanceof Error ? e.message : "";
+            setActError(reason ? t("drone.when.actRefused", { reason }) : t("drone.when.actFailed"));
         } finally {
             setBusyId("");
         }
