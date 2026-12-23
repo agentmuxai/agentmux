@@ -1111,11 +1111,11 @@ export class EditorViewModel {
         dispatch(this.blockId, { type: "MarkDirty", tabId, source: "system" });
     }
 
-    /** Promote the active scratch tab to a real path (Save As). Answers why it
-     *  failed, or null; `report: false` when the caller shows that itself (the
-     *  tab's name box) rather than the pane's error line. */
-    saveFileAs(destPath: string, report = true): Promise<string | null> {
-        return saveScratchAs(this._saveHost(), destPath, report);
+    /** Promote the Untitled tab `tabId` (default: the one in front) to a real path
+     *  (Save As). Answers why it failed, or null; `report: false` when the caller
+     *  shows that itself (the tab's name box) rather than the pane's error line. */
+    saveFileAs(destPath: string, report = true, tabId?: string): Promise<string | null> {
+        return saveScratchAs(this._saveHost(), destPath, report, tabId);
     }
 
     // ── File tree mutations ─────────────────────────────────────────────

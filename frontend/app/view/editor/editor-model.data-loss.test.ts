@@ -141,6 +141,28 @@ describe("a save that was in flight while the person typed", () => {
         expect(tabOf(model).dirty).toBe(false);
     });
 
+    it("saves the Untitled tab it was asked about, not the one that came to the front meanwhile", async () => {
+        const model = modelOf();
+        h.files.set("/tmp/scratch-1.md", "");
+        await model.openScratch(false);
+        model.onContentChange("a note");
+        const untitled = model.activeIdAtom()!;
+        await model.openFile("/home/u/a.txt");
+        await flush();
+        expect(await model.saveFileAs("/home/u/kept.txt", true, untitled)).toBeNull();
+        await flush();
+        expect(h.files.get("/home/u/kept.txt")).toBe("a note");
+        expect(snapshot(model.blockId)!.tabs.find((tab) => tab.id === untitled)!.filePath).toContain("kept.txt");
+    });
+
+    it("answers with the reason when the tab asked about is no longer an Untitled one", async () => {
+        const model = modelOf();
+        await model.openFile("/home/u/a.txt");
+        await flush();
+        expect(await model.saveFileAs("/home/u/kept.txt", true, "closed-meanwhile")).not.toBeNull();
+        expect(h.files.has("/home/u/kept.txt")).toBe(false);
+    });
+
     it("keeps the newer text of an untitled tab through Save As", async () => {
         const model = modelOf();
         h.files.set("/tmp/scratch-1.md", "");

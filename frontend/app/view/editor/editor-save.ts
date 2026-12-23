@@ -71,10 +71,13 @@ export async function saveTab(host: SaveHost, opts?: { overwrite?: boolean }): P
     }
 }
 
-/** Promote the active scratch tab to a real path. Answers why it failed, or null. */
-export async function saveScratchAs(host: SaveHost, destPath: string, report: boolean): Promise<string | null> {
-    const tab = host.activeTab();
-    if (!tab?.isScratch || !tab.scratchId) return null;
+/**
+ * Promote the Untitled tab `tabId` (default: the one in front) to a real path. Answers why it failed, or null. A tab
+ * asked about by id that isn't an Untitled one any more is a failure: its name box would else close as if saved.
+ */
+export async function saveScratchAs(host: SaveHost, destPath: string, report: boolean, tabId?: string): Promise<string | null> {
+    const tab = tabId ? snapshot(host.blockId)?.tabs.find((open) => open.id === tabId) : host.activeTab();
+    if (!tab?.isScratch || !tab.scratchId) return tabId ? t("editorModel.notUntitled") : null;
     try {
         // Flush the live in-memory buffer to the scratch file on disk first.
         // MoveScratchFileCommand copies from disk, so without this step any

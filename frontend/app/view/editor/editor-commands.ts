@@ -42,7 +42,7 @@ export function createSaveAs(model: EditorViewModel) {
         await trackSave(
             model,
             tabId,
-            model.saveFileAs(path).then((problem) => {
+            model.saveFileAs(path, true, tabId ?? undefined).then((problem) => {
                 // The next Untitled document named in its tab goes to the same folder.
                 const saved = model.tabsAtom().find((t) => t.id === tabId);
                 if (problem === null && saved && !saved.isScratch) noteSavedTo(saved.filePath);

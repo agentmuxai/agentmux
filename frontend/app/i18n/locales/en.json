@@ -3990,6 +3990,7 @@
     "editorModel.saveNotLoaded": "The file hasn't loaded, so there is nothing to save.",
     "editorModel.saveTooLarge": "This file is too large to save here. Your changes are still in this tab.",
     "editorModel.saveAsFailed": "Save As failed: {{message}}",
+    "editorModel.notUntitled": "That tab is no longer an Untitled document",
     "editorModel.actionFailed": "{{action}} failed",
     "editorModel.renameFailed": "Rename failed",
     "editorModel.deleteFailed": "Delete failed",

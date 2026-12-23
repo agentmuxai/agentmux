@@ -272,7 +272,7 @@ async function trackSaveResult(model: EditorViewModel, tabId: string, path: stri
     await trackSave(
         model,
         tabId,
-        model.saveFileAs(path, false).then((p) => {
+        model.saveFileAs(path, false, tabId).then((p) => {
             problem = p;
         })
     );
