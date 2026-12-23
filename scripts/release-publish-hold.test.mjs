@@ -80,7 +80,10 @@ describe("release-core.yml: a held release is not published", () => {
         const after = [...jobs].filter(([, block]) => /^    needs: .*\bpublish\b/m.test(block));
         expect(after.length).toBeGreaterThan(5);
         for (const [name, block] of after) {
-            expect(block.match(/^    if: (.*)$/m)?.[1], `${name} requires publish`).toContain("needs.publish.result == 'success'");
+            const condition = block.match(/^    if: (.*)$/m)?.[1] ?? "";
+            expect(condition, `${name} requires publish`).toContain("needs.publish.result == 'success'");
+            // ms-store alone has a second way in, for a Store-listing-only run; that run skips the gate, so publish with it.
+            if (name !== "ms-store") expect(condition, `${name} has no other way in`).not.toContain("||");
         }
     });
 });
