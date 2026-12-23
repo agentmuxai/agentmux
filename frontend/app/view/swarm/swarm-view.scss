@@ -1005,6 +1005,7 @@
     &--working { color: var(--error-text-color); }
     &--question { color: var(--accent-color); }
     &--idle { color: var(--success-text-color); }
+    &--stopped { color: var(--secondary-text-color); }
 }
 
 // An agent that can't start a turn: out of quota until a reset, or signed out. It takes the

@@ -199,12 +199,19 @@ export function BroadcastDock(props: { model: SwarmViewModel; agents: Pick<Swarm
             stopProgress();
         }
         // Every delivery failed: the text stays, the result panel under the box says why per agent.
-        if (result.succeeded.length === 0 && (result.held ?? []).length === 0) {
+        const held = (result.held ?? []).length;
+        if (result.succeeded.length === 0 && held === 0) {
             if (state.draft() === "") state.setDraft(text);
             setNote({ kind: "failed", text: t("swarm.broadcast.failed", { who: agentsOf(count) }) });
             return;
         }
-        setNote({ kind: "sent", text: t("swarm.broadcast.sent", { who: agentsOf(result.succeeded.length) }) });
+        setNote({
+            kind: "sent",
+            text:
+                result.succeeded.length === 0
+                    ? t("swarm.broadcast.onlyKept", { who: agentsOf(held) })
+                    : t("swarm.broadcast.sent", { who: agentsOf(result.succeeded.length) }),
+        });
     };
 
     const placeholder = () =>

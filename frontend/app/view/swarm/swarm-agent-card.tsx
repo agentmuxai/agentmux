@@ -13,6 +13,7 @@ import { HeldTaskChip } from "@/app/view/kanban/kanban-held";
 import { formatCompactNumber } from "@/util/format-count";
 import { awaitsBrowserAnswer, formatLineAge, isAwaitingUser, isMutedLine, lineAt, swarmLineTooltip, type SwarmLine } from "@/app/store/swarm-line";
 import type { AgentUnavailable } from "@/app/store/agent-unavailable";
+import { DESIRED_META_KEY } from "@/app/view/agent/unavailable/agent-unavailable";
 import { projectUnavailable } from "@/app/view/agent/unavailable/unavailable-projection";
 import type { AgentDisplayStatus } from "./swarm-display-status";
 import { Highlight } from "./swarm-filter-bar";
@@ -108,6 +109,7 @@ function AgentCardState(props: {
                     status={props.displayStatus}
                     awaitingUser={isAwaitingUser(props.meta, props.agentStatus)}
                     browserRequest={awaitsBrowserAnswer(props.meta, props.agentStatus)}
+                    stopped={props.meta?.[DESIRED_META_KEY] === "stopped"}
                     blockId={props.blockId}
                     rows={props.longRunningRows}
                 />
