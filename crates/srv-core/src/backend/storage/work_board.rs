@@ -381,7 +381,8 @@ impl Store {
         self.work_board_list_in(None, finished_since_ms, limit, now_ms)
     }
 
-    /// [`Self::work_board_list`] for one board (by id), or every board when `None`.
+    /// [`Self::work_board_list`] for one board (by id), or every board when `None`. `limit` bounds the finished
+    /// tasks only: an unfinished one never drops off behind newer ones.
     pub fn work_board_list_in(
         &self,
         board_id: Option<&str>,
@@ -400,10 +401,13 @@ impl Store {
         }
         let sql = format!(
             "SELECT {q}, {CARD_COLS} FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
-              WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
-                AND (?3 = '' OR c.board_id = ?3)
-              ORDER BY q.updated_at DESC
-              LIMIT ?2",
+              WHERE (?3 = '' OR c.board_id = ?3)
+                AND (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.id IN (
+                    SELECT f.id FROM db_work_queue f JOIN db_work_cards fc ON fc.work_id = f.id
+                     WHERE f.state IN ('{done}', '{cancelled}', '{failed}') AND f.updated_at >= ?1
+                       AND (?3 = '' OR fc.board_id = ?3)
+                     ORDER BY f.updated_at DESC LIMIT ?2))
+              ORDER BY q.updated_at DESC",
             q = q_cols(),
             done = work_state::DONE,
             cancelled = work_state::CANCELLED,
@@ -557,12 +561,13 @@ impl Store {
     pub fn work_board_count_in(&self, board_id: Option<&str>, finished_since_ms: i64, limit: usize) -> Result<i64, StoreError> {
         let conn = self.conn().lock().unwrap();
         let sql = format!(
-            "SELECT COUNT(*) FROM (
-                SELECT 1 FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
-                 WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
-                   AND (?3 = '' OR c.board_id = ?3)
-                 LIMIT ?2
-             )",
+            "SELECT (SELECT COUNT(*) FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
+                      WHERE q.state NOT IN ('{done}', '{cancelled}', '{failed}') AND (?3 = '' OR c.board_id = ?3))
+                  + (SELECT COUNT(*) FROM (
+                      SELECT 1 FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
+                       WHERE q.state IN ('{done}', '{cancelled}', '{failed}') AND q.updated_at >= ?1
+                         AND (?3 = '' OR c.board_id = ?3)
+                       LIMIT ?2))",
             done = work_state::DONE,
             cancelled = work_state::CANCELLED,
             failed = work_state::FAILED,

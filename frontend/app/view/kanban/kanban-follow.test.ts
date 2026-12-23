@@ -377,6 +377,25 @@ describe("the one follower of the board", () => {
         stop();
     });
 
+    it("does not count unfinished tasks against the server's limit, which is on the finished ones", async () => {
+        const full = {
+            tasks: ["a", "b", "c"].map((id) => ({ id, title: id, state: "open", updated_at: 10, v: "1" })),
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [], agents: [], stamp: 20, now: 200, partial: true, finished_more: null, task_total: 3, task_limit: 2,
+        } as unknown as KanbanBoard;
+        h.list.mockResolvedValueOnce(full).mockResolvedValueOnce(delta).mockResolvedValue(full);
+        const stop = followBoard({ onBoard: () => {} });
+        await settle();
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+        change();
+        await vi.advanceTimersByTimeAsync(BURST_MS + MIN_GAP_MS);
+        await settle();
+        expect(h.list).toHaveBeenCalledTimes(2);
+        stop();
+    });
+
     it("does not treat paged-in older finished tasks as a deletion on the next delta", async () => {
         const now = 1_000_000_000_000;
         const full = {
@@ -403,12 +422,12 @@ describe("the one follower of the board", () => {
         stop();
     });
 
-    it("caps the held live count at the server limit when checking for deletions", async () => {
+    it("caps the held finished count at the server limit when checking for deletions", async () => {
         const first = {
             tasks: [
-                { id: "a", title: "A", state: "open", updated_at: 10, v: "1" },
-                { id: "b", title: "B", state: "open", updated_at: 9, v: "1" },
-                { id: "c", title: "C", state: "open", updated_at: 8, v: "1" },
+                { id: "a", title: "A", state: "done", updated_at: 10, v: "1" },
+                { id: "b", title: "B", state: "done", updated_at: 9, v: "1" },
+                { id: "c", title: "C", state: "done", updated_at: 8, v: "1" },
             ],
             agents: [], stamp: 10, now: 100,
         } as unknown as KanbanBoard;

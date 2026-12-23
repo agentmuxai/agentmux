@@ -262,6 +262,20 @@ fn the_board_shows_unfinished_tasks_and_recently_finished_ones() {
 }
 
 #[test]
+fn the_list_limit_is_on_finished_tasks_and_no_unfinished_one_drops_off() {
+    let (s, _d) = store();
+    s.work_queue_enqueue(&item("waiting", 100)).unwrap();
+    for i in 0..3 {
+        let id = format!("done{i}");
+        s.work_queue_enqueue(&item(&id, 1000)).unwrap();
+        s.work_queue_cancel(&id, "", 9000 + i).unwrap();
+    }
+    let ids: Vec<String> = s.work_board_list(5000, 2, 10_000).unwrap().into_iter().map(|t| t.item.id).collect();
+    assert_eq!(ids, ["done2", "done1", "waiting"]);
+    assert_eq!(s.work_board_count_in(None, 5000, 2).unwrap(), 3);
+}
+
+#[test]
 fn history_of_long_finished_tasks_is_pruned() {
     let (s, _d) = store();
     s.work_queue_enqueue(&item("t", 1000)).unwrap();

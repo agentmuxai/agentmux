@@ -116,8 +116,10 @@ async function read(): Promise<void> {
         // within the 7-day window), so paged-in older finished rows never look like a deletion.
         if (latest && answer.partial && answer.page == null && answer.task_total != null) {
             const cutoff = answer.now - FINISHED_WINDOW_MS;
-            const heldInWindow = board.tasks.filter((t) => !isFinishedState(t.state) || t.updated_at >= cutoff).length;
-            const heldCount = answer.task_limit != null ? Math.min(heldInWindow, answer.task_limit) : heldInWindow;
+            const open = board.tasks.filter((t) => !isFinishedState(t.state)).length;
+            const recent = board.tasks.filter((t) => isFinishedState(t.state) && t.updated_at >= cutoff).length;
+            // The server's limit is on the finished ones: every unfinished task is listed.
+            const heldCount = open + (answer.task_limit != null ? Math.min(recent, answer.task_limit) : recent);
             if (heldCount !== answer.task_total) {
                 answer = await RpcApi.KanbanListCommand(TabRpcClient, { board: "all" });
                 board = answer;
