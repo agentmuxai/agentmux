@@ -30,7 +30,7 @@ describe("captureKey", () => {
         expect(captureKey(press("Dead", "KeyE", { altKey: true }))).toEqual({ key: "alt+e" });
     });
 
-    it("takes a digit or punctuation by its physical key, so other layouts keep working", () => {
+    it("takes a digit by its physical key, so other layouts keep working", () => {
         // AZERTY: the key that types "&" is Digit1.
         expect(captureKey(press("&", "Digit1", { ctrlKey: true }))).toEqual({ key: "ctrl+1" });
         expect(captureKey(press("!", "Digit1", { shiftKey: true, ctrlKey: true }))).toEqual({ key: "ctrl+shift+1" });
@@ -83,5 +83,34 @@ describe("captureKey", () => {
                 expect(matchKey(e, parseKey(c.key, platform))).toBe(true);
             }
         }
+    });
+});
+
+describe("punctuation shortcuts on other keyboard layouts", () => {
+    const ctrl = { ctrlKey: true };
+    const runs = (e: CaptureEvent, spec: string) => matchKey(e, parseKey(spec, "other"));
+
+    it("go by the character typed, wherever the layout puts its key", () => {
+        // German: "-" is on the US "/" place, and "+" on the US "]" place.
+        expect(runs(press("-", "Slash", ctrl), "ctrl+-")).toBe(true);
+        expect(runs(press("-", "Slash", ctrl), "ctrl+/")).toBe(false);
+        expect(runs(press("+", "BracketRight", ctrl), "ctrl+=")).toBe(true);
+        // Swedish: "+" is on the US "-" place.
+        expect(runs(press("+", "Minus", ctrl), "ctrl+=")).toBe(true);
+        expect(runs(press("+", "Minus", ctrl), "ctrl+-")).toBe(false);
+    });
+
+    it("leave a digit, the number pad and a named physical key to their place", () => {
+        // German: Shift+0 types "=".
+        const zero = press("=", "Digit0", { ctrlKey: true, shiftKey: true });
+        expect(runs(zero, "ctrl+shift+0")).toBe(true);
+        expect(runs(zero, "ctrl+shift+=")).toBe(false);
+        expect(runs(press("/", "NumpadDivide", ctrl), "ctrl+/")).toBe(false);
+        expect(runs(press("-", "Slash", ctrl), "ctrl+code:Slash")).toBe(true);
+    });
+
+    it("are recorded as the character they will be matched by", () => {
+        expect(captureKey(press("-", "Slash", ctrl))).toEqual({ key: "ctrl+-" });
+        expect(captureKey(press("+", "BracketRight", ctrl))).toEqual({ key: "ctrl+=" });
     });
 });

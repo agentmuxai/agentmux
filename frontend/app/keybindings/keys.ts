@@ -17,6 +17,8 @@ export interface KeySpec {
     letter?: string;
     /** A physical key, matched by `event.code`. */
     code?: string;
+    /** `code` was written as its punctuation character, so the character typed names the key first. */
+    byChar?: boolean;
     /** A named key (`Enter`, `ArrowUp`, `F6`…), matched by `event.key`. */
     named?: string;
 }
@@ -45,6 +47,18 @@ const PUNCT_CODE: Record<string, string> = {
     "`": "Backquote",
 };
 
+/** The punctuation whose US place other layouts give to another shortcut, and the key each character names. */
+const TYPED_CODE: Record<string, string> = { "-": "Minus", "=": "Equal", "+": "Equal", "/": "Slash", ",": "Comma" };
+
+/**
+ * The key a press stands for: what it types when that is one of `TYPED_CODE`'s characters, wherever the layout put
+ * it; else its physical place. A digit or number-pad key is always its place.
+ */
+export function codeOfPress(e: KeyEventLike): string {
+    if (/^(Digit|Numpad)/.test(e.code)) return e.code;
+    return TYPED_CODE[e.key] ?? e.code;
+}
+
 const CODE_LABEL: Record<string, string> = {
     ...Object.fromEntries(Object.entries(PUNCT_CODE).map(([ch, code]) => [code, ch])),
     NumpadAdd: "Num+",
@@ -65,8 +79,9 @@ const NAMED_LABEL: Record<string, string> = {
 /**
  * Parses `"ctrl+shift+t"`, `"meta+["`, `"mod+f"`, `"shift+F6"`, `"ctrl+code:Digit1"`.
  * `mod` is ⌘ on macOS and Ctrl elsewhere. Letters match the typed character,
- * falling back to the physical key; digits and punctuation match `event.code`,
- * so they work on AZERTY and German layouts. `code:X` names a physical key.
+ * falling back to the physical key; digits match `event.code`, so they work on
+ * AZERTY and German layouts; punctuation goes by `codeOfPress`, so the key that
+ * types it works where a layout moved it. `code:X` names a physical key.
  */
 export function parseKey(spec: string, platform: KeyPlatform): KeySpec {
     const parts = spec.split("+");
@@ -94,6 +109,7 @@ export function parseKey(spec: string, platform: KeyPlatform): KeySpec {
         out.code = `Digit${keyTok}`;
     } else if (PUNCT_CODE[keyTok]) {
         out.code = PUNCT_CODE[keyTok];
+        out.byChar = true;
     } else if (keyTok.length > 1) {
         out.named = keyTok;
     } else {
@@ -107,7 +123,7 @@ export function matchKey(e: KeyEventLike, k: KeySpec): boolean {
         return false;
     }
     if (k.named) return e.key === k.named;
-    if (k.code) return e.code === k.code;
+    if (k.code) return (k.byChar ? codeOfPress(e) : e.code) === k.code;
     if (k.letter) {
         const typed = e.key.length === 1 ? e.key.toLowerCase() : "";
         if (typed === k.letter) return true;
