@@ -23,6 +23,12 @@ export function demoTourProblems(tour) {
     for (const view of tour?.views ?? []) {
         if (!view.opened) problems.push(`view did not open: ${view.label}`);
     }
+    const interactions = tour?.interactions;
+    if (!interactions || (interactions.questionOptions?.length ?? 0) < 3) {
+        problems.push("the tests-agent question did not offer three options");
+    }
+    if (!interactions?.answered) problems.push("the tests-agent question was not answered");
+    if (!interactions?.cardMoved) problems.push("the named Kanban card did not move");
     return problems;
 }
 

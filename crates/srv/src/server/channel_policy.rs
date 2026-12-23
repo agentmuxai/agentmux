@@ -9,7 +9,7 @@
 //!
 //! - the window's credential reaches every method of the service route, and opens `/ws` by ticket;
 //! - the host's registration secret reaches the methods the host calls ([`HOST_METHODS`]);
-//! - the instance key reaches only the methods that prove their caller in their own arguments ([`SELF_PROVING_METHODS`]);
+//! - the instance key reaches only the methods that prove their caller in their own arguments ([`SELF_PROVING_SERVICES`]);
 //! - a method listed nowhere is the window's alone, so a new one cannot be added open to an agent by accident.
 //!
 //! The websocket commands are decided per connection by `dispatch_guard` and `action_access`; this module decides who opens the
@@ -54,16 +54,9 @@ pub(crate) fn socket_admits_instance_key(mode: Mode, carries_host_proof: bool) -
     if mode.dev_open {
         return true;
     }
-    if !mode.headless {
-        return false;
-    }
-    // A headless srv: a registered host's connection carries its proof; with no host and no sign-in nothing could vouch for a
-    // connection, and the key is all there is.
-    if mode.external_host {
-        carries_host_proof
-    } else {
-        !mode.local_sign_in
-    }
+    // Only a headless srv's registered host, whose connection carries its proof. A headless srv with no host and no sign-in of its
+    // own has nothing that could vouch for a connection, so it admits none by the key: a sign-in or a paired host comes first.
+    mode.headless && mode.external_host && carries_host_proof
 }
 
 /// The reason a call of `service.method` is refused to `credential`, or `None` when it is admitted. `credential` is how the request
@@ -73,7 +66,7 @@ pub(crate) fn refuse_service_call(credential: Option<Credential>, mode: Mode, se
     let admitted = match credential {
         None | Some(Credential::Window) => true,
         Some(Credential::Host) => self_proving || HOST_METHODS.iter().any(|(s, m)| *s == service && *m == method),
-        Some(Credential::Instance) => mode.dev_open || self_proving || (mode.headless && !mode.external_host && !mode.local_sign_in),
+        Some(Credential::Instance) => mode.dev_open || self_proving,
         // The launcher's client credential is the websocket's; it reaches no service method.
         Some(Credential::Client) => false,
     };

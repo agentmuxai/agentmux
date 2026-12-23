@@ -15,7 +15,7 @@ CEF_WINDOWS_RUNTIME_TAG="cef-windows-x86_64-160.0.8195.20-r2"
 # checked by verify-runtime-archive.sh when a build downloads it.
 CEF_LINUX_RUNTIME_TAG="cef-linux-x86_64-160.0.8195.20-codecs-r2"
 CEF_LINUX_RUNTIME_SHA256="8291110ffc432c8d6fc2d1aba63cb0b167edb63c22c00edca770ab84ad062b93"
-CEF_MACOS_RUNTIME_TAG="cef-macos-arm64-160.0.8195.20-codecs-r2"
+CEF_MACOS_RUNTIME_TAG="cef-macos-arm64-160.0.8195.45-codecs-r1"
 
 # The SDK kits (CMakeLists.txt, cmake/, include/, libcef_dll/) cef-dll-sys builds the CEF wrapper from when the public
 # CEF download has no build of the fork's CEF line. One release in agentmuxai/cef, one asset per platform, made from the

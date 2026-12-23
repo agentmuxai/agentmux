@@ -1,8 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The two confirmations of window-close.ts: closing a window while an agent
-// in it is working, and removing one from the workspace while one is.
+// The confirmation of window-close.ts: closing a window while an agent in it is
+// working. (Removing one from the workspace asks in the status bar panel's row.)
 
 import { createSignal, type JSX } from "solid-js";
 import { ConfirmModal } from "@/app/element/confirm-modal";
@@ -49,25 +49,5 @@ export function WindowCloseConfirm(
                 {t("windowClose.dontAskAgain")}
             </label>
         </ConfirmModal>
-    );
-}
-
-/** Removing an open window from the workspace: deletes its contents. */
-export function RemoveWindowConfirm(
-    props: ConfirmText & { onConfirm: () => Promise<void> } & ModalCloseProps
-): JSX.Element {
-    return (
-        <ConfirmModal
-            open={true}
-            title={props.title}
-            description={props.description}
-            confirmLabel={t("windowClose.removeWindow")}
-            destructive
-            onConfirm={async () => {
-                props.close();
-                await props.onConfirm();
-            }}
-            onCancel={props.close}
-        />
     );
 }

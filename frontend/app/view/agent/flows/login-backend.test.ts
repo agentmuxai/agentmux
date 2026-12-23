@@ -228,6 +228,17 @@ describe("srv login backend", () => {
     });
 });
 
+describe("srv login: a cancel that names a sign-in", () => {
+    it("leaves the running session alone when it names another one", async () => {
+        const { rpc, backend } = fakeRpc([], "https://auth.example/x");
+        await backend.start({ ...START, loginId: "b" });
+        await backend.cancel({ loginId: "a" });
+        expect(rpc.AuthCancelCommand).not.toHaveBeenCalled();
+        await backend.cancel({ loginId: "b" });
+        expect(rpc.AuthCancelCommand).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe("srv login terminal (L3)", () => {
     it("opens a terminal pane that srv runs the login in, with the account's environment", async () => {
         const { backend } = fakeRpc();
@@ -324,6 +335,25 @@ describe("the desktop host's sign-in terminal", () => {
         await __test.hostBackend.cancel({ closeTerminal: true });
         expect(deleteBlock).toHaveBeenCalledWith("block-1");
         expect(cancelCliLogin).toHaveBeenCalledTimes(2);
+    });
+
+    it("cancels by name: only that sign-in's pane closes, and the host is told which one", async () => {
+        const cancelCliLogin = vi.fn(async () => undefined);
+        window.api = { cancelCliLogin } as any;
+        createBlock.mockReset().mockResolvedValueOnce("block-mine").mockResolvedValueOnce("block-other");
+        deleteBlock.mockClear();
+        layoutNodes.clear();
+        openPanes.clear();
+        openPanes.add("block-mine");
+        openPanes.add("block-other");
+        await __test.hostBackend.openTerminal("/bin/codex", ["login"], {}, "mine");
+        await __test.hostBackend.openTerminal("/bin/codex", ["login"], {}, "other");
+
+        await __test.hostBackend.cancel({ closeTerminal: true, loginId: "mine" });
+
+        expect(deleteBlock.mock.calls).toEqual([["block-mine"]]);
+        expect(cancelCliLogin).toHaveBeenCalledWith("mine");
+        createBlock.mockReset().mockResolvedValue("block-1");
     });
 
     it("asks the host about a login of its own (no pane), as before", async () => {

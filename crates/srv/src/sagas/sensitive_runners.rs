@@ -32,6 +32,10 @@ pub fn register_all() {
     for op in [crate::server::app_api::pin_review::OP_MOVE, crate::server::app_api::pin_review::OP_FORGET] {
         window::register_default_runner(op, Arc::new(|state, request| Box::pin(crate::server::app_api::pin_review::run_after_countdown(state, request))));
     }
+    window::register_default_runner(
+        "vault_route_bind",
+        Arc::new(|state, request| Box::pin(async move { crate::server::vault_place_hold::run_after_countdown(&state, &request.id).await })),
+    );
     window::register_default_runner("widget_install", Arc::new(|state, request| Box::pin(widget_install(state, request))));
     window::register_default_runner(
         "resume_agent_browsing",
@@ -42,6 +46,7 @@ pub fn register_all() {
             })
         }),
     );
+    window::register_default_runner("cloud_gateway_change", Arc::new(|state, request| Box::pin(crate::server::gateway_change::run_after_countdown(state, request))));
     window::register_default_runner("disk_cleanup", Arc::new(|state, request| Box::pin(disk_cleanup(state, request))));
     window::register_default_runner("agent_move_in", Arc::new(|state, request| Box::pin(crate::server::remote_ops::move_consent::run_after_countdown(state, request))));
     window::register_default_runner("drone_fire", Arc::new(|state, request| Box::pin(crate::server::drone_fire::run_after_countdown(state, request))));
@@ -96,12 +101,15 @@ async fn disk_cleanup(state: AppState, request: Request) -> Result<(), String> {
 async fn widget_install(state: AppState, request: Request) -> Result<(), String> {
     let target = crate::server::widget_agent_handlers::take_target(&request.id).ok_or("the package this request was for is no longer known; ask again")?;
     let service = crate::backend::widget::packages::service().ok_or("widget packages aren't available on this AgentMux")?;
-    // The person may have answered meanwhile, in Settings: approved it themselves (nothing left to
-    // do) or turned it off (a later approval must not turn it back on).
-    match service.list().into_iter().find(|p| p.id == target.id).map(|p| p.state) {
-        Some(crate::backend::widget::packages::WidgetState::Disabled) => return Err("the person turned this widget off in the meantime; it stays off".to_string()),
-        Some(crate::backend::widget::packages::WidgetState::Approved) => return Ok(()),
-        _ => {}
+    // The person may have answered meanwhile, in Settings: turned it off (a later approval must not turn it back on)
+    // or approved it themselves (nothing left to do).
+    if service.turned_off(&target.id) {
+        return Err("the person turned this widget off in the meantime; it stays off".to_string());
+    }
+    let approved = crate::backend::widget::packages::WidgetState::Approved;
+    let waits = service.waiting(&target.id).is_some_and(|w| w.hash == target.hash);
+    if !waits && service.list().iter().any(|p| p.id == target.id && p.hash == target.hash && p.state == approved) {
+        return Ok(());
     }
     let svc = service.clone();
     let t = target.clone();
@@ -225,6 +233,38 @@ mod tests {
             crate::server::widget_agent_handlers::InstallTarget { id: done.id.clone(), hash: done.hash.clone(), signer: String::new() },
         );
         widget_install(state, request).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_persons_cancel_ends_the_request_to_install_that_version() {
+        use axum::http::{Request as HttpRequest, StatusCode};
+        use tower::ServiceExt;
+        let state = crate::server::tests::test_state();
+        let pkg = installed(&state, "acme.runner-cancel", "sandboxed", json!([])).await;
+        let target = |hash: &str| crate::server::widget_agent_handlers::InstallTarget { id: pkg.id.clone(), hash: hash.into(), signer: String::new() };
+        let refused = filed(&pkg);
+        crate::server::widget_agent_handlers::remember_target(&refused.id, target(&pkg.hash));
+        let other_version = filed(&pkg);
+        crate::server::widget_agent_handlers::remember_target(&other_version.id, target("another-version"));
+
+        *state.host_ipc.lock().await = Some(crate::server::HostIpc { port: 1, token: "host-ipc-token".into() });
+        let cancel = HttpRequest::builder()
+            .uri("/api/v1/host/widget_approval")
+            .method("POST")
+            .header("X-AuthKey", "test-secret-key")
+            .header("X-Host-Token", "host-ipc-token")
+            .header("Content-Type", "application/json")
+            .body(axum::body::Body::from(json!({ "id": pkg.id, "hash": pkg.hash, "decision": "cancel" }).to_string()))
+            .unwrap();
+        let answered = crate::server::build_router(state.clone()).oneshot(cancel).await.unwrap();
+        assert_eq!(answered.status(), StatusCode::OK);
+
+        let reg = crate::backend::sensitive_requests::registry();
+        assert_eq!(reg.get(&refused.id).unwrap().status, crate::backend::sensitive_requests::Status::Vetoed);
+        assert!(reg.get(&other_version.id).unwrap().status.is_open(), "another version's request is left open");
+        assert!(widget_install(state, refused).await.is_err());
+        let after = crate::backend::widget::packages::service().unwrap().list().into_iter().find(|p| p.id == pkg.id).unwrap();
+        assert_ne!(after.state, crate::backend::widget::packages::WidgetState::Approved);
     }
 
     #[tokio::test]

@@ -18,19 +18,63 @@ use super::managed::{ManagedResource, Owner};
 use super::mcp_origin::{McpBinding, McpOrigin, UNKNOWN};
 use super::store::Store;
 
-/// Words in the name of an `env` or `headers` entry that say its value is a secret.
-const SECRET_WORDS: [&str; 9] = ["token", "key", "secret", "password", "passwd", "auth", "credential", "bearer", "cookie"];
+/// Words that say a value is a secret, wherever they stand in the name of an `env` or `headers` entry.
+const SECRET_WORDS: [&str; 25] = [
+    "token", "tokens", "key", "keys", "secret", "secrets", "password", "passwords", "passwd", "apikey", "pat",
+    "credential", "credentials", "bearer", "cookie", "cookies", "authtoken", "accesstoken", "authorization",
+    // Joined words ending in "key", listed one by one: as an ending, "key" would take `hotkey`.
+    "secretkey", "secretaccesskey", "accesskey", "privatekey", "signingkey", "authkey",
+];
 
-/// A server config's secret `env` and `headers` values (an entry whose name holds a word of [`SECRET_WORDS`]) are never
-/// written into a transcript (`transcript::withhold`). A header
-/// value that starts with a scheme word (`Bearer abc`) is withheld as it is and without the word.
+/// A word that ends in one of these says so too (`GITHUBTOKEN`, `X-Clientsecret`).
+const SECRET_ENDINGS: [&str; 4] = ["token", "secret", "password", "apikey"];
+
+/// As an `env` name's last word, these say the value is something about a secret and not the secret.
+const NOT_THE_SECRET: [&str; 7] = ["url", "email", "path", "file", "name", "id", "layout"];
+
+/// The words of a name, lowercased and without trailing digits: split at `_`, `-` and the like, and where a capital
+/// follows a small letter (`githubToken`).
+fn words(name: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut after_small = false;
+    for c in name.chars() {
+        if !c.is_ascii_alphanumeric() || (after_small && c.is_ascii_uppercase()) {
+            words.push(String::new());
+        }
+        if let (true, Some(word)) = (c.is_ascii_alphanumeric(), words.last_mut()) {
+            word.push(c.to_ascii_lowercase());
+        }
+        after_small = c.is_ascii_lowercase();
+    }
+    let digits = |c: char| c.is_ascii_digit();
+    words.iter().map(|w| w.trim_end_matches(digits).to_string()).filter(|w| !w.is_empty()).collect()
+}
+
+/// Whether an entry of a config's `env` or `headers` is named as a secret: it has one of [`SECRET_WORDS`] as a whole
+/// word (`author` is not `auth`, `keyboard` is not `key`) or a word ending in one of [`SECRET_ENDINGS`]. In `env`,
+/// `auth` counts only at the end (`NPM_AUTH`, `OAUTH`, `AUTH_HEADER`), and a last word of [`NOT_THE_SECRET`] rules
+/// the name out.
+fn names_a_secret(section: &str, name: &str) -> bool {
+    let words = words(name);
+    let secret = |w: &String| SECRET_WORDS.contains(&w.as_str()) || SECRET_ENDINGS.iter().any(|e| w.ends_with(e));
+    if section != "env" {
+        return words.iter().any(|w| secret(w) || w == "auth" || w == "oauth");
+    }
+    let mut from_end = words.iter().rev().map(String::as_str);
+    let last = from_end.next().unwrap_or_default();
+    let ends_in_auth = matches!(last, "auth" | "oauth") || (last == "header" && from_end.next() == Some("auth"));
+    !NOT_THE_SECRET.contains(&last) && (ends_in_auth || words.iter().any(secret))
+}
+
+/// A server config's secret `env` and `headers` values ([`names_a_secret`]) are never written into a transcript
+/// (`transcript::withhold`). A value that starts with a scheme word (`Bearer abc`) is withheld as it is and without the
+/// word.
 pub(crate) fn withhold_secrets_of(config: &str) {
     let Ok(config) = serde_json::from_str::<serde_json::Value>(config) else { return };
     for section in ["env", "headers"] {
         let Some(entries) = config.get(section).and_then(|v| v.as_object()) else { continue };
         for (name, value) in entries {
-            let name = name.to_ascii_lowercase();
-            if !SECRET_WORDS.iter().any(|w| name.contains(w)) {
+            if !names_a_secret(section, name) {
                 continue;
             }
             let Some(value) = value.as_str() else { continue };

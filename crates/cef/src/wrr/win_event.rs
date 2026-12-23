@@ -366,8 +366,8 @@ unsafe fn diag_dump_app_windows(context: &str) {
         let rect = read_window_rect(hwnd);
         tracing::warn!(
             target: "wrr",
-            "[wrr] diag hwnd={:#x} class={} title={:?} visible={} iconic={} rect={:?}",
-            hwnd as u64, class, title, visible, iconic, rect
+            "[wrr] diag hwnd={:#x} class={} title_len={} visible={} iconic={} rect={:?}",
+            hwnd as u64, class, title.chars().count(), visible, iconic, rect
         );
         1
     }
@@ -1056,8 +1056,8 @@ unsafe extern "system" fn win_event_callback(
             // smoke can correlate with launcher-side reception.
             tracing::info!(
                 target: "wrr",
-                "[wrr] EVENT_OBJECT_CREATE app-class hwnd={:#x} class={} title={:?}",
-                raw_hwnd, class, title
+                "[wrr] EVENT_OBJECT_CREATE app-class hwnd={:#x} class={} title_len={}",
+                raw_hwnd, class, title.chars().count()
             );
             // PR — drop back-of-queue label_hint optimization.
             //

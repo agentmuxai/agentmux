@@ -34,8 +34,8 @@ fn cancelled() -> HRESULT {
     HRESULT::from_win32(1223)
 }
 
-pub fn run(mode: Mode, already_elevated_copy: bool) -> i32 {
-    match run_inner(mode, already_elevated_copy) {
+pub fn run(mode: Mode, server_ports: &[u16], already_elevated_copy: bool) -> i32 {
+    match run_inner(mode, server_ports, already_elevated_copy) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("LAN firewall helper: {e}");
@@ -44,12 +44,12 @@ pub fn run(mode: Mode, already_elevated_copy: bool) -> i32 {
     }
 }
 
-fn run_inner(mode: Mode, already_elevated_copy: bool) -> Result<i32, String> {
+fn run_inner(mode: Mode, server_ports: &[u16], already_elevated_copy: bool) -> Result<i32, String> {
     let state = State::read().map_err(|e| format!("reading the firewall: {e}"))?;
     if state.managed {
         return Ok(EXIT_MANAGED);
     }
-    let ops = rules::plan(mode, &state.existing());
+    let ops = rules::plan_for(mode, &state.existing(), server_ports);
     if ops.is_empty() {
         if state.unreadable == 0 {
             println!("LAN firewall: nothing to change");
@@ -63,16 +63,16 @@ fn run_inner(mode: Mode, already_elevated_copy: bool) -> Result<i32, String> {
         }
         // Every firewall object is released and COM is torn down (in that order) before the elevated copy is started.
         drop(state);
-        return relaunch_elevated(mode);
+        return relaunch_elevated(mode, server_ports);
     }
     state.apply(&ops).map_err(|e| format!("changing the firewall: {e}"))?;
     // Prove it: read again and plan again. A plan that still has work means the change did not take.
     let after = State::read().map_err(|e| format!("reading the firewall after the change: {e}"))?;
-    finish(&rules::plan(mode, &after.existing()), after.unreadable)
+    finish(&rules::plan_for(mode, &after.existing(), server_ports), after.unreadable)
 }
 
 /// Where the rules stand, read without elevation. Nothing is changed.
-pub fn status() -> super::Status {
+pub fn status(server_ports: &[u16]) -> super::Status {
     use super::Status;
     let state = match State::read() {
         Ok(s) => s,
@@ -81,7 +81,7 @@ pub fn status() -> super::Status {
     if state.managed {
         return Status::Managed;
     }
-    if !rules::plan(Mode::Configure, &state.existing()).is_empty() {
+    if !rules::plan_for(Mode::Configure, &state.existing(), server_ports).is_empty() {
         return Status::NeedsSetup;
     }
     // A rule that could not be read might be the block that overrides ours: not "open", as the helper's own exit says
@@ -298,7 +298,7 @@ fn new_rule(spec: &Spec) -> windows::core::Result<INetFwRule> {
         rule.SetDirection(NET_FW_RULE_DIR_IN)?;
         rule.SetAction(NET_FW_ACTION_ALLOW)?;
         rule.SetProtocol(spec.protocol)?;
-        rule.SetLocalPorts(&BSTR::from(spec.local_ports))?;
+        rule.SetLocalPorts(&BSTR::from(&*spec.local_ports))?;
         rule.SetRemoteAddresses(&BSTR::from(rules::REMOTE_LOCAL_SUBNET))?;
         rule.SetProfiles(rules::PROFILES_PRIVATE_DOMAIN)?;
         rule.SetEdgeTraversal(VARIANT_BOOL::from(false))?;
@@ -326,14 +326,17 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// Start this program again with Windows' own administrator prompt, wait for it, and answer with its exit code.
-fn relaunch_elevated(mode: Mode) -> Result<i32, String> {
+fn relaunch_elevated(mode: Mode, server_ports: &[u16]) -> Result<i32, String> {
     // The shell starts the program through COM objects of its own, some of which need a single-threaded apartment; this
     // thread has none (the firewall's scope is gone), so it takes one for the call and the wait.
     let _apartment = ComScope::enter(COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)?;
     let exe = std::env::current_exe().map_err(|e| format!("finding this program: {e}"))?;
     let mode_flag = if mode == Mode::Configure { super::CONFIGURE_FLAG } else { super::REMOVE_FLAG };
     let file = wide(&exe.to_string_lossy());
-    let params = wide(&format!("{mode_flag} {ELEVATED_FLAG}"));
+    // The ports go along: the copy may run as another account, which cannot find them for itself.
+    let ports = server_ports.iter().map(u16::to_string).collect::<Vec<_>>().join(",");
+    let ports = if ports.is_empty() { ports } else { format!(" {} {ports}", super::TCP_PORTS_FLAG) };
+    let params = wide(&format!("{mode_flag} {ELEVATED_FLAG}{ports}"));
     let verb = wide("runas");
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,

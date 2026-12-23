@@ -21,6 +21,7 @@ import type { BrowserViewModel } from "./browser-model";
 import { carriedCompletion } from "./address-autocomplete";
 import { AddressSuggestions } from "./address-suggestions";
 import type { AddressBarState, AddressNavigation, BrowserNavBarProps } from "./browser-nav-address";
+import { logAddress } from "@/util/log-address";
 
 // Compact tag for an Element — used by diag log lines to identify the
 // previous/next active element across focus transitions.
@@ -145,6 +146,8 @@ function addressInputHandlers(bar: BrowserNavBarProps, address: AddressBarState)
             const el = e.currentTarget;
             const value = el.value;
             const shown = addressBar();
+            // Before the value is set: the URL sync runs on that change and must see the edit.
+            address.noteEdit();
             setAddressBar(value);
             if (flags.composing || e.isComposing) return;
             flags.deleting = e.inputType?.startsWith("delete") ?? false;
@@ -192,7 +195,7 @@ function addressInputHandlers(bar: BrowserNavBarProps, address: AddressBarState)
             // click, and a key typed sooner (scripted input only)
             // still goes to the page (agentmux#4828). Scripted
             // input should wait ~50 ms after clicking the bar.
-            diag(`input-mousedown value=${JSON.stringify(addressBar())}`);
+            diag(`input-mousedown value=${logAddress(addressBar(), bar.model.identityAtom?.())}`);
             getApi().reclaimWindowFocus(windowLabel).catch(() => {});
         },
         onFocus: (e: FocusEvent & { currentTarget: HTMLInputElement }) => {
@@ -204,7 +207,7 @@ function addressInputHandlers(bar: BrowserNavBarProps, address: AddressBarState)
             // input, so it would only ever read as the input
             // itself.
             const related = e.relatedTarget as Element | null;
-            diag(`input-focus value=${JSON.stringify(addressBar())} relatedTarget=${tagElement(related)}`);
+            diag(`input-focus value=${logAddress(addressBar(), bar.model.identityAtom?.())} relatedTarget=${tagElement(related)}`);
             firstClickSelectAll.onFocus(e.currentTarget);
             setTyped(e.currentTarget.value);
             // Always fire main_window_focus with window_label —
@@ -220,7 +223,7 @@ function addressInputHandlers(bar: BrowserNavBarProps, address: AddressBarState)
             address.abandonSuggestions();
             // Microtask-deferred so we can see what landed focus AFTER the blur.
             queueMicrotask(() => {
-                diag(`input-blur value=${JSON.stringify(addressBar())} relatedTarget=${tagElement(next)} now-active=${tagElement(document.activeElement)}`);
+                diag(`input-blur value=${logAddress(addressBar(), bar.model.identityAtom?.())} relatedTarget=${tagElement(next)} now-active=${tagElement(document.activeElement)}`);
             });
         },
     };
