@@ -101,6 +101,16 @@ impl Store {
         Ok(rows.collect::<Result<Vec<String>, _>>()?)
     }
 
+    /// Record that a closed run which said no cost cannot have had one: it then stops counting its cap toward the day.
+    pub fn job_run_cost_is_nothing(&self, id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let n = conn.execute(
+            "UPDATE db_job_runs SET cost_known = 1 WHERE id = ?1 AND ended_at_ms IS NOT NULL AND cost_known = 0 AND cost_usd = 0",
+            params![id],
+        )?;
+        Ok(n > 0)
+    }
+
     /// Write what a closed run turned out to cost. A run stopped on purpose (its timeout, `cancel_other`) is closed
     /// before its turn ends and says what it spent. Only where no cost is known and it raises the figure; `false`
     /// when nothing was written.

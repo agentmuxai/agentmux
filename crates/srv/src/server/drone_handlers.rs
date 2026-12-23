@@ -409,6 +409,7 @@ fn note_question(state: &AppState, ledger_run: &Option<(Arc<crate::backend::jobs
 /// one-step Spawn drone records its worker and follows the worker's turn before closing, so closing the run reaps it
 /// only then, unless it is kept.
 fn close_ledger_run(
+    state: &AppState,
     ledger_run: &Option<(Arc<crate::backend::jobs::RunLedger>, String)>,
     row: &DroneRun,
     last_status: RunStatus,
@@ -454,6 +455,15 @@ fn close_ledger_run(
     } else {
         ledger.drone_finished(ledger_id, last_status == RunStatus::Done, &row.block_states, &row.error);
     }
+    if nothing_to_spend(state, row) {
+        ledger.drone_spent_nothing(ledger_id);
+    }
+}
+
+/// Whether this run cannot have spent anything: no step of its drone starts an agent, and none said a cost.
+fn nothing_to_spend(state: &AppState, row: &DroneRun) -> bool {
+    row.block_states.values().all(|b| b.output.as_ref().is_none_or(|o| o.get("cost_usd").is_none()))
+        && state.id_store.drone_get(&row.drone_id).ok().flatten().is_some_and(|d| crate::server::drone_agent::why_spends(state, &d).is_none())
 }
 
 /// The action kind of a one-step drone (`act` plus its Response), or `None` for any other graph.
@@ -597,7 +607,7 @@ pub(crate) fn spawn_run_drain(
                 }
                 // A drone that is a member of a chat conversation says there how the run ended.
                 crate::server::chat_drones::run_ended(&state_for_chat, &drone_id_for_drain, &run_id_for_drain, last_status, &output, &error, reads_vault);
-                close_ledger_run(&ledger_run, &row, last_status, one_step_message, one_step_spawn);
+                close_ledger_run(&state_for_chat, &ledger_run, &row, last_status, one_step_message, one_step_spawn);
                 finish_job_outcome(&mut job_outcome, &row, last_status);
             }
             // A run that needs attention shows it in its row, and shows it is going again when answered.

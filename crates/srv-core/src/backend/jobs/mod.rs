@@ -593,6 +593,14 @@ impl RunLedger {
         }
     }
 
+    /// A Drone run ended and no step of it could have spent anything.
+    pub fn drone_spent_nothing(&self, run_id: &str) {
+        if let Err(e) = self.store.job_run_cost_is_nothing(run_id) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't record that a run cost nothing");
+        }
+        self.run_changed(run_id);
+    }
+
     pub(crate) fn turn_bound(&self, run_id: &str, turn_id: i64, partial: bool) {
         if let Err(e) = self.store.job_run_bind_turn(run_id, turn_id, partial) {
             tracing::warn!(run_id, error = %e, "jobs: couldn't record a run's turn");
