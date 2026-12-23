@@ -73,4 +73,10 @@ describe("replaceBlock", () => {
         await run("pinned");
         expect(h.log).toEqual(["create tab=t1", "replace home node-pinned", "unpin pinned", "pin new", "delete pinned"]);
     });
+
+    it("keeps a pane pinned when the tab replaced is not the one the pin is on", async () => {
+        h.pinned = { blockId: "pinned", tabId: "t1", members: ["pinned", "in-tab"] };
+        await run("in-tab");
+        expect(h.log).toEqual(["create tab=active", "replace showing node-in-tab", "unpin pinned", "pin new", "delete in-tab"]);
+    });
 });

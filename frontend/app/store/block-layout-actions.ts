@@ -118,7 +118,10 @@ export async function replaceBlock(blockId: string, blockDef: BlockDef, focus: b
     const holder = layoutHolding(blockId);
     if (holder == null) throw new Error(`targetNodeId not found for blockId: ${blockId}`);
     const { layoutModel, nodeId: targetNodeId, tabId } = holder;
-    const wasPinned = pinnedPane()?.blockId === blockId;
+    // The block the pin is on, when the pane replaced is the pinned one: in a pane with several tabs it may be
+    // another tab than the one replaced.
+    const pane = pinnedPane();
+    const pinnedBlock = pane?.members.includes(blockId) ? pane.blockId : undefined;
     const rtOpts: RuntimeOpts = { termsize: { rows: 25, cols: 80 } };
     const newBlockId = tabId
         ? await ObjectService.CreateBlock(blockDef, rtOpts, tabId)
@@ -132,8 +135,8 @@ export async function replaceBlock(blockId: string, blockDef: BlockDef, focus: b
     };
     layoutModel.treeReducer(replaceNodeAction);
     // The pin is on a block: move it to the new one, so the pane stays pinned.
-    if (wasPinned) {
-        await unpinPane(blockId);
+    if (pinnedBlock) {
+        await unpinPane(pinnedBlock);
         await pinPane(newBlockId);
     }
     setTimeout(() => {
