@@ -206,9 +206,12 @@ fn two_changes_made_apart_keep_both_values_and_every_machine_ends_on_the_same_on
         let tags: Vec<String> = serde_json::from_str(&m.store.vault_get(id).unwrap().unwrap().tags).unwrap();
         assert!(["prod", "a", "b"].iter().all(|t| tags.iter().any(|x| x == t)), "tags on {}: {tags:?}", m.id);
     }
-    // Neither side's taking is written back as a new change.
+    // Neither side's taking is written back as a new change, but that b, whose change won, sends the merged tags once.
     assert_eq!(a.capture(VAULT, NOW + 400), sync_capture::Captured::default());
-    assert_eq!(b.capture(VAULT, NOW + 400), sync_capture::Captured::default());
+    assert_eq!(b.capture(VAULT, NOW + 400), sync_capture::Captured { written: 1, ..Default::default() });
+    ship(&b, &mut a, &p, NOW + 410);
+    assert_eq!(a.capture(VAULT, NOW + 420), sync_capture::Captured::default());
+    assert_eq!(b.capture(VAULT, NOW + 420), sync_capture::Captured::default());
     // A month later the value that lost is still there, and the person can put it back.
     b.store.vault_versions_prune(NOW + 30 * DAY, KEPT_PREFIX, versions::SENT).unwrap();
     assert_eq!(b.versions(&on_b).len(), 1);

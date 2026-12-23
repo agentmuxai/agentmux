@@ -65,6 +65,9 @@ const SCHEMA: &str = "
         kept       TEXT,
         PRIMARY KEY (collection, origin, seq)
     );
+    -- Entries that hold tags the record this machine wrote does not say (a conflict added the other side's): the next
+    -- capture writes them again, so that every machine has them.
+    CREATE TABLE IF NOT EXISTS db_sync_vault_resend (entry_id TEXT PRIMARY KEY);
     -- Records this machine no longer writes an entry under (it follows another machine's, see `sync_take`): ended with a
     -- tombstone by the next capture.
     CREATE TABLE IF NOT EXISTS db_sync_vault_ended (
@@ -186,6 +189,18 @@ pub(super) fn arrived_pending(store: &Store, collection: &str) -> Result<Vec<Arr
     let mut stmt = conn.prepare("SELECT origin, seq, how, kept FROM db_sync_vault_arrived WHERE collection = ?1 ORDER BY rowid").map_err(|e| e.to_string())?;
     let rows = stmt.query_map(params![collection], |r| Ok(Arrived { origin: r.get(0)?, seq: r.get::<_, i64>(1)? as u64, how: r.get(2)?, kept: r.get(3)? })).map_err(|e| e.to_string())?;
     rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+}
+
+/// Notes that `entry_id` is to be written by the next capture even if nothing was changed here since what was seen of it.
+pub(super) fn owe_resend(store: &Store, entry_id: &str) -> Result<(), String> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    conn.execute("INSERT OR IGNORE INTO db_sync_vault_resend (entry_id) VALUES (?1)", params![entry_id]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Whether [`owe_resend`] was noted of `entry_id` and no capture has written it since.
+pub(super) fn resend_owed(conn: &Connection, entry_id: &str) -> Result<bool, String> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM db_sync_vault_resend WHERE entry_id = ?1)", params![entry_id], |r| r.get(0)).map_err(|e| e.to_string())
 }
 
 /// Notes that the record `h` names is the side of a conflict that lost and is still to be kept beside its entry: it waits
@@ -510,11 +525,12 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
     }
     for p in pending {
         let seen = seen_of(&conn, &p.entry_id).map_err(|e| e.to_string())?;
-        if seen.as_ref().is_some_and(|s| s.vault == collection && s.record == p.record && s.hash == p.hash) {
+        if seen.as_ref().is_some_and(|s| s.vault == collection && s.record == p.record && s.hash == p.hash) && !resend_owed(conn, &p.entry_id)? {
             continue;
         }
         let base = replaced(conn, collection, &p.record)?;
         log::append_local_after(conn, signer, collection, &p.record, false, now_ms, base, sealer(ring, &p.body)).map_err(|e| format!("{e:?}"))?;
+        conn.execute("DELETE FROM db_sync_vault_resend WHERE entry_id = ?1", params![p.entry_id]).map_err(|e| e.to_string())?;
         out.written += 1;
         // An entry that came from another Vault ends its record there.
         if let Some(old) = seen.filter(|s| s.vault != collection) {

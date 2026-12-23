@@ -499,6 +499,10 @@ impl Taker<'_> {
             }
             // A change that follows on: the value it replaces is kept for 7 days, if it differs.
             (Some(old), None) => {
+                // Tags a conflict added here, that no record says yet, are not dropped by a change made without them.
+                if sync_capture::resend_owed(&store.conn().lock().unwrap_or_else(|e| e.into_inner()), &old.id)? {
+                    row.tags = tags_json(&sync_merge::union_tags(&body.tags, &tags_of(old)));
+                }
                 let same = seal::open(self.key, &old.id, &old.sealed).is_ok_and(|p| p.0 == body.parts);
                 if !same {
                     kept.push(version(&old.id, old.created_at, old.sealed.clone(), PREVIOUS.to_string(), machine, now_ms));
@@ -647,8 +651,11 @@ impl Taker<'_> {
         // One try, as in `current`: an entry changed here since it was read is not written over.
         let Some(row) = self.store.vault_get_any(&id).map_err(|e| e.to_string())? else { return Ok(Effect::KeptInLog(label)) };
         let mut next = row.clone();
+        let mut tags_added = false;
         if let Some(theirs) = &theirs {
-            next.tags = tags_json(&sync_merge::union_tags(&tags_of(&row), theirs));
+            let mine = tags_of(&row);
+            tags_added = theirs.iter().any(|t| !mine.contains(t));
+            next.tags = tags_json(&sync_merge::union_tags(&mine, theirs));
         }
         let links = links_of(self.store, &id)?;
         let kept = [version(&id, row.created_at, sealed, state, machine, now_ms)];
@@ -661,7 +668,18 @@ impl Taker<'_> {
         if !unsent {
             sync_capture::mark_seen(self.store, &next, &h.record, self.key, self.profiles)?;
         }
+        // A machine that took this record before the one that won merged no tags from it. The winner's author sends them,
+        // and only it, so that two machines do not write the same change apart from each other.
+        if tags_added && self.wrote_current(h)? {
+            sync_capture::owe_resend(self.store, &id)?;
+        }
         Ok(Effect::Wrote { entry: id })
+    }
+
+    /// Whether the current state of `h`'s record is another version than `h`, one this machine wrote.
+    fn wrote_current(&self, h: &Header) -> Result<bool, String> {
+        let current = log::current(&self.store.conn().lock().unwrap_or_else(|e| e.into_inner()), &h.collection, &h.record).map_err(|e| e.to_string())?;
+        Ok(current.is_some_and(|c| c.header.version != h.version && c.header.version.machine == self.machine))
     }
 }
 
