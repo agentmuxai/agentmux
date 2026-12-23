@@ -528,6 +528,44 @@ async fn latest_keeps_one_pending_fire_and_delivers_it_once() {
     assert_eq!(rig.fire_count("j-latest"), 1, "a delivered pending fire counts");
 }
 
+/// A `drone` job's pending fire goes back through the job's action, never the row's own target and prompt, and one
+/// that still reaches no one waits again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pending_drone_fire_is_retried_through_its_action() {
+    let rig = rig();
+    let mut job = test_job("j-drone", "stale text", "AgentY", "uid-y", "uid-creator");
+    job.expression = "0 * * * *".to_string();
+    job.catch_up = CATCH_UP_LATEST.to_string();
+    job.action_kind = "drone".to_string();
+    rig.store.cron_create(&job).unwrap();
+    let away = Arc::new(Mutex::new(true));
+    let (gone, ledger) = (away.clone(), rig.ledger.clone());
+    rig.sched.install_actions(Arc::new(move |_, run_id| {
+        // As the server's: the drone run attaches to the row before its message is tried.
+        ledger.drone_attached(&run_id, &format!("dr-{run_id}"), &serde_json::Value::Null, agentmux_common::time::now_ms());
+        let away = *gone.lock().unwrap();
+        Box::pin(async move {
+            if away {
+                crate::backend::cron::ActionOutcome::TargetStopped
+            } else {
+                crate::backend::cron::ActionOutcome::MessageDelivered { block_id: Some("b1".to_string()) }
+            }
+        })
+    }));
+    let now = agentmux_common::time::now_ms();
+    let run = rig.sched.fire(&job, Slot::Scheduled(now - now % HOUR)).await.run_id.unwrap();
+    *rig.present.lock().unwrap() = true;
+
+    assert_eq!(rig.sched.deliver_pending().await, 0);
+    let r = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert_eq!((r.state.as_str(), r.ended_at_ms), (state::PENDING, None), "it waits again");
+
+    *away.lock().unwrap() = false;
+    assert_eq!(rig.sched.deliver_pending().await, 1);
+    assert_eq!(rig.store.job_run_get(&run).unwrap().unwrap().state, state::RUNNING);
+    assert!(rig.seen.lock().unwrap().is_empty(), "the row's own prompt is never sent");
+}
+
 /// A pending fire whose delivery answers with something the held-jekt replay
 /// retries (the agent still starting, not signed in) stays pending for the
 /// next wake; a refusal that isn't transient closes it.

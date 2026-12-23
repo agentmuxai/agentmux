@@ -785,11 +785,18 @@ impl CronScheduler {
                 continue;
             }
             let delivery_started = agentmux_common::time::now_ms();
-            let Some(outcome) = self.deliver(&job, Some(&run.id), run.scheduled_for_ms).await else {
-                runs.pending_delivery_done(&run.id);
-                continue;
+            let outcome = match self.deliver_waiting(&job, &run.id, run.scheduled_for_ms).await {
+                start::Redelivery::NoWay => {
+                    runs.pending_delivery_done(&run.id);
+                    continue;
+                }
+                // The drone's row is already running, and no one message's answer is coming.
+                start::Redelivery::DroneStarted => FireOutcome::Delivered { block_id: None },
+                start::Redelivery::Outcome(outcome) => {
+                    runs.record_pending_delivery(&run, &outcome, delivery_started);
+                    outcome
+                }
             };
-            runs.record_pending_delivery(&run, &outcome, delivery_started);
             runs.pending_delivery_done(&run.id);
             // Only a delivery is recorded here: the slot already counted as one
             // miss when it first went undelivered, and a pending fire that

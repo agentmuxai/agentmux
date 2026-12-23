@@ -98,6 +98,10 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
             if run_id.is_empty() {
                 return ActionOutcome::Failed("a drone job runs only with a ledger row to follow it".to_string());
             }
+            // A pending fire tried again: no drone run every pass only to find its agent still away.
+            if is_pending(state, run_id) && message_target_away(state, &drone_id) {
+                return ActionOutcome::TargetStopped;
+            }
             let trigger = match drone_trigger(state, &job, run_id) {
                 Ok(trigger) => trigger,
                 Err(e) => return ActionOutcome::Failed(e),
@@ -278,9 +282,54 @@ pub(crate) fn file_task_by(
     Ok((item.id, num))
 }
 
+/// Whether run `run_id` is a pending fire.
+fn is_pending(state: &AppState, run_id: &str) -> bool {
+    let run = state.cron_scheduler.runs().and_then(|l| l.store().job_run_get(run_id).ok().flatten());
+    run.is_some_and(|r| r.state == crate::backend::storage::job_runs::state::PENDING)
+}
+
+/// Whether `drone_id` is one Message step to an agent that isn't registered on this computer, the only place that step
+/// delivers.
+fn message_target_away(state: &AppState, drone_id: &str) -> bool {
+    use crate::backend::storage::drone_store::DroneStore;
+    let Some(drone) = state.id_store.drone_get(drone_id).ok().flatten() else { return false };
+    if super::drone_handlers::one_step_kind(&drone.graph).as_deref() != Some("message") {
+        return false;
+    }
+    let to = drone.graph.nodes.iter().find(|n| n.id == "act").and_then(|n| n.data.get("to"));
+    let to = to.and_then(serde_json::Value::as_str).map(str::trim).unwrap_or("");
+    !to.is_empty() && !registered_on_this_computer(state, to)
+}
+
+fn registered_on_this_computer(state: &AppState, agent: &str) -> bool {
+    state.reactive_handler.get_agent(agent).is_some()
+        || crate::registry::resolve_shared_reactive_dir().is_some_and(|dir| {
+            crate::backend::reactive::registry::list_all_shared(&dir)
+                .iter()
+                .any(|e| (e.agent_id.eq_ignore_ascii_case(agent) || e.uid == agent) && e.srv_alive())
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_message_drones_agent_is_away_until_it_registers() {
+        let state = crate::server::tests::test_state();
+        let def = serde_json::from_value(serde_json::json!({
+            "id": "", "name": "note", "created_at": 0, "updated_at": 0,
+            "graph": { "nodes": [
+                { "id": "act", "position": { "x": 0, "y": 0 }, "data": { "kind": "message", "to": "waits-52006", "body": "hi" } },
+                { "id": "response", "position": { "x": 0, "y": 0 }, "data": { "kind": "response" } }
+            ], "edges": [] },
+        }))
+        .unwrap();
+        let id = crate::server::drone_handlers::upsert_drone(&state, def).unwrap().id;
+        assert!(message_target_away(&state, &id));
+        state.reactive_handler.register_agent("waits-52006", "block-52006", None).unwrap();
+        assert!(!message_target_away(&state, &id));
+    }
 
     fn job(created_by: &str, created_by_uid: &str) -> CronJob {
         CronJob { created_by: created_by.into(), created_by_uid: created_by_uid.into(), ..Default::default() }

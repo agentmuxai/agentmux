@@ -426,14 +426,23 @@ impl RunLedger {
                 self.mark_running(&run.id, &run.target_agent_uid, block_id.as_deref().unwrap_or(""), delivery_started_ms);
                 Ok(())
             }
-            FireOutcome::Missed { .. } => Ok(()),
-            FireOutcome::Failed { error } if retry_later(error) => Ok(()),
+            FireOutcome::Missed { .. } => self.wait_again(&run.id, now),
+            FireOutcome::Failed { error } if retry_later(error) => self.wait_again(&run.id, now),
             FireOutcome::Failed { error } => self.store.job_run_finish(&run.id, infra::ERROR, None, error, now).map(drop),
         };
         if let Err(e) = result {
             tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't record a pending fire's delivery");
         }
         self.changed(&run.job_id);
+    }
+
+    /// Put a retried pending fire that reached no one back to waiting: a `drone` retry marks its row running when the
+    /// drone run attaches.
+    fn wait_again(&self, run_id: &str, now: i64) -> Result<(), crate::backend::storage::StoreError> {
+        if self.store.job_run_get(run_id)?.is_some_and(|r| r.state != state::PENDING) {
+            self.store.job_run_set_undelivered(run_id, state::PENDING, reason::TARGET_STOPPED, now)?;
+        }
+        Ok(())
     }
 
     /// End a pending fire whose next fire time passed, or whose job is gone.
