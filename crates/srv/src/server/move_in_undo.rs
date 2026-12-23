@@ -187,6 +187,7 @@ async fn undo_agents_and_folders(
             }
         }
     }
+    take_back_written(state, ready_state, &failed_proposed, notes).await;
     if failed_proposed.is_empty() {
         let made = ready_state.clone();
         match tokio::task::spawn_blocking(move || created_folders(&made)).await {
@@ -455,6 +456,36 @@ fn remove_plan_record(data_dir: &Path, plan_id: &str) {
     let _ = std::fs::remove_dir_all(dir);
     if plan::last_plan_id(data_dir).as_deref() == Some(plan_id) {
         let _ = std::fs::remove_file(data_dir.join(plan::PLAN_ROOT).join(plan::LAST_JSON));
+    }
+}
+
+/// Removes what AgentMux wrote into each removed agent's folder (its instructions and skills), which would otherwise
+/// be read by whatever is run there next. A folder another agent works in is left alone.
+async fn take_back_written(state: &AppState, ready: &create::ReadyState, failed: &BTreeSet<String>, notes: &mut Vec<String>) {
+    let shaped = |path: &str| path.trim_end_matches(['/', '\\']).replace('\\', "/").to_lowercase();
+    let in_use: BTreeSet<String> = match state.mstore.agent_def_list() {
+        Ok(agents) => agents.iter().map(|a| shaped(&a.working_directory)).collect(),
+        Err(e) => return notes.push(format!("the agents' files were left in their folders: the agents could not be listed: {e}")),
+    };
+    let folders: BTreeSet<String> = ready
+        .agents
+        .iter()
+        .filter(|agent| !failed.contains(&agent.proposed_id))
+        .map(|agent| agent.workspace.clone())
+        .filter(|folder| !folder.trim().is_empty() && !in_use.contains(&shaped(folder)))
+        .collect();
+    let taken = tokio::task::spawn_blocking(move || {
+        folders.into_iter().map(|folder| (crate::backend::agent_config::remove_written(Path::new(&folder)), folder)).collect::<Vec<_>>()
+    })
+    .await;
+    let Ok(taken) = taken else { return notes.push("the agents' files were left in their folders".to_string()) };
+    for (taken, folder) in taken {
+        if !taken.removed.is_empty() {
+            notes.push(format!("removed what AgentMux wrote in {folder}: {}", taken.removed.join(", ")));
+        }
+        if !taken.kept.is_empty() {
+            notes.push(format!("kept {} in {folder}: it holds your changes", taken.kept.join(", ")));
+        }
     }
 }
 

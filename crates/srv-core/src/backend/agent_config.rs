@@ -835,6 +835,8 @@ mod edited_startup_file;
 pub use edited_startup_file::managed_file;
 use edited_startup_file::{find_edit, hand_over_claude_md, keep_copy, offer_side_file, write_ours, written_text_whole, Found};
 mod managed_skill_files;
+mod remove_written;
+pub use remove_written::{remove_written, Taken};
 pub use managed_skill_files::{
     cleanup_stale_managed_skill_files, managed_skill_file_paths, write_managed_skill_file_manifest,
     MANAGED_SKILL_FILES_MANIFEST,
