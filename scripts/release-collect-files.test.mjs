@@ -50,6 +50,7 @@ const GOOD = [
     "server-package-linux-arm64/agentmux-headless-0.1.0-linux-arm64.tar.gz",
     "server-package-macos-arm64/agentmux-headless-0.1.0-macos-arm64.tar.gz",
     "server-package-windows-x64/agentmux-headless-0.1.0-windows-x64.zip",
+    "landing-demo/agentmux-demo-0.1.0.tar.gz",
 ];
 const others = ["macos-dmg/AgentMux_0.1.0_arm64.dmg", "release-manifest/manifest.json", "suite-resource-trace-1-1/resource-trace.log"];
 
@@ -78,6 +79,7 @@ describe("release-collect-files.sh", () => {
         ["a maps archive in a server package artifact", "server-package-linux-x64/AgentMux_9.9.9_headless-linux-x64-frontend-maps.tar.xz"],
         ["another .tar.xz in a server maps artifact", "server-web-maps-linux-x64/agentmux-9.9.9-linux.tar.xz"],
         ["a package file at the top of the artifacts", "stray.rpm"],
+        ["the landing demo bundle in another artifact", "windows-installer/agentmux-demo-9.9.9.tar.gz"],
     ])("stops the release on %s, names it, and does not pass it on", (_what, bad) => {
         const r = run(tree([...GOOD, bad]));
         expect(r.status, r.text).toBe(1);

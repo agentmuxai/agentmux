@@ -152,3 +152,9 @@ fn the_hook_written_while_the_gate_is_on_enforce_says_so_in_its_own_command() {
     assert_eq!(hook_entry_for(true)["hooks"][0]["command"], "agentmux-bashwrap gate --enforcing");
     assert_eq!(hook_entry_for(true)["matcher"], hook_entry_for(false)["matcher"]);
 }
+
+#[test]
+fn a_hook_that_fails_refuses_the_call_under_enforce_and_never_in_shadow() {
+    assert_eq!(hook_entry_for(true)["hooks"][0]["onFailure"], "block");
+    assert!(hook_entry_for(false)["hooks"][0].get("onFailure").is_none(), "shadow refuses nothing");
+}

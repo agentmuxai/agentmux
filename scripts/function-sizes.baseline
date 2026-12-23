@@ -14,7 +14,7 @@
 541 crates/cef/src/app/mod.rs::AgentMuxApp::App::on_before_command_line_processing
 114 crates/cef/src/app/mod.rs::AgentMuxBrowserProcessHandler::BrowserProcessHandler::on_context_initialized
 149 crates/cef/src/app/mod.rs::AgentMuxWindowDelegate::WindowDelegate::on_window_created
-155 crates/cef/src/browser_api/act.rs::act
+140 crates/cef/src/browser_api/act.rs::act
 107 crates/cef/src/browser_api/act.rs::snapshot_route
 153 crates/cef/src/browser_api/routes.rs::dispatch_key
 126 crates/cef/src/browser_api/routes.rs::screenshot
@@ -26,13 +26,13 @@
 267 crates/cef/src/browser_panes/clip.rs::BrowserPaneManager::clip_hwnd_panes
 143 crates/cef/src/browser_panes/mod.rs::BrowserPaneManager::create
 264 crates/cef/src/client/crash_recovery.rs::AgentMuxHandler::on_render_process_terminated
-139 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
+137 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
 504 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_after_created
 104 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_browse
 569 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close
 165 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_popup
 199 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_end
-104 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_error
+103 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_error
 113 crates/cef/src/client/navigation.rs::render_load_error_html
 190 crates/cef/src/client/wndproc.rs::install_top_level_focus_restore_hook
 150 crates/cef/src/client/wndproc.rs::install_top_level_focus_restore_hook::wndproc_hook
@@ -62,7 +62,7 @@
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 128 crates/cef/src/floating_pane.rs::create_popup
 142 crates/cef/src/floating_pane.rs::floating_pane_wndproc
-929 crates/cef/src/ipc.rs::route_command
+919 crates/cef/src/ipc.rs::route_command
 1121 crates/cef/src/lib.rs::run
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor
 135 crates/cef/src/macos_compat.rs::set_macos_app_display_name_impl

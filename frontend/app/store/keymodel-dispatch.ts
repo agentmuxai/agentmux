@@ -404,15 +404,23 @@ export function installShortcutApi() {
     });
     (window as unknown as { __agentmux_shortcuts: unknown }).__agentmux_shortcuts = {
         list: () => listShortcuts(keyPlatform()),
-        run: (command: string, target?: string): RunResult | Promise<RunResult> =>
-            (command !== CANCEL_COMMAND ? operatorPromptOpen(target || focusedBlockId()) : escapeWouldAnswer(target || focusedBlockId()))
-                ? { ran: false, reason: OPERATOR_PROMPT_OPEN }
-                : runCommand(command, target || undefined, deps()),
+        run: (command: string, target?: string): RunResult | Promise<RunResult> => {
+            const heldBack = () => {
+                const inPane = target || focusedBlockId();
+                const open = command === CANCEL_COMMAND ? escapeWouldAnswer(inPane) : operatorPromptOpen(inPane);
+                return open ? OPERATOR_PROMPT_OPEN : undefined;
+            };
+            const held = heldBack();
+            return held ? { ran: false, reason: held } : runCommand(command, target || undefined, { ...deps(), heldBack });
+        },
         // PressKeys: what to send, after focusing `target`. The host then
         // sends the events and reads `last()`.
         plan: async (keys: string, target?: string): Promise<KeyPressPlan | { reason: string }> => {
-            const inPane = target ?? focusedBlockId();
-            if (isCancelKey(keys) ? escapeWouldAnswer(inPane) : operatorPromptOpen(inPane)) return { reason: OPERATOR_PROMPT_OPEN };
+            const heldBack = () => {
+                const inPane = target ?? focusedBlockId();
+                return isCancelKey(keys) ? escapeWouldAnswer(inPane) : operatorPromptOpen(inPane);
+            };
+            if (heldBack()) return { reason: OPERATOR_PROMPT_OPEN };
             if (target) {
                 const focused = await focusPaneResult(target);
                 if (isFailure(focused)) return { reason: focusRefusal(target, focused) };
@@ -422,7 +430,9 @@ export function installShortcutApi() {
             const plan = planKeyPress(keys, keyPlatform());
             // The pane's own guard (the terminal's paste guard) sees the key too.
             const refused = "commands" in plan ? await paneRefusal(target ?? focusedBlockId(), plan.commands) : undefined;
-            return refused ? { reason: refused } : plan;
+            if (refused) return { reason: refused };
+            // Asked again after the waits above: a prompt can have opened during them, and the keys are sent next.
+            return heldBack() ? { reason: OPERATOR_PROMPT_OPEN } : plan;
         },
         // SetShortcut and ResetShortcuts: an agent's change to the person's keys, which they are told of and can undo.
         // The store that writes and tells the person loads when an agent first asks, not with every key handler.

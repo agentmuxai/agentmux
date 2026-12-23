@@ -178,7 +178,8 @@ declare global {
         /** Answer a widget's install prompt: approve exactly the package version
          *  (`hash`) the user was shown, or cancel. Relayed by the host, which srv
          *  trusts and agents can't impersonate. SPEC_USER_WIDGETS_AND_WIDGET_API_2026_10_09.md §8.3. */
-        decideWidget(id: string, hash: string, approve: boolean, signer?: string): Promise<void>;
+        /** `shown` is the kind and permissions the prompt listed; an approval without them is refused. */
+        decideWidget(id: string, hash: string, approve: boolean, signer?: string, shown?: { kind: string; permissions: string[] }): Promise<void>;
         /** Answer an agent's request to upgrade AgentMux: Upgrade now (for
          *  exactly the `version` the prompt showed) or Later. Relayed by the
          *  host, which srv trusts and agents can't impersonate.
