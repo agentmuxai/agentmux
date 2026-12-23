@@ -147,6 +147,8 @@
     justify-content: space-between;
     align-items: center;
     column-gap: var(--space-2);
+    // A half that wraps under the other keeps the gap the rows have between them.
+    row-gap: 2px;
     // Last-resort safety net, same rationale the old -controls/-right
     // zones' own internal flex-wrap had: a row's own content can still be
     // wider than the line it's on (e.g. a long resolved model name before

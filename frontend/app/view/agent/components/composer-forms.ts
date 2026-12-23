@@ -206,11 +206,15 @@ export function accountInitial(label: string): string {
  * How many characters (the ellipsis counted) a tight account may show between its full label and its one letter,
  * widest first. The strip measures the account at each and gives it the widest that keeps the rows it has.
  */
-export const ACCOUNT_BUDGETS = [15, 12, 9, 7] as const;
+export const ACCOUNT_BUDGETS = [18, 15, 12, 9, 7] as const;
+
+/** How much of the name a cut address shows before its domain is worth keeping. */
+const MIN_NAME_CHARS = 4;
 
 /**
  * An address cut to `budget` characters in the middle, the ellipsis counted: the start of the local part and the
- * whole domain when the domain fits ("taylo…@mail.dev"), else the start of the address ("taylor.m…"). A label that
+ * whole domain when the domain fits beside at least four characters of the name ("taylo…@mail.dev"), else the start
+ * of the address ("taylor.m…"): "t…@mail.dev" would not tell one account from another. A label that
  * already fits is left as it is.
  */
 export function middleTruncate(label: string, budget: number): string {
@@ -226,7 +230,7 @@ export function middleTruncate(label: string, budget: number): string {
     const at = label.lastIndexOf("@");
     const domain = at > 0 ? label.slice(at) : "";
     const keep = budget - domain.length - 1;
-    if (domain && keep >= 1) return `${label.slice(0, Math.min(keep, at))}…${domain}`;
+    if (domain && keep >= Math.min(MIN_NAME_CHARS, at)) return `${label.slice(0, Math.min(keep, at))}…${domain}`;
     return `${label.slice(0, Math.max(1, budget - 1))}…`;
 }
 

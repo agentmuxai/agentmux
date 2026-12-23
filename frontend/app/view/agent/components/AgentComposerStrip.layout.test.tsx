@@ -480,8 +480,8 @@ describe("AgentComposerStrip — compact forms", () => {
         expect(probes.getAttribute("aria-hidden")).toBe("true");
         expect(probes.hasAttribute("inert")).toBe(true);
         expect(probes.closest(".agent-composer-strip-rows")).toBeNull();
-        // Three slots and the tag in two forms each, and the account's four middle forms (composer-forms.ts ACCOUNT_BUDGETS).
-        expect(probes.querySelectorAll("[data-probe]").length).toBe(8 + 4);
+        // Three slots and the tag in two forms each, and the account's five middle forms (composer-forms.ts ACCOUNT_BUDGETS).
+        expect(probes.querySelectorAll("[data-probe]").length).toBe(8 + 5);
     });
 });
 
@@ -690,7 +690,7 @@ describe("AgentComposerStrip — the arrow and the NATIVE / CONTAINER tag (#5234
         expect(["NATIVE", "N"]).toContain(tag(container).textContent);
     });
 
-    const names = { "auth:b15": 101, "auth:b12": 83, "auth:b9": 65, "auth:b7": 53 };
+    const names = { "auth:b18": 120, "auth:b15": 101, "auth:b12": 83, "auth:b9": 65, "auth:b7": 53 };
     const account = (container: HTMLElement) => real(container, ".agent-composer-strip-auth").textContent ?? "";
 
     it.each([460, 458, 380])("takes two lines at %i px rather than cut the tag or the account's name", (width) => {

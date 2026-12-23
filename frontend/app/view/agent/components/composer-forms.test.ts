@@ -191,12 +191,20 @@ describe("middleTruncate", () => {
 
     it("keeps the start of the local part and the whole domain when the domain fits", () => {
         expect(middleTruncate("taylor.morgan@mail.dev", 15)).toBe("taylo…@mail.dev");
-        expect(middleTruncate("taylor.morgan@mail.dev", 12)).toBe("ta…@mail.dev");
+        expect(middleTruncate("taylor.morgan@mail.dev", 12)).toBe("taylor.morg…");
     });
 
     it("keeps the start of the address when the domain doesn't fit", () => {
         expect(middleTruncate("taylor.morgan@mail.dev", 9)).toBe("taylor.m…");
         expect(middleTruncate("taylor.morgan@mail.dev", 7)).toBe("taylor…");
+    });
+
+    it("never leaves too little of the name to tell two addresses of one domain apart", () => {
+        for (const budget of ACCOUNT_BUDGETS.filter((b) => b >= ACCOUNT_NAME_BUDGET)) {
+            const one = middleTruncate("jordan.lee@acme.example", budget);
+            const other = middleTruncate("john.doe@acme.example", budget);
+            expect(one, `at ${budget}`).not.toBe(other);
+        }
     });
 
     it("cuts a long address once, from the whole address: one ellipsis, as many characters as the budget allows", () => {
@@ -236,7 +244,7 @@ describe("chooseMiddleBudget", () => {
 
     it("takes the widest budget that keeps the rows", () => {
         expect(chooseMiddleBudget(ACCOUNT_BUDGETS, widthAt, (w) => w <= 140)).toBe(12);
-        expect(chooseMiddleBudget(ACCOUNT_BUDGETS, widthAt, (w) => w <= 200)).toBe(15);
+        expect(chooseMiddleBudget(ACCOUNT_BUDGETS, widthAt, (w) => w <= 200)).toBe(18);
     });
 
     it("takes none when even the narrowest doesn't fit, so the account shows its letter", () => {
