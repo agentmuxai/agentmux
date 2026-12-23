@@ -308,12 +308,14 @@ pub(crate) fn already_tells(mstore: &Store, work: Option<&Store>, block_id: &str
     super::worker_failure_note::failure_note_was_admitted(block_id)
 }
 
-/// The open panes (in a tab) of definition `def_id`.
+/// Agent `def_id`'s panes: those in a tab, then its parked blocks (no pane shows them, such as a spawned worker's) unless
+/// the agent was stopped there.
 pub fn live_panes_of(mstore: &Store, def_id: &str) -> Vec<String> {
     let Ok(tabs) = mstore.get_all::<Tab>() else {
         return Vec::new();
     };
-    tabs.iter()
+    let mut panes: Vec<String> = tabs
+        .iter()
         .flat_map(|t| t.blockids.iter())
         .filter(|id| {
             mstore
@@ -323,7 +325,20 @@ pub fn live_panes_of(mstore: &Store, def_id: &str) -> Vec<String> {
                 .is_some_and(|b| obj::meta_get_string(&b.meta, "agentId", "") == def_id)
         })
         .cloned()
-        .collect()
+        .collect();
+    for block in mstore.get_all::<Block>().unwrap_or_default() {
+        if runs_with_no_pane(&block) && obj::meta_get_string(&block.meta, "agentId", "") == def_id && !panes.contains(&block.oid) {
+            panes.push(block.oid);
+        }
+    }
+    panes
+}
+
+/// Whether the block is in no tab and its agent was not stopped: an agent running with no pane.
+pub(crate) fn runs_with_no_pane(block: &Block) -> bool {
+    obj::meta_get_bool(&block.meta, crate::persist_subscriber::parked::PARKED_META_KEY, false)
+        && obj::meta_get_string(&block.meta, "agent:desired", "") != "stopped"
+        && !obj::is_history_reader(&block.meta)
 }
 
 /// The note for `ev`: the panes to tell, the text, and a key when the note may wait for a cold

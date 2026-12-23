@@ -345,7 +345,7 @@ pub fn read_claimed(work: &Store, now_ms: i64) -> Vec<crate::backend::storage::w
     work.work_claimed_list(now_ms).unwrap_or_default()
 }
 
-/// The first open pane of each agent definition.
+/// Each agent definition's first pane: one in a tab, else its parked block, so an agent with no pane is watched too.
 fn first_pane_by_def(mstore: &Store) -> HashMap<String, String> {
     use crate::backend::obj::{self, Block, Tab};
     let mut out = HashMap::new();
@@ -356,6 +356,12 @@ fn first_pane_by_def(mstore: &Store) -> HashMap<String, String> {
             if !def_id.is_empty() {
                 out.entry(def_id).or_insert_with(|| id.clone());
             }
+        }
+    }
+    for block in mstore.get_all::<Block>().unwrap_or_default() {
+        let def_id = obj::meta_get_string(&block.meta, "agentId", "");
+        if !def_id.is_empty() && notes::runs_with_no_pane(&block) {
+            out.entry(def_id).or_insert(block.oid);
         }
     }
     out

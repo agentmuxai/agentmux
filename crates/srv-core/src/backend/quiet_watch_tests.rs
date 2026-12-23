@@ -648,3 +648,23 @@ fn a_lead_on_another_machine_is_sent_a_note_only_at_the_sweep_that_tells() {
     assert!(told_both(false, || panic!("nobody here watches"), || sent.set(sent.get() + 1)), "no watcher here, only the remote lead");
     assert_eq!(sent.get(), 2);
 }
+
+/// An agent with no pane (a spawned worker by default) was never looked at: its parked block counts as its pane.
+#[test]
+fn an_agent_with_no_pane_is_watched_through_its_parked_block() {
+    let store = Store::open_in_memory().unwrap();
+    let block = |def: &str, desired: &str| {
+        let mut b = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+        b.meta.insert("agentId".into(), json!(def));
+        b.meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), json!(true));
+        b.meta.insert("agent:desired".into(), json!(desired));
+        store.insert(&mut b).unwrap();
+        b.oid
+    };
+    let (worker, _stopped) = (block("worker", "running"), block("gone", "stopped"));
+    let panes = first_pane_by_def(&store);
+    assert_eq!(panes.get("worker"), Some(&worker));
+    assert_eq!(panes.get("gone"), None, "a stopped agent is not watched");
+    assert_eq!(notes::live_panes_of(&store, "worker"), vec![worker]);
+    assert!(notes::live_panes_of(&store, "gone").is_empty());
+}
