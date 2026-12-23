@@ -12,64 +12,64 @@ const peer = (hostname: string, over: Partial<LanInstance> = {}): LanInstance =>
 
 describe("computerChoices", () => {
     it("offers the other computers, never this one, by name", () => {
-        const c = computerChoices([peer("Narko"), peer("charlie"), peer("Area54")], "narko");
-        expect(c.map((x) => x.host)).toEqual(["Area54", "charlie"]);
+        const c = computerChoices([peer("Maple"), peer("cedar"), peer("Alder7")], "maple");
+        expect(c.map((x) => x.host)).toEqual(["Alder7", "cedar"]);
         expect(c[1].os).toBe("linux");
     });
 
     it("offers nothing while this is the only computer", () => {
-        expect(computerChoices([peer("narko")], "NARKO")).toEqual([]);
-        expect(computerChoices([], "narko")).toEqual([]);
+        expect(computerChoices([peer("maple")], "MAPLE")).toEqual([]);
+        expect(computerChoices([], "maple")).toEqual([]);
     });
 
     it("names the channel only when it is not the usual one, and asks for it only when two share a name", () => {
-        const c = computerChoices([peer("gamerlove"), peer("charlie", { channel: "dev" })], "narko");
+        const c = computerChoices([peer("elm"), peer("cedar", { channel: "dev" })], "maple");
         expect(c.map((x) => [x.host, x.label])).toEqual([
-            ["charlie", "charlie (dev)"],
-            ["gamerlove", "gamerlove"],
+            ["cedar", "cedar (dev)"],
+            ["elm", "elm"],
         ]);
-        const both = computerChoices([peer("starpower"), peer("starpower", { channel: "dev" })], "narko");
-        expect(both.map((x) => x.host).sort()).toEqual(["starpower/dev", "starpower/stable"]);
+        const both = computerChoices([peer("willow"), peer("willow", { channel: "dev" })], "maple");
+        expect(both.map((x) => x.host).sort()).toEqual(["willow/dev", "willow/stable"]);
     });
 
     it("tells two installs of one channel apart by the install, in the name it asks for and the label", () => {
-        const c = computerChoices([peer("starpower", { install: "windows-store" }), peer("starpower", { install: "standalone" })], "narko");
+        const c = computerChoices([peer("willow", { install: "windows-store" }), peer("willow", { install: "standalone" })], "maple");
         expect(c.map((x) => [x.host, x.label])).toEqual([
-            ["starpower/stable/standalone", "starpower (standalone)"],
-            ["starpower/stable/windows-store", "starpower (windows-store)"],
+            ["willow/stable/standalone", "willow (standalone)"],
+            ["willow/stable/windows-store", "willow (windows-store)"],
         ]);
     });
 
     it("offers every computer on one version", () => {
-        const c = computerChoices([peer("gamerlove", { install_id: "g" }), peer("charlie", { install_id: "c" }), peer("bookee", { install_id: "b" }), peer("narko", { install_id: "n" })], "narko");
-        expect(c.map((x) => x.host)).toEqual(["bookee", "charlie", "gamerlove"]);
+        const c = computerChoices([peer("elm", { install_id: "g" }), peer("cedar", { install_id: "c" }), peer("beech", { install_id: "b" }), peer("maple", { install_id: "n" })], "maple");
+        expect(c.map((x) => x.host)).toEqual(["beech", "cedar", "elm"]);
     });
 
     it("tells two installs of one version on one computer apart, by the channel", () => {
         const address = "192.0.2.195";
-        const c = computerChoices([peer("starpower", { install_id: "live", address }), peer("starpower", { install_id: "test", address, port: 29703, channel: "dev-default-c93f" })], "cornelia");
+        const c = computerChoices([peer("willow", { install_id: "live", address }), peer("willow", { install_id: "test", address, port: 29703, channel: "dev-default-a1b2" })], "dogwood");
         expect(c.map((x) => [x.host, x.label])).toEqual([
-            ["starpower/stable", "starpower"],
-            ["starpower/dev-default-c93f", "starpower (dev-default-c93f)"],
+            ["willow/stable", "willow"],
+            ["willow/dev-default-a1b2", "willow (dev-default-a1b2)"],
         ]);
     });
 
     it("offers both channels of one install, which share its id", () => {
-        const c = computerChoices([peer("starpower", { install_id: "one" }), peer("starpower", { install_id: "one", channel: "headless", port: 29701 })], "cornelia");
-        expect(c.map((x) => x.host)).toEqual(["starpower/stable", "starpower/headless"]);
+        const c = computerChoices([peer("willow", { install_id: "one" }), peer("willow", { install_id: "one", channel: "headless", port: 29701 })], "dogwood");
+        expect(c.map((x) => x.host)).toEqual(["willow/stable", "willow/headless"]);
     });
 
     it("tells two that only the port tells apart by the port, and shows it", () => {
         const two = { address: "192.0.2.195", install: "standalone" };
-        const c = computerChoices([peer("starpower", { ...two, install_id: "a" }), peer("starpower", { ...two, install_id: "b", port: 29702 })], "cornelia");
+        const c = computerChoices([peer("willow", { ...two, install_id: "a" }), peer("willow", { ...two, install_id: "b", port: 29702 })], "dogwood");
         expect(c.map((x) => [x.host, x.label])).toEqual([
-            ["starpower/stable/standalone:29700", "starpower (standalone, 192.0.2.195:29700)"],
-            ["starpower/stable/standalone:29702", "starpower (standalone, 192.0.2.195:29702)"],
+            ["willow/stable/standalone:29700", "willow (standalone, 192.0.2.195:29700)"],
+            ["willow/stable/standalone:29702", "willow (standalone, 192.0.2.195:29702)"],
         ]);
     });
 
     it("tells two computers of one name and one port apart by the install's id", () => {
-        const c = computerChoices([peer("mac", { install_id: "aaa", address: "192.0.2.4" }), peer("mac", { install_id: "bbb", address: "192.0.2.5" })], "narko");
+        const c = computerChoices([peer("mac", { install_id: "aaa", address: "192.0.2.4" }), peer("mac", { install_id: "bbb", address: "192.0.2.5" })], "maple");
         expect(c.map((x) => [x.host, x.label])).toEqual([
             ["aaa", "mac (192.0.2.4:29700)"],
             ["bbb", "mac (192.0.2.5:29700)"],
@@ -77,25 +77,25 @@ describe("computerChoices", () => {
     });
 
     it("lists a running AgentMux once, found twice or at a second address", () => {
-        const a = peer("charlie", { install_id: "c" });
-        expect(computerChoices([a, { ...a }], "narko")).toHaveLength(1);
-        expect(computerChoices([a, { ...a, address: "2001:db8::1" }], "narko").map((x) => x.host)).toEqual(["charlie"]);
-        const old = peer("bookee");
-        expect(computerChoices([old, { ...old }], "narko")).toHaveLength(1);
+        const a = peer("cedar", { install_id: "c" });
+        expect(computerChoices([a, { ...a }], "maple")).toHaveLength(1);
+        expect(computerChoices([a, { ...a, address: "2001:db8::1" }], "maple").map((x) => x.host)).toEqual(["cedar"]);
+        const old = peer("beech");
+        expect(computerChoices([old, { ...old }], "maple")).toHaveLength(1);
     });
 
     it("offers every peer from before install_id was advertised, also one that names no channel", () => {
         const none = { install_id: undefined };
-        const c = computerChoices([peer("charlie", none), peer("bookee", none), peer("starpower", none), peer("starpower", { ...none, channel: "", port: 29701 })], "narko");
-        expect(c.map((x) => x.host)).toEqual(["bookee", "charlie", "starpower/stable", "starpower:29701"]);
+        const c = computerChoices([peer("cedar", none), peer("beech", none), peer("willow", none), peer("willow", { ...none, channel: "", port: 29701 })], "maple");
+        expect(c.map((x) => x.host)).toEqual(["beech", "cedar", "willow/stable", "willow:29701"]);
         expect(new Set(c.map((x) => x.label)).size).toBe(4);
     });
 });
 
 describe("what an answer says", () => {
     it("says where the agent is now, with the note the move gave", () => {
-        expect(movedLine({ note: "start it there." }, "charlie")).toBe("Moved to charlie. start it there.");
-        expect(movedLine({}, "charlie")).toBe("Moved to charlie.");
+        expect(movedLine({ note: "start it there." }, "cedar")).toBe("Moved to cedar. start it there.");
+        expect(movedLine({}, "cedar")).toBe("Moved to cedar.");
     });
 
     it("says an agent was brought back, or that there was nothing to bring back", () => {
