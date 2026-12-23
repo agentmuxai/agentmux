@@ -353,6 +353,35 @@ pub(crate) fn too_new_incident(db: &str, found: i64, expected: i64, me: &Writer)
     i
 }
 
+/// The words the person is told when a shared database did not open for any other reason.
+pub(crate) fn unavailable_incident(db: &str, why: &str, version: &str) -> agentmux_common::incidents::Incident {
+    let mut i = agentmux_common::incidents::Incident::new(
+        "shared_store_unavailable",
+        format!("AgentMux {version} could not open {db}, so it started without it. Restart AgentMux to try again."),
+        "srv",
+    );
+    i.cause = Some(why.to_string());
+    i.did = vec![
+        "It tried more than once, then went on without that file.".to_string(),
+        "While it stands in, accounts and credentials are not saved.".to_string(),
+    ];
+    i.lost = vec!["Until a restart opens it, what that file holds is not shown.".to_string()];
+    i
+}
+
+/// A shared database this start gave up on: the person is told, whatever the cause.
+pub fn note_gave_up(db: &str, e: &StoreError) {
+    match e {
+        StoreError::SchemaTooNew { .. } => note_open_failure(e),
+        _ => note_unavailable(db, &e.to_string()),
+    }
+}
+
+/// [`note_gave_up`] for a cause the store never saw, such as its folder not being made.
+pub fn note_unavailable(db: &str, why: &str) {
+    record(&unavailable_incident(db, why, env!("CARGO_PKG_VERSION")));
+}
+
 fn record(incident: &agentmux_common::incidents::Incident) {
     tracing::warn!(target: "incidents", kind = %incident.kind, what = %incident.what, "incident recorded");
     let Some(paths) = agentmux_common::DataPaths::from_env() else { return };
