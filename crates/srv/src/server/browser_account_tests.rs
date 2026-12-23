@@ -305,6 +305,17 @@ async fn a_form_that_returns_after_it_was_taken_for_gone_takes_the_change_back_a
 }
 
 #[tokio::test]
+async fn a_form_that_returns_after_the_watch_has_ended_takes_no_change_back() {
+    use super::super::browser_change as change;
+    let s = setup(None).await;
+    let (saved, new) = sent_change(&s).await;
+    change::form_gone(&s.state, &s.block);
+    change::end_watch(&s.block);
+    change::form_back(&s.state, &s.block);
+    assert_eq!(password_of(&s, &saved), new);
+}
+
+#[tokio::test]
 async fn a_form_a_script_sends_is_taken_once_it_has_gone() {
     let s = setup(None).await;
     let (saved, new) = sent_change(&s).await;

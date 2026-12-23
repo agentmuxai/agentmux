@@ -226,10 +226,23 @@ const TAKEN_BACK_WITHIN: Duration = Duration::from_secs(60);
 
 fn remember_confirmed(block_id: &str, held: Held) {
     let Some(entry) = held.made else { return };
-    let mut confirmed = CONFIRMED.lock();
-    confirmed.retain(|_, c| c.at.elapsed() < TAKEN_BACK_WITHIN);
-    let kept = Confirmed { at: Instant::now(), entry, origin: held.origin, password: held.password, documents: 0 };
-    confirmed.insert(block_id.to_string(), kept);
+    let at = Instant::now();
+    let kept = Confirmed { at, entry, origin: held.origin, password: held.password, documents: 0 };
+    CONFIRMED.lock().insert(block_id.to_string(), kept);
+    // It carries the password: it goes when it can no longer be used, whether or not anything else happens.
+    let block_id = block_id.to_string();
+    tokio::spawn(async move {
+        tokio::time::sleep(TAKEN_BACK_WITHIN).await;
+        let mut confirmed = CONFIRMED.lock();
+        if confirmed.get(&block_id).is_some_and(|c| c.at == at) {
+            confirmed.remove(&block_id);
+        }
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn holds_confirmed(block_id: &str) -> bool {
+    CONFIRMED.lock().contains_key(block_id)
 }
 
 /// Pane `block_id` loaded a new page: only the first one after a sign-in says what came of it.
