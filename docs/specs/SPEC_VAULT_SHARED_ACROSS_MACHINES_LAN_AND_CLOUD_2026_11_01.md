@@ -131,6 +131,8 @@ A rotation in progress (a pending version) is never overwritten by a sync: a rec
 
 A deleted entry becomes a tombstone carrying only its id and version: no value, no label. Each member deletes the entry and its versions when the tombstone arrives. Tombstones are kept until every member has acknowledged them, and at most 90 days: the layer's horizon is a per-collection setting (default 30 days), and the Vault sets 90 (asked of the layer). A member offline longer than that resyncs the whole Vault from scratch: its entries that the others no longer have are shown to the person as "Only on this machine: keep or delete", never silently brought back.
 
+A delete made on a machine while another member's edit of the entry had arrived there and was not yet in its Vault had not seen that edit. It is not sent: the entry comes back with the edit, without the grants and shares the delete removed, and is marked as changed on two machines. An edit that can never be opened brings nothing back and does not hold the delete. A delete made after the edit is in the Vault wins on every member.
+
 ### 6.5 Offline edits
 
 Every member may edit offline. The edits queue on that machine and go out on the next contact, with their HLC versions, and 6.3 settles any clash.

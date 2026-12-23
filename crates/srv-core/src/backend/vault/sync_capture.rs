@@ -29,7 +29,7 @@ use crate::backend::storage::vault::VaultRow;
 use super::sync_merge::{Decision, Side};
 use crate::backend::user_sync::log::{self, Signer};
 use crate::backend::user_sync::record::Header;
-use crate::backend::user_sync::seal::KeyRing;
+use crate::backend::user_sync::seal::{self as user_seal, KeyRing};
 
 /// The kind of a Vault's collection.
 pub const KIND: &str = "vault";
@@ -303,6 +303,46 @@ pub(super) fn not_taken(conn: &Connection, collection: &str, record: &str) -> ru
     )
 }
 
+/// Whether an edit of `record` from another machine waits to be taken here and can be: a delete here was made without seeing
+/// it, so the record is not ended. One that will never open brings nothing back and the delete stands; one whose key has not
+/// come yet may still open.
+fn edit_waits(conn: &Connection, me: &str, ring: &KeyRing, collection: &str, record: &str) -> Result<bool, String> {
+    if !not_taken(conn, collection, record).map_err(|e| e.to_string())? {
+        return Ok(false);
+    }
+    let Some(edit) = log::current(conn, collection, record).map_err(|e| e.to_string())? else { return Ok(false) };
+    if edit.header.tombstone || edit.header.origin == me {
+        return Ok(false);
+    }
+    Ok(match user_seal::open(ring, &edit.header, &edit.body) {
+        Ok(plain) => serde_json::from_slice::<EntryBody>(&plain).is_ok(),
+        Err(e) => matches!(e, user_seal::OpenError::NoKey),
+    })
+}
+
+/// Whether the entry written here as `record` of `vault` was deleted here and the record was not ended: what takes the record
+/// now brings the entry back.
+pub(super) fn deleted_here(store: &Store, vault: &str, record: &str) -> Result<bool, String> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM db_sync_vault_seen s WHERE s.vault = ?1 AND s.record = ?2 AND NOT EXISTS (SELECT 1 FROM db_vault_entries e WHERE e.id = s.entry_id))",
+        params![vault, record],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Forgets what was written of the entries that had `record` of `vault` and are gone: the record is another entry's now.
+pub(super) fn forget_gone(store: &Store, vault: &str, record: &str) -> Result<(), String> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    conn.execute(
+        "DELETE FROM db_sync_vault_seen WHERE vault = ?1 AND record = ?2 AND NOT EXISTS (SELECT 1 FROM db_vault_entries e WHERE e.id = db_sync_vault_seen.entry_id)",
+        params![vault, record],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Ends a record, if it is live.
 pub(super) fn tombstone(conn: &Connection, signer: &mut Signer, collection: &str, record: &str, now_ms: i64) -> Result<bool, String> {
     match log::current(conn, collection, record).map_err(|e| e.to_string())? {
@@ -422,7 +462,7 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
     drop(stmt);
     for (entry_id, record) in was.into_iter().filter(|(e, _)| !now_here.contains(e.as_str())) {
         let exists = conn.query_row("SELECT 1 FROM db_vault_entries WHERE id = ?1", params![entry_id], |_| Ok(())).optional().map_err(|e| e.to_string())?.is_some();
-        if exists {
+        if exists || edit_waits(conn, signer.machine, ring, collection, &record)? {
             continue;
         }
         if tombstone(&conn, signer, &collection, &record, now_ms)? {
