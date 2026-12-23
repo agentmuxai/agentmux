@@ -91,40 +91,53 @@ describe("the stage detail panel", () => {
     });
 });
 
-describe("the graph canvas (fallback layout, before the worker answers)", () => {
-    const fnode = (id: string, name: string): FactoryNode =>
-        ({ id, sources: [id], stage: { id, name }, drone: null }) as unknown as FactoryNode;
+describe("the open factory's chart", () => {
+    const fnode = (id: string, name: string, drone: string | null = null): FactoryNode =>
+        ({ id, sources: [id], stage: { id, name }, drone }) as unknown as FactoryNode;
 
-    it("places stage and gate tiles in flow order with drawn edges between consecutive tiles", () => {
-        const view = createRoot(() =>
-            render(() => (
-                <FactoryGraph
-                    chain={[fnode("a", "Alpha"), fnode("b", "Beta")]}
-                    gates={[gate("g1", { afterNodeId: "a", label: "First check" })]}
-                    needs={null}
-                    narrow={false}
-                    zoom={1}
-                    blockId="board-1"
-                    selected={null}
-                    onPickNode={() => undefined}
-                    onPickGate={() => undefined}
-                />
-            )),
-        );
-        const tiles = [...view.container.querySelectorAll(".factory-graph__tile")];
-        expect(tiles).toHaveLength(3);
-        // No measured width in jsdom: the fallback stacks one column at the engine's margin and pitch.
-        expect(tiles[0].getAttribute("style")).toContain("left: 12px");
-        expect(tiles[0].getAttribute("style")).toContain("top: 12px");
-        expect(tiles[1].getAttribute("style")).toContain("top: 92px");
-        expect(view.container.querySelector("[data-factory-gate='g1']")).not.toBeNull();
-        // A tile is a name, and only a gate is a button.
-        expect(tiles.map((tile) => tile.textContent)).toEqual(["Alpha", "◆First check", "Beta"]);
-        expect(tiles[0].querySelector("button")).toBeNull();
-        const wires = [...view.container.querySelectorAll(".factory-edge")];
-        expect(wires).toHaveLength(2);
-        expect(wires[0].getAttribute("d")).toMatch(/^M /);
-        cleanup();
+    const chart = (props: { chain: FactoryNode[]; gates: FactoryGate[]; needs?: FactoryNode | null; onPickNode?: (id: string) => void; onPickGate?: (id: string) => void }) =>
+        render(() => (
+            <FactoryGraph
+                chain={props.chain}
+                gates={props.gates}
+                needs={props.needs ?? null}
+                selected={null}
+                onPickNode={props.onPickNode ?? (() => undefined)}
+                onPickGate={props.onPickGate ?? (() => undefined)}
+            />
+        ));
+
+    const lines = (root: HTMLElement) => [...root.querySelectorAll(".factory-flow__step")].map((step) => step.textContent);
+
+    it("is the template view's straight line: stages in order, each stop saying whether it is for you or a check", () => {
+        const onPickGate = vi.fn();
+        const view = chart({
+            chain: [fnode("specd", "Spec approved"), fnode("progress", "Building"), fnode("review", "Review")],
+            gates: [gate("spec-approval"), gate("review", { afterNodeId: "progress" }), gate("operator-word", { afterNodeId: "review", label: "Release word", who: "person" })],
+            needs: fnode("needs", "Needs a person"),
+            onPickGate,
+        });
+        expect(lines(view.container)).toEqual([
+            "Spec approved",
+            "Stops for you: Spec approval",
+            "Building",
+            "Check: Review",
+            "Review",
+            "Stops for you: Release word",
+        ]);
+        expect(view.container.querySelector("svg")).toBeNull();
+        expect(view.container.querySelector(".factory-flow__aside")?.textContent).toContain("Needs a person");
+        // A stage is its name, and only a gate is a button.
+        expect([...view.container.querySelectorAll("button")].map((b) => b.getAttribute("data-factory-gate"))).toEqual(["spec-approval", "review", "operator-word"]);
+        fireEvent.click(view.container.querySelector("[data-factory-gate='review']")!);
+        expect(onPickGate).toHaveBeenCalledWith("review");
+    });
+
+    it("makes a stage that a Drone runs a button, in the line and beside it", () => {
+        const onPickNode = vi.fn();
+        const view = chart({ chain: [fnode("a", "Alpha", "d1")], gates: [], needs: fnode("needs", "Needs me", "d2"), onPickNode });
+        for (const id of ["a", "needs"]) fireEvent.click(view.container.querySelector(`button[data-factory-node='${id}']`)!);
+        expect(onPickNode.mock.calls).toEqual([["a"], ["needs"]]);
     });
 });
 

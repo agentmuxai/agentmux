@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Factory pane (docs/specs/SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §4): one factory's flow as a graph, its stages with
+// The Factory pane (docs/specs/SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §4): one factory's flow as a chart, its stages with
 // the checkpoints between them, and a detail panel for the selected checkpoint. It shows factories only (factory-list.ts) and
 // no Kanban tasks; it links to the factory's board (factory-board-link.tsx). A factory
 // can be made here from a template and run, and its change history shows beside the graph
@@ -10,7 +10,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type Accessor } from "solid-js";
 
 import { tip } from "@/app/element/tip";
-import { Button, CloseButton, IconButton, Select } from "@/app/element/ui";
+import { Button, CloseButton, Select } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import english from "@/app/i18n/locales/en.json";
 import { onMuxEvent } from "@/app/store/mps";
@@ -25,26 +25,16 @@ import { infoOf } from "../kanban/kanban-boards";
 import { stagesOfBoard } from "../kanban/kanban-stages";
 import type { KanbanBoardInfo, KanbanFactoryGraph } from "../kanban/kanban-types";
 
-import { polylinePathD } from "../drone/drone-canvas-helpers";
-import { pointsBox } from "../drone/drone-fit";
-import type { LayoutGraphInput, LayoutGraphResult, LayoutPoint } from "../drone/drone-layout";
-import { layoutGraphInWorker } from "../drone/drone-layout-runner";
 import {
     DEFAULT_FACTORY_GRAPH,
-    FACTORY_TILE,
-    factoryFallbackLayout,
-    factoryFitScale,
-    factoryFlowEdges,
-    factoryFlowItems,
     factoryModel,
     factoryPlanGraph,
-    factoryWrapWidth,
-    type FactoryFlowItem,
     type FactoryGate,
     type FactoryNode,
     type FactoryPlanGate,
 } from "./factory-graph";
 import { FactoryBoardLink } from "./factory-board-link";
+import { FactoryFlowLine, factoryGateName, factoryStepWords, factorySteps, type FactoryFlowStep } from "./factory-flow";
 import { FactoryLedgerList, FactoryNewPanel, type FactoryLedgerData } from "./factory-templates";
 import { useFactories, type Factories } from "./factory-list";
 import { FactoryRunSlot, useFactoryRun } from "./factory-run";
@@ -71,7 +61,7 @@ function gateWhoWords(who: string): string {
  */
 function gateWords(gate: FactoryGate): { label: string; rule: string } {
     if (`factory.gate.${gate.id}.label` in english) {
-        return { label: t(`factory.gate.${gate.id}.label`), rule: t(`factory.gate.${gate.id}.rule`) };
+        return { label: factoryGateName(gate), rule: t(`factory.gate.${gate.id}.rule`) };
     }
     if (!gate.who && !gate.needs) return { label: gate.label || gate.id, rule: "" };
     const needs = gate.needs === "computed" ? t("factory.gateNeeds.computed") : t("factory.gateNeeds.marks");
@@ -79,60 +69,32 @@ function gateWords(gate: FactoryGate): { label: string; rule: string } {
     return { label: gate.label || gate.id, rule: `${gateWhoWords(gate.who)} · ${needs}${resets}` };
 }
 
-/** One stage of the graph: its name. Only a stage that a Drone automates opens anything, so only that one is a button. */
+/** One stage of the chart: its name. Only a stage that a Drone automates opens anything, so only that one is a button. */
 function FactoryNodeButton(props: { node: FactoryNode; selected: boolean; onPick: (id: string) => void }) {
     return (
-        <Show
-            when={props.node.drone}
-            fallback={
-                <div class="factory-node" data-factory-node={props.node.id}>
-                    <span class="factory-node__name">{props.node.stage.name}</span>
-                </div>
-            }
-        >
-            <Button
-                density="compact"
-                tone="quiet"
-                pressed={props.selected}
-                class="factory-node factory-node--opens"
-                data-factory-node={props.node.id}
-                onClick={() => props.onPick(props.node.id)}
-            >
-                <span class="factory-node__name">{props.node.stage.name}</span>
+        <Show when={props.node.drone} fallback={<span data-factory-node={props.node.id}>{props.node.stage.name}</span>}>
+            <Button density="compact" tone="quiet" pressed={props.selected} data-factory-node={props.node.id} onClick={() => props.onPick(props.node.id)}>
+                {props.node.stage.name}
             </Button>
         </Show>
     );
 }
 
-/** One gate of the graph, drawn as a gate button with its name. */
-function FactoryGateButton(props: { gate: FactoryGate; selected: boolean; onPick: (id: string) => void }) {
-    const words = gateWords(props.gate);
+/** One gate of the chart, in the template view's words ("Stops for you", "Check"); pressing it shows its rule. */
+function FactoryGateButton(props: { gate: FactoryGate; words: string; selected: boolean; onPick: (id: string) => void }) {
+    const rule = gateWords(props.gate).rule;
     return (
-        <Button
-            density="compact"
-            tone="quiet"
-            pressed={props.selected}
-            class="factory-gate"
-            data-factory-gate={props.gate.id}
-            {...tip(words.rule)}
-            onClick={() => props.onPick(props.gate.id)}
-        >
-            <span class="factory-gate__diamond" aria-hidden="true">
-                ◆
-            </span>
-            <span class="factory-gate__label">{words.label}</span>
+        <Button density="compact" tone="quiet" pressed={props.selected} data-factory-gate={props.gate.id} {...tip(rule)} onClick={() => props.onPick(props.gate.id)}>
+            {props.words}
         </Button>
     );
 }
 
-/** The factory picker, the "New factory" entry, the shown factory's board, and the graph zoom controls (hidden in a narrow pane, where the graph reflows instead) (§4.4). */
+/** The factory picker, the "New factory" entry, Run and the shown factory's board (§4.4). */
 function FactoryToolbar(props: {
     boards: KanbanBoardInfo[];
     slug: string | null;
-    narrow: boolean;
-    zoom: number;
     onBoard: (slug: string) => void;
-    onZoom: (zoom: number) => void;
     onNewFactory: () => void;
     /** Present when the factory shown can be run. */
     onRun?: () => void;
@@ -160,154 +122,46 @@ function FactoryToolbar(props: {
                 </Button>
             </Show>
             <Show when={shown()}>{(board) => <FactoryBoardLink board={board()} onRefused={props.onBoardRefused} />}</Show>
-            <Show when={!props.narrow}>
-                <span class="factory-zoom">
-                    <IconButton icon="minus" label={t("factory.zoomOut")} onClick={() => props.onZoom(Math.max(0.5, props.zoom - 0.25))} />
-                    <Button density="compact" tone="quiet" onClick={() => props.onZoom(1)}>
-                        {props.zoom === 1 ? t("factory.zoomFit") : `${t("factory.zoomFit")} · ${Math.round(props.zoom * 100)}%`}
-                    </Button>
-                    <IconButton icon="plus" label={t("factory.zoomIn")} onClick={() => props.onZoom(Math.min(2, props.zoom + 0.25))} />
-                </span>
-            </Show>
         </div>
     );
 }
 
-/** What the canvas draws: tile positions (shifted so bends sit inside the stage), its size, and the bends. */
-interface DrawnFactoryGraph {
-    positions: Record<string, LayoutPoint>;
-    width: number;
-    height: number;
-    bends: Record<string, LayoutPoint[]> | null;
-}
-
 /**
- * The flow's layout: the shared wrapping engine's positions and bends for the
- * current sequence at the container's column count, re-asked only when that
- * count or the sequence changes (the worker supersedes a stale ask). Until
- * the worker answers — or if it fails — the fallback wrap stands, in the same
- * shape. Bend extents past the tiles (the row-turn gutter) shift everything
- * right/down so the stage box always contains the whole drawing.
- */
-function useFactoryGraphLayout(
-    items: Accessor<FactoryFlowItem[]>,
-    edges: Accessor<LayoutGraphInput["edges"]>,
-    width: Accessor<number>,
-    scope: Accessor<string>,
-): Accessor<DrawnFactoryGraph> {
-    const [laid, setLaid] = createSignal<LayoutGraphResult | null>(null);
-    let lastKey = "";
-    createEffect(() => {
-        const seq = items();
-        const w = width();
-        if (seq.length === 0 || w <= 0) return;
-        const wrapWidth = factoryWrapWidth(w);
-        const key = `${wrapWidth}|${seq.map((i) => i.key).join(",")}`;
-        if (key === lastKey) return;
-        lastKey = key;
-        void layoutGraphInWorker({ nodes: seq.map((i) => ({ id: i.key })), edges: edges(), tile: FACTORY_TILE, wrapWidth }, scope()).then((res) => {
-            if (res) setLaid(res);
-        });
-    });
-    return createMemo(() => {
-        const seq = items();
-        const res = laid();
-        const base =
-            res && seq.every((i) => res.positions[i.key])
-                ? { positions: res.positions, width: res.width, height: res.height, bends: res.bends }
-                : { ...factoryFallbackLayout(seq, factoryWrapWidth(width())), bends: null };
-        const box = base.bends ? pointsBox(Object.values(base.bends).flat()) : null;
-        const offX = box ? Math.max(0, -box.minX) : 0;
-        const offY = box ? Math.max(0, -box.minY) : 0;
-        if (!box || (offX === 0 && offY === 0 && box.maxX <= base.width && box.maxY <= base.height)) return base;
-        const shift = (p: LayoutPoint): LayoutPoint => ({ x: p.x + offX, y: p.y + offY });
-        return {
-            positions: Object.fromEntries(Object.entries(base.positions).map(([id, p]) => [id, shift(p)])),
-            width: Math.max(base.width, box.maxX) + offX,
-            height: Math.max(base.height, box.maxY) + offY,
-            bends: base.bends ? Object.fromEntries(Object.entries(base.bends).map(([id, pts]) => [id, pts.map(shift)])) : null,
-        };
-    });
-}
-
-/**
- * The graph itself (§4.2): the main chain in graph order with gates as tiles after their node,
- * laid out by the shared wrapping engine — stages wrap into rows when the pane is wide and fall
- * to one column when narrow (§9 of the layout report), instead of shrinking to unreadable.
- * A lone Needs stage is drawn apart below the canvas, as before (§1.1).
+ * The factory's flow (§4.2): the chart the template view showed, its gates and any Drone stage as buttons. A lone Needs
+ * stage is said below the line, as there (§1.1).
  */
 export function FactoryGraph(props: {
     chain: FactoryNode[];
     gates: FactoryGate[];
     needs: FactoryNode | null;
-    narrow: boolean;
-    zoom: number;
-    blockId: string;
     selected: Selection | null;
     onPickNode: (id: string) => void;
     onPickGate: (id: string) => void;
 }) {
-    const items = createMemo(() => factoryFlowItems(props.chain, props.gates));
-    const edges = createMemo(() => factoryFlowEdges(items()));
+    const steps = createMemo(() => factorySteps(props.chain, props.gates));
     const nodeById = createMemo(() => new Map(props.chain.map((n) => [n.id, n] as const)));
     const gateById = createMemo(() => new Map(props.gates.map((g) => [g.id, g] as const)));
-    const [width, setWidth] = createSignal(0);
-    const drawn = useFactoryGraphLayout(items, edges, width, () => `factory:${props.blockId}`);
-    let rootEl: HTMLDivElement | undefined;
-    onMount(() => {
-        if (!rootEl || typeof ResizeObserver === "undefined") return;
-        const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-        observer.observe(rootEl);
-        onCleanup(() => observer.disconnect());
-    });
-    const edgeD = (edge: LayoutGraphInput["edges"][number]): string => {
-        const d = drawn();
-        const a = d.positions[edge.source];
-        const b = d.positions[edge.target];
-        if (!a || !b) return "";
-        const bends = d.bends?.[edge.id];
-        if (bends && bends.length >= 2) return polylinePathD(bends);
-        // No bends yet (fallback) or a loop edge the engine held back: a straight port-to-port line.
-        return polylinePathD([
-            { x: a.x + FACTORY_TILE.width, y: a.y + FACTORY_TILE.height / 2 },
-            { x: b.x, y: b.y + FACTORY_TILE.height / 2 },
-        ]);
-    };
-    const tile = (item: FactoryFlowItem) => {
-        const pos = drawn().positions[item.key];
-        return pos ? { left: `${pos.x}px`, top: `${pos.y}px` } : undefined;
-    };
+    const picked = (kind: Selection["kind"], id: string) => props.selected?.kind === kind && props.selected.id === id;
+    const draw = (step: FactoryFlowStep) =>
+        step.kind === "stage" ? (
+            <FactoryNodeButton node={nodeById().get(step.id)!} selected={picked("node", step.id)} onPick={props.onPickNode} />
+        ) : (
+            <FactoryGateButton gate={gateById().get(step.id)!} words={factoryStepWords(step)} selected={picked("gate", step.id)} onPick={props.onPickGate} />
+        );
     return (
-        <div class="factory-graph" classList={{ "factory-graph--narrow": props.narrow }} aria-label={t("factory.graphLabel")} ref={(el) => (rootEl = el)}>
-            <div class="factory-graph__canvas" style={props.narrow ? undefined : { zoom: props.zoom }}>
-                <div class="factory-graph__stage" style={{ width: `${drawn().width}px`, height: `${drawn().height}px`, zoom: factoryFitScale(width(), drawn().width) }}>
-                    <svg class="factory-graph__edges" width={drawn().width} height={drawn().height} aria-hidden="true">
-                        <For each={edges()}>{(edge) => <path class="factory-edge" d={edgeD(edge)} />}</For>
-                    </svg>
-                    <For each={items()}>
-                        {(item) => (
-                            <div class="factory-graph__tile" style={tile(item)}>
-                                {item.kind === "node" ? (
-                                    <FactoryNodeButton
-                                        node={nodeById().get(item.id)!}
-                                        selected={props.selected?.kind === "node" && props.selected.id === item.id}
-                                        onPick={props.onPickNode}
-                                    />
-                                ) : (
-                                    <FactoryGateButton gate={gateById().get(item.id)!} selected={props.selected?.kind === "gate" && props.selected.id === item.id} onPick={props.onPickGate} />
-                                )}
-                            </div>
-                        )}
-                    </For>
-                </div>
-                <Show when={props.needs}>
-                    {(node) => (
-                        <span class="factory-needs">
-                            <FactoryNodeButton node={node()} selected={props.selected?.kind === "node" && props.selected.id === node().id} onPick={props.onPickNode} />
-                        </span>
-                    )}
-                </Show>
-            </div>
+        <div class="factory-graph factory-flow">
+            <FactoryFlowLine steps={steps()} draw={draw} />
+            <Show when={props.needs}>
+                {(node) => (
+                    <p class="factory-flow__aside">
+                        {t("factory.flow.aside", { stage: node().stage.name })}
+                        <Show when={node().drone}>
+                            {" "}
+                            <FactoryNodeButton node={node()} selected={picked("node", node().id)} onPick={props.onPickNode} />
+                        </Show>
+                    </p>
+                )}
+            </Show>
         </div>
     );
 }
@@ -621,7 +475,6 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     // No factory to show: the pane says what one is and offers the templates, and nothing else.
     const none = () => factories.list() !== null && slug() === null;
     const [selected, setSelected] = createSignal<Selection | null>(null);
-    const [zoomLevel, setZoomLevel] = createSignal(1);
     const [narrow, setNarrow] = createSignal(false);
     const [changed, setChanged] = createSignal(0);
     const [showNew, setShowNew] = createSignal(false);
@@ -671,10 +524,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                 <FactoryToolbar
                     boards={boards()}
                     slug={slug()}
-                    narrow={narrow()}
-                    zoom={zoomLevel()}
                     onBoard={switchBoard}
-                    onZoom={setZoomLevel}
                     onNewFactory={() => setShowNew(true)}
                     onRun={run.onRun()}
                     onBoardRefused={boardRefused}
@@ -692,9 +542,6 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                         chain={chain()}
                         gates={model().gates}
                         needs={needsNode()}
-                        narrow={narrow()}
-                        zoom={zoomLevel()}
-                        blockId={ctx.blockId}
                         selected={selected()}
                         onPickNode={(id) => setSelected({ kind: "node", id })}
                         onPickGate={(id) => setSelected({ kind: "gate", id })}
