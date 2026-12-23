@@ -68,6 +68,16 @@ pub(crate) fn stopped_on_purpose(block: &Block) -> bool {
 
 #[track_caller]
 fn record_desired(mstore: &Store, block_id: &str, desired: &str, by_agentmux: Option<&str>) {
+    decide_desired(mstore, block_id, desired, by_agentmux);
+    // A per-turn agent wanted running takes messages before its next turn. Outside the lock: registering takes the
+    // reactive handler's.
+    if desired == DESIRED_RUNNING {
+        blockcontroller::turn_registration::register_waiting_agent(mstore, block_id);
+    }
+}
+
+#[track_caller]
+fn decide_desired(mstore: &Store, block_id: &str, desired: &str, by_agentmux: Option<&str>) {
     let _deciding = DESIRED_WRITE.lock().unwrap_or_else(|e| e.into_inner());
     {
         let mut stopped = STOPPED_THIS_RUN.lock().unwrap_or_else(|e| e.into_inner());

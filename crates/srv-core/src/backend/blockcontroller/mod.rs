@@ -53,6 +53,7 @@ pub(crate) mod stderr_log;
 pub mod subprocess;
 pub mod term_size;
 pub mod tmux_pane;
+pub mod turn_registration;
 pub mod first_answer_watch;
 pub mod watchdog;
 

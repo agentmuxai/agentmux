@@ -356,6 +356,9 @@ pub(crate) mod job_template_handlers;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
+#[path = "tests/parked_turn_agent_tests.rs"]
+mod parked_turn_agent_tests;
+#[cfg(test)]
 #[path = "tests/sender_claims_tests.rs"]
 mod sender_claims_tests;
 #[cfg(test)]

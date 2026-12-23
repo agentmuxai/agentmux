@@ -293,6 +293,7 @@ impl ResyncCtx<'_> {
     }
 
     fn start_subprocess(self) -> Result<(), String> {
+        let store = self.mstore.clone();
         let ctrl = subprocess::SubprocessController::new(
             self.tab_id.to_string(),
             self.block.oid.clone(),
@@ -310,6 +311,10 @@ impl ResyncCtx<'_> {
         ctrl.run_queue_left_by_replaced();
         let result = ctrl.start(self.block.meta.clone(), self.rt_opts, self.force);
         notify_tracked_blocks_changed();
+        // No process registers it: a message would be held until a turn that nothing starts.
+        if let (Ok(()), Some(store)) = (&result, &store) {
+            turn_registration::register_waiting_agent(store, &self.block.oid);
+        }
         result
     }
 

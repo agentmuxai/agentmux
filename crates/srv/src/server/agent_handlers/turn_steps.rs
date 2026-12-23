@@ -624,30 +624,9 @@ pub(super) fn register_turn_agent(block: &Block, block_id: &str, local_web_url: 
             if let Some(ctrl) = crate::backend::blockcontroller::get_controller(block_id) {
                 ctrl.set_agent_id(Some(agent_name.clone()));
             }
-            if let Some(sub) = crate::muxbus::cloud_subscriber::get_global_subscriber() {
-                let names = crate::backend::reactive::handler::get_global_handler().names_for_block(block_id);
-                names.iter().for_each(|n| sub.add_agent(n));
-            }
-            // Also mirror into the per-channel + host-global
-            // shared file registries — this AgentInput/
-            // SubprocessController path (unlike ShellController/
-            // PersistentSubprocessController) previously only
-            // ever registered in the in-memory Tier-1 map,
-            // leaving it permanently unreachable via Tier 2/2b
-            // cross-instance/cross-channel delivery (reagent P1,
-            // third round on PR #2350).
-            let data_dir = crate::backend::base::get_mux_data_dir();
-            crate::backend::reactive::registry::write(
-                &data_dir,
-                &agent_name,
-                local_web_url,
-                &block_id,
-            );
-            crate::backend::reactive::registry::write_shared_from_env(
-                &agent_name,
-                local_web_url,
-                &block_id,
-            );
+            // The relay subscription and the file registries, without which it is unreachable from another
+            // instance or channel (reagent P1, third round on PR #2350).
+            crate::backend::blockcontroller::turn_registration::announce(block_id, &agent_name, local_web_url);
         }
     }
 }
