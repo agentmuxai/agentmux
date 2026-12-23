@@ -188,7 +188,8 @@ fn not_hideable(agent: &str, pane: &str, is_browser: bool) -> Option<(StatusCode
 }
 
 /// Put the caller's floating browser pane `pane` back in the background: its window goes above every display, at the
-/// size it has, and it counts against the background caps again.
+/// size it has, and it counts against the background caps again. Refused while the pane waits on the person: its question
+/// would go off the screen with it.
 pub(crate) async fn hide(state: &AppState, agent: &str, from: &str, pane: &str) -> Result<Value, (StatusCode, String)> {
     if let Some(why) = floater_place::background_refusal(floater_place::BACKGROUND_PLATFORM) {
         return Err((StatusCode::CONFLICT, why));
@@ -197,6 +198,7 @@ pub(crate) async fn hide(state: &AppState, agent: &str, from: &str, pane: &str) 
     if let Some(refusal) = not_hideable(agent, pane, is_browser) {
         return Err(refusal);
     }
+    crate::server::ui_handlers::not_waiting_on_user(pane)?;
     // Held until the pane is recorded as a session, or the window could not hide it.
     let slot = floater_place::reserve_background(state, agent).await.map_err(|why| (StatusCode::TOO_MANY_REQUESTS, why))?;
     crate::server::deeplink_guard::check_place_rate(agent).map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
@@ -209,6 +211,10 @@ pub(crate) async fn hide(state: &AppState, agent: &str, from: &str, pane: &str) 
             crate::server::pane_openers::set_background(pane, from);
             drop(slot);
             audit(state, agent, "hide", pane);
+            // A question raised while the window moved found a pane the person could see, so nothing showed it.
+            if crate::server::browser_attention::waiting_on_user(pane).is_some() {
+                reveal_for_prompt(state, pane);
+            }
             Ok(json!({ "pane": pane, "placed": placed }))
         }
         Err(crate::server::pane_place::Asked::Failed(why)) => Err((StatusCode::BAD_GATEWAY, format!("the window could not hide it: {why}"))),
@@ -497,6 +503,29 @@ mod tests {
         for pane in ["hp-1", "hp-2", "hp-3"] {
             crate::server::pane_openers::forget(pane);
         }
+    }
+
+    #[tokio::test]
+    async fn a_pane_that_waits_on_the_person_is_not_hidden() {
+        if !floater_place::BACKGROUND_PLATFORM {
+            return;
+        }
+        let state = crate::server::tests::test_state();
+        let (pane, agent) = (uuid::Uuid::new_v4().to_string(), format!("uid-{}", uuid::Uuid::new_v4()));
+        crate::server::browser_attention::tests::browser_block(&state, &pane);
+        crate::server::pane_openers::record(&pane, &agent, true);
+        let question = crate::server::browser_attention::raise(&state, &pane, &agent, crate::server::browser_attention::Kind::Handoff, json!({ "reason": "sign in" })).unwrap();
+
+        let (status, why) = hide(&state, &agent, "own", &pane).await.expect_err("its banner would go off the screen");
+        assert_eq!(status, StatusCode::CONFLICT, "{why}");
+        assert!(!why.starts_with("NOT_FLOATING"), "refused before its window is looked for: {why}");
+        assert!(!crate::server::pane_openers::is_background(&pane));
+
+        crate::server::browser_attention::cancel_for(&pane);
+        drop(question);
+        let (_, why) = hide(&state, &agent, "own", &pane).await.expect_err("this test has no window");
+        assert!(why.starts_with("NOT_FLOATING"), "nothing else stood in the way: {why}");
+        crate::server::pane_openers::forget(&pane);
     }
 
     #[test]
