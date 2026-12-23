@@ -248,7 +248,15 @@ describe("the People pane", () => {
         await screen.findByRole("navigation", { name: "Conversations" });
     });
 
+    it("has a composer in a repository's channel, where the person can post", async () => {
+        fake.conversations.find((c) => c.id === "repo")!.system_ref = "repo:acme/shop";
+        setBlockMeta({ "chat:conversation": "repo" });
+        mount();
+        expect(await screen.findByLabelText("Write a message")).toBeTruthy();
+    });
+
     it("has no composer in the read-only system feed", async () => {
+        fake.conversations.find((c) => c.id === "repo")!.system_ref = "feed:system";
         setBlockMeta({ "chat:conversation": "repo" });
         mount();
         await screen.findByRole("log");
