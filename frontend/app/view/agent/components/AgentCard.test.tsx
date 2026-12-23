@@ -549,10 +549,31 @@ describe("AgentCard words can be selected", () => {
         return { card, title: card.querySelector(".agent-card-title")!, onLaunch };
     }
 
+    /** A press at `from` and a click at `to`, as the browser counts it (`detail` 2 = the second of a double-click). */
+    function press(card: HTMLElement, from: number, to: number, detail = 1) {
+        fireEvent.mouseDown(card, { clientX: from, clientY: 10, detail });
+        fireEvent.click(card, { clientX: to, clientY: 10, detail });
+    }
+
     it("does not pick the card at the click that ends a drag over its words", () => {
         const { card, title, onLaunch } = renderCard();
         window.getSelection()!.selectAllChildren(title);
-        fireEvent.click(card);
+        press(card, 10, 80);
+        expect(onLaunch).not.toHaveBeenCalled();
+    });
+
+    // The browser keeps a selection until after the click when the press is inside it.
+    it("picks at the first click on words that are already selected", () => {
+        const { card, title, onLaunch } = renderCard();
+        window.getSelection()!.selectAllChildren(title);
+        press(card, 40, 41);
+        expect(onLaunch).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not pick again at the second click of a double-click that selected a word", () => {
+        const { card, title, onLaunch } = renderCard();
+        window.getSelection()!.selectAllChildren(title);
+        press(card, 40, 40, 2);
         expect(onLaunch).not.toHaveBeenCalled();
     });
 

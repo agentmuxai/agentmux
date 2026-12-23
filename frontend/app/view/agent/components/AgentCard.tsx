@@ -118,6 +118,8 @@ interface CardState {
     ribbonIcon: Accessor<boolean>;
     /** The card's element, once it is in the page. */
     el: { current: HTMLDivElement | undefined };
+    /** Where the pointer went down, until the click that follows. */
+    press: { at: { x: number; y: number } | undefined };
 }
 
 function createCardState(props: AgentCardProps): CardState {
@@ -136,7 +138,7 @@ function createCardState(props: AgentCardProps): CardState {
     const el: CardState["el"] = { current: undefined };
     watchWidth(el, setNarrow, setRibbonIcon);
     claimDefaultFocus(props, el);
-    return { props, title, caption, tags, chipCount, hasAction, narrow, ribbonIcon, el };
+    return { props, title, caption, tags, chipCount, hasAction, narrow, ribbonIcon, el, press: { at: undefined } };
 }
 
 // The card's tags (docs/specs/SPEC_PROVIDER_CARD_TAGS_FREE_LOCAL_2026_10_29.md §3):
@@ -246,11 +248,19 @@ function claimDefaultFocus(props: AgentCardProps, el: CardState["el"]): void {
 const onChip = (e: Event) =>
     e.target instanceof Element && e.target.closest(".agent-card-tags .ui-tag") !== null;
 
+/** How far the pointer may move between press and release for it to count as a click, not a drag. */
+const DRAG_PX = 4;
+
 function handleCardClick(s: CardState, e: MouseEvent) {
     const { props } = s;
+    const at = s.press.at;
+    s.press.at = undefined;
     if (onChip(e)) return;
-    // The click that ends a drag over the card's words selected them: that is not a pick.
-    if (holdsSelection(s.el.current)) return;
+    // A drag that selected the card's words is not a pick, and neither is the second click of a
+    // double-click that selected one. A click on words selected earlier is: the browser keeps
+    // that selection until after the click, so the selection alone says nothing.
+    const dragged = !!at && Math.hypot(e.clientX - at.x, e.clientY - at.y) > DRAG_PX;
+    if ((dragged || e.detail > 1) && holdsSelection(s.el.current)) return;
     if (!props.disabled) props.onLaunch(props.agent, e);
 }
 
@@ -331,6 +341,7 @@ export const AgentCard = (props: AgentCardProps): JSX.Element => {
                 "agent-card--narrow": narrow(),
                 "agent-card--ribbon-icon": ribbonIcon(),
             }}
+            onMouseDown={(e) => (s.press.at = { x: e.clientX, y: e.clientY })}
             onClick={(e) => handleCardClick(s, e)}
             onContextMenu={(e) => handleContextMenu(s, e)}
             onKeyDown={(e) => handleKeyDown(s, e)}
