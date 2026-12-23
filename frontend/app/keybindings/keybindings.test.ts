@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_KEYBINDINGS } from "./defaults";
 import { formatKey, matchKey, parseKey, type KeyEventLike } from "./keys";
 import { helpSections } from "./help";
-import { _rowsForTests, commandForKey, entryIssue, findConflicts, formatCommand, keybindingsVersion, matchPaneKey, resolveKey, setUserKeybindings, validEntries, whenDisjoint, type KeyContext } from "./registry";
+import { _rowsForTests, chordLeaderOf, commandForKey, entryIssue, findConflicts, formatCommand, keybindingsVersion, matchPaneKey, resolveKey, setUserKeybindings, validEntries, whenDisjoint, type KeyContext } from "./registry";
 
 function ev(key: string, code: string, mods: Partial<KeyEventLike> = {}): KeyEventLike {
     return { key, code, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, ...mods };
@@ -127,6 +127,19 @@ describe("resolveKey", () => {
         // Plain Ctrl+V pastes in a terminal too (Windows/Linux): left unbound, xterm sends a literal ^V byte to the shell.
         expect(resolveKey(ev("v", "KeyV", { ctrlKey: true }), TERM, "other")?.row.command).toBe("term:paste");
         expect(resolveKey(ev("v", "KeyV", { ctrlKey: true }), TERM, "mac")).toBeNull();
+    });
+
+    it("matches a chord's first key by the keys pressed, not by how a binding wrote them", () => {
+        // Settings writes ctrl, alt, shift, meta; the defaults write meta first.
+        setUserKeybindings([{ key: "shift+meta+o n", command: "open:terminal" }]);
+        try {
+            const lead = ev("O", "KeyO", { metaKey: true, shiftKey: true });
+            const leader = chordLeaderOf(lead, "mac")!;
+            expect(resolveKey(ev("f", "KeyF"), NONE, "mac", leader)?.row.command).toBe("open:files");
+            expect(resolveKey(ev("n", "KeyN"), NONE, "mac", leader)?.row.command).toBe("open:terminal");
+        } finally {
+            setUserKeybindings([]);
+        }
     });
 
     it("keeps Ctrl+P for the palette outside a terminal", () => {
