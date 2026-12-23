@@ -184,6 +184,18 @@ describe("remote pane source (SPEC_REMOTE_PANES phase 2)", () => {
         expect(await source.older(0, 2000)).toBeNull();
     });
 
+    it("reads older pages of the generation the feed moved to, not the one the pane opened on", async () => {
+        const srv = fakeSrv({ from: 0, lines: ["a"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        await source.open();
+        source.subject.subscribe(() => {});
+        Object.assign(srv.ring, { gen: "g2", from: 0, lines: ["x", "y", "z"] });
+        srv.tell({ kind: "snapshot", from_line: 0, next_line: 3 });
+        await flush();
+
+        expect(await source.older(2, 2000)).toEqual({ gen: "g2", from_line: 0, lines: ["x", "y"] });
+    });
+
     it("feeds the transcript cursor, which places live lines after the history the pane opened on", async () => {
         const srv = fakeSrv({ from: 0, lines: ["h0", "h1"] });
         const source = createRemotePaneSource("block-1", TARGET, srv.rpc);

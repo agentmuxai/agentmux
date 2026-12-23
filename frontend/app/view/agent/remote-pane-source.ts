@@ -219,7 +219,7 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
             const first = await snapshot;
             if (first && !disposed) page = pageOf(await tail(first.from_line ?? 0, first.next_line ?? 0));
         }
-        historyGen = page.gen;
+        historyGen ||= page.gen;
         return page;
     }
 
@@ -229,7 +229,7 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
 
     const subject: RemotePaneSource["subject"] = {
         subscribe(fn) {
-            const follow = createFollower(stream, target, rpc, fn, tail, () => historyGen);
+            const follow = createFollower(stream, target, rpc, fn, tail, () => historyGen, (gen) => (historyGen = gen));
             listeners.add(follow.hear);
             return {
                 unsubscribe() {
@@ -273,6 +273,8 @@ function createFollower(
     tail: (from: number, next: number) => Promise<RemotePaneLines>,
     // The generation the pane's opening history was read from: the one it shows until the feed says another.
     openedGen: () => string,
+    // The feed's lines are of another generation now: older pages are read from that one.
+    adoptGen: (gen: string) => void,
 ) {
     let chain: Promise<void> = Promise.resolve();
     let stopped = false;
@@ -282,7 +284,10 @@ function createFollower(
         if (stopped) return;
         const shown = gen || openedGen();
         if (fresh && shown && res.gen && res.gen !== shown) emit({ fileop: "truncate" });
-        if (res.gen) gen = res.gen;
+        if (res.gen) {
+            gen = res.gen;
+            adoptGen(res.gen);
+        }
         if (res.lines.length === 0) return;
         const end = res.from_line + res.lines.length;
         emit({
