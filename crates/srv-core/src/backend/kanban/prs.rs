@@ -329,6 +329,17 @@ pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64,
     }
 }
 
+/// A merge srv has seen: noted on the task, and the task accepted when closing on merge is on, which frees what waited
+/// on it like an accept by hand. Whether the board changed.
+fn take_merge(identity: &Store, mstore: &Store, work_id: &str, pr: &PrRef, merged_ms: i64, close: bool, now_ms: i64) -> bool {
+    let noted = identity.work_pr_merged(work_id, merged_ms, now_ms).unwrap_or(false);
+    let closed = close && close_merged(identity, work_id, pr, merged_ms, now_ms);
+    if closed {
+        crate::backend::kanban::notify_unlocked(identity, mstore, work_id);
+    }
+    closed || noted
+}
+
 /// Whether closing on merge is on (`kanban:closeonmerge`, default on).
 pub fn close_on_merge_enabled(extra: &HashMap<String, Value>) -> bool {
     extra.get(SETTING_CLOSE_ON_MERGE).and_then(Value::as_bool).unwrap_or(true)
@@ -471,17 +482,9 @@ pub async fn run_merge_loop() {
                         let (identity, mstore) = (ctx.identity.clone(), ctx.mstore.clone());
                         let (id, pr) = (id.clone(), pr.clone());
                         let when = merged_at(&v).unwrap_or(now);
-                        changed |= tokio::task::spawn_blocking(move || {
-                            let noted = identity.work_pr_merged(&id, when, now).unwrap_or(false);
-                            let closed = close_on_merge && close_merged(&identity, &id, &pr, when, now);
-                            if closed {
-                                // A spec closed this way frees its build like one accepted by hand.
-                                crate::backend::kanban::notify_unlocked(&identity, &mstore, &id);
-                            }
-                            closed || noted
-                        })
-                        .await
-                        .unwrap_or(false);
+                        changed |= tokio::task::spawn_blocking(move || take_merge(&identity, &mstore, &id, &pr, when, close_on_merge, now))
+                            .await
+                            .unwrap_or(false);
                     }
                 }
                 // A missing PR, or a repository GitHub doesn't show without a
