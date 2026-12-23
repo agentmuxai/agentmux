@@ -464,21 +464,14 @@ impl Chain {
     }
 
     /// The machines `signer` removed by an entry that is no longer in the chain (another, made apart, took its place), that are
-    /// members still and were not added again from that place on.
+    /// members still and did not leave and come back since: those `signer` is owed by in the verdict.
     pub fn displaced_removals(&self, collection: &str, signer: &str) -> Vec<String> {
         let Ok(state) = self.state(collection) else { return Vec::new() };
         if !state.members.contains_key(signer) {
             return Vec::new();
         }
-        let added_since = |id: &str, n: u64| self.entries.iter().any(|e| e.n >= n && matches!(&e.change, Change::Add { member } if member.id == id));
-        let mut out: Vec<String> = Vec::new();
-        for e in self.side().filter(|e| e.signer == signer) {
-            let put_out = e.change.puts_out().into_iter().filter(|id| state.members.contains_key(*id) && !added_since(id, e.n));
-            out.extend(put_out.map(str::to_string));
-        }
-        out.sort();
-        out.dedup();
-        out
+        let owed = self.verdict(collection, signer).owed;
+        owed.into_iter().filter(|(_, by)| by.contains(signer)).map(|(id, _)| id).collect()
     }
 
     /// The names `e`, an entry held, took out where it stands: a name that was no member there was out already. Every

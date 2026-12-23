@@ -7,13 +7,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::members::{Change, Entry, Policy, State, Subject};
+use super::members::{Chain, Change, Entry, Policy, State, Subject};
 use super::resolve::{chain_without, resolve, Verdict, MAX_HELD};
 
 const C: &str = "c1";
 const MACHINES: usize = 14;
 
 /// Signed entries on top of one another, and the members each leaves.
+#[derive(Clone)]
 struct Tree {
     machines: Vec<([u8; 32], Subject)>,
     entries: Vec<Entry>,
@@ -127,6 +128,24 @@ impl Tree {
             verdict.chain.iter().flatten().any(|e| matches!(&e.change, Change::Found { member, .. } | Change::Add { member } if member.id == id))
         };
         (0..MACHINES).filter(|&m| lets_in(m)).collect()
+    }
+
+    /// What a verdict owes: each machine with the signers of the removals it is owed by.
+    fn owes(&self, of: &[(usize, &[usize])]) -> BTreeMap<String, BTreeSet<String>> {
+        of.iter().map(|(m, by)| (self.id(*m), self.ids(&set(by)))).collect()
+    }
+
+    /// The chain as `me` holds it, with everything else beside it.
+    fn chain(&self, me: usize) -> Chain {
+        let on = self.verdict(me).chain.expect("within the total");
+        // The same change signed twice on one entry is one entry.
+        let mut beside: Vec<Entry> = Vec::new();
+        for e in self.entries.iter().filter(|e| !on.contains(e)) {
+            if !beside.contains(e) {
+                beside.push(e.clone());
+            }
+        }
+        Chain::restore(C, on, beside).expect("a sound chain")
     }
 
     /// Who a verdict asks about: the ones whose removals raised a question, and both sides of a mutual one.
@@ -365,8 +384,8 @@ fn an_answer_that_leaves_the_chain_is_owed_until_a_removal_is_signed_again() {
     t.remove(b, 3, 1);
     let v = t.verdict(0);
     assert!(v.questions.is_empty());
-    assert_eq!(v.owed, t.ids(&set(&[2])));
-    assert!(v.paused());
+    assert_eq!(v.owed, t.owes(&[(2, &[0])]));
+    assert!(v.paused() && !v.asks());
     assert!(t.verdict(4).paused());
 
     let at = t.index(v.chain.as_ref().and_then(|c| c.last()).unwrap());
@@ -374,6 +393,87 @@ fn an_answer_that_leaves_the_chain_is_owed_until_a_removal_is_signed_again() {
     let v = t.verdict(0);
     assert!(v.owed.is_empty());
     assert_eq!(t.listed(&v), set(&[0, 3, 4]));
+}
+
+/// Machines 0 and 3 each remove machine 2, neither having heard. The tree and machine 0's removal.
+fn two_remove_the_same_one() -> (Tree, usize) {
+    let (mut t, b) = five();
+    let removal = t.remove(b, 0, 2);
+    t.remove(b, 3, 2);
+    (t, removal)
+}
+
+#[test]
+fn a_machine_two_removed_can_be_let_in_again() {
+    let (mut t, removal) = two_remove_the_same_one();
+    assert!(!t.verdict(0).paused());
+    assert_eq!(t.listed(&t.verdict(0)), set(&[0, 1, 3, 4]));
+
+    t.add(removal, 0, 2);
+    for me in [0, 3, 4] {
+        let v = t.verdict(me);
+        assert!(!v.paused(), "{me}: {:?}", v.owed);
+        assert_eq!(t.listed(&v), set(&[0, 1, 2, 3, 4]));
+    }
+    assert!(t.chain(3).displaced_removals(C, &t.id(3)).is_empty());
+}
+
+#[test]
+fn a_machine_removed_again_after_an_answer_left_the_chain_can_be_let_in_again() {
+    let (mut t, b) = five();
+    let under = t.sign(b, 1, Change::SetPolicy { policy: Policy::Approve }).unwrap();
+    t.remove(under, 2, 0);
+    t.remove(under, 0, 2);
+    t.answer(0, &[0, 2], &[2]);
+    let other = t.remove(b, 3, 1);
+    assert_eq!(t.verdict(0).owed, t.owes(&[(2, &[0])]));
+    assert_eq!(t.chain(0).displaced_removals(C, &t.id(0)), vec![t.id(2)]);
+
+    let again = t.remove(other, 0, 2);
+    assert!(!t.verdict(0).paused());
+
+    t.add(again, 0, 2);
+    let v = t.verdict(0);
+    assert!(!v.paused(), "{:?}", v.owed);
+    assert_eq!(t.listed(&v), set(&[0, 2, 3, 4]));
+    assert!(t.chain(0).displaced_removals(C, &t.id(0)).is_empty());
+}
+
+/// What is owed by a member that is asked nothing is what that member would sign, and any member's own removal of it
+/// ends the debt: it clears it, or raises a question.
+#[test]
+fn what_is_owed_can_always_be_signed() {
+    let mut owing = 0;
+    for seed in 0..300 {
+        let mut rng = Rng::new(seed);
+        let (mut t, removal) = honest_list(&mut rng);
+        let honest: Vec<usize> = (0..t.entries.len()).collect();
+        let mut theirs = set(&[1]);
+        attack(&mut t, &mut rng, removal, &mut theirs, 4, None);
+        side(&mut t, &mut rng, honest);
+        for me in [0, 2, 3, 4] {
+            let v = t.verdict(me);
+            if v.asks() || !t.listed(&v).contains(&me) {
+                continue;
+            }
+            for (x, by) in &v.owed {
+                owing += 1;
+                let x_at = (0..MACHINES).find(|&m| t.id(m) == *x).unwrap();
+                if by.contains(&t.id(me)) {
+                    assert!(t.chain(me).displaced_removals(C, &t.id(me)).contains(x), "seed {seed}: {me} will not sign {x_at}");
+                }
+                if x_at == me {
+                    continue;
+                }
+                let tip = t.index(v.chain.as_ref().and_then(|c| c.last()).unwrap());
+                let mut pressed = t.clone();
+                pressed.remove(tip, me, x_at);
+                let after = pressed.verdict(me);
+                assert!(after.asks() || !pressed.listed(&after).contains(&x_at), "seed {seed}: {me}'s removal of {x_at} changes nothing");
+            }
+        }
+    }
+    assert!(owing > 0, "no list owed anything");
 }
 
 #[test]
@@ -612,7 +712,7 @@ fn never_unnoticed(t: &Tree, v: &Verdict, stay: &BTreeSet<usize>, theirs: &BTree
     let listed = t.listed(v);
     let back = listed.intersection(theirs).next().is_some();
     let dropped = stay.difference(&listed).any(|m| t.let_in(v).contains(m));
-    let noticed = !v.questions.is_empty() || !v.owed.is_empty();
+    let noticed = v.paused();
     assert!(noticed || !(back || dropped), "seed {seed}: {listed:?}, kept {stay:?}, and nothing asked or owed");
 }
 
