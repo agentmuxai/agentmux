@@ -8,8 +8,10 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WindowAgent } from "@/app/store/services";
+import { registerUnsavedEditor, UnsavedQuestion } from "@/app/view/editor/editor-unsaved";
 
 const h = vi.hoisted(() => ({
+    windowRecord: (async () => ({ meta: {} })) as (oref: string) => Promise<unknown>,
     calls: [] as string[],
     agents: [] as WindowAgent[],
     settings: {} as Record<string, unknown>,
@@ -22,6 +24,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@/app/store/services", () => ({
+    ObjectService: { GetObject: (oref: string) => h.windowRecord(oref) },
     WindowService: {
         WindowAgents: async (id: string) => {
             h.calls.push(`agents:${id}`);
@@ -41,6 +44,7 @@ vi.mock("@/app/store/services", () => ({
     },
 }));
 vi.mock("@/app/store/user-workspace", () => ({ workspaceName: () => "Default Workspace" }));
+// What the other window's record says it holds unsaved; each test sets `h.windowRecord`.
 vi.mock("@/store/config-signals", () => ({ settingsAtom: () => h.settings }));
 vi.mock("@/store/global", () => ({
     atoms: { client: () => null, muxWindow: () => ({ oid: "win-1" }) },
@@ -72,7 +76,9 @@ vi.mock("@/app/store/modalmodel", () => ({
     },
     modalsModel: { isModalOpen: (component: unknown) => h.open.includes(component) },
 }));
-vi.mock("./window-close-confirm", () => ({ WindowCloseConfirm: "WindowCloseConfirm", RemoveWindowConfirm: "RemoveWindowConfirm" }));
+vi.mock("./window-close-confirm", () => ({ WindowCloseConfirm: "WindowCloseConfirm" }));
+vi.mock("@/app/store/mos", () => ({ makeORef: (type: string, id: string) => `${type}:${id}` }));
+vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({ revealForQuestion: async (id: string) => void h.calls.push(`reveal:${id}`) }));
 
 import {
     closeKeepsAgentsRunning,
@@ -88,8 +94,12 @@ import {
 
 const agent = (name: string, working: boolean): WindowAgent => ({ block_id: `b-${name}`, name, working });
 const tick = () => new Promise((r) => setTimeout(r, 0));
+/** The caller's panel: records the question the way a modal's props are recorded, with `remove` as its confirm. */
+const ask = (q: { title: string; description: string; remove: () => Promise<void> }) =>
+    void h.modals.push({ component: "RemoveQuestion", props: { ...q, onConfirm: q.remove } });
 
 beforeEach(() => {
+    h.windowRecord = async () => ({ meta: { "window:unsavedfiles": 0 } });
     h.calls = [];
     h.agents = [];
     h.settings = {};
@@ -185,7 +195,7 @@ describe("the close warning", () => {
         h.agents = [agent("Korp", true)];
         h.open = ["WindowCloseConfirm"];
         await requestCloseWindow();
-        await requestRemoveWindow({ windowId: "win-2", label: "window-2" });
+        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, undefined, ask);
         expect(h.modals).toHaveLength(0);
         expect(h.calls).toEqual([]);
     });
@@ -200,17 +210,105 @@ describe("the close warning", () => {
     });
 });
 
+describe("removing a window that holds unsaved Editor text", () => {
+    const other = { windowId: "win-2", label: "window-2" };
+    const remove = () => requestRemoveWindow(other, undefined, undefined, ask, { name: "Window 2" });
+
+    it("asks first, naming the window and how many files, and removes only on yes", async () => {
+        h.windowRecord = async () => ({ meta: { "window:unsavedfiles": 2 } });
+        await remove();
+        expect(h.modals[0].props.title).toBe("Window 2 has 2 unsaved files. Remove it from Default Workspace?");
+        expect(h.modals[0].props.description).toContain("The unsaved text is lost.");
+        expect(h.calls).toEqual(["agents:win-2"]);
+        await h.modals[0].props.onConfirm();
+        expect(h.calls).toEqual(["agents:win-2", "discard:win-2", "close:window-2"]);
+    });
+
+    it("says what the agents do as well, when one is working", async () => {
+        h.agents = [agent("Korp", true)];
+        h.windowRecord = async () => ({ meta: { "window:unsavedfiles": 1 } });
+        await remove();
+        expect(h.modals[0].props.title).toBe("Window 2 has 1 unsaved file. Remove it from Default Workspace?");
+        expect(h.modals[0].props.description).toContain("The unsaved text is lost.");
+        expect(h.modals[0].props.description).toContain("keeps running");
+    });
+
+    it("asks too when the window never said, or its record can't be read", async () => {
+        h.windowRecord = async () => ({ meta: {} });
+        await remove();
+        h.windowRecord = async () => {
+            throw new Error("srv is not answering");
+        };
+        await remove();
+        expect(h.modals.map((m) => m.props.title)).toEqual([
+            "Couldn't check Window 2 for unsaved text. Remove it from Default Workspace?",
+            "Couldn't check Window 2 for unsaved text. Remove it from Default Workspace?",
+        ]);
+        expect(h.calls).not.toContain("discard:win-2");
+    });
+
+    it("asks after about a second when no answer comes, never removing silently", async () => {
+        vi.useFakeTimers();
+        try {
+            h.windowRecord = () => new Promise(() => {});
+            const asked = remove();
+            await vi.advanceTimersByTimeAsync(900);
+            expect(h.modals).toHaveLength(0);
+            await vi.advanceTimersByTimeAsync(200);
+            await asked;
+            expect(h.modals[0].props.title).toContain("Couldn't check Window 2");
+            expect(h.calls).not.toContain("discard:win-2");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("asks for a floating pane the same way, and closes it its own way on yes", async () => {
+        h.windowRecord = async () => ({ meta: { "window:unsavedfiles": 1 } });
+        const close = async (label: string) => void h.calls.push(`closeByLabel:${label}`);
+        await requestRemoveWindow({ windowId: "winF", label: "floating-1" }, undefined, undefined, ask, { name: "Pane 1", close, pane: true });
+        expect(h.modals[0].props.confirmLabel).toBe("Remove pane");
+        await h.modals[0].props.onConfirm();
+        expect(h.calls).toEqual(["agents:winF", "discard:winF", "closeByLabel:floating-1"]);
+    });
+
+    it("calls a floating pane a pane when the question is about its agent too", async () => {
+        h.agents = [agent("Korp", true)];
+        const floating = () => requestRemoveWindow({ windowId: "winF", label: "floating-1" }, undefined, undefined, ask, { name: "Pane 1", pane: true });
+        h.settings = { "agents:always_available": true };
+        await floating();
+        h.settings = { "agents:always_available": false };
+        await floating();
+        for (const m of h.modals) {
+            expect(m.props.title).toBe("Korp is working. Remove Pane 1 from Default Workspace?");
+            expect(m.props.confirmLabel).toBe("Remove pane");
+            expect(m.props.description).not.toContain("window");
+        }
+        expect(h.modals[0].props.description).toContain("keeps running");
+        expect(h.modals[1].props.description).toContain("This stops 1 agent");
+    });
+
+    it("does not read the record of this window: its own Editors are asked", async () => {
+        let read = 0;
+        h.windowRecord = async () => ({ meta: { "window:unsavedfiles": ++read } });
+        await requestRemoveWindow({ windowId: "win-1", label: "main" }, undefined, undefined, ask);
+        expect(read).toBe(0);
+    });
+});
+
 describe("removing an open window from the workspace", () => {
     it("removes at once when no agent in it is working, closing that window", async () => {
         h.agents = [agent("Korp", false)];
-        await requestRemoveWindow({ windowId: "win-2", label: "window-2" });
+        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, undefined, ask);
         expect(h.modals).toHaveLength(0);
         expect(h.calls).toEqual(["agents:win-2", "discard:win-2", "close:window-2"]);
     });
 
-    it("closes a window the host has not named the id of by its label, with nothing asked or deleted", async () => {
-        await requestRemoveWindow({ windowId: null, label: "window-2" });
-        expect(h.modals).toHaveLength(0);
+    it("asks before closing a window the host has not named the id of, which can't be checked", async () => {
+        await requestRemoveWindow({ windowId: null, label: "window-2" }, undefined, undefined, ask, { name: "Window 2" });
+        expect(h.modals[0].props.title).toContain("Couldn't check Window 2");
+        expect(h.calls).toEqual([]);
+        await h.modals[0].props.onConfirm();
         expect(h.calls).toEqual(["close:window-2"]);
     });
 
@@ -218,33 +316,44 @@ describe("removing an open window from the workspace", () => {
         h.closeFails = true;
         const failed: string[] = [];
         h.agents = [agent("Korp", false)];
-        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, () => failed.push("direct"));
+        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, () => failed.push("direct"), ask);
         // an agent is working: the answer comes from the confirm panel, after requestRemoveWindow has resolved
         h.agents = [agent("Korp", true)];
         h.settings = { "window:confirmcloseworking": false };
-        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, () => failed.push("confirmed"));
+        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, () => failed.push("confirmed"), ask);
         expect(failed).toEqual(["direct"]);
         await h.modals[0].props.onConfirm();
         expect(failed).toEqual(["direct", "confirmed"]);
-        await requestRemoveWindow({ windowId: null, label: "window-3" }, undefined, () => failed.push("no id"));
+        await requestRemoveWindow({ windowId: null, label: "window-3" }, undefined, () => failed.push("no id"), ask);
+        await h.modals[1].props.onConfirm();
         expect(failed).toEqual(["direct", "confirmed", "no id"]);
         expect(h.pushNotification).toHaveBeenCalled();
     });
 
     it("tells the caller once the contents are deleted, just before the window closes", async () => {
         h.agents = [agent("Korp", false)];
-        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, () => h.calls.push("removing"));
+        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, () => h.calls.push("removing"), undefined, ask);
         expect(h.calls).toEqual(["agents:win-2", "discard:win-2", "removing", "close:window-2"]);
     });
 
     it("asks first when an agent in it is working, even with the close warning off", async () => {
         h.agents = [agent("Korp", true), agent("Loap", false)];
         h.settings = { "window:confirmcloseworking": false };
-        await requestRemoveWindow({ windowId: "win-2", label: "window-2" });
+        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, undefined, ask);
         expect(h.calls).toEqual(["agents:win-2"]);
-        expect(h.modals[0].component).toBe("RemoveWindowConfirm");
+        expect(h.modals[0].component).toBe("RemoveQuestion");
         await h.modals[0].props.onConfirm();
         expect(h.calls).toEqual(["agents:win-2", "discard:win-2", "close:window-2"]);
+    });
+
+    it("names another window in the question, and says 'this window' only of the one it is asked in", async () => {
+        h.agents = [agent("Korp", true)];
+        await requestRemoveWindow({ windowId: "win-2", label: "window-2" }, undefined, undefined, ask, { name: "Window 2" });
+        await requestRemoveWindow({ windowId: "win-1", label: "main" }, undefined, undefined, ask, { name: "Window 1" });
+        expect(h.modals.map((m) => m.props.title)).toEqual([
+            "Korp is working. Remove Window 2 from Default Workspace?",
+            "Korp is working. Remove this window from Default Workspace?",
+        ]);
     });
 
     it("names the workspace and says the agents stay", () => {
@@ -256,7 +365,7 @@ describe("removing an open window from the workspace", () => {
 
     it("keeps the window open when srv refuses", async () => {
         h.discardFails = true;
-        await requestRemoveWindow({ windowId: "win-1", label: "main" });
+        await requestRemoveWindow({ windowId: "win-1", label: "main" }, undefined, undefined, ask);
         expect(h.calls).toEqual(["agents:win-1"]);
         expect(h.pushNotification).toHaveBeenCalled();
     });
@@ -279,5 +388,28 @@ describe("namesLine", () => {
         expect(namesLine(["A"])).toBe("A");
         expect(namesLine(["A", "B", "C"])).toBe("A, B and C");
         expect(namesLine(["A", "B", "C", "D", "E", "F"])).toBe("A, B, C, D and 2 more");
+    });
+});
+
+describe("closing a window with unsaved Editor text", () => {
+    async function asked(discard: boolean) {
+        const question = new UnsavedQuestion();
+        const stop = registerUnsavedEditor("ed-1", { names: () => ["notes.md"], question });
+        const closing = requestCloseWindow();
+        await vi.waitFor(() => expect(question.names()).toEqual(["notes.md"]));
+        expect(h.calls).toEqual(["reveal:ed-1"]);
+        question.answer(discard);
+        await closing;
+        stop();
+    }
+
+    it("stays open when the text is kept", async () => {
+        await asked(false);
+        expect(h.calls).not.toContain("close");
+    });
+
+    it("closes once the person says discard", async () => {
+        await asked(true);
+        expect(h.calls).toContain("close");
     });
 });

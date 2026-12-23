@@ -53,6 +53,8 @@ export interface ForceLoginParams {
      *  callers with no cancellation concept (e.g. a one-shot `/login`) can
      *  omit it. */
     isCancelled?: () => boolean;
+    /** This sign-in's id (login-owner.ts), which its cancel names. */
+    loginId?: string;
 }
 
 /**
@@ -82,6 +84,7 @@ export async function forceProviderLogin(p: ForceLoginParams): Promise<ForceLogi
         enterFirst: provider.loginEnterFirst,
         authConfigDirEnvVar: provider.authConfigDirEnvVar,
         containerBlockId: p.containerBlockId,
+        loginId: p.loginId,
     });
     if (started && "superseded" in started) {
         log("auth", "a newer sign-in replaced this one");

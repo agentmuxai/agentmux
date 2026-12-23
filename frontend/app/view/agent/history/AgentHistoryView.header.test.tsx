@@ -26,6 +26,7 @@ const counts = { n: 0 };
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
+        AgentSessionListArchivesCommand: vi.fn(async () => []),
         BlockfileLineCountCommand: vi.fn(async (_c: unknown, req: { archive_zone?: string }) => {
             counts.n++;
             if (disk.failCount) throw new Error("srv is down");

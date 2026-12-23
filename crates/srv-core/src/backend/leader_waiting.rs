@@ -89,12 +89,19 @@ fn who(name: &str) -> String {
 /// is a repeat of the one the lead has, and anything else is another message: the record is passed to the person (the pane's card is
 /// drawn for the id again, which covers both), and the agent is told so.
 fn collide(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
-    let Ok(Some(row)) = store.jekt_waiting_get(new.target, new.msg_id) else { return };
+    let Ok(Some(row)) = store.jekt_waiting_get(new.target, new.msg_id) else {
+        return super::jekt_wait_panel::name_unrecorded(store, new.block_id, new.msg_id);
+    };
     if row.sender == new.sender.to_lowercase() && row.digest == new.digest {
         return;
     }
-    if !matches!(store.jekt_waiting_collided(new.target, new.msg_id, now), Ok(true)) {
-        return;
+    match store.jekt_waiting_collided(new.target, new.msg_id, now) {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(e) => {
+            tracing::warn!(error = %e, "leader confirm: could not record a collision");
+            return super::jekt_wait_panel::name_unrecorded(store, new.block_id, new.msg_id);
+        }
     }
     super::jekt_wait_panel::announce(store, new.block_id);
     let text = format!(
@@ -106,10 +113,34 @@ fn collide(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
     env.tell(Some(new.block_id), new.target, &text);
 }
 
-/// Record a message that has just been delivered and waits on the person, and tell its lead. Nothing is recorded when the agent has
-/// no lead to ask (the person's card is then the only reader, as before).
+/// Who passed a message to the person when its agent has no lead to ask.
+const NO_LEAD: &str = "no-lead";
+
+/// A message for an agent with no lead is the person's at once. It is recorded as passed to them, which is what draws their card:
+/// a pane draws none for a message srv does not name.
+fn to_person(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
+    match store.jekt_waiting_add(new, now) {
+        Ok(true) => {}
+        Ok(false) => return collide(store, env, new, now),
+        Err(e) => {
+            tracing::warn!(error = %e, "leader confirm: could not record a waiting message");
+            return super::jekt_wait_panel::name_unrecorded(store, new.block_id, new.msg_id);
+        }
+    }
+    if let Err(e) = store.jekt_waiting_decide(new.target, new.msg_id, WaitState::Raised, NO_LEAD, now) {
+        tracing::warn!(error = %e, "leader confirm: could not pass a waiting message to the person");
+        return super::jekt_wait_panel::name_unrecorded(store, new.block_id, new.msg_id);
+    }
+    super::jekt_wait_panel::announce(store, new.block_id);
+}
+
+/// Record a message that has just been delivered and waits on the person, and tell its lead. When the agent has no lead to ask it
+/// is recorded as passed to the person instead. The lead told, if one was.
 pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &str, now: i64) -> Option<Lead> {
-    let lead = env.lead_of(new.target)?;
+    let Some(lead) = env.lead_of(new.target) else {
+        to_person(store, env, new, now);
+        return None;
+    };
     let new = NewWaiting { lead: &lead.id, ..*new };
     match store.jekt_waiting_add(&new, now) {
         Ok(true) => {}
@@ -120,7 +151,9 @@ pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &
             return None;
         }
         Err(e) => {
+            // Nothing for the lead to verify or decide: the person's.
             tracing::warn!(error = %e, "leader confirm: could not record a waiting message");
+            super::jekt_wait_panel::name_unrecorded(store, new.block_id, new.msg_id);
             return None;
         }
     }
@@ -391,23 +424,31 @@ pub fn arrived(arrival: Arrival, expected: Option<super::jekt_wait_panel::Expect
     let Some(store) = store() else { return };
     std::thread::spawn(move || {
         let _expected = expected;
-        let Some(target) = agent_of(&store, &arrival.block_id) else { return };
-        let name = store.agent_def_get(&target).ok().flatten().map(|d| d.name).unwrap_or_else(|| target.clone());
-        let now = agentmux_common::time::now_secs() as i64;
-        let new = NewWaiting {
-            target: &target,
-            msg_id: &arrival.msg_id,
-            sender: &arrival.sender,
-            trust: &arrival.trust,
-            lead: "",
-            block_id: &arrival.block_id,
-            action: &arrival.action,
-            asks_credential: arrival.asks_credential,
-            origin: &arrival.origin,
-            digest: &arrival.digest,
-        };
-        record(&store, &Live(&store), &new, &name, now);
+        keep(&store, &arrival);
     });
+}
+
+/// Record the delivered message `arrival` for the agent of its pane. A pane that names no agent has no row to keep it under: it is
+/// passed to the person from memory.
+fn keep(store: &Store, arrival: &Arrival) {
+    let Some(target) = agent_of(store, &arrival.block_id) else {
+        return super::jekt_wait_panel::name_unrecorded(store, &arrival.block_id, &arrival.msg_id);
+    };
+    let name = store.agent_def_get(&target).ok().flatten().map(|d| d.name).unwrap_or_else(|| target.clone());
+    let now = agentmux_common::time::now_secs() as i64;
+    let new = NewWaiting {
+        target: &target,
+        msg_id: &arrival.msg_id,
+        sender: &arrival.sender,
+        trust: &arrival.trust,
+        lead: "",
+        block_id: &arrival.block_id,
+        action: &arrival.action,
+        asks_credential: arrival.asks_credential,
+        origin: &arrival.origin,
+        digest: &arrival.digest,
+    };
+    record(store, &Live(store), &new, &name, now);
 }
 
 /// A message that needs the person was delivered (`handler.rs`): what it declared and what its words ask are read here, once, and

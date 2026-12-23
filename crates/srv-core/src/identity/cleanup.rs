@@ -357,6 +357,16 @@ fn prune_orphan_keeping_history(dir: &Path, root: &Path) -> Result<PruneOutcome,
     Ok(PruneOutcome::Removed)
 }
 
+/// Whether `store` is the shared store of the folder `identities_root` is in:
+/// the `store.db` file beside it. Anything that can't be told (no file, a path
+/// that doesn't resolve, an in-memory store) is a no.
+fn is_shared_store_of(store: &Store, identities_root: &Path) -> bool {
+    let Some(folder) = identities_root.parent() else { return false };
+    let read = std::fs::canonicalize(store.origin_id());
+    let shared = std::fs::canonicalize(folder.join("store.db"));
+    matches!((read, shared), (Ok(read), Ok(shared)) if read == shared)
+}
+
 /// Sweep `identities_root`'s direct children for orphaned per-account
 /// dirs: `compute_and_ensure_account_dir` mints a fresh `<account_id>/`
 /// dir and writes real credential files into it BEFORE the login that
@@ -374,6 +384,11 @@ fn prune_orphan_keeping_history(dir: &Path, root: &Path) -> Result<PruneOutcome,
 /// pick a margin comfortably above every frontend poll timeout (5
 /// minutes as of this writing) to leave room for a slow user plus retry.
 ///
+/// Removes nothing unless `store` is the shared store beside
+/// `identities_root` ([`is_shared_store_of`]): a folder with no row in any
+/// other store says nothing about whether it has an account. Also removes
+/// nothing when the store lists no account at all.
+///
 /// Best-effort and silent-safe: `identity_get` failures or an unreadable
 /// root skip that candidate (or the whole sweep) rather than risk
 /// deleting a real, in-use account's dir on a false read. Returns the
@@ -384,6 +399,14 @@ pub fn sweep_orphaned_account_dirs(
     min_age_secs: u64,
 ) -> Vec<PathBuf> {
     let mut removed = Vec::new();
+    if !is_shared_store_of(store, identities_root) {
+        tracing::info!("identity.sweep: skipped, the store read is not the shared one");
+        return removed;
+    }
+    if !matches!(store.identity_list(None), Ok(accounts) if !accounts.is_empty()) {
+        tracing::info!("identity.sweep: skipped, the store lists no account");
+        return removed;
+    }
     let entries = match std::fs::read_dir(identities_root) {
         Ok(e) => e,
         Err(_) => return removed, // root doesn't exist yet — nothing to sweep
@@ -612,16 +635,41 @@ mod tests {
         assert!(canary.exists(), "keychain cleanup must not touch the filesystem");
     }
 
-    fn make_store() -> Store {
-        Store::open_in_memory().unwrap()
+    /// The shared store beside `<folder>/identities`.
+    fn shared_store(folder: &Path) -> Store {
+        Store::open_shared(&folder.join("store.db")).unwrap()
+    }
+
+    fn account_row(id: &str, dir: &Path) -> IdentityAccount {
+        IdentityAccount {
+            id: id.to_string(),
+            name: id.to_string(),
+            provider: "claude".to_string(),
+            kind: "oauth".to_string(),
+            display_name: String::new(),
+            secret_ref: SecretRef::OAuthConfigDir {
+                dir: dir.to_string_lossy().to_string(),
+            },
+            context: serde_json::json!({}),
+            status: "valid".to_string(),
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    /// A row for some other account: the sweep removes nothing from a store
+    /// that lists none.
+    fn list_an_account(store: &Store) {
+        store.identity_upsert(&account_row("another-account", Path::new("elsewhere"))).unwrap();
     }
 
     /// An orphaned dir (no matching `IdentityAccount` row) past the age
     /// threshold is removed and reported.
     #[test]
     fn sweep_removes_orphaned_dir_past_age_threshold() {
-        let store = make_store();
         let tmp = tempfile::tempdir().unwrap();
+        let store = shared_store(tmp.path());
+        list_an_account(&store);
         let root = tmp.path().join("identities");
         let orphan = root.join("orphan-uuid").join("claude");
         std::fs::create_dir_all(&orphan).unwrap();
@@ -638,28 +686,13 @@ mod tests {
     /// in-use account's credentials safe.
     #[test]
     fn sweep_never_removes_a_dir_with_a_real_account_row() {
-        let store = make_store();
         let tmp = tempfile::tempdir().unwrap();
+        let store = shared_store(tmp.path());
         let root = tmp.path().join("identities");
         let real = root.join("real-account-id").join("claude");
         std::fs::create_dir_all(&real).unwrap();
 
-        store
-            .identity_upsert(&IdentityAccount {
-                id: "real-account-id".to_string(),
-                name: "asaf-claude".to_string(),
-                provider: "claude".to_string(),
-                kind: "oauth".to_string(),
-                display_name: String::new(),
-                secret_ref: SecretRef::OAuthConfigDir {
-                    dir: real.to_string_lossy().to_string(),
-                },
-                context: serde_json::json!({}),
-                status: "valid".to_string(),
-                created_at: 0,
-                updated_at: 0,
-            })
-            .unwrap();
+        store.identity_upsert(&account_row("real-account-id", &real)).unwrap();
 
         let removed = sweep_orphaned_account_dirs(&store, &root, 0);
 
@@ -671,8 +704,9 @@ mod tests {
     /// could be a login that's still genuinely in progress.
     #[test]
     fn sweep_never_removes_a_dir_younger_than_the_age_threshold() {
-        let store = make_store();
         let tmp = tempfile::tempdir().unwrap();
+        let store = shared_store(tmp.path());
+        list_an_account(&store);
         let root = tmp.path().join("identities");
         let fresh = root.join("fresh-uuid").join("claude");
         std::fs::create_dir_all(&fresh).unwrap();
@@ -684,12 +718,67 @@ mod tests {
         assert!(root.join("fresh-uuid").exists(), "a fresh in-progress dir must survive");
     }
 
+    /// A version's own store does not list the accounts in the shared folder,
+    /// so reading it removes nothing, whether or not the shared store is there.
+    #[test]
+    fn sweep_removes_nothing_when_the_store_read_is_a_versions_own() {
+        for shared_store_present in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().join("identities");
+            let dir = claude_dir_with_history(&root, "listed-elsewhere");
+            if shared_store_present {
+                shared_store(tmp.path()).identity_upsert(&account_row("listed-elsewhere", &dir)).unwrap();
+            }
+            let db = tmp.path().join("version").join("db");
+            std::fs::create_dir_all(&db).unwrap();
+            let own = Store::open(&db.join("objects.db")).unwrap();
+            list_an_account(&own);
+            // The lookup answers "no such account", not an error.
+            assert!(own.identity_get("listed-elsewhere").unwrap().is_none());
+
+            let removed = sweep_orphaned_account_dirs(&own, &root, 0);
+
+            assert!(removed.is_empty(), "shared store present: {shared_store_present}");
+            assert!(dir.join(".credentials.json").exists());
+            assert!(dir.join("sessions").join("s.json").exists());
+        }
+    }
+
+    /// A store with no file, and the shared store of another folder, remove
+    /// nothing either.
+    #[test]
+    fn sweep_removes_nothing_when_the_store_is_not_the_one_beside_the_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("identities");
+        let dir = claude_dir_with_history(&root, "some-uuid");
+        let _beside = shared_store(tmp.path());
+
+        for other in [Store::open_in_memory().unwrap(), shared_store(elsewhere.path())] {
+            list_an_account(&other);
+            assert!(sweep_orphaned_account_dirs(&other, &root, 0).is_empty());
+            assert!(dir.join(".credentials.json").exists());
+        }
+    }
+
+    #[test]
+    fn sweep_removes_nothing_when_the_shared_store_lists_no_account() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = shared_store(tmp.path());
+        let root = tmp.path().join("identities");
+        let dir = claude_dir_with_history(&root, "some-uuid");
+
+        assert!(sweep_orphaned_account_dirs(&store, &root, 0).is_empty());
+        assert!(dir.join(".credentials.json").exists());
+        assert!(dir.join("sessions").join("s.json").exists());
+    }
+
     /// The identities root not existing yet (fresh install, nothing ever
     /// minted) is a normal state, not an error — empty result, no panic.
     #[test]
     fn sweep_on_missing_root_returns_empty_without_panicking() {
-        let store = make_store();
         let tmp = tempfile::tempdir().unwrap();
+        let store = shared_store(tmp.path());
         let root = tmp.path().join("identities-never-created");
 
         let removed = sweep_orphaned_account_dirs(&store, &root, 0);
@@ -772,8 +861,9 @@ mod tests {
     /// login but keeps history, and a second sweep finds nothing to do.
     #[test]
     fn sweep_keeps_history_of_an_orphaned_account_dir() {
-        let store = make_store();
         let tmp = tempfile::tempdir().unwrap();
+        let store = shared_store(tmp.path());
+        list_an_account(&store);
         let root = tmp.path().join("identities");
         let dir = claude_dir_with_history(&root, "deleted-uuid");
 

@@ -73,7 +73,7 @@ fn advance(s: &Store, task: &str) -> Result<Value, String> {
 
 fn advance_in(s: &Store, task: &str, groups: &[&str]) -> Result<Value, String> {
     let groups: Vec<String> = groups.iter().map(|g| (*g).to_string()).collect();
-    super::advance(s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "task": task }), &groups, NOW)
+    super::advance(s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "task": task }), &groups, &[], NOW).map(|s| s.answer)
 }
 
 fn mark(s: &Store, id: &str, gate: &str, state: &str, quote: bool) {
@@ -406,11 +406,11 @@ fn a_hand_in_ends_the_hold() {
     let (s, _d) = store();
     add(&s, "job", "build");
     let graph = |b: &crate::backend::storage::work_boards::Board| super::super::kanban_counts::graph_for_board(b);
-    super::advance(&s, &graph, me(), &json!({ "task": "job" }), &[], NOW).unwrap();
+    super::advance(&s, &graph, me(), &json!({ "task": "job" }), &[], &[], NOW).unwrap();
     let started = s.work_events("job", 10).unwrap().into_iter().find(|e| e.kind == "started").unwrap();
     assert_eq!(started.body, "on agent-a");
     assert_eq!(s.work_holds_at("agent-a", NOW).unwrap(), vec!["job".to_string()]);
-    super::advance(&s, &graph, me(), &json!({ "task": "job" }), &[], NOW + 1).unwrap();
+    super::advance(&s, &graph, me(), &json!({ "task": "job" }), &[], &[], NOW + 1).unwrap();
     assert!(s.work_events("job", 10).unwrap().iter().any(|e| e.kind == "submitted"));
     assert!(s.work_holds_at("agent-a", NOW + 1).unwrap().is_empty());
 }
@@ -529,4 +529,133 @@ fn assign_next_refuses_while_a_gate_on_the_way_is_waiting() {
     let err = assign_next(&s, &|_b| waiting.clone(), me(), &json!({ "stage": "backlog" }), &[cand("bee", "builder", "", "idle", 0)], NOW).unwrap_err();
     assert!(err.contains("ready") && err.contains("waiting"), "{err}");
     assert_eq!(s.work_queue_get("job").unwrap().unwrap().state, work_state::OPEN);
+}
+
+/// Make the default board a factory, with these stages when given (id, sources).
+fn factory(s: &Store, stages: Option<&[(&str, &[&str])]>) -> Board {
+    use crate::backend::storage::work_factory::FactoryRecord;
+    let b = board(s);
+    if let Some(stages) = stages {
+        let rows: Vec<Value> = stages.iter().map(|(id, takes)| json!({ "id": id, "name": id, "colour": "muted", "takes": takes })).collect();
+        let edit = BoardEdit { stages: Some(json!({ "version": 1, "stages": rows })), stages_rev: Some(b.stages_rev), ..BoardEdit::default() };
+        s.work_board_edit(&b.id, &edit, NOW).unwrap();
+    }
+    s.factory_record_put(&FactoryRecord {
+        board_id: b.id.clone(),
+        template: "custom".into(),
+        template_version: 1,
+        record: json!({}),
+        rev: 1,
+        created_by: "tester".into(),
+        created_at: 1,
+        updated_at: 1,
+    })
+    .unwrap();
+    board(s)
+}
+
+const UPGRADES: &[(&str, &[&str])] = &[
+    ("watch", &["backlog"]),
+    ("triage", &["research", "specd"]),
+    ("build", &["progress"]),
+    ("needs", &["needs"]),
+    ("review", &["review"]),
+    ("merged", &["merged"]),
+    ("shipped", &["released"]),
+];
+
+fn advance_as(s: &Store, task: &str, cands: &[SeatCandidate]) -> Result<Started, String> {
+    super::advance(s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "task": task }), &[], cands, NOW)
+}
+
+#[test]
+fn a_line_with_a_triage_stage_takes_every_card_through_it() {
+    let (s, _d) = store();
+    factory(&s, Some(UPGRADES));
+    add(&s, "up", "drone");
+    let first = advance(&s, "up").unwrap();
+    assert_eq!((first["from"].as_str(), first["to"].as_str(), first["holder"].as_str()), (Some("backlog"), Some("research"), Some("agent-a")));
+    let row = s.work_queue_get("up").unwrap().unwrap();
+    assert_eq!((row.state.as_str(), row.kind.as_str(), row.attempts), (work_state::CLAIMED, "research", 1));
+
+    let second = advance(&s, "up").unwrap();
+    assert_eq!((second["from"].as_str(), second["to"].as_str()), (Some("research"), Some("progress")));
+    let row = s.work_queue_get("up").unwrap().unwrap();
+    assert_eq!((row.state.as_str(), row.kind.as_str(), row.attempts, row.claimed_by.as_str()), (work_state::CLAIMED, "build", 1, "agent-a"));
+}
+
+#[test]
+fn a_factory_without_a_triage_stage_hands_research_in() {
+    let (s, _d) = store();
+    factory(&s, None);
+    add(&s, "idea", "spec");
+    assert_eq!(advance(&s, "idea").unwrap()["to"], "research");
+    assert_eq!(advance(&s, "idea").unwrap()["to"], "review");
+    add(&s, "job", "build");
+    assert_eq!(advance(&s, "job").unwrap()["to"], "progress");
+}
+
+#[test]
+fn advance_leaves_a_card_for_the_seat_of_the_stage_it_goes_to() {
+    let (s, _d) = store();
+    let b = factory(&s, Some(UPGRADES));
+    s.factory_stage_put_seat(&b.id, "triage", "cef", "agent-a", NOW).unwrap();
+    add(&s, "up", "drone");
+
+    let nobody = advance_as(&s, "up", &[cand("agent-a", "writer", "", "idle", 0)]).unwrap_err();
+    assert!(nobody.contains("seat cef") && nobody.contains("none seated"), "{nobody}");
+    let row = s.work_queue_get("up").unwrap().unwrap();
+    assert_eq!((row.state.as_str(), row.kind.as_str(), row.claimed_by.as_str()), (work_state::OPEN, "drone", ""));
+
+    let started = advance_as(&s, "up", &[cand("agent-a", "writer", "", "idle", 0), cand("owner", "", "cef", "idle", 0)]).unwrap();
+    assert_eq!((started.answer["holder"].as_str(), started.answer["by"].as_str()), (Some("owner"), Some("agent-a")));
+    let row = s.work_queue_get("up").unwrap().unwrap();
+    assert_eq!((row.claimed_by.as_str(), row.kind.as_str()), ("owner", "research"));
+
+    // The note that did not arrive takes the start back, kind and all.
+    undo_start(&s, &started.undo.unwrap(), "agent-a", NOW + 1);
+    let row = s.work_queue_get("up").unwrap().unwrap();
+    assert_eq!((row.state.as_str(), row.kind.as_str(), row.claimed_by.as_str(), row.attempts), (work_state::OPEN, "drone", "", 0));
+
+    let own = advance_as(&s, "up", &[cand("agent-a", "cef", "", "working", 1)]).unwrap();
+    assert!(own.undo.is_none());
+    assert_eq!(own.answer["holder"], "agent-a");
+}
+
+#[test]
+fn a_held_card_stays_when_its_holder_lacks_the_next_seat() {
+    let (s, _d) = store();
+    let b = factory(&s, Some(UPGRADES));
+    add(&s, "up", "research");
+    advance(&s, "up").unwrap();
+    s.factory_stage_put_seat(&b.id, "build", "builder", "agent-a", NOW).unwrap();
+    let err = advance_as(&s, "up", &[cand("agent-a", "cef", "", "idle", 1)]).unwrap_err();
+    assert!(err.contains("seat builder") && err.contains("Tasks reassign"), "{err}");
+    assert_eq!(s.work_queue_get("up").unwrap().unwrap().kind, "research");
+    let moved = advance_as(&s, "up", &[cand("agent-a", "builder", "", "idle", 1)]).unwrap();
+    assert_eq!(moved.answer["to"], "progress");
+}
+
+#[test]
+fn assign_next_from_the_first_stage_starts_the_card_in_triage() {
+    let (s, _d) = store();
+    let b = factory(&s, Some(UPGRADES));
+    s.factory_stage_put_seat(&b.id, "watch", "cef", "agent-a", NOW).unwrap();
+    add(&s, "up", "drone");
+    let started = assign_next(&s, &|b| super::super::kanban_counts::graph_for_board(b), me(), &json!({ "stage": "watch" }), &[cand("owner", "cef", "", "idle", 0)], NOW).unwrap();
+    assert_eq!((started.answer["to"].as_str(), started.answer["holder"].as_str()), (Some("research"), Some("owner")));
+    assert_eq!(s.work_queue_get("up").unwrap().unwrap().kind, "research");
+}
+
+#[test]
+fn advance_to_merged_names_the_finished_task_so_its_followers_are_told() {
+    let (s, _d) = store();
+    add(&s, "job", "build");
+    let claimed = advance_as(&s, "job", &[]).unwrap();
+    assert!(claimed.changed && claimed.unlocked.is_none());
+    advance(&s, "job").unwrap();
+    let accepted = advance_as(&s, "job", &[]).unwrap();
+    assert_eq!(accepted.answer["to"], "merged");
+    assert!(accepted.changed);
+    assert_eq!(accepted.unlocked.as_deref(), Some("job"));
 }

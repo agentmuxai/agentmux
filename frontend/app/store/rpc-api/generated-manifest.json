@@ -1435,6 +1435,10 @@
             "method": "DreamGetCommand"
         },
         {
+            "command": "agent:memory:dream_groups",
+            "method": "DreamGroupsCommand"
+        },
+        {
             "command": "agent:memory:dream_now",
             "method": "DreamNowCommand"
         },
@@ -1642,14 +1646,6 @@
         {
             "command": "pins.adopt",
             "method": "PinsAdoptCommand"
-        },
-        {
-            "command": "pins.ask.answer",
-            "method": "PinsAskAnswerCommand"
-        },
-        {
-            "command": "pins.asks",
-            "method": "PinsAsksCommand"
         },
         {
             "command": "services.ask.answer",

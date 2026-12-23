@@ -1068,6 +1068,12 @@ function initGlobalState(initOpts: AgentMuxInitOpts) {
     registerBrowserAndFloaterActions();
 }
 
+/** Tell the host which srv window this page is, and start saying how many unsaved files it holds. */
+function registerWindowWithHost(label: string, windowId: string): void {
+    getApi().registerBackendWindow(label, windowId);
+    void import("@/app/view/editor/editor-unsaved-publish").then(({ publishUnsavedFiles }) => publishUnsavedFiles(windowId));
+}
+
 async function initMux(initOpts: AgentMuxInitOpts) {
     const t0 = performance.now();
     const tlog = (label: string, since: number) => {
@@ -1190,7 +1196,7 @@ async function initMux(initOpts: AgentMuxInitOpts) {
     // An agent's request to drive a native app opens a prompt here.
     void import("@/app/block/desktop-requests").then((m) => m.startDesktopRequests());
     void import("@/app/view/agent/endpoint-notice-cards").then((m) => m.startEndpointNoticeCards());
-    void Promise.all([import("@/app/block/agent-notices"), import("@/app/block/pane-confirms"), import("@/app/block/turn-gate-cards"), import("@/app/deeplinks/agent-open-bridge"), import("@/app/capture/capture-mask-bridge"), import("@/app/view/agent/components/folder-overlap-ask-cards"), import("@/app/view/agent/components/pin-ask-cards"), import("@/app/view/agent/components/service-ask-cards"), import("@/app/chat/chat-service"), import("@/app/store/jekt-wait-state")]).then(([n, c, tg, d, m, f, p, sv, chat, jw]) => (n.startAgentNotices(), c.startPaneConfirms(), tg.startTurnGateCards(), d.startDeepLinkOpens(), m.startCaptureMasks(), f.startFolderOverlapAsks(), p.startPinAsks(), sv.startServiceAsks(), chat.startChat(), jw.startJektWaitState()));
+    void Promise.all([import("@/app/block/agent-notices"), import("@/app/block/pane-confirms"), import("@/app/block/turn-gate-cards"), import("@/app/deeplinks/agent-open-bridge"), import("@/app/capture/capture-mask-bridge"), import("@/app/view/agent/components/folder-overlap-ask-cards"), import("@/app/view/agent/components/service-ask-cards"), import("@/app/chat/chat-service"), import("@/app/store/jekt-wait-state")]).then(([n, c, tg, d, m, f, sv, chat, jw]) => (n.startAgentNotices(), c.startPaneConfirms(), tg.startTurnGateCards(), d.startDeepLinkOpens(), m.startCaptureMasks(), f.startFolderOverlapAsks(), sv.startServiceAsks(), chat.startChat(), jw.startJektWaitState()));
     // An agent's Vault requests are cards in its pane, and the Vault pane lists them all.
     void import("@/app/view/agent/components/vault-request-card/vault-request-cards").then((m) => m.startVaultRequestCards());
     // srv's calls to action (browser, SSH consent, widget installs) join the waiting tone and notification.
@@ -1258,7 +1264,7 @@ async function initMux(initOpts: AgentMuxInitOpts) {
         const wid = initOpts.windowId;
         console.log(`[wave] registerBackendWindow decision: wlabel=${wlabel} wid=${wid ?? "(falsy)"}`);
         if (wid) {
-            getApi().registerBackendWindow(wlabel, wid);
+            registerWindowWithHost(wlabel, wid);
         } else {
             console.error(`[wave] registerBackendWindow SKIPPED — windowId is falsy`);
         }
