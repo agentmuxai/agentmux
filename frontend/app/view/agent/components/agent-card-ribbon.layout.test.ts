@@ -42,6 +42,7 @@ function card(
     zoom = 1,
     icon = false,
     action = true,
+    height = 0,
 ): string {
     const classes = ["agent-card"];
     if (action) classes.push("agent-card--has-action", "agent-card--needs-install");
@@ -56,7 +57,7 @@ function card(
         : icon
           ? `<span class="ui-tag ui-tag--ribbon ui-tag--ok ui-tag--xs ui-tag--bottom-right" title="Click to install" aria-label="Click to install"><i></i></span>`
           : `<span class="ui-tag ui-tag--ribbon ui-tag--ok ui-tag--xs ui-tag--bottom-right"><i></i>Click to install</span>`;
-    const body = `<div id="${id}" class="${classes.join(" ")}" style="width:100%">
+    const body = `<div id="${id}" class="${classes.join(" ")}" style="width:100%${height ? `;height:${height}px` : ""}">
 <span class="agent-card-icon"></span>
 <span class="agent-card-info"><span class="agent-card-title">Antigravity CLI</span><span class="agent-card-caption">Runs on this computer from your own sign-in.</span></span>
 ${ribbon}
@@ -110,6 +111,8 @@ const measure = (id) => {
     pastLeft: text ? c.left - text.left : 0,
     boxPastLeft: c.left - r.left,
     boxPastRight: r.right - c.right,
+    gapBottom: c.bottom - r.bottom,
+    gapRight: c.right - r.right,
     lineCount: textNode ? range.getClientRects().length : 0,
     overCaption: cap.bottom - r.top,
     overTitle: tit.bottom - r.top,
@@ -132,6 +135,7 @@ const result = {
   chip200: measure("chip200"),
   chipBare: measure("chipBare"),
   zoomed: measure("zoomed"),
+  stretched: measure("stretched"),
 };
 const out = document.createElement("pre");
 out.id = "result";
@@ -148,6 +152,8 @@ interface Box {
     pastLeft: number;
     boxPastLeft: number;
     boxPastRight: number;
+    gapBottom: number;
+    gapRight: number;
     lineCount: number;
     overCaption: number;
     overTitle: number;
@@ -170,6 +176,7 @@ let measured: {
     chip200: Box;
     chipBare: Box;
     zoomed: Box;
+    stretched: Box;
 };
 
 beforeAll(async () => {
@@ -184,6 +191,8 @@ beforeAll(async () => {
         card("chip168", 168, true, true, 2, true),
         card("chip200", 200, true, true, 2),
         card("chipBare", 168, true, true, 2, false, false),
+        // A card in a grid row is as tall as the tallest one beside it.
+        card("stretched", 250, true, false, 1, false, true, 300),
     ].join("");
     const zoomed = card("zoomed", 168, true, false, 2, true);
     measured = await measureInBrowser(
@@ -234,6 +243,14 @@ describe("the install ribbon on a New Agent card", () => {
             expect(box.overCaption).toBeLessThanOrEqual(1);
             expect(box.overTitle).toBeLessThanOrEqual(1);
         }
+    });
+
+    it("sits in the bottom corner of a narrow card without chips that is taller than it needs", () => {
+        if (!BROWSER) return;
+        expect(Math.abs(measured.stretched.gapBottom - measured.wide.gapBottom)).toBeLessThanOrEqual(1);
+        expect(Math.abs(measured.stretched.gapRight - measured.wide.gapRight)).toBeLessThanOrEqual(1);
+        // At its own height the ribbon keeps its distance from the caption.
+        expect(-measured.pane250.overCaption).toBeGreaterThanOrEqual(15);
     });
 
     it("stays clear of the chips on a narrow card", () => {

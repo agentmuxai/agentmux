@@ -428,13 +428,21 @@
             // A reserved line is too short once the label wraps to three or four lines at
             // 200%, and the ribbon then covers the title. The ribbon's own height is the room.
             &:not(.agent-card--has-tags) {
-                padding-bottom: var(--space-4);
+                padding-bottom: 0;
+
+                // The distance from the caption is kept on the words, so the ribbon itself can fall to the bottom.
+                .agent-card-info {
+                    margin-bottom: var(--space-2);
+                }
 
                 .ui-tag--ribbon {
                     position: static;
                     align-self: flex-end;
                     max-width: 100%;
-                    margin-top: var(--space-2);
+                    // A card stretched by a taller neighbour: the ribbon is in its corner, flush with the edges
+                    // like the ribbons beside it.
+                    margin-top: auto;
+                    margin-right: calc(-1 * var(--space-3));
                 }
             }
 
@@ -455,12 +463,6 @@
                 white-space: normal;
                 overflow-wrap: normal;
                 text-align: center;
-            }
-
-            // A wrapped ribbon is a line taller: reserve that line too, so it never covers
-            // the caption on a card with no chips.
-            &:not(.agent-card--has-tags) {
-                padding-bottom: calc(var(--agent-card-ribbon-room) + var(--space-3));
             }
         }
 
