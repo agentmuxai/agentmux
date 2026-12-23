@@ -119,7 +119,7 @@ async fn probe(client: &reqwest::Client, source: &Source) -> Vec<LocalModel> {
     listed(source, &body)
 }
 
-async fn read_capped(mut response: reqwest::Response, cap: usize) -> Option<String> {
+pub(crate) async fn read_capped(mut response: reqwest::Response, cap: usize) -> Option<String> {
     let mut body = Vec::new();
     loop {
         match response.chunk().await {

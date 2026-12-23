@@ -15,6 +15,8 @@ pub mod cap;
 pub mod catalog;
 pub mod free_limit;
 pub mod launch;
+pub mod local_server;
+pub mod local_server_read;
 pub mod own_endpoint;
 pub mod null_counts;
 pub mod pending_route;

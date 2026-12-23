@@ -83,7 +83,9 @@ pub(crate) mod files_root;
 mod container_workspace;
 mod model_gateway_bedrock;
 mod model_gateway_handlers;
+pub(crate) mod local_server_watch;
 mod model_gateway_key;
+mod model_gateway_local;
 mod model_gateway_own;
 mod model_oneshot;
 pub(crate) mod judge_route;
@@ -388,6 +390,9 @@ mod bedrock_gateway_tests;
 #[cfg(test)]
 #[path = "tests/own_server_gateway_tests.rs"]
 mod own_server_gateway_tests;
+#[cfg(test)]
+#[path = "tests/local_server_gateway_tests.rs"]
+mod local_server_gateway_tests;
 #[cfg(test)]
 #[path = "tests/gateway_bound_peer_tests.rs"]
 mod gateway_bound_peer_tests;

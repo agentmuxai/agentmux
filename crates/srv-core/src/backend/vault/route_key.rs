@@ -47,9 +47,10 @@ fn entry_for(store: &Store, label_prefix: &str) -> Result<crate::backend::storag
         .ok_or_else(|| format!("the Vault has no api-key entry labelled \"{label_prefix}\""))
 }
 
-/// Whether the Vault has the entry, without opening it.
+/// Whether the Vault has the entry, without opening it. A route that needs no key (an empty label: a model server of the
+/// person's own) has all it needs.
 pub fn present(store: &Store, label_prefix: &str) -> bool {
-    entry_for(store, label_prefix).is_ok()
+    label_prefix.is_empty() || entry_for(store, label_prefix).is_ok()
 }
 
 /// The entry's value, and its label.
@@ -161,6 +162,14 @@ mod tests {
         crate::backend::vault::create(&store, key).unwrap();
         assert!(present(&store, "OpenRouter API key"), "case and a longer label do not matter");
         assert_eq!(&**for_route(&store, "OpenRouter API key", "rk-present", "openrouter").unwrap().value, "sk-test");
+    }
+
+    #[test]
+    fn a_route_that_needs_no_key_has_all_it_needs_even_with_an_empty_vault() {
+        let store = Store::open_in_memory().unwrap();
+        store.apply_identity_schema_for_tests().unwrap();
+        assert!(present(&store, ""));
+        assert!(!present(&store, "OpenRouter API key"));
     }
 
     #[test]

@@ -279,9 +279,14 @@ pub const ROUTES: &[Route] = &[
     },
 ];
 
-/// The route with this id.
+/// The route with this id: one of [`ROUTES`], or one of the person's local servers ([`super::local_server`]).
 pub fn route(id: &str) -> Option<&'static Route> {
-    ROUTES.iter().find(|r| r.id == id)
+    ROUTES.iter().find(|r| r.id == id).or_else(|| super::local_server::route(id))
+}
+
+/// Every route an agent may be set to: [`ROUTES`], then the person's local servers.
+pub fn all_routes() -> Vec<&'static Route> {
+    ROUTES.iter().chain(super::local_server::routes()).collect()
 }
 
 /// The id of the gateway route that carries an agent's own Anthropic API key (an account of Connectors > Accounts).
@@ -422,11 +427,14 @@ impl Route {
 /// harness, and the model must be one the route serves (empty means the route's default).
 pub fn validate(harness: &str, route_id: &str, model: &str) -> Result<(&'static Route, &'static Model), String> {
     let route = route(route_id).ok_or_else(|| {
-        let known: Vec<&str> = ROUTES.iter().map(|r| r.id).collect();
+        let known: Vec<&str> = all_routes().iter().map(|r| r.id).collect();
         format!("unknown model route {route_id:?}; the routes are {}", known.join(", "))
     })?;
     if !route.serves(harness) {
         return Err(format!("route {} does not serve {harness} (it serves {})", route.id, route.harnesses().join(", ")));
+    }
+    if route.models.is_empty() {
+        return Err(format!("route {} lists no models: its server is not reachable, or has none an agent can use", route.id));
     }
     let wanted = if model.trim().is_empty() { route.default_for(harness) } else { model };
     let model = route.model(wanted).filter(|m| route.reaches(harness, m)).ok_or_else(|| {

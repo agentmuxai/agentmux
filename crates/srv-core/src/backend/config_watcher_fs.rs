@@ -401,6 +401,8 @@ pub fn broadcast_full_config(config_watcher: &Arc<ConfigState>, event_bus: &Arc<
     crate::backend::viewer::away::away_setting_changed(config_watcher.extra_bool(crate::backend::viewer::away::SETTING_ALLOW_AWAY).unwrap_or(false));
     // The AgentMux Cloud gateway named in the file: noted, and applied when srv starts again.
     crate::muxbus::gateway::settings_changed(config_watcher.extra_str(crate::muxbus::gateway::SETTING_KEY).as_deref());
+    // The person's local model servers are routes the moment the setting names them.
+    crate::backend::model_gateway::local_server::settings_changed(&config_watcher.get_settings().extra);
     let config = config_watcher.get_full_config();
     let client_count = event_bus.connection_count();
     if let Ok(mut config_val) = serde_json::to_value(config.as_ref()) {

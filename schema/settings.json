@@ -2510,6 +2510,16 @@
           "default": "global",
           "description": "The cross-region inference profile the Bedrock model route asks for: global (any commercial region, no premium) or us (US regions only, about 10 percent more per token, for people who need their requests to stay in the US). Anything else is read as global.",
           "x-section": "Agents"
+        },
+        "model:local_servers": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "default": [],
+          "description": "Model servers of your own that agents may use as a model route called local-NAME. Each is an object with a name (lower-case letters, digits and single hyphens) and a url (http or https). Only an address on this computer or on a private network is ever called, never a link-local one and never AgentMux's own port, no redirect is followed, and only the model paths are passed on. The models are what the server lists. Nothing is counted as spend and no key is sent. Only you change this setting: an agent may propose a server, not add one.",
+          "x-example": [{ "name": "studio", "url": "http://127.0.0.1:11434" }],
+          "x-section": "Agents"
         }
       },
       "additionalProperties": false,

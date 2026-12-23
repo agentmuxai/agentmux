@@ -19,6 +19,7 @@ fn calls() -> Vec<(&'static str, serde_json::Value)> {
     vec![
         ("setconfig", json!({"agent:maystartagents": true})),
         ("setconfig", json!({"term:fontsize": 12, "supervisor:enabled": true})),
+        ("setconfig", json!({"model:local_servers": [{"name": "box", "url": "http://127.0.0.1:11434"}]})),
         ("agentshutdownkeep", json!({"blockid": "no-such-block", "request_id": "r-1"})),
         ("agent.input-history-append", json!({"agent_id": "no-such-agent", "text": "hello", "kind": "message"})),
         ("agent.input-draft", json!({"agent_id": "no-such-agent", "text": "half a thought"})),

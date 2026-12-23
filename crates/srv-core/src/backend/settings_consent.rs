@@ -48,6 +48,7 @@ pub const PERSON_ONLY: &[&str] = &[
     "agy:vertex:monthly_cap_usd",
     "agy:vertex:owner_confirmed",
     "agy:vertex:confirmed_project",
+    "model:local_servers",
 ];
 
 /// Is `key` one only the person changes.
@@ -109,6 +110,12 @@ mod tests {
         for key in PERSON_ONLY.iter().chain(SUPERVISOR_KEYS.iter()) {
             assert!(known(key), "{key} is not in schema/settings.json: a renamed setting would drop out of the list unnoticed");
         }
+    }
+
+    #[test]
+    fn the_address_of_a_model_server_is_the_persons_to_set() {
+        assert!(is_person_only("model:local_servers"), "an address an agent could set is a way to reach other devices through srv");
+        assert!(!is_person_only("model:bedrock_region"));
     }
 
     #[test]

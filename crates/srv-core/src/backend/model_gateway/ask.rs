@@ -49,6 +49,9 @@ pub fn resolve(harness: &str, route: Option<&str>, model: Option<&str>, inherite
 
 /// The line the person's approval names: where the agent's model traffic goes and who pays.
 pub fn consent_line(picked: &Picked) -> String {
+    if super::local_server::is_local(picked.route.id) {
+        return format!(" It runs {} on {} through \"{}\", a model server of your own: no key, and nothing is billed.", picked.harness, picked.model.label, picked.route.label);
+    }
     format!(
         " It runs {} on {} through the \"{}\" route, billed to the \"{}\" key in the Vault, not to a plan; \
          that costs money for every turn until it is stopped.",
@@ -58,8 +61,8 @@ pub fn consent_line(picked: &Picked) -> String {
 
 /// `Agents routes`: the catalog as a caller may use it. `key_present` says whether a route's key is in the Vault.
 pub fn listing(harness: Option<&str>, key_present: impl Fn(&Route) -> bool) -> Value {
-    let routes: Vec<Value> = catalog::ROUTES
-        .iter()
+    let routes: Vec<Value> = catalog::all_routes()
+        .into_iter()
         .filter(|r| harness.is_none_or(|h| r.serves(h)))
         .map(|r| {
             let models: Vec<Value> = harness
@@ -72,12 +75,12 @@ pub fn listing(harness: Option<&str>, key_present: impl Fn(&Route) -> bool) -> V
                     })
                 })
                 .collect();
-            json!({ "route": r.id, "label": r.label, "harnesses": r.harnesses(), "paid": true, "key_label": r.key_label, "key_present": key_present(r), "models": models })
+            json!({ "route": r.id, "label": r.label, "harnesses": r.harnesses(), "paid": !super::local_server::is_local(r.id), "key_label": r.key_label, "key_present": key_present(r), "models": models })
         })
         .collect();
     json!({
         "routes": routes,
-        "note": "pass route (and optionally model) to Agents spawn or create; route \"anthropic\" is the harness's own sign-in. A route is billed to its key, not to a plan",
+        "note": "pass route (and optionally model) to Agents spawn or create; route \"anthropic\" is the harness's own sign-in. A route is billed to its key, not to a plan; a local-* route is a model server of the person's own, with no key and no cost",
     })
 }
 

@@ -12,7 +12,7 @@
 use super::model_gateway_bedrock as bedrock_chat;
 use super::*;
 use crate::agents::types::TokenCounts;
-use crate::backend::model_gateway::{bedrock, cap, catalog, free_limit, launch, null_counts, request as gw, spend, token, usage::UsageTap};
+use crate::backend::model_gateway::{bedrock, cap, catalog, free_limit, launch, local_server, null_counts, request as gw, spend, token, usage::UsageTap};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Request};
 use axum::http::{header, HeaderMap, HeaderName, StatusCode};
@@ -71,7 +71,7 @@ pub(super) fn served_body(request: &[u8], chosen: &str, route: &catalog::Route) 
 }
 
 /// The body a route is sent on `tail` (Bedrock's has its own steps), and the model the answer is counted at.
-fn body_for(route: &'static catalog::Route, tail: &str, chosen: &'static catalog::Model, request: &[u8]) -> (Vec<u8>, &'static catalog::Model) {
+pub(super) fn body_for(route: &'static catalog::Route, tail: &str, chosen: &'static catalog::Model, request: &[u8]) -> (Vec<u8>, &'static catalog::Model) {
     let serves = |named: &str| route.model(named).is_some();
     // Chat Completions and Responses: the body is made safe to send, and what is counted is the model it then names.
     let sent = match tail {
@@ -143,6 +143,10 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
     };
     if !gw::path_allowed(route.protocols, &tail) {
         return denied(Some(&grant), &route.id, StatusCode::NOT_FOUND, "not_found_error", "the gateway forwards only the model paths of this route");
+    }
+    // A model server the person added: no key, no price, and its address is judged before every call.
+    if local_server::is_local(route.id) {
+        return super::model_gateway_local::forward(&state, &grant, route, &tail, &parts, body).await;
     }
     // Bedrock's Messages path has no count call and no models list: a harness's question about either is answered here.
     if route.id == bedrock::ROUTE_ID && bedrock_chat::answered_here(&tail) {

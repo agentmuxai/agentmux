@@ -292,8 +292,8 @@ fn panel(state: &AppState, req: &AgentModelPanelReq) -> Result<AgentModelPanel, 
     let req = &AgentModelPanelReq { images: Some(req.images.unwrap_or(0).max(images_known(&def))), ..req.clone() };
     let current = launch::choice_of(&state.mstore, &def.id);
     let reaches = routes_reach_pane(state, &req.blockid, &harness);
-    let routes = catalog::ROUTES
-        .iter()
+    let routes = catalog::all_routes()
+        .into_iter()
         .filter(|r| reaches && r.serves(&harness))
         .map(|route| {
             let key_present = route_key::present(&state.identity_store, route.key_label);

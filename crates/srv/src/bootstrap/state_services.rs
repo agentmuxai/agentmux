@@ -220,6 +220,7 @@ pub async fn resume_unresolved_sagas(state: &AppState) {
 fn spawn_spend_services(state: &AppState) {
     backend::model_gateway::spend::attach(Arc::clone(&state.mstore));
     crate::server::spend_watch::start(state.clone());
+    crate::server::local_server_watch::start(state.clone());
     crate::server::move_in_watch::start(state.clone());
     crate::server::assistant::start(state.clone());
     crate::server::app_api::factory_waiting::start(state.clone());
