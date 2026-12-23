@@ -763,6 +763,82 @@ describe("MoveInView dry run", () => {
         expect((getByRole("button", { name: "Create 1 agent" }) as HTMLButtonElement).disabled).toBe(false);
     });
 
+    /** A pane opened on a plan whose memory pass is running; `poll` answers each later status request. */
+    async function openOnARunningPass(poll: () => Promise<unknown>) {
+        const estimate = { sessions: 2, sessionsFound: 2, messages: 8, trustedBytes: 1, tokens: 1, passes: 1, costLowUsd: null, costHighUsd: null };
+        const job = {
+            proposedId: "a-1",
+            domainId: "d-1",
+            agentName: "Webby",
+            agentId: "def-1",
+            workspace: "/work/site",
+            private: false,
+            sessions: 2,
+            missingSessions: 0,
+            estimate,
+            dreamId: "dr-1",
+            state: "running",
+            holdReason: "",
+            error: "",
+            model: "m",
+            inputTokens: 0,
+            outputTokens: 0,
+            costUsd: null,
+            canRun: false,
+        };
+        const running = { version: 1, planId: "1-2", updatedMs: 5, route: { via: "bedrock", model: "m", priced: false }, jobs: [job] };
+        const restored = { ok: true, inventory: INVENTORY, team: TEAM.team, ready: READY, dreaming: running };
+        const asked: unknown[] = [];
+        let restoring = true;
+        let built = false;
+        vi.useFakeTimers();
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const answer = (body: unknown) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+            if (u.endsWith("/api/v1/move-in/dreams")) {
+                const dreaming = built ? null : structuredClone(running);
+                built = true;
+                return answer({ ok: true, dreaming });
+            }
+            if (u.endsWith("/api/v1/move-in/status")) {
+                if (restoring) {
+                    restoring = false;
+                    return answer(structuredClone(restored));
+                }
+                asked.push(JSON.parse(init?.body ?? "{}"));
+                return poll().then(answer);
+            }
+            return answer(u.endsWith("/api/v1/move-in/stores") ? STORES : { ok: true });
+        });
+        const view = render(() => <MoveInView ctx={ctx()} />);
+        await vi.advanceTimersByTimeAsync(0);
+        return { ...view, asked };
+    }
+
+    it("stops polling a memory pass when the plan has no record of one", async () => {
+        const { asked } = await openOnARunningPass(async () => ({ ok: true, dreaming: null }));
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(asked).toEqual([{ planId: "1-2" }]);
+        vi.useRealTimers();
+    });
+
+    it("keeps polling a memory pass after a failed poll, waiting longer, and clears the error", async () => {
+        let polls = 0;
+        const { asked, container } = await openOnARunningPass(async () => {
+            polls += 1;
+            if (polls === 1) throw new Error("srv is restarting");
+            return { ok: true, dreaming: null };
+        });
+        await vi.advanceTimersByTimeAsync(1_500);
+        expect(container.textContent).toContain("srv is restarting");
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(asked).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(asked).toHaveLength(2);
+        expect(container.textContent).not.toContain("srv is restarting");
+        vi.useRealTimers();
+    });
+
     it("shows the dreaming estimate and starts a memory pass for the agent", async () => {
         const estimate = {
             sessions: 2,

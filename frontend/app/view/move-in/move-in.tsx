@@ -16,7 +16,18 @@ import { formatBytes } from "@/util/format-bytes";
 import { post } from "./move-in-http";
 import { ConsentPanel, ImportPanel, ProblemsList } from "./move-in-consent";
 import { choicesFromConsent, type RunConsent } from "./move-in-choices";
-import { dreamIcon, dreamStateKey, dreamTone } from "./move-in-dream";
+import {
+    dreamAction,
+    dreamActive,
+    dreamIcon,
+    dreamStateKey,
+    dreamTone,
+    loadDreaming,
+    loadDreamingStatus,
+    startDreams,
+    type DreamJob,
+    type Dreaming,
+} from "./move-in-dream";
 import {
     MoveInSummaryFromSource,
     type SummaryAgent,
@@ -197,69 +208,6 @@ type UndoResult = {
     undone: boolean;
 };
 
-/** What a memory pass is estimated to read and cost (§10, §12). */
-type DreamEstimate = {
-    sessions: number;
-    sessionsFound: number;
-    messages: number;
-    trustedBytes: number;
-    tokens: number;
-    passes: number;
-    costLowUsd: number | null;
-    costHighUsd: number | null;
-};
-
-/** One operation a memory pass proposes, as the panel shows it. */
-type DreamOp = { op: string; file: string; reason: string; flags: string[]; applied: boolean };
-
-/** What the checker said about a pass's operations. */
-type DreamChecks = { approved?: number; refused?: number; unchecked?: number };
-
-/** One created agent's dreaming job and its latest pass (§10). */
-type DreamJob = {
-    proposedId: string;
-    domainId: string;
-    agentName: string;
-    agentId: string;
-    workspace: string;
-    private: boolean;
-    sessions: number;
-    missingSessions: number;
-    estimate: DreamEstimate;
-    dreamId: string | null;
-    state: string;
-    holdReason: string;
-    error: string;
-    model: string;
-    inputTokens: number;
-    outputTokens: number;
-    costUsd: number | null;
-    capsHit: string[];
-    ops: DreamOp[];
-    checks: DreamChecks;
-    reason: string | null;
-    canRun: boolean;
-    canApply: boolean;
-    canRevert: boolean;
-};
-
-/** The Dreams route an estimate was priced at, and the jobs for the plan's created agents. */
-type Dreaming = {
-    version: number;
-    planId: string;
-    updatedMs: number;
-    route: { via: string; model: string; priced: boolean };
-    jobs: DreamJob[];
-};
-
-type DreamSkip = { proposedId: string; name: string; reason: string };
-type DreamStart = { dreaming: Dreaming | null; started: { proposedId: string; name: string; dreamId: string }[]; skipped: DreamSkip[] };
-
-/** A pass that is still running: the panel keeps refreshing while one is. */
-function dreamActive(job: DreamJob): boolean {
-    return job.state === "queued" || job.state === "running" || job.state === "checking";
-}
-
 /** The plan's team, built on first ask and then read back with the person's choices. */
 async function loadTeam(planId: string): Promise<TeamState> {
     const answer = await post<{ ok: true; team: TeamState }>("/api/v1/move-in/team", { planId });
@@ -294,33 +242,6 @@ async function startDryRun(tools: string[], folders: string[], exclusions: strin
         model,
     });
     return { inventory: answer.inventory, plan: answer.plan };
-}
-
-/** The plan's dreaming jobs and their estimates; builds the record when it is not there yet. */
-async function loadDreaming(planId: string): Promise<Dreaming | null> {
-    const answer = await post<{ ok: true; dreaming?: Dreaming | null }>("/api/v1/move-in/dreams", { planId });
-    return answer.dreaming ?? null;
-}
-
-/** The latest pass states from the read-only status route, for polling while a pass is running. */
-async function loadDreamingStatus(): Promise<Dreaming | null> {
-    const answer = await post<{ ok: true; dreaming?: Dreaming | null }>("/api/v1/move-in/status", {});
-    return answer.dreaming ?? null;
-}
-
-/** Queue memory passes for one created agent (or all, with an empty id). */
-async function startDreams(planId: string, proposedId: string): Promise<DreamStart> {
-    const answer = await post<{ ok: true; dreaming?: Dreaming | null; started?: DreamStart["started"]; skipped?: DreamSkip[] }>(
-        "/api/v1/move-in/dream",
-        { planId, proposedId },
-    );
-    return { dreaming: answer.dreaming ?? null, started: answer.started ?? [], skipped: answer.skipped ?? [] };
-}
-
-/** Apply, reject or undo one pass from the panel. */
-async function dreamAction(planId: string, proposedId: string, action: "apply" | "reject" | "revert"): Promise<Dreaming | null> {
-    const answer = await post<{ ok: true; dreaming?: Dreaming | null }>("/api/v1/move-in/dream/action", { planId, proposedId, action });
-    return answer.dreaming ?? null;
 }
 
 /** The import of a plan's sessions. */
@@ -651,20 +572,35 @@ function useDreaming(planId: () => string, setError: (value: string | null) => v
         }
     }
     const active = () => (state()?.jobs ?? []).some(dreamActive);
+    // Polls that failed in a row: each waits twice as long as the one before, up to half a minute.
+    let failures = 0;
+    // A reset (a new plan, or an undone one) drops the answer of a poll still on its way.
+    let generation = 0;
     function schedule() {
         stop();
         if (!active()) return;
-        timer = setTimeout(() => {
-            void refresh();
-        }, 1500);
+        timer = setTimeout(
+            () => {
+                void refresh();
+            },
+            Math.min(1500 * 2 ** failures, 30_000),
+        );
     }
     async function refresh() {
+        const gen = generation;
         try {
-            const dreaming = await loadDreamingStatus();
-            if (dreaming) setState(dreaming);
+            const dreaming = await loadDreamingStatus(planId());
+            if (gen !== generation) return;
+            if (failures > 0) setError(null);
+            failures = 0;
+            // No record for this plan: there is nothing left to watch.
+            setState(dreaming);
             schedule();
         } catch (e) {
+            if (gen !== generation) return;
+            failures += 1;
             setError(String(e instanceof Error ? e.message : e));
+            schedule();
         }
     }
     /** Build (or refresh) the estimate once, when the plan has created agents and no dreaming record was read. */
@@ -695,6 +631,8 @@ function useDreaming(planId: () => string, setError: (value: string | null) => v
     };
     const reset = () => {
         stop();
+        generation += 1;
+        failures = 0;
         setState(null);
     };
     return { state, setState, busy, refresh, ensure, start, act, reset };
@@ -780,6 +718,10 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
     // A newly created team gets its dreaming jobs built (the estimate) when the panel has not read them yet.
     createEffect(() => {
         if (ready.state() && !ready.state()?.undoneMs && !dreaming.state()) void dreaming.ensure();
+    });
+    // An undone move-in has no passes left to watch.
+    createEffect(() => {
+        if (ready.state()?.undoneMs) dreaming.reset();
     });
     const toggle = (id: string) => toggleChosen(s.chosen, s.setChosen, id);
     const addFolder = () => {
