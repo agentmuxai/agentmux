@@ -8,7 +8,13 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    min-height: 100%;
+    // The pane's content box is a flex row: a view that does not ask for its width is only as wide as what is in it, and
+    // that box does not scroll, so the view does.
+    flex: 1 1 auto;
+    width: 100%;
+    height: 100%;
+    overflow: auto;
+    min-height: 0;
     min-width: 0;
     max-width: 100%;
     padding: var(--space-2);
