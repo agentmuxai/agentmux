@@ -122,9 +122,12 @@ pub fn drop_files_bytes(paths: &[PathBuf]) -> Vec<u8> {
     out.extend_from_slice(&[0u8; 12]); // pt.x, pt.y, fNC
     out.extend_from_slice(&1u32.to_le_bytes());
     for p in paths {
-        // A path from `canonicalize` on Windows starts with \\?\ : the shell wants the plain form.
+        // A path from `canonicalize` on Windows starts with \\?\ (a share or WSL: \\?\UNC\): the shell wants the plain form.
         let text = p.to_string_lossy();
-        let plain = text.strip_prefix(r"\\?\").filter(|rest| !rest.starts_with("UNC\\")).unwrap_or(&text);
+        let plain = match text.strip_prefix(r"\\?\UNC\") {
+            Some(share) => format!(r"\\{share}"),
+            None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_string(),
+        };
         for unit in plain.encode_utf16() {
             out.extend_from_slice(&unit.to_le_bytes());
         }
@@ -245,5 +248,12 @@ mod tests {
         let units: Vec<u16> = bytes[20..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         let text = String::from_utf16(&units).unwrap();
         assert_eq!(text, "C:\\a\\b.png\0C:\\c.png\0\0", "the long-path prefix is dropped");
+    }
+
+    #[test]
+    fn a_file_on_a_share_is_handed_to_the_shell_in_its_plain_form() {
+        let bytes = drop_files_bytes(&[PathBuf::from(r"\\?\UNC\srv\share\a.png")]);
+        let units: Vec<u16> = bytes[20..].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        assert_eq!(String::from_utf16(&units).unwrap(), "\\\\srv\\share\\a.png\0\0");
     }
 }
