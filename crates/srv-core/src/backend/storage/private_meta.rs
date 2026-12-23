@@ -133,6 +133,36 @@ impl HeldMeta {
     pub(super) fn forget(&self, oid: &str) {
         self.table().remove(oid);
     }
+
+    /// [`HeldMeta::on_write`], then `write` with the bytes it gives. A write that fails leaves what was held as it was.
+    pub(super) fn write_with<R, E: From<serde_json::Error>>(
+        &self,
+        otype: &str,
+        oid: &str,
+        data: Vec<u8>,
+        write: impl FnOnce(Vec<u8>) -> Result<R, E>,
+    ) -> Result<R, E> {
+        let was = self.table().get(oid).cloned();
+        let data = self.on_write(otype, oid, data)?;
+        let done = write(data);
+        if done.is_err() {
+            match was {
+                Some(held) => self.table().insert(oid.to_string(), held),
+                None => self.table().remove(oid),
+            };
+        }
+        done
+    }
+
+    /// What is held now, for [`HeldMeta::restore`] after a transaction that did not commit. Every write locks the database
+    /// first, so nothing else changes it while a transaction runs.
+    pub(super) fn snapshot(&self) -> HashMap<String, Map<String, Value>> {
+        self.table().clone()
+    }
+
+    pub(super) fn restore(&self, held: HashMap<String, Map<String, Value>>) {
+        *self.table() = held;
+    }
 }
 
 /// The columns that can hold pane meta: table, id column, JSON column, and whether it is stored as text.

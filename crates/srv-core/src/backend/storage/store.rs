@@ -651,12 +651,14 @@ impl Store {
         let data = mux_obj_to_json(obj)?;
 
         let conn = self.conn.lock().unwrap();
-        let data = self.held.on_write(T::get_otype(), &oid, data)?;
         let table = Self::table_name::<T>();
-        conn.execute(
-            &format!("INSERT INTO {table} (oid, version, data) VALUES (?1, 1, ?2)"),
-            params![oid, data],
-        )?;
+        self.held.write_with(T::get_otype(), &oid, data, |data| {
+            conn.execute(
+                &format!("INSERT INTO {table} (oid, version, data) VALUES (?1, 1, ?2)"),
+                params![oid, data],
+            )?;
+            Ok::<_, StoreError>(())
+        })?;
         self.layout_writes.wrote(T::get_otype());
 
         Ok(())
@@ -674,18 +676,14 @@ impl Store {
         let data = mux_obj_to_json(obj)?;
 
         let conn = self.conn.lock().unwrap();
-        let data = self.held.on_write(T::get_otype(), &oid, data)?;
         let table = Self::table_name::<T>();
 
         // Optimistic locking: increment version and return new value.
         // Matches Go: `UPDATE ... SET version = version+1 ... RETURNING version`
-        let new_version: i64 = conn.query_row(
-            &format!(
-                "UPDATE {table} SET data = ?1, version = version + 1 WHERE oid = ?2 RETURNING version"
-            ),
-            params![data, oid],
-            |row| row.get(0),
-        )?;
+        let new_version: i64 = self.held.write_with(T::get_otype(), &oid, data, |data| {
+            let sql = format!("UPDATE {table} SET data = ?1, version = version + 1 WHERE oid = ?2 RETURNING version");
+            Ok::<_, StoreError>(conn.query_row(&sql, params![data, oid], |row| row.get(0))?)
+        })?;
         self.layout_writes.wrote(T::get_otype());
 
         obj.set_version(new_version);
@@ -715,15 +713,11 @@ impl Store {
         };
         let data = serde_json::to_vec(value)?;
         let conn = self.conn.lock().unwrap();
-        let data = self.held.on_write(otype, oid, data)?;
         let table = format!("db_{}", otype);
-        let new_version: i64 = conn.query_row(
-            &format!(
-                "UPDATE {table} SET data = ?1, version = version + 1 WHERE oid = ?2 RETURNING version"
-            ),
-            params![data, oid],
-            |row| row.get(0),
-        )?;
+        let new_version: i64 = self.held.write_with(otype, oid, data, |data| {
+            let sql = format!("UPDATE {table} SET data = ?1, version = version + 1 WHERE oid = ?2 RETURNING version");
+            Ok::<_, StoreError>(conn.query_row(&sql, params![data, oid], |row| row.get(0))?)
+        })?;
         self.layout_writes.wrote(otype);
         Ok(new_version)
     }
@@ -789,17 +783,18 @@ impl Store {
         let _writing = crate::backend::vault::write_lock();
         let conn = self.conn.lock().unwrap();
         conn.execute_batch("BEGIN")?;
+        let held = self.held.snapshot();
         let tx = StoreTx { conn: &conn, layout_writes: &self.layout_writes, held: &self.held };
-        match f(&tx) {
-            Ok(result) => {
-                conn.execute_batch("COMMIT")?;
-                Ok(result)
-            }
-            Err(e) => {
-                let _ = conn.execute_batch("ROLLBACK");
-                Err(e)
-            }
+        let done = f(&tx).and_then(|result| {
+            conn.execute_batch("COMMIT")?;
+            Ok(result)
+        });
+        if done.is_err() {
+            // What is held stays with the rows, which are as they were.
+            let _ = conn.execute_batch("ROLLBACK");
+            self.held.restore(held);
         }
+        done
     }
 
     // ── Migration state (db_migrations — shared store only) ──────────────
@@ -894,13 +889,14 @@ impl<'a> StoreTx<'a> {
         }
 
         obj.set_version(1);
-        let data = self.held.on_write(T::get_otype(), &oid, mux_obj_to_json(obj)?)?;
-
         let table = Self::table_name::<T>();
-        self.conn.execute(
-            &format!("INSERT INTO {table} (oid, version, data) VALUES (?1, 1, ?2)"),
-            params![oid, data],
-        )?;
+        self.held.write_with(T::get_otype(), &oid, mux_obj_to_json(obj)?, |data| {
+            self.conn.execute(
+                &format!("INSERT INTO {table} (oid, version, data) VALUES (?1, 1, ?2)"),
+                params![oid, data],
+            )?;
+            Ok::<_, StoreError>(())
+        })?;
         self.layout_writes.wrote(T::get_otype());
 
         Ok(())
@@ -912,16 +908,11 @@ impl<'a> StoreTx<'a> {
             return Err(StoreError::EmptyOID);
         }
 
-        let data = self.held.on_write(T::get_otype(), &oid, mux_obj_to_json(obj)?)?;
-
         let table = Self::table_name::<T>();
-        let new_version: i64 = self.conn.query_row(
-            &format!(
-                "UPDATE {table} SET data = ?1, version = version + 1 WHERE oid = ?2 RETURNING version"
-            ),
-            params![data, oid],
-            |row| row.get(0),
-        )?;
+        let new_version: i64 = self.held.write_with(T::get_otype(), &oid, mux_obj_to_json(obj)?, |data| {
+            let sql = format!("UPDATE {table} SET data = ?1, version = version + 1 WHERE oid = ?2 RETURNING version");
+            Ok::<_, StoreError>(self.conn.query_row(&sql, params![data, oid], |row| row.get(0))?)
+        })?;
         self.layout_writes.wrote(T::get_otype());
 
         obj.set_version(new_version);
