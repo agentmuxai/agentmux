@@ -142,6 +142,18 @@ describe("resolveKey", () => {
         }
     });
 
+    it("keeps the default chords when a binding spells their first key another way", () => {
+        // As an agent's entry is stored: as typed, with the "mod" the docs teach.
+        setUserKeybindings([{ key: "mod+shift+o x", command: "open:terminal" }]);
+        try {
+            const lead = ev("O", "KeyO", { ctrlKey: true, shiftKey: true });
+            const leader = chordLeaderOf(lead, "other")!;
+            expect(resolveKey(ev("f", "KeyF"), NONE, "other", leader)?.row.command).toBe("open:files");
+        } finally {
+            setUserKeybindings([]);
+        }
+    });
+
     it("keeps Ctrl+P for the palette outside a terminal", () => {
         expect(resolveKey(ev("p", "KeyP", { ctrlKey: true }), NONE, "other")?.row.command).toBe("view:command-palette");
     });
