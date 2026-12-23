@@ -162,3 +162,7 @@ pub struct ActPoint {
 /// minimized or covered). The host words the whole answer (`click_delivery::PAGE_HIDDEN`); srv recognizes it by
 /// this start and adds where the pane is.
 pub const PAGE_NOT_SHOWN: &str = "this page is not being shown";
+
+/// How the host ends the error of a password fill that put nothing into the page. Without it the page may have had
+/// the password, and srv keeps it.
+pub const NOTHING_TYPED: &str = "[nothing was typed]";

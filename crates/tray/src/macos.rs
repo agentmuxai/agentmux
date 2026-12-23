@@ -149,23 +149,34 @@ pub fn pump_tick() {
     });
 }
 
+/// The id of the menu item for `action`: the action's own, so the item has the same id in every build of the menu. A
+/// status change builds the menu again while it may be open, and a click made in it is matched against the new
+/// build's ids; a fresh id per build lost that click. A heading (no action) has none of its own.
+fn item_menu_id(action: &str) -> Option<muda::MenuId> {
+    (!action.is_empty()).then(|| muda::MenuId::new(format!("agentmux-action:{action}")))
+}
+
 fn fill_entries(parent: &muda::Menu, entries: &[MenuEntry], ids: &mut Vec<(muda::MenuId, String)>) -> Result<(), String> {
     use muda::{CheckMenuItem, MenuItem as MudaItem, PredefinedMenuItem, Submenu};
     for entry in entries {
         match entry {
-            MenuEntry::Item { id, label, enabled, checked } => match checked {
-                Some(checked) => {
-                    let item = CheckMenuItem::new(label, *enabled, *checked, None);
-                    if !id.is_empty() {
-                        ids.push((item.id().clone(), id.clone()));
-                    }
+            MenuEntry::Item { id, label, enabled, checked } => match (checked, item_menu_id(id)) {
+                (Some(checked), Some(menu_id)) => {
+                    let item = CheckMenuItem::with_id(menu_id.clone(), label, *enabled, *checked, None);
+                    ids.push((menu_id, id.clone()));
                     parent.append(&item).map_err(|e| format!("append menu item {:?}: {}", label, e))?;
                 }
-                None => {
+                (Some(checked), None) => {
+                    let item = CheckMenuItem::new(label, *enabled, *checked, None);
+                    parent.append(&item).map_err(|e| format!("append menu item {:?}: {}", label, e))?;
+                }
+                (None, Some(menu_id)) => {
+                    let item = MudaItem::with_id(menu_id.clone(), label, *enabled, None);
+                    ids.push((menu_id, id.clone()));
+                    parent.append(&item).map_err(|e| format!("append menu item {:?}: {}", label, e))?;
+                }
+                (None, None) => {
                     let item = MudaItem::new(label, *enabled, None);
-                    if !id.is_empty() {
-                        ids.push((item.id().clone(), id.clone()));
-                    }
                     parent.append(&item).map_err(|e| format!("append menu item {:?}: {}", label, e))?;
                 }
             },
@@ -186,19 +197,23 @@ fn fill_submenu(parent: &muda::Submenu, entries: &[MenuEntry], ids: &mut Vec<(mu
     use muda::{CheckMenuItem, MenuItem as MudaItem, PredefinedMenuItem, Submenu};
     for entry in entries {
         match entry {
-            MenuEntry::Item { id, label, enabled, checked } => match checked {
-                Some(checked) => {
-                    let item = CheckMenuItem::new(label, *enabled, *checked, None);
-                    if !id.is_empty() {
-                        ids.push((item.id().clone(), id.clone()));
-                    }
+            MenuEntry::Item { id, label, enabled, checked } => match (checked, item_menu_id(id)) {
+                (Some(checked), Some(menu_id)) => {
+                    let item = CheckMenuItem::with_id(menu_id.clone(), label, *enabled, *checked, None);
+                    ids.push((menu_id, id.clone()));
                     parent.append(&item).map_err(|e| format!("append menu item {:?}: {}", label, e))?;
                 }
-                None => {
+                (Some(checked), None) => {
+                    let item = CheckMenuItem::new(label, *enabled, *checked, None);
+                    parent.append(&item).map_err(|e| format!("append menu item {:?}: {}", label, e))?;
+                }
+                (None, Some(menu_id)) => {
+                    let item = MudaItem::with_id(menu_id.clone(), label, *enabled, None);
+                    ids.push((menu_id, id.clone()));
+                    parent.append(&item).map_err(|e| format!("append menu item {:?}: {}", label, e))?;
+                }
+                (None, None) => {
                     let item = MudaItem::new(label, *enabled, None);
-                    if !id.is_empty() {
-                        ids.push((item.id().clone(), id.clone()));
-                    }
                     parent.append(&item).map_err(|e| format!("append menu item {:?}: {}", label, e))?;
                 }
             },
@@ -498,6 +513,17 @@ mod tests {
         let r = spawn(Arc::new(TestHost));
         assert!(r.is_err());
         assert!(PENDING.lock().unwrap().is_none(), "a refused spawn must not leave a request queued");
+    }
+
+    /// A click made in the open menu arrives after a status change has built the menu again, and is matched against
+    /// the new build's ids: an item's id is its action's, the same in every build. (A muda menu can only be made on
+    /// the main thread, so the menu itself is not built here.)
+    #[test]
+    fn an_items_id_is_its_actions_in_every_build() {
+        let open = item_menu_id("open").unwrap();
+        assert_eq!(item_menu_id("open").unwrap(), open);
+        assert_ne!(item_menu_id("quit").unwrap(), open);
+        assert!(item_menu_id("").is_none(), "a heading has no action, so no id of its own");
     }
 
     struct TestHost;

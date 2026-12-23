@@ -12,6 +12,7 @@ pub mod auth;
 pub mod callbacks;
 pub mod creation;
 pub mod label;
+pub(crate) mod load_wait;
 pub mod window_label;
 pub mod leaving;
 pub mod open_timing;

@@ -17,9 +17,14 @@ export const DroneChangedNotice = (props: { model: DroneViewModel }): JSX.Elemen
         <Show when={m.changedAtom()}>
             {(c) => (
                 <div class="drone-changed" role="status" data-testid="drone-changed">
-                    <span>{t(c().reloaded ? "drone.changed.reloaded" : "drone.changed.conflict", { by: c().by })}</span>
+                    <span>{t(c().deleted ? "drone.changed.deleted" : c().reloaded ? "drone.changed.reloaded" : "drone.changed.conflict", { by: c().by })}</span>
+                    <Show when={c().deleted}>
+                        <Button class="drone-btn" onClick={() => m.saveAsNew()}>
+                            {t("drone.changed.saveAsNew")}
+                        </Button>
+                    </Show>
                     <Show
-                        when={!c().reloaded}
+                        when={!c().reloaded && !c().deleted}
                         fallback={
                             <Button class="drone-btn" onClick={() => m.dismissChanged()}>
                                 {t("drone.changed.ok")}

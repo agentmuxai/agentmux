@@ -20,6 +20,7 @@ import { placedProps, withKanbanPlace } from "./kanban-place";
 import { createKanbanSection, type SectionProps } from "./kanban-section-state";
 import { KanbanBoardsPanel } from "./kanban-boards-panel";
 import { KanbanNewTask } from "./kanban-new-task";
+import { KanbanPendingDeletes } from "./kanban-pending-delete";
 import { KanbanUnmatchedPrsPanel } from "./kanban-unmatched-prs";
 
 import "@/app/view/warden-shared/warden-manager-chrome.scss";
@@ -43,6 +44,8 @@ export const KanbanSection = (props: SectionProps): JSX.Element => {
                         </div>
                     )}
                 </Show>
+
+                <KanbanPendingDeletes s={s} />
 
                 <Show when={s.managing() === "prs"}>
                     <KanbanUnmatchedPrsPanel s={s} />

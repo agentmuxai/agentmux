@@ -70,9 +70,9 @@ pub fn claude_startup_files(cwd: &Path, config_dir: Option<&Path>, home: Option<
 /// [`claude_startup_files`] for a host agent. In a folder a container agent can write
 /// (`mcp_folder_rule`), the CLI is started with AgentMux's own MCP config and not the folder's
 /// `.mcp.json`, so the servers listed are that config's.
-pub fn host_startup_files(cwd: &Path, config_dir: Option<&Path>, home: Option<&Path>) -> Vec<StartupFile> {
+pub fn host_startup_files(cwd: &Path, agent: &str, config_dir: Option<&Path>, home: Option<&Path>) -> Vec<StartupFile> {
     let folder = cwd.to_string_lossy();
-    let Some(own) = crate::backend::host_agent_files::dir_of(&folder) else {
+    let Some(own) = crate::backend::host_agent_files::dir_of(&folder, agent) else {
         return claude_startup_files(cwd, config_dir, home);
     };
     // There the CLI reads the person's own `CLAUDE.md` and what AgentMux keeps for the agent outside the
@@ -84,7 +84,7 @@ pub fn host_startup_files(cwd: &Path, config_dir: Option<&Path>, home: Option<&P
     }
     add_instructions(&crate::backend::host_agent_files::instructions_path(&own), "instructions", cwd, home, 0, &mut seen, &mut out, None);
     out.extend(own_skills_item(&crate::backend::host_agent_files::plugin_dir(&own), home));
-    out.extend(mcp_item(&crate::backend::mcp_config_file::host_config_path(&folder), home, None));
+    out.extend(mcp_item(&crate::backend::mcp_config_file::host_config_path(&folder, agent), home, None));
     out
 }
 
@@ -457,14 +457,14 @@ mod tests {
         std::fs::write(was.path().join(".mcp.json"), r#"{"mcpServers":{"agentmux":{"command":"x"},"of-the-folder":{"command":"y"}}}"#).unwrap();
         crate::backend::mcp_config_file::with_data_home(data.path(), || {
             let listed = |files: Vec<StartupFile>| files.into_iter().filter(|f| f.role == "mcp_servers").map(|f| (f.name, f.path)).collect::<Vec<_>>();
-            let before = listed(host_startup_files(was.path(), None, None));
+            let before = listed(host_startup_files(was.path(), "", None, None));
             assert!(before.len() == 1 && before[0].0.contains("of-the-folder") && before[0].1 == was.path().join(".mcp.json"), "{before:?}");
 
             crate::backend::mcp_folder_rule::mark(&dir);
-            assert_eq!(listed(host_startup_files(was.path(), None, None)), Vec::new(), "nothing of the folder's file while AgentMux's is not written");
-            let ours = crate::backend::mcp_config_file::host_config_path(&dir);
+            assert_eq!(listed(host_startup_files(was.path(), "", None, None)), Vec::new(), "nothing of the folder's file while AgentMux's is not written");
+            let ours = crate::backend::mcp_config_file::host_config_path(&dir, "");
             crate::backend::mcp_config_file::write_relocated(&ours, r#"{"mcpServers":{"agentmux":{"command":"x"}}}"#).unwrap();
-            let after = listed(host_startup_files(was.path(), None, None));
+            let after = listed(host_startup_files(was.path(), "", None, None));
             assert!(after.len() == 1 && after[0].1 == ours && !after[0].0.contains("of-the-folder") && after[0].0.contains("agentmux"), "{after:?}");
         });
     }
@@ -485,10 +485,10 @@ mod tests {
         crate::backend::mcp_config_file::with_data_home(data.path(), || {
             crate::backend::mcp_folder_rule::mark(&dir);
             let launch = [("CLAUDE.md", "# [Workspace] rule\nfrom AgentMux"), (".claude/skills/review/SKILL.md", "x"), (".claude/commands/go.md", "x")];
-            assert_eq!(crate::backend::host_agent_files::write(&dir, launch.into_iter()), Ok(true));
-            let own = crate::backend::host_agent_files::dir_of(&dir).unwrap();
+            assert_eq!(crate::backend::host_agent_files::write(&dir, "", launch.into_iter()), Ok(true));
+            let own = crate::backend::host_agent_files::dir_of(&dir, "").unwrap();
 
-            let files = host_startup_files(&was, Some(&config), None);
+            let files = host_startup_files(&was, "", Some(&config), None);
             let listed: Vec<(&str, &Path, Owner)> = files.iter().map(|f| (f.role, f.path.as_path(), f.owner)).collect();
             let instructions = crate::backend::host_agent_files::instructions_path(&own);
             let plugin = crate::backend::host_agent_files::plugin_dir(&own);

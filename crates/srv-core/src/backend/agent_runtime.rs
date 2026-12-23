@@ -1250,7 +1250,7 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let project_str = project.path().to_string_lossy().into_owned();
         crate::backend::mcp_config_file::with_data_home(data.path(), || {
-            let path = crate::backend::mcp_config_file::relocated_path(&project_str).unwrap();
+            let path = crate::backend::mcp_config_file::relocated_path(&project_str, "").unwrap();
             crate::backend::mcp_config_file::write_relocated(&path, r#"{"mcpServers":{"agentmux":{}}}"#).unwrap();
             let mut meta = meta_with("claude", None);
             meta.insert("cmd:cwd".to_string(), json!(project_str));

@@ -133,11 +133,15 @@ const READY_AGENT = {
 const READY = { version: 1, planId: "1-2", createdMs: 5, undoneMs: null, agents: [READY_AGENT] };
 
 let status: unknown = { ok: true, inventory: null };
+/** The bodies the pane posted to the dry-run route. */
+let dryRunBodies: Record<string, unknown>[] = [];
 
 beforeEach(() => {
     status = { ok: true, inventory: null };
-    vi.stubGlobal("fetch", (url: string) => {
+    dryRunBodies = [];
+    vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
         const u = String(url);
+        if (u.endsWith("/api/v1/move-in/inventory") && init?.body) dryRunBodies.push(JSON.parse(init.body));
         const body = u.endsWith("/api/v1/move-in/stores") ? STORES : u.endsWith("/api/v1/move-in/inventory") ? DRY_RUN : status;
         return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
     });
@@ -190,6 +194,49 @@ describe("MoveInView dry run", () => {
         await settle();
         expect(getByText("Inventory")).toBeTruthy();
         expect(getByText("3 sessions · 1.5 KB · 1 projects")).toBeTruthy();
+    });
+
+    it("starts a run again from what the last run was given, not from every store found", async () => {
+        status = { ok: true, inventory: { ...INVENTORY, consent: { model: true, tools: ["claude_code"], extraFolders: ["/w/extra"], exclusions: [] } } };
+        const { getByRole, getByTestId, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        expect((getByTestId("move-in-store-claude_code") as HTMLInputElement).checked).toBe(true);
+        expect((getByTestId("move-in-store-aider") as HTMLInputElement).checked).toBe(false);
+        expect((getByTestId("move-in-model-toggle") as HTMLInputElement).checked).toBe(true);
+        expect(container.textContent).toContain("/w/extra");
+    });
+
+    it("keeps every store ticked when the last run was given no store list", async () => {
+        status = { ok: true, inventory: { ...INVENTORY, consent: { model: false, tools: [], extraFolders: ["/w/extra"], exclusions: [] } } };
+        const { getByRole, getByTestId, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        expect((getByTestId("move-in-store-claude_code") as HTMLInputElement).checked).toBe(true);
+        expect((getByTestId("move-in-store-aider") as HTMLInputElement).checked).toBe(true);
+        expect((getByTestId("move-in-run-dry-run") as HTMLButtonElement).disabled).toBe(false);
+        expect(container.textContent).toContain("/w/extra");
+    });
+
+    it("carries the excluded paths of the last run into the next one and shows them, so one can be removed", async () => {
+        status = { ok: true, inventory: { ...INVENTORY, consent: { model: false, tools: ["claude_code"], extraFolders: [], exclusions: ["/w/secret", "/w/private"] } } };
+        const { getByRole, getByTestId, getAllByRole } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        const shown = getByTestId("move-in-exclusions").textContent ?? "";
+        expect(shown).toContain("/w/secret");
+        expect(shown).toContain("/w/private");
+        // One is removed on the form; the other goes into the run.
+        fireEvent.click(getAllByRole("button", { name: "Remove /w/private" })[0]);
+        fireEvent.click(getByTestId("move-in-run-dry-run"));
+        await settle();
+        expect(dryRunBodies.at(-1)?.exclusions).toEqual(["/w/secret"]);
     });
 
     it("applies the level the pane's zoom gives it", () => {

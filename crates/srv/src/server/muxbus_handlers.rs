@@ -7,7 +7,7 @@
 //!   * `muxbus.login`        — PKCE browser flow (blocks until complete or timeout)
 //!   * `muxbus.login.cancel` — abort an in-flight `muxbus.login` (e.g. user closed the browser)
 //!   * `muxbus.status`       — current credential status
-//!   * `muxbus.disconnect`   — clear stored credentials
+//!   * `muxbus.disconnect`   — sign out: clear stored credentials and end them at the sign-in service
 //!   * `muxbus.cloudconfig`  — the cloud settings srv resolved, and where they came from
 
 use std::sync::Arc;
@@ -170,12 +170,21 @@ pub struct MuxBusStatusReq {}
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct MuxBusDisconnectReq {}
 
-/// Result of `muxbus.disconnect`. Was an inline `json!({})`; the stub already
-/// typed it `Record<string, never>`, which is exactly what an empty struct
-/// generates.
+/// Result of `muxbus.disconnect`: what is left for the caller to do, and to know.
 #[derive(Debug, Default, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
-pub struct MuxBusDisconnectResp {}
+#[serde(rename_all = "camelCase")]
+pub struct MuxBusDisconnectResp {
+    /// The sign-in service's page that ends the browser's session, for the caller to open where the person is. Absent
+    /// when there was no sign-in to end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sign_out_url: Option<String>,
+    /// Why the sign-in was not revoked. This computer is signed out either way.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub not_revoked: Option<String>,
+}
 
 /// Empty request for `muxbus.cloudconfig`: a struct rather than `()` so the
 /// stub's `{}` deserializes, like the request shapes above.
@@ -649,7 +658,11 @@ async fn credential_status_when(state: &AppState, relay_allowed: bool) -> Result
     }
 }
 
-/// `muxbus.disconnect` — clear credentials.
+/// How long a sign-out waits for a busy keychain to give up the sign-in it is about to end.
+const SIGN_OUT_LOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// `muxbus.disconnect` — sign out. What is stored here is cleared, the refresh token is revoked, and the answer names the
+/// sign-out page. srv opens no page itself: only a caller a person is driving does.
 pub(crate) async fn muxbus_disconnect(state: &AppState) -> Result<MuxBusDisconnectResp, String> {
     let mstore = state.id_store.clone();
     // The only path that deletes the stored sign-in: say so, and in
@@ -663,6 +676,9 @@ pub(crate) async fn muxbus_disconnect(state: &AppState) -> Result<MuxBusDisconne
     // until `signed_out`, which runs whether or not the clear
     // below works.
     let said_goodbye = crate::muxbus::wan_presence::goodbye_before_sign_out().await;
+    // The sign-ins as they stand, the recorded gateway's too, to end them at their sign-in services once they are gone from here.
+    let load_store = mstore.clone();
+    let signed_in = tokio::task::spawn_blocking(move || load_store.muxbus_sign_ins_to_end(SIGN_OUT_LOAD_WAIT)).await;
     // spawn_blocking — reagent P1 on #2260: muxbus_clear does a
     // synchronous OS-keychain delete, same concern as every
     // other muxbus call site in this module. The recorded gateway's
@@ -688,7 +704,24 @@ pub(crate) async fn muxbus_disconnect(state: &AppState) -> Result<MuxBusDisconne
     if let Some(sub) = crate::muxbus::cloud_subscriber::get_global_subscriber() {
         sub.reload_token();
     }
-    Ok(MuxBusDisconnectResp {})
+    // Last, so that a slow sign-in service delays nothing that is done here.
+    Ok(end_sign_ins(state, signed_in).await)
+}
+
+/// Ends the sign-ins that were stored, at their sign-in services.
+async fn end_sign_ins(state: &AppState, signed_in: Result<Vec<crate::backend::storage::muxbus_clear::SignInToEnd>, tokio::task::JoinError>) -> MuxBusDisconnectResp {
+    let Ok(found) = signed_in else {
+        return MuxBusDisconnectResp { sign_out_url: None, not_revoked: Some("the stored sign-in could not be read".to_string()) };
+    };
+    if found.is_empty() {
+        return MuxBusDisconnectResp::default();
+    }
+    let console = crate::muxbus::discovery::cloud_settings(&state.http_client).await.map(|s| s.console).unwrap_or_default();
+    let ended = crate::muxbus::sign_out::end_all(&state.http_client, found, &console).await;
+    if let Some(why) = &ended.not_revoked {
+        tracing::warn!(why = %why, "muxbus.disconnect: the sign-in was not revoked");
+    }
+    MuxBusDisconnectResp { sign_out_url: ended.page, not_revoked: ended.not_revoked }
 }
 
 /// `muxbus.cloudconfig` — the resolved cloud settings. No credential or
@@ -803,11 +836,12 @@ mod req_shape_tests {
         assert_eq!(ok, json!({"success": true, "email": "a@b.c"}));
     }
 
-    // disconnect answered with an inline `json!({})`; the stub already typed it
-    // `Record<string, never>`, which is what an empty struct generates.
+    // With no sign-in to end, the answer carries nothing; otherwise the keys are camelCase.
     #[test]
-    fn disconnect_response_is_an_empty_object() {
-        assert_eq!(serde_json::to_value(MuxBusDisconnectResp {}).unwrap(), json!({}));
+    fn disconnect_response_names_only_what_is_left_to_do() {
+        assert_eq!(serde_json::to_value(MuxBusDisconnectResp::default()).unwrap(), json!({}));
+        let left = MuxBusDisconnectResp { sign_out_url: Some("u".into()), not_revoked: Some("w".into()) };
+        assert_eq!(serde_json::to_value(left).unwrap(), json!({"signOutUrl": "u", "notRevoked": "w"}));
     }
 
     fn published() -> crate::muxbus::discovery::CloudSettings {
