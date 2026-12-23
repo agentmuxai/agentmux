@@ -1,25 +1,19 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { DEMO_ALLOWED_VIEWS, DEMO_UNAVAILABLE_VIEW } from "../demo-views";
 import { emptyRead } from "./classify";
 import type { AnswerKind } from "./log";
 import {
     AGENT_BLOCK_IDS,
     AGENTS,
     DEMO,
-    type DemoStoryState,
     seedAgentLines,
     seedEditorFile,
     seedKanban,
-    seedNeutralAgentLines,
     seedObjects,
-    seedRuntime,
     seedStageCounts,
-    seedTaskDetail,
     seededCreatedBlock,
     spikeWidgets,
-    STORY_DONE,
 } from "./seed";
 
 export type ServiceCall = { service: string; method: string; args: unknown[] };
@@ -38,8 +32,6 @@ export function createStore(mode: "empty" | "seed"): {
     put: (obj: Obj) => void;
     seeded: (oref: string) => boolean;
     nextBlockId: () => string;
-    made: { agents: number };
-    story: DemoStoryState;
 } {
     const seed = mode === "seed" ? seedObjects() : new Map<string, Obj>();
     const copy = new Map<string, Obj>(seed);
@@ -53,9 +45,6 @@ export function createStore(mode: "empty" | "seed"): {
         },
         seeded: (oref) => seeded.has(oref),
         nextBlockId: () => `block-made-${++blockSeq}`,
-        /** How many second views of an agent have been made, so each shows the next teammate. */
-        made: { agents: 0 },
-        story: { paymentProvider: null, movedCard: false, phase: 0, moves: {}, started: {} },
     };
 }
 
@@ -96,15 +85,9 @@ function answerRow(store: DemoStore, oref: string): ServiceAnswer {
 
 function answerCreateBlock(def: unknown, store: DemoStore, mode: "empty" | "seed"): ServiceAnswer {
     if (mode === "empty") return { body: { data: null }, answer: "empty" };
-    const requestedMeta = (def as { meta?: Obj } | null)?.meta ?? {};
-    const requestedView = typeof requestedMeta.view === "string" ? requestedMeta.view : "";
-    const seeded = seededCreatedBlock(def, shownBlocks(store), store.made.agents);
-    if (seeded && !seeded.oid) store.made.agents++;
-    const leftOut = Boolean(requestedView) && !DEMO_ALLOWED_VIEWS.has(requestedView);
-    const meta: Obj = leftOut
-        ? { view: DEMO_UNAVAILABLE_VIEW, "demo-unavailable:view": requestedView }
-        : seeded?.meta ?? requestedMeta;
-    const oid = seeded?.oid ?? (leftOut ? `block-left-out-${store.nextBlockId()}` : store.nextBlockId());
+    const seeded = seededCreatedBlock(def);
+    const meta = seeded?.meta ?? (def as { meta?: Obj } | null)?.meta ?? {};
+    const oid = seeded?.oid ?? store.nextBlockId();
     const obj: Obj = { otype: "block", oid, version: 1, meta, parentoref: `tab:${DEMO.tab}` };
     store.put(obj);
     return {
@@ -147,34 +130,11 @@ function answerUpdateMeta(oref: unknown, meta: unknown, store: DemoStore): Servi
     return { body: { data: null }, answer: "copy", target: key };
 }
 
-/** The blocks the demo's one tab shows now. */
-function shownBlocks(store: DemoStore): Set<string> {
-    const shown = new Set<string>();
-    const visit = (node?: Obj) => {
-        if (!node) return;
-        const data = node.data as { blockId?: unknown; blockStack?: unknown[] } | undefined;
-        for (const block of [data?.blockId, ...(data?.blockStack ?? [])]) if (typeof block === "string") shown.add(block);
-        treeChildren(node).forEach(visit);
-    };
-    visit(store.get(`layout:${DEMO.layout}`)?.rootnode as Obj | undefined);
-    return shown;
-}
-
-/** An event the demo sends a while after the request that caused it. */
-export type LaterEvents = { after: number; make: () => Obj[] };
-
-/** One RPC's `data`. A challenge needs a nonce; the full config needs the widgets and the demo's two settings. */
-export function answerRpc(
-    command: string,
-    mode: "empty" | "seed",
-    data?: unknown,
-    store?: DemoStore
-): { data: unknown; answer: AnswerKind; notice?: string; events?: Obj[]; later?: LaterEvents[] } {
+/** One RPC's `data`. A challenge needs a nonce; the full config needs the two widgets the tour clicks. */
+export function answerRpc(command: string, mode: "empty" | "seed", data?: unknown, store?: DemoStore): { data: unknown; answer: AnswerKind } {
     if (command === "operator.challenge") return { data: { nonce: "demo-nonce" }, answer: "shape" };
     if (command === "getfullconfig" && mode === "seed") {
-        // No first-run factory card over the board, and no countdown that answers for the visitor: the question waits.
-        const settings = { "factory:offer": "chosen", "agent:askquestiontimeoutms": 2_000_000_000 };
-        return { data: { settings, widgets: spikeWidgets(), connections: {} }, answer: "shape" };
+        return { data: { settings: {}, widgets: spikeWidgets(), connections: {} }, answer: "shape" };
     }
     if (mode !== "seed") {
         if (commandLooksLikeRead(command) || command.includes(".") || command.includes(":")) {
@@ -187,53 +147,7 @@ export function answerRpc(
         const updated = answerUpdateMeta(oref, meta, store);
         if (updated.answer === "copy") return { data: null, answer: "copy" };
     }
-    if (command === "agentinput" && data && typeof data === "object") {
-        return { data: null, answer: "empty", notice: "This is a demo — nothing you type leaves the page." };
-    }
-    if (command === "agentanswer" && store && data && typeof data === "object") {
-        const answers = (data as { answers?: Record<string, unknown> }).answers ?? {};
-        const selected = Object.values(answers)[0];
-        const provider = Array.isArray(selected) ? selected[0] : selected;
-        if (typeof provider === "string" && provider.trim()) {
-            return { data: null, answer: "copy", ...answerQuestion(store, provider.trim()) };
-        }
-        return { data: null, answer: "empty" };
-    }
-    if (command === "layout.applyIntent" && store && data && typeof data === "object") {
-        const result = answerLayoutIntent(data as Obj, store);
-        return { data: result, answer: "copy" };
-    }
-    if (command === "kanban.act" && store && data && typeof data === "object") {
-        const req = data as { action?: string; id?: string; agent?: string; text?: string; rank?: number };
-        const known = AGENTS.some((a) => a.name === req.agent);
-        if (req.action === "move" && req.id === "demo-task-2" && req.agent === "web-frontend") {
-            store.story.movedCard = true;
-            return { data: { ok: true, id: "demo-task-2" }, answer: "copy", events: [boardChanged()] };
-        }
-        // A card dropped on an agent's name is started on it; one dropped in a waiting column or group stays there.
-        if (req.action === "start" && req.id && known) {
-            (store.story.started ??= {})[req.id] = req.agent!;
-            return { data: { ok: true, id: req.id }, answer: "copy", events: [boardChanged()] };
-        }
-        if (req.action === "move" && req.id && typeof req.agent === "string" && (known || req.agent === "")) {
-            (store.story.moves ??= {})[req.id] = { agent: req.agent, rank: req.rank };
-            return { data: { ok: true, id: req.id }, answer: "copy", events: [boardChanged()] };
-        }
-        if (req.action === "answer" && req.id === "demo-task-5" && typeof req.text === "string") {
-            const lower = req.text.toLowerCase();
-            const provider = lower.includes("stripe")
-                ? "Stripe"
-                : lower.includes("paypal")
-                  ? "PayPal"
-                  : lower.includes("manual") || lower.includes("double")
-                    ? "Manual test double"
-                    : null;
-            if (!provider) return { data: { ok: false }, answer: "empty", notice: "Changes are off in the demo." };
-            return { data: { ok: true, id: "demo-task-5" }, answer: "copy", ...answerQuestion(store, provider) };
-        }
-        return { data: { ok: false }, answer: "empty", notice: "Changes are off in the demo." };
-    }
-    const seeded = seededRpc(command, data as Obj | undefined, store);
+    const seeded = seededRpc(command, data as Obj | undefined);
     if (seeded) return seeded;
     if (commandLooksLikeRead(command) || command.includes(".") || command.includes(":")) {
         return { data: emptyRead(command), answer: "empty" };
@@ -241,270 +155,11 @@ export function answerRpc(
     return { data: null, answer: "empty" };
 }
 
-/** The board re-reads on this, the same event srv publishes when a task changes. */
-function boardChanged(): Obj {
-    return { event: "workqueue:changed", data: null };
-}
-
-/** The tests agent's row, so the status bar and the Swarm follow what it is doing. */
-function runtimeChanged(story: DemoStoryState): Obj {
-    const row = seedRuntime(story).find((r) => r.name === "endpoint-tests")!;
-    return { event: `agentruntime:changed:${String(row.agent_id)}`, data: row };
-}
-
-/**
- * The transcript append the open agent pane needs to show the lines added since `from`: the pane reads its
- * history once, so without a live event the agent's reply would only show after a reload.
- */
-function appended(story: DemoStoryState, from: number): Obj {
-    const now = Date.now();
-    const before = seedAgentLines(now, { ...story, phase: from, ...(from === 0 ? { paymentProvider: null } : {}) }).length;
-    const lines = seedAgentLines(now, story);
-    const text = lines.slice(before).map((line) => `${line}\n`).join("");
-    const block = DEMO.agentBlock;
-    return {
-        event: "blockfile",
-        scopes: [`block:${block}`],
-        data: {
-            zoneid: block,
-            filename: "output",
-            fileop: "append",
-            data64: btoa(String.fromCharCode(...new TextEncoder().encode(text))),
-            pos: [{ stream: `b:${block}`, gen: "demo-gen-1", line: before, lines: lines.length }],
-        },
-    };
-}
-
-/** When each later step of the story happens after the answer, in milliseconds. */
-const STORY_STEPS = [2500, 5500, 8000];
-
-/** Record the answer and, the first time, move the card on and have the agent carry on where the visitor can see it. */
-function answerQuestion(store: DemoStore, provider: string): { events?: Obj[]; later?: LaterEvents[] } {
-    const first = store.story.paymentProvider === null;
-    store.story.paymentProvider = provider;
-    if (!first) return {};
-    store.story.phase = 1;
-    const later = STORY_STEPS.map((after, i) => ({
-        after,
-        make: () => {
-            const from = store.story.phase ?? 1;
-            store.story.phase = i + 2;
-            const events = [appended(store.story, from)];
-            if (store.story.phase >= STORY_DONE) events.push(boardChanged(), runtimeChanged(store.story));
-            return events;
-        },
-    }));
-    return { events: [appended(store.story, 0), boardChanged(), runtimeChanged(store.story)], later };
-}
-
-function treeChildren(node: Obj): Obj[] {
-    return Array.isArray(node.children) ? (node.children as Obj[]) : [];
-}
-
-function removeFromTree(node: Obj, nodeId: string): boolean {
-    const children = treeChildren(node);
-    const at = children.findIndex((child) => child.id === nodeId);
-    if (at >= 0) {
-        children.splice(at, 1);
-        node.children = children;
-        return true;
-    }
-    for (const child of children) {
-        if (removeFromTree(child, nodeId)) return true;
-    }
-    return false;
-}
-
-function findInTree(node: Obj, nodeId: string): { parent?: Obj; node?: Obj; index?: number } {
-    if (node.id === nodeId) return { node };
-    const children = treeChildren(node);
-    for (let i = 0; i < children.length; i++) {
-        if (children[i].id === nodeId) return { parent: node, node: children[i], index: i };
-        const found = findInTree(children[i], nodeId);
-        if (found.node) return found;
-    }
-    return {};
-}
-
-function replaceInTree(node: Obj, nodeId: string, next: Obj): boolean {
-    if (node.id === nodeId) return false;
-    const children = treeChildren(node);
-    const at = children.findIndex((child) => child.id === nodeId);
-    if (at >= 0) {
-        children.splice(at, 1, next);
-        node.children = children;
-        return true;
-    }
-    for (const child of children) {
-        if (replaceInTree(child, nodeId, next)) return true;
-    }
-    return false;
-}
-
-function insertIntoTree(root: Obj, parentId: string | undefined, index: number | undefined, node: Obj, actionId: unknown): { root: Obj; ok: boolean } {
-    if (!parentId) {
-        if (!Array.isArray(root.children)) {
-            return { root: { id: `demo-branch-${String(actionId)}`, flexDirection: "row", size: 10, children: [root, node] }, ok: true };
-        }
-        (root.children as Obj[]).push(node);
-        return { root, ok: true };
-    }
-    const target = findInTree(root, parentId).node;
-    if (!target) return { root, ok: false };
-    if (!Array.isArray(target.children)) {
-        const branch: Obj = {
-            id: `demo-branch-${String(actionId)}`,
-            flexDirection: "row",
-            size: 10,
-            children: typeof index === "number" && index <= 0 ? [node, target] : [target, node],
-        };
-        if (root.id === parentId) return { root: branch, ok: true };
-        replaceInTree(root, parentId, branch);
-        return { root, ok: true };
-    }
-    const children = target.children as Obj[];
-    const at = typeof index === "number" && index >= 0 && index <= children.length ? index : children.length;
-    children.splice(at, 0, node);
-    return { root, ok: true };
-}
-
-function layoutNewRoot(root: Obj, node: Obj, actionId: unknown): Obj {
-    if (!Array.isArray(root.children)) {
-        return { id: `demo-branch-${String(actionId)}`, flexDirection: "row", size: 10, children: [root, node] };
-    }
-    if (treeChildren(root).length === 0) return { ...root, children: [node] };
-    return insertIntoTree(root, undefined, undefined, node, actionId).root;
-}
-
-function applyLayoutInsert(root: Obj, intent: Obj, type: string, actionId: unknown): { root: Obj; error?: string } {
-    const node = intent.node as Obj | undefined;
-    if (!node) return { root, error: "missing node" };
-    if (type === "insertatindex" && Array.isArray(intent.indexArr)) {
-        const path = intent.indexArr as number[];
-        let parent: Obj | undefined = root;
-        for (const idx of path.slice(0, -1)) parent = treeChildren(parent!)[idx];
-        if (parent) {
-            const at = Number(path[path.length - 1] ?? 0);
-            return { root: insertIntoTree(root, String(parent.id), Number.isFinite(at) ? at : 0, node, actionId).root };
-        }
-        return { root: layoutNewRoot(root, node, actionId) };
-    }
-    if (type === "insert" && !root.children && root.id === node.id) return { root };
-    if (type === "insert") return { root: layoutNewRoot(root, node, actionId) };
-    const placed = insertIntoTree(root, String(root.id), undefined, node, actionId);
-    return placed.ok ? { root: placed.root } : { root: layoutNewRoot(root, node, actionId) };
-}
-
-function moveLayoutToEdge(root: Obj, intent: Obj, actionId: unknown): Obj | null {
-    const nodeId = String(intent.nodeId ?? "");
-    const edge = String(intent.edge ?? "right");
-    const found = findInTree(root, nodeId);
-    if (!found.node) return null;
-    if (root.id === nodeId) return root;
-    removeFromTree(root, nodeId);
-    const before = edge === "left" || edge === "top";
-    return {
-        id: `demo-branch-${String(actionId)}`,
-        flexDirection: edge === "left" || edge === "right" ? "row" : "column",
-        size: 10,
-        children: before ? [found.node, root] : [root, found.node],
-    };
-}
-
-/** The in-memory layout reducer for the demo's closed interactions (open, close, split, move). */
-function answerLayoutIntent(data: Obj, store: DemoStore): { applied: boolean; version: number; error?: string } {
-    const layout = store.get(`layout:${DEMO.layout}`);
-    if (!layout) return { applied: false, version: 0, error: "layout not found" };
-    const intent = (data.intent ?? {}) as Obj;
-    const type = String(intent.type ?? "");
-    let root = (layout.rootnode as Obj | undefined) ?? { id: "demo-root", flexDirection: "row", size: 10, children: [] };
-    const actionId = data.action_id ?? Date.now();
-    if (type === "insert" || type === "insertatindex") {
-        const inserted = applyLayoutInsert(root, intent, type, actionId);
-        if (inserted.error) return { applied: false, version: layout.version as number, error: inserted.error };
-        root = inserted.root;
-    } else if (type === "movetoedge") {
-        const moved = moveLayoutToEdge(root, intent, actionId);
-        if (!moved) return { applied: false, version: layout.version as number, error: "missing node" };
-        root = moved;
-    } else if (type === "delete") {
-        const nodeId = String(intent.nodeId ?? "");
-        if (nodeId === root.id) root = { ...root, children: [] };
-        else removeFromTree(root, nodeId);
-    } else if (type === "replace") {
-        const targetId = String(intent.targetNodeId ?? "");
-        const next = intent.newNode as Obj | undefined;
-        if (next) {
-            if (root.id === targetId) root = next;
-            else replaceInTree(root, targetId, next);
-        }
-    } else if (type === "splithorizontal" || type === "splitvertical") {
-        const targetId = String(intent.targetNodeId ?? "");
-        const added = intent.newNode as Obj | undefined;
-        const { node: target, parent, index } = findInTree(root, targetId);
-        const axis = type === "splithorizontal" ? "row" : "column";
-        if (target && added && parent && index != null && parent.flexDirection === axis) {
-            // Same axis as the parent: a nested branch would be flipped when the tree is rebalanced.
-            treeChildren(parent).splice(intent.position === "before" ? index : index + 1, 0, added);
-        } else if (target && added) {
-            const branch: Obj = {
-                id: `demo-branch-${String(data.action_id ?? Date.now())}`,
-                flexDirection: axis,
-                size: 10,
-                children: intent.position === "before" ? [added, target] : [target, added],
-            };
-            if (root.id === targetId) root = branch;
-            else replaceInTree(root, targetId, branch);
-        }
-    } else if (type === "move") {
-        const nodeId = String(intent.nodeId ?? "");
-        const found = findInTree(root, nodeId);
-        if (found.node) {
-            const node = found.node;
-            removeFromTree(root, nodeId);
-            const placed = insertIntoTree(
-                root,
-                intent.parentId ? String(intent.parentId) : undefined,
-                typeof intent.index === "number" ? intent.index : undefined,
-                node,
-                actionId
-            );
-            root = placed.ok ? placed.root : insertIntoTree(root, undefined, undefined, node, actionId).root;
-        }
-    } else if (type === "swap") {
-        const a = findInTree(root, String(intent.node1Id ?? ""));
-        const b = findInTree(root, String(intent.node2Id ?? ""));
-        if (a.node && b.node && a.parent && b.parent && a.index != null && b.index != null) {
-            const aChildren = treeChildren(a.parent);
-            const bChildren = treeChildren(b.parent);
-            [aChildren[a.index], bChildren[b.index]] = [bChildren[b.index], aChildren[a.index]];
-        }
-    } else if (type === "view") {
-        // focus/magnify only
-    } else if (type === "clear") {
-        root = { ...root, children: [] };
-    }
-    layout.rootnode = root;
-    layout.version = (Number(layout.version) || 1) + 1;
-    const focused = typeof data.focused_node_id === "string" && data.focused_node_id ? data.focused_node_id : layout.focusednodeid;
-    layout.focusednodeid = focused;
-    if (typeof data.magnified_node_id === "string") layout.magnifiednodeid = data.magnified_node_id;
-    store.put(layout);
-    return { applied: true, version: layout.version as number };
-}
-
-function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unknown; answer: AnswerKind } | null {
+function seededRpc(command: string, data?: Obj): { data: unknown; answer: AnswerKind } | null {
     if (command === "agent.tracked-blocks") return { data: { block_ids: AGENT_BLOCK_IDS }, answer: "seed" };
-    // An agent pane checks for its command-line tool as it opens; the demo's is always there.
-    if (command === "resolvecli") return { data: { cli_path: "/acme-web/bin/agent", version: "1.0.0", source: "system" }, answer: "shape" };
-    if (command === "agentruntime.list") return { data: seedRuntime(store?.story), answer: "seed" };
-    if (command === "kanban.task") {
-        const detail = seedTaskDetail(String(data?.id ?? ""), Date.now(), store?.story);
-        return detail ? { data: detail, answer: "seed" } : null;
-    }
     if (command === "swarm.other-instances") return { data: { hostname: "acme-web", channel: "demo", hosts: [], cloud: "off" }, answer: "shape" };
-    if (command === "kanban.list") return { data: seedKanban(Date.now(), store?.story), answer: "seed" };
-    if (command === "kanban.stage-counts") return { data: seedStageCounts(Date.now(), store?.story), answer: "seed" };
+    if (command === "kanban.list") return { data: seedKanban(), answer: "seed" };
+    if (command === "kanban.stage-counts") return { data: seedStageCounts(), answer: "seed" };
     if (command === "skill.catalog.list") return { data: [], answer: "empty" };
     if (command === "app_skills.here") return { data: { skill_id: "", found: false, version: null }, answer: "empty" };
     if (command === "geteditorroots") return { data: { home: "/acme-web", drives: [] }, answer: "shape" };
@@ -528,15 +183,16 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
             answer: "seed",
         };
     }
-    if (command === "blockfile:line_count" || command === "blockfile:read_range") {
+    if (command === "blockfile:line_count") {
+        const lines = seedAgentLines();
         const blockId = typeof data?.block_id === "string" ? data.block_id : DEMO.agentBlock;
-        const lines =
-            blockId === DEMO.agentBlock ? seedAgentLines(Date.now(), store?.story) : seedNeutralAgentLines(Date.now());
-        if (command === "blockfile:line_count") {
-            return { data: { count: lines.length, stream: `b:${blockId}`, gen: "demo-gen-1" }, answer: "seed" };
-        }
+        return { data: { count: lines.length, stream: `b:${blockId}`, gen: "demo-gen-1" }, answer: "seed" };
+    }
+    if (command === "blockfile:read_range") {
+        const lines = seedAgentLines();
         const offset = typeof data?.offset === "number" ? data.offset : 0;
         const limit = typeof data?.limit === "number" ? data.limit : lines.length;
+        const blockId = typeof data?.block_id === "string" ? data.block_id : DEMO.agentBlock;
         return {
             data: {
                 lines: lines.slice(offset, offset + limit),

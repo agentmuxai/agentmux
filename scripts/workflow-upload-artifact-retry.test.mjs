@@ -18,7 +18,7 @@ const files = readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml")).sort();
 const DIAGNOSTIC_UPLOADS = new Map([
     ["build-server-package.yml", /^server-package-trace-/],
     ["ci-nightly-build.yml", /^doc-link-report$/],
-    ["ci-pr.yml", /^(ci-resource-trace-|landing-demo-tour-report$)/],
+    ["ci-pr.yml", /^ci-resource-trace-/],
     ["developer-image-smoke.yml", /^developer-image-smoke$/],
     ["docs-stale-sweep.yml", /^docs-stale-sweep$/],
     ["memory-soak.yml", /^memory-soak-/],

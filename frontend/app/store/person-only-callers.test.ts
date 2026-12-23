@@ -128,7 +128,6 @@ const CONTROLS: Record<string, string> = {
     "app/view/audit/conversations/history-sessions.ts": READ,
     "app/view/audit/storage/history-storage.tsx": OWN_VIEW,
     "app/view/factory/factory-offer-state.ts": "sends a factory brief into the open agent pane; no prompt",
-    "demo-host/tour.ts": "the fixed demo tour moves one seeded card on the in-memory demo copy; no person prompt",
     "app/view/drone/drone-model.ts": OWN_VIEW,
     "app/view/drone/drone-runs-model.ts": OWN_VIEW,
     "app/view/kanban/kanban-model.ts": OWN_VIEW,

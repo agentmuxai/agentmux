@@ -11,8 +11,6 @@ import type { DemoLog } from "./transport/log";
 export function isExternalHref(href: string, base: string): boolean {
     const value = href.trim();
     if (!value || value.startsWith("#")) return false;
-    // AgentMux's own links (an agent, a task) stay in the app, which opens them itself.
-    if (/^agentmux:/i.test(value)) return false;
     try {
         const url = new URL(value, base);
         return url.origin !== new URL(base).origin;

@@ -10,8 +10,7 @@
 # to what a build uploads is proved here before a release finds it.
 #
 # Each package file is taken from the artifact that makes it and no other (a build job runs the built commit's code and can upload
-# an artifact of its own): scripts/release-collect-files.sh has the list (including the landing demo's
-# agentmux-demo-<version>.tar.gz from landing-demo). A package file anywhere else stops the release.
+# an artifact of its own): scripts/release-collect-files.sh has the list. A package file anywhere else stops the release.
 # The macOS DMG is the one in the artifact named macos-dmg, which only build-macos.yml's publish job uploads, after it has checked
 # the DMG's signature, its stapled ticket and its team. A .dmg in any other artifact is not taken: it stops the release instead.
 # The install scripts are release assets too, so the signed manifest covers them: as agentmux-install.sh and

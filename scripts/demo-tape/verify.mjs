@@ -51,8 +51,7 @@ export function dataProblems(text, label, deny = []) {
         if (!ALLOWED_EMAIL_DOMAIN.test(match[1])) problems.push(`${label}: non-demo email ${match[0]}`);
     }
     if (MACHINE_PATH.test(text)) problems.push(`${label}: machine path or user folder`);
-    // The build-time version placeholder is public app code, not a private path.
-    if (PRODUCT_PATH.test(text.replaceAll("__AGENTMUX_VERSION__", ""))) problems.push(`${label}: product-internal path or variable`);
+    if (PRODUCT_PATH.test(text)) problems.push(`${label}: product-internal path or variable`);
     if (SECRET_SHAPE.test(text)) problems.push(`${label}: secret-shaped value`);
     const lower = text.toLowerCase();
     for (const term of deny) {

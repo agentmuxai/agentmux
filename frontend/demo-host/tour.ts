@@ -48,22 +48,12 @@ export function publishReport(log: DemoLog, extra: Record<string, unknown>): voi
 
 /** Boot, then open each view that is not already in the seeded window. */
 export function scheduleTour(log: DemoLog, mode: string): void {
-    let finished = false;
-    const publish = (extra: Record<string, unknown>) => {
-        if (finished) return;
-        finished = true;
-        publishReport(log, extra);
-    };
-    // A watchdog: even when a step throws or hangs, the tour writes a report for the runner.
-    setTimeout(() => {
-        if (!finished) publish({ mode, tour: true, timeout: true, views: [], interactions: null, bootResources: [] });
-    }, 80000);
     const start = () => {
         if (!window.api) {
             setTimeout(start, 50);
             return;
         }
-        void runTour(log, mode, publish);
+        void runTour(log, mode);
     };
     setTimeout(start, 0);
 }
@@ -80,67 +70,20 @@ export function watchBoot(log: DemoLog, mode: string): void {
     }, 200);
 }
 
-async function runTour(log: DemoLog, mode: string, publish: (extra: Record<string, unknown>) => void): Promise<void> {
+async function runTour(log: DemoLog, mode: string): Promise<void> {
     await waitFor(() => log.marker() === "booted" || log.marker() === "failed", 20000);
     const bootResources = performance.getEntriesByType("resource").map((entry) => entry.name);
     const views: { phase: string; label: string; opened: boolean; calls: number }[] = [];
-    const interactions = { questionOptions: [] as string[], answered: false, cardMoved: false, error: null as string | null };
-    try {
-        if (log.marker() === "booted") {
-            for (const step of STEPS) {
-                log.setPhase(step.phase);
-                const before = log.calls.length;
-                const opened = step.command ? runCommand(step.command) : clickWidget(step.label);
-                await quiet(log, 800, 4000);
-                views.push({ phase: step.phase, label: step.label, opened, calls: log.calls.length - before });
-                if (step.phase === "agent") {
-                    log.setPhase("question");
-                    try {
-                        await answerQuestion(log, interactions);
-                    } catch (err) {
-                        interactions.error = `question: ${String((err as Error)?.message ?? err)}`;
-                    }
-                    await quiet(log, 800, 4000);
-                }
-                if (step.phase === "kanban") {
-                    log.setPhase("card");
-                    try {
-                        await moveNamedCard(log, interactions);
-                    } catch (err) {
-                        interactions.error = `card: ${String((err as Error)?.message ?? err)}`;
-                    }
-                    await quiet(log, 800, 4000);
-                }
-            }
+    if (log.marker() === "booted") {
+        for (const step of STEPS) {
+            log.setPhase(step.phase);
+            const before = log.calls.length;
+            const opened = step.command ? runCommand(step.command) : clickWidget(step.label);
+            await quiet(log, 800, 4000);
+            views.push({ phase: step.phase, label: step.label, opened, calls: log.calls.length - before });
         }
-    } catch (err) {
-        interactions.error = String((err as Error)?.message ?? err);
     }
-    publish({ mode, tour: true, views, interactions, bootResources });
-}
-
-async function answerQuestion(log: DemoLog, interactions: { questionOptions: string[]; answered: boolean; cardMoved: boolean; error: string | null }): Promise<void> {
-    await waitFor(() => document.querySelectorAll(".agent-question-panel-option").length >= 3, 3000);
-    const options = [...document.querySelectorAll(".agent-question-panel-option")];
-    interactions.questionOptions = options.map((option) => (option.querySelector(".agent-question-panel-option-label")?.textContent ?? "").trim());
-    const stripe = options.find((option) => (option.textContent ?? "").includes("Stripe"));
-    const radio = stripe?.querySelector("input") as HTMLInputElement | null;
-    radio?.click();
-    await waitFor(() => radio?.checked === true, 1000);
-    const submit = [...document.querySelectorAll(".agent-question-panel-actions button")].find((button) =>
-        (button.textContent ?? "").includes("Submit answer")
-    ) as HTMLButtonElement | undefined;
-    if (radio?.checked && submit) submit.click();
-    await waitFor(() => log.calls.some((call) => call.name === "agentanswer"), 2000);
-    interactions.answered = log.calls.some((call) => call.name === "agentanswer");
-}
-
-async function moveNamedCard(log: DemoLog, interactions: { questionOptions: string[]; answered: boolean; cardMoved: boolean; error: string | null }): Promise<void> {
-    const { RpcApi } = await import("@/app/store/rpc-api");
-    const { TabRpcClient } = await import("@/app/store/rpc-util");
-    const result = await RpcApi.KanbanActCommand(TabRpcClient, { action: "move", id: "demo-task-2", agent: "web-frontend" });
-    interactions.cardMoved = result?.ok === true;
-    await waitFor(() => log.calls.some((call) => call.name === "kanban.act"), 2000);
+    publishReport(log, { mode, tour: true, views, bootResources });
 }
 
 function runCommand(id: string): boolean {

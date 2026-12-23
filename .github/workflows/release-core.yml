@@ -700,71 +700,6 @@ jobs:
           fi
           bash scripts/release-check-signed-macos.sh "${args[@]}"
 
-  # The landing live demo bundle, packaged as agentmux-demo-<version>.tar.gz from the
-  # same commit as the app. The landing unpacks this asset; it is part of the signed
-  # manifest and the published release like every other package.
-  build-demo:
-    name: Build — landing demo bundle
-    needs: gate
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-        id: checkout
-        continue-on-error: true
-      - name: Wait before retrying checkout
-        if: steps.checkout.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Retry checkout
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-        id: retry_checkout
-        if: steps.checkout.outcome == 'failure'
-        continue-on-error: true
-      - name: Wait before the final checkout attempt
-        if: steps.retry_checkout.outcome == 'failure'
-        shell: bash
-        run: sleep 60
-      - name: Final checkout attempt
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-        if: steps.retry_checkout.outcome == 'failure'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci
-      - name: Build and package landing demo
-        env:
-          VERSION: ${{ needs.gate.outputs.version }}
-        run: node scripts/package-demo.mjs --version "$VERSION" --out "dist/agentmux-demo-${VERSION}.tar.gz"
-      - uses: actions/upload-artifact@v4
-        id: upload_landing_demo
-        continue-on-error: true
-        with:
-          name: landing-demo
-          path: dist/agentmux-demo-*.tar.gz
-          if-no-files-found: error
-      - name: Wait before retrying the demo artifact upload
-        if: steps.upload_landing_demo.outcome == 'failure'
-        shell: bash
-        run: sleep 10
-      - name: Retry uploading the demo artifact
-        uses: actions/upload-artifact@v4
-        if: steps.upload_landing_demo.outcome == 'failure'
-        with:
-          overwrite: true
-          name: landing-demo
-          path: dist/agentmux-demo-*.tar.gz
-          if-no-files-found: error
-
   # ── Phase 2b: Sign the release's manifest ───────────────────────────────
   # docs/specs/SPEC_SIGNED_UPDATE_CHECKSUMS_2026_10_25.md. The app downloads
   # nothing a signed manifest doesn't list, so this runs between the builds and
@@ -795,7 +730,7 @@ jobs:
     # container-image is needed for its digest, not for the release: a failed image job
     # leaves the manifest without an image (the app then uses its versioned tag, as before),
     # so the other jobs are checked one by one instead of by `!failure()`.
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, container-image]
+    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, check-signed-windows, check-signed-macos, container-image]
     if: >-
       ${{ vars.RELEASE_SIGNING_ENABLED == 'true' && !cancelled()
       && needs.suite.result == 'success'
@@ -805,7 +740,6 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.build-windows.result)
       && contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
       && needs.build-server-package.result == 'success'
-      && needs.build-demo.result == 'success'
       && needs.check-signed-windows.result == 'success'
       && needs.check-signed-macos.result == 'success'
       && (needs.build-macos.result == 'success' || (needs.build-macos.result == 'skipped' && needs.check-macos.outputs.available != 'true')) }}
@@ -1283,7 +1217,7 @@ jobs:
   # scripts/release-publish-needs.test.mjs fails when a package job stops being required here.
   publish:
     name: Publish release
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, sign-release, upgrade-rehearsal, upgrade-rehearsal-windows, upgrade-rehearsal-macos]
+    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, check-signed-windows, check-signed-macos, sign-release, upgrade-rehearsal, upgrade-rehearsal-windows, upgrade-rehearsal-macos]
     if: >-
       ${{ !cancelled()
       && needs.suite.result == 'success'
@@ -1293,7 +1227,6 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.build-windows.result)
       && contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
       && needs.build-server-package.result == 'success'
-      && needs.build-demo.result == 'success'
       && needs.check-signed-windows.result == 'success'
       && needs.check-signed-macos.result == 'success'
       && contains(fromJSON('["success","skipped"]'), needs.sign-release.result)
