@@ -132,7 +132,7 @@ function CloudPause(props: { row: AssistantRow }): JSX.Element {
 /** Has this computer answer for the assistant, where another one does now. */
 function AnswerHere(props: { row: AssistantRow; m: AssistantsModel; busy: boolean }): JSX.Element {
     return (
-        <Show when={props.row.answers !== "here"}>
+        <Show when={props.row.answers !== "here" && props.row.answers !== ""}>
             <Button density="compact" disabled={props.busy} onClick={() => props.m.answerHere(props.row.id)}>
                 {t("connectors.assistants.answerHere")}
             </Button>
@@ -162,7 +162,9 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
             </div>
             <div class="assistants-board">{t("connectors.assistants.board", { name: props.row.name })}</div>
             <p class="assistants-permissions">{permissionsLine(props.row.scopes)}</p>
-            <p class="assistants-note" data-answers={props.row.answers}>{answersLine(props.row)}</p>
+            <Show when={props.row.answers !== ""}>
+                <p class="assistants-note" data-answers={props.row.answers}>{answersLine(props.row)}</p>
+            </Show>
             <Show when={props.row.leaders.length > 1} fallback={
                 <Show when={props.row.leader}>
                     <p class="assistants-note">{t("connectors.assistants.leader", { name: props.row.leader ?? "" })}</p>

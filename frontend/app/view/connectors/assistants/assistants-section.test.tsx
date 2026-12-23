@@ -802,4 +802,12 @@ describe("which computer answers", () => {
             cleanup();
         }
     });
+
+    it("shows no line and no button when AgentMux Cloud says nothing about it", async () => {
+        list.mockResolvedValue(answer([row({ answers: "" })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        await waitFor(() => expect(screen.getByText(/^Works from the board/)).toBeTruthy());
+        expect(document.querySelector("[data-answers]")).toBeNull();
+        expect(button()).toBeNull();
+    });
 });
