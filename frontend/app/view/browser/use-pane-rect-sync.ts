@@ -17,6 +17,7 @@ import { afterDiscard } from "./hibernation";
 import { paneRectBatcher } from "./pane-rect-batcher";
 import { visibleRect } from "./pane-visible-rect";
 import { observePaneElement } from "./pane-resize-observer";
+import { logAddress } from "@/util/log-address";
 
 /** How long a hidden pane parked at its real size settles before a discard:
  *  Chromium reports a page's scroll position to the browser about a second
@@ -410,7 +411,7 @@ export function usePaneRectSync(params: PaneRectSyncParams): PaneRectSync {
         ownerToken = token;
         nativePaneOwners.set(model.blockId, token);
         try {
-            diag(`createPane url=${JSON.stringify(url)} window_label=${windowLabel}${takePaneOpenTiming(model.blockId)}`);
+            diag(`createPane url=${logAddress(url, model.identityAtom?.())} window_label=${windowLabel}${takePaneOpenTiming(model.blockId)}`);
             await getApi().browserPanes.create(
                 model.blockId,
                 url || "about:blank",
