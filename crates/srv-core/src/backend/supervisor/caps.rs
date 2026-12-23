@@ -21,6 +21,11 @@ pub fn day_of(now_ms: u64) -> i64 {
     (now_ms / DAY_MS) as i64
 }
 
+/// When the next day's caps start: the first moment of the next UTC day.
+pub fn next_day_ms(now_ms: u64) -> u64 {
+    (now_ms / DAY_MS + 1) * DAY_MS
+}
+
 /// A judge call taken from the caps, to give back if it is not made.
 #[derive(Debug)]
 pub struct Ticket {

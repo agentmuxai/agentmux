@@ -148,6 +148,63 @@ async fn a_stop_takes_the_look_away() {
     let state = state(&store, &pane);
     assert_eq!(state.status, SupervisorStatus::Watching);
     assert!(state.reason.starts_with("You stopped it"), "{}", state.reason);
+    assert_eq!(state.look_at_ms, 0, "nothing says it looks again");
+}
+
+#[tokio::test]
+async fn a_new_turn_takes_the_look_away_also_one_that_is_never_judged() {
+    let (store, sup, pane) = answered("agent-look-new-turn");
+    turn_ends(&sup, &pane).await;
+    sup.turn_started(&pane);
+    assert_eq!(state(&store, &pane).look_at_ms, 0);
+}
+
+#[tokio::test]
+async fn a_hidden_memory_turn_leaves_the_look_waiting_and_it_still_judges() {
+    let (store, sup, pane) = answered("agent-look-hidden");
+    turn_ends(&sup, &pane).await;
+    let armed = generation(&sup, &pane);
+    crate::ambient::digest::set_hidden_reinjection_active(&pane, true);
+    sup.turn_started(&pane);
+    sup.evaluate(&pane, Some(TriggerKind::System), 1, true, false).await;
+    assert!(state(&store, &pane).look_at_ms > 0, "still to come");
+    assert_eq!(generation(&sup, &pane), armed, "and still the same look");
+    sup.look_now(&pane, armed).await;
+    crate::ambient::digest::set_hidden_reinjection_active(&pane, false);
+    assert_eq!(state(&store, &pane).reason, runner::NO_JUDGE, "a judge was asked for");
+}
+
+#[tokio::test]
+async fn a_stored_look_of_an_agent_wanted_stopped_is_dropped_at_start() {
+    let (store, sup, pane) = answered("agent-look-wanted-stopped");
+    turn_ends(&sup, &pane).await;
+    set_meta(&store, &pane, &[("agent:desired", json!("stopped"))]);
+    for_test(store.clone()).drop_restarted_waits();
+    assert_eq!(state(&store, &pane).look_at_ms, 0);
+}
+
+#[tokio::test]
+async fn the_next_agent_in_a_pane_inherits_nothing_of_the_last_ones_run() {
+    let (store, sup, pane) = answered("agent-look-left");
+    let run = SupervisorState { continuations: 5, ..SupervisorState::default() };
+    sup.runs.lock().unwrap().insert(pane.clone(), run);
+    let block = store.get::<Block>(&pane).unwrap().unwrap();
+    let mode = crate::backend::supervisor::SupervisorMode::Steady;
+    assert_eq!(sup.state_for(&pane, &block, mode, 1).continuations, 0, "its meta holds no state: the run is over");
+}
+
+#[tokio::test]
+async fn a_daily_cap_is_looked_at_again_when_the_day_turns() {
+    let (store, sup, pane) = answered("agent-look-capped");
+    settings::set_settings_for_test(SupervisorSettings { quiet_minutes: 0, cooldown_secs: 0, hourly: 0, daily_agent: 1, ..SupervisorSettings::default() });
+    set_meta(&store, &pane, &[("cmd", json!("claude")), ("cmd:env", json!({ "CLAUDE_CONFIG_DIR": "a-config-dir-of-this-test" }))]);
+    let block = store.get::<Block>(&pane).unwrap().unwrap();
+    sup.admit_call_for_test(&block).expect("the day's one call");
+    let before = agentmux_common::time::now_ms_u64();
+    turn_ends(&sup, &pane).await;
+    let state = state(&store, &pane);
+    assert_eq!(state.status, SupervisorStatus::Paused, "{}", state.reason);
+    assert_eq!(state.look_at_ms, crate::backend::supervisor::caps::next_day_ms(before));
 }
 
 #[tokio::test]

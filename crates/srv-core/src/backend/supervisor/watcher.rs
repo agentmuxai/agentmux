@@ -116,6 +116,22 @@ fn parse_turn_running(data: &serde_json::Value) -> Option<(String, u64)> {
     t.started_at_ms.filter(|started| *started > 0).map(|started| (t.block_id, started))
 }
 
+/// What the broker's publish path passes to the watcher, in the order it happened.
+enum Seen {
+    Started(String),
+    Ended(TurnEnded),
+}
+
+/// Whether a turn is AgentMux's own hidden memory turn: none of the agent's, so nothing about the pane changes with it.
+fn hidden_turn(block_id: &str, trigger: Option<TriggerKind>) -> bool {
+    trigger == Some(TriggerKind::System) && crate::ambient::digest::is_hidden_reinjection_active(block_id)
+}
+
+/// `agent:desired` = stopped, as the server layer writes it (`agent_attach`): the agent is wanted stopped.
+fn wanted_stopped(block: &Block) -> bool {
+    crate::backend::obj::meta_get_string(&block.meta, "agent:desired", "") == "stopped"
+}
+
 /// Bound on the turn ends remembered to handle each once.
 const SEEN_MAX: usize = 1024;
 
@@ -142,6 +158,8 @@ pub struct Supervisor {
     told_caps: Mutex<HashSet<(i64, String)>>,
     /// The judgement each pane is to have when its agent stays quiet.
     due: Mutex<HashMap<String, Due>>,
+    /// What a waiting look was armed with: judged when the conversation can't be read at the look.
+    kept: Mutex<HashMap<String, digest::RecentActivity>>,
     /// Each pane's latest completed turn, for the decision log.
     last_turn: Mutex<HashMap<String, LastTurn>>,
     /// What each pane's last judgement ran on, for the decision log.
@@ -184,6 +202,7 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         no_verdicts: Mutex::default(),
         told_caps: Mutex::default(),
         due: Mutex::default(),
+        kept: Mutex::default(),
         last_turn: Mutex::default(),
         judged_by: Mutex::default(),
         logged: Mutex::default(),
@@ -198,28 +217,42 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
     }
     // Before the observer below is registered, so no live wait exists yet to be mistaken for a stale one.
     sup.drop_restarted_waits();
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<TurnEnded>();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Seen>();
     // On the broker's publish path: parse and enqueue only.
     let watching = sup.clone();
+    // Each pane's latest turn start, so that a turn is passed on once, however often it is published.
+    let starts: Mutex<HashMap<String, u64>> = Mutex::default();
     broker.add_observer(Arc::new(move |ev: &MuxEvent| {
         if ev.event != EVENT_AGENT_TURN {
             return;
         }
         let Some(data) = ev.data.as_ref() else { return };
         if let Some(end) = parse_turn_ended(data) {
-            let _ = tx.send(end);
+            let _ = tx.send(Seen::Ended(end));
         } else if let Some((block_id, started_ms)) = parse_turn_running(data) {
             watching.stuck.running(&block_id, started_ms);
+            if starts.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.clone(), started_ms) != Some(started_ms) {
+                let _ = tx.send(Seen::Started(block_id));
+            }
         }
     }));
     sup.spawn_stuck_sweep();
     tokio::spawn(async move {
-        while let Some(end) = rx.recv().await {
+        while let Some(seen) = rx.recv().await {
+            let end = match seen {
+                Seen::Started(block_id) => {
+                    sup.turn_started(&block_id);
+                    continue;
+                }
+                Seen::Ended(end) => end,
+            };
             if !sup.first_sighting(&end) {
                 continue;
             }
             let supervisor_cancelled = sup.stuck.ended(&end);
-            sup.last_turn.lock().unwrap_or_else(|e| e.into_inner()).insert(end.block_id.clone(), LastTurn::new(end.turn_id, end.trigger));
+            if !hidden_turn(&end.block_id, end.trigger) {
+                sup.last_turn.lock().unwrap_or_else(|e| e.into_inner()).insert(end.block_id.clone(), LastTurn::new(end.turn_id, end.trigger));
+            }
             let sup = sup.clone();
             tokio::spawn(async move {
                 sup.evaluate(&end.block_id, end.trigger, end.steps, true, supervisor_cancelled).await;
@@ -242,10 +275,16 @@ impl Supervisor {
         };
         for block in blocks {
             let Some(mut state) = SupervisorState::from_meta(&block.meta) else { continue };
+            let mut stopped = false;
             if state.look_at_ms > 0 {
-                self.wake_after_restart(&block.oid, state.look_at_ms);
+                if wanted_stopped(&block) {
+                    state.look_at_ms = 0;
+                    stopped = true;
+                } else {
+                    self.wake_after_restart(&block.oid, state.look_at_ms);
+                }
             }
-            if !pacing::drop_restarted_wait(&mut state) {
+            if !pacing::drop_restarted_wait(&mut state) && !stopped {
                 continue;
             }
             let Ok(value) = serde_json::to_value(&state) else { continue };
@@ -292,6 +331,7 @@ impl Supervisor {
     }
 
     fn state_for(&self, block_id: &str, block: &Block, mode: SupervisorMode, now_ms: u64) -> SupervisorState {
+        self.forget_if_cleared(block_id);
         let state = {
             let runs = self.runs.lock().unwrap_or_else(|e| e.into_inner());
             runs.get(block_id)
@@ -302,6 +342,21 @@ impl Supervisor {
         // What a state loaded from the pane's meta already holds was logged when it was recorded, before a restart.
         self.logged.lock().unwrap_or_else(|e| e.into_inner()).entry(block_id.to_string()).or_insert(state.decisions);
         state
+    }
+
+    /// A pane whose stored state was cleared (its agent left) carries nothing of that run into the next: what is kept in
+    /// memory goes too. Read from the pane as it is now, not from a copy taken before the run's first save.
+    fn forget_if_cleared(&self, block_id: &str) {
+        if self.block(block_id).is_none_or(|b| b.meta.contains_key(META_STATE)) {
+            return;
+        }
+        if self.runs.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id).is_none() {
+            return;
+        }
+        self.due.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        self.kept.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        self.logged.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
     }
 
     /// Keep `state` and write it to the pane's meta, for Swarm, unless a newer
@@ -402,6 +457,11 @@ impl Supervisor {
         }
         if notify && !repeat && self.first_today(block_id, &why, facts.now_ms) {
             self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
+        }
+        // "It judges again tomorrow": a quiet agent gets no turn end to be judged at, so it is looked at when the day turns.
+        if super::caps::daily_scope(&why, block_id).is_some() {
+            let due = Due { announced: true, ..Due::of(state.mode, facts, true) };
+            self.arm_look(block_id, generation, state, due, super::caps::next_day_ms(facts.now_ms));
         }
     }
 
@@ -592,6 +652,10 @@ impl Supervisor {
     /// judgement a mode change asks for: the user is looking at the pane.
     /// `supervisor_cancelled` is true when the ended turn was cancelled as stuck before it answered.
     pub async fn evaluate(self: &Arc<Self>, block_id: &str, trigger: Option<TriggerKind>, steps: u32, notify: bool, supervisor_cancelled: bool) {
+        // AgentMux's own hidden memory turn is nothing to judge and takes nothing over: a look that waits still waits.
+        if hidden_turn(block_id, trigger) {
+            return;
+        }
         let generation = self.next_generation(block_id);
         let lock = self.lock_for(block_id);
         let _held = lock.lock().await;
@@ -645,6 +709,7 @@ impl Supervisor {
         // A turn that just ended is not judged at once: the pane is looked at again if its agent stays quiet. The
         // turn's notice does not wait for that.
         if notify && self.look_later(block_id, generation, &mut state, &due) {
+            self.kept.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), activity.clone());
             return self.finish_notice(block_id, trigger, true);
         }
         self.judge_due(block_id, generation, &block, &mut state, due, facts, &activity.text).await;
@@ -856,6 +921,8 @@ impl Supervisor {
         let mut state = self.state_for(block_id, block, mode, now_ms);
         state.status = SupervisorStatus::Watching;
         state.reason = STOPPED_BY_USER.to_string();
+        state.look_at_ms = 0;
+        self.due.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
         state.record(SupervisorDecision {
             at_ms: now_ms,
             action: SupervisorAction::Stopped,
@@ -1142,6 +1209,7 @@ pub(super) fn for_test(mstore: Arc<Store>) -> Arc<Supervisor> {
         no_verdicts: Mutex::default(),
         told_caps: Mutex::default(),
         due: Mutex::default(),
+        kept: Mutex::default(),
         last_turn: Mutex::default(),
         judged_by: Mutex::default(),
         logged: Mutex::default(),

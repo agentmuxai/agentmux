@@ -22,6 +22,9 @@ use super::{turn_active, Supervisor};
 /// After a restart, how soon a look whose time has passed is taken: long enough for the agents to be back.
 const AFTER_RESTART_MS: u64 = 60_000;
 
+/// How soon a look that fell during a hidden memory turn is tried again.
+const HIDDEN_TURN_RETRY_MS: u64 = 60_000;
+
 /// What a pane's state says while its judge call waits for the person to stop typing to it.
 const TYPED: &str = "Not judged yet: you wrote to it a moment ago.";
 
@@ -66,7 +69,7 @@ impl Supervisor {
     }
 
     /// Keep `due` for the pane, say in its state when it is taken, and take it then.
-    fn arm_look(self: &Arc<Self>, block_id: &str, generation: u64, state: &mut SupervisorState, due: Due, at_ms: u64) {
+    pub(super) fn arm_look(self: &Arc<Self>, block_id: &str, generation: u64, state: &mut SupervisorState, due: Due, at_ms: u64) {
         state.look_at_ms = at_ms;
         self.due.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), due);
         self.save(block_id, generation, state);
@@ -91,10 +94,32 @@ impl Supervisor {
         self.wake_at(block_id, generation, look_at_ms.max(agentmux_common::time::now_ms_u64() + AFTER_RESTART_MS));
     }
 
+    /// A new turn of the agent's: the look at the one before is off. A turn that ends with its process is never judged, so
+    /// this is what takes the look away then.
+    pub(super) fn turn_started(&self, block_id: &str) {
+        if crate::ambient::digest::is_hidden_reinjection_active(block_id) {
+            return;
+        }
+        let Some(block) = self.block(block_id) else { return };
+        let stored = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).cloned().or_else(|| SupervisorState::from_meta(&block.meta));
+        let Some(mut state) = stored.filter(|s| s.look_at_ms > 0) else { return };
+        state.look_at_ms = 0;
+        if state.status == SupervisorStatus::Watching {
+            state.reason.clear();
+        }
+        self.due.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        let generation = self.next_generation(block_id);
+        self.save(block_id, generation, &state);
+    }
+
     /// The look itself: judge the pane as it stands now, if it is still the same quiet agent.
     pub(super) async fn look_now(self: &Arc<Self>, block_id: &str, generation: u64) {
         let lock = self.lock_for(block_id);
         let _held = lock.lock().await;
+        // AgentMux's hidden memory turn is running: the look is taken once it is over.
+        if turn_active(block_id) && crate::ambient::digest::is_hidden_reinjection_active(block_id) && self.is_current(block_id, generation) {
+            return self.wake_at(block_id, generation, agentmux_common::time::now_ms_u64() + HIDDEN_TURN_RETRY_MS);
+        }
         // A newer turn or a mode change has the pane; a running turn is judged when it ends.
         if !self.is_current(block_id, generation) || turn_active(block_id) || !settings::enabled() {
             return;
@@ -119,14 +144,18 @@ impl Supervisor {
         if stopped || super::super::stopped_by_user(block_id) {
             return self.stand_down_for_stop(block_id, generation, &block, mode, now_ms);
         }
-        let Some(activity) = self.read_activity(&block) else { return self.save(block_id, generation, &state) };
+        // While the hidden window is open the conversation is not read: what was read when the turn ended is judged.
+        let kept_digest = || self.kept.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).cloned();
+        let hidden = crate::ambient::digest::is_hidden_reinjection_active(block_id);
+        let Some(activity) = self.read_activity(&block).or_else(|| hidden.then(kept_digest).flatten()) else { return self.save(block_id, generation, &state) };
         let due = kept.filter(|d| d.mode == mode).unwrap_or(Due {
             mode,
             trigger: None,
             steps: super::observed_steps(0, &activity),
             supervisor_cancelled: false,
             notify: true,
-            announced: false,
+            // A stored look exists only after the turn's "finished" notice went out.
+            announced: true,
             since_ms: now_ms,
         });
         let facts = self.facts_of(&block, mode, &due, &activity, now_ms);

@@ -216,6 +216,14 @@ impl Supervisor {
         self.save(block_id, generation, &state);
     }
 
+    /// Who read the conversation at a look at a stuck turn, or whose account would have (spec D7a rule 3).
+    fn name_judge(&self, block_id: &str, generation: u64, block: &Block, mode: SupervisorMode, judge: String, account_id: String) {
+        let mut state = self.state_for(block_id, block, mode, agentmux_common::time::now_ms_u64());
+        state.judge = judge;
+        state.judge_account = account_id;
+        self.save(block_id, generation, &state);
+    }
+
     /// The lead of the agent is told something about it, as a note that asks nothing.
     fn tell_lead(&self, block_id: &str, block: &Block, text: &str) {
         let Some(uid) = task_facts::uid_of(block_id) else { return };
@@ -237,7 +245,8 @@ impl Supervisor {
             Ok(admitted) => admitted,
             Err((refused, _)) => {
                 let unlooked = Shown { status: SupervisorStatus::Stuck, action: None, verdict: None, reason: format!("{line} Not looked at: {}", refused.why) };
-                return self.show(block_id, generation, block, mode, unlooked);
+                self.show(block_id, generation, block, mode, unlooked);
+                return self.name_judge(block_id, generation, block, mode, String::new(), refused.account_id);
             }
         };
         let tasks = task_facts::prompt_text(&task_facts::held_tasks(block));
@@ -252,6 +261,7 @@ impl Supervisor {
             self.stuck.unflag(block_id, started_ms);
             return;
         }
+        self.name_judge(block_id, generation, block, mode, self.judged_words(block_id), self.judged_account(block_id));
         let verdict = judged.as_ref().map(|j| (j.verdict, j.reason.as_str()));
         let next = stuck::after_look(verdict, mode, self.stuck.cancels_in_hour(block_id, now_ms));
         let judged_verdict = judged.as_ref().map(|j| j.verdict);
@@ -288,7 +298,7 @@ impl Supervisor {
             },
             Next::Leave(why) => {
                 let reason = format!("Stuck: {what}. {why}");
-                self.show(block_id, generation, block, mode, shown(SupervisorStatus::Stuck, None, reason.clone()));
+                self.show(block_id, generation, block, mode, shown(SupervisorStatus::Stuck, Some(SupervisorAction::Stuck), reason.clone()));
                 self.notify_group(block_id, NoticeGroup::NeedsYou, format!("Supervisor: {reason}"));
             }
             Next::Stop(why) => {
@@ -342,6 +352,20 @@ mod tests {
         let state = SupervisorState::from_meta(&after.meta).expect("the state is stored");
         assert_eq!(state.status, SupervisorStatus::Stuck);
         assert!(!state.auto, "a mode somebody set is not the default");
+    }
+
+    #[test]
+    fn a_look_at_a_stuck_turn_names_who_read_it() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+        block.meta.insert(META_MODE.into(), serde_json::json!("drive"));
+        store.insert(&mut block).unwrap();
+        let sup = super::super::for_test(store.clone());
+        let generation = sup.next_generation(&block.oid);
+        sup.name_judge(&block.oid, generation, &block, SupervisorMode::Drive, "haiku on loap-3's sign-in".into(), "acct-1".into());
+        let after = store.get::<Block>(&block.oid).unwrap().unwrap();
+        let state = SupervisorState::from_meta(&after.meta).expect("the state is stored");
+        assert_eq!((state.judge.as_str(), state.judge_account.as_str()), ("haiku on loap-3's sign-in", "acct-1"));
     }
 
     #[test]
