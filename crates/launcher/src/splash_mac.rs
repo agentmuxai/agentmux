@@ -809,7 +809,7 @@ impl Splash {
             // compute the hold duration once, via the same shared function
             // Windows/Linux now use too (`splash_core::hold_duration`).
             if ready_at.is_none()
-                && (self.ready_file.exists() || start.elapsed() > DISMISS_TIMEOUT)
+                && (self.ready_file.exists() || timeline.gave_up(start, Instant::now(), DISMISS_TIMEOUT))
             {
                 ready_at = Some(Instant::now());
                 let _ = std::fs::remove_file(&self.ready_file);

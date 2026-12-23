@@ -100,14 +100,27 @@ enum BeginKey {
 pub struct StageTimeline {
     pub stages: Vec<StageEntry>,
     deferred: Vec<StartupEvent>,
+    /// When a stage last began or ended.
+    changed_at: Option<Instant>,
 }
 
 impl StageTimeline {
     pub fn new() -> Self {
-        Self { stages: Vec::new(), deferred: Vec::new() }
+        Self { stages: Vec::new(), deferred: Vec::new(), changed_at: None }
+    }
+
+    /// Whether a splash that has had no word from the window should give up: never while the backend is still starting
+    /// (a first start may copy data for many minutes), else `limit` after the last stage began or ended.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn gave_up(&self, started: Instant, now: Instant, limit: std::time::Duration) -> bool {
+        let backend_starting = self.stages.iter().any(|s| s.stage == "backend" && s.done.is_none());
+        !backend_starting && now.saturating_duration_since(self.changed_at.unwrap_or(started)) > limit
     }
 
     fn apply_one(&mut self, ev: StartupEvent) {
+        if matches!(ev, StartupEvent::StageBegin { .. } | StartupEvent::StageEnd { .. }) {
+            self.changed_at = Some(Instant::now());
+        }
         match ev {
             StartupEvent::StageBegin { stage, label } => {
                 self.close_gap(Instant::now());
@@ -585,6 +598,22 @@ mod tests {
     fn begin(stage: &'static str) -> StartupEvent {
         StartupEvent::StageBegin { stage, label: stage }
     }
+    #[test]
+    fn a_splash_waits_while_the_backend_is_still_starting() {
+        let secs = std::time::Duration::from_secs;
+        let start = Instant::now();
+        let mut timeline = StageTimeline::new();
+        assert!(!timeline.gave_up(start, start + secs(9), secs(10)));
+        assert!(timeline.gave_up(start, start + secs(11), secs(10)), "nothing ever began");
+        timeline.apply_tick(vec![begin("backend")]);
+        assert!(!timeline.gave_up(start, start + secs(60), secs(10)), "the backend is still starting");
+        timeline.apply_tick(vec![end("backend", 60_000)]);
+        // The window gets the limit from there, not from the launcher's own start.
+        let (long_ago, ended) = (start.checked_sub(secs(60)).unwrap_or(start), Instant::now());
+        assert!(!timeline.gave_up(long_ago, ended + secs(9), secs(10)));
+        assert!(timeline.gave_up(long_ago, ended + secs(11), secs(10)));
+    }
+
     fn end(stage: &'static str, ms: u64) -> StartupEvent {
         StartupEvent::StageEnd { stage, duration_ms: ms, status: StartupStatus::Ok, detail: None }
     }
