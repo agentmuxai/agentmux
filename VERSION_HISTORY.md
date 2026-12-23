@@ -66,7 +66,7 @@
 - Switching workspaces asks before unsaved Editor text is lost, and keeps the workspace open while another window holds some
 - Move in keeps the same copy of a conversation that is in two exports on every computer: the files are read in the order of their names
 - Release build: give the Windows runner more page file before the build, so linking the server no longer runs out of memory
-- Browser panes: page paths and titles are kept out of the logs, and Incognito tabs add nothing to load history
+- Browser panes: fewer page paths and titles reach the logs, and Incognito tabs add nothing to load history
 - Security: update es-toolkit and postcss-selector-parser to the fixed versions the npm audit asks for
 - Windows: a second channel can update to a version another channel already installed and is running; a failed update says which version runs and which channel to quit
 - Release build: add up to 32 GB of page file on the Windows runner, and stop before the build when there is no room for 16 GB
