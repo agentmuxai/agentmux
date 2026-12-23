@@ -508,7 +508,7 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
     let mut ended = conn.prepare("SELECT record FROM db_sync_vault_ended WHERE vault = ?1").map_err(|e| e.to_string())?;
     let ended: Vec<String> = ended.query_map(params![collection], |r| r.get(0)).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
     for record in ended {
-        if tombstone(&conn, signer, &collection, &record, now_ms)? {
+        if end_left(conn, signer, collection, &record, now_ms)? {
             out.tombstoned += 1;
         }
         conn.execute("DELETE FROM db_sync_vault_ended WHERE vault = ?1 AND record = ?2", params![collection, record]).map_err(|e| e.to_string())?;
@@ -523,7 +523,7 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
         out.written += 1;
         // An entry that came from another Vault ends its record there.
         if let Some(old) = seen.filter(|s| s.vault != collection) {
-            if tombstone(&conn, signer, &old.vault, &old.record, now_ms)? {
+            if end_left(conn, signer, &old.vault, &old.record, now_ms)? {
                 out.tombstoned += 1;
             }
         }
@@ -563,7 +563,7 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
         if ids.iter().any(|id| here.contains(id.as_str())) {
             continue;
         }
-        if tombstone(conn, signer, collection, &record, now_ms)? {
+        if end_left(conn, signer, collection, &record, now_ms)? {
             out.tombstoned += 1;
         }
         away::resolve(conn, collection, &record).map_err(|e| e.to_string())?;
@@ -603,6 +603,17 @@ pub(super) fn note_pass(store: &Store, finished: bool) {
 /// Whether the last two passes, or more, did not finish. One alone may be a busy store.
 pub(super) fn passes_failing(conn: &Connection) -> bool {
     conn.query_row("SELECT failed >= 2 FROM db_sync_vault_pass WHERE id = 1", [], |r| r.get(0)).unwrap_or(false)
+}
+
+/// [`tombstone`] for a record its entry has left (moved). It is made on what the store had held of the record ([`replaced`]), so a
+/// change that has arrived and is not taken yet counts as made apart from it, and is not ended with it.
+fn end_left(conn: &Connection, signer: &mut Signer, collection: &str, record: &str, now_ms: i64) -> Result<bool, String> {
+    if !log::current(conn, collection, record).map_err(|e| e.to_string())?.is_some_and(|c| !c.header.tombstone) {
+        return Ok(false);
+    }
+    let base = replaced(conn, collection, record)?;
+    log::append_local_after(conn, signer, collection, record, true, now_ms, base, |_| Ok(Vec::new())).map_err(|e| format!("{e:?}"))?;
+    Ok(true)
 }
 
 #[cfg(test)]

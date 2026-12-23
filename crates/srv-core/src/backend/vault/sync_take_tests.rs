@@ -354,6 +354,48 @@ fn a_delete_does_not_take_an_entry_that_moved_to_another_vault() {
     assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_0001"));
 }
 
+/// `from`'s records reach `to`'s log, as a round brings them, and are not taken yet.
+fn arrive(from: &Machine, to: &mut Machine, pins: &Pins, at: i64) {
+    let vector = log::vector(&to.store.conn().lock().unwrap(), VAULT).unwrap();
+    let records = log::since(&from.store.conn().lock().unwrap(), VAULT, &vector, 100).unwrap();
+    let conn = to.store.conn().lock().unwrap();
+    VaultSource.with(&conn, &mut |adapter| {
+        for r in &records {
+            log::apply_remote(&conn, r, pins, &mut to.clock, at, adapter).unwrap();
+        }
+    });
+}
+
+#[test]
+fn a_move_to_a_vault_that_is_not_shared_leaves_a_change_that_was_not_taken_yet() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\"]", NOW + 100);
+    b.capture(VAULT, NOW + 100);
+    arrive(&b, &mut a, &p, NOW + 150);
+    assert!(a.store.vault_move_entry("entry-a", "vault-b").unwrap());
+    sync_capture::moved_to(&a.store, "entry-a", "vault-b", true).unwrap();
+    assert_eq!(a.capture(VAULT, NOW + 200).tombstoned, 1);
+    ship(&a, &mut b, &p, NOW + 300);
+    settle(&b, NOW + 310);
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_b"), "the change stays where it was made");
+}
+
+#[test]
+fn a_move_to_a_shared_vault_does_not_end_the_old_record_over_a_change_not_taken_yet() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    let link = a.link("entry-a");
+    b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\"]", NOW + 100);
+    b.capture(VAULT, NOW + 100);
+    arrive(&b, &mut a, &p, NOW + 150);
+    let current = |m: &Machine| log::current(&m.store.conn().lock().unwrap(), VAULT, &link).unwrap().unwrap().header;
+    let change = current(&a).version;
+    assert!(a.store.vault_move_entry("entry-a", "vault-b").unwrap());
+    assert_eq!(a.capture("vault-b", NOW + 200).tombstoned, 1);
+    let end = current(&a);
+    assert!(end.tombstone);
+    assert_ne!(end.base, Some(change), "the end does not say it replaced the change");
+}
+
 #[test]
 fn a_rotation_started_while_a_delete_waited_is_not_deleted_with_the_entry() {
     let (mut a, mut b, p, _, on_b) = both_hold_one();
