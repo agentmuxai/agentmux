@@ -35,6 +35,7 @@ import { resolveTermScrollSensitivity } from "./termscrollsensitivity";
 import { installFaintAsColour } from "./termfaint";
 import { paintRows, resizeAndPaint } from "./term-paint";
 import { resumeOffsetAfterTrim } from "./term-resume-offset";
+import { onResync } from "@/app/store/resync";
 import { claimTermRenderer, forgetTermRenderer, setTermRendererOf } from "@/app/store/term-renderer";
 import { forgetCellSize, noteCellSize } from "./term-cell-size";
 import type { WSFileEventData } from "@/types/rpc/WSFileEventData";
@@ -95,6 +96,10 @@ export class TermWrap {
     // so a chunk landing in that window isn't rendered (and counted into
     // ptyOffset) twice. See SPEC_TERMINAL_SCROLLBACK_PERSISTENCE_2026_07_23.md §2.1.
     heldData: { data: Uint8Array; offset?: number }[];
+    /** How far into the stored output what was handed to xterm reaches. `ptyOffset` is the same once xterm has parsed it. */
+    streamEnd = 0;
+    /** Set while missing output is being fetched: what arrives meanwhile is held. */
+    private catchingUp = false;
     hasResized: boolean;
     // Live-resize state (handleResizeLive, term-resize-policy.ts): the column
     // refit throttle for a long buffer, the pending PTY size message, and the
@@ -404,6 +409,10 @@ export class TermWrap {
             this.loaded = true;
         }
 
+        // After a reconnect or dropped events, what was written meanwhile is fetched: a quiet terminal gets no later
+        // chunk to show the gap.
+        this.toDispose.push({ dispose: onResync(() => void this.catchUp()) });
+
         // NOW tell the backend to start/resync the shell controller.
         // At this point we are fully subscribed, sized, and ready to receive data.
         this.sendTermSize();
@@ -655,16 +664,18 @@ export class TermWrap {
         if (msg.fileop == "truncate") {
             this.terminal.clear();
             this.heldData = [];
+            this.ptyOffset = 0;
+            this.streamEnd = 0;
         } else if (msg.fileop == "append") {
             const decodedData = base64ToArray(msg.data64);
-            if (this.loaded) {
+            if (this.loaded && !this.catchingUp) {
                 // Write straight to xterm.js — its built-in RenderDebouncer is the
                 // single frame-coalescer (one render per animation frame). We no
                 // longer run our own RAF coalescer on top (the "double rAF" removed
                 // in SPEC_TERM_DOUBLE_RAF_TEAROUT). The ≤32B echo perf mark is
                 // started here and closed in doTerminalWrite's write callback.
                 if (decodedData.length <= 32) markStart('term-echo-render');
-                this.doTerminalWrite(decodedData, null);
+                this.writeAt(decodedData, msg.offset);
             } else {
                 this.heldData.push({ data: decodedData, offset: msg.offset });
             }
@@ -691,6 +702,7 @@ export class TermWrap {
     // PTY reads into one WS message in agentmux-srv), NOT a second frontend rAF.
     doTerminalWrite(data: string | Uint8Array, setPtyOffset?: number): Promise<void> {
         const originalLen = data.length;
+        this.streamEnd = setPtyOffset ?? this.streamEnd + originalLen;
         const isSmall = originalLen <= 32;
         // When predictive echo is on, reconcile this authoritative chunk against
         // outstanding predictions (spec §6.3): consume already-painted echoes,
@@ -1022,33 +1034,56 @@ export class TermWrap {
         });
     }
 
-    private flushHeldData() {
-        // this.ptyOffset is a fixed snapshot here (set by loadInitialTerminalData,
-        // which already awaited/settled before flushHeldData is called) — the
-        // server-side file size as of that fetch. Each held chunk's `offset` is
-        // its own start position in that same file, so comparing every chunk
-        // against this single boundary is correct regardless of processing
-        // order: a chunk fully below the boundary was already delivered by the
-        // fetch and must be dropped (not re-rendered, not double-counted into
-        // ptyOffset); a chunk straddling it needs its covered prefix trimmed.
-        const fetchBoundary = this.ptyOffset;
-        for (const { data, offset } of this.heldData) {
-            if (offset == null) {
-                // No offset info (older server, or a non-write-through event) —
-                // fall back to the pre-existing always-write behavior.
-                this.doTerminalWrite(data, null);
-                continue;
-            }
-            const chunkEnd = offset + data.length;
-            if (chunkEnd <= fetchBoundary) {
-                continue; // fully covered by the initial fetch; skip
-            } else if (offset < fetchBoundary) {
-                this.doTerminalWrite(data.subarray(fetchBoundary - offset), null);
-            } else {
-                this.doTerminalWrite(data, null);
-            }
+    /**
+     * Writes a chunk that starts at `offset` in the stored output, leaving out what is already on screen. A chunk that
+     * starts further on means output never reached this window: it is held while the gap is fetched. With `fill`
+     * false (the fetch was just made) it is written as it is.
+     */
+    private writeAt(data: Uint8Array, offset: number | undefined, fill = true) {
+        if (offset == null || offset === this.streamEnd) {
+            this.doTerminalWrite(data, null);
+        } else if (offset < this.streamEnd) {
+            if (offset + data.length > this.streamEnd) this.doTerminalWrite(data.subarray(this.streamEnd - offset), null);
+        } else if (fill) {
+            this.heldData.push({ data, offset });
+            void this.catchUp();
+        } else {
+            this.doTerminalWrite(data, offset + data.length);
         }
+    }
+
+    private flushHeldData(fill = true) {
+        const held = this.heldData;
         this.heldData = [];
+        for (const { data, offset } of held) {
+            // A gap found part way starts a fetch: what follows waits for it.
+            if (this.catchingUp) this.heldData.push({ data, offset });
+            else this.writeAt(data, offset, fill);
+        }
+    }
+
+    /**
+     * Fetches what the stored output holds past what this terminal was given: what was written while the connection was
+     * down, or dropped for a window that fell behind.
+     */
+    async catchUp(): Promise<void> {
+        if (!this.loaded || this.catchingUp) return;
+        this.catchingUp = true;
+        try {
+            const from = this.streamEnd;
+            const { data, dataOffset } = await fetchMuxFile(this.blockId, TermFileName, from);
+            if (data?.byteLength) {
+                const start = dataOffset ?? from;
+                // Past what was asked for when the stored output dropped its head.
+                if (start > this.streamEnd) this.doTerminalWrite(data, start + data.byteLength);
+                else this.writeAt(data, start, false);
+            }
+        } catch (e) {
+            console.warn("[term] could not fetch missed output", this.blockId, e);
+        } finally {
+            this.catchingUp = false;
+            this.flushHeldData(false);
+        }
     }
 
     /**

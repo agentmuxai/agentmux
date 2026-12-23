@@ -4,7 +4,8 @@
 // Recovering from dropped events: a window whose WebSocket falls behind has events dropped from
 // the full lane (eventbus.rs) and is told with `ws:eventsdropped` (ws_resync.rs). Its objects are
 // as stale as the last update it got, so it re-fetches them (`resyncMuxObjects`). A pane's live
-// stream (terminal output, an agent's turn) is not an object; a gap in one is not recovered here.
+// stream (terminal output, an agent's turn) is not an object: what holds one asks to be told (`onResync`) and
+// fetches its own gap.
 
 import { resyncMuxObjects } from "./mos";
 
@@ -15,6 +16,13 @@ export const QUIET_MS = 500;
 export const MIN_GAP_MS = 10_000;
 
 let timer: ReturnType<typeof setTimeout> | null = null;
+const listeners = new Set<() => void>();
+
+/** Calls `listener` with each re-fetch, until the returned function is called. */
+export function onResync(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+}
 let lastRunAt = -Infinity;
 
 function scheduleResync(): void {
@@ -23,6 +31,7 @@ function scheduleResync(): void {
     timer = setTimeout(() => {
         timer = null;
         lastRunAt = Date.now();
+        for (const listener of listeners) listener();
         resyncMuxObjects().then(
             (changed) => console.log(`[resync] srv dropped events; re-fetched the objects in use, ${changed} had changed`),
             (err) => console.log("[resync] re-fetch failed", err),

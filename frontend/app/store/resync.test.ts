@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ resync: vi.fn() }));
 vi.mock("./mos", () => ({ resyncMuxObjects: h.resync }));
 
-import { MIN_GAP_MS, QUIET_MS, __resetResync, noteEventsDroppedMessage, noteWSReconnected } from "./resync";
+import { MIN_GAP_MS, QUIET_MS, __resetResync, noteEventsDroppedMessage, noteWSReconnected, onResync } from "./resync";
 
 const dropped = { command: "eventrecv", data: { event: "ws:eventsdropped", data: { dropped: 5 } } };
 
@@ -66,5 +66,30 @@ describe("noteWSReconnected", () => {
         noteWSReconnected(); // a reconnect
         await vi.advanceTimersByTimeAsync(QUIET_MS + 1);
         expect(h.resync).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("onResync", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        h.resync.mockReset().mockResolvedValue(0);
+        __resetResync();
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("tells a listener after dropped events and after a reconnect, until it lets go", async () => {
+        const heard = vi.fn();
+        const stop = onResync(heard);
+        noteEventsDroppedMessage(dropped);
+        await vi.advanceTimersByTimeAsync(QUIET_MS + 1);
+        expect(heard).toHaveBeenCalledTimes(1);
+        noteWSReconnected();
+        noteWSReconnected();
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS + 1);
+        expect(heard).toHaveBeenCalledTimes(2);
+        stop();
+        noteEventsDroppedMessage(dropped);
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS + 1);
+        expect(heard).toHaveBeenCalledTimes(2);
     });
 });

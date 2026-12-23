@@ -1,0 +1,94 @@
+// @vitest-environment jsdom
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// What a terminal does with its stored output after it is on screen: a chunk that starts past what it was given (the
+// connection was down) fetches the gap first. Driven on a TermWrap without xterm: a stand-in records what is written.
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const fetchMuxFile = vi.hoisted(() => vi.fn());
+vi.mock("@/app/store/global", () => ({ fetchMuxFile, MOS: {}, atoms: { staticTabId: () => "t" }, getSettingsKeyAtom: () => () => null, openLink: () => {}, setTermRendererAtom: () => {} }));
+
+import { TermWrap } from "./termwrap";
+import * as wedge from "./parser-wedge";
+
+const bytes = (s: string) => new TextEncoder().encode(s);
+const b64 = (s: string) => btoa(s);
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+let screen = "";
+function term(): any {
+    screen = "";
+    const t: any = Object.create(TermWrap.prototype);
+    Object.assign(t, { blockId: "b", loaded: true, heldData: [], ptyOffset: 0, streamEnd: 0, dataBytesProcessed: 0, predict: null, wedge: wedge.newWedgeState(Date.now()) });
+    t.terminal = {
+        rows: 24,
+        cols: 80,
+        write: (d: Uint8Array | string, cb?: () => void) => {
+            screen += typeof d === "string" ? d : new TextDecoder().decode(d);
+            cb?.();
+        },
+        clear: () => (screen = ""),
+        reset: () => (screen = ""),
+        resize: () => {},
+    };
+    return t;
+}
+const append = (t: any, text: string, offset?: number) => t.handleNewFileSubjectData({ fileop: "append", data64: b64(text), offset });
+const stored = (text: string, from: number) => ({ data: bytes(text.slice(from)), fileInfo: { size: text.length }, dataOffset: from });
+
+beforeEach(() => {
+    fetchMuxFile.mockReset();
+});
+
+describe("output pushed after a gap", () => {
+    it("fetches the missing bytes and writes them first", async () => {
+        const t = term();
+        append(t, "one ", 0);
+        fetchMuxFile.mockImplementation(async (_z, _n, from) => stored("one two three ", from));
+        append(t, "three ", 8);
+        await settle();
+        expect(fetchMuxFile).toHaveBeenCalledTimes(1);
+        expect(fetchMuxFile).toHaveBeenCalledWith("b", "term", 4);
+        expect(screen).toBe("one two three ");
+    });
+
+    it("leaves out the part of a chunk that is already on screen", async () => {
+        const t = term();
+        append(t, "one two ", 0);
+        append(t, "two three ", 4);
+        append(t, "one ", 0);
+        expect(screen).toBe("one two three ");
+        expect(fetchMuxFile).not.toHaveBeenCalled();
+    });
+
+    it("holds what arrives while the gap is being fetched, in order", async () => {
+        const t = term();
+        let answer: (v: unknown) => void;
+        fetchMuxFile.mockImplementation(() => new Promise((r) => (answer = r)));
+        append(t, "a", 1);
+        append(t, "b", 2);
+        expect(screen).toBe("");
+        answer(stored("xa", 0));
+        await settle();
+        expect(screen).toBe("xab");
+    });
+
+    it("catches a quiet terminal up after a reconnect", async () => {
+        const t = term();
+        append(t, "before ", 0);
+        fetchMuxFile.mockImplementation(async (_z, _n, from) => stored("before after", from));
+        await t.catchUp();
+        expect(screen).toBe("before after");
+    });
+
+    it("writes the chunk anyway when the gap can't be fetched", async () => {
+        const t = term();
+        fetchMuxFile.mockRejectedValue(new Error("offline"));
+        append(t, "later", 10);
+        await settle();
+        expect(screen).toBe("later");
+        expect(fetchMuxFile).toHaveBeenCalledTimes(1);
+    });
+});
