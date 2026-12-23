@@ -120,7 +120,7 @@ fn attempt(agent: &Waiting, block_id: &str) -> bool {
         }
         Ok(false) => true,
         Err(e) => {
-            tracing::debug!(block_id, agent_id = %agent.name, error = %e, "muxbus: per-turn registration not made yet");
+            tracing::debug!(block_id, agent_id = %agent.name, error = ?e, "muxbus: per-turn registration not made yet");
             false
         }
     }
