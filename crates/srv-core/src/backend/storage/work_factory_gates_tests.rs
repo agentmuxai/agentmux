@@ -230,3 +230,16 @@ fn a_watch_is_set_replaced_listed_and_removed() {
     assert!(s.factory_watch_remove("b1", "b").unwrap());
     assert!(s.factory_watches("b1").unwrap().is_empty());
 }
+
+#[test]
+fn two_long_messages_that_start_alike_are_two_quotes() {
+    let (s, _d) = store();
+    add(&s, "w1");
+    add(&s, "w2");
+    let long = |end: &str| format!("{}{end}", "a".repeat(MAX_QUOTE_CHARS));
+    let said = |work: &str, text: String| NewMark { quote_person: "p".into(), quote_text: text, quote_at: Some(10), ..new_mark(work, mark_state::PASSED) };
+    assert!(s.factory_quote_use(&said("w1", long("yes")), 1000).unwrap().is_none());
+    assert!(s.factory_quote_use(&said("w2", long("no")), 1000).unwrap().is_none(), "another message");
+    let first = s.factory_quote_use(&said("w2", long("yes")), 1000).unwrap().expect("the same message");
+    assert_eq!(first.work_id, "w1");
+}

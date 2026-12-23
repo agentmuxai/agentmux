@@ -19,6 +19,7 @@
 
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use super::store::Store;
 use super::StoreError;
@@ -216,6 +217,16 @@ fn clip(text: &str, max: usize) -> String {
     text.trim().chars().take(max).collect()
 }
 
+/// What marks a quote as used: all of the person's words. A long message is told from another that starts the same
+/// way by the digest of the whole of it.
+fn quote_key(text: &str) -> String {
+    let kept = clip(text, MAX_QUOTE_CHARS);
+    if kept.len() == text.trim().len() {
+        return kept;
+    }
+    format!("{kept}\n{:x}", Sha256::digest(text.trim().as_bytes()))
+}
+
 fn row_to_mark(r: &rusqlite::Row) -> rusqlite::Result<GateMark> {
     Ok(GateMark {
         board: r.get("board")?,
@@ -280,7 +291,7 @@ impl Store {
     /// mark has no quote; else where they first passed. Kept when the mark is cleared or reset.
     pub fn factory_quote_use(&self, m: &NewMark, now_ms: i64) -> Result<Option<QuoteUse>, StoreError> {
         let Some(quote_at) = m.quote_at.filter(|_| !m.quote_text.trim().is_empty()) else { return Ok(None) };
-        let (person, text) = (clip(&m.quote_person, 80), clip(&m.quote_text, MAX_QUOTE_CHARS));
+        let (person, text) = (clip(&m.quote_person, 80), quote_key(&m.quote_text));
         let conn = self.conn().lock().unwrap();
         let fresh = conn.execute(
             "INSERT OR IGNORE INTO db_factory_quote_uses (quote_person, quote_at, quote_text, board, gate, work_id, at, head_key)
