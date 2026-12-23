@@ -7,7 +7,7 @@
 
 import { t } from "@/app/i18n/i18n";
 import { Button, Select, TextInput } from "@/app/element/ui";
-import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
 
 import { createBlock } from "@/app/store/block-layout-actions";
 import { settingsAtom } from "@/app/store/global";
@@ -18,16 +18,19 @@ import { set } from "../settings-controls";
 import { automaticLabel, CUSTOM, describeEffective, selectedEntry, shellLabel } from "./default-shell-model";
 
 export function DefaultShellSetting(): JSX.Element {
-    const setting = () => (settingsAtom()?.["term:localshellpath"] as string | undefined) ?? "";
-    const opts = () => ((settingsAtom()?.["term:localshellopts"] as string[] | undefined) ?? []).join(" ");
+    // Memos: saving any setting makes a new settings object, and only these two keys changing may move the fields.
+    const setting = createMemo(() => (settingsAtom()?.["term:localshellpath"] as string | undefined) ?? "");
+    const opts = createMemo(() => ((settingsAtom()?.["term:localshellopts"] as string[] | undefined) ?? []).join(" "));
     const [list, setList] = createSignal<ShellList | null>(null);
-    // Custom… chosen but no path typed yet.
+    // Custom… chosen, until a new path arrives from srv: closing on the blur would remove the arguments field while
+    // the person is moving to it.
     const [customOpen, setCustomOpen] = createSignal(false);
 
     // Ask on mount, and again when the setting changes: the line under the
     // dropdown follows it. srv reuses its listing for 30 s, so this is cheap.
     createEffect(
         on(setting, () => {
+            setCustomOpen(false);
             RpcApi.ShellListCommand(TabRpcClient).then(setList, () => {});
         })
     );
@@ -64,11 +67,7 @@ export function DefaultShellSetting(): JSX.Element {
                     type="text"
                     value={setting()}
                     placeholder={t("settingsShell.pathPlaceholder")}
-                    onBlur={(e) => {
-                        const path = e.currentTarget.value.trim();
-                        if (path) setCustomOpen(false);
-                        set("term:localshellpath", path || null);
-                    }}
+                    onBlur={(e) => set("term:localshellpath", e.currentTarget.value.trim() || null)}
                 />
                 <TextInput
                     class="setting-text"

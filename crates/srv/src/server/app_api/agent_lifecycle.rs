@@ -11,7 +11,7 @@
 //!   apply), after the per-sender start limit (`start_rate`). Running already is not a start.
 //! - stop: `agent_teardown::stop`, which also records the agent as wanted stopped. Not your own
 //!   agent: `Stop` `self` is the way to end yourself. Another agent's stop waits for the person's
-//!   30 s override window, like `Stop agents` (`fleet_stop_keep_pane_with_override`); a worker the
+//!   10 s override window, like `Stop agents` (`fleet_stop_keep_pane_with_override`); a worker the
 //!   caller opened is stopped at once.
 //! - detach: the agent's pane closes and its block is parked, whatever `agents:always_available`
 //!   says (the setting decides what closing a pane does; this is the explicit action).
@@ -255,7 +255,7 @@ pub(super) async fn stop(state: &AppState, actor: &Actor, req: &LifecycleRequest
         if let Some(v) = pending.into_iter().next() {
             return Ok(json!({
                 "agent": target.name, "agent_id": target.agent_id, "stopped": false, "block_id": block_id, "pending": v,
-                "note": "its user has 30 seconds to keep it running; it stops after that unless they do",
+                "note": format!("its user has {} seconds to keep it running; it stops after that unless they do", crate::sagas::pending_shutdown::OVERRIDE_WINDOW.as_secs()),
                 "runtime": row_json(state, &target.agent_id),
             }));
         }

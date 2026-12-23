@@ -41,6 +41,7 @@ mod read;
 pub(crate) use read::cards;
 #[path = "drone_agent_write.rs"]
 mod write;
+pub(crate) use write::CHANGING;
 #[path = "drone_agent_control.rs"]
 mod control;
 

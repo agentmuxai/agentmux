@@ -9,7 +9,7 @@
 //! - the desktop: a parent that is the desktop's shell, or a terminal or code editor installed for the whole machine, with the
 //!   process on a terminal;
 //! - tmux, whose server leaves its parents behind: the caller asks the same of the clients attached to that server
-//!   ([`tmux_clients`]);
+//!   ([`tmux_server`], [`clients_of`]);
 //! - a container: the process was started from outside it (`docker exec`);
 //! - a system with no systemd, and WSL: a parent run by root (WSL's own), with the process on a terminal and not run by root.
 //!
@@ -60,12 +60,14 @@ pub(super) fn shown(chain: &[u32]) -> Option<Proof> {
     shows_person(&read(chain), &here())
 }
 
-/// The clients on a terminal that are attached to the tmux server `chain` runs under, each with its own chain. Empty when it runs
-/// under none, or below an AgentMux server. Attached is connected to that very server, as the kernel has it: a client of
-/// another tmux says nothing of this one.
-pub(super) fn tmux_clients(chain: &[u32]) -> Vec<Vec<u32>> {
-    let seen = read(chain);
-    let Some(server) = tmux_server_of(&seen, &here()) else { return Vec::new() };
+/// The tmux server `chain` runs under. None when it runs under none, or below an AgentMux server.
+pub(super) fn tmux_server(chain: &[u32]) -> Option<u32> {
+    tmux_server_of(&read(chain), &here())
+}
+
+/// The clients on a terminal that are attached to the tmux server `chain` runs under, each with its own chain. Attached is
+/// connected to that very server, as the kernel has it: a client of another tmux says nothing of this one.
+pub(super) fn clients_of(server: u32, chain: &[u32]) -> Vec<Vec<u32>> {
     let Ok(connected) = unix_peers::connected() else { return Vec::new() };
     let served = unix_peers::sockets_of(server);
     let all = agentmux_procstats::snapshot().unwrap_or_default();

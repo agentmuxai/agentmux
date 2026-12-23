@@ -89,14 +89,14 @@ pub async fn build_persistent_spawn_env(
         let display_name = crate::backend::obj::meta_get_string(block_meta, "agentName", "");
         // P0.3: the workspace `.mcp.json` follows the slug too.
         let meta = |key, default| crate::backend::obj::meta_get_string(block_meta, key, default);
-        let (cwd, mode) = (meta("cmd:cwd", ""), meta("agentMode", "host"));
+        let (cwd, mode, agent) = (meta("cmd:cwd", ""), meta("agentMode", "host"), crate::backend::mcp_config_file::agent_of(block_meta));
         let identity = {
             let mstore = mstore_for_slug.clone();
             let owned_block_id = block_id.to_string();
             match tokio::task::spawn_blocking(move || {
                 let identity = super::block_identity::persisted_agent_identity(&mstore, &owned_block_id);
                 if let Some(slug) = identity.as_ref().and_then(|i| i.slug.as_deref()) {
-                    crate::backend::mcp_json_identity::realign_workspace_mcp_json(&mstore, &cwd, &mode, slug);
+                    crate::backend::mcp_json_identity::realign_workspace_mcp_json(&mstore, &cwd, &agent, &mode, slug);
                 }
                 // #3577, re-checked here: this is the last store read before
                 // the process starts. The gate refused a deleted agent, but
@@ -169,6 +169,9 @@ fn apply_cli_switches(env_vars: &mut std::collections::HashMap<String, String>, 
     crate::backend::host_agent_files::apply_for_spawn(env_vars, block_meta);
     // Its git runs nothing the folder's own configuration names.
     crate::backend::git_program_settings::apply_for_spawn(env_vars, block_meta);
+    // A resume after an account change goes on without a question nobody can answer.
+    let (name, value) = crate::backend::pane_env::CONTINUE_OTHER_ACCOUNT;
+    env_vars.insert(name.to_string(), value.to_string());
 }
 
 /// The models an agent runs on: an agent on a model route is pointed at the gateway, then the sub-agent model
@@ -184,4 +187,18 @@ async fn carry_model_env(mstore: &Arc<crate::backend::storage::store::Store>, bl
         *env_vars = carried;
     }
     crate::backend::subagent_model::carry(env_vars, block_meta);
+}
+
+#[cfg(test)]
+mod tests {
+    /// Claude Code 2.1.341 and later stops a headless resume of a session another account started unless it is told not
+    /// to, and an agent moved to another account resumes exactly such a session.
+    #[test]
+    fn a_host_and_a_container_turn_continue_a_session_another_account_started() {
+        let mut env = std::collections::HashMap::from([("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG".to_string(), "0".to_string())]);
+        super::apply_cli_switches(&mut env, "account-switch-block", &Default::default());
+        assert_eq!(env.get("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG").map(String::as_str), Some("1"), "a host turn");
+        let container = crate::backend::container::credential::container_exec_env("account-switch-block", &env);
+        assert!(container.iter().any(|(k, v)| k == "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG" && v == "1"), "a container turn: {container:?}");
+    }
 }

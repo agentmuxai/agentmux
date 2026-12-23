@@ -40,7 +40,7 @@ interface CatalogAdapter<Item extends { id: string; bound_count: number }, Draft
     isBoundTo(item: Item, agentId: string): Promise<boolean>;
 }
 
-export abstract class CatalogModel<Item extends { id: string; bound_count: number }, Draft extends { name: string }, Row extends { id: string }> {
+export abstract class CatalogModel<Item extends { id: string; bound_count: number }, Draft extends { id?: string; name: string }, Row extends { id: string }> {
     // Cross-window reactivity (SPEC_ARMORY_REACTIVE_UPDATES_2026_09_02.md).
     private unsubChanged: () => void;
 
@@ -227,7 +227,8 @@ export abstract class CatalogModel<Item extends { id: string; bound_count: numbe
         try {
             await this.adapter.remove(id);
             if (this.selectedIdAtom() === id) this.setSelectedId(null);
-            this.setDraft(null);
+            // An unsaved edit of another row, or a new one, stays.
+            if (this.draftAtom()?.id === id) this.setDraft(null);
             await this.refresh();
         } catch (e) {
             this.setError(`Delete failed: ${(e as Error).message ?? e}`);

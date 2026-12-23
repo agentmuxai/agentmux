@@ -810,6 +810,8 @@ fn move_to_personal(store: &Store, id: &str, profile: &str, name: &str) -> Resul
         let vault = vault_for(store, PERSONAL)?;
         if row.vault_id != vault {
             store.vault_move_entry(&row.id, &vault).map_err(|e| e.to_string())?;
+            // A profile deleted here deletes nothing on the other machines: they keep their copy.
+            super::sync_capture::moved_to(store, &row.id, &vault, false)?;
         }
         let mut tags = tags_of(&row);
         if tags.len() < super::MAX_TAGS {

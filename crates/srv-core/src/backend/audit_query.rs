@@ -380,6 +380,7 @@ fn from_audit_in(prefix: char, at: u64, e: &AuditLogEntry, ctx: &Ctx) -> AuditEn
                     output: 0,
                     cache_write: None,
                     usd: None,
+                    usd_missing: None,
                     basis: "estimated".to_string(),
                 }),
                 ..blank

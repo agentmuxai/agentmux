@@ -9,7 +9,7 @@ import { createSignal } from "solid-js";
 
 import { formatKey, keyId, type KeyPlatform } from "@/app/keybindings/keys";
 import { planChange } from "@/app/keybindings/edit";
-import { defaultKeysOf, type CommandBindings, type KeybindingIssue } from "@/app/keybindings/registry";
+import type { CommandBindings, KeybindingIssue } from "@/app/keybindings/registry";
 import type { KeyCategory } from "@/app/keybindings/defaults";
 import { keyLabelWords } from "@/app/keybindings/help";
 import { categoryName, groupName } from "@/app/keybindings/labels";
@@ -95,11 +95,6 @@ export const changedCount = (view: CommandBindings[]): number => view.filter((v)
 export function otherEntries(issues: KeybindingIssue[], view: CommandBindings[]): KeybindingIssue[] {
     const shown = new Set(view.filter((v) => !v.devOnly).map((v) => v.command));
     return issues.filter((i) => !shown.has(i.command));
-}
-
-/** The setting with `command` back on its defaults: every entry of its own for this platform is dropped. */
-export function resetCommand(entries: unknown[], command: string, platform: KeyPlatform): unknown[] {
-    return planChange(entries, command, defaultKeysOf(command, platform), platform).entries;
 }
 
 /** The setting with `command` left without a key, written as the one bare `-command` that keeps it off. */

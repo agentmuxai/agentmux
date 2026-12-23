@@ -19,7 +19,7 @@ import type { LayoutModel } from "@/layout/lib/layoutModel";
 import { getLayoutModelForStaticTab } from "@/layout/lib/layoutModelHooks";
 import { addWidgetAsPaneTab } from "@/layout/lib/layoutStack";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { isLinux, isMacOS, isWindows } from "@/util/platformutil";
+import { srvPlatform } from "@/app/store/srv-info";
 import type { FilesModel } from "./files-model";
 import { extensionOf } from "./files-sort";
 
@@ -40,18 +40,18 @@ const PROGRAM = new Set("exe msi com scr lnk app pkg appx msix url reg".split(" 
 /** What the system also runs when it opens the file with its default app: a script host, a launcher or a Java
  *  launcher. These files still open in the Editor on a double-click (they are source there); only opening them
  *  with the default app asks first. */
-const RUNS_WHEN_OPENED = {
-    windows: new Set("bat cmd vbs vbe js jse wsf wsh hta jar msc cpl pif application appref-ms".split(" ")),
-    macos: new Set("command tool terminal jar".split(" ")),
+const RUNS_WHEN_OPENED: Partial<Record<NodeJS.Platform, Set<string>>> = {
+    win32: new Set("bat cmd vbs vbe js jse wsf wsh hta jar msc cpl pif application appref-ms".split(" ")),
+    darwin: new Set("command tool terminal jar".split(" ")),
     linux: new Set("desktop appimage jar".split(" ")),
 };
 
-/** Whether opening `name` with the system's default app runs something (a program, a shortcut, a script). */
+/** Whether opening `name` with the system's default app runs something (a program, a shortcut, a script). The system is
+ *  the server's: the file is there, and that is where it opens. */
 export function runsWhenOpenedByOs(name: string): boolean {
     const ext = extensionOf(name);
     if (PROGRAM.has(ext)) return true;
-    const own = isWindows() ? RUNS_WHEN_OPENED.windows : isMacOS() ? RUNS_WHEN_OPENED.macos : isLinux() ? RUNS_WHEN_OPENED.linux : undefined;
-    return !!own?.has(ext);
+    return !!RUNS_WHEN_OPENED[srvPlatform()]?.has(ext);
 }
 
 export function openTargetOf(name: string): OpenTarget {

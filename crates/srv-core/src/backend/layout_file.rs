@@ -387,7 +387,8 @@ impl TabBuilder<'_> {
             if block_id == active_block {
                 active = views.len();
             }
-            views.push(view_from_block(self.store, &block.meta, self.ctx, self.warnings));
+            let meta = crate::backend::storage::private_meta::saved(&block.meta);
+            views.push(view_from_block(self.store, &meta, self.ctx, self.warnings));
         }
         if views.is_empty() {
             return None;
@@ -1001,7 +1002,7 @@ impl PlanBuilder<'_> {
     fn view_meta(&mut self, view: &LayoutView) -> Value {
         let home = self.opts.home.as_deref();
         let mut meta = Map::new();
-        let kind = view.view_type.as_str();
+        let kind = crate::backend::wconfig::current_view_name(view.view_type.as_str());
         match kind {
             "agent" => {
                 meta.insert("view".into(), "agent".into());
@@ -1188,9 +1189,10 @@ impl PlanBuilder<'_> {
     }
 }
 
-/// A pane's name in the import preview: the view id with a capital ("swarm" is "Swarm"), as the other panes' lines
-/// read ("Browser", "Files", "System info").
+/// A pane's name in the import preview: the view id with a capital, as the other panes' lines read ("Browser",
+/// "Files", "System info"). The `swarm` view is the Fleet pane.
 fn pane_label(view: &str) -> String {
+    let view = if view == "swarm" { "fleet" } else { view };
     let mut chars = view.chars();
     chars.next().map(|first| first.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
 }

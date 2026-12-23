@@ -276,3 +276,13 @@ fn a_read_that_began_before_an_account_change_is_not_let_into_the_cache() {
     assert!(cache.store(cache.generation, 5_002, vec![phone("new-account", true, 6).device]));
     assert_eq!(cache.fresh(5_003).unwrap()[0].device_id, "new-account");
 }
+
+#[test]
+fn a_cloud_workspace_does_not_ask_for_a_sign_in_it_does_not_offer() {
+    let web = NotifyAnswer::signed_out(ServerKind::Web);
+    assert_eq!(web.held.as_deref(), Some("signed_out"));
+    assert!(web.message.contains("cloud workspace") && !web.message.contains("signed in"), "{}", web.message);
+    for kind in [ServerKind::Desktop, ServerKind::Headless] {
+        assert_eq!(NotifyAnswer::signed_out(kind).message, "not signed in to AgentMux Cloud, so there is no phone to notify");
+    }
+}

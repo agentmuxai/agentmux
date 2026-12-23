@@ -54,7 +54,7 @@ only focus trigger is the tab-visibility effect (`block.tsx:502-513`), which cal
 | Closing / landing on | Result |
 |---|---|
 | An **agent** tab | Lost until srv finishes tearing the agent down. `beforeNodeDelete` returns false for agents (`tabcontent.tsx:147-149`), the tab stays up under the shutdown overlay, and the neighbour only becomes active when srv's delete arrives (`layoutPersistence.ts:264-265`). |
-| The **last tab of an agent pane** | The pane stays and shows a My Agents picker tab (`close-agent-tab.ts:58-80`). The picker has no composer, `giveFocus` returns false (`agent-model.ts:981-985`), and `block.tsx:511` has no dummy-input fallback: `<body>`. |
+| The **last tab of an agent pane** | The pane closes, like any other pane. (When this was written it could stay on a My Agents picker tab; removed 2026-12-23.) |
 | A neighbour that **mounts fresh** (launcher, help, sysinfo, Swarm, settings, memory, …) | The effect fires as soon as the view model exists (`block.tsx:446-452`), before the view renders: the launcher's input ref is still null, the others have no `giveFocus`. No fallback: `<body>`. |
 | A neighbour that is an agent tab showing the picker or history | Same as the last-tab case. |
 | A neighbour that is a terminal, editor, browser, files list or agent with a composer (kept mounted) | Focused by the visibility effect. *Inference: needs a live check.* |
@@ -270,14 +270,8 @@ Found while building this; recorded so they can be picked up separately. None ch
      progress and failure need another home.
    - A failed shutdown would leave an agent block in no pane until the orphan reaper runs (2 min); a failure before
      the teardown starts would leave a *live* agent. Re-adding the tab on failure avoids both.
-2. **The "last agent tab returns to My Agents" fallback is dead code.** #3780 made closing the last agent tab of a pane
-   show the picker. #3784's shutdown log made `beforeNodeDelete` start the shutdown and return false, so
-   `closeAgentTab` returns at `close-agent-tab.ts:63` and srv closes the whole pane. The owner chose that the pane
-   closes (2026-10-08). Remove the picker fallback (`close-agent-tab.ts:67-83`); `close-agent-tab.test.ts` mocks
-   `beforeNodeDelete` as true, so it tests a path that no longer runs for agents.
-3. **A second × on a closing agent tab** probably starts a second probe and a second `ClosePane`: the in-flight guard in
-   `close-agent-tab.ts:46-52` clears as soon as `beforeNodeDelete` returns, while the tab is still visible. Not
-   verified against srv.
+2. **The "last agent tab returns to My Agents" fallback** was removed on 2026-12-23, with `close-agent-tab.ts`.
+3. **A second × on a closing agent tab** is guarded by the pane's own close (`closeNode`, `isClosingWithLog`).
 4. **No test of `DeleteNode` for a block id no longer in the tree** (`layoutPersistence.test.ts`).
 5. **`block.test.tsx`'s first test** takes about 1.3 s alone (most of it the cold import of `block.tsx`) and can pass
    the 5 s timeout when the whole suite runs in parallel on a loaded machine. Warm the import in a `beforeAll`.

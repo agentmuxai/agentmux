@@ -153,7 +153,7 @@ impl SubprocessController {
         // "finished" (subprocess agents otherwise never showed a true→false).
         self.health_monitor.set_active_turn(true);
         // Each turn runs its own process: the watchdog's runtime counts from here.
-        self.health_monitor.note_spawned();
+        self.note_turn_spawned(session_id_hint.as_deref());
         self.publish_status();
 
         let mut cmd = crate::backend::pane_env::make_cli_cmd(&cli_command);
@@ -581,6 +581,7 @@ impl SubprocessController {
             lease_store: self.lease_store.clone(),
             self_ref: self.self_ref.lock().unwrap().clone().unwrap_or_default(),
         };
+        let result_slot = Arc::clone(&last_result_frame);
         tokio::spawn(async move {
             let clean_exit = end.wait_for_exit(&mut child, kill_rx).await;
             let run_failure = match clean_exit {
@@ -601,7 +602,8 @@ impl SubprocessController {
                     None
                 }
             };
-            end.report_end(clean_exit.is_some(), run_failure.as_ref());
+            let result = result_slot.lock().unwrap().clone();
+            end.report_end(clean_exit.is_some(), run_failure.as_ref(), result.as_ref());
             end.release_turn(&turn_done, &claimed_lease);
             end.drain_next_queued();
         });
@@ -798,11 +800,11 @@ impl TurnEnd {
 
     /// Record the exit for the health monitor, publish the done status, persist or clear the failure,
     /// and tell the pane about it.
-    fn report_end(&self, exited_on_its_own: bool, run_failure: Option<&crate::agents::failure::AgentFailure>) {
+    fn report_end(&self, exited_on_its_own: bool, run_failure: Option<&crate::agents::failure::AgentFailure>, result: Option<&serde_json::Value>) {
         // Update health monitor with exit status
         {
             let inner = self.inner.lock().unwrap();
-            self.health.set_turn_exited(inner.proc_exit_code, inner.proc_exit_code == 0 && run_failure.is_none());
+            self.health.set_turn_exited_with(inner.proc_exit_code, inner.proc_exit_code == 0 && run_failure.is_none(), result);
         }
 
         // Publish done status
@@ -868,7 +870,7 @@ impl TurnEnd {
         self.run_lock.store(false, Ordering::SeqCst);
     }
 
-    /// Run the next message queued while the turn was running.
+    /// Run the next message queued while the turn was running, or the one behind it if that one can't start.
     fn drain_next_queued(&self) {
         // Drain message queue: if messages were queued while this turn
         // was running, pop the next one and spawn it via the weak
@@ -877,50 +879,45 @@ impl TurnEnd {
             let mut inner = self.inner.lock().unwrap();
             inner.pending_messages.pop_front()
         };
-        if let Some(config) = next_config {
-            if let Some(ctrl) = self.self_ref.upgrade() {
-                tracing::info!(
-                    block_id = %self.block_id,
-                    "draining queued message"
-                );
-                if let Err(e) = ctrl.spawn_turn(config) {
-                    tracing::warn!(
-                        block_id = %self.block_id,
-                        error = %e,
-                        "failed to spawn queued turn"
-                    );
-                    // The message was already popped from the queue —
-                    // a bare warn-log here means it vanishes with no
-                    // trace the user can see (reagent P1 on #2359,
-                    // most likely to fire on a lease refusal: another
-                    // process claimed this session in the gap between
-                    // this turn's release and the drain). Surface it
-                    // the same way other pre-spawn failures in this
-                    // module do (e.g. input.rs's container
-                    // ensure_running failure): a visible error frame
-                    // in the block, not just a log line.
-                    let error_frame = serde_json::json!({
-                        "type": "result",
-                        "is_error": true,
-                        "subtype": "error_during_execution",
-                        "error": {"message": format!("[AgentMux] queued message could not be sent: {e}")}
-                    }).to_string();
-                    if let Some(ref broker) = self.broker {
-                        // Into the agent's global zone too: that is what
-                        // the pane reads on reload (Phase 5a-3c).
-                        let global_zone =
-                            crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
-                        crate::backend::blockcontroller::shell::handle_append_block_file(
-                            broker,
-                            &self.block_id,
-                            SUBPROCESS_OUTPUT_SUBJECT,
-                            format!("{error_frame}\n").as_bytes(),
-                            self.filestore.as_ref(),
-                            global_zone.as_deref(),
-                        );
-                    }
-                }
-            }
+        let Some(ctrl) = self.self_ref.upgrade() else { return };
+        ctrl.start_queued(
+            next_config,
+            |config| {
+                tracing::info!(block_id = %self.block_id, "draining queued message");
+                ctrl.spawn_turn(config)
+            },
+            |e| self.report_queued_failure(e),
+        );
+    }
+
+    /// A queued message that could not start has already left the queue: a log line alone would lose it with no trace
+    /// the person can see (#2359), most likely on a lease refusal: another process claimed this session in
+    /// the gap between this turn's release and the drain). So it is shown in the pane, as other pre-spawn failures are.
+    fn report_queued_failure(&self, e: &str) {
+        tracing::warn!(
+            block_id = %self.block_id,
+            error = %e,
+            "failed to spawn queued turn"
+        );
+        let error_frame = serde_json::json!({
+            "type": "result",
+            "is_error": true,
+            "subtype": "error_during_execution",
+            "error": {"message": format!("[AgentMux] queued message could not be sent: {e}")}
+        }).to_string();
+        if let Some(ref broker) = self.broker {
+            // Into the agent's global zone too: that is what
+            // the pane reads on reload (Phase 5a-3c).
+            let global_zone =
+                crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
+            crate::backend::blockcontroller::shell::handle_append_block_file(
+                broker,
+                &self.block_id,
+                SUBPROCESS_OUTPUT_SUBJECT,
+                format!("{error_frame}\n").as_bytes(),
+                self.filestore.as_ref(),
+                global_zone.as_deref(),
+            );
         }
     }
 }

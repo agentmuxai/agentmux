@@ -128,6 +128,8 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     let shared_store = open_shared_store();
     let id_store = pick_id_store(&shared_store, &mstore);
     let identity_store = open_identity_store(&mstore);
+    // Where the Vault key is kept is noted beside this store from here on (a reset from another secret store is refused).
+    crate::backend::vault::key_holder::keep_beside(&identity_store);
     // The Vault lives in the identity store. Attach it before the WAN identity is opened: its instance
     // key is minted on first boot, and a mint with no Vault store attached yet would refuse (leaving WAN
     // signing off until a restart) and make no Vault key on a fresh install.
@@ -184,12 +186,7 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
     ensure_initial_data(&mstore);
     recover_and_seed(&mstore, &id_store, &identity_store, &global_memory_recorder);
     install_key_resolvers(&mstore);
-    // After seeding, before anything can sign in: a shared database that is there and did not open.
-    guard_stand_in(
-        &mstore,
-        shared_store.is_none() && registry::resolve_shared_store_path().is_some(),
-        Arc::ptr_eq(&identity_store, &mstore) && registry::resolve_identity_store_path().is_some(),
-    );
+    guard_missing_shared_stores(&mstore, &shared_store, &identity_store);
     super::import_test_account::run_if_requested(&identity_store);
 
     Stores {
@@ -204,6 +201,15 @@ pub fn open_stores_and_migrate(config: &config::Config, version: &str, build_tim
         saga_log,
         saga_id_seed,
     }
+}
+
+/// After seeding, before anything can sign in: a shared database that is there and did not open.
+fn guard_missing_shared_stores(mstore: &Arc<Store>, shared_store: &Option<Arc<Store>>, identity_store: &Arc<Store>) {
+    guard_stand_in(
+        mstore,
+        shared_store.is_none() && registry::resolve_shared_store_path().is_some(),
+        Arc::ptr_eq(identity_store, mstore) && registry::resolve_identity_store_path().is_some(),
+    );
 }
 
 /// After a repair of the shared store (`filestore::repair`): put back, from the per-channel copies of

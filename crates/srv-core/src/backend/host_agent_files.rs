@@ -58,12 +58,12 @@ const READ_ADDED_INSTRUCTIONS: &str = "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE
 
 /// Where a host agent of `work_dir` is given its own files, when the rule holds for the folder. Reads the disk
 /// and the store.
-pub fn dir_of(work_dir: &str) -> Option<PathBuf> {
+pub fn dir_of(work_dir: &str, agent: &str) -> Option<PathBuf> {
     if !crate::backend::mcp_folder_rule::holds_in(work_dir) {
         return None;
     }
     let expanded = crate::backend::blockcontroller::core::expand_home_dir(work_dir);
-    shared::host_only_dir_for(Path::new(&expanded))
+    shared::host_only_dir_for(Path::new(&expanded), agent)
 }
 
 /// AgentMux's settings for the agent, in `dir` ([`dir_of`]).
@@ -109,8 +109,8 @@ fn place_of(name: &str) -> Option<String> {
 /// The skills and instructions of an earlier launch are removed first. A file with no place outside (another
 /// harness's startup file) is not written: no other harness is started there. `Ok(false)` when the rule does
 /// not hold and the caller writes into the folder as before.
-pub fn write<'a>(work_dir: &str, files: impl Iterator<Item = (&'a str, &'a str)>) -> Result<bool, String> {
-    let Some(dir) = dir_of(work_dir) else { return Ok(false) };
+pub fn write<'a>(work_dir: &str, agent: &str, files: impl Iterator<Item = (&'a str, &'a str)>) -> Result<bool, String> {
+    let Some(dir) = dir_of(work_dir, agent) else { return Ok(false) };
     for stale in [instructions_dir(&dir), plugin_dir(&dir)] {
         match std::fs::remove_dir_all(&stale) {
             Ok(()) => {}
@@ -151,8 +151,8 @@ pub fn write<'a>(work_dir: &str, files: impl Iterator<Item = (&'a str, &'a str)>
 
 /// The agent's skills and commands for `work_dir` again, as a controller start refreshes them: only the plugin
 /// folder outside is rewritten, and nothing is written into the folder. `Ok(false)` when the rule does not hold.
-pub fn refresh_skills<'a>(work_dir: &str, files: impl Iterator<Item = (&'a str, &'a str)>) -> Result<bool, String> {
-    let Some(dir) = dir_of(work_dir) else { return Ok(false) };
+pub fn refresh_skills<'a>(work_dir: &str, agent: &str, files: impl Iterator<Item = (&'a str, &'a str)>) -> Result<bool, String> {
+    let Some(dir) = dir_of(work_dir, agent) else { return Ok(false) };
     match std::fs::remove_dir_all(plugin_dir(&dir)) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -187,8 +187,8 @@ pub fn servers_with_no_path(dir: &Path) -> Vec<String> {
 
 /// Write the agent's startup instructions for `work_dir` again (a refresh while it runs). `Ok(false)` when the
 /// rule does not hold for the folder, or no launch has written them yet.
-pub fn refresh_instructions(work_dir: &str, content: &str) -> Result<bool, String> {
-    let Some(dir) = dir_of(work_dir) else { return Ok(false) };
+pub fn refresh_instructions(work_dir: &str, agent: &str, content: &str) -> Result<bool, String> {
+    let Some(dir) = dir_of(work_dir, agent) else { return Ok(false) };
     let path = instructions_path(&dir);
     if !path.is_file() {
         return Ok(false);

@@ -4,7 +4,7 @@
 //! `Agents migrate_ids` (`POST /api/v1/agent/migrate-ids`): an agent runs the agent id update for
 //! the person, the same steps Settings › Agents › Outdated agent ids runs
 //! (`agents.migrateForkSlugs`, `agent_handlers/fork_slugs.rs`): `plan` reads and changes nothing,
-//! `stop` asks every pane running an affected agent to stop (each with its user's 30 s override,
+//! `stop` asks every pane running an affected agent to stop (each with its user's 10 s override,
 //! and the answer says how long to wait), `apply` migrates, `rollback` undoes a run from its
 //! journal (always the latest finished run: an agent names no journal file). The caller is the agent its token names; a request without one is refused, so a change
 //! is never attributed to the operator. Every step but `plan` is recorded in the audit log under

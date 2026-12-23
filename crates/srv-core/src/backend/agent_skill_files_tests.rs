@@ -287,7 +287,7 @@ fn a_resume_of_a_host_agent_in_a_folder_a_container_agent_can_write_keeps_its_sk
         crate::backend::mcp_folder_rule::mark(&work_dir);
         assert_eq!(refresh_for_block(&meta_for("a1", dir.path()), &s, &s), 0);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "nothing is written into the folder");
-        let own = crate::backend::host_agent_files::dir_of(&work_dir).unwrap();
+        let own = crate::backend::host_agent_files::dir_of(&work_dir, "a1").unwrap();
         let text = std::fs::read_to_string(crate::backend::host_agent_files::plugin_dir(&own).join("skills/tidy-disk/SKILL.md")).unwrap();
         assert!(text.contains("steps of tidy-disk"), "{text}");
         // A skill unbound since is gone from the plugin the next start.

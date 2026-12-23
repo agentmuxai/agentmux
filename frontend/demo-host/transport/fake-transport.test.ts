@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { answerRpc, answerService, answerTerminalInput, createStore, REPLY_DELAY_MS } from "./answer";
 import { commandOp } from "./classify";
 import { installDemoTransport } from "./fake-transport";
-import { seedRuntime } from "./seed";
+import { DEMO, seedRuntime } from "./seed";
 import { runCommand } from "./shell";
 
 const realFetch = globalThis.fetch;
@@ -591,5 +591,40 @@ describe("splitting a pane", () => {
         const made = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "shortcuts" } }] }, store, "seed");
         const id = (made.body as { data: string }).data;
         expect((store.get(`block:${id}`)?.meta as { view: string }).view).toBe("shortcuts");
+    });
+});
+
+describe("a closed agent", () => {
+    const closeTestsAgent = (store: ReturnType<typeof createStore>) => {
+        const block = DEMO.agentBlock;
+        answerRpc("pane.removeTab", "seed", { block_id: block }, store);
+        answerService({ service: "object", method: "ClosePane", args: [[block]] }, store, "seed");
+        return block;
+    };
+    const meta = (store: ReturnType<typeof createStore>, block: string) => store.get(`block:${block}`)?.meta as Record<string, unknown>;
+    const tab = (store: ReturnType<typeof createStore>) => store.get(`tab:${DEMO.tab}`) as Record<string, any>;
+    const onScreen = (store: ReturnType<typeof createStore>, block: string) => JSON.stringify(store.get(`layout:${tab(store).layoutstate}`)?.rootnode).includes(block);
+
+    it("keeps running, and Open brings its pane back", () => {
+        const store = createStore("seed");
+        const block = closeTestsAgent(store);
+        expect(meta(store, block)["agent:parked"]).toBe(true);
+        expect(onScreen(store, block)).toBe(false);
+
+        const row = seedRuntime(store.story).find((r) => r.block_id === block)!;
+        const opened = answerRpc("agent.open", "seed", { agent_id: row.agent_id, tab_id: DEMO.tab, focus: true }, store);
+        expect(opened.data).toEqual({ block_id: block, tab_id: DEMO.tab });
+        expect(meta(store, block)["agent:parked"]).toBe(false);
+        expect(tab(store).blockids).toContain(block);
+        expect(onScreen(store, block)).toBe(true);
+        expect(opened.events?.length).toBeGreaterThan(0);
+    });
+
+    it("stops on Shutdown", () => {
+        const store = createStore("seed");
+        const block = closeTestsAgent(store);
+        expect(answerRpc("agentshutdownpreview", "seed", { blockid: block }, store).data).toMatchObject({ working: false, claims: 0 });
+        expect(answerRpc("agentshutdown", "seed", { blockid: block }, store).data).toMatchObject({ status: "quit" });
+        expect(seedRuntime(store.story).find((r) => r.block_id === block)?.state).toBe("stopped");
     });
 });

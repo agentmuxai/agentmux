@@ -98,11 +98,73 @@ fn a_result_line_ends_a_turn_with_its_outcome_length_and_measured_cost() {
     assert_eq!((row.kind, row.outcome.as_deref(), row.ms), ("turn", Some("success"), Some(12_345)));
     assert_eq!(row.summary, "turn ended (success) in 12.3 s");
     let cost = row.cost.unwrap();
-    assert_eq!((cost.input, cost.cache_read, cost.output, cost.usd, cost.basis.as_str()), (120, 5000, 300, Some(0.25), "measured"));
+    assert_eq!((cost.input, cost.cache_read, cost.output, cost.usd, cost.basis.as_str()), (120, 5000, 300, None, "measured"));
+    assert_eq!(row.session_usd, Some(0.25), "the session's total, not the turn's cost");
     assert_eq!(cost.cache_write, Some(20), "the cache write stays apart inside `input`");
 
     let failed = parse(&json!({"type": "result", "subtype": "error_max_turns", "is_error": true}).to_string()).remove(0);
     assert_eq!(failed.outcome.as_deref(), Some("error_max_turns"));
+}
+
+/// The dollars of result lines with these session totals, in one pane, or why there are none.
+fn turn_dollars(block: &str, totals: &[Option<f64>]) -> Vec<Result<f64, Option<String>>> {
+    let lines: String = totals
+        .iter()
+        .map(|total| {
+            let mut line = json!({"type": "result", "subtype": "success", "usage": {"input_tokens": 1, "output_tokens": 1}});
+            if let Some(total) = total {
+                line["total_cost_usd"] = json!(total);
+            }
+            format!("{line}\n")
+        })
+        .collect();
+    let rows = rows_of(block, "agent:uid-1:current", lines.as_bytes(), None, 1);
+    let dollars = |r: ActivityRow| {
+        let cost = r.cost.unwrap();
+        assert_eq!(r.turn_usd, cost.usd.is_some() || cost.usd_missing.is_some(), "a row that says anything of dollars is marked");
+        cost.usd.ok_or(cost.usd_missing)
+    };
+    rows.into_iter().map(dollars).collect()
+}
+
+#[test]
+fn a_turn_row_has_the_turns_own_dollars_not_the_sessions_so_far() {
+    turn_cost::process_started("cost-fresh", false);
+    assert_eq!(turn_dollars("cost-fresh", &[Some(0.25), Some(0.75), None, Some(1.0)]), [Ok(0.25), Ok(0.5), Err(None), Ok(0.25)]);
+    // A new process on a new session counts from zero again, also when it reports more than the last one did.
+    turn_cost::process_started("cost-fresh", false);
+    assert_eq!(turn_dollars("cost-fresh", &[Some(3.0)]), [Ok(3.0)]);
+}
+
+#[test]
+fn the_first_turn_after_a_resume_says_why_it_has_no_dollars_and_so_does_one_of_an_unseen_process() {
+    turn_cost::process_started("cost-resumed", true);
+    for pane in ["cost-resumed", "cost-unseen"] {
+        assert_eq!(turn_dollars(pane, &[Some(73.5), Some(74.0)]), [Err(Some("after_resume".to_string())), Ok(0.5)], "{pane}");
+    }
+}
+
+#[test]
+fn a_turn_by_turn_process_is_measured_from_the_total_of_the_session_it_resumes() {
+    let turn = |resumed: Option<&str>, total: f64, session: &str| {
+        turn_cost::turn_started("cost-per-turn", resumed, false);
+        let line = json!({"type": "result", "subtype": "success", "session_id": session, "total_cost_usd": total, "usage": {"input_tokens": 1, "output_tokens": 1}});
+        let rows = rows_of("cost-per-turn", "agent:uid-1:current", format!("{line}\n").as_bytes(), None, 1);
+        rows.into_iter().next().and_then(|r| r.cost).expect("a turn row").usd
+    };
+    assert_eq!(turn(None, 0.25, "a"), Some(0.25));
+    assert_eq!(turn(Some("a"), 0.75, "a"), Some(0.5));
+    assert_eq!(turn(Some("a"), 1.5, "a"), Some(0.75));
+    assert_eq!(turn(Some("b"), 9.0, "b"), None, "another session");
+}
+
+#[test]
+fn a_turn_on_a_model_the_harness_cannot_price_says_so_and_has_no_dollars() {
+    turn_cost::turn_started("cost-routed", None, true);
+    let line = json!({"type": "result", "subtype": "success", "session_id": "a", "total_cost_usd": 5.0, "usage": {"input_tokens": 1, "output_tokens": 1}});
+    let row = rows_of("cost-routed", "agent:uid-1:current", format!("{line}\n").as_bytes(), None, 1).pop().expect("a turn row");
+    let cost = row.cost.expect("its tokens");
+    assert_eq!((cost.usd, cost.usd_missing.as_deref(), row.turn_usd), (None, Some("no_price"), true));
 }
 
 #[test]
@@ -137,7 +199,7 @@ fn rows_carry_the_byte_each_line_landed_at_and_only_a_defined_agents_zone_is_ind
 // ── the day files
 
 fn row(ts: u64) -> ActivityRow {
-    ActivityRow { ts, kind: "tool".into(), agent: "uid-1".into(), block: "b".into(), zone: "z".into(), byte: Some(0), summary: "Bash ls".into(), tool: Some("Bash".into()), outcome: None, ms: None, cost: None, channel: None }
+    ActivityRow { ts, kind: "tool".into(), agent: "uid-1".into(), block: "b".into(), zone: "z".into(), byte: Some(0), summary: "Bash ls".into(), tool: Some("Bash".into()), outcome: None, ms: None, cost: None, turn_usd: false, channel: None }
 }
 
 #[test]

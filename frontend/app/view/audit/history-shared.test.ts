@@ -74,10 +74,10 @@ describe("typedTags", () => {
         expect(typedTags("message", "composer")).toEqual([]);
     });
 
-    it("names a slash or shell command, a Swarm broadcast and a backfilled entry", () => {
+    it("names a slash or shell command, a Fleet broadcast and a backfilled entry", () => {
         expect(typedTags("slash", "composer")).toEqual(["slash command"]);
         expect(typedTags("bang", "composer")).toEqual(["shell command"]);
-        expect(typedTags("message", "swarm")).toEqual(["from Swarm"]);
+        expect(typedTags("message", "swarm")).toEqual(["from Fleet"]);
         expect(typedTags("message", "backfill")).toEqual(["from an earlier conversation"]);
     });
 });

@@ -40,7 +40,7 @@ store.follow
     <div data-stand="JektInstallCard">
     <div data-stand="SettingRow" data-id="devices.publish_presence" data-label="Publish this computer to my devices" data-description="While you are signed in, your devices can list this computer from anywhere. Turn it off to stop; your devices then show it as offline. Dev builds don't publish.">
       <span data-stand="ToggleControl" data-checked="true">
-    <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Swarm, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
+    <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Fleet pane, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
       <span data-stand="ToggleControl" data-checked="true">
     <div data-stand="SettingRow" data-id="devices.statusbar_muxbus_cloud" data-label="Show AgentMux Cloud in the status bar" data-description="The cloud dot next to the host name, and the sign-in block in the host menu. Turn it off if you don't use AgentMux Cloud; LAN is not affected. You can still sign in from Accounts, and a dead cloud sign-in is no longer flagged in the status bar.">
       <span data-stand="ToggleControl" data-checked="true">
@@ -93,7 +93,7 @@ set statusbar:showmuxbuscloud false
     <div data-stand="JektInstallCard">
     <div data-stand="SettingRow" data-id="devices.publish_presence" data-label="Publish this computer to my devices" data-description="While you are signed in, your devices can list this computer from anywhere. Turn it off to stop; your devices then show it as offline. Dev builds don't publish.">
       <span data-stand="ToggleControl" data-checked="false">
-    <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Swarm, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
+    <div data-stand="SettingRow" data-id="devices.share_summaries" data-label="Share what my agents are working on" data-description="Other AgentMux windows on this computer and on your local network show each agent's one-line summary in their Fleet pane, next to its status. Anyone on your network who can reach AgentMux can read them. Turn it off to share status only.">
       <span data-stand="ToggleControl" data-checked="false">
     <div data-stand="SettingRow" data-id="devices.statusbar_muxbus_cloud" data-label="Show AgentMux Cloud in the status bar" data-description="The cloud dot next to the host name, and the sign-in block in the host menu. Turn it off if you don't use AgentMux Cloud; LAN is not affected. You can still sign in from Accounts, and a dead cloud sign-in is no longer flagged in the status bar.">
       <span data-stand="ToggleControl" data-checked="false">

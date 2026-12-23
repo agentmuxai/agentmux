@@ -205,6 +205,7 @@ const REPLACED: &[(&str, &str)] = &[
     ("MemoryRead", "Memory with action \"read\""),
     ("MemoryWrite", "Memory with action \"write\""),
     ("MemoryHistory", "Memory with action \"history\""),
+    ("MemoryHistorySearch", "Memory with action \"history_search\""),
     ("MemoryDiff", "Memory with action \"diff\""),
     ("MemoryRevert", "Memory with action \"revert\" (version_id)"),
     ("GlobalMemoryList", "Memory with action \"list\" and scope \"global\""),

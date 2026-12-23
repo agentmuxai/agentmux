@@ -527,3 +527,14 @@ pub(super) fn fallback(ev: &Evidence<'_>) -> AgentFailure {
         false,
     )
 }
+
+/// No rule named a cause, and the process ended while its turn ran. Outside Unix a kill looks like any other exit.
+pub(super) fn cut_off(ev: &Evidence<'_>) -> AgentFailure {
+    let code = if ev.exit_code == Some(0) { FailureClass::NoOutput } else { FailureClass::UnknownNonZero };
+    ev.failure(
+        code,
+        super::CUT_OFF_TITLE,
+        "It crashed, quit, or was stopped from outside AgentMux; the exit code does not say which.",
+        false,
+    )
+}

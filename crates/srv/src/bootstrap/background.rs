@@ -35,7 +35,7 @@ pub fn spawn_background_subsystems(
     identity_store: &Arc<Store>,
     work_store: &Arc<Store>,
 ) -> BackgroundSubsystems {
-    install_build_slot();
+    install_process_wide(mstore, id_store, identity_store);
 
     // Event infrastructure
     let event_bus = Arc::new(EventBus::new());
@@ -83,6 +83,7 @@ pub fn spawn_background_subsystems(
     crate::server::reactive::replay::attach_store(Arc::clone(mstore));
     crate::backend::jekt_dedup::attach_store(Arc::clone(mstore));
     crate::backend::jekt_outbox::attach_store(Arc::clone(mstore));
+    crate::muxbus::relay_watch::set_delivery_check(crate::server::jekt_receipt_out::delivered_at_relay);
     crate::muxbus::relay_watch::attach_store(Arc::clone(mstore), reactive_handler);
 
     start_cloud_services(mstore, id_store, &event_bus, &broker, &config_watcher);
@@ -106,8 +107,7 @@ pub fn spawn_background_subsystems(
 
     warm_agent_clis(mstore);
 
-    start_session_archiver(mstore, filestore);
-    start_move_archive_sweep(mstore);
+    start_archive_keeping(mstore, filestore);
 
     start_provider_session_sweep(mstore, &config_watcher);
     start_provider_session_report(&config_watcher);
@@ -129,6 +129,13 @@ pub fn spawn_background_subsystems(
     }
 }
 
+
+/// What is installed once for the whole process, before anything that may use it: the build slot, and the stores
+/// that writing a config file outside AgentMux's folders reads (`outside_files.rs`).
+fn install_process_wide(mstore: &Arc<Store>, id_store: &Arc<Store>, identity_store: &Arc<Store>) {
+    install_build_slot();
+    crate::server::outside_files::install(mstore.clone(), id_store.clone(), identity_store.clone());
+}
 
 /// Agents' cargo waits for the host-wide build slot (build_slot.rs).
 fn install_build_slot() {
@@ -172,9 +179,11 @@ fn deploy_shell_integration() {
 /// background: it reads every instance's folder listing. See `shellintegration_prune`.
 fn prune_stale_shell_integration(current_base: std::path::PathBuf) {
     std::thread::spawn(move || {
-        let home = backend::base::get_home_dir().join(".agentmux");
+        let user_home = backend::base::get_home_dir();
+        let home = user_home.join(".agentmux");
         let live = backend::shellintegration_prune::live_instance_data_dirs(&home);
-        let report = backend::shellintegration_prune::prune_stale_integration_dirs(&home.join("shell"), &current_base, &live);
+        let history = user_home.join(".zsh_history");
+        let report = backend::shellintegration_prune::prune_stale_integration_dirs(&home.join("shell"), &current_base, &live, &history);
         if report != backend::shellintegration_prune::PruneReport::default() {
             tracing::info!(
                 removed = report.removed,
@@ -707,6 +716,12 @@ fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>, mstore: &
             }
         }
     }));
+}
+
+/// What is done with archives from the start on: inactive sessions are archived, and finished moves' archives removed.
+fn start_archive_keeping(mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
+    start_session_archiver(mstore, filestore);
+    start_move_archive_sweep(mstore);
 }
 
 /// At a start, removes the archives of moves that no move needs any more (a move brought back, declined or given up, or one that

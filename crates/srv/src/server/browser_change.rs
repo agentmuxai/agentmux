@@ -170,6 +170,7 @@ pub(crate) async fn handle(state: &AppState, a: Asked<'_>) -> Response {
         Ok(()) => {
             note(a.block_id, a.agent, Kind::Fill).detail(DETAIL).how(How::Allowed).record(state);
             let out = json!({
+                "change": true,
                 "entry": saved.id,
                 "site": origin,
                 "profile": a.profile,
@@ -297,7 +298,7 @@ fn keep_for_return(block_id: String, w: Waiting) {
 /// The change form that had left pane `block_id`'s document is there again: the site did not take it, or it can't be
 /// told. The old password is the saved one again, and the person is asked.
 pub(crate) fn form_back(state: &AppState, block_id: &str) {
-    let Some(w) = LEFT.lock().remove(block_id) else { return };
+    let Some(w) = LEFT.lock().remove(block_id).filter(|w| w.at.elapsed() <= TAKE_BACK_FOR) else { return };
     match changes::take_back(&state.identity_store, &w.change, &w.password) {
         Ok(true) => {
             super::vault_handlers::publish(state);
@@ -348,4 +349,12 @@ fn ask(state: &AppState, block_id: &str, w: Waiting) {
 pub(crate) fn forget(block_id: &str) {
     SENT.lock().remove(block_id);
     LEFT.lock().remove(block_id);
+}
+
+/// Puts the change pane `block_id` still holds past its watch, as time would.
+#[cfg(test)]
+pub(crate) fn end_watch(block_id: &str) {
+    if let Some(w) = LEFT.lock().get_mut(block_id) {
+        w.at = Instant::now().checked_sub(TAKE_BACK_FOR + Duration::from_secs(1)).expect("the machine has been up that long");
+    }
 }

@@ -106,3 +106,28 @@ describe("attachment draft across a reload", () => {
         expect(hub.info).not.toHaveBeenCalled();
     });
 });
+
+describe("attachment draft when the pane changes agents", () => {
+    beforeEach(() => {
+        sessionStorage.clear();
+        hub.info.mockReset().mockImplementation(async (_c: unknown, req: { ids: string[] }) => ({ items: req.ids.map(info) }));
+    });
+
+    it("keeps files with their agent when the pane changes again before they are back", async () => {
+        const { AttachmentDraft } = await freshModule();
+        const draft = new AttachmentDraft("b2");
+        await draft.restoreRefs([{ id: "a1", name: "a.png" }]);
+        draft.handOver("agent-a", "agent-b");
+
+        let answer: (v: unknown) => void = () => {};
+        hub.info.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+        draft.handOver("agent-b", "agent-a");
+        draft.handOver("agent-a", "agent-c");
+        answer({ items: [info("a1")] });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(draft.refs()).toEqual([]);
+
+        draft.handOver("agent-c", "agent-a");
+        await vi.waitFor(() => expect(draft.refs()).toEqual([{ id: "a1", name: "a.png" }]));
+    });
+});

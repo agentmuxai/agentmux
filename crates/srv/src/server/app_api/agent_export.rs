@@ -350,7 +350,7 @@ pub(super) async fn quiesce(state: &AppState, actor: &Actor, target: &crate::bac
     if stopped.get("pending").is_some_and(|p| !p.is_null()) {
         return Err(refuse(
             StatusCode::CONFLICT,
-            format!("{} has not stopped yet: its user has 30 seconds to keep it running. Try again once it has stopped; nothing was written.", target.name),
+            format!("{} has not stopped yet: its user has {} seconds to keep it running. Try again once it has stopped; nothing was written.", target.name, crate::sagas::pending_shutdown::OVERRIDE_WINDOW.as_secs()),
         ));
     }
     // The stop returns when the kill is sent. The pane lets go of the agent's lease only once the process is gone, its output

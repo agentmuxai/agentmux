@@ -56,21 +56,28 @@ fn reagent_public_key(key_id: &str) -> Option<[u8; 32]> {
             185, 72, 99, 0, 119, 36, 15, 50, 117, 0, 134, 93, 66, 39, 65, 21, 64, 229, 3, 157,
             238, 188, 79, 40, 74, 42, 99, 108, 28, 101, 243, 205,
         ]),
+        "reagent-v2" => Some([
+            136, 139, 32, 117, 155, 101, 11, 125, 254, 159, 66, 12, 15, 89, 229, 220, 177, 175, 184, 110, 146, 123,
+            110, 234, 141, 33, 9, 195, 143, 211, 119, 193,
+        ]),
         _ => None,
     }
 }
 
-/// The one `key_id` whose matching private key is believed secret today.
+/// The key ids that make a verified sender. To retire one, take it out here and out of `reagent_public_key`.
+const TRUSTED_SIGNING_KEY_IDS: &[&str] = &["reagent-v1", "reagent-v2"];
+
+/// Whether `key_id` is one of the production keys ([`TRUSTED_SIGNING_KEY_IDS`]).
 /// `reagent-v1-dev` is registered in `reagent_public_key` for development
 /// and test builds only (so `verify_reagent_jekt` checks its signatures
 /// there), but its private half is documented above as exposed since it was
 /// generated, so a signature under it proves nothing about the sender.
 /// Receivers record a reagent signature as verified only through
-/// [`verify_trusted_reagent_jekt`], which requires this key; any other key
+/// [`verify_trusted_reagent_jekt`], which requires one of these keys; any other key
 /// yields `reagent_verified = Some(false)` — an active verification failure,
 /// forced sensitive.
 pub fn is_reagent_trusted_signing_key(key_id: &str) -> bool {
-    key_id == "reagent-v1"
+    TRUSTED_SIGNING_KEY_IDS.contains(&key_id)
 }
 
 /// Verify a WAN-tier jekt's claimed `reagent_sig` against the pinned public
@@ -115,7 +122,7 @@ pub fn verify_reagent_jekt(
 }
 
 /// The verification result a receiver records as `reagent_verified`: the
-/// signature checks out AND its key is the trusted production key. A
+/// signature checks out AND its key is a trusted production key. A
 /// signature under any other registered key is not a verified sender.
 pub fn verify_trusted_reagent_jekt(
     key_id: &str,
@@ -342,6 +349,24 @@ mod tests {
             "hello, tampered",
             PROD_FIXTURE_SIG_B64,
         ));
+    }
+
+    // The same material signed under the second built-in key.
+    const V2_FIXTURE_SIG_B64: &str =
+        "UiteSF3gMf8GJkMH02/Ryl1bpeCRCtVE3+/wLsMnydFvUBCmQinNtSQTlN3UQ52N4zFPcwpE0WfQgOBhElA1CQ==";
+
+    #[test]
+    fn a_signature_under_the_second_built_in_key_is_a_trusted_verification() {
+        assert!(is_reagent_trusted_signing_key("reagent-v2"));
+        assert!(verify_trusted_reagent_jekt("reagent-v2", "msg-1", "github-consumer", "agentx", 1_000, "hello", V2_FIXTURE_SIG_B64));
+        assert!(!verify_trusted_reagent_jekt("reagent-v2", "msg-1", "github-consumer", "agentx", 1_000, "goodbye", V2_FIXTURE_SIG_B64));
+    }
+
+    #[test]
+    fn each_built_in_key_verifies_only_its_own_signatures() {
+        for (key_id, other) in [("reagent-v1", V2_FIXTURE_SIG_B64), ("reagent-v2", PROD_FIXTURE_SIG_B64), ("reagent-v2", FIXTURE_SIG_B64)] {
+            assert!(!verify_reagent_jekt(key_id, "msg-1", "github-consumer", "agentx", 1_000, "hello", other), "{key_id}");
+        }
     }
 
     #[test]

@@ -107,6 +107,17 @@ async fn an_agent_being_moved_is_not_moved_again_or_brought_back_meanwhile() {
     let mut resume = request(Some(&worker.slug), "somewhere");
     resume.resume = true;
     assert_eq!(ask(&state, &lead, resume).await.unwrap_err().status, StatusCode::CONFLICT);
+    // Whoever asks where it stands is told how far it is, and why it waits.
+    let stands = |state: AppState| async move {
+        let asked = Json(serde_json::from_value(json!({ "agent": "Moving-worker" })).unwrap());
+        let answer = super::super::agent_handover::handle_agent_move_status(State(state), None, asked).await;
+        serde_json::from_slice::<Value>(&axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap()).unwrap()
+    };
+    assert_eq!(stands(state.clone()).await["moving"]["stage"], "asking");
+    progress::note(&worker.id, 1, 4, Duration::from_secs(100), std::time::Instant::now());
+    let waiting = stands(state.clone()).await;
+    assert_eq!(waiting["moving"]["percent"], 25, "{waiting}");
+    assert!(waiting["note"].as_str().unwrap().contains("so the other computer can keep up"), "{waiting}");
     // And bring_back waits for it.
     let actor = actor_of(&state, Some(&Caller::Agent { uid: lead.id.clone() }), "bring_back").ok().unwrap();
     let req: crate::server::app_api::agent_handover::HandoverRequest = serde_json::from_value(json!({ "agent": worker.slug })).unwrap();
@@ -114,6 +125,7 @@ async fn an_agent_being_moved_is_not_moved_again_or_brought_back_meanwhile() {
     assert_eq!(e.status, StatusCode::CONFLICT, "{}", e.message);
     drop(claim);
     assert!(!move_in_flight(&worker.id), "released when the move ends");
+    assert_eq!(stands(state.clone()).await.get("moving"), None);
 }
 
 #[test]

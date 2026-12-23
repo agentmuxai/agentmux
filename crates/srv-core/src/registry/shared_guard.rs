@@ -381,6 +381,17 @@ fn writers_beside(version: &str) -> Vec<Writer> {
     writers_in(&writers_dir(&root), std::process::id(), version, &alive)
 }
 
+/// The other srvs using the shared folder now, whatever their version: each one's pid, the channel it said (empty when it
+/// said none; `None` when nothing says which it is) and its label. A srv that gave the folder up to another one says
+/// only that.
+pub fn others_running_on() -> Vec<(u32, Option<String>, String)> {
+    if deferred() {
+        let pid = facts().and_then(|f| f.deferred).map_or(0, |d| d.pid);
+        return vec![(pid, None, "another version of AgentMux".to_string())];
+    }
+    writers_beside("").iter().map(|w| (w.pid, Some(w.channel.clone()), w.label())).collect()
+}
+
 fn writers_in(dir: &Path, me: u32, version: &str, alive: &dyn Fn(&Writer) -> bool) -> Vec<Writer> {
     live_others(dir, me, alive).into_iter().filter(|e| e.writer.version != version).map(|e| e.writer).collect()
 }

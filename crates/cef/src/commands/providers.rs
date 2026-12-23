@@ -100,7 +100,7 @@ fn restore_pty_writer(
     owner: u64,
     stdin: CliLoginStdin,
 ) {
-    if !matches!(stdin, CliLoginStdin::Pty(_)) {
+    if !matches!(stdin, CliLoginStdin::Pty(..)) {
         return;
     }
     let mut slot = slot.lock();
@@ -279,7 +279,7 @@ mod login_writer_tests {
         let written = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let dropped = Arc::new(AtomicBool::new(false));
         let w = Probe { written: written.clone(), dropped: dropped.clone() };
-        (CliLoginStdin::Pty(Box::new(w)), written, dropped)
+        (CliLoginStdin::Pty(Box::new(w), Default::default()), written, dropped)
     }
 
     #[tokio::test(flavor = "multi_thread")]
