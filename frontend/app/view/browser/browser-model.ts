@@ -166,7 +166,7 @@ export class BrowserViewModel {
 
 
     private readonly addressSaver = createAddressSaver((url) => {
-        this.ctx.setMeta({ url, ...titleMetaFor(this.meta(), url) }).catch(() => {});
+        return this.ctx.setMeta({ url, ...titleMetaFor(this.meta(), url) });
     });
 
     private _url = createSignal<string>("");
@@ -851,8 +851,7 @@ export class BrowserViewModel {
         // Persist the requested URL to block meta immediately so a quick
         // pane restore before load_end still has something. The nav-state
         // event will overwrite this with the post-redirect final URL.
-        this.addressSaver.wrote(normalized);
-        this.ctx.setMeta({ url: normalized, ...titleMetaFor(this.meta(), normalized) }).catch(() => {});
+        this.addressSaver.saveNow(normalized);
     }
 
     goBack(): void {
