@@ -31,7 +31,10 @@ vi.mock("@/app/store/mps", () => ({
 
 import { onSrvInfo } from "@/app/store/srv-info";
 import { setPlatform } from "@/util/platformutil";
-import { LspClient, NOT_A_FILE_ERROR, NOT_ON_HOST_ERROR, NOT_ON_HOST_NOTICE, SERVER_EXITED_NOTICE } from "./lsp-client";
+import { LspClient, resetOpenDocumentsForTests, NOT_A_FILE_ERROR, NOT_ON_HOST_ERROR, NOT_ON_HOST_NOTICE, SERVER_EXITED_NOTICE } from "./lsp-client";
+
+// Every test's server is "srv-1": what one test left open is not the next one's.
+beforeEach(() => resetOpenDocumentsForTests());
 
 type Sent = { method?: string; id?: number; params?: { textDocument?: { uri?: string } } };
 
@@ -126,6 +129,7 @@ describe("a running language server that may no longer serve a file", () => {
 describe("a file's address as the server is given it", () => {
     const opened = async (path: string) => {
         aServer();
+        resetOpenDocumentsForTests(); // each open here stands alone
         const client = await aReadyClient();
         await client.didOpen(path, "", "typescript");
         await settle();
@@ -247,5 +251,34 @@ describe("diagnostics for a Windows file", () => {
             },
         });
         expect(seen).toHaveLength(1);
+    });
+});
+
+describe("one file open in two panes of one server", () => {
+    beforeEach(() => {
+        start.mockReset();
+        send.mockReset();
+        stop.mockReset();
+        hear = null;
+    });
+
+    const methods = () =>
+        send.mock.calls
+            .map((c) => (c[1] as { message: Sent & { params?: { textDocument?: { version?: number } } } }).message)
+            .filter((m) => m.method?.startsWith("textDocument/"))
+            .map((m) => `${m.method!.slice("textDocument/".length)} ${m.params?.textDocument?.version ?? ""}`.trim());
+
+    it("opens the document once, and closes it only when the last pane leaves it", async () => {
+        aServer();
+        const first = await aReadyClient();
+        const second = await aReadyClient();
+        await first.didOpen("/proj/src/shared.ts", "a", "typescript");
+        await second.didOpen("/proj/src/shared.ts", "a", "typescript");
+        await first.didChange("/proj/src/shared.ts", "ab");
+        await second.dispose();
+        // One open, then changes under one rising version: the server holds one document, not one per pane.
+        expect(methods()).toEqual(["didOpen 1", "didChange 2", "didChange 3"]);
+        await first.didClose("/proj/src/shared.ts");
+        expect(methods().at(-1)).toBe("didClose");
     });
 });
