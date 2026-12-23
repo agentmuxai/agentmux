@@ -20,7 +20,7 @@
 use crate::browser_pane::identity::address_for_log;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cef::*;
 
@@ -108,7 +108,8 @@ pub(crate) fn update_pane_load_watchdog_url(state: &Arc<AppState>, block_id: &st
 /// No-ops if the navigation already finished (disarmed by
 /// `on_loading_state_change_browser_pane`) or a newer navigation re-armed
 /// the same pane (epoch mismatch) — both mean this specific timeout is
-/// stale and must not act.
+/// stale and must not act. A load that waits on a sign-in question, or had one
+/// answered within the timeout, is looked at again later (`load_wait`).
 fn fire_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, epoch: u64) {
     let entry = state.browser_pane_load_watchdog.lock().remove(block_id);
     let Some((armed_at, armed_epoch, browser, target_url)) = entry else { return };
@@ -122,6 +123,18 @@ fn fire_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, epoch: u64) {
             .browser_pane_load_watchdog
             .lock()
             .insert(block_id.to_string(), (armed_at, armed_epoch, browser, target_url));
+        return;
+    }
+    let timeout = Duration::from_millis(PANE_LOAD_WATCHDOG_TIMEOUT_MS as u64);
+    let question = crate::browser_pane::auth::waiting(block_id);
+    if let Some(left) = crate::browser_pane::load_wait::time_left(Instant::now(), armed_at, timeout, question) {
+        state
+            .browser_pane_load_watchdog
+            .lock()
+            .insert(block_id.to_string(), (armed_at, armed_epoch, browser, target_url));
+        let mut task = PaneLoadWatchdogTask::new(state.clone(), block_id.to_string(), epoch);
+        // Rounded up, so the task does not come back a fraction of a millisecond early.
+        post_delayed_task(ThreadId::UI, Some(&mut task), left.as_millis() as i64 + 1);
         return;
     }
     let Some(mut frame) = browser.main_frame() else { return };
