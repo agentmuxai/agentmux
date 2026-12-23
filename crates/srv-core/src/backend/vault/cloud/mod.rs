@@ -3,7 +3,7 @@
 //
 //! A Vault's copy in AgentMux Cloud, as this machine writes and reads it: the encoding that is signed and hashed, the
 //! signed documents, the sealed records, the framing of a sealed part and the calls to the service. Only [`client`] talks
-//! to a network, and nothing here keeps a key: the caller hands in the keys a record is sealed and opened with.
+//! to a network and only [`store`] keeps anything: elsewhere the caller hands in the keys a record is sealed and opened with.
 
 pub mod canon;
 pub mod chain;
@@ -14,6 +14,7 @@ pub mod part;
 pub mod push;
 pub mod record;
 pub mod request;
+pub mod store;
 pub mod wire;
 
 #[cfg(test)]
