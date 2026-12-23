@@ -346,6 +346,12 @@ pub fn sealed_version(store: &Store, row: &VaultRow, which: &str) -> Result<(i64
     found.map(|v| (v.seq, v.sealed)).ok_or_else(|| format!("{} has no {which} value", row.label))
 }
 
+/// Whether `row` still has a value a conflict kept, which the person has not settled. It may be nowhere but here.
+pub(super) fn holds_kept_value(store: &Store, row: &VaultRow) -> Result<bool, String> {
+    let versions = store.vault_versions(&row.id, row.created_at).map_err(|e| e.to_string())?;
+    Ok(versions.iter().any(|v| v.state.starts_with(KEPT_PREFIX) && !v.sealed.is_empty()))
+}
+
 #[cfg(test)]
 #[path = "versions_tests.rs"]
 mod tests;

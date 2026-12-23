@@ -14,6 +14,7 @@ use agentmux_common::jekt_sign::generate_lan_keypair;
 use super::*;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::{VaultActivityRow, VaultInfoRow, VaultRow};
+use crate::backend::storage::vault_versions::VaultVersionRow;
 use crate::backend::user_sync::adapter::AdapterSource;
 use crate::backend::user_sync::hlc::Clock;
 use crate::backend::user_sync::lock::{self, LEASE_MS};
@@ -455,6 +456,51 @@ fn an_entry_with_a_later_record_not_yet_in_the_vault_is_kept() {
     let stopped = stop(&b, &arrival.vault_id, NOW + 4).unwrap();
     assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
     assert_eq!(b.store.vault_get(&mine.id).unwrap().unwrap().label, mine.label, "what b had is what it keeps");
+}
+
+#[test]
+fn stopping_syncing_keeps_an_entry_that_holds_a_value_a_conflict_kept() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    let (id, _) = held(&b, &on_b, "Invoice provider key").unwrap();
+    change_value(&a, "entry-1", "changed on a", NOW + 2);
+    a.pass(NOW + 2);
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    // b changes the value before it takes a's record: the change is in no log, and the take keeps it beside a's.
+    change_value(&b, &id, "changed on b", NOW + 3);
+    let ring = b.step(false, |ctx| ctx.keys.ring(&collection));
+    let taker = crate::backend::vault::sync_take::Taker { machine: &b.id, store: &b.store, ring: &ring, key: &seal::test_key(), profiles: &Known(&[]) };
+    taker.take_arrived(&collection, NOW + 4).unwrap();
+    let kept = |id: &str| -> Vec<String> {
+        let row = b.store.vault_get(id).unwrap().unwrap();
+        b.store.vault_versions(id, row.created_at).unwrap().into_iter().filter(|v| v.state.starts_with(KEPT_PREFIX) && !v.sealed.is_empty()).map(|v| v.state).collect()
+    };
+    assert_eq!(held(&b, &on_b, "Invoice provider key").unwrap().1, "changed on a", "the entry is as a has it");
+    assert_eq!(kept(&id).len(), 1, "and b's own value is only kept here");
+
+    let stopped = stop(&b, &on_b, NOW + 5).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
+    assert_eq!(kept(&id).len(), 1, "neither the entry nor the kept value is gone");
+}
+
+#[test]
+fn a_value_kept_after_an_entry_was_judged_keeps_it_from_being_deleted() {
+    let a = machine(1);
+    a.add_vault(WORK, "Work");
+    a.add_entry("entry-1", "Left as it was", WORK);
+    let key = seal::test_key();
+    let judged = sharing_stop::held_now(&a.store, vec!["entry-1".into()], &key, &Known(&[])).unwrap();
+    // Between the judging and the delete: the entry is as it was, and a conflict has kept a value beside it.
+    let row = a.store.vault_get("entry-1").unwrap().unwrap();
+    let version = VaultVersionRow { seq: 0, entry_id: row.id.clone(), entry_created_at: row.created_at, sealed: row.sealed.clone(), replaced_at: NOW, replaced_by: "b".into(), how: "synced".into(), state: format!("{KEPT_PREFIX}changed on b") };
+    a.store.vault_version_add(&version).unwrap();
+
+    assert_eq!(sharing_stop::delete_judged(&a.store, WORK, &judged, &key, &Known(&[])).unwrap(), (0, 1));
+    assert!(a.store.vault_get("entry-1").unwrap().is_some());
 }
 
 #[test]
