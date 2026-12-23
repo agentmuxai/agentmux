@@ -16,7 +16,7 @@
 //!    the agent's certificate names, when one is on hand, is the install it claims;
 //! 6. the operation exists, and a state-changing one has a caller whose key is vouched for by a
 //!    fresh certificate from an install this machine trusts;
-//! 7. the nonce is new, or the first answer is repeated;
+//! 7. the nonce is new, or the first answer is repeated (an operation that is safe to repeat runs again instead);
 //! 8. the operation runs under a [`RemoteCaller`].
 //!
 //! The broadcast `lan_key` only gets a request here; it never authorizes one.
@@ -43,6 +43,10 @@ const NONCE_TTL_SECS: i64 = 2 * REMOTE_OP_MAX_SKEW_SECS + 60;
 /// Answers kept at most. Past this, with every entry still live, a new request is refused
 /// rather than evict a nonce a captured copy could then pass as.
 const MAX_NONCES: usize = 5_000;
+/// One sender's share of [`MAX_NONCES`], so that one can't leave the others answered `busy`.
+pub(super) const MAX_NONCES_PER_SENDER: usize = 1_000;
+/// Nonces of safe-to-repeat operations remembered at most; past it a repeat is written to the audit again.
+const MAX_REPEATABLE: usize = 50_000;
 
 enum Seen {
     /// The first copy is still running.
@@ -51,11 +55,14 @@ enum Seen {
 }
 
 struct Entry {
+    sender: String,
     until: i64,
     seen: Seen,
 }
 
 static NONCES: LazyLock<Mutex<HashMap<(String, String), Entry>>> = LazyLock::new(Default::default);
+
+static REPEATABLE: LazyLock<Mutex<HashMap<(String, String), i64>>> = LazyLock::new(Default::default);
 
 /// When this srv started, in Unix seconds: forced when the routes are built.
 static STARTED_AT: LazyLock<i64> = LazyLock::new(agentmux_common::time::now_secs);
@@ -70,7 +77,31 @@ enum Reservation {
     Repeat(RemoteOpResult),
 }
 
-fn reserve(key: &(String, String), now: i64) -> Result<Reservation, &'static str> {
+/// Whose share a request takes: the install a certificate named, else the agent.
+fn sender_of(caller: &RemoteCaller) -> String {
+    if caller.instance_id.is_empty() {
+        format!("agent:{}", caller.slug.to_ascii_lowercase())
+    } else {
+        format!("install:{}", caller.instance_id)
+    }
+}
+
+/// Whether this safe-to-repeat request came in already: it runs again, and is not written to the audit twice.
+fn seen_before(key: &(String, String), now: i64) -> bool {
+    let mut seen = REPEATABLE.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.get(key).is_some_and(|until| *until > now) {
+        return true;
+    }
+    if seen.len() >= MAX_REPEATABLE {
+        seen.retain(|_, until| *until > now);
+    }
+    if seen.len() < MAX_REPEATABLE {
+        seen.insert(key.clone(), now + NONCE_TTL_SECS);
+    }
+    false
+}
+
+fn reserve(key: &(String, String), sender: String, now: i64) -> Result<Reservation, &'static str> {
     let mut nonces = NONCES.lock().unwrap_or_else(|e| e.into_inner());
     nonces.retain(|_, e| e.until > now);
     match nonces.get(key) {
@@ -78,10 +109,10 @@ fn reserve(key: &(String, String), now: i64) -> Result<Reservation, &'static str
         Some(Entry { seen: Seen::Running, .. }) => return Err("in_progress"),
         None => {}
     }
-    if nonces.len() >= MAX_NONCES {
+    if nonces.len() >= MAX_NONCES || nonces.values().filter(|e| e.sender == sender).count() >= MAX_NONCES_PER_SENDER {
         return Err("busy");
     }
-    nonces.insert(key.clone(), Entry { until: now + NONCE_TTL_SECS, seen: Seen::Running });
+    nonces.insert(key.clone(), Entry { sender, until: now + NONCE_TTL_SECS, seen: Seen::Running });
     Ok(Reservation::First)
 }
 
@@ -356,10 +387,13 @@ pub(super) async fn receive(
         return refused;
     }
     let nonce_key = (op.requester.slug.to_ascii_lowercase(), op.nonce.clone());
-    match reserve(&nonce_key, now) {
-        Ok(Reservation::First) => {}
-        Ok(Reservation::Repeat(first)) => return first,
-        Err(why) => return intake.refuse(why, proof),
+    let repeated = operation.safe_to_repeat && seen_before(&nonce_key, now);
+    if !operation.safe_to_repeat {
+        match reserve(&nonce_key, sender_of(&caller), now) {
+            Ok(Reservation::First) => {}
+            Ok(Reservation::Repeat(first)) => return first,
+            Err(why) => return intake.refuse(why, proof),
+        }
     }
     let ran: RemoteResult = match tokio::time::timeout(RUN_TIMEOUT, crate::server::lan_watch::during(&format!("operation {}", op.op), (operation.run)(state, &caller, op.params.clone()))).await {
         Ok(ran) => ran,
@@ -367,7 +401,9 @@ pub(super) async fn receive(
     };
     let mut result = answer_of(ran);
     result.audit_id = op.nonce.clone();
-    audit(state, &caller.actor(), &op.op, proof, &result, &op.nonce, &op.reason);
+    if !repeated {
+        audit(state, &caller.actor(), &op.op, proof, &result, &op.nonce, &op.reason);
+    }
     settle(&nonce_key, &result);
     result
 }

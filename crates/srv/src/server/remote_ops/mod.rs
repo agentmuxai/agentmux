@@ -149,25 +149,33 @@ pub(crate) struct Op {
     /// and the receiver both read it from here, the receiver before it verifies anything, so the
     /// unsigned op name only bounds the work.
     pub max_params: usize,
+    /// Running it a second time changes nothing, so no answer is kept for a repeat: it takes no room in the receiver's
+    /// table of answers. A move's chunk is one, stored by its index.
+    pub safe_to_repeat: bool,
 }
 
 impl Op {
     pub(crate) const fn read(run: OpFn) -> Self {
-        Self { run, changes_state: false, needs_approved_install: false, max_params: crate::server::remote_ops::op::MAX_PARAMS_BYTES }
+        Self { run, changes_state: false, needs_approved_install: false, max_params: crate::server::remote_ops::op::MAX_PARAMS_BYTES, safe_to_repeat: false }
     }
 
     /// A read that returns personal data: refused (`needs_certificate`, `install_not_trusted`) to
     /// a peer that is only first-seen, as a write is.
     pub(crate) const fn read_personal(run: OpFn) -> Self {
-        Self { run, changes_state: false, needs_approved_install: true, max_params: crate::server::remote_ops::op::MAX_PARAMS_BYTES }
+        Self { run, changes_state: false, needs_approved_install: true, max_params: crate::server::remote_ops::op::MAX_PARAMS_BYTES, safe_to_repeat: false }
     }
 
     pub(crate) const fn write(run: OpFn) -> Self {
-        Self { run, changes_state: true, needs_approved_install: true, max_params: crate::server::remote_ops::op::MAX_PARAMS_BYTES }
+        Self { run, changes_state: true, needs_approved_install: true, max_params: crate::server::remote_ops::op::MAX_PARAMS_BYTES, safe_to_repeat: false }
     }
 
     pub(crate) const fn with_max_params(mut self, max_params: usize) -> Self {
         self.max_params = max_params;
+        self
+    }
+
+    pub(crate) const fn safe_to_repeat(mut self) -> Self {
+        self.safe_to_repeat = true;
         self
     }
 }
@@ -222,7 +230,7 @@ pub(crate) fn lookup(op: &str) -> Option<Op> {
         // collection named. A push and a membership offer carry a batch, so they take more params than the default.
         "agent.move.preflight" => Op::write(|state, caller, params| Box::pin(move_ops::preflight(state, caller, params))),
         "agent.move.offer" => Op::write(|state, caller, params| Box::pin(move_ops::offer(state, caller, params))),
-        "agent.move.chunk" => Op::write(|state, caller, params| Box::pin(move_ops::chunk(state, caller, params))).with_max_params(move_ops::MAX_CHUNK_PARAMS),
+        "agent.move.chunk" => Op::write(|state, caller, params| Box::pin(move_ops::chunk(state, caller, params))).with_max_params(move_ops::MAX_CHUNK_PARAMS).safe_to_repeat(),
         "agent.moved" => Op::write(|state, caller, params| Box::pin(moved_ops::moved(state, caller, params))),
         "agent.move.commit" => Op::write(|state, caller, params| Box::pin(move_ops::commit(state, caller, params))),
         "agent.move.status" => Op::write(|state, caller, params| Box::pin(move_ops::status(state, caller, params))),
