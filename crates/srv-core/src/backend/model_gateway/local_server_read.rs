@@ -8,10 +8,11 @@
 
 use std::time::Duration;
 
+use futures_util::stream::{self, StreamExt};
 use serde_json::Value;
 
 use super::catalog::Protocol;
-use super::local_server::{self as local, Listed, Read, Server, DEFAULT_CONTEXT, MAX_MODELS};
+use super::local_server::{self as local, Known, Listed, Read, Server, Shown, DEFAULT_CONTEXT, MAX_MODELS};
 use super::request::{CHAT_PATH, RESPONSES_PATH};
 use super::own_endpoint;
 use crate::backend::local_models;
@@ -21,16 +22,8 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// The most of a model list, and of an `/api/show` answer, that is read.
 const LIST_BYTES: usize = 256 * 1024;
 const SHOW_BYTES: usize = 1024 * 1024;
-/// A server's models are read again when they are older than this.
-pub const REFRESH_AFTER: Duration = Duration::from_secs(30);
-
-/// What `/api/show` said of one model: the window it is set to and what it can do, each only when the server said.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Shown {
-    pub context: Option<u64>,
-    pub capabilities: Option<Vec<String>>,
-}
-
+/// How many `/api/show` calls are in flight at once.
+const SHOW_AT_ONCE: usize = 4;
 /// The `capabilities` list of an `/api/show` answer (`completion`, `tools`, `vision`, `thinking`, `embedding`), lower-cased.
 pub fn parse_capabilities(body: &str) -> Option<Vec<String>> {
     let value: Value = serde_json::from_str(body).ok()?;
@@ -46,6 +39,23 @@ pub fn listed_from(id: &str, shown: &Shown, running: Option<u64>) -> Option<List
     }
     let context = running.or(shown.context).and_then(|n| u32::try_from(n).ok()).unwrap_or(DEFAULT_CONTEXT);
     Some(Listed { id: id.to_string(), context, images: has("vision").unwrap_or(false), thinking: has("thinking").unwrap_or(false) })
+}
+
+/// The model ids a `/v1/models` answer lists that may become a route's models ([`local::id_ok`]): no duplicate, no embedding
+/// model, and at most [`MAX_MODELS`], so a long list starts no more calls than that.
+pub fn parse_ids(body: &str) -> Vec<String> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else { return Vec::new() };
+    let Some(list) = value.get("data").and_then(serde_json::Value::as_array) else { return Vec::new() };
+    let mut ids: Vec<String> = Vec::new();
+    for id in list.iter().filter_map(|m| m.get("id").and_then(serde_json::Value::as_str)) {
+        if local::id_ok(id) && !id.to_ascii_lowercase().contains("embed") && !ids.iter().any(|seen| seen == id) {
+            ids.push(id.to_string());
+            if ids.len() == MAX_MODELS {
+                break;
+            }
+        }
+    }
+    ids
 }
 
 async fn get_body(base: &str, path: &str, cap: usize) -> Result<String, String> {
@@ -84,9 +94,10 @@ async fn show(base: &str, model: &str) -> Shown {
     Shown { context: local_models::parse_ollama_context(&body), capabilities: parse_capabilities(&body) }
 }
 
-/// What the server at `server` lists now. `own` are srv's own addresses. Refused before any call when the address may not be
-/// called; the error says why, or that the server did not answer or listed nothing.
-pub async fn read(server: &Server, own: &[String]) -> Result<Read, String> {
+/// What the server at `server` lists now, asking only what `known` does not already say. `own` are srv's own addresses.
+/// Refused before any call when the address may not be called; the error says why, or that the server did not answer or
+/// listed nothing.
+pub async fn read(server: &Server, own: &[String], mut known: Known) -> Result<Read, String> {
     if let Some(why) = local::address_problem(&server.url, own) {
         return Err(format!("AgentMux will not call this server: {why}"));
     }
@@ -94,39 +105,50 @@ pub async fn read(server: &Server, own: &[String]) -> Result<Read, String> {
         return Err(format!("AgentMux will not call this server: {why}"));
     }
     let base = server.url.trim().trim_end_matches('/');
-    let ids = local_models::parse_openai_models(&get_body(base, "/v1/models", LIST_BYTES).await?);
+    let ids = parse_ids(&get_body(base, "/v1/models", LIST_BYTES).await?);
     if ids.is_empty() {
         return Err("the server lists no models".to_string());
     }
-    let (running, shown, protocols) = tokio::join!(get_body(base, "/api/ps", LIST_BYTES), futures_util::future::join_all(ids.iter().map(|id| show(base, id))), answered(base));
-    if protocols.is_empty() {
-        return Err("the server answers none of the model paths an agent's harness speaks".to_string());
-    }
-    let running = running.ok();
+    // What the server says of each model is asked once, a few at a time, and kept while the server keeps answering.
+    let missing: Vec<&String> = ids.iter().filter(|id| !known.shown.contains_key(*id)).collect();
+    let asked: Vec<(String, Shown)> = stream::iter(missing).map(|id| async move { (id.clone(), show(base, id).await) }).buffered(SHOW_AT_ONCE).collect().await;
+    known.shown.extend(asked);
+    known.shown.retain(|id, _| ids.contains(id));
+    // The windows loaded models run at: one call, and none at all for a server that has no such list.
+    let running = if known.ps == Some(false) { None } else { get_body(base, "/api/ps", LIST_BYTES).await.ok() };
+    known.ps.get_or_insert(running.is_some());
+    let protocols = if known.probed {
+        None
+    } else {
+        let found = answered(base).await;
+        if found.is_empty() {
+            return Err("the server answers none of the model paths an agent's harness speaks".to_string());
+        }
+        known.probed = true;
+        Some(found)
+    };
     let listed: Vec<Listed> = ids
         .iter()
-        .zip(&shown)
-        .filter_map(|(id, shown)| listed_from(id, shown, running.as_deref().and_then(|body| local_models::running_context(body, id))))
-        .take(MAX_MODELS)
+        .filter_map(|id| listed_from(id, known.shown.get(id)?, running.as_deref().and_then(|body| local_models::running_context(body, id))))
         .collect();
     if listed.is_empty() {
         return Err("none of the server's models can use tools".to_string());
     }
-    Ok(Read { models: listed, protocols })
+    Ok(Read { models: listed, protocols, known })
 }
 
 /// Reads `server` and keeps the answer.
 pub async fn refresh(server: &Server) {
-    let result = read(server, &own_endpoint::srv_addresses()).await;
+    let result = read(server, &own_endpoint::srv_addresses(), local::known_of(&server.name)).await;
     if let Err(why) = &result {
         tracing::info!(server = %server.name, "model gateway: a local server was not read: {why}");
     }
     local::record(&server.name, result);
 }
 
-/// Reads every server not read within [`REFRESH_AFTER`].
-pub async fn refresh_stale() {
-    for server in local::stale(REFRESH_AFTER) {
+/// Reads every server that is due ([`local::due`]): `in_use` says whether an agent is on a route.
+pub async fn refresh_due(in_use: impl Fn(&str) -> bool) {
+    for server in local::due(in_use) {
         refresh(&server).await;
     }
 }
@@ -161,6 +183,28 @@ mod tests {
         for there in [200, 400, 401, 415, 422, 500] {
             assert!(served_status(there), "{there}");
         }
+    }
+
+    #[test]
+    fn only_an_id_that_is_safe_as_a_route_a_menu_line_and_an_argument_is_taken() {
+        let long_ok = "a".repeat(200);
+        let too_long = "a".repeat(201);
+        let body = serde_json::json!({ "data": [
+            { "id": "qwen3:14b" }, { "id": "org/model@v1+q4" }, { "id": long_ok }, { "id": too_long }, { "id": "has space" },
+            { "id": "tab\there" }, { "id": "nl\nhere" }, { "id": "-rf" }, { "id": "--flag" }, { "id": "bell\u{7}" }, { "id": "" },
+            { "id": "qwen3:14b" }, { "id": "text-embedding-3" }, { "id": 7 }, { "name": "no-id" },
+        ] });
+        let taken = parse_ids(&body.to_string());
+        assert_eq!(taken, vec!["qwen3:14b".to_string(), "org/model@v1+q4".to_string(), "a".repeat(200)]);
+    }
+
+    #[test]
+    fn a_long_list_is_cut_to_the_most_models_before_any_call_is_made_for_them() {
+        let many: Vec<_> = (0..500).map(|i| serde_json::json!({ "id": format!("m{i}") })).collect();
+        let ids = parse_ids(&serde_json::json!({ "data": many }).to_string());
+        assert_eq!(ids.len(), MAX_MODELS);
+        assert_eq!(ids[0], "m0");
+        assert!(parse_ids("not json").is_empty() && parse_ids(r#"{"data":"x"}"#).is_empty());
     }
 
     #[test]

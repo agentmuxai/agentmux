@@ -23,6 +23,7 @@ pub(crate) struct RoutesRequest {
 
 pub(crate) async fn handle_agent_routes(State(state): State<AppState>, Json(req): Json<RoutesRequest>) -> Response {
     let harness = req.harness.as_deref().map(str::trim).filter(|h| !h.is_empty());
+    crate::backend::model_gateway::local_server::picker_touched();
     let mut listing = ask::listing(harness, |route| route_key::present(&state.identity_store, route.key_label));
     // The DeepSeek account the DeepSeek Harness bills is no route, but its balance is what its agents spend from.
     if harness.is_none_or(|h| h == "dsh") {

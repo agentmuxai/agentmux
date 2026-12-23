@@ -287,6 +287,8 @@ fn routes_reach_pane(state: &AppState, block_id: &str, harness: &str) -> bool {
 }
 
 fn panel(state: &AppState, req: &AgentModelPanelReq) -> Result<AgentModelPanel, String> {
+    // The picker is open: the person's own servers are read every half minute for a while.
+    crate::backend::model_gateway::local_server::picker_touched();
     let def = agent_of_block(state, &req.blockid)?;
     let harness = state.id_store.resolve_effective_provider_id(&def);
     // The pane's count is a hint: the larger of the two is the one to go by. The switch counts exactly before it moves.

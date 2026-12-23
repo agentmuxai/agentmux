@@ -13,7 +13,7 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 use super::model_gateway_tests::{agent_on_route, call, SSE};
-use crate::backend::model_gateway::local_server::{self, Listed, Server};
+use crate::backend::model_gateway::local_server::{self, Known, Listed, Server};
 use crate::backend::model_gateway::catalog::{self, Protocol};
 use crate::backend::model_gateway::{launch, local_server_read, token};
 use crate::backend::storage::agents::test_agent_def;
@@ -197,8 +197,8 @@ async fn a_server_is_offered_only_to_the_harnesses_whose_paths_it_answers() {
         .route("/v1/chat/completions", post(complaint));
     let url = serve(app).await;
     let server = Server { name: "lg-proto".to_string(), url };
-    let read = local_server_read::read(&server, &[]).await.unwrap();
-    assert_eq!(read.protocols, vec![Protocol::Messages, Protocol::ChatCompletions], "the path it lacks is not offered");
+    let read = local_server_read::read(&server, &[], Known::default()).await.unwrap();
+    assert_eq!(read.protocols, Some(vec![Protocol::Messages, Protocol::ChatCompletions]), "the path it lacks is not offered");
     assert_eq!(read.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["qwen3:14b"]);
     local_server::set_servers(vec![server]);
     local_server::record("lg-proto", Ok(read));
@@ -213,12 +213,12 @@ async fn a_server_that_answers_no_model_path_or_lists_nothing_is_not_a_route() {
     let _held = SERVERS_IN_USE.lock().await;
     let only_models = axum::Router::new().route("/v1/models", get(|| async { axum::Json(json!({ "data": [{ "id": "m" }] })) }));
     let url = serve(only_models).await;
-    let err = local_server_read::read(&Server { name: "lg-none".to_string(), url }, &[]).await.unwrap_err();
+    let err = local_server_read::read(&Server { name: "lg-none".to_string(), url }, &[], Known::default()).await.unwrap_err();
     assert!(err.contains("none of the model paths"), "{err}");
     let empty = axum::Router::new().route("/v1/models", get(|| async { axum::Json(json!({ "data": [] })) }));
     let url = serve(empty).await;
-    let err = local_server_read::read(&Server { name: "lg-empty".to_string(), url }, &[]).await.unwrap_err();
+    let err = local_server_read::read(&Server { name: "lg-empty".to_string(), url }, &[], Known::default()).await.unwrap_err();
     assert!(err.contains("lists no models"), "{err}");
-    let err = local_server_read::read(&Server { name: "lg-bad".to_string(), url: "http://169.254.169.254".to_string() }, &[]).await.unwrap_err();
+    let err = local_server_read::read(&Server { name: "lg-bad".to_string(), url: "http://169.254.169.254".to_string() }, &[], Known::default()).await.unwrap_err();
     assert!(err.contains("will not call"), "{err}");
 }

@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -39,7 +40,7 @@ pub struct Server {
 }
 
 /// A model as the server lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Listed {
     pub id: String,
     pub context: u32,
@@ -47,11 +48,36 @@ pub struct Listed {
     pub thinking: bool,
 }
 
-/// What one read of a server found: its models, and the protocols it answers.
+/// What `/api/show` said of one model: the window it is set to and what it can do, each only when the server said.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Shown {
+    pub context: Option<u64>,
+    pub capabilities: Option<Vec<String>>,
+}
+
+/// What reading a server has already learned, so it is not asked again at every read: the answer of `/api/show` for each
+/// model (a server that is not Ollama has none, and is not asked again), whether `/api/ps` exists, and whether the protocols
+/// were probed. It starts again when the server's address changes and when the server comes back after not answering.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Known {
+    pub probed: bool,
+    pub ps: Option<bool>,
+    pub shown: HashMap<String, Shown>,
+}
+
+/// What one read of a server found: its models, the protocols it answers when they were probed in this read, and what is now
+/// known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Read {
     pub models: Vec<Listed>,
-    pub protocols: Vec<Protocol>,
+    pub protocols: Option<Vec<Protocol>>,
+    pub known: Known,
+}
+
+/// Whether a model id the server lists may become a route's model, a menu line and a command argument: up to 200 characters,
+/// no space or control character, and not starting with `-`.
+pub fn id_ok(id: &str) -> bool {
+    !id.is_empty() && id.chars().count() <= 200 && !id.starts_with('-') && id.chars().all(|c| !c.is_whitespace() && !c.is_control())
 }
 
 /// Every protocol: what a server is taken to answer until it is probed.
@@ -80,8 +106,23 @@ struct Live {
     listed: Vec<Listed>,
     protocols: &'static [Protocol],
     models: &'static [Model],
+    known: Known,
     reachable: bool,
     read_at: Option<Instant>,
+}
+
+/// What was leaked, kept so that the same value is never leaked twice: a model loading changes its window, and a list that
+/// comes back to values seen before reuses what it had. Bounded by the distinct values a server has shown.
+#[derive(Default)]
+struct Interned {
+    strs: HashMap<String, &'static str>,
+    lists: HashMap<Vec<Listed>, &'static [Model]>,
+    routes: HashMap<(String, String, usize, usize, usize, usize), &'static Route>,
+}
+
+fn interned() -> &'static Mutex<Interned> {
+    static INTERNED: OnceLock<Mutex<Interned>> = OnceLock::new();
+    INTERNED.get_or_init(Default::default)
 }
 
 #[derive(Default)]
@@ -97,7 +138,7 @@ fn registry() -> &'static Mutex<Registry> {
 }
 
 fn leak(s: String) -> &'static str {
-    Box::leak(s.into_boxed_str())
+    *interned().lock().unwrap().strs.entry(s.clone()).or_insert_with(|| Box::leak(s.into_boxed_str()))
 }
 
 /// Whether `route` is one of the person's local servers.
@@ -131,6 +172,12 @@ pub fn ip_problem(ip: IpAddr, port: Option<u16>, own: &[String]) -> Option<&'sta
     let ip = ip.to_canonical();
     if let Some(why) = own_endpoint::connect_problem(ip) {
         return Some(why);
+    }
+    if let IpAddr::V4(v4) = ip {
+        // 100.64.0.0/10: carrier-grade NAT, which Tailscale uses. Not a private network by RFC 1918; people will try it.
+        if v4.octets()[0] == 100 && (64..128).contains(&v4.octets()[1]) {
+            return Some("its address is in 100.64.0.0/10 (Tailscale), which is not called yet");
+        }
     }
     if !on_private_network(ip) {
         return Some("its address is not on this computer or a private network");
@@ -242,8 +289,23 @@ fn model_of(listed: &Listed) -> Model {
     Model { id, label: id, context: listed.context, tools: true, thinking: listed.thinking, images: listed.images, price_in: 0.0, price_out: 0.0, price_cache_read: 0.0 }
 }
 
+/// The models of a list, leaked once per distinct list.
+fn models_of(listed: &[Listed]) -> &'static [Model] {
+    if let Some(found) = interned().lock().unwrap().lists.get(listed) {
+        return *found;
+    }
+    let made: &'static [Model] = Box::leak(listed.iter().map(model_of).collect::<Vec<_>>().into_boxed_slice());
+    interned().lock().unwrap().lists.insert(listed.to_vec(), made);
+    made
+}
+
+/// The route of a server, leaked once per distinct address, models and protocols.
 fn build(server: &Server, models: &'static [Model], protocols: &'static [Protocol]) -> &'static Route {
-    Box::leak(Box::new(Route {
+    let key = (server.name.clone(), server.url.clone(), models.as_ptr() as usize, models.len(), protocols.as_ptr() as usize, protocols.len());
+    if let Some(found) = interned().lock().unwrap().routes.get(&key) {
+        return *found;
+    }
+    let route: &'static Route = Box::leak(Box::new(Route {
         id: leak(format!("{ID_PREFIX}{}", server.name)),
         label: leak(format!("{} (local server)", server.name)),
         protocols,
@@ -251,7 +313,9 @@ fn build(server: &Server, models: &'static [Model], protocols: &'static [Protoco
         key_label: "",
         models,
         default_model: models.first().map_or("", |m| m.id),
-    }))
+    }));
+    interned().lock().unwrap().routes.insert(key, route);
+    route
 }
 
 /// Makes `servers` the ones there are. A server whose address changed starts again with no models until it is read; one
@@ -290,28 +354,32 @@ pub fn settings_changed(settings: &HashMap<String, Value>) {
     set_servers(servers);
 }
 
-/// Keeps what a read of `name`'s server found, taking it to answer every protocol. A read that failed leaves the models it
-/// had, and says the server is not reachable.
+/// Keeps what a read of `name`'s server found, taking it to answer every protocol and to have taught nothing. A read that
+/// failed leaves the models it had, and says the server is not reachable.
 pub fn record_read(name: &str, read: Result<Vec<Listed>, String>) {
-    record(name, read.map(|models| Read { models, protocols: ALL_PROTOCOLS.to_vec() }));
+    record(name, read.map(|models| Read { models, protocols: Some(ALL_PROTOCOLS.to_vec()), known: Known::default() }));
 }
 
-/// Keeps what a read of `name`'s server found: its models and the protocols it answers, so the route is offered only to
-/// harnesses that speak one of them. A read that failed leaves what it had, and says the server is not reachable.
+/// Keeps what a read of `name`'s server found: its models, the protocols when this read probed them (so the route is offered
+/// only to harnesses that speak one of them), and what it learned. A read that failed leaves what it had, says the server is
+/// not reachable and forgets what was learned, so the server is probed again when it comes back.
 pub fn record(name: &str, read: Result<Read, String>) {
     let mut reg = registry().lock().unwrap();
     let Some(server) = reg.servers.iter().find(|s| s.name == name).cloned() else { return };
     let now = Some(Instant::now());
-    let live = reg.live.entry(name.to_string()).or_insert(Live { listed: Vec::new(), protocols: protocol_list(&ALL_PROTOCOLS), models: NO_MODELS, reachable: false, read_at: None });
+    let live = reg.live.entry(name.to_string()).or_insert(Live { listed: Vec::new(), protocols: protocol_list(&ALL_PROTOCOLS), models: NO_MODELS, known: Known::default(), reachable: false, read_at: None });
     live.read_at = now;
     match read {
-        Err(_) => live.reachable = false,
+        Err(_) => {
+            live.reachable = false;
+            live.known = Known::default();
+        }
         Ok(read) => {
             live.reachable = true;
-            let protocols = protocol_list(&read.protocols);
+            live.known = read.known;
+            let protocols = read.protocols.map_or(live.protocols, |found| protocol_list(&found));
             if live.listed != read.models || live.protocols != protocols {
-                let models: Vec<Model> = read.models.iter().map(model_of).collect();
-                live.models = Box::leak(models.into_boxed_slice());
+                live.models = models_of(&read.models);
                 live.listed = read.models;
                 live.protocols = protocols;
                 let route = build(&server, live.models, live.protocols);
@@ -320,6 +388,32 @@ pub fn record(name: &str, read: Result<Read, String>) {
         }
     }
 }
+
+/// What reading `name`'s server has learned so far.
+pub fn known_of(name: &str) -> Known {
+    registry().lock().unwrap().live.get(name).map(|l| l.known.clone()).unwrap_or_default()
+}
+
+/// The model picker or `Agents routes` was asked for just now: the servers are read every half minute for a while.
+static PICKER_AT: AtomicU64 = AtomicU64::new(0);
+
+/// How long after the picker was opened the servers keep being read every half minute.
+const PICKER_FOR_MS: u64 = 120_000;
+
+/// Notes that the picker (or `Agents routes`) was asked for.
+pub fn picker_touched() {
+    PICKER_AT.store(agentmux_common::time::now_ms().max(1) as u64, Ordering::Relaxed);
+}
+
+fn picker_open() -> bool {
+    let at = PICKER_AT.load(Ordering::Relaxed);
+    at != 0 && (agentmux_common::time::now_ms().max(0) as u64).saturating_sub(at) < PICKER_FOR_MS
+}
+
+/// How long a server's list is kept before it is read again: half a minute while an agent is on its route or the picker is
+/// open, otherwise five minutes.
+pub const BUSY_AFTER: Duration = Duration::from_secs(30);
+pub const IDLE_AFTER: Duration = Duration::from_secs(300);
 
 /// The local route with this id.
 pub fn route(id: &str) -> Option<&'static Route> {
@@ -345,11 +439,17 @@ pub fn reachable(id: &str) -> Option<bool> {
     registry().lock().unwrap().live.get(name).map(|l| l.reachable)
 }
 
-/// The servers not read within `max_age` (or never).
-pub fn stale(max_age: Duration) -> Vec<Server> {
+/// The servers due to be read: never read, or read longer ago than [`BUSY_AFTER`] when `in_use` says an agent is on the route
+/// (or the picker is open), longer than [`IDLE_AFTER`] otherwise.
+pub fn due(in_use: impl Fn(&str) -> bool) -> Vec<Server> {
     let reg = registry().lock().unwrap();
-    let fresh = |name: &str| reg.live.get(name).and_then(|l| l.read_at).is_some_and(|at| at.elapsed() < max_age);
-    reg.servers.iter().filter(|s| !fresh(&s.name)).cloned().collect()
+    let picker = picker_open();
+    let read_ago = |name: &str| reg.live.get(name).and_then(|l| l.read_at).map(|at| at.elapsed());
+    reg.servers
+        .iter()
+        .filter(|s| read_ago(&s.name).is_none_or(|ago| ago >= if picker || in_use(&format!("{ID_PREFIX}{}", s.name)) { BUSY_AFTER } else { IDLE_AFTER }))
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]

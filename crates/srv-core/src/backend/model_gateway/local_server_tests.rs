@@ -39,7 +39,7 @@ fn an_address_that_is_not_on_this_computer_or_a_private_network_is_refused() {
     for url in &fine {
         assert_eq!(address_problem(url, &own), None, "{url}");
     }
-    let public = ["http://8.8.8.8:11434", "https://1.1.1.1", "http://[2001:db8::1]:80", "http://100.64.0.1:11434"];
+    let public = ["http://8.8.8.8:11434", "https://1.1.1.1", "http://[2001:db8::1]:80"];
     for url in public {
         assert_eq!(address_problem(url, &own), Some("its address is not on this computer or a private network"), "{url}");
     }
@@ -176,13 +176,77 @@ fn a_changed_address_starts_again_and_a_removed_server_is_forgotten() {
 }
 
 #[test]
-fn a_server_not_read_lately_is_due_and_one_just_read_is_not() {
+fn a_server_never_read_is_due_and_one_just_read_is_not_until_it_is_old() {
     let _held = REGISTRY_TEST.lock().unwrap_or_else(|e| e.into_inner());
     set_servers(vec![server("lt-a", "http://127.0.0.1:11434"), server("lt-b", "http://127.0.0.1:1234")]);
     record_read("lt-a", Ok(vec![listed("m")]));
-    let due: Vec<String> = stale(Duration::from_secs(30)).into_iter().map(|s| s.name).collect();
-    assert_eq!(due, ["lt-b"]);
+    let names = |busy: bool| due(move |_| busy).into_iter().map(|s| s.name).collect::<Vec<_>>();
+    assert_eq!(names(false), ["lt-b"]);
+    assert_eq!(names(true), ["lt-b"], "a server read a moment ago is not read again, in use or not");
+    picker_touched();
+    assert_eq!(names(false), ["lt-b"]);
+    assert!(IDLE_AFTER > BUSY_AFTER);
     set_servers(Vec::new());
+}
+
+#[test]
+fn what_a_server_listed_is_taken_only_when_it_is_safe_to_show_and_to_pass_on() {
+    let ok = ["qwen3:14b", "org/model@v1+q4", "llama3.2:1b-instruct-q4_K_M"];
+    for id in ok {
+        assert!(id_ok(id), "{id}");
+    }
+    let bad = ["", "-x", "--flag", "a b", "a\tb", "a\nb", "a\u{7}b", "a\u{200b}\u{0}"];
+    for id in bad {
+        assert!(!id_ok(id), "{id:?}");
+    }
+    assert!(id_ok(&"a".repeat(200)) && !id_ok(&"a".repeat(201)));
+    assert!(!id_ok(&"é".repeat(201)) && id_ok(&"é".repeat(200)), "the length is in characters");
+}
+
+#[test]
+fn a_list_that_comes_back_to_values_seen_before_reuses_what_was_leaked() {
+    let _held = REGISTRY_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    set_servers(vec![server("lt-flip", "http://127.0.0.1:11434")]);
+    let at = |context: u32| vec![Listed { id: "flipper".into(), context, images: false, thinking: false }];
+    record_read("lt-flip", Ok(at(4096)));
+    let first = catalog::route("local-lt-flip").unwrap();
+    record_read("lt-flip", Ok(at(32_768)));
+    let second = catalog::route("local-lt-flip").unwrap();
+    assert!(!std::ptr::eq(first, second));
+    for _ in 0..5 {
+        record_read("lt-flip", Ok(at(4096)));
+        assert!(std::ptr::eq(first, catalog::route("local-lt-flip").unwrap()), "a model loading and unloading does not leak a route each time");
+        record_read("lt-flip", Ok(at(32_768)));
+        assert!(std::ptr::eq(second, catalog::route("local-lt-flip").unwrap()));
+    }
+    assert!(std::ptr::eq(first.models.as_ptr(), models_of(&at(4096)).as_ptr()), "the same list is the same models");
+    set_servers(Vec::new());
+}
+
+#[test]
+fn what_a_read_learned_is_kept_and_forgotten_when_the_server_stops_answering() {
+    let _held = REGISTRY_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    set_servers(vec![server("lt-known", "http://127.0.0.1:11434")]);
+    let learned = Known { probed: true, ps: Some(false), shown: HashMap::from([("m".to_string(), Shown::default())]) };
+    record("lt-known", Ok(Read { models: vec![listed("m")], protocols: Some(vec![Protocol::Messages]), known: learned.clone() }));
+    assert_eq!(known_of("lt-known"), learned);
+    // A later read that probed nothing keeps the protocols found.
+    record("lt-known", Ok(Read { models: vec![listed("m")], protocols: None, known: learned.clone() }));
+    assert_eq!(catalog::route("local-lt-known").unwrap().protocols, &[Protocol::Messages]);
+    record("lt-known", Err("the server did not answer".to_string()));
+    assert_eq!(known_of("lt-known"), Known::default(), "it is probed again when it comes back");
+    set_servers(Vec::new());
+}
+
+#[test]
+fn a_tailscale_address_is_refused_and_the_refusal_says_so() {
+    let own: Vec<String> = Vec::new();
+    for ip in ["100.64.0.1", "100.100.1.2", "100.127.255.254"] {
+        let why = address_problem(&format!("http://{ip}:11434"), &own).expect(ip);
+        assert!(why.contains("Tailscale"), "{ip}: {why}");
+    }
+    assert!(address_problem("http://100.63.0.1:11434", &own).is_some_and(|why| !why.contains("Tailscale")));
+    assert!(address_problem("http://100.128.0.1:11434", &own).is_some_and(|why| !why.contains("Tailscale")));
 }
 
 #[test]
@@ -224,14 +288,14 @@ fn an_agent_may_be_started_on_a_server_of_the_persons_with_no_key_and_is_told_no
 fn a_route_is_offered_to_the_harnesses_that_speak_a_protocol_the_server_answers() {
     let _held = REGISTRY_TEST.lock().unwrap_or_else(|e| e.into_inner());
     set_servers(vec![server("lt-proto", "http://127.0.0.1:11434")]);
-    record("lt-proto", Ok(Read { models: vec![listed("m")], protocols: vec![Protocol::ChatCompletions] }));
+    record("lt-proto", Ok(Read { models: vec![listed("m")], protocols: Some(vec![Protocol::ChatCompletions]), known: Known::default() }));
     let route = catalog::route("local-lt-proto").unwrap();
     assert_eq!(route.protocols, &[Protocol::ChatCompletions]);
     assert!(catalog::validate("hermes", "local-lt-proto", "").is_ok());
     for harness in ["claude", "codex", "grok", "opencode", "pi"] {
         assert!(catalog::validate(harness, "local-lt-proto", "").is_err(), "{harness}");
     }
-    record("lt-proto", Ok(Read { models: vec![listed("m")], protocols: ALL_PROTOCOLS.to_vec() }));
+    record("lt-proto", Ok(Read { models: vec![listed("m")], protocols: Some(ALL_PROTOCOLS.to_vec()), known: Known::default() }));
     assert!(catalog::validate("claude", "local-lt-proto", "").is_ok(), "a later read that finds more offers more");
     set_servers(Vec::new());
 }
