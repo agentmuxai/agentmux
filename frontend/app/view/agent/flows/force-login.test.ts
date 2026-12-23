@@ -61,6 +61,7 @@ describe("forceProviderLogin", () => {
             authEnv: { CLAUDE_CONFIG_DIR: "C:/auth" },
             setAuthUrl,
             log,
+            loginId: "login-1",
         });
 
         expect(hub.runCliLogin).toHaveBeenCalledWith(
@@ -72,6 +73,7 @@ describe("forceProviderLogin", () => {
             // baseline-check the RIGHT credential file for THIS provider
             // (capture_cred_baseline no longer hardcodes CLAUDE_CONFIG_DIR).
             "CLAUDE_CONFIG_DIR",
+            "login-1",
         );
         expect(setAuthUrl).toHaveBeenCalledWith(URL);
         expect(hub.openPane).toHaveBeenCalledWith(URL, undefined);

@@ -7,7 +7,7 @@
 #   scripts/ci-nextest-run.sh              run it (the workflow's step)
 #   scripts/ci-nextest-run.sh --attempt    one attempt, run by the orchestrator below
 #
-# A run takes 13 to 18 minutes on a PR and about 7 in the merge queue. On 2026-11-12 one stalled for 40 minutes on a
+# How long a healthy run takes is measured in ci-pr.yml, beside the limits. On 2026-11-12 one stalled for 40 minutes on a
 # PR that changed no Rust: the log was never uploaded, and the step's own timeout did not end it, because the job's
 # 35-minute limit (counted from the job's start) came before the step's 35 (counted from the step's start, two
 # minutes later), and a runner that has stopped answering cannot acknowledge a cancel, so the service waited out its

@@ -11,6 +11,8 @@ import { buildWebApi } from "@/web-host/web-api";
 import { endpointsFor } from "@/web-host/web-host-module";
 import { DEMO_EXTERNAL_LINK_NOTE, installDemoBanner, showDemoNotice } from "./banner";
 import { installDemoGuards } from "./guards";
+import { installScrollLock } from "./scroll-lock";
+import { registerDemoUnavailableView } from "./unavailable";
 import { installDemoTransport } from "./transport/fake-transport";
 import { startFromQuery } from "./tour";
 
@@ -20,12 +22,22 @@ function spikeMode(): "empty" | "seed" {
     return new URLSearchParams(window.location.search).get("mode") === "empty" ? "empty" : "seed";
 }
 
+/** The demo's question never answers itself (its timeout is set far off), so no countdown is drawn for it. */
+function hideQuestionCountdown(): void {
+    const style = document.createElement("style");
+    style.textContent = ".agent-question-panel-countdown, .swarm-status-countdown { display: none !important; }";
+    document.head.append(style);
+}
+
 export const hostModule: HostModule = {
     early() {
+        registerDemoUnavailableView();
         installDemoBanner();
+        hideQuestionCountdown();
         const mode = spikeMode();
         const log = installDemoTransport(mode);
         installDemoGuards(log);
+        installScrollLock();
         startFromQuery(log, mode, window.location.search);
     },
     firstPaint() {

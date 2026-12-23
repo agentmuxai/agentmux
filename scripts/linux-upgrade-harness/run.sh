@@ -84,7 +84,7 @@ mirror_up() {
     id=$(docker run -d --name "$MIRROR_NAME" --label "$LABEL" --network "$NET" --network-alias "$MIRROR_HOST" \
         -v "$HERE/mirror/mirror.py:/mirror.py:ro" -v "$WWW:/www" -v "$CERTS:/certs:ro" python:3.13-slim python /mirror.py) || return 1
     record containers "$id"
-    for _ in $(seq 1 30); do docker logs "$MIRROR_NAME" 2>&1 | grep -q 'mirror up' && return 0; sleep 1; done
+    for _ in $(seq 1 30); do grep -q 'mirror up' <<< "$(docker logs "$MIRROR_NAME" 2>&1)" && return 0; sleep 1; done
     echo "mirror didn't start" >&2; docker logs "$MIRROR_NAME" >&2; return 1
 }
 mirror_down() {
