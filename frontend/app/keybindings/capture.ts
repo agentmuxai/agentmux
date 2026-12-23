@@ -24,6 +24,9 @@ const NO_NAME = new Set(["Dead", "Unidentified", "Process"]);
  *  punctuation as `matchKey` will read it (`codeOfPress`), anything else by name or, failing that, by physical key. */
 function tokenOf(e: CaptureEvent): string | null {
     if (/^[a-zA-Z]$/.test(e.key)) return e.key.toLowerCase();
+    // Punctuation a layout put on a letter's key is that punctuation.
+    const moved = codeOfPress(e) !== e.code ? tokenForCode(codeOfPress(e)) : null;
+    if (moved) return moved;
     const letter = e.code.match(/^Key([A-Z])$/);
     if (letter) return letter[1].toLowerCase();
     const physical = tokenForCode(codeOfPress(e));

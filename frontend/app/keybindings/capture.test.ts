@@ -114,3 +114,26 @@ describe("punctuation shortcuts on other keyboard layouts", () => {
         expect(captureKey(press("+", "BracketRight", ctrl))).toEqual({ key: "ctrl+=" });
     });
 });
+
+describe("punctuation a layout puts on a letter key or behind Shift", () => {
+    const ctrl = { ctrlKey: true };
+    const runs = (e: CaptureEvent, spec: string) => matchKey(e, parseKey(spec, "other"));
+
+    it("is that punctuation, not the letter of its place", () => {
+        // AZERTY "," is on the US "m" place, Dvorak "," on "w".
+        for (const code of ["KeyM", "KeyW"]) {
+            const comma = press(",", code, ctrl);
+            expect(captureKey(comma)).toEqual({ key: "ctrl+," });
+            expect(runs(comma, "ctrl+,")).toBe(true);
+            expect(runs(comma, "ctrl+m")).toBe(false);
+            expect(runs(comma, "ctrl+w")).toBe(false);
+        }
+    });
+
+    it("includes the '_' Shift makes of '-'", () => {
+        // German: "-" is on the US "/" place.
+        const underscore = press("_", "Slash", { ctrlKey: true, shiftKey: true });
+        expect(runs(underscore, "ctrl+shift+-")).toBe(true);
+        expect(captureKey(underscore)).toEqual({ key: "ctrl+shift+-" });
+    });
+});

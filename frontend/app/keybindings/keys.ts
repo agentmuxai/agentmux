@@ -48,7 +48,7 @@ const PUNCT_CODE: Record<string, string> = {
 };
 
 /** The punctuation whose US place other layouts give to another shortcut, and the key each character names. */
-const TYPED_CODE: Record<string, string> = { "-": "Minus", "=": "Equal", "+": "Equal", "/": "Slash", ",": "Comma" };
+const TYPED_CODE: Record<string, string> = { "-": "Minus", _: "Minus", "=": "Equal", "+": "Equal", "/": "Slash", ",": "Comma" };
 
 /**
  * The key a press stands for: what it types when that is one of `TYPED_CODE`'s characters, wherever the layout put
@@ -134,7 +134,8 @@ export function matchKey(e: KeyEventLike, k: KeySpec): boolean {
         }
         // The typed character isn't a Latin letter (another script, or a
         // modifier changed it): fall back to the physical key.
-        return !/^[a-z]$/.test(typed) && e.code === `Key${k.letter.toUpperCase()}`;
+        // Nor punctuation a layout put on that letter's key: the press is that punctuation's (`codeOfPress`).
+        return !/^[a-z]$/.test(typed) && codeOfPress(e) === `Key${k.letter.toUpperCase()}`;
     }
     return false;
 }
