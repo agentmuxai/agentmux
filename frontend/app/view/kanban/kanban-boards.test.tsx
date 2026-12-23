@@ -107,7 +107,8 @@ describe("the picker and the panel", () => {
 
     it("limits a board to the agents ticked, and All agents clears the list", () => {
         const seen: string[][] = [];
-        const entries = agentEntries(agentChoices(["Zed", "Amy"], ["Amy", "Gone"]), ["Amy"], (a) => seen.push(a));
+        const running = [{ name: "Zed" }, { name: "Amy" }];
+        const entries = agentEntries(agentChoices(running, ["Amy", "Gone"]), ["Amy"], (a) => seen.push(a));
         expect(entries.filter((e) => !e.divider).map((e) => [e.label, e.checked])).toEqual([
             ["All agents", false],
             ["Amy", true],
@@ -118,6 +119,30 @@ describe("the picker and the panel", () => {
         entries.find((e) => e.label === "Zed")!.onSelect?.();
         entries.find((e) => e.label === "Amy")!.onSelect?.();
         expect(seen).toEqual([[], ["Amy", "Zed"], []]);
+    });
+
+    it("stores an agent's uid, shows its name, and reads a name saved earlier as the same agent", () => {
+        const running = [
+            { name: "Opaz", uid: "def-opaz" },
+            { name: "Tess", uid: "def-tess", display: "Tess" },
+        ];
+        const saved = ["opaz", "def-tess", "def-gone"];
+        const choices = agentChoices(running, saved, { "def-gone": "Gil" });
+        expect(choices.map((c) => [c.label, c.value])).toEqual([
+            ["Gil", "def-gone"],
+            ["Opaz", "def-opaz"],
+            ["Tess", "def-tess"],
+        ]);
+        const seen: string[][] = [];
+        const rows = (ticked: string[]) => agentEntries(choices, ticked, (a) => seen.push(a)).filter((e) => e.type === "checkbox");
+        expect(rows(saved).map((e) => e.checked)).toEqual([true, true, true]);
+        // Unticking removes the name saved earlier; ticking again stores the uid.
+        rows(saved)[1].onSelect?.();
+        rows(["def-tess"])[1].onSelect?.();
+        expect(seen).toEqual([
+            ["def-tess", "def-gone"],
+            ["def-tess", "def-opaz"],
+        ]);
     });
 
     it("counts a delete down to zero and names the tier", () => {

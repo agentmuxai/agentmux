@@ -71,8 +71,13 @@ pub(crate) fn asks_first_message(agent: &str) -> String {
     format!("[asks-first:{agent}] This file is in the folder of {agent}, a container agent that can change it. Opening it runs your computer's app on what {agent} wrote, so it asks first.")
 }
 
-/// `fs.open` / `fs.reveal`: a confined pane hands nothing to another program, and a file a container agent can
-/// write is opened only once the person has said yes (`confirmed`). Showing a file in the file manager asks nothing.
+/// The answer of `fs.open` for a file the system would run, until the person has said yes: `[asks-first-run]` and then
+/// the sentence the person reads. A window turns it into the confirm that asks whether to run the file.
+pub(crate) const RUNS_FIRST: &str = "[asks-first-run] Opening this file with your computer's app runs it, so it is not opened without asking.";
+
+/// `fs.open` / `fs.reveal`: a confined pane hands nothing to another program, a file a container agent can write is
+/// opened only once the person has said yes (`confirmed`), and so is a file that opening would run
+/// (`run_confirmed`). Showing a file in the file manager asks nothing.
 pub(super) async fn open_or_reveal_bound(state: &AppState, cmd: FsPathReq, reveal: bool) -> Result<FsEmptyResult, String> {
     if super::files_root::is_confined(state, cmd.block_id.as_deref()) {
         return Err(super::files_root::NO_PROGRAMS.to_string());
@@ -82,6 +87,12 @@ pub(super) async fn open_or_reveal_bound(state: &AppState, cmd: FsPathReq, revea
         let place = blocking(move || fs_ops::container_folders::place(&asked)).await?;
         if let Some(agent) = fs_ops::container_folders::open_asks_first(&place) {
             return Err(asks_first_message(&agent));
+        }
+    }
+    if !reveal && cmd.run_confirmed != Some(true) {
+        let asked = cmd.path.clone();
+        if blocking(move || fs_ops::runs::runs_when_opened(&asked)).await? {
+            return Err(RUNS_FIRST.to_string());
         }
     }
     let path = cmd.path;

@@ -365,10 +365,28 @@ describe("a skill's details", () => {
         );
     });
 
+    /** Delete, then the panel's own confirm. */
+    const deleteConfirmed = () => {
+        fireEvent.click(btn("Delete"));
+        fireEvent.click(btn("Delete skill"));
+    };
+
+    it("asks before deleting, and Cancel deletes nothing and puts focus back", async () => {
+        await openSkill();
+        const asker = btn("Delete");
+        fireEvent.click(asker);
+        expect(screen.getByRole("group", { name: "Delete pdf-extraction?" })).toBeInTheDocument();
+        expect(rpc.SkillCatalogDeleteCommand).not.toHaveBeenCalled();
+        fireEvent.click(btn("Cancel"));
+        expect(screen.queryByRole("group", { name: "Delete pdf-extraction?" })).toBeNull();
+        expect(rpc.SkillCatalogDeleteCommand).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(asker);
+    });
+
     it("deletes the skill and goes back to the list", async () => {
         await openSkill();
         rpc.SkillCatalogListCommand.mockResolvedValue([]);
-        fireEvent.click(btn("Delete"));
+        deleteConfirmed();
         await waitFor(() => expect(rpc.SkillCatalogDeleteCommand).toHaveBeenCalledWith({}, { id: "k1" }));
         expect(await screen.findByText("No skills yet")).toBeInTheDocument();
     });
@@ -376,7 +394,7 @@ describe("a skill's details", () => {
     it("shows a refused delete in the details, once, and stays on the skill", async () => {
         await openSkill();
         rpc.SkillCatalogDeleteCommand.mockRejectedValue(new Error("in use"));
-        fireEvent.click(btn("Delete"));
+        deleteConfirmed();
         expect(await screen.findByText("Delete failed: in use")).toBeInTheDocument();
         expect(screen.getAllByText("Delete failed: in use")).toHaveLength(1);
         expect(screen.getByRole("heading", { name: "pdf-extraction" })).toBeInTheDocument();
@@ -385,7 +403,7 @@ describe("a skill's details", () => {
     it("clears an error when Back is pressed", async () => {
         await openSkill();
         rpc.SkillCatalogDeleteCommand.mockRejectedValue(new Error("in use"));
-        fireEvent.click(btn("Delete"));
+        deleteConfirmed();
         await screen.findByText("Delete failed: in use");
         fireEvent.click(btn("Skills"));
         await screen.findByText("+ New skill");

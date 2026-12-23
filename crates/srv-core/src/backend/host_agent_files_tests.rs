@@ -40,14 +40,14 @@ fn a_host_launch_there_writes_outside_the_folder_and_nothing_into_it() {
     let (data, folder) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let dir = folder.path().to_string_lossy().into_owned();
     with_data_home(data.path(), || {
-        assert_eq!(write(&dir, LAUNCH.iter().copied()), Ok(false), "a folder no container agent has to do with is the caller's to write, as before");
-        assert_eq!(dir_of(&dir), None);
+        assert_eq!(write(&dir, "", LAUNCH.iter().copied()), Ok(false), "a folder no container agent has to do with is the caller's to write, as before");
+        assert_eq!(dir_of(&dir, ""), None);
         assert!(files_under(data.path()).is_empty() && files_under(folder.path()).is_empty());
 
         crate::backend::mcp_folder_rule::mark(&dir);
-        let own = dir_of(&dir).expect("the folder kept for its host agents");
+        let own = dir_of(&dir, "").expect("the folder kept for its host agents");
         assert!(!own.starts_with(folder.path()));
-        assert_eq!(write(&dir, LAUNCH.iter().copied()), Ok(true));
+        assert_eq!(write(&dir, "", LAUNCH.iter().copied()), Ok(true));
         assert!(files_under(folder.path()).is_empty(), "nothing is written into the folder: {:?}", files_under(folder.path()));
         assert_eq!(
             files_under(&own),
@@ -70,17 +70,17 @@ fn a_host_launch_there_writes_outside_the_folder_and_nothing_into_it() {
 
         // The next launch, with no skill left: the earlier ones are gone, not kept beside the new files.
         let fewer = LAUNCH.iter().copied().filter(|(name, _)| !name.starts_with(".claude/skills") && !name.starts_with(".claude/commands"));
-        assert_eq!(write(&dir, fewer), Ok(true));
+        assert_eq!(write(&dir, "", fewer), Ok(true));
         assert!(!plugin_dir(&own).exists(), "{:?}", files_under(&own));
 
         // A refresh writes the instructions again, and only where a launch has put them.
-        assert_eq!(refresh_instructions(&dir, "be kinder"), Ok(true));
+        assert_eq!(refresh_instructions(&dir, "", "be kinder"), Ok(true));
         assert!(std::fs::read_to_string(instructions_path(&own)).unwrap().ends_with("be kinder"));
         std::fs::remove_dir_all(instructions_dir(&own)).unwrap();
-        assert_eq!(refresh_instructions(&dir, "x"), Ok(false));
+        assert_eq!(refresh_instructions(&dir, "", "x"), Ok(false));
 
         // A name that climbs out of its place is refused.
-        assert!(write(&dir, [(".claude/skills/../../../elsewhere.md", "x")].into_iter()).is_err());
+        assert!(write(&dir, "", [(".claude/skills/../../../elsewhere.md", "x")].into_iter()).is_err());
         assert!(files_under(folder.path()).is_empty());
     });
 }
@@ -113,7 +113,7 @@ fn every_state_of_the_folder_the_rule_knows_is_given_its_files_from_outside() {
             ("the folder of an agent moved from a container to the host", moved.path()),
         ] {
             let dir = folder.to_string_lossy().into_owned();
-            let own = dir_of(&dir).unwrap_or_else(|| panic!("{why}: no place outside"));
+            let own = dir_of(&dir, "").unwrap_or_else(|| panic!("{why}: no place outside"));
             assert!(!own.starts_with(folder), "{why}: {own:?}");
             let flags = crate::backend::agent_runtime::with_runtime_flags(&pane("host", "claude", folder), vec!["-p".to_string()]);
             assert!(flags.windows(2).any(|pair| pair[0] == "--setting-sources" && pair[1] == "user"), "{why}: {flags:?}");
@@ -125,7 +125,7 @@ fn every_state_of_the_folder_the_rule_knows_is_given_its_files_from_outside() {
         // Where the folder's place can't be told, the rule holds (`mcp_folder_rule::decided`), so the same follows.
 
         let dir = plain.path().to_string_lossy().into_owned();
-        assert_eq!(dir_of(&dir), None, "a folder no container agent has to do with");
+        assert_eq!(dir_of(&dir, ""), None, "a folder no container agent has to do with");
         assert_eq!(crate::backend::agent_runtime::with_runtime_flags(&pane("host", "claude", plain.path()), vec!["-p".to_string()]).iter().filter(|flag| flag.contains("setting") || flag.contains("strict") || flag.contains("-dir")).count(), 0);
         let mut env = std::collections::HashMap::new();
         apply_for_spawn(&mut env, &pane("host", "claude", plain.path()));

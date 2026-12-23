@@ -695,7 +695,9 @@ fn job_json(state: &AppState, plan_id: &str, job: &dream::Job, consent_model: bo
         "reason": reason,
         "canRun": consent_model && block.is_none(),
         "canApply": dream.as_ref().is_some_and(|d| d.state == dstate::READY),
-        "canRevert": dream.as_ref().is_some_and(|d| dstate::is_applied(&d.state)),
+        "canRevert": dream.as_ref().is_some_and(|d| {
+            dstate::is_applied(&d.state) || super::app_api::dream_exec::stopped_part_way(d, &state.id_store.dream_ops(&d.id).unwrap_or_default())
+        }),
     })
 }
 

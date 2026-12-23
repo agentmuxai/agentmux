@@ -228,6 +228,14 @@ export const ADVANCED_SETTINGS = {
         keywords: ["history", "storage", "disk space", "retention", "conversations", "audit", "how long", "delete history"],
         opens: openHistoryStorage,
     }),
+    sentFiles: settingEntry({
+        id: "advanced.sent_files",
+        labelKey: "settings.advanced.sentFiles.label",
+        descriptionKey: "settings.advanced.sentFiles.description",
+        section: "advanced",
+        groupKey: "settings.advanced.group.history",
+        keywords: ["sent files", "attachments", "disk space", "storage", "clean up", "free space", "images", "documents"],
+    }),
     moveIn: settingEntry({
         id: "advanced.move_in",
         labelKey: "settings.advanced.moveIn.label",

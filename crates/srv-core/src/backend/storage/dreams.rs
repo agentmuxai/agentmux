@@ -128,6 +128,10 @@ pub mod trigger {
     pub const LESSONS: &str = "lessons";
 }
 
+/// The hold reason a dream carries from the moment an apply begins to write its files (`dream_mark_applying`) until that
+/// apply finishes or the dream is reverted: one that stopped part way keeps it, `ready` again.
+pub const APPLYING: &str = "applying";
+
 /// A dream's states (§9; v2 §2.1). `held` carries a `hold_reason`, `failed` and `refused` an `error`.
 ///
 /// v2 adds `checking` (proposed and recorded, the second model reading it, or an autonomous apply running), `refused` (a
@@ -154,7 +158,8 @@ pub mod state {
             RUNNING => matches!(to, READY | HELD | FAILED | CHECKING),
             CHECKING => matches!(to, READY | APPLIED | PARTLY | REFUSED | FAILED),
             HELD => matches!(to, QUEUED),
-            READY => matches!(to, APPLIED | PARTLY | REJECTED),
+            // Reverted from `ready`: an apply that stopped part way, taken back.
+            READY => matches!(to, APPLIED | PARTLY | REJECTED | REVERTED),
             // A person applying a refused operation anyway.
             REFUSED => matches!(to, PARTLY),
             APPLIED | PARTLY => matches!(to, REVERTED),
@@ -421,10 +426,38 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// The pass of `agent_id` that read its memory last: of the dreams in one of `states`, the one that started latest (a pass
+    /// that never started falls back to its end, then its creation). Asked of the record directly, so newer held or failed
+    /// dreams cannot push it out of a page of the newest few.
+    pub fn dream_last_read(&self, memory_kind: &str, agent_id: &str, states: &[&str]) -> Result<Option<Dream>, StoreError> {
+        let marks = (0..states.len()).map(|i| format!("?{}", i + 3)).collect::<Vec<_>>().join(",");
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {DREAM_COLS} FROM db_dreams WHERE memory_kind = ?1 AND agent_id = ?2 AND state IN ({marks})
+             ORDER BY COALESCE(started_at_ms, ended_at_ms, created_at_ms) DESC, id DESC LIMIT 1"
+        ))?;
+        let args = std::iter::once(memory_kind).chain(std::iter::once(agent_id)).chain(states.iter().copied());
+        Ok(stmt.query_row(rusqlite::params_from_iter(args), dream_from).optional()?)
+    }
+
+    /// The applied operations of `agent_id`'s dreams, decided at or after `since_ms`, that took a file away (a remove, or a
+    /// merge that took its sources): the deletions a pass made itself, which are no change to the memory it left.
+    pub fn dream_applied_deletions(&self, memory_kind: &str, agent_id: &str, since_ms: i64) -> Result<Vec<DreamOp>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {OP_COLS} FROM db_dream_ops WHERE op IN (?1, ?2) AND applied_version_id != ''
+               AND dream_id IN (SELECT id FROM db_dreams WHERE memory_kind = ?3 AND agent_id = ?4 AND decided_at_ms >= ?5)
+             ORDER BY dream_id, seq"
+        ))?;
+        let rows = stmt.query_map(params![op::REMOVE, op::MERGE, memory_kind, agent_id, since_ms], op_from)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Move a dream from `from` to `to` in one conditional update, so two callers that both saw it queued cannot both start
     /// it. `Ok(false)` when it was no longer in `from`, or the move is not one `state::can_move` allows. `detail` is the
     /// hold reason for `held`, the error for `failed`, and ignored otherwise. A move out of `running` stamps `ended_at_ms`,
     /// a move into it `started_at_ms`, and a decision (applied, rejected, reverted) `decided_at_ms` and `decided_by`.
+    /// The `APPLYING` mark stays on a dream moved to `ready`; every other move replaces the hold reason.
     pub fn dream_move(
         &self,
         id: &str,
@@ -442,13 +475,14 @@ impl Store {
         let decided = matches!(to, state::APPLIED | state::PARTLY | state::REJECTED | state::REVERTED | state::REFUSED);
         let conn = self.conn.lock().unwrap();
         let n = conn.execute(
-            "UPDATE db_dreams SET state = ?3, hold_reason = ?4, error = ?5,
+            "UPDATE db_dreams SET state = ?3, error = ?5,
+                 hold_reason = CASE WHEN ?3 = 'ready' AND hold_reason = ?9 THEN hold_reason ELSE ?4 END,
                  started_at_ms = CASE WHEN ?3 = 'running' THEN ?8 ELSE started_at_ms END,
                  ended_at_ms = CASE WHEN ?2 IN ('running', 'checking') THEN ?8 ELSE ended_at_ms END,
                  decided_at_ms = CASE WHEN ?6 THEN ?8 ELSE decided_at_ms END,
                  decided_by = CASE WHEN ?6 THEN ?7 ELSE decided_by END
              WHERE id = ?1 AND state = ?2",
-            params![id, from, to, hold, error, decided, by, now_ms],
+            params![id, from, to, hold, error, decided, by, now_ms, APPLYING],
         )?;
         drop(conn);
         if n == 1 {
@@ -574,6 +608,18 @@ impl Store {
             "UPDATE db_dreams SET input_tokens = input_tokens + ?2, output_tokens = output_tokens + ?3,
                  cost_usd = cost_usd + ?4, cost_known = CASE WHEN ?5 AND cost_known = 1 THEN 1 ELSE 0 END WHERE id = ?1",
             params![id, input_tokens, output_tokens, cost.unwrap_or(0.0), cost.is_some()],
+        )?;
+        Ok(n == 1)
+    }
+
+    /// Note, before its first file is written, that an apply of a dream has begun: the automatic one of a `checking` dream,
+    /// or a person's of a `ready` one. A srv that quits or an error part way leaves this on the dream, so it is handed to a
+    /// person rather than failed, and is not rejected with files already changed. `Ok(false)` when the dream is neither.
+    pub fn dream_mark_applying(&self, id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let n = conn.execute(
+            "UPDATE db_dreams SET hold_reason = ?2 WHERE id = ?1 AND state IN (?3, ?4)",
+            params![id, APPLYING, state::CHECKING, state::READY],
         )?;
         Ok(n == 1)
     }

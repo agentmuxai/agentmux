@@ -9,7 +9,7 @@
  * The calls are the window's own (`agent.move-to-computer`, `agent.bring-back`): the person names the agent, srv acts through its leader.
  */
 
-import { createSignal, For, Match, Show, Switch, type JSX } from "solid-js";
+import { createSignal, For, Match, onCleanup, Show, Switch, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -19,6 +19,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { HandoverSummary } from "@/types/rpc/HandoverSummary";
 import { bringBackKind, broughtBackLine, computerChoices, MOVE_TIMEOUT_MS, movedLine, type ComputerChoice } from "./my-agents-move";
+import { watchMove } from "./my-agents-move-watch";
 import "./AgentPrimitiveModal.scss";
 
 const BRING_BACK_TIMEOUT_MS = 2 * 60 * 1000;
@@ -45,6 +46,10 @@ function createMove(props: AgentMovePanelProps) {
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
     const [done, setDone] = createSignal<string | null>(null);
+    // Where a move that is out stands.
+    const [stands, setStands] = createSignal("");
+    let unwatch = (): void => {};
+    onCleanup(() => unwatch());
 
     const choices = (): ComputerChoice[] => computerChoices(lanInstancesAtom(), getHostName());
     const choice = (): ComputerChoice | undefined => choices().find((c) => c.host === chosen());
@@ -67,8 +72,9 @@ function createMove(props: AgentMovePanelProps) {
     const move = (): Promise<void> => {
         const to = choice();
         if (!to) return Promise.resolve();
+        unwatch = watchMove(props.agentId, props.agentName, to.label, setStands);
         return run(async () => {
-            const r = await RpcApi.AgentMoveToComputerCommand(TabRpcClient, { agent: props.agentId, host: to.host }, { timeout: MOVE_TIMEOUT_MS });
+            const r = await RpcApi.AgentMoveToComputerCommand(TabRpcClient, { agent: props.agentId, host: to.host }, { timeout: MOVE_TIMEOUT_MS }).finally(unwatch);
             return movedLine(r.answer, to.label);
         }, t("agentMove.failed", { name: props.agentName }));
     };
@@ -77,7 +83,7 @@ function createMove(props: AgentMovePanelProps) {
             const r = await RpcApi.AgentBringBackCommand(TabRpcClient, { agent: props.agentId, force }, { timeout: BRING_BACK_TIMEOUT_MS });
             return broughtBackLine(r.answer);
         }, t("agentMove.bringBackFailed", { name: props.agentName }));
-    return { chosen, setChosen, choices, choice, busy, error, done, move, bringBack };
+    return { chosen, setChosen, choices, choice, busy, error, done, stands, move, bringBack };
 }
 type Move = ReturnType<typeof createMove>;
 
@@ -172,7 +178,7 @@ export const AgentMovePanel = (props: AgentMovePanelProps): JSX.Element => {
                 </Show>
                 <Show when={m.busy()}>
                     <p class="agent-primitive-modal-global-note" role="status" data-testid="agent-move-busy">
-                        {props.handover ? t("agentMove.bringingBack") : t("agentMove.waiting", { computer: m.choice()?.label ?? "" })}
+                        {props.handover ? t("agentMove.bringingBack") : m.stands()}
                     </p>
                 </Show>
                 <Show when={m.error()}>

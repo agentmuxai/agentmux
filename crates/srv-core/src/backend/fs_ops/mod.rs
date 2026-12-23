@@ -17,6 +17,7 @@ pub mod remote;
 pub mod git;
 pub mod jobs;
 pub mod platform;
+pub mod runs;
 pub mod trash_worker;
 
 use std::collections::HashMap;

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { t } from "@/app/i18n/i18n";
-import { getPlatform } from "@/util/platformutil";
+import { srvPlatform } from "@/app/store/srv-info";
 
 /**
  * Core toolchain catalog — the system tools AgentMux relies on beyond the
@@ -94,11 +94,11 @@ export function rowIconClass(icon: string, brandIcon?: string): string {
 }
 
 /**
- * The current OS as a `Platform`. Single implementation — was previously
+ * The OS srv runs on, where the tools are, as a `Platform`. Single implementation — was previously
  * duplicated as a local `platformKey()` in toolchain-view.tsx.
  */
 export function currentPlatform(): Platform {
-    switch (getPlatform()) {
+    switch (srvPlatform()) {
         case "win32": return "windows";
         case "darwin": return "macos";
         default: return "linux";

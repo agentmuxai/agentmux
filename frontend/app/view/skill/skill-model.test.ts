@@ -9,10 +9,12 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 const skillCatalogListMock = vi.fn().mockResolvedValue([]);
+const skillCatalogDeleteMock = vi.fn().mockResolvedValue({});
 const listAgentDefinitionsMock = vi.fn().mockResolvedValue([]);
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         SkillCatalogListCommand: (...args: unknown[]) => skillCatalogListMock(...args),
+        SkillCatalogDeleteCommand: (...args: unknown[]) => skillCatalogDeleteMock(...args),
         ListAgentDefinitionsCommand: (...args: unknown[]) => listAgentDefinitionsMock(...args),
     },
 }));
@@ -75,5 +77,31 @@ describe("SkillCatalogModel — reactive updates", () => {
         model.dispose();
 
         expect(mpsHub.handlers.has("skills:changed")).toBe(false);
+    });
+});
+
+describe("SkillCatalogModel — deleting", () => {
+    const draft = (id?: string) => ({ id, name: "B", trigger: "", skill_type: "prompt", description: "", content: "unsaved" });
+
+    test("keeps the draft of another skill, and a new one", async () => {
+        const model = new SkillCatalogModel();
+        model.setSelectedId("b");
+        model.setDraft(draft("b"));
+        await model.deleteSkill("a");
+        expect(model.draftAtom()?.content).toBe("unsaved");
+        expect(model.selectedIdAtom()).toBe("b");
+
+        model.setDraft(draft(undefined));
+        await model.deleteSkill("a");
+        expect(model.draftAtom()?.content).toBe("unsaved");
+    });
+
+    test("drops the draft of the skill deleted", async () => {
+        const model = new SkillCatalogModel();
+        model.setSelectedId("b");
+        model.setDraft(draft("b"));
+        await model.deleteSkill("b");
+        expect(model.draftAtom()).toBeNull();
+        expect(model.selectedIdAtom()).toBeNull();
     });
 });

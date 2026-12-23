@@ -38,7 +38,7 @@ vi.mock("@/app/block/pane-tab-visibility", () => ({ usePaneTabVisibility: () => 
 vi.mock("@/app/platform/pane-rect-registry", () => ({
     registerPaneRect: () => {},
     unregisterPaneRect: () => {},
-    onPaneRectAdded: () => () => {},
+    onPaneRectChanged: () => () => {},
 }));
 
 import { notifyPaneReflow } from "@/app/platform/pane-anim";

@@ -156,6 +156,7 @@ pub(crate) fn launch_agent_id(
 pub(crate) fn realign_workspace_mcp_json(
     mstore: &crate::backend::storage::store::Store,
     work_dir: &str,
+    agent: &str,
     agent_mode: &str,
     slug: &str,
 ) {
@@ -166,7 +167,7 @@ pub(crate) fn realign_workspace_mcp_json(
     // A user's project keeps its own `.mcp.json` (#3680): the agent's file is AgentMux's
     // relocated one, and that is the one a spawn may realign. So is the file of a host agent in a
     // folder a container agent can write.
-    if let Some(path) = crate::backend::mcp_config_file::host_relocated_path(&expanded) {
+    if let Some(path) = crate::backend::mcp_config_file::host_relocated_path(&expanded, agent) {
         let Ok(content) = std::fs::read_to_string(&path) else {
             return;
         };
@@ -441,13 +442,13 @@ mod tests {
         let work_dir = dir.path().to_string_lossy().into_owned();
         crate::backend::mcp_config_file::with_data_home(data.path(), || {
             // A user project's config is AgentMux's relocated file (#3680).
-            let file = crate::backend::mcp_config_file::config_path(&work_dir);
+            let file = crate::backend::mcp_config_file::config_path(&work_dir, "");
             crate::backend::mcp_config_file::write_relocated(&file, &mcp("loap-loap-2")).unwrap();
 
-            realign_workspace_mcp_json(&store, &work_dir, "container", "loap-2");
+            realign_workspace_mcp_json(&store, &work_dir, "", "container", "loap-2");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), mcp("loap-loap-2"));
 
-            realign_workspace_mcp_json(&store, &work_dir, "host", "loap-2");
+            realign_workspace_mcp_json(&store, &work_dir, "", "host", "loap-2");
             let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
             assert_eq!(v.pointer(AGENT_ID).and_then(Value::as_str), Some("loap-2"));
             assert!(
@@ -473,19 +474,19 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let work_dir = dir.path().to_string_lossy().into_owned();
         crate::backend::mcp_config_file::with_data_home(data.path(), || {
-            let file = crate::backend::mcp_config_file::config_path(&work_dir);
+            let file = crate::backend::mcp_config_file::config_path(&work_dir, "");
             crate::backend::mcp_config_file::write_relocated(&file, &mcp("loap-loap-2")).unwrap();
 
             let broken = crate::backend::storage::store::Store::open_in_memory().unwrap();
             broken.test_break_name_key_tables().unwrap();
-            realign_workspace_mcp_json(&broken, &work_dir, "host", "loap-2");
+            realign_workspace_mcp_json(&broken, &work_dir, "", "host", "loap-2");
             let text = std::fs::read_to_string(&file).unwrap();
             assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), serde_json::from_str::<Value>(&strip_signing_keys(&mcp("loap-loap-2")).unwrap()).unwrap(), "not half-realigned, but no value is left in it");
             assert!(holds_no_key(&text));
             crate::backend::mcp_config_file::write_relocated(&file, &mcp("loap-loap-2")).unwrap();
 
             let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
-            realign_workspace_mcp_json(&store, &work_dir, "host", "loap-2");
+            realign_workspace_mcp_json(&store, &work_dir, "", "host", "loap-2");
             let (id, channel) = file_id_and_channel(&file);
             assert_eq!(id, "loap-2");
             assert!(channel.is_some() && holds_no_key(&std::fs::read_to_string(&file).unwrap()));
@@ -493,7 +494,7 @@ mod tests {
 
             let (stripped, _) = set_agent_id(&mcp("old"), "loap-3").unwrap();
             crate::backend::mcp_config_file::write_relocated(&file, &stripped).unwrap();
-            realign_workspace_mcp_json(&store, &work_dir, "host", "loap-3");
+            realign_workspace_mcp_json(&store, &work_dir, "", "host", "loap-3");
             assert!(file_id_and_channel(&file).1.is_some(), "a matching id with no channel gets it");
 
             let mut one_value: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
@@ -502,7 +503,7 @@ mod tests {
                 .unwrap()
                 .insert("AGENTMUX_LAN_KEY".into(), Value::String("old-lan".into()));
             crate::backend::mcp_config_file::write_relocated(&file, &one_value.to_string()).unwrap();
-            realign_workspace_mcp_json(&store, &work_dir, "host", "loap-3");
+            realign_workspace_mcp_json(&store, &work_dir, "", "host", "loap-3");
             assert!(holds_no_key(&std::fs::read_to_string(&file).unwrap()), "a matching id with a value an older version wrote loses it");
         });
     }
@@ -521,7 +522,7 @@ mod tests {
         let jekt = base64::engine::general_purpose::STANDARD.encode(jekt);
         let lan = store.agent_lan_key_ensure("loap-2").unwrap().private_key;
         crate::backend::mcp_config_file::with_data_home(data.path(), || {
-            let file = crate::backend::mcp_config_file::config_path(&work_dir);
+            let file = crate::backend::mcp_config_file::config_path(&work_dir, "");
             let old = serde_json::json!({
                 "mcpServers": { "agentmux": { "command": "agentmux-mcp", "env": {
                     "AGENTMUX_AGENT_ID": "loap-2", "AGENTMUX_JEKT_KEY": jekt, "AGENTMUX_LAN_KEY": lan, "AGENTMUX_CHANNEL": "stable"
@@ -530,7 +531,7 @@ mod tests {
             .to_string();
             crate::backend::mcp_config_file::write_relocated(&file, &old).unwrap();
 
-            realign_workspace_mcp_json(&store, &work_dir, "host", "loap-2");
+            realign_workspace_mcp_json(&store, &work_dir, "", "host", "loap-2");
 
             assert!(holds_no_key(&std::fs::read_to_string(&file).unwrap()));
             for root in [data.path(), dir.path()] {
@@ -673,7 +674,7 @@ mod tests {
             let file = dir.join(".mcp.json");
             std::fs::write(&file, mcp("loap-loap-2")).unwrap();
             std::fs::write(dir.join(".claude"), "not a folder").unwrap();
-            realign_workspace_mcp_json(&store, &dir.to_string_lossy(), "host", "loap-2");
+            realign_workspace_mcp_json(&store, &dir.to_string_lossy(), "", "host", "loap-2");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), mcp("loap-loap-2"));
         });
     }
@@ -711,14 +712,14 @@ mod tests {
         crate::backend::mcp_config_file::with_data_home(data.path(), || {
             let store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
             std::fs::write(&file, mcp("loap-loap-2")).unwrap();
-            realign_workspace_mcp_json(&store, &work_dir, "host", "loap-2");
+            realign_workspace_mcp_json(&store, &work_dir, "", "host", "loap-2");
             let settled = std::fs::read_to_string(&file).unwrap();
             assert_eq!(file_id_and_channel(&file).0, "loap-2");
 
             let _held = hold_write_lock(&work_dir);
             let (s, w) = (store.clone(), work_dir.clone());
             assert!(
-                finishes_within(5, move || realign_workspace_mcp_json(&s, &w, "host", "loap-2")),
+                finishes_within(5, move || realign_workspace_mcp_json(&s, &w, "", "host", "loap-2")),
                 "a spawn with nothing to change waited for the folder's lock"
             );
             assert_eq!(std::fs::read_to_string(&file).unwrap(), settled, "nothing was written");
@@ -735,7 +736,7 @@ mod tests {
             std::fs::write(&file, mcp("loap-loap-2")).unwrap();
             let held = hold_write_lock(&work_dir);
             let (s, w) = (store.clone(), work_dir.clone());
-            let spawn = std::thread::spawn(move || realign_workspace_mcp_json(&s, &w, "host", "loap-2"));
+            let spawn = std::thread::spawn(move || realign_workspace_mcp_json(&s, &w, "", "host", "loap-2"));
             std::thread::sleep(std::time::Duration::from_millis(300));
             assert!(!spawn.is_finished(), "a spawn with a rewrite to make waits for the lock");
             // The launch that held the lock wrote the file with another stale id.
@@ -766,7 +767,7 @@ mod tests {
                     let (s, w) = (store.clone(), work_dir.clone());
                     std::thread::spawn(move || {
                         for _ in 0..3 {
-                            realign_workspace_mcp_json(&s, &w, "host", &slug);
+                            realign_workspace_mcp_json(&s, &w, "", "host", &slug);
                         }
                     })
                 })

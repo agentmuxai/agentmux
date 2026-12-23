@@ -150,11 +150,14 @@ pub fn wait_server_end(done: &Receiver<i32>, wait: Duration) -> Option<i32> {
 
 /// The code the service ends with after a stop was carried out: `stop_code` is what the stop returned (0 when the server
 /// left), `ended` what the server's thread reported, if it did. A server that is still there, or whose thread never
-/// reported, is not a clean stop: SCM is told so, and the next start must not find the old one.
-pub fn after_stop(stop_code: i32, ended: Option<i32>) -> i32 {
+/// reported, is not a clean stop: SCM is told so, and the next start must not find the old one. While `starting` (it has not
+/// answered yet) the thread may still be preparing data, with no server to report on: a stop that was carried out is clean then,
+/// or SCM would start the service again a minute later.
+pub fn after_stop(stop_code: i32, ended: Option<i32>, starting: bool) -> i32 {
     match ended {
         Some(code) => code,
         None if stop_code != 0 => stop_code,
+        None if starting => 0,
         None => 1,
     }
 }
@@ -288,11 +291,13 @@ mod imp {
         // Starting: look every half second until the server answers, ends, or the wait SCM was told is up.
         let started = Instant::now();
         let mut ended: Option<i32> = None;
+        let mut answered;
         loop {
             if ended.is_none() {
                 ended = server_end(&done_rx);
             }
-            match while_starting(ended, (host.answering)(), started.elapsed().as_secs()) {
+            answered = (host.answering)();
+            match while_starting(ended, answered, started.elapsed().as_secs()) {
                 Next::Wait => std::thread::sleep(Duration::from_millis(500)),
                 Next::Report(Phase::Running) => {
                     winevent::report(&Event::Started { service: &host.name, version: crate::VERSION });
@@ -324,8 +329,10 @@ mod imp {
                 Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                     winevent::report(&Event::StopRequested { service: &host.name });
                     let _ = handle.set_service_status(status(ServiceState::StopPending, none, ServiceExitCode::Win32(0), Duration::from_secs(STOP_WAIT_SECS)));
+                    // Asked before the stop: a server that was reported running after the wait may still not have answered.
+                    let starting = !answered && !(host.answering)();
                     let stop_code = (host.stop)();
-                    break (after_stop(stop_code, wait_server_end(&done_rx, Duration::from_secs(STOP_REPORT_SECS))), true);
+                    break (after_stop(stop_code, wait_server_end(&done_rx, Duration::from_secs(STOP_REPORT_SECS)), starting), true);
                 }
             }
         };
@@ -414,11 +421,13 @@ mod tests {
 
     #[test]
     fn a_stop_that_left_the_server_behind_is_never_reported_as_clean() {
-        assert_eq!(after_stop(0, Some(0)), 0, "asked, it left, and said 0");
-        assert_eq!(after_stop(3, Some(0)), 0, "gone by itself while the stop was failing: gone is gone");
-        assert_eq!(after_stop(0, Some(2)), 2, "it ended with its own error code");
-        assert_eq!(after_stop(3, None), 3, "the stop could not end it and it never reported");
-        assert_eq!(after_stop(0, None), 1, "the stop said done, the thread never reported: not clean");
+        assert_eq!(after_stop(0, Some(0), false), 0, "asked, it left, and said 0");
+        assert_eq!(after_stop(3, Some(0), false), 0, "gone by itself while the stop was failing: gone is gone");
+        assert_eq!(after_stop(0, Some(2), false), 2, "it ended with its own error code");
+        assert_eq!(after_stop(3, None, false), 3, "the stop could not end it and it never reported");
+        assert_eq!(after_stop(0, None, false), 1, "the stop said done, the thread never reported: not clean");
+        assert_eq!(after_stop(0, None, true), 0, "stopped while still coming up, with no server to report: clean");
+        assert_eq!(after_stop(3, None, true), 3, "a stop that failed is not clean, starting or not");
     }
 
     #[test]

@@ -31,6 +31,7 @@ pub mod signin_link_event;
 pub mod agent_config;
 pub mod startup_fit;
 pub mod git_exclude;
+pub mod agent_outside_files;
 pub mod agent_skill_files;
 pub mod agent_registry_lookup;
 pub mod agent_resolve;

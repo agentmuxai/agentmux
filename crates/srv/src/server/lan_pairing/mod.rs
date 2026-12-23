@@ -142,6 +142,13 @@ pub(crate) async fn me(state: &AppState) -> Result<Me, String> {
     let wan = wan(state).ok_or("this machine has no identity store to pair with")?;
     let instance = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| format!("this machine's install key could not be made: {e}"))?;
     let (person_id, name, account) = local_person(state, &wan).await?;
+    // Every id this machine has had stays "me" to it, so what was made under one outlives a sign-in or a sign-out.
+    let stored = wan.lan_person_get().ok().flatten().map(|(id, _)| id);
+    for id in stored.iter().chain([&person_id]) {
+        if let Err(e) = wan.lan_person_hold(id) {
+            tracing::warn!(error = %e, "lan pairing: this machine's person id could not be kept");
+        }
+    }
     Ok(Me { id: instance.instance_id, seed: instance.private_key, key: instance.public_key, host: state.hostname.clone(), person_id, name, account })
 }
 

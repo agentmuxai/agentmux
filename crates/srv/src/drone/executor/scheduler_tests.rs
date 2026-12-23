@@ -495,6 +495,75 @@ async fn a_limit_that_is_met_is_announced_whether_the_run_ends_or_goes_on() {
     }
 }
 
+#[tokio::test]
+async fn an_inner_loops_second_pass_still_joins_the_branch_beside_it() {
+    // start > head > (draft > check, notes) > merge > gate > done; check goes back to draft once, gate would go back to head.
+    let graph = DroneGraph {
+        nodes: vec![
+            vars("start", "n", ""),
+            vars("head", "h", "1"),
+            vars("draft", "n", "{{var.n}}x"),
+            vars("notes", "m", "1"),
+            node("check", json!({ "kind": "condition", "expr": "{{var.n}} == xx" })),
+            vars("merge", "k", "1"),
+            node("gate", json!({ "kind": "condition", "expr": "1 == 1" })),
+            response("done", "{{var.n}}"),
+        ],
+        edges: vec![
+            edge("e1", "start", "head", None),
+            edge("e2", "head", "draft", None),
+            edge("e3", "head", "notes", None),
+            edge("e4", "draft", "check", None),
+            edge("e5", "check", "draft", Some("false")),
+            edge("e6", "check", "merge", Some("true")),
+            edge("e7", "notes", "merge", None),
+            edge("e8", "merge", "gate", None),
+            edge("e9", "gate", "head", Some("false")),
+            edge("e10", "gate", "done", Some("true")),
+        ],
+    };
+    let out = run(graph).await;
+    assert_eq!(out.result, Ok(json!("xx")));
+    for id in ["draft", "check"] {
+        assert_eq!(out.times(id), 2, "{id}");
+    }
+    for id in ["head", "notes", "merge", "gate", "done"] {
+        assert_eq!(out.times(id), 1, "{id}");
+    }
+}
+
+#[tokio::test]
+async fn an_if_else_inside_a_loop_is_not_counted_as_its_limit() {
+    // poll > branch (parse or note) > gate, which goes round until the thirtieth pass, its limit 40.
+    let done = "x".repeat(30);
+    let graph = DroneGraph {
+        nodes: vec![
+            vars("start", "n", ""),
+            vars("poll", "n", "{{var.n}}x"),
+            node("branch", json!({ "kind": "condition", "expr": "{{var.n}} == x" })),
+            vars("parse", "p", "1"),
+            vars("note", "m", "1"),
+            node("gate", json!({ "kind": "condition", "expr": format!("{{{{var.n}}}} == {done}"), "max_iterations": 40 })),
+            response("done", "{{var.n}}"),
+        ],
+        edges: vec![
+            edge("e1", "start", "poll", None),
+            edge("e2", "poll", "branch", None),
+            edge("e3", "branch", "parse", Some("true")),
+            edge("e4", "branch", "note", Some("false")),
+            edge("e5", "parse", "gate", None),
+            edge("e6", "note", "gate", None),
+            edge("e7", "gate", "poll", Some("false")),
+            edge("e8", "gate", "done", Some("true")),
+        ],
+    };
+    let plan = schedule::analyze(&graph).unwrap();
+    assert_eq!(plan.guards.keys().map(String::as_str).collect::<Vec<_>>(), ["gate"]);
+    let out = run(graph).await;
+    assert_eq!(out.result, Ok(json!(done)));
+    assert_eq!((out.times("poll"), out.times("parse"), out.times("note")), (30, 1, 29));
+}
+
 /// A result line as the CLI writes it (2.1.301, its ids blanked): the cost is `total_cost_usd`.
 const RESULT_LINE: &str = include_str!("../../../../srv-core/src/agents/translator/claude_result_line.json");
 const COST: &str = "\"total_cost_usd\":0.0006554000000000001,";

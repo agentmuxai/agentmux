@@ -4,8 +4,6 @@
 
 import { Search, useSearch } from "@/app/element/search";
 import { atoms, getOverrideConfigAtom, getSettingsKeyAtom, getSettingsPrefixAtom, useBlockAtom, MOS } from "@/store/global";
-import { backendStatusAtom } from "@/store/backendStatus";
-import { resyncsOnConnChange } from "@/store/conn-status-rules";
 import { fireAndForget } from "@/util/util";
 import { computeBgStyleFromMeta } from "@/util/muxutil";
 import { ISearchOptions } from "@xterm/addon-search";
@@ -13,6 +11,7 @@ import clsx from "clsx";
 import { createEffect, createMemo, onCleanup, onMount, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import { resolveTermFontFamily } from "./termfontfamily";
+import { followTermResync } from "./term-resync";
 import { resolveTermScrollback } from "./termscrollback";
 import { TermStickers } from "./termsticker";
 import { TermThemeUpdater } from "./termtheme";
@@ -35,40 +34,15 @@ import type { SignalAtom } from "@/util/util";
 import { usePaneZoomWheel } from "@/app/store/zoom";
 import { useZoomAnchor } from "@/app/store/zoom-anchor";
 import { termZoomAnchor, type ZoomTerminal } from "./term-zoom-anchor";
-import type { ConnStatus } from "@/types/rpc/ConnStatus";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 import { deferWhileSizesHeld } from "@/app/platform/pane-size-hold";
 
-// TermResyncHandler: watches connection status changes and resyncs the terminal controller.
-// Also resyncs when the backend restarts — local terminals have no connStatus change on restart,
-// so without this the existing PTY stays dead after reconnect even though "running" is shown.
-function TermResyncHandler(props: { blockId: string; model: TermViewModel }): JSX.Element {
-    const connStatus = createMemo(() => props.model.connStatus());
-
-    let lastConnStatus: ConnStatus = connStatus();
-    let lastBackendStatus = backendStatusAtom();
-
-    createEffect(() => {
-        const cs = connStatus();
-        const resync = props.model.termRef.current?.hasResized && resyncsOnConnChange(lastConnStatus, cs);
-        lastConnStatus = cs;
-        if (resync) {
-            props.model.termRef.current?.resyncController("resync handler");
-        }
-    });
-
-    // Resync when backend transitions to "running" after a restart.
-    // Catches the case where the sidecar crashed and came back — the PTY is gone
-    // but connStatus for local terminals never changes, so the effect above never fires.
-    createEffect(() => {
-        const bs = backendStatusAtom();
-        if (bs === "running" && lastBackendStatus !== "running") {
-            props.model.termRef.current?.resyncController("backend-restart");
-        }
-        lastBackendStatus = bs;
-    });
-
+function TermResyncHandler(props: { model: TermViewModel }): JSX.Element {
+    followTermResync(
+        () => props.model.connStatus(),
+        () => props.model.termRef.current
+    );
     return null;
 }
 
@@ -366,7 +340,7 @@ function TerminalView(props: { model: TermViewModel }): JSX.Element {
             class={clsx("view-term", "term-mode-" + termMode())}
             style={{ position: "relative" }}
         >
-            <TermResyncHandler blockId={blockId} model={model} />
+            <TermResyncHandler model={model} />
             <TermThemeUpdater blockId={blockId} model={model} termRef={model.termRef} />
             <TermStickers config={stickerConfig()} />
             <div class="term-connectelem" ref={connectElemRef!} />
