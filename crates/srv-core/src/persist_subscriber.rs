@@ -25,12 +25,14 @@ use agentmux_common::ipc::Event;
 use tokio::sync::{broadcast, Mutex};
 
 use crate::backend::obj::{
-    Block, Client, LayoutActionData, LayoutState as PersistedLayoutState, Tab, Window, Workspace,
+    Block, Client, LayoutActionData, LayoutState as PersistedLayoutState, StoreObj, Tab, Window, Workspace,
 };
 use crate::backend::storage::store::Store;
 use crate::backend::wcore;
 use crate::state::State;
 
+#[cfg(test)]
+mod meta_tests;
 pub mod layout_queue;
 pub mod parked;
 mod pins;
@@ -715,6 +717,25 @@ fn apply_layout_tree_replaced(
 }
 
 /// Phase E.5.3 — apply a meta-patch to a workspace's `meta` map.
+/// Read, merge and write one object's meta under one hold of the store's lock, so another writer's key set meanwhile is not
+/// written over (as `wcore::object_meta::update_object_meta` does). A missing object is a no-op: duplicate or stale events fold away.
+fn patch_meta<T: StoreObj>(
+    mstore: &Store,
+    oid: &str,
+    meta_patch: &serde_json::Value,
+    meta_of: fn(&mut T) -> &mut crate::backend::obj::MetaMapType,
+) -> Result<(), Box<dyn std::error::Error>> {
+    mstore.with_tx(|tx| {
+        if let Some(mut obj) = tx.get::<T>(oid)? {
+            if merge_meta_patch(meta_of(&mut obj), meta_patch) {
+                tx.update(&mut obj)?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
 /// Reducer doesn't track meta in `WorkspaceRecord`; this subscriber
 /// is the sole authority that mutates persisted meta. Patch is a
 /// JSON object that merges shallow-key-by-shallow-key on top of the
@@ -724,31 +745,17 @@ fn apply_workspace_meta_updated(
     workspace_id: &str,
     meta_patch: &serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(mut ws) = mstore.get::<Workspace>(workspace_id)? else {
-        return Ok(());
-    };
-    if merge_meta_patch(&mut ws.meta, meta_patch) {
-        mstore.update(&mut ws)?;
-    }
-    Ok(())
+    patch_meta::<Workspace>(mstore, workspace_id, meta_patch, |ws| &mut ws.meta)
 }
 
 /// Phase E.5.x (issue #855) — apply a meta-patch to a window's `meta`
-/// map. Same shape as `apply_workspace_meta_updated`. Silent no-op if
-/// the window doesn't exist in mstore (preserves the idempotency
-/// contract — duplicate or stale events fold to no-op).
+/// map. Same shape as `apply_workspace_meta_updated`.
 fn apply_window_meta_updated(
     mstore: &Store,
     window_id: &str,
     meta_patch: &serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(mut window) = mstore.get::<Window>(window_id)? else {
-        return Ok(());
-    };
-    if merge_meta_patch(&mut window.meta, meta_patch) {
-        mstore.update(&mut window)?;
-    }
-    Ok(())
+    patch_meta::<Window>(mstore, window_id, meta_patch, |window| &mut window.meta)
 }
 
 /// Phase E.5.3 — apply a meta-patch to a tab's `meta` map.
@@ -757,13 +764,7 @@ fn apply_tab_meta_updated(
     tab_id: &str,
     meta_patch: &serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(mut tab) = mstore.get::<Tab>(tab_id)? else {
-        return Ok(());
-    };
-    if merge_meta_patch(&mut tab.meta, meta_patch) {
-        mstore.update(&mut tab)?;
-    }
-    Ok(())
+    patch_meta::<Tab>(mstore, tab_id, meta_patch, |tab| &mut tab.meta)
 }
 
 /// Phase E.5.3 — apply a meta-patch to a block's `meta` map.
@@ -772,13 +773,7 @@ fn apply_block_meta_updated(
     block_id: &str,
     meta_patch: &serde_json::Value,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(mut block) = mstore.get::<Block>(block_id)? else {
-        return Ok(());
-    };
-    if merge_meta_patch(&mut block.meta, meta_patch) {
-        mstore.update(&mut block)?;
-    }
-    Ok(())
+    patch_meta::<Block>(mstore, block_id, meta_patch, |block| &mut block.meta)
 }
 
 /// Phase E.5.5 — apply a `TabMoved` event to SQLite.
