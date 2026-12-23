@@ -118,11 +118,31 @@ function runPicked(cmd: CommandEntry, forceNew: boolean): void {
 }
 
 /**
+ * The row the highlight is on. It stays on its command when the rows change under it (an agent starts, a task is
+ * filed), so Enter never runs a neighbour; a command that left the list leaves the highlight on its row. A new pick
+ * (`{ row }`) starts from that row.
+ */
+function followSelection(picked: () => { row: number }, cmds: () => CommandEntry[]): () => number {
+    let from: { row: number } | undefined;
+    let held: string | undefined;
+    return createMemo((at: number) => {
+        const pick = picked();
+        const list = cmds();
+        const same = pick === from;
+        from = pick;
+        let row = same && held !== undefined ? list.findIndex((c) => c.id === held) : -1;
+        if (row < 0) row = Math.min(same ? at : pick.row, Math.max(list.length - 1, 0));
+        held = list[row]?.id;
+        return row;
+    }, 0);
+}
+
+/**
  * What the palette lists for `query`, and which row is selected (held to the list when it shrinks). `live` is whether
  * the palette is on screen: a kept palette, hidden, keeps the list it has and builds it again when it is shown, so the
  * agents and commands that change meanwhile cost it nothing.
  */
-function usePaletteResults(query: () => string, selectedIdx: () => number, live: () => boolean) {
+function usePaletteResults(query: () => string, picked: () => { row: number }, live: () => boolean) {
     // The agents AgentMux knows, listed after the commands and found by name, seat or state.
     const agents = usePaletteAgents();
     // The Kanban's tasks and the Files pane folder's files, on the same held-snapshot pattern as the agents.
@@ -180,7 +200,7 @@ function usePaletteResults(query: () => string, selectedIdx: () => number, live:
         return { cmds, recent: local.recent };
     });
     const filtered = () => arranged().cmds;
-    const clampedIdx = createMemo(() => Math.min(selectedIdx(), Math.max(filtered().length - 1, 0)));
+    const clampedIdx = followSelection(picked, filtered);
     const rows = createMemo(() => paletteRows(filtered(), query().trim() !== "", arranged().recent));
     // A group's name has room at the right of its first row, and the shortcuts line up beside it.
     const hasGroups = createMemo(() => rows().some((r) => r.group !== undefined));
@@ -341,11 +361,13 @@ function startClean(
 
 const CommandPaletteModal = (props: CommandPaletteProps): JSX.Element => {
     const [query, setQuery] = createSignal("");
-    const [selectedIdx, setSelectedIdx] = createSignal(0);
+    // A new object at every pick, so picking row 0 again (each typed character) starts over from row 0.
+    const [picked, setPicked] = createSignal({ row: 0 });
+    const setSelectedIdx = (row: number) => void setPicked({ row });
     let inputRef!: HTMLInputElement;
     let listRef!: HTMLDivElement;
     const open = () => props.open ?? true;
-    const { filtered, clampedIdx, rows, hasGroups } = usePaletteResults(query, selectedIdx, open);
+    const { filtered, clampedIdx, rows, hasGroups } = usePaletteResults(query, picked, open);
     const { segments, restart, buildThrough } = useBuiltRows(rows);
     const listId = `command-palette-list-${createUniqueId()}`;
     const optionId = (i: number) => `${listId}-option-${i}`;

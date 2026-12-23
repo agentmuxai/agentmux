@@ -7,6 +7,7 @@
 // uses it.
 
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => {
@@ -24,6 +25,7 @@ const h = vi.hoisted(() => {
         clipEls: [] as (() => HTMLElement | null | undefined)[],
         agents: [] as { id: string; label: string; category: string; detail?: string; keywords?: string; execute: () => void }[],
         files: [] as { id: string; label: string; category: string; detail?: string; keywords?: string; execute: () => void }[],
+        liveAgents: undefined as undefined | (() => unknown[]),
         history: [] as { id: string; label: string; category: string; detail?: string; keywords?: string; execute: () => void }[],
         caps: { multiWindow: false } as Record<string, boolean>,
         commands: [
@@ -43,7 +45,7 @@ vi.mock("@/app/store/command-registry", () => ({
     isCommandAvailable: (c: { requires?: string }) => c.requires == null || h.caps[c.requires] === true,
 }));
 vi.mock("@/app/store/ui-pref", async () => (await import("@/app/store/ui-pref-test-utils")).fakeUiPref());
-vi.mock("./palette-agents", () => ({ usePaletteAgents: () => () => h.agents }));
+vi.mock("./palette-agents", () => ({ usePaletteAgents: () => () => h.liveAgents?.() ?? h.agents }));
 vi.mock("./palette-destinations", () => ({ destinationEntries: () => [] }));
 vi.mock("./palette-tasks", () => ({ usePaletteTasks: () => () => [] }));
 vi.mock("./palette-files", () => ({ FILES_GROUP: "WorkspaceFiles", usePaletteFiles: () => () => h.files }));
@@ -70,6 +72,7 @@ afterEach(() => {
     cleanup();
     clearRecentCommands();
     h.agents = [];
+    h.liveAgents = undefined;
     h.files = [];
     h.ran = [];
     h.keys = {};
@@ -591,5 +594,48 @@ describe("recently used (R29 to R31)", () => {
     it("lists nothing as recent before anything is picked", () => {
         render(() => <CommandPaletteModal close={() => {}} />);
         expect(groups()).not.toContain("recently used");
+    });
+});
+
+describe("CommandPaletteModal selection while the list changes", () => {
+    const agent = (id: string) => ({ id, label: id, category: "Agents", execute: () => void h.ran.push(id) });
+    const selected = () => document.querySelector(".command-palette-item.selected .command-palette-item-label")?.textContent;
+
+    /** The palette with the highlight on agent "b", below the commands and agent "a". */
+    function onSecondAgent() {
+        const [agents, setAgents] = createSignal([agent("a"), agent("b")]);
+        h.liveAgents = agents;
+        render(() => <CommandPaletteModal close={() => {}} />);
+        const input = screen.getByPlaceholderText("Search commands and agents");
+        const last = document.querySelectorAll(".command-palette-item").length - 1;
+        for (let i = 0; i < last; i++) fireEvent.keyDown(input, { key: "ArrowDown" });
+        expect(selected()).toBe("b");
+        return { input, setAgents };
+    }
+
+    it("stays on its command when a row arrives above it, and Enter runs that command", async () => {
+        vi.useFakeTimers();
+        try {
+            const { input, setAgents } = onSecondAgent();
+            setAgents([agent("a"), agent("a0"), agent("b")]);
+            expect(selected()).toBe("b");
+            fireEvent.keyDown(input, { key: "Enter" });
+            await vi.runAllTimersAsync();
+            expect(h.ran).toEqual(["b"]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps its row when its command leaves the list", () => {
+        const { setAgents } = onSecondAgent();
+        setAgents([agent("a"), agent("c")]);
+        expect(selected()).toBe("c");
+    });
+
+    it("goes back to the first row at a typed character, although its command is still listed", () => {
+        const { input } = onSecondAgent();
+        fireEvent.input(input, { target: { value: "a" } });
+        expect(document.querySelectorAll(".command-palette-item")[0].classList.contains("selected")).toBe(true);
     });
 });
