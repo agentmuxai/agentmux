@@ -39,12 +39,19 @@ impl SkillFiles {
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
         cleanup_stale_managed_skill_files(base_path, &wanted);
-        // One that reads exactly as it would be written is AgentMux's, from a launch whose manifest was lost.
+        // A skill's `SKILL.md` that reads exactly as it would be written is AgentMux's, from a launch whose manifest was
+        // lost. Never a command file: it is the skill's raw text, so a person's own command that was copied into a skill
+        // reads the same. Only a regular file is read: a link would be followed, and a pipe waited on.
         let is_theirs = |path: &str| {
             let at = base_path.join(path);
-            !before.contains(path)
-                && at.symlink_metadata().is_ok()
-                && !std::fs::read_to_string(&at).is_ok_and(|now| Some(now.as_str()) == files.get(path).copied())
+            let Ok(there) = at.symlink_metadata() else {
+                return false;
+            };
+            let taken_back = path.starts_with(".claude/skills/")
+                && path.ends_with("/SKILL.md")
+                && there.is_file()
+                && std::fs::read_to_string(&at).is_ok_and(|now| Some(now.as_str()) == files.get(path).copied());
+            !before.contains(path) && !taken_back
         };
         let found: BTreeSet<&str> = wanted.iter().map(String::as_str).filter(|p| is_theirs(p)).collect();
         // Nothing is added to a skill folder of the project's.
@@ -62,9 +69,11 @@ impl SkillFiles {
         !self.theirs.contains(path)
     }
 
-    /// Records what is AgentMux's, for the next launch. Call after writing.
+    /// Records what is AgentMux's, for the next launch. Call after writing. A file that could not be written is not there and
+    /// not recorded: one a person puts there later is theirs.
     pub fn record(&self, base_path: &Path) {
-        write_managed_skill_file_manifest(base_path, &self.ours);
+        let there = self.ours.iter().filter(|p| base_path.join(p).symlink_metadata().is_ok()).cloned().collect();
+        write_managed_skill_file_manifest(base_path, &there);
     }
 }
 

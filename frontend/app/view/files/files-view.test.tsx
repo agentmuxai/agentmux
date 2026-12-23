@@ -1067,12 +1067,32 @@ describe("the Files pane: copy and move (Phase 2a)", () => {
         await waitFor(() => expect(h.rpc.FsOpStartCommand).toHaveBeenCalled());
         opEvent({
             state: "conflict",
-            conflict: { source: "D:\\b.txt", dest: `${HOME}\\b.txt`, source_is_dir: false, dest_is_dir: false, source_size: 2048, dest_size: 10 },
+            conflict: { question: 1, source: "D:\\b.txt", dest: `${HOME}\\b.txt`, source_is_dir: false, dest_is_dir: false, source_size: 2048, dest_size: 10 },
         });
         await waitFor(() => expect(screen.getByText("“b.txt” already exists here")).toBeTruthy());
         fireEvent.click(screen.getByLabelText(/Do this for every conflict/));
         fireEvent.click(screen.getByText("Keep both"));
-        expect(h.rpc.FsOpResolveCommand.mock.lastCall?.[1]).toEqual({ op_id: "op1", choice: "keep_both", apply_to_all: true });
+        expect(h.rpc.FsOpResolveCommand.mock.lastCall?.[1]).toEqual({ op_id: "op1", question: 1, choice: "keep_both", apply_to_all: true });
+    });
+
+    it("takes one answer for a conflict, so a double click can't answer the next one", async () => {
+        const v = mount();
+        await waitFor(() => expect(v.names()).toHaveLength(4));
+        setClipboard({ kind: "copy", paths: ["D:\\b.txt"] });
+        fireEvent.keyDown(v.list(), { key: "v", ctrlKey: true });
+        await waitFor(() => expect(h.rpc.FsOpStartCommand).toHaveBeenCalled());
+        const clash = (question: number, name: string) =>
+            opEvent({ state: "conflict", conflict: { question, source: `D:\\${name}`, dest: `${HOME}\\${name}`, source_is_dir: false, dest_is_dir: false } });
+        const before = h.rpc.FsOpResolveCommand.mock.calls.length;
+        clash(1, "b.txt");
+        await waitFor(() => expect(screen.getByText("“b.txt” already exists here")).toBeTruthy());
+        fireEvent.click(screen.getByText("Replace"));
+        fireEvent.click(screen.getByText("Replace"));
+        expect(h.rpc.FsOpResolveCommand.mock.calls.length).toBe(before + 1);
+        clash(2, "c.txt");
+        await waitFor(() => expect(screen.getByText("“c.txt” already exists here")).toBeTruthy());
+        fireEvent.click(screen.getByText("Replace"));
+        expect(h.rpc.FsOpResolveCommand.mock.lastCall?.[1]).toEqual({ op_id: "op1", question: 2, choice: "replace", apply_to_all: false });
     });
 
     it("a click outside the conflict question doesn't stop the copy", async () => {
