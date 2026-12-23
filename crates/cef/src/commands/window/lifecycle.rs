@@ -281,8 +281,13 @@ pub fn close_window_by_label(
     // owned-popup DestroyWindow mechanism (see floating_pane.rs, which
     // also documents why routing floaters here would be wrong — the
     // GA_ROOT walk lands on MAIN for them).
-    if should_route_close_through_task(&label, state.get_browser(&label).is_some()) {
+    // As in `close_window`: the launcher hears now, so the window count, a floater's chip and its row go with the
+    // window. `on_before_close` reports it again, seconds later for a floater on macOS and Linux, and the launcher
+    // ignores that one.
+    if reports_close_at_once(&label) {
         crate::launcher_ipc::report_window_closed(label.clone());
+    }
+    if should_route_close_through_task(&label, state.get_browser(&label).is_some()) {
         crate::ui_tasks::post_close_window(state, &label);
         return Ok(serde_json::Value::Null);
     }
@@ -737,6 +742,12 @@ pub(crate) fn capture_hwnd_for_label(state: &Arc<AppState>, label: &str) {
     }
 }
 
+/// Whether a close asked for by label is one the launcher hears of at once: every window, a floater included, but
+/// not a browser pane, which it was never told of.
+pub(crate) fn reports_close_at_once(label: &str) -> bool {
+    !crate::browser_pane::label::is_pane_label(label)
+}
+
 /// Pure routing predicate for `close_window_by_label` (task #29 round 2)
 /// and the OS-close (WM_CLOSE) routing subclass in `client/wndproc.rs`
 /// (task #30). A `window-*` label whose browser is registered must close
@@ -751,7 +762,15 @@ pub(crate) fn should_route_close_through_task(label: &str, has_registered_browse
 
 #[cfg(test)]
 mod close_routing_tests {
-    use super::should_route_close_through_task;
+    use super::{reports_close_at_once, should_route_close_through_task};
+
+    /// A floater closed by label must not stay listed until CEF has finished tearing its browser down.
+    #[test]
+    fn closing_a_floater_or_a_window_by_label_is_reported_at_once() {
+        assert!(reports_close_at_once("floating-abc123"));
+        assert!(reports_close_at_once("window-abc123"));
+        assert!(!reports_close_at_once("browser-pane-abc123"), "a browser pane is not a window");
+    }
 
     #[test]
     fn promoted_pool_window_with_browser_routes_through_task() {
