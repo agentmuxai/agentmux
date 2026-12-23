@@ -195,6 +195,9 @@ pub struct FileStore {
     pub(super) readers: Option<ReaderPool>,
 }
 
+/// How many times a write waits out `busy_timeout` for the write lock before it gives up.
+const BEGIN_ATTEMPTS: u32 = 3;
+
 impl FileStore {
     /// Open a FileStore backed by a file on disk.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
@@ -463,7 +466,19 @@ impl FileStore {
             let mut took = [std::time::Duration::ZERO; 3];
             let result = (|| {
                 let began = std::time::Instant::now();
-                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate);
+                // `busy_timeout` polls, so another srv writing back to back can keep the lock from this one past it.
+                // Nothing has happened yet when the lock isn't had, so wait again rather than lose the write.
+                let mut attempt = 1;
+                let tx = loop {
+                    match conn.transaction_with_behavior(TransactionBehavior::Immediate) {
+                        Err(rusqlite::Error::SqliteFailure(e, _))
+                            if e.code == rusqlite::ErrorCode::DatabaseBusy && attempt < BEGIN_ATTEMPTS =>
+                        {
+                            attempt += 1;
+                        }
+                        other => break other,
+                    }
+                };
                 took[0] = began.elapsed();
                 let tx = tx?;
                 let ran = std::time::Instant::now();
