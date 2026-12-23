@@ -22,6 +22,9 @@ interface ConfirmPanelProps {
     destructive?: boolean;
     /** The class of the panel when it is neither (default: Confirm when `destructive`, otherwise Allow). */
     promptClass?: PromptClass;
+    /** No class header: the title alone asks. For an answer that permits nothing and deletes nothing, where the
+     *  header's "Allow?" would ask the wrong question. */
+    headless?: boolean;
     /** What the question tells the person: shown between the title and the buttons. */
     children?: JSX.Element;
     /** Runs when the person confirms; the buttons wait (the confirm shows busy) until it settles. */
@@ -81,7 +84,9 @@ export function ConfirmPanel(props: ConfirmPanelProps): JSX.Element {
                 cancel();
             }}
         >
-            <PromptHeader class={cls()} />
+            <Show when={!props.headless}>
+                <PromptHeader class={cls()} />
+            </Show>
             <div class="ui-confirm-panel__title" id={titleId}>
                 {props.title}
             </div>

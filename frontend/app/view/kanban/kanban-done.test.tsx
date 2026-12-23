@@ -67,6 +67,22 @@ describe("done means on the card", () => {
         expect(text).toContain("Sent back (1 of 3): point 3: still files a card");
         expect(text).toContain("The holder changed these points.");
     });
+
+    it("draws a point that is neither met nor failed as an empty outline", () => {
+        const d = done([
+            point(1),
+            point(2, { standing: "unanswered" }),
+            point(3, { kind: "merged", standing: "waiting" }),
+            point(4, { standing: "failed" }),
+        ]);
+        const view = render(() => <DoneSection task={task(d)} />);
+        expect([...view.container.querySelectorAll("li > i")].map((i) => i.className)).toEqual([
+            "fa-solid fa-square-check",
+            "fa-regular fa-square",
+            "fa-regular fa-square",
+            "fa-solid fa-square-xmark",
+        ]);
+    });
 });
 
 describe("accepting past an unmet point", () => {
@@ -84,6 +100,8 @@ describe("accepting past an unmet point", () => {
         fireEvent.click(view.getByText("Accept"));
         expect(accept).not.toHaveBeenCalled();
         expect(view.getByRole("group").textContent).toContain("tried in a test build");
+        // Accepting permits nothing, so the panel asks by its title alone.
+        expect(view.getByRole("group", { name: "Accept with points not met?" }).textContent).not.toContain("Allow?");
         fireEvent.click(view.getByText("Keep in review"));
         expect(view.queryByRole("group")).toBeNull();
         fireEvent.click(view.getByText("Accept"));

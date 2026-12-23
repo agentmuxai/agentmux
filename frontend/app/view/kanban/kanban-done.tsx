@@ -90,6 +90,7 @@ function checkedWords(task: KanbanTask, point: KanbanDonePoint): string {
     return open ? `${waiting} (${open})` : waiting;
 }
 
+// A point that is neither met nor failed is an empty outline: a filled square reads as ticked or disabled.
 const MARKS: Record<KanbanDonePoint["standing"], string> = {
     met: "square-check",
     unanswered: "square",
@@ -103,7 +104,7 @@ function PointLine(props: { task: KanbanTask; point: KanbanDonePoint }): JSX.Ele
     const failedBy = () => (p().standing === "failed" && p().by ? p().by : "");
     return (
         <li class="kanban-done__point" classList={{ [`kanban-done__point--${p().standing}`]: true }}>
-            <i class={`fa-solid fa-${MARKS[p().standing]}`} aria-hidden="true" />
+            <i class={`fa-${MARKS[p().standing] === "square" ? "regular" : "solid"} fa-${MARKS[p().standing]}`} aria-hidden="true" />
             <div class="kanban-done__body">
                 <span>
                     <Linkified text={p().text} surface={surfaceOf(props.task)} />
@@ -189,6 +190,7 @@ export function AcceptButton(props: {
             <Show when={asking() && unmetPoints(props.task).length > 0}>
                 <ConfirmPanel
                     class="kanban-done__confirm"
+                    headless
                     title={tr("kanban.done.confirmTitle")}
                     confirmLabel={tr("kanban.done.confirm")}
                     cancelLabel={tr("kanban.done.keep")}
