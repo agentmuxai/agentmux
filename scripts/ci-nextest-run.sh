@@ -276,8 +276,13 @@ attempt() {
         # common's one integration test. The other crates keep the cheaper check (srv's own is covered by its test
         # build).
         cargo check --tests -p agentmux-common -p agentmux-launcher -p agentmux-tray -p agentmux-local-proof -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats 2>&1 | tee -a "$BUILD_LOG" || return $?
+        # One job for this call, as for a PR's last build. 2026-12-23: with two, the step's memory demand peaked at a
+        # median 16.7 GB (17.8 at most) and it swapped 5.1 GB (6.9 of the 7 GB allowed), and 7 of about 200 queue runs
+        # lost their runner in two days; a PR's one job peaked at 15.4 GB with 2.5 GB swapped, and none of 138 PR runs
+        # in the same window did. That memory is the cause is likely, not proven: a dead runner leaves no log. It costs
+        # a minute or two (the core's harness then has one LLVM thread).
         # shellcheck disable=SC2086
-        cargo nextest run --profile queue $pkgs --lib --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory 2>&1 | tee -a "$BUILD_LOG" || return $?
+        CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --profile queue $pkgs --lib --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory 2>&1 | tee -a "$BUILD_LOG" || return $?
         return 0
     fi
     # One build of everything, with one job, and the run after it. A PR attempt used to build the core's test harness

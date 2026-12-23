@@ -43,7 +43,7 @@ use crate::backend::vault::seal::{self, Parts};
 use std::collections::BTreeMap;
 
 /// The start of a sealed environment in the `content` cell.
-const ENVELOPE_PREFIX: &str = "agentmux-sealed-env:1:";
+pub(super) const ENVELOPE_PREFIX: &str = "agentmux-sealed-env:1:";
 
 /// What [`seal::seal`] binds an environment to: its agent. A sealed environment moved to another
 /// agent's row does not open.
@@ -52,7 +52,7 @@ fn env_aad(agent_id: &str) -> String {
 }
 
 /// Whether `content` is a sealed environment.
-fn is_sealed(content: &str) -> bool {
+pub(super) fn is_sealed(content: &str) -> bool {
     content.starts_with(ENVELOPE_PREFIX)
 }
 

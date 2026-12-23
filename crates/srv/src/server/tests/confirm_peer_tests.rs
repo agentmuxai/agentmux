@@ -178,3 +178,99 @@ async fn an_agents_process_in_a_tmux_the_person_is_attached_to_is_the_agents() {
     assert_eq!(classify_pid(&state, &registry, persons.pane()), ConfirmHow::Outside(Proof::Tmux), "the client is the person's");
     assert_eq!(classify_pid(&state, &registry, agents.pane()), refused("lazo"));
 }
+
+/// Two tmux servers of a test's own, the second for the tmux the first is attached from. `None` where tmux is not installed.
+#[cfg(target_os = "linux")]
+fn inner_and_outer(dir: &std::path::Path, outer_env: &[(&str, &str)]) -> Option<(tmux_stand::Tmux, tmux_stand::Tmux)> {
+    let both = tmux_stand::Tmux::start(dir.join("inner"), &[]).zip(tmux_stand::Tmux::start(dir.join("outer"), outer_env));
+    if both.is_none() {
+        eprintln!("confirm_peer tests: tmux is not installed, skipping");
+    }
+    both
+}
+
+/// The client of the inner tmux runs in the outer one: it is the person's once a client of theirs is attached to that.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_tmux_inside_another_is_the_persons_when_the_outer_ones_client_is() {
+    let (state, registry) = (test_state(), AgentProcessRegistry::new(None));
+    add_block(&state, "cp-term-9", "tab:t", None);
+    let dir = tempfile::tempdir().unwrap();
+    let Some((inner, outer)) = inner_and_outer(dir.path(), &[]) else { return };
+    inner.attach_from(&outer);
+    assert_eq!(classify_pid(&state, &registry, inner.pane()), ConfirmHow::Unknown, "nobody is attached to the outer one");
+    let on_outer = outer.attach();
+    assert_eq!(classify_pid(&state, &registry, inner.pane()), ConfirmHow::Unknown, "nothing shows whose the outer one's client is");
+    registry.assign_kind("cp-term-9", on_outer.terminal(), false).unwrap();
+    assert_eq!(classify_pid(&state, &registry, inner.pane()), ConfirmHow::Outside(Proof::Tmux));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_agents_client_shows_nothing_at_either_level_of_a_tmux_inside_another() {
+    let (state, registry) = (test_state(), AgentProcessRegistry::new(None));
+    add_block(&state, "cp-pane-10", "tab:t", Some("lazo"));
+    add_block(&state, "cp-term-10", "tab:t", None);
+    let cli = Running::start(&[]);
+    registry.assign_kind("cp-pane-10", cli.pid(), true).unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let Some((inner, agents)) = inner_and_outer(dir.path(), &[("AGENTMUX_BLOCKID", "cp-pane-10")]) else { return };
+    inner.attach_from(&agents);
+    let persons = agents.attach();
+    registry.assign_kind("cp-term-10", persons.terminal(), false).unwrap();
+    assert_eq!(classify_pid(&state, &registry, inner.pane()), ConfirmHow::Unknown, "the inner one's client is the agent's");
+
+    let dir = tempfile::tempdir().unwrap();
+    let Some((inner, outer)) = inner_and_outer(dir.path(), &[]) else { return };
+    inner.attach_from(&outer);
+    let agents = outer.attach();
+    registry.assign_kind("cp-pane-10", agents.terminal(), true).unwrap();
+    assert_eq!(classify_pid(&state, &registry, inner.pane()), ConfirmHow::Unknown, "the outer one's client is the agent's");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn two_tmux_servers_attached_to_each_other_show_nothing() {
+    let (state, registry) = (test_state(), AgentProcessRegistry::new(None));
+    let dir = tempfile::tempdir().unwrap();
+    let Some((one, other)) = inner_and_outer(dir.path(), &[]) else { return };
+    one.attach_from(&other);
+    other.attach_from(&one);
+    assert_eq!(classify_pid(&state, &registry, one.pane()), ConfirmHow::Unknown);
+}
+
+/// Servers 1, 2, 3 ... each attached from the next one, with the person attached to number `last`. Client `n` is `[100 + n]`.
+#[cfg(target_os = "linux")]
+fn persons_at_the_end_of(last: u32) -> bool {
+    let server_of = |chain: &[u32]| Some(chain[0] - 100 + 1);
+    attached_by_the_person(vec![100], server_of, |server, _| vec![vec![100 + server]], |client| {
+        (client[0] == 100 + last).then_some(ConfirmHow::Outside(Proof::Terminal))
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tmux_nested_deep_is_followed_and_a_very_long_chain_shows_nothing() {
+    let most = TMUX_SERVERS as u32;
+    assert!((1..=most).all(persons_at_the_end_of));
+    assert!(!persons_at_the_end_of(most + 1));
+}
+
+/// 1 is attached from 2 and 2 from 1: each is asked about once, and a client of the person's on either still counts.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_loop_of_tmux_servers_ends() {
+    let ask = |persons: Option<u32>| {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let clients_of = |server: u32, _: &[u32]| {
+            asked.borrow_mut().push(server);
+            std::iter::once(vec![100 + server]).chain((persons == Some(server)).then(|| vec![200])).collect()
+        };
+        let whose = |client: &[u32]| (client[0] == 200).then_some(ConfirmHow::Outside(Proof::Terminal));
+        let taken = attached_by_the_person(vec![102], |chain| Some(if chain[0] == 101 { 2 } else { 1 }), clients_of, whose);
+        (taken, asked.into_inner())
+    };
+    assert_eq!(ask(None), (false, vec![1, 2]));
+    assert_eq!(ask(Some(2)), (true, vec![1, 2]));
+}

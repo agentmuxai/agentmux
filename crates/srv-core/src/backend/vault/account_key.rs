@@ -98,7 +98,7 @@ pub fn remove(store: &Store, account_id: &str, reference: &SecretRef) -> Result<
     };
     if store.vault_delete_bound(&row.id, Some(&link_id)).map_err(|_| "could not remove the account key entry")? {
         super::requests::requests().forget_entry(&row.id);
-        super::record(store, &row.id, &row.label, super::PERSON, "deleted", "", "done");
+        super::record(store, &row.id, &row.label, super::PERSON, super::tidy::DELETED, "", "done");
     }
     Ok(())
 }

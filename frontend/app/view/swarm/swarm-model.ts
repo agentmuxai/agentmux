@@ -14,7 +14,6 @@ import {
     type FleetTargetInfo,
 } from "./swarm-fleet-targets";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { getSettingPref, setSettingPref } from "@/app/store/ui-pref";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { MOS } from "@/app/store/global";
@@ -29,6 +28,7 @@ import { actionableKeys } from "./swarm-filter-state";
 import { createSignal, untrack, type Accessor, type Setter } from "solid-js";
 import { sameList, traced } from "@/app/util/select-trace";
 import { countdownCandidates, withRetiredEntry } from "./swarm-retire";
+import { loadRetiredRowKeysFromStorage, saveRetiredRowKeysToStorage } from "./swarm-retired-rows";
 import { groupBackgroundTasks, type AgentBackgroundTasks } from "./swarm-background";
 import { toolDetail } from "@/app/agent-model/tool-descriptors";
 import { onSubagentNamed, withSubagentName } from "./subagent-naming";
@@ -542,31 +542,7 @@ export function pruneRetiredEntries(retired: Map<string, number>, liveKeys: Set<
     return changed ? next : retired;
 }
 
-// Retired-row persistence (SPEC_SWARM_DISPATCH_ATTRIBUTION_AND_LIFECYCLE_2026_08_19.md §3.3).
-//
-// `_retiredRowKeys` was in-memory only, so a dismissed dead-session row came back on every reload,
-// a direct contributor to the "48 rows for a couple of real calls" symptom that spec root-causes.
-// It is now persisted in the `swarm:retiredrows` setting, so a dismissal also survives an upgrade and
-// is the same in every browser. The browser key below is where an older version kept it; it is read
-// once if the setting has none.
-
-const RETIRED_ROW_KEYS_STORAGE_KEY = "agentmux:swarm-retired-rows";
-
-/** What an older version kept in the browser, until the setting has a list. */
-function legacyRetiredRows(): [string, number][] | undefined {
-    const raw = localStorage.getItem(RETIRED_ROW_KEYS_STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as [string, number][]) : undefined;
-}
-
-export function loadRetiredRowKeysFromStorage(): Map<string, number> {
-    const stored: unknown = getSettingPref("swarm:retiredrows", legacyRetiredRows);
-    if (!Array.isArray(stored)) return new Map();
-    return new Map(stored.filter((e): e is [string, number] => Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "number"));
-}
-
-export function saveRetiredRowKeysToStorage(retired: Map<string, number>): void {
-    setSettingPref("swarm:retiredrows", Array.from(retired.entries()));
-}
+export { loadRetiredRowKeysFromStorage, saveRetiredRowKeysToStorage };
 
 /**
  * Stabilize `WorkflowDispatch` wrapper identity across `buildTree()` calls, mirroring

@@ -266,7 +266,7 @@
             "agent": "yes",
             "surfaces": ["desktop", "web"],
             "command": "open:swarm",
-            "keywords": ["agents", "supervisor"],
+            "keywords": ["agents", "supervisor", "swarm"],
             "group": "views",
             "places": [
                 {
@@ -513,7 +513,9 @@
         { "from": ["warden"], "to": ["drone", "runs"], "hidden": true },
         { "from": ["warden", "jobs"], "to": ["drone", "runs"], "hidden": true },
         { "from": ["drone", "jobs"], "to": ["drone", "runs"], "hidden": true },
-        { "from": ["drone", "job", "{job}"], "to": ["drone", "run", "{job}"], "hidden": true }
+        { "from": ["drone", "job", "{job}"], "to": ["drone", "run", "{job}"], "hidden": true },
+        { "from": ["fleet"], "to": ["swarm"], "hidden": true },
+        { "from": ["fleet", "{section}"], "to": ["swarm", "{section}"], "hidden": true }
     ],
     "unlinked": [
         { "view": "identity", "reason": "retired: its parts live in Connectors and the agent pane" },
