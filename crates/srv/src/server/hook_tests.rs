@@ -82,6 +82,19 @@ fn a_filter_holds_the_hash_of_the_secret_and_nothing_else() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_refused_call_is_answered_with_an_error_and_its_resend_is_heard() {
+    let (state, started) = state();
+    let uri = "/agentmux/hook/hook-job";
+    let send = || call(&state, script_request(uri, "{}").header("X-AgentMux-Hook-Id", "later-1"), "{}", None);
+    state.cron_scheduler.runs().unwrap().set_paused_all(true, "operator").unwrap();
+    assert_eq!(send().await.0, StatusCode::TOO_MANY_REQUESTS);
+    state.cron_scheduler.runs().unwrap().set_paused_all(false, "operator").unwrap();
+    let (status, v) = send().await;
+    assert_eq!((status, v["status"].clone()), (StatusCode::ACCEPTED, json!("started")), "{v}");
+    assert_eq!(started.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_script_with_the_secret_starts_one_run_that_reads_the_body_and_a_retry_with_its_id_starts_none() {
     let (state, started) = state();
     let uri = "/agentmux/hook/hook-job";

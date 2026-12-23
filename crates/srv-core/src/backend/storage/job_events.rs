@@ -87,6 +87,23 @@ impl Store {
         Ok(true)
     }
 
+    /// Forget that `job_id` heard `event_id`, so a source that offers it again is heard anew.
+    pub fn job_event_forget(&self, job_id: &str, event_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute("DELETE FROM db_job_trigger_events WHERE job_id = ?1 AND event_id = ?2", params![job_id, event_id])?;
+        Ok(())
+    }
+
+    /// Whether `job_id` has `event_id` on record.
+    pub fn job_event_heard(&self, job_id: &str, event_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT COUNT(*) FROM db_job_trigger_events WHERE job_id = ?1 AND event_id = ?2",
+            params![job_id, event_id],
+            |r| r.get::<_, i64>(0),
+        )? > 0)
+    }
+
     /// Note that `job_id` saw `event_id` again at `now_ms`, so the retention sweep keeps it a week from now. The time
     /// the job heard it (`at_ms`) is left alone, so a touch neither makes the row an event the job admitted nor counts it
     /// again toward the hourly limit. `Ok(true)` when it moved.
