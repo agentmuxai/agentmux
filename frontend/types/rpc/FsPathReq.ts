@@ -12,7 +12,7 @@ block_id?: string,
 /**
  * For `fs.open`: the person has been asked and said yes to opening a file a container agent can write.
  */
-confirmed?: boolean,
+confirmed?: boolean, 
 /**
  * For `fs.open`: the person has been asked and said yes to a file that opening would run.
  */
