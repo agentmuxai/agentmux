@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
     blocks: {} as Record<string, { meta?: Record<string, unknown> }>,
+    pale: false,
     light: false,
     tick: (() => 0) as () => number,
     longRows: [] as { id: string; title: string; startedAt: number; sleepMs?: number }[],
@@ -71,6 +72,10 @@ vi.mock("@/app/store/global", async (orig) => {
 vi.mock("@/app/block/pane-identity", async (orig) => ({
     ...(await orig<typeof import("@/app/block/pane-identity")>()),
     isLightThemeActive: () => h.light,
+}));
+// The pane's backdrop is the frame's to give: here, a fit that shows it was asked.
+vi.mock("@/app/backdrop/pane-fit", () => ({
+    useFitToPane: () => (hex: string | undefined) => (h.pale ? `fit(${hex})` : hex),
 }));
 vi.mock("./swarm-row-colors", () => ({
     swarmRowColors: (...a: unknown[]) => {
@@ -358,6 +363,15 @@ describe("the colours", () => {
         const c = mount().card();
         expect(c.style.getPropertyValue("--swarm-agent-active-border")).toBe("active(m1,false)");
         expect(c.style.getPropertyValue("--swarm-agent-hover-border")).toBe("hover(m1,false)");
+    });
+
+    it("fits them to the backdrop of the pane the row is in", () => {
+        h.pale = true;
+        h.blocks[`block:${BLOCK}`] = { meta: { id: "m1" } };
+        const c = mount().card();
+        h.pale = false;
+        expect(c.style.getPropertyValue("--swarm-agent-active-border")).toBe("fit(active(m1,false))");
+        expect(c.style.getPropertyValue("--swarm-agent-hover-border")).toBe("fit(hover(m1,false))");
     });
 
     it("asks for the light-theme variant in a light theme", () => {

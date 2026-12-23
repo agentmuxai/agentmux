@@ -182,9 +182,10 @@ function createCardState(props: KanbanCardProps): CardState {
         return null;
     });
     // The card's left edge is its agent's colour; a task for no one keeps the plain border.
+    const fit = useFitToPane();
     const stripe = createMemo(() => {
         const w = who();
-        return w ? agentColor(w.agent, w.uid, props.colors) : undefined;
+        return w ? fit(agentColor(w.agent, w.uid, props.colors)) : undefined;
     });
     const s: CardState = {
         props,

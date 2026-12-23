@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { useFitToPane } from "@/app/backdrop/pane-fit";
 import { isLightThemeActive } from "@/app/block/pane-identity";
 import { tip } from "@/app/element/tip";
 import { Button, CloseButton, IconButton } from "@/app/element/ui";
@@ -272,7 +273,12 @@ function createRowSources(node: Accessor<AgentTreeNode>) {
     const blockMeta = createMemo(() =>
         node().blockId ? MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", node().blockId))()?.meta : undefined
     );
-    const rowColors = createMemo(() => swarmRowColors(blockMeta(), isLightThemeActive()));
+    // Read as they would in the pane the Swarm is in (its backdrop may be the other side of the theme).
+    const fit = useFitToPane();
+    const rowColors = createMemo(() => {
+        const colors = swarmRowColors(blockMeta(), isLightThemeActive());
+        return { active: fit(colors.active), hover: fit(colors.hover) };
+    });
     // The long-running rows are computed here, not inside LongRunningBucket, so they feed `totalRows`
     // below. Left in the bucket, an agent whose only active work was a promoted Bash/sleep call had
     // `hasChildren() === false`: no expand chevron, collapsed by default, and the children container's
