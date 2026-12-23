@@ -423,7 +423,7 @@ async fn hold_with_reason(
 
 /// A LAN message was held for its agent: its sender is told `accepted`, so it stops sending the message again, and how it ends is told by the hold.
 /// Only a message that was kept (`kept`) is accepted: the first of two with the same words stands in the other's place.
-fn tell_sender_accepted(req: &InjectionRequest, kept: bool) {
+pub(super) fn tell_sender_accepted(req: &InjectionRequest, kept: bool) {
     let owed = crate::backend::jekt_receipts::Owed::of(req).filter(|_| kept && req.delivery_tier.as_deref() == Some("lan"));
     if let Some(owed) = owed {
         owed.send(crate::backend::jekt_receipts::State::Accepted);
@@ -524,15 +524,19 @@ pub(super) fn held_assistant_row(req: &InjectionRequest, request_id: String, now
     row
 }
 
-/// The WAN verdict a held message from an approved install keeps, as JSON ('' for any other).
+/// What a held message from another machine keeps beside it, as JSON ('' for any other): the WAN verdict of an approved install, and the
+/// receipt its sender is owed.
 fn wan_json_of(req: &InjectionRequest) -> String {
     if let Some(kept) = proven_drone_json(req) {
         return kept;
     }
-    if req.delivery_tier.as_deref() != Some("wan") || !verified_peer(req) {
+    if !verified_peer(req) {
         return String::new();
     }
     // What is owed the sender (a receipt it asked for) rides the row, so how the message ends is still told.
+    if req.delivery_tier.as_deref() == Some("lan") {
+        return crate::backend::jekt_receipts::Owed::of(req).map(|owed| json!({ "owed": owed }).to_string()).unwrap_or_default();
+    }
     serde_json::to_string(&json!({ "verified": true, "instance": req.wan_instance, "owed": crate::backend::jekt_receipts::Owed::of(req) })).unwrap_or_default()
 }
 
@@ -763,6 +767,18 @@ mod tests {
         assert!(peer_waits(HoldReason::NotRunning, &lan, &missing));
         assert!(!peer_waits(HoldReason::NotRunning, &wan(WanInstanceStatus::Approved), &missing));
         assert!(peer_waits(HoldReason::Limited, &wan(WanInstanceStatus::Approved), &missing));
+    }
+
+    #[test]
+    fn a_held_lan_message_keeps_the_receipt_it_owes() {
+        use crate::backend::jekt_v2::{Delivery, Due};
+        let due = Due { msg: "msg-held-lan-1".into(), env: "hash".into(), digest: "digest".into(), to: "lazo".into() };
+        let v2 = Delivery { chain: None, kind: "work", reply: "optional", priority: "normal", expires: None, due: Some(Box::new(due)), quote: None, order: None, service: None };
+        let lan = InjectionRequest { target_agent: "lazo".into(), lan_verified: Some(true), v2: Some(v2), ..peer("lan") };
+        let row = held_row(&lan, "r-lan".into(), 1);
+        assert_eq!(row.owed().map(|o| o.msg).as_deref(), Some("msg-held-lan-1"), "how it ends is told too");
+        assert_eq!(super::super::jekt_held::request_from_held(&row).wan_verified, None, "and it is no WAN verdict");
+        assert_eq!(held_row(&InjectionRequest { lan_verified: None, ..lan.clone() }, "r-unproven".into(), 1).owed(), None, "an unproven sender is sent nothing");
     }
 
     #[test]

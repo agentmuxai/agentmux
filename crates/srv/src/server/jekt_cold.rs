@@ -180,6 +180,8 @@ pub(super) async fn hold_if_cold(
 ) -> Option<serde_json::Value> {
     let held = hold_decision(state, auth_via, req).await?;
     replay.delivered();
+    // This hold can outlast the time its sender goes on sending: without `accepted`, a late copy's answer reads there as a delivery.
+    super::jekt_hold::tell_sender_accepted(req, true);
     let reason = if held.hold_reason == REASON_QUOTA { HoldReason::Quota } else { HoldReason::Idle };
     Some(held_answer(&req.target_agent, &held.request_id, reason))
 }
