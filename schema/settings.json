@@ -351,7 +351,7 @@
         "swarm:retiredrows": {
           "type": "array",
           "items": { "type": "array", "minItems": 2, "maxItems": 2 },
-          "description": "The finished rows you dismissed in the Swarm view, each a row key and the time of its last event, so they stay dismissed. Kept by AgentMux.",
+          "description": "The finished rows you dismissed in the Fleet view, each a row key and the time of its last event, so they stay dismissed. Kept by AgentMux.",
           "x-section": "Remembered choices",
           "default": []
         },
@@ -453,7 +453,7 @@
         "swarm:sharesummaries": {
           "type": "boolean",
           "default": true,
-          "description": "Share what my agents are working on: other AgentMux instances on this computer and on the local network show each agent's summary line in their Swarm, from GET /agentmux/reactive/agent-names (readable with the LAN key). Default true (absent means on); set false to share status only.",
+          "description": "Share what my agents are working on: other AgentMux instances on this computer and on the local network show each agent's summary line in their Fleet pane, from GET /agentmux/reactive/agent-names (readable with the LAN key). Default true (absent means on); set false to share status only.",
           "x-section": "Cloud and sharing"
         },
         "window:*": {
@@ -886,7 +886,7 @@
         "notify:sound:agent.shutdown.pending": {
           "type": "boolean",
           "default": true,
-          "description": "Play the falling shutdown chime when something other than you asked to shut an agent down and you have 30 seconds to keep it running (15 when the agent is quitting itself). Default true.",
+          "description": "Play the falling shutdown chime when something other than you asked to shut an agent down and you have 10 seconds to keep it running. Default true.",
           "x-section": "Notifications"
         },
         "notify:sounds:waiting:volume": {
@@ -959,7 +959,7 @@
         "notify:os:accountunavailable": {
           "type": "boolean",
           "default": true,
-          "description": "Notify once per account when its agents hit a weekly usage limit or need you to sign in again. A session limit shows only in the Kanban and Swarm strip. The notification never names the account.",
+          "description": "Notify once per account when its agents hit a weekly usage limit or need you to sign in again. A session limit shows only in the Kanban and Fleet strip. The notification never names the account.",
           "x-section": "Notifications"
         },
         "notify:os:jobfailed": {
@@ -1397,7 +1397,7 @@
         "debug:attach:enabled": {
           "type": "boolean",
           "default": true,
-          "description": "Let agents attach, read-only, to this AgentMux with the Debug tool and read its timings, re-run counts, stalls and process load while you work (numbers only; a chip in the status bar shows each attach and ends it). Turn it off to refuse every attach and end the ones running. On by default.",
+          "description": "Let agents attach, read-only, to this AgentMux with the Debug tool and read its timings, re-run counts, stalls and process load while you work (numbers only; a chip in the status bar shows each attach and ends it). Turn it off to refuse every attach and end the ones running; once off, only you can turn it on again. On by default.",
           "x-section": "Agents"
         },
         "debug:attach:blocked": {
@@ -1406,7 +1406,7 @@
             "type": "string"
           },
           "default": [],
-          "description": "Agents that may not attach with the Debug tool, by id; the rest may, while debug:attach:enabled is on. An attach this agent holds ends at once. Empty: none.",
+          "description": "Agents that may not attach with the Debug tool, by id; the rest may, while debug:attach:enabled is on. An attach this agent holds ends at once. Only you can change this list. Empty: none.",
           "x-section": "Agents"
         },
         "dreams:lessons": {
@@ -1528,8 +1528,8 @@
         "supervisor:enabled": {
           "type": "boolean",
           "default": false,
-          "description": "The Swarm Supervisor's master switch. While off, nothing is judged or continued, a pane can't be set to Steady or Drive, and a mode set earlier is not read. Turning it on does not bring back panes that were supervised before it became a setting: they start at Off. See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §5, §6.2.",
-          "x-section": "Swarm supervisor"
+          "description": "The Fleet Supervisor's master switch. While off, nothing is judged or continued, a pane can't be set to Steady or Drive, and a mode set earlier is not read. Turning it on does not bring back panes that were supervised before it became a setting: they start at Off. See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §5, §6.2.",
+          "x-section": "Fleet supervisor"
         },
         "supervisor:steady:continuations": {
           "type": "integer",
@@ -1537,7 +1537,7 @@
           "maximum": 100,
           "default": 5,
           "description": "Steady: how many continuations in a row the Supervisor sends before it stops and hands the agent back to you. Takes effect at the next decision. See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §5, §6.2.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:steady:minutes": {
           "type": "integer",
@@ -1545,7 +1545,7 @@
           "maximum": 1440,
           "default": 0,
           "description": "Steady: stop after this many minutes from a run's first continuation. 0 is no time cap. See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §5, §6.2.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:drive:continuations": {
           "type": "integer",
@@ -1553,7 +1553,7 @@
           "maximum": 100,
           "default": 15,
           "description": "Drive: how many continuations in a row the Supervisor sends before it stops and hands the agent back to you. Takes effect at the next decision. See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §5, §6.2.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:drive:minutes": {
           "type": "integer",
@@ -1561,7 +1561,7 @@
           "maximum": 1440,
           "default": 120,
           "description": "Drive: stop after this many minutes from a run's first continuation. 0 is no time cap. See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §5, §6.2.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:noprogress": {
           "type": "integer",
@@ -1569,7 +1569,7 @@
           "maximum": 10,
           "default": 2,
           "description": "Stop after this many continued turns in a row that used no tool, in either mode. See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §5, §6.2.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:cooldown": {
           "type": "integer",
@@ -1577,7 +1577,7 @@
           "maximum": 600,
           "default": 30,
           "description": "Seconds the Supervisor waits between a turn's end and its continuation. A turn that starts in that time (your message, a jekt, a job, a Schedule injection, a Stop) cancels it. 0 sends at once. See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:hourly": {
           "type": "integer",
@@ -1585,7 +1585,7 @@
           "maximum": 1000,
           "default": 60,
           "description": "The most judge calls and continuations the Supervisor makes across all panes in a rolling hour (a continued turn takes two). At the cap it stops judging and continuing until the hour rolls. 0 is no cap. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:daily": {
           "type": "integer",
@@ -1593,7 +1593,7 @@
           "maximum": 100000,
           "default": 400,
           "description": "The most judge calls the Supervisor makes across all agents in a day (UTC). At the cap nothing is judged until the next day. 0 is no cap. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:daily:agent": {
           "type": "integer",
@@ -1601,7 +1601,7 @@
           "maximum": 100000,
           "default": 60,
           "description": "The most judge calls the Supervisor makes about one agent in a day (UTC). At the cap that agent is not judged until the next day. 0 is no cap. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §8.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:judge": {
           "type": "string",
@@ -1613,31 +1613,31 @@
           ],
           "default": "auto",
           "description": "Who runs the Supervisor's judge, for agents of every harness. auto: a signed-in Claude account's small model, else the route model named in supervisor:judge:route and supervisor:judge:model, else the model server named in supervisor:judge:local. claude, route and local use only that one. With none available the Supervisor judges nothing and the pane says so. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:judge:route": {
           "type": "string",
           "description": "The model route the judge asks when supervisor:judge is route (or auto with no Claude account): a route id from the model catalog, such as openrouter. Its key is the one in the Vault; the call counts to the supervised agent's spend and daily caps on that route. Empty for none. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.",
-          "x-section": "Swarm supervisor",
+          "x-section": "Fleet supervisor",
           "x-nodefault": "unset: no route model"
         },
         "supervisor:judge:model": {
           "type": "string",
           "description": "The model the judge asks: a model that supervisor:judge:route serves, or the model on the server named in supervisor:judge:local (when that is empty and supervisor:judge is local, one of the models found on this computer). Empty for none. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.",
-          "x-section": "Swarm supervisor",
+          "x-section": "Fleet supervisor",
           "x-nodefault": "unset: no model named"
         },
         "supervisor:judge:local": {
           "type": "string",
           "description": "The address of a model server the judge asks (Chat Completions, as Ollama and LM Studio serve it), such as http://127.0.0.1:11434. An address on this computer or on your own network, written as an IP address or localhost: an agent's conversation is sent there. Needs supervisor:judge:model. Empty for none. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md §4.",
-          "x-section": "Swarm supervisor",
+          "x-section": "Fleet supervisor",
           "x-nodefault": "unset: no server named"
         },
         "supervisor:autoworkers": {
           "type": "boolean",
           "default": true,
           "description": "Keep a worker or specialist agent in Steady while it holds a Kanban task, unless someone set its mode. Leaders, the super agent, analysts, testers and your own agents are never put in a mode this way. Needs the Supervisor switched on. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 7.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:stuck:minutes": {
           "type": "integer",
@@ -1645,7 +1645,7 @@
           "minimum": 0,
           "maximum": 1440,
           "description": "Minutes with no output after which the Supervisor calls a running turn stuck, says so on the agent's row, tells its lead and has the judge look at it. 0 turns the check off. In Drive it may then cancel the turn and continue it. See docs/specs/SPEC_SWARM_SUPERVISOR_EVERY_HARNESS_AND_MUXAPI_2026_12_13.md section 5.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:stuck:toolminutes": {
           "type": "integer",
@@ -1653,7 +1653,7 @@
           "minimum": 1,
           "maximum": 1440,
           "description": "The same, while a tool the agent started has not returned (a build or a long test run).",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:stuck:overlong": {
           "type": "integer",
@@ -1661,31 +1661,31 @@
           "minimum": 1,
           "maximum": 1440,
           "description": "The fewest minutes a turn runs to be called overlong: it also has to run over three times the median of the agent's last turns, even if it keeps writing.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:notify:needsyou": {
           "type": "boolean",
           "default": true,
           "description": "Send an OS notice when the Supervisor stops because the agent needs you (a question, needs you, blocked). See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:notify:limit": {
           "type": "boolean",
           "default": true,
           "description": "Send an OS notice when the Supervisor stops at a limit (continuations, time, no progress, the same reply twice, the fleet budget). See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:notify:failed": {
           "type": "boolean",
           "default": true,
           "description": "Send an OS notice when the Supervisor couldn't continue (the message couldn't be delivered, the agent can't run). See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "supervisor:notify:done": {
           "type": "boolean",
           "default": true,
           "description": "Send an OS notice when the Supervisor finds the work done. See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §6.2.",
-          "x-section": "Swarm supervisor"
+          "x-section": "Fleet supervisor"
         },
         "kanban:reminders": {
           "type": "boolean",

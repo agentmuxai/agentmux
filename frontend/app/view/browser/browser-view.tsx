@@ -37,6 +37,7 @@ import { estimatedLoadMs } from "./load-history";
 import "./browser-view.scss";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
+import { logAddress } from "@/util/log-address";
 
 // How long the drag catcher waits for the page snapshot before opening the
 // hole anyway: a drop that works beats a pretty one. Captures measured
@@ -143,12 +144,15 @@ export function BrowserViewComponent(props: { model: BrowserViewModel }): JSX.El
 /**
  * Shown in place of a hibernated pane's page while it wakes: what is
  * restoring, about how long it takes, and why it slept
- * (SPEC_BROWSER_PANE_HIBERNATION_2026_10_20.md §7). A `data-pane-overlay`, so
- * it stays above the native page that is loading under it. No AgentMux mark:
+ * (SPEC_BROWSER_PANE_HIBERNATION_2026_10_20.md §7). A pane overlay, so it stays
+ * above the native page that is loading under it: `data-pane-overlay` does that
+ * on Windows alone, `usePaneOverlay` on every platform. No AgentMux mark:
  * a sleeping or restoring pane shows only this panel, never a logo over it
  * (task #49770).
  */
 function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number; onKeepAwake: () => void }): JSX.Element {
+    let box: HTMLDivElement | undefined;
+    usePaneOverlay(() => box);
     const [now, setNow] = createSignal(performance.now());
     const tick = setInterval(() => setNow(performance.now()), 250);
     onCleanup(() => clearInterval(tick));
@@ -159,7 +163,7 @@ function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number;
             ? t("browserView.stillLoading")
             : etaLabel(expectedMs());
     return (
-        <div class="browser-sleep-card" role="status" data-pane-overlay>
+        <div class="browser-sleep-card" role="status" data-pane-overlay ref={box}>
             <div class="browser-sleep-card-body">
                 <div class="browser-sleep-card-head">
                     <Show when={props.sleep.favicon} fallback={<i class="fa-solid fa-moon" aria-hidden="true" />}>
@@ -220,7 +224,7 @@ function BrowserViewInner(props: { model: BrowserViewModel }): JSX.Element {
     // the misrouting).
     const windowLabel =
         new URLSearchParams(window.location.search).get("windowLabel") ?? "main";
-    diag(`view-mount window_label=${windowLabel} initial-urlAtom=${JSON.stringify(model.urlAtom())}`);
+    diag(`view-mount window_label=${windowLabel} initial-urlAtom=${logAddress(model.urlAtom(), model.identityAtom?.())}`);
 
     let placeholderRef: HTMLDivElement | undefined;
     // Find in page (Ctrl/Cmd+F): the find bar floats at the top-end of the page area.
@@ -321,6 +325,18 @@ function BlankPageLogo(): JSX.Element {
     );
 }
 
+/** The cover over a pane's first load. Registered like `BlankPageLogo`: the tag alone cuts the page away on Windows
+ *  only, and elsewhere the cover would be drawn under the page. */
+function BrowserLoadingOverlay(props: { fading: boolean }): JSX.Element {
+    let box: HTMLDivElement | undefined;
+    usePaneOverlay(() => box);
+    return (
+        <div class="browser-loading-overlay" classList={{ "is-fading": props.fading }} data-pane-overlay ref={box}>
+            <BrainSpinner />
+        </div>
+    );
+}
+
 /**
  * The page is cut away behind its picture while an element is dragged and while the window is resized: in both the
  * rectangle it was last given is not where its pane is for the length of a frame or more, and the page would be
@@ -389,9 +405,7 @@ function BrowserPageOverlays(props: {
                 )}
             </Show>
             <Show when={loadingOverlay.spinnerMounted() && !loadingOverlay.hasPaintedOnce() && !sleepCard()}>
-                <div class="browser-loading-overlay" classList={{ "is-fading": loadingOverlay.spinnerFading() }} data-pane-overlay>
-                    <BrainSpinner />
-                </div>
+                <BrowserLoadingOverlay fading={loadingOverlay.spinnerFading()} />
             </Show>
             <Show when={pageCutAway()}>
                 <BrowserDragCatcher takeSnapshot={props.takeSnapshot} pageRect={props.pageRect} />

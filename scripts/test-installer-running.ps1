@@ -23,7 +23,9 @@
     4. an install with the flat layout (files directly in runtime\) is migrated: the first setup leaves every flat file in place and
        installs the version folder; the next removes the flat versioned files that are older than the previous version;
     5. uninstall removes runtime\ and the launchers set aside;
-    6. an install folder whose name contains a typographic apostrophe still names a launcher that cannot be renamed aside.
+    6. an install folder whose name contains a typographic apostrophe still names a launcher that cannot be renamed aside;
+    7. setup of a version that is already installed whole succeeds while another channel runs it, and replaces nothing; with
+       one damaged file it installs as usual, naming the running channel.
   It starts only its own stand-ins, ends them by their process ids, touches nothing but its own temp folder and one HKCU
   uninstall key it removes again. Its [Registry] section is dropped from the test copy, so a developer machine's real
   agentmux:// handler under HKCU\Software\Classes\agentmux is neither replaced nor removed.
@@ -116,7 +118,10 @@ function Build-Installer([string]$v) {
   if (-not $copies.Contains($copy)) { $copies.Add($copy) }
   Set-Content -Path $copy -Value $text -NoNewline
   $out = Join-Path $work "out-$v"
-  & $Iscc "/DAppVersion=$v" "/DSourceDir=$(New-Portable $v)" "/DOutputDir=$out" $copy | Out-Null
+  $source = New-Portable $v
+  $list = Join-Path $work "files-$v.txt"
+  & (Join-Path $winDir 'install-file-list.ps1') -PortableDir $source -Version $v -Out $list
+  & $Iscc "/DAppVersion=$v" "/DSourceDir=$source" "/DOutputDir=$out" "/DFileList=$list" $copy | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "ISCC failed for $v" }
   Join-Path $out "AgentMux-$v-x64-setup.exe"
 }
@@ -128,11 +133,18 @@ function Run-Setup([string]$setup, [string]$dir, [string]$label) {
   [pscustomobject]@{ Code = $p.ExitCode; Log = $(if (Test-Path $log) { Get-Content -Raw $log } else { '' }); Seconds = $watch.Elapsed.TotalSeconds }
 }
 
-# Runs a copy of the stand-in program as `$path` and returns its process id; it ends by itself after two minutes.
-function Start-StandIn([string]$path) {
+# Runs a copy of the stand-in program as `$path` and returns its process id; it ends by itself after two minutes. With a
+# channel, a copy of cmd.exe that waits, with that channel's data folder on its command line as AgentMux's window programs
+# have it; it ends when it is stopped.
+function Start-StandIn([string]$path, [string]$channel = '') {
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
-  Copy-Item -LiteralPath $standIn -Destination $path -Force
-  $p = Start-Process -FilePath $path -ArgumentList @('-n', '120', '127.0.0.1') -WindowStyle Hidden -PassThru
+  if ($channel) {
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\cmd.exe') -Destination $path -Force
+    $p = Start-Process -FilePath $path -ArgumentList @('/k', "rem --user-data-dir=C:\x\channels\$channel\data") -WindowStyle Hidden -PassThru
+  } else {
+    Copy-Item -LiteralPath $standIn -Destination $path -Force
+    $p = Start-Process -FilePath $path -ArgumentList @('-n', '120', '127.0.0.1') -WindowStyle Hidden -PassThru
+  }
   $script:started.Add($p.Id)
   $p.Id
 }
@@ -180,6 +192,8 @@ try {
   $r = Run-Setup $setupB $dir 'running'
   Check ($r.Code -eq 0) "setup of B exits 0 (got $($r.Code))"
   Check ($r.Log -notmatch 'AGENTMUX_RUNNING:') 'the log has no AGENTMUX_RUNNING line'
+  Check ($r.Log -notmatch 'files match') 'an ordinary upgrade does not read every file again'
+  Check (Test-Path (Join-Path $dir "runtime\$vB\setup-done.txt")) 'and still leaves its completion mark'
   $hostAfter = Snapshot (Join-Path $dir "runtime\$vA")
   Check ($before -eq $hostAfter) "A's folder is byte-for-byte unchanged"
   Check ((Text (Join-Path $dir "runtime\$vB\libcef.dll")) -eq "cef $vB") "B's folder has B's files"
@@ -250,17 +264,42 @@ try {
   Check (-not (Test-Path (Join-Path $flat 'agentmux-0.60.28.exe'))) 'the flat versioned files go once the previous version is a folder'
   Check ((Test-Path (Join-Path $flat $vA)) -and (Test-Path (Join-Path $flat $vB))) 'the previous version and this one are folders'
 
-  Write-Host "`n5. the same version installed again while it runs is named, and the launcher stays"
+  Write-Host "`n5. a second channel asks for the version the first one installed and runs: setup succeeds and replaces nothing"
   $dir5 = Install-Fresh $setupB 'same'
-  $hostB = Start-StandIn (Join-Path $dir5 "runtime\$vB\agentmux-$vB.exe")
-  $before = Snapshot $dir5
+  # A program of this version's folder that is none of its files, as the first channel's window.
+  $other = Start-StandIn (Join-Path $dir5 "runtime\$vB\stand-in.exe") 'stable'
+  $launcherWritten = (Get-Item -LiteralPath (Join-Path $dir5 'agentmux.exe')).LastWriteTimeUtc
+  $done = Join-Path $dir5 "runtime\$vB\setup-done.txt"
+  Check (Test-Path $done) 'a finished setup leaves its completion mark'
+  $before = Snapshot (Join-Path $dir5 'runtime')
   $r = Run-Setup $setupB $dir5 'same'
+  Check ($r.Code -eq 0) "setup exits 0 (got $($r.Code))"
+  Check ($r.Log -match 'already here whole') 'the log says the version is already here whole'
+  Check ($r.Log -notmatch 'AGENTMUX_RUNNING:') 'the log has no AGENTMUX_RUNNING line'
+  Check ($before -eq (Snapshot (Join-Path $dir5 'runtime'))) 'no program file changed'
+  Check ($launcherWritten -eq (Get-Item -LiteralPath (Join-Path $dir5 'agentmux.exe')).LastWriteTimeUtc) 'the root launcher was not written'
+  Check ((Get-ChildItem -LiteralPath $dir5 -Filter 'agentmux.exe.old-*' -ErrorAction SilentlyContinue).Count -eq 0) 'the launcher was not moved aside'
+  Check ($null -ne (Get-Process -Id $other -ErrorAction SilentlyContinue)) 'the first channel is still running'
+
+  Write-Host "`n5b. the same with a damaged folder: setup installs, so it names the running channel and changes nothing"
+  Set-Content -Path (Join-Path $dir5 "runtime\$vB\libcef.dll") -Value 'damaged'
+  $doneAt = (Get-Item -LiteralPath $done).LastWriteTimeUtc
+  $before = Snapshot (Join-Path $dir5 'runtime')
+  $r = Run-Setup $setupB $dir5 'damaged'
   Check ($r.Code -ne 0) "setup exits non-zero (got $($r.Code))"
-  Check ($r.Log -match [regex]::Escape("agentmux-$vB.exe (process $hostB)")) 'the line names the host of this version and its process'
-  Check ((Text (Join-Path $dir5 'agentmux.exe')) -eq "launcher $vB") 'the launcher moved aside is put back'
-  Check ((Get-ChildItem -LiteralPath $dir5 -Filter 'agentmux.exe.old-*' -ErrorAction SilentlyContinue).Count -eq 0) 'no launcher is left set aside'
-  Check ($before -eq (Snapshot $dir5)) 'nothing in the install changed'
-  Stop-StandIn $hostB
+  Check ($r.Log -match 'libcef\.dll is missing or differs') 'the log names the file that differs'
+  Check ($r.Log -match [regex]::Escape('AGENTMUX_RUNNING: AgentMux is running from the same install (the stable channel)')) 'the line names the channel, not a process id'
+  Check ($r.Log -match [regex]::Escape("stand-in.exe (process $other)")) 'the log still lists the process'
+  Check ((Text (Join-Path $dir5 'agentmux.exe')) -eq "launcher $vB") 'the root launcher is as it was'
+  Check ($r.Log -notmatch 'launcher: moved') 'the launcher was never moved aside, so shortcuts work while setup waits'
+  Check ($doneAt -eq (Get-Item -LiteralPath $done).LastWriteTimeUtc) 'a refused setup leaves the completion mark as it was'
+  Check ($before -eq (Snapshot (Join-Path $dir5 'runtime'))) 'nothing in the version folders changed'
+  Stop-StandIn $other
+  $r = Run-Setup $setupB $dir5 'damaged-free'
+  Check ($r.Code -eq 0) "once it is closed setup exits 0 (got $($r.Code))"
+  Check ((Text (Join-Path $dir5 "runtime\$vB\libcef.dll")) -eq "cef $vB") 'the damaged file is repaired'
+  Check ((Get-Item -LiteralPath $done).LastWriteTimeUtc -gt $doneAt) 'the repair writes the completion mark again'
+  Check ($r.Log -match 'files match') 'a repair is checked before it is marked'
 
   Write-Host "`n6. an install folder with a typographic apostrophe still names a launcher that cannot be renamed aside"
   $typo = [string][char]0x2019

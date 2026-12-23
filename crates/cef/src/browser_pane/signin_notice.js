@@ -186,6 +186,39 @@
     }, 500);
   };
 
+  // A new password (a change or a sign-up) counts only by the site's answer, so what is watched is the form for it: a
+  // page may hide it while it works, or draw it again with an error.
+  const FORM_WATCH_MS = 60000;
+  const GONE_LOOKS = 6;
+  // How long after a document has loaded it is asked what it shows.
+  const LANDED_MS = 2000;
+  const changeShown = () =>
+    [...document.forms, document].some((g) => changeField(g)) ||
+    [...document.querySelectorAll("input[type=password]")].some((p) => shown(p) && autocomplete(p).includes("new-password"));
+  // A sign-up form counts too, one with no `autocomplete` to say so.
+  const signupShown = () =>
+    changeShown() || [...document.querySelectorAll("input[type=password]")].some((p) => shown(p) && newPasswordField(p));
+  // Set once this document has sent a new password: it is then not the site's answer to one.
+  let sentForm = false;
+  const watchForm = (formShown) => {
+    sentForm = true;
+    const until = Date.now() + FORM_WATCH_MS;
+    let gone = 0;
+    // Once reported gone it is still watched: a slow refusal behind a spinner draws it again.
+    let left = false;
+    const timer = setInterval(() => {
+      const there = formShown();
+      gone = there ? 0 : gone + 1;
+      const back = left && there;
+      if (back) report({ kind: "changeback" });
+      else if (!left && gone >= GONE_LOOKS) {
+        left = true;
+        report({ kind: "changeleft" });
+      }
+      if (back || Date.now() > until) clearInterval(timer);
+    }, 500);
+  };
+
   const sent = (group) => {
     const now = performance.now();
     if (now - lastAt < REPEAT_MS) return;
@@ -198,7 +231,7 @@
       if (!changed.value) return;
       lastAt = now;
       report({ kind: "change", username: accountOf(group, inputs, changed), password: changed.value });
-      watchLeaving(changed);
+      watchForm(changeShown);
       return;
     }
     // A sign-up (§6): srv confirms the password it made for it, or offers to save
@@ -210,6 +243,7 @@
       const user = userIn(inputs, fresh);
       report({ kind: "signup", username: user ? user.value : "", password: fresh.value });
       watchLeaving(fresh);
+      watchForm(signupShown);
       return;
     }
     // Other forms with two or three password fields, or one for a new password, are not read.
@@ -275,10 +309,21 @@
   if (document.documentElement) observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["type", "style", "class", "hidden"] });
   lookForForm();
 
+  // The browser stops a form with a failing field at its submit button (or Enter) and sends nothing, so nothing is
+  // reported. Read from the fields: `checkValidity()` would fire events the page sees.
+  const refused = (form, button) =>
+    !!form && !form.noValidate && !(button && button.formNoValidate) && [...form.elements].some((el) => el.willValidate && !el.validity.valid);
+
   window.addEventListener(
     "submit",
     (e) => {
-      if (e.isTrusted && e.target instanceof HTMLFormElement && performance.now() - personAt < PERSON_MS) sent(e.target);
+      if (!(e.isTrusted && e.target instanceof HTMLFormElement && performance.now() - personAt < PERSON_MS)) return;
+      sent(e.target);
+      // Once the page's own handlers have run: a form none of them stopped posts itself, and the document that
+      // answers says what came of its new password.
+      if (changeField(e.target) || inputsOf(e.target).some(newPasswordField)) {
+        setTimeout(() => !e.defaultPrevented && report({ kind: "changeposted" }), 0);
+      }
     },
     { capture: true }
   );
@@ -287,17 +332,31 @@
     (e) => {
       if (!e.isTrusted || !(e.target instanceof Element)) return;
       const button = e.target.closest("button, input[type=submit], input[type=image], [role=button]");
-      if (button && isSubmitButton(button)) sent(groupOf(button));
+      if (!button || !isSubmitButton(button)) return;
+      // Only a submit button has the browser check the form; a page's own button sends whatever it sends.
+      const submits = button.type === "submit" || button.type === "image";
+      if (!(submits && refused(button.form, button))) sent(groupOf(button));
     },
     { capture: true }
   );
   window.addEventListener(
     "keydown",
     (e) => {
-      if (e.isTrusted && e.key === "Enter" && isInput(e.target)) sent(groupOf(e.target));
+      if (e.isTrusted && e.key === "Enter" && isInput(e.target) && !refused(e.target.form, null)) sent(groupOf(e.target));
     },
     { capture: true }
   );
+  // What this document shows, for a new password sent from the one before it in this frame; the host drops it
+  // when there was none.
+  const landed = () =>
+    setTimeout(() => {
+      if (sentForm) return;
+      const [navigation] = performance.getEntriesByType("navigation");
+      report({ kind: "landed", form: changeShown(), signup: signupShown(), ok: !(navigation && navigation.responseStatus >= 400) });
+    }, LANDED_MS);
+  if (document.readyState === "complete") landed();
+  else window.addEventListener("load", landed, { once: true });
+
   // The person is in a field for a new password: the pane's key button offers a
   // strong password, made under the field's own limits (§6.2). The field gets a
   // fresh token (SIGNUP_ATTR), so the password goes into this field and no

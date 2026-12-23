@@ -8352,6 +8352,23 @@
     }
   },
   {
+    "command": "person.timezone",
+    "request": "agentmux_srv_core::backend::rpc_types::block::CommandPersonTimeZoneData",
+    "requestName": "CommandPersonTimeZoneData",
+    "requestTs": {
+      "imports": [
+        "CommandPersonTimeZoneData"
+      ],
+      "name": "CommandPersonTimeZoneData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "command": "pins.adopt",
     "request": "agentmux_srv_core::backend::rpc_types::pins::CommandPinsChangeData",
     "requestName": "CommandPinsChangeData",

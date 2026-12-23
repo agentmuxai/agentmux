@@ -949,8 +949,8 @@ pub async fn endpoint_for_channel(channel: &str) -> Option<HolderEndpoint> {
 }
 
 /// How long a release request may take to be answered (see
-/// [`request_release`]): the holder's user has 30 s to keep the agent running
-/// before it lets go.
+/// [`request_release`]): the holder's user has a few seconds to keep the agent
+/// running (30 on an older AgentMux) before it lets go.
 const RELEASE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Ask the holder's srv to stop running `uid` so this instance can take it

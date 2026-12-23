@@ -78,7 +78,7 @@ fn drone_of(row: &HeldJekt) -> Option<Box<crate::backend::reactive::types::Drone
     let run = kept.get("drone")?;
     let text = |key: &str| run.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string();
     let drone_id = text("drone_id");
-    (!drone_id.trim().is_empty()).then(|| Box::new(crate::backend::reactive::types::DroneRun { drone_id, run_id: text("run_id"), owner: text("owner"), editor: text("editor") }))
+    (!drone_id.trim().is_empty()).then(|| Box::new(crate::backend::reactive::types::DroneRun { drone_id, run_id: text("run_id"), job_run_id: text("job_run_id"), owner: text("owner"), editor: text("editor") }))
 }
 
 /// The service delivery of a held message of an outside assistant, from what the assistant hold wrote in the row: its sender is an

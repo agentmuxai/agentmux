@@ -50,6 +50,8 @@ pub struct CardField {
     pub label: String,
     pub fingerprint: String,
     pub slot: &'static str,
+    /// The field's `autocomplete` says it is this part's.
+    pub declared: bool,
     pub select: bool,
     /// The `type` of an `<input>` (`text`, `month`, `number`), lower-cased; empty for a `<select>`.
     pub input_type: String,
@@ -171,6 +173,10 @@ async fn card_form(state: &Arc<AppState>, root: &mut super::cdp::CdpSession, req
                 continue;
             }
             let Some(slot) = vault_slots::slots(&facts).into_iter().find(|s| CARD_SLOTS.contains(s)) else { continue };
+            let declared = vault_slots::declares(&facts, slot);
+            if !declared && vault_slots::another_card(&facts) {
+                continue;
+            }
             if !same_form(own_form, form_of(&mut in_frame, ctx, backend, &r).await) {
                 continue;
             }
@@ -179,6 +185,7 @@ async fn card_form(state: &Arc<AppState>, root: &mut super::cdp::CdpSession, req
                 label: display_label(&facts),
                 fingerprint: fingerprint(&facts),
                 slot,
+                declared,
                 select: is_select(&facts),
                 input_type: if is_select(&facts) { String::new() } else { facts.attr("type").trim().to_ascii_lowercase() },
                 max_length: snapshot::max_length(&facts),

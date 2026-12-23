@@ -178,14 +178,14 @@ function keyHistoryWalk(c: ComposerCtx, e: KeyboardEvent): boolean {
 }
 
 /**
- * Undo an Esc-clear (Ctrl+Z, or Cmd+Z on macOS). Intercepted only when the composer is empty and a
- * cleared draft exists; in every other state the key falls through to the browser's native undo.
- * The key is consumed here either way.
+ * Undo an Esc-clear or a Ctrl+R pick (Ctrl+Z, or Cmd+Z on macOS). Intercepted only while the composer
+ * still holds what replaced the typed text; in every other state the key falls through to the browser's
+ * native undo. The key is consumed here either way.
  */
 function keyUndo(c: ComposerCtx, e: KeyboardEvent): boolean {
     if (!((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z")) return false;
     const ta = c.textarea();
-    if (ta && ta.value.length === 0 && c.escClearedDraft != null) {
+    if (ta && c.escClearedDraft != null && ta.value === c.undoWhile) {
         e.preventDefault();
         undoComposer(c);
     }
@@ -204,6 +204,7 @@ function keyEscape(c: ComposerCtx, e: KeyboardEvent): boolean {
     if (ta.value.trim().length > 0) {
         e.preventDefault();
         c.escClearedDraft = ta.value;
+        c.undoWhile = "";
         writeComposerValue(c, "");
         c.setIsBangCmd(false);
         // Clearing exits history navigation. It dispatches no `input`, so handleInput's reset would not fire.

@@ -186,58 +186,76 @@ pub fn agentmux_home_from_db_path(db: &Path) -> Option<PathBuf> {
 /// channel/dev/version folder's `data/db/objects.db` and `wan-identity/wan.db`. Missing folders are
 /// skipped; only existing files are returned.
 fn db_files_under(home: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    let mut add = |p: PathBuf| {
-        if p.is_file() {
-            files.push(p);
-        }
-    };
-    add(home.join("shared").join("identity-store.db"));
-    add(home.join("data").join("db").join("objects.db"));
-    add(home.join("wan-identity").join("wan.db"));
-    let mut scan_channel = |base: &Path| {
-        add(base.join("wan-identity").join("wan.db"));
-        add(base.join("data").join("db").join("objects.db"));
-        if let Ok(versions) = std::fs::read_dir(base.join("versions")) {
-            for v in versions.flatten() {
-                let vdir = v.path();
-                if !vdir.is_dir() {
-                    continue;
-                }
-                add(vdir.join("data").join("db").join("objects.db"));
-                add(vdir.join("wan-identity").join("wan.db"));
-            }
-        }
-    };
+    let mut files = vec![home.join("shared").join("identity-store.db")];
+    files.extend(legacy_root_files(home));
     for group in ["channels", "dev"] {
         if let Ok(entries) = std::fs::read_dir(home.join(group)) {
             for e in entries.flatten() {
                 let base = e.path();
                 if base.is_dir() {
-                    scan_channel(&base);
+                    files.extend(channel_db_files(&base));
                 }
             }
         }
     }
-    if let Ok(entries) = std::fs::read_dir(home.join("versions")) {
-        for e in entries.flatten() {
-            let base = e.path();
-            if base.is_dir() {
-                scan_channel(&base);
-            }
-        }
-    }
+    files.retain(|p| p.is_file());
     files.sort();
     files.dedup();
     files
 }
 
-/// [`probe_connection`] over every sealed-store file under the home, the shared identity store, the
-/// shared definitions directory and the file store's entries sealed with the Vault key, plus any extra
-/// database files. Missing files are nothing to check; a file that exists is opened read-only (a file
-/// that cannot be read is an error, never skipped).
-pub fn probe_paths(paths: &ProbePaths, key: &seal::Key) -> Result<SealedProbe, String> {
-    let mut probe = SealedProbe::default();
+/// The sealed-store databases at the top of `home`, from before channels had folders: the root-level files and each
+/// installed version's.
+fn legacy_root_files(home: &Path) -> Vec<PathBuf> {
+    let mut files = vec![home.join("data").join("db").join("objects.db"), home.join("wan-identity").join("wan.db")];
+    if let Ok(entries) = std::fs::read_dir(home.join("versions")) {
+        for e in entries.flatten() {
+            if e.path().is_dir() {
+                files.extend(channel_db_files(&e.path()));
+            }
+        }
+    }
+    files
+}
+
+/// Where one channel, dev or version folder keeps its sealed-store databases.
+fn channel_db_files(base: &Path) -> Vec<PathBuf> {
+    let mut files = vec![base.join("wan-identity").join("wan.db"), base.join("data").join("db").join("objects.db")];
+    if let Ok(versions) = std::fs::read_dir(base.join("versions")) {
+        for v in versions.flatten() {
+            let vdir = v.path();
+            if vdir.is_dir() {
+                files.push(vdir.join("data").join("db").join("objects.db"));
+                files.push(vdir.join("wan-identity").join("wan.db"));
+            }
+        }
+    }
+    files
+}
+
+/// `paths` narrowed to what is sealed with `channel`'s Vault key. Each channel keeps its own (`keychain_name`), but for
+/// `stable` and the headless service, which share one and the shared folder. `instance_dir` is the channel's own folder.
+pub(crate) fn of_channel(paths: ProbePaths, channel: &str, instance_dir: Option<&Path>) -> ProbePaths {
+    let legacy = agentmux_common::data_paths::owns_legacy_state(channel);
+    let machine_wide = paths.home_dir.as_ref().map(|home| home.join("shared"));
+    let mut shared_dir = paths.shared_dir.filter(|dir| legacy || machine_wide.as_ref() != Some(dir));
+    let mut extra = paths.extra;
+    if let Some(dir) = instance_dir {
+        extra.extend(channel_db_files(dir));
+    }
+    if let (true, Some(home)) = (legacy, &paths.home_dir) {
+        extra.extend(legacy_root_files(home));
+        for name in [agentmux_common::data_paths::STABLE_CHANNEL, agentmux_common::data_paths::HEADLESS_CHANNEL] {
+            extra.extend(channel_db_files(&home.join("channels").join(name)));
+        }
+        shared_dir = shared_dir.or(machine_wide);
+    }
+    ProbePaths { home_dir: None, shared_dir, extra }
+}
+
+/// The sealed-store databases and shared definition directories under `paths`: what [`probe_paths`] checks and
+/// a Vault key reset discards from ([`super::seal_discard`]).
+pub(super) fn sealed_places(paths: &ProbePaths) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut files: Vec<PathBuf> = paths.extra.iter().filter(|p| p.is_file()).cloned().collect();
     if let Some(home) = &paths.home_dir {
         files.extend(db_files_under(home));
@@ -251,15 +269,29 @@ pub fn probe_paths(paths: &ProbePaths, key: &seal::Key) -> Result<SealedProbe, S
     }
     shared_dirs.sort();
     shared_dirs.dedup();
+    let mut definition_dirs = Vec::new();
     for shared in &shared_dirs {
         let id = shared.join("identity-store.db");
         if id.is_file() {
             files.push(id);
         }
-        probe.merge(probe_definitions_dir(&shared.join("agents").join("definitions"), key)?);
+        definition_dirs.push(shared.join("agents").join("definitions"));
     }
     files.sort();
     files.dedup();
+    (files, definition_dirs)
+}
+
+/// [`probe_connection`] over every sealed-store file under the home, the shared identity store, the
+/// shared definitions directory and the file store's entries sealed with the Vault key, plus any extra
+/// database files. Missing files are nothing to check; a file that exists is opened read-only (a file
+/// that cannot be read is an error, never skipped).
+pub fn probe_paths(paths: &ProbePaths, key: &seal::Key) -> Result<SealedProbe, String> {
+    let mut probe = SealedProbe::default();
+    let (files, definition_dirs) = sealed_places(paths);
+    for dir in &definition_dirs {
+        probe.merge(probe_definitions_dir(dir, key)?);
+    }
     for file in files {
         let conn = Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| format!("could not open the sealed data to check it ({e})"))?;

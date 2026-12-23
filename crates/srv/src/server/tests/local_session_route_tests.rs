@@ -6,6 +6,7 @@ use axum::http::{HeaderMap, Request};
 use tower::ServiceExt;
 
 use super::*;
+use crate::server::local_session::Proof;
 use crate::server::local_proof::{self, Client, HelloReply};
 use crate::server::route_table::declared;
 use crate::server::routes::build_router;
@@ -87,7 +88,7 @@ impl Open {
     async fn ask(&mut self, router: &Router, path: &str, body: &str) -> String {
         // The person's accept is taken only from a process found outside every agent's tree: the lookup finds that here.
         if path == "/auth/confirm" && body.contains(r#""accept":true"#) {
-            return self.ask_from(router, path, body, ConfirmHow::Outside).await;
+            return self.ask_from(router, path, body, ConfirmHow::Outside(Proof::Terminal)).await;
         }
         self.ask_raw(router, path, body).await
     }
@@ -346,9 +347,9 @@ async fn a_confirm_from_an_agents_process_tree_is_refused_with_what_to_do_and_re
     assert!(listed_confirms(&router, &mut open).await.contains(&format!("{phrase}: refused: agent:opaz")));
     // The refusal changed nothing: the session still waits for the person, and the person's own answer is taken.
     assert_eq!(field(&open.ask(&router, "/auth/pending", &format!(r#"{{"code":"{code}"}}"#)).await, "state"), "entered");
-    let taken = open.ask_from(&router, "/auth/confirm", &format!(r#"{{"code":"{code}","accept":true}}"#), ConfirmHow::Outside).await;
+    let taken = open.ask_from(&router, "/auth/confirm", &format!(r#"{{"code":"{code}","accept":true}}"#), ConfirmHow::Outside(Proof::Terminal)).await;
     assert_eq!(field(&taken, "found"), "true");
-    assert!(listed_confirms(&router, &mut open).await.contains(&format!("{phrase}: peer outside agent trees")));
+    assert!(listed_confirms(&router, &mut open).await.contains(&format!("{phrase}: the person's: terminal")));
 }
 
 #[tokio::test]
@@ -895,6 +896,7 @@ fn the_policy_is_closed_by_default_and_names_only_the_websocket_origins() {
         // The audio and video viewer plays a blob: URL; without this media falls back to `default-src 'none'`.
         "media-src 'self' blob:;",
         // A sandboxed widget's pane is an iframe of a file this server serves; without this frames fall back to `default-src 'none'`.
+        // A browser also holds that frame's own navigations to it, so it can't go to another origin.
         "frame-src 'self';",
         // Copying a picture or video frame reads its bytes back from the blob: or data: URL the page shows.
         "connect-src 'self' blob: data: ws://127.0.0.1:7777 ws://127.0.0.1:8080;",
@@ -1075,15 +1077,17 @@ async fn an_upgrade_is_never_started_for_a_run_that_is_not_the_persons_own() {
     // An agent's run files a request in its name; an agent this server does not know has none to file, so nothing happens.
     for how in [ConfirmHow::Refused("agent:ghost".into()), ConfirmHow::Refused("not-an-agent".into()), ConfirmHow::Unknown, ConfirmHow::Forwarded] {
         let answer = decide(&state, &how, &available, None, false).await;
-        assert!(matches!(answer, UpdateAnswer::NotPerson { .. }), "{how:?}: {answer:?}");
+        let UpdateAnswer::NotPerson { message } = &answer else { panic!("{how:?}: {answer:?}") };
+        assert!(message.contains("in their own terminal"), "{message}");
+        assert_eq!(message.contains("update:autoapply"), cfg!(target_os = "linux") && how == ConfirmHow::Unknown, "a scheduled job on Linux is told what works instead: {message}");
     }
     // Whoever asks, the same rule says what may be installed.
     let current = release_status("0.60.55", "0.60.55");
-    assert_eq!(decide(&state, &ConfirmHow::Outside, &current, None, false).await, UpdateAnswer::UpToDate { current: "0.60.55".into() });
-    assert!(matches!(decide(&state, &ConfirmHow::Outside, &available, Some("0.60.99"), false).await, UpdateAnswer::Unavailable { .. }));
+    assert_eq!(decide(&state, &ConfirmHow::Outside(Proof::Terminal), &current, None, false).await, UpdateAnswer::UpToDate { current: "0.60.55".into() });
+    assert!(matches!(decide(&state, &ConfirmHow::Outside(Proof::Terminal), &available, Some("0.60.99"), false).await, UpdateAnswer::Unavailable { .. }));
     let mut blocked = available.clone();
     blocked.can_download = false;
-    assert!(matches!(decide(&state, &ConfirmHow::Outside, &blocked, None, false).await, UpdateAnswer::Unavailable { .. }));
+    assert!(matches!(decide(&state, &ConfirmHow::Outside(Proof::Terminal), &blocked, None, false).await, UpdateAnswer::Unavailable { .. }));
 }
 
 #[tokio::test]
@@ -1094,7 +1098,7 @@ async fn a_rollback_starts_nothing_here_whoever_asks_and_says_why() {
     let mut open = Open::connect(&router).await;
     // This server is not a Headless install that upgrades itself, so there is nothing to go back to, for the person's own run
     // and for an agent's alike; nothing is started and no request is filed.
-    for how in [ConfirmHow::Outside, ConfirmHow::Refused("agent:opaz".into()), ConfirmHow::Unknown] {
+    for how in [ConfirmHow::Outside(Proof::Terminal), ConfirmHow::Refused("agent:opaz".into()), ConfirmHow::Unknown] {
         let answer = open.ask_from(&router, "/auth/update", r#"{"action":"rollback"}"#, how.clone()).await;
         assert!(answer.contains("unavailable") && !answer.contains("rollback_started") && !answer.contains("rollback_requested"), "{how:?}: {answer}");
     }

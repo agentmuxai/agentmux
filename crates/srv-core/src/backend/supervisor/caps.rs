@@ -29,19 +29,27 @@ pub struct Ticket {
     budget: u64,
 }
 
+/// How the sentence of a daily cap's refusal begins.
+const DAILY_REACHED: &str = "Daily limit reached:";
+
 /// The sentence a pane shows when a daily cap stops its judgement, or `None` when `take` was counted.
 pub fn daily_refusal(take: JudgeTake, settings: &SupervisorSettings) -> Option<String> {
     match take {
         JudgeTake::Taken(_) => None,
         JudgeTake::FleetCapped(day) => Some(format!(
-            "Daily limit reached: {} judge calls today across all agents (the cap is {}). It judges again tomorrow (UTC).",
+            "{DAILY_REACHED} {} judge calls today across all agents (the cap is {}). It judges again tomorrow (UTC).",
             day.fleet, settings.daily
         )),
         JudgeTake::AgentCapped(day) => Some(format!(
-            "Daily limit reached: this agent has used {} judge calls today (the cap is {}). It judges again tomorrow (UTC).",
+            "{DAILY_REACHED} this agent has used {} judge calls today (the cap is {}). It judges again tomorrow (UTC).",
             day.agent, settings.daily_agent
         )),
     }
+}
+
+/// Whether `why` is the sentence of a cap's refusal ([`admit`]'s `Err`): a daily cap or the hourly budget.
+pub fn is_refusal(why: &str) -> bool {
+    why.starts_with(DAILY_REACHED) || why.starts_with(pacing::BUDGET_REACHED)
 }
 
 /// Take one judge call for `agent_id` from the day's caps and the hour's budget. `Err` is the sentence for the pane: which

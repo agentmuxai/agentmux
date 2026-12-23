@@ -149,7 +149,7 @@ function StopReceivingConfirm(props: { onDone: () => void }): JSX.Element {
                 if (!flag) return;
                 // The block id with the name: a name can be held by several panes, and srv refuses an
                 // ambiguous one without it. Sent over the window's own socket (the host answers only it).
-                await RpcApi.AgentPaneUnregisterCommand(TabRpcClient, { agent_id: flag.agent_id, block_id: flag.block_id });
+                await RpcApi.AgentPaneUnregisterCommand(TabRpcClient, { agent_id: flag.agent_id, block_id: flag.block_id, explicit: true });
                 props.onDone();
             }}
         >

@@ -93,16 +93,17 @@ function formWidthsOf(
 }
 
 /** Shell's layout width includes the jump arrow while it is showing. Unmeasured, the widths stay as they are. */
-function applyJumpWidth(widths: Record<string, number>, m: Measured, shed: boolean): Record<string, number> {
+function applyJumpWidth(widths: Record<string, number>, m: Measured, shed: boolean, gap: number): Record<string, number> {
     if (m.full.jump === undefined) return widths;
-    return foldJumpWidth(widths, shed ? (m.compact.jump ?? 0) : m.full.jump);
+    return foldJumpWidth(widths, shed ? (m.compact.jump ?? 0) : m.full.jump, gap);
 }
 
 export function useSlotForms(
     slots: Accessor<FormSlot[]>,
     stripWidth: Accessor<number>,
     slotWidths: Accessor<Record<string, number>>,
-    rowCount: (widths: Record<string, number>) => number
+    rowCount: (widths: Record<string, number>) => number,
+    jumpGap: () => number = () => 0
 ): SlotForms {
     let root: HTMLElement | undefined;
     const [measured, setMeasured] = createSignal<Measured>({ full: {}, compact: {}, middle: {} });
@@ -151,7 +152,7 @@ export function useSlotForms(
             // A slot hidden by the strip's own rules measures 0 and stays 0 (the layout leaves it out).
             if (probed !== undefined && (widths[key] ?? 0) > 0) widths[key] = probed;
         }
-        return applyJumpWidth(widths, m, compactKeys().has("jump"));
+        return applyJumpWidth(widths, m, compactKeys().has("jump"), jumpGap());
     });
 
     // Drawn once the strip has a width: before that (and with no layout engine) there is nothing to measure them in.

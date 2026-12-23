@@ -87,7 +87,7 @@ pub fn route_for(hosts: &[RemoteHost], section_key: &str) -> Option<PeerRoute> {
 /// agent selected, then the message.
 pub fn broadcast_text(hostname: &str, recipients: usize, message: &str) -> String {
     let to = if recipients == 1 { "1 agent".to_string() } else { format!("{recipients} agents") };
-    format!("Swarm broadcast from {hostname}, sent by its operator to {to}:\n\n{message}")
+    format!("Fleet broadcast from {hostname}, sent by its operator to {to}:\n\n{message}")
 }
 
 /// The signed request for one agent. `None` when the private key is unusable.
@@ -348,7 +348,7 @@ mod tests {
     fn the_text_says_where_it_came_from_and_how_many_got_it() {
         assert_eq!(
             broadcast_text("Area54", 3, "stop and commit"),
-            "Swarm broadcast from Area54, sent by its operator to 3 agents:\n\nstop and commit"
+            "Fleet broadcast from Area54, sent by its operator to 3 agents:\n\nstop and commit"
         );
         assert!(broadcast_text("Area54", 1, "x").contains("to 1 agent:"));
     }

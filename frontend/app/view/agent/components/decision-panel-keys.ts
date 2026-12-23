@@ -3,7 +3,7 @@
 
 /** The panel's keyboard: Escape minimizes, O/S/P/G pick the scope, Enter allows or denies. */
 
-import { usePanelKeys, type PanelKeyContext } from "./use-panel-keys";
+import { isComposingKey, usePanelKeys, type PanelKeyContext } from "./use-panel-keys";
 import type { DecisionOutcome } from "./decision-panel-model";
 import type { DecisionActions } from "./decision-panel-actions";
 import type { DecisionState } from "./decision-panel-state";
@@ -17,6 +17,7 @@ export function useDecisionKeys(s: DecisionState, d: DecisionActions) {
     // and prompts open in several panes would all fire on one keystroke
     // (#556).
     const handleKey = (e: KeyboardEvent, { inPanel, editable }: PanelKeyContext) => {
+        if (isComposingKey(e)) return;
         const inFeedback = inPanel && (e.target as HTMLElement | null)?.tagName === "TEXTAREA";
 
         if (e.key === "Escape") {

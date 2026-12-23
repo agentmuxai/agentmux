@@ -52,12 +52,8 @@ export function nodeLabel(n: FlowNode): string {
 
 export function nodeSummary(n: FlowNode): string {
     switch (n.data.kind) {
-        case "agent": {
-            const ref = readAgentRef(n);
-            const task = (n.data["task"] as string) ?? "";
-            const who = ref.instanceName || ref.identityId || "blank";
-            return `${who} · ${truncate(task)}`;
-        }
+        case "agent":
+            return truncate((n.data["task"] as string) ?? "");
         case "message":
             return `to ${(n.data["to"] as string) || "<no one>"} · ${truncate((n.data["body"] as string) ?? "")}`;
         case "task": {

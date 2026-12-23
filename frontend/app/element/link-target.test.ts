@@ -18,7 +18,6 @@ describe("classifyHref", () => {
         expect(classifyHref("/home/me/notes.md")).toEqual({ kind: "file", path: "/home/me/notes.md" });
         expect(classifyHref("~/notes.md")).toEqual({ kind: "file", path: "~/notes.md" });
         expect(classifyHref("~")).toEqual({ kind: "file", path: "~" });
-        expect(classifyHref(String.raw`\\server\share\x.md`)).toEqual({ kind: "file", path: String.raw`\\server\share\x.md` });
         expect(classifyHref("/home/me/a%20b.md")).toEqual({ kind: "file", path: "/home/me/a b.md" });
     });
 
@@ -26,9 +25,31 @@ describe("classifyHref", () => {
         expect(classifyHref("file:///C:/Users/me/a%20b.md")).toEqual({ kind: "file", path: "C:/Users/me/a b.md" });
         expect(classifyHref("file:///home/me/notes.md")).toEqual({ kind: "file", path: "/home/me/notes.md" });
         expect(classifyHref("file://localhost/home/me/notes.md")).toEqual({ kind: "file", path: "/home/me/notes.md" });
-        expect(classifyHref("file://server/share/x.md")).toEqual({ kind: "file", path: "//server/share/x.md" });
         expect(classifyHref("file:///home/me/notes.md#section")).toEqual({ kind: "file", path: "/home/me/notes.md" });
         expect(classifyHref("file:")).toEqual({ kind: "blocked" });
+    });
+
+    it("opens no path on another computer, however the link writes it", () => {
+        for (const href of [
+            "file://server/share/x.md",
+            "file:////server/share/x.md",
+            "file://localhost//server/share/x.md",
+            "file:///%5C%5Cserver%5Cshare%5Cx.md",
+            "file:///%2F%2Fserver/share/x.md",
+            String.raw`\\server\share\x.md`,
+            String.raw`\\?\UNC\server\share\x.md`,
+            "%5C%5Cserver%5Cshare%5Cx.md",
+            String.raw`/\server\share\x.md`,
+            "/%5Cserver/share/x.md",
+            "/%2Fserver/share/x.md",
+            "/??/UNC/server/share/x.md",
+            "agentmux://file?path=%5C%5Cserver%5Cshare%5Cx.md",
+            "agentmux://file?path=%2F%2Fserver%2Fshare%2Fx.md",
+            "agentmux://file?path=%2F%5Cserver%5Cshare%5Cx.md",
+            "agentmux://file?path=%20%5C%5Cserver%5Cshare",
+        ]) {
+            expect(classifyHref(href), href).toEqual({ kind: "blocked" });
+        }
     });
 
     it("takes agentmux://task/<n> as a task, and no other agentmux: URL as anything to open", () => {

@@ -75,6 +75,19 @@ describe("the installations section", () => {
         await screen.findByText(NO_INSTALLATIONS_HINT);
     });
 
+    it("lists what you unlinked, and links it again when you ask", async () => {
+        rpc.call.mockResolvedValueOnce(answer([], { unlinked: [{ installationId: "2", accountLogin: "acme" }] }));
+        render(() => <GithubInstallationsSection />);
+        await screen.findByText("@acme");
+        expect(screen.getByText("Unlinked by you")).toBeTruthy();
+        expect(screen.queryByText(NO_INSTALLATIONS_HINT)).toBeNull();
+        rpc.call.mockResolvedValueOnce(answer([row("2", "acme")], { linked: ["2"], unlinked: [] }));
+        fireEvent.click(screen.getByRole("button", { name: "Link" }));
+        await screen.findByText("Linked @acme.");
+        expect(rpc.call).toHaveBeenLastCalledWith({}, { action: "link", installationId: "2" });
+        expect(screen.queryByText("Unlinked by you")).toBeNull();
+    });
+
     it("installs: opens GitHub, then asks for the new installation until it is linked", async () => {
         rpc.call.mockResolvedValueOnce(answer([]));
         render(() => <GithubInstallationsSection />);

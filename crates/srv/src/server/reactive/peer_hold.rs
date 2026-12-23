@@ -88,7 +88,7 @@ pub(super) async fn hold_for_down_peer(
     resp: &InjectionResponse,
     caller_uid: &str,
 ) -> Option<serde_json::Value> {
-    if !hold_applies(auth_via, req, resp) {
+    if !hold_applies(state, auth_via, req, resp) {
         return None;
     }
     let name = crate::backend::reactive::sanitize::route_name(&req.target_agent)?.to_lowercase();
@@ -106,7 +106,7 @@ pub(super) async fn hold_for_silent_peer(
     resp: &InjectionResponse,
     caller_uid: &str,
 ) -> Option<serde_json::Value> {
-    if !hold_applies(auth_via, req, resp) {
+    if !hold_applies(state, auth_via, req, resp) {
         return None;
     }
     let name = crate::backend::reactive::sanitize::route_name(&req.target_agent)?.to_lowercase();

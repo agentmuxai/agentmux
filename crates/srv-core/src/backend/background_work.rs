@@ -420,13 +420,9 @@ pub fn init() {
 
 /// The time of day of `ms`, with the day when that isn't today.
 fn day_and_time(ms: i64, now_ms: i64) -> Option<(bool, String)> {
-    let local = |ms| chrono::DateTime::from_timestamp_millis(ms).map(|t| t.with_timezone(&chrono::Local));
-    let (then, now) = (local(ms)?, local(now_ms)?);
-    Some(if then.date_naive() == now.date_naive() {
-        (true, then.format("%H:%M").to_string())
-    } else {
-        (false, then.format("%-d %b at %H:%M").to_string())
-    })
+    use crate::backend::person_zone::format;
+    let today = format(ms, "%F")? == format(now_ms, "%F")?;
+    Some((today, format(ms, if today { "%H:%M" } else { "%-d %b at %H:%M" })?))
 }
 
 /// The note for `items`, all of one agent's, stopped by the quit at `at_ms`.

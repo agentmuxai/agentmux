@@ -143,6 +143,10 @@ First build (about 1100 lines with tests; two or three PRs: mark and MuxAPI gate
 
 **Rollout.** The first build ships in shadow mode: a setting (`turn_gate`: `off`, `shadow`, `enforce`; default `shadow`) under which the gate only logs what it would have refused, as a counted `[gate]` line carrying the tool, the action and the source of the mark, and never the arguments. It refuses nothing and raises no panel until `enforce`. A few days of the counts show the false-positive rate; changing the default to `enforce` is a separate decision for the operator.
 
+**The count of the agents' own tools** starts with the release that carries the fix of the hook's start (`agentmux-bashwrap gate`, 2026-12-21). Counts gathered before it do not include those calls and are no basis for switching to `enforce`: the shadow period starts again with that release.
+
+**A change of the setting and running agents.** srv answers each call by the setting as it is then, so a change applies to a running agent from its next call. The hook's `--enforcing` flag is written when an agent starts: after switching to `enforce`, restart the running agents.
+
 Later, each its own PR: rows for the remaining actions, and each other provider's harness once its hook has been checked as section 4A says.
 
 ## 10. Decisions
@@ -150,4 +154,4 @@ Later, each its own PR: rows for the remaining actions, and each other provider'
 1. Lifetime of the mark: until the person speaks in the pane or the conversation is reset.
 2. What Allow permits: one call, for 10 minutes.
 3. Personal-scope memory writes are not in the table.
-4. For the operator, after the shadow period: changing the default from `shadow` to `enforce`.
+4. For the operator, after the shadow period: changing the default from `shadow` to `enforce`. It is not proposed until both of these are in. First, under `enforce` a gate hook that crashes, is missing or times out refuses the call: the hook is written with `onFailure: "block"`, which Claude Code honours from 2.1.295; an older one ignores it, so `enforce` is not claimed for it. Second, a new shadow count.

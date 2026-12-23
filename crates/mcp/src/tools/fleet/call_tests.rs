@@ -168,7 +168,7 @@ async fn a_bulk_stop_answers_pending_at_once_with_one_entry_per_window() {
     let fx = Fixture::new(&srv);
     let started = std::time::Instant::now();
     let said = call("FleetBulkStop", &json!({ "targets": ["b1", "b2", "b3", "gone"] }), &fx.cx()).await.unwrap();
-    assert!(started.elapsed() < std::time::Duration::from_secs(1), "no wait for the 30 s window");
+    assert!(started.elapsed() < std::time::Duration::from_secs(1), "no wait for the window");
     let paths: Vec<String> = srv.seen.lock().unwrap().iter().map(|(p, _)| p.clone()).collect();
     assert_eq!(paths, ["/api/v1/fleet/bulk-stop"], "no status polling");
     let result: Value = serde_json::from_str(&said).unwrap();

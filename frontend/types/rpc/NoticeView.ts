@@ -11,7 +11,7 @@ export type NoticeView = { id: string,
  * on this machine to tell (`server::jekt_exchange`): a line with no countdown and no buttons, kept until the person
  * dismisses it, or srv takes it down (the credential works again).
  */
-kind: "spawn" | "ssh" | "google" | "memory" | "move_in" | "github" | "aws" | "memorylimit" | "exchangelimit", block_id: string, agent: string, headline: string, body: string, 
+kind: "spawn" | "ssh" | "google" | "google_send" | "memory" | "move_in" | "github" | "aws" | "memorylimit" | "exchangelimit", block_id: string, agent: string, headline: string, body: string, 
 /**
  * The agent's own words, for the quote.
  */

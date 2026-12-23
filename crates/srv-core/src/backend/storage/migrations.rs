@@ -279,10 +279,12 @@ pub fn run_identity_store_schema(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(super::vault_agent_off::SCHEMA)?; // The switch that stops an agent using the Vault: storage/vault_agent_off.rs.
     conn.execute_batch(super::vault_notice::SCHEMA)?; // The person's "This is fine" for a Vault notice: storage/vault_notice.rs.
     super::vault_notice::migrate_notice_fines(conn)?;
+    conn.execute_batch(super::vault_setting_files::SCHEMA)?; // Settings files that had a grant of their own: storage/vault_setting_files.rs.
     conn.execute_batch(super::vault_sync::SCHEMA)?; // What a shared Vault keeps besides: storage/vault_sync.rs.
     conn.execute_batch(super::vault_changes::SCHEMA)?; // What agents changed that the person has not seen: storage/vault_changes.rs.
     conn.execute_batch("DROP TABLE IF EXISTS db_vault_leases;")?; // Leases are gone: a use goes ahead on the agent's reason.
     conn.execute_batch(super::connector_tokens::SCHEMA)?; // Connector OAuth tokens, sealed: storage/connector_tokens.rs.
+    conn.execute_batch(super::github_unlinked::SCHEMA)?; // Installations the person unlinked: storage/github_unlinked.rs.
     apply_additive_columns(conn, super::vault_changes::COLUMNS)?;
     store_schema::seed_identity_blank_bundle(conn)?;
     store_schema::add_identity_store_columns(conn)?;
