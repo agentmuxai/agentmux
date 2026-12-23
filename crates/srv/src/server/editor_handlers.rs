@@ -164,6 +164,10 @@ pub fn register_editor_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
 }
 
 /// The user's home folder, or the command's own message when there is none.
+fn scratch_dir(home: &std::path::Path) -> std::path::PathBuf {
+    scratch::scratch_dir_in(home, std::env::var_os("AGENTMUX_HOME_OVERRIDE"))
+}
+
 fn home_or(message: &str) -> Result<std::path::PathBuf, String> {
     dirs::home_dir().ok_or_else(|| message.to_string())
 }
@@ -276,10 +280,11 @@ fn register_tree_mutations(engine: &Arc<WshRpcEngine>) {
 
 fn register_scratch(engine: &Arc<WshRpcEngine>) {
     engine.register_typed("createscratchfile", |cmd: CreateScratchFileReq, _ctx| async move {
-        scratch::create_scratch_file(&home_or("createscratchfile: cannot determine home directory")?, cmd)
+        scratch::create_scratch_file(&scratch_dir(&home_or("createscratchfile: cannot determine home directory")?), cmd)
     });
     engine.register_typed("movescratchfile", |cmd: MoveScratchFileReq, _ctx| async move {
-        scratch::move_scratch_file(&home_or("movescratchfile: cannot determine home")?, &cmd)
+        let home = home_or("movescratchfile: cannot determine home")?;
+        scratch::move_scratch_file(&home, &scratch_dir(&home), &cmd)
     });
 }
 
