@@ -109,12 +109,26 @@ pub fn read(channel_dir: &Path) -> Result<Settings, String> {
 /// The settings `setup` starts from: as [`read`], except that a channel whose server has never run (`never_ran`) and that has no
 /// file starts from [`Settings::first_run`] with the store `first_run_store` finds (asked only then), and the line that says why
 /// when that is files. A server that has run with no file has been using the defaults, so its choice stays.
+///
+/// A file that is there and does not read is what the error tells a person to run `setup` for, so setup gets past it: a copy is
+/// kept beside it, the line says so, and the choices start over from the store `first_run_store` finds, to be asked again.
 pub fn read_for_setup(channel_dir: &Path, never_ran: bool, first_run_store: impl FnOnce() -> (SecretStore, Option<String>)) -> Result<(Settings, Option<String>), String> {
-    if never_ran && !settings_path(channel_dir).exists() {
+    let path = settings_path(channel_dir);
+    if never_ran && !path.exists() {
         let (store, why) = first_run_store();
         return Ok((Settings::first_run(store), why));
     }
-    read(channel_dir).map(|s| (s, None))
+    match read(channel_dir) {
+        Ok(s) => Ok((s, None)),
+        Err(e) if std::fs::read(&path).is_ok() => {
+            let copy = path.with_extension("json.damaged");
+            std::fs::copy(&path, &copy).map_err(|c| format!("{e} (and no copy of it could be kept: {c})"))?;
+            println!("{} did not read. A copy is kept in {}; check the port and where secrets are kept.", path.display(), copy.display());
+            let (store, why) = first_run_store();
+            Ok((Settings::first_run(store), why))
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Has no server ever run on this channel? Judged by what outlives an upgrade: no data folder of any version (this one's, or one
@@ -131,11 +145,14 @@ pub fn channel_never_ran(instance_dir: &Path, data_dir: &Path, shared_secrets: &
     std::fs::read_dir(shared_secrets).map_or(true, |mut entries| entries.next().is_none())
 }
 
-/// Write the settings, by a temporary file and a rename.
+/// Write the settings, by a temporary file that is on disk before it is renamed, so a power cut can't leave an empty file.
 pub fn write(channel_dir: &Path, settings: &Settings) -> std::io::Result<()> {
     let path = settings_path(channel_dir);
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(settings).map_err(std::io::Error::other)?)?;
+    let mut file = std::fs::File::create(&tmp)?;
+    std::io::Write::write_all(&mut file, serde_json::to_string_pretty(settings).map_err(std::io::Error::other)?.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
     std::fs::rename(&tmp, &path)
 }
 
@@ -184,6 +201,18 @@ mod tests {
         assert!(e.contains("agentmux-server.json") && e.contains("agentmux setup"), "{e}");
         std::fs::write(settings_path(dir.path()), r#"{ "secret_store": "vault" }"#).unwrap();
         assert!(read(dir.path()).is_err(), "an unknown store is refused");
+    }
+
+    #[test]
+    fn setup_gets_past_a_damaged_file_and_keeps_a_copy_of_it() {
+        for damaged in ["{ not json", ""] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(settings_path(dir.path()), damaged).unwrap();
+            let (start, _) = read_for_setup(dir.path(), false, || (SecretStore::Keychain, None)).unwrap();
+            assert_eq!(start, Settings::first_run(SecretStore::Keychain));
+            assert_eq!(std::fs::read_to_string(settings_path(dir.path()).with_extension("json.damaged")).unwrap(), damaged);
+            assert!(read(dir.path()).is_err(), "the file stays as it was until setup writes the new choices");
+        }
     }
 
     #[test]

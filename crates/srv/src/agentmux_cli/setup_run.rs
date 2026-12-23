@@ -8,6 +8,15 @@
 use super::*;
 use crate::client::cmd_client;
 
+/// The store setup starts from when the kept settings give none: files where secrets are already kept in files, so a damaged
+/// settings file can't move this server to a store that lacks them; else what this machine has.
+fn store_to_start_from(paths: &DataPaths, args: &setup::SetupArgs) -> (settings::SecretStore, Option<String>) {
+    if std::fs::read_dir(paths.state_dir.join("secrets")).is_ok_and(|mut entries| entries.next().is_some()) {
+        return (settings::SecretStore::File, None);
+    }
+    settings::first_run_store(args.srv_bin.as_deref())
+}
+
 pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
     if args.check {
         return super::first_run::command(paths, args.json, &args.goal);
@@ -19,7 +28,7 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         data_home_override().is_some(),
         settings::channel_never_ran(&paths.instance_dir, &paths.data_dir, &paths.state_dir.join("secrets"), KEY_FILE_NAME),
     );
-    let (current, files_because) = match settings::read_for_setup(&paths.instance_dir, never_ran, || settings::first_run_store_unless_named(args.secret_store, || settings::first_run_store(args.srv_bin.as_deref()))) {
+    let (current, files_because) = match settings::read_for_setup(&paths.instance_dir, never_ran, || settings::first_run_store_unless_named(args.secret_store, || store_to_start_from(paths, args))) {
         Ok(s) => s,
         Err(e) => return fail(&e),
     };
