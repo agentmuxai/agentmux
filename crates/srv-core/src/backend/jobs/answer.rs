@@ -63,7 +63,7 @@ impl RunLedger {
         let since = run.links["needs_answer"]["since"].as_i64().unwrap_or(now);
         let body = asks_text(drone_name, run.job_source == SOURCE_CRON);
         #[cfg(any(test, feature = "test-support"))]
-        self.asked.lock().unwrap().push((run_id.to_string(), body));
+        self.asked.lock().unwrap().push((run_id.to_string(), body.clone()));
         self.note_wait(run_id, json!({ "since": since, "asked": now }));
         self.show_question(run_id, body, now);
     }
