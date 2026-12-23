@@ -11,7 +11,7 @@
 use serde_json::{json, Value};
 
 use super::entry::Entry;
-use super::gate::{find, Answer, UNTRUSTED_NOTE};
+use super::gate::{find, sent_back_reason, Answer, UNTRUSTED_NOTE};
 use crate::backend::storage::work_board::CardUpdate;
 use crate::backend::storage::work_queue::{work_state, ClaimFilter, WorkItem};
 use crate::server::work_tasks::{clean, finish, record, text_too_long};
@@ -108,10 +108,11 @@ pub(super) fn claim(state: &AppState, entry: &Entry, id: &str) -> Answer {
         Ok(Some((item, before))) => {
             record(state, &work_id, &entry.actor(), "agent", "claimed", &before, work_state::CLAIMED, "");
             changed(state);
-            Answer::ok(format!(
-                "{UNTRUSTED_NOTE}\n{}",
-                json!({ "state": item.state, "title": item.title, "payload": item.payload, "lease": "2 hours, renewed by update" })
-            ))
+            let mut out = json!({ "state": item.state, "title": item.title, "payload": item.payload, "lease": "2 hours, renewed by update" });
+            if let Some(reason) = sent_back_reason(state, &work_id) {
+                out["sent_back"] = reason.into();
+            }
+            Answer::ok(format!("{UNTRUSTED_NOTE}\n{out}"))
         }
         Ok(None) => Answer::refused("this task cannot be claimed now: it is not open, it waits on another task, or it is aimed at someone else"),
         Err(e) => Answer::refused(format!("could not claim: {e}")),

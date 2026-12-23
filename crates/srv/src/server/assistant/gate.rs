@@ -226,13 +226,37 @@ pub(super) fn find(state: &AppState, entry: &Entry, id: &str) -> Result<Option<V
     Ok(None)
 }
 
+/// Why the task was last sent back, until it is handed in again. It goes to the assistant's vendor, so it passes the same
+/// scan as a leader's answer.
+pub(super) fn sent_back_reason(state: &AppState, work_id: &str) -> Option<String> {
+    let history = state.work_store.work_events(work_id, 200).ok()?;
+    let last = history.iter().rev().find(|e| matches!(e.kind.as_str(), "sent_back" | "submitted" | "completed"))?;
+    if last.kind != "sent_back" {
+        return None;
+    }
+    if last.body.is_empty() {
+        return Some("no reason was given".to_string());
+    }
+    Some(match super::outbound_scan::screen(&last.body, &state.hostname) {
+        Ok(()) => last.body.clone(),
+        Err(_) => "the reason holds private text and was not sent: ask for it in other words".to_string(),
+    })
+}
+
 fn get(state: &AppState, entry: &Entry, id: &str) -> Answer {
     let id = id.trim();
     if id.is_empty() {
         return Answer::refused("id is required: the task's number, for example 12");
     }
     match find(state, entry, id) {
-        Ok(Some(task)) => Answer::ok(format!("{UNTRUSTED_NOTE}\n{}", shown(&task))),
+        Ok(Some(task)) => {
+            let mut out = shown(&task);
+            let work_id = task.get("id").and_then(Value::as_str).unwrap_or("");
+            if let Some(reason) = sent_back_reason(state, work_id) {
+                out["sent_back"] = reason.into();
+            }
+            Answer::ok(format!("{UNTRUSTED_NOTE}\n{out}"))
+        }
         // Another board's task, and one that does not exist, answer the same.
         Ok(None) => Answer::refused("no such task on your board"),
         Err(e) => Answer::refused(format!("could not read the board: {e}")),

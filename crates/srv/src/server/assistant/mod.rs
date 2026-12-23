@@ -28,6 +28,8 @@ mod outbound_scan;
 mod public_mark;
 mod pull;
 mod roster;
+#[cfg(test)]
+mod sent_back_tests;
 mod write;
 #[cfg(test)]
 mod tests;
