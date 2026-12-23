@@ -12,8 +12,9 @@ const openLink = vi.fn();
 const createBlock = vi.fn((..._args: unknown[]) => Promise.resolve("block-1"));
 const listeners = new Map<string, (payload: unknown) => void>();
 const openPathLink = vi.fn((..._args: unknown[]) => Promise.resolve());
-const openTaskLink = vi.fn((..._args: unknown[]) => Promise.resolve());
+const openTaskLink = vi.fn((..._args: unknown[]) => Promise.resolve<string | undefined>(undefined));
 const openWebLinkFloating = vi.fn((..._args: unknown[]) => Promise.resolve());
+const pushNotification = vi.fn();
 vi.mock("./link-destinations", () => ({
     openPathLink: (...a: unknown[]) => openPathLink(...a),
     openTaskLink: (...a: unknown[]) => openTaskLink(...a),
@@ -24,6 +25,7 @@ vi.mock("@/util/platformutil", () => ({ isModKey: (e: { ctrlKey: boolean }) => e
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: (...a: unknown[]) => createBlock(...a) }));
 vi.mock("@/app/store/global", () => ({
     openLink: (...a: unknown[]) => openLink(...a),
+    pushNotification: (...a: unknown[]) => pushNotification(...a),
     // Markdown reads its `markdown:streamtailinplace` kill switch on mount.
     getSettingsKeyAtom: () => () => undefined,
     getApi: () => ({
@@ -36,7 +38,7 @@ vi.mock("@/app/store/global", () => ({
 
 import { noteClick } from "@/app/store/float-modifier";
 import { LinkifiedText } from "./linkified-text";
-import { onLinkAuxClick, registerLinkInPaneListener } from "./link-open";
+import { onLinkAuxClick, onLinkClick, registerLinkInPaneListener } from "./link-open";
 import { Markdown } from "./markdown";
 
 const URL = "https://github.com/settings/installations";
@@ -82,6 +84,17 @@ describe.each(renderers)("%s links", (_name, mount) => {
         const a = mount().querySelector("a")!;
         expect(fire(a, "auxclick", 2)).toBe(false);
         expect(createBlock).not.toHaveBeenCalled();
+    });
+});
+
+describe("a link into AgentMux that is refused", () => {
+    it("says why on screen, not only in the console", async () => {
+        openTaskLink.mockResolvedValueOnce("Too many links at once.");
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        onLinkClick(new MouseEvent("click", { cancelable: true }), "agentmux://task/12");
+        await vi.waitFor(() => expect(pushNotification).toHaveBeenCalledTimes(1));
+        expect((pushNotification.mock.calls[0]?.[0] as { message: string }).message).toBe("Too many links at once.");
+        warn.mockRestore();
     });
 });
 

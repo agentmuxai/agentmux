@@ -9,15 +9,30 @@
 // (store/float-modifier.ts). None ever navigates the app's own window.
 
 import { takeFloatRequest } from "@/app/store/float-modifier";
-import { getApi, openLink } from "@/app/store/global";
+import { getApi, openLink, pushNotification } from "@/app/store/global";
+import { t } from "@/app/i18n/i18n";
 import { createBlock } from "@/app/store/block-layout-actions";
 import type { MediaOwner } from "./local-media";
 import { classifyHref } from "./link-target";
 
+/** A link into AgentMux that didn't open says why on screen. */
+function sayFailed(href: string, err: unknown): void {
+    console.warn("[link] couldn't open", href, err);
+    if (err && typeof err === "object" && (err as { told?: boolean }).told) return;
+    pushNotification({
+        icon: "fa-triangle-exclamation",
+        title: t("openFailed.link"),
+        message: err instanceof Error ? err.message : String(err),
+        timestamp: new Date().toISOString(),
+        type: "error",
+        expiration: Date.now() + 8000,
+    });
+}
+
 /** Open what `href` points at inside AgentMux. False for a link that isn't one of those. */
 function openInApp(href: string, floating: boolean, owner?: MediaOwner): boolean {
     const target = classifyHref(href);
-    const failed = (err: unknown) => console.warn("[link] couldn't open", href, err);
+    const failed = (err: unknown) => sayFailed(href, err);
     switch (target.kind) {
         case "file":
             void import("./link-destinations").then((d) => d.openPathLink(target.path, { floating, owner })).catch(failed);
@@ -25,6 +40,9 @@ function openInApp(href: string, floating: boolean, owner?: MediaOwner): boolean
         case "task":
             void import("./link-destinations")
                 .then((d) => d.openTaskLink(target.num, { floating, ...(target.board ? { board: target.board } : {}) }))
+                .then((refused) => {
+                    if (refused) failed(refused);
+                })
                 .catch(failed);
             return true;
         case "agent":
