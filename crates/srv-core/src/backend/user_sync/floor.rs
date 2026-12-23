@@ -233,6 +233,22 @@ fn still_to_be_taken(conn: &Connection) -> rusqlite::Result<String> {
     Ok(out)
 }
 
+/// For each origin, the highest sequence any of `members` has said it holds. What a machine that is not one of them
+/// said counts for nothing.
+pub fn held_by_peers(conn: &Connection, collection: &str, members: &[String]) -> rusqlite::Result<Vector> {
+    let mut out = Vector::new();
+    for (machine, vector) in acks(conn, collection)? {
+        if !members.contains(&machine) {
+            continue;
+        }
+        for (origin, seq) in vector {
+            let highest = out.entry(origin).or_insert(0);
+            *highest = (*highest).max(seq);
+        }
+    }
+    Ok(out)
+}
+
 /// Lets go of the rows of `collection` that nothing needs: those that are no record's state, and the tombstones past the horizon, once
 /// every one of `members` (the other machines in it) has said it holds them. A row held back (`reseal`), or waiting to be looked at again or taken, stays. Returns how many
 /// rows went. A member that has said nothing holds everything back; the word of a machine that is not a member any more is dropped.

@@ -934,7 +934,7 @@ async fn always_is_this_agents_own_on_this_site_and_a_new_site_or_another_agent_
     let shown = ask.await.unwrap();
     assert!(shown.offer_always && shown.agent_grant, "the card says Accept always for <agent>");
     let store = &s.state.identity_store;
-    assert!(agent_grants::held(store, &s.entry, &uid, agent_grants::FILL, "https://mail.example"), "kept under the agent's uid and the site");
+    assert!(agent_grants::held(store, &s.entry, (&s.auth.agent_id, &uid), agent_grants::FILL, "https://mail.example"), "kept under the agent's uid and the site");
     assert!(!store.vault_grant_check(&s.entry, "https://mail.example").unwrap(), "not a grant any agent may use");
     let log = activity_text(&s);
     assert!(log.contains("let an agent fill it without asking"), "the grant is in the history: {log}");
@@ -1000,4 +1000,43 @@ fn auto_approve_covers_a_login_fill_and_no_other_kind() {
     for kind in ["api-key", "note", "card", "ssn", "passport", "bank-account"] {
         assert!(!covered_by_auto_approve(kind), "{kind} still asks");
     }
+}
+
+/// [`card_field`] under the reference `r`, declared by the page's markup or not.
+fn field_at(r: &str, slot: &str, declared: bool) -> Value {
+    let mut f = card_field(slot, false);
+    f["ref"] = json!(r);
+    f["fingerprint"] = json!(format!("fp-{r}"));
+    f["declared"] = json!(declared);
+    f
+}
+
+#[tokio::test]
+async fn the_field_the_agent_named_gets_its_part_and_a_part_with_several_fields_is_left() {
+    let s = setup(ssn_field("https://shop.example")).await;
+    // `fill` names "e7": the second card number field. Two code fields, neither named nor declared.
+    let fields = vec![field_at("e-other", "card-number", false), field_at("e7", "card-number", false), field_at("e-code-a", "card-cvc", false), field_at("e-code-b", "card-cvc", false)];
+    *s.host.card.lock().unwrap() = card_form("https://shop.example", fields);
+    let card = make_card(&s, "2099", true);
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    let (status, body) = fill(&s, &card).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    ask.await.unwrap();
+    let sent = typed_all(&s);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["ref"], "e7");
+    assert_eq!(body["data"]["parts_left"][0]["part"], "security code");
+}
+
+#[tokio::test]
+async fn the_declared_field_wins_over_one_that_only_looks_like_the_part() {
+    let s = setup(ssn_field("https://shop.example")).await;
+    let fields = vec![field_at("e-looks", "card-number", false), field_at("e-declared", "card-number", true)];
+    *s.host.card.lock().unwrap() = card_form("https://shop.example", fields);
+    let card = make_card(&s, "2099", true);
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    let (status, body) = fill(&s, &card).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    ask.await.unwrap();
+    assert_eq!(typed_all(&s)[0]["ref"], "e-declared");
 }

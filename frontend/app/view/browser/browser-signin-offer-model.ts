@@ -15,17 +15,25 @@ export interface SigninOffer {
     update: boolean;
     /** Already kept in the Vault as the strip shows: the strip says so, and Undo puts it back. */
     saved: boolean;
+    /** A password change (`update`) or sign-up that couldn't be confirmed: the person says what to keep. */
+    unconfirmed?: boolean;
 }
 
 export function readSigninOffer(meta: Record<string, unknown> | undefined): SigninOffer | undefined {
     const v = meta?.["browser:signin_offer"] as Partial<SigninOffer> | null | undefined;
     return v && typeof v === "object" && typeof v.id === "string" && typeof v.origin === "string"
-        ? { id: v.id, origin: v.origin, user: typeof v.user === "string" ? v.user : "", update: v.update === true, saved: v.saved === true }
+        ? { id: v.id, origin: v.origin, user: typeof v.user === "string" ? v.user : "", update: v.update === true, saved: v.saved === true, ...(v.unconfirmed === true ? { unconfirmed: true } : {}) }
         : undefined;
 }
 
 export function signinOfferQuestion(o: SigninOffer): string {
     const who = o.user ? ` (${o.user})` : "";
+    if (o.unconfirmed && !o.update) {
+        return `Couldn't tell whether ${o.origin} created the account${who}. Save the sign-in to the Vault?`;
+    }
+    if (o.unconfirmed) {
+        return `Couldn't tell whether ${o.origin} took the new password${who}. If it now asks for the new one, update the saved password.`;
+    }
     if (o.saved) return o.update ? `Updated the saved password for ${o.origin}${who}.` : `Saved the sign-in for ${o.origin}${who} to the Vault.`;
     return o.update ? `Update the saved password for ${o.origin}${who}?` : `Save the sign-in for ${o.origin}${who} to the Vault?`;
 }
@@ -36,14 +44,18 @@ export interface SavedSignin {
     origin: string;
     /** Masked, e.g. `al***`; empty when it was saved without a user name. */
     user: string;
+    /** Sent on a sign-up, with nothing to say the site took it: the person's to pick, never filled on its own. */
+    unconfirmed?: boolean;
 }
+
+const NOT_CONFIRMED = " (not confirmed)";
 
 export function readSavedSignins(meta: Record<string, unknown> | undefined): SavedSignin[] {
     const v = meta?.["browser:signins"];
     if (!Array.isArray(v)) return [];
     return v.flatMap((s: Partial<SavedSignin> | null) =>
         s && typeof s.entry === "string" && typeof s.origin === "string"
-            ? [{ entry: s.entry, origin: s.origin, user: typeof s.user === "string" ? s.user : "" }]
+            ? [{ entry: s.entry, origin: s.origin, user: typeof s.user === "string" ? s.user : "", ...(s.unconfirmed === true ? { unconfirmed: true } : {}) }]
             : []
     );
 }
@@ -51,7 +63,8 @@ export function readSavedSignins(meta: Record<string, unknown> | undefined): Sav
 /** "Sign in as al***", naming the site too when the page has forms of more than one. */
 export function savedSigninLabel(s: SavedSignin, all: SavedSignin[]): string {
     const who = s.user ? `Sign in as ${s.user}` : "Sign in (no user name)";
-    return all.some((o) => o.origin !== s.origin) ? `${who} on ${s.origin}` : who;
+    const where = all.some((o) => o.origin !== s.origin) ? `${who} on ${s.origin}` : who;
+    return s.unconfirmed ? where + NOT_CONFIRMED : where;
 }
 
 /** A field for a new password the person is in (§6.2), as srv writes `browser:signup`. */
@@ -103,7 +116,7 @@ export const MANAGE_PASSWORDS_LABEL = "Manage passwords";
 export interface SigninList {
     origin: string;
     role: "username" | "password" | "newpassword";
-    rows: { entry: string; user: string }[];
+    rows: { entry: string; user: string; unconfirmed?: boolean }[];
     /** A strong password is offered: the only item, for a field for a new password. */
     strong: boolean;
     /** The selected item, by the keys; none until Up or Down. */
@@ -114,8 +127,10 @@ export function readSigninList(meta: Record<string, unknown> | undefined): Signi
     const v = meta?.["browser:signin-list"] as Record<string, unknown> | null | undefined;
     if (!v || typeof v !== "object" || typeof v.origin !== "string" || !Array.isArray(v.rows)) return undefined;
     const role = v.role === "password" || v.role === "newpassword" ? v.role : "username";
-    const rows = v.rows.flatMap((r: { entry?: unknown; user?: unknown } | null) =>
-        r && typeof r.entry === "string" ? [{ entry: r.entry, user: typeof r.user === "string" ? r.user : "" }] : []
+    const rows = v.rows.flatMap((r: { entry?: unknown; user?: unknown; unconfirmed?: unknown } | null) =>
+        r && typeof r.entry === "string"
+            ? [{ entry: r.entry, user: typeof r.user === "string" ? r.user : "", ...(r.unconfirmed === true ? { unconfirmed: true } : {}) }]
+            : []
     );
     const strong = v.strong === true;
     if (!strong && rows.length === 0) return undefined;
@@ -123,6 +138,7 @@ export function readSigninList(meta: Record<string, unknown> | undefined): Signi
 }
 
 /** What a row says: the masked user name, or that the sign-in has none. */
-export function listRowLabel(row: { user: string }): string {
-    return row.user || "No user name";
+export function listRowLabel(row: { user: string; unconfirmed?: boolean }): string {
+    const who = row.user || "No user name";
+    return row.unconfirmed ? who + NOT_CONFIRMED : who;
 }

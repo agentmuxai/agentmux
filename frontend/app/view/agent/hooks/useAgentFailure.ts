@@ -555,8 +555,12 @@ function watchFailureCleared(s: FailureHookState) {
         if (hadFailure && !hasFailureNow && !s.selfInitiatedClear) {
             s.autoRetries = 0;
         }
-        // Whatever cleared the row, an armed Take over belongs to that row.
-        if (!hasFailureNow) disarmTakeover(s);
+        // Whatever cleared the row, an armed Take over and a running countdown belong to it: left
+        // alone, the countdown would send the person's newest message a second time.
+        if (!hasFailureNow) {
+            disarmTakeover(s);
+            cancelCountdown(s);
+        }
         hadFailure = hasFailureNow;
         s.selfInitiatedClear = false;
     });
@@ -738,10 +742,9 @@ function dismissRow(s: FailureHookState, f: PaneFailure["data"]) {
     opts.reconnect?.failureDismissed();
     // Dismissed is the person's answer: the limit's resend is not made behind it.
     cancelResend(s);
-    // A message this pane refused for another pane has nobody to send it now: it goes
-    // back to the composer. Any other row is not about it, so a kept one is stale.
-    if (f.code === "open_in_other_pane") void restoreRefusedSend(opts.blockId);
-    else forgetRefusedSend(opts.blockId);
+    // A message this pane refused has nobody to send it once the row is gone (not signed in, a send that failed, the
+    // agent open in another pane): it goes back to the composer. With none kept this does nothing.
+    void restoreRefusedSend(opts.blockId);
     endEpisode(s);
 }
 

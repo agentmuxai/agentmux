@@ -126,6 +126,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/auth/sessions", post(handle_sessions))
         .route("/auth/sessions/end", post(handle_session_end))
         .route("/auth/shutdown", post(handle_shutdown))
+        .route("/auth/restart", post(handle_restart))
         .route("/auth/health", post(super::local_session_health::handle_health))
         .route("/auth/update-status", post(super::local_session_update::handle_update_status))
         .route("/auth/update", post(super::local_session_update::handle_update))
@@ -325,8 +326,8 @@ async fn handle_pending(headers: HeaderMap, body: Bytes) -> Response {
 }
 
 /// `POST /auth/confirm {code, accept}`: the person's answer for the session that code made. An accept is taken only from a
-/// process found outside every agent's process tree; one from an agent's tree, from a process that cannot be found, or through
-/// a proxy is not taken (the answer says what works). Every accept, taken or not, is recorded with how it arrived
+/// process shown to be the person's; one from an agent, from a process that cannot be found or placed, or through a proxy is not
+/// taken (the answer says what works). Every accept, taken or not, is recorded with how it arrived
 /// ([`super::confirm_peer`]).
 async fn handle_confirm(
     State(state): State<AppState>,
@@ -429,6 +430,21 @@ async fn handle_shutdown(headers: HeaderMap, body: Bytes) -> Response {
         tracing::info!("shutdown asked for by `agentmux stop`");
     }
     proved(&admitted, json!({ "stopping": known }))
+}
+
+/// `POST /auth/restart`: start `agentmux restart` outside this server's panes, for whoever ran it inside one. The
+/// restart stops this server the usual way, so nothing is stopped here.
+async fn handle_restart(headers: HeaderMap, body: Bytes) -> Response {
+    let admitted = match channel_gate(&headers, "/auth/restart", &body).await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let started = crate::backend::update::handover::start_restart_outside();
+    match &started {
+        Ok(()) => tracing::info!("restart asked for from inside a pane: started outside"),
+        Err(e) => tracing::warn!("restart asked for from inside a pane could not be started: {e}"),
+    }
+    proved(&admitted, json!({ "restarting": started.is_ok() }))
 }
 
 // ---- The browser's routes (the code) ----
@@ -615,7 +631,8 @@ pub(crate) fn note_session_use(id: SessionId) {
 /// file from a `blob:` URL of its bytes: left out, media falls back to `default-src 'none'` and every video and audio file is
 /// refused ("Media load rejected by URL safety check") whatever its codec. `frame-src 'self'` is for a sandboxed widget's
 /// pane, an `<iframe>` of a file this server serves (`/agentmux/widget-files/…`; its own policy allows no network): left
-/// out, frames fall back to `default-src 'none'` and every widget pane stays blank. `connect-src … blob: data:` is for the
+/// out, frames fall back to `default-src 'none'` and every widget pane stays blank. A browser holds a frame's own
+/// navigations to it too, so it also keeps a widget's frame from going to another origin: never widen it. `connect-src … blob: data:` is for the
 /// right-click Copy of a picture or video frame, which reads the bytes back from the `blob:` or `data:` URL the page
 /// shows; a request to either address never leaves the page.
 fn content_security_policy(shape: &Shape) -> String {

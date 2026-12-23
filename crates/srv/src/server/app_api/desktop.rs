@@ -353,8 +353,7 @@ pub(crate) async fn handle_authorize(
                     return Json(json!({ "status": "pending", "message": message, "grouped": in_call })).into_response();
                 }
                 let title: String = w.title.chars().take(80).collect();
-                let scope = format!("{app} for {} minutes", p.grant_minutes);
-                let facts = std::collections::BTreeMap::from([("scope".to_string(), scope)]);
+                let facts = grant_facts(&agent, &app, p.grant_minutes);
                 let reason = format!("control {app} (window: {title}) for the user");
                 return match crate::server::sensitive_handlers::file_request(&state, &uid, &agent, "desktop_control_grant", &facts, &reason).await {
                     Ok(filed) => {
@@ -383,6 +382,12 @@ pub(crate) async fn handle_authorize(
         }
     }
     reply("refused", "Couldn't get a slot to act; try again.")
+}
+
+/// What a desktop-control request is about. The agent is one of the facts, so each agent's ask is a request of its
+/// own: the super agent and the person decide on the agent they are told about.
+fn grant_facts(agent: &str, app: &str, minutes: u64) -> std::collections::BTreeMap<String, String> {
+    std::collections::BTreeMap::from([("agent".to_string(), agent.to_string()), ("scope".to_string(), format!("{app} for {minutes} minutes"))])
 }
 
 /// What a call that asked answers.
@@ -541,7 +546,7 @@ mod tests {
     fn a_request_remembers_each_asker_once_and_forgets_requests_that_ended() {
         use crate::backend::sensitive_requests::registry;
         let now = agentmux_common::time::now_ms();
-        let scope = |name: &str| -> std::collections::BTreeMap<String, String> { [("scope".to_string(), format!("{name}-{}", uuid::Uuid::new_v4().simple()))].into_iter().collect() };
+        let scope = |name: &str| -> std::collections::BTreeMap<String, String> { super::grant_facts("a", &format!("{name}-{}", uuid::Uuid::new_v4().simple()), 30) };
         let open = registry().request("u-d", "d", "desktop_control_grant", &scope("notepad"), "", now).unwrap().id;
         let t = super::GrantTarget { uid: "u-d".into(), agent: "a".into(), block_id: "b".into(), app: "notepad".into(), minutes: 30 };
         super::remember_target(&open, t.clone());
@@ -562,7 +567,7 @@ mod tests {
     fn an_agent_that_asks_again_while_its_request_waits_is_recognised() {
         use crate::backend::sensitive_requests::registry;
         let now = agentmux_common::time::now_ms();
-        let scope = [("scope".to_string(), format!("notepad-{}", uuid::Uuid::new_v4().simple()))].into_iter().collect();
+        let scope = super::grant_facts("a", &format!("notepad-{}", uuid::Uuid::new_v4().simple()), 30);
         let id = registry().request("u-r", "r", "desktop_control_grant", &scope, "", now).unwrap().id;
         let t = super::GrantTarget { uid: "u-r".into(), agent: "r".into(), block_id: "repeat-pane".into(), app: "notepad".into(), minutes: 30 };
         assert_eq!(super::open_ask("u-r", "r", "repeat-pane", "notepad"), None, "nothing asked yet");
@@ -577,7 +582,7 @@ mod tests {
     #[test]
     fn pressing_stop_on_a_pane_forgets_what_was_asked_for_it() {
         use crate::backend::sensitive_requests::registry;
-        let scope = [("scope".to_string(), format!("notepad-{}", uuid::Uuid::new_v4().simple()))].into_iter().collect();
+        let scope = super::grant_facts("a", &format!("notepad-{}", uuid::Uuid::new_v4().simple()), 30);
         let id = registry().request("u-d", "d", "desktop_control_grant", &scope, "", agentmux_common::time::now_ms()).unwrap().id;
         let t = super::GrantTarget { uid: "u-d".into(), agent: "a".into(), block_id: "stopped-pane".into(), app: "notepad".into(), minutes: 30 };
         let other = super::GrantTarget { uid: "u-d".into(), agent: "c".into(), block_id: "other-pane".into(), ..t.clone() };
@@ -588,10 +593,24 @@ mod tests {
     }
 
     #[test]
+    fn each_agents_ask_for_an_app_is_a_request_of_its_own() {
+        let registry = crate::backend::sensitive_requests::Registry::new();
+        let app = format!("notepad-{}", uuid::Uuid::new_v4().simple());
+        let now = agentmux_common::time::now_ms();
+        let file = |uid: &str, agent: &str| registry.request(uid, agent, "desktop_control_grant", &super::grant_facts(agent, &app, 30), "", now).unwrap();
+        let first = file("u-a", "a");
+        let second = file("u-b", "b");
+        assert!(!second.joined && second.id != first.id, "the second agent's ask is reviewed and counted down under its own name");
+        let summary = registry.get(&second.id).unwrap().summary;
+        assert!(summary.contains("agent b"), "{summary}");
+        assert!(file("u-a", "a").joined, "an agent asking again for the same app joins its own");
+    }
+
+    #[test]
     fn an_agent_that_withdrew_is_left_out_of_the_grant() {
         use crate::backend::sensitive_requests::registry;
         let now = agentmux_common::time::now_ms();
-        let scope = [("scope".to_string(), format!("notepad-{}", uuid::Uuid::new_v4().simple()))].into_iter().collect();
+        let scope = super::grant_facts("a", &format!("notepad-{}", uuid::Uuid::new_v4().simple()), 30);
         let id = registry().request("u-first", "first", "desktop_control_grant", &scope, "", now).unwrap().id;
         registry().request("u-second", "second", "desktop_control_grant", &scope, "", now).unwrap();
         let mk = |uid: &str, block: &str| super::GrantTarget { uid: uid.into(), agent: uid.into(), block_id: block.into(), app: "notepad".into(), minutes: 30 };
@@ -605,7 +624,7 @@ mod tests {
     #[tokio::test]
     async fn nothing_is_granted_while_desktop_driving_is_off() {
         let state = crate::server::tests::test_state();
-        let scope = [("scope".to_string(), format!("notepad-{}", uuid::Uuid::new_v4().simple()))].into_iter().collect();
+        let scope = super::grant_facts("a", &format!("notepad-{}", uuid::Uuid::new_v4().simple()), 30);
         let id = crate::backend::sensitive_requests::registry().request("u-d", "d", "desktop_control_grant", &scope, "", agentmux_common::time::now_ms()).unwrap().id;
         super::remember_target(&id, super::GrantTarget { uid: "u-d".into(), agent: "a".into(), block_id: "b".into(), app: "notepad".into(), minutes: 30 });
         let err = super::grant_after_countdown(&state, &id, Some("boss")).unwrap_err();

@@ -94,8 +94,8 @@ async fn run(state: &AppState, caller: Option<&Caller>, req: RetireRequest) -> R
 
 fn audit(state: &AppState, actor: &Actor, target: &str, ok: bool, error: Option<&str>, note: &str) {
     let request_id = uuid::Uuid::new_v4().to_string();
-    let reason = format!("{} (uid {}): {note}", actor.slug(), actor.uid());
-    state.reactive_handler.log_fleet_action_audit(Some(actor.slug()), target, "", AUDIT_ACTION, ok, error, &request_id, Some(&reason));
+    let reason = actor.audit_note(note);
+    state.reactive_handler.log_fleet_action_audit(Some(actor.audit_source()), target, "", AUDIT_ACTION, ok, error, &request_id, Some(&reason));
 }
 
 fn internal(e: impl std::fmt::Display) -> Refusal {

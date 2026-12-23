@@ -14,11 +14,52 @@ function capabilityTone(capability: string): "ok" | "warn" | "neutral" {
     return "neutral";
 }
 
+/** The paths the last run was told never to read, each with a way to let a run read it again. */
+function ExcludedPaths(props: { paths: string[]; onRemove: (path: string) => void }): JSX.Element {
+    return (
+        <Show when={props.paths.length > 0}>
+            <h2>{t("moveIn.excluded")}</h2>
+            <p class="move-in-muted">{t("moveIn.excludedHint")}</p>
+            <ul class="move-in-folders" data-testid="move-in-exclusions">
+                <For each={props.paths}>
+                    {(path) => (
+                        <li>
+                            <span class="move-in-path">{path}</span>
+                            <Button variant="link" onClick={() => props.onRemove(path)} aria-label={t("moveIn.remove", { path })}>
+                                {t("moveIn.removeLabel")}
+                            </Button>
+                        </li>
+                    )}
+                </For>
+            </ul>
+        </Show>
+    );
+}
+
+/** The folders added to a run, each with a way to take it off again. */
+function FolderList(props: { folders: string[]; onRemove: (folder: string) => void }): JSX.Element {
+    return (
+        <ul class="move-in-folders">
+            <For each={props.folders}>
+                {(folder) => (
+                    <li>
+                        <span class="move-in-path">{folder}</span>
+                        <Button variant="link" onClick={() => props.onRemove(folder)} aria-label={t("moveIn.remove", { path: folder })}>
+                            {t("moveIn.removeLabel")}
+                        </Button>
+                    </li>
+                )}
+            </For>
+        </ul>
+    );
+}
+
 /** The consent panel: what may be read, the folders added, and the run. */
 export function ConsentPanel(props: {
     stores: StoreRow[];
     chosen: Set<string>;
     folders: string[];
+    exclusions: string[];
     folderDraft: string;
     busy: boolean;
     loaded: boolean;
@@ -29,6 +70,7 @@ export function ConsentPanel(props: {
     onDraft: (value: string) => void;
     onAddFolder: () => void;
     onRemoveFolder: (folder: string) => void;
+    onRemoveExclusion: (path: string) => void;
     onRun: () => void | Promise<void>;
 }): JSX.Element {
     return (
@@ -85,18 +127,9 @@ export function ConsentPanel(props: {
                 />
                 <Button onClick={props.onAddFolder} data-testid="move-in-folder-add">{t("moveIn.add")}</Button>
             </div>
-            <ul class="move-in-folders">
-                <For each={props.folders}>
-                    {(folder) => (
-                        <li>
-                            <span class="move-in-path">{folder}</span>
-                            <Button variant="link" onClick={() => props.onRemoveFolder(folder)} aria-label={t("moveIn.remove", { path: folder })}>
-                                {t("moveIn.removeLabel")}
-                            </Button>
-                        </li>
-                    )}
-                </For>
-            </ul>
+            <FolderList folders={props.folders} onRemove={props.onRemoveFolder} />
+
+            <ExcludedPaths paths={props.exclusions} onRemove={props.onRemoveExclusion} />
 
             <label class="move-in-consent-model">
                 <input type="checkbox" checked={props.model} data-testid="move-in-model-toggle" onChange={(e) => props.onModel(e.currentTarget.checked)} />

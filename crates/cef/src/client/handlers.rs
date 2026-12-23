@@ -7,6 +7,7 @@
 //! Each block is a macro invocation that generates a small wrapper
 //! struct delegating to AgentMuxHandler methods.
 
+use crate::browser_pane::identity::address_for_log;
 use std::sync::Arc;
 use cef::*;
 use parking_lot::Mutex;
@@ -31,6 +32,10 @@ type CursorHandle = ::std::os::raw::c_ulong;
 wrap_client! {
     pub struct AgentMuxClient {
         inner: Arc<Mutex<AgentMuxHandler>>,
+        // The handler's own state, held here so a getter below never locks `inner`: CEF asks for a handler
+        // in the middle of a call a callback makes while it holds that lock (showing and focusing a window
+        // asks for the focus handler), on the same thread, which would then wait for itself.
+        state: Arc<crate::state::AppState>,
         is_browser_pane: bool,
         // Capture OS file-drag paths (the drag handler). Every client that
         // renders the AgentMux frontend wants it: main windows, tear-offs and
@@ -43,7 +48,7 @@ wrap_client! {
 
     impl Client {
         fn display_handler(&self) -> Option<DisplayHandler> {
-            Some(AgentMuxDisplayHandler::new(self.inner.clone()))
+            Some(AgentMuxDisplayHandler::new(self.inner.clone(), self.state.clone()))
         }
 
         fn keyboard_handler(&self) -> Option<KeyboardHandler> {
@@ -59,7 +64,7 @@ wrap_client! {
         }
 
         fn request_handler(&self) -> Option<RequestHandler> {
-            Some(AgentMuxRequestHandler::new(self.inner.clone()))
+            Some(AgentMuxRequestHandler::new(self.inner.clone(), self.state.clone(), self.is_browser_pane))
         }
 
         fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
@@ -79,7 +84,7 @@ wrap_client! {
             if !self.drag_capture {
                 return None;
             }
-            Some(AgentMuxDragHandler::new(self.inner.clone()))
+            Some(AgentMuxDragHandler::new(self.state.clone()))
         }
 
         fn find_handler(&self) -> Option<FindHandler> {
@@ -87,16 +92,14 @@ wrap_client! {
             if !self.is_browser_pane || self.drag_capture {
                 return None;
             }
-            let state = self.inner.lock().state.clone();
-            Some(super::page_find::AgentMuxFindHandler::new(state))
+            Some(super::page_find::AgentMuxFindHandler::new(self.state.clone()))
         }
 
         fn focus_handler(&self) -> Option<FocusHandler> {
             // For browser panes only: reports a page taking focus to the input
             // owner (see the handler below).
             if self.is_browser_pane {
-                let state = self.inner.lock().state.clone();
-                Some(AgentMuxPaneFocusHandler::new(state))
+                Some(AgentMuxPaneFocusHandler::new(self.state.clone()))
             } else {
                 None
             }
@@ -111,8 +114,7 @@ wrap_client! {
             if !self.is_browser_pane || self.drag_capture {
                 return None;
             }
-            let state = self.inner.lock().state.clone();
-            Some(super::downloads::AgentMuxDownloadHandler::new(state))
+            Some(super::downloads::AgentMuxDownloadHandler::new(self.state.clone()))
         }
 
         fn dialog_handler(&self) -> Option<DialogHandler> {
@@ -122,8 +124,7 @@ wrap_client! {
             if !self.is_browser_pane || self.drag_capture {
                 return None;
             }
-            let state = self.inner.lock().state.clone();
-            Some(super::filedialog::AgentMuxDialogHandler::new(state))
+            Some(super::filedialog::AgentMuxDialogHandler::new(self.state.clone()))
         }
 
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
@@ -134,8 +135,7 @@ wrap_client! {
             if !self.is_browser_pane || self.drag_capture {
                 return None;
             }
-            let state = self.inner.lock().state.clone();
-            Some(super::jsdialog::AgentMuxJsdialogHandler::new(state))
+            Some(super::jsdialog::AgentMuxJsdialogHandler::new(self.state.clone()))
         }
 
         fn permission_handler(&self) -> Option<PermissionHandler> {
@@ -153,8 +153,7 @@ wrap_client! {
             //
             // SPEC_BROWSER_PANE_CAMERA_ACCESS_2026_09_01.md §3.1-3.4.
             if self.is_browser_pane {
-                let state = self.inner.lock().state.clone();
-                return Some(AgentMuxPanePermissionHandler::new(state));
+                return Some(AgentMuxPanePermissionHandler::new(self.state.clone()));
             }
             Some(AgentMuxPermissionHandler::new())
         }
@@ -175,18 +174,25 @@ wrap_client! {
             if crate::client::frontend_stalled::record_ack(browser.as_deref_mut(), source_process, message.as_deref_mut()) {
                 return 1;
             }
-            let state = self.inner.lock().state.clone();
-            if crate::client::shift_menu::record(&state, browser.as_deref_mut(), frame.as_deref_mut(), source_process, message.as_deref_mut()) {
+            if crate::client::shift_menu::record(&self.state, browser.as_deref_mut(), frame.as_deref_mut(), source_process, message.as_deref_mut()) {
                 return 1;
             }
             crate::ipc_query::on_process_message_received(
-                &state,
+                &self.state,
                 browser.as_deref(),
                 frame.as_deref(),
                 source_process,
                 message.as_deref(),
             ) as ::std::os::raw::c_int
         }
+    }
+}
+
+impl AgentMuxClient {
+    /// The client for `handler`, which its creator has just made: nothing else can hold its lock yet.
+    pub fn for_handler(handler: Arc<Mutex<AgentMuxHandler>>, is_browser_pane: bool, drag_capture: bool) -> Client {
+        let state = handler.lock().state.clone();
+        Self::new(handler, state, is_browser_pane, drag_capture)
     }
 }
 
@@ -276,7 +282,7 @@ wrap_focus_handler! {
 
 wrap_drag_handler! {
     struct AgentMuxDragHandler {
-        inner: Arc<Mutex<AgentMuxHandler>>,
+        state: Arc<crate::state::AppState>,
     }
 
     impl DragHandler {
@@ -301,8 +307,7 @@ wrap_drag_handler! {
                 // Key by the window the drag entered; the renderer asks with
                 // its own `?windowLabel=`. Stored even when empty, so a
                 // pathless drag replaces the previous drag's entry.
-                let state = self.inner.lock().state.clone();
-                let label = browser.and_then(|b| super::window_label_for_state(&state, b));
+                let label = browser.and_then(|b| super::window_label_for_state(&self.state, b));
                 if !paths.is_empty() {
                     tracing::info!(
                         label = label.as_deref().unwrap_or("<unmapped>"),
@@ -664,6 +669,7 @@ wrap_keyboard_handler! {
 wrap_display_handler! {
     struct AgentMuxDisplayHandler {
         inner: Arc<Mutex<AgentMuxHandler>>,
+        state: Arc<crate::state::AppState>,
     }
 
     impl DisplayHandler {
@@ -685,7 +691,7 @@ wrap_display_handler! {
         ) {
             let has_video_access = has_video_access != 0;
             let has_audio_access = has_audio_access != 0;
-            let state = self.inner.lock().state.clone();
+            let state = &self.state;
             let Some(block_id) = browser.and_then(|b| state.block_id_for_browser(b)) else {
                 return; // main client or a browser that isn't a live pane
             };
@@ -698,7 +704,7 @@ wrap_display_handler! {
                 "pane media capture state changed"
             );
             crate::events::emit_event_to_window(
-                &state,
+                state,
                 &window_label,
                 "pane-media-capture-changed",
                 &serde_json::json!({
@@ -726,8 +732,7 @@ wrap_display_handler! {
         ) -> ::std::os::raw::c_int {
             #[cfg(target_os = "macos")]
             {
-                let state = self.inner.lock().state.clone();
-                let is_pane = browser.map_or(true, |b| state.block_id_for_browser(b).is_some());
+                let is_pane = browser.map_or(true, |b| self.state.block_id_for_browser(b).is_some());
                 if !is_pane {
                     crate::ui_tasks::set_app_cursor_while_pane_key(cursor.cast());
                 }
@@ -887,6 +892,8 @@ wrap_load_handler! {
 wrap_request_handler! {
     struct AgentMuxRequestHandler {
         inner: Arc<Mutex<AgentMuxHandler>>,
+        state: Arc<crate::state::AppState>,
+        is_browser_pane: bool,
     }
 
     impl RequestHandler {
@@ -904,11 +911,8 @@ wrap_request_handler! {
         ) -> ::std::os::raw::c_int {
             let (b, f) = (browser.as_deref().cloned(), frame.as_deref().cloned());
             // The load-error page's Quit button (an app window's, never a browser pane's).
-            // The lock is let go before the check: it may start a quit.
-            let (state, is_pane) = {
-                let inner = self.inner.lock();
-                (inner.state.clone(), inner.is_browser_pane)
-            };
+            // No lock is held for the check: it may start a quit.
+            let (state, is_pane) = (self.state.clone(), self.is_browser_pane);
             if !is_pane && super::page_unreachable::quit_requested(&state, f.as_ref(), request.as_deref()) {
                 return 1;
             }
@@ -920,6 +924,9 @@ wrap_request_handler! {
             };
             let cancel = self.inner.lock().on_before_browse(browser, frame, request, user_gesture, is_redirect);
             if cancel == 0 {
+                if is_pane {
+                    crate::credential_broker::on_navigation(&state, b.as_ref(), f.as_ref(), is_redirect != 0);
+                }
                 // The navigation goes ahead: the page's pending pane-rects queries end with it.
                 crate::ipc_query::on_before_browse(b.as_ref(), f.as_ref());
                 if let Some(url) = app_url {
@@ -940,7 +947,7 @@ wrap_request_handler! {
             _request_initiator: Option<&CefString>,
             _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
         ) -> Option<ResourceRequestHandler> {
-            let is_pane = self.inner.lock().is_browser_pane;
+            let is_pane = self.is_browser_pane;
             if is_pane {
                 if let (Some(b), Some(r)) = (browser.as_deref(), request.as_deref()) {
                     let url = CefString::from(&r.url()).to_string();
@@ -1015,9 +1022,8 @@ wrap_request_handler! {
             _ssl_info: Option<&mut Sslinfo>,
             _callback: Option<&mut Callback>,
         ) -> ::std::os::raw::c_int {
-            let state = self.inner.lock().state.clone();
             if let Some(b) = browser.as_deref() {
-                super::agent_notice::tell(&state, b, "certificate_error", &request_url.map(|u| u.to_string()).unwrap_or_default());
+                super::agent_notice::tell(&self.state, b, "certificate_error", &request_url.map(|u| u.to_string()).unwrap_or_default());
             }
             0
         }
@@ -1127,7 +1133,7 @@ wrap_permission_handler! {
                 Some(cb) => {
                     tracing::info!(
                         target: "voice",
-                        %origin,
+                        origin = %address_for_log("", &origin),
                         requested = requested_permissions,
                         allowed,
                         "granting audio media-access permission"
@@ -1138,7 +1144,7 @@ wrap_permission_handler! {
                 None => {
                     tracing::warn!(
                         target: "voice",
-                        %origin,
+                        origin = %address_for_log("", &origin),
                         "media-access request had no callback — deferring to default"
                     );
                     0 // not handled — CEF default (deny under Alloy)
@@ -1191,7 +1197,6 @@ wrap_permission_handler! {
             let Some(cb) = callback else {
                 tracing::warn!(
                     target: "pane-media",
-                    %origin,
                     "media-access request had no callback — deferring to default (deny)"
                 );
                 return 0;
@@ -1205,7 +1210,6 @@ wrap_permission_handler! {
             let Some(block_id) = block_id else {
                 tracing::info!(
                     target: "pane-media",
-                    %origin,
                     requested = requested_permissions,
                     "denying media access — request could not be attributed to a live pane"
                 );
@@ -1220,7 +1224,7 @@ wrap_permission_handler! {
             if self.state.live_browser_pane_label(&block_id).is_none() {
                 tracing::info!(
                     target: "pane-media",
-                    %origin, %block_id,
+                    origin = %address_for_log(&block_id, &origin), %block_id,
                     "denying media access — pane stopped being live while resolving"
                 );
                 cb.cont(0);
@@ -1240,7 +1244,7 @@ wrap_permission_handler! {
                 // request rather than grant a subset.
                 tracing::info!(
                     target: "pane-media",
-                    %origin, %block_id,
+                    origin = %address_for_log(&block_id, &origin), %block_id,
                     requested = requested_permissions,
                     "allowing media access — covered by an existing grant"
                 );
@@ -1267,7 +1271,7 @@ wrap_permission_handler! {
                 );
                 tracing::info!(
                     target: "pane-media",
-                    %origin, %block_id, request_id,
+                    origin = %address_for_log(&block_id, &origin), %block_id, request_id,
                     requested = requested_permissions,
                     "prompting for media access — no grant covers this request"
                 );
@@ -1304,7 +1308,7 @@ wrap_permission_handler! {
                     // timeout for a prompt that was never shown.
                     tracing::warn!(
                         target: "pane-media",
-                        %origin, %block_id, %window_label, request_id,
+                        origin = %address_for_log(&block_id, &origin), %block_id, %window_label, request_id,
                         "no window to show the media prompt — denying immediately"
                     );
                     crate::browser_panes::media_prompt::resolve(request_id, false);
@@ -1347,7 +1351,7 @@ wrap_permission_handler! {
             // (20 s on a page that sets one, forever on one that doesn't). Say no at once instead: the
             // page's error callback gets PERMISSION_DENIED, which it can read and act on.
             if super::agent_permission::is_location_or_notifications(requested_permissions) {
-                tracing::info!(target: "pane-media", %block_id, %origin, requested = requested_permissions, "refusing the page's location request at once: this pane has no prompt for it");
+                tracing::info!(target: "pane-media", %block_id, origin = %address_for_log(&block_id, &origin), requested = requested_permissions, "refusing the page's location request at once: this pane has no prompt for it");
                 cb.cont(PermissionRequestResult::DENY);
                 return 1;
             }

@@ -13,6 +13,7 @@ impl ShellController {
         &self,
         pid: Option<u32>,
         is_agent: bool,
+        runs_shell: bool,
         prog_name: &str,
         agent_id: Option<String>,
         spawn_ts_ms: i64,
@@ -31,6 +32,7 @@ impl ShellController {
                 }
                 inner.child_pid = Some(pid);
             }
+            inner.runs_shell = runs_shell;
             inner.spawn_ts_ms = Some(spawn_ts_ms);
             inner.shell_name = prog_name.to_string();
             inner.is_agent_pane = is_agent;
@@ -41,6 +43,14 @@ impl ShellController {
     /// Maps `agent_id` to this pane in the jekt handler (and the cross-instance registry), so
     /// jekt can deliver to this PTY without a separate register call.
     pub(super) fn register_agent_with_jekt(&self, agent_id: &str) {
+        // The same rule as the register route: a pane with no agent does not take an agent's name.
+        let taken = |store: &std::sync::Arc<crate::backend::storage::store::Store>| {
+            crate::backend::agent_resolve::uid_for_block(store, &self.block_id).is_none() && store.name_is_an_agents(agent_id)
+        };
+        if self.mstore.as_ref().is_some_and(taken) {
+            tracing::warn!(block_id = %self.block_id, agent_id = %agent_id, "jekt: not auto-registered: an agent's name registers only that agent's own pane");
+            return;
+        }
         // Identity M2: a PTY pane has no `db_agents` row, so no UID —
         // registered by name only, counted (spec §4.4.1 row 4).
         match crate::backend::reactive::get_global_handler().register_agent_full(

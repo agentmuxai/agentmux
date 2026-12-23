@@ -299,6 +299,8 @@ $browser-nav-stack-below: 388px;
 // "Save to Vault?" for a sign-in the page sent: one line, wrapping at a narrow
 // pane so the question takes the first line and the buttons the second.
 .browser-signin-offer {
+    // Follows chrome zoom like the bar above it (.browser-nav-bar).
+    zoom: var(--zoomfactor);
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -987,7 +989,8 @@ $browser-nav-stack-below: 388px;
 .browser-sleep-card {
     @include mixins.abs-fill;
     display: flex;
-    align-items: center;
+    // `safe`: a card taller than the pane starts at the top, where scrolling can reach it.
+    align-items: safe center;
     justify-content: center;
     padding: 16px;
     overflow: auto;

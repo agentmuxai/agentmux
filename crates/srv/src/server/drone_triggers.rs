@@ -27,21 +27,10 @@ fn kind_label(kind: &str) -> &str {
     }
 }
 
-/// Fill in ids, names and authorship on `cmd.triggers` and check them, before the drone is stored. `None` triggers
-/// (an old caller that did not send the list) keeps the stored triggers. A trigger copied in from another drone (its id
-/// already exists elsewhere on a new drone) gets a new id and starts paused, so two drones do not fire the same schedule
-/// by accident.
-pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &str) -> Result<(), String> {
-    let existing = if cmd.id.is_empty() { None } else { state.id_store.drone_get(&cmd.id).ok().flatten() };
-    let existing_triggers: Vec<DroneTrigger> = existing.as_ref().map(|d| d.triggers().to_vec()).unwrap_or_default();
-    let mut triggers = match cmd.triggers.take() {
-        Some(list) => list,
-        None => existing_triggers.clone(),
-    };
-    let now = now_ms();
-    let fresh_drone = existing.is_none();
-    // Authorship defaults come from who is saving, never from nothing: an agent is its slug and uid; the operator has
-    // neither (a person-made drone/trigger has no owner).
+/// Who is saving, as `(slug, uid)`, for the authorship a trigger does not name. Authorship defaults come from who is
+/// saving, never from nothing: an agent is its slug and uid; the operator has neither (a person-made drone or trigger
+/// has no owner).
+fn saving_agent(state: &AppState, saved_by: &str) -> (String, String) {
     let actor_raw = saved_by.strip_prefix("agent:").unwrap_or(saved_by.trim());
     let actor_is_agent = saved_by.starts_with("agent:")
         || (!actor_raw.is_empty() && !actor_raw.eq_ignore_ascii_case("operator") && !actor_raw.eq_ignore_ascii_case("scheduler"));
@@ -56,6 +45,25 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
             .and_then(|defs| defs.into_iter().find(|d| d.slug.eq_ignore_ascii_case(&actor_slug)).map(|d| d.id))
             .unwrap_or_default()
     };
+    (actor_slug, actor_uid)
+}
+
+/// Fill in ids, names and authorship on `cmd.triggers` and check them, before the drone is stored. `None` triggers
+/// (an old caller that did not send the list) keeps the stored triggers. A trigger copied in from another drone (its id
+/// already exists elsewhere on a new drone) gets a new id and starts paused, so two drones do not fire the same schedule
+/// by accident.
+pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &str) -> Result<(), String> {
+    // A person's window is the operator: its display label is never an agent's name or a trigger's creator.
+    let saved_by = if saved_by.trim().starts_with("person:") { "operator" } else { saved_by };
+    let existing = if cmd.id.is_empty() { None } else { state.id_store.drone_get(&cmd.id).ok().flatten() };
+    let existing_triggers: Vec<DroneTrigger> = existing.as_ref().map(|d| d.triggers().to_vec()).unwrap_or_default();
+    let mut triggers = match cmd.triggers.take() {
+        Some(list) => list,
+        None => existing_triggers.clone(),
+    };
+    let now = now_ms();
+    let fresh_drone = existing.is_none();
+    let (actor_slug, actor_uid) = saving_agent(state, saved_by);
     let mut used_by_other: HashSet<String> = HashSet::new();
     if let Ok(drones) = state.id_store.drone_list() {
         for d in drones {
@@ -91,27 +99,41 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
                 t.paused_reason = "copied (paused)".to_string();
             }
         }
-        if t.created_by.trim().is_empty() {
-            t.created_by = if actor_slug.is_empty() { saved_by.trim().to_string() } else { actor_slug.clone() };
+        if t.created_by.trim().starts_with("person:") {
+            t.created_by = "operator".to_string();
         }
-        if t.created_by_uid.trim().is_empty() && !actor_uid.is_empty() {
-            t.created_by_uid = actor_uid.clone();
+        // Authorship is filled in for a trigger that is new here. A stored one keeps what it has: empty is how a person's
+        // trigger is recorded, and saving it does not make the saver its owner.
+        if !previous.contains_key(t.id.as_str()) {
+            if t.created_by.trim().is_empty() {
+                t.created_by = if actor_slug.is_empty() { saved_by.trim().to_string() } else { actor_slug.clone() };
+            }
+            if t.created_by_uid.trim().is_empty() && !actor_uid.is_empty() {
+                t.created_by_uid = actor_uid.clone();
+            }
+            if t.owner.trim().is_empty() && !actor_uid.is_empty() {
+                t.owner = actor_uid.clone();
+            }
         }
-        if t.owner.trim().is_empty() && !actor_uid.is_empty() {
-            t.owner = actor_uid.clone();
-        }
-        if t.last_written_by.trim().is_empty() {
+        if t.last_written_by.trim().starts_with("person:") || t.last_written_by.trim().is_empty() {
             t.last_written_by = saved_by.to_string();
         }
-        if t.tz.trim().is_empty() {
-            t.tz = "UTC".to_string();
-        }
         let was = previous.get(t.id.as_str());
+        if t.tz.trim().is_empty() {
+            // A trigger that was already there keeps the zone it ran in; a new one that names none runs in the person's.
+            t.tz = match was.map(|w| w.tz.trim()) {
+                Some("") => "UTC",
+                Some(zone) => zone,
+                None => crate::backend::person_zone::schedule_zone_name(),
+            }
+            .to_string();
+        }
         let same_definition = was.is_some_and(|w| w.revision_value() == t.revision_value());
         let fresh = was.is_none() || !same_definition;
-        if same_definition {
-            // Operational state is not the definition and is not moved by a save that resends the same trigger: a
-            // stale draft cannot re-enable a trigger that was paused or self-disabled in the meantime.
+        // Operational state is not the definition, and a save does not move it in two cases: a trigger sent back as it
+        // was, and one that is off and sent as on, however it was edited. Switching a trigger on has its own action,
+        // so a draft read before a pause does not undo it.
+        if same_definition || (t.enabled && was.is_some_and(|w| !w.enabled)) {
             if let Some(w) = was {
                 t.enabled = w.enabled;
                 t.paused_reason = w.paused_reason.clone();

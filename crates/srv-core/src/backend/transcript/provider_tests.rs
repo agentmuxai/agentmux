@@ -180,6 +180,55 @@ fn a_file_that_is_not_text_is_imported_whole() {
     assert_eq!(e.zone().read_all(&import_name(SID, &format!("{SID}.jsonl"))).unwrap(), bytes);
 }
 
+/// A harness whose records the store does not match: the file is imported whole, read back equal, and only then removed.
+/// The file is one rollout under any name, with a sibling of another session beside it that is not touched.
+#[test]
+fn a_lone_rollout_is_imported_whole_whatever_the_store_holds_and_its_neighbours_stay() {
+    let e = Env::new(&[]);
+    let rollout = e.dir.path().join("sessions/2026/12/21/rollout-2026-12-21T10-00-00-11111111-aaaa-bbbb-cccc-222222222222.jsonl");
+    std::fs::create_dir_all(rollout.parent().unwrap()).unwrap();
+    let text = format!("{}
+{}
+", json!({ "type": "response_item", "payload": { "type": "function_call", "name": "shell", "arguments": "{\"cmd\":\"echo C-marker\"}" } }), json!({ "type": "response_item", "payload": { "type": "function_call_output", "output": "C-marker" } }));
+    std::fs::write(&rollout, &text).unwrap();
+    let other = rollout.with_file_name("rollout-2026-12-21T11-00-00-someone-else.jsonl");
+    std::fs::write(&other, "keep
+").unwrap();
+    let files = SessionFiles::lone_file(SID, rollout.clone()).unwrap();
+    let out = end_session_as(&files, Proof::Whole, &[], &e.zone(), &mut go, &mut |_, _| {}).unwrap();
+    assert_eq!((out.files, out.imported_files, out.removed_files, out.records, out.matched), (1, 1, 1, 0, 0));
+    assert_eq!(e.zone().read_all(&import_name(SID, &format!("{SID}.jsonl"))).unwrap(), text.as_bytes(), "every byte, tool call and output included");
+    assert!(!rollout.exists() && other.exists(), "only the session's own file goes");
+}
+
+/// A whole-file proof is no weaker for being simple: a failed import, a secret in a file that is not text, and a file that
+/// changed after the proof each leave the rollout where it is.
+#[test]
+fn a_lone_rollout_that_cannot_be_imported_is_not_removed() {
+    let e = Env::new(&[]);
+    let rollout = e.dir.path().join("rollout-x.jsonl");
+    std::fs::write(&rollout, "{\"type\":\"event_msg\"}
+").unwrap();
+    let files = SessionFiles::lone_file(SID, rollout.clone()).unwrap();
+    let r = end_session_as(&files, Proof::Whole, &[], &Failing(e.zone()), &mut go, &mut |_, _| panic!("nothing may be erased"));
+    assert!(r.is_err());
+    assert!(rollout.exists());
+    // The caller's last word can refuse too.
+    let r = end_session_as(&files, Proof::Whole, &[], &e.zone(), &mut || Err("running".to_string()), &mut |_, _| panic!("nothing may be erased"));
+    assert_eq!(r.unwrap_err(), "running");
+    assert!(rollout.exists());
+}
+
+/// No folder is looked at or removed for a lone file, and the plain Claude proof still goes through the records.
+#[test]
+fn a_lone_file_has_no_folder_and_a_name_that_is_not_an_id_is_refused() {
+    assert!(SessionFiles::lone_file("a/b", std::path::PathBuf::from("x.jsonl")).is_none());
+    assert!(SessionFiles::lone_file("short", std::path::PathBuf::from("x.jsonl")).is_none());
+    let files = SessionFiles::lone_file(SID, std::path::PathBuf::from("does-not-exist.jsonl")).unwrap();
+    assert!(files.folder.as_os_str().is_empty());
+    assert_eq!(measure(&files).unwrap(), (0, 0));
+}
+
 struct Failing<'a>(FsZone<'a>);
 
 impl Zone for Failing<'_> {
@@ -262,6 +311,66 @@ fn a_secret_the_store_holds_as_its_mark_matches_and_is_never_imported() {
     assert_eq!((out.matched, out.imported_records), (1, 1));
     let imported = e.text(&import_name(SID, &format!("{SID}.jsonl")));
     assert!(!imported.contains(secret) && imported.contains(super::super::withhold::MARK));
+}
+
+/// The mark, in a stored line whose value the list of values no longer holds. Each test has its own value: the list is
+/// one for the whole process.
+const MARK: &str = super::super::withhold::MARK;
+
+#[test]
+fn a_value_under_a_mark_is_learned_from_the_record_with_the_same_id_and_masked_everywhere() {
+    const GONE: &str = "s3cret-named-by-id-41c7a9";
+    let e = Env::new(&[stored_assistant(tool_use()), stored_result("toolu_1", &format!("key: {MARK}"))]);
+    let extra = provider_assistant(json!([{ "type": "text", "text": format!("also {GONE}") }]), "u9");
+    e.provider(&[provider_assistant(tool_use(), "u1"), provider_result("toolu_1", &format!("key: {GONE}"), "u2", Value::Null), extra]);
+    let out = e.end().unwrap();
+    assert_eq!((out.matched, out.imported_records), (2, 1));
+    let imported = e.text(&import_name(SID, &format!("{SID}.jsonl")));
+    assert!(!imported.contains(GONE) && imported.contains(MARK));
+    assert!(!e.text(SIDECAR_FILE).contains(GONE));
+}
+
+#[test]
+fn a_stored_line_with_no_id_is_found_between_two_matched_neighbours() {
+    const GONE: &str = "s3cret-placed-by-neighbours-52d8b0";
+    let text = |t: &str| json!([{ "type": "text", "text": t }]);
+    let e = Env::new(&[stored_assistant(text("before")), stored_user(&format!("token {MARK}")), stored_assistant(text("after"))]);
+    e.provider(&[
+        provider_assistant(text("before"), "u1"),
+        provider_user(&format!("token {GONE}"), "u2"),
+        provider_assistant(text("after"), "u3"),
+        provider_assistant(text(&format!("also {GONE}")), "u4"),
+    ]);
+    let out = e.end().unwrap();
+    assert_eq!((out.matched, out.imported_records), (3, 1));
+    let imported = e.text(&import_name(SID, &format!("{SID}.jsonl")));
+    assert!(!imported.contains(GONE) && imported.contains(MARK));
+}
+
+#[test]
+fn ordinary_words_where_a_stored_line_has_a_mark_are_imported_whole() {
+    let other = provider_user("token bucket limits are per agent", "u7");
+    let e = Env::new(&[stored_user(&format!("token {MARK}"))]);
+    e.provider(&[other.clone()]);
+    let out = e.end().unwrap();
+    assert_eq!((out.matched, out.imported_records), (0, 1));
+    assert_eq!(e.text(&import_name(SID, &format!("{SID}.jsonl"))), format!("{other}\n"), "verbatim");
+}
+
+#[test]
+fn a_session_is_kept_when_it_is_not_certain_what_a_mark_stands_for() {
+    const GONE: &str = "s3cret-never-placed-63e9c1";
+    // A value where an unnamed stored line has its mark, with no neighbours to place the record.
+    let unplaced = (stored_user(&format!("token {MARK}")), provider_user(&format!("token {GONE}"), "u1"));
+    // The same record as the stored one, with words under the mark.
+    let words = (stored_result("toolu_1", &format!("out: {MARK}")), provider_result("toolu_1", "out: two words here", "u1", Value::Null));
+    for (stored, theirs) in [unplaced, words] {
+        let e = Env::new(&[stored]);
+        e.provider(&[theirs]);
+        assert!(e.end().is_err());
+        assert!(e.files().jsonl.exists(), "the provider file stays");
+        assert_eq!(e.zone().size(&import_name(SID, &format!("{SID}.jsonl"))).unwrap(), 0, "nothing is imported");
+    }
 }
 
 #[test]

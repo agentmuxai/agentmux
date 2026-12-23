@@ -11,6 +11,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "MemoryRead" => run_memory_read(arguments, cx).await,
         "MemoryWrite" => run_memory_write(arguments, cx).await,
         "MemoryHistory" => run_memory_history(arguments, cx).await,
+        "MemoryHistorySearch" => run_memory_history_search(arguments, cx).await,
         "MemoryDiff" => run_memory_diff(arguments, cx).await,
         "MemoryRevert" => run_memory_revert(arguments, cx).await,
         _ => Err(not_in_family()),
@@ -96,6 +97,32 @@ async fn run_memory_history(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Strin
     require_agent_env(local_url, auth_key, block_id)?;
     let agent_id = agent_slug()?;
     let result = cx.get_json("/api/v1/agent/memory/history", &[("agent_id", agent_id.as_str()), ("filename", filename)], "memory/history").await?;
+    Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
+}
+
+async fn run_memory_history_search(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
+    let query = arguments
+        .get("query")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| anyhow::anyhow!("missing required parameter: query"))?;
+    let kind = arguments.get("kind").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    let topic = arguments.get("topic").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    let limit = arguments.get("limit").and_then(|v| v.as_i64()).filter(|n| *n > 0).map(|n| n.to_string());
+    require_agent_env(local_url, auth_key, block_id)?;
+    let agent_id = agent_slug()?;
+    let mut params: Vec<(&str, &str)> = vec![("agent_id", agent_id.as_str()), ("query", query)];
+    if let Some(k) = kind {
+        params.push(("kind", k));
+    }
+    if let Some(t) = topic {
+        params.push(("topic", t));
+    }
+    if let Some(l) = &limit {
+        params.push(("limit", l.as_str()));
+    }
+    let result = cx.get_json("/api/v1/agent/memory/history/search", &params, "memory/history/search").await?;
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 

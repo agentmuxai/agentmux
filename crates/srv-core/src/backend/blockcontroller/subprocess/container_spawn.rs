@@ -269,7 +269,8 @@ impl SubprocessController {
 
         self.emit_message_accepted(&config);
 
-        let turn = self.begin_container_turn(cm, container_name, base_cmd, cmd, &config);
+        let mut turn = self.begin_container_turn(cm, container_name, base_cmd, cmd, &config);
+        turn.resumed = session_id_hint.filter(|_| config.resume_strategy != "codex-exec" && !config.resume_flag.is_empty());
 
         // Spawn all async work (exec + I/O) into a background task so this
         // function returns synchronously. This is required so the queue-drain

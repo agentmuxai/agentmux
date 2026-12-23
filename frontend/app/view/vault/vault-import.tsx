@@ -11,7 +11,7 @@ import { createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX, t
 
 import { Modal } from "@/app/element/modal";
 import { ModalBody, ModalFooter, ModalHeader } from "@/app/element/modal-parts";
-import { Button, Field, Pill, SegmentedControl, Select, TextInput } from "@/app/element/ui";
+import { Button, ConfirmPanel, Field, Pill, SegmentedControl, Select, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { ensureBrowserProfiles } from "@/app/view/browser/browser-profiles";
@@ -284,9 +284,14 @@ export function VaultImportDialog(props: { onClose: () => void; into?: string })
 function ImportedView(props: { s: ImportState; r: Accessor<ImportResult> }): JSX.Element {
     const s = props.s;
     const previewStep = () => stepOf(s, "preview");
+    // Rows the file holds that are not in the Vault: still named here, beside the offer to delete the file.
+    const left = () => previewStep()?.preview.skipped ?? [];
     return (
         <div role="status">
             <p>{t("vault.import.done", { added: props.r().added, replaced: props.r().replaced, skipped: props.r().skipped })}</p>
+            <Show when={left().length > 0}>
+                <SkippedList skipped={left()} />
+            </Show>
             <Show
                 when={previewStep()?.preview.plaintext_file}
                 fallback={<p class="warden-manager-dim">{t("vault.import.fileStays")}</p>}
@@ -308,12 +313,40 @@ function ImportedView(props: { s: ImportState; r: Accessor<ImportResult> }): JSX
                         <p role="status">{t("vault.import.deleted")}</p>
                     }
                 >
-                    <Button tone="danger" density="compact" icon="trash" onClick={() => removeFile(s)}>
-                        {t("vault.import.deleteFile")}
-                    </Button>
+                    <DeleteFile s={s} left={left().length} />
                 </Show>
             </Show>
         </div>
+    );
+}
+
+/** The button that deletes the imported file. With rows that weren't imported, it asks first, in place. */
+function DeleteFile(props: { s: ImportState; left: number }): JSX.Element {
+    const [asking, setAsking] = createSignal(false);
+    const remove = async () => {
+        await removeFile(props.s);
+        setAsking(false);
+    };
+    return (
+        <Show
+            when={asking()}
+            fallback={
+                <Button tone="danger" density="compact" icon="trash" onClick={() => (props.left > 0 ? setAsking(true) : void remove())}>
+                    {t("vault.import.deleteFile")}
+                </Button>
+            }
+        >
+            <ConfirmPanel
+                title={t("vault.import.deleteUnimportedTitle")}
+                confirmLabel={t("vault.import.deleteFile")}
+                cancelLabel={t("vault.import.cancel")}
+                destructive
+                onConfirm={remove}
+                onCancel={() => setAsking(false)}
+            >
+                <p>{t("vault.import.deleteUnimported", { count: props.left })}</p>
+            </ConfirmPanel>
+        </Show>
     );
 }
 

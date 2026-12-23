@@ -67,7 +67,7 @@ Read on `main` at v0.59.38. Scope: **host** = `~/.agentmux/shared`, **channel** 
 | K10 | `gh-<slug>` GitHub config folder | `AGENTMUX_AGENT_SLUG` | channel | a new empty folder |
 | K11 | bashwrap cwd file `state/bashwrap-cwd/<key>.cwd` | `AGENTMUX_INSTANCE_SLUG`, else the agent id | host | stale file |
 | K12 | persisted `cmd:env` on the agent's blocks (`AGENTMUX_AGENT_ID`, `AGENTMUX_AGENT_SLUG`, git email) and the workspace `.mcp.json` | the slug | version, workspace | **wins on respawn** (`identity_env.rs`), so the agent keeps the old id |
-| K13 | name-only rows: cron jobs with no `target_uid`, work-queue items with no uid, `db_conversation_trust_grants` | name | host, version | silently stop matching |
+| K13 | name-only rows: cron jobs with no `target_uid`, work-queue items with no uid, `db_conversation_trust_grants`, `chat_block` | name | host, version | silently stop matching |
 | K14 | `db_agent_former_names` | old display and instance names | version | records `name` and `instance_name` changes only, never `slug`; nothing routes by it |
 | K15 | outside AgentMux: open PR bodies (`agentmux:agent_id=`), other agents' notes, commit trailers | the slug | GitHub, workspaces | unchanged |
 

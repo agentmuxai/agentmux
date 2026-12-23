@@ -222,6 +222,7 @@ fn spawn_spend_services(state: &AppState) {
     crate::server::spend_watch::start(state.clone());
     crate::server::move_in_watch::start(state.clone());
     crate::server::assistant::start(state.clone());
+    crate::server::app_api::factory_waiting::start(state.clone());
 }
 
 /// Background-task rows end when their command exits, whose process is gone, or that nothing has reported on for a day
@@ -232,6 +233,12 @@ fn spawn_background_task_sweep(state: &AppState) {
     // A container pane's rows are checked inside its container, through whichever runtime srv is connected to.
     let containers = backend::container_task_probe::DockerProbe { runtime: Arc::clone(&state.container_manager) };
     backend::background_task_sweep::start(Arc::clone(&state.mstore), Arc::clone(&state.broker), Some(Arc::new(containers)));
+}
+
+/// What is finished on a timer: ended background tasks, and a board's delete when its countdown ends.
+fn spawn_sweeps(state: &AppState) {
+    spawn_background_task_sweep(state);
+    crate::server::work_boards::start_delete_timer(state.clone());
 }
 
 /// Starts the services that run beside the server and need the app state.
@@ -297,8 +304,10 @@ pub fn publish_instance_record(state: &AppState) {
 }
 
 /// Start the per-user local endpoint `agentmux jekt` reaches (the tmux support spec §7.2: it serves
-/// only an unproven send and the inbox of a presented token), and the host's pane-ownership sync.
+/// only an unproven send and the inbox of a presented token), and the host's pane-ownership sync. The person's saved time zone
+/// is read first, before anything asks what day or hour it is for them.
 fn spawn_local_services(state: &AppState) {
+    backend::person_zone::load(&state.id_store);
     crate::server::jekt_endpoint::spawn(state.clone());
     // Keeps the host's copy of which panes agents own current (for its popup
     // decisions; docs/specs/SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §3).
@@ -314,14 +323,14 @@ pub fn spawn_state_services(state: &AppState) {
     spawn_spend_services(state);
     // A running agent's startup file follows Global Memory (SPEC_MEMORY_DELIVERY_INDEX_NOT_FULL_TEXT_2026_11_17.md §3.1).
     crate::server::startup_refresh::start(state.clone());
-    spawn_background_task_sweep(state);
+    spawn_sweeps(state);
     // Overlap notes (an agent editing a file another agent is also changing
     // is told who): the progress watcher's edits are checked from here on.
     backend::work_facts::overlap_notes::install(
         Arc::clone(&state.mstore),
         Arc::clone(&state.work_store),
         Arc::clone(&state.config_watcher),
-        state.http_client.clone(),
+        state.local_http_client.clone(),
         state.local_web_url.clone(),
     );
     // The Kanban: idle agents are reminded of the tasks waiting for them,

@@ -229,6 +229,8 @@ pub async fn run_agent_turn_joining(
         crate::backend::obj::meta_get_string(&block.meta, "agent:session_id_field", "session_id");
 
     let (message, inline_images, image_paths) = steps::prepare_attachments(deps, &ctrl, &block, &block_id, message, attachments).await?;
+    // The awaits that prepare the turn are over: a Supervisor continuation turned off meanwhile is dropped here.
+    steps::refuse_dropped_continuation(&from, &block_id)?;
     // A new agent's first turn, whoever starts it (the person, a leader's brief, AgentMux's own), carries its introduction,
     // held here for `attach_for_turn` below. It is checked on the text as it came, before the mark below goes on it, so a
     // slash command is still seen as one.
@@ -811,13 +813,13 @@ mod tests {
             let mut e = stale();
             super::carry_agent_workdir_env(&mut e, &meta(&[("agentMode", mode), ("cmd:cwd", &ws_str)]));
             assert_eq!(workdir(&e), ws, "{mode}");
-            assert_eq!(config(&e), crate::backend::mcp_config_file::config_path(&ws_str), "{mode}");
+            assert_eq!(config(&e), crate::backend::mcp_config_file::config_path(&ws_str, ""), "{mode}");
         }
         // No agentMode is a host agent, srv's default.
         let mut e = stale();
         super::carry_agent_workdir_env(&mut e, &meta(&[("cmd:cwd", &ws_str)]));
         assert_eq!(workdir(&e), ws);
-        assert_eq!(config(&e), crate::backend::mcp_config_file::config_path(&ws_str));
+        assert_eq!(config(&e), crate::backend::mcp_config_file::config_path(&ws_str, ""));
 
         // Exported as the absolute path the process starts in: a relative
         // cwd resolves against srv's own cwd, `~` against the home dir.
@@ -826,7 +828,7 @@ mod tests {
         assert_eq!(workdir(&e), std::env::current_dir().unwrap().join("projects/foo"));
         assert_eq!(
             config(&e),
-            crate::backend::mcp_config_file::config_path(&std::env::current_dir().unwrap().join("projects/foo").to_string_lossy()),
+            crate::backend::mcp_config_file::config_path(&std::env::current_dir().unwrap().join("projects/foo").to_string_lossy(), ""),
             "a relative cwd gives the same config path on both sides"
         );
         if let Some(home) = dirs::home_dir() {

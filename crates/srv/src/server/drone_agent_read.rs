@@ -203,19 +203,37 @@ pub(super) fn versions(state: &AppState, slug: &str, body: &Value) -> Result<Val
     if let Some(n) = body.get("version").filter(|v| !v.is_null()) {
         let n = n.as_i64().filter(|n| *n > 0).ok_or("INVALID_ARG: version is a saved version's number, 1 or more")?;
         let v = state.id_store.version_get(&drone.id, n).map_err(|e| format!("drone versions: {e}"))?.ok_or_else(|| format!("NOT_FOUND: {:?} has no saved version {n}", drone.name))?;
-        return Ok(json!({
+        let mut answer = json!({
             "drone_id": drone.id, "version": v.version, "hash": v.hash, "saved_by": v.saved_by, "saved_at": v.saved_at,
-            "graph": shown_graph(&v.graph, yours), "triggers": serde_json::to_value(&v.triggers).unwrap_or(Value::Null),
+            "graph": shown_graph(&v.graph, yours),
             "current_revision": current,
-            "note": "to go back to it, update the drone with this graph and these triggers",
-        }));
+        });
+        // An empty list may only mean the version is from before versions kept triggers, and an update that sends `[]`
+        // removes the drone's schedules: it is left out of the answer, not given as something to send back.
+        if v.triggers.is_empty() {
+            answer["note"] = json!("to go back to it, update the drone with this graph and leave `triggers` out: none are recorded for this version, and the drone's current ones stay. Send `triggers: []` only to remove them");
+        } else {
+            answer["triggers"] = serde_json::to_value(&v.triggers).unwrap_or(Value::Null);
+            answer["note"] = json!("to go back to it, update the drone with this graph and these triggers");
+        }
+        return Ok(answer);
     }
     let rows = state.id_store.version_list(&drone.id, VERSION_LIST).map_err(|e| format!("drone versions: {e}"))?;
     let latest = rows.first().map(|v| v.hash.clone());
     Ok(json!({
         "drone_id": drone.id,
         "current_revision": current,
-        "versions": rows.iter().map(|v| json!({ "version": v.version, "hash": v.hash, "saved_by": v.saved_by, "saved_at": v.saved_at, "nodes": v.graph.nodes.len(), "triggers": v.triggers.len() })).collect::<Vec<_>>(),
+        "versions": rows
+            .iter()
+            .map(|v| {
+                let mut row = json!({ "version": v.version, "hash": v.hash, "saved_by": v.saved_by, "saved_at": v.saved_at, "nodes": v.graph.nodes.len() });
+                // Counted only when there are some: a 0 would read as "it had none", which an old version cannot say.
+                if !v.triggers.is_empty() {
+                    row["triggers"] = json!(v.triggers.len());
+                }
+                row
+            })
+            .collect::<Vec<_>>(),
         "current_is_latest_version": latest.is_some_and(|h| h == graph_hash(&drone.graph)),
     }))
 }
@@ -413,6 +431,9 @@ pub(super) fn run(state: &AppState, agent: &str, body: &Value) -> Result<Value, 
 fn checkpoint_of(state: &AppState, run_id: &str) -> Value {
     let Ok(rows) = state.mstore.drone_checkpoints_for(run_id) else { return Value::Null };
     let Ok(Some(cp)) = load(&rows) else { return Value::Null };
+    // What each waiting block is, from the graph the run runs on: a key is shown only for a Wait.
+    let graph = crate::server::drone_resume::graph_of(state, &cp.drone_id, &cp.graph).ok();
+    let kind_of = |node: &str| -> Option<String> { graph.as_ref()?.nodes.iter().find(|n| n.id == node)?.data.get("kind").and_then(Value::as_str).map(str::to_string) };
     let waiting: Vec<Value> = cp
         .frontier
         .waiting
@@ -423,8 +444,14 @@ fn checkpoint_of(state: &AppState, run_id: &str) -> Value {
             if let Some(at) = cp.deadlines.get(n) {
                 w.insert("until".to_string(), json!(at));
             }
-            if let Some(key) = cp.resume_on.get(n) {
-                w.insert("resume_key".to_string(), json!(key));
+            match (kind_of(n).as_deref(), cp.resume_on.get(n)) {
+                (Some("approval"), _) => {
+                    w.insert("answered_by".to_string(), json!("the person, in their AgentMux window"));
+                }
+                (Some("wait"), Some(key)) => {
+                    w.insert("resume_key".to_string(), json!(key));
+                }
+                _ => {}
             }
             Value::Object(w)
         })

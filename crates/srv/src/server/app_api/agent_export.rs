@@ -40,7 +40,8 @@ pub(crate) struct ExportRequest {
     /// What to put in: `memory`, `history` (default: both).
     #[serde(default)]
     include: Option<Vec<String>>,
-    /// Also withhold anything shaped like a key or token. A saved file does by default.
+    /// Also withhold anything shaped like a key or token. A saved file does by default; a move (`hand_over`) does not, and
+    /// carries memory and history as they are: only the values AgentMux holds are withheld from it.
     #[serde(default)]
     scrub: Option<bool>,
     /// Where to write it, under the caller's working folder (default: `exports/<slug>-<time>.abf` there).
@@ -60,7 +61,12 @@ pub(crate) struct ExportRequest {
 impl ExportRequest {
     /// The export a move makes: the agent stopped, marked handed over to the computer `to`, and written to a file.
     pub(super) fn for_move(agent: &str, to: &str) -> Self {
-        Self { agent: Some(agent.to_string()), include: None, scrub: None, to: None, hand_over: true, hand_over_to: Some(to.to_string()) }
+        Self { agent: Some(agent.to_string()), include: None, scrub: Some(false), to: None, hand_over: true, hand_over_to: Some(to.to_string()) }
+    }
+
+    /// Whether the key-shape pass runs: on for a saved file, off for a move, unless the request says.
+    fn scrubs(&self) -> bool {
+        self.scrub.unwrap_or(!self.hand_over)
     }
 }
 
@@ -107,7 +113,7 @@ fn audit(state: &AppState, actor: &Actor, target: &str, ok: bool, error: Option<
 pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<Value, Refusal> {
     let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
     let (memory, history) = parse_include(req.include.as_deref())?;
-    let scrub_shape = req.scrub.unwrap_or(true);
+    let scrub_shape = req.scrubs();
 
     let mstore = state.mstore.clone();
     let asked = req.agent.clone().unwrap_or_else(|| actor.uid().to_string());
@@ -323,7 +329,7 @@ pub(super) async fn quiesce(state: &AppState, actor: &Actor, target: &crate::bac
     if stopped.get("pending").is_some_and(|p| !p.is_null()) {
         return Err(refuse(
             StatusCode::CONFLICT,
-            format!("{} has not stopped yet: its user has 30 seconds to keep it running. Try again once it has stopped; nothing was written.", target.name),
+            format!("{} has not stopped yet: its user has {} seconds to keep it running. Try again once it has stopped; nothing was written.", target.name, crate::sagas::pending_shutdown::OVERRIDE_WINDOW.as_secs()),
         ));
     }
     // The stop returns when the kill is sent. The pane lets go of the agent's lease only once the process is gone, its output
@@ -572,6 +578,16 @@ mod tests {
         }
         let outside = dir.path().join("outside.abf");
         assert_eq!(resolve_input(&base, outside.to_str().unwrap()).unwrap_err().0, StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn a_move_carries_memory_and_history_as_they_are_and_a_saved_file_withholds_key_shapes() {
+        let ask = |scrub: Option<bool>, hand_over: bool| ExportRequest { agent: None, include: None, scrub, to: None, hand_over, hand_over_to: None };
+        assert!(!ExportRequest::for_move("a", "narko").scrubs(), "a move runs no key-shape pass");
+        assert!(!ask(None, true).scrubs(), "a move by file runs none either");
+        assert!(ask(None, false).scrubs(), "an ordinary export keeps its default");
+        assert!(ask(Some(true), true).scrubs(), "a request that asks for it gets it");
+        assert!(!ask(Some(false), false).scrubs());
     }
 
     #[test]

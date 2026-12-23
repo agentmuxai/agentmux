@@ -6,7 +6,7 @@
     "productName": "AgentMux",
     "description": "A software factory for people and agents.",
     "license": "Apache-2.0",
-    "version": "0.60.91",
+    "version": "0.60.93",
     "homepage": "https://github.com/agentmuxai/agentmux",
     "build": {
         "appId": "ai.agentmux.app"
@@ -145,6 +145,9 @@
         },
         "mermaid": {
             "katex": "^0.19.1"
+        },
+        "babel-plugin-jsx-dom-expressions": {
+            "parse5": "^8.1.1"
         }
     }
 }

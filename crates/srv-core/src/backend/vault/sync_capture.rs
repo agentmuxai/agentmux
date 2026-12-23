@@ -23,6 +23,7 @@ use super::sync_capture_kinds as kinds;
 use super::sync_links;
 use super::sync_record::{stays_here, EntryBody, Profiles};
 use super::sync_store::links_of;
+use super::tidy;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
 use super::sync_merge::{Decision, Side};
@@ -30,7 +31,7 @@ use crate::backend::user_sync::away;
 use crate::backend::user_sync::hlc::Version;
 use crate::backend::user_sync::log::{self, Signer};
 use crate::backend::user_sync::record::Header;
-use crate::backend::user_sync::seal::KeyRing;
+use crate::backend::user_sync::seal::{self as user_seal, KeyRing};
 
 /// The kind of a Vault's collection.
 pub const KIND: &str = "vault";
@@ -116,11 +117,17 @@ pub(super) fn body_of(store: &Store, row: &VaultRow, key: &Key, profiles: &dyn P
     Ok(Zeroizing::new(serde_json::to_vec(&body).map_err(|e| e.to_string())?))
 }
 
+/// What [`mark_seen`] notes of `row` as it is stored now. Comparing it with what was noted tells whether an entry still
+/// holds what the log does, which two machines' clocks cannot.
+pub(super) fn seen_hash(store: &Store, row: &VaultRow, key: &Key, profiles: &dyn Profiles) -> Result<String, String> {
+    Ok(digest(key, &body_of(store, row, key, profiles)?))
+}
+
 /// Notes that `row`, as it is stored now, is what the log holds for `record` in `vault_id`: a capture then finds nothing
 /// changed. Taking a record into the store ends with this, or the next capture would write the taken entry back as a new
 /// version made here.
 pub(super) fn mark_seen(store: &Store, row: &VaultRow, record: &str, key: &Key, profiles: &dyn Profiles) -> Result<(), String> {
-    let hash = digest(key, &body_of(store, row, key, profiles)?);
+    let hash = seen_hash(store, row, key, profiles)?;
     // The table names the collection a record is in, which is not always the Vault's own id (`sharing`).
     let collection = super::sharing::collection_of(store, &row.vault_id);
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
@@ -250,6 +257,29 @@ pub(super) fn end_record(store: &Store, vault: &str, record: &str) -> Result<(),
     Ok(())
 }
 
+/// `entry_id` was moved to the Vault `to`. A shared `to` writes it and ends the record it left. One that is not shared
+/// has no capture, so the record would stay live for the other machines and a later delete here would end it then:
+/// with `end`, the record is noted to be ended now (a move is a delete in one Vault and a create in the other); either
+/// way what was written of the entry is forgotten, so nothing done to it later reaches the Vault it left.
+pub(super) fn moved_to(store: &Store, entry_id: &str, to: &str, end: bool) -> Result<(), String> {
+    if super::sharing::list_if_any(store)?.iter().any(|s| s.vault_id == to) {
+        return Ok(());
+    }
+    let written = {
+        let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+        let made = conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'db_sync_vault_seen'", [], |_| Ok(())).is_ok();
+        if !made {
+            return Ok(());
+        }
+        seen_of(&conn, entry_id).map_err(|e| e.to_string())?
+    };
+    let Some(written) = written else { return Ok(()) };
+    if end {
+        end_record(store, &written.vault, &written.record)?;
+    }
+    forget(store, entry_id)
+}
+
 /// Forgets an entry that was deleted here because a record said so: its tombstone is already in the log.
 pub(super) fn forget(store: &Store, entry_id: &str) -> Result<(), String> {
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
@@ -263,15 +293,6 @@ pub(super) fn record_of(store: &Store, entry_id: &str) -> Result<Option<String>,
     Ok(seen_of(&conn, entry_id).map_err(|e| e.to_string())?.map(|s| s.record))
 }
 
-/// Before an entry is removed on this computer only: neither its delete nor the end of its site grants is written for the
-/// others. A store that never shared a Vault has neither note.
-pub(super) fn keep_removal_here(store: &Store, entry_id: &str) {
-    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
-    for table in ["db_sync_vault_seen", "db_sync_vault_grants_seen"] {
-        drop(conn.execute(&format!("DELETE FROM {table} WHERE entry_id = ?1"), params![entry_id]));
-    }
-}
-
 struct Seen {
     vault: String,
     record: String,
@@ -283,6 +304,71 @@ fn seen_of(conn: &Connection, entry_id: &str) -> rusqlite::Result<Option<Seen>> 
         Ok(Seen { vault: r.get(0)?, record: r.get(1)?, hash: r.get(2)? })
     })
     .optional()
+}
+
+/// Forgets what was written of the entries the cleanup of the archive removed here: it is this machine's, as the archive
+/// was, so their records and grants are not ended. The cleanup forgets them as it removes them; this is for the ones
+/// removed before it did, told by their history. An entry whose newest such line is a Delete is not one of them.
+fn forget_cleaned_up(conn: &Connection) -> Result<(), String> {
+    for table in ["db_sync_vault_seen", "db_sync_vault_grants_seen"] {
+        let sql = format!(
+            "DELETE FROM {table} WHERE NOT EXISTS (SELECT 1 FROM db_vault_entries e WHERE e.id = {table}.entry_id) AND \
+             (SELECT a.action FROM db_vault_activity a WHERE a.entry_id = {table}.entry_id AND a.action IN (?1, ?2) ORDER BY a.seq DESC LIMIT 1) = ?1"
+        );
+        conn.execute(&sql, params![tidy::REMOVED, tidy::DELETED]).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Whether the log holds something of `record` that the Vault here has not taken.
+pub(super) fn not_taken(conn: &Connection, collection: &str, record: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM db_sync_vault_arrived a JOIN db_sync_log l ON l.collection = a.collection AND l.origin = a.origin AND l.seq = a.seq
+                       WHERE a.collection = ?1 AND l.record = ?2)
+             OR EXISTS(SELECT 1 FROM db_sync_vault_retake WHERE vault = ?1 AND record = ?2)",
+        params![collection, record],
+        |r| r.get(0),
+    )
+}
+
+/// Whether an edit of `record` from another machine waits to be taken here and can be: a delete here was made without seeing
+/// it, so the record is not ended. One that will never open brings nothing back and the delete stands; one whose key has not
+/// come yet may still open.
+fn edit_waits(conn: &Connection, me: &str, ring: &KeyRing, collection: &str, record: &str) -> Result<bool, String> {
+    if !not_taken(conn, collection, record).map_err(|e| e.to_string())? {
+        return Ok(false);
+    }
+    let Some(edit) = log::current(conn, collection, record).map_err(|e| e.to_string())? else { return Ok(false) };
+    if edit.header.tombstone || edit.header.origin == me {
+        return Ok(false);
+    }
+    Ok(match user_seal::open(ring, &edit.header, &edit.body) {
+        Ok(plain) => serde_json::from_slice::<EntryBody>(&plain).is_ok(),
+        Err(e) => matches!(e, user_seal::OpenError::NoKey),
+    })
+}
+
+/// Whether the entry written here as `record` of `vault` was deleted here and the record was not ended: what takes the record
+/// now brings the entry back.
+pub(super) fn deleted_here(store: &Store, vault: &str, record: &str) -> Result<bool, String> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM db_sync_vault_seen s WHERE s.vault = ?1 AND s.record = ?2 AND NOT EXISTS (SELECT 1 FROM db_vault_entries e WHERE e.id = s.entry_id))",
+        params![vault, record],
+        |r| r.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Forgets what was written of the entries that had `record` of `vault` and are gone: the record is another entry's now.
+pub(super) fn forget_gone(store: &Store, vault: &str, record: &str) -> Result<(), String> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    conn.execute(
+        "DELETE FROM db_sync_vault_seen WHERE vault = ?1 AND record = ?2 AND NOT EXISTS (SELECT 1 FROM db_vault_entries e WHERE e.id = db_sync_vault_seen.entry_id)",
+        params![vault, record],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 /// Ends a record, if it is live.
@@ -387,6 +473,7 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
     let now_here: std::collections::HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
     let mut out = Captured::default();
     log::ensure_collection(&conn, &collection, KIND, now_ms).map_err(|e| e.to_string())?;
+    forget_cleaned_up(conn)?;
     // Records that an entry has left for another machine's: ended once.
     let mut ended = conn.prepare("SELECT record FROM db_sync_vault_ended WHERE vault = ?1").map_err(|e| e.to_string())?;
     let ended: Vec<String> = ended.query_map(params![collection], |r| r.get(0)).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
@@ -429,7 +516,7 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
     drop(stmt);
     for (entry_id, record) in was.into_iter().filter(|(e, _)| !now_here.contains(e.as_str())) {
         let exists = conn.query_row("SELECT 1 FROM db_vault_entries WHERE id = ?1", params![entry_id], |_| Ok(())).optional().map_err(|e| e.to_string())?.is_some();
-        if exists {
+        if exists || edit_waits(conn, signer.machine, ring, collection, &record)? {
             continue;
         }
         if tombstone(&conn, signer, &collection, &record, now_ms)? {

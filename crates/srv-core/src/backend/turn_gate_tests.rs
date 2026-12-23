@@ -96,10 +96,10 @@ fn clearing_only_its_own_mark_leaves_the_marks_carried_from_it() {
     proven_not("gate-test-own-root");
     mark_carried("gate-test-own-carried", "someone", "network-claimed", "msg-2", 2, "gate-test-own-root");
     assert!(mark_of("gate-test-own-carried").is_some());
-    assert!(clear_own("gate-test-own-root"));
+    assert!(confirm_message("gate-test-own-root", "msg-1"));
     assert!(mark_of("gate-test-own-root").is_none());
     assert!(mark_of("gate-test-own-carried").is_some(), "a mark carried from it stays: another message's STOP is not this one's to lift");
-    assert!(!clear_own("gate-test-own-root"), "nothing to lift the second time");
+    assert!(!confirm_message("gate-test-own-root", "msg-1"), "nothing to lift the second time");
     assert_eq!(root_of("gate-test-own-carried").as_deref(), Some("gate-test-own-carried"), "it has no lifted root to name: the person's Clear still finds it");
     // The person's Clear still lifts the whole line.
     proven_not("gate-test-line-root");
@@ -120,13 +120,32 @@ fn the_marks_survive_a_restart_through_their_file() {
     let file = dir.path().join("turn_gate_marks.json");
     let mut first = Marks::default();
     first.open(file.clone());
-    first.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5, root: String::new() }).unwrap().write();
-    first.set("b2", Mark { from: "y".into(), trust: "unverified".into(), msg_id: "n".into(), at_ms: 6, root: String::new() }).unwrap().write();
+    first.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5, root: String::new(), earlier: Vec::new() }).unwrap().write();
+    first.set("b2", Mark { from: "y".into(), trust: "unverified".into(), msg_id: "n".into(), at_ms: 6, root: String::new(), earlier: Vec::new() }).unwrap().write();
     first.clear("b2").1.unwrap().write();
     let mut second = Marks::default();
     second.open(file);
     assert_eq!(second.held.len(), 1);
     assert_eq!(second.held["b1"].from, "x");
+}
+
+#[test]
+fn a_mark_is_still_there_after_an_upgrade() {
+    let root = tempfile::tempdir().unwrap();
+    let versions = root.path().join("channels/stable/versions");
+    let old_data = versions.join("0.59.26").join("data");
+    std::fs::create_dir_all(old_data.join("db")).unwrap();
+    rusqlite::Connection::open(old_data.join("db").join("objects.db")).unwrap().execute_batch("CREATE TABLE t (v TEXT)").unwrap();
+    let mut before = Marks::default();
+    before.open(old_data.join("turn_gate_marks.json"));
+    before.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5, root: String::new(), earlier: Vec::new() }).unwrap().write();
+
+    let new_data = versions.join("0.59.27").join("data");
+    assert!(crate::migrations::carry_forward::from_previous_version(&new_data.join("db"), "0.59.27").is_some());
+
+    let mut after = Marks::default();
+    after.open(new_data.join("turn_gate_marks.json"));
+    assert_eq!(after.held.get("b1").map(|mark| mark.from.as_str()), Some("x"));
 }
 
 #[test]
@@ -142,7 +161,7 @@ fn a_file_that_cannot_be_read_leaves_no_marks_and_no_failure() {
 #[test]
 fn a_mark_nobody_lifted_is_dropped_after_a_month() {
     let mut marks = Marks::default();
-    let at = |at_ms| Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms, root: String::new() };
+    let at = |at_ms| Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms, root: String::new(), earlier: Vec::new() };
     marks.set("old", at(1));
     marks.set("recent", at(KEEP_MS));
     marks.set("new", at(KEEP_MS + 5));

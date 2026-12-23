@@ -8,14 +8,14 @@
  */
 
 import { t } from "@/app/i18n/i18n";
-import { isLinux, isWindows } from "@/util/platformutil";
+import { srvPlatform } from "@/app/store/srv-info";
 
-/** One or two sentences for the platform: the step and whether it needs administrator rights. */
+/** One or two sentences for the system the agent runs on (srv's, not the browser's): the step and whether it needs administrator rights. */
 export function museSandboxNote(): string {
-    if (isWindows()) {
+    if (srvPlatform() === "win32") {
         return t("museSandbox.note.windows");
     }
-    if (isLinux()) {
+    if (srvPlatform() === "linux") {
         return t("museSandbox.note.linux");
     }
     return t("museSandbox.note.macos");

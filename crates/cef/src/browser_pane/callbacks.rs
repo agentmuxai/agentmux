@@ -17,9 +17,10 @@
 //! `Chrome_RenderWidgetHostHWND` child on every navigation, stranding the
 //! old subclass on a destroyed HWND.
 
+use crate::browser_pane::identity::address_for_log;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use cef::*;
 
@@ -107,7 +108,8 @@ pub(crate) fn update_pane_load_watchdog_url(state: &Arc<AppState>, block_id: &st
 /// No-ops if the navigation already finished (disarmed by
 /// `on_loading_state_change_browser_pane`) or a newer navigation re-armed
 /// the same pane (epoch mismatch) — both mean this specific timeout is
-/// stale and must not act.
+/// stale and must not act. A load that waits on a sign-in question, or had one
+/// answered within the timeout, is looked at again later (`load_wait`).
 fn fire_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, epoch: u64) {
     let entry = state.browser_pane_load_watchdog.lock().remove(block_id);
     let Some((armed_at, armed_epoch, browser, target_url)) = entry else { return };
@@ -123,17 +125,29 @@ fn fire_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, epoch: u64) {
             .insert(block_id.to_string(), (armed_at, armed_epoch, browser, target_url));
         return;
     }
+    let timeout = Duration::from_millis(PANE_LOAD_WATCHDOG_TIMEOUT_MS as u64);
+    let question = crate::browser_pane::auth::waiting(block_id);
+    if let Some(left) = crate::browser_pane::load_wait::time_left(Instant::now(), armed_at, timeout, question) {
+        state
+            .browser_pane_load_watchdog
+            .lock()
+            .insert(block_id.to_string(), (armed_at, armed_epoch, browser, target_url));
+        let mut task = PaneLoadWatchdogTask::new(state.clone(), block_id.to_string(), epoch);
+        // Rounded up, so the task does not come back a fraction of a millisecond early.
+        post_delayed_task(ThreadId::UI, Some(&mut task), left.as_millis() as i64 + 1);
+        return;
+    }
     let Some(mut frame) = browser.main_frame() else { return };
     tracing::warn!(
         "[pane-load-watchdog] navigation still loading after {}ms, forcing timeout: block_id={} url={:?}",
         PANE_LOAD_WATCHDOG_TIMEOUT_MS,
         block_id,
-        target_url,
+        address_for_log(&block_id, &target_url),
     );
     crate::browser_pane::trace::pane_trace(
         block_id,
         "load-watchdog-timeout",
-        &format!("url={target_url} after {}ms", PANE_LOAD_WATCHDOG_TIMEOUT_MS),
+        &format!("url={} after {}ms", address_for_log(&block_id, &target_url), PANE_LOAD_WATCHDOG_TIMEOUT_MS),
     );
     crate::client::navigation::show_load_error_page(
         &mut frame,
@@ -159,10 +173,9 @@ fn fire_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, epoch: u64) {
 /// target here, which jumped the address bar to where a navigation was
 /// headed before it committed, and got the bar stuck on a redirect chain's
 /// first hop for the whole chain (reagent P2 on PR #2642). Passing the
-/// current URL instead makes this event's `UrlConfirmed` dispatch a
-/// harmless no-op — `on_load_end_browser_pane`/`on_load_error` already did
-/// this correctly (frame's now-current committed or failed URL);
-/// `on_before_browse` now passes `Frame::url()` (the previous page) too.
+/// current URL instead keeps the bar on the page shown —
+/// `on_load_end_browser_pane`/`on_load_error` pass the frame's committed or
+/// failed URL, and `on_before_browse` the page still on screen.
 ///
 /// No epoch/generation guard is needed for the `false` case (unlike
 /// `browser_pane_load_watchdog`'s epoch): a `false` call only ever
@@ -195,8 +208,8 @@ pub(crate) fn set_pane_main_frame_loading(
             // "changed" (and emits) even if a stale entry for the same
             // block_id was left behind by a not-yet-cleaned-up predecessor.
             // A redirect hop of an already-loading navigation (same
-            // browser, same label) leaves the owner unchanged — correctly
-            // a no-op, it's the same loading episode, not a new one.
+            // browser, same label) leaves the owner unchanged: the same
+            // loading episode, so there is no state to tell.
             let owner = resolve_pane_label(state, browser).unwrap_or_default();
             map.insert(block_id.to_string(), owner.clone())
                 .as_deref()
@@ -206,13 +219,18 @@ pub(crate) fn set_pane_main_frame_loading(
         }
     };
     if !changed {
-        return; // already in the target state — no redundant emit
+        // A navigation that starts while another is loading: the bar may hold the address just typed, so say again
+        // which page is on screen. Otherwise the state is as it was, and there is nothing to tell.
+        if loading {
+            emit_address(state, block_id, url);
+        }
+        return;
     }
     tracing::info!(
         "[browser-pane:diag][{}] main-frame-loading={} url={:?}",
         block_id.chars().take(7).collect::<String>(),
         loading,
-        url,
+        address_for_log(&block_id, &url),
     );
     crate::events::emit_browser_pane_event(
         state,
@@ -224,6 +242,22 @@ pub(crate) fn set_pane_main_frame_loading(
             "is_loading": loading,
         }),
     );
+}
+
+/// Tell pane `block_id`'s address bar which page it shows, and nothing else: the loading state and back/forward come
+/// from their own callbacks.
+fn emit_address(state: &Arc<AppState>, block_id: &str, url: &str) {
+    let block_id_short: String = block_id.chars().take(7).collect();
+    tracing::debug!("[browser-pane:diag][{}] emit-nav-state url={:?} url_only=true", block_id_short, address_for_log(&block_id, url));
+    crate::events::emit_browser_pane_event(state, block_id, "browser-pane-nav-state", &serde_json::json!({ "block_id": block_id, "url": url, "url_only": true }));
+}
+
+/// A pane's main frame shows another address: a page just shown, or a move within one. The bar follows now rather than
+/// when the load ends.
+pub(crate) fn on_address_change_browser_pane(state: &Arc<AppState>, browser: &Browser) {
+    if let Some(block_id) = resolve_pane_block_id(state, browser) {
+        emit_address(state, &block_id, &main_frame_url(browser));
+    }
 }
 
 /// Current value of the main-frame-loading tracker for `block_id`. Read by
@@ -267,6 +301,10 @@ pub(crate) fn resolve_pane_label(state: &Arc<AppState>, browser: &Browser) -> Op
 ///    (`crate::input_owner`), and tell it the pane is live.
 pub fn on_after_created_browser_pane(state: &Arc<AppState>, browser: &Browser) {
     let views = browser_is_views_pane(state, browser);
+    #[cfg(target_os = "windows")]
+    if !views && end_if_unwanted(state, browser) {
+        return;
+    }
     #[cfg(target_os = "windows")]
     if !views {
         if let Some(host) = browser.host() {
@@ -355,6 +393,21 @@ pub fn on_after_created_browser_pane(state: &Arc<AppState>, browser: &Browser) {
             crate::input_owner::views::pane_live(state, &block_id);
         }
     }
+}
+
+/// A pane that closed, or was made again, while CEF was making this browser: its window is destroyed (once CEF's
+/// creation has returned), which ends the browser. True when it was such a pane's.
+#[cfg(target_os = "windows")]
+fn end_if_unwanted(state: &Arc<AppState>, browser: &Browser) -> bool {
+    let Some((label, block_id)) = resolve_pane_label_and_block(state, browser) else {
+        return false;
+    };
+    if state.live_browser_pane_label(&block_id).as_deref() == Some(label.as_str()) {
+        return false;
+    }
+    tracing::info!(block_id = %block_id, label = %label, "[browser-pane] registered after its pane closed; ending it");
+    crate::browser_panes::destroy_window_of(&label);
+    true
 }
 
 /// Called from `AgentMuxHandler::on_before_close` after the browser has
@@ -470,6 +523,7 @@ pub fn on_before_close_browser_pane(state: &Arc<AppState>, label: &str, browser_
 /// genuine top-level navigation), or a commit arriving after the watchdog
 /// already fired/disarmed via some other path.
 pub fn on_load_start_browser_pane(state: &Arc<AppState>, browser: &Browser) {
+    crate::credential_broker::challenge_kind::document_started(browser.identifier());
     if let Some(block_id) = resolve_pane_block_id(state, browser) {
         crate::browser_pane::open_timing::mark(&block_id, crate::browser_pane::open_timing::Phase::Committed);
         if state.browser_pane_load_watchdog.lock().remove(&block_id).is_some() {
@@ -492,12 +546,12 @@ pub fn on_load_start_browser_pane(state: &Arc<AppState>, browser: &Browser) {
 ///
 /// Does NOT force focus anywhere: the input owner decides whether focus the
 /// page took stays (CEF's `on_got_focus` reports it too).
-pub fn on_load_end_browser_pane(state: &Arc<AppState>, browser: &Browser) {
+pub fn on_load_end_browser_pane(state: &Arc<AppState>, browser: &Browser, http_status: i32) {
     tracing::info!("[pane-load-end] pane page loaded; reinstalling focus subclass");
     let pane_block_id = resolve_pane_block_id(state, browser);
     if let Some(block_id) = &pane_block_id {
         let url = main_frame_url(browser);
-        crate::browser_pane::trace::pane_trace(block_id, "load-end", &format!("url={url}"));
+        crate::browser_pane::trace::pane_trace(block_id, "load-end", &format!("url={}", address_for_log(&block_id, &url)));
         crate::browser_pane::open_timing::loaded(block_id, if browser_is_views_pane(state, browser) { "views" } else { "hwnd" });
 
         // Main-frame load actually finished — clear the loading-spinner
@@ -506,6 +560,7 @@ pub fn on_load_end_browser_pane(state: &Arc<AppState>, browser: &Browser) {
         // (filtered at the `client::navigation::on_load_end` call site).
         set_pane_main_frame_loading(state, block_id, browser, &url, false);
 
+        crate::credential_broker::page_loaded(block_id, &url, http_status);
         crate::browser_pane::identity::flush_profile_of_block(block_id);
     }
 
@@ -526,34 +581,11 @@ pub fn on_load_end_browser_pane(state: &Arc<AppState>, browser: &Browser) {
         }
     }
 
-    // URL-only event emit at load_end so the address bar catches redirects
-    // that resolve during frame load (e.g. google.com → www.google.com).
-    // `can_go_back` / `can_go_forward` are intentionally not read here —
-    // `on_load_end` fires before the navigation controller commits the
-    // history entry, so calling `browser.can_go_back()` from this hook
-    // can return the pre-navigation state. Those flags flow through the
-    // dedicated `on_loading_state_change_browser_pane` callback below, which CEF
-    // provides with correct values as direct parameters.
+    // Again at load end, for an address that changed without the address callback. `can_go_back` / `can_go_forward`
+    // are not read here: `on_load_end` can fire before the history entry is committed, so they come from
+    // `on_loading_state_change_browser_pane`.
     if let Some(block_id) = pane_block_id {
-        let url = main_frame_url(browser);
-        let block_id_short: String = block_id.chars().take(7).collect();
-        tracing::info!(
-            "[browser-pane:diag][{}] emit-nav-state url={:?} url_only=true",
-            block_id_short, url,
-        );
-        crate::events::emit_browser_pane_event(
-            state,
-            &block_id,
-            "browser-pane-nav-state",
-            &serde_json::json!({
-                "block_id": block_id,
-                "url": url,
-                // can_* omitted on purpose — frontend treats missing
-                // fields as "no change" and keeps the last values from
-                // on_loading_state_change.
-                "url_only": true,
-            }),
-        );
+        emit_address(state, &block_id, &main_frame_url(browser));
     } else {
         tracing::warn!("[pane-load-end] couldn't resolve block_id for nav-state emit");
     }
@@ -616,7 +648,7 @@ pub fn on_loading_state_change_browser_pane(
         let block_id_short: String = block_id.chars().take(7).collect();
         tracing::info!(
             "[browser-pane:diag][{}] emit-nav-state url={:?} url_only=false is_loading={} (raw_cef_is_loading={}) can_back={} can_forward={}",
-            block_id_short, url, corrected_is_loading, is_loading, can_go_back, can_go_forward,
+            block_id_short, address_for_log(&block_id, &url), corrected_is_loading, is_loading, can_go_back, can_go_forward,
         );
         crate::events::emit_browser_pane_event(
             state,

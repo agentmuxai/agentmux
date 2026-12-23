@@ -17,6 +17,10 @@ cache_write?: number,
  */
 usd?: number, 
 /**
+ * Why a turn that cost something has no `usd` ([`usd_missing`]).
+ */
+usd_missing?: string, 
+/**
  * `measured` or `estimated`.
  */
 basis: string, };

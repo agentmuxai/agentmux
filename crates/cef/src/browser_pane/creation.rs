@@ -21,6 +21,7 @@
 //!     HWND from the pane's target `window_label` (CEF Views returns null on
 //!     Alloy, so the Windows native-child path needs the HWND explicitly).
 
+use crate::browser_pane::identity::address_for_log;
 use std::sync::Arc;
 
 use cef::*;
@@ -66,14 +67,10 @@ wrap_task! {
             // would put the tab in your Personal session.
             use crate::browser_pane::identity::{self, PaneJarStep};
             let cache_root = self.state.cef_cache_dir.lock().clone();
-            // A retry, after waiting for its profile: the tab may have closed
-            // or been re-created meanwhile, and a browser made now would be
-            // one nothing tracks.
-            let still_wanted = || {
-                self.state.host_state.lock().browser_panes.get(&self.block_id).is_some_and(|e| {
-                    e.label == self.label && e.lifecycle == crate::state::BrowserPaneLifecycle::Live
-                })
-            };
+            // The tab may have closed or been re-created since this task was
+            // posted (a busy app, a wait for its profile), and a browser made
+            // now would be one nothing tracks.
+            let still_wanted = || self.state.live_browser_pane_label(&self.block_id).as_deref() == Some(self.label.as_str());
             let retry_later = || {
                 let mut again = CreateBrowserPaneTask::new(
                     self.state.clone(),
@@ -187,7 +184,7 @@ wrap_task! {
                 };
 
                 let handler = crate::client::AgentMuxHandler::new_for_creation(self.state.clone(), true, &self.label);
-                let mut client = Some(crate::client::AgentMuxClient::new(handler, true, false));
+                let mut client = Some(crate::client::AgentMuxClient::for_handler(handler, true, false));
 
                 let url_cef = CefString::from(self.url.as_str());
                 let settings = BrowserSettings::default();
@@ -233,7 +230,7 @@ wrap_task! {
                 tracing::info!(
                     block_id = %self.block_id,
                     label = %self.label,
-                    url = %self.url,
+                    url = %address_for_log(&self.block_id, &self.url),
                     x = self.rect.x, y = self.rect.y,
                     w = self.rect.width, h = self.rect.height,
                     "browser pane created on UI thread"

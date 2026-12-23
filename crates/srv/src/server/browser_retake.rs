@@ -14,6 +14,7 @@ use axum::response::IntoResponse;
 use axum::Json;
 use serde_json::json;
 
+use crate::server::browser_allowlist::{ALLOWED_META_KEY, OPENED_META_KEY};
 use crate::server::browser_owner;
 use crate::server::ui_handlers::{err_response, verified_block_id};
 use crate::server::AppState;
@@ -66,8 +67,10 @@ pub(crate) async fn handle_ui_browser_retake(
     }
     // The person's Take over ended the pane's site limit; the pane's header still names it, so the limit comes back
     // with the agent, before it drives.
-    if let Some(list) = limit_of(&block) {
-        crate::server::browser_allowlist::limit_new_pane(&state, pane, Some(list)).await;
+    if let Some(list) = sites_of(&block, ALLOWED_META_KEY) {
+        // No record of what it was opened with: no secret is typed there until the pane is limited anew.
+        let opened = sites_of(&block, OPENED_META_KEY).unwrap_or_default();
+        crate::server::browser_allowlist::limit_pane(&state, pane, list, opened).await;
     }
     // The header reads these keys: written before the agent drives, so the person never sees an agent driving unlabelled.
     if let Err(e) = crate::server::http_shell::broadcast_meta_update(&state, pane, &browser_owner::retaken_meta(agent)) {
@@ -84,7 +87,7 @@ pub(crate) async fn since_person_input(state: &AppState, pane: &str) -> Option<s
     let host = crate::server::ui_handlers::get_host_ipc(state).await.ok()?;
     // Not `post_to_host_awake`: a sleeping pane has no page to use, and asking must not wake it.
     let answer = crate::server::host_http::post_to_host(
-        &state.http_client,
+        &state.local_http_client,
         &host,
         "last_input",
         json!({ "block_id": pane }),
@@ -99,9 +102,9 @@ pub(crate) async fn since_person_input(state: &AppState, pane: &str) -> Option<s
     Some(idle.as_u64().map_or(std::time::Duration::MAX, std::time::Duration::from_secs))
 }
 
-/// The sites the pane was limited to, as its header recorded them (`browser:allowed_origins`).
-fn limit_of(block: &crate::backend::obj::Block) -> Option<Vec<String>> {
-    let list = block.meta.get(crate::server::browser_allowlist::ALLOWED_META_KEY)?.as_array()?;
+/// A list of sites the pane's header recorded under `key`.
+fn sites_of(block: &crate::backend::obj::Block, key: &str) -> Option<Vec<String>> {
+    let list = block.meta.get(key)?.as_array()?;
     Some(list.iter().filter_map(|o| o.as_str().map(str::to_string)).collect())
 }
 
@@ -307,10 +310,12 @@ mod tests {
         assert_eq!(give_back(&state, &pane).status(), StatusCode::NOT_FOUND, "no agent drove it");
 
         let sites = vec!["https://example.com".to_string()];
-        let mut meta = browser_owner::driver_meta(&agent);
-        meta.insert(crate::server::browser_allowlist::ALLOWED_META_KEY.to_string(), json!(sites));
+        let meta = browser_owner::driver_meta(&agent);
         crate::server::http_shell::broadcast_meta_update(&state, &pane, &meta).unwrap();
-        crate::server::browser_allowlist::set(&pane, sites.clone());
+        crate::server::browser_allowlist::limit_new_pane(&state, &pane, Some(sites.clone())).await;
+        // The page took the pane further, so its list holds more than it was opened with.
+        let (grown, _) = crate::server::browser_allowlist::allow(&pane, "https://added.example").unwrap();
+        crate::server::browser_allowlist::publish(&state, std::slice::from_ref(&pane), Some(&grown));
         browser_owner::record(&pane, &agent);
         assert_eq!(give_back(&state, &pane).status(), StatusCode::CONFLICT, "an agent drives it");
 
@@ -318,7 +323,8 @@ mod tests {
         assert_eq!(crate::server::browser_allowlist::list_for(&pane), None, "the Take over ended the limit");
         assert_eq!(give_back(&state, &pane).status(), StatusCode::OK);
         assert_eq!(retake_status(&state, &agent, &pane).await, StatusCode::OK);
-        assert_eq!(crate::server::browser_allowlist::list_for(&pane), Some(sites), "the limit came back with the agent");
+        assert_eq!(crate::server::browser_allowlist::list_for(&pane), Some(grown), "the limit came back with the agent");
+        assert_eq!(crate::server::browser_allowlist::opened_for(&pane), Some(sites), "and what it was opened with stayed apart");
         let block = state.mstore.must_get::<crate::backend::obj::Block>(&pane).unwrap();
         assert!(block.meta.get(browser_owner::GIVEN_BACK_META_KEY).is_none_or(|v| v.is_null()), "the Give back is spent");
         crate::server::browser_allowlist::drop_pane(&pane);

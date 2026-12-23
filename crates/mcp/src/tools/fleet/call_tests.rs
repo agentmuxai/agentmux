@@ -87,6 +87,23 @@ async fn a_broadcast_reports_each_target_apart() {
     assert_eq!(paths, ["/agentmux/discovery", "/agentmux/reactive/inject", "/agentmux/reactive/inject"]);
 }
 
+/// A message srv kept, for whatever reason, is not a failure: listed as one, the agent sends it again and it arrives
+/// twice.
+#[tokio::test]
+async fn a_broadcast_lists_a_message_srv_kept_as_held_whatever_the_reason() {
+    for reason in ["usage_limit", "needs_login", "peer_offline", "idle"] {
+        let srv = stub_srv("200 OK", json!({ "success": false, "held": true, "held_reason": reason, "error": "kept" }));
+        let fx = Fixture::new(&srv);
+        let said = call("FleetBroadcast", &json!({ "targets": ["karl"], "message": "hi" }), &fx.cx()).await.unwrap();
+        let result: Value = serde_json::from_str(&said).unwrap();
+        assert_eq!(result["failed"], json!([]), "{reason}");
+        assert_eq!(result["held"], json!([{ "id": "karl", "held": reason }]));
+        let note = result["held_note"].as_str().unwrap();
+        assert!(note.contains("do not send it again"), "{reason}: {note}");
+        assert_eq!(note.contains("urgent: true"), reason == "idle", "only an idle or quota hold is woken: {note}");
+    }
+}
+
 #[tokio::test]
 async fn a_tool_missing_what_it_needs_refuses_before_it_asks_srv() {
     let refusals = [
@@ -151,7 +168,7 @@ async fn a_bulk_stop_answers_pending_at_once_with_one_entry_per_window() {
     let fx = Fixture::new(&srv);
     let started = std::time::Instant::now();
     let said = call("FleetBulkStop", &json!({ "targets": ["b1", "b2", "b3", "gone"] }), &fx.cx()).await.unwrap();
-    assert!(started.elapsed() < std::time::Duration::from_secs(1), "no wait for the 30 s window");
+    assert!(started.elapsed() < std::time::Duration::from_secs(1), "no wait for the window");
     let paths: Vec<String> = srv.seen.lock().unwrap().iter().map(|(p, _)| p.clone()).collect();
     assert_eq!(paths, ["/api/v1/fleet/bulk-stop"], "no status polling");
     let result: Value = serde_json::from_str(&said).unwrap();
@@ -177,5 +194,5 @@ async fn a_send_srv_gave_no_answer_to_says_whether_it_was_sent() {
     let url = format!("http://{}/", silent.local_addr().unwrap());
     let timed_out = reqwest::Client::new().get(url).timeout(std::time::Duration::from_millis(100)).send().await.unwrap_err();
     let said = crate::tool_helpers::inject_transport_error(&timed_out);
-    assert!(said.contains("gave no answer within 45 s") && said.contains("before sending it again"), "{said}");
+    assert!(said.contains("gave no answer within 60 s") && said.contains("before sending it again"), "{said}");
 }

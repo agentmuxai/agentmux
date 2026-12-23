@@ -376,6 +376,10 @@ pub struct FsPathReq {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub confirmed: Option<bool>,
+    /// For `fs.open`: the person has been asked and said yes to a file that opening would run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub run_confirmed: Option<bool>,
 }
 
 // ── Copy/move jobs (spec §7.1, §7.2) ─────────────────────────────────────

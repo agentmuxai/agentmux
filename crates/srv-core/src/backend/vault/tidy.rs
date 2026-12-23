@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use agentmux_common::time::now_ms;
 
-use super::signins::{fields_of, same_site, PROFILE, PROXY, REALM, SITE, USERNAME};
-use super::{expiry, history, inspect, record, record_line, requests, shares, Line, PERSON};
+use super::signins::{self, fields_of, same_site, PROFILE, PROXY, REALM, SITE, USERNAME};
+use super::{expiry, history, inspect, record, record_line, requests, seal, shares, signups, Line, PERSON};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::VaultRow;
 use crate::backend::storage::vault_changes::DetailsKept;
@@ -31,6 +31,8 @@ pub const RESTORED: &str = "restored from archive";
 pub const MERGED: &str = "merged duplicates";
 /// The history action of the removal after the 30 days.
 pub const REMOVED: &str = "removed after 30 days archived";
+/// The history's word for the person's own Delete.
+pub const DELETED: &str = "deleted";
 /// The most entries one merge takes.
 const MOST_MERGED: usize = 10;
 /// The longest reason a line carries (`history::MAX_REASON`).
@@ -51,7 +53,7 @@ pub struct ArchiveRequest {
 pub struct MergeRequest {
     #[serde(default)]
     pub ids: Vec<String>,
-    /// The entry that stays; the most recently used when none is named.
+    /// The entry that stays; when none is named, the most recently used of those that lose no sign-in.
     #[serde(default)]
     pub keep: Option<String>,
     #[serde(default)]
@@ -214,8 +216,44 @@ fn clipped(text: String) -> String {
     text.chars().take(REASON_MAX).collect()
 }
 
+/// What a login holds: a password, and a one-time code key. No value is kept or compared.
+struct Holds {
+    password: bool,
+    code: bool,
+}
+
+fn holds(rows: &[VaultRow]) -> Result<Vec<Holds>, String> {
+    let key = seal::key(false)?;
+    rows.iter()
+        .map(|row| {
+            let parts = seal::open(&key, &row.id, &row.sealed).map_err(|e| format!("{} can't be read, so nothing was merged: {e}", row.label))?;
+            let has = |part: &str| parts.get(part).is_some_and(|v| !v.is_empty());
+            Ok(Holds { password: has("password"), code: has("totp") })
+        })
+        .collect()
+}
+
+/// Refuses a merge that would lose a sign-in: an archived login is offered while the one kept is not, or holds a password
+/// or a one-time code key that the one kept lacks.
+fn check_nothing_lost(rows: &[VaultRow], keep: usize, holds: &[Holds]) -> Result<(), String> {
+    for (i, other) in rows.iter().enumerate().filter(|(i, _)| *i != keep) {
+        let why = if signins::offered(other) && !signins::offered(&rows[keep]) {
+            "is offered for filling and the one kept is not (the site refused it, or it was never sent)"
+        } else if holds[i].code && !holds[keep].code {
+            "holds a one-time code key that the one kept lacks"
+        } else if holds[i].password && !holds[keep].password {
+            "holds a password that the one kept lacks"
+        } else {
+            continue;
+        };
+        return Err(format!("{} {why}: keep it instead, or leave them as they are. Nothing was merged.", other.label));
+    }
+    Ok(())
+}
+
 /// `merge`: logins for one site and one user name become the one that is kept; the others are archived and the kept one
-/// gains their tags and shares. Values are not read or compared. `extra` maps an entry id to the drones that read it.
+/// gains their tags and shares. Values are not compared: each login is opened only to see which secrets it holds.
+/// `extra` maps an entry id to the drones that read it.
 pub fn merge(store: &Store, req: &MergeRequest, agent: &str, extra: &HashMap<String, Vec<String>>) -> Result<Merged, String> {
     let reason = history::require_reason(req.reason.as_deref())?;
     let mut ids: Vec<String> = Vec::new();
@@ -238,10 +276,12 @@ pub fn merge(store: &Store, req: &MergeRequest, agent: &str, extra: &HashMap<Str
             rows[0].label, rows[other].label
         ));
     }
+    let held = holds(&rows)?;
     let keep = match req.keep.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
         Some(k) => rows.iter().position(|r| r.id == k).ok_or_else(|| format!("keep names {k}, which is not one of the ids to merge"))?,
-        None => (0..rows.len()).max_by_key(|i| (rows[*i].last_used_at, rows[*i].updated_at)).unwrap_or(0),
+        None => (0..rows.len()).max_by_key(|i| (signins::offered(&rows[*i]), held[*i].password, held[*i].code, rows[*i].last_used_at, rows[*i].updated_at)).unwrap_or(0),
     };
+    check_nothing_lost(&rows, keep, &held)?;
     let none: Vec<String> = Vec::new();
     for (i, row) in rows.iter().enumerate().filter(|(i, _)| *i != keep) {
         // A share is carried to the login that stays, so only what else reads the login blocks the archive.
@@ -264,15 +304,21 @@ pub fn merge(store: &Store, req: &MergeRequest, agent: &str, extra: &HashMap<Str
     Ok(Merged { kept: kept.id, kept_label: kept.label, archived, message })
 }
 
-/// The tags and the shares of every row, the kept row's first. The test-account tag is the one an agent may not carry
-/// from one login to another: it lets a lease go ahead without the person, so only the kept login's own copy stays.
+/// Whether a tag says something of one login's own sign-in, so a merge does not carry it to the login that stays: the
+/// test-account tag (it lets a lease go ahead without the person), the site's refusal, a sign-up never sent, and a
+/// remembered yes.
+fn own_to_its_login(tag: &str) -> bool {
+    tag.trim().eq_ignore_ascii_case(super::login_tags::TEST_TAG) || [signins::REFUSED, signups::UNCONFIRMED, signins::APPROVED_USE].contains(&tag)
+}
+
+/// The tags and the shares of every row, the kept row's first. A tag of another login's own sign-in stays behind.
 fn union_of(rows: &[VaultRow], keep: usize) -> Result<(Vec<String>, Vec<String>), String> {
     let mut order: Vec<&VaultRow> = vec![&rows[keep]];
     order.extend(rows.iter().enumerate().filter(|(i, _)| *i != keep).map(|(_, r)| r));
     let (mut tags, mut shared): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
     for (n, row) in order.into_iter().enumerate() {
         for t in tags_of(row) {
-            if n > 0 && t.trim().eq_ignore_ascii_case(super::login_tags::TEST_TAG) {
+            if n > 0 && own_to_its_login(&t) {
                 continue;
             }
             if !tags.contains(&t) {
@@ -363,14 +409,10 @@ pub fn restore(store: &Store, id: &str) -> Result<String, String> {
     Ok(row.label)
 }
 
-/// Deletes the entries archived more than 30 days ago, each with a line saying so.
+/// Deletes from this machine the entries archived more than 30 days ago, each with a line saying so. Other machines that
+/// share the Vault keep them.
 pub fn purge(store: &Store) {
-    let before = now_ms() - KEEP_MS;
-    // The clean-up is this computer's own: what other computers hold of a shared Vault is not deleted by it.
-    for id in store.vault_archived_before(before).unwrap_or_default() {
-        super::sync_capture::keep_removal_here(store, &id);
-    }
-    let gone = store.vault_purge_archived(before).unwrap_or_default();
+    let gone = store.vault_purge_archived(now_ms() - KEEP_MS).unwrap_or_default();
     for (id, label) in gone {
         record(store, &id, &label, expiry::ACTOR, REMOVED, "", "done");
     }

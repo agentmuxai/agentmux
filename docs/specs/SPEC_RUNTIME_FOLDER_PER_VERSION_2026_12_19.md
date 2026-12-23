@@ -63,10 +63,12 @@ started after the upgrade uses the new one. Two channels on two versions run sid
 ## 3. The root launcher: renamed aside
 
 `agentmux.exe` at the root is the one shared file left, and a running executable cannot be overwritten (it can be **renamed**). Before
-the setup copies its files (the start of the install step, where PR #10711 checks for running programs), it:
+the setup copies its files (the start of the install step, where PR #10711 checks for running programs), it checks that the rename
+works and puts the file straight back. It copies the version's folder first and the launcher last, so a setup cut off part way
+leaves the old launcher and the old version, which start. Then it:
 
-1. tries to rename `agentmux.exe` to `agentmux.exe.old-<version>` (the version it is, read from the file, else a counter), in the same
-   folder;
+1. renames `agentmux.exe` to `agentmux.exe.old-<version>` (the version it is, read from the file, else a counter), in the same
+   folder, just before the next step;
 2. copies the new `agentmux.exe` to the name;
 3. at the end of setup, tries to delete every `agentmux.exe.old-*` (a running one fails and stays);
 4. the launcher deletes any `agentmux.exe.old-*` that is not running at its next start (the same step that prunes old versions).
@@ -74,6 +76,13 @@ the setup copies its files (the start of the install step, where PR #10711 check
 If the rename fails (the file is not renameable, a share violation), setup falls back to the PR #10711 behaviour: it names the program
 and stops. After this change that is the only program that can conflict, and only when the rename is refused. `unins000.exe`'s
 uninstall list removes `agentmux.exe.old-*` (`[UninstallDelete]`).
+
+**The same version, already installed.** Channels share the install folder, so a second channel asks for a version the first one
+installed and is running; its folder is then in use, and the check above would refuse. The setup carries the list of its program
+files with their SHA-256 (`packaging/windows/install-file-list.ps1`). When every listed file is on disk with that hash, it replaces
+no program file, renames nothing and checks for no running program; it exits 0, and the hand-off that ran it starts that version for
+its channel (`installed-whole.iss`). This needs nothing from the updater, so it holds for an updater of any version. A missing or
+different file takes the ordinary path, and a refusal there names the channel that runs, with the process ids in the log only.
 
 ## 4. Pruning: the current version plus the previous one
 

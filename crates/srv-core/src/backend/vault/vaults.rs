@@ -172,8 +172,14 @@ pub fn may_use(row: &VaultInfoRow, agent: Option<&str>) -> bool {
     }
 }
 
-/// Whether `agent` may use the entry `entry_id`. An entry in a Vault that is gone counts
-/// as Personal's.
+/// Whether `agent` may use an entry in the Vault `vault_id`, `row` being that Vault when it is here. A Vault that is gone
+/// is closed to every agent (an entry can arrive from another machine under one deleted here); Personal's id is open
+/// when it has no row.
+pub(super) fn open_to(row: Option<&VaultInfoRow>, vault_id: &str, agent: Option<&str>) -> bool {
+    row.map_or(vault_id == PERSONAL_VAULT, |v| may_use(v, agent))
+}
+
+/// Whether `agent` may use the entry `entry_id`.
 pub fn entry_usable(store: &Store, entry_id: &str, agent: Option<&str>) -> Result<bool, String> {
     let Some(row) = store.vault_get(entry_id).map_err(|e| e.to_string())? else { return Ok(false) };
     entry_row_usable(store, &row.vault_id, agent)
@@ -181,7 +187,7 @@ pub fn entry_usable(store: &Store, entry_id: &str, agent: Option<&str>) -> Resul
 
 /// [`entry_usable`] for a Vault id.
 pub fn entry_row_usable(store: &Store, vault_id: &str, agent: Option<&str>) -> Result<bool, String> {
-    Ok(store.vault_info(vault_id).map_err(|e| e.to_string())?.is_none_or(|v| may_use(&v, agent)))
+    Ok(open_to(store.vault_info(vault_id).map_err(|e| e.to_string())?.as_ref(), vault_id, agent))
 }
 
 /// The Vault a new entry made by `agent` goes to when it names none: the first Vault, in
@@ -324,6 +330,15 @@ pub fn remove(store: &Store, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The person's delete of a Vault: [`remove`], refused while the Vault is shared with other machines, which would go on
+/// writing entries into it.
+pub fn remove_by_person(store: &Store, id: &str) -> Result<(), String> {
+    if super::sharing::list_if_any(store)?.iter().any(|s| s.vault_id == id) {
+        return Err("this Vault is shared with your other computers: stop syncing it on this computer first".into());
+    }
+    remove(store, id)
+}
+
 /// Puts an entry in another Vault, keeping its id, versions and grants. Only the person
 /// does this: a move can open a value to more agents.
 pub fn move_entry(store: &Store, entry_id: &str, vault_id: &str) -> Result<(), String> {
@@ -334,6 +349,7 @@ pub fn move_entry(store: &Store, entry_id: &str, vault_id: &str) -> Result<(), S
     }
     let from = store.vault_info(&row.vault_id).map_err(|e| e.to_string())?.map(|v| v.name).unwrap_or_else(|| row.vault_id.clone());
     store.vault_move_entry(entry_id, &to.id).map_err(|e| e.to_string())?;
+    super::sync_capture::moved_to(store, entry_id, &to.id, true)?;
     record(store, entry_id, &row.label, PERSON, "moved to another Vault", &format!("{from} -> {}", to.name), "done");
     Ok(())
 }

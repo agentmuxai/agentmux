@@ -35,7 +35,7 @@ with a visible countdown so a pending question can never stall work forever.
   `control_response` is sent back via `answer_question()` (`persistent.rs:1695`).
 - The frontend surfaces this as a `ToolNode` with `status: "awaiting_answer"`
   and a populated `question` field
-  ([`frontend/app/view/agent/types.ts:591-618`](../../frontend/app/view/agent/types.ts) for the wire shapes). It is
+  (`frontend/app/view/agent/types.ts:591-618` for the wire shapes). It is
   rendered by `AgentQuestionPanel.tsx`, collected via
   `pendingQuestions()`/`handleAnswer()` in
   [`frontend/app/view/agent/hooks/useAgentQuestions.ts`](../../frontend/app/view/agent/hooks/useAgentQuestions.ts), mounted from
@@ -63,7 +63,7 @@ with a visible countdown so a pending question can never stall work forever.
   An auto-timeout only needs to trigger the *same* `submit()` call a human
   click already triggers — no new wire format, no backend change.
 - **Existing countdown precedent to reuse**, not invent from scratch:
-  [`frontend/app/modals/userinputmodal.tsx`](../../frontend/app/modals/userinputmodal.tsx) — `countdown` signal seeded from a
+  `frontend/app/modals/userinputmodal.tsx` — `countdown` signal seeded from a
   timeout, `setInterval` ticking every 1000ms, firing an action at 0
   (lines 17, 80-95), rendered in the modal title as `` `${title} (${countdown()}s)` ``
   (line 157), cleaned up via `onCleanup` clearing both the interval and a
@@ -381,3 +381,9 @@ Originally left open for review; resolved on 2026-08-06 before implementation.
 - Repeat once more, answering *every* question manually before 0 — confirm
   submission happens immediately on click with no further wait, and the
   transcript line shows the normal (non-auto) marker.
+
+## Later change: who is answered for, and as what
+
+- The timer runs while the agent's turn is running, and after it for a question asked in this window's session. A question left from before a stop, a reload or a restart waits for the person.
+- A default the timer filled in is delivered to the question itself. A one-shot agent, whose turn ends with the question open, gets it as a follow-up turn. Where srv no longer holds the question otherwise, nothing is sent and the question waits.
+- Where an answer has to go as a follow-up turn instead, it is AgentMux's own note, never text the person typed, and it says whether the person chose or nobody answered.

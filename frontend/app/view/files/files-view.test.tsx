@@ -136,6 +136,7 @@ vi.mock("@/app/store/mps", () => {
 
 import { getPaneTab } from "@/app/store/pane-tab-registry";
 import { runCommand } from "@/app/keybindings/app-api";
+import { onSrvInfo } from "@/app/store/srv-info";
 import { setPlatform } from "@/util/platformutil";
 import { FilesModel } from "./files-model";
 import { openTargetOf, runsWhenOpenedByOs } from "./files-open";
@@ -475,7 +476,7 @@ describe("the Files pane: navigation", () => {
         fireEvent.dblClick(v.row("setup.exe"));
         expect(h.rpc.FsOpenCommand).not.toHaveBeenCalled();
         fireEvent.click(screen.getByText("Run"));
-        expect(h.rpc.FsOpenCommand).toHaveBeenCalledWith(expect.anything(), { path: `${HOME}\\setup.exe`, block_id: "b1" });
+        expect(h.rpc.FsOpenCommand).toHaveBeenCalledWith(expect.anything(), { path: `${HOME}\\setup.exe`, block_id: "b1", run_confirmed: true });
     });
 
     it("knows what each system runs when it opens a file with its default app, and still opens scripts in the Editor", async () => {
@@ -509,7 +510,7 @@ describe("the Files pane: navigation", () => {
         await chooseFromMenu(v, "build.bat", "Open with default app");
         expect(h.rpc.FsOpenCommand).not.toHaveBeenCalled();
         fireEvent.click(screen.getByText("Run"));
-        expect(h.rpc.FsOpenCommand).toHaveBeenCalledWith(expect.anything(), { path: `${HOME}\\build.bat`, block_id: "b1" });
+        expect(h.rpc.FsOpenCommand).toHaveBeenCalledWith(expect.anything(), { path: `${HOME}\\build.bat`, block_id: "b1", run_confirmed: true });
         h.rpc.FsOpenCommand.mockClear();
         fireEvent.keyDown(document.body, { key: "Escape" });
         await chooseFromMenu(v, "notes.docx", "Open with default app");
@@ -526,6 +527,17 @@ describe("the Files pane: navigation", () => {
         expect(document.body.textContent).toContain("the folder of aria, a container agent that can change it");
         fireEvent.click(screen.getByText("Open"));
         expect(h.rpc.FsOpenCommand).toHaveBeenLastCalledWith(expect.anything(), { path: `${HOME}\\notes.docx`, block_id: "b1", confirmed: true });
+    });
+
+    it("asks to run a file srv says the system would run, and opens it once confirmed", async () => {
+        h.state.dirs.set(HOME, [f("notes.docx")]);
+        h.rpc.FsOpenCommand.mockRejectedValueOnce(new Error("[asks-first-run] Opening this file with your computer's app runs it."));
+        const v = mount();
+        await waitFor(() => expect(v.names()).toEqual(["notes.docx"]));
+        await chooseFromMenu(v, "notes.docx", "Open with default app");
+        await waitFor(() => expect(screen.getByText("Run")).toBeTruthy());
+        fireEvent.click(screen.getByText("Run"));
+        expect(h.rpc.FsOpenCommand).toHaveBeenLastCalledWith(expect.anything(), { path: `${HOME}\\notes.docx`, block_id: "b1", run_confirmed: true });
     });
 
     it("shows any other failure to open as a status, not a question", async () => {
@@ -1584,6 +1596,14 @@ describe("the Files pane: macOS access prompts (§9.1)", () => {
             ],
         });
         h.state.dirs.set("/Users/a/Documents", [f("cv.pdf")]);
+    });
+    afterEach(() => onSrvInfo({ version: "0.0.1", platform: "" }));
+
+    it("asks nothing when the files are on a server that is not a Mac", async () => {
+        onSrvInfo({ version: "0.0.1", platform: "linux" });
+        const v = mount({ "files:path": "/Users/a/Documents" });
+        await waitFor(() => expect(v.names()).toEqual(["cv.pdf"]));
+        expect(v.container.querySelector(".files-notice")).toBeNull();
     });
 
     it("never lists a protected folder on restore: it waits for a click", async () => {

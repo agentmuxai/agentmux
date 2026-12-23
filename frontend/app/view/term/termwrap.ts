@@ -911,7 +911,12 @@ export class TermWrap {
             paintRows(this.terminal);
             this.notePainted();
         });
-        observer.observe(canvas, { box: "device-pixel-content-box" });
+        // WebKit throws on the device-pixel box; the plain box still reports a resize.
+        try {
+            observer.observe(canvas, { box: "device-pixel-content-box" });
+        } catch {
+            observer.observe(canvas);
+        }
         this.toDispose.push({ dispose: () => observer.disconnect() });
         this.hideCanvasWhileContextLost(canvas);
     }
@@ -1097,7 +1102,9 @@ export class TermWrap {
         );
     }
 
-    async resyncController(reason: string) {
+    /** Asks srv for this pane's process: one that is not there is started, a running one is left alone. An ended one is
+     *  started again too, unless `norespawn`. */
+    async resyncController(reason: string, opts?: { norespawn: boolean }) {
         dlog("resync controller", this.blockId, reason);
         const tabId = atoms.staticTabId();
         const rtOpts: RuntimeOpts = { termsize: { rows: this.terminal.rows, cols: this.terminal.cols } };
@@ -1106,6 +1113,7 @@ export class TermWrap {
                 tabid: tabId,
                 blockid: this.blockId,
                 rtopts: rtOpts,
+                ...opts,
             });
         } catch (e) {
             console.log(`error controller resync (${reason})`, this.blockId, e);

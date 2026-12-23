@@ -53,6 +53,8 @@ const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
     wanted: [],
     public_only: false,
     public: false,
+    answers: "here",
+    answers_on: "",
     ...over,
 });
 const answer = (rows: AssistantRow[], brief: AssistantList["brief"] = { changed_at: null, served: true, why_not: null }): AssistantList => ({ mcp_url: "https://cloud.example.test/api/assistant/mcp", assistants: rows, brief });
@@ -239,11 +241,105 @@ describe("the section", () => {
         expect(screen.getByText(/keeps at least one thing/)).toBeTruthy();
     });
 
+    it("keeps the switches off until the list has been read again, so a second switch never sends the old list", async () => {
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+        let landed: (a: AssistantList) => void = () => {};
+        list.mockImplementation(() => new Promise<AssistantList>((resolve) => (landed = resolve)));
+        fireEvent.click(await screen.findByRole("switch", { name: "Work on its tasks" }));
+        await waitFor(() => expect(scopes).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(list).toHaveBeenCalled());
+        const other = screen.getByRole("switch", { name: "Take memory passes" }) as HTMLButtonElement;
+        expect(other.disabled).toBe(true);
+        fireEvent.click(other);
+        expect(scopes).toHaveBeenCalledTimes(1);
+        landed(answer([row({ scopes: ["tasks", "tasks:write", "status"] })]));
+        await waitFor(() => expect((screen.getByRole("switch", { name: "Take memory passes" }) as HTMLButtonElement).disabled).toBe(false));
+        fireEvent.click(screen.getByRole("switch", { name: "Take memory passes" }));
+        await waitFor(() => expect(scopes).toHaveBeenLastCalledWith({}, { id: "conn_AbCdEf123456", scopes: ["tasks", "tasks:write", "status", "dreams:propose"] }));
+    });
+
+    it("drops a list read that began before a change and lands after it", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+            render(() => <AssistantsSection visible={() => true} />);
+            fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+            const old = row();
+            let staleLanded: (a: AssistantList) => void = () => {};
+            list.mockImplementationOnce(() => new Promise<AssistantList>((resolve) => (staleLanded = resolve)));
+            await vi.advanceTimersByTimeAsync(20_000);
+            list.mockResolvedValue(answer([row({ scopes: ["tasks", "tasks:write", "status"] })]));
+            fireEvent.click(await screen.findByRole("switch", { name: "Work on its tasks" }));
+            await waitFor(() => expect((screen.getByRole("switch", { name: "Work on its tasks" }) as HTMLButtonElement).getAttribute("aria-checked")).toBe("true"));
+            staleLanded(answer([old]));
+            await Promise.resolve();
+            await Promise.resolve();
+            expect(screen.getByRole("switch", { name: "Work on its tasks" }).getAttribute("aria-checked")).toBe("true");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("does not poll the list while a change is running", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+            render(() => <AssistantsSection visible={() => true} />);
+            fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+            let finish: (v: unknown) => void = () => {};
+            scopes.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+            fireEvent.click(await screen.findByRole("switch", { name: "Work on its tasks" }));
+            await waitFor(() => expect(scopes).toHaveBeenCalledTimes(1));
+            const before = list.mock.calls.length;
+            await vi.advanceTimersByTimeAsync(40_000);
+            expect(list.mock.calls.length).toBe(before);
+            finish({ by: "operator" });
+            await waitFor(() => expect(list.mock.calls.length).toBe(before + 1));
+            await vi.advanceTimersByTimeAsync(20_000);
+            await waitFor(() => expect(list.mock.calls.length).toBe(before + 2));
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps a row's switches off when the read after its change failed, until a read succeeds, and still lets the person stop it", async () => {
+        render(() => <AssistantsSection visible={() => true} />);
+        fireEvent.click(await screen.findByRole("button", { name: "What it can do" }));
+        list.mockRejectedValue(new Error("the list could not be read"));
+        fireEvent.click(await screen.findByRole("switch", { name: "Work on its tasks" }));
+        await waitFor(() => expect(scopes).toHaveBeenCalledTimes(1));
+        await screen.findByText("the list could not be read");
+        const other = () => screen.getByRole("switch", { name: "Take memory passes" }) as HTMLButtonElement;
+        expect(other().disabled).toBe(true);
+        fireEvent.click(other());
+        expect(scopes).toHaveBeenCalledTimes(1);
+        // The person can always stop an assistant, also while the list cannot be read.
+        expect((screen.getByRole("button", { name: "End connection" }) as HTMLButtonElement).disabled).toBe(false);
+        const pause = screen.getByRole("button", { name: "Pause" }) as HTMLButtonElement;
+        expect(pause.disabled).toBe(false);
+        fireEvent.click(pause);
+        await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "pause" }));
+        await waitFor(() => expect((screen.getByRole("button", { name: "Pause" }) as HTMLButtonElement).disabled).toBe(false));
+        expect(other().disabled).toBe(true);
+        list.mockResolvedValue(answer([row({ scopes: ["tasks", "tasks:write", "status"] })]));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+        await waitFor(() => expect(other().disabled).toBe(false));
+    });
+
     it("lets the person choose the leader when this computer has more than one", async () => {
         list.mockResolvedValue(answer([row({ leader: "agentx", leaders: ["agentx", "agenty"] })]));
         render(() => <AssistantsSection visible={() => true} />);
         const select = (await screen.findByRole("combobox", { name: "Leader" })) as HTMLSelectElement;
         expect(select.value).toBe("agentx");
+        fireEvent.change(select, { target: { value: "agenty" } });
+        await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "leader", leader: "agenty" }));
+    });
+
+    it("shows a recorded leader that lost the leader seat, and lets the person pick the one that holds it", async () => {
+        list.mockResolvedValue(answer([row({ leader: "agentx", leaders: ["agenty"] })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        const select = (await screen.findByRole("combobox", { name: "Leader" })) as HTMLSelectElement;
+        expect(select.value).toBe("agentx");
+        expect(select.selectedOptions[0].textContent).toBe("agentx (no longer a leader)");
         fireEvent.change(select, { target: { value: "agenty" } });
         await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "leader", leader: "agenty" }));
     });
@@ -683,5 +779,45 @@ describe("the assistant brief", () => {
         expect(await screen.findByText("Claude", { selector: ".assistants-name" })).toBeTruthy();
         expect(screen.queryByText(/The brief changed/)).toBeNull();
         expect(screen.queryByText("The workspace was offline.")).toBeNull();
+    });
+});
+
+describe("which computer answers", () => {
+    const button = () => screen.queryByRole("button", { name: "Answer on this computer" });
+
+    it("says this computer does, and offers nothing to change", async () => {
+        render(() => <AssistantsSection visible={() => true} />);
+        await waitFor(() => expect(screen.getByText("Answers on this computer.")).toBeTruthy());
+        expect(button()).toBeNull();
+    });
+
+    it("names another computer, and the person can move the answering here", async () => {
+        list.mockResolvedValue(answer([row({ answers: "elsewhere", answers_on: "desk" })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        await waitFor(() => expect(screen.getByText("Answers on desk.")).toBeTruthy());
+        fireEvent.click(button()!);
+        await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "answer_here" }));
+    });
+
+    it("says so when it is another AgentMux here, one with no name, or none yet", async () => {
+        for (const [over, line] of [
+            [{ answers: "this_computer" }, "Answers in another AgentMux on this computer."],
+            [{ answers: "elsewhere" }, "Answers on another computer."],
+            [{ answers: "none" }, "No computer answers it yet: the first one a call reaches will."],
+        ] as const) {
+            list.mockResolvedValue(answer([row(over)]));
+            render(() => <AssistantsSection visible={() => true} />);
+            await waitFor(() => expect(screen.getByText(line)).toBeTruthy());
+            expect(button()).toBeTruthy();
+            cleanup();
+        }
+    });
+
+    it("shows no line and no button when AgentMux Cloud says nothing about it", async () => {
+        list.mockResolvedValue(answer([row({ answers: "" })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        await waitFor(() => expect(screen.getByText(/^Works from the board/)).toBeTruthy());
+        expect(document.querySelector("[data-answers]")).toBeNull();
+        expect(button()).toBeNull();
     });
 });

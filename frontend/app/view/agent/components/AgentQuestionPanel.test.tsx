@@ -202,6 +202,23 @@ describe("AgentQuestionPanel keyboard handling", () => {
         expect(onCancel).toHaveBeenCalledWith("q1");
         expect(onAnswer).not.toHaveBeenCalled();
     });
+
+    // Enter takes an input method's suggestion and Escape drops it: neither is for the panel.
+    it("neither answers nor declines on a key an input method is using", async () => {
+        const onAnswer = vi.fn();
+        const onCancel = vi.fn();
+        const [pending] = createSignal<ToolNode[]>([singleSelectQuestion()]);
+        render(() => <AgentQuestionPanel pending={pending} onAnswer={onAnswer} onCancel={onCancel} />);
+
+        const otherInput = screen.getByPlaceholderText(/Type a custom answer/);
+        await userEvent.setup().type(otherInput, "Green");
+
+        for (const init of [{ key: "Enter", isComposing: true }, { key: "Escape", isComposing: true }, { key: "Enter", keyCode: 229 }]) {
+            otherInput.dispatchEvent(new KeyboardEvent("keydown", { ...init, bubbles: true, cancelable: true }));
+        }
+        expect(onAnswer).not.toHaveBeenCalled();
+        expect(onCancel).not.toHaveBeenCalled();
+    });
 });
 
 describe("recommendedOptions", () => {

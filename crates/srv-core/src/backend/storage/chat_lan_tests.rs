@@ -150,6 +150,62 @@ fn the_outbox_keeps_order_per_peer_drops_the_oldest_when_full_and_lets_go_of_wha
     assert!(s.chat_outbox_installs().unwrap().is_empty() || s.chat_outbox_installs().unwrap() == vec!["peer-a".to_string()]);
 }
 
+fn with_file(hash: &str) -> NewMessage {
+    NewMessage {
+        body: "here".into(),
+        attachments: vec![ChatAttachmentRef { hash: hash.to_string(), name: "plan.pdf".into() }],
+        details: vec![ChatAttachment { hash: hash.to_string(), name: "plan.pdf".into(), mime: "application/pdf".into(), size: 10, kind: ChatAttachmentKind::File }],
+        ..Default::default()
+    }
+}
+
+fn dm_with(s: &Store, who: &ChatPrincipal, now_ms: i64) -> String {
+    let new = NewConversation { kind: ChatConversationKind::Dm, name: None, topic: None, members: vec![who.clone()] };
+    s.chat_conversation_create(&new, &me(), now_ms).unwrap().id
+}
+
+#[test]
+fn a_direct_message_never_has_another_machine_for_its_home() {
+    let s = store();
+    let cy = person("loc_cy");
+    let theirs = mirror("D1", ChatConversationKind::Dm, "", &[(&cy, ChatRole::Member), (&me(), ChatRole::Member)]);
+    assert!(matches!(s.chat_mirror_conversation(&theirs, "install-bob", &me(), 10), Err(ChatError::Forbidden(_))));
+    // One stored before this rule is not taken for the direct message with Cy, and goes when the store opens.
+    let old = dm_with(&s, &cy, 20);
+    s.conn().lock().unwrap().execute("UPDATE chat_conversation SET home_instance = 'install-bob' WHERE id = ?1", rusqlite::params![old]).unwrap();
+    let (waiting, _) = s.chat_post(&old, &me(), &NewMessage { body: "x".into(), sending: true, ..Default::default() }, 30).unwrap();
+    s.chat_outbox_add("install-bob", "{}", Some(&waiting.id), 30).unwrap();
+    let fresh = dm_with(&s, &cy, 40);
+    assert_ne!(fresh, old);
+    assert_eq!(s.chat_home(&fresh).unwrap(), None);
+    super::chat::apply_schema(&s.conn().lock().unwrap()).unwrap();
+    let left: Vec<String> = s.chat_conversations(&me()).unwrap().into_iter().map(|c| c.id).collect();
+    assert_eq!(left, vec![fresh]);
+    assert!(s.chat_outbox_for("install-bob", 10).unwrap().is_empty());
+}
+
+#[test]
+fn a_file_is_not_served_to_another_person_on_the_strength_of_their_own_word() {
+    let s = store();
+    let (bob, cy) = (person("loc_bob"), person("loc_cy"));
+    let hash = "ab".repeat(32);
+    // Held here from a conversation Bob is not in.
+    let with_cy = dm_with(&s, &cy, 100);
+    s.chat_post(&with_cy, &me(), &with_file(&hash), 110).unwrap();
+    // Bob's own message names it.
+    let with_bob = dm_with(&s, &bob, 200);
+    s.chat_post(&with_bob, &bob, &with_file(&hash), 210).unwrap();
+    assert!(!s.chat_file_visible(&hash, &bob).unwrap());
+    // In a conversation Bob's machine keeps, it says who wrote what: only what was written here counts.
+    let group = mirror("G1", ChatConversationKind::Group, "", &[(&bob, ChatRole::Member), (&me(), ChatRole::Member), (&cy, ChatRole::Member)]);
+    s.chat_mirror_conversation(&group, "install-bob", &me(), 300).unwrap();
+    s.chat_post("G1", &cy, &with_file(&hash), 310).unwrap();
+    assert!(!s.chat_file_visible(&hash, &bob).unwrap());
+    // What I send there, its keeper fetches.
+    s.chat_post("G1", &me(), &NewMessage { sending: true, ..with_file(&hash) }, 320).unwrap();
+    assert!(s.chat_file_visible(&hash, &bob).unwrap());
+}
+
 #[test]
 fn a_file_is_read_only_by_someone_in_a_conversation_it_was_sent_to_and_from_when_they_joined() {
     let s = store();
@@ -174,4 +230,30 @@ fn a_file_is_read_only_by_someone_in_a_conversation_it_was_sent_to_and_from_when
     // Deleted, the file is no one's to read through the chat.
     s.chat_delete(&message.id, &me(), 400).unwrap();
     assert!(!s.chat_file_visible(&hash, &bob).unwrap());
+}
+
+#[test]
+fn nobody_is_added_to_a_shared_group_once_its_keepers_person_has_left() {
+    let s = store();
+    let (bob, cy, dee) = (person("loc_bob"), person("loc_cy"), person("loc_dee"));
+    let new = NewConversation { kind: ChatConversationKind::Group, name: None, topic: None, members: vec![bob.clone(), cy] };
+    let group = s.chat_conversation_create(&new, &me(), 100).unwrap().id;
+    s.chat_remove_member(&group, &me(), "person:local").unwrap();
+    let refused = s.chat_add_member(&group, &bob, &dee, 300).unwrap_err();
+    assert!(matches!(&refused, ChatError::Forbidden(why) if why.contains("has left it, so nobody can be added")), "{refused:?}");
+    assert_eq!(s.chat_conversation_any(&group).unwrap().members.len(), 2, "nobody's list changed");
+}
+
+#[test]
+fn an_edit_or_a_delete_waits_more_than_a_day_for_a_peer_that_is_away() {
+    use crate::backend::chat::wire::{WireChange, WireOp, WIRE_VERSION};
+    let s = store();
+    let delete = serde_json::to_string(&WireOp::DmChange { v: WIRE_VERSION, message: "m1".into(), change: WireChange::Delete }).unwrap();
+    let edit = serde_json::to_string(&WireOp::Changed { v: WIRE_VERSION, conversation: "c".into(), message: "m2".into(), by: "acct:me".into(), change: WireChange::Edit { body: "fixed".into() } }).unwrap();
+    s.chat_outbox_add("peer-a", &delete, None, 1_000).unwrap();
+    s.chat_outbox_add("peer-a", "something else", Some("m3"), 1_000).unwrap();
+    s.chat_outbox_add("peer-a", &edit, None, 1_000).unwrap();
+    assert_eq!(s.chat_outbox_expire(1_000 + 2 * OUTBOX_KEEP_MS).unwrap(), vec!["m3".to_string()]);
+    let left: Vec<String> = s.chat_outbox_for("peer-a", 10).unwrap().into_iter().map(|r| r.payload).collect();
+    assert_eq!(left, vec![delete, edit]);
 }

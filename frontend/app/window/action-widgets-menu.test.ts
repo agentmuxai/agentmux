@@ -91,19 +91,19 @@ describe("buildWidgetOpenActions", () => {
         expect(openViewInNewTab).toHaveBeenCalledWith("sysinfo", { view: "sysinfo" });
     });
 
-    it("leads the Factory widget's actions with 'New factory', which opens the pane at its picker", () => {
+    it("leads the Factory widget's actions with 'From a template…', which opens the pane at its picker", () => {
         const wmap = { "defwidget@factory": widget({ blockdef: { meta: { view: "factory" } } }) };
         const actions = buildWidgetOpenActions("factory", wmap);
-        expect(actions.map((a) => a.label)).toEqual(["New factory", "Open in New Window", "Open in Floating Pane", "Open in New Tab"]);
+        expect(actions.map((a) => a.label)).toEqual(["From a template…", "Open in New Window", "Open in Floating Pane", "Open in New Tab"]);
         actions[0].run();
         expect(openDestination).toHaveBeenCalledWith({ view: "factory", place: "new" }, { source: { kind: "person", via: "click" } });
     });
 
-    it("keeps 'New factory' on a host without multiWindow", () => {
+    it("keeps 'From a template…' on a host without multiWindow", () => {
         caps.multiWindow = false;
         try {
             const wmap = { "defwidget@factory": widget({ blockdef: { meta: { view: "factory" } } }) };
-            expect(buildWidgetOpenActions("factory", wmap).map((a) => a.label)).toEqual(["New factory", "Open in New Tab"]);
+            expect(buildWidgetOpenActions("factory", wmap).map((a) => a.label)).toEqual(["From a template…", "Open in New Tab"]);
         } finally {
             caps.multiWindow = true;
         }

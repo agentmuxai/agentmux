@@ -16,6 +16,8 @@
 //!   a value changed apart from the delete is archived instead, where nothing reads it and the person can restore it for 30 days.
 //! - A change to an entry this machine deleted brings the entry back when it is the later of the two, under the id the record
 //!   names, and the delete is kept as a version that holds no value.
+//! - So does a change that arrived and had not been taken when the entry was deleted here: the delete was made without seeing
+//!   it. The entry comes back with none of the grants or shares it had.
 //!
 //! A record names an entry by one of its link ids (`sync_links`), and never makes a second entry for an id that one entry
 //! has. A new entry is made with the ids the record carries, the record's own first, in the same transaction as its row, so a
@@ -455,6 +457,10 @@ impl Taker<'_> {
         // This machine's own larger record is left for the smaller: if what the entry holds here is not what that record
         // says, this machine's value is kept beside it as a version of its own, as for a change made at the same time.
         let adopt_label = Kept::SameTime { machine: self.machine.to_string() }.label();
+        // A delete made here that had not seen this record gives way to it: the entry comes back, and says it was deleted.
+        let deleted_here = existing.is_none() && sync_capture::deleted_here(store, &h.collection, &h.record)?;
+        let undone = Kept::Deleted { machine: self.machine.to_string() }.label();
+        let lost = if deleted_here { Some(undone.as_str()) } else { lost };
         // So is a change made here that is in no log yet: the record was not made with it in view.
         let lost = match &existing {
             Some(old) if lost.is_none() && self.differs(old, &row, body) && (adopting.is_some() || self.unsent(old)?) => Some(adopt_label.as_str()),
@@ -491,6 +497,9 @@ impl Taker<'_> {
         }
         // An entry sync set aside comes back with a later value; one a person or an agent archived stays archived.
         super::tidy::bring_back(store, &entry_id)?;
+        if deleted_here {
+            sync_capture::forget_gone(store, &h.collection, &h.record)?;
+        }
         // What was written is what is marked as seen, not what the store holds by now: a change made here after the write is
         // not in the log, and the next capture has to send it.
         sync_capture::mark_seen(store, &row, &h.record, self.key, self.profiles)?;

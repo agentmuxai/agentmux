@@ -108,7 +108,7 @@ afterEach(() => {
     document.body.innerHTML = "";
 });
 
-function mount(initial: ToolNode[], blockId?: string) {
+function mount(initial: ToolNode[], blockId?: string, mayAutoAnswer?: (toolUseId: string) => boolean) {
     const [pending, setPending] = createSignal<ToolNode[]>(initial);
     const props = {
         pending,
@@ -122,7 +122,7 @@ function mount(initial: ToolNode[], blockId?: string) {
     const r = render(() => (
         <div class="agent-view">
             <textarea data-testid="composer" />
-            <AgentQuestionPanel {...props} blockId={blockId} />
+            <AgentQuestionPanel {...props} blockId={blockId} mayAutoAnswer={mayAutoAnswer} />
         </div>
     ));
     return { setPending, unmount: r.unmount };
@@ -227,6 +227,26 @@ describe("AgentQuestionPanel behavior", () => {
         fireEvent.click(button(/Accept Recommended/));
         expect(recommendedOptions([]).length).toBe(0);
         await expectSnapshot("recommended-first");
+    });
+
+    it("counts down only while the question may be answered for the person", () => {
+        vi.useFakeTimers();
+        const [may, setMay] = createSignal(false);
+        mount([colour("q1")], undefined, () => may());
+        const answered = () => T.filter((line) => line.startsWith("onAnswer")).length;
+        vi.advanceTimersByTime(60_000);
+        expect(answered()).toBe(0);
+        expect(panel()?.querySelector(".agent-question-panel-countdown")).toBeNull();
+
+        setMay(true);
+        vi.advanceTimersByTime(20_000);
+        setMay(false); // the turn was stopped
+        vi.advanceTimersByTime(60_000);
+        expect(answered()).toBe(0);
+
+        setMay(true);
+        vi.advanceTimersByTime(30_000);
+        expect(answered()).toBe(1);
     });
 
     it("times out: the recommended defaults fill what was not answered, and the next question starts afresh", async () => {

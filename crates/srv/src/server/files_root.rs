@@ -43,6 +43,20 @@ pub(crate) fn confine(root: &Path, path: &str) -> Result<PathBuf, String> {
     }
 }
 
+/// The file `path` names, for reading from the pane confined to `root`: resolved inside the root ([`confine`]) and then
+/// opened from the root without following a link, so a link put in place after the check is refused, not read.
+pub(crate) fn open_confined(root: &Path, path: &str) -> Result<(PathBuf, std::fs::File), String> {
+    let real = confine(root, path)?;
+    let file = open_checked(root, &real)?;
+    Ok((real, file))
+}
+
+/// `real`, as [`confine`] answered it, opened from `root` without following a link on the way.
+fn open_checked(root: &Path, real: &Path) -> Result<std::fs::File, String> {
+    let root = crate::server::browser_uploads::canonical(root).map_err(|_| "The folder this pane shows can't be read any more.".to_string())?;
+    crate::backend::workspace_copy::open_beneath(&root, real)
+}
+
 /// `path` as the pane `block_id` may use it: for a confined pane, resolved now and inside its root (else
 /// the reason); for any other, as asked.
 pub(crate) async fn bound_path(state: &AppState, block_id: Option<&str>, path: &str) -> Result<String, String> {
@@ -156,7 +170,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(top);
     }
 
-    /// A Windows junction needs no privilege: made with `mklink /J`.
+    /// A junction at `at` leading to `to`, made with `mklink /J` in a hidden console.
+    #[cfg(windows)]
+    fn junction(at: &Path, to: &Path) -> bool {
+        use agentmux_common::win32::NoWindow;
+        std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", &at.to_string_lossy(), &to.to_string_lossy()])
+            .no_window()
+            .output()
+            .is_ok_and(|o| o.status.success())
+    }
+
+    /// A Windows junction needs no privilege.
     #[cfg(windows)]
     #[test]
     fn a_junction_swapped_in_after_the_pane_opened_is_refused() {
@@ -164,14 +189,34 @@ mod tests {
         let dir = root.join("src");
         assert!(confine(&root, &dir.to_string_lossy()).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
-        let made = std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J", &dir.to_string_lossy(), &outside.to_string_lossy()])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        assert!(made, "mklink /J failed");
+        assert!(junction(&dir, &outside), "mklink /J failed");
         let err = confine(&root, &dir.to_string_lossy()).unwrap_err();
         assert!(err.contains("outside it"), "{err}");
+        let _ = std::fs::remove_dir_all(top);
+    }
+
+    /// The file was inside the root when it was checked and a link was put on its path before it was opened.
+    #[test]
+    fn a_link_put_in_place_after_the_check_is_not_followed_by_the_open() {
+        let (top, root, outside) = folders();
+        let dir = root.join("src");
+        std::fs::write(dir.join("secret.txt"), "the workspace's own file").unwrap();
+        let asked = dir.join("secret.txt").to_string_lossy().into_owned();
+
+        let (_, mut file) = open_confined(&root, &asked).unwrap();
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut file, &mut text).unwrap();
+        assert_eq!(text, "the workspace's own file");
+        drop(file);
+
+        let checked = confine(&root, &asked).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&outside, &dir).is_ok();
+        #[cfg(windows)]
+        let linked = junction(&dir, &outside);
+        assert!(linked, "a link could not be made");
+        assert!(open_checked(&root, &checked).is_err(), "the person's file is not opened");
         let _ = std::fs::remove_dir_all(top);
     }
 
@@ -214,9 +259,28 @@ mod tests {
                 path: file.to_string_lossy().into_owned(),
                 block_id: Some("confined".into()),
                 confirmed: None,
+                run_confirmed: None,
             };
             let err = crate::server::fs_handlers::open_or_reveal_bound(&state, cmd, reveal).await.unwrap_err();
             assert_eq!(err, NO_PROGRAMS);
+        }
+        let _ = std::fs::remove_dir_all(top);
+    }
+
+    /// Only the refusal is driven: with the yes the file would be opened.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_with_the_executable_bit_is_not_opened_before_the_person_says_yes() {
+        use std::os::unix::fs::PermissionsExt;
+        let (top, root, _outside) = folders();
+        let file = root.join("src").join("build-tool");
+        std::fs::write(&file, "x").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let state = state_with_panes(&root);
+        for confirmed in [None, Some(true)] {
+            let cmd = crate::backend::rpc_types::FsPathReq { path: file.to_string_lossy().into_owned(), block_id: None, confirmed, run_confirmed: None };
+            let err = crate::server::fs_handlers::open_or_reveal_bound(&state, cmd, false).await.unwrap_err();
+            assert_eq!(err, crate::server::fs_handlers::RUNS_FIRST);
         }
         let _ = std::fs::remove_dir_all(top);
     }

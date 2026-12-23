@@ -1,5 +1,152 @@
 # AgentMux Version History
 
+## 0.60.93 — 2026-12-22
+
+- Landing demo: closed interactions with question, card move and Not-in-demo view
+- Landing demo: CI tour job and agentmux-demo release asset packaging
+- Factory gates: one message of a person passes one gate of one task, and a gate may name the agents that mark it
+- A headless srv with no registered host and no sign-in no longer admits the instance key on the app's own socket and service route. A reverse proxy that only forwards srv's key is now refused there: start srv with --external-host-key-file (a registered host) or --frontend-dir (srv's own browser sign-in) instead
+- Removing a window an agent is working in asks in the status bar panel's row, not over the whole window
+- Delete workspace and Rename workspace ask in the status bar panel, not in a window modal
+- A project's own Claude settings are now left as they are when an agent is launched in it
+- An agent's save of a drone checks triggers as they will be stored, keeps their authorship and names them in its notice
+- A new sign-in no longer deletes the saved sign-ins of other accounts when AgentMux is running on its own store instead of the shared one
+- Schedules agents made before 0.57.0 run again where the creator is known, and are paused with the reason where not
+- Two saved sign-ins are treated as one account only when the provider's account ids match
+- An agent's own Claude settings are merged with AgentMux's, and hooks an earlier version left in a project are removed
+- A link that names a network path is not opened
+- Closing a pane, a tab or a window asks before it loses unsaved Editor text
+- A UI recording ends when the pane is no longer the agent's to capture
+- An upgrade keeps the not-opened-yet mark on files it brings from the older version.
+- A reply in progress is written only into the conversation it belongs to
+- An agent's update of an installed widget waits for approval; the approved version keeps running
+- Unused account folders are also kept when the shared store lists no account.
+- Vault: an authenticator file is deleted only when every code in it was saved, and the answer names any that were not
+- Connectors: the assistant switches stay off until the list has been read again, and an older list read can no longer put old scopes back
+- Stored conversation history keeps withheld values masked when text is joined, and for each line of key material in a value of several lines
+- Vault: a changed password replaces the saved one only after the form has left the page, not on the click
+- Saved sign-in question: a long site name is shortened in the middle and keeps the end of the host and the port
+- A login the site once refused is offered again after its password is replaced
+- The Vault export says how many passkeys can't be exported, and an import keeps naming the rows it couldn't take and asks before deleting their file.
+- A login a site accepted is not marked refused when one of its pages then answers 401
+- A Vault export or key backup never replaces a file under an extension it added itself, and a Sticky Password note that may hold a path keeps its text as written.
+- Browser panes: an agent's own text goes into a password or other secret field only on a site its pane was opened with
+- The host's debug log carries a request's arguments only for window commands, and a Vault share made with no card is recorded as the agent's.
+- Files pane confined to a folder: a previewed file is opened from that folder without following a link
+- Closing or cancelling a sign-in ends only that sign-in: another pane's, or one started just after, keeps running
+- Browser: check and select ask for the same approval as a click, and check only clicks a checkbox, radio or switch
+- Vault: an import keeps a login that holds only a one-time code key, from a file or an export of AgentMux's own, and reads KeePass 2's code fields
+- Gmail: sending mail is asked about every time, whatever Always was said before, and the questions say so
+- Vault: an import keeps what the file does not have and the value it replaces, and never writes over an entry it cannot tell apart
+- Vault: a second sign-up in one tab keeps the password made for the first account
+- Gmail: an agent's mail is sent only when you click to allow it; no answer or no window sends nothing and keeps the draft
+- Widget install by a container agent names the agent its token proves, instead of showing it as unverified
+- Browser: an approved canvas click is made only if the canvas still shows the same thing around the point
+- The browser pane's address bar shows the page's current address unless you are editing it
+- Vault: merging duplicate logins never loses the sign-in that works, and a value that came from the Vault can't be captured into a new entry
+- Files: a move between two names of one place no longer deletes the file
+- Under enforce, an agent's tool call is refused when the turn gate's hook fails to run
+- An account change no longer ends a sign-in that is running in an account's details: the details stay open and update in place
+- Browser: fill, select and date act only on the field asked for; a removed element is gone, and a busy page isn't
+- A key or command sent by an agent is refused if a prompt for you is open when it is about to be sent
+- Vault: a password made on a sign-up is confirmed only once the site has taken the form
+- LAN on Windows: after an upgrade AgentMux no longer opens sockets that make Windows ask and block the new version
+- An agent can no longer turn Debug attach back on after it was switched off or change which agents are blocked, and an agent's change of the cloud address is reviewed first
+- Widgets: saying no to a widget also ends an agent's pending request to install that version, and an approval is refused unless the widget still asks for what its prompt showed
+- Widgets: installing a widget under the id of one whose folder was deleted starts fresh, without the earlier one's approval or stored data, unless the same publisher signed both
+- Headless: a sign-in confirm, an upgrade, a rollback or an account change counts as yours only when the command is shown to come from you (your terminal, the desktop, ssh, tmux, your own terminal pane); one from an agent's terminal is asked for in that agent's name
+- Release and CI checks no longer fail, or pass, by chance when a command's output is searched
+- An agent whose process is killed or quits in the middle of a turn is reported as stopped, once, with the reason; it no longer goes quiet or counts as finished
+- A blank or generated-file tab asked for by a page opens in its own window instead of replacing the page
+- Browser select no longer picks an option that only contains the text when another one is that text, or when two share a label
+- The status bar panel has a trash icon on every window line, including closed windows and floating panes, and stays open while you delete
+- Removing another window or a floating pane that holds unsaved Editor text asks first
+- An approved browser click reaches the element that was approved, or nothing, and the agent is told which
+- A changed password replaces the saved one only once the change form is gone from the site's answer; when that can't be told, the pane asks which password works
+- Switching workspaces asks before unsaved Editor text is lost, and keeps the workspace open while another window holds some
+- Move in keeps the same copy of a conversation that is in two exports on every computer: the files are read in the order of their names
+- Release build: give the Windows runner more page file before the build, so linking the server no longer runs out of memory
+- Browser panes: fewer page paths and titles reach the logs, and Incognito tabs add nothing to load history
+- Security: update es-toolkit and postcss-selector-parser to the fixed versions the npm audit asks for
+- Windows: a second channel can update to a version another channel already installed and is running; a failed update says which version runs and which channel to quit
+- Release build: add up to 32 GB of page file on the Windows runner, and stop before the build when there is no room for 16 GB
+- Command palette: draw custom destination and agent icons
+- Browser panes: the saved action log and Audit keep addresses without user info, query or fragment, and name no site for Incognito tabs
+- Internal: the test that migration previews don't wait for a running migration checks it on the real command, with the locks held, instead of by a time limit
+- Closing a tab that asks about unsaved Editor text no longer freezes the window: panes in a tab that is not shown are not asked to take the keyboard
+- Terminal panes and the agent shell start in WebKit browsers
+- Headless: a refused agentmux update says what to do instead of a scheduled job, and --help says what --yes is for
+- After switching workspaces, the window keeps following which tab is selected once it has been idle, so closing a tab with unsaved text shows it and asks
+- Demo: agent rows in the command palette show their provider's logo
+
+## 0.60.92 — 2026-12-22
+
+- Drone Runs: load a run's step trace by id beyond the newest 200 runs
+- Connectors, Assistants: a Take memory passes switch on a Claude connection (off until switched on)
+- Closing the last pane of a floating window hides the window on the next frame; the layout change, saves and teardown follow
+- A receipt for a message that came over the LAN goes to the install the message came from, not to whichever agent of the sender's name is found, so a sender whose name an agent here also has still gets its receipt
+- AgentMux Away: a check code both ends show at pairing; a browser is let in only for the key the person confirmed
+- AgentMux Away: the host panel shows each unconfirmed pairing's check code, with It matches and It doesn't match
+- A message under the id of one already delivered here, with other words, is delivered as another message instead of being dropped as a copy of the first
+- Atlas By seat: trees can stack downward, so a tall pane gets a tall picture
+- The waiting LED in every window's status bar now lists waits whose tone sounds in another window or a floating pane, and each wait and waiting tone is written to the log
+- Settings: a value for the line height of the tool-call rows in an agent pane (agent:toolrowlineheight, 1 to 2), with a default a bit shorter than before (1.25, was 1.35)
+- Dreams: Global Memory gets a tidy pass of its own that Dream now queues and that waits for a person, never applied on its own
+- A test now keeps the waiting LED from ever being dropped from a narrow status bar
+- Factory and Drone art: vendored HwN and useAnimations pieces with licences, provenance and a generator for themed variants, plus the About credit line
+- The Toolchain pane no longer lists External widgets (ten local web apps); Settings > Widgets is unchanged
+- Dreams: a group's Claude harness runner is now called as a proposer, on the dreamed agent's own account, with no tools; other harnesses and credentials are still recorded as skipped
+- Drone empty states and run outcomes carry the vendored art
+- Dreams: Dream now can start a tidy pass of Global Memory
+- Dreams: the nightly sweep also queues a tidy pass of Global Memory when an entry changed
+- Dreams: a read command lists the dream groups with the agents each picks and each runner's privacy level
+- A stopped agent's unfinished reply is closed out once another reply completes or the history has been idle, so its transcript is no longer rebuilt on every pass
+- Dreams: a pointer refresh a person undid alone, or one rejected long ago, is not proposed again
+- An agent restarted by an upgrade runs the new pinned CLI: the CLI path saved in its pane is refreshed when the pin has moved, on resume and on a turn
+- Drone Task blocks can file a task of another kind, such as research, and still dedupe and take notes by drone owner
+- macOS: typing in a browser pane goes to the page on screen after it navigates to another site
+- Factory undo restores only what a change touched and refuses to overwrite columns edited since
+- On Linux, an in-app upgrade from an AgentMux running in a systemd user service starts the new version in a scope of its own, so it is not ended with the old one
+- Gmail reconnect picks the connection by email and by Gmail or Drive, so one email with both no longer fails
+- The model menu no longer asks srv for Claude's model list, which is now always empty
+- Factory line test: a recorded gate failure counts the same in line and stage counts
+- A Debug profile reads the page counters from the window it runs in, so a pane that moves during a profile no longer ends the attach with a false regression
+- Factory first-run brief goes to the agent pane in the current tab
+- Dreams: a connected assistant is offered at most 10 memory passes a day, and none while it holds two tasks
+- A pane launch of an agent whose sealed environment can't be opened is refused instead of starting with provider defaults
+- Factory advance keeps to the line: a triage stage is not skipped, a stage's seat takes the card, and an advance refreshes the board and tells followers
+- Factory gates: a newer head named by a checks or review notice resets a mark too
+- One sign-in state for an agent pane: the footer tag, header pill and account actions now agree
+- The window's page and socket no longer fall back to the instance key when the host has no window credential for them
+- A container worker asked for while Docker is stopped is refused at once with the Docker text, and a container turn that finds no Docker is named so instead of a network error
+- Factory watches: gate_waiting_over now tells the watcher when a task waits too long at a gate
+- The host's calls to srv's service route no longer fall back to the instance key when it holds no registration secret
+- Antigravity agents on Vertex are booked at a realistic turn and settled with the tokens it used, and every Gemini model has a price
+- A message starts an agent again after AgentMux stopped it for being idle or to make room
+- Pairings and approvals now survive an upgrade
+- Detaching a running agent's pane keeps it reachable by messages
+- Every start of an agent runs the CLI version this AgentMux pins, not the one its pane saved when it was opened
+- Windows: an AgentMux that inherited Redirection Guard from an installer starts itself again without it, so junctions work for agents again
+- An update from an old version starts again, and after a failed update the next one continues from your newest data
+- Claude's own clean-up is shortened only for an account with no conversation file AgentMux has not proved and removed, and goes back to keeping everything when one is left
+- Unused account folders are cleaned up only when the store being read is the shared one.
+- Upgrading on macOS and Linux keeps browser panes signed in: the cookie files are carried, and a lock left by a quit version no longer stops the copy
+- Browser profiles are no longer deleted when a second AgentMux version starts beside one: an unavailable profile list is an error, not an empty one
+- Windows: when an update can't prepare its data, the reason is shown in front, and starting AgentMux again works.
+- Vault: turning an agent off, or keeping an entry for yourself, wins over every earlier approval. Spec: docs/specs/SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14.md
+- An agent's token registers and unregisters only its own agent's pane; the window is unchanged.
+- Drone: an Approval is answered in the person's window only
+- Retry no longer sends your old message again when something else started the turn that failed
+- The person's card for a sensitive message appears only for a message AgentMux passed to them, and an agent's own send is never read as a message to it.
+- Agent pane: Up no longer says there is no earlier message when there is one; past the oldest loaded message it loads older pages or goes on in an Agent History tab, with a way back
+- A pane with no agent is not registered under the name of an agent defined in this AgentMux.
+- The Linux release is packed with fixed versions of appimagetool, the AppImage runtime and fpm, the first two hash-checked
+- Text printed in a terminal can set only its pane's title and folder, not what the pane runs, its environment, its connection or its identity
+- Agents move carries an agent's memory and history as they are: the key-shape pass no longer runs on a move
+- A pin change an agent asks for is now reviewed by the super agent, with a countdown the person can veto, instead of waiting for a click
+- Updated the HTML parser AgentMux uses to show Markdown (parse5 8.1.1)
+- The release's signed-program check no longer fails a signed build by chance
+
 ## 0.60.91 — 2026-12-21
 
 - New Agent cards: the install ribbon fits the card at narrow widths instead of running past its edge

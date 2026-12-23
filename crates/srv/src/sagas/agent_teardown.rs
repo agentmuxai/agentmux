@@ -223,6 +223,23 @@ pub fn stop_now(block_id: &str, graceful: bool) -> Result<(), String> {
 /// ([`SETTING_STOP_KEEPS_BACKGROUND`]). Errors with `NOT_RUNNING` when the
 /// block has no controller, as `agent.stop` always has.
 pub async fn stop(state: &AppState, block_id: &str, graceful: bool, stop_background: Option<bool>) -> Result<TeardownReport, String> {
+    let report = end_run(state, block_id, graceful, stop_background).await?;
+    // An explicit stop: the agent is wanted stopped, so a restart does not resume it.
+    use crate::server::app_api::agent_attach::{set_desired, DESIRED_STOPPED};
+    set_desired(&state.mstore, block_id, DESIRED_STOPPED);
+    Ok(report)
+}
+
+/// [`stop`] as AgentMux decides it by itself (`why`): a restart does not resume the agent either,
+/// but nobody chose to have it off, so a message may start it again.
+pub async fn stop_by_agentmux(state: &AppState, block_id: &str, why: &str) -> Result<TeardownReport, String> {
+    let report = end_run(state, block_id, true, None).await?;
+    crate::server::app_api::agent_attach::set_stopped_by_agentmux(&state.mstore, block_id, why);
+    Ok(report)
+}
+
+/// The teardown half of a stop, before what it says about the agent is recorded.
+async fn end_run(state: &AppState, block_id: &str, graceful: bool, stop_background: Option<bool>) -> Result<TeardownReport, String> {
     if blockcontroller::get_controller(block_id).is_none() {
         return Err(format!("NOT_RUNNING: no controller for block {block_id}"));
     }
@@ -230,12 +247,7 @@ pub async fn stop(state: &AppState, block_id: &str, graceful: bool, stop_backgro
     let report = run(state, block_id, Policy::stop(graceful, stop_background)).await;
     match report.stop_error {
         Some(e) => Err(e),
-        None => {
-            // An explicit stop: the agent is wanted stopped, so a restart does not resume it.
-            use crate::server::app_api::agent_attach::{set_desired, DESIRED_STOPPED};
-            set_desired(&state.mstore, block_id, DESIRED_STOPPED);
-            Ok(report)
-        }
+        None => Ok(report),
     }
 }
 
@@ -288,6 +300,9 @@ pub async fn app_exit(state: &AppState) -> usize {
     record_turns_in_flight(state, &ids).await;
     // And which parked agents are running, for the restart resume to bring back whatever their last turn.
     crate::server::restart_resume::record_running_at_exit(state, &ids).await;
+    // And what they left running in the background, which goes with their panes. A stop with no window has no
+    // quit save to record it.
+    crate::backend::background_work::record_stopping().await;
     let all_closed = async {
         run_many(state, &ids, Policy::app_exit()).await;
         // And every close already in flight: its controller has left the

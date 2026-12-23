@@ -32,7 +32,7 @@ type Rule = fn(&Evidence<'_>) -> Option<AgentFailure>;
 /// The rules, most specific first. Order matters: rate-limit and overload are checked
 /// before usage-limit because the server-side rate-limit message
 /// literally contains "not your usage limit".
-pub(super) const RULES: [Rule; 20] = [
+pub(super) const RULES: [Rule; 21] = [
     turn_cap_frame,
     killed,
     rate_limited,
@@ -47,6 +47,7 @@ pub(super) const RULES: [Rule; 20] = [
     model_not_available,
     no_model_provider,
     account_refused,
+    container_runtime_down,
     not_authenticated,
     route_credits,
     context_exceeded,
@@ -341,6 +342,24 @@ fn account_refused(ev: &Evidence<'_>) -> Option<AgentFailure> {
     Some(ev.failure(FailureClass::AccountRefused, title, fix, false))
 }
 
+/// A container agent's turn that could not start because no Docker or Podman answered (the text `ContainerError::NoRuntime` gives:
+/// "Container agents need Docker or Podman, and none answered..."). It says "connection refused" about the runtime's socket, so
+/// it is checked before `network`, which would call it a failure to reach the API; it has no API to reach and no retry to wait for.
+fn container_runtime_down(ev: &Evidence<'_>) -> Option<AgentFailure> {
+    if ev.hay.contains("container agents need docker or podman") {
+        return Some(ev.failure(
+            FailureClass::SpawnFailure,
+            CONTAINER_RUNTIME_DOWN_TITLE,
+            "Container agents need Docker or Podman, and none answered. Start it, then send the agent a message again, or run this agent on this computer instead.",
+            false,
+        ));
+    }
+    None
+}
+
+/// The title of a container agent's turn that found no running Docker or Podman.
+const CONTAINER_RUNTIME_DOWN_TITLE: &str = "Docker or Podman isn't running";
+
 /// What GitHub Copilot answers (HTTP 403) when the account is signed in but its plan does not include a feature the
 /// session asked for (Connected Connectors on a plan without them). The sign-in worked: the person has nothing to
 /// sign in to again.
@@ -505,6 +524,17 @@ pub(super) fn fallback(ev: &Evidence<'_>) -> AgentFailure {
         FailureClass::UnknownNonZero,
         "Agent failed",
         "The agent exited with a non-zero status and no recognized error. The raw stderr tail is included below.",
+        false,
+    )
+}
+
+/// No rule named a cause, and the process ended while its turn ran. Outside Unix a kill looks like any other exit.
+pub(super) fn cut_off(ev: &Evidence<'_>) -> AgentFailure {
+    let code = if ev.exit_code == Some(0) { FailureClass::NoOutput } else { FailureClass::UnknownNonZero };
+    ev.failure(
+        code,
+        super::CUT_OFF_TITLE,
+        "It crashed, quit, or was stopped from outside AgentMux; the exit code does not say which.",
         false,
     )
 }

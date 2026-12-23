@@ -325,8 +325,12 @@ fn only_one_card_in_a_vault_is_the_default() {
     let s = store();
     let a = create(&s, card("Visa A", &[], &[("default", "yes")])).unwrap();
     assert_eq!(fields_of(&s, &a)["default"], "yes");
+    let updated_at = |id: &str| s.vault_get(id).unwrap().unwrap().updated_at;
+    let before = updated_at(&a);
+    std::thread::sleep(std::time::Duration::from_millis(5));
     let b = create(&s, card("Visa B", &[], &[("default", "yes")])).unwrap();
     assert!(!fields_of(&s, &a).contains_key("default"), "the flag moved to the newer one");
+    assert!(updated_at(&a) > before, "a form opened on it before is out of date");
     assert_eq!(fields_of(&s, &b)["default"], "yes");
     let c = create(&s, card("Visa C", &[], &[])).unwrap();
     assert_eq!(fields_of(&s, &b)["default"], "yes", "a card saved without it takes nothing");

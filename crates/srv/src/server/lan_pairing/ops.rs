@@ -4,9 +4,11 @@
 //! What a pairing makes and what ends it (`SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE` sections 4.1 step 6, 4.5, 6.2 and 8): the record, the person in
 //! People, the signed notice, and the agents one person shares with another.
 
+use std::collections::HashMap;
+
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 
-use super::{no, now, ok, peer_on_network, post, publish, registry, wan, Me};
+use super::{me, no, now, ok, peer_on_network, post, publish, registry, wan, Me};
 use crate::backend::lan::pairing::record::{self, Mine};
 use crate::backend::lan::pairing::session::Peer;
 use crate::backend::lan::pairing::wire::{self, NoticeData, Opened, ShareData, SharedAgent, Signed};
@@ -42,6 +44,11 @@ pub(crate) fn finish(state: &AppState, me: &Me, sid: &str, peer: &Peer, relation
             let _ = wan.lan_person_set(&adopted, &me.name);
         }
         person_id = adopted;
+    } else if person_id == me.person_id || wan.lan_pairings_list().map_err(|e| format!("the pairings could not be read: {e}"))?.iter().any(|p| p.install_id != peer.install_id && p.person_id == person_id) {
+        // A person id is announced to the whole network. Another person's machine is never kept under mine, or under one a different install is
+        // already paired as, or it would be taken for that person: it is kept as a person of its own, the same person's second machine included.
+        person_id = crate::backend::lan::pairing::person::new_local_person_id();
+        tracing::info!(install_id = %peer.install_id, "lan pairing: that machine announces a person already known here; it is kept as a person of its own");
     }
     let nickname = registry().nickname_of(sid);
     let pairing = record::pairing_of(peer, &person_id, relation, theirs, &nickname, now)?;
@@ -75,21 +82,141 @@ pub(crate) fn end(state: &AppState, install_id: &str, by: &str) -> Option<Pairin
     Some(pairing)
 }
 
-/// Unpair: tell the peer with a signed notice if it is reachable, then end the pairing here. A peer that is not reachable learns on its next
-/// request.
+/// Unpair: end the pairing here, and tell the peer with a signed notice. A peer that is away is owed the notice (`lan_unpair_owed`) and is told,
+/// with a fresh one, when it is next on the network (`owed_due`), however late; until then this side already refuses it.
 pub(crate) async fn unpair(state: &AppState, me: &Me, install_id: &str) -> Response {
     let Some(pairing) = wan(state).and_then(|w| w.lan_pairing_get(install_id).ok().flatten()) else {
         return no(StatusCode::NOT_FOUND, "that machine is not paired with this one");
     };
-    let notice = wire::sign(&me.seed, wire::UNPAIR, &me.head("", install_id), &NoticeData::default());
     end(state, install_id, "me");
-    if let Some(peer) = peer_on_network(state, install_id) {
-        // Best effort: the pairing is already over here.
-        if let Err(why) = post(state, &peer, "unpair", &notice).await {
-            tracing::info!(reason = %why, "lan pairing: the unpair notice did not reach the peer");
+    tell_unpaired(state, me, install_id).await;
+    ok(serde_json::json!({ "install_id": pairing.install_id }))
+}
+
+/// Whether a peer's refusal of an unpair notice says it has no pairing with this machine: it is told in effect, and nothing more is owed.
+/// Any other refusal (a notice it cannot check, or a failure to reach it) is not: the unpair stays owed.
+fn says_not_paired(why: &str) -> bool {
+    why.contains("is not paired with this one")
+}
+
+/// The notice to send `install_id` now, or none: nothing is signed for an unpair that is no longer owed, or for a machine that is paired again or
+/// being paired again, whose new pairing a later notice would end. Asked right before signing; the notice's time is taken first, so a pairing
+/// made after this looks is later than the notice and refuses it.
+pub(super) fn owed_notice(state: &AppState, me: &Me, install_id: &str) -> Option<Signed> {
+    let head = me.head("", install_id);
+    let pairing_again = {
+        let mut sessions = registry();
+        sessions.sweep(head.ts);
+        sessions.open_with(install_id)
+    };
+    let wan = wan(state)?;
+    let owed = wan.lan_unpair_owed().ok()?.iter().any(|(id, _)| id == install_id);
+    if pairing_again || !owed || wan.lan_pairing_get(install_id).ok()?.is_some() {
+        return None;
+    }
+    Some(wire::sign(&me.seed, wire::UNPAIR, &head, &NoticeData::default()))
+}
+
+/// Send `install_id` a fresh signed notice that this machine ended the pairing, if it is on the network now. Settled (no longer owed) when it
+/// took it, or says it has no such pairing; otherwise it stays owed and is tried again (`owed_due`). The peer's answer is not signed; it only
+/// settles what is owed to it, and this side refuses that install either way.
+async fn tell_unpaired(state: &AppState, me: &Me, install_id: &str) {
+    let Some(peer) = peer_on_network(state, install_id) else { return };
+    // Which unpair this notice tells of: the answer settles that one, not one made while it was on its way.
+    let owed = wan(state).and_then(|w| w.lan_unpair_owed().ok()).and_then(|all| all.into_iter().find(|(id, _)| id == install_id));
+    let Some((_, unpaired_at)) = owed else { return };
+    let Some(notice) = owed_notice(state, me, install_id) else { return };
+    match post(state, &peer, "unpair", &notice).await {
+        Ok(()) => settle(state, install_id, unpaired_at),
+        Err(why) if says_not_paired(&why) => settle(state, install_id, unpaired_at),
+        Err(why) => tracing::info!(reason = %why, "lan pairing: the unpair notice did not reach the peer; it is owed until it does"),
+    }
+}
+
+fn settle(state: &AppState, install_id: &str, unpaired_at: i64) {
+    if let Some(wan) = wan(state) {
+        let _ = wan.lan_unpair_settled(install_id, unpaired_at);
+    }
+}
+
+/// How long an unpair is owed to a machine that never comes back: a year.
+const OWED_MAX_AGE_SECS: i64 = 365 * 24 * 3600;
+
+/// The wait before an owed notice is tried again on an install that stays on the network without taking it: a minute, doubling, at most an hour.
+const RETRY_FIRST_SECS: i64 = 60;
+const RETRY_MAX_SECS: i64 = 3600;
+
+/// When each owed notice may next be tried: install id to (not before, the wait that led there). Held by the watcher.
+#[derive(Default)]
+pub(crate) struct Retries(HashMap<String, (i64, i64)>);
+
+impl Retries {
+    /// Whether `install_id` is to be tried now; when it is, the next try is put off.
+    fn take(&mut self, install_id: &str, now: i64) -> bool {
+        let wait = match self.0.get(install_id) {
+            Some(&(not_before, _)) if now < not_before => return false,
+            Some(&(_, wait)) => (wait * 2).min(RETRY_MAX_SECS),
+            None => RETRY_FIRST_SECS,
+        };
+        self.0.insert(install_id.to_string(), (now + wait, wait));
+        true
+    }
+}
+
+/// The installs to tell now that this machine unpaired them: owed, on the network, and not tried too recently. One that left the network is
+/// tried as soon as it is seen again. Called as the paired installs are watched (`presence`).
+pub(crate) fn owed_due(state: &AppState, retries: &mut Retries, now: i64) -> Vec<String> {
+    let Some(wan) = wan(state) else { return Vec::new() };
+    let owed = wan.lan_unpair_owed().unwrap_or_default();
+    retries.0.retain(|id, _| owed.iter().any(|(install_id, _)| install_id == id));
+    let mut due = Vec::new();
+    for (install_id, since) in owed {
+        if now - since > OWED_MAX_AGE_SECS {
+            settle(state, &install_id, since);
+        } else if peer_on_network(state, &install_id).is_none() {
+            retries.0.remove(&install_id);
+        } else if retries.take(&install_id, now) {
+            due.push(install_id);
         }
     }
-    ok(serde_json::json!({ "install_id": pairing.install_id }))
+    due
+}
+
+/// Send each of `due` its notice. Run apart from the watcher, so a peer that is slow to answer holds up nothing else.
+pub(crate) async fn send_owed_notices(state: &AppState, due: Vec<String>) {
+    let Ok(me) = me(state).await else { return };
+    for install_id in due {
+        tell_unpaired(state, &me, &install_id).await;
+    }
+}
+
+#[cfg(test)]
+mod owed_tests {
+    use super::{says_not_paired, Retries};
+
+    #[test]
+    fn a_machine_that_does_not_take_the_notice_is_tried_less_and_less_often() {
+        let mut retries = Retries::default();
+        assert!(retries.take("a", 1000), "tried as soon as it is seen");
+        assert!(!retries.take("a", 1015), "not again at the next look");
+        assert!(retries.take("a", 1060));
+        assert!(!retries.take("a", 1179), "the wait doubled");
+        assert!(retries.take("a", 1180));
+        let mut at = 1180;
+        for _ in 0..10 {
+            at += 3600;
+            assert!(retries.take("a", at), "never more than an hour apart");
+        }
+        assert!(retries.take("b", 1015), "each install has its own wait");
+    }
+
+    #[test]
+    fn only_a_refusal_that_says_there_is_no_pairing_settles_an_owed_unpair() {
+        assert!(says_not_paired("that machine is not paired with this one"));
+        assert!(!says_not_paired("that notice is not from the machine this pairing was made with"), "a notice it cannot check does not end it");
+        assert!(!says_not_paired("couldn't reach that machine: timed out"));
+        assert!(!says_not_paired("that machine answered 403 Forbidden"), "a refusal that does not say there is no pairing settles nothing");
+    }
 }
 
 /// A signed notice from a paired install that it ended the pairing.

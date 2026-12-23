@@ -874,7 +874,26 @@ export function registerEditorPane(blockId: string): void {
 }
 
 export function unregisterEditorPane(blockId: string): void {
-    slots.delete(blockId);
+    if (slots.delete(blockId)) slotsChanged();
+}
+
+const slotListeners = new Set<() => void>();
+
+/** Called after any pane's state changes or a pane goes. Returns the stop. */
+export function onEditorSlotsChanged(listener: () => void): () => void {
+    slotListeners.add(listener);
+    return () => void slotListeners.delete(listener);
+}
+
+function slotsChanged(): void {
+    for (const listener of slotListeners) listener();
+}
+
+/** How many open files, over all panes, hold unsaved text. */
+export function unsavedFileCount(): number {
+    let count = 0;
+    for (const slot of slots.values()) count += slot.state.tabs.filter((tab) => tab.dirty).length;
+    return count;
 }
 
 /**
@@ -906,6 +925,7 @@ export function dispatch(
     if (eventSink && result.state !== prev) {
         eventSink(result.events);
     }
+    if (result.state !== prev) slotsChanged();
 
     recordDispatch({
         slice: "editor-pane",
@@ -942,7 +962,7 @@ export function snapshot(blockId: string): EditorPaneState | null {
     return slots.get(blockId)?.state ?? null;
 }
 
-// Unsaved text lives only in this page: a reload would lose it.
+// A reload keeps unsaved text (editor-unsaved-text.ts) but not its undo history, so none is started over it.
 registerRecycleBlocker(() => {
     for (const slot of slots.values()) {
         if (slot.state.tabs.some((tab) => tab.dirty)) return "an editor has unsaved changes";

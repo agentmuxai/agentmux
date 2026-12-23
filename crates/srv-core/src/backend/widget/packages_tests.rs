@@ -475,3 +475,115 @@ fn a_zip_with_a_symlink_entry_is_refused_and_nothing_is_written_through_it() {
     assert!(!widgets.join("acme.link").exists(), "a refused package publishes nothing");
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "nothing is written through the link");
 }
+
+/// Finder writes .DS_Store into a folder it shows, and ._ files beside files on some disks: they are not part of the
+/// package, so they never change its hash (the widget stays approved) and are never served to it.
+#[test]
+fn files_the_system_adds_leave_an_approved_widget_approved_and_are_never_served() {
+    let tmp = tempfile::tempdir().unwrap();
+    let svc = service(tmp.path());
+    let dir = package(&svc.widgets_dir, "acme.test");
+    let p = svc.rescan(&HashMap::new())[0].clone();
+    svc.approve("acme.test", &p.hash, "").unwrap();
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join(".DS_Store"), "finder").unwrap();
+    std::fs::write(dir.join("sub").join(".DS_Store"), "finder").unwrap();
+    std::fs::write(dir.join("._index.html"), "resource fork").unwrap();
+    std::fs::create_dir_all(dir.join("__MACOSX")).unwrap();
+    std::fs::write(dir.join("__MACOSX").join("._index.html"), "resource fork").unwrap();
+    let after = svc.rescan(&HashMap::new())[0].clone();
+    assert_eq!(after.state, WidgetState::Approved);
+    assert_eq!(after.hash, p.hash);
+    let key = after.files_url.clone().unwrap().trim_end_matches('/').rsplit('/').next().unwrap().to_string();
+    for skipped in [".DS_Store", "._index.html", "__MACOSX/._index.html", "sub/.DS_Store"] {
+        assert!(svc.read_file("acme.test", &after.hash, &key, skipped).is_err(), "{skipped} is served");
+    }
+}
+
+/// A package compressed in Finder: the zip holds the package's folder and a __MACOSX folder beside it, and ._ files.
+#[test]
+fn a_zip_made_by_finder_installs_without_its_system_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let widgets = tmp.path().join("widgets");
+    let zip_path = tmp.path().join("acme.finder.zip");
+    {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        z.start_file("acme.finder/widget.json", opts).unwrap();
+        std::io::Write::write_all(&mut z, manifest("acme.finder").to_string().as_bytes()).unwrap();
+        z.start_file("acme.finder/index.html", opts).unwrap();
+        std::io::Write::write_all(&mut z, b"<p>f</p>").unwrap();
+        z.start_file("acme.finder/.DS_Store", opts).unwrap();
+        std::io::Write::write_all(&mut z, b"finder").unwrap();
+        z.start_file("__MACOSX/acme.finder/._index.html", opts).unwrap();
+        std::io::Write::write_all(&mut z, b"resource fork").unwrap();
+        z.finish().unwrap();
+    }
+    assert_eq!(install(&widgets, &zip_path, false).unwrap(), "acme.finder");
+    assert!(widgets.join("acme.finder/index.html").exists());
+    assert!(!widgets.join("acme.finder/.DS_Store").exists());
+}
+
+#[test]
+fn a_new_version_waits_beside_the_approved_one_until_it_is_approved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, svc) = (tmp.path().join("src"), service(tmp.path()));
+    let built = package(&src, "acme.test");
+    let offer = || pending::offer(&svc.widgets_dir, true, |into| install(into, &built, true)).unwrap();
+    let listed = || svc.rescan(&HashMap::new()).remove(0);
+    offer();
+    let first = listed();
+    svc.approve("acme.test", &first.hash, "").unwrap();
+
+    std::fs::write(built.join("index.html"), "<p>two</p>").unwrap();
+    offer();
+    let now = listed();
+    assert_eq!((now.state, now.hash.as_str()), (WidgetState::Approved, first.hash.as_str()));
+    let key = files_key("secret", "acme.test", &first.hash);
+    assert_eq!(svc.read_file("acme.test", &first.hash, &key, "index.html").unwrap(), b"<p>hi</p>");
+
+    // A no: the new copy goes and the approved version is as it was.
+    let second = svc.waiting("acme.test").unwrap();
+    assert_ne!(second.hash, first.hash);
+    svc.decline_waiting("acme.test", &second.hash);
+    assert!(svc.waiting("acme.test").is_none());
+    assert_eq!(listed().hash, first.hash);
+
+    // A yes: it takes the installed one's place.
+    offer();
+    svc.approve("acme.test", &second.hash, "").unwrap();
+    let after = listed();
+    assert_eq!((after.state, after.hash), (WidgetState::Approved, second.hash));
+    assert!(svc.waiting("acme.test").is_none());
+}
+
+#[test]
+fn an_offer_without_replace_leaves_an_installed_widget_and_nothing_waiting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, svc) = (tmp.path().join("src"), service(tmp.path()));
+    let built = package(&src, "acme.test");
+    let offer = |replace| pending::offer(&svc.widgets_dir, replace, |into| install(into, &built, true));
+    offer(false).unwrap();
+    std::fs::write(built.join("index.html"), "<p>two</p>").unwrap();
+    assert!(offer(false).unwrap_err().contains("already installed"));
+    assert!(svc.waiting("acme.test").is_none());
+    // The same files again leave nothing waiting either.
+    std::fs::write(built.join("index.html"), "<p>hi</p>").unwrap();
+    offer(true).unwrap();
+    assert!(svc.waiting("acme.test").is_none());
+}
+
+/// `widget.json` rewritten between the read that is parsed and the walk that hashes: the hash stays the parsed version's,
+/// so no listed package pairs one version's permissions with the other's content.
+#[test]
+fn the_hash_is_of_the_manifest_bytes_that_were_parsed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = package(tmp.path(), "acme.test");
+    let parsed = std::fs::read(dir.join(MANIFEST_FILE)).unwrap();
+    let before = package_hash(&hash_files(&dir).unwrap());
+    let mut wider = manifest("acme.test");
+    wider["permissions"] = serde_json::json!(["storage", "agents:send"]);
+    std::fs::write(dir.join(MANIFEST_FILE), wider.to_string()).unwrap();
+    assert_eq!(package_hash(&files_with_manifest(&dir, &parsed).unwrap()), before);
+    assert_ne!(package_hash(&hash_files(&dir).unwrap()), before, "the disk holds the other version");
+}

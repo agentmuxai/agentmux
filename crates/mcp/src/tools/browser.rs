@@ -130,7 +130,7 @@ async fn run_signin(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
-    browser_signin(cx, auth, pane_arg(arguments), (arguments.get("entry").and_then(Value::as_str), arguments.get("part").and_then(Value::as_str)), arguments.get("reason").and_then(Value::as_str)).await
+    browser_signin(cx, auth, pane_arg(arguments), (arguments.get("entry").and_then(Value::as_str), arguments.get("part").and_then(Value::as_str), arguments.get("ref").and_then(Value::as_str)), arguments.get("reason").and_then(Value::as_str)).await
 }
 
 /// `passkey`: a passkey kept in the Vault is held in the pane's authenticator for one step, or the pane makes one.
@@ -1035,8 +1035,8 @@ async fn browser_capture(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiA
     Ok(capture_text(&body))
 }
 
-async fn browser_signin(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, (entry, part): (Option<&str>, Option<&str>), reason: Option<&str>) -> Result<String> {
-    let body = json!({ "auth": auth, "pane": pane, "entry": entry, "part": part, "reason": reason });
+async fn browser_signin(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, (entry, part, field): (Option<&str>, Option<&str>, Option<&str>), reason: Option<&str>) -> Result<String> {
+    let body = json!({ "auth": auth, "pane": pane, "entry": entry, "part": part, "ref": field, "reason": reason });
     let url = format!("{}/api/v1/ui/browser/signin", cx.local_url.trim_end_matches('/'));
     // The first sign-in with an entry waits for the person.
     let resp = cx
@@ -1144,6 +1144,8 @@ fn vault_fill_text(r: &str, body: &Value) -> String {
             d("site"),
             d("field")
         )
+    } else if let Some(parts) = body.pointer("/data/parts_filled").and_then(Value::as_array) {
+        card_fill_text(r, body, parts)
     } else {
         format!(
             "BrowserFill {r}: filled from the Vault entry {} (the value stays hidden: it is not shown to you, in snapshots or in read-backs) on {}, field {:?}.",
@@ -1178,6 +1180,8 @@ fn wait_result_text(body: &serde_json::Value) -> String {
     format!("Done waiting after {waited} ms{in_frame}; the page is {url}.{note} Take a new snapshot before acting.")
 }
 
+mod card_fill_answer;
+use card_fill_answer::card_fill_text;
 mod granted;
 use granted::granted_text;
 

@@ -96,6 +96,8 @@ pub(crate) fn call_deadline(tool: &str, arguments: &Value) -> Duration {
         // File uploads (300 s).
         "Message" => secs(360),
         "Desktop" => secs(180),
+        // A Gmail send waits for the person, asked directly or through `Google call`.
+        "Gmail" | "Google" => crate::tools::google_tool::GMAIL_WAIT + secs(60),
         _ => DEFAULT_DEADLINE,
     };
     d.min(MAX_DEADLINE)
