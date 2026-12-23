@@ -27,6 +27,13 @@
     flex-wrap: wrap;
 }
 
+// A long factory name shortens in the picker rather than running it off a narrow pane.
+.factory-toolbar select.ui-input {
+    min-width: 0;
+    max-width: 100%;
+    text-overflow: ellipsis;
+}
+
 .factory-zoom {
     display: inline-flex;
     align-items: center;
