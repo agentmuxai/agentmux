@@ -20,6 +20,7 @@ use crate::backend::user_sync::hlc::Clock;
 use crate::backend::user_sync::lock::{self, LEASE_MS};
 use crate::backend::user_sync::log::{self, Signer};
 use crate::backend::user_sync::members::{Change, Policy};
+use crate::backend::user_sync::served;
 use crate::backend::user_sync::ops::{Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq, Trust};
 use crate::backend::user_sync::round::{sync_collection, tell_removed, CallError, Ended, PeerCalls, Round, Session};
 use crate::backend::user_sync::status;
@@ -1424,4 +1425,43 @@ fn refusing_a_machine_where_the_list_is_full_says_why_it_cannot_be_done() {
     assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
     let refused = sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &d.id, NOW + 11);
     assert!(refused.is_err_and(|e| e.to_string().contains("full")));
+}
+
+/// Whether `m` serves `collection`, and whether it is marked as being in the cloud.
+fn served_and_cloud(m: &Machine, collection: &str) -> (bool, bool) {
+    let conn = m.store.conn().lock().unwrap();
+    (served::is(&conn, collection).unwrap(), served::is_cloud(&conn, collection).unwrap())
+}
+
+#[test]
+fn a_vault_turned_on_for_the_cloud_only_is_not_served_until_the_network_is_turned_on() {
+    let (a, b) = (machine(1), machine(2));
+    a.add_vault(WORK, "Work");
+    a.add_entry("entry-1", "Invoice provider key", WORK);
+    let collection = a.step(false, |ctx| turn_on_cloud(ctx, WORK, "maple-laptop")).unwrap();
+    assert_eq!(served_and_cloud(&a, &collection), (false, true));
+    assert_eq!(a.capture(WORK, NOW), 1, "its entries are written into it all the same");
+    let work = vaults::list(&a.store).unwrap().into_iter().find(|v| v.id == WORK).unwrap();
+    assert!(work.sharing.is_none(), "it is not shown as shared with other computers");
+    assert_eq!(a.share(WORK, "maple-laptop"), collection, "the network turned on later serves the same collection");
+    assert_eq!(served_and_cloud(&a, &collection), (true, true));
+    b_joins(&a, &b, "maple-laptop");
+}
+
+#[test]
+fn stopping_the_network_on_a_vault_that_is_also_in_the_cloud_keeps_its_collection_and_entries() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    served::set_cloud(&b.store.conn().lock().unwrap(), &collection, true).unwrap();
+
+    let stopped = stop(&b, &arrival.vault_id, NOW + 2).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (None, 0));
+    assert_eq!(b.store.vault_list().unwrap().len(), 1, "the entry stays");
+    assert!(b.records(&collection) > 0, "so does the log");
+    assert_eq!(served_and_cloud(&b, &collection), (false, true));
+    assert_eq!(stop(&b, &arrival.vault_id, NOW + 3), Err(ShareError::NotShared));
 }

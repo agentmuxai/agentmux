@@ -26,7 +26,8 @@ pub(crate) const SCHEMA: &str = "
         kind       TEXT NOT NULL,
         epoch      INTEGER NOT NULL DEFAULT 0,
         tier       TEXT NOT NULL DEFAULT 'local',
-        created_at INTEGER NOT NULL DEFAULT 0
+        created_at INTEGER NOT NULL DEFAULT 0,
+        served     INTEGER NOT NULL DEFAULT 1
     );
     CREATE TABLE IF NOT EXISTS db_sync_log (
         collection TEXT NOT NULL,
@@ -179,6 +180,7 @@ pub struct Signer<'a> {
 
 pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA)?;
+    super::served::upgrade(conn)?;
     conn.execute_batch(super::floor::SCHEMA)?;
     conn.execute_batch(super::away::SCHEMA)?;
     conn.execute_batch(super::lock::SCHEMA)?;

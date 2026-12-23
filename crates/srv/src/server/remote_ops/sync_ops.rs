@@ -20,6 +20,7 @@ use super::{AppState, RemoteCaller, RemoteRefusal, RemoteResult};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::user_sync::adapter::AdapterSource;
+use crate::backend::user_sync::{log, served};
 use crate::backend::user_sync::kanban::KanbanAdapter;
 use crate::backend::vault::seal;
 use crate::backend::vault::sharing::{self, Offer};
@@ -80,7 +81,8 @@ pub(super) fn vault_gate(state: &AppState) -> VaultGate {
 /// machine does not hold; with the Vault key not read yet it is told "locked", which asks it to come back later and says nothing about
 /// whether it is a member.
 fn closed_to_vaults(ctx: &Ctx, gate: VaultGate, collection: &str) -> Result<(), OpError> {
-    if gate.on && gate.unlocked {
+    // A collection this op cannot see, unheld or unserved, is left to the op, which answers for both alike.
+    if (gate.on && gate.unlocked) || !ctx.chains.contains_key(collection) {
         return Ok(());
     }
     if ops::kind_of(ctx.conn, collection).is_ok_and(|kind| kind == sync_capture::KIND) {
@@ -127,7 +129,13 @@ fn exec<Req, Ans>(
     req: Req,
     run: impl FnOnce(&mut Ctx, &str, Req) -> Result<Ans, OpError>,
 ) -> Result<Ans, RemoteRefusal> {
-    with_ctx(store, wan, proven, |ctx| run(ctx, machine, req).map_err(refusal))?
+    with_ctx(store, wan, proven, |ctx| {
+        // To another machine an unserved collection is not here: it is taken out of what the op can see. Every op decides
+        // by these chains, so none has to remember it.
+        let unserved = served::unserved(ctx.conn).map_err(|e| refusal(OpError::Db(e.to_string())))?;
+        ctx.chains.retain(|collection, _| !unserved.contains(collection));
+        run(ctx, machine, req).map_err(refusal)
+    })?
 }
 
 /// The stores a collection can live in: the shared store, which holds the Kanban's, and the identity store, which holds the
@@ -147,9 +155,9 @@ pub(super) fn has_sync_tables(store: &Store) -> bool {
     conn.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'db_sync_collections')", [], |r| r.get(0)).unwrap_or(false)
 }
 
-/// Whether `store` holds the collection `id`.
+/// Whether `store` holds the collection `id` and serves it.
 fn holds(store: &Store, id: &str) -> bool {
-    has_sync_tables(store) && store.conn().lock().is_ok_and(|conn| conn.query_row("SELECT EXISTS (SELECT 1 FROM db_sync_collections WHERE id = ?1)", [id], |r| r.get(0)).unwrap_or(false))
+    has_sync_tables(store) && store.conn().lock().is_ok_and(|conn| log::init(&conn).is_ok() && served::is(&conn, id).unwrap_or(false))
 }
 
 /// The store that holds `collection`: the one a request names it in. A collection no store holds is answered by the shared

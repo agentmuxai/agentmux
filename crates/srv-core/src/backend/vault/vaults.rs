@@ -238,13 +238,15 @@ pub fn list_for(store: &Store, me: Option<&str>) -> Result<Vec<VaultInfo>, Strin
     let entries = store.vault_list().map_err(|e| e.to_string())?;
     let shared = super::sharing::list_if_any(store)?;
     let asks = if shared.is_empty() { Vec::new() } else { join_asks(store) };
+    // A Vault whose collection is served to no machine is not shown as shared with the person's other machines.
+    let unserved = if shared.is_empty() { Default::default() } else { unserved(store)? };
     let rows = store.vaults().map_err(|e| e.to_string())?;
     // A Vault whose name another machine's Vault of the same name came with ("Work (from maple-laptop)") says which it is.
     let came_from_elsewhere = |name: &str| rows.iter().any(|o| o.name.starts_with(&format!("{name} (from ")) && shared.iter().any(|s| s.vault_id == o.id && s.role == super::sharing::Role::Replica));
     Ok(rows
         .iter()
         .map(|v| {
-            let sharing = shared.iter().find(|s| s.vault_id == v.id).map(|s| {
+            let sharing = shared.iter().find(|s| s.vault_id == v.id && !unserved.contains(&s.collection)).map(|s| {
                 let mut line = sharing_line(store, s, me);
                 line.joins = asks.iter().filter(|(c, _)| *c == s.collection).map(|(_, a)| a.clone()).collect();
                 line
@@ -253,6 +255,11 @@ pub fn list_for(store: &Store, me: Option<&str>) -> Result<Vec<VaultInfo>, Strin
             VaultInfo { entries: entries.iter().filter(|e| e.vault_id == v.id).count() as u32, agents: agents_of(v), id: v.id.clone(), name: v.name.clone(), label, sharing }
         })
         .collect())
+}
+
+fn unserved(store: &Store) -> Result<std::collections::BTreeSet<String>, String> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    crate::backend::user_sync::log::init(&conn).and_then(|()| crate::backend::user_sync::served::unserved(&conn)).map_err(|e| e.to_string())
 }
 
 fn sharing_line(store: &Store, s: &super::sharing::Sharing, me: Option<&str>) -> VaultSharing {

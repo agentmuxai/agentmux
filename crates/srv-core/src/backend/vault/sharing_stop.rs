@@ -13,6 +13,8 @@
 //!   or more agents. A machine back after being away longer than removals are kept for does not know what the others still
 //!   have: nothing of that Vault is taken to be theirs, and neither is an entry still waiting for the person's answer.
 //! - A Vault made here (the origin) stays as it is, with its entries, and is no longer offered.
+//! - A Vault that is also in AgentMux Cloud, of either kind, keeps its collection and its entries: this machine stops
+//!   serving the collection to other machines, and nothing is dropped.
 //!
 //! The sync state is dropped first, before anything of the Vault, so that deleting the copy is never written into the log as a change
 //! made here (a Vault with no membership chain is not looked at by a pass). What the other machines have is judged before that, and
@@ -27,7 +29,9 @@ use super::sharing_remove;
 use super::sync_record::Profiles;
 use crate::backend::storage::store::Store;
 use crate::backend::user_sync::forget::forget_collection;
-use crate::backend::user_sync::{away, declined, floor, log};
+use crate::backend::user_sync::members::{Change, Policy};
+use crate::backend::user_sync::ops::{self, Ctx};
+use crate::backend::user_sync::{away, declined, floor, log, served};
 use crate::backend::user_sync::within::{within, Identity};
 
 /// What stopping did.
@@ -166,6 +170,21 @@ pub(super) fn delete_judged(store: &Store, vault_id: &str, judged: &[(String, Op
     Ok((deleted, kept))
 }
 
+/// Stops serving a collection that stays for AgentMux Cloud: no machine is offered it, answered for it or asked
+/// about it, and one waiting to join it is let go.
+fn unserve(ctx: &mut Ctx, s: &sharing::Sharing) -> Result<(), ShareError> {
+    let conn = ctx.conn;
+    if !served::is(conn, &s.collection).map_err(db)? {
+        return Err(ShareError::NotShared);
+    }
+    let tx = conn.unchecked_transaction().map_err(db)?;
+    served::set(conn, &s.collection, false).map_err(db)?;
+    ops::change(ctx, &s.collection, Change::SetPolicy { policy: Policy::Approve }).map_err(|e| ShareError::Layer(format!("{e:?}")))?;
+    tx.commit().map_err(db)?;
+    ctx.pending.retain(|p| p.collection != s.collection);
+    Ok(())
+}
+
 /// Stops this machine taking part in the shared Vault `vault_id`. Refused by an install that does not hold the computer's sync lock,
 /// for a Vault that is not shared, and for a Vault that arrived while the Vault `key` is not open here: what this machine
 /// holds alone cannot be told then.
@@ -181,6 +200,9 @@ pub fn stop(store: &Store, me: &Identity, key: Option<&Key>, profiles: &dyn Prof
         }
         let conn = ctx.conn;
         let Some(s) = sharing::get(conn, vault_id).map_err(db)? else { return Err(ShareError::NotShared) };
+        if served::is_cloud(conn, &s.collection).map_err(db)? {
+            return unserve(ctx, &s).map(|()| (s, None));
+        }
         // Asked while the log and what each member said it holds are still here.
         let held = match s.role {
             Role::Replica => held_elsewhere(conn, ctx.me.id, vault_id, &s.collection, entries.as_deref().ok_or(ShareError::Locked)?, ctx.now_ms)?,
@@ -190,10 +212,11 @@ pub fn stop(store: &Store, me: &Identity, key: Option<&Key>, profiles: &dyn Prof
         ctx.chains.remove(&s.collection);
         forget_vault_sync(conn, &s.collection).map_err(db)?;
         declined::decline(conn, &s.collection, now_ms).map_err(db)?;
-        Ok((s, held))
+        Ok((s, Some(held)))
     })
     .map_err(ShareError::Layer)??;
     let mut stopped = Stopped { collection: shared.collection, role: shared.role, entries_deleted: None, entries_kept: 0 };
+    let Some(held) = held else { return Ok(stopped) };
     if shared.role == Role::Replica {
         // Every entry still there, the archived ones too: what the others have is deleted, the rest is kept.
         let (deleted, kept) = delete_judged(store, vault_id, &held, key.ok_or(ShareError::Locked)?, profiles)?;

@@ -14,7 +14,7 @@ use crate::backend::user_sync::members::{Change, Policy, Subject};
 use crate::backend::user_sync::record::{Header, Record};
 use crate::backend::user_sync::keys::{self, SqlKeys, StoreKeys};
 use crate::backend::user_sync::lock::{self, Lock, LEASE_MS};
-use crate::backend::user_sync::{chain_store, log};
+use crate::backend::user_sync::{chain_store, log, served};
 use crate::server::tests::test_state;
 
 const C: &str = "board.t";
@@ -460,4 +460,62 @@ fn a_pairing_and_the_account_are_told_apart_and_a_pin_is_neither() {
     assert_eq!(trust_of(&Ok(Path::AccountDirectory)), Trust::Account);
     assert_eq!(trust_of(&Ok(Path::PinnedInstance)), Trust::Unproven);
     assert_eq!(trust_of(&Err("the install is not pinned here".to_string())), Trust::Unproven);
+}
+
+/// What an answer says, so that two can be compared.
+fn said(answer: RemoteResult) -> String {
+    match answer {
+        Ok(value) => format!("ok {value}"),
+        Err(refusal) => format!("{} {}", refusal.code, refusal.message),
+    }
+}
+
+/// Every op that names a collection, asked about `collection` by the member `who`.
+async fn every_op(state: &AppState, who: &Peer, collection: &str) -> Vec<String> {
+    let from = || caller(&who.subject.id);
+    vec![
+        said(hello(state, &from(), json!({ "collections": [collection] })).await),
+        said(pull(state, &from(), json!({ "collection": collection, "vector": {}, "limit": 10 })).await),
+        said(push(state, &from(), json!({ "collection": collection, "records": [] })).await),
+        said(members(state, &from(), json!({ "collection": collection, "have_n": 0, "offered": [] })).await),
+        said(join(state, &from(), json!({ "collection": collection, "subject": who.subject })).await),
+        said(super::keys(state, &from(), json!({ "collection": collection, "have": [] })).await),
+    ]
+}
+
+#[tokio::test]
+async fn every_op_answers_an_unserved_collection_as_one_that_is_not_here() {
+    let state = with_identity();
+    let p = peer();
+    collection_with_peer(&state, "vault", &p);
+    let served_answers = every_op(&state, &p, C).await;
+    let unknown = every_op(&state, &p, "vsync-none").await;
+    for (n, (served, unknown)) in served_answers.iter().zip(&unknown).enumerate() {
+        assert_ne!(served, unknown, "served, op {n} answers its member");
+    }
+    served::set(&state.id_store.conn().lock().unwrap(), C, false).unwrap();
+    assert_eq!(every_op(&state, &p, C).await, unknown);
+    // With Vault sync off too: nothing says the collection is here.
+    set_vault_sync(&state, false);
+    assert_eq!(every_op(&state, &p, C).await, every_op(&state, &p, "vsync-none").await);
+}
+
+#[test]
+fn an_unserved_collection_is_offered_to_no_machine() {
+    let state = with_identity();
+    let inst = me(&state);
+    {
+        let conn = state.id_store.conn().lock().unwrap();
+        log::init(&conn).unwrap();
+        let mine = Subject::machine(&inst.private_key, &crate::backend::jekt_seal::box_public(&inst.private_key).unwrap(), "me").unwrap();
+        let store = SqlKeys(&conn);
+        let keys = StoreKeys { store: &store, wan_public: inst.public_key, wan_seed: inst.private_key };
+        let mut chains = std::collections::BTreeMap::new();
+        ops::found(&conn, &mut chains, &keys, C, "vault", &mine, &inst.private_key, Policy::AutoProven, agentmux_common::time::now_ms()).unwrap();
+    }
+    let wan = state.mstore.wan_identity().unwrap();
+    let offered = || exec(&state.id_store, &wan, "another-of-mine", Trust::Paired, (), |ctx, who, ()| ops::offers(ctx, who)).unwrap();
+    assert_eq!(offered().len(), 1, "served, it is offered to the person's own machine");
+    served::set(&state.id_store.conn().lock().unwrap(), C, false).unwrap();
+    assert!(offered().is_empty());
 }

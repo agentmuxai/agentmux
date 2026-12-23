@@ -62,8 +62,9 @@ fn removed_by_this_machine(store: &Store, wan: &WanIdentityStore) -> Vec<(String
         if !ctx.active {
             return Vec::new();
         }
+        let Ok(unserved) = crate::backend::user_sync::served::unserved(ctx.conn) else { return Vec::new() };
         let mut out = Vec::new();
-        for (collection, chain) in ctx.chains.iter() {
+        for (collection, chain) in ctx.chains.iter().filter(|(collection, _)| !unserved.contains(*collection)) {
             let Ok(state) = chain.state(collection) else { continue };
             if !state.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine) {
                 continue;

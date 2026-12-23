@@ -21,8 +21,9 @@ use serde::{Deserialize, Serialize};
 use super::sync_capture;
 use crate::backend::storage::store::Store;
 use crate::backend::user_sync::declined;
-use crate::backend::user_sync::members::{Entry, Policy, Subject};
+use crate::backend::user_sync::members::{Change, Entry, Policy, Subject};
 use crate::backend::user_sync::ops::{self, Ctx, OpError};
+use crate::backend::user_sync::served;
 
 /// The longest name a Vault has (`vaults::create`).
 const MAX_NAME: usize = 60;
@@ -264,19 +265,55 @@ fn collection_name(conn: &Connection, collection: &str) -> rusqlite::Result<Opti
 
 /// The person turned LAN on for `vault_id`: this machine founds a collection for it, under an id made at random (Personal
 /// has the same id on every machine, and each machine's Personal is its own collection), makes its key and offers it to
-/// their other machines. Returns the collection's id. Entries are written into it by the capture (sync_capture), which the next change
-/// to the Vault, or the first round, starts. Nothing is sent from here.
+/// their other machines. A Vault that has a collection for AgentMux Cloud only is served and offered from now on.
+/// Returns the collection's id. Entries are written into it by the capture (sync_capture), which the next change to the
+/// Vault, or the first round, starts. Nothing is sent from here.
 pub fn turn_on_lan(ctx: &mut Ctx, vault_id: &str, host_label: &str) -> Result<String, ShareError> {
+    let Some(existing) = shareable(ctx, vault_id)? else { return found_collection(ctx, vault_id, host_label, false) };
+    if served::is(ctx.conn, &existing.collection).map_err(db)? {
+        return Err(ShareError::AlreadyShared);
+    }
+    serve(ctx, &existing.collection).map(|()| existing.collection)
+}
+
+/// The person turned AgentMux Cloud on for `vault_id`: a Vault with no collection gets one that no machine is offered or
+/// answered about; one that has a collection is only marked. Returns the collection's id.
+pub fn turn_on_cloud(ctx: &mut Ctx, vault_id: &str, host_label: &str) -> Result<String, ShareError> {
+    let Some(existing) = shareable(ctx, vault_id)? else { return found_collection(ctx, vault_id, host_label, true) };
+    served::set_cloud(ctx.conn, &existing.collection, true).map_err(db)?;
+    Ok(existing.collection)
+}
+
+/// The Vault's sharing, if it has one, after the checks either way of turning it on makes first.
+fn shareable(ctx: &Ctx, vault_id: &str) -> Result<Option<Sharing>, ShareError> {
     if !ctx.active {
         return Err(ShareError::NotActive);
     }
-    let conn = ctx.conn;
-    if vault_name(conn, vault_id).map_err(db)?.is_none() {
+    if vault_name(ctx.conn, vault_id).map_err(db)?.is_none() {
         return Err(ShareError::NoSuchVault);
     }
-    if get(conn, vault_id).map_err(db)?.is_some() {
-        return Err(ShareError::AlreadyShared);
-    }
+    get(ctx.conn, vault_id).map_err(db)
+}
+
+/// Serves a collection that was not: it is offered to the person's other machines from now on.
+fn serve(ctx: &mut Ctx, collection: &str) -> Result<(), ShareError> {
+    let conn = ctx.conn;
+    let tx = conn.unchecked_transaction().map_err(db)?;
+    served::set(conn, collection, true).map_err(db)?;
+    ops::change(ctx, collection, Change::SetPolicy { policy: Policy::AutoProven }).map_err(layer)?;
+    tx.commit().map_err(db)
+}
+
+fn mark_cloud_only(conn: &Connection, collection: &str) -> Result<(), ShareError> {
+    served::set(conn, collection, false).map_err(db)?;
+    served::set_cloud(conn, collection, true).map_err(db)
+}
+
+/// Founds the collection of `vault_id` and records it as the Vault's. One made for the cloud only lets no machine join
+/// by itself, is served to none, and is so from the moment it exists.
+fn found_collection(ctx: &mut Ctx, vault_id: &str, host_label: &str, cloud_only: bool) -> Result<String, ShareError> {
+    let conn = ctx.conn;
+    let policy = if cloud_only { Policy::Approve } else { Policy::AutoProven };
     let collection = format!("{COLLECTION_PREFIX}{}", uuid::Uuid::new_v4().simple());
     sync_capture::init(conn).map_err(db)?;
     let box_key = crate::backend::jekt_seal::box_public(ctx.me.private).ok_or(ShareError::NoKey)?;
@@ -284,9 +321,10 @@ pub fn turn_on_lan(ctx: &mut Ctx, vault_id: &str, host_label: &str) -> Result<St
     // The collection, its first key and the Vault's row are made together or not at all.
     let tx = conn.unchecked_transaction().map_err(db)?;
     let chains: &mut BTreeMap<_, _> = ctx.chains;
-    let done = ops::found(conn, chains, ctx.keys, &collection, sync_capture::KIND, &me, ctx.me.private, Policy::AutoProven, ctx.now_ms)
+    let done = ops::found(conn, chains, ctx.keys, &collection, sync_capture::KIND, &me, ctx.me.private, policy, ctx.now_ms)
         .map_err(layer)
-        .and_then(|()| record(conn, vault_id, &collection, Role::Origin, "", "", ctx.now_ms));
+        .and_then(|()| record(conn, vault_id, &collection, Role::Origin, "", "", ctx.now_ms))
+        .and_then(|()| if cloud_only { mark_cloud_only(conn, &collection) } else { Ok(()) });
     match done {
         Ok(()) => tx.commit().map(|()| collection.clone()).map_err(db),
         Err(e) => {

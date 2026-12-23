@@ -31,7 +31,7 @@ use crate::backend::user_sync::members::Kind;
 use crate::backend::user_sync::rewind::Marks;
 use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
 use crate::backend::user_sync::round::{self, CallError, Ended, PeerCalls, Round, Session};
-use crate::backend::user_sync::{chain_store, log, status};
+use crate::backend::user_sync::{chain_store, log, served, status};
 use crate::backend::vault::seal;
 use crate::backend::vault::sharing::{self, Offer};
 use crate::backend::vault::sync_capture;
@@ -203,8 +203,10 @@ fn plans(store: &Store, wan: &WanIdentityStore) -> Result<Vec<Plan>, String> {
         if !ctx.active {
             return Vec::new();
         }
+        // No round is started for a collection served to no machine; if that cannot be told, for none at all.
+        let Ok(unserved) = served::unserved(ctx.conn) else { return Vec::new() };
         let mut out = Vec::new();
-        for (collection, chain) in ctx.chains.iter() {
+        for (collection, chain) in ctx.chains.iter().filter(|(collection, _)| !unserved.contains(*collection)) {
             let Ok(state) = chain.state(collection) else { continue };
             if !state.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine) {
                 continue;
