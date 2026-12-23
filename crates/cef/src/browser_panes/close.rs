@@ -200,6 +200,10 @@ impl BrowserPaneManager {
             crate::browser_pane::wrapper::destroy_wrapper_hwnd(wrapper_hwnd as *mut std::ffi::c_void);
         }
 
+        // Again here for a pane that no `close()` detached (its window closed, or its page did): the
+        // pane's window is gone or about to be.
+        crate::ui_tasks::clear_pane_swizzle_statics(label);
+
         let out = state.host_dispatch(
             crate::reducer::HostCommand::DrainBrowserPaneByLabel {
                 label: label.to_string(),

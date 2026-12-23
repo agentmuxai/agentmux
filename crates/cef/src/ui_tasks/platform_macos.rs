@@ -362,6 +362,17 @@ mod keywin_objc {
             std::mem::transmute(objc_msgSend as *const c_void);
         f(obj, sel_registerName(sel.as_ptr() as _), arg);
     }
+    /// The app's windows (`-[NSApplication windows]`), without those that are ordered out.
+    pub(super) unsafe fn app_windows() -> Vec<usize> {
+        let count: extern "C" fn(*mut c_void, *const c_void) -> usize =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let at: extern "C" fn(*mut c_void, *const c_void, usize) -> usize =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let windows = get(ns_app(), b"windows\0");
+        if windows.is_null() { return Vec::new(); }
+        let sel_at = sel_registerName(b"objectAtIndex:\0".as_ptr() as _);
+        (0..count(windows, sel_registerName(b"count\0".as_ptr() as _))).map(|i| at(windows, sel_at, i)).collect()
+    }
     pub(super) unsafe fn make_first_responder(win: *mut c_void, view: *mut c_void) -> bool {
         let f: extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> i8 =
             std::mem::transmute(objc_msgSend as *const c_void);
@@ -390,6 +401,14 @@ pub(crate) fn set_app_cursor_while_pane_key(cursor: *mut std::ffi::c_void) {
     unsafe { keywin_objc::send0(cursor, b"set\0") };
 }
 
+/// The ones of `listed` that are among the app's windows now. The maps above hold
+/// plain pointers: one whose window is gone must never be sent a message, which
+/// would crash the app.
+#[cfg(any(target_os = "macos", test))]
+fn still_windows(listed: Vec<usize>, app_windows: &[usize]) -> Vec<usize> {
+    listed.into_iter().filter(|w| app_windows.contains(w)).collect()
+}
+
 /// Only the pane overlay that is currently key may keep its page's
 /// RenderWidgetHostViewCocoa as first responder. Any other overlay is reset
 /// to its own window. Otherwise Chromium's CommandDispatcher, which offers an
@@ -397,14 +416,13 @@ pub(crate) fn set_app_cursor_while_pane_key(cursor: *mut std::ffi::c_void) {
 /// performKeyEquivalent:, hands it to that background page. The page reports
 /// it unhandled, it is re-sent again, and it loops forever (seen live: a key
 /// typed into the app after Cmd+L spun between the main window and another
-/// pane). UI thread only.
+/// pane). Runs for every key, so an overlay that is hidden now, and so not
+/// among the app's windows, has its turn once it is shown. UI thread only.
 #[cfg(target_os = "macos")]
 pub(crate) fn release_inactive_pane_responders() {
-    let overlays: Vec<usize> = PANE_OVERLAY_WIN_TO_BLOCK
-        .lock()
-        .map(|m| m.keys().copied().collect())
-        .unwrap_or_default();
+    let overlays: Vec<usize> = held(&PANE_OVERLAY_WIN_TO_BLOCK).keys().copied().collect();
     if overlays.is_empty() { return; }
+    let overlays = still_windows(overlays, &unsafe { keywin_objc::app_windows() });
     unsafe {
         extern "C" {
             fn object_getClass(obj: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
@@ -501,13 +519,13 @@ pub(crate) fn ns_window_of_view(view: *mut std::ffi::c_void) -> *mut std::ffi::c
     unsafe { keywin_objc::get(view, b"window\0") }
 }
 
-/// The overlay window of pane `block_id`, if registered.
+/// The overlay window of pane `block_id`, if registered and one of the app's
+/// windows now (`still_windows`), so it is safe to send it a message.
 #[cfg(target_os = "macos")]
 fn pane_overlay_window(block_id: &str) -> Option<*mut std::ffi::c_void> {
-    PANE_OVERLAY_WIN_TO_BLOCK
-        .lock()
-        .ok()
-        .and_then(|m| m.iter().find(|(_, (_, b, _))| b == block_id).map(|(w, _)| *w as *mut std::ffi::c_void))
+    let listed: Vec<usize> = held(&PANE_OVERLAY_WIN_TO_BLOCK).iter().filter(|(_, (_, b, _))| b == block_id).map(|(w, _)| *w).collect();
+    if listed.is_empty() { return None; }
+    still_windows(listed, &unsafe { keywin_objc::app_windows() }).first().map(|w| *w as *mut std::ffi::c_void)
 }
 
 /// Whether pane `block_id`'s overlay window is registered and on screen, so it
@@ -526,7 +544,7 @@ pub(crate) fn pane_overlay_on_screen(block_id: &str) -> bool {
 #[cfg(target_os = "macos")]
 pub(crate) fn give_pane_overlay_key(block_id: &str) -> bool {
     let Some(w) = pane_overlay_window(block_id) else {
-        tracing::info!(block_id, "[pane-key] overlay not registered yet");
+        tracing::info!(block_id, "[pane-key] overlay not registered, or not shown yet");
         return false;
     };
     unsafe {
@@ -779,21 +797,21 @@ fn press_route(ev_type: usize, page_under: bool, via_appkit: bool) -> (bool, boo
 /// that share a window each hold an independent entry.  The PANE_WIN_TO_HOST
 /// entry for the window is removed only when no pane labels remain mapped to
 /// that window pointer; PANE_LOCAL_W is cleared only when the host map empties.
+///
+/// It waits for each lock: an entry left behind is a pointer to a freed window.
+/// No holder of these locks calls out while it holds one, so the wait is short.
 #[cfg(target_os = "macos")]
 pub(crate) fn clear_pane_swizzle_statics(pane_label: &str) {
     use std::sync::atomic::Ordering::Relaxed;
-    let win_ptr = PANE_LABEL_TO_WIN.try_lock().ok()
-        .and_then(|mut m| m.remove(pane_label));
+    let win_ptr = held(&PANE_LABEL_TO_WIN).remove(pane_label);
     if let Some(ptr) = win_ptr {
         // Only evict the host entry if no other pane on the same window remains.
-        let still_live = PANE_LABEL_TO_WIN.try_lock()
-            .map_or(true, |m| m.values().any(|&w| w == ptr));
+        let still_live = held(&PANE_LABEL_TO_WIN).values().any(|&w| w == ptr);
         if !still_live {
-            if let Ok(mut m) = PANE_WIN_TO_HOST.try_lock() {
-                m.remove(&ptr);
-                if m.is_empty() {
-                    PANE_LOCAL_W.store(0, Relaxed);
-                }
+            // Bound first, so the host is let go after the lock is.
+            let _host = held(&PANE_WIN_TO_HOST).remove(&ptr);
+            if held(&PANE_WIN_TO_HOST).is_empty() {
+                PANE_LOCAL_W.store(0, Relaxed);
             }
             // Evict RWHVC cache if it was for this window.
             if RWHVC_CACHE_WIN.load(Relaxed) == ptr {
@@ -805,8 +823,31 @@ pub(crate) fn clear_pane_swizzle_statics(pane_label: &str) {
     // PANE_OVERLAY_WIN_TO_BLOCK is keyed by the pane's OWN overlay window
     // pointer (unrelated to win_ptr/PANE_WIN_TO_HOST above, which key by the
     // main window) — always independently evict this pane's entry by label.
-    if let Ok(mut m) = PANE_OVERLAY_WIN_TO_BLOCK.try_lock() {
-        m.retain(|_, (label, _, _)| label != pane_label);
+    held(&PANE_OVERLAY_WIN_TO_BLOCK).retain(|_, (label, _, _)| label != pane_label);
+}
+/// The lock on one of the pane maps, also after a panic elsewhere poisoned it.
+#[cfg(target_os = "macos")]
+fn held<T>(map: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    map.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+/// `clear_pane_swizzle_statics` for every pane of the app window `window_label`,
+/// when that window is destroyed. Its panes' overlay windows go with it, and
+/// closing a window doesn't detach its panes one by one, so nothing else would
+/// forget them. UI thread only.
+#[cfg(target_os = "macos")]
+pub(crate) fn clear_window_pane_swizzle_statics(state: &crate::state::AppState, window_label: &str) {
+    let panes: Vec<String> = state
+        .browser_pane_overlays
+        .lock()
+        .iter()
+        .filter(|(_, (window, _))| window == window_label)
+        .map(|(pane, _)| pane.clone())
+        .collect();
+    for pane in &panes {
+        clear_pane_swizzle_statics(pane);
+    }
+    if !panes.is_empty() {
+        tracing::info!(window_label, panes = panes.len(), "[browser-pane] window destroyed: its panes' windows forgotten");
     }
 }
 #[cfg(not(target_os = "macos"))]
@@ -1005,10 +1046,10 @@ pub(crate) extern "C" fn swizzled_nsapp_send_event(
                         // Restore main browser focus so Blink doesn't drop the
                         // event (CEF calls set_focus(0) on the main browser
                         // whenever the overlay gains focus).
-                        if let Ok(mut m) = crate::ui_tasks::PANE_WIN_TO_HOST.try_lock() {
-                            if let Some(h) = m.get_mut(&win_usize) {
-                                h.set_focus(1);
-                            }
+                        // Not under the lock: set_focus can call back into this file.
+                        let host = held(&PANE_WIN_TO_HOST).get(&win_usize).cloned();
+                        if let Some(h) = host {
+                            h.set_focus(1);
                         }
                         let method_name: &[u8] = match ev_type {
                             1  => b"mouseDown:\0",
@@ -1177,5 +1218,47 @@ mod tests {
         assert_eq!(press_route(3, true, true), (false, false), "a new press replaces a stale flag");
         assert_eq!(press_route(6, true, false), (false, false), "drag of a press the page took");
         assert_eq!(press_route(2, true, false), (false, false));
+    }
+
+    #[test]
+    fn a_listed_window_that_is_gone_is_never_messaged() {
+        assert_eq!(super::still_windows(vec![0x10, 0x20, 0x30], &[0x30, 0x40, 0x10]), vec![0x10, 0x30]);
+        assert!(super::still_windows(vec![0x10], &[]).is_empty());
+    }
+
+    /// The pane maps, with two panes in window 0xa0 and one in 0xb0. One test, since the maps are the app's own.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_closed_pane_leaves_no_pointer_behind_even_when_a_map_is_busy() {
+        use super::{clear_pane_swizzle_statics, held, MAIN_RWHVC_PTR, PANE_LABEL_TO_WIN, PANE_OVERLAY_WIN_TO_BLOCK, RWHVC_CACHE_WIN};
+        use std::sync::atomic::Ordering::Relaxed;
+        for (pane, win, overlay) in [("t-a1", 0xa0, 0xa1), ("t-a2", 0xa0, 0xa2), ("t-b1", 0xb0, 0xb1)] {
+            held(&PANE_LABEL_TO_WIN).insert(pane.into(), win);
+            held(&PANE_OVERLAY_WIN_TO_BLOCK).insert(overlay, (pane.into(), format!("block-{pane}"), std::sync::Weak::new()));
+        }
+        RWHVC_CACHE_WIN.store(0xa0, Relaxed);
+        MAIN_RWHVC_PTR.store(0xaa, Relaxed);
+        let overlays = || {
+            let mut listed: Vec<usize> = held(&PANE_OVERLAY_WIN_TO_BLOCK).keys().copied().collect();
+            listed.sort_unstable();
+            listed
+        };
+
+        clear_pane_swizzle_statics("t-a1");
+        assert_eq!(overlays(), vec![0xa2, 0xb1]);
+        assert_eq!(MAIN_RWHVC_PTR.load(Relaxed), 0xaa, "the window still has a pane");
+
+        // Another thread has the map: the removal waits for it instead of being skipped.
+        let busy = held(&PANE_OVERLAY_WIN_TO_BLOCK);
+        let closing = std::thread::spawn(|| clear_pane_swizzle_statics("t-a2"));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        drop(busy);
+        closing.join().unwrap();
+        assert_eq!(overlays(), vec![0xb1]);
+        assert_eq!((RWHVC_CACHE_WIN.load(Relaxed), MAIN_RWHVC_PTR.load(Relaxed)), (0, 0), "the window's page view goes with its last pane");
+
+        clear_pane_swizzle_statics("t-b1");
+        clear_pane_swizzle_statics("t-b1");
+        assert!(overlays().is_empty() && held(&PANE_LABEL_TO_WIN).is_empty());
     }
 }

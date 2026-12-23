@@ -344,6 +344,8 @@ wrap_window_delegate! {
                 crate::commands::window::close_ask::forget(label);
                 #[cfg(target_os = "linux")]
                 crate::browser_panes::bounds::forget_window(label);
+                #[cfg(target_os = "macos")]
+                crate::ui_tasks::clear_window_pane_swizzle_statics(state, label);
                 tracing::info!(
                     window_label = %label,
                     "[browser-pane] unregistered Window on destroy"
