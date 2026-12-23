@@ -132,7 +132,7 @@ fn same_folder(a: &str, b: &str) -> bool {
     !a.is_empty() && norm(a) == norm(b)
 }
 
-/// The session logs under `dsh_home` that were written on or after the UTC day of `now_ms`.
+/// The session logs under `dsh_home` that were written on or after the UTC day of `now_ms`, the newest first.
 fn logs_touched_today(dsh_home: &Path, now_ms: i64) -> Vec<(PathBuf, SystemTime, u64)> {
     let day_start = std::time::UNIX_EPOCH + std::time::Duration::from_millis((now_ms.div_euclid(DAY_MS) * DAY_MS).max(0) as u64);
     let mut found = Vec::new();
@@ -151,6 +151,7 @@ fn logs_touched_today(dsh_home: &Path, now_ms: i64) -> Vec<(PathBuf, SystemTime,
             }
         }
     }
+    found.sort_by(|a, b| b.1.cmp(&a.1));
     found
 }
 
@@ -158,14 +159,26 @@ fn logs_touched_today(dsh_home: &Path, now_ms: i64) -> Vec<(PathBuf, SystemTime,
 /// unpack to any size.
 const MAX_LOG: u64 = 256 << 20;
 
-fn decode(path: &Path) -> std::io::Result<Vec<u8>> {
+/// The most one read of the logs unpacks in all: there can be many, each up to [`MAX_LOG`], once a minute. The newest are
+/// read first; one the total cuts short is read the next time, the newer ones being kept by then.
+const MAX_READ: u64 = 512 << 20;
+
+/// A log's bytes, unpacking no more than [`MAX_LOG`] nor than is `left` of the read's total. `None` when the total cuts it
+/// short: it is then not taken as read.
+fn decode(path: &Path, left: &mut u64) -> std::io::Result<Option<Vec<u8>>> {
+    let limit = MAX_LOG.min(*left);
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut std::io::Read::take(zstd::Decoder::new(std::fs::File::open(path)?)?, MAX_LOG), &mut bytes)?;
-    if bytes.len() as u64 == MAX_LOG {
+    let read = std::io::Read::read_to_end(&mut std::io::Read::take(zstd::Decoder::new(std::fs::File::open(path)?)?, limit), &mut bytes);
+    *left -= bytes.len() as u64;
+    read?;
+    if bytes.len() as u64 == limit {
         // What is cut off is the newest calls.
         tracing::warn!(path = %path.display(), "a session log is larger than is read, so its newest calls are not counted");
+        if limit < MAX_LOG {
+            return Ok(None);
+        }
     }
-    Ok(bytes)
+    Ok(Some(bytes))
 }
 
 /// What one log read: its folder, its day and its calls, kept until the file changes.
@@ -178,14 +191,14 @@ fn seen() -> &'static Mutex<HashMap<PathBuf, Seen>> {
 
 /// One log's folder, day and calls, read again only when the file has changed. A log that cannot be read now (it is
 /// being written) keeps what was read of it before.
-fn read_one(path: &Path, modified: SystemTime, len: u64, now_ms: i64) -> Option<(Option<String>, Spend, Arc<Vec<Call>>)> {
+fn read_one(path: &Path, modified: SystemTime, len: u64, now_ms: i64, left: &mut u64) -> Option<(Option<String>, Spend, Arc<Vec<Call>>)> {
     let day = now_ms.div_euclid(DAY_MS);
     if let Some((m, l, d, cwd, spend, calls)) = seen().lock().unwrap().get(path) {
         if *m == modified && *l == len && *d == day {
             return Some((cwd.clone(), spend.clone(), calls.clone()));
         }
     }
-    let read = decode(path).ok().map(|bytes| parse_log(&String::from_utf8_lossy(&bytes)));
+    let read = decode(path, left).ok().flatten().map(|bytes| parse_log(&String::from_utf8_lossy(&bytes)));
     // A log that cannot be decoded now (it is being written) keeps what was read of it, but only for the same day: a day
     // read yesterday is not today's.
     let Some(log) = read else { return seen().lock().unwrap().get(path).filter(|s| s.2 == day).map(|s| (s.3.clone(), s.4.clone(), s.5.clone())) };
@@ -198,9 +211,14 @@ fn read_one(path: &Path, modified: SystemTime, len: u64, now_ms: i64) -> Option<
 /// What the agent whose working folder is `cwd` has used today: every call of every session log under `dsh_home` that ran
 /// in that folder.
 pub fn today(dsh_home: &Path, cwd: &str, now_ms: i64) -> Spend {
+    today_within(dsh_home, cwd, now_ms, MAX_READ)
+}
+
+/// [`today`], unpacking no more than `left` bytes of logs.
+fn today_within(dsh_home: &Path, cwd: &str, now_ms: i64, mut left: u64) -> Spend {
     let mut sum = Spend::default();
     for (path, modified, len) in logs_touched_today(dsh_home, now_ms) {
-        let Some((log_cwd, spend, _)) = read_one(&path, modified, len, now_ms) else { continue };
+        let Some((log_cwd, spend, _)) = read_one(&path, modified, len, now_ms, &mut left) else { continue };
         if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) {
             continue;
         }
@@ -242,8 +260,9 @@ fn handed_out() -> &'static Mutex<HashMap<PathBuf, usize>> {
 pub fn found_today(dsh_home: &Path, cwd: &str, now_ms: i64) -> Vec<FoundCall> {
     let day = now_ms.div_euclid(DAY_MS);
     let mut found = Vec::new();
+    let mut left = MAX_READ;
     for (path, modified, len) in logs_touched_today(dsh_home, now_ms) {
-        let Some((log_cwd, _, calls)) = read_one(&path, modified, len, now_ms) else { continue };
+        let Some((log_cwd, _, calls)) = read_one(&path, modified, len, now_ms, &mut left) else { continue };
         if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) {
             continue;
         }

@@ -101,6 +101,26 @@ fn reading_a_log_again_counts_nothing_twice() {
 }
 
 #[test]
+fn one_read_unpacks_no_more_than_its_total_newest_logs_first() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    let rows = |input| [session_row("/w/mine"), call_row(now, "deepseek-v4-flash", input, 10, 0)];
+    // Written oldest first, so the newest is not the one a folder listing is likely to give first.
+    for (id, input, age_secs) in [("old", 100, 30), ("middle", 10, 20), ("new", 1, 10)] {
+        write_log(home.path(), "--a--", id, &rows(input));
+        let file = home.path().join("sessions").join("--a--").join(id).join("session.v4.jsonl.zstd");
+        let at = SystemTime::now() - std::time::Duration::from_secs(age_secs);
+        std::fs::File::options().write(true).open(file).unwrap().set_modified(at).unwrap();
+    }
+    // Room for two logs and part of a third.
+    let one = rows(100).join("\n").len() as u64;
+    let first = today_within(home.path(), "/w/mine", now, one * 2 + one / 2);
+    assert_eq!((first.requests, first.tokens.input), (2, 11), "the two newest; the one cut short is not half counted");
+    let next = today_within(home.path(), "/w/mine", now, one * 2 + one / 2);
+    assert_eq!((next.requests, next.tokens.input), (3, 111), "the two read are kept, so the total goes to the third");
+}
+
+#[test]
 fn a_folder_with_no_sessions_or_an_unreadable_log_is_a_day_of_nothing() {
     let home = tempfile::tempdir().unwrap();
     assert_eq!(today(home.path(), "/w/mine", 1_000).requests, 0, "no sessions folder at all");
