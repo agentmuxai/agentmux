@@ -24,6 +24,7 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
+use crate::backend::vault::setting_key::AGENTMUX;
 use crate::backend::vault::signins::{self, Space};
 use crate::backend::vault::signups;
 
@@ -204,7 +205,7 @@ fn sent_on_sign_up(state: &AppState, space: &Space, username: &str, password: &s
 /// The site took a sign-in with a password a sign-up sent: the entry `held` names is confirmed. Nothing is shown.
 fn confirm_sign_up(state: &AppState, held: &Held) -> bool {
     let Some(made) = &held.made else { return false };
-    signups::confirm(&state.identity_store, made, &held.username, &held.password).unwrap_or_else(|e| {
+    signups::confirm_by(&state.identity_store, made, &held.username, &held.password, AGENTMUX).unwrap_or_else(|e| {
         tracing::warn!(error = %e, "[signin-offer] couldn't confirm the sign-up's sign-in");
         false
     })
