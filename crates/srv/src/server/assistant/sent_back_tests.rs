@@ -5,24 +5,16 @@
 
 use serde_json::{json, Value};
 
-use super::entry::Entry;
+use super::entry::{parse_list, Entry};
 use super::gate::{ensure_board, find, run};
 use crate::server::tests::test_state;
 use crate::server::work_tasks::record;
 use crate::server::AppState;
 
+/// A connection as the service lists it, parsed, so a field it gains later needs nothing here.
 fn entry() -> Entry {
-    Entry {
-        id: "conn_AbCdEf123456".into(),
-        name: "Claude".into(),
-        vendor: "claude".into(),
-        scopes: vec!["tasks".into(), "tasks:write".into()],
-        status: "active".into(),
-        created_at: 0,
-        last_used_at: None,
-        paused_for: None,
-        paused_until: None,
-    }
+    let body = r#"{"connections":[{"id":"conn_AbCdEf123456","name":"Claude","vendor":"claude","scopes":["tasks","tasks:write"],"status":"active","created_at":0,"last_used_at":null}]}"#;
+    parse_list(body).pop().expect("one connection")
 }
 
 /// A task on the connection's board: its number and its work id.
