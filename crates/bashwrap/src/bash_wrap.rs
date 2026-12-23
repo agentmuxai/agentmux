@@ -966,7 +966,7 @@ pub(crate) async fn run_via_pty(
     };
 
     // `buffered` (read by the caller for the model blob) is populated
-    // only by the publisher loop, so drain it BEFORE appending the
+    // by `buffer_lines`, ahead of the publisher, so drain it BEFORE appending the
     // idle-kill diagnostic (reagent P2, PR #2156) — otherwise genuine
     // pre-kill output still queued in the channel could flush into
     // `buffered` after the diagnostic note, interleaving it ahead of
@@ -979,6 +979,7 @@ pub(crate) async fn run_via_pty(
         .is_err()
     {
         tracing::warn!(target: "bashwrap", tool_id = %args.tool_id, "publisher drain timed out — proceeding without it");
+        buffered.lock().await.extend_from_slice(NOT_ALL_SHOWN);
     }
 
     if idle_killed {
@@ -1146,6 +1147,7 @@ pub(crate) async fn run_via_pipes(
         .is_err()
     {
         tracing::warn!(target: "bashwrap", tool_id = %args.tool_id, "publisher drain timed out — proceeding without it");
+        buffered.lock().await.extend_from_slice(NOT_ALL_SHOWN);
     }
 
     if idle_killed {
@@ -1742,7 +1744,35 @@ fn collapse_cr(pending: &mut Vec<u8>) {
     *pending = out;
 }
 
-/// Shared publisher loop — drains the LineEvent channel, aggregates
+/// Said when the command ended before all of its lines reached the pane.
+const NOT_ALL_SHOWN: &[u8] = b"\n[bashwrap] not all of this output could be shown in the pane\n";
+
+/// Appends every line to the model's text as it is read, then hands it on to be published.
+async fn buffer_lines(
+    mut rx: mpsc::Receiver<LineEvent>,
+    buffered: Arc<Mutex<Vec<u8>>>,
+    forward: mpsc::UnboundedSender<LineEvent>,
+) {
+    while let Some(event) = rx.recv().await {
+        {
+            let mut buf = buffered.lock().await;
+            if event.kind == ToolChunkKind::Stderr {
+                buf.extend_from_slice(b"[stderr] ");
+            }
+            // Strip a single leading `\r` carried by a collapsed leading-\r spinner frame (e.g. a final "\r✔ done\n"),
+            // matching the MPS live path's `strip_prefix('\r')`, so the model-visible blob and the live log agree
+            // byte-for-byte. The trailing `\n` is preserved here — it separates lines in the blob.
+            let body: &[u8] = match event.bytes.first() {
+                Some(&b'\r') => &event.bytes[1..],
+                _ => &event.bytes,
+            };
+            buf.extend_from_slice(body);
+        }
+        let _ = forward.send(event);
+    }
+}
+
+/// Shared publisher loop — drains the LineEvent channel, has `buffer_lines` aggregate it
 /// into the model-visible buffer, and publishes each line via MPS.
 ///
 /// **Leading-`\r` spinner handling:** throttled spinner frames (npm, cargo,
@@ -1763,10 +1793,14 @@ fn spawn_publisher_loop(
     args: &Args,
     mps: Option<WpsClient>,
     buffered: Arc<Mutex<Vec<u8>>>,
-    mut rx: mpsc::Receiver<LineEvent>,
+    rx: mpsc::Receiver<LineEvent>,
 ) -> tokio::task::JoinHandle<()> {
     let tool_id = args.tool_id.clone();
     let block_id = args.block_id.clone();
+    // The model's text is kept apart from the publishing: a server that is slow or doesn't answer must not leave the
+    // end of the output out of what the agent reads.
+    let (forward, mut to_publish) = mpsc::unbounded_channel();
+    tokio::spawn(buffer_lines(rx, buffered, forward));
     tokio::spawn(async move {
         let mut chunks_published = 0u64;
         let mut chunks_failed = 0u64;
@@ -1775,23 +1809,7 @@ fn spawn_publisher_loop(
         // Flushed on the next non-\r line or at EOF.
         let mut pending_cr_line: Option<(String, ToolChunkKind)> = None;
 
-        while let Some(event) = rx.recv().await {
-            {
-                let mut buf = buffered.lock().await;
-                if event.kind == ToolChunkKind::Stderr {
-                    buf.extend_from_slice(b"[stderr] ");
-                }
-                // Strip a single leading `\r` carried by a collapsed leading-\r
-                // spinner frame (e.g. a final "\r✔ done\n"), matching the MPS
-                // live path's `strip_prefix('\r')` below, so the model-visible
-                // blob and the live log agree byte-for-byte. The trailing `\n`
-                // is preserved here — it separates lines in the blob.
-                let body: &[u8] = match event.bytes.first() {
-                    Some(&b'\r') => &event.bytes[1..],
-                    _ => &event.bytes,
-                };
-                buf.extend_from_slice(body);
-            }
+        while let Some(event) = to_publish.recv().await {
             if let Some(client) = mps.as_ref() {
                 let mut line_bytes: &[u8] = &event.bytes;
                 if line_bytes.last() == Some(&b'\n') {
@@ -3169,5 +3187,22 @@ mod tests {
             "the static label + its delayed \\r-overwrite must collapse to ONE occurrence across \
              {MAX_ATTEMPTS} attempts — last outcome: {last_outcome}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_publisher_that_never_takes_a_line_leaves_none_out_of_the_models_text() {
+        let (tx, rx) = tokio::sync::mpsc::channel::<LineEvent>(4);
+        let (forward, _never_read) = tokio::sync::mpsc::unbounded_channel();
+        let buffered = Arc::new(tokio::sync::Mutex::new(Vec::<u8>::new()));
+        let stage = tokio::spawn(buffer_lines(rx, buffered.clone(), forward));
+        for n in 1..=200 {
+            tx.send(LineEvent { kind: ToolChunkKind::Stdout, bytes: format!("line {n}\n").into_bytes() })
+                .await
+                .unwrap();
+        }
+        drop(tx);
+        stage.await.unwrap();
+
+        assert!(String::from_utf8_lossy(&buffered.lock().await).ends_with("line 200\n"));
     }
 }
