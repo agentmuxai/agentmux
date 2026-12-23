@@ -190,3 +190,32 @@ async fn a_message_the_person_typed_behind_a_host_turn_can_be_taken_back_and_nev
     assert_eq!(log_lines(&dir), vec!["heard=first", "heard=a jekt"].into_iter().map(String::from).collect::<Vec<_>>());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A stub CLI that answers as the session `sid` with a `result` whose running total is `total`, when it has one.
+fn costing(dir: &std::path::Path, sid: &str, total: Option<f64>) -> std::path::PathBuf {
+    let script = dir.join("cost.sh");
+    let total = total.map(|t| format!(r#","total_cost_usd":{t}"#)).unwrap_or_default();
+    std::fs::write(
+        &script,
+        format!(
+            "read line\necho '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"{sid}\"}}'\n\
+             echo '{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"session_id\":\"{sid}\",\"num_turns\":1{total}}}'\n"
+        ),
+    )
+    .unwrap();
+    script
+}
+
+#[tokio::test]
+async fn each_host_turn_costs_the_rise_of_its_sessions_total() {
+    let dir = scratch("cost");
+    let ctrl = controller("turn-cost");
+    let mut costs = Vec::new();
+    for total in [Some(0.25), Some(0.75), None, Some(1.5)] {
+        ctrl.spawn_turn(config(&costing(&dir, "sid-one", total), "go")).unwrap();
+        wait_done(&ctrl).await;
+        costs.push(ctrl.health_monitor.ledger().expect("a turn was recorded").cost_usd);
+    }
+    assert_eq!(costs, [0.25, 0.5, 0.0, 0.75]);
+    let _ = std::fs::remove_dir_all(dir);
+}

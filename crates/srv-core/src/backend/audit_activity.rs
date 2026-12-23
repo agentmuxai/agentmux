@@ -82,7 +82,7 @@ fn rows_of(block_id: &str, zone: &str, records: &[u8], at: Option<u64>, now: u64
         let Ok(text) = std::str::from_utf8(raw) else { continue };
         for parsed in line::parse(text.trim_end()) {
             let reported = parsed.session_usd.filter(|total| *total > 0.0);
-            let usd = reported.and_then(|total| turn_cost::of_turn(block_id, total));
+            let usd = reported.and_then(|total| turn_cost::of_turn(block_id, total, parsed.session.as_deref()));
             let usd_missing = (reported.is_some() && usd.is_none()).then(|| usd_missing::AFTER_RESUME.to_string());
             rows.push(ActivityRow {
                 ts: now,

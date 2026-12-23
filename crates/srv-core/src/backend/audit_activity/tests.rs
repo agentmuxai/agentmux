@@ -145,6 +145,20 @@ fn the_first_turn_after_a_resume_says_why_it_has_no_dollars_and_so_does_one_of_a
 }
 
 #[test]
+fn a_turn_by_turn_process_is_measured_from_the_total_of_the_session_it_resumes() {
+    let turn = |resumed: Option<&str>, total: f64, session: &str| {
+        turn_cost::turn_started("cost-per-turn", resumed);
+        let line = json!({"type": "result", "subtype": "success", "session_id": session, "total_cost_usd": total, "usage": {"input_tokens": 1, "output_tokens": 1}});
+        let rows = rows_of("cost-per-turn", "agent:uid-1:current", format!("{line}\n").as_bytes(), None, 1);
+        rows.into_iter().next().and_then(|r| r.cost).expect("a turn row").usd
+    };
+    assert_eq!(turn(None, 0.25, "a"), Some(0.25));
+    assert_eq!(turn(Some("a"), 0.75, "a"), Some(0.5));
+    assert_eq!(turn(Some("a"), 1.5, "a"), Some(0.75));
+    assert_eq!(turn(Some("b"), 9.0, "b"), None, "another session");
+}
+
+#[test]
 fn other_lines_give_nothing() {
     for line in [
         json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": "tool_use output"}]}}).to_string(),

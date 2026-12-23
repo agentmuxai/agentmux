@@ -23,10 +23,12 @@ pub struct Parsed {
     pub cost: Option<AuditCost>,
     /// The session's total so far, which a turn's end carries.
     pub session_usd: Option<f64>,
+    /// The session that total is of.
+    pub session: Option<String>,
 }
 
 fn row(kind: &'static str, summary: String) -> Parsed {
-    Parsed { kind, summary, tool: None, outcome: None, ms: None, cost: None, session_usd: None }
+    Parsed { kind, summary, tool: None, outcome: None, ms: None, cost: None, session_usd: None, session: None }
 }
 
 /// The rows in `line`, none for most lines. A cheap test first: nearly every line is a message or a tool result.
@@ -78,5 +80,6 @@ fn turn_end(line: &Value) -> Parsed {
         basis: "measured".to_string(),
     });
     let session_usd = line.get("total_cost_usd").and_then(Value::as_f64);
-    Parsed { outcome: Some(outcome.to_string()), ms, cost, session_usd, ..row("turn", format!("turn ended ({outcome}){secs}")) }
+    let session = line.get("session_id").and_then(Value::as_str).map(str::to_string);
+    Parsed { outcome: Some(outcome.to_string()), ms, cost, session_usd, session, ..row("turn", format!("turn ended ({outcome}){secs}")) }
 }
