@@ -128,3 +128,24 @@ async fn a_broadcast_to_an_agent_of_another_machine_goes_straight_to_the_peer() 
     assert_eq!(sent, Ok(()));
     went_straight_to(&peer, &proxy, "POST /agentmux/reactive/inject ");
 }
+
+/// A peer holds a message back for its order wait when a number before it never comes (a cancelled message): its answer is still
+/// waited for, or the message is reported as failed just as the peer delivers it.
+#[tokio::test]
+async fn an_envelope_held_for_its_turn_is_not_reported_as_failed() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        let Ok((mut sock, _)) = listener.accept().await else { return };
+        let mut buf = vec![0u8; 16 * 1024];
+        let _ = sock.read(&mut buf).await;
+        tokio::time::sleep(std::time::Duration::from_secs(crate::backend::jekt_v2::DEFAULT_WAIT_SECS as u64 + 1)).await;
+        let _ = sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 16\r\nconnection: close\r\n\r\n{\"success\":true}").await;
+    });
+    let state = test_state();
+    let message = format!("{}envelope", crate::backend::jekt_v2::PREFIX);
+    let req = InjectionRequest { target_agent: "korp".into(), message, ..Default::default() };
+    let at = ForwardPeer { url: &url, auth_key: "k", kind: "lan-peer", channel: None, trust: EchoTrust::of(&req) };
+    let outcome = forward_inject_to_peer(&state, &req, &req, at).await;
+    assert!(matches!(outcome, ForwardOutcome::Delivered(_)), "the peer delivered it after its wait");
+}

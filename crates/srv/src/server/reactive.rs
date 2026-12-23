@@ -19,6 +19,11 @@ use super::AppState;
 /// agent from forwarding it back and forth forever (#2350).
 const MAX_FORWARD_HOPS: u8 = 3;
 
+/// How long another machine gets to answer a Jekt v2 message: its order wait, then the usual limit. A message behind a number that
+/// never comes (one its sender cancelled) is answered only when that wait ends, and a shorter limit reports it failed just as it
+/// is delivered.
+const LAN_ENVELOPE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(crate::backend::jekt_v2::DEFAULT_WAIT_SECS as u64 + 10);
+
 pub(super) use super::jekt_echo::{echo_jekt_to_sender, EchoTrust};
 use super::jekt_echo::{echo_jekt_to_sender_with_files, echo_trust_from_peer_body};
 use super::forward::{ForwardOutcome, ForwardPeer};
@@ -68,6 +73,7 @@ pub(super) async fn forward_inject_to_peer(
     }
     // A Jekt v2 message that leaves for a LAN peer: the install it goes to is noted, so only that install's receipt settles it.
     if crate::backend::lan::envelope_send::is_lan_forward_kind(peer.kind) && forwarded_req.message.starts_with(crate::backend::jekt_v2::PREFIX) {
+        fwd = fwd.timeout(LAN_ENVELOPE_TIMEOUT);
         if let Some(msg) = forwarded_req.request_id.as_deref() {
             crate::backend::jekt_receipts::note_lan_copy(msg, crate::backend::lan::envelope_send::peer_install_id(peer.url).as_deref());
         }
