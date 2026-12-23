@@ -77,6 +77,7 @@ pub struct AgentModelPanelRoute {
     /// The Vault label of the key, for the "add it in the Vault" row.
     pub key_label: String,
     pub models: Vec<AgentModelPanelModel>,
+    pub local: bool,
 }
 
 /// A route and model the agent is on or was on. An empty `route` is the harness's own sign-in.
@@ -243,7 +244,7 @@ fn panel_model(route: &Route, model: &Model, current: Option<&Choice>, key_prese
         tools: model.tools,
         thinking: model.thinking,
         images: model.images,
-        free: model.is_free(),
+        free: model.is_free() && !crate::backend::model_gateway::local_server::is_local(route.id),
         default: model.id == route.default_model,
         current: is_current,
         unavailable,
@@ -294,7 +295,7 @@ fn panel(state: &AppState, req: &AgentModelPanelReq) -> Result<AgentModelPanel, 
     let reaches = routes_reach_pane(state, &req.blockid, &harness);
     let routes = catalog::all_routes()
         .into_iter()
-        .filter(|r| reaches && r.serves(&harness))
+        .filter(|r| reaches && r.serves(&harness) && !r.models.is_empty())
         .map(|route| {
             let key_present = route_key::present(&state.identity_store, route.key_label);
             AgentModelPanelRoute {
@@ -306,6 +307,7 @@ fn panel(state: &AppState, req: &AgentModelPanelReq) -> Result<AgentModelPanel, 
                     .models_for(&harness)
                     .map(|m| AgentModelPanelModel { default: m.id == route.default_for(&harness), ..panel_model(route, m, current.as_ref(), key_present, req) })
                     .collect(),
+                local: crate::backend::model_gateway::local_server::is_local(route.id),
             }
         })
         .collect();

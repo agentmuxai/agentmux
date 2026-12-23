@@ -5,4 +5,4 @@ export type AgentModelPanelRoute = { id: string, label: string, key_present: boo
 /**
  * The Vault label of the key, for the "add it in the Vault" row.
  */
-key_label: string, models: Array<AgentModelPanelModel>, };
+key_label: string, models: Array<AgentModelPanelModel>, local: boolean, };

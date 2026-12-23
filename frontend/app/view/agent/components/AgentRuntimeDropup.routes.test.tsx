@@ -47,7 +47,7 @@ const panelOf = (over: Partial<AgentModelPanel> = {}, models = [model(FLASH, "De
     harness: "claude",
     current: null,
     previous: null,
-    routes: [{ id: "openrouter", label: "OpenRouter", key_present: true, key_label: "OpenRouter API key", models }],
+    routes: [{ id: "openrouter", label: "OpenRouter", key_present: true, key_label: "OpenRouter API key", models, local: false }],
     ...over,
 });
 
@@ -129,8 +129,8 @@ describe("the model panel's routes", () => {
         panelCommand.mockResolvedValue(
             panelOf({
                 routes: [
-                    { id: "openrouter", label: "OpenRouter", key_present: true, key_label: "OpenRouter API key", models: [model(FLASH, "DeepSeek V4.1 Flash")] },
-                    { id: "bedrock", label: "Bedrock", key_present: false, key_label: "Bedrock API key", models: [claude(SONNET, "Claude Sonnet 5.5", 3, 15), claude(HAIKU, "Claude Haiku 5.5", 1, 5)] },
+                    { id: "openrouter", label: "OpenRouter", key_present: true, key_label: "OpenRouter API key", models: [model(FLASH, "DeepSeek V4.1 Flash")], local: false },
+                    { id: "bedrock", label: "Bedrock", key_present: false, key_label: "Bedrock API key", models: [claude(SONNET, "Claude Sonnet 5.5", 3, 15), claude(HAIKU, "Claude Haiku 5.5", 1, 5)], local: false },
                 ],
             })
         );

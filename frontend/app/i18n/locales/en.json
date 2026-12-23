@@ -1398,6 +1398,8 @@
     "agentModelPanel.grokSessions": "Grok Build: moving onto or off a route starts a new session",
     "agentModelPanel.billedToKey": "billed to your key in the Vault",
     "agentModelPanel.keyMissing": "key missing",
+    "agentModelPanel.local": "runs on your own computer or network, no charge",
+    "agentModelPanel.noCharge": "no charge",
     "agentModelPanel.freshToSwitch": "{{reason}}: start a fresh session to switch",
     "agentModelPanel.compactThenSwitch": "{{model}} · Compact, then switch",
     "agentModelPanel.backToHarness": "Back to the harness's own model",

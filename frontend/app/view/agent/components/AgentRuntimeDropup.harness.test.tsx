@@ -182,7 +182,7 @@ function routed(extra: Record<string, unknown> = {}, on = false) {
         harness: "grok",
         current: on ? { route: "openrouter", model: GLM } : null,
         previous: null,
-        routes: [{ id: "openrouter", label: "OpenRouter", key_present: true, key_label: "OpenRouter API key", models: [model] }],
+        routes: [{ id: "openrouter", label: "OpenRouter", key_present: true, key_label: "OpenRouter API key", models: [model], local: false }],
     };
 }
 

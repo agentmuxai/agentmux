@@ -119,9 +119,12 @@ export function routeModelNote(m: AgentModelPanelModel, conversationTokens: numb
     ]
         .filter(Boolean)
         .join(", ");
+    // A model that is not a free variant and costs nothing runs on a server of the person's own.
     const price = m.free
         ? t("agentModelPanel.freePrice")
-        : t("agentModelPanel.price", { priceIn: money(m.price_in), priceOut: money(m.price_out) });
+        : m.price_in === 0 && m.price_out === 0
+          ? t("agentModelPanel.noCharge")
+          : t("agentModelPanel.price", { priceIn: money(m.price_in), priceOut: money(m.price_out) });
     const context = t("agentModelPanel.context", { tokens: tokens(m.context) });
     const line = `${context} · ${price}${abilities ? ` · ${abilities}` : ""}`;
     return !m.current && !m.free && m.reread_cost_usd != null && conversationTokens
@@ -148,7 +151,11 @@ export const grokSessionsNote = () => t("agentModelPanel.grokSessions");
 /** The route's own row at the bottom of the panel: it names the route and who pays, and says which of its models the agent is on while the list is closed. */
 export function disclosureRow(route: AgentModelPanelRoute, expanded: boolean): OptionRow {
     const current = route.models.find((m) => m.current);
-    const billing = route.key_present ? t("agentModelPanel.billedToKey") : t("agentModelPanel.keyMissing");
+    const billing = route.local
+        ? t("agentModelPanel.local")
+        : route.key_present
+          ? t("agentModelPanel.billedToKey")
+          : t("agentModelPanel.keyMissing");
     return {
         section: "model",
         value: disclosureValue(route.id),
@@ -173,7 +180,8 @@ function tooSmallRow(row: OptionRow, m: AgentModelPanelModel, fresh: boolean, co
 /** The option rows of one route, as its list shows them. `compacts`: whether the harness can be compacted before a switch. */
 export function routeRows(panel: AgentModelPanel, conversationTokens: number | null | undefined, compacts = true, fresh = false) {
     return panel.routes.map((route) => {
-        const shown = topRouteModels(route.models);
+        // A server of the person's own lists what it has: all of it is shown, not the top of a catalogue.
+        const shown = route.local ? route.models : topRouteModels(route.models);
         return {
             route,
             /** Where the free models start in `rows`, or -1 when the route has none: the list says so on a line above them. */
