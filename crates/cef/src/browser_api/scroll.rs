@@ -3,7 +3,8 @@
 
 //! `Browser` `scroll` (docs/specs/SPEC_BACKGROUND_BROWSER_SESSIONS_2026_11_28.md §6): scroll a browser pane's page as a
 //! person does, by the wheel, or bring an element of the last snapshot into view. No script of the agent's runs in the page,
-//! and the answer says where the page is, so the agent knows how much is left above and below.
+//! and the answer says where the page is, so the agent knows how much is left above and below. A page can keep its own place
+//! while a part of it scrolls (a list, a panel): the answer then says where that part is.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +15,7 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::act::fail;
+use super::act::{call_on, fail, isolated_context, resolve};
 use super::cdp::CdpSession;
 use super::types::ApiResponse;
 use crate::state::AppState;
@@ -24,6 +25,11 @@ const MAX_DELTA: f64 = 20_000.0;
 /// A wheel scroll can be animated by the page: how long, how often and how many times the position is read to see it stop.
 const SETTLE_POLL: Duration = Duration::from_millis(60);
 const SETTLE_POLLS: u32 = 10;
+
+/// Finds the parts of the page that scroll on their own, under the wheel or around an element (`scripts/scrollers.js`).
+const SCROLLERS: &str = include_str!("scripts/scrollers.js");
+/// Where the parts it found are now.
+const READ_SCROLLERS: &str = "function () { return { frame: this.frame, boxes: this.boxes.map((e) => ({ x: e.scrollLeft, y: e.scrollTop, content: [e.scrollWidth, e.scrollHeight], viewport: [e.clientWidth, e.clientHeight] })) }; }";
 
 #[derive(Debug, Deserialize)]
 pub struct ScrollReq {
@@ -50,6 +56,51 @@ pub struct ScrollData {
     pub from: (f64, f64),
     /// The call brought an element into view (a page that stayed put then may just have had it in view already).
     pub by_ref: bool,
+    /// The part of the page that scrolled on its own, or would have, when it wasn't only the page that moved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inner: Option<InnerScroll>,
+    /// The wheel was turned over an iframe, which scrolls on its own and isn't looked into.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub over_frame: bool,
+}
+
+/// Where a part of the page that scrolls on its own is, as [`ScrollData`] says it for the page.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct InnerScroll {
+    pub x: f64,
+    pub y: f64,
+    pub content: (f64, f64),
+    pub viewport: (f64, f64),
+    pub from: (f64, f64),
+}
+
+/// One such part at one look.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+struct Part {
+    x: f64,
+    y: f64,
+    content: (f64, f64),
+    viewport: (f64, f64),
+}
+
+/// What [`SCROLLERS`] found, at one look: nearest first.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+struct Parts {
+    frame: bool,
+    boxes: Vec<Part>,
+}
+
+/// The part to tell the agent about: the nearest that moved. When nothing moved at all, the nearest that could have (along
+/// `asked`, or any for an element brought into view), so a list at its end isn't taken for the page's.
+fn inner_scroll(before: &[Part], after: &[Part], page_moved: bool, asked: Option<(f64, f64)>) -> Option<InnerScroll> {
+    let could = |p: &Part| {
+        asked.is_none_or(|(dx, dy)| (dy != 0.0 && p.content.1 > p.viewport.1 + 1.0) || (dx != 0.0 && p.content.0 > p.viewport.0 + 1.0))
+    };
+    let both = || before.iter().zip(after);
+    let (from, now) = both()
+        .find(|(b, a)| (b.x, b.y) != (a.x, a.y))
+        .or_else(|| both().find(|(_, a)| !page_moved && could(*a)))?;
+    Some(InnerScroll { x: now.x, y: now.y, content: now.content, viewport: now.viewport, from: (from.x, from.y) })
 }
 
 /// The wheel distances asked for, refused when they are not numbers or are too long a scroll.
@@ -75,7 +126,32 @@ async fn position(cdp: &mut CdpSession) -> Result<ScrollData, String> {
         viewport: (num("/cssLayoutViewport/clientWidth")?, num("/cssLayoutViewport/clientHeight")?),
         from: (x, y),
         by_ref: false,
+        inner: None,
+        over_frame: false,
     })
+}
+
+/// Holds the parts that scroll on their own, around the element or under the middle of the view, to read again after the
+/// scroll. `None` when the page can't be asked: the answer then speaks of the page only, as it always did.
+async fn hold_parts(cdp: &mut CdpSession, element: Option<(i64, &str)>, at: &ScrollData) -> Option<String> {
+    let ctx = isolated_context(cdp, None).await.ok()?;
+    let held = match element {
+        Some((backend, r)) => {
+            let node = resolve(cdp, backend, ctx, r).await.ok()?;
+            cdp.call("Runtime.callFunctionOn", json!({ "objectId": node, "functionDeclaration": SCROLLERS })).await
+        }
+        None => {
+            let expression = format!("{SCROLLERS}.call(null, {}, {})", at.viewport.0 / 2.0, at.viewport.1 / 2.0);
+            cdp.call("Runtime.evaluate", json!({ "expression": expression, "contextId": ctx })).await
+        }
+    };
+    held.ok().filter(|v| v.get("exceptionDetails").is_none())?.pointer("/result/objectId")?.as_str().map(str::to_string)
+}
+
+/// Where the held parts are now; none when they weren't found, or went with their page.
+async fn read_parts(cdp: &mut CdpSession, held: Option<&str>) -> Parts {
+    let Some(held) = held else { return Parts::default() };
+    call_on(cdp, held, READ_SCROLLERS, vec![]).await.ok().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
 /// The wheel, turned over the middle of the viewport (the page, or whatever scrolls there).
@@ -88,19 +164,19 @@ async fn wheel(cdp: &mut CdpSession, at: &ScrollData, dx: f64, dy: f64) -> Resul
         .map_err(|e| format!("CDP mouseWheel: {e}"))
 }
 
-/// Wait until the page stops moving (a smooth scroll takes a moment), and say where it is.
-async fn settled(cdp: &mut CdpSession, from: (f64, f64)) -> Result<ScrollData, String> {
-    let mut last = position(cdp).await?;
+/// Wait until the page and the held parts stop moving (a smooth scroll takes a moment), and say where they are.
+async fn settled(cdp: &mut CdpSession, from: (f64, f64), held: Option<&str>) -> Result<(ScrollData, Parts), String> {
+    let mut last = (position(cdp).await?, read_parts(cdp, held).await);
     for _ in 0..SETTLE_POLLS {
         tokio::time::sleep(SETTLE_POLL).await;
-        let now = position(cdp).await?;
-        let still = (now.x, now.y) == (last.x, last.y);
+        let now = (position(cdp).await?, read_parts(cdp, held).await);
+        let still = (now.0.x, now.0.y) == (last.0.x, last.0.y) && now.1 == last.1;
         last = now;
         if still {
             break;
         }
     }
-    last.from = from;
+    last.0.from = from;
     Ok(last)
 }
 
@@ -137,6 +213,9 @@ pub async fn scroll_route(State(state): State<Arc<AppState>>, Json(req): Json<Sc
     }
     let result = async {
         let before = position(&mut cdp).await?;
+        let element = backend.map(|(b, _)| (b, req.ref_.as_deref().unwrap_or("")));
+        let held = hold_parts(&mut cdp, element, &before).await;
+        let parts = read_parts(&mut cdp, held.as_deref()).await;
         match backend {
             Some((b, _)) => {
                 cdp.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": b }))
@@ -145,8 +224,11 @@ pub async fn scroll_route(State(state): State<Arc<AppState>>, Json(req): Json<Sc
             }
             None => wheel(&mut cdp, &before, dx, dy).await?,
         }
-        let mut now = settled(&mut cdp, (before.x, before.y)).await?;
+        let (mut now, parts_now) = settled(&mut cdp, (before.x, before.y), held.as_deref()).await?;
         now.by_ref = backend.is_some();
+        now.over_frame = parts.frame && !now.by_ref;
+        let page_moved = now.from != (now.x, now.y);
+        now.inner = inner_scroll(&parts.boxes, &parts_now.boxes, page_moved, (!now.by_ref).then_some((dx, dy)));
         Ok::<ScrollData, String>(now)
     }
     .await;
@@ -172,6 +254,44 @@ mod tests {
         assert!(deltas(&req(Some("e5"), None, Some(10.0))).is_err());
         assert!(deltas(&req(None, None, None)).is_err());
         assert!(deltas(&req(None, Some(0.0), Some(0.0))).is_err());
+    }
+
+    /// A part `size` wide and high showing 300 by 400, at `y`.
+    fn part(y: f64, size: (f64, f64)) -> Part {
+        Part { x: 0.0, y, content: size, viewport: (300.0, 400.0) }
+    }
+
+    #[test]
+    fn a_part_that_scrolled_on_its_own_is_the_one_told_of() {
+        let (list, outer) = (|y| part(y, (300.0, 2000.0)), |y| part(y, (300.0, 900.0)));
+        let down = Some((0.0, 600.0));
+        let told = inner_scroll(&[list(0.0), outer(0.0)], &[list(600.0), outer(0.0)], false, down).unwrap();
+        assert_eq!((told.from, told.y, told.content.1), ((0.0, 0.0), 600.0, 2000.0));
+        // The list is at its end, so the part around it took the wheel.
+        let told = inner_scroll(&[list(1600.0), outer(0.0)], &[list(1600.0), outer(500.0)], false, down).unwrap();
+        assert_eq!((told.y, told.content.1), (500.0, 900.0));
+    }
+
+    #[test]
+    fn a_part_that_stayed_is_told_of_only_when_the_page_stayed_too_and_it_scrolls_that_way() {
+        let (wide, list) = (part(0.0, (900.0, 400.0)), part(1600.0, (300.0, 2000.0)));
+        let both = [wide.clone(), list.clone()];
+        assert_eq!(inner_scroll(&both, &both, false, Some((0.0, 600.0))).unwrap().y, 1600.0);
+        assert_eq!(inner_scroll(&both, &both, false, Some((50.0, 0.0))).unwrap().content.0, 900.0);
+        assert_eq!(inner_scroll(&both, &both, false, None).unwrap().content.0, 900.0);
+        assert_eq!(inner_scroll(&both, &both, true, Some((0.0, 600.0))), None);
+        // The page went away with its parts, or there were none.
+        assert_eq!(inner_scroll(&both, &[], false, Some((0.0, 600.0))), None);
+    }
+
+    #[test]
+    fn what_the_page_answers_is_read_and_an_ordinary_page_adds_nothing_to_the_answer() {
+        let v = json!({ "frame": false, "boxes": [{ "x": 0, "y": 12.5, "content": [300, 2000], "viewport": [300, 400] }] });
+        assert_eq!(serde_json::from_value::<Parts>(v).unwrap().boxes, [part(12.5, (300.0, 2000.0))]);
+        assert!(SCROLLERS.trim_end().ends_with("})") && SCROLLERS.contains("\n(function (x, y) {"));
+        let plain = ScrollData { x: 0.0, y: 0.0, content: (1.0, 1.0), viewport: (1.0, 1.0), from: (0.0, 0.0), by_ref: false, inner: None, over_frame: false };
+        let v = serde_json::to_value(plain).unwrap();
+        assert!(v.get("inner").is_none() && v.get("over_frame").is_none(), "{v}");
     }
 
     #[test]
