@@ -926,6 +926,64 @@ fn a_gap_larger_than_the_in_place_cap_builds_the_whole_file_and_the_next_pass_is
 }
 
 #[test]
+fn a_large_exchange_waits_until_no_conversation_is_being_written() {
+    let old = old_transcript(3);
+    let dir = tempfile::tempdir().unwrap();
+    let fs = Arc::new(FileStore::open(&dir.path().join("filestore.db")).unwrap());
+    fs.make_file(ZONE, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, "output", join(&old).as_bytes()).unwrap();
+    let busy = Options { quiet_ms: 3_600_000, busy_swap_max: 100, ..quick() };
+    let report = migrate_zone(&fs, ZONE, &busy, &never());
+    assert_eq!(report.outcome, Outcome::Deferred);
+    assert_eq!(text(&fs, "output"), join(&old), "the file is as it was");
+    assert!(!exists(&fs, NEXT) && !exists(&fs, NEXT_TSIDX), "nothing was built");
+    // A small file is exchanged while agents write; so is a large one once the store has been quiet.
+    let quiet = Options { quiet_ms: 1, ..busy.clone() };
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(matches!(migrate_zone(&fs, ZONE, &quiet, &never()).outcome, Outcome::Swapped { .. }));
+    fs.append_lines(ZONE, "output", join(&old_turn(9)).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &busy, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "an in-place pass does not wait: {:?}", report.outcome);
+}
+
+#[test]
+fn a_pass_stands_back_while_another_caller_waits_for_the_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let fs = Arc::new(FileStore::open(&dir.path().join("filestore.db")).unwrap());
+    let held = fs.lock_conn();
+    let second = {
+        let fs = Arc::clone(&fs);
+        std::thread::spawn(move || drop(fs.lock_conn()))
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while fs.waiters() == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(fs.waiters(), 1, "the second caller is waiting");
+    let stood_back = {
+        let fs = Arc::clone(&fs);
+        std::thread::spawn(move || {
+            let asked = Instant::now();
+            yield_to_others(&fs, &quick());
+            asked.elapsed()
+        })
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    drop(held);
+    second.join().unwrap();
+    assert!(stood_back.join().unwrap() >= Duration::from_millis(50), "the step waited for the caller ahead of it");
+    assert_eq!(fs.waiters(), 0);
+}
+
+#[test]
+fn an_append_is_cut_into_runs_of_whole_lines() {
+    let text = b"aaaa\nbb\ncccccccccc\nd\n";
+    let steps: Vec<&[u8]> = line_steps(text, 8).collect();
+    assert_eq!(steps, [b"aaaa\nbb\n".as_slice(), b"cccccccccc\n", b"d\n"]);
+    assert_eq!(steps.concat(), text);
+}
+
+#[test]
 fn appends_that_grow_past_the_cap_while_the_pass_runs_build_the_whole_file() {
     let fs = store(&old_transcript(2));
     // The first pass makes the zone compact, so the next one starts in place.

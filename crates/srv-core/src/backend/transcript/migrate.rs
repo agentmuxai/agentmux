@@ -93,6 +93,12 @@ pub struct Options {
     /// fragment came after it. A harness that streams no `stream_event` lines (every one but Claude's) appends only
     /// lines that are already whole, so a long stretch of them needs no rewrite; a larger gap is built whole.
     pub already_scan_bytes: i64,
+    /// A whole-file exchange rewrites every part of the file inside one transaction, so the writer is held for as long
+    /// as the file is large. One of a file over `busy_swap_max` bytes is made only once no conversation has been written
+    /// for this many ms. 0: never wait.
+    pub quiet_ms: i64,
+    /// See `quiet_ms`: the largest file exchanged while agents are writing.
+    pub busy_swap_max: i64,
 }
 
 impl Default for Options {
@@ -110,6 +116,8 @@ impl Default for Options {
             settle_ms: 60 * 60 * 1000,
             hold_budget_ms: 250,
             already_scan_bytes: 1 << 30,
+            quiet_ms: 0,
+            busy_swap_max: 8 << 20,
         }
     }
 }
@@ -142,6 +150,8 @@ pub enum Outcome {
     Stopped,
     /// Another pass (another srv on the same store) is building this zone's file now.
     Busy,
+    /// A large whole-file exchange while agents are writing: left for a pass that finds the store quiet.
+    Deferred,
 }
 
 
@@ -524,11 +534,11 @@ impl Build<'_> {
             }
         }
         if !self.opts.dry_run && !out.is_empty() {
-            self.fs.append_lines(self.zone, NEXT, out.as_bytes()).map_err(|e| format!("write: {e}"))?;
+            append_in_steps(self.fs, self.zone, NEXT, out.as_bytes(), self.opts)?;
             if !self.stamps_out.is_empty() {
                 let raw: String = self.stamps_out.iter().map(|(off, ms)| format!("{{\"off\":{off},\"ms\":{ms}}}
 ")).collect();
-                self.fs.append_lines(self.zone, NEXT_TSIDX, raw.as_bytes()).map_err(|e| format!("write: {e}"))?;
+                append_in_steps(self.fs, self.zone, NEXT_TSIDX, raw.as_bytes(), self.opts)?;
             }
         }
         self.stamps_out.clear();
@@ -879,8 +889,67 @@ fn finish(report: &mut Report, b: &Build<'_>, out: Outcome) -> Outcome {
     out
 }
 
+/// The most the pass appends to a file of its own in one write, so that each hold of the writer is short.
+const APPEND_STEP: usize = 1 << 20;
+/// The longest a step waits for the callers ahead of it before the pass goes on anyway.
+const MAX_YIELD: Duration = Duration::from_secs(2);
+
+/// The pause between two of a pass's steps: `opts.pause`, and longer while anyone waits for the writer.
+fn yield_to_others(fs: &FileStore, opts: &Options) {
+    std::thread::sleep(opts.pause);
+    let since = std::time::Instant::now();
+    while fs.waiters() > 0 && since.elapsed() < MAX_YIELD {
+        std::thread::sleep(opts.pause.max(Duration::from_millis(1)));
+    }
+}
+
+/// `bytes` as runs of whole lines of at most `max` bytes; a line longer than `max` is a run of its own.
+fn line_steps(mut bytes: &[u8], max: usize) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        if bytes.is_empty() {
+            return None;
+        }
+        let mut end = bytes.len();
+        if end > max {
+            let last_in = bytes[..max].iter().rposition(|c| *c == b'\n');
+            let cut = last_in.or_else(|| bytes[max..].iter().position(|c| *c == b'\n').map(|p| max + p));
+            end = cut.map_or(bytes.len(), |p| p + 1);
+        }
+        let (step, rest) = bytes.split_at(end);
+        bytes = rest;
+        Some(step)
+    })
+}
+
+/// Append whole lines to a file of the pass's own, a step at a time, letting other callers in between.
+fn append_in_steps(fs: &FileStore, zone: &str, name: &str, bytes: &[u8], opts: &Options) -> Result<(), String> {
+    for step in line_steps(bytes, APPEND_STEP) {
+        fs.append_lines(zone, name, step).map_err(|e| format!("write: {e}"))?;
+        yield_to_others(fs, opts);
+    }
+    Ok(())
+}
+
+/// Whether a whole-file exchange of a file this large has to wait (`Options::quiet_ms`). A store that cannot say is
+/// taken as busy.
+fn waits_for_quiet(fs: &FileStore, size: i64, opts: &Options) -> bool {
+    opts.quiet_ms > 0 && size > opts.busy_swap_max && fs.output_written_within(opts.quiet_ms).unwrap_or(true)
+}
+
+/// Why a finished build is not swapped in: a preview swaps nothing, and a large whole-file exchange waits.
+fn held_back(fs: &FileStore, size: i64, opts: &Options, whole_file: bool) -> Option<Outcome> {
+    if opts.dry_run {
+        return Some(Outcome::DryRun);
+    }
+    (whole_file && waits_for_quiet(fs, size, opts)).then_some(Outcome::Deferred)
+}
+
 /// The whole-file build and swap (the first compact pass, or a file rewritten since).
 fn run_full(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, report: &mut Report, gen: String) -> Result<Outcome, String> {
+    // Asked before the build, so that a file that has to wait is not built only to be thrown away.
+    if !opts.dry_run && waits_for_quiet(fs, report.bytes_before, opts) {
+        return Ok(Outcome::Deferred);
+    }
     if !opts.dry_run && !create_next(fs, zone, opts, report)? {
         return Ok(Outcome::Busy);
     }
@@ -971,8 +1040,8 @@ fn build_windows(
             if in_place_covered.is_some() && drops_nothing {
                 return Ok(Outcome::AlreadyCompact);
             }
-            if opts.dry_run {
-                return Ok(Outcome::DryRun);
+            if let Some(out) = held_back(fs, size, opts, in_place_covered.is_none()) {
+                return Ok(out);
             }
             match swap(b, size)? {
                 SwapOutcome::Swapped { new_gen, hold_ms, .. } => {
@@ -987,7 +1056,7 @@ fn build_windows(
                     if swaps >= opts.swap_attempts {
                         return Err("the file keeps growing under the swap".to_string());
                     }
-                    std::thread::sleep(opts.pause);
+                    yield_to_others(fs, opts);
                     continue;
                 }
             }
@@ -1012,9 +1081,7 @@ fn build_windows(
             // where only Final closes the messages before it).
             b.window(&chunk, WindowEnd::Final)?;
         }
-        if !opts.pause.is_zero() {
-            std::thread::sleep(opts.pause);
-        }
+        yield_to_others(fs, opts);
     }
 }
 

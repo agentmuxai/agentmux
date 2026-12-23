@@ -21,6 +21,9 @@ use super::migrate::{migrate_all, Options, Outcome, Report};
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 
+/// The pass exchanges a large file only once no conversation has been written for this long (`Options::quiet_ms`).
+const QUIET_BEFORE_LARGE_SWAP_MS: i64 = 30_000;
+
 /// Turns the pass on.
 pub const KEY_MIGRATE: &str = "history:compactmigrate";
 /// Makes the pass read and check only.
@@ -83,6 +86,8 @@ pub struct Summary {
     pub empty: usize,
     pub stale: usize,
     pub busy: usize,
+    /// Large files left for a pass that finds the store quiet (`Options::quiet_ms`).
+    pub deferred: usize,
     pub failed: usize,
     pub stopped: usize,
     pub bytes_before: i64,
@@ -115,7 +120,7 @@ impl Summary {
     /// Every zone of a real pass is compact, or was swapped, or has nothing in it: none failed, went stale,
     /// was busy or was stopped, and no fragment is left that could not be proven.
     pub fn settled(&self) -> bool {
-        !self.dry_run && self.failed == 0 && self.stale == 0 && self.busy == 0 && self.stopped == 0 && self.unproven_fragments == 0 && self.unsettled_zones.is_empty()
+        !self.dry_run && self.failed == 0 && self.stale == 0 && self.busy == 0 && self.deferred == 0 && self.stopped == 0 && self.unproven_fragments == 0 && self.unsettled_zones.is_empty()
     }
 }
 
@@ -143,6 +148,7 @@ pub fn summarize(reports: &[Report], dry_run: bool, hold_budget_ms: u64) -> Summ
             // they are stale work all the same if they ever reach here.
             Outcome::PlanMismatch | Outcome::OverCap => s.stale += 1,
             Outcome::Busy => s.busy += 1,
+            Outcome::Deferred => s.deferred += 1,
             Outcome::Failed(_) => s.failed += 1,
             Outcome::Stopped => s.stopped += 1,
         }
@@ -176,7 +182,7 @@ pub fn pass_global(policy: &Policy, stop: &AtomicBool) -> Option<Summary> {
         return None;
     }
     let global = crate::backend::agent_session::global_transcript_store()?;
-    let opts = Options { dry_run: policy.dry_run, ..Options::default() };
+    let opts = Options { dry_run: policy.dry_run, quiet_ms: QUIET_BEFORE_LARGE_SWAP_MS, ..Options::default() };
     let reports = migrate_all(global, "agent:", &opts, stop);
     for r in &reports {
         if let Outcome::Failed(why) = &r.outcome {
@@ -243,6 +249,7 @@ mod tests {
             Summary { failed: 1, ..clean.clone() },
             Summary { stale: 1, ..clean.clone() },
             Summary { busy: 1, ..clean.clone() },
+            Summary { deferred: 1, ..clean.clone() },
             Summary { stopped: 1, ..clean.clone() },
             Summary { unproven_fragments: 4, ..clean.clone() },
             Summary { unsettled_zones: vec!["agent:x:current".into()], ..clean.clone() },
