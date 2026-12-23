@@ -28,6 +28,8 @@ const WAIT_SECS: u64 = 60;
 /// How long an updated service may take to answer as the new version (its first start copies the previous version's data
 /// forward), and how often it is looked at meanwhile.
 const WATCH_SECS: u64 = 300;
+/// The longest an update is watched, however long its data keeps moving.
+const WATCH_MOST_SECS: u64 = 30 * 60;
 const WATCH_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// What the step says, to its window and to the log file the person's command reads.
@@ -382,14 +384,14 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
     let started = win::start(service, WAIT_SECS).map_err(|e| format!("{e}. The service stays installed: `agentmux service status` says how it is, and its log is in {}", layout.data_root.display()));
     // An update is watched until the new version answers, and put back on the version it was on when it does not.
     let Some(previous) = previous else { return started.map(|()| after_install_lines(channel, layout, report)) };
-    let held = started.and_then(|()| watch(service, channel, layout, &version, report));
+    let held = started.and_then(|()| watch(service, channel, layout, &version, port, report));
     match held {
         Ok(()) => {
             report.say(&format!("The service answers as {version}; it was {previous}."));
             after_install_lines(channel, layout, report);
             Ok(())
         }
-        Err(why) => roll_back(service, channel, layout, &previous, &why, report),
+        Err(why) => roll_back(service, channel, layout, &previous, &why, port, report),
     }
 }
 
@@ -422,39 +424,98 @@ fn previous_version(layout: &Layout, this: &str) -> Option<String> {
 }
 
 /// Whether the service of `version` answers: its port file names a port that answers `/health`. The file is the version's own (the
-/// key and the port are written under the version's name), so an old version's answer is never taken for the new one's.
-fn answers(channel: &str, layout: &Layout, version: &str) -> bool {
+/// key and the port are written under the version's name), so an old version's answer is never taken for the new one's. `port` is
+/// the one the service was made with, asked when the file cannot be read.
+fn answers(channel: &str, layout: &Layout, version: &str, port: u16) -> bool {
     let key = plan::key_file(&layout.data_root, channel, version);
-    std::fs::read_to_string(plan::port_file(&key)).ok().and_then(|s| s.trim().parse::<u16>().ok()).is_some_and(super::process::health_ok)
+    port_answers(std::fs::read_to_string(plan::port_file(&key)), version, port)
 }
 
-/// Look at the service until it answers as `version`: `Err` with the reason when it stops first or does not answer in time.
-fn wait_for_answer(version: &str, limit: std::time::Duration, poll: std::time::Duration, mut answers: impl FnMut() -> bool, mut stopped: impl FnMut() -> bool, sleep: impl Fn(std::time::Duration)) -> Result<(), String> {
-    let mut waited = std::time::Duration::ZERO;
-    loop {
-        if answers() {
-            return Ok(());
-        }
-        if stopped() {
-            return Err(format!("the service stopped before it answered as {version}"));
-        }
-        if waited >= limit {
-            return Err(format!("the service did not answer as {version} within {} seconds", limit.as_secs()));
-        }
-        sleep(poll);
-        waited += poll;
+/// `own` is the version's port file as read. The server keeps it to the person who typed the command (`publish_port`), so an
+/// approving administrator with another account cannot read it: then the service's port is asked, and the version it says is
+/// compared.
+fn port_answers(own: std::io::Result<String>, version: &str, port: u16) -> bool {
+    match own {
+        Ok(text) => text.trim().parse::<u16>().ok().is_some_and(super::process::health_ok),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => super::process::health_version(port).as_deref() == Some(version),
+        Err(_) => false,
     }
 }
 
-fn watch(service: &Service, channel: &str, layout: &Layout, version: &str, report: &mut Report) -> Result<(), String> {
-    report.say(&format!("Waiting for the service to answer as {version} (up to {WATCH_SECS} seconds)."));
-    let stopped = || service.query_status().is_ok_and(|s| s.current_state == windows_service::service::ServiceState::Stopped);
-    wait_for_answer(version, std::time::Duration::from_secs(WATCH_SECS), WATCH_POLL, || answers(channel, layout, version), stopped, std::thread::sleep)
+/// One look at the service while it comes up.
+enum Look {
+    Answers,
+    Stopped,
+    /// Neither yet, with a mark of its data that changes while a first start copies it.
+    Waiting(u64),
+}
+
+/// Look at the service until it answers as `version`: `Err` with the reason when it stops first, shows no progress for `quiet`,
+/// or has not answered after `most`. A first start may copy the earlier version's data before it listens, so the quiet time
+/// runs from the last change of the mark.
+fn wait_for_answer(version: &str, quiet: std::time::Duration, most: std::time::Duration, poll: std::time::Duration, mut look: impl FnMut() -> Look, sleep: impl Fn(std::time::Duration)) -> Result<(), String> {
+    let (mut waited, mut still, mut last) = (std::time::Duration::ZERO, std::time::Duration::ZERO, None);
+    loop {
+        match look() {
+            Look::Answers => return Ok(()),
+            Look::Stopped => return Err(format!("the service stopped before it answered as {version}")),
+            Look::Waiting(mark) => {
+                if last.replace(mark).is_some_and(|before| before != mark) {
+                    still = std::time::Duration::ZERO;
+                }
+            }
+        }
+        if still >= quiet {
+            return Err(format!("the service did not answer as {version} within {} seconds of its last progress", quiet.as_secs()));
+        }
+        if waited >= most {
+            return Err(format!("the service did not answer as {version} within {} seconds", most.as_secs()));
+        }
+        sleep(poll);
+        waited += poll;
+        still += poll;
+    }
+}
+
+/// A mark of a version's data that changes while it is copied: from the sizes and change times of its files. 0 when there is
+/// nothing to see, which leaves the quiet time running.
+fn data_mark(data: &Path) -> u64 {
+    let mut mark = 0u64;
+    let mut folders = vec![data.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten() {
+            // Asked by path: on Windows the folder's own entry for a file being written lags behind it.
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()).or_else(|_| entry.metadata()) else { continue };
+            if meta.is_dir() {
+                folders.push(entry.path());
+                continue;
+            }
+            let changed = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
+            mark = mark.wrapping_add(meta.len()).wrapping_add(changed).wrapping_add(1);
+        }
+    }
+    mark
+}
+
+fn watch(service: &Service, channel: &str, layout: &Layout, version: &str, port: u16, report: &mut Report) -> Result<(), String> {
+    report.say(&format!("Waiting for the service to answer as {version} (up to {WATCH_SECS} seconds, longer while it is still copying its data)."));
+    let key = plan::key_file(&layout.data_root, channel, version);
+    let look = || {
+        if answers(channel, layout, version, port) {
+            Look::Answers
+        } else if service.query_status().is_ok_and(|s| s.current_state == windows_service::service::ServiceState::Stopped) {
+            Look::Stopped
+        } else {
+            Look::Waiting(key.parent().map_or(0, data_mark))
+        }
+    };
+    wait_for_answer(version, std::time::Duration::from_secs(WATCH_SECS), std::time::Duration::from_secs(WATCH_MOST_SECS), WATCH_POLL, look, std::thread::sleep)
 }
 
 /// The new version did not come up: stop it, lead `current` back to the version it was, start that and see it answer. The error
 /// says why the update did not finish, and that the service is back (or, when it is not, that it is not).
-fn roll_back(service: &Service, channel: &str, layout: &Layout, previous: &str, why: &str, report: &mut Report) -> Result<(), String> {
+fn roll_back(service: &Service, channel: &str, layout: &Layout, previous: &str, why: &str, port: u16, report: &mut Report) -> Result<(), String> {
     report.say(&format!("{why}. Putting the service back on {previous}."));
     let version = version_of(layout);
     // A service that does not stop is still the new version: nothing is started or watched as the previous one until it has stopped.
@@ -464,7 +525,7 @@ fn roll_back(service: &Service, channel: &str, layout: &Layout, previous: &str, 
             agentmux_common::data_paths::ensure_history_link(&layout.current, &layout.program_root.join(previous)).map_err(|e| format!("cannot point {} back at {previous}: {e}", layout.current.display()))
         })
         .and_then(|()| win::start(service, WAIT_SECS))
-        .and_then(|()| watch(service, channel, layout, previous, report));
+        .and_then(|()| watch(service, channel, layout, previous, port, report));
     match back {
         Ok(()) => Err(format!("the update to {version} did not finish: {why}. The service is back on {previous}.")),
         Err(e) => Err(format!("the update to {version} did not finish: {why}, and the service could not be put back on {previous}: {e}. `agentmux service status` says how it is.")),
@@ -599,14 +660,39 @@ mod tests {
 
     #[test]
     fn the_watch_ends_when_the_new_version_answers_or_the_service_stops_or_the_time_is_up() {
+        let s = Duration::from_secs;
         let looks = Cell::new(0u32);
-        let ok = wait_for_answer("0.60.57", Duration::from_secs(10), Duration::from_secs(1), || { looks.set(looks.get() + 1); looks.get() == 3 }, || false, |_| {});
+        let ok = wait_for_answer("0.60.57", s(10), s(60), s(1), || { looks.set(looks.get() + 1); if looks.get() == 3 { Look::Answers } else { Look::Waiting(0) } }, |_| {});
         assert!(ok.is_ok() && looks.get() == 3, "it looks again until the answer comes");
-        let stopped = wait_for_answer("0.60.57", Duration::from_secs(10), Duration::from_secs(1), || false, || true, |_| {});
+        let stopped = wait_for_answer("0.60.57", s(10), s(60), s(1), || Look::Stopped, |_| {});
         assert!(stopped.unwrap_err().contains("stopped before it answered as 0.60.57"));
         let slept = Cell::new(0u32);
-        let late = wait_for_answer("0.60.57", Duration::from_secs(5), Duration::from_secs(1), || false, || false, |_| slept.set(slept.get() + 1));
+        let late = wait_for_answer("0.60.57", s(5), s(60), s(1), || Look::Waiting(7), |_| slept.set(slept.get() + 1));
         assert!(late.unwrap_err().contains("did not answer as 0.60.57 within 5 seconds") && slept.get() == 5);
+    }
+
+    #[test]
+    fn the_watch_keeps_waiting_while_the_data_is_still_being_copied_but_not_for_ever() {
+        let s = Duration::from_secs;
+        let looks = Cell::new(0u64);
+        let next = || { looks.set(looks.get() + 1); looks.get() };
+        // Twenty seconds of copying, five of quiet allowed: the answer is still seen.
+        let ok = wait_for_answer("0.60.57", s(5), s(60), s(1), || { let n = next(); if n == 20 { Look::Answers } else { Look::Waiting(n) } }, |_| {});
+        assert!(ok.is_ok(), "{ok:?}");
+        looks.set(0);
+        let endless = wait_for_answer("0.60.57", s(5), s(30), s(1), || Look::Waiting(next()), |_| {});
+        assert!(endless.unwrap_err().contains("within 30 seconds") && looks.get() == 31);
+    }
+
+    #[test]
+    fn a_growing_file_changes_the_data_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(data_mark(&dir.path().join("missing")), 0);
+        std::fs::create_dir_all(dir.path().join("db")).unwrap();
+        std::fs::write(dir.path().join("db").join("objects.db"), b"one").unwrap();
+        let first = data_mark(dir.path());
+        std::fs::write(dir.path().join("db").join("objects.db"), b"one and more").unwrap();
+        assert_ne!(data_mark(dir.path()), first);
     }
 
     #[test]
@@ -640,8 +726,30 @@ mod tests {
         let key = plan::key_file(&layout.data_root, "stable", "0.60.57");
         std::fs::create_dir_all(key.parent().unwrap()).unwrap();
         std::fs::write(plan::port_file(&key), port.to_string()).unwrap();
-        assert!(!answers("stable", &layout, "0.60.56"), "another version's files say nothing of this one");
-        assert!(answers("stable", &layout, "0.60.57"));
+        assert!(!answers("stable", &layout, "0.60.56", 1), "another version's files say nothing of this one");
+        assert!(answers("stable", &layout, "0.60.57", 1), "the port file's port, not the one given");
+    }
+
+    #[test]
+    fn an_administrator_who_cannot_read_the_port_file_asks_the_services_port_for_its_version() {
+        use std::io::{Read, Write};
+        let service = |version: &str| {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let body = format!(r#"{{"status":"ok","version":"{version}"}}"#);
+            std::thread::spawn(move || {
+                if let Ok((mut s, _)) = listener.accept() {
+                    let mut buf = [0u8; 512];
+                    let _ = s.read(&mut buf);
+                    let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes());
+                }
+            });
+            port
+        };
+        let denied = || Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(port_answers(denied(), "0.60.57", service("0.60.57")));
+        assert!(!port_answers(denied(), "0.60.57", service("0.60.56")), "the old version's answer is not the new one's");
+        assert!(!port_answers(Err(std::io::ErrorKind::NotFound.into()), "0.60.57", service("0.60.57")), "no port file yet: not up yet");
     }
 
     /// Needs an elevated token (the take-over uses the right to take ownership), so it does nothing in a terminal that is not.
