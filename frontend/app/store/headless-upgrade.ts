@@ -179,7 +179,7 @@ function underwayState(state: string | undefined): boolean {
 /** How long the new version may answer the health route while this page's own connection still has not said so, before the page says
  *  it was signed out by the upgrade (a session that survives reconnects within a few seconds). */
 export const SIGNED_OUT_AFTER_MS = 8_000;
-/** How long the connection must be down before any open Headless page gets the full-page Reconnecting cover. */
+/** How long the connection must be down before any open page in a browser (Headless or AgentMux Web) gets the full-page Reconnecting cover. */
 export const RECONNECT_GRACE_MS = 5_000;
 /** How long the cover waits for the new version before it says what it knows and offers Reload. */
 export const GIVE_UP_AFTER_MS = 120_000;
@@ -195,11 +195,11 @@ export type View =
     /** The new version has not taken this page over in the time allowed: what is known, and Reload. */
     | { kind: "stalled"; to: string; answering: string | null }
     | { kind: "rolled-back"; from: string; to: string; reason: string | null }
-    /** Any open Headless page whose connection is down: the server is given time to answer. */
+    /** Any open page in a browser whose connection is down: the server is given time to answer. */
     | { kind: "reconnecting" }
-    /** Any open Headless page whose connection is still down while the server answers its public route. */
+    /** Any open page in a browser whose connection is still down while the server answers its public route. */
     | { kind: "signed-out-restart"; answering: string | null }
-    /** Any open Headless page whose connection is still down after the time allowed: what is known, and Reload. */
+    /** Any open page in a browser whose connection is still down after the time allowed: what is known, and Reload. */
     | { kind: "unreachable"; answering: string | null }
     /** A page that reloaded into the new server version but came back as the old version still. */
     | { kind: "version-mismatch"; server: string };
@@ -221,6 +221,9 @@ export function stepOf(state: string | undefined, linkDown: boolean, newAnswerin
     return "starting";
 }
 
+/** The servers whose page is a browser tab: only there does a lost connection cover the page. */
+const COVERED_KINDS: readonly string[] = ["headless", "web"];
+
 export function viewOf(
     s: Started | null,
     outcome: Outcome | null,
@@ -235,7 +238,7 @@ export function viewOf(
 ): View {
     if (!s) {
         if (versionMismatch) return { kind: "version-mismatch", server: versionMismatch };
-        if (serverKind !== "headless" || !linkDown || linkDownMs < RECONNECT_GRACE_MS) return { kind: "hidden" };
+        if (!COVERED_KINDS.includes(serverKind) || !linkDown || linkDownMs < RECONNECT_GRACE_MS) return { kind: "hidden" };
         // A page that did not start the upgrade has no note to say what version is coming: the public health route
         // tells it the server is answering while this page's own connection has not joined it.
         if (waited.answering && waited.answeringMs >= SIGNED_OUT_AFTER_MS) return { kind: "signed-out-restart", answering: waited.answering };
@@ -280,6 +283,11 @@ export function upgradeView(state: string | undefined, reason: string | null): V
     const linkAt = srvLinkDownAt();
     const linkDownMs = linkAt === null ? 0 : Math.max(0, now - linkAt);
     return viewOf(s, outcome, state, linkDown, reason, waited, info?.platform ?? "", mismatch, kind, linkDownMs);
+}
+
+/** The cover's probe has seen the server answer while this page's connection is down. */
+export function serverAnswering(): boolean {
+    return answeringSince() !== null;
 }
 
 /** Move the clock the reconnect grace is judged by (for the timeout that wakes a page while no cover runs yet). */

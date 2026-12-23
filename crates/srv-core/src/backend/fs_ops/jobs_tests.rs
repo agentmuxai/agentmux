@@ -264,6 +264,47 @@ fn keep_both_moves_past_names_taken_meanwhile() {
     assert_eq!(read(&dir.path().join("a (2).txt")), "taken", "never overwritten");
 }
 
+// ── What hangs off a file ────────────────────────────────────────────────
+
+/// An extended attribute; a data stream on Windows. `false`: this filesystem keeps none.
+#[cfg(unix)]
+fn mark(path: &Path) -> bool {
+    xattr::set(path, "user.agentmux.test", b"kept").is_ok()
+}
+
+#[cfg(unix)]
+fn mark_of(path: &Path) -> Option<Vec<u8>> {
+    xattr::get(path, "user.agentmux.test").ok().flatten()
+}
+
+#[cfg(windows)]
+fn mark(path: &Path) -> bool {
+    std::fs::write(format!("{}:agentmux.test", path.display()), b"kept").is_ok()
+}
+
+#[cfg(windows)]
+fn mark_of(path: &Path) -> Option<Vec<u8>> {
+    std::fs::read(format!("{}:agentmux.test", path.display())).ok()
+}
+
+#[test]
+fn a_move_to_another_volume_keeps_what_hangs_off_a_file_and_a_folder() {
+    let (src, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folder = src.path().join("proj");
+    std::fs::create_dir(&folder).unwrap();
+    write(&folder.join("a.txt"), "a");
+    if !(mark(&folder.join("a.txt")) && mark(&folder)) {
+        return;
+    }
+    let jobs = jobs_with(|c| c.assume_cross_volume = true);
+    let (_, rec) = start(&jobs, req(FsOpKind::Move, &[&folder], dest.path()));
+    assert_done_cleanly(&rec.final_event());
+    assert!(!folder.exists());
+    let moved = dest.path().join("proj");
+    assert_eq!(mark_of(&moved.join("a.txt")).as_deref(), Some(&b"kept"[..]));
+    assert_eq!(mark_of(&moved).as_deref(), Some(&b"kept"[..]));
+}
+
 // ── Conflicts ────────────────────────────────────────────────────────────
 
 /// `src/a.txt` = "new" and `dest/a.txt` = "old".
@@ -285,13 +326,13 @@ fn a_conflict_waits_and_skip_keeps_the_destination() {
     assert_eq!((conflict.source_size, conflict.dest_size), (Some(3), Some(3)));
     assert!(conflict.source_mtime.is_some() && conflict.dest_mtime.is_some());
 
-    jobs.resolve(&op_id, FsOpChoice::Skip, false).unwrap();
+    jobs.resolve(&op_id, None, FsOpChoice::Skip, false).unwrap();
     let last = rec.final_event();
     assert_eq!(last.state, FsOpEventState::Done);
     assert!(last.failures.is_none(), "a skip isn't a failure");
     assert_eq!(read(&dest.path().join("a.txt")), "old");
     wait_unregistered(&jobs);
-    assert!(jobs.resolve(&op_id, FsOpChoice::Skip, false).is_err(), "a finished op takes no answer");
+    assert!(jobs.resolve(&op_id, None, FsOpChoice::Skip, false).is_err(), "a finished op takes no answer");
 }
 
 #[test]
@@ -300,7 +341,7 @@ fn replace_overwrites_without_leaving_temp_files() {
     let jobs = jobs();
     let (op_id, rec) = start(&jobs, req(FsOpKind::Copy, &[&src.path().join("a.txt")], dest.path()));
     rec.conflict(1);
-    jobs.resolve(&op_id, FsOpChoice::Replace, false).unwrap();
+    jobs.resolve(&op_id, None, FsOpChoice::Replace, false).unwrap();
     assert_done_cleanly(&rec.final_event());
     assert_eq!(read(&dest.path().join("a.txt")), "new");
     assert_eq!(names(dest.path()), ["a.txt"]);
@@ -312,7 +353,7 @@ fn keep_both_writes_a_numbered_copy() {
     let jobs = jobs();
     let (op_id, rec) = start(&jobs, req(FsOpKind::Copy, &[&src.path().join("a.txt")], dest.path()));
     rec.conflict(1);
-    jobs.resolve(&op_id, FsOpChoice::KeepBoth, false).unwrap();
+    jobs.resolve(&op_id, None, FsOpChoice::KeepBoth, false).unwrap();
     assert_done_cleanly(&rec.final_event());
     assert_eq!(read(&dest.path().join("a.txt")), "old");
     assert_eq!(read(&dest.path().join("a (2).txt")), "new");
@@ -329,11 +370,54 @@ fn apply_to_all_answers_later_conflicts() {
     let (op_id, rec) =
         start(&jobs, req(FsOpKind::Copy, &[&src.path().join("a.txt"), &src.path().join("b.txt")], dest.path()));
     rec.conflict(1);
-    jobs.resolve(&op_id, FsOpChoice::Replace, true).unwrap();
+    jobs.resolve(&op_id, None, FsOpChoice::Replace, true).unwrap();
     assert_done_cleanly(&rec.final_event());
     assert_eq!(rec.count(FsOpEventState::Conflict), 1, "the second conflict was answered already");
     assert_eq!(read(&dest.path().join("a.txt")), "new");
     assert_eq!(read(&dest.path().join("b.txt")), "new");
+}
+
+/// "Replace" for every conflict was said about a file over a file: a folder in the way is asked about again.
+#[test]
+fn a_replace_kept_for_files_does_not_replace_a_folder() {
+    let (src, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for name in ["a.txt", "b"] {
+        write(&src.path().join(name), "new");
+    }
+    write(&dest.path().join("a.txt"), "old");
+    std::fs::create_dir(dest.path().join("b")).unwrap();
+    write(&dest.path().join("b").join("keep.txt"), "kept");
+    let jobs = jobs();
+    let (op_id, rec) = start(&jobs, req(FsOpKind::Copy, &[&src.path().join("a.txt"), &src.path().join("b")], dest.path()));
+    rec.conflict(1);
+    jobs.resolve(&op_id, None, FsOpChoice::Replace, true).unwrap();
+    let second = rec.conflict(2).conflict.expect("the folder is asked about");
+    assert!(second.dest_is_dir && !second.source_is_dir);
+    jobs.resolve(&op_id, None, FsOpChoice::Skip, false).unwrap();
+    rec.final_event();
+    assert_eq!(read(&dest.path().join("b").join("keep.txt")), "kept");
+    assert_eq!(read(&dest.path().join("a.txt")), "new");
+}
+
+/// An answer names its question, so a second click can't decide the next clash.
+#[test]
+fn an_answer_for_an_earlier_question_is_refused() {
+    let (src, dest) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    for name in ["a.txt", "b.txt"] {
+        write(&src.path().join(name), "new");
+        write(&dest.path().join(name), "old");
+    }
+    let jobs = jobs();
+    let (op_id, rec) =
+        start(&jobs, req(FsOpKind::Copy, &[&src.path().join("a.txt"), &src.path().join("b.txt")], dest.path()));
+    let first = rec.conflict(1).conflict.unwrap().question;
+    jobs.resolve(&op_id, Some(first), FsOpChoice::Replace, false).unwrap();
+    let second = rec.conflict(2).conflict.unwrap().question;
+    assert_ne!(first, second);
+    assert!(jobs.resolve(&op_id, Some(first), FsOpChoice::Replace, false).is_err());
+    jobs.resolve(&op_id, Some(second), FsOpChoice::Skip, false).unwrap();
+    rec.final_event();
+    assert_eq!(read(&dest.path().join("b.txt")), "old");
 }
 
 #[test]
@@ -347,9 +431,9 @@ fn without_apply_to_all_each_conflict_is_asked() {
     let (op_id, rec) =
         start(&jobs, req(FsOpKind::Copy, &[&src.path().join("a.txt"), &src.path().join("b.txt")], dest.path()));
     rec.conflict(1);
-    jobs.resolve(&op_id, FsOpChoice::Replace, false).unwrap();
+    jobs.resolve(&op_id, None, FsOpChoice::Replace, false).unwrap();
     rec.conflict(2);
-    jobs.resolve(&op_id, FsOpChoice::Skip, false).unwrap();
+    jobs.resolve(&op_id, None, FsOpChoice::Skip, false).unwrap();
     assert_eq!(rec.final_event().state, FsOpEventState::Done);
     assert_eq!(read(&dest.path().join("a.txt")), "new");
     assert_eq!(read(&dest.path().join("b.txt")), "old");
@@ -369,7 +453,11 @@ fn replace_across_types_swaps_a_folder_and_a_file() {
     let (op_id, rec) = start(&jobs, req(FsOpKind::Copy, &[&src.path().join("x"), &src.path().join("y")], dest.path()));
     let conflict = rec.conflict(1).conflict.unwrap();
     assert!(conflict.dest_is_dir && !conflict.source_is_dir);
-    jobs.resolve(&op_id, FsOpChoice::Replace, true).unwrap();
+    jobs.resolve(&op_id, None, FsOpChoice::Replace, true).unwrap();
+    // A yes about replacing a folder isn't one about replacing a file, so that is asked too.
+    let second = rec.conflict(2).conflict.unwrap();
+    assert!(second.source_is_dir && !second.dest_is_dir);
+    jobs.resolve(&op_id, None, FsOpChoice::Replace, false).unwrap();
     assert_done_cleanly(&rec.final_event());
     assert_eq!(read(&dest.path().join("x")), "file");
     assert_eq!(read(&dest.path().join("y/f.txt")), "f");
@@ -385,11 +473,11 @@ fn replace_asks_again_if_the_destination_changed_type_meanwhile() {
     // While the prompt is up, the file becomes a folder.
     std::fs::remove_file(dest.path().join("a.txt")).unwrap();
     write(&dest.path().join("a.txt/inner.txt"), "keep me");
-    jobs.resolve(&op_id, FsOpChoice::Replace, false).unwrap();
+    jobs.resolve(&op_id, None, FsOpChoice::Replace, false).unwrap();
 
     let again = rec.conflict(2).conflict.unwrap();
     assert!(again.dest_is_dir, "the user is asked about what is there now");
-    jobs.resolve(&op_id, FsOpChoice::Skip, false).unwrap();
+    jobs.resolve(&op_id, None, FsOpChoice::Skip, false).unwrap();
     assert_eq!(rec.final_event().state, FsOpEventState::Done);
     assert_eq!(read(&dest.path().join("a.txt/inner.txt")), "keep me");
 }
@@ -397,7 +485,7 @@ fn replace_asks_again_if_the_destination_changed_type_meanwhile() {
 #[test]
 fn a_finished_or_unknown_op_takes_no_answer() {
     let jobs = jobs();
-    assert!(jobs.resolve("no-such-op", FsOpChoice::Skip, false).is_err());
+    assert!(jobs.resolve("no-such-op", None, FsOpChoice::Skip, false).is_err());
     jobs.cancel("no-such-op");
 }
 
@@ -509,14 +597,14 @@ fn a_move_conflict_skip_keeps_the_source_and_replace_moves_it() {
 
     let (op_id, rec) = start(&jobs, req(FsOpKind::Move, &[&source], dest.path()));
     rec.conflict(1);
-    jobs.resolve(&op_id, FsOpChoice::Skip, false).unwrap();
+    jobs.resolve(&op_id, None, FsOpChoice::Skip, false).unwrap();
     rec.final_event();
     assert_eq!(read(&source), "new", "a skipped move keeps its source");
     assert_eq!(read(&dest.path().join("a.txt")), "old");
 
     let (op_id, rec) = start(&jobs, req(FsOpKind::Move, &[&source], dest.path()));
     rec.conflict(1);
-    jobs.resolve(&op_id, FsOpChoice::Replace, false).unwrap();
+    jobs.resolve(&op_id, None, FsOpChoice::Replace, false).unwrap();
     assert_done_cleanly(&rec.final_event());
     assert!(!source.exists());
     assert_eq!(read(&dest.path().join("a.txt")), "new");
@@ -556,7 +644,7 @@ fn a_move_across_volumes_never_deletes_a_skipped_source() {
     let jobs = jobs_with(|c| c.assume_cross_volume = true);
     let (op_id, rec) = start(&jobs, req(FsOpKind::Move, &[&src.path().join("tree")], dest.path()));
     rec.conflict(1);
-    jobs.resolve(&op_id, FsOpChoice::Skip, false).unwrap();
+    jobs.resolve(&op_id, None, FsOpChoice::Skip, false).unwrap();
     assert_eq!(rec.final_event().state, FsOpEventState::Done);
 
     assert!(!src.path().join("tree/one.txt").exists(), "a moved file's source is gone");
@@ -584,7 +672,7 @@ fn read_only_files_copy_and_move() {
     let jobs = jobs_with(|c| c.assume_cross_volume = true);
     let (op_id, rec) = start(&jobs, req(FsOpKind::Move, &[&file], dest.path()));
     rec.conflict(1);
-    jobs.resolve(&op_id, FsOpChoice::KeepBoth, false).unwrap();
+    jobs.resolve(&op_id, None, FsOpChoice::KeepBoth, false).unwrap();
     assert_done_cleanly(&rec.final_event());
     assert!(!file.exists());
     assert_eq!(read(&dest.path().join("ro (2).txt")), "ro");
@@ -688,7 +776,7 @@ fn a_queued_op_takes_no_answer_and_can_be_canceled() {
     let first = rec.wait_until("the queued event", |evs| evs.first().cloned());
     assert_eq!(first.state, FsOpEventState::Running);
     assert_eq!((first.done_items, first.total_items), (0, 0));
-    let err = jobs.resolve(&op_id, FsOpChoice::Replace, true).unwrap_err();
+    let err = jobs.resolve(&op_id, None, FsOpChoice::Replace, true).unwrap_err();
     assert!(err.contains("isn't waiting"), "{err}");
     jobs.cancel(&op_id);
     assert_eq!(rec.final_event().state, FsOpEventState::Canceled);
@@ -708,7 +796,7 @@ fn queued_ops_run_when_a_slot_frees() {
     std::thread::sleep(Duration::from_millis(100));
     assert!(second_rec.all().iter().all(|e| e.state == FsOpEventState::Running && e.total_items == 0), "still queued");
 
-    jobs.resolve(&first, FsOpChoice::Skip, false).unwrap();
+    jobs.resolve(&first, None, FsOpChoice::Skip, false).unwrap();
     assert_eq!(first_rec.final_event().state, FsOpEventState::Done);
     assert_done_cleanly(&second_rec.final_event());
     assert_eq!(read(&dest.path().join("b.txt")), "b");

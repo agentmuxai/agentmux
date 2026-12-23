@@ -94,7 +94,8 @@ async fn bring_back_says_when_the_agents_scheduled_jobs_stay_paused() {
     let lead = agent(&state, "Lead", w_lead.path());
     let worker = agent(&state, "Worker", w_worker.path());
     state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
-    let mark = Handover { state: "handed_over".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    // By file: a hand-over to a computer with no record of the move is brought back only on force.
+    let mark = Handover { state: "handed_over".into(), to: "a file".into(), at_ms: 1, manifest_hash: String::new() };
     state.mstore.agent_handover_set(&worker.id, Some(&mark)).unwrap();
     let mut job = crate::backend::cron::test_job("worker-job", "check in", &worker.slug, &worker.id, &worker.id);
     job.created_by = worker.slug.clone();
@@ -118,7 +119,8 @@ async fn only_the_agent_itself_or_its_leader_may_bring_back_or_ask_where_it_stan
     let (w_a, w_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let me = agent(&state, "Me", w_a.path());
     let stranger = agent(&state, "Stranger", w_b.path());
-    let mark = Handover { state: "handed_over".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    // By file: a hand-over to a computer with no record of the move is brought back only on force.
+    let mark = Handover { state: "handed_over".into(), to: "a file".into(), at_ms: 1, manifest_hash: String::new() };
     state.mstore.agent_handover_set(&me.id, Some(&mark)).unwrap();
 
     let (code, body) = bring_back(&state, &stranger, json!({ "agent": me.slug })).await;
