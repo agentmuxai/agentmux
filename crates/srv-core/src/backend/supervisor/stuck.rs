@@ -71,6 +71,12 @@ pub enum Kind {
     Overlong,
 }
 
+/// Whether the turn a look judged is still the hung one it looked at: the same turn and, when it was flagged for its
+/// silence, still silent. `running` is the pane's turn now and `output_ms` its last output.
+pub fn still_hung(kind: Kind, turn: u64, flagged_at_ms: u64, running: Option<u64>, output_ms: u64) -> bool {
+    running == Some(turn) && (kind != Kind::Silent || output_ms <= flagged_at_ms)
+}
+
 /// Why a turn was flagged, with what it was measured against.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Evidence {
@@ -218,6 +224,16 @@ pub fn cancelled_note(evidence: &Evidence) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_turn_that_wrote_again_or_was_replaced_is_no_longer_the_hung_one() {
+        use super::{still_hung, Kind};
+        assert!(still_hung(Kind::Silent, 7, 1_000, Some(7), 900));
+        assert!(!still_hung(Kind::Silent, 7, 1_000, Some(7), 1_001), "it wrote while the judge looked");
+        assert!(!still_hung(Kind::Silent, 7, 1_000, Some(8), 900), "another turn runs now");
+        assert!(!still_hung(Kind::Silent, 7, 1_000, None, 900), "it ended");
+        assert!(still_hung(Kind::Overlong, 7, 1_000, Some(7), 5_000), "an overlong turn is one that still writes");
+    }
+
     use super::*;
 
     const MIN: u64 = MINUTE_MS;
