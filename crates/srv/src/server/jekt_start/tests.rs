@@ -382,3 +382,36 @@ async fn a_message_does_not_start_an_agent_that_is_stopped_on_purpose() {
     assert_eq!(desired_of(&state, &block).await.as_deref(), Some("stopped"), "the messages left it stopped");
     assert!(!state.reactive_handler.has_uid_registration("ag-wanted-stopped"));
 }
+
+/// A stop AgentMux made by itself is not one somebody chose: a message starts that agent again. A stop
+/// somebody makes after it is chosen, and keeps the message waiting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_starts_an_agent_the_idle_sweep_stopped() {
+    use crate::server::app_api::agent_attach::{set_desired, set_stopped_by_agentmux, stopped_on_purpose, DESIRED_STOPPED};
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-idle-wake").await;
+    dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: block.clone() }).await;
+    crate::backend::agent_state::test_support::register_quiet(&block, 1000);
+    // A window under a millisecond: the first sweep finds it expired.
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert(crate::server::agent_lifecycle::META_IDLE_STOP_MINUTES.to_string(), serde_json::json!(0.00001));
+    crate::server::service::update_object_meta(&state.mstore, &format!("block:{block}"), &meta).unwrap();
+    set_always_available(&state, true);
+    let via = crate::server::ReactiveAuthVia::FullAuthKey;
+    let chosen = |state: &AppState| stopped_on_purpose(&state.mstore.get::<crate::backend::obj::Block>(&block).unwrap().unwrap());
+
+    assert_eq!(crate::server::agent_lifecycle::sweep_once(&state).await, 1);
+    assert_eq!(desired_of(&state, &block).await.as_deref(), Some("stopped"), "a restart does not resume it");
+    assert!(!chosen(&state));
+
+    set_desired(&state.mstore, &block, DESIRED_STOPPED);
+    assert!(chosen(&state));
+    let held = hold_as(&state, "ag-idle-wake", via, "sender", "work", "req-iw-chosen").await.expect("held");
+    assert!(held.get("starting").is_none() && held["error"].as_str().unwrap().contains("stopped on purpose"), "{held}");
+
+    set_stopped_by_agentmux(&state.mstore, &block, "idle with no view");
+    let held = hold_as(&state, "ag-idle-wake", via, "sender", "more work", "req-iw-limits").await.expect("held");
+    assert_eq!(held["starting"], true, "{held}");
+    crate::backend::blockcontroller::delete_controller(&block);
+}

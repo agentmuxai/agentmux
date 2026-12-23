@@ -108,6 +108,7 @@ describe("Jump between person messages (palette)", () => {
         const unregister = registerMessageJumpControls("agent-1", {
             previous,
             next,
+            newest: vi.fn(),
             canJump: () => true,
             atOldest: () => false,
             markedId: () => "m",
