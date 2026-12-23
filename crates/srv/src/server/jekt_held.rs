@@ -390,7 +390,7 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
     }
     // A refusal that no retry changes (the agent is set up in a way that can't run): the sender hears `refused` now, not after
     // twenty tries and a log line.
-    if error.contains(crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE) {
+    if error.contains(crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE) || error.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK) {
         let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
         if let Some(owed) = row.owed() {
             owed.send_refused(crate::backend::jekt_dedup::Refusal::NotPermitted);

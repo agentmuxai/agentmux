@@ -134,6 +134,34 @@ impl std::fmt::Display for SpawnGateError {
 
 impl std::error::Error for SpawnGateError {}
 
+/// What a [`SpawnGateError::ModelRouteUnusable`] says, and what it is told apart by.
+pub const MODEL_ROUTE_UNUSABLE_MARK: &str = "model route can't be used";
+
+impl SpawnGateError {
+    /// The error of a turn this refused, as whoever sent it is told. Every refusal but an unusable model route begins
+    /// "identity spawn gate", which reads as signed out (`reactive::is_spawn_gate_refusal`): messages wait for a sign-in. No
+    /// sign-in clears a route whose model is gone, so that one is told as it is.
+    pub fn turn_error(&self) -> String {
+        match self {
+            SpawnGateError::ModelRouteUnusable { .. } => self.to_string(),
+            other => format!("identity spawn gate: {other}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod turn_error_tests {
+    use super::SpawnGateError;
+    use crate::backend::reactive::is_spawn_gate_refusal;
+
+    #[test]
+    fn a_route_whose_model_is_gone_is_not_told_as_signed_out() {
+        let gone = SpawnGateError::ModelRouteUnusable { route: "openrouter".into(), model: "gone/model".into() }.turn_error();
+        assert!(!is_spawn_gate_refusal(&gone) && gone.contains(super::MODEL_ROUTE_UNUSABLE_MARK) && gone.contains("gone/model"), "{gone}");
+        assert!(is_spawn_gate_refusal(&SpawnGateError::MissingCredentials { provider: "claude".into(), linked: false }.turn_error()));
+    }
+}
+
 /// The `linked` of a no-binding refusal for `provider`, following the
 /// binding lookup: the agent's own links, or its template's (`""` for none)
 /// only when the agent has none. `false` only when those links were read and

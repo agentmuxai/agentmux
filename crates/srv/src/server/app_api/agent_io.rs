@@ -383,7 +383,7 @@ fn refuse_spawn_gate(
     gate: &crate::identity::resolver::SpawnGateError,
 ) -> String {
     show_refused_spawn(state, block_id, &gate.to_string());
-    format!("identity spawn gate: {gate}")
+    gate.turn_error()
 }
 
 /// As `agentinput` does first: a harness other than Claude Code is not started on the host in a folder a

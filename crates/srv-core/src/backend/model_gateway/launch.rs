@@ -271,6 +271,10 @@ pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<St
     let validated = choice.as_ref().and_then(|c| catalog::validate(&def.provider, &c.route, &c.model).ok());
     publish_to_block(mstore, block_id, validated);
     let Some((route, model)) = validated else {
+        if choice.is_none() {
+            // Taken off its route (the own sign-in picked after a refusal, say): the route's refusal goes with it.
+            clear_failure(mstore, block_id, &[crate::agents::failure::FailureClass::RouteRefused]);
+        }
         if let Some(c) = choice {
             // The spawn gate has refused this agent's turns (`inject_steps::on_model_route`): no message reaches the process.
             tracing::warn!(agent = %def.slug, route = %c.route, "model route: the agent's saved route no longer validates; no route environment is set");
@@ -301,8 +305,13 @@ pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<St
 /// before `RouteRefused` filed a 403 under) is dropped too: the agent has no sign-in, so nothing could ever clear it.
 fn clear_refusal_on_launch(mstore: &Store, block_id: &str) {
     use crate::agents::failure::FailureClass;
+    clear_failure(mstore, block_id, &[FailureClass::RouteRefused, FailureClass::Auth]);
+}
+
+/// Takes the pane's stored failure off when it is one of `codes`.
+fn clear_failure(mstore: &Store, block_id: &str, codes: &[crate::agents::failure::FailureClass]) {
     let Ok(Some(block)) = mstore.get::<crate::backend::obj::Block>(block_id) else { return };
-    if !crate::backend::agent_state::failure_of_block(&block).is_some_and(|f| matches!(f.code, FailureClass::RouteRefused | FailureClass::Auth)) {
+    if !crate::backend::agent_state::failure_of_block(&block).is_some_and(|f| codes.contains(&f.code)) {
         return;
     }
     let mut update = crate::backend::obj::MetaMapType::new();
@@ -476,6 +485,30 @@ mod tests {
         block_with(limited, FailureClass::UsageLimit);
         clear_refusal_on_launch(&store, limited);
         assert_eq!(failure_of(limited), Some(FailureClass::UsageLimit), "another failure is not the launch's to clear");
+    }
+
+    #[test]
+    fn an_agent_taken_off_its_route_starts_without_the_refusal_the_route_left() {
+        use crate::agents::failure::FailureClass;
+        use crate::backend::obj::{Block, MetaMapType};
+        const BLOCK: &str = "44444444-4444-4444-4444-444444444444";
+        let store = Store::open_in_memory().unwrap();
+        let mut def = crate::backend::storage::agents::test_agent_def("def-off", "Off", "claude", "host", 1, "");
+        store.agent_def_insert(&mut def).unwrap();
+        let failed = |code: FailureClass| {
+            let mut meta = MetaMapType::new();
+            meta.insert(crate::backend::blockcontroller::core::META_LAST_FAILURE.to_string(), serde_json::json!({ "code": code, "title": "t", "detail": "", "retryable": true }));
+            meta
+        };
+        let mut block = Block { oid: BLOCK.to_string(), parentoref: String::new(), version: 0, runtimeopts: None, stickers: None, meta: failed(FailureClass::RouteRefused), subblockids: None };
+        store.insert(&mut block).unwrap();
+        let instance = crate::backend::storage::agents::test_agent_instance("inst-off", "def-off", BLOCK, 0);
+        store.instance_create(&instance).unwrap();
+
+        carry_for_block(&store, BLOCK, &mut HashMap::new());
+
+        let left = crate::backend::agent_state::failure_of_block(&store.get::<Block>(BLOCK).unwrap().unwrap());
+        assert!(left.is_none(), "{left:?}");
     }
 
     #[test]

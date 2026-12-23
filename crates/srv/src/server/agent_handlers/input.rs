@@ -211,7 +211,7 @@ pub async fn run_agent_turn_joining(
             steps::surface_refusal(deps, &block_id, &gate.to_string());
             return Err(match &gate {
                 TurnGate::Admission(refusal) | TurnGate::Folder(refusal) => refusal.clone(),
-                TurnGate::Identity(e) => format!("identity spawn gate: {e}"),
+                TurnGate::Identity(e) => e.turn_error(),
             });
         }
     };
