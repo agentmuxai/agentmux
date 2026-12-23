@@ -399,7 +399,16 @@ async fn start_admitted(state: &AppState, agent_id: &str) -> Result<String, Stri
     })?;
     // A start that has no pane to send a first turn to is still reachable: every start path (`Agents start`, a message,
     // restart resume), not only a message's, puts the agent in the delivery registry. Without it a message to an agent
-    // that was started and has not had a turn was held as "not running" until someone opened its pane.
-    crate::server::jekt_start::make_addressable(state, agent_id, &opened.block_id, 0);
+    // that was started and has not had a turn was held as "not running" until someone opened its pane. A persistent CLI
+    // this start already spawned registers itself, under its own nonce: a registration made here first would make its
+    // retry (after a busy lock) stand aside, and outlive the process. One that waits for its first message has no other.
+    let spawned = crate::backend::blockcontroller::get_controller(&opened.block_id).is_some_and(|c| {
+        c.as_any()
+            .downcast_ref::<crate::backend::blockcontroller::persistent::PersistentSubprocessController>()
+            .is_some_and(|p| !p.needs_spawn())
+    });
+    if !spawned {
+        crate::server::jekt_start::make_addressable(state, agent_id, &opened.block_id, 0);
+    }
     Ok(opened.block_id)
 }
