@@ -556,7 +556,12 @@ pub(crate) async fn deliver(
         return not_running_here(&resp.request_id, &req.target_agent);
     }
 
-    if is_not_found && req.chat.is_none() { // a Chat message stays on this computer: a forwarded copy would be unproven
+    if is_not_found && req.chat.is_some() {
+        // A Chat message stays on this computer (a forwarded copy would be unproven): an agent defined here gets it when it runs.
+        if let Some(held) = hold_for_absent_target(state, auth_via, &req, &resp, HoldReason::NotRunning, &mut replay).await {
+            return flow_notes::noted(state, &req, held);
+        }
+    } else if is_not_found {
         if let Some(body) = super::lan_watch::during("forwarding", forward_tiers::Tiers::new(state, auth_via, caller_uid, &req, &resp).run(&mut replay)).await {
             return body;
         }

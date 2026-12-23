@@ -154,6 +154,30 @@ fn a_wake_by_jekt_carries_the_files_under_an_id_that_binds_them() {
     assert!(jekt_request(&conversation_of_for_origin(), "jory", &plain).files.is_none());
 }
 
+#[tokio::test]
+async fn a_message_to_an_agent_here_that_is_not_running_is_held_with_its_files_and_goes_nowhere_else() {
+    use agentmux_common::jekt_files::JektFile;
+    let state = test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("uid-jory", "Jory", "claude", "agent", 1, "");
+    def.slug = "jory".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let file = JektFile { sha256: "ab".repeat(32), name: "shot.png".into(), size: 12 };
+    let with = |body: &str, files: Vec<JektFile>| Burst { lines: vec![DigestLine { author: "You".into(), message_id: "m1".into(), body: body.into(), files }], omitted: 0 };
+    let c = conversation_of_for_origin();
+
+    send_jekt(&state, &c, "jory", &with("words only", vec![])).await;
+    send_jekt(&state, &c, "jory", &with("what is wrong here?", vec![file.clone()])).await;
+    let held = state.mstore.jekt_held_for_target("uid-jory", 10).unwrap();
+    assert_eq!(held.len(), 2, "both wait for the agent");
+    assert!(held[0].message.contains("> words only") && held[0].files_json.is_empty());
+    assert!(held[1].message.contains("(files: shot.png)"), "{}", held[1].message);
+    assert_eq!(crate::backend::reactive::held_request::request_from_held(&held[1]).files, Some(vec![file]));
+
+    // A member who is no agent of this computer is not one to wait for.
+    send_jekt(&state, &c, "elsewhere", &with("hi", vec![])).await;
+    assert_eq!(state.mstore.jekt_held_targets().unwrap(), vec!["uid-jory".to_string()]);
+}
+
 #[test]
 fn a_held_chat_message_replays_as_a_self_declared_jekt_never_as_host_verified() {
     use crate::backend::reactive::held_request::{held_marker, request_from_held};
