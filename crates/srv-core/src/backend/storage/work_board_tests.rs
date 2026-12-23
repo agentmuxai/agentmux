@@ -276,6 +276,19 @@ fn the_list_limit_is_on_finished_tasks_and_no_unfinished_one_drops_off() {
 }
 
 #[test]
+fn a_change_to_an_unfinished_card_is_in_the_delta_however_many_changed() {
+    let (s, _d) = store();
+    for (id, at) in [("old", 100i64), ("new", 2000)] {
+        s.work_queue_enqueue(&item(id, at)).unwrap();
+        s.work_card_create(id, &NewCard { filed_by: "tester".into(), ..Default::default() }, at).unwrap();
+    }
+    s.conn().lock().unwrap().execute("UPDATE db_work_cards SET updated_at = 3000 WHERE work_id = 'old'", []).unwrap();
+    let (delta, _) = s.work_board_list_since_in(None, 0, 1500, 1, 4000).unwrap();
+    let ids: Vec<&str> = delta.iter().map(|t| t.item.id.as_str()).collect();
+    assert_eq!(ids, ["new", "old"], "the card-only change to the older task is not cut by the limit");
+}
+
+#[test]
 fn history_of_long_finished_tasks_is_pruned() {
     let (s, _d) = store();
     s.work_queue_enqueue(&item("t", 1000)).unwrap();
