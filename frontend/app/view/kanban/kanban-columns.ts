@@ -212,7 +212,12 @@ export function backlogGroups(
     for (const t of tasks) {
         if (!columns.includes(columnOf(t))) continue;
         const key = t.target_agent || "";
-        groups.set(key, [...(groups.get(key) ?? []), t]);
+        let list = groups.get(key);
+        if (!list) {
+            list = [];
+            groups.set(key, list);
+        }
+        list.push(t);
     }
     const inside = (list: KanbanTask[]) => {
         if (!sort) return [...list].sort(backlogOrder);

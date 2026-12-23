@@ -231,6 +231,8 @@ export interface KanbanAgent {
     color?: string | null;
     /** When it went quiet (unix ms): it holds work and has done nothing for the quiet time. Absent when it is not. */
     quiet_since_ms?: number | null;
+    /** Why it can't work (out of quota, signed out), when it can't. */
+    unavailable?: KanbanUnavailable | null;
 }
 
 export interface KanbanTask {
@@ -341,6 +343,27 @@ export interface KanbanBoard {
     task_limit?: number | null;
     /** Agent uid -> display name, so unchanged rows pick up a renamed agent on merge. */
     names?: Record<string, string> | null;
+}
+
+/** One unavailable-holder group in a `counts_only` answer. */
+export interface KanbanNeedsGroup {
+    block_id?: string;
+    uid?: string;
+    claimed_by_uid?: string;
+    counts?: Record<string, number>;
+    count?: number;
+}
+
+/** The counts-only payload: per-board Needs-you counts beyond unavailable holders, and those holder groups. */
+export interface KanbanNeedsCounts {
+    needs_by_board?: Record<string, number>;
+    unavailable?: KanbanNeedsGroup[];
+}
+
+/** Answer of `kanban.list` with `counts_only: true`. */
+export interface KanbanCountsAnswer {
+    counts?: KanbanNeedsCounts;
+    now?: number;
 }
 
 export interface KanbanEvent {

@@ -13,7 +13,7 @@ import type { KanbanBoardInfo } from "../kanban/kanban-types";
 
 /** The boards that can be factories: archived ones (a factory creation undone archives its board) are left out. */
 async function liveBoards(): Promise<KanbanBoardInfo[]> {
-    const list = await RpcApi.KanbanListCommand(TabRpcClient, {});
+    const list = await RpcApi.KanbanListCommand(TabRpcClient, { boards_only: true });
     return (list.boards ?? []).filter((b) => !b.archived);
 }
 

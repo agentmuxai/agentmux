@@ -47,7 +47,7 @@ export function TokensView(): JSX.Element {
     };
 
     onMount(() => {
-        void RpcApi.KanbanListCommand(TabRpcClient, { board: "all" })
+        void RpcApi.KanbanListCommand(TabRpcClient, { board: "all", boards_only: true })
             .then((all) => !disposed && setBoards((all.boards ?? []).filter((b) => !b.archived)))
             .catch(() => undefined);
         const timer = setInterval(() => void load(), ROLLUP_REFRESH_MS);

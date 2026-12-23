@@ -59,17 +59,45 @@ fn a_delta_includes_a_dependent_when_its_predecessor_changes() {
             conn.execute("UPDATE db_work_cards SET updated_at = ?2 WHERE work_id = ?1", params![id, at]).unwrap();
         }
     }
-    let (before, _) = s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap();
+    let (before, _, total) = s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap();
     assert!(before.is_empty(), "nothing changed since 1000");
+    assert_eq!(total, 2, "the delta carries the live window's count from the same snapshot");
     {
         let conn = s.conn().lock().unwrap();
         conn.execute("UPDATE db_work_queue SET updated_at = 2000 WHERE id = 'a'", []).unwrap();
         conn.execute("UPDATE db_work_cards SET updated_at = 2000 WHERE work_id = 'a'", []).unwrap();
     }
-    let (after, _) = s.work_board_list_since_in(None, 0, 1000, 10, 2000).unwrap();
+    let (after, _, _) = s.work_board_list_since_in(None, 0, 1000, 10, 2000).unwrap();
     let ids: Vec<&str> = after.iter().map(|t| t.item.id.as_str()).collect();
     assert!(ids.contains(&"a"), "predecessor changed: {ids:?}");
     assert!(ids.contains(&"b"), "dependent follows its predecessor: {ids:?}");
+}
+
+#[test]
+fn a_delta_leaves_an_unchanged_claimed_task_out_and_the_count_uses_the_same_window() {
+    let (s, _d) = store();
+    s.work_queue_enqueue(&for_agent("c", 1000, "Loap-3", "uid-l")).unwrap();
+    s.work_card_create("c", &NewCard::default(), 1000).unwrap();
+    assert_eq!(claim(&s, "Loap-3", "uid-l").unwrap().id, "c");
+    s.work_queue_enqueue(&item("other", 1000)).unwrap();
+    s.work_card_create("other", &NewCard::default(), 1000).unwrap();
+    {
+        let conn = s.conn().lock().unwrap();
+        for (id, at) in [("c", 900i64), ("other", 900i64)] {
+            conn.execute("UPDATE db_work_queue SET updated_at = ?2 WHERE id = ?1", params![id, at]).unwrap();
+            conn.execute("UPDATE db_work_cards SET updated_at = ?2 WHERE work_id = ?1", params![id, at]).unwrap();
+        }
+    }
+    let (delta, _stamp, capped) = s.work_board_list_since_in(None, 0, 1000, 1, 1500).unwrap();
+    assert!(delta.is_empty(), "a claimed row whose row did not change is not resent: {:?}", delta.iter().map(|t| &t.item.id).collect::<Vec<_>>());
+    assert_eq!(capped, 1, "the count is capped by the same limit as the list, from the same snapshot");
+    let (delta, _stamp, total) = s.work_board_list_since_in(None, 0, 1000, 10, 1500).unwrap();
+    assert!(delta.is_empty(), "still no changed rows at a wider limit");
+    assert_eq!(total, 2, "the live window's count includes the unchanged claimed task");
+    let rows = s.work_board_need_rows(0, 10, 1500).unwrap();
+    assert_eq!(rows.len(), 2);
+    let claimed = rows.iter().find(|r| r.state == work_state::CLAIMED).expect("claimed row");
+    assert_eq!((claimed.claimed_by.as_str(), claimed.claimed_by_uid.as_str()), ("Loap-3", "uid-l"));
 }
 
 #[test]

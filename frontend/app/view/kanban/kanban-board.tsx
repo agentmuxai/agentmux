@@ -587,13 +587,15 @@ function card(s: BoardState, t: () => KanbanTask) {
  *  so a card can be given to anyone; one that shows only Spec'd has only the groups it has. */
 function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
     const { props, groups } = s;
+    // Grouped once per board update, not once per group that reads it.
+    const grouped = createMemo(() => groups(stage));
     return (
         <div class="kanban-column__list">
             {/* Keyed by the group's agent name (a string), so a group, and its drop target, stays mounted
                 when the board refreshes. */}
-            <For each={groups(stage).map((g) => g.key)}>
+            <For each={grouped().map((g) => g.key)}>
                 {(key) => (
-                    <Show when={groups(stage).find((g) => g.key === key)}>
+                    <Show when={grouped().find((g) => g.key === key)}>
                         {(g) => (
                             <BacklogGroupView
                                 group={g()}
@@ -608,7 +610,7 @@ function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
                     </Show>
                 )}
             </For>
-            <Show when={stage.takes.includes("backlog") && !groups(stage).some((g) => g.key === "")}>
+            <Show when={stage.takes.includes("backlog") && !grouped().some((g) => g.key === "")}>
                 <BacklogGroupView
                     group={{ key: "", label: tr("kanban.drawer.anyone"), agent: undefined, tasks: [] }}
                     model={props.model}

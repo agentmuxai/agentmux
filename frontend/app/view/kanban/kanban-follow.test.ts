@@ -469,4 +469,192 @@ describe("the one follower of the board", () => {
         expect(merged.tasks.find((t) => t.id === "a")?.v).toBe("v2");
         expect(merged.tasks.find((t) => t.id === "b")).toBe(prev.tasks[1]);
     });
+
+    it("refreshes a holder's live state and unavailable reason from the delta's agents list without resending the row", () => {
+        const prev = {
+            tasks: [
+                {
+                    id: "c", title: "Claimed", state: "claimed", updated_at: 10, v: "old",
+                    claimed_by_uid: "u1", holder: { name: "a", uid: "u1", block_id: "b1", state: "working" },
+                    holder_unavailable: null, card: { num: 1 }, payload: "kept",
+                },
+            ],
+            agents: [{ name: "a", uid: "u1", block_id: "b1", state: "working" }],
+            stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [], agents: [{ name: "a", uid: "u1", block_id: "b1", state: "limited", unavailable: { resets_at_ms: 123 } }],
+            stamp: 11, now: 110, partial: true, task_total: 1, task_limit: 10,
+        } as unknown as KanbanBoard;
+        const merged = mergeBoard(prev, delta);
+        expect(merged.tasks[0].holder?.state).toBe("limited");
+        expect(merged.tasks[0].holder_unavailable).toEqual({ resets_at_ms: 123 });
+        expect(merged.tasks[0].payload).toBe("kept");
+        expect(keepUnchanged(prev, merged).tasks[0]).toBe(merged.tasks[0]);
+    });
+
+    it("re-links a claimed task's holder by uid or name when the agent returns or gets a new block id", () => {
+        const prev = {
+            tasks: [
+                {
+                    id: "a", title: "Returned", state: "claimed", updated_at: 10, v: "v1",
+                    claimed_by: "a", claimed_by_uid: "u1", holder: null, holder_unavailable: null, card: { num: 1 },
+                },
+                {
+                    id: "b", title: "Restarted", state: "claimed", updated_at: 9, v: "v1",
+                    claimed_by: "b", claimed_by_uid: "u2",
+                    holder: { name: "b", uid: "u2", block_id: "old-b", state: "working" },
+                    holder_unavailable: null, card: { num: 2 },
+                },
+                {
+                    id: "c", title: "ByName", state: "claimed", updated_at: 8, v: "v1",
+                    claimed_by: "c", claimed_by_uid: "", holder: null, holder_unavailable: null, card: { num: 3 },
+                },
+            ],
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [],
+            agents: [
+                { name: "a", uid: "u1", block_id: "new-a", state: "working" },
+                { name: "b", uid: "u2", block_id: "new-b", state: "idle" },
+                { name: "c", uid: "u3", block_id: "new-c", state: "waiting" },
+            ],
+            stamp: 11, now: 110, partial: true, task_total: 3, task_limit: 10,
+        } as unknown as KanbanBoard;
+        const merged = mergeBoard(prev, delta);
+        expect(merged.tasks.find((t) => t.id === "a")?.holder?.block_id).toBe("new-a");
+        expect(merged.tasks.find((t) => t.id === "b")?.holder?.block_id).toBe("new-b");
+        expect(merged.tasks.find((t) => t.id === "b")?.holder?.state).toBe("idle");
+        expect(merged.tasks.find((t) => t.id === "c")?.holder?.block_id).toBe("new-c");
+    });
+
+    it("waits for a read in flight and keeps an older finished page loaded during it", async () => {
+        const first = {
+            tasks: [
+                { id: "live", title: "Live", state: "open", updated_at: 10, v: "1" },
+                { id: "new", title: "New", state: "done", updated_at: 9, v: "1" },
+            ],
+            agents: [], stamp: 10, now: 100, finished_more: true,
+        } as unknown as KanbanBoard;
+        const delta = {
+            tasks: [{ id: "live", title: "Live2", state: "open", updated_at: 20, v: "2" }],
+            agents: [], stamp: 20, now: 200, partial: true, task_total: 2, task_limit: 10,
+        } as unknown as KanbanBoard;
+        const page = {
+            tasks: [{ id: "old", title: "Old", state: "done", updated_at: 1, v: "1" }],
+            agents: [], stamp: 10, now: 200, partial: true, page: "finished", finished_more: false,
+        } as unknown as KanbanBoard;
+        let resolveDelta!: (b: KanbanBoard) => void;
+        const deltaRead = new Promise<KanbanBoard>((resolve) => (resolveDelta = resolve));
+        h.list.mockResolvedValueOnce(first).mockReturnValueOnce(deltaRead).mockResolvedValueOnce(page);
+        const seen: KanbanBoard[] = [];
+        const stop = followBoard({ onBoard: (b) => seen.push(b) });
+        await settle();
+        const readPromise = readBoardNow();
+        expect(h.list).toHaveBeenCalledTimes(2);
+        const pagePromise = loadOlderFinished(25);
+        await settle();
+        // The page waits for the delta read rather than racing ahead and being overwritten by it.
+        expect(h.list).toHaveBeenCalledTimes(2);
+        resolveDelta(delta);
+        await settle();
+        await readPromise;
+        await pagePromise;
+        expect(h.list).toHaveBeenNthCalledWith(3, {}, {
+            board: "all", finished_before: 9, finished_before_id: "new", finished_limit: 25,
+        });
+        const final = seen[seen.length - 1];
+        expect(final.tasks.map((t) => t.id).sort()).toEqual(["live", "new", "old"]);
+        expect(final.tasks.find((t) => t.id === "live")?.title).toBe("Live2");
+        expect(final.finished_more).toBe(false);
+        stop();
+    });
+
+    it("does not rebuild or notify for a silent delta, then reads and delivers when something changes", async () => {
+        const first = {
+            tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1" }],
+            agents: [], boards: [{ id: "main", slug: "main", archived: false }], stamp: 10, now: 100,
+            finished_more: true, names: { u1: "Ada", uExtra: "Other" }, agent_colors: { uExtra: "#fff" },
+        } as unknown as KanbanBoard;
+        const silent = {
+            tasks: [], agents: [], boards: [{ id: "main", slug: "main", archived: false }],
+            stamp: 10, now: 110, partial: true, task_total: 1, task_limit: 10,
+            finished_more: null, names: { u1: "Ada" }, agent_colors: {},
+        } as unknown as KanbanBoard;
+        const changed = {
+            tasks: [{ id: "a", title: "A2", state: "open", updated_at: 20, v: "2" }],
+            agents: [], boards: [{ id: "main", slug: "main", archived: false }],
+            stamp: 20, now: 200, partial: true, task_total: 1, task_limit: 10,
+        } as unknown as KanbanBoard;
+        h.list.mockResolvedValueOnce(first).mockResolvedValueOnce(silent).mockResolvedValueOnce(changed);
+        const seen: KanbanBoard[] = [];
+        const stop = followBoard({ onBoard: (b) => seen.push(b) });
+        await settle();
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+        change();
+        await vi.advanceTimersByTimeAsync(BURST_MS + 10);
+        await settle();
+        expect(seen).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(MIN_GAP_MS);
+        change();
+        await vi.advanceTimersByTimeAsync(BURST_MS + 10);
+        await settle();
+        expect(seen).toHaveLength(2);
+        expect(seen[1].tasks[0].title).toBe("A2");
+        stop();
+    });
+
+    it("gives a full follower that joins while an index read is in flight a full read after it", async () => {
+        let resolveIndex!: (b: KanbanBoard) => void;
+        const indexRead = new Promise<KanbanBoard>((resolve) => (resolveIndex = resolve));
+        const indexBoard = {
+            tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1", card: { num: 1 } }],
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        const fullBoard = {
+            tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1", payload: "full", card: { num: 1 } }],
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        h.list.mockReturnValueOnce(indexRead).mockResolvedValueOnce(fullBoard);
+        const indexSeen: KanbanBoard[] = [];
+        const stopIndex = followBoard({ onBoard: (b) => indexSeen.push(b), index: true });
+        const fullSeen: KanbanBoard[] = [];
+        const stopFull = followBoard({ onBoard: (b) => fullSeen.push(b) });
+        expect(fullSeen).toHaveLength(0);
+        resolveIndex(indexBoard);
+        await settle();
+        expect(h.list).toHaveBeenNthCalledWith(1, {}, { board: "all", index_only: true });
+        expect(h.list).toHaveBeenNthCalledWith(2, {}, { board: "all" });
+        expect(fullSeen).toHaveLength(1);
+        expect(fullSeen[0].tasks[0].payload).toBe("full");
+        expect(indexSeen.every((b) => b.tasks[0].payload === undefined || b.tasks[0].payload === "full")).toBe(true);
+        stopIndex();
+        stopFull();
+    });
+
+    it("asks index_only when only index followers are mounted, and gives a later full follower a fresh full read", async () => {
+        const indexBoard = {
+            tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1", card: { num: 1 } }],
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        const fullBoard = {
+            tasks: [{ id: "a", title: "A", state: "open", updated_at: 10, v: "1", payload: "full", card: { num: 1 } }],
+            agents: [], stamp: 10, now: 100,
+        } as unknown as KanbanBoard;
+        h.list.mockResolvedValueOnce(indexBoard).mockResolvedValueOnce(fullBoard);
+        const indexSeen: KanbanBoard[] = [];
+        const stopIndex = followBoard({ onBoard: (b) => indexSeen.push(b), index: true });
+        await settle();
+        expect(h.list).toHaveBeenNthCalledWith(1, {}, { board: "all", index_only: true });
+        const fullSeen: KanbanBoard[] = [];
+        const stopFull = followBoard({ onBoard: (b) => fullSeen.push(b) });
+        expect(fullSeen).toHaveLength(0);
+        await settle();
+        expect(h.list).toHaveBeenNthCalledWith(2, {}, { board: "all" });
+        expect(fullSeen).toHaveLength(1);
+        expect(fullSeen[0].tasks[0].payload).toBe("full");
+        stopIndex();
+        stopFull();
+    });
 });
