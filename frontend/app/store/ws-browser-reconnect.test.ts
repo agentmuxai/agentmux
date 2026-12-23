@@ -34,8 +34,14 @@ class FakeSocket {
         this.state = "closed";
         this.onclose?.({ wasClean: false } as CloseEvent);
     }
-    send() {}
+    sent: string[] = [];
+    send(data: string) {
+        this.sent.push(data);
+    }
+    /** A real socket reports its close later, longer when the other side does not answer. */
+    static closeWaits = false;
     close() {
+        if (FakeSocket.closeWaits) return;
         this.drop();
     }
     /** Connections that are open or being opened. */
@@ -65,6 +71,7 @@ beforeEach(() => {
     FakeSocket.answers = false;
     FakeSocket.failsAfterMs = 0;
     FakeSocket.hangs = false;
+    FakeSocket.closeWaits = false;
 });
 
 afterEach(() => {
@@ -258,5 +265,32 @@ describe("the app's own window", () => {
         setVisibility("visible");
         await vi.advanceTimersByTimeAsync(5 * MINUTE);
         expect(FakeSocket.made.length).toBe(21);
+    });
+});
+
+describe("a socket the page is closing", () => {
+    const call = { wscommand: "rpc", message: { command: "getmeta" } } as any;
+
+    it.each([
+        ["silent too long", async () => void (await vi.advanceTimersByTimeAsync(3 * MINUTE))],
+        ["closed to reconnect", async () => void page.reconnect(true)],
+        ["given a new window label", async () => void page.updateWindowLabel("promoted")],
+    ])("queues what is sent before the close event, and sends it on the next socket: %s", async (_, close) => {
+        FakeSocket.answers = true;
+        page = new WSControl("ws://127.0.0.1:1", "tab", () => {}, { authKey: "k", windowLabel: "pool" });
+        void page.connectWithTicket("start");
+        await vi.advanceTimersByTimeAsync(0);
+        const first = FakeSocket.made[0];
+        FakeSocket.closeWaits = true;
+        await close();
+        first.sent = [];
+        page.pushMessage(call);
+        expect(first.sent).toEqual([]);
+        expect(page.msgQueue).toEqual([call]);
+        first.drop();
+        await vi.advanceTimersByTimeAsync(MINUTE);
+        expect(FakeSocket.made.length).toBeGreaterThan(1);
+        expect(FakeSocket.made.at(-1).sent.map((m) => JSON.parse(m))).toContainEqual(call);
+        expect(page.msgQueue).toEqual([]);
     });
 });

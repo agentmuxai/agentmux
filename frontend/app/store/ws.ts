@@ -93,6 +93,8 @@ class WSControl {
     wsConn: WebSocket;
     open: boolean;
     opening: boolean = false;
+    /** Set from this page's own close() until the close event: the socket takes nothing more, so what is sent waits. */
+    closing: boolean = false;
     reconnectTimes: number = 0;
     msgQueue: any[] = [];
     msgQueueTimer: ReturnType<typeof setTimeout> = null;
@@ -214,6 +216,7 @@ class WSControl {
         }
         this.open = false;
         this.opening = false;
+        this.closing = false;
         void this.connectWithTicket("changeEndpoint");
     }
 
@@ -286,10 +289,16 @@ class WSControl {
             return;
         }
         if (this.open || this.opening) {
-            this.wsConn?.close();
+            this.closeToReconnect();
         } else {
             void this.connectWithTicket("windowLabel");
         }
+    }
+
+    /** Closes a socket that is to be replaced. `open` stays set, so that onclose still reconnects. */
+    private closeToReconnect() {
+        this.closing = true;
+        this.wsConn?.close();
     }
 
     reconnect(forceClose?: boolean) {
@@ -298,7 +307,7 @@ class WSControl {
         }
         if (this.open) {
             if (forceClose) {
-                this.wsConn.close(); // this will force a reconnect
+                this.closeToReconnect(); // this will force a reconnect
             }
             return;
         }
@@ -332,6 +341,7 @@ class WSControl {
         } else {
             dlog("connection error/disconnected");
         }
+        this.closing = false;
         if (this.open || this.opening) {
             this.open = false;
             this.opening = false;
@@ -394,7 +404,7 @@ class WSControl {
         if (this.msgQueueTimer != null || this.waitingForProof) {
             return;
         }
-        while (this.open && this.msgQueue.length > 0) {
+        while (this.open && !this.closing && this.msgQueue.length > 0) {
             if (this.holdsForProof(this.msgQueue[0])) {
                 this.waitingForProof = true;
                 void operatorProofReady().then(() => {
@@ -474,7 +484,7 @@ class WSControl {
         }
         if (Date.now() - this.lastInboundMs > StreamSilenceMs) {
             dlog("no frame from srv in", Date.now() - this.lastInboundMs, "ms — reconnecting");
-            this.wsConn.close(); // onclose schedules the reconnect
+            this.closeToReconnect(); // onclose schedules the reconnect
             return;
         }
         this.wsConn.send(JSON.stringify({ type: "ping", stime: Date.now() }));
@@ -509,7 +519,7 @@ class WSControl {
     pushMessage(data: WSCommandType) {
         // Behind a queue that is still draining, so order is kept; except
         // from the reconnect handlers, which go first (see onopen).
-        if (!this.open || (this.msgQueue.length > 0 && !this.inReconnectHandlers) || this.holdsForProof(data)) {
+        if (!this.open || this.closing || (this.msgQueue.length > 0 && !this.inReconnectHandlers) || this.holdsForProof(data)) {
             this.msgQueue.push(data);
             if (this.open && !this.inReconnectHandlers) this.runMsgQueue();
             return;
