@@ -12,6 +12,7 @@
 //! pinned, but a new epoch's key is sealed to it too). A member's label is inside the seal: this module only carries
 //! the sealed bytes.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use agentmux_common::jekt_sign::{ed25519_sign_b64, ed25519_verify_b64, wan_instance_id};
@@ -332,15 +333,41 @@ pub struct Chain {
     older: Vec<Entry>,
 }
 
-/// Which of the entries at one position wins. An entry signed by a member another entry removes loses to it, so a
-/// member cannot undo its own removal by racing it; if every entry is removed by another, they all stand. Among
-/// those that stand the earliest member wins (a member cannot change when it joined), then the lower hash.
-fn settle(base: &State, set: &[Entry]) -> Entry {
-    let removed_by_other = |e: &Entry| set.iter().any(|o| o != e && matches!(&o.change, Change::Remove { id, .. } if *id == e.signer));
-    let standing: Vec<&Entry> = set.iter().filter(|e| !removed_by_other(e)).collect();
-    let pool: Vec<&Entry> = if standing.is_empty() { set.iter().collect() } else { standing };
-    let rank = |e: &&Entry| (base.joined.get(&e.signer).copied().unwrap_or(u64::MAX), e.hash());
-    pool.into_iter().min_by_key(rank).cloned().unwrap_or_else(|| set[0].clone())
+/// `first` and everything in `seen` that follows it: the branch it starts.
+fn branch<'a>(first: &'a Entry, seen: &'a [Entry]) -> Vec<&'a Entry> {
+    let mut out = vec![first];
+    let mut at = 0;
+    while let Some(parent) = out.get(at).copied() {
+        let hash = parent.hash();
+        out.extend(seen.iter().filter(|e| e.n == parent.n + 1 && e.prev.as_deref() == Some(hash.as_str())));
+        at += 1;
+    }
+    out
+}
+
+/// Which of the entries at one position wins, each judged with the branch it starts among `seen`. An entry signed by a
+/// member that another's branch removes loses to it, so a member cannot undo its own removal. If every entry's signer is
+/// removed by another's branch, the one whose signer only a later-joined member removes wins. Among those that stand the
+/// earliest member wins (a member cannot change when it joined), then the lower hash.
+fn settle(base: &State, set: &[Entry], seen: &[Entry]) -> Entry {
+    if let [only] = set {
+        return only.clone();
+    }
+    let joined = |id: &str| base.joined.get(id).copied().unwrap_or(u64::MAX);
+    let branches: Vec<Vec<&Entry>> = set.iter().map(|e| branch(e, seen)).collect();
+    // For each entry, when the earliest member joined that another's branch removes its signer by; none if none does.
+    let against: Vec<Option<u64>> = set
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let others = branches.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, b)| b.iter());
+            others.filter(|o| matches!(&o.change, Change::Remove { id, .. } if *id == e.signer)).map(|o| joined(&o.signer)).min()
+        })
+        .collect();
+    let rank = |i: &usize| (joined(&set[*i].signer), set[*i].hash());
+    let standing = (0..set.len()).filter(|i| against[*i].is_none()).min_by_key(rank);
+    let best = standing.or_else(|| (0..set.len()).min_by_key(|i| (Reverse(against[*i]), rank(i))));
+    set[best.unwrap_or(0)].clone()
 }
 
 impl Chain {
@@ -537,7 +564,7 @@ impl Chain {
             let winner = match founder {
                 Some(f) if at.n == 0 && entries.contains(f) => f.clone(),
                 _ if entries.is_empty() => return chain,
-                _ => settle(&at, &entries),
+                _ => settle(&at, &entries, seen),
             };
             let Some((_, after)) = next.into_iter().find(|(e, _)| *e == winner) else { return chain };
             state = after;

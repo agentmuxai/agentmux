@@ -245,6 +245,30 @@ fn a_member_cannot_undo_its_own_removal_by_racing_it() {
 }
 
 #[test]
+fn a_removal_further_along_a_branch_counts_where_the_branches_part() {
+    let (chain, [ka, _, kc], [a, b, c]) = three();
+    let (_, d) = machine(4);
+    let mut p = chain.clone();
+    let first = p.next(&ka, C, &a.id, Change::Add { member: d.clone() }).unwrap();
+    assert_eq!(p.take(C, first.clone()), Ok(Taken::Extended));
+    let second = p.next(&ka, C, &a.id, Change::Remove { id: c.id.clone(), ended: ended(&[(&a, 1), (&b, 1), (&d, 0)]) }).unwrap();
+    assert_eq!(p.take(C, second.clone()), Ok(Taken::Extended));
+    // Made apart from both, at the position of the first of them, by the machine the second removes.
+    let apart = chain.next(&kc, C, &c.id, Change::Remove { id: a.id.clone(), ended: ended(&[(&b, 1), (&c, 1)]) }).unwrap();
+    assert_eq!(p.take(C, apart.clone()), Err(MemberError::ForkLost));
+    // A machine that had only that one until the others came ends in the same place.
+    let mut q = chain.clone();
+    assert_eq!(q.take(C, apart), Ok(Taken::Extended));
+    assert_eq!(q.take(C, first.clone()), Err(MemberError::ForkLost));
+    assert!(matches!(q.take(C, second.clone()), Ok(Taken::Replaced(_))));
+    for chain in [&p, &q] {
+        let state = chain.state(C).unwrap();
+        assert_eq!(chain.entries[3..], [first.clone(), second.clone()]);
+        assert!(state.members.contains_key(&a.id) && state.members.contains_key(&d.id) && !state.members.contains_key(&c.id));
+    }
+}
+
+#[test]
 fn two_members_removing_each_other_at_once_are_settled_by_who_joined_first_whatever_the_hashes() {
     let (chain, [ka, kb, _], [a, b, c]) = three();
     let by_a = chain.next(&ka, C, &a.id, Change::Remove { id: b.id.clone(), ended: ended(&[(&a, 1), (&c, 1)]) }).unwrap();
