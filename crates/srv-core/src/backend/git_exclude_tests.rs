@@ -426,4 +426,18 @@ fn an_info_folder_that_is_a_link_is_not_written_through() {
     std::os::unix::fs::symlink(elsewhere.path(), dir.path().join(".git/info")).unwrap();
     keep_out_of_git(dir.path(), &["CLAUDE.md"]);
     assert!(!elsewhere.path().join("exclude").exists());
+    // Nor is a list behind the link taken from.
+    let list = format!("{COMMENT}\n/CLAUDE.md\n");
+    fs::write(elsewhere.path().join("exclude"), &list).unwrap();
+    show_to_git(dir.path(), &["CLAUDE.md"]);
+    assert_eq!(fs::read_to_string(elsewhere.path().join("exclude")).unwrap(), list);
+}
+
+#[test]
+fn a_linked_worktrees_line_is_taken_off_the_repositorys_list_again() {
+    let base = tempfile::tempdir().unwrap();
+    let (repo, wt) = crate::backend::claude_layout::tests::repo_with_worktree(base.path());
+    keep_out_of_git(&wt, &["CLAUDE.md", "AGENTS.md"]);
+    show_to_git(&wt, &["CLAUDE.md"]);
+    assert_eq!(lines(&exclude_of(&repo)), ["/AGENTS.md"]);
 }
