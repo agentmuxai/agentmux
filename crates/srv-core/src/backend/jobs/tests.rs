@@ -760,6 +760,42 @@ async fn a_one_time_job_due_while_off_runs_late() {
     assert!(rig.runs("j-once").iter().all(|r| r.state != state::SKIPPED));
 }
 
+/// At startup no agent is registered yet: the late run of a one-time job waits for its agent, whatever its catch-up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_one_time_job_whose_agent_is_away_is_delivered_when_it_is_back() {
+    let rig = rig();
+    let now_dt = chrono::Utc::now();
+    let mut job = test_job("j-once-away", "p", "AgentY", "uid-y", "c");
+    job.trigger_kind = "once".into();
+    job.expression = String::new();
+    job.once_at_ms = Some(now_dt.timestamp_millis() - HOUR);
+    job.created_at = now_dt.timestamp() - 2 * 3600;
+    rig.store.cron_create(&job).unwrap();
+    rig.answer(NOT_FOUND);
+    rig.sched.start_at(now_dt).await;
+    for _ in 0..1_000 {
+        if rig.runs("j-once-away").iter().any(|r| r.state == state::PENDING) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(rig.runs("j-once-away").iter().any(|r| r.state == state::PENDING), "{:?}", rig.runs("j-once-away"));
+
+    rig.answer(DELIVERED);
+    *rig.present.lock().unwrap() = true;
+    // The scheduler's own pass may get there first.
+    for _ in 0..1_000 {
+        rig.sched.deliver_pending().await;
+        if rig.fire_count("j-once-away") == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    rig.sched.cancel_job(&job.id);
+    assert_eq!(rig.fire_count("j-once-away"), 1);
+    assert_eq!(rig.seen.lock().unwrap().len(), 2, "tried once at startup, delivered once after");
+}
+
 /// A run cut by a restart is an infrastructure failure: the job's retries are used.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_cut_by_a_restart_is_retried() {

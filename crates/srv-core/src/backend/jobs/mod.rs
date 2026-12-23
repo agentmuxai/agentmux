@@ -380,7 +380,8 @@ impl RunLedger {
         delivery_started_ms: i64,
     ) {
         let now = now_ms();
-        let latest = job.catch_up == CATCH_UP_LATEST;
+        // A one-time job has no later slot to make up for one its agent was away for: it waits, as `latest` does.
+        let latest = job.catch_up == CATCH_UP_LATEST || job.trigger_kind == definition::trigger_kind::ONCE;
         let result = match outcome {
             FireOutcome::Delivered { block_id } => {
                 self.mark_running(run_id, &job.target_uid, block_id.as_deref().unwrap_or(""), delivery_started_ms);
