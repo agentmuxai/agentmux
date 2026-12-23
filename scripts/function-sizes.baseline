@@ -147,7 +147,7 @@
 204 crates/srv-core/src/backend/blockcontroller/subprocess/host_spawn.rs::SubprocessController::spawn_turn
 210 crates/srv-core/src/backend/bundle_export.rs::export_bundle
 130 crates/srv-core/src/backend/bundle_import.rs::unzip_bundle_import_with_budget
-109 crates/srv-core/src/backend/cron/mod.rs::CronScheduler::schedule_job_inner
+104 crates/srv-core/src/backend/cron/mod.rs::CronScheduler::schedule_job_inner
 170 crates/srv-core/src/backend/fs_ops/host_jobs.rs::Transfer::entry
 126 crates/srv-core/src/backend/fs_ops/host_jobs.rs::Transfer::file
 122 crates/srv-core/src/backend/fs_ops/host_jobs.rs::start

@@ -423,16 +423,11 @@ impl CronScheduler {
                 }
                 let due = next_ms + jitter - agentmux_common::time::now_ms();
                 tokio::time::sleep(std::time::Duration::from_millis(due.max(0) as u64)).await;
-                match read_again(sched.jobs_store.as_deref(), &mut job, &mut schedule) {
-                    Woken::Fire => {}
-                    Woken::Moved => {
-                        jitter = jitter_of(&schedule, &job.id);
-                        last_slot = None;
-                        continue;
-                    }
-                    Woken::Gone => break,
+                match sched.on_wake(&mut job, &mut schedule, (&mut jitter, &mut last_slot), next_ms) {
+                    Step::Fire => {}
+                    Step::Wait => continue,
+                    Step::Stop => break,
                 }
-                last_slot = Some(next_ms);
                 // A pending fire may have been delivered meanwhile: count from
                 // the DB, so max_fires holds across both.
                 if let Some(n) = sched.persisted_fire_count(&job.id) {
@@ -458,6 +453,31 @@ impl CronScheduler {
         });
 
         self.handles.lock().unwrap().insert(job_id, handle.abort_handle());
+    }
+
+    /// What a job's timer does when its sleep for the slot at `slot_ms` ends, from the job as stored now.
+    fn on_wake(&self, job: &mut CronJob, schedule: &mut schedule::JobSchedule, (jitter, last_slot): (&mut i64, &mut Option<i64>), slot_ms: i64) -> Step {
+        match read_again(self.jobs_store.as_deref(), job, schedule) {
+            Woken::Fire => {
+                *last_slot = Some(slot_ms);
+                Step::Fire
+            }
+            Woken::Moved => {
+                *jitter = jitter_of(schedule, &job.id);
+                *last_slot = None;
+                Step::Wait
+            }
+            // Paused by another AgentMux, which may resume it unheard: a recurring timer lets this slot go.
+            Woken::Paused if !matches!(schedule, schedule::JobSchedule::Once { .. }) => {
+                *last_slot = Some(slot_ms);
+                Step::Wait
+            }
+            Woken::Paused | Woken::Gone => {
+                // No timer is left, so a later save here starts one.
+                self.handles.lock().unwrap().remove(&job.id);
+                Step::Stop
+            }
+        }
     }
 
     /// Whether a job has a live scheduled task.
@@ -865,13 +885,23 @@ fn scheduler_fire_of(job: &CronJob) -> Option<SchedulerFire> {
     })
 }
 
+/// What a timer's loop does next.
+enum Step {
+    Fire,
+    /// Don't fire; sleep again.
+    Wait,
+    Stop,
+}
+
 /// What the stored row says about a job whose timer just ran out.
 enum Woken {
     /// Fire it, as now read.
     Fire,
     /// Its times changed: wait for the new ones.
     Moved,
-    /// Deleted, paused, or no longer timed: stop the timer.
+    /// Paused: don't fire.
+    Paused,
+    /// Deleted, or no longer timed: stop the timer.
     Gone,
 }
 
@@ -880,8 +910,8 @@ enum Woken {
 fn read_again(store: Option<&Store>, job: &mut CronJob, schedule: &mut schedule::JobSchedule) -> Woken {
     let Some(store) = store else { return Woken::Fire };
     let row = match store.cron_get(&job.id) {
-        Ok(Some(row)) if row.enabled => row,
-        Ok(_) => return Woken::Gone,
+        Ok(Some(row)) => row,
+        Ok(None) => return Woken::Gone,
         // Unreadable now: go on with the job as last read.
         Err(e) => {
             tracing::warn!(id = %job.id, error = %e, "cron: could not read the job before firing");
@@ -891,7 +921,7 @@ fn read_again(store: Option<&Store>, job: &mut CronJob, schedule: &mut schedule:
     let moved = !same_trigger(job, &row);
     *job = row;
     if !moved {
-        return Woken::Fire;
+        return if job.enabled { Woken::Fire } else { Woken::Paused };
     }
     match schedule::JobSchedule::of(job) {
         Ok(schedule::JobSchedule::Manual) | Err(_) => Woken::Gone,
@@ -997,6 +1027,22 @@ mod tests {
         let max_age_secs = Some(3_600);
         let next_fire_far_in_the_future = created_at + 86_400; // 24h away
         assert!(is_expired_by_age(created_at, max_age_secs, next_fire_far_in_the_future));
+    }
+
+    /// Another AgentMux pauses a job and resumes it, unheard here: the timer only lets the paused slots go.
+    #[test]
+    fn a_paused_job_keeps_its_timer_and_a_deleted_one_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+        let mut job = test_job("j-pause", "p", "t", "", "");
+        store.cron_create(&job).unwrap();
+        let mut schedule = schedule::JobSchedule::of(&job).unwrap();
+        store.cron_set_enabled("j-pause", false).unwrap();
+        assert!(matches!(read_again(Some(&store), &mut job, &mut schedule), Woken::Paused));
+        store.cron_set_enabled("j-pause", true).unwrap();
+        assert!(matches!(read_again(Some(&store), &mut job, &mut schedule), Woken::Fire));
+        store.cron_delete("j-pause").unwrap();
+        assert!(matches!(read_again(Some(&store), &mut job, &mut schedule), Woken::Gone));
     }
 }
 
