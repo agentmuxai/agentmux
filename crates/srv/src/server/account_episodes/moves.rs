@@ -108,6 +108,10 @@ pub(super) fn relink(state: &AppState, agent_id: &str, to: &IdentityAccount, pro
 /// (`ControllerResync` with `forcerestart`). A parked block, one in no tab, restarts with no tab
 /// (an empty id, as everywhere a block is parked): its agent runs with no pane showing it.
 pub(super) fn restart(state: &AppState, block: &Block) -> Result<(), String> {
+    // As stored now: the caller read it before the move wrote the new account's sign-in folder on it, and an ACP agent
+    // starts with what the pane says.
+    let stored = state.mstore.get::<Block>(&block.oid).ok().flatten();
+    let block = stored.as_ref().unwrap_or(block);
     let tab_id = block.parentoref.strip_prefix("tab:").unwrap_or("");
     let started = blockcontroller::resync_controller(
         block,

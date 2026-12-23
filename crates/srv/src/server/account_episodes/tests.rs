@@ -1294,3 +1294,18 @@ async fn the_status_does_not_follow_a_word_the_caller_typed() {
 
 #[path = "switch_error_tests.rs"]
 mod switch_error_tests;
+
+/// A move writes the new sign-in folder on the stored pane and then restarts it: the restart reads the pane again, not the
+/// copy taken before the write.
+#[tokio::test]
+async fn a_restart_after_a_move_starts_from_the_pane_as_stored() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let id = pane(&state, &tab, "a", "A", "old", None, false).await;
+    let before = state.mstore.get::<Block>(&id).unwrap().unwrap();
+    // The pane as stored now is one a restart refuses, so the answer shows which copy was read.
+    crate::server::prep::set_block_meta(&state, &[id.as_str()], &[("controller", json!("persistent")), ("agentProvider", json!("aider"))]);
+    let err = moves::restart(&state, &before).expect_err("the stored pane's harness was removed");
+    assert!(err.contains("Aider"), "{err}");
+    cleanup(&[&id]);
+}
