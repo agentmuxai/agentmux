@@ -133,6 +133,7 @@ fn one(agent: &str, label: &str) -> Work {
         started_at_ms: 1_000,
         hosts: Vec::new(),
         stopped_at_ms: 0,
+        window_closed: false,
     }
 }
 
