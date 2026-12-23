@@ -53,8 +53,9 @@ const KEY_FILE_VERSION: u32 = 1;
 const MAX_LEASE_SECS: u64 = 6 * 60;
 /// How old a revocation, or a call of the host's own, may be.
 const REVOKE_WINDOW_SECS: u64 = 60;
-/// The largest service request body a host may sign and srv will admit.
-pub(crate) const SERVICE_BODY_MAX: usize = 64 * 1024;
+/// The largest service request body a host may sign and srv will admit: a terminal saves its whole contents in one
+/// call. The same as the other route for service calls (`http_action`).
+pub(crate) const SERVICE_BODY_MAX: usize = 2 * 1024 * 1024;
 /// The maximum number of distinct service-call proofs retained in the replay window.
 const SERVICE_NONCE_MAX: usize = 4096;
 /// Proofs may be dated 60 seconds ahead and remain valid for 60 seconds after that.
