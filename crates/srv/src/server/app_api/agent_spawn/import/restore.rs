@@ -86,21 +86,21 @@ mod tests {
         (state, dir, id)
     }
 
-    #[test]
-    fn an_agent_moved_away_and_then_deleted_is_not_restored() {
+    #[tokio::test]
+    async fn an_agent_moved_away_and_then_deleted_is_not_restored() {
         let (state, _dir, id) = deleted_agent(Some(Handover::MOVED));
         assert!(matches!(kept_record(&state, &id), RetiredMark::Marked(h) if h.state == Handover::MOVED));
         assert!(!keeps_its_id(&here(), state.mstore.agent_def_get(&id).unwrap().is_none(), &kept_record(&state, &id)));
     }
 
-    #[test]
-    fn an_agent_handed_over_by_a_file_and_then_deleted_is_not_restored() {
+    #[tokio::test]
+    async fn an_agent_handed_over_by_a_file_and_then_deleted_is_not_restored() {
         let (state, _dir, id) = deleted_agent(Some(Handover::HANDED_OVER));
         assert!(!keeps_its_id(&here(), true, &kept_record(&state, &id)));
     }
 
-    #[test]
-    fn an_agent_that_was_never_handed_over_is_restored_and_is_still_listed_after_a_restart() {
+    #[tokio::test]
+    async fn an_agent_that_was_never_handed_over_is_restored_and_is_still_listed_after_a_restart() {
         let (state, dir, id) = deleted_agent(None);
         assert_eq!(kept_record(&state, &id), RetiredMark::Unmarked);
         assert!(keeps_its_id(&here(), true, &kept_record(&state, &id)));
@@ -113,15 +113,15 @@ mod tests {
         assert_eq!(after_restart.retired_mark_of(&id).unwrap(), RetiredMark::Absent, "and no longer kept as deleted");
     }
 
-    #[test]
-    fn a_kept_record_that_cannot_be_read_is_not_a_clean_one() {
+    #[tokio::test]
+    async fn a_kept_record_that_cannot_be_read_is_not_a_clean_one() {
         let (state, dir, id) = deleted_agent(None);
         std::fs::write(dir.path().join("definitions").join("retired").join(format!("{id}.json")), b"{ not json").unwrap();
         assert!(!keeps_its_id(&here(), true, &kept_record(&state, &id)));
     }
 
-    #[test]
-    fn a_restored_agent_that_was_retired_before_it_was_deleted_starts_again() {
+    #[tokio::test]
+    async fn a_restored_agent_that_was_retired_before_it_was_deleted_starts_again() {
         let (state, _dir, id) = deleted_agent(Some(Handover::RETIRED));
         assert!(keeps_its_id(&here(), true, &kept_record(&state, &id)));
         let mut def = crate::backend::storage::agents::test_agent_def(&id, "Restored", "claude", "host", 1, "");
@@ -130,8 +130,8 @@ mod tests {
         assert_eq!(crate::backend::agent_admission::handed_over_check(&state.mstore, &id, "Restored"), None, "the start gate lets it start");
     }
 
-    #[test]
-    fn a_record_marked_moved_after_the_plan_stops_the_import_and_nothing_is_made() {
+    #[tokio::test]
+    async fn a_record_marked_moved_after_the_plan_stops_the_import_and_nothing_is_made() {
         let (state, dir, id) = deleted_agent(None);
         assert!(keeps_its_id(&here(), true, &kept_record(&state, &id)), "the plan was allowed");
         assert_eq!(super::super::recheck_restore(&state, &id, true), Ok(()));

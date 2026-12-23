@@ -321,8 +321,8 @@ fn keep_a_move(state: &AppState, journals: &Path, archives: &Path, who: &AgentDe
     file
 }
 
-#[test]
-fn at_a_start_only_the_archives_of_moves_still_waiting_for_a_resume_are_kept() {
+#[tokio::test]
+async fn at_a_start_only_the_archives_of_moves_still_waiting_for_a_resume_are_kept() {
     let (state, _keep) = seated_state();
     let data = tempfile::tempdir().unwrap();
     let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
@@ -348,15 +348,15 @@ fn at_a_start_only_the_archives_of_moves_still_waiting_for_a_resume_are_kept() {
     assert_eq!(sweep_in(&state.mstore, &journals, &archives, &|| false), 0);
 }
 
-#[test]
-fn a_start_with_no_folders_has_nothing_to_remove() {
+#[tokio::test]
+async fn a_start_with_no_folders_has_nothing_to_remove() {
     let (state, _keep) = seated_state();
     let data = tempfile::tempdir().unwrap();
     assert_eq!(sweep_in(&state.mstore, &data.path().join("move-journals"), &data.path().join("move-archives"), &|| false), 0);
 }
 
-#[test]
-fn a_journal_stays_while_its_agent_is_still_handed_over_even_when_its_archive_file_is_gone() {
+#[tokio::test]
+async fn a_journal_stays_while_its_agent_is_still_handed_over_even_when_its_archive_file_is_gone() {
     let (state, _keep) = seated_state();
     let data = tempfile::tempdir().unwrap();
     let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
@@ -367,8 +367,8 @@ fn a_journal_stays_while_its_agent_is_still_handed_over_even_when_its_archive_fi
     assert!(journals.join(format!("{}.json", waiting.id)).is_file(), "bring_back still has the journal that makes it ask the destination");
 }
 
-#[test]
-fn the_archive_of_a_move_that_ends_during_a_sweep_is_not_listed_for_removal() {
+#[tokio::test]
+async fn the_archive_of_a_move_that_ends_during_a_sweep_is_not_listed_for_removal() {
     let (state, _keep) = seated_state();
     let data = tempfile::tempdir().unwrap();
     let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
@@ -382,8 +382,8 @@ fn the_archive_of_a_move_that_ends_during_a_sweep_is_not_listed_for_removal() {
     assert!(file.is_file() && journals.join(format!("{}.json", ending.id)).is_file(), "an agent whose move is in flight keeps both");
 }
 
-#[test]
-fn nothing_is_removed_while_a_move_runs() {
+#[tokio::test]
+async fn nothing_is_removed_while_a_move_runs() {
     let (state, _keep) = seated_state();
     let data = tempfile::tempdir().unwrap();
     let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
@@ -393,8 +393,8 @@ fn nothing_is_removed_while_a_move_runs() {
     assert!(file.is_file() && journals.join(format!("{}.json", gone.id)).is_file());
 }
 
-#[test]
-fn a_journal_written_by_another_version_finds_its_archive_in_this_versions_folder_and_is_kept() {
+#[tokio::test]
+async fn a_journal_written_by_another_version_finds_its_archive_in_this_versions_folder_and_is_kept() {
     let (state, _keep) = seated_state();
     let data = tempfile::tempdir().unwrap();
     let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
