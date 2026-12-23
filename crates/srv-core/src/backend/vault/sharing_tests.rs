@@ -1316,3 +1316,27 @@ fn a_delete_made_after_an_edit_is_taken_wins_on_every_machine() {
     b.pass(NOW + 13);
     assert!(held(&b, &on_b, "Invoice provider key").is_none());
 }
+
+#[test]
+fn a_machine_let_in_by_a_change_that_lost_can_be_refused_and_is_not_asked_about_again() {
+    let (a, b, _c, collection, on_b, _) = three_in_work();
+    let d = machine(4);
+    let key = seal::test_key();
+    // b lets d in while a changes the policy, apart, for the same place.
+    let on_d = b_joins(&b, &d, "birch-desktop").vault_id;
+    a.step(false, |ctx| ops::change(ctx, &collection, Change::SetPolicy { policy: Policy::Approve }).map(drop)).unwrap();
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    let listed = |m: &Machine, vault: &str| vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == vault).unwrap().sharing.unwrap();
+    let asked = listed(&a, WORK).joins;
+    assert_eq!(asked.iter().map(|j| (j.machine.clone(), j.left_out)).collect::<Vec<_>>(), vec![(d.id.clone(), true)], "offered to the person again");
+
+    let had = a.step(false, |ctx| ctx.keys.held(&collection));
+    let refused = sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &d.id, NOW + 5).unwrap();
+    assert!(had.iter().all(|e| *e < refused.epoch), "a key d was never given: {had:?} and {}", refused.epoch);
+    assert!(listed(&a, WORK).joins.is_empty());
+    assert!(a.step(true, |ctx| ops::approve(ctx, &collection, &d.id)).is_err(), "no longer on offer");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert!(listed(&b, &on_b).joins.is_empty(), "nor on the person's other computers");
+    assert!(matches!(round(&d, &a, &collection).ended, Ended::Removed { .. }));
+    assert!(listed(&d, &on_d).removed);
+}
