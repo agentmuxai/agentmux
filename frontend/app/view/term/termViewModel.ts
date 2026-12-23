@@ -351,7 +351,7 @@ class TermViewModel {
     private _dictation = createDictationSpacer();
 
     sendDataToController(data: string) {
-        this._dictation.typed();
+        this._dictation.typed(data);
         (this._inputSender ??= new BlockInputSender(this.blockId)).send(data);
     }
 
