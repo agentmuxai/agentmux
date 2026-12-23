@@ -19,7 +19,7 @@ export const DroneChangedNotice = (props: { model: DroneViewModel }): JSX.Elemen
                 <div class="drone-changed" role="status" data-testid="drone-changed">
                     <span>{t(c().deleted ? "drone.changed.deleted" : c().reloaded ? "drone.changed.reloaded" : "drone.changed.conflict", { by: c().by })}</span>
                     <Show when={c().deleted}>
-                        <Button class="drone-btn" onClick={() => void m.saveAsNew()}>
+                        <Button class="drone-btn" onClick={() => m.saveAsNew()}>
                             {t("drone.changed.saveAsNew")}
                         </Button>
                     </Show>

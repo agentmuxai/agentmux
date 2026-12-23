@@ -26,7 +26,7 @@ function Rows(props: { s: KanbanSectionState; boards: KanbanBoardInfo[] }): JSX.
                         density="compact"
                         tone="accent"
                         icon="rotate-left"
-                        onClick={() => void props.s.model.act({ action: "board_cancel_delete", board: b.slug })}
+                        onClick={() => props.s.model.act({ action: "board_cancel_delete", board: b.slug })}
                     >
                         {t("kanbanBoard.boards.keepIt", { s: secondsLeft(b.pending_delete_at, now()) })}
                     </Button>
