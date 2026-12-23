@@ -573,7 +573,12 @@ function useDomains(planId: () => string) {
 /** The team's state and its two calls. Like the map, its failures stay in its own section (#50115): proposing
  * the team before grouping fails here, far below the pane-level error line. */
 function useTeam(planId: () => string) {
-    const [state, setState] = createSignal<TeamState | null>(null);
+    // Reconciled by agent id, as the map is by domain id (#50118): an edit's answer must not recreate the other
+    // rows and drop a name being typed in one of them.
+    const [store, setStore] = createStore<{ current: TeamState | null }>({ current: null });
+    const state = () => store.current;
+    const setState = (next: TeamState | null) =>
+        next ? setStore("current", reconcile(next, { key: "id" })) : setStore("current", null);
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
     const build = async () => {
@@ -1371,7 +1376,10 @@ function TeamRow(props: { agent: ProposedAgent; onEdit: (edit: TeamEdit) => Prom
             setName(props.agent.name);
             return;
         }
-        if (!(await props.onEdit({ op: "name", id: props.agent.id, name: next }))) setName(props.agent.name);
+        // The row survives its own save, so show the name the team now has: the saved one, or the old one when
+        // the rename was refused.
+        await props.onEdit({ op: "name", id: props.agent.id, name: next });
+        setName(props.agent.name);
     };
     return (
         <div

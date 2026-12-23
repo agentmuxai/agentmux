@@ -403,7 +403,8 @@ describe("MoveInView dry run", () => {
             const body = u.endsWith("/api/v1/move-in/stores")
                 ? STORES
                 : u.endsWith("/api/v1/move-in/team")
-                  ? TEAM
+                  ? // Its own copy: the pane's store updates the object it was given.
+                    structuredClone(TEAM)
                   : u.endsWith("/api/v1/move-in/team/edit")
                     ? ((sent = JSON.parse(init?.body ?? "{}")), TEAM_WITHOUT_SITE)
                     : status;
@@ -492,6 +493,41 @@ describe("MoveInView dry run", () => {
         const after = [...container.querySelectorAll<HTMLInputElement>(".move-in-domain-name")];
         expect(after[0].value).toBe("Shop");
         expect(after[1].value).toBe("Blog draft");
+        expect(document.activeElement).toBe(after[1]);
+    });
+
+    it("keeps a name being typed in one team row when another row saves", async () => {
+        status = { ok: true, inventory: INVENTORY, domains: null, team: null };
+        const renamed = { ...TEAM_TWO, team: { ...TEAM_TWO.team, agents: [{ ...TEAM_TWO.team.agents[0], name: "Ada" }, { ...TEAM_TWO.team.agents[1] }] } };
+        let answerEdit!: (body: unknown) => void;
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            if (u.endsWith("/api/v1/move-in/team/edit")) {
+                return new Promise((resolve) => {
+                    answerEdit = (body) => resolve({ ok: true, json: () => Promise.resolve(body) });
+                });
+            }
+            const body = u.endsWith("/api/v1/move-in/stores") ? STORES : u.endsWith("/api/v1/move-in/team") ? structuredClone(TEAM_TWO) : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Propose my team" }));
+        await settle();
+        await settle();
+        const inputs = [...container.querySelectorAll<HTMLInputElement>(".move-in-agent-name")];
+        expect(inputs.map((i) => i.value)).toEqual(["Webby", "Finny"]);
+        fireEvent.input(inputs[0], { target: { value: "Ada" } });
+        fireEvent.keyDown(inputs[0], { key: "Enter" });
+        inputs[1].focus();
+        fireEvent.input(inputs[1], { target: { value: "Fern draft" } });
+        await settle();
+        answerEdit(renamed);
+        await settle();
+        await settle();
+        const after = [...container.querySelectorAll<HTMLInputElement>(".move-in-agent-name")];
+        expect(after.map((i) => i.value)).toEqual(["Ada", "Fern draft"]);
         expect(document.activeElement).toBe(after[1]);
     });
 
