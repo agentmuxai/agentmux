@@ -21,6 +21,7 @@
 //!     HWND from the pane's target `window_label` (CEF Views returns null on
 //!     Alloy, so the Windows native-child path needs the HWND explicitly).
 
+use crate::browser_pane::identity::address_for_log;
 use std::sync::Arc;
 
 use cef::*;
@@ -233,7 +234,7 @@ wrap_task! {
                 tracing::info!(
                     block_id = %self.block_id,
                     label = %self.label,
-                    url = %self.url,
+                    url = %address_for_log(&self.block_id, &self.url),
                     x = self.rect.x, y = self.rect.y,
                     w = self.rect.width, h = self.rect.height,
                     "browser pane created on UI thread"

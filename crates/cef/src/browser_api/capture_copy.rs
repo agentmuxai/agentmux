@@ -142,7 +142,7 @@ async fn copy(state: &Arc<AppState>, root: &mut CdpSession, req: &CopyReq) -> Re
 }
 
 async fn click_and_wait(root: &mut CdpSession, on_page: &mut CdpSession, obj: &str, nonce: &str, req: &CopyReq) -> Result<String, String> {
-    click_element(on_page, root, None, obj).await?;
+    click_element(on_page, root, None, obj, req.approved_as.is_some()).await?;
     let wait = req.timeout_ms.map(Duration::from_millis).unwrap_or(DEFAULT_WAIT).min(MAX_WAIT);
     let deadline = tokio::time::Instant::now() + wait;
     loop {

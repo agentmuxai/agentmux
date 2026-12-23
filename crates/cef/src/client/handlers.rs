@@ -7,6 +7,7 @@
 //! Each block is a macro invocation that generates a small wrapper
 //! struct delegating to AgentMuxHandler methods.
 
+use crate::browser_pane::identity::address_for_log;
 use std::sync::Arc;
 use cef::*;
 use parking_lot::Mutex;
@@ -1131,7 +1132,7 @@ wrap_permission_handler! {
                 Some(cb) => {
                     tracing::info!(
                         target: "voice",
-                        %origin,
+                        origin = %address_for_log("", &origin),
                         requested = requested_permissions,
                         allowed,
                         "granting audio media-access permission"
@@ -1142,7 +1143,7 @@ wrap_permission_handler! {
                 None => {
                     tracing::warn!(
                         target: "voice",
-                        %origin,
+                        origin = %address_for_log("", &origin),
                         "media-access request had no callback — deferring to default"
                     );
                     0 // not handled — CEF default (deny under Alloy)
@@ -1195,7 +1196,6 @@ wrap_permission_handler! {
             let Some(cb) = callback else {
                 tracing::warn!(
                     target: "pane-media",
-                    %origin,
                     "media-access request had no callback — deferring to default (deny)"
                 );
                 return 0;
@@ -1209,7 +1209,6 @@ wrap_permission_handler! {
             let Some(block_id) = block_id else {
                 tracing::info!(
                     target: "pane-media",
-                    %origin,
                     requested = requested_permissions,
                     "denying media access — request could not be attributed to a live pane"
                 );
@@ -1224,7 +1223,7 @@ wrap_permission_handler! {
             if self.state.live_browser_pane_label(&block_id).is_none() {
                 tracing::info!(
                     target: "pane-media",
-                    %origin, %block_id,
+                    origin = %address_for_log(&block_id, &origin), %block_id,
                     "denying media access — pane stopped being live while resolving"
                 );
                 cb.cont(0);
@@ -1244,7 +1243,7 @@ wrap_permission_handler! {
                 // request rather than grant a subset.
                 tracing::info!(
                     target: "pane-media",
-                    %origin, %block_id,
+                    origin = %address_for_log(&block_id, &origin), %block_id,
                     requested = requested_permissions,
                     "allowing media access — covered by an existing grant"
                 );
@@ -1271,7 +1270,7 @@ wrap_permission_handler! {
                 );
                 tracing::info!(
                     target: "pane-media",
-                    %origin, %block_id, request_id,
+                    origin = %address_for_log(&block_id, &origin), %block_id, request_id,
                     requested = requested_permissions,
                     "prompting for media access — no grant covers this request"
                 );
@@ -1308,7 +1307,7 @@ wrap_permission_handler! {
                     // timeout for a prompt that was never shown.
                     tracing::warn!(
                         target: "pane-media",
-                        %origin, %block_id, %window_label, request_id,
+                        origin = %address_for_log(&block_id, &origin), %block_id, %window_label, request_id,
                         "no window to show the media prompt — denying immediately"
                     );
                     crate::browser_panes::media_prompt::resolve(request_id, false);
@@ -1351,7 +1350,7 @@ wrap_permission_handler! {
             // (20 s on a page that sets one, forever on one that doesn't). Say no at once instead: the
             // page's error callback gets PERMISSION_DENIED, which it can read and act on.
             if super::agent_permission::is_location_or_notifications(requested_permissions) {
-                tracing::info!(target: "pane-media", %block_id, %origin, requested = requested_permissions, "refusing the page's location request at once: this pane has no prompt for it");
+                tracing::info!(target: "pane-media", %block_id, origin = %address_for_log(&block_id, &origin), requested = requested_permissions, "refusing the page's location request at once: this pane has no prompt for it");
                 cb.cont(PermissionRequestResult::DENY);
                 return 1;
             }

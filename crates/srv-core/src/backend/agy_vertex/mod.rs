@@ -150,16 +150,20 @@ fn recorder(store: Arc<Store>, entry: String, agent: String) -> server::Audit {
     })
 }
 
-/// The Vault's say, asked at every token: whether the entry is still one this agent may use (the grant, the kind, the tags).
+/// The Vault's say, asked at every token and again after Google has answered: whether the entry is still one this agent may use (the
+/// grant, the kind, the tags). A Vault that could not be read is not a refusal (`server::Grant::CouldNotCheck`).
 fn grant_gate(store: Arc<Store>, entry: String, agent_id: String) -> server::Gate {
-    Arc::new(move || match crate::backend::vault::endpoint_key::problem(&store, &entry, &agent_id) {
-        None => Ok(()),
-        Some(why) => Err(why),
+    use crate::backend::vault::endpoint_key::{check, Check};
+    Arc::new(move || match check(&store, &entry, &agent_id) {
+        Check::Allowed => server::Grant::Allowed,
+        Check::Denied(why) => server::Grant::Denied(why),
+        Check::CouldNotCheck(why) => server::Grant::CouldNotCheck(why),
     })
 }
 
 /// Removes what a launch left in the data folder (the credentials files of endpoints that were running when srv ended): a file
-/// there names a port nothing listens on any more. Called once, when srv starts.
+/// there names a port nothing listens on any more. Called once, when srv starts. It assumes one srv per data home: a second srv
+/// started on the same data folder would remove the folders of the first one's running endpoints.
 pub fn sweep() {
     let dir = crate::backend::base::get_mux_data_dir().join("agy-vertex");
     if dir.exists() {
@@ -308,7 +312,7 @@ mod tests {
     #[tokio::test]
     async fn the_credentials_file_names_the_endpoint_and_holds_nothing_of_the_account() {
         let account = ServiceAccount::parse(&account::tests::key_file("service_account", "proj-1")).unwrap();
-        let (audit, gate): (server::Audit, server::Gate) = (Arc::new(|_| {}), Arc::new(|| Ok(())));
+        let (audit, gate): (server::Audit, server::Gate) = (Arc::new(|_| {}), Arc::new(|| server::Grant::Allowed));
         let running = server::start(server::Minter::new(account, TOKEN_URI, audit, gate, "agy-vertex:test")).unwrap();
         let text = credentials_json(&running);
         let file: serde_json::Value = serde_json::from_str(&text).unwrap();

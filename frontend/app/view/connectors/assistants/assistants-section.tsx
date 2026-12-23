@@ -45,7 +45,7 @@ function ScopeSwitches(props: { row: AssistantRow; m: AssistantsModel }): JSX.El
                     <Field label={s.label()} description={s.tip()} layout="compact">
                         <Switch
                             checked={props.row.scopes.includes(s.id)}
-                            disabled={props.m.busy() === props.row.id || lastOne(props.row, s.id)}
+                            disabled={props.m.held(props.row.id) || lastOne(props.row, s.id)}
                             onChange={(on) => void props.m.setScopes(props.row.id, scopesWith(props.row.scopes, s.id, on))}
                         />
                     </Field>
@@ -65,7 +65,7 @@ function PublicMark(props: { row: AssistantRow; m: AssistantsModel }): JSX.Eleme
             <Field label={t("connectors.assistants.public.label")} description={t("connectors.assistants.public.tip", { name: props.row.name })} layout="compact">
                 <Switch
                     checked={props.row.public}
-                    disabled={props.m.busy() === props.row.id}
+                    disabled={props.m.held(props.row.id)}
                     onChange={(on) => void props.m.setPublic(props.row.id, on)}
                 />
             </Field>
@@ -86,10 +86,10 @@ function Wanted(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
             title={t("connectors.assistants.wanted.title", { name: props.row.name })}
             actions={
                 <>
-                    <Button tone="accent" density="compact" disabled={props.m.busy() === props.row.id} onClick={() => allow()}>
+                    <Button tone="accent" density="compact" disabled={props.m.held(props.row.id)} onClick={() => allow()}>
                         {t("connectors.assistants.wanted.allow")}
                     </Button>
-                    <Button density="compact" disabled={props.m.busy() === props.row.id} onClick={() => props.m.dismiss(props.row.id)}>
+                    <Button density="compact" disabled={props.m.held(props.row.id)} onClick={() => props.m.dismiss(props.row.id)}>
                         {t("connectors.assistants.wanted.dismiss")}
                     </Button>
                 </>
@@ -133,6 +133,7 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
     const [scopesOpen, setScopesOpen] = createSignal(false);
     const [activityOpen, setActivityOpen] = createSignal(false);
     const [ending, setEnding] = createSignal(false);
+    // Pause, Resume and Disconnect stay open while the list cannot be read: the person can always stop an assistant.
     const busy = () => props.m.busy() === props.row.id;
     const paused = () => props.row.status === "paused";
     const status = () => rowStatus(props.row);
@@ -159,7 +160,7 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
                     <Select
                         value={props.row.leader ?? ""}
                         options={props.row.leaders.map((l) => ({ value: l, label: l }))}
-                        disabled={props.m.busy() === props.row.id}
+                        disabled={props.m.held(props.row.id)}
                         onChange={(leader) => void props.m.setLeader(props.row.id, leader)}
                     />
                 </Field>

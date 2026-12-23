@@ -38,6 +38,8 @@ pub mod inspect;
 pub mod kdbx_export;
 pub mod kdbx_names;
 pub mod key_backup;
+pub mod key_holder;
+pub mod key_reset;
 pub mod kinds;
 pub mod linked;
 pub mod login_tags;
@@ -762,13 +764,14 @@ pub fn update_as(store: &Store, mut change: EntryChange, actor: &str, reason: &s
     // A new main value is the person's: the next rotation is theirs, not the agent's that made the old one.
     let replaced = change.parts.0.contains_key(kind.parts[0]);
     // A new password is a different secret. The pane edit sends the tags it loaded, so a remembered yes for the old
-    // password is dropped here rather than carried into the new one.
+    // password is dropped here rather than carried into the new one, and so is "the site refused it".
     if replaced && kind.name == "login" {
-        change.tags.retain(|t| t != signins::APPROVED_USE);
+        change.tags.retain(|t| t != signins::APPROVED_USE && t != signins::REFUSED);
     }
     // A login's one-time code key is a second factor with no other copy: a different one replacing it is kept for 7 days
     // like a replaced password, so a wrong key put on a login can be put back. The same key again changes nothing.
     let key_replaced = kind.name == "login" && matches!((parts.0.get("totp"), change.parts.0.get("totp")), (Some(old), Some(new)) if old != new);
+    let new_main = change.parts.0.get(kind.parts[0]).is_some_and(|v| parts.get(kind.parts[0]) != Some(v.as_str()));
     let kept = (replaced || key_replaced).then(|| versions::of(&row, &history::actor_label(actor), "replaced"));
     if replaced || key_replaced {
         versions::prune(store);
@@ -798,6 +801,9 @@ pub fn update_as(store: &Store, mut change: EntryChange, actor: &str, reason: &s
     // transaction: a capture or restore that landed meanwhile is never lost.
     if !store.vault_update_kept(&changed, &was, &was_fields, kept.as_ref()).map_err(|e| e.to_string())? {
         return Err(format!("{label} changed while you were editing it, so nothing was saved: open it again"));
+    }
+    if new_main {
+        versions::settle_sent(store, &changed);
     }
     if let Err(e) = keep_one_default(store, kind.name, &changed.vault_id, &changed.id, &fields) {
         tracing::warn!(entry = %changed.id, error = %e, "vault: the new default card is saved, but another card still has the default flag");
@@ -1078,7 +1084,7 @@ pub fn delete(store: &Store, id: &str) -> Result<(), String> {
     store.vault_delete(id).map_err(|e| e.to_string())?;
     // An agent asking again for the entry it was given must not get this id.
     requests::requests().forget_entry(id);
-    record(store, id, &row.label, PERSON, "deleted", "", "done");
+    record(store, id, &row.label, PERSON, tidy::DELETED, "", "done");
     Ok(())
 }
 
@@ -1146,7 +1152,7 @@ pub fn list_for_pane(store: &Store) -> Result<(Vec<VaultEntryInfo>, Option<Strin
             fields: serde_json::from_str(&row.fields).unwrap_or_default(),
             tags: serde_json::from_str(&row.tags).unwrap_or_default(),
             section: kind.section,
-            grants: grants.remove(&row.id).unwrap_or_default(),
+            grants: grants.remove(&row.id).unwrap_or_default().into_iter().map(setting_key::shown_grant).collect(),
             versions: counts.get(&row.id).filter(|(created, _)| *created == row.created_at).map(|(_, n)| *n).unwrap_or(0),
             conflicts: conflicts.get(&row.id).filter(|(created, _)| *created == row.created_at).map(|(_, n)| *n),
             link_id: links.remove(&row.id),
@@ -1181,7 +1187,7 @@ pub fn list_for_agent_as(store: &Store, agent: Option<&str>, uid: Option<&str>) 
         .into_iter()
         .filter_map(|r| {
             let vault = vaults.iter().find(|v| v.id == r.vault_id);
-            if !vault.is_none_or(|v| vaults::may_use(v, agent)) {
+            if !vaults::open_to(vault, &r.vault_id, agent) {
                 return None;
             }
             let section = kinds::kind(&r.kind)?.section;

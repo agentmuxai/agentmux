@@ -6,6 +6,7 @@ import { getApi } from "@/util/app-api";
 import { IN_FLIGHT_BLOCKER, registerRecycleBlocker } from "@/app/store/recycle-blockers";
 import type { ModalLayerApi } from "@/element/modal-layer";
 import type { BrowserViewModel } from "./browser-model";
+import { logAddress } from "@/util/log-address";
 
 type AuthChallenge = {
     request_id: string;
@@ -115,9 +116,9 @@ export function useBrowserAuth(params: {
             is_proxy: boolean;
         }>("browser-pane-auth-required", (payload) => {
             if (payload.block_id !== model.blockId) return;
-            // Diagnostic stays high-signal: request_id + origin + realm are
-            // enough to trace the prompt without logging credentials.
-            diag(`auth-required request_id=${payload.request_id} origin=${JSON.stringify(payload.origin)} realm=${JSON.stringify(payload.realm)}`);
+            // Diagnostic stays high-signal: request_id + origin are enough to
+            // trace the prompt without logging credentials.
+            diag(`auth-required request_id=${payload.request_id} origin=${logAddress(payload.origin, model.identityAtom?.())}`);
             pendingAuthIds.add(payload.request_id);
             const challenge: AuthChallenge = {
                 request_id: payload.request_id,

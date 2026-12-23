@@ -32,7 +32,7 @@ const WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// Put the approval of the committing click `ask` describes up in its pane's banner (spec §5.4) without waiting
 /// for the answer. The summary is shown, not the fingerprint of everything the click sends (hidden controls
-/// included): that stays in `ask`, for the host's check before the approved click.
+/// included) or a canvas's samples: those stay in `ask`, for the host's check before the approved click.
 pub(crate) fn raise_approval(
     state: &AppState,
     block_id: &str,
@@ -44,6 +44,7 @@ pub(crate) fn raise_approval(
     let exception = super::browser_bypass_routes::payment_exception(block_id, agent, ask);
     if let Some(b) = banner.as_object_mut() {
         b.remove("fingerprint");
+        b.remove("around");
         b.insert("window".to_string(), json!(in_window));
         if let Some(note) = exception {
             let why = ask.get("why").and_then(|v| v.as_str()).unwrap_or("");

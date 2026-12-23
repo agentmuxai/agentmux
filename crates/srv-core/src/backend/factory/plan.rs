@@ -102,6 +102,9 @@ pub struct PlanGate {
     /// `new_head` (a new pull request head clears the mark) or `none`.
     #[serde(default)]
     pub resets_on: String,
+    /// The agents (ids or slugs) that may mark a gate an agent attests; empty: any agent that can see the board.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub by: Vec<String>,
 }
 
 /// A seat the factory staffs.
@@ -195,6 +198,7 @@ impl Plan {
             who: pick(&g.who, "agent"),
             needs: pick(&g.needs, "marks"),
             resets_on: pick(&g.resets_on, "none"),
+            by: g.by.iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect(),
         }
     }
 
@@ -208,7 +212,7 @@ impl Plan {
             .iter()
             .map(Plan::gate_filled)
             .map(|g| {
-                json!({
+                let mut gate = json!({
                     "id": g.id,
                     "label": g.label,
                     "after": g.after,
@@ -216,7 +220,11 @@ impl Plan {
                     "who": g.who,
                     "needs": g.needs,
                     "resets_on": g.resets_on,
-                })
+                });
+                if !g.by.is_empty() {
+                    gate["by"] = json!(g.by);
+                }
+                gate
             })
             .collect();
         json!({ "nodes": nodes, "edges": edges, "gates": gates })
@@ -285,6 +293,7 @@ impl Plan {
                         who: text(g, "who"),
                         needs: text(g, "needs"),
                         resets_on: text(g, "resets_on"),
+                        by: g["by"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(),
                     })
                     .collect()
             })
@@ -498,6 +507,12 @@ fn check_gates(plan: &Plan, why: &mut Vec<String>) {
         }
         if g.needs == "marks" && g.who == "computed" {
             why.push(at("a gate that waits on a mark is attested by an \"agent\" or a \"person\"".to_string()));
+        }
+        if !raw.by.is_empty() && g.who != "agent" {
+            why.push(at("by names the agents that may mark it, for a gate an \"agent\" attests".to_string()));
+        }
+        if g.by.len() != raw.by.len() || g.by.len() > 16 || g.by.iter().any(|a| a.chars().count() > 80 || a.chars().any(char::is_control)) {
+            why.push(at("by is at most 16 agent names, each 1 to 80 characters with no control character".to_string()));
         }
     }
 }

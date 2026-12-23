@@ -17,6 +17,7 @@
 //! per-pane limit) so `cargo test` covers it; `cargo test` has no CEF process
 //! (the constraint recorded in `media_prompt.rs`).
 
+use crate::browser_pane::identity::address_for_log;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -707,23 +708,6 @@ pub(crate) fn cancel_download(block_id: &str, download_id: u32) {
 // The CEF handler
 // ---------------------------------------------------------------------------
 
-/// What a log line may say about a URL: its origin. The full URL can carry
-/// tokens (spec §7.4).
-fn origin_of(url: &str) -> String {
-    match url.find("://") {
-        Some(i) => {
-            let rest = &url[i + 3..];
-            let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-            format!("{}{}", &url[..i + 3], &rest[..end])
-        }
-        // `blob:` and `data:` carry their payload or id after the scheme.
-        None => match url.split_once(':') {
-            Some((scheme, _)) => format!("{scheme}:"),
-            None => String::new(),
-        },
-    }
-}
-
 /// The extension of a file name, lower-cased, for logs (the name itself and
 /// the full path contain the user's words and user name).
 fn extension_of(name: &str) -> String {
@@ -753,7 +737,6 @@ wrap_download_handler! {
             let Some(block_id) = browser.and_then(|b| self.state.block_id_for_browser(b)) else {
                 tracing::info!(
                     target: "pane-download",
-                    origin = %origin_of(&url),
                     "refusing download — not attributable to a live pane"
                 );
                 return 0;
@@ -761,7 +744,7 @@ wrap_download_handler! {
             if refuse_for_vault(&block_id) {
                 tracing::info!(
                     target: "pane-download",
-                    %block_id, origin = %origin_of(&url),
+                    %block_id, origin = %address_for_log(&block_id, &url),
                     "refusing download — the pane's download goes to the Vault, never to disk"
                 );
                 return 0;
@@ -769,7 +752,7 @@ wrap_download_handler! {
             if !with_waiting(|w| w.has_room(&block_id)) {
                 tracing::warn!(
                     target: "pane-download",
-                    %block_id, origin = %origin_of(&url),
+                    %block_id, origin = %address_for_log(&block_id, &url),
                     "refusing download — this pane already has {MAX_WAITING_PER_PANE} waiting for a Save As answer"
                 );
                 crate::events::emit_browser_pane_event(&self.state, &block_id, UPDATE_EVENT, &ignored_payload(&block_id));
@@ -777,7 +760,7 @@ wrap_download_handler! {
             }
             tracing::info!(
                 target: "pane-download",
-                %block_id, %method, origin = %origin_of(&url),
+                %block_id, %method, origin = %address_for_log(&block_id, &url),
                 "download requested"
             );
             1
@@ -1351,28 +1334,6 @@ mod tests {
         );
         assert!(!w.release("p1", 1), "the closed pane's are gone");
         w.clear_pane("never-had-one");
-    }
-
-    #[test]
-    fn logs_carry_the_origin_and_never_the_rest_of_the_url() {
-        assert_eq!(
-            origin_of("https://example.com/a/b?token=secret#x"),
-            "https://example.com"
-        );
-        assert_eq!(
-            origin_of("https://example.com?token=secret"),
-            "https://example.com"
-        );
-        assert_eq!(
-            origin_of("http://127.0.0.1:8080/file.bin"),
-            "http://127.0.0.1:8080"
-        );
-        assert_eq!(
-            origin_of("blob:https://example.com/0a1b2c"),
-            "blob:https://example.com"
-        );
-        assert_eq!(origin_of("data:text/plain;base64,AAAA"), "data:");
-        assert_eq!(origin_of(""), "");
     }
 
     #[test]

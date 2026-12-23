@@ -14,8 +14,8 @@ This guide shows how to connect and make a first call on each.
 
 ## At a glance
 
-- Base URL: `AGENTMUX_LOCAL_URL` (for example `http://127.0.0.1:29700`); the WebSocket is `/ws` on the same port.
-- Auth: the `X-AuthKey` header on every HTTP request. The `?authkey=` query parameter is accepted on `/ws` only.
+- Base URL: `AGENTMUX_LOCAL_URL` (for example `http://127.0.0.1:29700`); the app's own WebSocket is `/ws` on the same port.
+- Auth: the `X-AuthKey` header on every HTTP request. The `?authkey=` query parameter is accepted on no HTTP route, and the instance key does not open `/ws` (see [First call over the WebSocket](#first-call-over-the-websocket)).
 - The auth key is new every time AgentMux starts, so restarting it invalidates every client.
 - Scope: loopback by default. See [Security model](#security-model) for the opt-in LAN and paired-device listeners.
 
@@ -60,44 +60,22 @@ curl -s -X POST -H "X-AuthKey: $AGENTMUX_AUTH_KEY" -H "Content-Type: application
 
 ## First call over the WebSocket
 
-The WebSocket is the app's own channel. An agent's credential is refused on it
-(`403`): an agent uses the MCP tools or the HTTP routes. From a terminal you type
-in, send a WSH RPC envelope:
+The WebSocket (`/ws`) and the service route (`/agentmux/service`) are the app window's own channels. On a desktop
+AgentMux the window opens them with a credential of its own, and neither the instance key nor an agent's credential
+opens them: a connection with either is refused (`403`) before any command runs. Use the HTTP routes above or the
+`agentmux` MCP tools, which reach what a tool legitimately needs.
 
-```json
-{
-  "wscommand": "rpc",
-  "message": { "command": "agent.list", "reqid": "demo-1", "data": {} }
-}
-```
+A headless srv admits the key on `/ws` only for its registered host's connection
+(`--external-host-key-file`), and otherwise lets a browser in through its own sign-in (`--frontend-dir`); a headless
+srv with neither admits no connection on `/ws` or the service route.
 
-Node 22 or later has `WebSocket` built in:
+## RPC command names
 
-```javascript
-const url = process.env.AGENTMUX_LOCAL_URL.replace(/^http/, "ws")
-  + "/ws?authkey=" + process.env.AGENTMUX_AUTH_KEY;
-const ws = new WebSocket(url);
-
-ws.onopen = () => ws.send(JSON.stringify({
-  wscommand: "rpc",
-  message: { command: "agent.list", reqid: "demo-1", data: {} },
-}));
-
-ws.onmessage = (e) => {
-  const msg = JSON.parse(e.data);
-  // Replies arrive as { eventtype: "rpc", data: { resid, data } }.
-  if (msg.data?.resid === "demo-1") { console.log(msg.data.data); ws.close(); }
-};
-```
-
-You should see every agent pane currently open. The socket also carries
-events the app publishes, so expect other messages besides your reply.
-
-## Common commands
+The commands the app's window sends over its socket have these names (the HTTP routes and MCP tools reach what a tool needs):
 
 | Command | What it does |
 |---------|--------------|
-| `agent.list` | List open agent panes (a good first call) |
+| `agent.list` | List open agent panes |
 | `agent.open` | Open a pane running a registered agent |
 | `agent.send` | Send a user message to a running agent |
 | `agent.status` | Report an agent's state and session ID |
@@ -138,7 +116,7 @@ read the same two variables:
 - **`connection refused`** — AgentMux isn't running, or it restarted and the
   port changed. Read `AGENTMUX_LOCAL_URL` again from a pane started after the restart.
 - **`401 unauthorized`** — the key is missing or stale (AgentMux restarted), or
-  you put it in the query string of an HTTP route; only `/ws` reads it there.
+  you put it in the query string of an HTTP route (no HTTP route reads it there).
 - **`403`** — an agent's credential on a route it may not use: the WebSocket, a
   route that acts for the person, or (for a container agent) a route containers
   may not use.

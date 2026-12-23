@@ -208,6 +208,49 @@ fn a_merge_does_not_carry_the_test_account_tag_to_the_login_that_stays() {
     assert_eq!(tags, ["test-account", "x"], "a login that has the tag keeps it");
 }
 
+fn tags_of(s: &Store, id: &str) -> Vec<String> {
+    serde_json::from_str(&s.vault_get(id).unwrap().unwrap().tags).unwrap()
+}
+
+#[test]
+fn a_merge_keeps_the_login_that_is_offered_and_carries_no_mark_of_another() {
+    let s = store();
+    let site = "https://staging.example.com";
+    let good = login_in(&s, "Good", site, "alexander", &[], &[(signins::PROFILE, "personal")], "personal");
+    let marks = [signins::REFUSED, super::signups::UNCONFIRMED, signins::APPROVED_USE];
+    let refused = login_in(&s, "Refused", site, "alexander", &marks, &[(signins::PROFILE, "personal")], "personal");
+    s.vault_touch(&refused, agentmux_common::time::now_ms() + 5).unwrap();
+    let err = merge(&s, &merge_req(&[&good, &refused], Some(&refused), false), "builder", &none()).unwrap_err();
+    assert!(err.starts_with("Good is offered") && s.vault_get(&good).unwrap().is_some(), "{err}");
+    let done = merge(&s, &merge_req(&[&good, &refused], None, false), "builder", &none()).unwrap();
+    assert_eq!(done.kept, good, "the offered one stays, although the other was used later");
+    assert!(tags_of(&s, &good).is_empty(), "{:?}", tags_of(&s, &good));
+    assert_eq!(signins::offered_for(&s, "personal", &[site.to_string()]).unwrap().len(), 1, "and it is still offered");
+}
+
+#[test]
+fn a_merge_never_archives_the_only_code_key_or_password() {
+    let s = store();
+    let site = "https://staging.example.com";
+    let with = |label: &str, parts: &[(&str, &str)]| {
+        let fields = [("site", site), ("username", "alexander")].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let parts = seal::Parts(parts.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
+        create_in(&s, NewEntry { kind: "login".into(), label: label.into(), fields, tags: vec![], parts }, "personal").unwrap()
+    };
+    let plain = with("Plain", &[("password", SECRET)]);
+    let both = with("Both", &[("password", SECRET), ("totp", "JBSWY3DPEHPK3PXP")]);
+    let code_only = with("Code", &[("totp", "JBSWY3DPEHPK3PXP")]);
+    s.vault_touch(&plain, agentmux_common::time::now_ms() + 5).unwrap();
+
+    let err = merge(&s, &merge_req(&[&plain, &both], Some(&plain), false), "builder", &none()).unwrap_err();
+    assert!(err.starts_with("Both holds a one-time code key"), "{err}");
+    let err = merge(&s, &merge_req(&[&plain, &code_only], None, false), "builder", &none()).unwrap_err();
+    assert!(err.starts_with("Code holds a one-time code key"), "neither holds both: {err}");
+    assert!([&plain, &both, &code_only].iter().all(|id| s.vault_get(id).unwrap().is_some()), "nothing was archived by a refusal");
+    let done = merge(&s, &merge_req(&[&plain, &both], None, false), "builder", &none()).unwrap();
+    assert_eq!(done.kept, both);
+}
+
 #[test]
 fn keep_names_the_login_that_stays_and_other_user_names_never_merge() {
     let s = store();

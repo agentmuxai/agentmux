@@ -82,6 +82,8 @@ pub struct GateRule {
     pub needs_marks: bool,
     /// How old a quote may be when the mark is made.
     pub window_secs: i64,
+    /// The agents (ids or slugs) that may mark a gate an agent attests; empty: any agent that can see the board.
+    pub by: Vec<String>,
 }
 
 /// One mark: what was recorded about one gate of one task.
@@ -129,7 +131,7 @@ impl Effect {
 
 /// Whether two head keys (comma-joined commit ids) name the same commits. A notice may abbreviate a commit, so ids of at
 /// least seven characters also match by prefix.
-fn same_heads(a: &str, b: &str) -> bool {
+pub fn same_heads(a: &str, b: &str) -> bool {
     a.split(',').count() == b.split(',').count()
         && a.split(',').zip(b.split(',')).all(|(a, b)| a == b || (a.len().min(b.len()) >= 7 && (a.starts_with(b) || b.starts_with(a))))
 }
@@ -178,6 +180,20 @@ pub struct NewMark {
     pub quote_person: String,
     pub quote_text: String,
     pub quote_at: Option<i64>,
+}
+
+/// Where a person's quote first passed a gate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuoteUse {
+    pub board: String,
+    pub gate: String,
+    pub work_id: String,
+    /// The heads of the task's pull requests then.
+    pub head_key: String,
+    /// When (ms).
+    pub at: i64,
+    /// The task was sent back since.
+    pub spent: bool,
 }
 
 /// A watch of one board's factory by one agent (§1.4).
@@ -260,6 +276,31 @@ impl Store {
         Ok(mark)
     }
 
+    /// Tie the person's words of a passing mark to its gate, task and heads. `None` when they were free (now tied) or the
+    /// mark has no quote; else where they first passed. Kept when the mark is cleared or reset.
+    pub fn factory_quote_use(&self, m: &NewMark, now_ms: i64) -> Result<Option<QuoteUse>, StoreError> {
+        let Some(quote_at) = m.quote_at.filter(|_| !m.quote_text.trim().is_empty()) else { return Ok(None) };
+        let (person, text) = (clip(&m.quote_person, 80), clip(&m.quote_text, MAX_QUOTE_CHARS));
+        let conn = self.conn().lock().unwrap();
+        let fresh = conn.execute(
+            "INSERT OR IGNORE INTO db_factory_quote_uses (quote_person, quote_at, quote_text, board, gate, work_id, at, head_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![person, quote_at, text, m.board, m.gate, m.work_id, now_ms, m.head_key],
+        )?;
+        if fresh > 0 {
+            return Ok(None);
+        }
+        let first = conn.query_row(
+            "SELECT board, gate, work_id, head_key, at, spent FROM db_factory_quote_uses
+              WHERE quote_person = ?1 AND quote_at = ?2 AND quote_text = ?3",
+            params![person, quote_at, text],
+            |r| {
+                Ok(QuoteUse { board: r.get(0)?, gate: r.get(1)?, work_id: r.get(2)?, head_key: r.get(3)?, at: r.get(4)?, spent: r.get::<_, i64>(5)? != 0 })
+            },
+        )?;
+        Ok(Some(first))
+    }
+
     /// Return a task's gate to `waiting`. Whether there was a mark to clear.
     pub fn factory_gate_clear(&self, board: &str, gate: &str, work_id: &str, by: &str, now_ms: i64) -> Result<bool, StoreError> {
         let mut conn = self.conn().lock().unwrap();
@@ -280,12 +321,14 @@ impl Store {
     pub fn factory_gate_reset_task(&self, work_id: &str, now_ms: i64) -> Result<usize, StoreError> {
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
+        tx.execute("UPDATE db_factory_quote_uses SET spent = 1 WHERE work_id = ?1", params![work_id])?;
         let gone: Vec<(String, String)> = {
             let mut stmt = tx.prepare("SELECT board, gate FROM db_factory_gate_marks WHERE work_id = ?1")?;
             let rows = stmt.query_map(params![work_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
             rows.collect::<Result<_, _>>()?
         };
         if gone.is_empty() {
+            tx.commit()?;
             return Ok(0);
         }
         tx.execute("DELETE FROM db_factory_gate_marks WHERE work_id = ?1", params![work_id])?;

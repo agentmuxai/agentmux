@@ -909,7 +909,12 @@ export class TermWrap {
             paintRows(this.terminal);
             this.notePainted();
         });
-        observer.observe(canvas, { box: "device-pixel-content-box" });
+        // WebKit throws on the device-pixel box; the plain box still reports a resize.
+        try {
+            observer.observe(canvas, { box: "device-pixel-content-box" });
+        } catch {
+            observer.observe(canvas);
+        }
         this.toDispose.push({ dispose: () => observer.disconnect() });
         this.hideCanvasWhileContextLost(canvas);
     }

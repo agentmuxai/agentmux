@@ -51,7 +51,7 @@ G11. The host gives the credential only to the app window's own page, decided by
 
 1. **Issue and accept.** srv issues the window credential and the launcher's credential and accepts them on `/ws` (by ticket) and on the service route. The host and the launcher present theirs, and the host reports its version when it registers (an added, optional argument). No client is refused anything it could do before. Test: every client in section 3 connects with its credential.
 2. **Refuse.** In a later patch release, once the clients present their credentials, `/ws` and the service route are opened by the credentials of section 2 (G1, G2).
-3. **Settle.** After a release in which step 2 has run, what step 2 kept only for the transition is removed.
+3. **Settle.** After a release in which step 2 has run, what step 2 kept only for the transition is removed. Built as three changes: the page and the socket (a window whose host has no credential to give is refused in the page, and a socket that gets no ticket asks again instead of opening with the key), the host (its service calls show the registration secret and never the key), and the headless srv (with no registered host and no sign-in of its own it admits no connection by the key: a sign-in or a paired host comes first).
 
 The websocket dispatch guard stays under all three steps: a connection opened with the window's credential is still not treated as the window's until the host has proven it (the existing proof).
 
