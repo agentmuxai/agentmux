@@ -510,9 +510,10 @@ fn epoch_to_chain(conn: &Connection, collection: &str, chain: &Chain) -> Result<
 }
 
 /// Stores a chain that has just taken entries from another machine. What was sealed under an epoch that lost its place
-/// (`lost`, from [`lost_removals`]) is dealt with in the same change (`reseal`), and those keys are forgotten only once
-/// that is stored: nothing is discarded for a chain the store does not hold. A key that still opens something held back
-/// is moved out of its epoch's place first, so it is neither discarded nor taken for the epoch's key.
+/// (`lost`, from [`lost_removals`]) is dealt with, and those keys are forgotten, in the same change: the store never holds
+/// the new chain beside a key of an epoch that lost, and nothing is forgotten for a chain it does not hold. A key that
+/// still opens something held back is moved out of its epoch's place first, so it is neither forgotten nor taken for the
+/// epoch's key.
 pub(super) fn store_taken(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, collection: &str, chain: &Chain, lost: &[Lost]) -> Result<(), OpError> {
     atomically(conn, |c| {
         store_chain(c, collection, chain)?;
@@ -522,12 +523,12 @@ pub(super) fn store_taken(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, co
             }
         }
         super::reseal::note_beside(c, me, collection, chain)?;
+        // Last, so nothing after it can undo the change with a key already gone.
+        for l in lost {
+            keys.discard(collection, l.epoch);
+        }
         Ok(())
-    })?;
-    for l in lost {
-        keys.discard(collection, l.epoch);
-    }
-    Ok(())
+    })
 }
 
 /// How many removals each prefix of the chain holds: `[k]` is the epoch a branch that starts at entry `k + 1` begins at.

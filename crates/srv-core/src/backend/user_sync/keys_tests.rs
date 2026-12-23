@@ -119,6 +119,42 @@ impl N {
     }
 }
 
+/// Real key delivery that notes, for each key forgotten, whether a change to the store was open at the time.
+struct Watching<'a> {
+    conn: &'a Connection,
+    inner: StoreKeys<'a>,
+    forgotten: std::cell::RefCell<Vec<(u32, bool)>>,
+}
+
+impl KeyDelivery for Watching<'_> {
+    fn keys_for(&self, collection: &str, to: &Subject) -> Vec<(u32, String)> {
+        self.inner.keys_for(collection, to)
+    }
+    fn discard(&self, collection: &str, epoch: u32) {
+        self.forgotten.borrow_mut().push((epoch, !self.conn.is_autocommit()));
+        self.inner.discard(collection, epoch);
+    }
+    fn ring(&self, collection: &str) -> super::seal::KeyRing {
+        self.inner.ring(collection)
+    }
+    fn park(&self, collection: &str, epoch: u32) -> bool {
+        self.inner.park(collection, epoch)
+    }
+}
+
+#[test]
+fn the_key_of_a_lost_epoch_is_forgotten_in_the_change_that_stores_the_chain() {
+    let mut a = n(1);
+    a.found("kanban", Policy::AutoProven);
+    assert!(keys::mint(&SqlKeys(&a.conn), C, 1));
+    let store = SqlKeys(&a.conn);
+    let watching = Watching { conn: &a.conn, inner: StoreKeys { store: &store, wan_public: a.public, wan_seed: a.seed }, forgotten: Default::default() };
+    let lost = [super::reseal::Lost { epoch: 1, target: "gone".into(), signer: a.id.clone(), at: 2 }];
+    ops::store_taken(&a.conn, &watching, &Me { id: &a.id, private: &a.seed }, C, &a.chains[C], &lost).unwrap();
+    assert_eq!(*watching.forgotten.borrow(), [(1, true)]);
+    assert_eq!(a.epochs(), [0]);
+}
+
 /// `joiner` joins `host`'s collection, takes the chain and the keys it is given.
 pub(super) fn join(host: &mut N, joiner: &mut N, kind: &str) -> Vec<(u32, String)> {
     let req = JoinReq { collection: C.into(), subject: joiner.subject.clone() };
