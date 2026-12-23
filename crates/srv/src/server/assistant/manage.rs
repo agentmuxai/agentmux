@@ -64,7 +64,7 @@ pub struct AssistantRow {
     pub public_only: bool,
     // The person marked its board as holding public work only; a public-only assistant sees nothing before that.
     pub public: bool,
-    // Which computer answers its calls: `here`, `this_computer` (another AgentMux on this one), `elsewhere`, or `none`.
+    // Which computer answers its calls: `here`, `this_computer` (another AgentMux on this one), `elsewhere`, `none`, or empty when AgentMux Cloud says nothing about it.
     pub answers: String,
     // That computer's name, when it is `elsewhere`.
     pub answers_on: String,
@@ -416,7 +416,11 @@ fn mint_body(ask: &AssistantMintReq) -> Result<Value, String> {
 }
 
 fn row_of(e: &Entry, leader: Option<String>, leaders: Vec<String>) -> AssistantRow {
-    let (answers, answers_on) = super::entry::answers(e.home.as_ref(), crate::backend::fleet_source::install_id().as_deref(), &super::pull::instance_name());
+    // A Cloud that says nothing about homes gets no line and no button (`answers` empty).
+    let (answers, answers_on) = match &e.home {
+        None => ("", String::new()),
+        Some(home) => super::entry::answers(home.as_ref(), crate::backend::fleet_source::install_id().as_deref(), &super::pull::instance_name()),
+    };
     AssistantRow {
         answers: answers.to_string(),
         answers_on,

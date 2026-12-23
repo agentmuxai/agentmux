@@ -3,9 +3,9 @@
 
 //! The end of a provider session, found from the segment index (`SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md` 5.4).
 //!
-//! Two harnesses have a proof: Claude's session file is matched record by record against the store, and a Codex rollout
-//! is imported whole into the agent's own zone and read back equal before it goes ([`Harness`]). The session files of every
-//! other harness stay where they are, whatever the store holds, until each has a proof of its own.
+//! Only Claude's session files are swept ([`Harness::ALL`]): each is matched record by record against the store. The
+//! session files of every other harness stay where they are, whatever the store holds. Codex's rollouts are among them:
+//! the code that would import one whole is here, but nothing sweeps it yet.
 //!
 //! AgentMux records every provider session it starts, per agent (`continuity_segments`: the session id, the config
 //! folder, the working folder). A session has **ended** when
@@ -201,13 +201,16 @@ pub enum Reason {
 pub enum Harness {
     /// `<project folder>/<id>.jsonl` and `<id>/`; its records are matched against the store.
     Claude,
-    /// One rollout file under the agent's `CODEX_HOME/sessions/<year>/<month>/<day>/`; it is imported whole and read back. A
+    /// Not swept yet (see [`Harness::ALL`]). One rollout file under the agent's `CODEX_HOME/sessions/<year>/<month>/<day>/`; it is imported whole and read back. A
     /// thread ends once a newer one began and it is idle for the limit, or when the agent is deleted; never the newest.
+    #[allow(dead_code)]
     Codex,
 }
 
 impl Harness {
-    const ALL: [Harness; 2] = [Harness::Claude, Harness::Codex];
+    /// The harnesses whose sessions the sweep ends. Codex is left out: nothing proves yet that a thread is over (a resumed
+    /// older one records nothing new).
+    const ALL: [Harness; 1] = [Harness::Claude];
 
     /// The provider id its segments carry.
     fn provider(self) -> &'static str {

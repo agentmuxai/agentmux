@@ -156,6 +156,9 @@ mod tests {
         assert!(homed.answered_elsewhere(Some("xyz567")) && homed.answered_elsewhere(None));
         assert!(!homed.answered_elsewhere(Some("abc234")));
         assert!(!listed("").answered_elsewhere(Some("xyz567")), "with no home yet, any computer may answer");
+        // No `home` at all is not the same as a `home` that is null.
+        assert_eq!(listed("").home, None);
+        assert_eq!(listed(r#","home":null"#).home, Some(None));
     }
 
     #[test]
