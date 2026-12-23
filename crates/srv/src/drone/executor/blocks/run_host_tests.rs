@@ -10,13 +10,16 @@ fn node(data: Value) -> FlowNode {
     FlowNode { id: "r1".to_string(), position: NodePosition::default(), data, node_type: None }
 }
 
-/// A program that is on every computer the tests run on: this test binary.
-fn program() -> String {
-    std::env::current_exe().unwrap().display().to_string()
+/// The step's program: a small file of the test's own, which is only looked at, never run. (This test binary has a
+/// full path too, but a debug build of it can be larger than a file that is hashed.)
+fn program(dir: &Path) -> String {
+    let path = dir.join("program");
+    std::fs::write(&path, "a program").unwrap();
+    path.display().to_string()
 }
 
 fn step(dir: &Path, args: &[&str]) -> Value {
-    let mut command = vec![program()];
+    let mut command = vec![program(dir)];
     command.extend(args.iter().map(|a| a.to_string()));
     json!({ "kind": "run", "where": "host", "command": command, "cwd": dir.display().to_string() })
 }
@@ -35,7 +38,7 @@ fn a_host_step_takes_none_of_a_container_steps_settings() {
 fn a_host_command_is_written_in_full_with_its_program_and_folder() {
     let dir = tempfile::tempdir().unwrap();
     assert!(parse(&node(step(dir.path(), &["--list"]))).is_ok());
-    for (at, value) in [("command", json!([program(), "{{a.tag}}"])), ("command", json!(["ls"])), ("command", json!([])), ("command", json!("ls -l"))] {
+    for (at, value) in [("command", json!([program(dir.path()), "{{a.tag}}"])), ("command", json!(["ls"])), ("command", json!([])), ("command", json!("ls -l"))] {
         let mut data = step(dir.path(), &[]);
         data[at] = value.clone();
         assert!(parse(&node(data)).is_err(), "{value}");
@@ -69,6 +72,16 @@ fn the_digest_follows_the_files_the_command_names() {
     assert_ne!(files_digest(&spec).unwrap(), first, "a changed script is another command");
     std::fs::remove_file(&script).unwrap();
     assert_ne!(files_digest(&spec).unwrap(), first, "so is one that is gone");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_too_large_to_be_checked_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = parse(&node(step(dir.path(), &[]))).unwrap();
+    // Sparse, and its size is looked at before any of it is read.
+    std::fs::OpenOptions::new().write(true).open(&spec.command[0]).unwrap().set_len(MAX_HASHED_BYTES + 1).unwrap();
+    assert!(files_digest(&spec).unwrap_err().contains("too large"));
 }
 
 #[test]

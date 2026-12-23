@@ -503,10 +503,12 @@ fn korp(uid: &'static str) -> (&'static str, &'static str) {
 
 const BOXED: (&str, &str) = ("uid-boxed", "boxed");
 
-/// A drone of `owner`'s with one step on this computer, run in `dir`: this test binary, with `script` as its argument.
+/// A drone of `owner`'s with one step on this computer, run in `dir`: a small program file of the test's own (this
+/// test binary can be larger than a file that is hashed), with `script` as its argument.
 fn on_this_computer(state: &AppState, owner: &str, dir: &std::path::Path, script: &str) -> DroneDefinition {
     std::fs::write(dir.join(script), "one").unwrap();
-    let program = std::env::current_exe().unwrap().display().to_string();
+    std::fs::write(dir.join("program"), "a program").unwrap();
+    let program = dir.join("program").display().to_string();
     let data = json!({ "kind": "run", "where": "host", "command": [program, script], "cwd": dir.display().to_string() });
     let drone = saved(state, &format!("host {script}"), json!([node("r", data)]));
     state.id_store.access_set_owner(&drone.id, owner, 1).unwrap();
