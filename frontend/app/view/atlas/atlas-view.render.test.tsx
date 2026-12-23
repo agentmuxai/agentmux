@@ -493,7 +493,7 @@ describe("selecting agents on the map", () => {
         agent("Bo", "local", { blockId: "b2" }),
         agent("Cy", "lab", { key: "remote:lab/Cy" }),
     ];
-    const world = (c: HTMLElement) => c.querySelector<HTMLElement>(".atlas-world")!;
+    const world = (c: HTMLElement) => c.querySelector<HTMLElement>(".atlas-pan")!;
     const picked = (c: HTMLElement) => [...c.querySelectorAll(".atlas-node--picked")].map((n) => n.querySelector(".atlas-node__name")!.textContent);
 
     it("shows nothing of the fleet actions until an agent is selected", () => {
@@ -875,7 +875,7 @@ describe("the tasks on the nodes", () => {
         const { getAllByTestId, getByTestId, queryByTestId, container, getByLabelText } = rig([agent("Ann", "local", { blockId: "b-ann" })]);
         const link = getAllByTestId("atlas-node-task")[0].querySelector(".atlas-node__task")!;
         const viewport = getByTestId("atlas-viewport");
-        const world = container.querySelector<HTMLElement>(".atlas-world")!;
+        const world = container.querySelector<HTMLElement>(".atlas-pan")!;
         const before = world.style.transform;
         const press = () => {
             fireEvent.pointerDown(link, { button: 0, buttons: 1, pointerId: 1, clientX: 100, clientY: 100 });

@@ -19,6 +19,7 @@ import {
     localPoint,
     nearestPlaced,
     pointerScale,
+    screenPixels,
     wheelFactor,
     zoomAt,
     zoomCentered,
@@ -37,6 +38,8 @@ export interface AtlasPanZoom {
     view: Accessor<Viewport>;
     /** The view's scale by itself: a drag changes the view with every frame and never this, so what goes by the scale rests. */
     scale: Accessor<number>;
+    /** How many of the screen's pixels one of the map's is (`screenPixels`), as last measured. */
+    pixels: Accessor<number>;
     /** The pane's shape the layout is formed for: its size rounded, and slow to follow a resize. */
     shape: Accessor<PaneShape>;
     /** The share of its gaps the layout keeps: 1 in the fitted view, less once zoomed in past it. */
@@ -76,6 +79,7 @@ export const NOT_BACKGROUND = ".atlas-node, .atlas-fold, .atlas-card";
 function usePaneMeasure(viewport: () => HTMLDivElement | undefined, keepFree: Accessor<number>, around: Accessor<unknown>) {
     const [paneSize, setPaneSize] = createSignal({ w: 0, h: 0 });
     const [shape, setShape] = createSignal<PaneShape>({ w: 0, h: 0 });
+    const [pixels, setPixels] = createSignal(1);
     let settle: ReturnType<typeof setTimeout> | undefined;
     const settleShape = (w: number, h: number, now = false) => {
         const next = { w: Math.round(w / SHAPE_STEP) * SHAPE_STEP, h: Math.round(h / SHAPE_STEP) * SHAPE_STEP };
@@ -88,6 +92,7 @@ function usePaneMeasure(viewport: () => HTMLDivElement | undefined, keepFree: Ac
     const measure = (now = false) => {
         const el = viewport();
         if (!el) return;
+        setPixels(screenPixels(el));
         const [w, h] = [el.clientWidth, Math.max(0, el.clientHeight - untrack(keepFree))];
         setPaneSize((cur) => (cur.w === w && cur.h === h ? cur : { w, h }));
         settleShape(w, h, now);
@@ -108,7 +113,9 @@ function usePaneMeasure(viewport: () => HTMLDivElement | undefined, keepFree: Ac
             if (settle) clearTimeout(settle);
         });
     });
-    return { paneSize, shape, measure: () => measure(true) };
+    // A window can come to another screen with its panes the size they were: a press looks again.
+    const look = () => viewport() && setPixels(screenPixels(viewport()!));
+    return { paneSize, shape, pixels, look, measure: () => measure(true) };
 }
 
 /** The view: fitted to the pane, and following it and the map, until the person has touched it. */
@@ -239,7 +246,7 @@ export function useAtlasPanZoom(
     around: Accessor<unknown> = () => null
 ): AtlasPanZoom {
     let viewport: HTMLDivElement | undefined;
-    const { paneSize, shape, measure } = usePaneMeasure(() => viewport, keepFree, around);
+    const { paneSize, shape, pixels, look, measure } = usePaneMeasure(() => viewport, keepFree, around);
     const { view, scale, setView, touched, setTouched, spread, fit } = useFittedView(size, mode, paneSize);
 
     /** A zoom is changing the layout itself and keeps its own place. */
@@ -274,10 +281,11 @@ export function useAtlasPanZoom(
     };
     const centred = (factor: number) =>
         zoomCentered(view(), factor, size().width, size().height, paneSize().w, paneSize().h);
-    const { panning, ...drag } = useDragPan({ viewport: () => viewport, view, moveView, onPress: onBackgroundPress, setDragging });
+    const { panning, ...drag } = useDragPan({ viewport: () => viewport, view, moveView, onPress: () => (look(), onBackgroundPress()), setDragging });
     return {
         view,
         scale,
+        pixels,
         shape,
         spread,
         touched,

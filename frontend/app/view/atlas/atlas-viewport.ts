@@ -115,6 +115,20 @@ export function localPoint(
 }
 
 /**
+ * How many of the screen's own pixels one of the map's is: the screen's scale, times the pane's zoom. The zoom is asked of
+ * the element, not worked out from its sizes: `clientWidth` is rounded, and over a wide pane that is most of a pixel.
+ */
+export function screenPixels(el: Element): number {
+    const zoom = (el as Element & { currentCSSZoom?: number }).currentCSSZoom ?? 1;
+    return (globalThis.devicePixelRatio || 1) * zoom || 1;
+}
+
+/** `v`'s place to the nearest whole pixel of the screen, `per` of them to one of the map's. Its scale stays. */
+export function onWholePixels(v: Viewport, per: number): Viewport {
+    return { k: v.k, x: Math.round(v.x * per) / per, y: Math.round(v.y * per) / per };
+}
+
+/**
  * How many screen pixels one of the map's own pixels is: 1 in a pane at its normal zoom, the pane zoom in one the
  * person zoomed. A pointer's travel on screen is divided by this to be the map's travel.
  */

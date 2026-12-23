@@ -359,6 +359,9 @@ Decision 4's second half and the cloud tier, on the data three srv builds added:
    stays where it is when others come or go, and the others glide to their places as in the fitted view. Refit or a change of layout takes the fitted view back.
    A drag writes one style of one element, at most once a frame, and makes no card, line or layout work anything out again.
    While it lasts the map is a graphics layer of its own, so a step moves its picture instead of painting every card.
+   The letters are the same before, during and after it, for two reasons. The map stands on whole pixels of the screen at all
+   times (`onWholePixels`), and the layer (`.atlas-pan`) carries only where the map is: its scale is on the element inside
+   (`.atlas-world`), so the browser draws the layer at the size it is shown.
 7. **The first paint is already fitted.** The pane is measured before the first draw and the layout is made for it. The
    size it is formed for is rounded to 16 px, and a resize is debounced (150 ms). The notes at the map's bottom keep a
    strip of their own, so none lies on a card.

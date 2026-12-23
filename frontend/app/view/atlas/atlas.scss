@@ -223,6 +223,12 @@
     font-size: var(--text-xs);
 }
 
+.atlas-pan {
+    position: absolute;
+    left: 0;
+    top: 0;
+}
+
 .atlas-world {
     position: absolute;
     left: 0;
@@ -233,13 +239,17 @@
 // While it is dragged the map is a layer of its own: the browser moves the picture it has and paints none of the cards again
 // (it painted all of them at every step). Only then: a layer kept at rest would hold its picture in memory, and would be
 // stretched, not drawn sharp, by a zoom.
-.atlas-world--panning {
+.atlas-pan--panning {
     will-change: transform;
+    // Too faint to change a pixel, and needed: with something of its own to paint, this element and the scaled map in it are
+    // one picture, drawn at the size it is shown. Without, a map smaller than life is shrunk from a larger one, and blurred.
+    background: rgb(0 0 0 / 0.002);
 }
 
 // Agents came or went: the cards, the lines and the map move to their new places. Never while a hand is on
 // the map: a drag must be under the pointer, not on its way there. In a view the person has set, the map and its cards take
 // the same time and curve, so the card that stays where it is does not stir on the way.
+.atlas-pan--calm,
 .atlas-world--calm {
     transition: transform var(--duration-slow) var(--ease-out);
 

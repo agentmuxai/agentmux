@@ -43,7 +43,7 @@ import { readAtlasLayout, type AtlasLayoutMode } from "./atlas-layout-mode";
 import { useAtlasLasso } from "./atlas-lasso";
 import { NOT_BACKGROUND, useAtlasPanZoom, type AtlasPanZoom } from "./atlas-pan-zoom";
 import { selectionKeyOf } from "./atlas-select";
-import { clampZoom, type Viewport } from "./atlas-viewport";
+import { clampZoom, onWholePixels, type Viewport } from "./atlas-viewport";
 import { nodeHeights, nodeTasksOf, showTaskLines, TASK_LINES_MIN_K } from "./atlas-node-tasks";
 import { NodeTasksList, TaskCount } from "./atlas-node-tasks-view";
 import type { AtlasWork, NodeTasks } from "./atlas-work";
@@ -330,14 +330,18 @@ function AtlasEdgeLines(props: { data: AtlasData; layout: AtlasLayout }): JSX.El
     );
 }
 
-const worldTransform = (v: Viewport): string => `translate(${v.x}px, ${v.y}px) scale(${clampZoom(v.k)})`;
+/** On whole pixels of the screen, at rest as in a drag: between two the letters are blurred while the map is a layer. */
+const panTransform = (v: Viewport, per: number): string => {
+    const { x, y } = onWholePixels(v, per);
+    return `translate(${x}px, ${y}px)`;
+};
 
 /** The map itself: the lines and a node per running agent, in map pixels. */
 function AtlasMap(props: {
     data: AtlasData;
     layout: AtlasLayout;
     /** Where the map is. While it is dragged it has a graphics layer of its own, so a step moves its picture and paints nothing. */
-    zoom: Pick<AtlasPanZoom, "view" | "scale" | "panning">;
+    zoom: Pick<AtlasPanZoom, "view" | "scale" | "pixels" | "panning">;
     hosts: ReadonlyMap<string, HostStyle>;
     /** Rings are drawn (more than one host). */
     ring: boolean;
@@ -359,64 +363,75 @@ function AtlasMap(props: {
     // The lines of reports-to, for a task's number to keep clear of.
     const reportLines = createMemo(() => reportLinePaths(props.data, props.layout));
     return (
+        // Where the map is, by itself: a drag writes this one style and works out nothing else, and the layer it is meanwhile
+        // has no scale of its own, which would have the browser draw a small map from a larger picture (atlas.scss).
         <div
-            class="atlas-world"
-            classList={{ "atlas-world--calm": props.calm, "atlas-world--panning": props.zoom.panning() }}
-            // By itself, so a drag writes this one style and works out nothing else.
-            ref={(el) => createRenderEffect(() => (el.style.transform = worldTransform(props.zoom.view())))}
+            class="atlas-pan"
+            classList={{ "atlas-pan--calm": props.calm, "atlas-pan--panning": props.zoom.panning() }}
+            ref={(el) => createRenderEffect(() => (el.style.transform = panTransform(props.zoom.view(), props.zoom.pixels())))}
             style={{
-                "--atlas-name-size": `${compactNameSize(props.zoom.scale())}px`,
-                width: `${props.layout.width}px`,
-                height: `${props.layout.height}px`,
-                // A container's frame closes in with the gaps it stands in (atlas.scss `.atlas-node--container`).
-                "--atlas-frame-out": `${props.layout.gaps.frame}px`,
-                // So does a host's ring, so two neighbours' rings never meet (atlas-host-mark.tsx `ringVars`).
-                ...ringVars(props.layout.gaps),
+                width: `${props.layout.width * clampZoom(props.zoom.scale())}px`,
+                height: `${props.layout.height * clampZoom(props.zoom.scale())}px`,
             }}
         >
-            <AtlasEdgeLines data={props.data} layout={props.layout} />
-            <AtlasFlowLayer
-                flows={props.data.flows()}
-                resolve={flowEnd()}
-                nodes={props.layout.nodes}
-                framed={framed()}
-                avoid={keepOut()}
-                frameOut={props.layout.gaps.frame}
-                edges={reportLines()}
-                width={props.layout.width}
-                height={props.layout.height}
-            />
-            <ByKey each={shownAgents()}>
-                {(agent, key) => (
-                    <Show when={props.layout.nodes.get(key)}>
-                        {(p) => (
-                            <Node
-                                agent={agent()}
-                                x={p().x}
-                                y={p().y}
-                                h={p().h ?? NODE_H}
-                                tasks={props.tasks.get(key)}
-                                lines={props.lines}
-                                compact={props.compact}
-                                host={props.hosts.get(agent().machine)}
-                                ring={props.ring}
-                                scale={props.zoom.scale()}
-                                selected={props.selected === key}
-                                picked={props.picked(agent())}
-                                onSelect={props.onSelect}
-                            />
-                        )}
-                    </Show>
-                )}
-            </ByKey>
-            <ExtraNodes
-                graph={props.data.graph()}
-                nodes={props.layout.nodes}
-                hosts={props.hosts}
-                ring={props.ring}
-                selected={props.selected}
-                onSelect={props.onSelect}
-            />
+            <div
+                class="atlas-world"
+                classList={{ "atlas-world--calm": props.calm }}
+                style={{
+                    "--atlas-name-size": `${compactNameSize(props.zoom.scale())}px`,
+                    width: `${props.layout.width}px`,
+                    height: `${props.layout.height}px`,
+                    transform: `scale(${clampZoom(props.zoom.scale())})`,
+                    // A container's frame closes in with the gaps it stands in (atlas.scss `.atlas-node--container`).
+                    "--atlas-frame-out": `${props.layout.gaps.frame}px`,
+                    // So does a host's ring, so two neighbours' rings never meet (atlas-host-mark.tsx `ringVars`).
+                    ...ringVars(props.layout.gaps),
+                }}
+            >
+                <AtlasEdgeLines data={props.data} layout={props.layout} />
+                <AtlasFlowLayer
+                    flows={props.data.flows()}
+                    resolve={flowEnd()}
+                    nodes={props.layout.nodes}
+                    framed={framed()}
+                    avoid={keepOut()}
+                    frameOut={props.layout.gaps.frame}
+                    edges={reportLines()}
+                    width={props.layout.width}
+                    height={props.layout.height}
+                />
+                <ByKey each={shownAgents()}>
+                    {(agent, key) => (
+                        <Show when={props.layout.nodes.get(key)}>
+                            {(p) => (
+                                <Node
+                                    agent={agent()}
+                                    x={p().x}
+                                    y={p().y}
+                                    h={p().h ?? NODE_H}
+                                    tasks={props.tasks.get(key)}
+                                    lines={props.lines}
+                                    compact={props.compact}
+                                    host={props.hosts.get(agent().machine)}
+                                    ring={props.ring}
+                                    scale={props.zoom.scale()}
+                                    selected={props.selected === key}
+                                    picked={props.picked(agent())}
+                                    onSelect={props.onSelect}
+                                />
+                            )}
+                        </Show>
+                    )}
+                </ByKey>
+                <ExtraNodes
+                    graph={props.data.graph()}
+                    nodes={props.layout.nodes}
+                    hosts={props.hosts}
+                    ring={props.ring}
+                    selected={props.selected}
+                    onSelect={props.onSelect}
+                />
+            </div>
         </div>
     );
 }

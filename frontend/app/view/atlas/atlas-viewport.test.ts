@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FIT_MARGIN, FIT_MAX_K } from "./atlas-layout";
 import {
     fitView,
@@ -11,6 +11,8 @@ import {
     MIN_ZOOM,
     nearestPlaced,
     gapSpread,
+    onWholePixels,
+    screenPixels,
     wheelFactor,
     zoomAt,
     zoomCentered,
@@ -157,5 +159,22 @@ describe("nearestPlaced and keepInPlace", () => {
         expect(kept.y + now.y * kept.k).toBeCloseTo(view.y + was.y * view.k);
         expect(kept.x + now.x * kept.k).toBeCloseTo(view.x + was.x * view.k);
         expect(kept.k).toBe(2);
+    });
+});
+
+describe("onWholePixels", () => {
+    it("moves the map to the nearest whole pixel of the screen, and leaves its scale", () => {
+        expect(onWholePixels({ x: 37.3, y: -22.7, k: 0.734 }, 1)).toEqual({ x: 37, y: -23, k: 0.734 });
+        expect(onWholePixels({ x: 37.3, y: 22.7, k: 1 }, 2)).toEqual({ x: 37.5, y: 22.5, k: 1 });
+        const at = onWholePixels({ x: 37.3, y: 22.7, k: 1 }, 1.25 * 1.5);
+        expect(at.x * 1.875).toBeCloseTo(70);
+        expect(at.y * 1.875).toBeCloseTo(43);
+    });
+
+    it("counts the screen's scale and the pane's zoom, and does without a browser that cannot say the zoom", () => {
+        vi.stubGlobal("devicePixelRatio", 2);
+        expect(screenPixels({ currentCSSZoom: 1.25 } as unknown as Element)).toBe(2.5);
+        expect(screenPixels({} as Element)).toBe(2);
+        vi.unstubAllGlobals();
     });
 });

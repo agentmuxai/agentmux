@@ -69,7 +69,7 @@ function open() {
     const ctx = { meta: () => ({}), setMeta: async () => {} } as unknown as PaneTabHostContext;
     const { container, getByTestId, getByRole } = render(() => <AtlasView data={data} ctx={ctx} />);
     const viewport = getByTestId("atlas-viewport");
-    const world = container.querySelector<HTMLElement>(".atlas-world")!;
+    const world = container.querySelector<HTMLElement>(".atlas-pan")!;
     const at = (x: number, y: number) => ({ button: 0, buttons: 1, pointerId: 1, clientX: x, clientY: y });
     return {
         world,
@@ -81,7 +81,7 @@ function open() {
         leave: () => setLive((all) => all.slice(1)),
         zoomIn: () => fireEvent.click(getByRole("button", { name: "Zoom in" })),
         places: () => [...container.querySelectorAll<HTMLElement>(".atlas-node")].map((n) => `${n.style.left} ${n.style.top}`),
-        gliding: () => world.classList.contains("atlas-world--calm"),
+        gliding: () => world.classList.contains("atlas-pan--calm") && !!container.querySelector(".atlas-world--calm"),
     };
 }
 
@@ -137,9 +137,29 @@ describe("a drag of the map", () => {
         expect(shift(map.world)).toEqual([x + 60, y + 40]);
     });
 
+    it("keeps the map on whole pixels of the screen, before, while and after it is dragged", () => {
+        vi.stubGlobal("devicePixelRatio", 1.25);
+        const map = open();
+        map.zoomIn();
+        const whole = () => {
+            for (const v of shift(map.world)) expect(Math.abs(v * 1.25 - Math.round(v * 1.25))).toBeLessThan(1e-6);
+        };
+        whole();
+        const [x] = shift(map.world);
+        map.press();
+        for (const to of [101, 103, 118]) {
+            map.move(to, 107);
+            frame();
+            whole();
+        }
+        map.release(118, 107);
+        whole();
+        expect(Math.abs(shift(map.world)[0] - x - 18)).toBeLessThanOrEqual(0.8);
+    });
+
     it("gives the map a layer of its own from the first step to the release, and not for a click", () => {
         const map = open();
-        const layered = () => map.world.classList.contains("atlas-world--panning");
+        const layered = () => map.world.classList.contains("atlas-pan--panning");
         map.press();
         expect(layered()).toBe(false);
         map.release(100, 100);
@@ -151,7 +171,10 @@ describe("a drag of the map", () => {
         map.release(120, 120);
         expect(layered()).toBe(false);
         const scss = readFileSync(join(__dirname, "atlas.scss"), "utf8");
-        expect(/\.atlas-world--panning \{\s*will-change: transform;/.test(scss)).toBe(true);
+        expect(/\.atlas-pan--panning \{\s*will-change: transform;/.test(scss)).toBe(true);
+        // The layer itself is never scaled, and paints something of its own (atlas.scss says why).
+        expect(map.world.style.transform).not.toContain("scale");
+        expect(/\.atlas-pan--panning \{[^}]*background: rgb\(0 0 0 \/ 0\.002\);/.test(scss)).toBe(true);
     });
 });
 
