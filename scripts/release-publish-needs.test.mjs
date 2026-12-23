@@ -245,3 +245,14 @@ describe("headless-upgrade-check.yml: the pull-request rehearsal never runs unde
         expect(block).not.toContain("secrets.");
     });
 });
+
+describe("the landing demo builds leave the Rust crate list out", () => {
+    const ci = readFileSync(join(ROOT, ".github/workflows/ci-pr.yml"), "utf8").replace(/\r\n/g, "\n");
+    // The step that builds the bundle, up to the command it runs.
+    const env = (yaml, command) => yaml.slice(yaml.lastIndexOf("- name:", yaml.indexOf(command)), yaml.indexOf(command));
+
+    it("in the release job and in the pull-request job, neither of which has the toolchain or the crates", () => {
+        expect(env(jobBlock("build-demo"), "run: node scripts/package-demo.mjs")).toContain('AGENTMUX_NOTICES_SKIP_RUST: "1"');
+        expect(env(ci, "run: node scripts/build-demo.mjs")).toContain('AGENTMUX_NOTICES_SKIP_RUST: "1"');
+    });
+});

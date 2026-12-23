@@ -741,9 +741,12 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      # The demo bundle is frontend only: without this the licence plugin runs `cargo metadata`, which on this runner
+      # would fetch the toolchain and every crate while publish waits for the job.
       - name: Build and package landing demo
         env:
           VERSION: ${{ needs.gate.outputs.version }}
+          AGENTMUX_NOTICES_SKIP_RUST: "1"
         run: node scripts/package-demo.mjs --version "$VERSION" --out "dist/agentmux-demo-${VERSION}.tar.gz"
       - uses: actions/upload-artifact@v4
         id: upload_landing_demo
