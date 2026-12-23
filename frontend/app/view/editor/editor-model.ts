@@ -278,7 +278,7 @@ export class EditorViewModel {
     readonly diskConflicts = new DiskConflicts({
         on: (id) => this.on(id),
         current: (id) => snapshot(this.blockId)?.tabs.find((t) => t.id === id),
-        reload: async (t) => void ((await this._loadFileIntoTab(t.id, t.filePath)) && dispatch(this.blockId, { type: "ClearDirty", tabId: t.id, source: "system" })),
+        reload: async (t) => void ((await this._loadFileIntoTab(t.id, t.filePath, { replaceUnsaved: true })) && dispatch(this.blockId, { type: "ClearDirty", tabId: t.id, source: "system" })),
         // saveFile writes the tab in front: only when it is still this one.
         overwrite: async (t) => void (this.activeTabAtom()?.id === t.id && (await this.saveFile({ overwrite: true }))),
     });
@@ -758,15 +758,24 @@ export class EditorViewModel {
      *  `writeeditorfile` save also tripping the fs watcher, and avoids
      *  redundant re-renders on a metadata-only touch.
      *
+     *  A tab holding unsaved text is left alone, whatever the file now says:
+     *  only `replaceUnsaved` (the user's Reload) reads over it. It can gain
+     *  that text while the read is on its way (a reload of the page puts it back).
+     *
      *  Returns the new contentHash on success, or null if the load failed,
      *  was refused (binary/oversized), or the tab's path moved out from
      *  under us mid-fetch. */
     private async _loadFileIntoTab(
         tabId: string,
         filePath: string,
-        opts?: { skipIfHashMatches?: string },
+        opts?: { skipIfHashMatches?: string; replaceUnsaved?: boolean },
     ): Promise<string | null> {
         const canonical = canonicalizePath(filePath);
+        /** When the tab holds unsaved text this load must leave: the hash of what that text was started from. */
+        const unsaved = () => {
+            const tab = opts?.replaceUnsaved ? undefined : snapshot(this.blockId)?.tabs.find((t) => t.id === tabId);
+            return tab?.dirty && tab.contentLoaded ? tab.contentHash : undefined;
+        };
         try {
             // Probe before reading (§4.2): one stat and 8 KB on srv decide the
             // viewer, so a binary file is never downloaded into CodeMirror.
@@ -778,6 +787,8 @@ export class EditorViewModel {
                 const probe = await RpcApi.FileProbeCommand(TabRpcClient, { path: filePath });
                 const tabNow = snapshot(this.blockId)?.tabs.find((t) => t.id === tabId);
                 if (!tabNow || tabNow.filePath !== canonical) return null;
+                const kept = unsaved();
+                if (kept !== undefined) return kept;
                 // The viewer is chosen from the probe `reprobe` kept, which still knows a file found too wide for the
                 // Text viewer: the raw probe would send a changed wide-first-line file back to Text, read it whole,
                 // and have it refused again, on every change of a growing log.
@@ -806,6 +817,8 @@ export class EditorViewModel {
             if (!tabNow || tabNow.filePath !== canonical) {
                 return null;
             }
+            const kept = unsaved();
+            if (kept !== undefined) return kept;
 
             const refused = refuseContent(this._refusalHost(), tabId, canonical, content, allowBinaryText, opts);
             if (refused !== undefined) return refused;
@@ -827,6 +840,7 @@ export class EditorViewModel {
             });
             return hash;
         } catch (e: unknown) {
+            if (unsaved() !== undefined) return null;
             const message = e instanceof Error ? e.message : String(e);
             dispatch(this.blockId, {
                 type: "TabContentLoadFailed",

@@ -174,6 +174,36 @@ describe("a reload with unsaved Editor text", () => {
     });
 });
 
+describe("a reload just after a file was opened", () => {
+    /** The pane's record has the file it was opened on and not its tabs yet. */
+    async function reloadedWithOnlyTheFile(meanwhile = () => {}): Promise<EditorViewModel> {
+        await typed(A, "one, edited\n");
+        pageGoes();
+        meanwhile();
+        setMeta({ file: A });
+        h.reads = [];
+        return pane();
+    }
+    const settled = async () => {
+        await vi.waitFor(() => expect(h.reads).toContain(A));
+        await new Promise((r) => setTimeout(r, 50));
+    };
+
+    it("does not read the file over the text that came back", async () => {
+        const back = await reloadedWithOnlyTheFile();
+        await settled();
+        expect(back.contentAtom()).toBe("one, edited\n");
+        expect(tabs()).toMatchObject([{ filePath: A, dirty: true }]);
+    });
+
+    it("shows no load error over it when the file is gone", async () => {
+        const back = await reloadedWithOnlyTheFile(() => h.files.delete(A));
+        await settled();
+        expect(back.contentAtom()).toBe("one, edited\n");
+        expect(back.errorAtom()).toBeNull();
+    });
+});
+
 describe("the kept text goes", () => {
     const kept = async () => {
         const model = await typed(A, "a secret\n");
