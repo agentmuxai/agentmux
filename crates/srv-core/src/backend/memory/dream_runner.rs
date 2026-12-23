@@ -137,6 +137,9 @@ pub struct Checker<G> {
     /// What the checker's call costs, when its route is priced: the call is held back when the proposer's cost and the most the
     /// check could cost would pass the pass's cap. `None`: no price known.
     pub price: Option<CheckerPrice>,
+    /// Whether the proposer's call has a price. A priced proposer is paid before the check is reserved, so a check that
+    /// could never fit the cap holds the pass before anything is called.
+    pub proposer_priced: bool,
     /// Makes the checker's call: the prompt in, the answer out.
     pub call: G,
 }
@@ -263,6 +266,11 @@ where
             finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
             return Ok(End::Held(why));
         }
+        if c.proposer_priced && c.price.is_some_and(|p| check_can_never_fit(p, pass.caps.max_pass_micro_usd)) {
+            let why = super::dream_schedule::hold::CHECKER_TOO_DEAR.to_string();
+            finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
+            return Ok(End::Held(why));
+        }
     }
     let answer = match call(built.prompt.clone()).await {
         Ok(a) => a,
@@ -321,6 +329,12 @@ where
             }
         },
     }
+}
+
+/// Whether the most the checker's answer alone could cost reaches the cap: no proposal could then be checked.
+fn check_can_never_fit(price: CheckerPrice, cap_micro_usd: u64) -> bool {
+    let answer = super::dream_budget::call_usd(0, price.max_output_tokens, price.input_per_million, price.output_per_million);
+    super::dream_budget::pass_cap_reached(Some(answer), cap_micro_usd)
 }
 
 /// Whether the proposer's cost and the most the checker could cost on this proposal would reach the pass's cap. A proposer

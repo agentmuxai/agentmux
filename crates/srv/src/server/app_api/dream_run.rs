@@ -533,6 +533,7 @@ where
     let proposer_runner = super::dream_run_record::proposer(&extra, via, &model);
     let walked = super::dream_walk::context(state, settings, dream, &extra, !sessions.is_empty(), now_ms).map(|c| std::sync::Arc::new(c.with_own_account(own)));
     let second = second.filter(|_| walked.is_none());
+    let proposer_priced = via == Via::Bedrock && bedrock_price(&model).is_some();
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let parts = checker_parts(settings, dream, &extra, state, (second, walked.as_deref()));
     let has_checker = parts.is_some();
@@ -544,6 +545,7 @@ where
         autonomous: p.autonomous,
         proposer_trusted: p.proposer_trusted,
         price: p.price,
+        proposer_priced,
         call: move |prompt: String| check_call(state, walked_check, p.ask, prompt),
     });
     let (store, dream_id) = (state.id_store.clone(), dream.id.clone());
