@@ -270,7 +270,9 @@ mod tests {
             let hash = svc.get("acme.report").unwrap().0.hash;
             svc.approve("acme.report", &hash, "").unwrap();
 
-            let asked = MakeDroneReq { fill_on_canvas: on_canvas.then_some(true), ..req(json!({ "repo": "acme/site" })) };
+            // A folder watch that is on needs an absolute folder, as this system writes one.
+            let folder = tmp.path().join("acme").join("site").to_string_lossy().into_owned();
+            let asked = MakeDroneReq { fill_on_canvas: on_canvas.then_some(true), ..req(json!({ "repo": folder })) };
             let made = make_drone(&state, &svc, &asked, by_person).unwrap();
             let Some((kind, enabled)) = stored else {
                 assert!(made.drone.triggers().is_empty(), "{trigger}");
@@ -282,10 +284,24 @@ mod tests {
             assert_eq!(t.policy.caps.as_ref().and_then(|c| c.run_usd), Some(1.0), "{trigger}");
             match kind {
                 "cron" => assert_eq!(t.cron, "0 8 * * 1-5"),
-                "event" => assert_eq!(t.filter["path"], "acme/site"),
+                "event" => assert_eq!(t.filter["path"], folder.as_str()),
                 _ => {}
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_watched_folder_that_is_not_absolute_makes_no_drone() {
+        let state = crate::server::tests::test_state();
+        let tmp = tempfile::tempdir().unwrap();
+        let watch = json!({ "kind": "event", "source": "file_watch", "filter": { "path": "{{param.repo}}" } });
+        let svc = service_with(tmp.path(), watch, None);
+        let hash = svc.get("acme.report").unwrap().0.hash;
+        svc.approve("acme.report", &hash, "").unwrap();
+        let before = state.id_store.drone_list().unwrap().len();
+        let err = make(&state, &svc, &req(json!({ "repo": "acme/site" }))).unwrap_err();
+        assert!(err.contains("absolute folder"), "{err}");
+        assert_eq!(state.id_store.drone_list().unwrap().len(), before);
     }
 
     #[tokio::test]
