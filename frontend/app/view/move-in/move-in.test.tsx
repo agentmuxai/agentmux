@@ -205,6 +205,19 @@ describe("MoveInView dry run", () => {
         expect(container.textContent).toContain("/w/extra");
     });
 
+    it("keeps every store ticked when the last run was given no store list", async () => {
+        status = { ok: true, inventory: { ...INVENTORY, consent: { model: false, tools: [], extraFolders: ["/w/extra"], exclusions: [] } } };
+        const { getByRole, getByTestId, container } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run again" }));
+        await settle();
+        expect((getByTestId("move-in-store-claude_code") as HTMLInputElement).checked).toBe(true);
+        expect((getByTestId("move-in-store-aider") as HTMLInputElement).checked).toBe(true);
+        expect((getByTestId("move-in-run-dry-run") as HTMLButtonElement).disabled).toBe(false);
+        expect(container.textContent).toContain("/w/extra");
+    });
+
     it("applies the level the pane's zoom gives it", () => {
         const scss = fs.readFileSync(path.resolve(__dirname, "move-in.scss"), "utf8");
         expect(scss).toContain("zoom: var(--pane-zoom, 1);");

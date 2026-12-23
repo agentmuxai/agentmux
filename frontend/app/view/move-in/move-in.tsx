@@ -752,7 +752,7 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         const last = s.inventory()?.consent;
         if (last) {
             const choices = choicesFromConsent(last, s.stores());
-            s.setChosen(choices.chosen);
+            if (choices.chosen) s.setChosen(choices.chosen);
             s.setFolders(choices.folders);
             s.setModel(choices.model);
         }
