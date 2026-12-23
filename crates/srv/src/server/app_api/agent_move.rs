@@ -198,10 +198,21 @@ fn write_journal(uid: &str, j: &Journal) -> Result<(), String> {
 }
 
 pub(crate) async fn handle_agent_move(State(state): State<AppState>, caller: Option<Extension<Caller>>, Json(req): Json<MoveRequest>) -> Response {
-    match run(&state, caller.map(|Extension(c)| c).as_ref(), req).await {
+    let caller = caller.map(|Extension(c)| c);
+    match to_completion(async move { run(&state, caller.as_ref(), req).await }).await {
         Ok(body) => Json(body).into_response(),
         Err(r) => (r.status, Json(json!({ "error": r.message }))).into_response(),
     }
+}
+
+/// `work` as a task of its own, only waited for here. A move outlasts the callers that ask for it (the Agents tool gives
+/// up after 400 s), and a request dropped with its connection would drop the move halfway: the agent stopped and handed
+/// over, arriving nowhere.
+async fn to_completion<F>(work: F) -> Result<Value, Refusal>
+where
+    F: std::future::Future<Output = Result<Value, Refusal>> + Send + 'static,
+{
+    tokio::spawn(work).await.unwrap_or_else(|e| Err(internal(format!("the move's task failed: {e}"))))
 }
 
 fn audit(state: &AppState, actor: &Actor, target: &str, ok: bool, error: Option<&str>, note: &str) {

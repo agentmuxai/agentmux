@@ -480,3 +480,15 @@ fn every_export_warning_reaches_the_person_who_decides_and_the_answer() {
     let contents = contents_of(&json!({ "warnings": many }));
     assert_eq!(contents.last().map(String::as_str), Some("note: and 5 more things were cut or left out"));
 }
+
+#[tokio::test]
+async fn a_move_goes_on_when_its_caller_stops_waiting() {
+    let (done, finished) = tokio::sync::oneshot::channel();
+    let work = async move {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let _ = done.send(());
+        Ok(json!({}))
+    };
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(5), to_completion(work)).await.is_err());
+    tokio::time::timeout(std::time::Duration::from_secs(5), finished).await.expect("still running").expect("it finished");
+}
