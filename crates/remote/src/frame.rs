@@ -60,6 +60,10 @@ pub enum Frame {
     },
     /// Something went wrong, in words for the pane.
     Error(String),
+    /// Another client attached to this session, which goes on with that one: sent before this connection is
+    /// closed, so its pane doesn't take the session back. (An AgentMux that doesn't know the frame drops the
+    /// connection, as it does on the close.)
+    TakenOver,
 }
 
 mod kind {
@@ -74,6 +78,7 @@ mod kind {
     pub const PONG: u8 = 13;
     pub const HELLO: u8 = 14;
     pub const ERROR: u8 = 15;
+    pub const TAKEN_OVER: u8 = 16;
 }
 
 impl Frame {
@@ -112,6 +117,7 @@ impl Frame {
                 (kind::HELLO, p)
             }
             Frame::Error(msg) => (kind::ERROR, msg.as_bytes().to_vec()),
+            Frame::TakenOver => (kind::TAKEN_OVER, Vec::new()),
         };
         let mut out = Vec::with_capacity(5 + payload.len());
         out.push(k);
@@ -169,6 +175,7 @@ impl Frame {
                 }
             }
             kind::ERROR => Frame::Error(String::from_utf8_lossy(p).into_owned()),
+            kind::TAKEN_OVER => Frame::TakenOver,
             other => return Err(format!("unknown frame kind {other}")),
         })
     }
@@ -241,6 +248,7 @@ mod tests {
                 end: 42,
             },
             Frame::Error("no such session".into()),
+            Frame::TakenOver,
         ]
     }
 

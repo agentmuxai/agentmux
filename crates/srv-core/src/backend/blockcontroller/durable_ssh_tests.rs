@@ -978,3 +978,50 @@ async fn a_kept_pane_detaches_and_a_closed_one_ends_its_session() {
     assert_eq!(leaves_with(true), Leave::Detach);
     assert_eq!(leaves_with(false), Leave::End);
 }
+
+/// The host hands the session to another client a moment after each attach.
+const FAKE_SSH_TAKEN: &str = r#"
+import os, struct, sys, time
+with open(os.environ['FAKE_SSH_LOG_TAKEN'], 'ab') as log:
+    log.write((sys.argv[-1].split()[1] + '\n').encode())
+if ' attach ' not in sys.argv[-1]:
+    sys.exit(0)
+out = sys.stdout.buffer
+def frame(kind, payload):
+    out.write(struct.pack('>BI', kind, len(payload)) + payload)
+    out.flush()
+frame(14, struct.pack('>Q', 0) + bytes([1]) + b'amx-taken')
+time.sleep(0.2)
+frame(16, b'')
+"#;
+
+/// Two computers with the same session open took it from each other every second: the one that lost it waits for the
+/// person, keeps the session's id, and doesn't end the session when it closes.
+#[tokio::test]
+async fn a_session_taken_over_elsewhere_is_not_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(ssh_path) = fake_ssh(dir.path(), "fake_ssh_taken", FAKE_SSH_TAKEN) else {
+        eprintln!("skipped: no python to stand in for ssh");
+        return;
+    };
+    let log = dir.path().join("log");
+    std::env::set_var("FAKE_SSH_LOG_TAKEN", &log);
+    let state = crate::test_support::core_parts();
+    let block = "durable-taken-block";
+    let run = test_run(&state, block, "takenhost", "amx-taken", ssh_path);
+    let (_input_tx, input_rx) = mpsc::unbounded_channel();
+    let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+    let (stopped_tx, stopped_rx) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(run.run(input_rx, leave_rx, Box::new(move |done| {
+        let _ = stopped_tx.send(done);
+    })));
+    let stopped = tokio::time::timeout(Duration::from_secs(15), stopped_rx).await.expect("the pane is shown stopped").unwrap();
+    assert!(!stopped.session_over, "the session id is kept");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "attach\n", "it does not attach again by itself");
+    let term = state.filestore.read_file(block, "term").unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&term).contains("still runs on takenhost"));
+    leave_tx.send(Leave::End).unwrap();
+    assert_eq!(tokio::time::timeout(Duration::from_secs(15), task).await.expect("the run ends").unwrap(), None);
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "attach\n", "the other client's session is not ended");
+}

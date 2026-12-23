@@ -264,6 +264,25 @@ fn serve_measures_a_sessions_shell_through_the_daemon() {
 }
 
 /// Several attaches at once, with no daemon running: one daemon, one session.
+/// A second attach takes the session. The first is told, so it can stop instead of attaching again and throwing the second
+/// one out, over and over.
+#[test]
+fn a_client_whose_session_is_taken_over_is_told() {
+    let home = std::env::temp_dir().join(format!("amr-taken-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let _cleanup = Cleanup(home.clone());
+    let mut first = attach(&home, "t1", 0);
+    first.until(|f, _| matches!(f, Frame::Hello { .. }));
+    let mut second = attach(&home, "t1", 0);
+    second.until(|f, _| matches!(f, Frame::Hello { created: false, .. }));
+    first.until(|f, _| matches!(f, Frame::TakenOver));
+    assert!(first.child.wait().is_ok(), "its connection ends");
+    second.send(Frame::Input(b"echo mine-$((40+2))\n".to_vec()));
+    second.until(|_, t| contains(t, "mine-42"));
+    second.child.kill().unwrap();
+    let _ = second.child.wait();
+}
+
 #[test]
 fn concurrent_attaches_share_one_daemon_and_one_session() {
     let home = std::env::temp_dir().join(format!("amr-race-{}", std::process::id()));

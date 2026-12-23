@@ -50,6 +50,9 @@ const DETACHED_LIMIT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// A client that cannot take a frame for this long is dropped: a stalled link
 /// must not hold the session's lock (and so every reattach) behind it.
 const CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+/// The same for the last word to a client another one replaces. Short: its link is often the dead one the new client
+/// comes to replace, and the session waits.
+const TAKEN_OVER_WRITE: Duration = Duration::from_millis(200);
 
 /// A session whose shell exited with no client attached keeps its last output
 /// this long for a reattach to replay, then goes.
@@ -296,6 +299,13 @@ fn end_session(sessions: &Sessions, id: &str, only: Option<&Arc<Session>>) -> bo
     true
 }
 
+/// End the client another one has replaced, and say why, so it doesn't take the session straight back.
+fn replaced(mut old: UnixStream) {
+    let _ = old.set_write_timeout(Some(TAKEN_OVER_WRITE));
+    let _ = old.write_all(&Frame::TakenOver.encode());
+    let _ = old.shutdown(std::net::Shutdown::Both);
+}
+
 fn attach(
     stream: UnixStream,
     mut reader: BufReader<UnixStream>,
@@ -382,7 +392,7 @@ fn attach(
             return Ok(());
         }
         if let Some((_, old)) = inner.client.replace((generation, out)) {
-            let _ = old.shutdown(std::net::Shutdown::Both);
+            replaced(old);
         }
         inner.detached_since = None;
     }

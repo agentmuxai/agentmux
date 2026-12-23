@@ -692,6 +692,8 @@ enum Ended {
     Exited(i32),
     /// The pane left (detach or end) because it was stopped or closed.
     Left,
+    /// Another client attached to the session, on this computer or another.
+    TakenOver,
     /// The pane's own input ended the session (a signal).
     EndedHere,
     /// The link dropped or stalled: `ssh`'s exit code, and whether it reached
@@ -754,8 +756,8 @@ impl Run {
                     return over(code);
                 }
                 Ended::Left => return None,
-                // The pane itself ended the session (a signal): it is over,
-                // and the pane offers a restart.
+                Ended::TakenOver => return self.let_go(&mut leave_rx, stopped).await,
+                // The pane itself ended the session (a signal): it is over, and the pane offers a restart.
                 Ended::EndedHere => {
                     self.write_offset(0);
                     return over(-1);
@@ -813,7 +815,7 @@ impl Run {
                             .unwrap_or("")
                             .trim();
                         let line = format!("Could not log in to {} ({why}). Press to try again.", self.conn);
-                        return self.wait_for_user(&line, &mut leave_rx, stopped).await;
+                        return self.wait_for_user(&line, &mut leave_rx, stopped, true).await;
                     }
                     // The user disconnected this host (Remotes, or the pane's
                     // connection menu): logging back in on our own would undo
@@ -821,7 +823,7 @@ impl Run {
                     // stays on the host for the pane's restart to reattach to.
                     if crate::backend::remote::link::held(&self.conn) {
                         let line = crate::backend::remote::link::disconnected_note(&self.conn);
-                        return self.wait_for_user(&line, &mut leave_rx, stopped).await;
+                        return self.wait_for_user(&line, &mut leave_rx, stopped, true).await;
                     }
                     // A first terminal, durable only by default, on a host
                     // it never reached and the helper never ran on (a
@@ -960,16 +962,26 @@ impl Run {
         self.plain.store(true, Ordering::SeqCst);
         None
     }
+
+    /// Another client has the session: attaching again would throw it out, and it would come back, each second. The person
+    /// decides, and closing this pane doesn't end what is open there.
+    async fn let_go(&mut self, leave_rx: &mut watch::Receiver<Leave>, stopped: Box<dyn FnOnce(Done) + Send>) -> Option<Done> {
+        let line = let_go_note(&self.conn);
+        self.wait_for_user(&line, leave_rx, stopped, false).await
+    }
+
     /// Say `line`, show the pane done without ending the session (a restart
     /// reattaches to it), and stay until the pane leaves: closing it still
     /// ends the session (one `end`, best effort, any prompt to the user), as
-    /// for any durable pane. A restart replaces this run: its leave sender
+    /// for any durable pane, unless the session isn't this pane's any more
+    /// (`ends`). A restart replaces this run: its leave sender
     /// goes, and this returns.
     async fn wait_for_user(
         &mut self,
         line: &str,
         leave_rx: &mut watch::Receiver<Leave>,
         stopped: Box<dyn FnOnce(Done) + Send>,
+        ends: bool,
     ) -> Option<Done> {
         self.note(line).await;
         stopped(Done {
@@ -985,7 +997,9 @@ impl Run {
                 Leave::Stay => {}
                 Leave::Detach => return None,
                 Leave::End => {
-                    self.end_remote().await;
+                    if ends {
+                        self.end_remote().await;
+                    }
                     return None;
                 }
             }
@@ -1059,8 +1073,7 @@ impl Run {
                     };
                     last_heard = tokio::time::Instant::now();
                     let Ok(frames) = decoder.push(&buf[..n]) else { break None };
-                    let mut exited: Option<i32> = None;
-                    let mut store_failed = false;
+                    let (mut over, mut store_failed) = (None::<Ended>, false);
                     for frame in frames {
                         match frame {
                             Frame::Hello { created, .. } => {
@@ -1108,16 +1121,17 @@ impl Run {
                                 expected = expected.max(to);
                                 self.write_offset(expected);
                             }
-                            Frame::Exited { code } => exited = Some(code),
+                            Frame::Exited { code } => over = Some(Ended::Exited(code)),
+                            Frame::TakenOver => over = Some(Ended::TakenOver),
                             Frame::Error(msg) => self.note(&format!("The session on {}: {msg}", self.conn)).await,
                             _ => {}
                         }
-                        if let Some(code) = exited {
+                        if let Some(over) = over.take() {
                             if attached {
                                 link::pane_ended(&self.conn, None);
                             }
                             let _ = child.kill().await;
-                            return Ended::Exited(code);
+                            return over;
                         }
                     }
                     if store_failed {
