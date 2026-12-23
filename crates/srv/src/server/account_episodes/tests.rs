@@ -1309,3 +1309,25 @@ async fn a_restart_after_a_move_starts_from_the_pane_as_stored() {
     assert!(err.contains("Aider"), "{err}");
     cleanup(&[&id]);
 }
+
+/// An older build sends a Codex account as its email form: it names the account here while one workspace holds that email,
+/// and is refused as ambiguous with two.
+#[tokio::test]
+async fn an_older_builds_codex_id_names_an_account_only_while_one_workspace_holds_the_email() {
+    let state = test_state();
+    let codex = |id: &str, workspace: &str| {
+        let dir = std::env::temp_dir().join(format!("am-episodes-tests-{}", std::process::id())).join(format!("{id}-ws"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("auth.json"), json!({ "tokens": { "account_id": workspace } }).to_string()).unwrap();
+        let mut a = account(id, "codex", "valid");
+        a.secret_ref = SecretRef::OAuthConfigDir { dir: dir.to_string_lossy().into_owned() };
+        a.context = json!({ "email": "me@example.com" });
+        a
+    };
+    let both = [codex("older-a", "ws-a"), codex("older-b", "ws-b")];
+    let sent = crate::identity::stable_account::email_form_id(&both[0]).unwrap();
+    let one = accounts::pick(&state, &both[..1], &sent, &[], "codex").expect("one workspace holds the email");
+    assert_eq!(one.id, "older-a");
+    let refused = accounts::pick(&state, &both, &sent, &[], "codex").expect_err("two workspaces hold it");
+    assert!(refused.to_string().contains("AMBIGUOUS_ACCOUNT"), "{refused}");
+}

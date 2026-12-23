@@ -79,3 +79,22 @@ fn an_account_with_no_provider_ids_and_no_email_has_no_stable_id() {
     a.context = json!({});
     assert_eq!(stable_account_id(&a), None);
 }
+
+#[test]
+fn two_codex_workspaces_of_one_email_are_two_accounts() {
+    let signed_in = |workspace: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("auth.json"), json!({ "tokens": { "account_id": workspace } }).to_string()).unwrap();
+        dir
+    };
+    let (one, two, again) = (signed_in("ws-one"), signed_in("ws-two"), signed_in("ws-one"));
+    let of = |dir: &tempfile::TempDir, email: &str| account("x", "codex", dir.path(), email);
+    let id = |dir: &tempfile::TempDir, email: &str| stable_account_id(&of(dir, email)).unwrap();
+    assert_ne!(id(&one, "me@example.com"), id(&two, "me@example.com"));
+    assert_eq!(id(&one, "me@example.com"), id(&again, "Me@Example.com"), "the same on every machine");
+    assert_ne!(id(&one, "me@example.com"), id(&one, "you@example.com"), "two members of one workspace");
+    let got = id(&one, "me@example.com");
+    assert!(is_stable_id(&got) && !got.starts_with("codex:e") && !got.contains("ws-one"), "{got}");
+    // What an older build sends for either of them: the email alone.
+    assert_eq!(email_form_id(&of(&one, "me@example.com")), email_form_id(&of(&two, "me@example.com")));
+}

@@ -18,7 +18,7 @@ use serde::Serialize;
 use crate::backend::account_usage::AccountUsage;
 use crate::backend::agent_state::AgentState;
 use crate::backend::storage::identities::IdentityAccount;
-use crate::identity::stable_account::stable_account_id;
+use crate::identity::stable_account::{email_form_id, stable_account_id};
 use crate::server::app_api::agent_spawn::{account_blocks, account_label_in};
 use crate::server::AppState;
 
@@ -221,6 +221,21 @@ pub(super) fn pick<'a>(
         .min_by_key(|a| serves_best(a, &blocked))
     {
         return Ok(a);
+    }
+    // A machine on a build before the workspace ids names a Codex account by its email alone: that names one of these only
+    // while one workspace holds the email.
+    let older: Vec<&IdentityAccount> = accounts
+        .iter()
+        .filter(|a| provider == "codex" && email_form_id(a).is_some_and(|s| s.eq_ignore_ascii_case(wanted)))
+        .collect();
+    if let Some(first) = older.first() {
+        return match older.iter().all(|a| same_account(a, first)) {
+            true => Ok(older.iter().copied().min_by_key(|a| serves_best(a, &blocked)).unwrap_or(first)),
+            false => Err(SwitchError::new(
+                SwitchRefusal::AccountNameShared,
+                format!("AMBIGUOUS_ACCOUNT: {wanted} names an email that {} codex sign-ins of several workspaces hold; name one: {}", older.len(), list(false)),
+            )),
+        };
     }
     // A bare email names the one account of it that has quota, even when several sign-ins share it.
     let same_email: Vec<&IdentityAccount> = accounts.iter().filter(|a| !email_of(a).is_empty() && email_of(a).eq_ignore_ascii_case(wanted)).collect();
