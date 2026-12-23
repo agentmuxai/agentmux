@@ -129,15 +129,15 @@ impl<'a> Allowed<'a> {
 fn refusal(barred: &[(Barred, String)]) -> String {
     if let Some((_, account)) = barred.iter().find(|(why, _)| *why == Barred::NotAllowedYet) {
         return format!(
-            "{NOT_JUDGED}this agent is not on Claude, and Claude ({}) would read the end of its conversation. Allow that in Settings > Swarm supervisor.",
+            "{NOT_JUDGED}this agent is not on Claude, and Claude ({}) would read the end of its conversation. Allow that in Settings > Supervisor.",
             sign_in_of(account)
         );
     }
     if barred.iter().any(|(why, _)| *why == Barred::OwnServer) {
-        return format!("{NOT_JUDGED}this agent is on a model server of its own, so only a local judge reads it. Name one in Settings > Swarm supervisor.");
+        return format!("{NOT_JUDGED}this agent is on a model server of its own, so only a local judge reads it. Name one in Settings > Supervisor.");
     }
     if barred.iter().any(|(why, _)| *why == Barred::LessTrusted) {
-        return format!("{NOT_JUDGED}the judge there is has a lower privacy level than this agent. Choose another in Settings > Swarm supervisor.");
+        return format!("{NOT_JUDGED}the judge there is has a lower privacy level than this agent. Choose another in Settings > Supervisor.");
     }
     NO_JUDGE.to_string()
 }
