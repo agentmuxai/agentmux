@@ -116,6 +116,10 @@ SCSS rule, not by a test.
 
 ## 2. Closing an agent pane's tab should return to My Agents
 
+> **Replaced (2026-12-23).** A tab's × closes that tab, and the pane when it was the last one, as any other pane
+> does. No My Agents tab is put in its place, and `close-agent-tab.ts` is gone. The rest of this section is the
+> original design.
+
 ### 2.1 Symptom
 
 In-pane tabs are the pills in the pane's own tab strip, one per block in
