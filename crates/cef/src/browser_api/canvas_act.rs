@@ -151,15 +151,29 @@ fn around(picture: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<Vec<u8>>, 
         .collect())
 }
 
+/// The samples an approved question carries, read only if they have the shape of `now`: as many squares, each as long as
+/// its square there, every number a whole one that fits a byte.
+fn samples(v: &Value, now: &[Vec<u8>]) -> Option<Vec<Vec<u8>>> {
+    let squares = v.as_array().filter(|s| s.len() == now.len())?;
+    squares
+        .iter()
+        .zip(now)
+        .map(|(square, like)| -> Option<Vec<u8>> {
+            let numbers = square.as_array().filter(|n| n.len() == like.len())?;
+            numbers.iter().map(|n| n.as_u64().and_then(|n| u8::try_from(n).ok())).collect()
+        })
+        .collect()
+}
+
 /// Does `now` clearly show something else than the samples in `approved`, the question the person answered? A question
 /// that carries none proves nothing, so it does.
 fn shows_something_else(approved: &Value, now: &[Vec<u8>]) -> bool {
-    let Ok(then) = serde_json::from_value::<Vec<Vec<u8>>>(approved["around"].clone()) else { return true };
+    let Some(then) = samples(&approved["around"], now) else { return true };
     let differs = |a: &[u8], b: &[u8]| {
         let moved = |(p, q): &(&[u8], &[u8])| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > CELL_DIFF);
-        a.len() != b.len() || a.chunks_exact(3).zip(b.chunks_exact(3)).filter(moved).count() >= CELLS_THAT_DIFFER
+        a.chunks_exact(3).zip(b.chunks_exact(3)).filter(moved).count() >= CELLS_THAT_DIFFER
     };
-    then.len() != now.len() || then.iter().zip(now).any(|(a, b)| differs(a, b))
+    then.iter().zip(now).any(|(a, b)| differs(a, b))
 }
 
 /// The picture of the canvas the person is shown, and the one it is compared with after their answer: the same capture.
@@ -466,6 +480,24 @@ mod tests {
         assert!(!shows_something_else(&approved, &sample([0, 120, 0], [255, 0, 0])), "what changes elsewhere does not matter");
         assert!(shows_something_else(&approved, &sample([180, 0, 0], [0, 0, 0])), "another button under the point");
         assert!(shows_something_else(&ask, &sample([0, 120, 0], [0, 0, 0])), "a question without samples proves nothing");
+    }
+
+    #[test]
+    fn samples_that_are_missing_or_of_another_shape_prove_nothing() {
+        let now = vec![vec![10u8, 20, 30], vec![40, 50, 60]];
+        let answered = |around: Value| shows_something_else(&json!({ "around": around }), &now);
+        assert!(!answered(json!([[10, 20, 30], [40, 50, 60]])), "the samples as they were");
+        assert!(shows_something_else(&json!({}), &now), "missing");
+        assert!(answered(Value::Null), "null");
+        assert!(answered(json!([[10, 20, 30]])), "a square too few");
+        assert!(answered(json!([[10, 20, 30], [40, 50, 60], [40, 50, 60]])), "a square too many");
+        assert!(answered(json!([[10, 20, 30], [40, 50]])), "a shorter square");
+        assert!(answered(json!([[10, 20, 30, 0], [40, 50, 60]])), "a longer square");
+        assert!(answered(json!([[10, 20, 30], [40, 50, 256]])), "256");
+        assert!(answered(json!([[10, 20, 30], [40, 50, -1]])), "a negative");
+        assert!(answered(json!([[10, 20, 30], [40, 50, 60.5]])), "not a whole number");
+        assert!(answered(json!([[10, 20, 30], [40, 50, "60"]])), "not a number");
+        assert!(answered(json!([[10, 20, 30], "405060"])), "a square that is not a list");
     }
 
     #[test]
