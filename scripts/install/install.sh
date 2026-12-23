@@ -508,6 +508,17 @@ install_linux_repo() {
     esac
 }
 
+# Run a new program once before it replaces what works: on an older system the loader refuses it ("GLIBC_2.34 not
+# found"). Any other answer counts as started; a release without the flag answers with a usage error.
+must_start() { # <program> <folder to remove when it cannot start>
+    rc=0
+    said="$("$1" --version < /dev/null 2>&1)" || rc=$?
+    case "$said" in *GLIBC_*"not found"* | *"error while loading shared libraries"*) rc=127 ;; esac
+    [ "$rc" -ge 126 ] || return 0
+    rm -rf "$2"
+    die "$(basename "$1") $VERSION cannot start on this system, so nothing was changed: $(printf '%s\n' "$said" | head -n 1)"
+}
+
 install_linux_portable() {
     have tar || die "tar is needed"
     resolve_version
@@ -517,16 +528,24 @@ install_linux_portable() {
     if [ "$DRY_RUN" = 1 ]; then
         printf '+ download %s and check it against the signed manifest\n' "$name"
         printf '+ tar -xJf %s -C %s\n' "$name" "$dest"
+        printf '+ check that the new program starts on this system, before the old copy goes\n'
         printf '+ ln -sf %s/AgentMux/agentmux.sh %s/.local/bin/agentmux\n' "$dest" "$HOME"
         printf '+ add AgentMux to the app launcher (~/.local/share/applications and icons)\n'
         return
     fi
     mktmp
     download_verified "$name" "$TMP/$name"
-    mkdir -p "$dest" "$HOME/.local/bin"
+    new="$dest/.unpack"
+    rm -rf "$new"
+    mkdir -p "$new" "$HOME/.local/bin"
+    tar -xJf "$TMP/$name" -C "$new" || { rm -rf "$new"; die "could not unpack $name (is xz installed?)"; }
+    [ -x "$new/AgentMux/agentmux.sh" ] || { rm -rf "$new"; die "the tarball has no AgentMux/agentmux.sh"; }
+    for program in "$new"/AgentMux/usr/bin/agentmux-srv-*; do
+        if [ -x "$program" ]; then must_start "$program" "$new"; fi
+    done
     rm -rf "$dest/AgentMux"
-    tar -xJf "$TMP/$name" -C "$dest" || die "could not unpack $name (is xz installed?)"
-    [ -x "$dest/AgentMux/agentmux.sh" ] || die "the tarball has no AgentMux/agentmux.sh"
+    mv "$new/AgentMux" "$dest/AgentMux"
+    rm -rf "$new"
     ln -sf "$dest/AgentMux/agentmux.sh" "$HOME/.local/bin/agentmux"
     register_linux_desktop_entry "$dest/AgentMux"
     say "to remove it later (it keeps your data unless you add --purge):  agentmux --uninstall"
@@ -637,6 +656,8 @@ install_server() {
         rm -rf "$dest.new"
         die "$sname.tar.gz is not an AgentMux Headless package (no bin/agentmux, bin/agentmux-srv or web/index.html)"
     fi
+    must_start "$dest.new/bin/agentmux" "$dest.new"
+    must_start "$dest.new/bin/agentmux-srv" "$dest.new"
     # The program of the version being replaced keeps running from its own folder until it is restarted.
     rm -rf "$dest"
     mv "$dest.new" "$dest"
