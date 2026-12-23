@@ -1217,6 +1217,13 @@ mod tests {
         assert!(keys_to_strip().iter().any(|k| k == "AGENTMUX_TEST_ONLY_LEAK"));
         std::env::remove_var("AGENTMUX_TEST_ONLY_LEAK");
     }
+
+    #[test]
+    fn a_cli_from_the_factory_continues_a_session_another_account_started() {
+        let cmd = make_cli_cmd("claude");
+        let set = cmd.as_std().get_envs().find(|(k, _)| *k == std::ffi::OsStr::new("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"));
+        assert_eq!(set.and_then(|(_, v)| v), Some(std::ffi::OsStr::new("1")));
+    }
 }
 
 #[cfg(test)]
