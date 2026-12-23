@@ -361,12 +361,6 @@ pub(super) fn holds_unsettled_value(store: &Store, row: &VaultRow) -> Result<boo
     Ok(versions.iter().any(|v| has_no_end(&v.state) && !v.sealed.is_empty()))
 }
 
-/// Whether `row` still has a value a conflict kept, which the person has not settled. It may be nowhere but here.
-pub(super) fn holds_kept_value(store: &Store, row: &VaultRow) -> Result<bool, String> {
-    let versions = store.vault_versions(&row.id, row.created_at).map_err(|e| e.to_string())?;
-    Ok(versions.iter().any(|v| v.state.starts_with(KEPT_PREFIX) && !v.sealed.is_empty()))
-}
-
 #[cfg(test)]
 #[path = "versions_tests.rs"]
 mod tests;

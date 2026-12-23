@@ -488,6 +488,30 @@ fn stopping_syncing_keeps_an_entry_that_holds_a_value_a_conflict_kept() {
 }
 
 #[test]
+fn stopping_syncing_keeps_an_entry_that_has_a_value_only_this_machine_holds() {
+    use crate::backend::vault::versions;
+    let states = [versions::PENDING.to_string(), versions::SENT.to_string(), versions::INTERRUPTED.to_string(), versions::OVERTAKEN.to_string(), versions::failed_at(3), versions::PREVIOUS.to_string()];
+    for state in states {
+        let (a, b) = (machine(1), machine(2));
+        let collection = shared_work_on_a(&a);
+        a.pass(NOW);
+        let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+        assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+        assert_eq!(b.pass(NOW + 1).taken, 1);
+        let (id, _) = held(&b, &on_b, "Invoice provider key").unwrap();
+        let row = b.store.vault_get(&id).unwrap().unwrap();
+        let beside = VaultVersionRow { seq: 0, entry_id: row.id.clone(), entry_created_at: row.created_at, sealed: row.sealed.clone(), replaced_at: NOW, replaced_by: "you".into(), how: "password change".into(), state: state.clone() };
+        b.store.vault_version_add(&beside).unwrap();
+
+        let stopped = stop(&b, &on_b, NOW + 5).unwrap();
+        // A plain earlier value goes with the copy.
+        let (deleted, kept) = if state == versions::PREVIOUS { (1, 0) } else { (0, 1) };
+        assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(deleted), kept), "{state}");
+        assert_eq!(b.store.vault_get(&id).unwrap().is_some(), kept == 1, "{state}");
+    }
+}
+
+#[test]
 fn a_value_kept_after_an_entry_was_judged_keeps_it_from_being_deleted() {
     let a = machine(1);
     a.add_vault(WORK, "Work");
