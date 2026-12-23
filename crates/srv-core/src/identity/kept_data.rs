@@ -206,7 +206,8 @@ fn remove_except(dir: &Path, at: &str, present: &[&str], failures: &mut Failures
         let is_real_dir = entry.file_type().is_ok_and(|t| t.is_dir());
         let on_the_way = present.iter().any(|p| p.strip_prefix(rel.as_str()).is_some_and(|rest| rest.starts_with('/')));
         if on_the_way && is_real_dir {
-            failures.note(&path, remove_except(&path, &rel, present, failures, removed_any));
+            let result = remove_except(&path, &rel, present, failures, removed_any);
+            failures.note(&path, result);
         } else {
             *removed_any = true;
             failures.note(&path, remove_any(&path, is_real_dir));
