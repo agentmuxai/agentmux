@@ -198,6 +198,15 @@ mod tests {
     }
 
     #[test]
+    fn the_log_names_the_account_beside_whose_sign_in_it_was() {
+        let label = || Some("a@example.invalid".to_string());
+        assert_eq!(account_for_log(label(), "loap-3"), "a@example.invalid (loap-3's sign-in)");
+        assert_eq!(account_for_log(label(), crate::backend::supervisor::runner::OWN_SIGN_IN), "a@example.invalid (its own sign-in)");
+        assert_eq!(account_for_log(None, "loap-3"), "loap-3");
+        assert_eq!(account_for_log(label(), ""), "", "no account judged");
+    }
+
+    #[test]
     fn a_turn_is_logged_with_what_started_it() {
         assert_eq!(LastTurn::new(3, Some(TriggerKind::Agent)).started_by, "agent");
         assert_eq!(LastTurn::new(3, None).started_by, "");

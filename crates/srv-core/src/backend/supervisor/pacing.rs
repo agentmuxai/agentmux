@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn the_same_ask_alerts_once_until_the_person_answers_or_it_is_done() {
+    fn the_same_ask_alerts_once_and_again_once_the_person_has_written_or_it_is_done() {
         let mut state = SupervisorState::default();
         let ask = |text: &str| Action::Pause(text.to_string());
         let needs = Some(Verdict::NeedsUser);

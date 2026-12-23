@@ -357,6 +357,25 @@ mod tests {
         block
     }
 
+    /// Spec D7a rule 3: the account is named, so a target says whose sign-in runs it, the pane's own or a donor's, and a
+    /// refusal says whose would read the conversation.
+    #[tokio::test]
+    async fn the_target_and_the_refusal_name_the_account_whose_sign_in_runs() {
+        let store = Store::open_in_memory().unwrap();
+        let mut own = pane(&store, "p-own", "kimo", "claude-kimo");
+        own.meta.insert("agent:run_account".into(), json!("acct-kimo"));
+        settings::set_judge_for_test(settings(JudgeChoice::Auto, "", "", ""));
+        assert_eq!(target_for(&store, &own).await.ok().expect("its own").account_id, "acct-kimo");
+        let mut donor = pane(&store, "p-donor", "loap-3", "claude-donor");
+        donor.meta.insert("agent:run_account".into(), json!("acct-loap"));
+        store.update(&mut donor).unwrap();
+        let mut codex = pane(&store, "p-codex", "deke", "codex");
+        codex.meta.insert("agentProvider".into(), json!("codex"));
+        assert_eq!(target_for(&store, &codex).await.err().expect("not yet").account_id, "acct-loap");
+        settings::set_judge_for_test(JudgeSettings { others: true, ..settings(JudgeChoice::Auto, "", "", "") });
+        assert_eq!(target_for(&store, &codex).await.ok().expect("allowed").account_id, "acct-loap");
+    }
+
     /// A call on the pane's own sign-in that failed is tried again on another Claude agent's, never on the pane's own.
     #[tokio::test]
     async fn a_failed_own_sign_in_is_retried_on_another_agents() {
@@ -415,7 +434,7 @@ mod tests {
         served.meta.insert("cmd:env".into(), json!({ "ANTHROPIC_BASE_URL": "http://192.0.2.68:11434" }));
         let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
         settings::set_judge_for_test(settings(JudgeChoice::Auto, "", "", ""));
-        let why = target_for(&store, &served).await.err().expect("no judge");
+        let why = target_for(&store, &served).await.err().expect("no judge").why;
         assert!(why.starts_with(NOT_JUDGED) && why.contains("model server of its own"), "{why}");
         let failed = cli_target(CliTarget::from_meta(&served.meta).unwrap(), "loap-3".to_string(), &served.meta);
         assert!(retry_target(&store, &served, &failed).await.is_none());
@@ -434,8 +453,9 @@ mod tests {
         codex.meta.insert("agentProvider".into(), json!("codex"));
         let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
         settings::set_judge_for_test(settings(JudgeChoice::Auto, "", "", ""));
-        let why = target_for(&store, &codex).await.err().expect("not yet");
+        let why = target_for(&store, &codex).await.err().expect("not yet").why;
         assert!(why.starts_with(NOT_JUDGED) && why.contains("loap-3's sign-in"), "{why}");
+        assert!(why.contains("Let Claude judge agents on other providers"), "it names the switch: {why}");
         settings::set_judge_for_test(JudgeSettings { others: true, ..settings(JudgeChoice::Auto, "", "", "") });
         assert_eq!(target_for(&store, &codex).await.ok().expect("allowed").account, "loap-3");
     }

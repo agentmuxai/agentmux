@@ -43,6 +43,14 @@ async fn turn_ends(sup: &Arc<Supervisor>, pane: &str) {
     sup.evaluate(pane, Some(TriggerKind::Agent), 2, true, false).await;
 }
 
+fn set_meta(store: &Store, pane: &str, entries: &[(&str, serde_json::Value)]) {
+    let mut block = store.get::<Block>(pane).unwrap().unwrap();
+    for (k, v) in entries {
+        block.meta.insert((*k).to_string(), v.clone());
+    }
+    store.update(&mut block).unwrap();
+}
+
 /// The person types to `agent` now. A draft is kept only for an agent the store knows.
 fn types_to(store: &Store, agent: &str) -> u64 {
     let at = agentmux_common::time::now_ms_u64();
@@ -105,19 +113,30 @@ async fn the_time_a_pane_says_is_one_it_can_keep_after_the_person_wrote() {
 async fn a_rule_that_keeps_the_judge_away_is_said_and_does_not_ask_for_the_person() {
     let (store, sup, pane) = answered("agent-look-own-server");
     settings::set_settings_for_test(SupervisorSettings { quiet_minutes: 0, cooldown_secs: 0, hourly: 0, ..SupervisorSettings::default() });
-    store
-        .with_tx(|tx| {
-            let mut block = tx.must_get::<Block>(&pane)?;
-            block.meta.insert("cmd:env".into(), json!({ "ANTHROPIC_BASE_URL": "http://127.0.0.1:9" }));
-            tx.update(&mut block)?;
-            Ok(())
-        })
-        .unwrap();
+    set_meta(&store, &pane, &[("cmd:env", json!({ "ANTHROPIC_BASE_URL": "http://127.0.0.1:9" }))]);
     turn_ends(&sup, &pane).await;
     let state = state(&store, &pane);
     assert_eq!(state.status, SupervisorStatus::Watching);
     assert!(state.reason.starts_with(runner::NOT_JUDGED), "{}", state.reason);
     assert_eq!(state.history.iter().map(|d| d.action).collect::<Vec<_>>(), vec![SupervisorAction::Waited]);
+}
+
+#[tokio::test]
+async fn a_pane_not_judged_for_want_of_the_switch_says_so_and_whose_account_would_read() {
+    let (store, sup, pane) = answered("agent-look-bedrock");
+    settings::set_settings_for_test(SupervisorSettings { quiet_minutes: 0, cooldown_secs: 0, hourly: 0, ..SupervisorSettings::default() });
+    set_meta(&store, &pane, &[("cmd", json!("claude")), ("cmd:env", json!({ "CLAUDE_CODE_USE_BEDROCK": "1" })), ("agent:run_account", json!("acct-1"))]);
+    // Whichever sign-in would be used, the pane's own or this donor's, it is the same account.
+    let mut donor = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    for (k, v) in [("agentProvider", "claude"), ("cmd", "claude"), ("agentId", "donor"), ("agent:run_account", "acct-1")] {
+        donor.meta.insert(k.into(), json!(v));
+    }
+    store.insert(&mut donor).unwrap();
+    turn_ends(&sup, &pane).await;
+    let state = state(&store, &pane);
+    assert_eq!(state.status, SupervisorStatus::Watching);
+    assert!(state.reason.contains("Let Claude judge agents on other providers"), "{}", state.reason);
+    assert_eq!(state.judge_account, "acct-1");
 }
 
 #[tokio::test]

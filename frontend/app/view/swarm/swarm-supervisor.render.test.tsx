@@ -20,6 +20,13 @@ vi.mock("@/app/store/global", async (original) => ({
 }));
 const settings = vi.hoisted(() => ({ openSettingsAt: vi.fn(async () => {}) }));
 vi.mock("@/app/view/settings/open-settings", () => ({ openSettingsAt: settings.openSettingsAt }));
+// The accounts the app holds, which name the judge's account as Connectors does.
+const accounts = vi.hoisted(() => ({ list: [] as unknown[] }));
+vi.mock("@/app/view/identity/identity-model", async (original) => ({
+    ...(await original<typeof import("@/app/view/identity/identity-model")>()),
+    loadAccounts: () => accounts.list,
+    subscribeAccountChanges: () => () => {},
+}));
 
 import { SupervisorBucket, SupervisorChip, supervisorChipTitle, supervisorMenuHeader, supervisorMenuItems, supervisorRows } from "./swarm-supervisor";
 
@@ -28,6 +35,7 @@ afterEach(() => {
     menu.show.mockClear();
     settings.openSettingsAt.mockClear();
     master.on = true;
+    accounts.list = [];
 });
 
 const state = (over: Partial<SupervisorState>): SupervisorState => ({
@@ -186,6 +194,39 @@ describe("the chip while the Supervisor is switched off", () => {
         const on = render(() => <SupervisorChip meta={claude()} live={false} onSet={vi.fn()} />);
         expect(on.container.querySelector(".swarm-supervisor-chip--switched-off")).toBeNull();
         expect(on.container.querySelector(".fa-user-shield")).not.toBeNull();
+    });
+});
+
+describe("who judged, and a pane that is not judged", () => {
+    const account = (id: string, email: string, organization?: string) => ({ id, name: "claude-oauth", provider: "claude", context: { email, organization } });
+    const chipFor = (over: Partial<SupervisorState>) => {
+        const meta = claude({ "supervisor:mode": "drive", "supervisor:state": state(over) });
+        return render(() => <SupervisorChip meta={meta} live={false} onSet={vi.fn()} />).container.querySelector(".swarm-supervisor-chip")!;
+    };
+    const judged = { judge: "claude-haiku on loap's sign-in", judge_account: "acct-2" };
+
+    it("names the account as Connectors does, beside whose sign-in ran the judge", () => {
+        accounts.list = [account("acct-1", "one@example.invalid"), account("acct-2", "two@example.invalid")];
+        expect(chipFor(judged).getAttribute("title")).toContain("Judge: claude-haiku on loap's sign-in\nAccount: two@example.invalid");
+    });
+
+    it("tells two logins of one address apart by their organisation", () => {
+        accounts.list = [account("acct-1", "one@example.invalid", "Personal"), account("acct-2", "one@example.invalid", "Acme Team")];
+        expect(chipFor(judged).getAttribute("title")).toContain("Account: one@example.invalid (Acme Team)");
+    });
+
+    it("names no account it does not know, and none when no account judged", () => {
+        accounts.list = [account("acct-1", "one@example.invalid")];
+        expect(chipFor(judged).getAttribute("title")).not.toContain("Account:");
+        cleanup();
+        expect(chipFor({ judge: "qwen" }).getAttribute("title")).not.toContain("Account:");
+    });
+
+    it("says on the chip itself that the agent is not judged", () => {
+        const reason = "Not judged: this agent is not on Claude.";
+        expect(chipFor({ reason }).textContent).toContain("not judged");
+        cleanup();
+        expect(chipFor({ reason: "Not judged yet: you wrote to it a moment ago." }).textContent).not.toContain("not judged");
     });
 });
 
