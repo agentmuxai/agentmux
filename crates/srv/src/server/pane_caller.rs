@@ -12,13 +12,20 @@ use crate::backend::obj::Block;
 use crate::backend::rpc_types::RpcContext;
 use crate::backend::storage::store::Store;
 
-/// The slug of the agent that runs `block_id`: the agent on the pane, or on the pane a sub-block hangs from.
+/// The most blocks above a sub-block that are looked at for the agent that runs it.
+const OWNER_DEPTH: usize = 8;
+
+/// The slug of the agent that runs `block_id`: the agent on the block itself, or on the nearest block it hangs from.
 fn pane_agent(mstore: &Store, block_id: &str) -> Option<String> {
-    let direct = |id: &str| crate::backend::spawn_env::identity::block_agent_slug(mstore, id);
-    direct(block_id).or_else(|| {
-        let block: Block = mstore.get(block_id).ok().flatten()?;
-        direct(block.parentoref.strip_prefix("block:")?)
-    })
+    let mut at = block_id.to_string();
+    for _ in 0..=OWNER_DEPTH {
+        if let Some(agent) = crate::backend::spawn_env::identity::block_agent_slug(mstore, &at) {
+            return Some(agent);
+        }
+        let block: Block = mstore.get(&at).ok().flatten()?;
+        at = block.parentoref.strip_prefix("block:")?.to_string();
+    }
+    None
 }
 
 /// Whether the connection `ctx` may `doing` on `block_id`: always, unless it is registered as an agent and the pane is
@@ -108,6 +115,22 @@ mod tests {
             assert_eq!(agent_acts_on_own_pane(&store, &agent("pane-agent-a"), block, "x"), Ok(()), "{block}");
         }
         assert_eq!(agent_acts_on_own_pane(&store, &agent("PANE-AGENT-A"), "pane-a", "x"), Ok(()), "the slug is read without case");
+    }
+
+    #[test]
+    fn a_sub_block_of_a_sub_block_is_the_agents_too_and_no_one_elses() {
+        let store = fleet();
+        for (oid, parent) in [("pane-a-deep", "block:pane-a-shell"), ("round-1", "block:round-2"), ("round-2", "block:round-1")] {
+            store.insert(&mut Block { oid: oid.to_string(), parentoref: parent.to_string(), ..Default::default() }).unwrap();
+        }
+        for block in ["pane-a-deep", "pane-a-shell"] {
+            assert_eq!(agent_deletes_own_sub_block(&store, &agent("pane-agent-a"), block), Ok(()), "{block}");
+        }
+        let refused = agent_deletes_own_sub_block(&store, &agent("pane-agent-b"), "pane-a-deep").unwrap_err();
+        assert!(refused.contains("another agent's pane"), "{refused}");
+        // Blocks that hang from each other end the search, and are no agent's.
+        let refused = agent_acts_on_own_pane(&store, &agent("pane-agent-a"), "round-1", "x").unwrap_err();
+        assert!(refused.contains("no agent runs"), "{refused}");
     }
 
     #[test]
