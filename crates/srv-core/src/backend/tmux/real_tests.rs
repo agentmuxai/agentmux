@@ -252,6 +252,22 @@ async fn read_option(probe: &Probe, socket: &Socket) -> String {
     text.strip_suffix('\n').unwrap_or(&text).to_string()
 }
 
+/// Asserts that the option holds exactly `text`. tmux 3.4 stores a carriage return as it is but prints it as the two
+/// characters `\r`: what it printed is then compared that way, and the length it holds shows it is one byte.
+async fn assert_option_holds(probe: &Probe, socket: &Socket, text: &str) {
+    let shown = read_option(probe, socket).await;
+    if shown == text {
+        return;
+    }
+    assert_eq!(shown, text.replace('\r', "\\r"), "{text:?}");
+    let length = format!("#{{n:{FUZZ_OPTION}}}");
+    let held = probe
+        .run(socket, &["display-message", "-p", length.as_str()])
+        .await
+        .expect("display-message runs");
+    assert_eq!(held.stdout_lossy().trim(), text.len().to_string(), "{text:?}");
+}
+
 #[tokio::test]
 async fn any_text_arrives_unchanged_and_runs_no_second_command() {
     let _version = require_tmux!();
@@ -266,7 +282,7 @@ async fn any_text_arrives_unchanged_and_runs_no_second_command() {
             .await
             .expect("set-option runs");
         assert!(output.success(), "{text:?}: {}", output.stderr_lossy());
-        assert_eq!(read_option(&probe, &socket).await, text, "{text:?}");
+        assert_option_holds(&probe, &socket, &text).await;
         assert!(
             server.is_alive(),
             "a value ended the command and ran another one: {text:?}"
@@ -346,7 +362,7 @@ async fn the_same_words_through_a_remote_shell_reach_tmux_unchanged() {
             "{text:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert_eq!(read_option(&probe, &socket).await, text, "{text:?}");
+        assert_option_holds(&probe, &socket, &text).await;
         assert!(server.is_alive(), "{text:?}");
     }
 }
