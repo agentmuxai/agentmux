@@ -37,17 +37,10 @@ pub(crate) async fn undo_plan(
         manifest::merge_missing(&mut manifest, old);
     }
     let already = manifest.undone_ms.is_some() || ready.as_ref().is_some_and(|r| r.undone_ms.is_some());
-    // An earlier undo kept the agents, and their imported sessions with them: those can still be taken out.
-    if already && !keep_agents && !crate::backend::move_in::ingest::written(data_dir, plan_id).is_empty() {
-        let (count, notes, failed) = remove_imports(state, data_dir, plan_id, &manifest).await;
-        if !failed && !keep_record {
-            remove_plan_record(data_dir, plan_id);
+    if already && !keep_agents {
+        if let Some(answer) = remove_kept_imports(state, data_dir, &manifest, ready.as_ref(), keep_record).await {
+            return Ok(answer);
         }
-        return Ok(json!({
-            "ok": true, "planId": plan_id, "ready": ready, "removed": [], "workspaces": [],
-            "tabs": [], "imported": count, "boardTasks": 0, "vaultRequests": 0,
-            "notes": notes, "undone": !failed,
-        }));
     }
     let has_dreams = plan::read_dreaming(data_dir, plan_id)
         .ok()
@@ -122,6 +115,30 @@ pub(crate) async fn undo_plan(
     answer["undone"] = json!(true);
     answer["importsKept"] = json!(imports_kept);
     Ok(answer)
+}
+
+/// An earlier undo kept the agents, and their imported sessions with them: this takes those out. `None` when the plan
+/// holds none.
+async fn remove_kept_imports(
+    state: &AppState,
+    data_dir: &Path,
+    manifest: &manifest::Manifest,
+    ready: Option<&create::ReadyState>,
+    keep_record: bool,
+) -> Option<Value> {
+    let plan_id = manifest.plan_id.as_str();
+    if crate::backend::move_in::ingest::written(data_dir, plan_id).is_empty() {
+        return None;
+    }
+    let (count, notes, failed) = remove_imports(state, data_dir, plan_id, manifest).await;
+    if !failed && !keep_record {
+        remove_plan_record(data_dir, plan_id);
+    }
+    Some(json!({
+        "ok": true, "planId": plan_id, "ready": ready, "removed": [], "workspaces": [],
+        "tabs": [], "imported": count, "boardTasks": 0, "vaultRequests": 0,
+        "notes": notes, "undone": !failed,
+    }))
 }
 
 /// Record the outcome: a failed step keeps the manifest retryable; a clean undo marks it undone and
@@ -479,12 +496,12 @@ async fn take_back_written(state: &AppState, ready: &create::ReadyState, failed:
     })
     .await;
     let Ok(taken) = taken else { return notes.push("the agents' files were left in their folders".to_string()) };
-    for (taken, folder) in taken {
-        if !taken.removed.is_empty() {
-            notes.push(format!("removed what AgentMux wrote in {folder}: {}", taken.removed.join(", ")));
+    for ((removed, kept), folder) in taken {
+        if !removed.is_empty() {
+            notes.push(format!("removed what AgentMux wrote in {folder}: {}", removed.join(", ")));
         }
-        if !taken.kept.is_empty() {
-            notes.push(format!("kept {} in {folder}: it holds your changes", taken.kept.join(", ")));
+        if !kept.is_empty() {
+            notes.push(format!("kept {} in {folder}: it holds your changes", kept.join(", ")));
         }
     }
 }

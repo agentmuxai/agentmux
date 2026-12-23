@@ -177,6 +177,77 @@ function BringBack(props: { m: Move; agentName: string; handover: HandoverSummar
     );
 }
 
+/** The button that moves the agent, or the ones that finish or undo a move. */
+function MoveActions(props: { m: Move; handover?: HandoverSummary | null }): JSX.Element {
+    const { m } = props;
+    return (
+        <Switch>
+            <Match when={props.handover?.state === "moved"}>
+                <Button
+                    tone="danger"
+                    icon="rotate-left"
+                    busy={m.busy()}
+                    disabled={m.busy()}
+                    data-testid="agent-move-bring-back-force"
+                    onClick={() => m.bringBack(true)}
+                >
+                    {t("agentMove.bringBackAnyway")}
+                </Button>
+            </Match>
+            <Match when={props.handover}>
+                <Show when={m.backRefused()}>
+                    <Button
+                        tone="danger"
+                        icon="rotate-left"
+                        busy={m.busy()}
+                        disabled={m.busy()}
+                        data-testid="agent-move-bring-back-force"
+                        onClick={() => m.bringBack(true)}
+                    >
+                        {t("agentMove.bringBackAnyway")}
+                    </Button>
+                </Show>
+                <Button
+                    tone={resumeTo(props.handover) ? undefined : "accent"}
+                    icon="rotate-left"
+                    busy={m.busy()}
+                    disabled={m.busy()}
+                    data-testid="agent-move-bring-back"
+                    onClick={() => m.bringBack(false)}
+                >
+                    {t("agentMove.bringBack")}
+                </Button>
+                <Show when={resumeTo(props.handover)}>
+                    {(to) => (
+                        <Button
+                            tone="accent"
+                            icon="arrow-right-arrow-left"
+                            busy={m.busy()}
+                            disabled={m.busy()}
+                            data-testid="agent-move-resume"
+                            onClick={() => m.resume(to())}
+                        >
+                            {t("agentMove.resume")}
+                        </Button>
+                    )}
+                </Show>
+            </Match>
+            <Match when={true}>
+                <Button
+                    tone="accent"
+                    icon="arrow-right-arrow-left"
+                    busy={m.busy()}
+                    disabled={m.busy() || !m.choice()}
+                    data-testid="agent-move-ask"
+                    onClick={() => m.move()}
+                >
+                    {m.choice() ? t("agentMove.ask", { computer: m.choice()!.label }) : t("agentMove.chooseFirst")}
+                </Button>
+            </Match>
+        </Switch>
+    );
+}
+
 interface AgentMovePanelProps {
     agentId: string;
     agentName: string;
@@ -223,70 +294,7 @@ export const AgentMovePanel = (props: AgentMovePanelProps): JSX.Element => {
                         )}
                     </Show>
                     <Show when={!m.done()}>
-                        <Switch>
-                            <Match when={props.handover?.state === "moved"}>
-                                <Button
-                                    tone="danger"
-                                    icon="rotate-left"
-                                    busy={m.busy()}
-                                    disabled={m.busy()}
-                                    data-testid="agent-move-bring-back-force"
-                                    onClick={() => m.bringBack(true)}
-                                >
-                                    {t("agentMove.bringBackAnyway")}
-                                </Button>
-                            </Match>
-                            <Match when={props.handover}>
-                                <Show when={m.backRefused()}>
-                                    <Button
-                                        tone="danger"
-                                        icon="rotate-left"
-                                        busy={m.busy()}
-                                        disabled={m.busy()}
-                                        data-testid="agent-move-bring-back-force"
-                                        onClick={() => m.bringBack(true)}
-                                    >
-                                        {t("agentMove.bringBackAnyway")}
-                                    </Button>
-                                </Show>
-                                <Button
-                                    tone={resumeTo(props.handover) ? undefined : "accent"}
-                                    icon="rotate-left"
-                                    busy={m.busy()}
-                                    disabled={m.busy()}
-                                    data-testid="agent-move-bring-back"
-                                    onClick={() => m.bringBack(false)}
-                                >
-                                    {t("agentMove.bringBack")}
-                                </Button>
-                                <Show when={resumeTo(props.handover)}>
-                                    {(to) => (
-                                        <Button
-                                            tone="accent"
-                                            icon="arrow-right-arrow-left"
-                                            busy={m.busy()}
-                                            disabled={m.busy()}
-                                            data-testid="agent-move-resume"
-                                            onClick={() => m.resume(to())}
-                                        >
-                                            {t("agentMove.resume")}
-                                        </Button>
-                                    )}
-                                </Show>
-                            </Match>
-                            <Match when={true}>
-                                <Button
-                                    tone="accent"
-                                    icon="arrow-right-arrow-left"
-                                    busy={m.busy()}
-                                    disabled={m.busy() || !m.choice()}
-                                    data-testid="agent-move-ask"
-                                    onClick={() => m.move()}
-                                >
-                                    {m.choice() ? t("agentMove.ask", { computer: m.choice()!.label }) : t("agentMove.chooseFirst")}
-                                </Button>
-                            </Match>
-                        </Switch>
+                        <MoveActions m={m} handover={props.handover} />
                     </Show>
                 </div>
             </div>

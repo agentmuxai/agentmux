@@ -7,9 +7,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use super::edited_startup_file::{find_edit, Found};
-use super::managed_skill_files::{cleanup_stale_managed_skill_files, MANAGED_SKILL_FILES_MANIFEST};
-use super::{CLAUDE_MD_MANAGED_MARKER, STARTUP_INSTRUCTIONS_MANAGED_MARKER};
+use super::super::edited_startup_file::{find_edit, Found};
+use super::super::{CLAUDE_MD_MANAGED_MARKER, STARTUP_INSTRUCTIONS_MANAGED_MARKER};
+use super::{cleanup_stale_managed_skill_files, MANAGED_SKILL_FILES_MANIFEST};
 use crate::backend::workdir_fs::Workdir;
 
 /// The startup-instructions files AgentMux writes, with the marker each carries.
@@ -21,16 +21,10 @@ const WRITTEN_FILES: [(&str, &str); 5] = [
     (".pi/APPEND_SYSTEM.md", STARTUP_INSTRUCTIONS_MANAGED_MARKER),
 ];
 
-/// What was removed from a folder, and what was left because it holds a person's changes.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Taken {
-    pub removed: Vec<String>,
-    pub kept: Vec<String>,
-}
-
-pub fn remove_written(base_path: &Path) -> Taken {
-    let mut taken = Taken::default();
-    let Ok(wd) = Workdir::open(base_path) else { return taken };
+/// What was removed from the folder, and what was left because it holds a person's changes, each by name.
+pub fn remove_written(base_path: &Path) -> (Vec<String>, Vec<String>) {
+    let (mut removed, mut kept) = (Vec::new(), Vec::new());
+    let Ok(wd) = Workdir::open(base_path) else { return (removed, kept) };
     for (filename, marker) in WRITTEN_FILES {
         // A link is not ours: it is neither read through nor removed.
         if wd.resolve(filename).is_err() {
@@ -41,28 +35,28 @@ pub fn remove_written(base_path: &Path) -> Taken {
             continue;
         }
         if !matches!(find_edit(base_path, &wd, marker, filename, &content), Found::Ours) {
-            taken.kept.push(filename.to_string());
+            kept.push(filename.to_string());
         } else if wd.remove_file(filename).is_ok() {
-            taken.removed.push(filename.to_string());
+            removed.push(filename.to_string());
             let _ = wd.remove_file(&format!(".claude/.agentmux-written-{}", filename.replace('/', "-")));
         }
     }
     if wd.resolve(MANAGED_SKILL_FILES_MANIFEST).is_ok() && base_path.join(MANAGED_SKILL_FILES_MANIFEST).is_file() {
         cleanup_stale_managed_skill_files(base_path, &BTreeSet::new());
         if wd.remove_file(MANAGED_SKILL_FILES_MANIFEST).is_ok() {
-            taken.removed.push("its skill files".to_string());
+            removed.push("its skill files".to_string());
         }
     }
     // Folders that are now empty; one with anything in it stays.
     for dir in [".claude/skills", ".claude/commands", ".claude", ".pi"] {
         let _ = wd.remove_dir(dir);
     }
-    taken
+    (removed, kept)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::write_claude_md_respecting_ownership;
+    use super::super::super::write_claude_md_respecting_ownership;
     use super::*;
 
     #[test]
@@ -75,11 +69,11 @@ mod tests {
         std::fs::write(at.join(".claude/skills/tidy/SKILL.md"), "skill").unwrap();
         std::fs::write(at.join(MANAGED_SKILL_FILES_MANIFEST), r#"[".claude/skills/tidy/SKILL.md"]"#).unwrap();
 
-        let taken = remove_written(at);
+        let (removed, kept) = remove_written(at);
 
-        assert!(taken.kept.is_empty(), "{taken:?}");
-        assert!(!at.join("CLAUDE.md").exists(), "{taken:?}");
-        assert!(!at.join(".claude").exists(), "{taken:?}");
+        assert!(kept.is_empty(), "{kept:?}");
+        assert!(!at.join("CLAUDE.md").exists(), "{removed:?}");
+        assert!(!at.join(".claude").exists(), "{removed:?}");
         assert!(at.join("main.rs").exists());
     }
 
@@ -92,9 +86,9 @@ mod tests {
         std::fs::write(at.join("CLAUDE.md"), format!("{written}\nalways use pnpm\n")).unwrap();
         std::fs::write(at.join("AGENTS.md"), "my own notes").unwrap();
 
-        let taken = remove_written(at);
+        let (_, kept) = remove_written(at);
 
-        assert_eq!(taken.kept, vec!["CLAUDE.md".to_string()]);
+        assert_eq!(kept, vec!["CLAUDE.md".to_string()]);
         assert!(at.join("CLAUDE.md").exists());
         assert!(at.join("AGENTS.md").exists());
     }

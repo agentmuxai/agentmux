@@ -347,6 +347,21 @@ async function restoreLast(
         // No last run is not an error.
     }
 }
+/** An import with no agent made has no ready panel to be undone from: its undo is offered here. */
+function ImportUndo(props: { report: ImportReport | null; ready: ReturnType<typeof useReady> }): JSX.Element {
+    const offered = () => {
+        const report = props.report;
+        const made = props.ready.state()?.agents.length ?? 0;
+        const undone = props.ready.state()?.undoneMs != null || props.ready.undoResult()?.undone;
+        return !!report && report.imported + report.appended + report.skipped > 0 && made === 0 && !undone;
+    };
+    return (
+        <Show when={offered()}>
+            <ReadyUndo ready={props.ready} importOnly />
+        </Show>
+    );
+}
+
 /** The inventory panel: the totals, one line per tool, what could not be read, and the report. */
 function InventoryPanel(props: {
     inventory: Inventory;
@@ -370,13 +385,6 @@ function InventoryPanel(props: {
     onAgain: () => void;
 }): JSX.Element {
     const summary = () => props.inventory.summary;
-    // An import with no agent made has no ready panel to be undone from.
-    const importOnly = () => {
-        const report = props.report;
-        const made = props.ready.state()?.agents.length ?? 0;
-        const undone = props.ready.state()?.undoneMs != null || props.ready.undoResult()?.undone;
-        return !!report && report.imported + report.appended + report.skipped > 0 && made === 0 && !undone;
-    };
     return (
         <section class="move-in-panel" aria-labelledby="move-in-inventory-title" data-testid="move-in-inventory">
             <h2 id="move-in-inventory-title">{t("moveIn.inventory")}</h2>
@@ -419,9 +427,7 @@ function InventoryPanel(props: {
             </div>
             <ProblemsList problems={props.inventory.problems} />
             <ImportPanel report={props.report} ingesting={props.ingesting} onImport={props.onImport} />
-            <Show when={importOnly()}>
-                <ReadyUndo ready={props.ready} importOnly />
-            </Show>
+            <ImportUndo report={props.report} ready={props.ready} />
             <DomainsPanel domains={props.domains} onEdited={() => props.team.reset()} />
             <TeamPanel team={props.team} />
             <Show when={props.team.state() || props.ready.state()}>
