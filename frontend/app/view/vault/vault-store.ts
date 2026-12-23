@@ -10,6 +10,7 @@
 import { createRoot, createSignal } from "solid-js";
 
 import { getApi } from "@/util/app-api";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { noteSwitchActivity } from "@/app/store/switch-activity";
@@ -222,7 +223,11 @@ const thenRefresh = async (done: Promise<unknown>) => {
 };
 /** The person has looked at one change: it leaves the strip, and the value or place it set is trusted. */
 export const markChangeSeen = (seq: number) => thenRefresh(call<unknown>("change_seen", { seq }));
-export const markAllChangesSeen = () => thenRefresh(call<unknown>("changes_seen_all"));
+/** Marks seen the changes listed here, and none made since: `through` is the newest of them. A proposal stays. */
+export const markAllChangesSeen = () => {
+    const shown = store.changes().filter((c) => c.kind !== "proposal");
+    return thenRefresh(call<unknown>("changes_seen_all", { through: Math.max(0, ...shown.map((c) => c.seq)) }));
+};
 /** Puts back what a change replaced (its earlier value or details), or removes the entry it added. */
 export const undoChange = (seq: number) => thenRefresh(call<unknown>("change_undo", { seq }));
 /** Applies an agent's proposed site, realm or proxy for a login it did not make, or drops it. */
@@ -262,6 +267,13 @@ export function followVault(): void {
     following = true;
     // An account signing in or out changes what the Kept list names, and sends no `vault` event of its own.
     onMuxEvent(WpsEvent.IdentityAccountsChanged, () => dropVaultReads());
+    // Events sent while the socket was down are lost, so every read made before it is stale.
+    onReconnectRefresh(() => {
+        dropVaultReads();
+        store.setChangedMs(Math.max(Date.now(), store.changedMs() + 1));
+        void refreshVaultRequests();
+        if (holders > 0 && vaultAvailable()) void refreshVault();
+    });
     onMuxEvent(WpsEvent.Vault, (data) => {
         if (!vaultAvailable()) {
             // A page with no host: the event carries every agent's requests, and only the DeepSeek key's can be answered

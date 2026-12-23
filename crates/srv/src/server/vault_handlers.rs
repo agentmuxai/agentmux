@@ -210,6 +210,31 @@ fn op_key_restore(state: &AppState, store: &Store, body: &Value) -> OpResult {
     }
 }
 
+/// `key_reset_status`: what a reset of a lost Vault key would discard, or no offer while a key can be had.
+/// `key_reset`: the person's yes to discarding what that key sealed and making a new one.
+fn op_key_reset(state: &AppState, store: &Store, op: &str, body: &Value) -> OpResult {
+    if op == "key_reset_status" {
+        return Ok((json!({ "offer": vault::key_reset::offer(store, &state.mstore)? }), false));
+    }
+    let confirmed = body.get("confirmed").and_then(Value::as_bool) == Some(true);
+    const ACTION: &str = "reset the Vault key";
+    match vault::key_reset::reset(store, &state.mstore, confirmed) {
+        Ok(done) => {
+            let kept = done.kept_file.clone().unwrap_or_default();
+            vault::key_backup::record_activity(store, ACTION, &kept, "done");
+            // Nothing sealed is left that the new key can't open: clear the signing keys' refusal and drop the
+            // discarded agent tokens from the index.
+            let _ = state.mstore.verify_signing_keys();
+            let _ = state.mstore.attach_token_index();
+            Ok((json!(done), true))
+        }
+        Err(e) => {
+            vault::key_backup::record_activity(store, ACTION, "", &vault::key_backup::refused_outcome(&e));
+            Err(e)
+        }
+    }
+}
+
 /// The person's notices on unusual use: the list, and "This is fine" for one kind about an agent and an entry.
 fn op_notice(store: &Store, op: &str, body: &Value) -> OpResult {
     let now = agentmux_common::time::now_ms();
@@ -322,7 +347,7 @@ fn lan_op(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), Str
         return Ok((json!({ "machine": done.name, "epoch": done.epoch, "held": held }), true));
     }
     let stopped = super::remote_ops::vault_share::stop_syncing(state, vault_id)?;
-    Ok((json!({ "entries_deleted": stopped.entries_deleted }), true))
+    Ok((json!({ "entries_deleted": stopped.entries_deleted, "entries_kept": stopped.entries_kept }), true))
 }
 
 /// The person allows a machine that asked to join a shared Vault (`sync_join_allow`). The person's own act, never an agent's.
@@ -344,7 +369,7 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             Ok((json!({}), true))
         }
         "vault_delete" => {
-            vault::vaults::remove(store, &s("id"))?;
+            vault::vaults::remove_by_person(store, &s("id"))?;
             Ok((json!({}), true))
         }
         "move_entry" => {
@@ -404,7 +429,7 @@ fn entry_ops(state: &AppState, op: &str, body: &Value) -> Result<(Value, bool), 
             Ok((json!({}), true))
         }
         "changes_seen_all" => {
-            vault::agent_changes::seen_all(store)?;
+            vault::agent_changes::seen_all(store, body.get("through").and_then(Value::as_i64).ok_or("seen all needs the newest change shown")?)?;
             Ok((json!({}), true))
         }
         "change_undo" => {
@@ -502,14 +527,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "reveal" => op_reveal(store, &body),
         // A pass: the person has just confirmed it is them, for this entry, part and use. Spent by the
         // `reveal` (or the unencrypted export) that follows, once, within 30 seconds.
-        "pass" => {
-            let action = text_arg(&body, "action");
-            if !matches!(action.as_str(), "revealed" | "copied" | vault::pass::EXPORTED) {
-                return Err(shape_error("a pass"));
-            }
-            vault::pass::issue(&text_arg(&body, "id"), &text_arg(&body, "part"), &action);
-            Ok((json!({}), false))
-        }
+        "pass" => op_pass(&body),
         // The host's report on a copy, after it tried the clipboard.
         "record_copy" => {
             vault::record_copy(store, &text_arg(&body, "id"), &text_arg(&body, "part"), body.get("done").and_then(Value::as_bool).unwrap_or(false))?;
@@ -562,6 +580,7 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         "suggest_passphrase" => Ok((json!({ "passphrase": vault::transfer::suggest_passphrase()? }), false)),
         "key_backup" => op_key_backup(store, &body),
         "key_restore" => op_key_restore(state, store, &body),
+        "key_reset_status" | "key_reset" => op_key_reset(state, store, op, &body),
         "export" => Ok((export(store, &body)?, true)),
         "import_inspect" => op_import_inspect(store, &body),
         "import_commit" => import_commit(store, &body),
@@ -587,6 +606,15 @@ fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
         }
         other => Err(format!("unknown Vault operation {other:?}")),
     }
+}
+
+fn op_pass(body: &Value) -> OpResult {
+    let action = text_arg(body, "action");
+    if !matches!(action.as_str(), "revealed" | "copied" | vault::pass::EXPORTED) {
+        return Err(shape_error("a pass"));
+    }
+    vault::pass::issue(&text_arg(body, "id"), &text_arg(body, "part"), &action);
+    Ok((json!({}), false))
 }
 
 fn op_list(state: &AppState, store: &Store) -> OpResult {
@@ -697,6 +725,7 @@ fn op_grants(store: &Store) -> OpResult {
         .into_iter()
         .filter_map(|r| {
             let g = grants.remove(&r.id)?;
+            let g: Vec<String> = g.into_iter().map(vault::setting_key::shown_grant).collect();
             Some(json!({ "id": r.id, "label": r.label, "kind": r.kind, "grants": g }))
         })
         .collect();
@@ -704,7 +733,7 @@ fn op_grants(store: &Store) -> OpResult {
 }
 
 fn op_revoke_grant(store: &Store, body: &Value) -> OpResult {
-    let (entry, origin) = (text_arg(body, "entry_id"), text_arg(body, "origin"));
+    let (entry, origin) = (text_arg(body, "entry_id"), vault::setting_key::stored_grant(&text_arg(body, "origin")));
     if !store.vault_grant_revoke(&entry, &origin).map_err(|e| e.to_string())? {
         return Err("there is no such grant".into());
     }

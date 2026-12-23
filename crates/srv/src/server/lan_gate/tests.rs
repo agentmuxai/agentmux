@@ -1121,6 +1121,8 @@ async fn an_install_listed_before_the_first_listed_time_was_kept_counts_as_long_
     wan.lan_live_seen(&old, now()).unwrap();
     assert_eq!(wan.lan_live_first_at(&old).unwrap(), Some(0));
     let (_, fresh) = peer(73);
-    wan.lan_live_seen(&fresh, now()).unwrap();
-    assert_eq!(wan.lan_live_first_at(&fresh).unwrap(), Some(now()));
+    // One reading of the clock: a second can pass between two.
+    let seen_at = now();
+    wan.lan_live_seen(&fresh, seen_at).unwrap();
+    assert_eq!(wan.lan_live_first_at(&fresh).unwrap(), Some(seen_at));
 }

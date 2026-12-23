@@ -121,6 +121,13 @@ describe("the switch in a Vault's form", () => {
         await waitFor(() => expect(stopSync).toHaveBeenCalledWith("vault-r"));
     });
 
+    it("says, before stopping, that entries no other computer has stay in the Vault being stopped", () => {
+        setVaults([arrived]);
+        render(() => <VaultSharingSection vaultId="vault-r" />);
+        fireEvent.click(screen.getByRole("button", { name: "Stop syncing on this computer" }));
+        expect(screen.getByText(/are not deleted: they stay in Work \(from maple-laptop\), which then stays on this computer/)).toBeTruthy();
+    });
+
     it("shows the reason when the host refuses", async () => {
         shareLan.mockRejectedValue(new Error("another AgentMux on this computer is the one that syncs"));
         setVaults([here]);

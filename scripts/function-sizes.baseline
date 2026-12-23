@@ -38,7 +38,7 @@
 150 crates/cef/src/client/wndproc.rs::install_top_level_focus_restore_hook::wndproc_hook
 185 crates/cef/src/client/wndproc.rs::window_edge_resize_wndproc
 218 crates/cef/src/commands/cli_login.rs::run_cli_login
-306 crates/cef/src/commands/cli_login.rs::run_cli_login_pty
+305 crates/cef/src/commands/cli_login.rs::run_cli_login_pty
 124 crates/cef/src/commands/cli_login.rs::spawn_login_pty_unix
 181 crates/cef/src/commands/drag.rs::tear_off_sc_move_handshake
 213 crates/cef/src/commands/floating_pane.rs::open_floating_pane_window

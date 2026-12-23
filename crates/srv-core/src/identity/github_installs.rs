@@ -325,6 +325,8 @@ pub async fn run(mstore: &Arc<Store>, identity_store: &Arc<Store>, req: GithubIn
                 identity_store.github_unlinked_add(&cloud_sub, id, &login).map_err(|e| format!("couldn't remember the unlink, so nothing was changed: {e}"))?;
                 just_ended = Some(id);
                 github_broker::unlink_installation(http, &who, id).await.map_err(text)?;
+                // The tokens minted while it was linked are no longer handed to agents.
+                crate::identity::github_tokens::global().forget();
             }
             GithubInstallationsAction::Link => {
                 let id: u64 = req.installation_id.as_deref().and_then(|s| s.parse().ok()).ok_or("link needs the installation's id")?;

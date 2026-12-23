@@ -206,6 +206,11 @@ async fn handle_browser_capture(
     };
 
     plan.reason = reason.clone();
+    // Before the page is read: a value shown once, or a file given once, is not taken for an entry the Vault would refuse.
+    give(&mut plan, req.into.as_ref());
+    if let Err(e) = plan.check_fields() {
+        return err_response(StatusCode::BAD_REQUEST, format!("nothing was saved: {e}"));
+    }
     // Nobody is asked to allow the write, replacing a value included: the history line is the record, the old value is kept
     // 7 days, and the agent's pace bounds how much it does in an hour.
     let act = match &plan.rules[0].into {
@@ -284,6 +289,16 @@ pub(super) fn captured_note(marked: bool) -> &'static str {
     }
 }
 
+/// Puts what the agent gave for a new entry, its fields and expiry date, on the plan.
+fn give(plan: &mut capture::Capture, given: Option<&CaptureAs>) {
+    if let (Target::New { fields, .. }, Some(given)) = (&mut plan.rules[0].into, given) {
+        fields.extend(given.fields.clone());
+        if let Some(date) = given.expires.as_ref().filter(|d| !d.trim().is_empty()) {
+            fields.insert("expires".into(), date.clone());
+        }
+    }
+}
+
 /// Stores a captured value: a new entry starts with the page's origin as its
 /// `service` or `site` (unless the agent gave one), the fields and expiry date the
 /// agent gave; an existing one gets it as its new value, the old one kept 7 days.
@@ -296,11 +311,8 @@ pub(crate) fn store_captured(
     given: Option<&CaptureAs>,
 ) -> Result<(String, String), String> {
     plan.cmd = format!("from {origin}");
-    if let (Target::New { kind, fields, .. }, Some(given)) = (&mut plan.rules[0].into, given) {
-        fields.extend(given.fields.clone());
-        if let Some(date) = given.expires.as_ref().filter(|d| !d.trim().is_empty()) {
-            fields.insert("expires".into(), date.clone());
-        }
+    give(&mut plan, given);
+    if let (Target::New { kind, fields, .. }, Some(_)) = (&mut plan.rules[0].into, given) {
         if let Some(f) = origin_field(kind) {
             fields.entry(f.to_string()).or_insert_with(|| origin.to_string());
         }
