@@ -83,3 +83,18 @@ async fn the_same_selector_picks_the_same_agents_as_the_dream_groups_do() {
         assert_eq!(picked.contains(&def.id), in_group, "{}", def.id);
     }
 }
+
+/// An agent on its harness's own sign-in has no route model; the node reads the one `Agents list` shows.
+#[tokio::test]
+async fn the_model_predicate_reads_the_model_an_agent_on_its_own_sign_in_runs() {
+    let state = crate::server::tests::test_state();
+    add(&state, "sel-own", "claude", "host");
+    add(&state, "sel-none", "claude", "host");
+    let mut pane = crate::backend::obj::Block { oid: "sel-own-pane".to_string(), ..Default::default() };
+    pane.meta.insert("agentId".to_string(), json!("sel-own"));
+    pane.meta.insert("agent:model".to_string(), json!("sonnet"));
+    state.mstore.insert(&mut pane).unwrap();
+    let picked = |model: &str| ids(&answer(&resolve(&state, &selector(json!({ "include": [{ "model": model }] })), 0)), "agents");
+    assert_eq!(picked("sonnet"), ["sel-own"]);
+    assert_eq!(picked("!sonnet"), ["sel-none"]);
+}

@@ -48,9 +48,10 @@ pub(crate) fn parse(raw: &Value) -> Result<Selector, String> {
 /// two answers to the same question are the same list.
 pub(crate) fn resolve(state: &AppState, selector: &Selector, now_ms: u64) -> Vec<Chosen> {
     let settings = state.config_watcher.get_settings().extra.clone();
-    let running: HashMap<String, bool> = crate::server::agent_runtime::list(state, now_ms)
+    // Whether each agent runs, and the model it is on as `Agents list` shows it.
+    let live: HashMap<String, (bool, String)> = crate::server::agent_runtime::list(state, now_ms)
         .into_iter()
-        .map(|r| (r.agent_id, !matches!(r.state, AgentRuntimeState::Stopped | AgentRuntimeState::Error)))
+        .map(|r| (r.agent_id, (!matches!(r.state, AgentRuntimeState::Stopped | AgentRuntimeState::Error), r.model_id.or(r.model_label).unwrap_or_default())))
         .collect();
     let mut chosen: Vec<Chosen> = state
         .mstore
@@ -60,7 +61,12 @@ pub(crate) fn resolve(state: &AppState, selector: &Selector, now_ms: u64) -> Vec
         .filter(|d| d.is_seeded != 1 && d.user_hidden == 0)
         .map(|def| {
             let mut facts = super::dream_scope::facts_of(state, &settings, def);
-            facts.state = if running.get(&def.id).copied().unwrap_or(false) { "running" } else { "stopped" }.to_string();
+            let (running, model) = live.get(&def.id).cloned().unwrap_or_default();
+            facts.state = if running { "running" } else { "stopped" }.to_string();
+            // An agent on its harness's own sign-in has no route model of its own to read.
+            if facts.model.is_empty() {
+                facts.model = model;
+            }
             let decision = selector.decide(&facts);
             Chosen { facts, name: def.name.clone(), decision }
         })

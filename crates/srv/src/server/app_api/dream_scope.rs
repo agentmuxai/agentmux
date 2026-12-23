@@ -29,6 +29,7 @@ pub(crate) fn facts_of(state: &AppState, settings: &HashMap<String, Value>, def:
     Facts {
         never: never.contains(&id) || never.contains(&def.id),
         id,
+        definition_id: def.id.clone(),
         provider: def.provider.clone(),
         container: def.runtime() == RuntimeKind::Container,
         seat,
