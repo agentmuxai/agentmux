@@ -1076,7 +1076,9 @@ async fn an_upgrade_is_never_started_for_a_run_that_is_not_the_persons_own() {
     // An agent's run files a request in its name; an agent this server does not know has none to file, so nothing happens.
     for how in [ConfirmHow::Refused("agent:ghost".into()), ConfirmHow::Refused("not-an-agent".into()), ConfirmHow::Unknown, ConfirmHow::Forwarded] {
         let answer = decide(&state, &how, &available, None, false).await;
-        assert!(matches!(answer, UpdateAnswer::NotPerson { .. }), "{how:?}: {answer:?}");
+        let UpdateAnswer::NotPerson { message } = &answer else { panic!("{how:?}: {answer:?}") };
+        assert!(message.contains("in their own terminal"), "{message}");
+        assert_eq!(message.contains("update:autoapply"), cfg!(target_os = "linux") && how == ConfirmHow::Unknown, "a scheduled job on Linux is told what works instead: {message}");
     }
     // Whoever asks, the same rule says what may be installed.
     let current = release_status("0.60.55", "0.60.55");
