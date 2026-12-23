@@ -73,6 +73,10 @@ fn layer(e: OpError) -> ShareError {
     match e {
         OpError::NotActive => ShareError::NotActive,
         OpError::NoKey => ShareError::NoKey,
+        // Only `remove_again` is capped: a member can still be removed.
+        OpError::TooBig => ShareError::Layer(
+            "this Vault's list of machine changes is full, so that machine can't be taken out again: unpair it, then turn sharing for the Vault off and on again on the computer that made it".into(),
+        ),
         other => ShareError::Layer(format!("{other:?}")),
     }
 }

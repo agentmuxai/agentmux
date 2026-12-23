@@ -3584,6 +3584,7 @@
     "vault.sharing.syncPeerReview": "Not in sync: {{machine}} holds entries back until something is settled there.",
     "vault.sharing.syncNewKey.one": "Not in sync: {{count}} change made here waits for a new key, because removing {{machine}} didn't go through. It is shared once the computer that removed it has synced.",
     "vault.sharing.syncNewKey.other": "Not in sync: {{count}} changes made here wait for a new key, because removing {{machine}} didn't go through. They are shared once the computer that removed it has synced.",
+    "vault.sharing.syncFull": "Not in sync: this Vault's list of machine changes is full, so {{machine}} can't be taken out again. Changes made here are saved here and not shared. To go on, unpair {{machine}}, then turn sharing for the Vault off and on again on the computer that made it.",
     "vault.sharing.syncUnshared.one": "Not in sync: {{count}} change made here waits, because removing {{machine}} didn't go through. Remove it again to share the change.",
     "vault.sharing.syncUnshared.other": "Not in sync: {{count}} changes made here wait, because removing {{machine}} didn't go through. Remove it again to share them.",
     "vault.sharing.stuck": "Not in sync: removing {{machine}} didn't go through, and the computer that asked is no longer in {{name}}. Changes made here wait until you choose.",

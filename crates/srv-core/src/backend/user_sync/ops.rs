@@ -728,11 +728,20 @@ pub fn redo_removals(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> 
         Some(chain) => super::reseal::gone_to_remove(ctx.conn, collection, chain, ctx.me.id)?,
         None => Vec::new(),
     };
-    // One is enough: the key its removal starts is one none of them was given.
-    if let Some(machine) = gone.first() {
+    // One is enough: the key its removal starts is one none of them was given. At the chain's cap there is no room to let
+    // it in and out again: it stays waited for and what is written here stays held (`reseal::no_room`, which the person is
+    // told), and the round goes on.
+    let room = ctx.chains.get(collection).is_some_and(|c| room_to_remove_again(c, ctx.chain_cap));
+    let again = gone.first().filter(|_| room);
+    if let Some(machine) = again {
         remove_again(ctx, collection, machine)?;
     }
-    Ok(targets.len() + usize::from(!gone.is_empty()))
+    Ok(targets.len() + usize::from(again.is_some()))
+}
+
+/// Whether the two entries [`remove_again`] signs still fit under `cap`.
+pub(super) fn room_to_remove_again(chain: &Chain, cap: usize) -> bool {
+    chain.entries.len() + 2 <= cap
 }
 
 /// Takes `machine` out of a collection it is no member of: only a branch that lost had let it in, and it was removed there, so
@@ -744,7 +753,7 @@ pub fn remove_again(ctx: &mut Ctx, collection: &str, machine: &str) -> Result<()
     gate(ctx)?;
     let chain = ctx.chains.get(collection).ok_or(OpError::NotMember)?;
     let subject = chain.subject_of(machine).cloned().ok_or(OpError::Bad)?;
-    if chain.entries.len() + 2 > ctx.chain_cap {
+    if !room_to_remove_again(chain, ctx.chain_cap) {
         return Err(OpError::TooBig);
     }
     let before = chain.clone();

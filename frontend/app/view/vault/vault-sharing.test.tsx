@@ -276,6 +276,13 @@ describe("the machines in a shared Vault", () => {
         expect(screen.queryByRole("button", { name: /Keep/ })).toBeNull();
     });
 
+    it("says the list of machine changes is full and what to do, with nothing to press", () => {
+        setVaults([{ ...two, sharing: { ...two.sharing!, sync: { state: "full", behind: 1, at: 0, machine: "studio-pc" } } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(screen.getByText(/list of machine changes is full, so studio-pc can't be taken out again/)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: /Keep/ })).toBeNull();
+    });
+
     it("offers only to remove a machine that is no longer listed", () => {
         setVaults([{ ...two, sharing: { ...two.sharing!, sync: { ...stuck, stuck_gone: true } } }]);
         render(() => <VaultSharingSection vaultId="vault-w" />);

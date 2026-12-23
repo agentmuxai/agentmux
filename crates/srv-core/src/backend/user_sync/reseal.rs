@@ -216,6 +216,15 @@ pub(super) fn gone_to_remove(conn: &Connection, collection: &str, chain: &Chain,
     Ok(out)
 }
 
+/// Whether a machine waited for is no member and the chain has no room to take it out again (`ops::remove_again`): what
+/// waits stays waiting until the collection is started again. Read from the store.
+pub fn no_room(conn: &Connection, collection: &str) -> bool {
+    let Ok(chains) = chain_store::load_all(conn) else { return false };
+    let Some(chain) = chains.get(collection) else { return false };
+    let Ok(state) = chain.state(collection) else { return false };
+    !ops::room_to_remove_again(chain, ops::MAX_ENTRIES) && still_in(conn, collection, chain).is_ok_and(|t| t.iter().any(|m| !state.members.contains_key(m)))
+}
+
 /// [`no_signer_left`], read from the store.
 pub fn to_decide(conn: &Connection, collection: &str) -> Vec<String> {
     let Ok(chains) = chain_store::load_all(conn) else { return Vec::new() };

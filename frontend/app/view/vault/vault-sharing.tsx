@@ -164,6 +164,9 @@ function SyncLine(props: { sharing: VaultSharing }): JSX.Element {
                     <Show when={line().state === "new_key"}>
                         {t("vault.sharing.syncNewKey", { count: line().behind, machine: line().machine || t("vault.sharing.machineUnnamed") })}
                     </Show>
+                    <Show when={line().state === "full"}>
+                        {t("vault.sharing.syncFull", { machine: line().machine || t("vault.sharing.machineUnnamed") })}
+                    </Show>
                     <Show when={line().state === "unshared" && !line().stuck_id}>
                         {t("vault.sharing.syncUnshared", { count: line().behind, machine: line().machine || t("vault.sharing.machineUnnamed") })}
                     </Show>

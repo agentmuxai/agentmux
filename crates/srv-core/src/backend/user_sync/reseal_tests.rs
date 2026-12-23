@@ -745,3 +745,28 @@ fn a_machine_let_in_and_removed_beside_the_chain_is_waited_for_there_too() {
     assert_eq!(read(&a, "task.1").as_deref(), Some("written on c"));
     assert_eq!(e.open(&log::current(&a.conn, C, "task.1").unwrap().unwrap()), None);
 }
+
+#[test]
+fn a_chain_with_no_room_to_remove_it_again_holds_the_writes_and_syncs_the_rest() {
+    let (mut a, mut b, _c, e) = let_in_on_the_losing_side(true);
+    // a's chain grows to where one more entry fits, and the two it takes to let e in and out do not.
+    for i in 0.. {
+        if a.chains[C].entries.len() + 1 >= ops::MAX_ENTRIES {
+            break;
+        }
+        let policy = if i % 2 == 0 { Policy::AutoProven } else { Policy::Approve };
+        a.with(|ctx| ops::change(ctx, C, Change::SetPolicy { policy })).unwrap();
+    }
+    a.write("task.a", "from a");
+    // b learns that its changes lost, and the round goes on to its end.
+    round(&mut b, &mut a);
+    assert_eq!(read(&b, "task.a").as_deref(), Some("from a"));
+    assert_eq!(b.with(|ctx| ops::redo_removals(ctx, C)), Ok(0), "nothing it can sign");
+    assert_eq!(b.with(|ctx| ops::remove_again(ctx, C, &e.id)), Err(OpError::TooBig));
+    b.write("task.b", "from b");
+    assert_eq!(super::reseal::held_back(&b.conn, C), Some((1, vec![e.id.clone()])));
+    assert!(super::reseal::no_room(&b.conn, C));
+    round(&mut b, &mut a);
+    round(&mut a, &mut b);
+    assert_eq!(read(&a, "task.b"), None, "it stays here");
+}
