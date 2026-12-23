@@ -34,6 +34,10 @@ export function describePermission(permission: string): PermissionText {
             };
         case "agents:accounts":
             return { text: "See the names you gave the accounts your agents run on, never an email" };
+        case "waiting:read":
+            return {
+                text: "See what is waiting for you: its kind, which agent, and since when, and take you there when you click. Never what is asked, and it can't answer for you.",
+            };
         case "tasks:read":
             return { text: "See the Kanban's tasks: their titles, who is on them and where they stand" };
         case "agents:send":

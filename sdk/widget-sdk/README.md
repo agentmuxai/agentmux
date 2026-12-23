@@ -48,10 +48,12 @@ That bundles a copy into your widget, which works with any AgentMux that speaks 
 | `am.agents.list()`, `am.agents.send()` | `agents:read`, `agents:send`. |
 | `am.agents.details()` | Each agent's seat and leads, state, status line, tasks, today's spend and plan use (`agents:details`), for every agent on this computer, running or not, and names, states and seats on the user's other computers. An account's name also needs `agents:accounts`. A fact nobody has is `null`: show it as unknown, not as zero. |
 | `am.tasks.list()` | The Kanban's tasks: number, title, state, agent, repository, PR, checklist progress (`tasks:read`). |
+| `am.waiting.list()`, `am.waiting.open(id)` | What waits on the user: kind, agent and since when, never what is asked (`waiting:read`). `open` takes them to where it is answered, only on a click. The `waiting` event says the list changed. |
 | `useVisibility(am, { onActive, onDormant })` | Pause work while the pane is hidden. |
 | `AgentMuxError` | `code`, `name` (`permission_denied`, …), `message`, `data`. |
 
 `agents:details` and `agents:accounts` are new: an AgentMux older than this change refuses a manifest that lists either.
+`waiting:read` is new: an AgentMux older than this change refuses a manifest that lists it.
 
 `links:open` is new: an AgentMux older than this change refuses a manifest that lists it, and one that has it refuses `am.ui.openUrl` to a widget that doesn't list it. A method a widget wasn't granted rejects with `AgentMuxError` named `permission_denied`; `err.data.permission` names what it needs.
 
