@@ -4,7 +4,7 @@
 /**
  * The open factory in the box a pane gives it: it takes the pane's width, so a checkpoint's rule opens beside the chart in a
  * wide pane and after it in a narrow one, a chart taller than the pane can be scrolled to its end, and the rule stays in view
- * wherever the chart is scrolled to.
+ * wherever the chart is scrolled to. Docked over a narrow pane's foot, it is scrolled out of the way of a step pressed there.
  * Skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
  */
 
@@ -12,6 +12,7 @@ import { join } from "node:path";
 import * as sass from "sass";
 import { beforeAll, describe, expect, it } from "vitest";
 import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "../agent/components/layout-browser";
+import { clearOfRule } from "./factory-rule-clear";
 
 const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
@@ -32,7 +33,7 @@ const pane = (name: string, width: number) => `<div style="width:${width}px;heig
     <div class="factory${name === "narrow" ? " factory--narrow" : ""}" id="${name}">
       <div class="factory-toolbar">Factory</div>
       <div class="factory-main">
-        <div class="factory-graph factory-flow"><ol class="factory-flow__line">${'<li class="factory-flow__step">Stage</li>'.repeat(30)}</ol></div>
+        <div class="factory-graph factory-flow"><ol class="factory-flow__line">${'<li class="factory-flow__step"><button>Stage</button></li>'.repeat(30)}</ol></div>
         <aside class="factory-detail">The rule</aside>
       </div>
     </div>
@@ -65,6 +66,19 @@ for (const name of ${JSON.stringify(Object.keys(PANES))}) {
     inViewAtEnd: inView(),
   };
 }
+// A step under the docked rule, one below the pane, and the last one: each as before and after it is pressed.
+const narrow = document.getElementById("narrow");
+const rule = narrow.querySelector(".factory-detail");
+const steps = [...narrow.querySelectorAll("button")];
+const clear = (step) => step.getBoundingClientRect().bottom <= rule.getBoundingClientRect().top;
+narrow.scrollTop = 0;
+const under = steps.findIndex((s) => s.getBoundingClientRect().bottom > rule.getBoundingClientRect().top);
+results.pressed = [under, under + 3, steps.length - 1].map((index) => {
+  narrow.scrollTop = 0;
+  const before = clear(steps[index]);
+  clearOfRule(steps[index]);
+  return { before, after: clear(steps[index]), inPane: steps[index].getBoundingClientRect().top >= narrow.getBoundingClientRect().top };
+});
 const out = document.createElement("pre");
 out.id = "result";
 out.textContent = JSON.stringify(results);
@@ -72,12 +86,12 @@ document.body.appendChild(out);
 `;
 
 type Measure = { width: number; height: number; scrolled: number; beside: boolean; after: boolean; inViewAtTop: boolean; inViewAtEnd: boolean; gapAtTop: number };
-let measured: Record<keyof typeof PANES, Measure>;
+let measured: Record<keyof typeof PANES, Measure> & { pressed: { before: boolean; after: boolean; inPane: boolean }[] };
 
 beforeAll(async () => {
     if (!BROWSER) return;
     const panes = Object.entries(PANES).map(([name, width]) => pane(name, width)).join("");
-    const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${panes}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`;
+    const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${panes}<script>window.addEventListener("load",()=>{${clearOfRule.toString()}\n${MEASURE}})</script>`;
     measured = await measureInBrowser(BROWSER, html, { width: 1300, height: 1100 });
 }, 90_000);
 
@@ -101,6 +115,11 @@ describe("the open factory in its pane", () => {
         const view = measured[name as keyof typeof PANES];
         expect(view.inViewAtTop).toBe(true);
         expect(view.inViewAtEnd).toBe(true);
+    });
+
+    it("scrolls a step pressed under the docked rule to above it", () => {
+        if (!BROWSER) return;
+        expect(measured.pressed).toEqual(Array(3).fill({ before: false, after: true, inPane: true }));
     });
 
     it("docks the rule on the narrow pane's bottom edge, with no strip of chart showing under it", () => {
