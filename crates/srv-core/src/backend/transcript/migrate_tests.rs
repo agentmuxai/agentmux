@@ -511,6 +511,31 @@ fn a_line_that_is_not_utf8_is_kept_byte_for_byte_and_the_lines_around_it_still_c
 }
 
 #[test]
+fn a_reply_left_unfinished_before_a_line_that_is_not_utf8_does_not_rebuild_the_file_every_pass() {
+    // A reply that stopped mid-stream, then a line that is not UTF-8, then the turn's end. The stretch before that line is
+    // planned as if more could follow, and nothing ever will.
+    let mut first = vec![init(), user("q")];
+    first.extend(fragments("cut", "half of an answer"));
+    let mut old = join(&first).into_bytes();
+    old.extend_from_slice(&[0xff, 0xfe, b'\n']);
+    old.extend_from_slice(join(&[result()]).as_bytes());
+    old.extend_from_slice(join(&old_transcript(2)).as_bytes());
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    fs.make_file(ZONE, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, "output", &old).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert_eq!(report.stats.pending_fragments, 0, "nothing after it can finish that reply");
+    assert_eq!(report.stats.orphan_fragments, 6, "they are kept");
+    assert_eq!(done(&fs)["pending_fragments"], 0);
+    let compacted = gen(&fs);
+    fs.append_lines(ZONE, "output", join(&[init(), user("more"), assistant("m9", "whole"), result()]).as_bytes()).unwrap();
+    let again = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert_eq!(again.outcome, Outcome::AlreadyCompact, "lines that are already whole need no rewrite");
+    assert_eq!(gen(&fs), compacted);
+}
+
+#[test]
 fn a_stretch_with_no_turn_boundary_is_cut_where_no_reply_is_in_flight() {
     // Six replies after one init and no `result`: no turn boundary for the whole file.
     let mut old = vec![init(), user("q")];

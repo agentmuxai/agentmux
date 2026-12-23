@@ -388,6 +388,7 @@ impl Build<'_> {
         // A line that is not UTF-8 (a stray byte in a captured line) is kept as it is, byte for byte. The lines
         // around it are planned as windows of their own, with `Open` so that no fragment whose message may
         // continue past the line is dropped.
+        let pending_before = self.report.stats.pending_fragments;
         let (mut at, mut from) = (0usize, 0usize);
         for raw in chunk.split_inclusive(|c| *c == b'\n') {
             let to = at + raw.len();
@@ -402,6 +403,14 @@ impl Build<'_> {
         }
         if from < chunk.len() {
             self.window_text(utf8(&chunk[from..], self.pos)?, end)?;
+        }
+        // A window that ends at a turn boundary (or the end of the file) holds finished history: what a stretch cut off
+        // at such a line left pending is planned the same way by every later pass, so it is kept for good and is not
+        // "pending". Counted as pending it would keep every later pass from taking only the file's end.
+        if end == WindowEnd::Final {
+            let stats = &mut self.report.stats;
+            stats.orphan_fragments += stats.pending_fragments - pending_before;
+            stats.pending_fragments = pending_before;
         }
         Ok(())
     }
