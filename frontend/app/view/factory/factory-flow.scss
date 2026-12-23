@@ -23,7 +23,7 @@
     box-sizing: border-box;
 }
 
-// The line from the step above.
+// The line from the step above. It is set far enough in to meet a two-line pill where its curve has flattened.
 .factory-flow__step + .factory-flow__step {
     margin-top: var(--space-3);
 }
@@ -31,7 +31,7 @@
 .factory-flow__step + .factory-flow__step::before {
     content: "";
     position: absolute;
-    left: var(--space-3);
+    left: calc(var(--space-3) + var(--space-2));
     bottom: calc(100% + 1px);
     height: var(--space-3);
     border-left: 1px solid var(--secondary-text-color);
@@ -50,6 +50,11 @@
     font-weight: 600;
 }
 
+// Its border is a pixel wider, which would set the line above it a pixel to the right of the others.
+.factory-flow__step--person::before {
+    margin-left: -1px;
+}
+
 // A step that opens something is a button filling its box.
 .factory-flow__step:has(> .ui-button) {
     padding: 0;
@@ -65,6 +70,14 @@
     text-align: start;
     white-space: normal;
     overflow-wrap: anywhere;
+}
+
+// The step whose detail shows is filled, not ringed: an accent ring is how "Stops for you" is told from a check.
+.factory-flow__step > .ui-button[aria-pressed="true"] {
+    color: var(--main-text-color);
+    border-color: transparent;
+    background: color-mix(in srgb, var(--accent-color) 30%, transparent);
+    box-shadow: none;
 }
 
 .factory-flow__aside {
