@@ -39,6 +39,10 @@ async fn no_path_writes_an_incognito_panes_address() {
     patch.insert("url".into(), json!("https://hidden-site.example/c"));
     patch.insert("browser:sleep".into(), json!({ "url": "https://hidden-site.example/c", "title": "hidden-site", "favicon": "https://hidden-site.example/i.png" }));
     patch.insert("browser:popup_windows".into(), json!([{ "id": "p", "url": "https://hidden-site.example/popup" }]));
+    // The sites a pane is limited to, and the ones it opened.
+    for key in ["browser:allowed_origins", "browser:opened_origins"] {
+        patch.insert(key.into(), json!(["https://hidden-site.example"]));
+    }
     crate::server::http_shell::broadcast_meta_update(&state, &pane, &patch).unwrap();
 
     // The open tab still has all of it.

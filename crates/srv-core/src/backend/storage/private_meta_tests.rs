@@ -24,6 +24,8 @@ fn pane(oid: &str, identity: Option<&str>, host: &str) -> Block {
         "url": format!("https://{host}/page"),
         "frame:title": format!("{host} account"),
         "browser:sleep": { "url": format!("https://{host}/page"), "title": host },
+        "browser:allowed_origins": [format!("https://{host}")],
+        "browser:opened_origins": [format!("https://{host}")],
     }));
     if let Some(identity) = identity {
         m.insert("browser:identity".to_string(), json!(identity));
