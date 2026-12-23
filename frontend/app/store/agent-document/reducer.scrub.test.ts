@@ -449,3 +449,15 @@ describe("an open question that messages and notes came after", () => {
         expect((r.state.nodes[0] as ToolNode).status).toBe("success");
     });
 });
+
+describe("a result that lands after the pane was mounted again mid-call", () => {
+    it("keeps the call's command: the new pane's parser never saw the call, so its row has none", () => {
+        const restored = update(seed([]), { type: "HistoryRestored", fromSnapshot: true, nodes: [tool("t1")] });
+
+        const done = tool("t1", { status: "success", params: {}, summary: "🔧 Bash", tool: "Other", toolName: "Unknown" });
+        const r = update(restored.state, { type: "StreamFlush", newNodes: [], updatedNodes: [done] });
+
+        const row = r.state.nodes[0] as ToolNode;
+        expect(row).toMatchObject({ status: "success", params: { command: "echo hi" }, summary: "🔧 Bash echo hi" });
+    });
+});

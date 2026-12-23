@@ -1217,9 +1217,19 @@ function isDuplicate(
  * declined) would otherwise wholesale-clobber them since the tool has no
  * log buffer.
  */
+function hasNoParams(node: ToolNode): boolean {
+    return Object.keys(node.params ?? {}).length === 0;
+}
+
 function mergeReplacement(existing: DocumentNode, replacement: DocumentNode): DocumentNode {
     if (existing.type !== "tool" || replacement.type !== "tool") {
         return replacement;
+    }
+    // A result whose call this parser never saw (the pane mounted again while the tool ran) says nothing about the
+    // call: the row keeps what it already knows of it.
+    if (hasNoParams(replacement) && !hasNoParams(existing)) {
+        const { tool, toolName, params, summary, timestamp } = existing;
+        replacement = { ...replacement, tool, toolName, params, summary, timestamp };
     }
     // A resolved AskUserQuestion's `answerText`/`timeoutNote`/`questionText`
     // are set only by useAgentQuestions.ts's optimistic handleAnswer/
