@@ -29,6 +29,14 @@ describe("ConfirmPanel", () => {
         expect(buttons).toEqual(["Cancel", "Delete account"]);
     });
 
+    it("is marked as the person's own only when the caller says so, around the confirming button", () => {
+        panel({ operatorOnly: true });
+        expect(screen.getByRole("button", { name: "Delete account" }).closest("[data-operator-only]")).toBe(screen.getByRole("group"));
+        cleanup();
+        panel();
+        expect(screen.getByRole("group").hasAttribute("data-operator-only")).toBe(false);
+    });
+
     it("cancels from Cancel and from Escape, and asks nothing of the confirm", () => {
         const { onConfirm, onCancel } = panel();
         fireEvent.click(screen.getByRole("button", { name: "Cancel" }));

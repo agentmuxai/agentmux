@@ -19,6 +19,7 @@ import english from "@/app/i18n/locales/en.json";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { TemplateArt } from "@/app/view/art/TemplateArt";
+import { focusOnOpen } from "@/util/focusutil";
 
 import { FactoryTemplateFlow } from "./factory-flow";
 
@@ -124,9 +125,6 @@ export function FactoryTemplateLook(props: { template: FactoryTemplateOption; on
     const [name, setName] = createSignal(props.template.name);
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
-    let root: HTMLElement | undefined;
-    // The view takes the focus, not a button, so a held or repeated Enter makes nothing.
-    onMount(() => root?.focus({ preventScroll: true }));
 
     const make = () => {
         if (busy() || Date.now() - opened < MAKE_GUARD_MS) return;
@@ -140,7 +138,8 @@ export function FactoryTemplateLook(props: { template: FactoryTemplateOption; on
 
     return (
         <section
-            ref={root}
+            // The view takes the focus, not a button, so a held or repeated Enter makes nothing.
+            ref={(el) => focusOnOpen(el)}
             class="factory-look"
             tabIndex={-1}
             aria-label={props.template.name}

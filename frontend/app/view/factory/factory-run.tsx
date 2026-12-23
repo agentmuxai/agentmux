@@ -118,6 +118,7 @@ export function FactoryRunPanel(props: {
 
     return (
         <ConfirmPanel
+            operatorOnly
             class="factory-run"
             title={t("factory.run.title", { name: props.boardName })}
             confirmLabel={t("factory.run.button")}

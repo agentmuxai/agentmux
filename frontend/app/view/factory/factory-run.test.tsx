@@ -61,6 +61,13 @@ describe("Run", () => {
         expect(factoryCanRun(undefined)).toBe(false);
     });
 
+    it("marks the panel that holds Run as the person's own, so an agent's UI tool cannot press it", () => {
+        h.rows = [agent("lead")];
+        const { view } = panel();
+        const button = Array.from(view.container.querySelectorAll("button")).find((el) => el.textContent?.trim() === "▶ Run");
+        expect(button?.closest("[data-operator-only]")?.classList.contains("factory-run")).toBe(true);
+    });
+
     it("preselects the free lead, says what is asked, and sends once however fast Run is pressed", async () => {
         h.rows = [agent("worker"), agent("lead")];
         const { view, run, onSent } = panel();
