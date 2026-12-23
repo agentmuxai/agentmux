@@ -69,6 +69,8 @@ pub fn install(mstore: Arc<Store>, identity: Arc<Store>, config: Arc<ConfigState
         Ok(n) => tracing::info!(cards = n, "kanban: gave cards from before the list of pull requests their one"),
         Err(e) => tracing::warn!(error = %e, "kanban: the list of pull requests was not filled in"),
     }
+    // Task files are kept beside the store that opened, which is not the shared one when that did not open.
+    crate::backend::task_media::follow(&identity);
     let _ = CONTEXT.set(Context { mstore, identity, config, broker, http });
 }
 
@@ -188,7 +190,8 @@ fn tick(ctx: &Context, idle_since: &mut HashMap<String, i64>, now_ms: i64) -> Ve
 /// Forget the files of tasks finished long ago, and remove the stored files no task still names (and the
 /// uploads that were never attached).
 fn prune_media(store: &crate::backend::storage::store::Store, now: i64) {
-    let Some(root) = crate::backend::task_media::default_root() else { return };
+    // Only the folder beside this store: the sweep deletes every file the store does not name.
+    let Some(root) = crate::backend::task_media::root_of_store(store) else { return };
     if store.work_media_prune(now).is_err() {
         return;
     }
@@ -530,5 +533,27 @@ mod tests {
         assert_eq!(ago(3 * 3_600_000, 0), "3 h ago");
         assert_eq!(ago(3 * 86_400_000, 0), "3 d ago");
         assert_eq!(ago(0, 10), "just now");
+    }
+
+    #[test]
+    fn a_store_sweeps_only_the_media_folder_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 60 * 60);
+        let old_file = |root: std::path::PathBuf, byte: &str| {
+            let path = crate::backend::task_media::blob_path(&root, &byte.repeat(32), "image/png").unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+            path
+        };
+        // Another store's file, in the folder the shared store would use, and one of this store's leftovers.
+        let theirs = old_file(crate::backend::task_media::default_root().unwrap(), "ab");
+        let own = old_file(dir.path().join("task-media"), "cd");
+
+        prune_media(&store, agentmux_common::time::now_ms());
+
+        assert!(theirs.exists(), "a file another store names is not this store's to remove");
+        assert!(!own.exists(), "its own unnamed file goes");
     }
 }
