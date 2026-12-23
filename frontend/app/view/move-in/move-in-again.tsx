@@ -84,6 +84,8 @@ export function UndoNote(props: {
 }
 
 export function ReadyUndo(props: {
+    /** An import with no agent made: there is nothing to keep, and the words are about the sessions only. */
+    importOnly?: boolean;
     ready: {
         confirming: () => boolean;
         setConfirming: (value: boolean) => void;
@@ -98,23 +100,25 @@ export function ReadyUndo(props: {
             fallback={
                 <div class="move-in-actions">
                     <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.setConfirming(true)} data-testid="move-in-undo">
-                        {t("moveIn.ready.undo")}
+                        {props.importOnly ? t("moveIn.import.undo") : t("moveIn.ready.undo")}
                     </Button>
                 </div>
             }
         >
-            <p class="move-in-muted">{t("moveIn.ready.undoHint")}</p>
+            <p class="move-in-muted">{props.importOnly ? t("moveIn.import.undoHint") : t("moveIn.ready.undoHint")}</p>
             <label class="move-in-summary__confirm">
                 <input type="checkbox" checked={keepRecord()} onChange={(e) => setKeepRecord(e.currentTarget.checked)} />
                 <span>{t("moveIn.ready.undoKeepRecord")}</span>
             </label>
             <div class="move-in-actions">
                 <Button tone="danger" disabled={props.ready.busy()} onClick={() => props.ready.undo(false, keepRecord())} data-testid="move-in-undo-confirm-remove">
-                    {t("moveIn.ready.undoRemove")}
+                    {props.importOnly ? t("moveIn.import.undoRemove") : t("moveIn.ready.undoRemove")}
                 </Button>
-                <Button disabled={props.ready.busy()} onClick={() => props.ready.undo(true, keepRecord())} data-testid="move-in-undo-confirm-keep">
-                    {t("moveIn.ready.undoKeep")}
-                </Button>
+                <Show when={!props.importOnly}>
+                    <Button disabled={props.ready.busy()} onClick={() => props.ready.undo(true, keepRecord())} data-testid="move-in-undo-confirm-keep">
+                        {t("moveIn.ready.undoKeep")}
+                    </Button>
+                </Show>
                 <Button tone="quiet" onClick={() => props.ready.setConfirming(false)} data-testid="move-in-undo-cancel">
                     {t("moveIn.ready.cancel")}
                 </Button>

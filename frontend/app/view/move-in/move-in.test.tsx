@@ -1058,6 +1058,43 @@ describe("MoveInView dry run", () => {
         expect(getByRole("button", { name: "Apply pass" })).toBeTruthy();
     });
 
+    it("offers to undo an import when no agent was made", async () => {
+        const report = { planId: "1-2", imported: 2, skipped: 0, appended: 0, failed: [], withheld: [], bytes: 10 };
+        const undone = { ok: true, planId: "1-2", ready: null, removed: [], workspaces: [], imported: 2, notes: [], undone: true };
+        let sent: { keepAgents?: boolean } | null = null;
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/ingest")
+                    ? { ok: true, planId: "1-2", report }
+                    : u.endsWith("/api/v1/move-in/undo")
+                      ? ((sent = JSON.parse(init?.body ?? "{}")), undone)
+                      : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, queryByTestId } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Run the dry run" }));
+        await settle();
+        await settle();
+        expect(queryByTestId("move-in-undo")).toBeNull();
+        fireEvent.click(getByRole("button", { name: "Import these sessions" }));
+        await settle();
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Undo this import" }));
+        await settle();
+        expect(queryByTestId("move-in-undo-confirm-keep")).toBeNull();
+        fireEvent.click(getByRole("button", { name: "Remove the imported sessions" }));
+        await settle();
+        await settle();
+        expect(sent?.keepAgents).toBe(false);
+        expect(getByRole("button", { name: "Run the dry run" })).toBeTruthy();
+    });
+
     it("registers as a native pane tab with its label and icon", () => {
         expect(moveInPaneTab.view).toBe("move-in");
         expect(moveInPaneTab.label).toBe("Bring your history in");
