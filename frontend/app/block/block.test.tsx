@@ -879,3 +879,34 @@ describe("Block — backfill outstanding from the very start", () => {
         expect(covers()[0].classList.contains("is-fading")).toBe(true);
     });
 });
+
+/** A view that throws while it draws gets the pane's crash panel (Reload, Close), not a bare stack trace. */
+describe("Block — a view that throws while it draws", () => {
+    let throws = true;
+    registerPaneTab({
+        apiVersion: 1,
+        view: "throwsondraw",
+        label: "Throws",
+        icon: "t",
+        create: () => ({
+            component: () => {
+                if (throws) throw new Error("view exploded");
+                return (<div data-testid="drawn-content" />) as any;
+            },
+        }),
+    });
+
+    it("shows the pane's crash panel, whose Reload draws the view again", async () => {
+        throws = true;
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        setBlockView("t1", "throwsondraw");
+        const Block = await loadBlock();
+        const { container } = render(() => <Block nodeModel={makeNodeModel({ blockId: "t1" })} preview={false} />);
+        await vi.waitFor(() => expect(container.querySelector('[data-testid="block-error-fallback"]')).not.toBeNull());
+        expect(container.querySelector(".error-boundary")).toBeNull();
+
+        throws = false;
+        container.querySelector<HTMLElement>('[data-testid="block-error-fallback-reload"]')!.click();
+        await vi.waitFor(() => expect(container.querySelector('[data-testid="drawn-content"]')).not.toBeNull());
+    });
+});
