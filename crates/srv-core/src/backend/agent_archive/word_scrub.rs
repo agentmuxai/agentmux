@@ -227,7 +227,7 @@ mod tests {
     }
     fn withheld(text: &str, secret: &str) {
         let out = scrub(text);
-        assert!(!out.contains(secret), "{secret} survived in {out}");
+        assert!(!out.contains(secret), "a made-up secret survived the scrub");
         assert!(out.contains(WITHHELD), "{out}");
     }
 
