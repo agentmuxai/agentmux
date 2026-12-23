@@ -275,34 +275,7 @@ export function answerRpc(
         return { data: result, answer: "copy" };
     }
     if (command === "kanban.act" && store && data && typeof data === "object") {
-        const req = data as { action?: string; id?: string; agent?: string; text?: string; rank?: number };
-        const known = AGENTS.some((a) => a.name === req.agent);
-        if (req.action === "move" && req.id === "demo-task-2" && req.agent === "web-frontend") {
-            store.story.movedCard = true;
-            return { data: { ok: true, id: "demo-task-2" }, answer: "copy", events: [boardChanged()] };
-        }
-        // A card dropped on an agent's name is started on it; one dropped in a waiting column or group stays there.
-        if (req.action === "start" && req.id && known) {
-            (store.story.started ??= {})[req.id] = req.agent!;
-            return { data: { ok: true, id: req.id }, answer: "copy", events: [boardChanged()] };
-        }
-        if (req.action === "move" && req.id && typeof req.agent === "string" && (known || req.agent === "")) {
-            (store.story.moves ??= {})[req.id] = { agent: req.agent, rank: req.rank };
-            return { data: { ok: true, id: req.id }, answer: "copy", events: [boardChanged()] };
-        }
-        if (req.action === "answer" && req.id === "demo-task-5" && typeof req.text === "string") {
-            const lower = req.text.toLowerCase();
-            const provider = lower.includes("stripe")
-                ? "Stripe"
-                : lower.includes("paypal")
-                  ? "PayPal"
-                  : lower.includes("manual") || lower.includes("double")
-                    ? "Manual test double"
-                    : null;
-            if (!provider) return { data: { ok: false }, answer: "empty", notice: "Changes are off in the demo." };
-            return { data: { ok: true, id: "demo-task-5" }, answer: "copy", ...answerQuestion(store, provider) };
-        }
-        return { data: { ok: false }, answer: "empty", notice: "Changes are off in the demo." };
+        return answerKanbanAct(data as KanbanAct, store);
     }
     const seeded = seededRpc(command, data as Obj | undefined, store);
     if (seeded) return seeded;
@@ -310,6 +283,42 @@ export function answerRpc(
         return { data: emptyRead(command), answer: "empty" };
     }
     return { data: null, answer: "empty" };
+}
+
+type KanbanAct = { action?: string; id?: string; agent?: string; text?: string; rank?: number };
+
+/** The Kanban's buttons and drags: the story's two moves, then any card onto a known agent. */
+function answerKanbanAct(
+    req: KanbanAct,
+    store: DemoStore
+): { data: unknown; answer: AnswerKind; notice?: string; events?: Obj[]; later?: LaterEvents[] } {
+            const known = AGENTS.some((a) => a.name === req.agent);
+    if (req.action === "move" && req.id === "demo-task-2" && req.agent === "web-frontend") {
+        store.story.movedCard = true;
+        return { data: { ok: true, id: "demo-task-2" }, answer: "copy", events: [boardChanged()] };
+    }
+    // A card dropped on an agent's name is started on it; one dropped in a waiting column or group stays there.
+    if (req.action === "start" && req.id && known) {
+        (store.story.started ??= {})[req.id] = req.agent!;
+        return { data: { ok: true, id: req.id }, answer: "copy", events: [boardChanged()] };
+    }
+    if (req.action === "move" && req.id && typeof req.agent === "string" && (known || req.agent === "")) {
+        (store.story.moves ??= {})[req.id] = { agent: req.agent, rank: req.rank };
+        return { data: { ok: true, id: req.id }, answer: "copy", events: [boardChanged()] };
+    }
+    if (req.action === "answer" && req.id === "demo-task-5" && typeof req.text === "string") {
+        const lower = req.text.toLowerCase();
+        const provider = lower.includes("stripe")
+            ? "Stripe"
+            : lower.includes("paypal")
+              ? "PayPal"
+              : lower.includes("manual") || lower.includes("double")
+                ? "Manual test double"
+                : null;
+        if (!provider) return { data: { ok: false }, answer: "empty", notice: "Changes are off in the demo." };
+        return { data: { ok: true, id: "demo-task-5" }, answer: "copy", ...answerQuestion(store, provider) };
+    }
+    return { data: { ok: false }, answer: "empty", notice: "Changes are off in the demo." };
 }
 
 function openPaneTab(
