@@ -118,6 +118,7 @@ impl TmuxClient {
                     });
                 }
                 Ended::Left => return None,
+                Ended::Detached => return self.let_go(&mut leave_rx, stopped).await,
                 Ended::Dropped {
                     code,
                     attached,
@@ -127,7 +128,7 @@ impl TmuxClient {
                     // own and say why, as the helper path does.
                     if let Some(line) = self.stop_after_drop(code, &stderr) {
                         return self
-                            .wait_for_user(&line, &mut leave_rx, stopped, &path, &name)
+                            .wait_for_user(&line, &mut leave_rx, stopped, Some((&path, &name)))
                             .await;
                     }
                     // A client that drew something attached: the next drop is a new failure,
@@ -318,15 +319,22 @@ impl TmuxClient {
         None
     }
 
+    /// Opened somewhere else (another attach detaches this one), or detached by hand. Taking it back would throw the other
+    /// one out, and it is not this pane's to end any more.
+    async fn let_go(&mut self, leave_rx: &mut watch::Receiver<Leave>, stopped: Stopped) -> Option<Done> {
+        let line = super::durable_ssh::let_go_note(&self.conn);
+        self.wait_for_user(&line, leave_rx, stopped, None).await
+    }
+
     /// Stay (a refused login, a link the person disconnected) until the pane leaves: closing it
-    /// still ends the session, and a restart replaces this run.
+    /// still ends the session (`ends`: the tmux and the session; `None` when it isn't the pane's any
+    /// more), and a restart replaces this run.
     async fn wait_for_user(
         &mut self,
         line: &str,
         leave_rx: &mut watch::Receiver<Leave>,
         stopped: Box<dyn FnOnce(Done) + Send>,
-        path: &str,
-        name: &SessionName,
+        ends: Option<(&str, &SessionName)>,
     ) -> Option<Done> {
         self.note(line).await;
         stopped(Done {
@@ -344,7 +352,9 @@ impl TmuxClient {
                 Leave::Stay => {}
                 Leave::Detach => return None,
                 Leave::End => {
-                    self.kill_session(path, name).await;
+                    if let Some((path, name)) = ends {
+                        self.kill_session(path, name).await;
+                    }
                     return None;
                 }
             }
@@ -625,7 +635,9 @@ impl TmuxClient {
             }
         });
         let stderr = String::from_utf8_lossy(&tail).into_owned();
-        if code == Some(0) {
+        if code == Some(0) && client_was_detached(&stderr) {
+            Ended::Detached
+        } else if code == Some(0) {
             Ended::Exited(0)
         } else {
             Ended::Dropped {
@@ -683,6 +695,13 @@ fn probe_refused(error: &tmux::ProbeError) -> bool {
     }
 }
 
+/// Whether a tmux client that exited 0 was detached rather than ended with its session: it says which as its last words
+/// (`[detached (from session NAME)]`, or `[exited]`), before a line `ssh` may add.
+fn client_was_detached(tail: &str) -> bool {
+    let last = |line: &&str| !line.trim().is_empty();
+    tail.lines().rev().filter(last).take(2).any(|line| line.contains("[detached (from session "))
+}
+
 /// A running tmux client and the pane pty it draws on.
 struct Client {
     child: Box<dyn portable_pty::Child + Send + Sync>,
@@ -697,6 +716,8 @@ enum Ended {
     Exited(i32),
     /// The pane left (detach or end) because it was stopped or closed.
     Left,
+    /// Another client took the session, or the person detached it: it runs on without this pane.
+    Detached,
     /// The pane's own input ended the session (a signal).
     EndedHere,
     /// The link dropped or stalled: its exit code, whether anything was drawn,

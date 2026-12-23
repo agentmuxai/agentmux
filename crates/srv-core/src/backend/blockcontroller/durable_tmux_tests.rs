@@ -509,4 +509,60 @@ os.execvp(argv[0], argv)
         assert!(sessions(&socket_dir, &bin).contains(session), "the session is still there for the next start");
         run_tmux(&socket_dir, &bin, &["kill-server"]);
     }
+
+    /// An `ssh` that logs its remote command, then runs `script` when it is asked to attach.
+    fn scripted_ssh(dir: &Path, script: &str) -> PathBuf {
+        let sh = dir.join("scripted_ssh");
+        std::fs::write(&sh, format!("#!/bin/sh\nfor last; do :; done\necho \"$last\" >> '{}'\ncase \"$last\" in *new-session*) ;; *) exit 0;; esac\n{script}\n", dir.join("log").display())).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        sh
+    }
+
+    fn logged(dir: &Path, needle: &str) -> usize {
+        std::fs::read_to_string(dir.join("log")).unwrap_or_default().lines().filter(|l| l.contains(needle)).count()
+    }
+
+    fn any_version() -> (String, Version) {
+        ("tmux".to_string(), Version::parse("tmux 3.4").unwrap())
+    }
+
+    /// The session opened from another pane or computer detaches this client, which exits 0 like one whose shell ended. The
+    /// pane must keep the session, say so, and neither take it back nor end it when it closes.
+    #[tokio::test]
+    async fn a_client_detached_from_elsewhere_keeps_the_session_and_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = scripted_ssh(dir.path(), r"printf '\033[?1049hwork\033[?1049l\r\n[detached (from session amx-away)]\r\nConnection to host closed.\r\n'; exit 0");
+        let state = core_parts();
+        let block = "tmux-detached-elsewhere";
+        let client = e2e_client(&state, block, "amx-detached-host", "amx-away", ssh, Vec::new(), any_version());
+        let (_input_tx, input_rx) = mpsc::unbounded_channel();
+        let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let (stopped_tx, stopped_rx) = tokio::sync::oneshot::channel();
+        let run = tokio::spawn(async move {
+            client.run(input_rx, leave_rx, Box::new(move |done| {
+                let _ = stopped_tx.send(done);
+            })).await
+        });
+        let stopped = tokio::time::timeout(Duration::from_secs(15), stopped_rx).await.expect("the pane is shown stopped").expect("it waits for the person");
+        assert!(!stopped.session_over, "the session id is kept");
+        until_term(&state, block, "still runs on amx-detached-host").await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(logged(dir.path(), "new-session"), 1, "it does not take the session back");
+        leave_tx.send(Leave::End).unwrap();
+        assert_eq!(tokio::time::timeout(Duration::from_secs(10), run).await.expect("closing leaves").unwrap(), None);
+        assert_eq!(logged(dir.path(), "kill-session"), 0, "someone else has the session now");
+    }
+
+    #[tokio::test]
+    async fn a_client_whose_shell_ended_is_still_the_end_of_the_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = scripted_ssh(dir.path(), r"printf '\033[?1049h[detached (from session x)]\r\n$ exit\r\nlogout\033[?1049l\r\n[exited]\r\n'; exit 0");
+        let state = core_parts();
+        let client = e2e_client(&state, "tmux-exited", "amx-exited-host", "amx-exited", ssh, Vec::new(), any_version());
+        let (_input_tx, input_rx) = mpsc::unbounded_channel();
+        let (_leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let ended = tokio::time::timeout(Duration::from_secs(15), client.run(input_rx, leave_rx, Box::new(|_| {}))).await.expect("the run ends");
+        assert_eq!(ended, Some(Done { code: 0, session_over: true }));
+    }
 }

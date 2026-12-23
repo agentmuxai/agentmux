@@ -210,6 +210,11 @@ pub(super) struct Done {
 const PING_EVERY: Duration = Duration::from_secs(15);
 const STALLED_AFTER: Duration = Duration::from_secs(35);
 
+/// What a pane says when its session was opened somewhere else, or detached by hand.
+pub(super) fn let_go_note(conn: &str) -> String {
+    format!("This session was opened somewhere else, or detached, so this pane let it go. It still runs on {conn}. Press to open it here again.")
+}
+
 /// How the pane leaves its session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Leave {
