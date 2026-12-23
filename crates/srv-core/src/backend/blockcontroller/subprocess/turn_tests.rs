@@ -158,6 +158,26 @@ fn slow_stub(dir: &std::path::Path) -> std::path::PathBuf {
     script
 }
 
+/// The same failure twice in a row is about the agent, not the message: the second and those behind it stay queued.
+#[tokio::test]
+async fn a_failure_of_the_whole_agent_does_not_empty_the_queue() {
+    let ctrl = controller("turn-agent-wide");
+    let queued = |message: &str| config(std::path::Path::new("unused"), message);
+    ctrl.inner.lock().unwrap().pending_messages.extend([queued("second"), queued("third")]);
+    let (mut tries, mut reported) = (0, 0);
+    ctrl.start_queued(
+        Some(queued("first")),
+        |_| {
+            tries += 1;
+            Err(format!("session 's' is already owned by another AgentMux process (renewed {tries}ms ago)"))
+        },
+        |_| reported += 1,
+    );
+    let left: Vec<String> = ctrl.inner.lock().unwrap().pending_messages.iter().map(|c| c.message.clone()).collect();
+    assert_eq!((tries, reported), (2, 1));
+    assert_eq!(left, ["second", "third"]);
+}
+
 /// A queued message that can't start is reported, and the one behind it still runs.
 #[tokio::test]
 async fn a_queued_message_that_cannot_start_does_not_strand_the_ones_behind_it() {
