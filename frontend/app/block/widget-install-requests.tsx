@@ -35,7 +35,7 @@ const keyOf = (r: Pick<WidgetInstallRequest, "id" | "hash" | "signature">) => `$
 
 /** Sends the answer to srv through the host, the one way an approval can. */
 const decide = (r: WidgetInstallRequest, approve: boolean): Promise<void> =>
-    getApi().approvals.decideWidget(r.id, r.hash, approve, r.signature?.fingerprint ?? "");
+    getApi().approvals.decideWidget(r.id, r.hash, approve, r.signature?.fingerprint ?? "", { kind: r.kind, permissions: r.permissions });
 
 function InstallRequestPrompt(props: { request: WidgetInstallRequest } & ModalCloseProps): JSX.Element {
     const r = props.request;

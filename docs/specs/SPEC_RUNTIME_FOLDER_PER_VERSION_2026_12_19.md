@@ -75,6 +75,13 @@ If the rename fails (the file is not renameable, a share violation), setup falls
 and stops. After this change that is the only program that can conflict, and only when the rename is refused. `unins000.exe`'s
 uninstall list removes `agentmux.exe.old-*` (`[UninstallDelete]`).
 
+**The same version, already installed.** Channels share the install folder, so a second channel asks for a version the first one
+installed and is running; its folder is then in use, and the check above would refuse. The setup carries the list of its program
+files with their SHA-256 (`packaging/windows/install-file-list.ps1`). When every listed file is on disk with that hash, it replaces
+no program file, renames nothing and checks for no running program; it exits 0, and the hand-off that ran it starts that version for
+its channel (`installed-whole.iss`). This needs nothing from the updater, so it holds for an updater of any version. A missing or
+different file takes the ordinary path, and a refusal there names the channel that runs, with the process ids in the log only.
+
 ## 4. Pruning: the current version plus the previous one
 
 - The setup keeps this version's folder and the newest older one (the way back, as `KEEP_PREVIOUS = 1` today) and deletes every other

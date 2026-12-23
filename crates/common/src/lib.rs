@@ -56,6 +56,7 @@ pub mod log_retention;
 pub mod macos_protected;
 pub mod muxbus_reconnect;
 pub mod incidents;
+pub mod log_address;
 pub mod login_pty;
 pub mod owner_only;
 pub mod package_entry;
