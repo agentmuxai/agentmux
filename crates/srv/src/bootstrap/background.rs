@@ -35,8 +35,7 @@ pub fn spawn_background_subsystems(
     identity_store: &Arc<Store>,
     work_store: &Arc<Store>,
 ) -> BackgroundSubsystems {
-    install_build_slot();
-    crate::server::outside_files::install(mstore.clone(), id_store.clone(), identity_store.clone());
+    install_process_wide(mstore, id_store, identity_store);
 
     // Event infrastructure
     let event_bus = Arc::new(EventBus::new());
@@ -129,6 +128,13 @@ pub fn spawn_background_subsystems(
     }
 }
 
+
+/// What is installed once for the whole process, before anything that may use it: the build slot, and the stores
+/// that writing a config file outside AgentMux's folders reads (`outside_files.rs`).
+fn install_process_wide(mstore: &Arc<Store>, id_store: &Arc<Store>, identity_store: &Arc<Store>) {
+    install_build_slot();
+    crate::server::outside_files::install(mstore.clone(), id_store.clone(), identity_store.clone());
+}
 
 /// Agents' cargo waits for the host-wide build slot (build_slot.rs).
 fn install_build_slot() {
