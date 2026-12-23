@@ -262,6 +262,7 @@ async fn start_on_a_running_agent_claims_the_task_or_puts_it_back_when_the_agent
     let name = unique("runner");
     running_agent(&state, &name);
     let id = file(&state, "Start me").await;
+    state.work_store.conn().lock().unwrap().execute("UPDATE db_work_queue SET target_group = 'builders' WHERE id = ?1", [&id]).unwrap();
     let res = act(&state, json!({"action": "start", "id": id, "agent": name})).await;
     let t = board_task(&state, &id);
     match res {
@@ -275,6 +276,7 @@ async fn start_on_a_running_agent_claims_the_task_or_puts_it_back_when_the_agent
             assert_eq!(e.split(':').next(), Some(format!("couldn't reach {name}").as_str()), "{e}");
             assert_eq!(t.item.state, work_state::OPEN, "put back as it was");
             assert_eq!(t.item.attempts, 0, "its attempt not used");
+            assert_eq!(t.item.target_group, "builders", "still aimed at its group");
             assert!(events_of(&state, &id).iter().any(|(k, ..)| k == "start_failed"));
         }
     }

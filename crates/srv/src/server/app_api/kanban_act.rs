@@ -218,7 +218,7 @@ impl Act<'_> {
         if let Err(e) = tell(state, &reg, actor, start_text(&fresh, started.attempts, actor)).await {
             // Not delivered: put it back as it was, its attempt not used,
             // rather than leave it held by an agent that never heard of it.
-            let _ = store.work_unstart(
+            let back = store.work_unstart(
                 &t.item.id,
                 &reg.agent_id,
                 started.attempts,
@@ -227,6 +227,10 @@ impl Act<'_> {
                 &t.item.target_agent_uid,
                 now,
             );
+            // The start cleared the group the task was aimed at: left empty, any agent could claim it.
+            if back.unwrap_or(false) && !t.item.target_group.is_empty() {
+                let _ = store.work_restore_group(&t.item.id, &t.item.target_group, now);
+            }
             record(state, &t.item.id, &actor.name, actor.kind(), "start_failed", work_state::CLAIMED, &t.item.state, &format!("couldn't reach {}", reg.agent_id));
             changed(state);
             return Err(format!("couldn't reach {}: {e}", reg.agent_id));
