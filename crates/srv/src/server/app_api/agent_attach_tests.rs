@@ -171,3 +171,22 @@ async fn a_start_of_an_agent_on_a_removed_harness_is_refused_and_leaves_no_block
     assert!(err.contains("no longer available"), "{err}");
     assert!(blocks_of(&state, "ag-term").is_empty(), "no block was made");
 }
+
+/// A block left behind by an open that failed to write the agent's files was reused by the next open, which writes none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_that_cannot_write_the_agents_files_leaves_no_block() {
+    let state = crate::server::tests::test_state();
+    let (_ws, _tabs) = seed_workspace(&state, 1).await;
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("not-a-folder");
+    std::fs::write(&file, "x").unwrap();
+    // A harness that runs in a container needs no CLI on this computer, so the open gets as far as the agent's files.
+    let mut def = crate::backend::storage::agents::test_agent_def("ag-nofolder", "Nofolder", "opencode", "container", 1, "");
+    def.working_directory = file.to_string_lossy().to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+
+    let err = open_agent_impl(&state, open_cmd("ag-nofolder", None)).await.err().expect("the files cannot be written");
+
+    assert!(err.contains("working dir"), "{err}");
+    assert!(blocks_of(&state, "ag-nofolder").is_empty(), "nothing for the next open to reuse");
+}

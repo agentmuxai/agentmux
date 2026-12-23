@@ -5,7 +5,7 @@
 //! the code is moved from it unchanged.
 
 use super::*;
-use super::agent_open::{record_agent_open_launch, require_local_agent_row, resolve_cli_args, resolve_vendor_env_override, select_openable_agent, write_agent_config_files, AGENT_OPEN_INSTALL_WAIT_SECS};
+use super::agent_open::{require_local_agent_row, resolve_cli_args, resolve_vendor_env_override, select_openable_agent, AGENT_OPEN_INSTALL_WAIT_SECS};
 
 /// Step 1: the definition to open, by id or name, with its provider settled.
 pub(super) fn pick_openable_agent(state: &AppState, agent_ref: &str) -> Result<AgentDefinition, String> {
@@ -663,17 +663,6 @@ pub(super) fn agent_work_dir(agent: &AgentDefinition) -> String {
 /// The id the agent is known by on the message bus: its stored slug (stable across renames), else one derived from its name.
 pub(super) fn routing_id(agent: &AgentDefinition) -> String {
     if agent.slug.is_empty() { agentmux_common::slug::path_slug(&agent.name) } else { agent.slug.clone() }
-}
-
-/// Step 8: write the agent's config files, then record the launch and stamp the block before the resync.
-pub(super) fn write_files_and_record_launch(state: &AppState, agent: &AgentDefinition, routing_id: &str, work_dir: &str, block_id: &str) -> Result<(), String> {
-    // No collision resolution in this path — the function creates the dir if
-    // missing and overwrites whatever's there. Same-name same-hour launches
-    // will share a workdir; proper allocation is tracked as a follow-up.
-    write_agent_config_files(&state.mstore, &state.id_store, &state.identity_store, agent, routing_id, work_dir)?;
-    // Identity M4b-4: a controller can report its session id during the
-    // resync, and that capture finds the row by block (#3584).
-    record_agent_open_launch(&state.mstore, &agent.id, block_id)
 }
 
 /// The status of the pane's controller, or `init` when it has none yet. A pane seeded with a registry-derived

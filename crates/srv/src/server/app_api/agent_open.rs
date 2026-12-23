@@ -419,7 +419,11 @@ pub(super) async fn open_agent_inner(
     steps::add_launch_meta(&mut meta, provider, launch);
     steps::seed_harness_choice(&mut meta, &mstore, &agent, controller_type);
 
-    // 7. Create the block (see `create_agent_block`).
+    // 7. Write the config files while there is no block: a write that fails must not leave one, or the next open takes
+    //    the agent for set up and starts it without its instructions and tools.
+    write_agent_config_files(&mstore, &state.id_store, &state.identity_store, &agent, &routing_id, &work_dir)?;
+
+    // 8. Create the block (see `create_agent_block`).
     let meta_val = serde_json::to_value(&meta)
         .map_err(|e| format!("agent.open: meta serialize: {e}"))?;
     let block_id = match into_block {
@@ -435,8 +439,9 @@ pub(super) async fn open_agent_inner(
         "agent.open: block created + layout updated"
     );
 
-    // 8. Write the config files and record the launch (see `write_files_and_record_launch`).
-    steps::write_files_and_record_launch(state, &agent, &routing_id, &work_dir, &block_id)?;
+    // Identity M4b-4: a controller can report its session id during the resync, and that capture finds the row by block
+    // (#3584), so the launch is recorded first.
+    record_agent_open_launch(&mstore, &agent.id, &block_id)?;
 
     steps::start_controller(state, provider, &tab_id, &block_id, headless)?;
 
@@ -506,8 +511,9 @@ pub(crate) async fn create_held_agent_pane(state: &AppState, agent_id: &str, tab
         focus: Some(false),
         into_block_id: None,
     };
+    write_agent_config_files(&state.mstore, &state.id_store, &state.identity_store, &agent, &routing_id, &work_dir)?;
     let block_id = steps::create_agent_block(state, tab_id, meta_val, false, &cmd).await?;
-    steps::write_files_and_record_launch(state, &agent, &routing_id, &work_dir, &block_id)?;
+    record_agent_open_launch(&state.mstore, &agent.id, &block_id)?;
     super::agent_attach::set_desired(&state.mstore, &block_id, super::agent_attach::DESIRED_STOPPED);
     super::open_updates::broadcast_block_in_tab(state, &block_id, tab_id);
     Ok(block_id)
