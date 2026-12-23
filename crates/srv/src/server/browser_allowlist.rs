@@ -28,6 +28,8 @@ use crate::server::AppState;
 
 /// Block meta key mirroring a pane's list, for its header.
 pub(crate) const ALLOWED_META_KEY: &str = "browser:allowed_origins";
+/// Block meta key holding the sites a pane was opened with, so a retake brings them back apart from the ones added since.
+pub(crate) const OPENED_META_KEY: &str = "browser:opened_origins";
 
 #[derive(Default)]
 struct Lists {
@@ -38,6 +40,9 @@ struct Lists {
     unlimited: std::collections::HashSet<String>,
     /// Root pane → its chain's list (normal form, `allowed_origins::parse`).
     lists: HashMap<String, Vec<String>>,
+    /// Root pane → the sites its chain was opened with. Nothing is added to it later, and an agent's own text goes
+    /// into a secret field only on these.
+    opened: HashMap<String, Vec<String>>,
     /// Every member pane, the root included → its root.
     members: HashMap<String, String>,
 }
@@ -53,8 +58,14 @@ fn lock() -> std::sync::MutexGuard<'static, Lists> {
 
 /// Limit `root` (a pane `OpenBrowser` just opened) to `list`.
 pub(crate) fn set(root: &str, list: Vec<String>) {
+    set_with(root, list.clone(), list);
+}
+
+/// Limit `root` to `list`, of which `opened` are the sites it was opened with.
+fn set_with(root: &str, list: Vec<String>, opened: Vec<String>) {
     let mut l = lock();
     l.unlimited.remove(root);
+    l.opened.insert(root.to_string(), opened);
     l.lists.insert(root.to_string(), list);
     l.members.insert(root.to_string(), root.to_string());
     drop(l);
@@ -75,21 +86,30 @@ pub(crate) fn join(pane: &str, opener: &str) -> Option<Vec<String>> {
 
 /// Put back `pane`'s place in the chain of `root` and the chain's `list`, as `browser_pane_records`
 /// kept them across a restart. A chain that is already there keeps its list.
-pub(crate) fn restore(pane: &str, root: &str, list: Vec<String>) {
+pub(crate) fn restore(pane: &str, root: &str, list: Vec<String>, opened: Vec<String>) {
     let mut l = lock();
     l.lists.entry(root.to_string()).or_insert(list);
+    l.opened.entry(root.to_string()).or_insert(opened);
     l.members.insert(pane.to_string(), root.to_string());
     drop(l);
     crate::server::browser_owner::changed().notify_one();
 }
 
-/// Every limited pane's chain root, and each chain's list, for `browser_pane_records`.
-pub(crate) fn chains() -> (std::collections::BTreeMap<String, String>, std::collections::BTreeMap<String, Vec<String>>) {
+/// Panes' chain roots, or chains' sites, in a stable order.
+type Sorted<T> = std::collections::BTreeMap<String, T>;
+
+/// Every limited pane's chain root, each chain's list, and the sites each was opened with, for `browser_pane_records`.
+pub(crate) fn chains() -> (Sorted<String>, Sorted<Vec<String>>, Sorted<Vec<String>>) {
     let l = lock();
-    (
-        l.members.iter().map(|(p, r)| (p.clone(), r.clone())).collect(),
-        l.lists.iter().map(|(r, list)| (r.clone(), list.clone())).collect(),
-    )
+    let sorted = |of: &HashMap<String, Vec<String>>| -> Sorted<Vec<String>> { of.iter().map(|(r, list)| (r.clone(), list.clone())).collect() };
+    (l.members.iter().map(|(p, r)| (p.clone(), r.clone())).collect(), sorted(&l.lists), sorted(&l.opened))
+}
+
+/// The sites `pane`'s chain was opened with, if it has a list.
+pub(crate) fn opened_for(pane: &str) -> Option<Vec<String>> {
+    let l = lock();
+    let root = l.members.get(pane)?;
+    l.opened.get(root).cloned()
 }
 
 /// `pane`'s list, if its chain has one.
@@ -139,6 +159,7 @@ pub(crate) fn drop_pane(pane: &str) -> bool {
     let Some(root) = l.members.remove(pane) else { return false };
     if !l.members.values().any(|r| *r == root) {
         l.lists.remove(&root);
+        l.opened.remove(&root);
     }
     drop(l);
     crate::server::browser_owner::changed().notify_one();
@@ -159,12 +180,16 @@ pub(crate) fn leave_chain(pane: &str) {
     let root = old_root.unwrap_or_else(|| pane.to_string());
     if rest.is_empty() {
         l.lists.remove(&root);
+        l.opened.remove(&root);
     } else if root == pane {
         // The chain is named after the pane: rename it, so the pane can start a list of its own.
         if let Some(list) = l.lists.remove(&root) {
             let renamed = format!("{pane}:{}", uuid::Uuid::new_v4());
             for m in rest {
                 l.members.insert(m, renamed.clone());
+            }
+            if let Some(opened) = l.opened.remove(&root) {
+                l.opened.insert(renamed.clone(), opened);
             }
             l.lists.insert(renamed, list);
         }
@@ -192,12 +217,14 @@ pub(crate) fn snapshot() -> HashMap<String, Vec<String>> {
         .collect()
 }
 
-/// Write `list` (or nothing) to each of `panes`' headers.
+/// Write `list` (or nothing) to each of `panes`' headers, with the sites each was opened with.
 pub(crate) fn publish(state: &AppState, panes: &[String], list: Option<&[String]>) {
     let value = list.map(|l| json!(l)).unwrap_or(Value::Null);
     for pane in panes {
         let mut meta = crate::backend::obj::MetaMapType::new();
         meta.insert(ALLOWED_META_KEY.to_string(), value.clone());
+        let opened = list.and_then(|_| opened_for(pane)).map(|o| json!(o)).unwrap_or(Value::Null);
+        meta.insert(OPENED_META_KEY.to_string(), opened);
         if let Err(e) = crate::server::http_shell::broadcast_meta_update(state, pane, &meta) {
             tracing::debug!(pane = %pane, error = %e, "[browser-allowlist] pane header not updated");
         }
@@ -230,9 +257,15 @@ pub(crate) fn mirror(meta: &mut crate::backend::obj::MetaMapType, list: Option<&
 /// it before the pane's first navigation can leave it.
 pub(crate) async fn limit_new_pane(state: &AppState, pane: &str, list: Option<Vec<String>>) {
     if let Some(list) = list {
-        set(pane, list);
-        crate::server::browser_host_sync::push(state).await;
+        limit_pane(state, pane, list.clone(), list).await;
     }
+}
+
+/// `limit_new_pane` for a pane whose list has grown since it was opened with `opened`.
+pub(crate) async fn limit_pane(state: &AppState, pane: &str, list: Vec<String>, opened: Vec<String>) {
+    set_with(pane, list.clone(), opened);
+    publish(state, &[pane.to_string()], Some(&list));
+    crate::server::browser_host_sync::push(state).await;
 }
 
 /// Why a popup pane to `url` from `opener` isn't opened, if it isn't: the
@@ -606,6 +639,61 @@ mod tests {
         // A pane with no list is never limited.
         assert_eq!(refuse_non_web_navigation("agent-nav-unlimited", "data:,x"), None);
         drop_pane("agent-nav-pane");
+    }
+
+    #[tokio::test]
+    async fn a_site_added_to_a_pane_is_not_one_it_was_opened_with() {
+        let state = crate::server::tests::test_state();
+        let (pane, popup) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+        crate::server::browser_attention::tests::browser_block(&state, &pane);
+        let opened = vec!["https://github.com".to_string()];
+        limit_new_pane(&state, &pane, Some(opened.clone())).await;
+        let stopped = Stopped { pane: pane.clone(), target: pane.clone(), url: "https://accounts.google.com/o".into(), kind: "navigate".into() };
+        settle_stopped_navigation(&state, stopped).await;
+        admit_agent_navigation(&state, &pane, "https://login.example.org/").await.unwrap();
+        assert_eq!(list_for(&pane).unwrap().len(), 3, "the pane may go to all of them");
+        assert_eq!(opened_for(&pane), Some(opened.clone()));
+        let block = state.mstore.must_get::<crate::backend::obj::Block>(&pane).unwrap();
+        assert_eq!(block.meta.get(OPENED_META_KEY), Some(&json!(opened)), "the header keeps them for a retake");
+        // A popup pane shares them, also after the pane it came from leaves the chain.
+        join(&popup, &pane).unwrap();
+        leave_chain(&pane);
+        assert_eq!(opened_for(&popup), Some(opened));
+        assert_eq!(opened_for(&pane), None);
+        drop_pane(&popup);
+    }
+
+    #[tokio::test]
+    async fn an_act_tells_the_host_the_sites_the_pane_was_opened_with() {
+        use axum::{routing::post, Router};
+        let state = crate::server::tests::test_state();
+        let own = uuid::Uuid::new_v4().to_string();
+        crate::server::browser_attention::tests::browser_block(&state, &own);
+        let agent = format!("act-sites-{}", uuid::Uuid::new_v4());
+        state.reactive_handler.register_agent(&agent, &own, None).unwrap();
+        let seen = std::sync::Arc::new(Mutex::new(Value::Null));
+        let heard = seen.clone();
+        let app = Router::new().route(
+            "/agentmux/browser/act",
+            post(move |Json(body): Json<Value>| {
+                *heard.lock().unwrap() = body;
+                async { Json(json!({ "ok": true, "data": { "after": {} } })) }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        *state.host_ipc.lock().await = Some(crate::server::state::HostIpc { port, token: "host-ipc-token".into() });
+        set(&own, vec!["https://github.com".into()]);
+        allow(&own, "https://added.example").unwrap();
+
+        let key = state.mstore.agent_jekt_key_ensure(&agent).unwrap();
+        let ts_secs = agentmux_common::time::now_secs();
+        let sig = agentmux_common::jekt_sign::sign_jekt(&key, "ui-automation-identity", &agent, "__srv__", ts_secs, "");
+        let req = json!({ "agent_id": agent, "ts_secs": ts_secs, "sig": sig, "ref": "e1", "action": "fill", "text": "x" });
+        ui::handle_ui_browser_act(State(state.clone()), None, Json(serde_json::from_value(req).unwrap())).await;
+        assert_eq!(seen.lock().unwrap().get("opened_sites"), Some(&json!(["https://github.com"])));
+        drop_pane(&own);
     }
 
     #[test]

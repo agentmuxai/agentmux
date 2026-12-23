@@ -10,7 +10,7 @@
 // their own mount, and the modal guard both share.
 
 import { createSignal } from "solid-js";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hasOpenModals = vi.fn(() => false);
 vi.mock("@/app/store/modalmodel", () => ({
@@ -38,7 +38,7 @@ vi.mock("@/layout/index", () => ({
 }));
 
 const giveFocus = vi.fn(() => true);
-let bcmForBlockId: Record<string, { viewModel: { giveFocus?: () => boolean } }> = {};
+let bcmForBlockId: Record<string, { viewModel: { viewType?: string; giveFocus?: () => boolean } }> = {};
 const [activeTabId, setActiveTabId] = createSignal("tab-1");
 const [tabSwitching, setTabSwitching] = createSignal(false);
 const [gatingNodeIds, setGatingNodeIds] = createSignal<ReadonlySet<string>>(new Set());
@@ -46,8 +46,19 @@ vi.mock("@/app/store/tab-reveal", () => ({
     tabSwitching: () => tabSwitching(),
     gatingNodeIds: () => gatingNodeIds(),
 }));
+// The host: what it says about the window's input, and the request for the keyboard.
+let hostSays: ((report: InputOwnerReport) => void) | null = null;
+const reclaimWindowFocus = vi.fn((_windowLabel: string) => Promise.resolve());
 vi.mock("@/app/store/global", () => ({
     atoms: { activeTabId: () => activeTabId() },
+    getApi: () => ({
+        listen: (_event: string, cb: (report: InputOwnerReport) => void) => {
+            hostSays = cb;
+            return Promise.resolve(() => {});
+        },
+        inputOwnerState: () => Promise.resolve(null),
+        reclaimWindowFocus,
+    }),
 }));
 vi.mock("@/app/store/block-component-models", () => ({
     blockComponentModelMap: { get: (blockId: string) => bcmForBlockId[blockId] },
@@ -83,6 +94,7 @@ let overlayReleased: (() => void) | null = null;
 vi.mock("@/app/platform/pane-overlay", () => ({
     useHiddenTabMarker: () => () => undefined,
     overlayCoversPane: (blockId: string) => overlayOver === blockId,
+    onKeyOverlayPlaced: () => () => {},
     onPaneOverlayReleased: (cb: () => void) => {
         overlayReleased = cb;
         return () => {};
@@ -91,6 +103,7 @@ vi.mock("@/app/platform/pane-overlay", () => ({
 
 import { push as pushModal, remove as removeModal } from "@/app/element/modal-stack";
 import { FOCUS_RETRY_FRAMES, focusBlockAfterShown, focusManager, installFocusFollowsSelection, ORPHAN_RETURNS_MAX, resetFocusEchoGuard, WINDOW_FOCUS_ECHO_MS, WINDOW_FOCUS_SETTLE_MS } from "./focusManager";
+import { registerInputOwnerTracking } from "./input-owner";
 import { holdPaneFocus } from "@/util/link-focus";
 import { keepFocusOutOfHiddenTab } from "@/app/workspace/tab-focus-guard";
 
@@ -305,6 +318,76 @@ describe("focusManager", () => {
             const before = giveFocus.mock.calls.length;
             runFrames(1);
             expect(giveFocus.mock.calls.length).toBe(before + 1);
+        });
+    });
+
+    // A browser pane's page has the keyboard, so this document has no focus: an element that takes the caret
+    // then fires no focus event, and block.tsx's handleChildFocus, which asks for the app's keyboard, never runs.
+    describe("the caret given to a pane while a web page has the keyboard", () => {
+        let n = 0;
+        const report = (active: boolean, keys: InputOwnerReport["keys"]) => hostSays?.({ active, keys, block_id: keys === "pane" ? "page" : null, n: ++n });
+        const field = (blockId: string) => {
+            document.body.insertAdjacentHTML("beforeend", `<div data-blockid="${blockId}"><textarea></textarea></div>`);
+            const el = document.querySelector<HTMLElement>(`[data-blockid="${blockId}"] textarea`)!;
+            return () => {
+                el.focus();
+                return true;
+            };
+        };
+
+        beforeEach(() => {
+            if (hostSays == null) registerInputOwnerTracking();
+            reclaimWindowFocus.mockClear();
+            vi.spyOn(document, "hasFocus").mockReturnValue(false);
+            report(true, "pane");
+        });
+        afterEach(() => report(false, null));
+
+        it("a pane that mounts asks for the app's keyboard", () => {
+            focusManager.claimFocusOnMount("block-1", field("block-1"));
+            expect(reclaimWindowFocus).toHaveBeenCalledExactlyOnceWith("main");
+        });
+
+        it("a pane that is selected asks for the app's keyboard", () => {
+            bcmForBlockId = { "block-1": { viewModel: { viewType: "term", giveFocus: field("block-1") } } };
+            focusManager.requestNodeFocus();
+            expect(reclaimWindowFocus).toHaveBeenCalledExactlyOnceWith("main");
+        });
+
+        it("a pane whose view is not there yet asks for it, for its hidden input", () => {
+            document.body.innerHTML = `<div data-blockid="block-1"><input id="block-1-dummy-focus" /></div>`;
+            vi.mocked(document.getElementById).mockRestore();
+            giveFocus.mockReturnValue(false);
+            focusManager.requestNodeFocus();
+            expect(document.activeElement?.id).toBe("block-1-dummy-focus");
+            expect(reclaimWindowFocus).toHaveBeenCalledExactlyOnceWith("main");
+        });
+
+        it("a browser pane, whose page the host was asked to give the keyboard, does not", () => {
+            const caret = field("block-1");
+            caret(); // The address bar, used before the page.
+            bcmForBlockId = { "block-1": { viewModel: { viewType: "browser", giveFocus } } };
+            focusManager.requestNodeFocus();
+            focusManager.claimFocusOnMount("block-1", giveFocus);
+            expect(giveFocus).toHaveBeenCalledTimes(2);
+            expect(reclaimWindowFocus).not.toHaveBeenCalled();
+        });
+
+        it("a pane that says it took the caret and has it nowhere does not", () => {
+            focusManager.claimFocusOnMount("block-1", giveFocus);
+            expect(reclaimWindowFocus).not.toHaveBeenCalled();
+        });
+
+        it("nothing is asked while the person is in another window", () => {
+            report(false, null);
+            focusManager.claimFocusOnMount("block-1", field("block-1"));
+            expect(reclaimWindowFocus).not.toHaveBeenCalled();
+        });
+
+        it("nothing is asked when this document has focus: the focus event does it", () => {
+            vi.mocked(document.hasFocus).mockReturnValue(true);
+            focusManager.claimFocusOnMount("block-1", field("block-1"));
+            expect(reclaimWindowFocus).not.toHaveBeenCalled();
         });
     });
 

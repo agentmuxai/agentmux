@@ -14,12 +14,12 @@
 541 crates/cef/src/app/mod.rs::AgentMuxApp::App::on_before_command_line_processing
 114 crates/cef/src/app/mod.rs::AgentMuxBrowserProcessHandler::BrowserProcessHandler::on_context_initialized
 149 crates/cef/src/app/mod.rs::AgentMuxWindowDelegate::WindowDelegate::on_window_created
-155 crates/cef/src/browser_api/act.rs::act
+140 crates/cef/src/browser_api/act.rs::act
 107 crates/cef/src/browser_api/act.rs::snapshot_route
 153 crates/cef/src/browser_api/routes.rs::dispatch_key
 126 crates/cef/src/browser_api/routes.rs::screenshot
 197 crates/cef/src/browser_pane/creation.rs::CreateBrowserPaneTask::Task::execute
-397 crates/cef/src/browser_pane/creation_views.rs::create_browser_pane_view
+394 crates/cef/src/browser_pane/creation_views.rs::create_browser_pane_view
 119 crates/cef/src/browser_pane/creation_views.rs::resize_browser_pane_view_inner
 240 crates/cef/src/browser_pane/hwnd.rs::install_browser_pane_subclass
 168 crates/cef/src/browser_pane/hwnd.rs::install_browser_pane_subclass::wndproc_hook
@@ -38,7 +38,7 @@
 150 crates/cef/src/client/wndproc.rs::install_top_level_focus_restore_hook::wndproc_hook
 185 crates/cef/src/client/wndproc.rs::window_edge_resize_wndproc
 218 crates/cef/src/commands/cli_login.rs::run_cli_login
-306 crates/cef/src/commands/cli_login.rs::run_cli_login_pty
+305 crates/cef/src/commands/cli_login.rs::run_cli_login_pty
 124 crates/cef/src/commands/cli_login.rs::spawn_login_pty_unix
 181 crates/cef/src/commands/drag.rs::tear_off_sc_move_handshake
 213 crates/cef/src/commands/floating_pane.rs::open_floating_pane_window
@@ -62,7 +62,7 @@
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 128 crates/cef/src/floating_pane.rs::create_popup
 142 crates/cef/src/floating_pane.rs::floating_pane_wndproc
-929 crates/cef/src/ipc.rs::route_command
+919 crates/cef/src/ipc.rs::route_command
 130 crates/cef/src/launcher_ipc/mod.rs::apply_event_to_shadow
 1121 crates/cef/src/lib.rs::run
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor
@@ -180,7 +180,7 @@
 143 crates/srv-core/src/backend/storage/filestore/offset_ops.rs::FileStore::write_at
 119 crates/srv-core/src/backend/storage/migrations.rs::run_filestore_migrations
 131 crates/srv-core/src/backend/subagent_watcher/mod.rs::SubagentWatcher::build_watch
-119 crates/srv-core/src/backend/supervisor/watcher.rs::Supervisor::evaluate
+106 crates/srv-core/src/backend/supervisor/watcher.rs::Supervisor::evaluate
 168 crates/srv-core/src/backend/sysinfo.rs::log_memory_attribution
 218 crates/srv-core/src/backend/sysinfo.rs::run_sysinfo_loop
 106 crates/srv-core/src/backend/tool_store.rs::get_tool_statuses

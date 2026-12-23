@@ -193,6 +193,21 @@ export function onPaneOverlayReleased(cb: () => void): () => void {
     return () => releaseListeners.delete(cb);
 }
 
+// Listeners told when an overlay that takes the keyboard is shown, or moves (input-owner.ts).
+const keyOverlayListeners = new Set<() => void>();
+
+/** Run `cb` each time a `{ keys: true }` overlay gets a rectangle: shown, moved into place, resized. Returns an
+ *  unsubscribe. `overlayCoversPane` says which pane it is over. */
+export function onKeyOverlayPlaced(cb: () => void): () => void {
+    keyOverlayListeners.add(cb);
+    return () => keyOverlayListeners.delete(cb);
+}
+
+function setOverlayRect(id: number, rect: OverlayRect): void {
+    overlayRects.set(id, rect);
+    if (keyOverlays.has(id)) for (const cb of [...keyOverlayListeners]) cb();
+}
+
 /** Drop an explicitly registered overlay's rect; true when there was one. */
 function dropOverlayRect(id: number): boolean {
     const rect = overlayRects.get(id);
@@ -468,7 +483,7 @@ export function registerPaneOverlay(el: HTMLElement, opts?: PaneOverlayOptions):
         const rect = rectFromElement(el);
         const hidden = !el.isConnected || getComputedStyle(el).visibility === "hidden" || isInHiddenPaneTab(el);
         if (!hidden && rect.w > 0 && rect.h > 0) {
-            overlayRects.set(id, rect);
+            setOverlayRect(id, rect);
         } else if (!dropOverlayRect(id)) {
             return;
         }
@@ -518,8 +533,8 @@ export function isRegisteredPaneOverlay(el: Element): boolean {
  * overlays registered with `{ keys: true }` (`usePaneOverlay` /
  * `registerPaneOverlay`) intersects the pane. The keyboard belongs to that
  * overlay (Escape to close it, arrows to move in it), not to the page under
- * it. Not the others, which only clip: a tooltip, the drag hole, a pane's own
- * loading cover (a `data-pane-overlay` element, Windows only). False
+ * it. Not the others, which only clip: a tooltip, the drag hole, a browser pane's
+ * own loading cover and sleep card. False
  * for a pane with no registered rect (not a native browser pane, or not placed
  * yet). `onPaneOverlayReleased` says when one of these goes away.
  */
@@ -592,7 +607,7 @@ export function usePaneOverlay(getEl: Accessor<HTMLElement | null | undefined>, 
         // member, contributes no hole — drop the entry rather than send it.
         const shown = ownerShown() && el.isConnected && !isInHiddenPaneTab(el);
         if (shown && rect.w > 0 && rect.h > 0) {
-            overlayRects.set(id, rect);
+            setOverlayRect(id, rect);
         } else {
             dropOverlayRect(id);
         }

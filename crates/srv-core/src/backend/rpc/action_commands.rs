@@ -372,6 +372,7 @@ pub const UNLESS_OPERATOR: &[&str] = &[
     "pane.moveTabs",
     "pane.open",
     "pane.removeTab",
+    "person.timezone",
     "presence.publish-now",
     "record.page",
     "remotepane.close",

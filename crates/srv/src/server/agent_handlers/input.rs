@@ -229,6 +229,8 @@ pub async fn run_agent_turn_joining(
         crate::backend::obj::meta_get_string(&block.meta, "agent:session_id_field", "session_id");
 
     let (message, inline_images, image_paths) = steps::prepare_attachments(deps, &ctrl, &block, &block_id, message, attachments).await?;
+    // The awaits that prepare the turn are over: a Supervisor continuation turned off meanwhile is dropped here.
+    steps::refuse_dropped_continuation(&from, &block_id)?;
     // A new agent's first turn, whoever starts it (the person, a leader's brief, AgentMux's own), carries its introduction,
     // held here for `attach_for_turn` below. It is checked on the text as it came, before the mark below goes on it, so a
     // slash command is still seen as one.

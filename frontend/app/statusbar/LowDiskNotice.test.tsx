@@ -55,6 +55,15 @@ describe("LowDiskNotice", () => {
         expect(text).toContain("Cloud Console");
     });
 
+    it("says where history is kept only of a volume that holds it", () => {
+        const on = render(() => <LowDiskNotice anchor={null} notice={{ level: "warn", reading, label: "E:", onDataVolume: true }} onDismiss={vi.fn()} />);
+        expect(on.container.textContent).toContain("history is kept on this volume");
+        cleanup();
+        const off = render(() => <LowDiskNotice anchor={null} notice={{ level: "warn", reading, label: "C:", onDataVolume: false }} onDismiss={vi.fn()} />);
+        expect(off.container.textContent).not.toContain("history is kept on this volume");
+        expect(off.container.textContent).toContain("9.5 GB free on C:");
+    });
+
     it("is worded and marked for critical", () => {
         const { container } = mount("critical");
         expect(container.textContent).toContain("Disk space is almost gone");
