@@ -194,5 +194,5 @@ async fn a_send_srv_gave_no_answer_to_says_whether_it_was_sent() {
     let url = format!("http://{}/", silent.local_addr().unwrap());
     let timed_out = reqwest::Client::new().get(url).timeout(std::time::Duration::from_millis(100)).send().await.unwrap_err();
     let said = crate::tool_helpers::inject_transport_error(&timed_out);
-    assert!(said.contains("gave no answer within 45 s") && said.contains("before sending it again"), "{said}");
+    assert!(said.contains("gave no answer within 60 s") && said.contains("before sending it again"), "{said}");
 }

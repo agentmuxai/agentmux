@@ -315,8 +315,9 @@ pub(crate) fn held_for(result: &Value) -> Option<String> {
 }
 
 /// How long a send waits for srv's answer. srv's own tiers for an agent it does not run (a LAN peer, the cloud
-/// relay, then the hold) can add up to more than the client's default 10 s, and srv finishes the delivery anyway.
-pub(crate) const INJECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+/// relay, then the hold) can add up to more than the client's default 10 s, and srv finishes the delivery anyway. Two
+/// LAN machines that answer their polls and not the message take 20 s each before the relay is asked.
+pub(crate) const INJECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// What a send tells the sender when srv's answer did not arrive, in place of the transport's own words
 /// ("error sending request for url ..."), which say nothing about whether the message was kept.
