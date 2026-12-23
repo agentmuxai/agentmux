@@ -126,6 +126,9 @@ fn headers_and_parts_that_the_head_does_not_name_are_refused() {
     let mut relabelled = records(1);
     relabelled[0].seq = 9;
     assert_eq!(headers_of(&head, &relabelled), Err(Refused::Contents));
+    let mut reattributed = records(1);
+    reattributed[0].origin = id(&SECOND);
+    assert_eq!(headers_of(&head, &reattributed), Err(Refused::Contents));
     assert_eq!(part_of(&head, 0, b"part"), Ok(()));
     assert_eq!(part_of(&head, 0, b"other"), Err(Refused::Contents));
     assert_eq!(part_of(&head, 1, b"part"), Err(Refused::Contents));

@@ -5,6 +5,9 @@
 //! own, bound to the collection, the id the record goes by ([`super::ids`]), its version, its base and the epoch. A record
 //! is taken only if it opens at the place its header names, its inner id makes that id, and it is a tombstone exactly when
 //! its header says so.
+//!
+//! The head's signature covers every header field, `origin`, `seq` and `part` among them: the headers are checked against
+//! the head ([`super::chain::headers_of`]) before a record is opened.
 
 use zeroize::Zeroizing;
 
@@ -17,14 +20,20 @@ use crate::backend::vault::sync_seal::{self, Place, Version};
 /// The first part of what the seal binds: a record sealed for a machine's log does not open as a cloud one, nor the reverse.
 pub const AAD_PREFIX: &str = "agentmux-vault-cloud-v1";
 
+/// What a record carries. A deletion is said outright, never read from an empty body.
+pub enum Content<'a> {
+    /// Never empty.
+    Body(&'a [u8]),
+    Tombstone,
+}
+
 /// A record to be sealed for a cloud copy.
 pub struct Plain<'a> {
     /// The id this machine knows it by.
     pub id: &'a str,
     pub version: &'a Version,
     pub base: Option<&'a Version>,
-    /// Empty for a tombstone.
-    pub body: &'a [u8],
+    pub content: Content<'a>,
 }
 
 /// The id a sealed record goes by, and its bytes.
@@ -40,9 +49,14 @@ pub struct Opened {
 }
 
 pub fn seal(key: &Key, secret: &IdSecret, collection: &str, epoch: u32, record: &Plain<'_>) -> Result<Sealed, String> {
+    let body: &[u8] = match record.content {
+        Content::Tombstone => &[],
+        Content::Body([]) => return Err("a record with an empty body is not sealed".to_string()),
+        Content::Body(body) => body,
+    };
     let record_id = secret.outer(record.id);
     let place = Place { vault: collection, record: &record_id, version: record.version, base: record.base, epoch };
-    let sealed = sync_seal::seal_raw_with(AAD_PREFIX, key, &place, &ids::inside(record.id, record.body))?;
+    let sealed = sync_seal::seal_raw_with(AAD_PREFIX, key, &place, &ids::inside(record.id, body))?;
     Ok(Sealed { record_id, sealed })
 }
 

@@ -22,7 +22,8 @@ fn secret() -> IdSecret {
 
 fn sealed(id: &str, body: &[u8]) -> (Sealed, RecordHeader) {
     let (version, base) = (Version::new(1_800_000_000_000, 2, "machine-a"), Version::new(1_700_000_000_000, 0, "machine-b"));
-    let sealed = seal(&key(), &secret(), VAULT, 1, &Plain { id, version: &version, base: Some(&base), body }).unwrap();
+    let content = if body.is_empty() { Content::Tombstone } else { Content::Body(body) };
+    let sealed = seal(&key(), &secret(), VAULT, 1, &Plain { id, version: &version, base: Some(&base), content }).unwrap();
     let header = RecordHeader {
         record_id: sealed.record_id.clone(),
         version: version.text(),
@@ -49,6 +50,13 @@ fn a_record_opens_where_it_was_sealed_for() {
         let got = open(&key(), &secret(), VAULT, &header, &record.sealed).ok().expect("it opens");
         assert_eq!((got.id.as_str(), got.body.as_slice()), (ID, body.as_slice()));
     }
+}
+
+#[test]
+fn an_empty_body_is_not_sealed_as_a_deletion() {
+    let version = Version::new(1_800_000_000_000, 2, "machine-a");
+    let empty = Plain { id: ID, version: &version, base: None, content: Content::Body(&[]) };
+    assert!(seal(&key(), &secret(), VAULT, 1, &empty).is_err());
 }
 
 #[test]
