@@ -526,7 +526,7 @@ pub fn inject_identity_env_for_spawn(
         }
     };
 
-    let on_route = steps::on_model_route(&mstore, &instance);
+    let on_route = steps::on_model_route(&mstore, &instance)?;
 
     // Layer-3 gate input: the agent definition's own CLI provider.
     let (def_provider, parent_template_id) = steps::definition_provider(&mstore, &id_store, &instance);

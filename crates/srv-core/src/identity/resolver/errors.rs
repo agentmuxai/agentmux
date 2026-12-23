@@ -62,6 +62,9 @@ pub enum SpawnGateError {
     /// — and used to spawn on the shared login with no identity at all; it
     /// is refused instead (#3577).
     AgentDeleted { agent_id: String },
+    /// The agent's saved model route no longer validates (an update or a rollback dropped the model, or the harness changed).
+    /// Refused: the only other place to start it is the person's own account, which they did not choose for it.
+    ModelRouteUnusable { route: String, model: String },
 }
 
 impl std::fmt::Display for SpawnGateError {
@@ -111,6 +114,13 @@ impl std::fmt::Display for SpawnGateError {
                  own global CLI login. Re-bind this identity to an isolated account \
                  in Connectors → Accounts (delete the current {provider} account and log \
                  in again to create a fresh, isolated one), then retry.",
+            ),
+            // "model route can't be used" is what `agents/failure.rs` classifies it by, as a route refusal: a model
+            // change clears it.
+            SpawnGateError::ModelRouteUnusable { route, model } => write!(
+                f,
+                "this agent's model route can't be used: its saved model {model} on the {route} route is not offered for \
+                 it any more. Pick another model for the agent; it is not started on your own account instead.",
             ),
             SpawnGateError::ClaudeMdSeedFailed { provider, dir, error } => write!(
                 f,

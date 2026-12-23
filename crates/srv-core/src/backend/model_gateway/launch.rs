@@ -272,7 +272,8 @@ pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<St
     publish_to_block(mstore, block_id, validated);
     let Some((route, model)) = validated else {
         if let Some(c) = choice {
-            tracing::warn!(agent = %def.slug, route = %c.route, "model route: the agent's saved route no longer validates; launching without it");
+            // The spawn gate has refused this agent's turns (`inject_steps::on_model_route`): no message reaches the process.
+            tracing::warn!(agent = %def.slug, route = %c.route, "model route: the agent's saved route no longer validates; no route environment is set");
         }
         return;
     };

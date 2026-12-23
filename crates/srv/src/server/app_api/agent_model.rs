@@ -148,7 +148,7 @@ pub struct AgentPeerLabels {
 }
 
 /// The model and route an agent with `choice` runs on `harness`, or None when it has no choice or the saved one no longer
-/// validates (the launch falls back to the harness's own sign-in then, so the label must too).
+/// validates (the agent is then refused at its start, and runs no model until one is picked).
 fn peer_label(harness: &str, choice: Option<&Choice>) -> Option<String> {
     let choice = choice?;
     let (route, model) = catalog::validate(harness, &choice.route, &choice.model).ok()?;
