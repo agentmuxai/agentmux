@@ -40,9 +40,10 @@ pub struct SyncLine {
     // machine holds entries back until something is settled there), `unshared` (changes made here wait for a machine to be
     // removed), `unsent` (changes made
     // here that another machine does not hold yet), `new_key` (they wait for a new key: the machine to be removed is no longer listed), or `no_agent` or `no_key`
-    // when this machine cannot share at all.
+    // when this machine cannot share at all. `unreadable` (entries here cannot be opened and are not shared) and `stalled`
+    // (this machine's passes keep failing).
     pub state: String,
-    // For `behind`, how many changes the others hold that this machine has not taken yet; for `waiting`, how many could not be applied; for `unsent`, how many made here are not with another machine; for `review`, `unshared` and `new_key`, how many entries wait.
+    // For `behind`, how many changes the others hold that this machine has not taken yet; for `waiting`, how many could not be applied; for `unsent`, how many made here are not with another machine; for `review`, `unshared`, `new_key` and `unreadable`, how many entries wait.
     pub behind: u32,
     // When the round it comes from ended, in milliseconds.
     #[ts(type = "number")]
@@ -195,6 +196,9 @@ pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<Syn
         let behind = u32::try_from(records).unwrap_or(u32::MAX);
         return Some(SyncLine { state: "unshared".into(), behind, at: now_ms, machine, stuck_id: stuck, stuck_name, stuck_gone });
     }
+    if let Some(line) = unfinished_here(conn, collection, now_ms) {
+        return Some(line);
+    }
     Some(match status::line(collection, now_ms)? {
         // Nothing is left to come, but not all that came is in the Vault: `behind` counts what waits.
         Line::InSync { at_ms } => match sync_capture::stuck(conn, collection) {
@@ -210,6 +214,17 @@ pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<Syn
         Line::Unsent { by, at_ms } => SyncLine { state: "unsent".into(), behind: u32::try_from(by).unwrap_or(u32::MAX), at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
         Line::Unreachable { at_ms } => SyncLine { state: "unreachable".into(), behind: 0, at: at_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false },
     })
+}
+
+/// What this machine's own passes leave undone, which no round's word makes "in sync": a pass that keeps failing, or entries
+/// left out because they cannot be opened.
+fn unfinished_here(conn: &Connection, collection: &str, now_ms: i64) -> Option<SyncLine> {
+    let line = |state: &str, behind: u32| SyncLine { state: state.into(), behind, at: now_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false };
+    if sync_capture::passes_failing(conn) {
+        return Some(line("stalled", 0));
+    }
+    let unreadable = sync_capture::unreadable(conn, collection);
+    (unreadable > 0).then(|| line("unreadable", unreadable))
 }
 
 /// The restore a round put right lately: how many of this machine's own records it took back, and from which machine, by name from `names`.

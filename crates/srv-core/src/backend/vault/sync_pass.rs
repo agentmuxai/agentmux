@@ -41,6 +41,8 @@ pub struct Pass {
     pub put_off: usize,
     /// What the capture wrote into the log.
     pub captured: Captured,
+    /// Entries the capture left out because they cannot be opened.
+    pub unreadable: usize,
 }
 
 impl Pass {
@@ -100,8 +102,17 @@ fn members(store: &Store, me: &Identity, key: &Key, now_ms: i64) -> Result<Vec<M
 /// already hold (`None` writes for every shared Vault). `key` is this machine's own Vault key, which opens the entries' values; `profiles` names the person's browser
 /// profiles here. `after_round` says that a round has finished since a record was last put off: only then are the records the store
 /// could not take yet taken again, so a delete that waits one round (in case its entry moved to another Vault, whose record comes
-/// in a round) has had one. An error is the first one met, and what was done before it stays done.
+/// in a round) has had one. An error is the first one met, and what was done before it stays done. An entry that cannot be opened is
+/// not an error: it is left out and counted.
 pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now_ms: i64, after_round: bool, verified: Option<&BTreeSet<String>>) -> Result<Pass, String> {
+    let done = over(store, me, key, profiles, now_ms, after_round, verified);
+    // What the pane says of a pass that keeps failing (`sharing_history::sync_line`).
+    sync_capture::note_pass(store, done.is_ok());
+    done
+}
+
+/// The pass [`run`] notes the end of.
+fn over(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now_ms: i64, after_round: bool, verified: Option<&BTreeSet<String>>) -> Result<Pass, String> {
     let shared = members(store, me, key, now_ms)?;
     let mut pass = Pass { vaults: shared.len(), ..Pass::default() };
     if shared.is_empty() {
@@ -114,6 +125,7 @@ pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now
     for m in &writing {
         prepared.push(sync_capture::prepare(store, &m.sharing.vault_id, key, profiles)?);
     }
+    pass.unreadable = prepared.iter().map(sync_capture::Prepared::unreadable).sum();
     let written = within_keyed(store, me, false, now_ms, Some(key.clone()), |ctx| {
         if !ctx.active {
             return Ok(Vec::new());

@@ -157,7 +157,7 @@ pub(crate) async fn pass(state: &AppState, after_round: bool, verified: &std::co
     match done {
         Ok(Ok(pass)) => {
             // What the pane says of records that wait (`sharing_history::sync_line`) is read again.
-            if pass.waiting > 0 {
+            if pass.waiting + pass.unreadable > 0 {
                 crate::server::vault_handlers::publish_event(&state.broker);
             }
             if pass.taken + pass.waiting > 0 || pass.changed() {
@@ -167,6 +167,7 @@ pub(crate) async fn pass(state: &AppState, after_round: bool, verified: &std::co
         }
         Ok(Err(e)) => {
             tracing::warn!(error = %e, "sync: a pass over the shared Vaults did not finish");
+            crate::server::vault_handlers::publish_event(&state.broker);
             (false, false)
         }
         Err(_) => (false, false),
