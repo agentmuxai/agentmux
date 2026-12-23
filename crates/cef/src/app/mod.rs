@@ -272,6 +272,7 @@ wrap_window_delegate! {
         #[cfg(target_os = "macos")]
         fn on_window_bounds_changed(&self, window: Option<&mut Window>, new_bounds: Option<&Rect>) {
             let Some((state, label)) = &self.window_registration else { return };
+            let label = &crate::commands::pane_pool::current_label(label);
             crate::browser_panes::bounds::follow_window_resize(state, label);
             // A full-screen window fills the display: that isn't a place to reopen at.
             let (Some(window), Some(b)) = (window, new_bounds) else { return };
@@ -296,6 +297,7 @@ wrap_window_delegate! {
         #[cfg(target_os = "linux")]
         fn on_window_bounds_changed(&self, window: Option<&mut Window>, new_bounds: Option<&Rect>) {
             if let (Some((state, label)), Some(window)) = (&self.window_registration, window) {
+                let label = &crate::commands::pane_pool::current_label(label);
                 crate::browser_panes::bounds::window_resized(state, label, window);
                 // The main window's own record, for the next start (`main_window_state`). A
                 // full-screen window fills the display: that isn't a place to reopen at.
@@ -317,7 +319,7 @@ wrap_window_delegate! {
         // WM_ACTIVATE itself (`input_owner::windows`).
         fn on_window_activation_changed(&self, _window: Option<&mut Window>, active: ::std::os::raw::c_int) {
             if let Some((state, label)) = self.window_registration.as_ref().filter(|_| crate::pane_backend::views()) {
-                crate::input_owner::views::window_activation(state, label, active != 0);
+                crate::input_owner::views::window_activation(state, &crate::commands::pane_pool::current_label(label), active != 0);
             }
         }
 
@@ -339,8 +341,8 @@ wrap_window_delegate! {
             // Linux/macOS — un-register this Window from state.windows.
             // Stale entries would cause subsequent pane creates targeting
             // a destroyed window to silently no-op or worse.
-            if let Some((state, label)) = self.window_registration.as_ref() {
-                state.windows.lock().remove(label);
+            if let Some((state, made_with)) = self.window_registration.as_ref() {
+                let label = &crate::commands::pane_pool::forget_window(&mut state.windows.lock(), made_with);
                 crate::commands::window::close_ask::forget(label);
                 #[cfg(target_os = "linux")]
                 crate::browser_panes::bounds::forget_window(label);
@@ -356,7 +358,9 @@ wrap_window_delegate! {
                 // hit-test resolve a merge onto a window that no longer
                 // exists.
                 #[cfg(target_os = "macos")]
-                crate::commands::tear_off_hook::macos_unregister_window_label(label);
+                for label in [made_with, label] {
+                    crate::commands::tear_off_hook::macos_unregister_window_label(label);
+                }
             }
         }
 
