@@ -123,6 +123,31 @@ pub fn install_command(version: &str, tag: &str, sha256: &str) -> String {
     ))
 }
 
+/// The exit code of [`any_list_command`] when the helper's folder is there and no installed version answers.
+pub const NO_HELPER_ANSWERED: i32 = 3;
+
+/// The sessions held by any installed version of the helper: what this version's `list` can't see when it is not
+/// installed yet. Exits 0 with nothing when there is no helper folder.
+pub fn any_list_command() -> String {
+    sh(&format!(
+        "ran=0; for p in \"$HOME\"/.agentmux-remote/bin/*/agentmux-remote; do \
+          [ -x \"$p\" ] || continue; \"$p\" list 2>/dev/null && ran=1; \
+        done; \
+        if [ -d \"$HOME/.agentmux-remote\" ] && [ $ran = 0 ]; then exit {NO_HELPER_ANSWERED}; fi; true"
+    ))
+}
+
+/// Ends session `id` through whichever installed version holds it. Prints `ok` if one did. `id` must already be a
+/// checked session id.
+pub fn any_end_command(id: &str) -> String {
+    sh(&format!(
+        "for p in \"$HOME\"/.agentmux-remote/bin/*/agentmux-remote; do \
+          [ -x \"$p\" ] || continue; \
+          if [ \"$(\"$p\" end --session {id} 2>/dev/null)\" = ok ]; then echo ok; break; fi; \
+        done; true"
+    ))
+}
+
 /// Removes the helper from the host (SPEC_REMOTES_PANE_2026_10_05.md §4.9):
 /// ends every session each installed version's daemon holds and stops the
 /// daemon, then deletes `~/.agentmux-remote`. A helper older than `stop`
@@ -399,6 +424,23 @@ mod tests {
             .exists());
         let probe = parse_probe(&run(&probe_command("0.59.8"), b""), "0.59.8");
         assert!(probe.installed, "{probe:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_older_helper_lists_and_ends_its_sessions() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let run = |cmd: String| std::process::Command::new("sh").arg("-c").arg(cmd).env("HOME", home.path()).output().unwrap();
+        assert_eq!(run(any_list_command()).status.code(), Some(0), "no helper folder: none");
+        let dir = home.path().join(".agentmux-remote/bin/0.1.0");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(run(any_list_command()).status.code(), Some(NO_HELPER_ANSWERED));
+        let bin = dir.join("agentmux-remote");
+        std::fs::write(&bin, "#!/bin/sh\ncase \"$1\" in list) echo 'amx-1 10 -';; end) echo ok;; esac\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(String::from_utf8_lossy(&run(any_list_command()).stdout), "amx-1 10 -\n");
+        assert_eq!(String::from_utf8_lossy(&run(any_end_command("amx-1")).stdout), "ok\n");
     }
 
     /// Removing ends each session through the helper, stops its daemon at

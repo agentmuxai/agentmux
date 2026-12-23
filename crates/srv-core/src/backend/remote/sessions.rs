@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use super::host::HostSsh;
+use super::helper_install::{any_end_command, any_list_command, NO_HELPER_ANSWERED};
+use super::host::{HostOutput, HostSsh};
 use crate::backend::blockcontroller::durable_ssh::{
     helper_path, valid_session_id, META_KEY_SESSION_ID,
 };
@@ -147,8 +148,31 @@ async fn tmux_sessions(conn: &str, path_override: Option<&str>) -> Vec<HostSessi
     parse_tmux_list(&out.stdout_lossy())
 }
 
+/// Why [`list`] failed when the host has a helper folder that no installed version answers from.
+pub const UNCOUNTED: &str = "The sessions on this host could not be counted: the AgentMux helper there did not answer.";
+
+/// The helper's sessions on a host, `run` running a command there. Without this version's helper (an upgrade that has
+/// not installed it yet) every installed version is asked, so sessions an older one holds are not reported as none.
+async fn helper_sessions<F: std::future::Future<Output = Result<HostOutput, String>>>(
+    mut run: impl FnMut(String) -> F,
+) -> Result<Vec<HostSession>, String> {
+    let out = run(format!("{} list", helper_path())).await?;
+    if out.code != Some(EXIT_COMMAND_NOT_FOUND) {
+        return Ok(parse_list(&out.ok()?));
+    }
+    let out = run(any_list_command()).await?;
+    if out.code == Some(NO_HELPER_ANSWERED) {
+        return Err(UNCOUNTED.to_string());
+    }
+    let mut sessions = parse_list(&out.ok()?);
+    // Two versions can report one session.
+    let mut seen = std::collections::HashSet::new();
+    sessions.retain(|s| seen.insert(s.id.clone()));
+    Ok(sessions)
+}
+
 /// The sessions on `conn`'s host, each with its pane: the helper's and tmux's, marked by
-/// `backend`. A host without this version's helper has none of the helper's.
+/// `backend`.
 pub async fn list(
     store: &Store,
     conn: &str,
@@ -156,13 +180,11 @@ pub async fn list(
     path_override: Option<&str>,
 ) -> Result<Vec<HostSession>, String> {
     let (host, _grant) = host_for(conn, ask)?;
-    let mut sessions = Vec::new();
-    let out = host
-        .run(&format!("{} list", helper_path()), None, LIMIT)
-        .await?;
-    if out.code != Some(EXIT_COMMAND_NOT_FOUND) {
-        sessions.extend(parse_list(&out.ok()?));
-    }
+    let mut sessions = helper_sessions(|cmd| {
+        let host = &host;
+        async move { host.run(&cmd, None, LIMIT).await }
+    })
+    .await?;
     sessions.extend(tmux_sessions(conn, path_override).await);
     let blocks = store.get_all::<Block>().map_err(|e| e.to_string())?;
     attribute(&mut sessions, &blocks, conn);
@@ -200,7 +222,13 @@ pub async fn end(
         // The helper answered and failed: its reason is the answer, not "already gone".
         return out.ok().map(|_| false);
     }
-    if out.code == Some(0) && out.ok()?.trim() == "ok" {
+    if out.code == Some(EXIT_COMMAND_NOT_FOUND) {
+        // This version's helper is not there: an older one may hold the session.
+        let older = host.run(&any_end_command(id), None, LIMIT).await?;
+        if older.ok()?.trim() == "ok" {
+            return Ok(true);
+        }
+    } else if out.code == Some(0) && out.ok()?.trim() == "ok" {
         return Ok(true);
     }
     let Ok(probe) = tmux::probe_cached(conn, path_override).await else {
@@ -218,6 +246,23 @@ pub async fn end(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A host where this version's helper is missing (127) and `older` is what asking the installed ones answers.
+    async fn without_this_version(older: (i32, &'static str)) -> Result<Vec<HostSession>, String> {
+        helper_sessions(move |cmd| async move {
+            let (code, stdout) = if cmd == format!("{} list", helper_path()) { (EXIT_COMMAND_NOT_FOUND, "") } else { older };
+            Ok(HostOutput { code: Some(code), stdout: stdout.to_string(), stderr: String::new() })
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn an_older_helpers_sessions_are_listed() {
+        let got = without_this_version((0, "amx-1 5 -\namx-1 5 -\n")).await.unwrap();
+        assert_eq!(got.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["amx-1"]);
+        assert!(without_this_version((0, "")).await.unwrap().is_empty());
+        assert_eq!(without_this_version((NO_HELPER_ANSWERED, "")).await.unwrap_err(), UNCOUNTED);
+    }
 
     #[test]
     fn the_helper_list_is_read_line_by_line() {

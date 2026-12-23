@@ -346,13 +346,18 @@ async fn remove_helper(state: &AppState, connection: &str, block: &str) -> Resul
     }
     let ask = sessions::AskIn { block_id: block, auth_key: &state.auth_key };
     let path = tmux_path(state, &name);
-    let running = sessions::list(&state.mstore, &name, Some(ask), path.as_deref()).await?;
-    // Only the helper's sessions end with it; tmux sessions live on their own socket (§4.4).
-    let helper_sessions = running.iter().filter(|s| s.backend == sessions::BACKEND_HELPER).count();
+    // Only the helper's sessions end with it; tmux sessions live on their own socket (§4.4). A helper that answers no
+    // more can still be removed, told that what runs there is unknown.
+    let helper_sessions = match sessions::list(&state.mstore, &name, Some(ask), path.as_deref()).await {
+        Ok(running) => Some(running.iter().filter(|s| s.backend == sessions::BACKEND_HELPER).count()),
+        Err(e) if e == sessions::UNCOUNTED => None,
+        Err(e) => return Err(e),
+    };
     let ends = match helper_sessions {
-        0 => "No sessions are running there.".to_string(),
-        1 => "The 1 session running there ends, with everything running in it.".to_string(),
-        n => format!("The {n} sessions running there end, with everything running in them."),
+        None => "Its sessions could not be counted: any running there end, with everything running in them.".to_string(),
+        Some(0) => "No sessions are running there.".to_string(),
+        Some(1) => "The 1 session running there ends, with everything running in it.".to_string(),
+        Some(n) => format!("The {n} sessions running there end, with everything running in them."),
     };
     let question = serde_json::json!({
         "kind": "consent",
