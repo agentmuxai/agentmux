@@ -19,7 +19,7 @@
 153 crates/cef/src/browser_api/routes.rs::dispatch_key
 126 crates/cef/src/browser_api/routes.rs::screenshot
 197 crates/cef/src/browser_pane/creation.rs::CreateBrowserPaneTask::Task::execute
-397 crates/cef/src/browser_pane/creation_views.rs::create_browser_pane_view
+394 crates/cef/src/browser_pane/creation_views.rs::create_browser_pane_view
 119 crates/cef/src/browser_pane/creation_views.rs::resize_browser_pane_view_inner
 240 crates/cef/src/browser_pane/hwnd.rs::install_browser_pane_subclass
 168 crates/cef/src/browser_pane/hwnd.rs::install_browser_pane_subclass::wndproc_hook
@@ -38,7 +38,7 @@
 150 crates/cef/src/client/wndproc.rs::install_top_level_focus_restore_hook::wndproc_hook
 185 crates/cef/src/client/wndproc.rs::window_edge_resize_wndproc
 218 crates/cef/src/commands/cli_login.rs::run_cli_login
-306 crates/cef/src/commands/cli_login.rs::run_cli_login_pty
+305 crates/cef/src/commands/cli_login.rs::run_cli_login_pty
 124 crates/cef/src/commands/cli_login.rs::spawn_login_pty_unix
 181 crates/cef/src/commands/drag.rs::tear_off_sc_move_handshake
 213 crates/cef/src/commands/floating_pane.rs::open_floating_pane_window
@@ -180,7 +180,7 @@
 143 crates/srv-core/src/backend/storage/filestore/offset_ops.rs::FileStore::write_at
 119 crates/srv-core/src/backend/storage/migrations.rs::run_filestore_migrations
 131 crates/srv-core/src/backend/subagent_watcher/mod.rs::SubagentWatcher::build_watch
-119 crates/srv-core/src/backend/supervisor/watcher.rs::Supervisor::evaluate
+106 crates/srv-core/src/backend/supervisor/watcher.rs::Supervisor::evaluate
 168 crates/srv-core/src/backend/sysinfo.rs::log_memory_attribution
 218 crates/srv-core/src/backend/sysinfo.rs::run_sysinfo_loop
 106 crates/srv-core/src/backend/tool_store.rs::get_tool_statuses

@@ -369,8 +369,7 @@
     // "notify:notices:toast": true,
 
     // Play the falling shutdown chime when something other than you asked to shut an agent down
-    // and you have 30 seconds to keep it running (15 when the agent is quitting itself).
-    // Default true.
+    // and you have 10 seconds to keep it running. Default true.
     // "notify:sound:agent.shutdown.pending": true,
 
     // Independent gain for the waiting-for-input sound, 0.0 (silent) to 1.0. Layered below the
@@ -414,7 +413,7 @@
     // "notify:os:cloudsignedout": true,
 
     // Notify once per account when its agents hit a weekly usage limit or need you to sign in
-    // again. A session limit shows only in the Kanban and Swarm strip. The notification never
+    // again. A session limit shows only in the Kanban and Fleet strip. The notification never
     // names the account.
     // "notify:os:accountunavailable": true,
 
@@ -1174,9 +1173,9 @@
     // for people who need their requests to stay in the US). Anything else is read as global.
     // "model:bedrock_profile": "global",
 
-    // -- Swarm supervisor --
+    // -- Fleet supervisor --
 
-    // The Swarm Supervisor's master switch. While off, nothing is judged or continued, a pane
+    // The Fleet Supervisor's master switch. While off, nothing is judged or continued, a pane
     // can't be set to Steady or Drive, and a mode set earlier is not read. Turning it on does
     // not bring back panes that were supervised before it became a setting: they start at Off.
     // See docs/specs/SPEC_SWARM_SECTIONS_SUPERVISOR_SETTINGS_AND_KANBAN_2026_10_24.md §5, §6.2.
@@ -1488,7 +1487,7 @@
     // "cloud:gateway": "production",
 
     // Share what my agents are working on: other AgentMux instances on this computer and on the
-    // local network show each agent's summary line in their Swarm, from GET
+    // local network show each agent's summary line in their Fleet pane, from GET
     // /agentmux/reactive/agent-names (readable with the LAN key). Default true (absent means
     // on); set false to share status only.
     // "swarm:sharesummaries": true,
@@ -1588,7 +1587,7 @@
     // by surface name. Kept by AgentMux.
     // "memoryeditor:split": {},
 
-    // The finished rows you dismissed in the Swarm view, each a row key and the time of its
+    // The finished rows you dismissed in the Fleet view, each a row key and the time of its
     // last event, so they stay dismissed. Kept by AgentMux.
     // "swarm:retiredrows": [],
 

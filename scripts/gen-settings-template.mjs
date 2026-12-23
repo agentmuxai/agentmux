@@ -24,7 +24,7 @@ const OUT = path.join(root, "settings-template.jsonc");
 /** The order the groups appear in; a section not listed here fails, so a new one is placed on purpose. */
 export const SECTION_ORDER = [
     "Terminal", "Drag and drop", "Animations", "Window", "Panes and tabs", "Keyboard", "Shell environment", "App",
-    "Telemetry", "Connections", "Notifications", "Voice input", "Attachments", "Agents", "Swarm supervisor",
+    "Telemetry", "Connections", "Notifications", "Voice input", "Attachments", "Agents", "Fleet supervisor",
     "Kanban", "Browser panes", "Jobs", "Disk cleanup", "Desktop control", "Files pane", "Editor", "Network", "Cloud and sharing", "Messaging", "Remembered choices",
 ];
 

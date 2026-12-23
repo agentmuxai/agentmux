@@ -12,7 +12,7 @@ use std::path::Path;
 use super::ordered::Ordered;
 use super::{jekt_file, Ctx, Filter};
 use crate::backend::audit_activity::{day_files, ActivityRow, DayFile};
-use crate::backend::rpc_types::{AuditEntry, AuditHistoryLink, AuditLinks, AuditPaneLink, AuditProvenance};
+use crate::backend::rpc_types::{audit::usd_missing, AuditCost, AuditEntry, AuditHistoryLink, AuditLinks, AuditPaneLink, AuditProvenance};
 
 /// The start of the day after `day`, in Unix ms: a file whose day ended before the window started holds nothing of it.
 pub(super) fn day_end_ms(day: &str) -> u64 {
@@ -21,6 +21,14 @@ pub(super) fn day_end_ms(day: &str) -> u64 {
         .and_then(|d| d.succ_opt())
         .and_then(|d| d.and_hms_opt(0, 0, 0))
         .map_or(u64::MAX, |t| t.and_utc().timestamp_millis().max(0) as u64)
+}
+
+/// `cost` with dollars only if they are the turn's own (`turn_usd`): an older row has the session's total so far there.
+fn by_the_turn(cost: AuditCost, turn_usd: bool) -> AuditCost {
+    if turn_usd || cost.usd.is_none() {
+        return cost;
+    }
+    AuditCost { usd: None, usd_missing: Some(usd_missing::OLDER_ROW.to_string()), ..cost }
 }
 
 /// The Audit's entry for `row`, which is the line starting at byte `at` of the file for `day` in the folder tagged `tag`.
@@ -36,7 +44,7 @@ pub(super) fn entry_of(tag: char, day: &str, at: u64, row: &ActivityRow, ctx: &C
         summary: row.summary.clone(),
         outcome: row.outcome.clone(),
         reason: None,
-        cost: row.cost.clone(),
+        cost: row.cost.clone().map(|c| by_the_turn(c, row.turn_usd)),
         links: AuditLinks {
             history: Some(AuditHistoryLink {
                 agent_id: slug,
