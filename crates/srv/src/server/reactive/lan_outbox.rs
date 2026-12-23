@@ -39,30 +39,48 @@ pub(crate) async fn pass(state: &AppState) {
     }
 }
 
+/// How long past its end a message's note is still tried for a sender that is not here.
+const TELL_FOR_SECS: i64 = 24 * 60 * 60;
+
 async fn settle(state: &AppState, row: &Row, now: i64) {
     let msg = row.state.msg.as_str();
+    if let Some(how) = row.tell.as_deref() {
+        return tell_then_end(row, how, now);
+    }
     match jekt_outbox::step(msg, now) {
         Step::Send => send_again(state, row, now).await,
         Step::Wait | Step::Done => jekt_outbox::changed(msg, now),
         Step::End(how) => {
             tracing::info!(msg, how, "a Jekt v2 message ended with no receipt that settled it");
-            crate::backend::jekt_receipts::tell_ended(&crate::backend::reactive::get_global_handler(), msg, how);
-            jekt_outbox::ended(msg, now);
+            tell_then_end(row, how, now);
         }
     }
 }
 
+/// Tell the sending agent `how` the message of `row` ended, and end the row. A sender that is not here is told at a later pass.
+fn tell_then_end(row: &Row, how: &str, now: i64) {
+    let msg = row.state.msg.as_str();
+    let told = crate::backend::jekt_receipts::tell_ended(&crate::backend::reactive::get_global_handler(), msg, how);
+    if told || now >= row.state.expires.saturating_add(TELL_FOR_SECS) {
+        jekt_outbox::ended(msg, now);
+    } else {
+        jekt_outbox::owe_note(msg, how, now);
+    }
+}
+
 /// A refusal of an attempt of `sent` (this machine's own, or the peer's in its answer) ends the message: no receipt will come for it,
-/// so it is not sent again. A peer that kept the message (`held`) has not refused it: it sends the receipt itself.
-fn end_if_refused(sent: &InjectionRequest, outcome: &ForwardOutcome) {
+/// so it is not sent again. A peer that kept the message (`held`) has not refused it: it sends the receipt itself. True when this
+/// refusal is the message's verdict.
+fn end_if_refused(sent: &InjectionRequest, outcome: &ForwardOutcome) -> bool {
     if let (ForwardOutcome::Refused(body), Some(msg)) = (outcome, sent.request_id.as_deref()) {
         let reason = body.get("refused_reason").and_then(|r| r.as_str());
         // A full receiver (`busy`) has said nothing about the message: it stays on its schedule, as a `busy` receipt leaves it.
         if body.get("held").and_then(|h| h.as_bool()) == Some(true) || matches!(reason, Some("busy" | "jekt_v2_busy")) {
-            return;
+            return false;
         }
-        jekt_outbox::refused(msg, reason, now_unix_secs());
+        return jekt_outbox::refused(msg, reason, now_unix_secs());
     }
+    false
 }
 
 /// Whether a peer's answer to an attempt says it delivered the message to its agent: `success`, not held, and for the answer to a
@@ -104,7 +122,7 @@ async fn send_again(state: &AppState, row: &Row, now: i64) {
     let msg = row.state.msg.as_str();
     let Ok(req) = serde_json::from_str::<InjectionRequest>(&row.request) else {
         tracing::warn!(msg, "an outbox row could not be read; it is ended");
-        jekt_outbox::ended(msg, now);
+        tell_then_end(row, "gave up", now);
         return;
     };
     let candidates = state.lan_discovery.find_agent_all(&req.target_agent, &state.local_http_client).await;
@@ -114,10 +132,11 @@ async fn send_again(state: &AppState, row: &Row, now: i64) {
     }
     // As the first attempt does: an AgentMux this one is not paired with is passed over for another that has the agent.
     let mut unpaired = None;
+    let mut refused = false;
     for (url, auth_key) in candidates {
         let Some((signed, outcome)) = try_candidate(state, row, &req, &url, &auth_key).await else {
             tracing::warn!(msg, "a message in the outbox can no longer be put in an envelope; it is ended");
-            jekt_outbox::ended(msg, now);
+            tell_then_end(row, "gave up", now);
             return;
         };
         if matches!(&outcome, ForwardOutcome::Refused(b) if b.get("refused_reason").and_then(|r| r.as_str()) == Some("not_paired")) {
@@ -126,7 +145,7 @@ async fn send_again(state: &AppState, row: &Row, now: i64) {
         }
         match &outcome {
             ForwardOutcome::Stale | ForwardOutcome::NoAnswer => state.lan_discovery.evict_agent(&req.target_agent),
-            ForwardOutcome::Refused(_) => end_if_refused(&signed, &outcome),
+            ForwardOutcome::Refused(_) => refused = end_if_refused(&signed, &outcome),
             ForwardOutcome::Delivered(_) => settle_if_answered_delivered(&signed, &outcome),
             _ => {}
         }
@@ -135,9 +154,14 @@ async fn send_again(state: &AppState, row: &Row, now: i64) {
         break;
     }
     if let Some((signed, outcome)) = unpaired {
-        end_if_refused(&signed, &outcome);
+        refused = end_if_refused(&signed, &outcome);
     }
-    jekt_outbox::changed(msg, now_unix_secs());
+    // The first attempt's refusal is the answer the agent got; a later one's reaches it only as a note.
+    if refused {
+        tell_then_end(row, "refused", now);
+    } else {
+        jekt_outbox::changed(msg, now_unix_secs());
+    }
 }
 
 /// One attempt of `row` to the peer at `url`: the envelope as sent, and what came of it. `None` when it can no longer be made.

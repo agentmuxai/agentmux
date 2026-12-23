@@ -341,13 +341,15 @@ pub fn resend_landed(store: &crate::backend::storage::store::Store, request_id: 
 
 /// `msg` was refused without a receipt (this machine's own refusal to send it, or the answer of the peer's AgentMux to the forward): it is
 /// `refused` as far as this machine knows, with `reason`, unless a receipt already settled it. A later attempt takes this back.
-pub fn refused_here(msg: &str, reason: Option<&str>, now: i64) {
+pub fn refused_here(msg: &str, reason: Option<&str>, now: i64) -> bool {
     // The reason is kept only when it is one of the protocol's codes (a peer's own answer says it as `jekt_v2_<code>`).
     let code = reason.map(|r| r.strip_prefix("jekt_v2_").unwrap_or(r)).filter(|c| jekt_core::Refusal::from_code(c).is_some());
     let mut l = ledger();
-    if l.sent.contains_key(msg) && !l.kept.get(msg).is_some_and(|k| k.state.is_terminal()) {
-        l.kept.insert(msg.to_string(), Kept { state: State::Refused, reason: code.map(str::to_string), at: now, probably: false });
+    if !l.sent.contains_key(msg) || l.kept.get(msg).is_some_and(|k| k.state.is_terminal()) {
+        return false;
     }
+    l.kept.insert(msg.to_string(), Kept { state: State::Refused, reason: code.map(str::to_string), at: now, probably: false });
+    true
 }
 
 /// The peer that has the message answered the attempt itself that it delivered it to its agent (no receipt has said so): the
@@ -692,13 +694,24 @@ fn note_of(msg: &str, what: &str, held: impl Fn(&str, &str) -> bool) -> Option<S
     Some(SenderNote { agent: sent.from, key, text })
 }
 
-/// Tell the agent that sent `msg` that it ended with no receipt (`ended_note`), held on `handler` for the agent's next turn.
-pub fn tell_ended(handler: &crate::backend::reactive::ReactiveHandler, msg: &str, how: &str) {
+/// Tell the agent that sent `msg` how it ended where no receipt did it: `how` is `refused` (a peer's own answer said so) or what
+/// [`ended_note`] takes. Held on `handler` for the agent's next turn. False when there is a note and it could not be held (the sender
+/// is not here): the caller tries again.
+pub fn tell_ended(handler: &crate::backend::reactive::ReactiveHandler, msg: &str, how: &str) -> bool {
     static TELLING: Mutex<()> = Mutex::new(());
     let _together = TELLING.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(note) = ended_note(msg, how, |agent, key| handler.holds_system_note(agent, key)) else { return };
-    if let Err(why) = handler.hold_system_note(&note.agent, &note.key, &note.text) {
-        tracing::debug!(agent = %note.agent, %why, "a note that a message ended was not held: the sender is not here");
+    let held = |agent: &str, key: &str| handler.holds_system_note(agent, key);
+    let note = match how {
+        "refused" => state_of(msg).and_then(|kept| sender_note(msg, &kept, held)),
+        _ => ended_note(msg, how, held),
+    };
+    let Some(note) = note else { return true };
+    match handler.hold_system_note(&note.agent, &note.key, &note.text) {
+        Ok(()) => true,
+        Err(why) => {
+            tracing::debug!(agent = %note.agent, %why, "a note that a message ended was not held: the sender is not here");
+            false
+        }
     }
 }
 
@@ -717,6 +730,17 @@ pub fn tell_sender(handler: &crate::backend::reactive::ReactiveHandler, msg: &st
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_note_for_a_sender_that_is_not_here_is_reported_as_not_held() {
+        record("ledger-tell-1", "hash-1", "tellsender", "parlo", None, 1_790_000_000);
+        let handler = crate::backend::reactive::ReactiveHandler::new();
+        assert!(!tell_ended(&handler, "ledger-tell-1", "gave up"), "the sender is not here");
+        handler.register_agent("tellsender", "ledger-tell-block", None).unwrap();
+        assert!(tell_ended(&handler, "ledger-tell-1", "gave up"));
+        assert!(handler.holds_system_note("tellsender", "jekt-receipt:parlo"));
+        assert!(tell_ended(&handler, "ledger-tell-never", "gave up"), "nothing to tell");
+    }
+
     #[test]
     fn what_a_resend_replaced_is_owed_once_its_resend_has_landed_and_the_oldest_waiting_is_let_go_first() {
         let owed = |msg: &str| Owed { msg: msg.into(), env: "hash".into(), from: "beeb".into(), to: "lazo".into(), ..Default::default() };
