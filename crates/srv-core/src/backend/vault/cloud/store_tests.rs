@@ -4,6 +4,7 @@
 //! What is kept of a cloud copy, and what it allows next. Every value is invented.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 
 use rusqlite::Connection;
 use zeroize::Zeroizing;
@@ -18,22 +19,36 @@ const NOW: i64 = 1_800_000_000_000;
 /// A keychain stand-in that can be told to fail.
 #[derive(Default)]
 struct Mem {
-    kept: RefCell<KeptMap>,
+    kept: RefCell<BTreeMap<String, Kept>>,
     gone: Cell<bool>,
     stuck: Cell<bool>,
 }
 
 impl KeptStore for Mem {
-    fn read(&self) -> Option<KeptMap> {
-        (!self.gone.get()).then(|| self.kept.borrow().clone())
+    fn read(&self, vault_id: &str) -> Result<Option<Kept>, Unread> {
+        if self.gone.get() {
+            return Err(Unread);
+        }
+        Ok(self.kept.borrow().get(vault_id).cloned())
     }
 
-    fn write(&self, kept: &KeptMap) -> bool {
+    fn write(&self, vault_id: &str, kept: &Kept) -> bool {
         if self.gone.get() || self.stuck.get() {
             return false;
         }
-        *self.kept.borrow_mut() = kept.clone();
+        self.kept.borrow_mut().insert(vault_id.to_string(), kept.clone());
         true
+    }
+
+    fn remove(&self, vault_id: &str) -> bool {
+        self.kept.borrow_mut().remove(vault_id);
+        true
+    }
+}
+
+impl Mem {
+    fn entry(&self) -> Kept {
+        self.kept.borrow().get(VAULT).cloned().expect("an entry is kept")
     }
 }
 
@@ -104,8 +119,7 @@ fn a_founding_whose_keychain_entry_is_gone_is_sent_again_too() {
     let body = case.begin().unwrap();
     case.marks.kept.borrow_mut().clear();
     assert_eq!(case.next(), case.resend(&body));
-    let kept = case.marks.read().unwrap().remove(VAULT).unwrap();
-    assert_eq!(kept.pending.as_deref(), Some(case.founding.mark.head_hash.as_str()), "and the keychain knows of it again");
+    assert_eq!(case.marks.entry().pending.as_deref(), Some(case.founding.mark.head_hash.as_str()), "and the keychain knows of it again");
 }
 
 #[test]
@@ -138,10 +152,9 @@ fn a_crash_after_the_keychain_said_taken_sends_nothing_again() {
     case.begin().unwrap();
     let mark = &case.founding.mark;
     let seen = Seen { generation: 1, head_hash: mark.head_hash.clone(), epoch: 1, members_hash: mark.members.hash().unwrap() };
-    let mut all = case.marks.read().unwrap();
-    let kept = all.get_mut(VAULT).unwrap();
+    let mut kept = case.marks.entry();
     (kept.seen, kept.pending) = (Some(seen), None);
-    case.marks.write(&all);
+    case.marks.write(VAULT, &kept);
     assert_eq!(case.next(), Next::Ready { collection: case.collection.clone() });
     assert_eq!(case.rows("db_vault_cloud_pending"), 0);
 }
@@ -205,6 +218,64 @@ fn forgetting_it_here_takes_the_keys_the_pending_push_and_the_keychain_entry() {
     case.begin().unwrap();
     forget(&case.conn, &case.marks, VAULT).unwrap();
     assert_eq!((case.rows("db_vault_cloud"), case.rows("db_vault_cloud_pending")), (0, 0));
-    assert!(case.marks.read().unwrap().is_empty());
+    assert!(case.marks.kept.borrow().is_empty());
     assert_eq!(case.next(), Next::Found { collection: None });
+}
+
+#[test]
+fn the_longest_entry_fits_a_keychain_that_takes_1280_characters() {
+    let digest = "f".repeat(64);
+    let seen = Seen { generation: u64::MAX, head_hash: digest.clone(), epoch: u32::MAX, members_hash: digest.clone() };
+    let kept = Kept { collection: "f".repeat(32), account: "a".repeat(128), seen: Some(seen), pending: Some(digest) };
+    let text = serde_json::to_string(&kept).unwrap();
+    assert!(text.is_ascii() && text.len() < 1280, "{}", text.len());
+}
+
+#[test]
+fn a_refusal_cut_short_after_the_keychain_leaves_a_vault_that_can_be_founded() {
+    let case = Case::new();
+    case.begin().unwrap();
+    let mut kept = case.marks.entry();
+    kept.pending = None;
+    case.marks.write(VAULT, &kept);
+    assert_eq!(case.next(), Next::Found { collection: Some(case.collection.clone()) });
+    assert_eq!((case.rows("db_vault_cloud"), case.rows("db_vault_cloud_pending")), (0, 0));
+    assert!(case.begin().is_ok());
+}
+
+#[test]
+fn a_second_founding_cut_short_before_the_keychain_leaves_a_vault_that_can_be_founded() {
+    let case = Case::new();
+    case.begin().unwrap();
+    not_taken(&case.conn, &case.marks, VAULT).unwrap();
+    let as_refused = case.marks.entry();
+    case.begin().unwrap();
+    case.marks.write(VAULT, &as_refused);
+    assert_eq!(case.next(), Next::Found { collection: Some(case.collection.clone()) });
+    assert_eq!(case.rows("db_vault_cloud"), 0);
+
+    let other = built(&id("b"));
+    begin(&case.conn, &case.marks, &vault_key(), VAULT, "account-b", &other, NOW).unwrap();
+    case.marks.write(VAULT, &as_refused);
+    assert_eq!(case.next_at("account-b", NOW), Next::Found { collection: None });
+}
+
+#[test]
+fn the_mark_never_goes_back() {
+    let case = Case::new();
+    case.begin().unwrap();
+    case.taken();
+    let seen = case.marks.entry().seen;
+    let mut forked = case.founding.mark.clone();
+    forked.head_hash = "0".repeat(64);
+    let mut older = case.founding.mark.clone();
+    older.generation = 0;
+    for behind in [&forked, &older] {
+        assert!(taken(&case.conn, &case.marks, VAULT, behind).is_err());
+        assert_eq!(case.marks.entry().seen, seen);
+    }
+    let mut later = forked;
+    later.generation = 2;
+    taken(&case.conn, &case.marks, VAULT, &later).unwrap();
+    assert_eq!(case.marks.entry().seen.map(|s| s.generation), Some(2));
 }

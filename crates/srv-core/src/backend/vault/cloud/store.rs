@@ -6,8 +6,6 @@
 //! the last head seen and the hash of that push. Together they say what may be done next, so that no second copy is
 //! founded and an older copy served back is noticed.
 
-use std::collections::BTreeMap;
-
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -22,8 +20,9 @@ use crate::identity::secret_store;
 /// How long the bytes of an unanswered push are kept. After that the service is read before anything is built.
 pub const PENDING_KEPT_MS: i64 = 7 * 24 * 3600 * 1000;
 
-/// The one keychain entry, for every Vault with a cloud copy.
-const ENTRY: &str = "vault-cloud-marks";
+/// Each Vault has a keychain entry of its own: a store may limit an entry to a few thousand bytes, and one Vault's
+/// writer never overwrites another's.
+const ENTRY: &str = "vault-cloud-mark-";
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS db_vault_cloud (
@@ -62,33 +61,42 @@ pub struct Kept {
     pub pending: Option<String>,
 }
 
-pub type KeptMap = BTreeMap<String, Kept>;
+/// The keychain could not be read, or there is no store that a restore of the data folder leaves alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unread;
 
 /// Where [`Kept`] is held, outside the data folder.
 pub trait KeptStore {
-    /// By Vault; `None` when it cannot be read, or there is no store a restore of the data folder leaves alone.
-    fn read(&self) -> Option<KeptMap>;
+    fn read(&self, vault_id: &str) -> Result<Option<Kept>, Unread>;
     /// False when it could not be written.
-    fn write(&self, kept: &KeptMap) -> bool;
+    fn write(&self, vault_id: &str, kept: &Kept) -> bool;
+    /// False when an entry may be left.
+    fn remove(&self, vault_id: &str) -> bool;
 }
 
 /// The system keychain. A store kept in the data folder is not one.
 pub struct Keychain;
 
+fn entry(vault_id: &str) -> String {
+    format!("{ENTRY}{vault_id}")
+}
+
 impl KeptStore for Keychain {
-    fn read(&self) -> Option<KeptMap> {
+    fn read(&self, vault_id: &str) -> Result<Option<Kept>, Unread> {
         if secret_store::backend_name() != "keychain" {
-            return None;
+            return Err(Unread);
         }
-        match secret_store::get_optional(ENTRY) {
-            Ok(None) => Some(KeptMap::new()),
-            Ok(Some(text)) => serde_json::from_str(&text).ok(),
-            Err(_) => None,
-        }
+        let text = secret_store::get_optional(&entry(vault_id)).map_err(|_| Unread)?;
+        text.map(|text| serde_json::from_str(&text).map_err(|_| Unread)).transpose()
     }
 
-    fn write(&self, kept: &KeptMap) -> bool {
-        secret_store::backend_name() == "keychain" && serde_json::to_string(kept).is_ok_and(|text| secret_store::put(ENTRY, &text).is_ok())
+    fn write(&self, vault_id: &str, kept: &Kept) -> bool {
+        let written = serde_json::to_string(kept).is_ok_and(|text| secret_store::put(&entry(vault_id), &text).is_ok());
+        secret_store::backend_name() == "keychain" && written
+    }
+
+    fn remove(&self, vault_id: &str) -> bool {
+        secret_store::delete(&entry(vault_id)).is_ok()
     }
 }
 
@@ -145,6 +153,10 @@ fn ids_context(collection: &str) -> String {
 const KEYCHAIN_UNREAD: &str = "the system keychain could not be read";
 const KEYCHAIN_UNWRITTEN: &str = "the system keychain could not be written";
 
+fn kept_of(marks: &dyn KeptStore, vault_id: &str) -> Result<Kept, String> {
+    marks.read(vault_id).map_err(|_| KEYCHAIN_UNREAD)?.ok_or_else(|| "no cloud copy is known for this Vault".to_string())
+}
+
 pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(SCHEMA)
 }
@@ -176,12 +188,18 @@ fn drop_rows(conn: &Connection, vault_id: &str) -> rusqlite::Result<()> {
 }
 
 /// What may be done next for `vault_id`, signed in as `account`. It also lets go of a pending push that the keychain
-/// says was taken or that is older than what the keychain knows, and of bytes kept too long.
+/// says was taken or that is older than what the keychain knows, of bytes kept too long, and of rows that were never
+/// sent.
 pub fn next(conn: &Connection, marks: &dyn KeptStore, vault_id: &str, account: &str, now_ms: i64) -> Result<Next, String> {
     init(conn).map_err(db)?;
-    let copy = row(conn, vault_id).map_err(db)?;
-    let Some(all) = marks.read() else { return Ok(Next::Unmarked { collection: copy.map(|c| c.collection) }) };
-    let kept = all.get(vault_id);
+    let mut copy = row(conn, vault_id).map_err(db)?;
+    let Ok(kept) = marks.read(vault_id) else { return Ok(Next::Unmarked { collection: copy.map(|c| c.collection) }) };
+    let kept = kept.as_ref();
+    // Rows beside an entry that knows of no head: the service said no to them, or they were never handed back to be sent.
+    if copy.is_some() && kept.is_some_and(|k| k.seen.is_none() && k.pending.is_none()) {
+        drop_rows(conn, vault_id).map_err(db)?;
+        copy = None;
+    }
     let owner = kept.filter(|k| k.seen.is_some() || k.pending.is_some()).map(|k| &k.account).or(copy.as_ref().map(|c| &c.account));
     if owner.is_some_and(|owner| owner != account) {
         return Ok(Next::OtherAccount);
@@ -192,19 +210,18 @@ pub fn next(conn: &Connection, marks: &dyn KeptStore, vault_id: &str, account: &
         if taken || stale {
             drop_pending(conn, vault_id).map_err(db)?;
         } else {
-            return unanswered(conn, marks, all, vault_id, copy, waiting, now_ms);
+            return unanswered(conn, marks, kept.is_some(), vault_id, copy, waiting, now_ms);
         }
     }
     Ok(without_pending(copy, kept, account))
 }
 
 /// A pending push the keychain also knows of, or whose keychain entry is gone: sent or not, it is treated the same.
-fn unanswered(conn: &Connection, marks: &dyn KeptStore, mut all: KeptMap, vault_id: &str, copy: &Row, waiting: Pending, now_ms: i64) -> Result<Next, String> {
+fn unanswered(conn: &Connection, marks: &dyn KeptStore, known: bool, vault_id: &str, copy: &Row, waiting: Pending, now_ms: i64) -> Result<Next, String> {
     let collection = copy.collection.clone();
-    if !all.contains_key(vault_id) {
+    if !known {
         let kept = Kept { collection: collection.clone(), account: copy.account.clone(), seen: None, pending: Some(waiting.head_hash.clone()) };
-        all.insert(vault_id.to_string(), kept);
-        if !marks.write(&all) {
+        if !marks.write(vault_id, &kept) {
             return Ok(Next::Unmarked { collection: Some(collection) });
         }
     }
@@ -240,7 +257,6 @@ pub fn begin(conn: &Connection, marks: &dyn KeptStore, vault_key: &Key, vault_id
         Next::Found { collection: before } if before.as_deref().map_or(true, |before| before == collection) => {}
         _ => return Err("this Vault already has a cloud copy, or one on its way".to_string()),
     }
-    let mut all = marks.read().ok_or(KEYCHAIN_UNREAD)?;
     let body = serde_json::to_vec(&founding.push).map_err(|e| e.to_string())?;
     let members = serde_json::to_string(&founding.mark.members).map_err(|e| e.to_string())?;
     let (epoch, head_hash) = (founding.mark.epoch, founding.mark.head_hash.as_str());
@@ -257,22 +273,25 @@ pub fn begin(conn: &Connection, marks: &dyn KeptStore, vault_key: &Key, vault_id
         .map_err(db)?;
     tx.commit().map_err(db)?;
     let kept = Kept { collection: collection.to_string(), account: account.to_string(), seen: None, pending: Some(head_hash.to_string()) };
-    all.insert(vault_id.to_string(), kept);
-    if !marks.write(&all) {
+    if !marks.write(vault_id, &kept) {
         drop_rows(conn, vault_id).map_err(db)?;
         return Err(KEYCHAIN_UNWRITTEN.to_string());
     }
     Ok(body)
 }
 
-/// The service has the head `mark`. The keychain says so first, and only then is the pending push let go.
+/// The service has the head `mark`. The keychain says so first, and only then is the pending push let go. A head below
+/// the one already seen, or another at its generation, is refused: the mark never goes back.
 pub fn taken(conn: &Connection, marks: &dyn KeptStore, vault_id: &str, mark: &Mark) -> Result<(), String> {
-    let mut all = marks.read().ok_or(KEYCHAIN_UNREAD)?;
-    let kept = all.get_mut(vault_id).ok_or("no cloud copy is on its way for this Vault")?;
+    let mut kept = kept_of(marks, vault_id)?;
+    let back = |seen: &Seen| mark.generation < seen.generation || (mark.generation == seen.generation && mark.head_hash != seen.head_hash);
+    if kept.seen.as_ref().is_some_and(back) {
+        return Err("that head is behind what this computer has already seen".to_string());
+    }
     let members_hash = mark.members.hash().ok_or("a member list that cannot be hashed")?;
     kept.seen = Some(Seen { generation: mark.generation, head_hash: mark.head_hash.clone(), epoch: mark.epoch, members_hash });
     kept.pending = None;
-    if !marks.write(&all) {
+    if !marks.write(vault_id, &kept) {
         return Err(KEYCHAIN_UNWRITTEN.to_string());
     }
     let members = serde_json::to_string(&mark.members).map_err(|e| e.to_string())?;
@@ -283,14 +302,12 @@ pub fn taken(conn: &Connection, marks: &dyn KeptStore, vault_id: &str, mark: &Ma
 /// The service does not have the pending push: it is dropped. A founding's collection id is kept for the next one, so
 /// that a late arrival of the old push meets it rather than making a second copy.
 pub fn not_taken(conn: &Connection, marks: &dyn KeptStore, vault_id: &str) -> Result<(), String> {
-    let mut all = marks.read().ok_or(KEYCHAIN_UNREAD)?;
-    let kept = all.get_mut(vault_id).ok_or("no cloud copy is on its way for this Vault")?;
+    let mut kept = kept_of(marks, vault_id)?;
     kept.pending = None;
-    let founding = kept.seen.is_none();
-    if !marks.write(&all) {
+    if !marks.write(vault_id, &kept) {
         return Err(KEYCHAIN_UNWRITTEN.to_string());
     }
-    if founding {
+    if kept.seen.is_none() {
         drop_rows(conn, vault_id).map_err(db)
     } else {
         drop_pending(conn, vault_id).map(|_| ()).map_err(db)
@@ -302,8 +319,7 @@ pub fn not_taken(conn: &Connection, marks: &dyn KeptStore, vault_id: &str) -> Re
 pub fn forget(conn: &Connection, marks: &dyn KeptStore, vault_id: &str) -> Result<(), String> {
     init(conn).map_err(db)?;
     drop_rows(conn, vault_id).map_err(db)?;
-    let mut all = marks.read().ok_or(KEYCHAIN_UNREAD)?;
-    if all.remove(vault_id).is_some() && !marks.write(&all) {
+    if !marks.remove(vault_id) {
         return Err(KEYCHAIN_UNWRITTEN.to_string());
     }
     Ok(())
@@ -337,7 +353,7 @@ pub fn held(conn: &Connection, vault_key: &Key, vault_id: &str) -> Result<Option
 /// either is missing or they do not agree.
 pub fn mark(conn: &Connection, marks: &dyn KeptStore, vault_id: &str) -> Result<Option<Mark>, String> {
     init(conn).map_err(db)?;
-    let Some(seen) = marks.read().and_then(|mut all| all.remove(vault_id)).and_then(|k| k.seen) else { return Ok(None) };
+    let Some(seen) = marks.read(vault_id).ok().flatten().and_then(|k| k.seen) else { return Ok(None) };
     let members: Option<String> =
         conn.query_row("SELECT members FROM db_vault_cloud WHERE vault_id = ?1", params![vault_id], |r| r.get(0)).optional().map_err(db)?;
     let members = members.and_then(|text| serde_json::from_str::<MemberList>(&text).ok());
