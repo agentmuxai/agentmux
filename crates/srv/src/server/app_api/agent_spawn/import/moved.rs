@@ -66,9 +66,11 @@ pub(crate) fn route_call(state: &AppState, named: Option<&crate::backend::agent_
         Err(e) => RouteCall::Drop(format!("its route {}/{} is not available here ({e}): it uses its harness's own sign-in until a route is chosen", r.route, r.model)),
         Ok((route, model)) => {
             if !crate::backend::vault::route_key::present(&state.identity_store, route.key_label) {
+                // The route is taken as soon as the key is there (`pending_route::settle`), so this names who then pays.
+                let pays = ask::consent_line(&ask::Picked { route, model, harness: r.harness.clone() });
                 return RouteCall::Drop(format!(
-                    "its route {} needs the \"{}\" key in the Vault, which this computer does not have: it uses its harness's own sign-in until the key is added and a route is chosen",
-                    route.label, route.key_label
+                    "its route {} needs the \"{}\" key in the Vault, which this computer does not have: it uses its harness's own sign-in until the key is added, then takes the route by itself.{}",
+                    route.label, route.key_label, pays.trim_end_matches('.')
                 ));
             }
             RouteCall::Keep(ask::consent_line(&ask::Picked { route, model, harness: r.harness.clone() }).trim().to_string())

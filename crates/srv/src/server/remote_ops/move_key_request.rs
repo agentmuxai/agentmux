@@ -19,7 +19,9 @@ pub(super) fn request_for(uid: &str, name: &str, key_label: &str) -> VaultReques
         agent: uid.to_string(),
         kind: KEY_KIND.to_string(),
         label: key_label.to_string(),
-        why: format!("{name} moved here from another computer and its model route needs this key. Add it, then choose its route."),
+        why: format!(
+            "{name} moved here from another computer and its model route needs this key. Once it is added the agent takes the route by itself, billed to this key and not to a plan; that costs money for every turn until it is stopped."
+        ),
         requested_ms: agentmux_common::time::now_ms_u64(),
         // No pane: the agent has not started here, so the person answers it in the Vault.
         block_id: String::new(),
@@ -47,6 +49,7 @@ mod tests {
         assert_eq!((r.agent.as_str(), r.label.as_str()), ("uid-alpha-1", "OpenRouter API key"), "the uid, as an agent's own request carries it, not its slug or name");
         assert!(crate::backend::vault::kinds::kind(&r.kind).is_some(), "{} is not a Vault kind", r.kind);
         assert!(r.why.contains("Alpha moved here"), "{}", r.why);
+        assert!(r.why.contains("takes the route by itself") && r.why.contains("costs money for every turn until it is stopped"), "{}", r.why);
         assert!(r.block_id.is_empty(), "the agent has no pane here yet");
     }
 
