@@ -9,6 +9,10 @@
 //! the record here, the way Headless's `handover::recover` reads its own, and keeps one notice for the update chip and the
 //! version panel (`AppUpdateStatus::upgrade_notice`). Nothing in it waits on a person: the notice stays until it is dismissed or
 //! an upgrade to that version, or a newer one, has worked.
+//!
+//! One failure outlives "the version runs": setup refused because a file of an installed version differs while another channel
+//! runs it, and the shared launcher then starts that very version. That notice goes when setup next finishes there
+//! (`desktop_upgrade::SETUP_DONE`), or when a newer version runs.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -58,10 +62,35 @@ fn sentence(reason: &str) -> String {
     format!("{first}{}.", chars.as_str())
 }
 
+/// The installer's own line: it stopped because AgentMux runs from the folder.
+fn refused_while_running(reason: &str) -> bool {
+    reason.trim_start().to_ascii_lowercase().starts_with("agentmux is running")
+}
+
+/// Whether `running` is the very version the record's upgrade was for.
+fn runs_what_was_asked_for(record: &Record, running: &str) -> bool {
+    version_core(running).is_some() && version_core(running) == version_core(&record.to)
+}
+
 /// What `record` means for the server that runs `running`.
 pub(crate) fn found(record: &Record, running: &str) -> Found {
     if record.outcome != Outcome::Failed {
         return Found::Drop;
+    }
+    // The version asked for runs, yet setup refused: a setup that finds it installed whole succeeds (installed-whole.iss), so a
+    // file of it is missing or differs. `recover` takes this away once setup has finished there since.
+    if runs_what_was_asked_for(record, running) && refused_while_running(&record.reason) {
+        return Found::Say(UpgradeNotice {
+            kind: "not_updated".into(),
+            to: record.to.clone(),
+            from: record.from.clone(),
+            line: format!(
+                "AgentMux v{} is running, but a file of it is missing or differs and setup could not repair it. {} To repair it, close every AgentMux, then run setup again.",
+                record.to,
+                sentence(&record.reason)
+            ),
+            retry_after_unix: record.finished_unix.saturating_add(TRY_AGAIN_AFTER_SECS),
+        });
     }
     // An upgrade to that version or a newer one has worked since: the record never shows over a newer success.
     if version_core(running) >= version_core(&record.to) && version_core(running).is_some() {
@@ -69,7 +98,7 @@ pub(crate) fn found(record: &Record, running: &str) -> Found {
     }
     let reason = if record.reason.trim().is_empty() { "No reason was recorded.".to_string() } else { sentence(&record.reason) };
     // The one cause the person can act on: another AgentMux is still running from the folder.
-    let hint = if record.reason.trim_start().to_ascii_lowercase().starts_with("agentmux is running") { " Close it, then try again." } else { "" };
+    let hint = if refused_while_running(&record.reason) { " Close it, then try again." } else { "" };
     let retry_after_unix = record.finished_unix.saturating_add(TRY_AGAIN_AFTER_SECS);
     match record.starting {
         // They are back on the version they had: it is what runs, so say so. Anything else running (an install of another version
@@ -101,16 +130,26 @@ pub(crate) fn found(record: &Record, running: &str) -> Found {
     }
 }
 
-/// What the record of the channel at `instance_dir` says for `running`, and takes a record that is over away.
-pub(crate) fn recover(instance_dir: &Path, running: &str) -> Option<UpgradeNotice> {
+/// What the record of the channel at `instance_dir` says for `running`, and takes a record that is over away. `setup_done` is
+/// when setup last finished in the running version's folder (unix seconds), where it left its mark.
+pub(crate) fn recover(instance_dir: &Path, running: &str, setup_done: Option<u64>) -> Option<UpgradeNotice> {
     let record = desktop_upgrade::read(instance_dir)?;
+    // Setup finished in the folder of the version asked for after this try: what it refused to repair is repaired.
+    let repaired = runs_what_was_asked_for(&record, running) && setup_done.is_some_and(|at| at > record.finished_unix);
     match found(&record, running) {
-        Found::Say(notice) => Some(notice),
-        Found::Drop => {
+        Found::Say(notice) if !repaired => Some(notice),
+        _ => {
             desktop_upgrade::clear(instance_dir);
             None
         }
     }
+}
+
+/// When setup last finished in this server's own folder.
+fn setup_done_unix() -> Option<u64> {
+    let mark = std::env::current_exe().ok()?.parent()?.join(desktop_upgrade::SETUP_DONE);
+    let at = std::fs::metadata(mark).ok()?.modified().ok()?;
+    at.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())
 }
 
 /// The notice now, if there is one.
@@ -143,7 +182,7 @@ pub fn recover_at_start() {
     let running = env!("CARGO_PKG_VERSION").to_string();
     // A file read, off the start's path.
     tokio::task::spawn_blocking(move || {
-        if let Some(notice) = recover(&dir, &running) {
+        if let Some(notice) = recover(&dir, &running, setup_done_unix()) {
             tracing::warn!(to = %notice.to, "{}", notice.line);
             if set(Some(notice)) {
                 super::check::notice_changed();
@@ -244,22 +283,34 @@ mod tests {
     fn a_stale_record_is_dropped_a_corrupt_or_missing_one_is_nothing_and_dismiss_clears_it() {
         let dir = tempfile::tempdir().unwrap();
         // Missing.
-        assert_eq!(recover(dir.path(), "0.60.88"), None);
+        assert_eq!(recover(dir.path(), "0.60.88", None), None);
         let write = |r: &Record| {
             std::fs::create_dir_all(desktop_upgrade::record_dir(dir.path())).unwrap();
             std::fs::write(desktop_upgrade::record_dir(dir.path()).join("result.json"), serde_json::to_string(r).unwrap()).unwrap();
         };
         write(&record(Starting::Old));
-        let notice = recover(dir.path(), "0.60.88").expect("said");
+        let notice = recover(dir.path(), "0.60.88", None).expect("said");
         assert_eq!(notice.kind, "still_on_old");
         assert!(desktop_upgrade::read(dir.path()).is_some(), "a record that speaks stays until it is dismissed");
         // The upgrade worked later: the record goes.
-        assert_eq!(recover(dir.path(), "0.60.89"), None);
+        assert_eq!(recover(dir.path(), "0.60.89", None), None);
         assert_eq!(desktop_upgrade::read(dir.path()), None);
         // Corrupt.
         std::fs::create_dir_all(desktop_upgrade::record_dir(dir.path())).unwrap();
         std::fs::write(desktop_upgrade::record_dir(dir.path()).join("result.json"), "{ nope").unwrap();
-        assert_eq!(recover(dir.path(), "0.60.88"), None);
+        assert_eq!(recover(dir.path(), "0.60.88", None), None);
+        // A refused update of the version that runs stays through a start, and through a setup that finished before the try
+        // (the other channel's install); a setup that finished after it is the repair.
+        let refused = Record { reason: "AgentMux is running from the same install (the stable channel)".into(), ..record(Starting::Old) };
+        write(&refused);
+        assert!(recover(dir.path(), "0.60.89", None).is_some());
+        assert!(recover(dir.path(), "0.60.89", Some(999)).is_some());
+        assert!(desktop_upgrade::read(dir.path()).is_some());
+        assert_eq!(recover(dir.path(), "0.60.89", Some(1_001)), None);
+        assert_eq!(desktop_upgrade::read(dir.path()), None);
+        // Still on the old version, a finished setup of that old version says nothing about the one asked for.
+        write(&refused);
+        assert!(recover(dir.path(), "0.60.88", Some(1_001)).is_some());
     }
 
     #[test]

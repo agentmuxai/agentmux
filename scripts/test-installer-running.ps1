@@ -267,6 +267,8 @@ try {
   # A program of this version's folder that is none of its files, as the first channel's window.
   $other = Start-StandIn (Join-Path $dir5 "runtime\$vB\stand-in.exe") 'stable'
   $launcherWritten = (Get-Item -LiteralPath (Join-Path $dir5 'agentmux.exe')).LastWriteTimeUtc
+  $done = Join-Path $dir5 "runtime\$vB\setup-done.txt"
+  Check (Test-Path $done) 'a finished setup leaves its completion mark'
   $before = Snapshot (Join-Path $dir5 'runtime')
   $r = Run-Setup $setupB $dir5 'same'
   Check ($r.Code -eq 0) "setup exits 0 (got $($r.Code))"
@@ -279,18 +281,22 @@ try {
 
   Write-Host "`n5b. the same with a damaged folder: setup installs, so it names the running channel and changes nothing"
   Set-Content -Path (Join-Path $dir5 "runtime\$vB\libcef.dll") -Value 'damaged'
+  $doneAt = (Get-Item -LiteralPath $done).LastWriteTimeUtc
   $before = Snapshot (Join-Path $dir5 'runtime')
   $r = Run-Setup $setupB $dir5 'damaged'
   Check ($r.Code -ne 0) "setup exits non-zero (got $($r.Code))"
   Check ($r.Log -match 'libcef\.dll is missing or differs') 'the log names the file that differs'
   Check ($r.Log -match [regex]::Escape('AGENTMUX_RUNNING: AgentMux is running from the same install (the stable channel)')) 'the line names the channel, not a process id'
   Check ($r.Log -match [regex]::Escape("stand-in.exe (process $other)")) 'the log still lists the process'
-  Check ((Text (Join-Path $dir5 'agentmux.exe')) -eq "launcher $vB") 'the launcher moved aside is put back'
+  Check ((Text (Join-Path $dir5 'agentmux.exe')) -eq "launcher $vB") 'the root launcher is as it was'
+  Check ($r.Log -notmatch 'launcher: moved') 'the launcher was never moved aside, so shortcuts work while setup waits'
+  Check ($doneAt -eq (Get-Item -LiteralPath $done).LastWriteTimeUtc) 'a refused setup leaves the completion mark as it was'
   Check ($before -eq (Snapshot (Join-Path $dir5 'runtime'))) 'nothing in the version folders changed'
   Stop-StandIn $other
   $r = Run-Setup $setupB $dir5 'damaged-free'
   Check ($r.Code -eq 0) "once it is closed setup exits 0 (got $($r.Code))"
   Check ((Text (Join-Path $dir5 "runtime\$vB\libcef.dll")) -eq "cef $vB") 'the damaged file is repaired'
+  Check ((Get-Item -LiteralPath $done).LastWriteTimeUtc -gt $doneAt) 'the repair writes the completion mark again'
 
   Write-Host "`n6. an install folder with a typographic apostrophe still names a launcher that cannot be renamed aside"
   $typo = [string][char]0x2019

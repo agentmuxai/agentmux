@@ -254,15 +254,19 @@ begin
   RuntimeDir := ExpandConstant('{app}\runtime');
   if CurStep = ssInstall then
   begin
-    // Before any file is copied: move the running launcher aside (it cannot be overwritten, only renamed). Then, if a program still
-    // holds the launcher (the rename was refused) or runs from this version's own folder (the same version installed again while it
-    // runs), say which one and stop with nothing changed (running-instances.iss). None of that when this very version is
-    // already here whole: nothing is replaced, so a running AgentMux is in nobody's way (installed-whole.iss).
+    // Before any file is copied. First, if programs run from this version's own folder (the same version installed again while
+    // it runs), say which and stop, with the launcher never touched: shortcuts go on working while setup waits and after it
+    // refuses. Then move the running launcher aside (it cannot be overwritten, only renamed) and, if the rename was refused, name
+    // what holds it (running-instances.iss). None of that when this very version is already here whole: nothing is replaced, so
+    // a running AgentMux is in nobody's way (installed-whole.iss).
     AlreadyWhole := InstalledWhole;
     if not AlreadyWhole then
     begin
+      // An ordinary upgrade has no folder of this version yet: nothing to look for.
+      if DirExists(RuntimeDir + '\{#AppVersion}') then
+        StopIfAgentMuxRuns(False);
       MoveLauncherAside;
-      StopIfAgentMuxRuns;
+      StopIfAgentMuxRuns(True);
     end;
   end
   else if CurStep = ssPostInstall then
@@ -270,5 +274,9 @@ begin
     PlaceTransitionLink;
     PruneOldVersions(RuntimeDir, '{#AppVersion}');
     RemoveOldLaunchers;
+    // Setup finished: the server reads when, to end the notice of an update that was refused before this
+    // (crates/srv-core/src/backend/update/desktop_notice.rs).
+    if not SaveStringToFile(RuntimeDir + '\{#AppVersion}\setup-done.txt', '{#AppVersion}', False) then
+      Log('could not write setup-done.txt');
   end;
 end;
