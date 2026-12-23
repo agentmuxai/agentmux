@@ -5,6 +5,7 @@
 // async logic (host RPC calls + workspace-service calls) that barely
 // touches Solid signals — see requestTearOff and tearOffTabAtRelease below.
 
+import { askBeforeMoving, blocksOfTab } from "@/app/view/editor/editor-unsaved-reveal";
 import { getApi } from "@/store/global";
 import { fireAndForget } from "@/util/util";
 import { tabAnchorOffset } from "./tab-grab-offset";
@@ -275,8 +276,9 @@ export function createTearOffTabAtRelease(
         Logger.info("dnd", "tab tear-off on release", {
             draggedTabId, screenX, screenY, tabAnchorX, tabAnchorY,
         });
-        fireAndForget(() =>
-            requestTearOff(
+        fireAndForget(async () => {
+            if (!(await askBeforeMoving(blocksOfTab(draggedTabId)))) return;
+            await requestTearOff(
                 draggedTabId,
                 wsId,
                 screenX,
@@ -286,7 +288,7 @@ export function createTearOffTabAtRelease(
                 tabAnchorX,
                 tabAnchorY,
                 true, // skipScMove — commit-on-release, no move-loop
-            ),
-        );
+            );
+        });
     };
 }

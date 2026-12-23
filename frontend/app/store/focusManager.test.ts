@@ -90,8 +90,9 @@ vi.mock("@/app/platform/pane-overlay", () => ({
 }));
 
 import { push as pushModal, remove as removeModal } from "@/app/element/modal-stack";
-import { FOCUS_RETRY_FRAMES, focusBlockAfterShown, focusManager, installFocusFollowsSelection, resetFocusEchoGuard, WINDOW_FOCUS_ECHO_MS, WINDOW_FOCUS_SETTLE_MS } from "./focusManager";
+import { FOCUS_RETRY_FRAMES, focusBlockAfterShown, focusManager, installFocusFollowsSelection, ORPHAN_RETURNS_MAX, resetFocusEchoGuard, WINDOW_FOCUS_ECHO_MS, WINDOW_FOCUS_SETTLE_MS } from "./focusManager";
 import { holdPaneFocus } from "@/util/link-focus";
+import { keepFocusOutOfHiddenTab } from "@/app/workspace/tab-focus-guard";
 
 describe("focusManager", () => {
     beforeEach(() => {
@@ -621,6 +622,59 @@ describe("focusManager", () => {
             bcmForBlockId = { "block-1": { viewModel: { giveFocus: takes } } };
             runFrames(2);
             expect(takes).not.toHaveBeenCalled();
+        });
+
+        /** A pane whose view takes the keyboard with a textarea, inside `wrap` (its window tab). */
+        function paneWithTextarea(wrap: (pane: string) => string) {
+            document.body.innerHTML = wrap(`<div data-blockid="block-1"><textarea id="t"></textarea></div>`);
+            const t = document.getElementById("t") as HTMLTextAreaElement;
+            const take = vi.fn(() => {
+                t.focus();
+                return true;
+            });
+            bcmForBlockId = { "block-1": { viewModel: { giveFocus: take } } };
+            return { t, take };
+        }
+
+        // #52121: the net asked for a pane of a hidden window tab, the tab's guard took the caret back, and that
+        // blur asked the net again, more times every frame until the window stopped answering.
+        it("asks for no caret in a pane of a window tab that is not shown", () => {
+            const { t, take } = paneWithTextarea((pane) => `<div id="tab" data-window-tab-hidden="">${pane}</div>`);
+            document.getElementById("tab")!.addEventListener("focusin", keepFocusOutOfHiddenTab);
+
+            focusManager.ensureSelectionFocused("orphan");
+            runFrames(10);
+
+            expect(take).not.toHaveBeenCalled();
+            expect(document.activeElement).not.toBe(t);
+        });
+
+        it("still gives the caret to a pane drawn outside the hidden tab that also holds it", () => {
+            const { t } = paneWithTextarea((pane) => `${pane}<div data-window-tab-hidden=""><div data-blockid="block-1"></div></div>`);
+            focusManager.ensureSelectionFocused("selection");
+            expect(document.activeElement).toBe(t);
+        });
+
+        it("stops returning a caret that is taken away as fast as it is given, and starts again later", () => {
+            const now = vi.spyOn(performance, "now");
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+            try {
+                let at = 5_000_000;
+                now.mockImplementation(() => at);
+                const { t, take } = paneWithTextarea((pane) => pane);
+                t.addEventListener("focus", () => t.blur());
+
+                t.focus();
+                runFrames(100);
+                expect(take.mock.calls.length).toBe(ORPHAN_RETURNS_MAX);
+
+                at += 2_000;
+                t.focus();
+                runFrames(1);
+                expect(take.mock.calls.length).toBe(ORPHAN_RETURNS_MAX + 1);
+            } finally {
+                now.mockRestore();
+            }
         });
 
         it("returns a caret that fell from a pane to <body> to the selection", () => {
