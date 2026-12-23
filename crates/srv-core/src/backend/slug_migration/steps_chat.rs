@@ -1,8 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! S6 for Chat and the Kanban boards, which key an agent by its slug: its memberships, the messages it wrote and
-//! the boards whose agent list names it move to the new slug, so it stays in its conversations and on those boards.
+//! S6 for Chat and the Kanban boards, which key an agent by its slug: its memberships, the messages it wrote, its
+//! reactions and the boards whose agent list names it move to the new slug, so it stays in its conversations and on those boards.
 
 use std::path::Path;
 
@@ -36,6 +36,18 @@ struct Message {
     author: String,
 }
 
+/// One reaction of the agent's, as it was.
+#[derive(Debug, Serialize, Deserialize)]
+struct Reaction {
+    db: String,
+    message: String,
+    emoji: String,
+    id: String,
+    at: i64,
+    /// The new slug had already reacted so, so the undo leaves that reaction.
+    new_existed: bool,
+}
+
 /// A board's agent list, as it was and as S6 writes it.
 #[derive(Debug, Serialize, Deserialize)]
 struct Board {
@@ -49,6 +61,7 @@ struct Board {
 pub(super) struct ChatBefore {
     members: Vec<Member>,
     messages: Vec<Message>,
+    reactions: Vec<Reaction>,
     boards: Vec<Board>,
 }
 
@@ -66,6 +79,14 @@ fn insert_member(c: &Connection, m: &Member, id: &str) -> Result<usize, String> 
         params![m.conversation, id, m.name, m.role, m.joined, m.muted, m.read_seq, m.join_seq],
     )
     .map_err(err)
+}
+
+fn delete_reaction(c: &Connection, r: &Reaction, id: &str) -> Result<usize, String> {
+    c.execute("DELETE FROM chat_reaction WHERE message = ?1 AND emoji = ?2 AND kind = 'agent' AND id = ?3", [&r.message, &r.emoji, id]).map_err(err)
+}
+
+fn insert_reaction(c: &Connection, r: &Reaction, id: &str) -> Result<usize, String> {
+    c.execute("INSERT OR IGNORE INTO chat_reaction (message, emoji, kind, id, at) VALUES (?1, ?2, 'agent', ?3, ?4)", params![r.message, r.emoji, id, r.at]).map_err(err)
 }
 
 /// The agent list `list` with the agent's old slug replaced, each name once.
@@ -86,6 +107,7 @@ impl ChatBefore {
         let db = db.to_string_lossy().to_string();
         self.read_members(conn, &db, a)?;
         self.read_messages(conn, &db, a)?;
+        self.read_reactions(conn, &db, a)?;
         self.read_boards(conn, &db, a)
     }
 
@@ -134,6 +156,28 @@ impl ChatBefore {
         Ok(())
     }
 
+    fn read_reactions(&mut self, conn: &Connection, db: &str, a: &Agent) -> Result<(), String> {
+        if !table_exists(conn, "chat_reaction") {
+            return Ok(());
+        }
+        let mut stmt = conn
+            .prepare(
+                "SELECT message, emoji, id, at,
+                        EXISTS (SELECT 1 FROM chat_reaction n WHERE n.message = r.message AND n.emoji = r.emoji AND n.kind = 'agent' AND n.id = ?2)
+                 FROM chat_reaction r WHERE kind = 'agent' AND id = ?1 COLLATE NOCASE",
+            )
+            .map_err(err)?;
+        let rows = stmt
+            .query_map([&fold(&a.old), &fold(&a.new)], |r| {
+                Ok(Reaction { db: db.to_string(), message: r.get(0)?, emoji: r.get(1)?, id: r.get(2)?, at: r.get(3)?, new_existed: r.get(4)? })
+            })
+            .map_err(err)?;
+        for row in rows {
+            self.reactions.push(row.map_err(err)?);
+        }
+        Ok(())
+    }
+
     fn read_boards(&mut self, conn: &Connection, db: &str, a: &Agent) -> Result<(), String> {
         if !table_exists(conn, "db_boards") {
             return Ok(());
@@ -155,7 +199,8 @@ impl ChatBefore {
     /// The databases with anything to change.
     pub(super) fn dbs(&self) -> impl Iterator<Item = String> + '_ {
         let members = self.members.iter().map(|m| m.db.clone());
-        members.chain(self.messages.iter().map(|m| m.db.clone())).chain(self.boards.iter().map(|b| b.db.clone()))
+        let written = self.messages.iter().map(|m| m.db.clone()).chain(self.reactions.iter().map(|r| r.db.clone()));
+        members.chain(written).chain(self.boards.iter().map(|b| b.db.clone()))
     }
 
     /// Move what `db` holds to the new slug; how many rows changed (none when applied again).
@@ -167,6 +212,10 @@ impl ChatBefore {
         }
         for m in self.messages.iter().filter(|m| m.db == db) {
             n += c.execute("UPDATE OR IGNORE chat_message SET author_id = ?1 WHERE id = ?2 AND author_id = ?3", [&fold(&a.new), &m.id, &m.author]).map_err(err)?;
+        }
+        for r in self.reactions.iter().filter(|r| r.db == db) {
+            n += delete_reaction(c, r, &r.id)?;
+            insert_reaction(c, r, &fold(&a.new))?;
         }
         for b in self.boards.iter().filter(|b| b.db == db) {
             n += c.execute("UPDATE db_boards SET agents = ?1 WHERE id = ?2 AND agents = ?3", [&b.after, &b.board, &b.before]).map_err(err)?;
@@ -184,6 +233,12 @@ impl ChatBefore {
         }
         for m in self.messages.iter().filter(|m| m.db == db) {
             c.execute("UPDATE OR IGNORE chat_message SET author_id = ?1 WHERE id = ?2 AND author_id = ?3", [&m.author, &m.id, &fold(&a.new)]).map_err(err)?;
+        }
+        for r in self.reactions.iter().filter(|r| r.db == db) {
+            insert_reaction(c, r, &r.id)?;
+            if !r.new_existed {
+                delete_reaction(c, r, &fold(&a.new))?;
+            }
         }
         for b in self.boards.iter().filter(|b| b.db == db) {
             c.execute("UPDATE db_boards SET agents = ?1 WHERE id = ?2 AND agents = ?3", [&b.before, &b.board, &b.after]).map_err(err)?;

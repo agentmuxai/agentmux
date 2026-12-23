@@ -166,7 +166,8 @@ fn s6_moves_chat_memberships_messages_and_board_lists() {
         "INSERT INTO chat_conversation (id, kind, created) VALUES ('c1', 'dm', 1);
          INSERT INTO chat_member (conversation, kind, id, joined, read_seq) VALUES ('c1', 'agent', 'loap-loap-2', 2, 7);
          INSERT INTO chat_member (conversation, kind, id, joined) VALUES ('c1', 'agent', 'naki', 3);
-         INSERT INTO chat_message (id, conversation, author_kind, author_id, created) VALUES ('m1', 'c1', 'agent', 'loap-loap-2', 4);",
+         INSERT INTO chat_message (id, conversation, author_kind, author_id, created) VALUES ('m1', 'c1', 'agent', 'loap-loap-2', 4);
+         INSERT INTO chat_reaction (message, emoji, kind, id, at) VALUES ('m1', 'ok', 'agent', 'loap-loap-2', 5);",
     );
     fx.exec(&boards, r#"INSERT INTO db_boards (id, slug, name, agents) VALUES ('b1', 'side', 'Side', '["loap-loap-2","naki"]');"#);
     let installs = fx.home.installs().unwrap();
@@ -175,16 +176,19 @@ fn s6_moves_chat_memberships_messages_and_board_lists() {
     let members = "SELECT group_concat(id || ':' || read_seq, ',') FROM (SELECT id, read_seq FROM chat_member WHERE conversation = 'c1' ORDER BY id)";
     let author = "SELECT author_id FROM chat_message WHERE id = 'm1'";
     let listed = "SELECT agents FROM db_boards WHERE id = 'b1'";
+    let reacted = "SELECT group_concat(id, ',') FROM chat_reaction WHERE message = 'm1'";
 
     let before = steps::before(&ctx, &a, Step::S6).unwrap();
     steps::apply(&ctx, &a, Step::S6, &before).unwrap();
     assert_eq!(query::<String>(&objects, members).as_deref(), Some("loap-2:7,naki:0"));
     assert_eq!(query::<String>(&objects, author).as_deref(), Some("loap-2"));
+    assert_eq!(query::<String>(&objects, reacted).as_deref(), Some("loap-2"));
     assert_eq!(query::<String>(&boards, listed).as_deref(), Some(r#"["loap-2","naki"]"#));
 
     steps::undo(&ctx, &a, Step::S6, &before).unwrap();
     assert_eq!(query::<String>(&objects, members).as_deref(), Some("loap-loap-2:7,naki:0"));
     assert_eq!(query::<String>(&objects, author).as_deref(), Some("loap-loap-2"));
+    assert_eq!(query::<String>(&objects, reacted).as_deref(), Some("loap-loap-2"));
     assert_eq!(query::<String>(&boards, listed).as_deref(), Some(r#"["loap-loap-2","naki"]"#));
 }
 
