@@ -5,7 +5,8 @@
 //! A move never copies a key's value, and a route whose key is not in this computer's Vault is not set: the agent arrives on its
 //! harness's own sign-in and says so (`needs a key`) in My Agents. The route it came with is kept here, as a content blob beside the
 //! chosen one ([`super::launch::CONTENT_TYPE`]), and is taken, once, when the key lands: then it is the agent's chosen route and
-//! this is cleared. A route the person chooses meanwhile wins: the pending one is dropped, never put over it.
+//! this is cleared. A choice made meanwhile wins: a route or model ([`super::switch::move_to`], the harness's own sign-in
+//! included) or an account drops the pending one ([`forget`]), so it is never put over it.
 
 use super::launch::{self, Choice};
 use crate::backend::storage::content::AgentContent;
@@ -35,6 +36,16 @@ pub fn set_pending(mstore: &Store, def_id: &str, pending: &Pending) -> Result<()
     mstore
         .agent_content_set(&AgentContent { agent_id: def_id.to_string(), content_type: CONTENT_TYPE.to_string(), content, updated_at: agentmux_common::time::now_ms() })
         .map_err(|e| e.to_string())
+}
+
+/// Drops the route `def_id` is waiting to take: a model or an account was chosen for it meanwhile.
+pub fn forget(mstore: &Store, def_id: &str) {
+    if pending_of(mstore, def_id).is_none() {
+        return;
+    }
+    if let Err(e) = mstore.agent_content_delete(def_id, CONTENT_TYPE) {
+        tracing::warn!(def_id, error = %e, "model route: the route a moved agent was waiting for was not dropped");
+    }
 }
 
 /// What settling a waiting agent came to.

@@ -93,6 +93,7 @@ pub(super) fn relink(state: &AppState, agent_id: &str, to: &IdentityAccount, pro
         state.identity_store.agent_identity_unlink(agent_id, &l.provider).map_err(|e| e.to_string())?;
     }
     state.identity_store.agent_identity_link(agent_id, &to.id, stored_under).map_err(|e| e.to_string())?;
+    crate::backend::model_gateway::pending_route::forget(&state.mstore, agent_id);
     if !super::key_account::is_key(to) {
         super::key_account::left_the_key(agent_id);
     }

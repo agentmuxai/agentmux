@@ -214,3 +214,22 @@ async fn a_key_that_is_not_a_request_is_refused_before_anything_is_stored() {
     let all = h.call(COMMAND_LIST_IDENTITY_ACCOUNTS, json!({})).await.unwrap();
     assert!(all.as_array().unwrap().is_empty());
 }
+
+/// Putting a moved agent on an account is a choice: the route it was waiting to take is not put over it when that route's key
+/// is added later.
+#[tokio::test]
+async fn linking_an_account_drops_the_route_a_moved_agent_waits_for() {
+    use crate::backend::model_gateway::{launch, pending_route};
+    let mut h = harness();
+    let account = h.call(COMMAND_UPSERT_IDENTITY_ACCOUNT, key_account("work", "claude")).await.unwrap();
+    let account_id = account["id"].as_str().unwrap().to_string();
+    h.agent("moved-1", "Moved");
+    let waiting = pending_route::Pending { harness: "claude".into(), route: "openrouter".into(), model: "deepseek/deepseek-v4-pro-0813".into(), key_label: "OpenRouter API key".into() };
+    pending_route::set_pending(&h.state.mstore, "moved-1", &waiting).unwrap();
+
+    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "moved-1", "account_id": account_id, "provider": "claude" })).await.unwrap();
+
+    pending_route::settle(&h.state.mstore, "moved-1", |_| true);
+    assert!(launch::choice_of(&h.state.mstore, "moved-1").is_none(), "the account was chosen");
+    assert!(pending_route::pending_of(&h.state.mstore, "moved-1").is_none());
+}
