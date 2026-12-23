@@ -700,6 +700,85 @@ jobs:
           fi
           bash scripts/release-check-signed-macos.sh "${args[@]}"
 
+  # The landing live demo bundle, packaged as agentmux-demo-<version>.tar.gz from the
+  # same commit as the app. The landing unpacks this asset; it is part of the signed
+  # manifest and the published release like every other package.
+  build-demo:
+    name: Build — landing demo bundle
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
+      # A demo that does not build never stops a release: these steps may fail, and the job still succeeds.
+      - uses: actions/setup-node@v4
+        continue-on-error: true
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+        continue-on-error: true
+        timeout-minutes: 8
+      # The demo bundle is frontend only: without this the licence plugin runs `cargo metadata`, which on this runner
+      # would fetch the toolchain and every crate while publish waits for the job.
+      - name: Build and package landing demo
+        id: demo
+        continue-on-error: true
+        timeout-minutes: 12
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+          AGENTMUX_NOTICES_SKIP_RUST: "1"
+        run: node scripts/package-demo.mjs --version "$VERSION" --out "dist/agentmux-demo-${VERSION}.tar.gz"
+      - uses: actions/upload-artifact@v4
+        id: upload_landing_demo
+        if: steps.demo.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: landing-demo
+          path: dist/agentmux-demo-*.tar.gz
+          if-no-files-found: error
+      - name: Wait before retrying the demo artifact upload
+        if: steps.upload_landing_demo.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the demo artifact
+        uses: actions/upload-artifact@v4
+        if: steps.upload_landing_demo.outcome == 'failure'
+        with:
+          overwrite: true
+          name: landing-demo
+          path: dist/agentmux-demo-*.tar.gz
+          if-no-files-found: error
+      - name: Say that the release ships without the demo
+        if: steps.demo.outcome != 'success'
+        run: echo "::warning::the landing demo did not build; this release ships without it"
+
   # ── Phase 2b: Sign the release's manifest ───────────────────────────────
   # docs/specs/SPEC_SIGNED_UPDATE_CHECKSUMS_2026_10_25.md. The app downloads
   # nothing a signed manifest doesn't list, so this runs between the builds and
@@ -730,7 +809,7 @@ jobs:
     # container-image is needed for its digest, not for the release: a failed image job
     # leaves the manifest without an image (the app then uses its versioned tag, as before),
     # so the other jobs are checked one by one instead of by `!failure()`.
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, check-signed-windows, check-signed-macos, container-image]
+    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, container-image]
     if: >-
       ${{ vars.RELEASE_SIGNING_ENABLED == 'true' && !cancelled()
       && needs.suite.result == 'success'
@@ -740,6 +819,7 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.build-windows.result)
       && contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
       && needs.build-server-package.result == 'success'
+      && needs.build-demo.result == 'success'
       && needs.check-signed-windows.result == 'success'
       && needs.check-signed-macos.result == 'success'
       && (needs.build-macos.result == 'success' || (needs.build-macos.result == 'skipped' && needs.check-macos.outputs.available != 'true')) }}
@@ -1217,7 +1297,7 @@ jobs:
   # scripts/release-publish-needs.test.mjs fails when a package job stops being required here.
   publish:
     name: Publish release
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, check-signed-windows, check-signed-macos, sign-release, upgrade-rehearsal, upgrade-rehearsal-windows, upgrade-rehearsal-macos]
+    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, sign-release, upgrade-rehearsal, upgrade-rehearsal-windows, upgrade-rehearsal-macos]
     if: >-
       ${{ !cancelled()
       && needs.suite.result == 'success'
@@ -1227,6 +1307,7 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.build-windows.result)
       && contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
       && needs.build-server-package.result == 'success'
+      && needs.build-demo.result == 'success'
       && needs.check-signed-windows.result == 'success'
       && needs.check-signed-macos.result == 'success'
       && contains(fromJSON('["success","skipped"]'), needs.sign-release.result)
@@ -1357,7 +1438,7 @@ jobs:
           # The release list shows drafts too (a lookup by tag does not); one line per release of this tag: draft or published.
           state="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"${TAG}\") | if .draft then \"draft\" else \"published\" end")"
           publish=yes
-          if echo "$state" | grep -qx published; then
+          if grep -qx published <<< "$state"; then
             # Every file of this run, the signed manifest included, must be a published asset of the same name with the same digest.
             same=yes
             if [ -z "$(ls -A release-manifest 2> /dev/null)" ]; then
@@ -1366,7 +1447,7 @@ jobs:
             fi
             assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.assets[] | "\(.name) \(.digest)"')"
             for f in dist-flat/*; do
-              if ! echo "$assets" | grep -qxF "$(basename "$f") sha256:$(sha256sum < "$f" | cut -d' ' -f1)"; then
+              if ! grep -qxF "$(basename "$f") sha256:$(sha256sum < "$f" | cut -d' ' -f1)" <<< "$assets"; then
                 echo "Not the same as the published file: $(basename "$f")"
                 same=no
               fi
@@ -1377,7 +1458,7 @@ jobs:
             fi
             echo "Release ${TAG} was already published by an earlier attempt: nothing to upload"
             publish=no
-          elif echo "$state" | grep -qx draft; then
+          elif grep -qx draft <<< "$state"; then
             echo "Release ${TAG} exists as a draft -- uploading/overwriting artifacts, then publishing"
             gh release upload "$TAG" dist-flat/* --clobber --repo "$GITHUB_REPOSITORY"
           else
@@ -1780,7 +1861,7 @@ jobs:
         run: |
           set -euo pipefail
           dir=packaging/store-listing
-          if ! find "$dir" -name '*.png' 2> /dev/null | grep -q .; then
+          if [ -z "$(find "$dir" -name '*.png' 2> /dev/null)" ]; then
             echo "No images in $dir: the Store listing stays as it is."
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0

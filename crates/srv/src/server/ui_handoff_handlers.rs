@@ -174,7 +174,7 @@ pub(crate) async fn handle_host_browser_popup_window(
             };
             let owner = owning_agent(&block, &opener)
                 .filter(|agent| opener_allows(&state, Some(&block), agent, &opener).is_ok());
-            tracing::info!(popup = %id, opener = %opener, url = %url, owner = ?owner, "[browser-popup] popup window opened");
+            tracing::info!(popup = %id, opener = %opener, url = %crate::server::browser_identity::address_for_log(&state, &opener, &url), owner = ?owner, "[browser-popup] popup window opened");
             popup::window_opened(&id, &opener, &url, owner);
             Some(opener)
         }

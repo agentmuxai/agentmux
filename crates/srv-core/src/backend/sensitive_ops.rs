@@ -56,7 +56,7 @@ const fn op(
 
 /// The operations. 30 s by default; a restart of AgentMux is critical and
 /// gets the longest window.
-pub const OPS: [OpSpec; 20] = [
+pub const OPS: [OpSpec; 22] = [
     op("stop_agents", "stop agents", ("Keep running", "Close now"), 15, false, &["target"]),
     op("close_pane", "close a pane", ("Keep running", "Close now"), 15, false, &["target"]),
     op("quit_agentmux", "close this AgentMux", ("Keep open", "Close now"), MAX_WINDOW_SECS, true, &[]),
@@ -91,7 +91,10 @@ pub const OPS: [OpSpec; 20] = [
     // An agent adds, to a Vault login, a site of another registrable domain than any the login has (docs/specs/
     // SPEC_VAULT_AGENTS_USE_SECRETS_WITHOUT_APPROVAL_RECORDED_2026_12_14.md): a place a password can then be typed into. A
     // site of the same registrable domain is added at once, recorded. The change is made when the countdown ends unvetoed.
-    op("vault_place_add", "add a site to a Vault login for an agent", ("Don't add", "Add now"), 30, true, &["agent", "entry", "field", "place", "reason"]),
+    op("vault_place_add", "change where a Vault entry may be used, for an agent", ("Don't change", "Change now"), 30, true, &["agent", "entry", "field", "place", "reason"]),
+    // An agent gives a Vault api-key entry a model route's tag, or a label a route's key is found by: the key can then be
+    // sent to that provider. Made when the countdown ends unvetoed.
+    op("vault_route_bind", "let a model route use a Vault key for an agent", ("Don't allow", "Allow now"), 30, true, &["agent", "entry", "field", "place", "reason"]),
     // Removes only what a build recreates (cargo `target` folders of idle clones, old incremental caches).
     op("disk_cleanup", "clear idle agents' build folders on this computer", ("Keep them", "Clear now"), 30, true, &[]),
     // An agent runs a drone that needs the person's say (docs/specs/SPEC_DRONE_AGENT_FIRST_2026_12_05.md §4): one it did not
@@ -110,6 +113,9 @@ pub const OPS: [OpSpec; 20] = [
         true,
         &["agent", "from", "asked_by", "runs", "carries", "size", "move"],
     ),
+    // An agent changes `cloud:gateway`, the address of the AgentMux Cloud this computer talks to from its next start. The
+    // person's own change in Settings is made at once; this one when the countdown ends unvetoed.
+    op("cloud_gateway_change", "change the AgentMux Cloud address this computer uses", ("Don't change", "Change now"), 30, true, &["gateway"]),
 ];
 
 /// The operations whose request only srv builds, from its own record: the `Sensitive` tool refuses a request for one, and

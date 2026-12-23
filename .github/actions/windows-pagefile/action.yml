@@ -1,7 +1,7 @@
 # Copyright 2026, AgentMux Corp
 # SPDX-License-Identifier: Apache-2.0
 name: Windows page file
-description: Adds page file space on a hosted Windows runner before a build that needs more memory than it has, or reports the peak after it. Never fails.
+description: Adds page file space on a hosted Windows runner before a build that needs more memory than it has, or reports the peak after it. Fails only when no drive has the room.
 
 inputs:
   mode:

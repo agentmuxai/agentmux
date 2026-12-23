@@ -32,6 +32,8 @@ export interface LoginStart {
     enterFirst?: boolean;
     /** A container agent's pane: srv runs the harness's sign-in in that agent's container. */
     containerBlockId?: string;
+    /** This sign-in's id (login-owner.ts): the cancel that names it ends it, and no other sign-in. */
+    loginId?: string;
 }
 
 /** How long a login that asks a question first has to reach it before the app answers. */
@@ -123,10 +125,11 @@ export interface LoginBackend {
     submitCode(providerId: string, code: string): Promise<void>;
     /** `terminal`: the number `openTerminal` answered, so `terminal_open` tells about that sign-in's terminal. */
     status(terminal?: number): Promise<LoginStatus>;
-    /** Stop the running login, if any. `closeTerminal`: the person cancelled it, so the sign-in terminal pane it opened goes too. */
-    cancel(opts?: { closeTerminal?: boolean }): Promise<void>;
+    /** Stop the sign-in `loginId` names, if it is the one running; without a name, whatever runs. `closeTerminal`: the
+     *  person cancelled it, so the sign-in terminal pane it opened goes too. */
+    cancel(opts?: { closeTerminal?: boolean; loginId?: string }): Promise<void>;
     /** Run the login in a terminal the user drives. Resolves with the terminal's number when the host can watch it. */
-    openTerminal(cliPath: string, loginArgs: string[], env: Record<string, string>): Promise<number | undefined>;
+    openTerminal(cliPath: string, loginArgs: string[], env: Record<string, string>, loginId?: string): Promise<number | undefined>;
 }
 
 /**
@@ -148,19 +151,37 @@ function noteCodeDelivered(): void {
     codeDeliveredAtMs = Date.now();
 }
 
+/** A sign-in terminal pane, and the sign-in it was opened for. */
+interface SignInPane {
+    blockId: string;
+    loginId?: string;
+}
+
+/** The blocks of the panes a cancel is about: the named sign-in's, or all of them. */
+function panesOf(panes: Map<number, SignInPane>, loginId: string | undefined): string[] {
+    return [...panes.values()].filter((p) => loginId === undefined || p.loginId === loginId).map((p) => p.blockId);
+}
+
 /** The sign-in panes the desktop host's backend opened, by the number `openTerminal` answered. */
-const hostPanes = new Map<number, string>();
+const hostPanes = new Map<number, SignInPane>();
 /** The running login is a container agent's, which srv runs in the container (the host has no part in it). */
 let inContainer = false;
+/** The ids of the last login started in a container and on the host. */
+let containerLoginId: string | undefined;
+let hostLoginId: string | undefined;
 
 /** The desktop host's commands. */
 const hostBackend: LoginBackend = {
     start: async (p) => {
         inContainer = !!p.containerBlockId;
-        if (inContainer) return srvBackend.start(p);
+        if (inContainer) {
+            containerLoginId = p.loginId;
+            return srvBackend.start(p);
+        }
+        hostLoginId = p.loginId;
         beginLogin();
         if (p.enterFirst) answerFirstQuestion(() => hostEnter(p.providerId));
-        const url = await getApi().runCliLogin(p.cliPath, p.loginArgs, p.authEnv, p.requiresTty, p.authConfigDirEnvVar);
+        const url = await getApi().runCliLogin(p.cliPath, p.loginArgs, p.authEnv, p.requiresTty, p.authConfigDirEnvVar, p.loginId);
         return url ? { url } : null;
     },
     submitCode: async (providerId, code) => {
@@ -170,25 +191,26 @@ const hostBackend: LoginBackend = {
     },
     status: async (terminal) => {
         if (inContainer) return srvBackend.status(terminal);
-        const pane = terminal === undefined ? undefined : hostPanes.get(terminal);
+        const pane = terminal === undefined ? undefined : hostPanes.get(terminal)?.blockId;
         // A sign-in pane is srv's: whether it is still open is asked of srv, whatever the host says of the logins it runs itself.
         if (pane !== undefined) return { ...(await getApi().getCliLoginStatus()), active: false, credential_changed: false, terminal_open: await paneIsOpen(pane) };
         return getApi().getCliLoginStatus();
     },
     cancel: async (opts) => {
-        if (inContainer) return srvBackend.cancel(opts);
-        clearEnter();
+        const named = opts?.loginId;
+        if (named === undefined ? inContainer : named === containerLoginId) return srvBackend.cancel(opts);
+        if (named === undefined || named === hostLoginId) clearEnter();
         // The person's Cancel closes the Sign in panes this backend opened, as it does for srv's own.
-        if (opts?.closeTerminal) await closeSignInPanes(hostPanes.values());
-        return getApi().cancelCliLogin();
+        if (opts?.closeTerminal) await closeSignInPanes(panesOf(hostPanes, named));
+        return getApi().cancelCliLogin(named);
     },
     // Never a window of the system's terminal: the same "Sign in" pane a browser page gets.
-    openTerminal: async (cliPath, loginArgs, env) => {
+    openTerminal: async (cliPath, loginArgs, env, loginId) => {
         // A terminal is a window of this computer: its status and cancel are the host's, not those of a container login before it.
         inContainer = false;
         // The number is taken after the pane exists: two sign-ins opening at once each get their own.
         const blockId = await openSignInPane(cliPath, loginArgs, env);
-        return hostPanes.set(hostPanes.size + 1, blockId).size;
+        return hostPanes.set(hostPanes.size + 1, { blockId, loginId }).size;
     },
 };
 
@@ -228,7 +250,9 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
     // current was overtaken while it awaited srv, and gives its session up.
     let attempt = 0;
     // The sign-in terminal panes this page opened, by the number `openTerminal` answered (srv has no process of its own to ask).
-    const terminals = new Map<number, string>();
+    const terminals = new Map<number, SignInPane>();
+    // The id of the login last started here.
+    let current: string | undefined;
 
     const stopSession = async () => {
         const id = sessionId;
@@ -248,6 +272,7 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
             // and a cancel), the later one wins, and the earlier start's
             // session is cancelled as soon as srv answers.
             const mine = ++attempt;
+            current = p.loginId;
             generation += 1;
             beginLogin();
             await stopSession();
@@ -286,23 +311,27 @@ function makeSrvBackend(rpc = RpcApi, client: () => typeof TabRpcClient = () => 
             noteCodeDelivered();
         },
         async status(terminal) {
-            const terminal_open = terminal === undefined ? undefined : await paneIsOpen(terminals.get(terminal));
+            const terminal_open = terminal === undefined ? undefined : await paneIsOpen(terminals.get(terminal)?.blockId);
             if (!sessionId) return { active: false, credential_changed: false, generation, terminal_open };
             const s = await rpc.AuthPollCommand(client(), { sessionId });
             const done = s.status === "success" || s.status === "failed";
             return { active: !done, credential_changed: s.status === "success", generation, terminal_open };
         },
         async cancel(opts) {
-            attempt += 1;
-            clearEnter();
-            await Promise.all([stopSession(), opts?.closeTerminal ? closeSignInPanes(terminals.values()) : undefined]);
+            const named = opts?.loginId;
+            const running = named === undefined || named === current;
+            if (running) {
+                attempt += 1;
+                clearEnter();
+            }
+            await Promise.all([running ? stopSession() : undefined, opts?.closeTerminal ? closeSignInPanes(panesOf(terminals, named)) : undefined]);
         },
-        async openTerminal(cliPath, loginArgs, env) {
+        async openTerminal(cliPath, loginArgs, env, loginId) {
             // An ordinary terminal pane that srv runs the login in (phase L3);
             // the flow then asks the CLI, through srv, whether it's signed in.
             const blockId = await openSignInPane(cliPath, loginArgs, env);
             // "Open" until the pane is gone (closed by the person, or by itself after the CLI exited): how a wizard sign-in is known to be over.
-            return terminals.set(terminals.size + 1, blockId).size;
+            return terminals.set(terminals.size + 1, { blockId, loginId }).size;
         },
     };
 }

@@ -469,7 +469,6 @@ jobs:
       # of all its jobs reads this workflow from main again, where the tag may not have the script.
       - name: Enlarge the page file
         uses: agentmuxai/agentmux/.github/actions/windows-pagefile@main
-        continue-on-error: true
         timeout-minutes: 5
 
       # ── Build ─────────────────────────────────────────────────────────────

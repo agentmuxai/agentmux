@@ -5,12 +5,13 @@
 # needs more memory at its peak than the runner has ("rustc-LLVM ERROR: out of memory"); the Linux jobs add swap for the
 # same reason. It changes nothing about what is compiled.
 #
-# It never fails the job: if the space can't be added it warns and the build goes on as it did before. The memory lines it
-# prints say in the log whether it worked, and -Report (run after the build) says how close the build came to the limit.
-# Adding space needs an elevated shell, which hosted runners have.
+# It fails the job in one case only: the roomiest drive (D: on a hosted runner) can't hold the least the build needs, so
+# the build would run for an hour and then run out of memory. Anything else that goes wrong is a warning, and the build
+# goes on. The memory lines it prints say in the log whether it worked, and -Report (run after the build) says how close
+# the build came to the limit. Adding space needs an elevated shell, which hosted runners have.
 param(
-    [int]$AddGB = 16,       # the most page file space to add
-    [int]$MinimumGB = 4,    # below this much it is not worth doing
+    [int]$AddGB = 32,       # the most page file space to add
+    [int]$MinimumGB = 16,   # below this much the build is not expected to fit, and the step fails
     [int]$KeepFreeGB = 20,  # disk left for the build itself
     [switch]$CheckOnly,     # say what it would do, and change nothing
     [switch]$Report         # print the peak since the machine started, and change nothing
@@ -128,8 +129,10 @@ public static class CiPageFile
     function Show-Memory([string]$when) {
         $commit = [CiPageFile]::Commit()
         $files = @(Get-CimInstance Win32_PageFileUsage | ForEach-Object { "$($_.Name) size=$($_.AllocatedBaseSize)MB peak_used=$($_.PeakUsage)MB" })
-        Write-Host ("[pagefile] {0}: ram={1}MB committed={2}MB commit_limit={3}MB commit_peak={4}MB files: {5}" -f $when,
-            $commit[3], $commit[0], $commit[1], $commit[2], ($files -join ', '))
+        # Free disk too: the page file and the build's own output share a drive.
+        $disks = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { "$($_.DeviceID) $([int][math]::Floor($_.FreeSpace / 1GB))GB" })
+        Write-Host ("[pagefile] {0}: ram={1}MB committed={2}MB commit_limit={3}MB commit_peak={4}MB files: {5}; disk_free: {6}" -f $when,
+            $commit[3], $commit[0], $commit[1], $commit[2], ($files -join ', '), ($disks -join ', '))
     }
 
     if ($Report) {
@@ -145,8 +148,9 @@ public static class CiPageFile
     $freeGB = [int][math]::Floor($disk.FreeSpace / 1GB)
     $add = [math]::Min($AddGB, $freeGB - $KeepFreeGB)
     if ($add -lt $MinimumGB) {
-        Write-Host "::warning::page file not enlarged: $($disk.DeviceID) has ${freeGB}GB free and ${KeepFreeGB}GB is kept for the build"
-        exit 0
+        Write-Host ("::error::page file: $($disk.DeviceID) has ${freeGB}GB free, and the build needs ${MinimumGB}GB of " +
+            "page file there plus ${KeepFreeGB}GB for itself. Stopping before the build runs out of memory.")
+        exit 1
     }
 
     # A page file already on that drive is enlarged, so the new size counts what it has.
@@ -164,6 +168,7 @@ public static class CiPageFile
     Show-Memory 'enlarged'
 }
 catch {
+    # Not being able to look or to add is no proof the build won't fit, so it goes on.
     Write-Host "::warning::page file step: $($_.Exception.Message)"
 }
 exit 0

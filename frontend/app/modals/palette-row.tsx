@@ -16,6 +16,7 @@ import { ProviderLogo } from "@/app/element/ProviderLogo";
 import { Kbd } from "@/app/element/ui";
 import { shortcutFor } from "@/app/keybindings";
 import { keyCaps, keyCapsWords } from "@/app/keybindings/caps";
+import { makeIconClass } from "@/util/util";
 import type { PaletteRowModel } from "./palette-groups";
 
 /** A shortcut label as key caps: one cap per key, a gap between the two steps of a chord. */
@@ -32,9 +33,6 @@ function ShortcutCaps(props: { label: string }): JSX.Element {
         </span>
     );
 }
-
-/** An icon-font name ("robot", "arrow-right"), as against a glyph drawn as text. */
-const isIconName = (icon: string | undefined): boolean => !!icon && /^[a-z0-9-]+$/i.test(icon);
 
 /** What a screen reader says for a row: the label, the detail and the shortcut in words (R26). */
 function rowName(cmd: PaletteRowModel["cmd"], shortcut: string): string {
@@ -53,6 +51,8 @@ export function PaletteRow(props: {
     const cmd = () => props.row.cmd;
     // Looked up once per change of command, not once per use (the name, the caps and the test for them each need it).
     const shortcut = createMemo(() => shortcutFor(cmd().keyOf ?? cmd().id));
+    /** The icon's classes from the shared helper, or null for an agent's text glyph ("✦"). */
+    const iconClass = () => makeIconClass(cmd().icon ?? "", false);
     // An agent's row is marked in its own colour: the identity tone the pane's ring and the Swarm row use, so the
     // mark follows the theme. An agent with no colour yet has no mark and a muted icon.
     const identity = () => {
@@ -79,7 +79,7 @@ export function PaletteRow(props: {
             </Show>
             <Show when={cmd().icon}>
                 <Show
-                    when={isIconName(cmd().icon)}
+                    when={iconClass()}
                     fallback={
                         // An agent's provider glyph ("✦") is text, not an icon-font name.
                         <span class="command-palette-item-icon" style={cmd().iconColor ? { color: cmd().iconColor } : {}}>
@@ -87,10 +87,12 @@ export function PaletteRow(props: {
                         </span>
                     }
                 >
-                    <i
-                        class={`fa-solid fa-${cmd().icon} command-palette-item-icon`}
-                        style={cmd().iconColor ? { color: cmd().iconColor } : {}}
-                    />
+                    {(cls) => (
+                        <i
+                            class={`${cls()} command-palette-item-icon`}
+                            style={cmd().iconColor ? { color: cmd().iconColor } : {}}
+                        />
+                    )}
                 </Show>
             </Show>
             <span class="command-palette-item-text">
