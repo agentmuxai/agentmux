@@ -197,6 +197,7 @@ Methods marked "—" in the permission column need none.
 | `agents.send` | `{ agent: string, text: string }` | `{ id: string }` | `agents:send` |
 | `waiting.list` | `{}` | `{ waiting: { id, kind, agent, since, count }[] }`, oldest first | `waiting:read` |
 | `waiting.open` | `{ id: string }` | `{}` | `waiting:read` |
+| `jobs.list` | `{}` | `{ jobs: JobInfo[], allPaused: boolean }` | `jobs:read` |
 
 Details:
 
@@ -207,6 +208,7 @@ Details:
 - **`agents.details`** (added 2026-12-23) answers `{ id, name, kind, computer, state, seat, line, tasks, spend, plan }` for each agent. srv builds each field by name, so a fact added to its own agent list later doesn't reach a widget by itself. `line` is the status line the agent set for itself, or the title of the task it claimed, with when it was set; a title a model wrote from the conversation is never sent. A fact nobody has is `null`, never zero: an agent on another computer has only its name, state and seat. `plan.account` is a number that says which agents share an account. Never in the answer: message text, prompts, folders, pane ids, addresses, account ids or emails.
 - **`agents.send`** delivers `text` to one of the user's own agents running on this machine (error `1003` if none has that name), as a message marked as sent by the widget (`FROM=widget:<id>`, `DELIVERY=host`, `TRUST=self-declared`), which the agent treats like any unverified message; the usual keyword escalation applies. At most 10 messages a minute per package, 8 KB each.
 - **`waiting.list`** (added 2026-12-23) is what the status bar's summary counts as waiting on the user, with the words left out: the kind (`ask`, `browser`, `vault`, `sign_in`, `quota`, `messages`, `tasks`), the agent (`null` for AgentMux itself, the Kanban, or a pane that isn't an agent's, whose label can be a page's title) and since when (`null` when nobody knows). `count` is 1, except for the one row that stands for all the Kanban's waiting tasks. What is asked is never sent, nor a Vault entry's name, and ids are made up for the pane. **`waiting.open`** shows the user where the row is answered, only on a user's click (error `1005` otherwise, also when nothing can say there was one; `1003` when the row no longer waits). It only shows a place: an agent whose pane isn't on screen is shown in the list of agents, never opened or started. No method answers a request. Both are answered by the window, which holds the summary, so srv has no such method.
+- **`jobs.list`** (added 2026-12-23) is the Drone pane's jobs: scheduled jobs, drones that have run, and approved cloud jobs, each with its trigger, state, next run, last run, cost and caps. srv builds each field by name. A job's brief, a run's answer and the reason it stopped are never sent. A cost no run reported is `null`, and `caps.enforced` is false when the agent's provider reports no cost, so the caps can't stop the job. No method starts, pauses or changes one.
 - **`ui.setHeaderActions` / `ui.setContextMenu`** are drawn by AgentMux, in its own style; a click comes back as the `action` event.
 
 `Theme` is `{ mode: "dark" | "light", vars: { [name: string]: string } }`: the app's colors as CSS custom properties (`--am-bg`, `--am-fg`, `--am-muted`, `--am-accent`, `--am-border`, `--am-error`, `--am-warning`, `--am-success`, `--am-font`, `--am-font-mono`, `--am-radius`, plus the pane's hue as `--am-pane-hue`, and `--am-surface-raised`, `--am-fg-faint` and `--am-info`). In a pane with a backdrop the colors are the pane's, and `mode` is its side; the `theme` event follows a change of backdrop. The SDK applies them to the document (§7).
@@ -225,6 +227,7 @@ Details:
 | `agents:details` | "See what your agents are doing and what they cost: seats and leads, status lines, tasks, today's spend and plan use. For agents on your other computers, only names, states and seats." |
 | `agents:accounts` | "See the names you gave the accounts your agents run on, never an email" |
 | `waiting:read` | "See what is waiting for you: its kind, which agent, and since when, and take you there when you click. Never what is asked, and it can't answer for you." |
+| `jobs:read` | "See your scheduled jobs and drones: their names, which agents they use, when they run, how the last run went and what they cost. Never what a job says to its agent." |
 | `agents:send` | "**Send messages to your agents.** An agent acts on what it's told, so only allow this for a widget you trust." |
 
 A trusted package's prompt has one line instead: "**This widget runs as part of AgentMux, with full access to everything AgentMux can do.** Only install it if you trust its author."

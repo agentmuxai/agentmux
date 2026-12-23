@@ -386,6 +386,7 @@ describe("permissions", () => {
             ["tasks.list", "tasks:read"],
             ["waiting.list", "waiting:read"],
             ["waiting.open", "waiting:read"],
+            ["jobs.list", "jobs:read"],
         ];
         for (const [method, permission] of cases) {
             const e = errorOf(await handleBridgeRequest(h, state, method, { key: "k", text: "t", agent: "a" }));
