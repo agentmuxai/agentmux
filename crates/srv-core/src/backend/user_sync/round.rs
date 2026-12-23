@@ -157,9 +157,10 @@ fn removed_by(entries: &[Entry], me: &str) -> Option<String> {
     entries.iter().find(|e| matches!(&e.change, Change::Remove { id, .. } if id == me)).map(|e| e.signer.clone())
 }
 
-/// [`Session::with`], its failure as the end of the round.
+/// [`Session::with`], its failure as the end of the round. No step is taken once this install has lost the computer's
+/// lock: another install may be writing by then.
 fn lent<S: Session, R>(s: &mut S, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, Ended> {
-    s.with(f).map_err(Ended::Failed)
+    s.with(|ctx| ctx.active.then(|| f(ctx))).map_err(Ended::Failed)?.ok_or(Ended::NotActive)
 }
 
 /// The highest sequence this machine holds of its own records.
@@ -277,7 +278,7 @@ fn take_keys<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str
     })?;
     let Some(have) = have else { return Ok(()) };
     let ans = peer.keys(&KeysReq { collection: collection.to_string(), have }).map_err(stop)?;
-    if ans.keys.len() > ops::MAX_NAMES {
+    if ans.keys.len() > ops::MAX_KEY_EPOCHS {
         return Err(Ended::Distrusted("a key answer over the cap".into()));
     }
     out.keys_taken += lent(s, |ctx| ops::accept_keys(ctx, collection, &ans))?;
