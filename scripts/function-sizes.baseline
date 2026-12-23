@@ -8,7 +8,7 @@
 136 crates/bashwrap/src/bash_wrap.rs::run_command
 160 crates/bashwrap/src/bash_wrap.rs::run_via_pipes
 230 crates/bashwrap/src/bash_wrap.rs::run_via_pty
-146 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
+134 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
 132 crates/bashwrap/src/bash_wrap.rs::stream_reader
 218 crates/bashwrap/src/hook.rs::scan_redirect
 541 crates/cef/src/app/mod.rs::AgentMuxApp::App::on_before_command_line_processing
@@ -294,7 +294,7 @@
 118 frontend/app/view/agent/shutdown/ShutdownPendingBanner.tsx::ShutdownPendingBanner
 138 frontend/app/view/agent/stream-flush-queue.ts::createStreamFlushQueue
 116 frontend/app/view/agent/stream-parser.ts::ClaudeCodeStreamParser::eventToNode
-220 frontend/app/view/agent/useAgentStream.ts::useAgentStream
+215 frontend/app/view/agent/useAgentStream.ts::useAgentStream
 102 frontend/app/view/agent/virtualization/held-release.ts::useScrolledOffRelease
 115 frontend/app/view/audit/audit-manager.tsx::AuditManager
 101 frontend/app/view/browser/browser-profile-menu.tsx::BrowserProfileButton

@@ -56,7 +56,7 @@ import { createRekeyAccepted } from "./rekey-accepted";
 import { getBlockMetaKeyAtom } from "@/app/store/global";
 import { CATCH_UP_META_KEY, clearCatchUpRequest, parseCatchUpRequest } from "./catch-up-request";
 import { markTitleStale } from "@/app/store/title-stale";
-import { createStreamMemoryReinjection } from "./stream-memory-reinjection";
+import { createStreamMemoryReinjection, watchReinjectionTurns } from "./stream-memory-reinjection";
 import { createToolOutputNoter, startSharedZonePoll } from "./stream-side-channels";
 import { FALLBACK_CONTEXT_WINDOW } from "./memory-reinjection";
 import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
@@ -271,18 +271,7 @@ export function useAgentStream({
     const memoryReinjectionController = createStreamMemoryReinjection({ blockId, agentName, model, contextWindow: currentContextWindow });
     const { queue, subscribe: subscribeThroughInbox } = createPaneInbox<TranscriptFileEvent>(blockId, rawQueue, memoryReinjectionController.isHiding);
 
-    // A deferred reinjection or catch-up fires when the pane goes quiet, by whatever route: a turn
-    // the controller dropped (an account switch) ends with no session_end, and nothing else would drain it.
-    // A turn that stopped working without one (Stop's fallback, a stall) also has to stop the hiding.
-    createEffect<boolean>((wasWorking) => {
-        if (!enabled || !blockId) return false;
-        const working = workingFromPhase(turnPhase());
-        if (!working) {
-            if (wasWorking) memoryReinjectionController.turnAbandoned();
-            memoryReinjectionController.maybeFireDeferred();
-        }
-        return working;
-    }, false);
+    if (enabled && blockId) watchReinjectionTurns(turnPhase, memoryReinjectionController);
 
     // The user resumed this conversation (catch-up-request.ts): the agent says where it is picking
     // up. The request is cleared whether or not it is acted on, so it cannot fire again.
