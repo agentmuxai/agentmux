@@ -277,9 +277,21 @@ impl Supervisor {
         let output = crate::backend::blockcontroller::get_controller(block_id).and_then(|c| c.last_output_ms()).and_then(|v| u64::try_from(v).ok()).unwrap_or(0);
         let running = locked(&self.stuck.running).get(block_id).copied();
         if matches!(next, Next::Cancel(_)) && !stuck::still_hung(evidence.kind, started_ms, now_ms, running, output) {
-            return self.stuck.unflag(block_id, started_ms);
+            self.stuck.unflag(block_id, started_ms);
+            // The same turn, writing again: its row must not go on saying it is stuck. A turn that ended or was
+            // replaced has its row written by that.
+            if running == Some(started_ms) {
+                self.show_resumed(block_id, generation, block, mode, judged_verdict);
+            }
+            return;
         }
         self.act_after_look(block_id, generation, block, mode, (&evidence, next, judged_verdict));
+    }
+
+    /// A cancel is dropped because the turn wrote again while it was looked at.
+    fn show_resumed(&self, block_id: &str, generation: u64, block: &Block, mode: SupervisorMode, verdict: Option<Verdict>) {
+        let reason = "Still running: it wrote again while it was looked at.".to_string();
+        self.show(block_id, generation, block, mode, Shown { status: SupervisorStatus::Watching, action: Some(SupervisorAction::Waited), verdict, reason });
     }
 
     /// Carry out what the look at a stuck turn led to.
@@ -366,6 +378,23 @@ mod tests {
         let state = SupervisorState::from_meta(&after.meta).expect("the state is stored");
         assert_eq!(state.status, SupervisorStatus::Stuck);
         assert!(!state.auto, "a mode somebody set is not the default");
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_wrote_again_while_looked_at_no_longer_reads_as_stuck() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+        store.insert(&mut block).unwrap();
+        let sup = super::super::for_test(store.clone());
+        let generation = sup.next_generation(&block.oid);
+        let flagged = Shown { status: SupervisorStatus::Stuck, action: Some(SupervisorAction::Stuck), verdict: None, reason: "Stuck: no output for 22 min.".into() };
+        sup.show(&block.oid, generation, &block, SupervisorMode::Drive, flagged);
+        sup.show_resumed(&block.oid, generation, &block, SupervisorMode::Drive, None);
+
+        let after = store.get::<Block>(&block.oid).unwrap().unwrap();
+        let state = SupervisorState::from_meta(&after.meta).expect("the state is stored");
+        assert_eq!(state.status, SupervisorStatus::Watching);
+        assert!(state.reason.starts_with("Still running"), "{}", state.reason);
     }
 
     #[test]
