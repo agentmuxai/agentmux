@@ -3,11 +3,12 @@
 //
 //! The desktop's calls to the cloud Vault service. This build reaches AgentMux Cloud staging only, with the developer
 //! switch on, in an install whose gateway is staging. The address is compiled in: no setting, variable or document
-//! names it, and an answer that redirects elsewhere is not followed.
+//! names it, an answer that redirects elsewhere is not followed, and only a sign-in token that staging issued is sent.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine;
 use reqwest::Method;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::Deserialize;
@@ -16,6 +17,7 @@ use zeroize::Zeroizing;
 
 use super::{canon, request};
 use crate::backend::storage::store::Store;
+use crate::muxbus::discovery::{self, CognitoSettings};
 use crate::muxbus::gateway::{self, Gateway};
 
 /// The developer switch in `settings.json`. Only the person changes it.
@@ -41,6 +43,8 @@ pub struct SignIn {
 pub enum Failed {
     /// No answer that can be used: nothing changes here, and it is asked again later.
     Away,
+    /// The sign-in is not one staging issued: nothing was sent.
+    OtherSignIn,
     /// The service said no, with its status and its short code.
     Refused { status: u16, code: String },
 }
@@ -60,6 +64,26 @@ pub struct Client {
     http: reqwest::Client,
     base: String,
     seed: Zeroizing<[u8; 32]>,
+    /// Who must have issued a token for it to be sent.
+    issuer: String,
+}
+
+/// The HTTP client for the service: no redirect is followed, and `https_only` holds it to HTTPS.
+fn http_client(https_only: bool) -> Option<reqwest::Client> {
+    let builder = reqwest::Client::builder().https_only(https_only).redirect(reqwest::redirect::Policy::none());
+    builder.timeout(TIMEOUT).build().ok()
+}
+
+/// The issuer of the sign-ins of a published pool; nothing when the pool is not published.
+fn issuer_of(pool: &CognitoSettings) -> Option<String> {
+    let published = !pool.region.is_empty() && !pool.user_pool_id.is_empty();
+    published.then(|| format!("https://cognito-idp.{}.amazonaws.com/{}", pool.region, pool.user_pool_id))
+}
+
+/// The issuer a token names in its claims.
+fn issuer_in(token: &str) -> Option<String> {
+    let claims = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(token.split('.').nth(1)?).ok()?;
+    serde_json::from_slice::<Value>(&claims).ok()?.get("iss")?.as_str().map(str::to_string)
 }
 
 /// Whether this install may reach the service. With the gateway set by the environment variable the stored sign-in is
@@ -87,21 +111,18 @@ async fn read_capped(mut answer: reqwest::Response) -> Result<Vec<u8>, Failed> {
 
 impl Client {
     /// The client of this install, signing as the machine `seed` is the key of. `switch` is the value of
-    /// [`SETTING_KEY`]. `None` unless that switch is on and the gateway is staging.
-    pub fn staging(switch: Option<&Value>, seed: &[u8; 32]) -> Option<Client> {
+    /// [`SETTING_KEY`]. `None` unless that switch is on, the gateway is staging and staging publishes its sign-in pool.
+    pub async fn staging(switch: Option<&Value>, seed: &[u8; 32]) -> Option<Client> {
         if !allowed(switch, &gateway::active(), gateway::has_env_override()) {
             return None;
         }
-        Client::at(STAGING_BASE, seed)
+        let http = http_client(true)?;
+        let issuer = issuer_of(&discovery::cloud_settings(&http).await?.cognito)?;
+        Some(Client { http, base: STAGING_BASE.to_string(), seed: Zeroizing::new(*seed), issuer })
     }
 
-    /// Private: outside this module's tests the only address is [`STAGING_BASE`].
-    fn at(base: &str, seed: &[u8; 32]) -> Option<Client> {
-        let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(TIMEOUT).build().ok()?;
-        Some(Client { http, base: base.to_string(), seed: Zeroizing::new(*seed) })
-    }
-
-    /// The sign-in to call with, refreshed when it is due. `None` when this install is signed out.
+    /// The sign-in to call with, refreshed when it is due. `None` when this install is signed out. Read it just before a
+    /// call: the gateway is fixed while AgentMux runs, and each call checks who issued the token all the same.
     pub async fn sign_in(&self, store: &Arc<Store>) -> Option<SignIn> {
         let scheduler = crate::broker::get_global()?;
         crate::muxbus::cloud_subscriber::load_valid_token(store, &scheduler).await?;
@@ -130,6 +151,9 @@ impl Client {
     /// One signed request. `route` is what follows the base, with its query if it has one; what is signed is the path,
     /// the query and the body as they are sent.
     async fn call(&self, sign_in: &SignIn, method: Method, route: &str, body: Vec<u8>) -> Result<Vec<u8>, Failed> {
+        if issuer_in(&sign_in.id_token).as_deref() != Some(self.issuer.as_str()) {
+            return Err(Failed::OtherSignIn);
+        }
         let url = url::Url::parse(&format!("{}{route}", self.base)).map_err(|_| Failed::Away)?;
         let ask = request::Ask {
             sub: &sign_in.sub,

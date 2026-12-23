@@ -12,8 +12,16 @@ use crate::muxbus::discovery::STAGING_HOSTS;
 
 const SEED: [u8; 32] = [3u8; 32];
 
+const ISSUER: &str = "https://issuer.example.test/pool";
+
+/// A sign-in whose token names `issuer`.
+fn sign_in_from(issuer: &str) -> SignIn {
+    let token = format!("e30.{}.sig", canon::b64u(json!({ "iss": issuer }).to_string().as_bytes()));
+    SignIn { id_token: Zeroizing::new(token), sub: "11111111-2222-3333-4444-555555555555".into() }
+}
+
 fn sign_in() -> SignIn {
-    SignIn { id_token: Zeroizing::new("made-up-token".into()), sub: "11111111-2222-3333-4444-555555555555".into() }
+    sign_in_from(ISSUER)
 }
 
 /// What the stand-in was sent: each request as text.
@@ -51,8 +59,13 @@ async fn stand_in(status: &'static str, extra: String, body: &'static str) -> (S
     (format!("http://{addr}/vault-sync"), seen)
 }
 
+fn client_of(base: &str, https_only: bool) -> Client {
+    Client { http: http_client(https_only).unwrap(), base: base.to_string(), seed: Zeroizing::new(SEED), issuer: ISSUER.to_string() }
+}
+
+/// A client for a stand-in, which speaks plain HTTP.
 fn client(base: &str) -> Client {
-    Client::at(base, &SEED).unwrap()
+    client_of(base, false)
 }
 
 fn header<'a>(sent: &'a str, name: &str) -> &'a str {
@@ -86,7 +99,7 @@ async fn a_call_is_signed_over_what_is_sent() {
     client(&base).register(&sign_in()).await.unwrap();
     let sent = seen.lock().unwrap()[0].clone();
     assert!(sent.starts_with("POST /vault-sync/machines HTTP/1.1\r\n"), "{sent}");
-    assert_eq!(header(&sent, "authorization"), "Bearer made-up-token");
+    assert_eq!(header(&sent, "authorization"), format!("Bearer {}", sign_in().id_token.as_str()));
     let body = sent.split_once("\r\n\r\n").unwrap().1;
     let asked: Value = serde_json::from_str(body).unwrap();
     assert_eq!(asked, json!({ "public_key": canon::b64u(&canon::public_of(&SEED)), "kind": "desktop" }));
@@ -132,4 +145,35 @@ async fn a_redirect_is_not_followed() {
     let (base, _) = stand_in("307 Temporary Redirect", format!("Location: {elsewhere}/machines\r\n"), "").await;
     assert_eq!(client(&base).register(&sign_in()).await, Err(Failed::Away));
     assert!(reached.lock().unwrap().is_empty(), "nothing was sent to the other address");
+}
+
+#[tokio::test]
+async fn a_sign_in_staging_did_not_issue_is_not_sent() {
+    let (base, seen) = stand_in("200 OK", String::new(), "{}").await;
+    let not_a_token = SignIn { id_token: Zeroizing::new("made-up".into()), sub: sign_in().sub };
+    for other in [sign_in_from("https://issuer.example.test/another-pool"), sign_in_from(""), not_a_token] {
+        assert_eq!(client(&base).register(&other).await, Err(Failed::OtherSignIn));
+    }
+    assert!(seen.lock().unwrap().is_empty(), "nothing was sent");
+}
+
+#[test]
+fn the_issuer_is_the_published_pool_s() {
+    let pool = |region: &str, id: &str| CognitoSettings {
+        domain: "https://auth.example.test".into(),
+        client_id: "client".into(),
+        region: region.into(),
+        user_pool_id: id.into(),
+        identity_providers: Vec::new(),
+    };
+    assert_eq!(issuer_of(&pool("region", "pool")).as_deref(), Some("https://cognito-idp.region.amazonaws.com/pool"));
+    assert_eq!(issuer_of(&pool("", "pool")), None);
+    assert_eq!(issuer_of(&pool("region", "")), None);
+}
+
+#[tokio::test]
+async fn the_compiled_address_s_client_sends_nothing_over_plain_http() {
+    let (base, seen) = stand_in("200 OK", String::new(), "{}").await;
+    assert_eq!(client_of(&base, true).register(&sign_in()).await, Err(Failed::Away));
+    assert!(seen.lock().unwrap().is_empty());
 }
