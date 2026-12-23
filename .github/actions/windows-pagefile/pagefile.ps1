@@ -129,8 +129,10 @@ public static class CiPageFile
     function Show-Memory([string]$when) {
         $commit = [CiPageFile]::Commit()
         $files = @(Get-CimInstance Win32_PageFileUsage | ForEach-Object { "$($_.Name) size=$($_.AllocatedBaseSize)MB peak_used=$($_.PeakUsage)MB" })
-        Write-Host ("[pagefile] {0}: ram={1}MB committed={2}MB commit_limit={3}MB commit_peak={4}MB files: {5}" -f $when,
-            $commit[3], $commit[0], $commit[1], $commit[2], ($files -join ', '))
+        # Free disk too: the page file and the build's own output share a drive.
+        $disks = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { "$($_.DeviceID) $([int][math]::Floor($_.FreeSpace / 1GB))GB" })
+        Write-Host ("[pagefile] {0}: ram={1}MB committed={2}MB commit_limit={3}MB commit_peak={4}MB files: {5}; disk_free: {6}" -f $when,
+            $commit[3], $commit[0], $commit[1], $commit[2], ($files -join ', '), ($disks -join ', '))
     }
 
     if ($Report) {
