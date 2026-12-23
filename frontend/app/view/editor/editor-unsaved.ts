@@ -81,7 +81,7 @@ async function editorShown(blockId: string): Promise<UnsavedEditor | undefined> 
 }
 
 /** True only when the server says the pane is not there: a read that fails for another reason says nothing about it. */
-async function paneIsGone(blockId: string): Promise<boolean> {
+export async function paneIsGone(blockId: string): Promise<boolean> {
     const oref = makeORef("block", blockId);
     try {
         return (await reloadMuxObject<Block>(oref)) == null;

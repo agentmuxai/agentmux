@@ -10,19 +10,29 @@
 import { makeORef } from "@/app/store/mos";
 import { ObjectService } from "@/app/store/services";
 import { onEditorSlotsChanged, snapshot, unsavedFileCount } from "@/app/store/editor-pane-state-store";
-import { keptWithoutEditor } from "./editor-unsaved-text";
+import { paneIsGone } from "./editor-unsaved";
+import { blocksWithUnsavedText, dropUnsavedText, keptWithoutEditor } from "./editor-unsaved-text";
 
 export const UNSAVED_FILES_META = "window:unsavedfiles";
 const RETRY_MS = 2000;
+/** While text is kept for a pane with no Editor, how often to look whether that pane is still there. */
+const RECHECK_MS = 10_000;
 
 /** Publish for the window `windowId` from now on. Returns the stop. */
 export function publishUnsavedFiles(windowId: string): () => void {
     let written: number | null = null;
     let queue: Promise<void> = Promise.resolve();
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let recheck: ReturnType<typeof setTimeout> | undefined;
+    const hasEditor = (blockId: string): boolean => snapshot(blockId) !== null;
     // One write at a time, each with the count as it is when its turn comes.
     const write = async (): Promise<void> => {
-        const count = unsavedFileCount() + keptWithoutEditor((blockId) => snapshot(blockId) !== null);
+        // A pane an agent or another window closed before it was shown again: nothing else forgets its text.
+        for (const blockId of blocksWithUnsavedText()) if (!hasEditor(blockId) && (await paneIsGone(blockId))) dropUnsavedText(blockId);
+        const kept = keptWithoutEditor(hasEditor);
+        clearTimeout(recheck);
+        if (kept > 0) recheck = setTimeout(publish, RECHECK_MS);
+        const count = unsavedFileCount() + kept;
         if (count === written) return;
         try {
             await ObjectService.UpdateObjectMeta(makeORef("window", windowId), { [UNSAVED_FILES_META]: count } as MetaType);
@@ -42,5 +52,6 @@ export function publishUnsavedFiles(windowId: string): () => void {
     return () => {
         stop();
         clearTimeout(retry);
+        clearTimeout(recheck);
     };
 }
