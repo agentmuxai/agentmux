@@ -16,8 +16,10 @@ use crate::privacy::Privacy;
 /// What a selector reads of one agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
-    /// The agent definition's id (what `ids` names).
+    /// The agent's slug, or its definition id when it has none.
     pub id: String,
+    /// The agent definition's id. `ids` names an agent by either.
+    pub def_id: String,
     pub provider: String,
     /// Runs in a container (`runtime: container`) rather than on the host.
     pub container: bool,
@@ -162,7 +164,7 @@ impl Clause {
             },
         };
         model_ok
-            && (self.ids.is_empty() || self.ids.iter().any(|id| id == &f.id))
+            && (self.ids.is_empty() || self.ids.iter().any(|id| id == &f.id || id == &f.def_id))
             && self.provider.as_deref().is_none_or(|p| f.provider.eq_ignore_ascii_case(p.trim()))
             && self.seat.as_deref().is_none_or(|s| contains_ci(&f.seat, s))
             && self.runtime.as_deref().is_none_or(|r| runtime_is(r, f.container))

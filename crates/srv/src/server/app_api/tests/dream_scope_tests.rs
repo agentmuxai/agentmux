@@ -65,3 +65,15 @@ async fn a_groups_setting_that_is_not_usable_leaves_every_agent_dreaming() {
     let s = settings(&[(SETTING_GROUPS, json!([{ "id": "g", "selector": { "include": [] } }]))]);
     assert_eq!(refusal_in(&state, &s, &def), None);
 }
+
+#[tokio::test]
+async fn a_group_may_name_an_agent_by_its_definition_id_or_its_slug() {
+    let state = crate::server::tests::test_state();
+    let mut def = test_agent_def("uid-scope-g", "Scope G", "claude", "host", 0, "");
+    def.slug = "scope-g".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    for named in ["uid-scope-g", "scope-g"] {
+        let groups = json!([{ "id": "named", "selector": { "include": [{ "ids": [named] }] } }]);
+        assert_eq!(refusal_in(&state, &settings(&[(SETTING_GROUPS, groups)]), &def), None, "{named}");
+    }
+}
