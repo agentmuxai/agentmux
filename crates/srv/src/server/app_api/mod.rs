@@ -174,6 +174,7 @@ mod browser_grants;
 // pub(crate): `routes.rs`'s `GET /api/v1/agent/pins` handler (the `Agents pins` action) calls its `handle_pins_list`,
 // which reuses the `pins.list` RPC's own list.
 pub(crate) mod pins;
+mod contacts;
 pub(crate) mod workspace_import;
 pub(crate) use browser_profiles::ensure_agent_profile as browser_ensure_agent_profile;
 pub(crate) use browser_profiles::list as browser_profiles_list;
@@ -267,6 +268,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     crate::server::browser_signup::register(engine, state);
     crate::server::browser_signin::register(engine);
     pins::register(engine, state);
+    contacts::register(engine, state);
     workspace_import::register(engine, state);
     browser_grants::register(engine, state);
     layout::register(engine, state);

@@ -49,6 +49,31 @@
             "method": "ClearContainerCachesCommand"
         },
         {
+            "command": "contacts.accept",
+            "method": "ContactsAcceptCommand"
+        },
+        {
+            "command": "contacts.block",
+            "method": "ContactsBlockCommand"
+        },
+        {
+            "command": "contacts.ignore",
+            "method": "ContactsIgnoreCommand"
+        },
+        {
+            "command": "contacts.revoke",
+            "method": "ContactsRevokeCommand"
+        },
+        {
+            "command": "contacts.unblock",
+            "method": "ContactsUnblockCommand"
+        },
+        {
+            "command": "contacts.view",
+            "method": "ContactsViewCommand",
+            "send": "data ?? {}"
+        },
+        {
             "command": "session:activity_summary",
             "method": "AgentActivitySummaryCommand"
         },

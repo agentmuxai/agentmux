@@ -3729,6 +3729,120 @@
     }
   },
   {
+    "command": "contacts.accept",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsAcceptData",
+    "requestName": "CommandContactsAcceptData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsAcceptData"
+      ],
+      "name": "CommandContactsAcceptData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.block",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsKeyData",
+    "requestName": "CommandContactsKeyData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsKeyData"
+      ],
+      "name": "CommandContactsKeyData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.ignore",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsRequestData",
+    "requestName": "CommandContactsRequestData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsRequestData"
+      ],
+      "name": "CommandContactsRequestData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.revoke",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsKeyData",
+    "requestName": "CommandContactsKeyData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsKeyData"
+      ],
+      "name": "CommandContactsKeyData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.unblock",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsKeyData",
+    "requestName": "CommandContactsKeyData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsKeyData"
+      ],
+      "name": "CommandContactsKeyData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.view",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsViewData",
+    "requestName": "CommandContactsViewData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsViewData"
+      ],
+      "name": "CommandContactsViewData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
     "command": "containerimagecheck",
     "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::agent::CommandContainerImageCheckData>",
     "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::agent::CommandContainerImageCheckData>",

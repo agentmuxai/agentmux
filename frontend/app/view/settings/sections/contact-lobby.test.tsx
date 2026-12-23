@@ -1,0 +1,95 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/** Settings › Lobby: requests as the person's alone, and accepting one. */
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ContactsView } from "@/types/rpc/ContactsView";
+
+const view = vi.fn();
+const accept = vi.fn();
+const ignore = vi.fn();
+const block = vi.fn();
+vi.mock("@/app/store/rpc-api", () => ({
+    RpcApi: {
+        ContactsViewCommand: (...args: unknown[]) => view(...args),
+        ContactsAcceptCommand: (...args: unknown[]) => accept(...args),
+        ContactsIgnoreCommand: (...args: unknown[]) => ignore(...args),
+        ContactsBlockCommand: (...args: unknown[]) => block(...args),
+        ListAgentDefinitionsCommand: () => Promise.resolve([{ name: "Front" }, { name: "Other" }]),
+    },
+}));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
+vi.mock("@/app/store/ws", () => ({ addWSReconnectHandler: () => {} }));
+
+import { ContactLobby } from "./contact-lobby";
+
+const NOW = Math.floor(Date.now() / 1000);
+const empty: ContactsView = { requests: [], contacts: [], blocked: [] };
+const one: ContactsView = {
+    ...empty,
+    requests: [
+        {
+            id: 7,
+            instance_key: "key-a",
+            fingerprint: "aaaaaaaaaa",
+            name: "Dana",
+            intro: "<img src=x onerror=alert(1)> May I write?",
+            invited: false,
+            received_at: NOW - 60,
+            from_sender: 1,
+            name_in_use: true,
+        },
+    ],
+};
+
+beforeEach(() => {
+    view.mockResolvedValue(one);
+    accept.mockResolvedValue(empty);
+    ignore.mockResolvedValue(empty);
+    block.mockResolvedValue(empty);
+});
+afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+});
+
+describe("ContactLobby", () => {
+    it("shows a request's words as text, in a section agents can neither read nor capture", async () => {
+        const { container } = render(() => <ContactLobby />);
+        await screen.findByText("Dana");
+        expect(container.querySelector("img")).toBeNull();
+        expect(screen.getByText("<img src=x onerror=alert(1)> May I write?")).toBeTruthy();
+        const section = container.querySelector("#setting-devices\\.lobby")!;
+        expect(section.hasAttribute("data-operator-only")).toBe(true);
+        expect(section.hasAttribute("data-agent-hidden")).toBe(true);
+    });
+
+    it("accepts only with an agent the person chose", async () => {
+        render(() => <ContactLobby />);
+        fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
+        await screen.findByRole("option", { name: "Front" });
+        const confirm = () => screen.getAllByRole("button", { name: "Accept" }).at(-1)!;
+        fireEvent.click(confirm());
+        await screen.findByRole("alert");
+        expect(accept).not.toHaveBeenCalled();
+        const [agent] = screen.getAllByRole("combobox");
+        fireEvent.change(agent, { target: { value: "Front" } });
+        fireEvent.click(confirm());
+        await waitFor(() => expect(accept).toHaveBeenCalledTimes(1));
+        expect(accept.mock.calls[0][1]).toEqual({ request_id: 7, name: "Dana", agents: ["Front"], ceiling: "coord", days: 365 });
+    });
+
+    it("asks before blocking, and ignores without asking", async () => {
+        render(() => <ContactLobby />);
+        fireEvent.click(await screen.findByRole("button", { name: "Block" }));
+        expect(block).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Ignore" }));
+        await waitFor(() => expect(ignore).toHaveBeenCalledWith({}, { request_id: 7 }));
+        expect(block).not.toHaveBeenCalled();
+    });
+});

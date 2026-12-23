@@ -14,7 +14,7 @@ use jekt_core::contact;
 use jekt_core::envelope::Envelope;
 use jekt_core::{keys, Refusal};
 use ring::rand::{SecureRandom, SystemRandom};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
 use super::error::StoreError;
@@ -68,6 +68,15 @@ CREATE TABLE IF NOT EXISTS db_contact_block (
     instance_key TEXT PRIMARY KEY,
     at           INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS db_contact (
+    instance_key TEXT PRIMARY KEY,
+    instance     TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    scope        TEXT NOT NULL,
+    ceiling      TEXT NOT NULL,
+    expires_at   INTEGER,
+    accepted_at  INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS db_contact_invitation (
     id         TEXT PRIMARY KEY,
     label      TEXT NOT NULL,
@@ -116,6 +125,30 @@ pub struct ContactRequest {
     pub invitation: Option<String>,
     pub stamp_bits: u32,
     pub received_at: i64,
+}
+
+/// Someone the person accepted: an instance key, the name the person gave it, and what it may reach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Contact {
+    pub instance_key: String,
+    pub instance: String,
+    pub name: String,
+    pub scope: Vec<String>,
+    /// `info` or `coord`.
+    pub ceiling: String,
+    pub expires_at: Option<i64>,
+    pub accepted_at: i64,
+}
+
+/// What the person chose on accepting a request.
+#[derive(Debug, Clone)]
+pub struct Acceptance<'a> {
+    pub request_id: i64,
+    pub name: &'a str,
+    /// At least one agent.
+    pub scope: &'a [String],
+    pub ceiling: &'a str,
+    pub expires_at: Option<i64>,
 }
 
 /// An invitation the person makes.
@@ -312,12 +345,82 @@ impl Store {
         Ok(self.conn.lock().unwrap().execute("DELETE FROM db_contact_request WHERE id = ?1", params![id])? > 0)
     }
 
+    /// Accept a waiting request: its instance key becomes a contact and everything waiting from it is taken off the list.
+    /// A name another contact already has gets this instance's short id after it, so two contacts never share a name.
+    /// `None` when the request is no longer waiting.
+    pub fn contact_accept(&self, choice: &Acceptance<'_>, now: i64) -> Result<Option<Contact>, StoreError> {
+        let name = choice.name.trim();
+        if name.is_empty() || name.chars().count() > contact::MAX_NAME_CHARS || name.chars().any(char::is_control) {
+            return Err(StoreError::Other("a contact's name is 1 to 64 characters".to_string()));
+        }
+        if choice.scope.is_empty() {
+            return Err(StoreError::Other("choose at least one agent the contact may reach".to_string()));
+        }
+        if !matches!(choice.ceiling, "info" | "coord") {
+            return Err(StoreError::Other("a contact's ceiling is info or coord".to_string()));
+        }
+        let scope = serde_json::to_string(choice.scope).map_err(|e| StoreError::Other(e.to_string()))?;
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        prune(&tx, now)?;
+        let request: Option<(String, String)> = tx
+            .query_row("SELECT instance_key, instance FROM db_contact_request WHERE id = ?1", params![choice.request_id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let Some((instance_key, instance)) = request else {
+            return Ok(None);
+        };
+        let taken = count(&tx, "SELECT COUNT(*) FROM db_contact WHERE lower(name) = lower(?1) AND instance_key <> ?2", params![name, instance_key])? > 0;
+        let name = if taken { format!("{name} ({})", instance.chars().take(6).collect::<String>()) } else { name.to_string() };
+        tx.execute(
+            "INSERT OR REPLACE INTO db_contact (instance_key, instance, name, scope, ceiling, expires_at, accepted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![instance_key, instance, name, scope, choice.ceiling, choice.expires_at, now],
+        )?;
+        tx.execute("DELETE FROM db_contact_request WHERE instance_key = ?1", params![instance_key])?;
+        tx.commit()?;
+        Ok(Some(Contact { instance_key, instance, name, scope: choice.scope.to_vec(), ceiling: choice.ceiling.to_string(), expires_at: choice.expires_at, accepted_at: now }))
+    }
+
+    /// The contacts that have not expired, by name.
+    pub fn contacts(&self, now: i64) -> Result<Vec<Contact>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM db_contact WHERE expires_at <= ?1", params![now])?;
+        let mut stmt = conn.prepare("SELECT instance_key, instance, name, scope, ceiling, expires_at, accepted_at FROM db_contact ORDER BY lower(name), instance_key")?;
+        let rows = stmt.query_map([], |r| {
+            let scope: String = r.get(3)?;
+            Ok(Contact {
+                instance_key: r.get(0)?,
+                instance: r.get(1)?,
+                name: r.get(2)?,
+                // A scope that does not read reaches nobody.
+                scope: serde_json::from_str(&scope).unwrap_or_default(),
+                ceiling: r.get(4)?,
+                expires_at: r.get(5)?,
+                accepted_at: r.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The person takes a contact back. A later request from the key is a new request.
+    pub fn contact_revoke(&self, instance_key: &str) -> Result<bool, StoreError> {
+        Ok(self.conn.lock().unwrap().execute("DELETE FROM db_contact WHERE instance_key = ?1", params![instance_key])? > 0)
+    }
+
+    /// The blocked instance keys and when each was blocked, newest first.
+    pub fn contact_blocked(&self) -> Result<Vec<(String, i64)>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT instance_key, at FROM db_contact_block ORDER BY at DESC, instance_key")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Drop everything from this sender instance from now on, and what of it is waiting.
     pub fn contact_block(&self, instance_key: &str, now: i64) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
         tx.execute("INSERT OR IGNORE INTO db_contact_block (instance_key, at) VALUES (?1, ?2)", params![instance_key, now])?;
         tx.execute("DELETE FROM db_contact_request WHERE instance_key = ?1", params![instance_key])?;
+        tx.execute("DELETE FROM db_contact WHERE instance_key = ?1", params![instance_key])?;
         tx.commit()?;
         Ok(())
     }

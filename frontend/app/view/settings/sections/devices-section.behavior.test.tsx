@@ -146,6 +146,10 @@ vi.mock("./jekt-install-card", () => ({
     JEKT_CARD_SETTING: { id: "devices.jekt_card", label: "Jekt card" },
     JektInstallCard: () => <div data-stand="JektInstallCard" />,
 }));
+vi.mock("./contact-lobby", () => ({
+    LOBBY_SETTING: { id: "devices.lobby", label: "Lobby" },
+    ContactLobby: () => <div data-stand="ContactLobby" />,
+}));
 vi.mock("./pinned-senders", () => ({
     PINNED_SENDERS_SETTING: { id: "devices.pinned_senders", label: "Pinned senders" },
     PinnedSenders: () => <div data-stand="PinnedSenders" />,

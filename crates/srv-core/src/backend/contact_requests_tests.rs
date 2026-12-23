@@ -9,7 +9,7 @@ use jekt_core::{keys, Refusal};
 
 use super::{receive, Lobby};
 use crate::backend::jekt_v2::{self, Expect, Inbound, PREFIX};
-use crate::backend::storage::contact_lobby::{Filing, NewInvitation, KEEP_SECS, MAX_NEW_SENDERS_PER_HOUR, MAX_WAITING};
+use crate::backend::storage::contact_lobby::{Acceptance, Filing, NewInvitation, KEEP_SECS, MAX_NEW_SENDERS_PER_HOUR, MAX_WAITING};
 use crate::backend::storage::Store;
 use crate::backend::vault::seal;
 
@@ -307,4 +307,72 @@ fn a_request_waits_fourteen_days() {
     take(&store, &Stranger::new(1).request("req-0000001", NOW, With::default()), NOW).unwrap();
     assert_eq!(store.contact_requests(NOW + KEEP_SECS - 1).unwrap().len(), 1);
     assert!(store.contact_requests(NOW + KEEP_SECS).unwrap().is_empty());
+}
+
+fn accept(store: &Store, request_id: i64, name: &str, expires_at: Option<i64>) -> Option<crate::backend::storage::contact_lobby::Contact> {
+    let scope = vec!["front".to_string()];
+    store.contact_accept(&Acceptance { request_id, name, scope: &scope, ceiling: "coord", expires_at }, NOW).unwrap()
+}
+
+fn filed(store: &Store, who: &Stranger, id: &str) -> i64 {
+    match take(store, &who.request(id, NOW, With::default()), NOW) {
+        Ok(Filing::Filed(row)) => row,
+        other => panic!("not filed: {other:?}"),
+    }
+}
+
+#[test]
+fn accepting_makes_a_contact_of_the_instance_and_clears_what_waited_from_it() {
+    let store = store();
+    let dana = Stranger::new(1);
+    let first = filed(&store, &dana, "req-0000001");
+    filed(&store, &dana, "req-0000002");
+    let contact = accept(&store, first, " Dana ", None).unwrap();
+    assert_eq!((contact.name.as_str(), contact.instance_key.clone()), ("Dana", dana.instance_key()));
+    assert!(store.contact_requests(NOW).unwrap().is_empty());
+    assert_eq!(store.contacts(NOW).unwrap(), vec![contact]);
+    assert_eq!(accept(&store, first, "Dana", None), None, "it is not waiting any more");
+}
+
+#[test]
+fn a_second_contact_of_the_same_name_gets_its_instance_s_short_id() {
+    let store = store();
+    let first = filed(&store, &Stranger::new(1), "req-0000001");
+    accept(&store, first, "Dana", None).unwrap();
+    let second = filed(&store, &Stranger::new(2), "req-0000001");
+    let contact = accept(&store, second, "dana", None).unwrap();
+    assert_eq!(contact.name, format!("dana ({})", &contact.instance[..6]));
+}
+
+#[test]
+fn a_contact_ends_when_it_expires_is_revoked_or_is_blocked() {
+    let store = store();
+    let expiring = filed(&store, &Stranger::new(1), "req-0000001");
+    accept(&store, expiring, "A", Some(NOW + 10)).unwrap();
+    let revoked = Stranger::new(2);
+    let row = filed(&store, &revoked, "req-0000001");
+    accept(&store, row, "B", None).unwrap();
+    let blocked = Stranger::new(3);
+    let row = filed(&store, &blocked, "req-0000001");
+    accept(&store, row, "C", None).unwrap();
+    assert_eq!(store.contacts(NOW).unwrap().len(), 3);
+    assert!(store.contact_revoke(&revoked.instance_key()).unwrap());
+    store.contact_block(&blocked.instance_key(), NOW).unwrap();
+    assert!(store.contacts(NOW + 10).unwrap().is_empty());
+    assert_eq!(store.contact_blocked().unwrap(), vec![(blocked.instance_key(), NOW)]);
+}
+
+#[test]
+fn a_contact_needs_a_name_an_agent_and_a_ceiling_of_info_or_coord() {
+    let store = store();
+    let row = filed(&store, &Stranger::new(1), "req-0000001");
+    let scope = vec!["front".to_string()];
+    for choice in [
+        Acceptance { request_id: row, name: "  ", scope: &scope, ceiling: "coord", expires_at: None },
+        Acceptance { request_id: row, name: "Dana", scope: &[], ceiling: "coord", expires_at: None },
+        Acceptance { request_id: row, name: "Dana", scope: &scope, ceiling: "sensitive", expires_at: None },
+    ] {
+        assert!(store.contact_accept(&choice, NOW).is_err());
+    }
+    assert_eq!(store.contact_requests(NOW).unwrap().len(), 1);
 }
