@@ -16,6 +16,7 @@ import { t } from "@/app/i18n/i18n";
 
 import { secondsLeft, tierOf } from "./kanban-boards";
 import type { KanbanSectionState } from "./kanban-section-state";
+import { BoardShare, createShareStatus, type ShareStatus } from "./kanban-share";
 import type { KanbanAgent, KanbanBoardInfo } from "./kanban-types";
 
 /** An agent a board can be limited to: what the list stores for it, what it reads as, and its name while it runs. */
@@ -59,7 +60,7 @@ function agentsWords(choices: readonly AgentChoice[], seen: readonly string[]): 
     return seen.map((entry) => choices.find((c) => isEntryOf(c, entry))?.label ?? entry).join(", ");
 }
 
-function BoardRow(props: { s: KanbanSectionState; b: KanbanBoardInfo; now: number }): JSX.Element {
+function BoardRow(props: { s: KanbanSectionState; b: KanbanBoardInfo; now: number; share: ShareStatus }): JSX.Element {
     const { s, b } = props;
     const [name, setName] = createSignal(b.name);
     // A rename from elsewhere (an agent's board_edit) shows here too.
@@ -130,6 +131,9 @@ function BoardRow(props: { s: KanbanSectionState; b: KanbanBoardInfo; now: numbe
                     </Button>
                 </Show>
             </div>
+            <Show when={!b.default && !b.archived}>
+                <BoardShare s={s} b={b} share={props.share} />
+            </Show>
         </li>
     );
 }
@@ -174,6 +178,7 @@ export function KanbanBoardsPanel(props: { s: KanbanSectionState }): JSX.Element
     const s = props.s;
     const tick = useTick(1000);
     const now = createMemo(() => (tick(), Date.now()));
+    const share = createShareStatus(s);
     return (
         <section class="kanban-boards" aria-label={t("kanbanBoard.picker.boards")}>
             <div class="kanban-boards__head">
@@ -181,7 +186,7 @@ export function KanbanBoardsPanel(props: { s: KanbanSectionState }): JSX.Element
                 <CloseButton label={t("kanbanBoard.boards.close")} onClick={() => s.setManaging(false)} />
             </div>
             <ul class="kanban-boards__list">
-                <For each={s.boards()}>{(b) => <BoardRow s={s} b={b} now={now()} />}</For>
+                <For each={s.boards()}>{(b) => <BoardRow s={s} b={b} now={now()} share={share} />}</For>
             </ul>
             <NewBoard s={s} />
         </section>

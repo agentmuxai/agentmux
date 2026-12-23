@@ -237,6 +237,8 @@ export interface KanbanTask {
     id: string;
     /** The row's version: it differs when anything the list sends of the task differs (absent from an older srv). */
     v?: string;
+    /** The other computer this card is from, on a shared board (absent for this computer's own). */
+    home?: string;
     title: string;
     payload: string;
     kind: string;
@@ -500,6 +502,19 @@ export interface KanbanFactoryGraph {
     }>;
 }
 
+/** `share_status`: the boards shared on the network (by board id) and the computers waiting for a yes. */
+export interface KanbanShareStatus {
+    boards: Array<{ board: string; founded_here: boolean; computers: number; dropped: number }>;
+    waiting: Array<{ board: string; machine: string; label: string }>;
+}
+
+/** `share_preview`: what switching a board's sharing on would send, and to which computers. */
+export interface KanbanSharePreview {
+    board: string;
+    cards: number;
+    computers: string[];
+}
+
 /** `kanban.act`'s request: one of the operator's moves. */
 export interface KanbanActRequest {
     action:
@@ -528,7 +543,14 @@ export interface KanbanActRequest {
         | "board_unarchive"
         | "board_default"
         | "board_delete"
-        | "board_cancel_delete";
+        | "board_cancel_delete"
+        | "share_status"
+        | "share_preview"
+        | "share_on"
+        | "share_off"
+        | "share_allow";
+    /** share_allow: the computer to let in. */
+    machine?: string;
     id?: string;
     title?: string;
     payload?: string;

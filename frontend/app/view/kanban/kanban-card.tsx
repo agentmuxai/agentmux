@@ -342,6 +342,13 @@ function LinkPills({ s }: { s: CardState }) {
     const { t, column } = s;
     return (
         <>
+            <Show when={t().home}>
+                {(home) => (
+                    <Pill icon="desktop" title={tr("kanbanBoard.share.homeTip", { computer: home() })}>
+                        {home()}
+                    </Pill>
+                )}
+            </Show>
             <Show when={t().state === "held"}>
                 <Pill icon="pause">{tr("kanbanBoard.state.held")}</Pill>
             </Show>
