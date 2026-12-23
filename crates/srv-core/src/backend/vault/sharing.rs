@@ -460,9 +460,6 @@ pub fn arrive(ctx: &mut Ctx, from: &str, from_label: &str, offer: &Offer, entrie
     if !ops::join_keys_signed(&chain, &offer.collection, from, ctx.me.id, &keys, &sigs) {
         return Err(ShareError::Unsigned);
     }
-    if ctx.keys.take(&offer.collection, &keys) == 0 {
-        return Err(ShareError::NoKey);
-    }
     let conn = ctx.conn;
     sync_capture::init(conn).map_err(db)?;
     init(conn).map_err(db)?;
@@ -470,6 +467,10 @@ pub fn arrive(ctx: &mut Ctx, from: &str, from_label: &str, offer: &Offer, entrie
     let named = clean_text(&offer.name, MAX_NAME);
     let called = if named.is_empty() { "Vault".to_string() } else { named };
     let tx = conn.unchecked_transaction().map_err(db)?;
+    // Inside the change: a join that fails keeps no key at an epoch's place.
+    if ctx.keys.take(&offer.collection, &keys) == 0 {
+        return Err(ShareError::NoKey);
+    }
     let chains: &mut BTreeMap<_, _> = ctx.chains;
     let done = ops::adopt(conn, chains, &offer.collection, sync_capture::KIND, chain, ctx.now_ms).map_err(layer).and_then(|()| {
         let name = free_name(conn, &format!("{called} (from {label})")).map_err(db)?;

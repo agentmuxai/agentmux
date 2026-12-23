@@ -193,6 +193,9 @@ fn shared_work_on_a(a: &Machine) -> String {
     a.share(WORK, "maple-laptop")
 }
 
+#[path = "sharing_rejoin_tests.rs"]
+mod rejoin;
+
 #[test]
 fn a_vault_turned_on_for_the_lan_appears_on_the_other_machine_with_no_agent_allowed_and_its_records_follow() {
     let (a, b) = (machine(1), machine(2));

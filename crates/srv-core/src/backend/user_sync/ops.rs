@@ -531,6 +531,26 @@ pub(super) fn store_taken(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, co
     })
 }
 
+/// Takes the chain `sent` by the machine that let this one in again, over what is held of the collection: the entries held
+/// and the entries sent are settled together, and the chain sent is stored only if it is what they settle to. So one that
+/// stops short of what is held here, this machine's own removal included, changes nothing. What a branch that lost had
+/// sealed is dealt with as in [`members`]. False if it is not taken.
+pub fn take_again(ctx: &mut Ctx, collection: &str, sent: &Chain) -> Result<bool, OpError> {
+    let mut chain = ctx.chains.get(collection).ok_or(OpError::NotMember)?.clone();
+    let mut lost: Vec<Lost> = Vec::new();
+    for e in &sent.entries {
+        let epochs = removals_before(&chain);
+        let taken = chain.take(collection, e.clone());
+        lost.extend(lost_removals(&epochs, &taken));
+    }
+    if chain.entries != sent.entries {
+        return Ok(false);
+    }
+    store_taken(ctx.conn, ctx.keys, &ctx.me, collection, &chain, &lost)?;
+    ctx.chains.insert(collection.to_string(), chain);
+    Ok(true)
+}
+
 /// How many removals each prefix of the chain holds: `[k]` is the epoch a branch that starts at entry `k + 1` begins at.
 /// Read before an entry is taken, because taking it can replace the very entries the epoch is counted from.
 pub(super) fn removals_before(chain: &Chain) -> Vec<u32> {

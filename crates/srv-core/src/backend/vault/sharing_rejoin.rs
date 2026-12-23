@@ -8,7 +8,8 @@
 //! - The ask is a row that says this machine wants to join the Vault's collection again. It takes off the mark that this machine stopped
 //!   taking part (`declined`), and the loop then sends the join to the machines the chain lists, every few seconds, until one lets it in.
 //! - Being let in is the join of any machine: the chain, now with the removal and the new member after it, and the key of the new epoch,
-//!   signed for this machine. The Vault, its entries and this machine's log stay as they are.
+//!   signed for this machine. The chain is taken only if it is what the entries held here and the entries sent settle to together, so one
+//!   that stops short of this machine's removal changes nothing. The Vault, its entries and this machine's log stay as they are.
 //! - What this machine wrote after the removal and before it learned of it is not lost, and is not taken as it was written: the others
 //!   keep it apart as a record that changes nothing, and this machine writes it again at the new epoch, as a new write of the same entry
 //!   (`ops::reissue`), judged like any edit.
@@ -16,10 +17,10 @@
 use rusqlite::{params, Connection};
 
 use super::sharing::{self, ShareError};
-use super::{sharing_remove, sync_capture};
+use super::sharing_remove;
 use crate::backend::storage::store::Store;
 use crate::backend::user_sync::declined;
-use crate::backend::user_sync::members::{Entry, Kind};
+use crate::backend::user_sync::members::{Chain, Entry, Kind};
 use crate::backend::user_sync::ops::{self, Ctx};
 use crate::backend::user_sync::within::{within, Identity};
 
@@ -76,16 +77,27 @@ pub fn rejoined(ctx: &mut Ctx, from: &str, collection: &str, entries: Vec<Entry>
     if !ops::join_keys_signed(&chain, collection, from, ctx.me.id, &keys, &sigs) {
         return Err(ShareError::Unsigned);
     }
-    if ctx.keys.take(collection, &keys) == 0 {
-        return Err(ShareError::NoKey);
-    }
     let conn = ctx.conn;
     let tx = conn.unchecked_transaction().map_err(db)?;
-    let done = ops::adopt(conn, ctx.chains, collection, sync_capture::KIND, chain, ctx.now_ms)
-        .map_err(|e| ShareError::Layer(format!("{e:?}")))
-        .and_then(|()| conn.execute("DELETE FROM db_vault_rejoin WHERE collection = ?1", params![collection]).map(|_| ()).map_err(db));
-    match done {
-        Ok(()) => tx.commit().map_err(db),
-        Err(e) => Err(e),
+    // The chain, the keys and the ask answered are one change: what is not all taken leaves the store as it was.
+    let before = ctx.chains.get(collection).cloned();
+    let done = take_in(ctx, collection, &chain, &keys).and_then(|()| {
+        conn.execute("DELETE FROM db_vault_rejoin WHERE collection = ?1", params![collection]).map(|_| ()).map_err(db)
+    });
+    let done = done.and_then(|()| tx.commit().map_err(db));
+    if let (Err(_), Some(before)) = (&done, before) {
+        ctx.chains.insert(collection.to_string(), before);
     }
+    done
+}
+
+/// The chain sent goes over what is held here, then its keys: a key of a branch that lost is forgotten before the one sent takes its place.
+fn take_in(ctx: &mut Ctx, collection: &str, chain: &Chain, keys: &[(u32, String)]) -> Result<(), ShareError> {
+    if !ops::take_again(ctx, collection, chain).map_err(|e| ShareError::Layer(format!("{e:?}")))? {
+        return Err(ShareError::Layer("its list of computers does not hold all this one holds".into()));
+    }
+    if ctx.keys.take(collection, keys) == 0 {
+        return Err(ShareError::NoKey);
+    }
+    Ok(())
 }
