@@ -69,9 +69,9 @@ mod tests {
     fn a_change_form_is_answered_as_a_change_and_not_as_a_new_account() {
         let change = json!({ "data": { "change": true, "entry": "login-shop", "site": "https://shop.example", "kept": "the saved password stays the one that works" } });
         let text = generate_password_text(&change);
-        assert!(text.contains("saved sign-in login-shop") && text.contains("the saved password stays"), "{text}");
-        assert!(!text.contains("new account"), "{text}");
+        assert!(text.contains("saved sign-in login-shop") && text.contains("the saved password stays"), "a change form is answered as a change to the saved sign-in");
+        assert!(!text.contains("new account"), "a change is not called a new account");
         let new = generate_password_text(&json!({ "data": { "entry": "login-new", "site": "https://shop.example" } }));
-        assert!(new.contains("new account") && new.contains("login-new"), "{new}");
+        assert!(new.contains("new account") && new.contains("login-new"), "a sign-up is answered as a new account and names its entry");
     }
 }

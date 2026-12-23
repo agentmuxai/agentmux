@@ -552,7 +552,7 @@ mod tests {
         });
         let out = cleanup_account_secrets(&acct, Some(&root));
 
-        assert!(matches!(out, SecretCleanup::OAuthDirRemoved(_)), "got {out:?}");
+        assert!(matches!(out, SecretCleanup::OAuthDirRemoved(_)), "expected the folder to be removed");
         assert!(!dir.exists(), "token dir must be gone");
         // The account's parent folder under the root may remain; only the
         // configured dir tree is removed.
@@ -578,7 +578,7 @@ mod tests {
 
         assert!(
             matches!(out, SecretCleanup::OAuthDirSkipped { .. }),
-            "must refuse to delete outside the identities root, got {out:?}"
+            "must refuse to delete outside the identities root"
         );
         assert!(ambient.exists(), "ambient CLI dir must be untouched");
         assert!(ambient.join(".credentials.json").exists());
@@ -600,7 +600,7 @@ mod tests {
         });
         let out = cleanup_account_secrets(&acct, Some(&root));
 
-        assert!(matches!(out, SecretCleanup::OAuthDirSkipped { .. }), "got {out:?}");
+        assert!(matches!(out, SecretCleanup::OAuthDirSkipped { .. }), "expected the folder to be skipped");
         assert!(ambient.exists());
     }
 
@@ -617,7 +617,7 @@ mod tests {
         });
         let out = cleanup_account_secrets(&acct, None);
 
-        assert!(matches!(out, SecretCleanup::OAuthDirSkipped { .. }), "got {out:?}");
+        assert!(matches!(out, SecretCleanup::OAuthDirSkipped { .. }), "expected the folder to be skipped");
         assert!(dir.exists(), "dir must be untouched when the root is unknown");
     }
 
@@ -634,7 +634,7 @@ mod tests {
         });
         let out = cleanup_account_secrets(&acct, Some(&root));
 
-        assert!(matches!(out, SecretCleanup::OAuthDirAbsent(_)), "got {out:?}");
+        assert!(matches!(out, SecretCleanup::OAuthDirAbsent(_)), "expected the folder to be reported absent");
         assert!(!dir.exists());
     }
 
@@ -652,7 +652,7 @@ mod tests {
             SecretRef::SecretsManager { sm_path: "path/x".to_string(), sm_json_path: None },
         ] {
             let out = cleanup_account_secrets(&acct_with(secret_ref), Some(&root));
-            assert_eq!(out, SecretCleanup::NoOp);
+            assert!(matches!(out, SecretCleanup::NoOp), "expected nothing to clean up");
         }
         assert!(canary.exists(), "no filesystem side effects for non-oauth variants");
     }
@@ -678,7 +678,7 @@ mod tests {
 
         assert!(
             matches!(out, SecretCleanup::KeychainRemoved | SecretCleanup::KeychainFailed(_)),
-            "got {out:?}"
+            "expected a Keychain outcome"
         );
         assert!(canary.exists(), "keychain cleanup must not touch the filesystem");
     }
@@ -860,7 +860,7 @@ mod tests {
 
         let out = cleanup_account_secrets(&acct, Some(&root));
 
-        assert!(matches!(out, SecretCleanup::OAuthDirHistoryKept { .. }), "got {out:?}");
+        assert!(matches!(out, SecretCleanup::OAuthDirHistoryKept { .. }), "expected the history to be kept");
         assert!(dir.join("projects").join("C--work").join("t.jsonl").exists(), "history must survive");
         assert!(!dir.join(".credentials.json").exists(), "the login must be gone");
         assert!(!dir.join("settings.json").exists());
@@ -881,7 +881,7 @@ mod tests {
 
         let out = cleanup_account_secrets(&acct, Some(&root));
 
-        assert!(matches!(out, SecretCleanup::OAuthDirHistoryKept { .. }), "got {out:?}");
+        assert!(matches!(out, SecretCleanup::OAuthDirHistoryKept { .. }), "expected the history to be kept");
         assert!(dir.join("projects").join("C--work").join("t.jsonl").exists());
         assert!(!dir.join(".credentials.json").exists());
     }
@@ -901,7 +901,7 @@ mod tests {
 
         let out = cleanup_account_secrets(&acct, Some(&root));
 
-        assert!(matches!(out, SecretCleanup::OAuthDirRemoved(_)), "got {out:?}");
+        assert!(matches!(out, SecretCleanup::OAuthDirRemoved(_)), "expected the folder to be removed");
         assert!(!dir.exists());
     }
 
@@ -967,7 +967,7 @@ mod tests {
 
         let out = keychain.clean("claude", &gone, Some(&root));
 
-        assert!(matches!(out, SecretCleanup::OAuthDirHistoryKept { .. }), "got {out:?}");
+        assert!(matches!(out, SecretCleanup::OAuthDirHistoryKept { .. }), "expected the history to be kept");
         assert!(!keychain.has(&gone), "the deleted account's login is still in the Keychain");
         assert!(keychain.has(&other), "another account's login must stay");
         // The folder may be gone already (a delete tried again): the login still goes.
@@ -986,10 +986,10 @@ mod tests {
 
         let report = keychain.clean("claude", &dir, Some(&root)).report();
 
-        assert_eq!(report["outcome"], "failed", "{report}");
+        assert!(report["outcome"] == "failed", "the report should say the delete failed");
         let detail = report["detail"].as_str().unwrap();
-        assert!(detail.contains(&service_name(dir.to_str().unwrap())) && detail.contains("36"), "{detail}");
-        assert!(report.get("path").is_none(), "the folder is gone, there is nothing to remove there: {report}");
+        assert!(detail.contains(&service_name(dir.to_str().unwrap())) && detail.contains("36"), "the report should name the entry and the Keychain's own error");
+        assert!(report.get("path").is_none(), "the folder is gone, there is nothing to remove there");
         assert!(!dir.join(".credentials.json").exists());
     }
 
