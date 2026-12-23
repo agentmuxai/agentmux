@@ -218,7 +218,7 @@ impl Registered {
             return Err("the browser made a passkey with an unreadable user handle, so nothing was saved".to_string());
         }
         if !is_es256_key(&r.private_key) {
-            return Err("the site asked for a passkey of a kind other than ES256, which the Vault can't keep: nothing was saved".to_string());
+            return Err("the browser made a passkey of a kind other than ES256, which the Vault can't keep, so nothing was saved: if the site now lists a new passkey, ask the person to remove it".to_string());
         }
         if r.rp_id.is_empty() {
             return Err("the browser made a passkey with no relying party, so nothing was saved".to_string());

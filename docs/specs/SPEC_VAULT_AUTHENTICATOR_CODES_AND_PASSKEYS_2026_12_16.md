@@ -140,7 +140,7 @@ Constraints found: the authenticator lives only while the session that enabled i
 
 ### 5.2 The design
 
-**One virtual authenticator per agent-driven pane, made when the first passkey step is asked for, and holding nothing between steps.** To the site it is a platform authenticator (user-verifying). Nothing is injected into the page. A pane that never asks for a passkey is exactly as today (this matters: adding an authenticator to every pane would make sites offer passkey prompts that now do not appear, for example on Linux).
+**One virtual authenticator per agent-driven pane, made when the first passkey step is asked for, and holding nothing between steps.** To the site it is a platform authenticator (user-verifying). Nothing is injected into the page, with one exception: while a registration step runs, the page's `navigator.credentials.create` asks for ES256 only, the kind the Vault keeps, whichever kind the site lists first. A pane that never asks for a passkey is exactly as today (this matters: adding an authenticator to every pane would make sites offer passkey prompts that now do not appear, for example on Linux).
 
 **A passkey use is a step the agent asks for, not a standing capability.** The agent calls a new `Browser passkey` action with a reason and a mode, then clicks the site's own button. Between steps the authenticator holds no credentials and automatic presence is off, so a page that calls the passkey API on its own (or a page the agent was misled to) finds nothing that answers.
 
