@@ -458,7 +458,7 @@ mod tests {
         let model = crate::backend::model_gateway::catalog::route("openrouter").unwrap().model("deepseek/deepseek-v4.1-flash-1017").unwrap();
         let used = TokenCounts { input: 1_000_000, ..Default::default() };
         let now = 5_000;
-        spend::record("stop-return", "openrouter", model, &used, Some(1.0), now);
+        spend::record("stop-return", "stop-return", "openrouter", model, &used, Some(1.0), now);
         spend::set_alerted("stop-return", 100, now);
         forget_alert_off_route("stop-return", true, now);
         assert_eq!(spend::alerted("stop-return", now), 100, "on its route the stop stays counted as sent");
@@ -509,12 +509,12 @@ mod tests {
         let model = catalog::route("openrouter").unwrap().model("deepseek/deepseek-v4.1-flash-1017").unwrap();
         let used = TokenCounts { input: 1, ..Default::default() };
         let now = agentmux_common::time::now_ms();
-        spend::record("view-agent", "openrouter", model, &used, Some(4.5), now);
+        spend::record("view-agent", "view-agent", "openrouter", model, &used, Some(4.5), now);
         let defs = store.agent_def_list().unwrap();
         let shown = view(&store, &store, &Default::default(), &defs, "view-def").expect("an agent on a route");
         assert_eq!((shown["spent_usd"].as_f64(), shown["cap_usd"].as_f64(), shown["stopped"].as_bool()), (Some(4.5), Some(cap::DEFAULT_AGENT_CAP_USD), Some(false)));
         assert!(view(&store, &store, &Default::default(), &defs, "plain-def").is_none(), "a login agent has no spend line");
-        spend::record("view-agent", "openrouter", model, &used, Some(cap::DEFAULT_AGENT_CAP_USD - 4.5), now);
+        spend::record("view-agent", "view-agent", "openrouter", model, &used, Some(cap::DEFAULT_AGENT_CAP_USD - 4.5), now);
         assert_eq!(view(&store, &store, &Default::default(), &defs, "view-def").unwrap()["stopped"], json!(true));
     }
 }

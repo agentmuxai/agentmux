@@ -239,11 +239,11 @@ async fn an_agent_that_has_used_its_days_cap_is_refused_with_a_402_before_anythi
 
     let used = crate::agents::types::TokenCounts { input: 10, ..Default::default() };
     let cap = crate::backend::model_gateway::cap::DEFAULT_AGENT_CAP_USD;
-    spend::record("gw-capped", "openrouter", model, &used, Some(cap - 1.0), agentmux_common::time::now_ms());
+    spend::record("gw-capped", "gw-capped", "openrouter", model, &used, Some(cap - 1.0), agentmux_common::time::now_ms());
     let (status, _) = call(&state, Some(&token), uri, body.clone()).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "$1 under the default cap: let through, as far as the missing key");
 
-    spend::record("gw-capped", "openrouter", model, &used, Some(1.0), agentmux_common::time::now_ms());
+    spend::record("gw-capped", "gw-capped", "openrouter", model, &used, Some(1.0), agentmux_common::time::now_ms());
     let (status, answer) = call(&state, Some(&token), uri, body.clone()).await;
     assert_eq!(status, StatusCode::PAYMENT_REQUIRED, "{answer}");
     assert!(answer.contains(&format!("spend cap: this agent has used ${cap:.0}.")), "the harness is told why: {answer}");
@@ -253,4 +253,26 @@ async fn an_agent_that_has_used_its_days_cap_is_refused_with_a_402_before_anythi
     crate::backend::model_gateway::cap::set_agent_cap(&state.mstore, &uid, Some(cap * 2.0)).unwrap();
     let (status, _) = call(&state, Some(&token), uri, body).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+/// A turn's `result` frame reports what the gateway counted: the session total is kept under the definition's id, which is what
+/// a pane names its agent by, not under the agent's short name. Under the short name the frame read $0 and a job's per-run cap
+/// never fired.
+#[tokio::test]
+async fn a_route_agents_result_frame_carries_what_the_gateway_counted() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    *catalog::TEST_BASE_URL.lock().unwrap() = Some(upstream(seen.clone()).await);
+    let (token, uid) = agent_on_route(&state, "gw-result", true);
+
+    let body = json!({ "model": "x", "stream": true, "messages": [{ "role": "user", "content": "hi" }] });
+    let (status, answer) = call(&state, Some(&token), "/api/v1/model/openrouter/v1/chat/completions", body).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+
+    // What the pane's reader does with the harness's own figure, asking by the pane's `agentId`.
+    let line = r#"{"type":"result","total_cost_usd":9.0,"cost_usd":9.0}"#;
+    let frame: Value = serde_json::from_str(&spend::rewrite_result_total(line, &uid, true).expect("a route agent's frame is rewritten")).unwrap();
+    assert!((frame["total_cost_usd"].as_f64().unwrap() - 0.004).abs() < 1e-12, "{frame}");
+    assert!((spend::session_usd(&uid).unwrap_or(0.0) - 0.004).abs() < 1e-12);
 }

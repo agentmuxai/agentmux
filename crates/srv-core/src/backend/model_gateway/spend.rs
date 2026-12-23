@@ -116,7 +116,7 @@ pub fn attach(store: Arc<Store>) {
     }
 }
 
-/// Provider-reported spend per agent since its current process started (see
+/// Provider-reported spend per agent definition since its current process started (see
 /// [`reset_session`]). An agent whose responses never carried a charge (not on
 /// a route) has no entry, and keeps the price-table estimate.
 fn sessions() -> &'static Mutex<HashMap<String, f64>> {
@@ -146,19 +146,19 @@ fn last_totals() -> &'static Mutex<HashMap<String, f64>> {
     LAST.get_or_init(Default::default)
 }
 
-/// Clears `agent`'s provider-reported session total: a new process (spawn,
-/// restart, resume) starts its own, as the harness's own total does.
-pub fn reset_session(agent: &str) {
-    sessions().lock().unwrap().remove(agent);
-    last_totals().lock().unwrap().remove(agent);
-    routed().lock().unwrap().remove(agent);
-    last_models().lock().unwrap().remove(agent);
+/// Clears the provider-reported session total of the agent definition `def_id`: a new process
+/// (spawn, restart, resume) starts its own, as the harness's own total does.
+pub fn reset_session(def_id: &str) {
+    sessions().lock().unwrap().remove(def_id);
+    last_totals().lock().unwrap().remove(def_id);
+    routed().lock().unwrap().remove(def_id);
+    last_models().lock().unwrap().remove(def_id);
 }
 
-/// The provider-reported spend for `agent` since [`reset_session`], or `None`
+/// The provider-reported spend of the agent definition `def_id` since [`reset_session`], or `None`
 /// when none of its responses reported a charge (the agent is not on a route).
-pub fn session_usd(agent: &str) -> Option<f64> {
-    sessions().lock().unwrap().get(agent).copied()
+pub fn session_usd(def_id: &str) -> Option<f64> {
+    sessions().lock().unwrap().get(def_id).copied()
 }
 
 fn day(now_ms: i64) -> i64 {
@@ -176,8 +176,9 @@ pub fn cost(model: &Model, tokens: &TokenCounts) -> f64 {
 
 /// Adds one response to the agent's day on `route` and returns that response's cost: the
 /// provider's own charge when the response reported one (`actual`), else the
-/// price table's estimate.
-pub fn record(agent: &str, route: &str, model: &Model, tokens: &TokenCounts, actual: Option<f64>, now_ms: i64) -> f64 {
+/// price table's estimate. The day is kept under `agent`, the routing id the caps and alerts
+/// use; the session total under `def_id`, which is what a pane names its agent by.
+pub fn record(agent: &str, def_id: &str, route: &str, model: &Model, tokens: &TokenCounts, actual: Option<f64>, now_ms: i64) -> f64 {
     let actual = actual.filter(|c| c.is_finite() && *c >= 0.0);
     let cost = actual.unwrap_or_else(|| cost(model, tokens));
     // A route agent's session total holds every response of its own, priced by
@@ -186,15 +187,15 @@ pub fn record(agent: &str, route: &str, model: &Model, tokens: &TokenCounts, act
     // leaves an agent off a route with no total.
     let on_route = match actual {
         Some(_) => {
-            routed().lock().unwrap().insert(agent.to_string());
+            routed().lock().unwrap().insert(def_id.to_string());
             true
         }
-        None => routed().lock().unwrap().contains(agent),
+        None => routed().lock().unwrap().contains(def_id),
     };
     if on_route {
-        *sessions().lock().unwrap().entry(agent.to_string()).or_insert(0.0) += actual.unwrap_or(cost);
+        *sessions().lock().unwrap().entry(def_id.to_string()).or_insert(0.0) += actual.unwrap_or(cost);
     }
-    last_models().lock().unwrap().insert(agent.to_string(), (model.id.to_string(), model.context));
+    last_models().lock().unwrap().insert(def_id.to_string(), (model.id.to_string(), model.context));
     add_to_day(agent, route, tokens, cost, now_ms);
     cost
 }
@@ -243,7 +244,7 @@ pub fn set_day(agent: &str, route: &str, spend: &Spend, now_ms: i64) {
 /// rise of; `cost_usd` becomes this turn's rise, because the pane adds each
 /// frame's value to its running total. `None` when the line is not a `result`
 /// frame, reports no total, or the agent is not on a route (none of its
-/// responses carried a charge).
+/// responses carried a charge). `agent` is the definition id the pane names its agent by.
 pub fn rewrite_result_total(line: &str, agent: &str, on_route: bool) -> Option<String> {
     // An agent on a route that no response has settled for yet has spent nothing: the harness's own figure is no stand-in.
     let real = session_usd(agent).or(on_route.then_some(0.0))?;
@@ -391,9 +392,9 @@ mod tests {
     fn a_response_is_priced_by_the_models_table_and_summed_per_agent_and_day() {
         let model = catalog::route("openrouter").unwrap().model("deepseek/deepseek-v4.1-flash-1017").unwrap();
         let used = TokenCounts { input: 1_000_000, output: 500_000, cache_read: 2_000_000, ..Default::default() };
-        let one = record("spend-agent", "openrouter", model, &used, None, 1_000);
+        let one = record("spend-agent", "spend-agent", "openrouter", model, &used, None, 1_000);
         assert!((one - (0.15 + 0.30 + 0.006)).abs() < 1e-9, "{one}");
-        record("spend-agent", "openrouter", model, &used, None, 2_000);
+        record("spend-agent", "spend-agent", "openrouter", model, &used, None, 2_000);
         let sum = today("spend-agent", 3_000);
         assert_eq!((sum.requests, sum.tokens.output), (2, 1_000_000));
         assert!((sum.cost_usd - 2.0 * one).abs() < 1e-9);
@@ -409,22 +410,22 @@ mod tests {
     fn a_providers_own_charge_is_used_and_summed_per_session() {
         let model = catalog::route("openrouter").unwrap().model("deepseek/deepseek-v4.1-flash-1017").unwrap();
         let used = TokenCounts { input: 1_000_000, ..Default::default() };
-        let one = record("spend-route", "openrouter", model, &used, Some(0.004), 1_000);
+        let one = record("spend-route", "spend-route", "openrouter", model, &used, Some(0.004), 1_000);
         assert!((one - 0.004).abs() < 1e-12, "{one}");
         assert_eq!(session_usd("spend-route"), Some(0.004));
-        record("spend-route", "openrouter", model, &used, Some(0.006), 2_000);
+        record("spend-route", "spend-route", "openrouter", model, &used, Some(0.006), 2_000);
         assert!((session_usd("spend-route").unwrap() - 0.010).abs() < 1e-12);
         assert!((today("spend-route", 3_000).cost_usd - 0.010).abs() < 1e-12);
         // A route response that reported no charge (an interrupted stream) is
         // priced by the route's table and still counts, rather than vanishing
         // from the pane's session figure.
         let estimate = cost(model, &used);
-        record("spend-route", "openrouter", model, &used, None, 3_000);
+        record("spend-route", "spend-route", "openrouter", model, &used, None, 3_000);
         let total = session_usd("spend-route").unwrap();
         assert!((total - (0.010 + estimate)).abs() < 1e-12, "{total}");
         reset_session("spend-route");
         assert_eq!(session_usd("spend-route"), None, "a new process starts its own total");
-        record("spend-route", "openrouter", model, &used, None, 4_000);
+        record("spend-route", "spend-route", "openrouter", model, &used, None, 4_000);
         assert_eq!(session_usd("spend-route"), None, "and a costless response alone does not make one");
     }
 
@@ -432,14 +433,14 @@ mod tests {
     fn a_route_agents_result_totals_are_rewritten_to_the_providers_charge() {
         let model = catalog::route("openrouter").unwrap().model("deepseek/deepseek-v4.1-flash-1017").unwrap();
         let used = TokenCounts { input: 1_000_000, ..Default::default() };
-        record("spend-rewrite", "openrouter", model, &used, Some(0.0042), 1_000);
+        record("spend-rewrite", "spend-rewrite", "openrouter", model, &used, Some(0.0042), 1_000);
         let line = r#"{"type":"result","total_cost_usd":97.41,"cost_usd":97.41,"num_turns":1}"#;
         let out = rewrite_result_total(line, "spend-rewrite", false).expect("rewritten");
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["total_cost_usd"].as_f64(), Some(0.0042));
         assert_eq!(v["cost_usd"].as_f64(), Some(0.0042), "the first frame's turn cost is the whole total");
         // A second turn: the total is cumulative, the turn figure is the rise.
-        record("spend-rewrite", "openrouter", model, &used, Some(0.0058), 2_000);
+        record("spend-rewrite", "spend-rewrite", "openrouter", model, &used, Some(0.0058), 2_000);
         let out = rewrite_result_total(line, "spend-rewrite", false).expect("rewritten");
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         let total = v["total_cost_usd"].as_f64().unwrap();
@@ -457,7 +458,7 @@ mod tests {
     fn the_harnesss_per_model_figures_are_the_gateways_too() {
         let model = catalog::route("bedrock").unwrap().model("deepseek.v3.2").unwrap();
         let used = TokenCounts { input: 1_000_000, ..Default::default() };
-        record("spend-usage", "bedrock", model, &used, Some(0.21), 1_000);
+        record("spend-usage", "spend-usage", "bedrock", model, &used, Some(0.21), 1_000);
         let line = r#"{"type":"result","total_cost_usd":1.31,"modelUsage":{"deepseek.v3.2":{"costUSD":1.0,"contextWindow":200000},"deepseek.v3.2[1m]":{"costUSD":0.31,"contextWindow":200000},"other":{"costUSD":0,"contextWindow":200000}}}"#;
         let out = rewrite_result_total(line, "spend-usage", true).unwrap();
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
@@ -482,9 +483,9 @@ mod tests {
         let model = catalog::route("openrouter").unwrap().model("deepseek/deepseek-v4.1-flash-1017").unwrap();
         let used = TokenCounts { input: 1_000_000, ..Default::default() };
         let now = agentmux_common::time::now_ms();
-        record("spend-sum-a", "route-x", model, &used, Some(1.5), now);
-        record("spend-sum-a", "route-y", model, &used, Some(0.5), now);
-        record("spend-sum-b", "route-x", model, &used, Some(2.0), now);
+        record("spend-sum-a", "spend-sum-a", "route-x", model, &used, Some(1.5), now);
+        record("spend-sum-a", "spend-sum-a", "route-y", model, &used, Some(0.5), now);
+        record("spend-sum-b", "spend-sum-b", "route-x", model, &used, Some(2.0), now);
         assert!((today("spend-sum-a", now).cost_usd - 2.0).abs() < 1e-12, "both routes count for the agent");
         assert!((route_today_usd("route-x", now) - 3.5).abs() < 1e-12, "both agents count for the route");
         assert_eq!(alerted("spend-sum-a", now), 0);
@@ -518,7 +519,7 @@ mod tests {
         let model = catalog::route("openrouter").unwrap().model("deepseek/deepseek-v4.1-flash-1017").unwrap();
         let used = TokenCounts { input: 10, ..Default::default() };
         for _ in 0..3 {
-            record("two-routes", "openrouter", model, &used, None, now);
+            record("two-routes", "two-routes", "openrouter", model, &used, None, now);
         }
         set_day("two-routes", "dsh", &Spend { requests: 2, cost_usd: 0.5, ..Default::default() }, now);
         assert_eq!(today_on("two-routes", "dsh", now).requests, 2);

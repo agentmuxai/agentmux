@@ -312,7 +312,7 @@ impl Metered {
         let cost = if own {
             spend::record_call(&self.grant.agent, &self.grant.route, self.model, &tokens, Some(0.0), now)
         } else {
-            spend::record(&self.grant.agent, &self.grant.route, self.model, &tokens, actual, now)
+            spend::record(&self.grant.agent, &self.grant.def_id, &self.grant.route, self.model, &tokens, actual, now)
         };
         if !own {
             crate::server::spend_watch::settled(&self.grant);

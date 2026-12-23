@@ -278,7 +278,7 @@ async fn an_agent_is_refused_another_routes_token_and_a_cap_reached_stops_it_bef
 
     let model = catalog::route("bedrock").unwrap().model("anthropic.claude-sonnet-5-5").unwrap();
     let used = crate::agents::types::TokenCounts { input: 10, ..Default::default() };
-    spend::record("bd-capped", "bedrock", model, &used, Some(crate::backend::model_gateway::cap::DEFAULT_AGENT_CAP_USD), agentmux_common::time::now_ms());
+    spend::record("bd-capped", "bd-capped", "bedrock", model, &used, Some(crate::backend::model_gateway::cap::DEFAULT_AGENT_CAP_USD), agentmux_common::time::now_ms());
     let (status, answer) = call(&state, Some(&token), URI, hello()).await;
     assert_eq!(status, StatusCode::PAYMENT_REQUIRED, "{answer}");
     assert!(answer.contains("billing_error"), "{answer}");
@@ -292,7 +292,7 @@ async fn the_route_cap_of_bedrock_is_its_own_setting() {
     let model = catalog::route("bedrock").unwrap().model("anthropic.claude-sonnet-5-5").unwrap();
     let used = crate::agents::types::TokenCounts { input: 10, ..Default::default() };
     // Another agent has used the route's whole $5 today; this one has used nothing.
-    spend::record("bd-someone-else", "bedrock", model, &used, Some(5.0), agentmux_common::time::now_ms());
+    spend::record("bd-someone-else", "bd-someone-else", "bedrock", model, &used, Some(5.0), agentmux_common::time::now_ms());
     let (status, answer) = call(&state, Some(&token), URI, hello()).await;
     assert_eq!(status, StatusCode::PAYMENT_REQUIRED, "{answer}");
 }
