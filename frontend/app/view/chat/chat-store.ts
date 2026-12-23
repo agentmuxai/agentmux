@@ -45,7 +45,7 @@ export function conversationById(id: string | null | undefined): ChatConversatio
 let holders = 0;
 /** Conversations cached when the last pane closed: nothing was heard of them since, so they are read again. */
 const stale = new Set<string>();
-/** Conversations a reconnect marked stale: what was read before the newest page stays, where that page reaches back to it. */
+/** Conversations a reconnect marked stale: they are read again as far back as they had been read. */
 const rejoin = new Set<string>();
 /** How often the last pane has closed: a read that was under way through one is stale too. */
 let closes = 0;
@@ -245,10 +245,19 @@ function freshened(cached: ChatMessage[], page: ChatMessage[]): ChatMessage[] {
     return kept.reduce((list, m) => merge(list, m), page);
 }
 
-/** What was read before `page`, when the page reaches back to what was cached: then nothing can be missing between. */
-function olderThan(cached: ChatMessage[], page: ChatMessage[]): ChatMessage[] {
-    if (!cached.some((m) => page.some((p) => p.id === m.id))) return [];
-    return cached.filter((m) => !isLocalOnly(m) && m.id < page[0].id);
+/**
+ * The newest page of a conversation, and the pages before it as far as the message `until` when one is named. `older`
+ * says whether there may be more before them.
+ */
+async function readNewest(c: ChatClient, conversation: string, until: string | undefined): Promise<{ page: ChatMessage[]; older: boolean }> {
+    let page = await c.read({ conversation, limit: CHAT_PAGE });
+    let older = page.length >= CHAT_PAGE;
+    for (let pages = 1; until && older && page[0].id > until && pages < MAX_JUMP_PAGES; pages++) {
+        const before = await c.read({ conversation, before: page[0].id, limit: CHAT_PAGE });
+        older = before.length >= CHAT_PAGE;
+        page = [...before, ...page];
+    }
+    return { page, older };
 }
 
 /** Reads the newest page of a conversation if none has been read, or none since the last pane closed. */
@@ -256,16 +265,15 @@ export async function loadMessages(conversation: string): Promise<void> {
     const c = client();
     if (!c || (messages()[conversation] && !stale.has(conversation))) return;
     const closed = closes;
-    const page = await c.read({ conversation, limit: CHAT_PAGE });
+    const until = rejoin.delete(conversation) ? messages()[conversation]?.find((m) => !isLocalOnly(m))?.id : undefined;
+    const { page, older } = await readNewest(c, conversation, until);
     const again = stale.delete(conversation);
-    const older = rejoin.delete(conversation) ? olderThan(messages()[conversation] ?? [], page) : [];
     batch(() => {
         setMessages((all) => {
             const cached = all[conversation];
-            return { ...all, [conversation]: !cached ? page : again ? [...older, ...freshened(cached, page)] : cached };
+            return { ...all, [conversation]: !cached ? page : again ? freshened(cached, page) : cached };
         });
-        // With the older ones kept, what is known about the page before the oldest still holds.
-        if (older.length === 0) setMore((m) => ({ ...m, [conversation]: page.length >= CHAT_PAGE }));
+        setMore((m) => ({ ...m, [conversation]: older }));
     });
     if (closed !== closes) stale.add(conversation);
 }

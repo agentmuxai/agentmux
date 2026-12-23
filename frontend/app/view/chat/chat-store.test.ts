@@ -58,12 +58,13 @@ describe("the chat store", () => {
         await loadOlder("gen");
         expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 10);
         const missed = { id: "01J99999999", conversation: "gen", author: ann, body: "while down", state: "delivered" as const, deleted: false, reactions: [], created: Date.now() };
-        fake.messages.set("gen", [...fake.messages.get("gen")!, missed]);
+        const [first, ...rest] = fake.messages.get("gen")!;
+        fake.messages.set("gen", [{ ...first, body: "m0, edited meanwhile" }, ...rest, missed]);
         for (const run of reconnect) run();
         await settle();
         const bodies = messagesOf("gen").map((m) => m.body);
         expect(bodies).toHaveLength(CHAT_PAGE + 11);
-        expect([bodies[0], bodies[bodies.length - 1]]).toEqual(["m0", "while down"]);
+        expect([bodies[0], bodies[bodies.length - 1]]).toEqual(["m0, edited meanwhile", "while down"]);
         expect(hasOlder("gen")).toBe(false);
     });
 
