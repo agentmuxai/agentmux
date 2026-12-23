@@ -517,6 +517,19 @@ function createDreamsGroups(pane?: SectionPaneModel<MemorySection>) {
     return { isOpen: (g: MemoryDreamsGroup) => open().has(g), isMounted: (g: MemoryDreamsGroup) => mounted().has(g), toggle };
 }
 
+/** A dream still open that the first page does not hold (loaded by "Load more", or pushed out of it) is read by itself,
+ * so that its row ends too and the reading stops. */
+function readLeftOut(dreams: DreamView[], page: DreamView[], setDreams: Setter<DreamView[]>): void {
+    const inPage = new Set(page.map((d) => d.id));
+    for (const d of dreams) {
+        if (inPage.has(d.id) || !hasOpenDream([d])) continue;
+        RpcApi.DreamGetCommand(TabRpcClient, { id: d.id }).then(
+            (got) => setDreams((list) => mergeFresh(list, [got.dream])),
+            () => {}
+        );
+    }
+}
+
 /** While the pane stays open: reads the list again for the dreams that are waiting, and asks whether a second model can
  * still check a pass. */
 function keepFresh(dreams: () => DreamView[], setDreams: Setter<DreamView[]>, setSecondModel: Setter<boolean | null>): void {
@@ -528,6 +541,7 @@ function keepFresh(dreams: () => DreamView[], setDreams: Setter<DreamView[]>, se
             (r) => {
                 setSecondModel(r.second_model);
                 setDreams((list) => mergeFresh(list, r.dreams));
+                readLeftOut(dreams(), r.dreams, setDreams);
             },
             () => {}
         );

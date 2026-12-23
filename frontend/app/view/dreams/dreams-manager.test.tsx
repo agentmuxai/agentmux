@@ -165,6 +165,27 @@ describe("Memory → Dreams", () => {
         }
     });
 
+    it("reads an open dream the first page no longer holds by itself, and then stops", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+            rpc.DreamsListCommand.mockResolvedValue({ dreams: [dream({ state: "queued" })] });
+            render(() => <DreamsManager />);
+            expect(await screen.findByText("Queued")).toBeTruthy();
+
+            // Newer dreams have pushed it out of the newest page.
+            rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
+            rpc.DreamGetCommand.mockResolvedValue({ dream: dream({ state: "ready" }), ops: [] });
+            vi.advanceTimersByTime(REFRESH_MS);
+            expect(await screen.findByText("Ready for review")).toBeTruthy();
+            expect(rpc.DreamGetCommand).toHaveBeenCalledWith({}, { id: "d1" });
+
+            vi.advanceTimersByTime(REFRESH_MS * 3);
+            expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("does not read the list again on a timer when nothing waits", async () => {
         vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
         try {
