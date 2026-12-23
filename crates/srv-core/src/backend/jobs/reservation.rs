@@ -10,7 +10,8 @@
 //! per-run cap fits the job's daily cap, and the same for its account. The
 //! spend counts the runs that ended, and, for each run still going, its
 //! whole per-run cap: so the day's total can't pass a daily cap even if every
-//! run spends all of its own.
+//! run spends all of its own. A stopped run counts its cap too until it says
+//! what it cost: an interrupted turn may never say.
 //!
 //! **The stop.** The turn ledger's cost is the sum of the `result` frames of
 //! the passes that ended (`blockcontroller::health`), so the follower sees a
@@ -128,7 +129,9 @@ impl RunLedger {
         };
         let claimed_rows: Vec<_> = claimed.iter().filter_map(|id| self.store.job_run_get(id).ok().flatten()).collect();
         let claimed_here = claimed_rows.iter().filter(|r| r.job_id == job.id).count();
-        for r in occupying.into_iter().chain(claimed_rows) {
+        let unpriced = self.store.job_runs_stopped_unpriced_since(day_start).unwrap_or_default();
+        let unpriced_rows = unpriced.iter().filter_map(|id| self.store.job_run_get(id).ok().flatten());
+        for r in occupying.into_iter().chain(claimed_rows).chain(unpriced_rows) {
             let Some(other) = self.job(&r.job_id).filter(policy::starts_an_agent) else { continue };
             if !caps::reports_cost(&r.provider) {
                 continue;

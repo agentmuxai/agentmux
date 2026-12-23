@@ -62,6 +62,22 @@ fn total_spent(rig: &Rig, job: &str) -> f64 {
 
 // ── the reservation ─────────────────────────────────────────────────────
 
+/// A stopped run that has not said what it cost counts its own cap toward the day, until the figure arrives.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_run_that_reports_no_cost_counts_its_cap() {
+    let rig = rig();
+    let _stopped = interrupts(&rig);
+    let job = make(&rig, "j-unpriced", 4.0, 6.0, |_| {});
+    let run = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    let row = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert!(rig.ledger.stop_run(&row, infra::TIMEOUT, reason::TIMEOUT, "stopped"));
+    assert_eq!(rig.sched.fire(&job, slot(1)).await.run_id, None, "$4 may have gone: $4 more passes $6");
+    // The figure, when it comes, takes the cap's place.
+    let cost = RunCost { cost_usd: 1.0, cost_known: true, output_tokens: 0, steps: 1 };
+    assert!(rig.store.job_run_late_cost(&run, cost).unwrap());
+    assert!(rig.sched.fire(&job, slot(2)).await.run_id.is_some(), "$1 spent + $4 fits $6");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_the_days_room_cannot_hold_is_a_collapsed_job_cap_skip_with_one_alert() {
     let rig = rig();
