@@ -85,7 +85,7 @@ impl Machine {
     fn share(&self, founder: &str) {
         let conn = self.store.conn().lock().unwrap();
         log::ensure_collection(&conn, COLL, kanban::KIND, NOW).unwrap();
-        kanban_share::share(&conn, BOARD, COLL, founder).unwrap();
+        kanban_share::share(&conn, BOARD, COLL, founder, Some("")).unwrap();
     }
 
     fn file(&self, id: &str) -> i64 {
@@ -97,16 +97,16 @@ impl Machine {
         let conn = self.store.conn().lock().unwrap();
         let mut signer = Signer { machine: self.id, private: &self.private, clock: &mut self.clock };
         let ring_of = |_: &str| ring();
-        let with = Capturing { ring_of: &ring_of, label: self.id, default_board: "main", now_ms: at };
+        let with = Capturing { ring_of: &ring_of, label: self.id, now_ms: at };
         kanban::capture(&conn, &mut signer, &with).unwrap()
     }
 
-    fn give_blocks(&mut self, members: &[&str], at: i64) -> usize {
+    fn give_ranges(&mut self, members: &[&str], at: i64) -> usize {
         let conn = self.store.conn().lock().unwrap();
         let mut signer = Signer { machine: self.id, private: &self.private, clock: &mut self.clock };
         let board = Shared { board_id: BOARD.into(), collection: COLL.into(), founder: self.id.into() };
         let members: Vec<String> = members.iter().map(|m| m.to_string()).collect();
-        kanban_share::give_blocks(&conn, &mut signer, &ring(), &board, &members, at).unwrap()
+        kanban_share::give_ranges(&conn, &mut signer, &ring(), &board, &members, at).unwrap()
     }
 
     fn take(&self, at: i64) -> usize {
@@ -151,7 +151,7 @@ fn send(from: &Machine, to: &mut Machine, at: i64) {
     let theirs = from.store.conn().lock().unwrap();
     let mine = to.store.conn().lock().unwrap();
     let held = log::vector(&mine, COLL).unwrap();
-    for r in log::since(&theirs, COLL, &held, 1000).unwrap() {
+    for r in log::since(&theirs, COLL, &held, 10_000).unwrap() {
         log::apply_remote(&mine, &r, &pins, &mut to.clock, at, &KanbanAdapter { conn: &mine }).unwrap();
     }
 }
@@ -161,7 +161,7 @@ fn two() -> (Machine, Machine) {
     let mut a = founder();
     a.file("t1");
     a.capture(NOW + 1);
-    assert_eq!(a.give_blocks(&["a", "b"], NOW + 2), 1);
+    assert_eq!(a.give_ranges(&["a", "b"], NOW + 2), 1);
     let mut b = machine("b", 2);
     b.share("a");
     send(&a, &mut b, NOW + 3);
@@ -255,20 +255,21 @@ fn history_lines_are_written_once_each_under_the_machine_that_made_them() {
 }
 
 #[test]
-fn a_card_filed_on_one_machine_appears_on_the_other_and_each_numbers_from_its_own_block() {
+fn a_card_filed_on_one_machine_appears_on_the_other_and_each_numbers_from_its_own_range() {
     let (mut a, mut b) = two();
     assert_eq!(b.one::<String>("SELECT name FROM db_boards WHERE id = 'board-work'"), "Work");
     let theirs = b.card_of_theirs("t1");
     assert_eq!((theirs["title"].clone(), theirs["num"].clone(), theirs["state"].clone(), theirs["label"].clone()), ("task t1".into(), 1.into(), "open".into(), "a".into()));
     assert_eq!(b.one::<i64>("SELECT COUNT(*) FROM db_work_queue"), 0, "never in the queue: nothing here can claim it");
 
-    assert_eq!(b.file("t2"), 2, "the first number of its block");
+    let first = kanban_share::RANGE + 1;
+    assert_eq!(b.file("t2"), first, "the first number of its range");
     b.capture(NOW + 10);
     send(&b, &mut a, NOW + 11);
     a.take(NOW + 12);
-    assert_eq!(a.card_of_theirs("t2")["num"], 2);
-    assert_eq!(a.file("t3"), 52, "past the block it gave away");
-    assert_eq!(a.give_blocks(&["a", "b"], NOW + 13), 0, "b has numbers left");
+    assert_eq!(a.card_of_theirs("t2")["num"], first);
+    assert_eq!(a.file("t3"), 2, "the founder's own numbers go on");
+    assert_eq!(a.give_ranges(&["a", "b"], NOW + 13), 0, "a range is given once");
 
     // Claimed on its home: the other machine sees it.
     let who = ClaimFilter { kind: None, agent_id: "naki-2".into(), agent_uid: String::new(), groups: vec![] };
@@ -277,6 +278,90 @@ fn a_card_filed_on_one_machine_appears_on_the_other_and_each_numbers_from_its_ow
     send(&a, &mut b, NOW + 16);
     b.take(NOW + 17);
     assert_eq!(b.card_of_theirs(&claimed.id)["claimed_by"], "naki-2");
+}
+
+/// Every number on "Work" as this machine holds it: its own cards and the other machines'.
+fn numbers(m: &Machine) -> Vec<i64> {
+    let conn = m.store.conn().lock().unwrap();
+    let mut stmt = conn
+        .prepare(
+            "SELECT board_num FROM db_work_cards WHERE board_id = 'board-work'
+             UNION ALL SELECT json_extract(fields, '$.num') FROM db_sync_kanban_remote WHERE board = 'board-work'",
+        )
+        .unwrap();
+    let mut all: Vec<i64> = stmt.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+    all.sort();
+    all
+}
+
+#[test]
+fn a_member_that_files_many_cards_while_the_founder_is_away_never_repeats_a_number() {
+    let (mut a, mut b) = two();
+    for i in 0..60 {
+        b.file(&format!("b{i}"));
+        a.file(&format!("a{i}"));
+    }
+    a.capture(NOW + 10);
+    b.capture(NOW + 11);
+    send(&a, &mut b, NOW + 20);
+    send(&b, &mut a, NOW + 21);
+    a.take(NOW + 22);
+    b.take(NOW + 23);
+    for m in [&a, &b] {
+        let all = numbers(m);
+        assert_eq!(all.len(), 121, "{}: t1 and sixty cards from each", m.id);
+        assert!(all.windows(2).all(|w| w[0] != w[1]), "{}: a number twice in {all:?}", m.id);
+    }
+    assert_eq!(a.give_ranges(&["a", "b"], NOW + 24), 0);
+    assert_eq!(b.file("b60"), kanban_share::RANGE + 61, "no new range, no jump");
+}
+
+#[test]
+fn each_computer_that_joins_is_given_a_range_of_its_own() {
+    let mut a = founder();
+    assert_eq!(a.give_ranges(&["a", "b", "c"], NOW + 1), 2);
+    assert_eq!(a.give_ranges(&["a", "c", "d"], NOW + 2), 1, "only the new one");
+    let first = |m: &str| a.value(&format!("range.{m}")).unwrap()["first"].as_i64().unwrap();
+    assert_eq!((first("b"), first("c"), first("d")), (1_000_001, 2_000_001, 3_000_001));
+}
+
+#[test]
+fn nothing_off_a_shared_board_is_written_and_a_task_with_no_board_is_on_none() {
+    let mut m = founder();
+    m.store.work_queue_enqueue(&item("m1")).unwrap();
+    m.store.work_card_create("m1", &NewCard::default(), NOW).unwrap();
+    m.store.work_queue_enqueue(&item("loose")).unwrap();
+    m.sql("INSERT INTO db_work_events (work_id, at, actor, actor_kind, kind, from_state, to_state, body) VALUES ('m1', 0, 'x', 'agent', 'created', '', 'open', '')");
+    m.sql("INSERT INTO db_work_events (work_id, at, actor, actor_kind, kind, from_state, to_state, body) VALUES ('loose', 0, 'x', 'agent', 'created', '', 'open', '')");
+    assert_eq!(m.capture(NOW + 1).written, 1, "only this computer's name");
+    assert_eq!(m.one::<i64>("SELECT COUNT(*) FROM db_sync_kanban_seen"), 0);
+    assert_eq!(m.one::<i64>("SELECT COUNT(*) FROM db_sync_log WHERE record LIKE 'm1.%' OR record LIKE 'loose.%'"), 0);
+}
+
+#[test]
+fn a_line_another_computer_wrote_keeps_its_words_and_not_its_kind() {
+    let (mut a, mut b) = two();
+    let line = json!({ "at": NOW, "actor": "Loap-3", "actor_kind": "agent", "kind": "completed", "from_state": "claimed", "to_state": "done", "body": "all done" });
+    b.capture(NOW + 19);
+    b.write("t1.event.b.1", line, NOW + 20);
+    send(&b, &mut a, NOW + 21);
+    a.take(NOW + 22);
+    let kept: String = a.one("SELECT kind || '|' || from_state || '|' || to_state || '|' || actor || '|' || body FROM db_work_events WHERE work_id = 't1'");
+    assert_eq!(kept, "reported|||Loap-3 on b|completed: all done");
+    assert_eq!(a.one::<String>("SELECT state FROM db_work_queue WHERE id = 't1'"), "open");
+}
+
+#[test]
+fn a_shared_board_is_neither_made_the_default_nor_deleted_until_its_sharing_is_off() {
+    let a = founder();
+    let why = a.store.work_board_set_default("work", NOW).unwrap_err().to_string();
+    assert!(why.contains("switch its sharing off first"), "{why}");
+    a.store.work_board_archive("work", true, NOW).unwrap();
+    assert!(a.store.work_board_delete("work", NOW).unwrap_err().to_string().contains("shared"));
+    kanban_share::stop(&a.store.conn().lock().unwrap(), BOARD, "Naki-2").unwrap();
+    let switched = kanban_share::switched(&a.store.conn().lock().unwrap()).unwrap();
+    assert_eq!((switched[0].on, switched[0].by.as_deref()), (false, Some("Naki-2")));
+    a.store.work_board_delete("work", NOW).unwrap();
 }
 
 #[test]
@@ -340,7 +425,7 @@ fn only_a_cards_home_may_say_where_it_stands() {
 #[test]
 fn a_switched_off_board_keeps_its_cards_and_writes_nothing_more() {
     let (mut a, b) = two();
-    kanban_share::stop(&a.store.conn().lock().unwrap(), BOARD).unwrap();
+    assert!(kanban_share::stop(&a.store.conn().lock().unwrap(), BOARD, "").unwrap());
     a.file("t9");
     assert_eq!(a.capture(NOW + 20), Captured::default());
     assert_eq!(a.value("t9.title"), None);

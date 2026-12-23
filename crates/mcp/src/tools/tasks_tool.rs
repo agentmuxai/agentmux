@@ -47,6 +47,11 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "board_default", tool: "WorkBoardDefault", rename: &[] },
     Act { action: "board_delete", tool: "WorkBoardDelete", rename: &[] },
     Act { action: "board_cancel_delete", tool: "WorkBoardCancelDelete", rename: &[] },
+    // Sharing a board with the person's other computers (the same spec, §2).
+    Act { action: "board_share", tool: "WorkBoardShare", rename: &[] },
+    Act { action: "board_unshare", tool: "WorkBoardUnshare", rename: &[] },
+    Act { action: "board_share_preview", tool: "WorkBoardSharePreview", rename: &[] },
+    Act { action: "board_share_status", tool: "WorkBoardShareStatus", rename: &[] },
 ];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {

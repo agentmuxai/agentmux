@@ -67,6 +67,7 @@ const EVENT_KEYS: Record<string, string> = {
     tracked: "kanban.drawer.event.tracked",
     taken_back: "kanban.drawer.event.takenBack",
     reassigned: "kanban.drawer.event.reassigned",
+    reported: "kanban.drawer.event.reported",
 };
 
 /** The "Give it to…" choice for anyone: no agent in particular. */

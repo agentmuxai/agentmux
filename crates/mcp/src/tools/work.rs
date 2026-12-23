@@ -17,7 +17,8 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
     };
     match name {
         "WorkBoards" | "WorkBoardCreate" | "WorkBoardEdit" | "WorkBoardArchive" | "WorkBoardUnarchive" | "WorkBoardDefault"
-        | "WorkBoardDelete" | "WorkBoardCancelDelete" => run_work_boards(name, arguments, cx).await,
+        | "WorkBoardDelete" | "WorkBoardCancelDelete" | "WorkBoardShare" | "WorkBoardUnshare" | "WorkBoardSharePreview"
+        | "WorkBoardShareStatus" => run_work_boards(name, arguments, cx).await,
         "WorkEnqueue" => run_work_enqueue(arguments, cx).await,
         "WorkClaim" => run_work_claim(arguments, cx).await,
         "WorkUpdate" | "WorkAsk" | "WorkSubmit" => run_work_update(name, arguments, cx).await,
@@ -104,6 +105,7 @@ async fn run_work_enqueue(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
     let name = task_name(&v, &id);
     // srv adds a note when the target can't work now (limited or signed out): the task still waits.
     let wait = v.get("note").and_then(|n| n.as_str()).map(|n| format!(" Note: {n}")).unwrap_or_default();
+    let wait = format!("{wait}{}", shared_words(&v));
     if let Some(build) = v.get("build_num").and_then(|n| n.as_i64()) {
         let whose = if for_me { "your backlog" } else { "the queue" };
         let build = v.get("build_ref").and_then(|r| r.as_str()).map(str::to_string).unwrap_or_else(|| format!("#{build}"));
@@ -626,7 +628,8 @@ async fn run_work_edit(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Resul
         let dropped = v.get("dropped_dependencies").and_then(|d| d.as_array()).filter(|d| !d.is_empty());
         let dropped = dropped.map(|d| format!(" Its dependencies on {} were removed.", d.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))).unwrap_or_default();
         let cleared = if v.get("target_cleared").and_then(|c| c.as_bool()) == Some(true) { " Its target agent is not on that board's agent list, so it is for anyone now." } else { "" };
-        return Ok(format!("Task {from} moved to {to} (the original is closed pointing to it).{dropped}{cleared}"));
+        let shared = shared_words(&v);
+        return Ok(format!("Task {from} moved to {to} (the original is closed pointing to it).{dropped}{cleared}{shared}"));
     }
     Ok(format!("Task {}: {action} done.", shown_id(id)))
 }
@@ -846,6 +849,11 @@ fn task_text(v: &Value, id: &str, now_ms: i64) -> String {
     out.trim_end().to_string()
 }
 
+/// What srv says when a card went onto a board shared with other computers, else "".
+fn shared_words(v: &Value) -> String {
+    v.get("shared").and_then(Value::as_str).map(|s| format!(" {s}")).unwrap_or_default()
+}
+
 /// The boards, and managing them (`GET` and `POST /agentmux/work/boards`).
 async fn run_work_boards(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
@@ -859,6 +867,10 @@ async fn run_work_boards(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "WorkBoardDefault" => "default",
         "WorkBoardDelete" => "delete",
         "WorkBoardCancelDelete" => "cancel_delete",
+        "WorkBoardShare" => "share_on",
+        "WorkBoardUnshare" => "share_off",
+        "WorkBoardSharePreview" => "share_preview",
+        "WorkBoardShareStatus" => "share_status",
         _ => "",
     };
     let resp = if action.is_empty() {
@@ -879,7 +891,13 @@ async fn run_work_boards(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
     let v: Value = serde_json::from_str(&text).unwrap_or(serde_json::json!({}));
     if !status.is_success() {
         let why = v.get("error").and_then(|e| e.as_str()).map(str::to_string).unwrap_or(text);
-        anyhow::bail!("Tasks {}: {why}", if action.is_empty() { "boards".to_string() } else { format!("board_{action}") });
+        let asked = match name {
+            "WorkBoardShare" => "board_share".to_string(),
+            "WorkBoardUnshare" => "board_unshare".to_string(),
+            _ if action.is_empty() => "boards".to_string(),
+            _ => format!("board_{action}"),
+        };
+        anyhow::bail!("Tasks {asked}: {why}");
     }
     Ok(boards_text(action, &v))
 }
@@ -923,6 +941,10 @@ fn boards_text(action: &str, v: &Value) -> String {
             stages_text(b),
         )
     };
+    // A move of a board's sharing is answered in words.
+    if action.starts_with("share_") {
+        return v.get("note").and_then(|n| n.as_str()).unwrap_or("Done.").to_string();
+    }
     match action {
         "" => {
             let boards = v.get("boards").and_then(|b| b.as_array()).cloned().unwrap_or_default();

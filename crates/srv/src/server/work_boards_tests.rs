@@ -385,3 +385,40 @@ async fn deleting_a_board_says_how_many_tasks_go_and_which_are_being_worked_on()
     let note = out["note"].as_str().unwrap();
     assert!(note.contains("its 2 task(s)") && note.contains("work#1 is being worked on"), "{note}");
 }
+
+/// "Work" shared, holding one card of another computer numbered `num`.
+fn share_with_a_card_of_theirs(state: &AppState, num: i64) {
+    use crate::backend::user_sync::{kanban, kanban_share};
+    let board = state.work_store.work_board_resolve(Some("work"), 0).unwrap();
+    let conn = state.work_store.conn().lock().unwrap();
+    kanban::init(&conn).unwrap();
+    kanban_share::share(&conn, &board.id, "kanban.test", "other", None).unwrap();
+    let fields = json!({ "num": num, "label": "mac", "title": "theirs", "state": "open" }).to_string();
+    conn.execute(
+        "INSERT INTO db_sync_kanban_remote (work_id, board, home, fields) VALUES ('r1', ?1, 'other', ?2)",
+        rusqlite::params![board.id, fields],
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_ref_of_this_computer_is_claimed_even_when_another_computer_has_it_too() {
+    let state = test_state();
+    create(&state, "Work", &[]);
+    file(&state, "mine", Some("work")).await;
+    share_with_a_card_of_theirs(&state, 1);
+    let got = claim_body(&state, "naki", json!({ "id": "work#1" })).await;
+    assert_eq!(got["claimed"], true, "{got}");
+    let theirs = claim_body(&state, "naki", json!({ "id": "r1" })).await;
+    assert!(theirs["why"].as_str().unwrap_or_default().contains("home is mac"), "{theirs}");
+}
+
+#[tokio::test]
+async fn filing_on_a_shared_board_says_it_is_shared() {
+    let state = test_state();
+    create(&state, "Work", &[]);
+    share_with_a_card_of_theirs(&state, 9);
+    let on_shared = file(&state, "goes out", Some("work")).await;
+    assert!(on_shared["shared"].as_str().unwrap_or_default().starts_with("This board is shared"), "{on_shared}");
+    assert!(file(&state, "stays", None).await.get("shared").is_none());
+}

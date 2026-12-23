@@ -190,6 +190,7 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
                 let note = super::availability_view::enqueue_note(&state, &target.0, &target.1).await;
                 let body = json!({ "id": item.id, "num": num, "ref": num.map(|n| board.task_ref(n)), "board": board.slug });
                 let body = super::availability_view::with_note(body, note);
+                let body = super::work_boards_share::with_shared_note(&state, body, &board.id).await;
                 (StatusCode::OK, Json(super::availability_view::with_note(body, privacy)))
             }
             Err(e) => e,
@@ -197,7 +198,9 @@ pub(super) async fn enqueue_core(state: &AppState, req: EnqueueRequest, filer: F
     };
     let (status, answer) = file_pair(&state, item, first, &after, &card, (&board, ui_change, now), &target).await;
     filer.remember_filed(&answer);
-    (status, Json(super::availability_view::with_note(answer.0, privacy)))
+    let body = super::availability_view::with_note(answer.0, privacy);
+    let body = if status.is_success() { super::work_boards_share::with_shared_note(&state, body, &board.id).await } else { body };
+    (status, Json(body))
 }
 
 /// Why a request can't be filed on any board, if so: a missing title, a payload that is no prompt, or

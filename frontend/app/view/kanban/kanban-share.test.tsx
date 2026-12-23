@@ -47,13 +47,14 @@ describe("sharing a board", () => {
 
     it("shows a shared board, stops it, and lets a waiting computer in on the person's yes", async () => {
         const { act, view, share } = setup({
-            boards: [{ board: "b1", founded_here: true, computers: 1, dropped: 0 }],
+            boards: [{ board: "b1", on: true, by: "", founded_here: true, computers: 1, dropped: 0 }],
             waiting: [
                 { board: "b1", machine: "m2", label: "Mac" },
                 { board: "other", machine: "m3", label: "Elsewhere" },
             ],
         });
         expect(view.container.textContent).toContain("Shared, other computers: 1");
+        expect(view.container.textContent).toContain("Switched on by you");
         expect(view.container.textContent).toContain("Mac asks to join this board");
         expect(view.container.textContent).not.toContain("Elsewhere");
         fireEvent.click(view.getByRole("button", { name: "Let it in" }));
@@ -61,5 +62,16 @@ describe("sharing a board", () => {
         await waitFor(() => expect(share.refresh).toHaveBeenCalled());
         fireEvent.click(view.getByRole("button", { name: "Stop sharing" }));
         await waitFor(() => expect(act).toHaveBeenCalledWith({ action: "share_off", board: "work" }));
+    });
+
+    it("says on the board which agent switched it, and offers to share it again once off", () => {
+        const { view, setStatus } = setup({ boards: [{ board: "b1", on: true, by: "Naki-2", founded_here: true, computers: 0, dropped: 0 }], waiting: [] });
+        expect(view.container.textContent).toContain("Switched on by Naki-2");
+        setStatus({ boards: [{ board: "b1", on: false, by: "Loap-3", founded_here: true, computers: 0, dropped: 0 }], waiting: [] });
+        expect(view.container.textContent).toContain("Switched off by Loap-3");
+        expect(view.queryByRole("button", { name: "Stop sharing" })).toBeNull();
+        expect(view.getByRole("button", { name: /Share on this network/ })).toBeTruthy();
+        setStatus({ boards: [{ board: "b1", on: true, by: null, founded_here: false, computers: 1, dropped: 0 }], waiting: [] });
+        expect(view.container.textContent).not.toContain("Switched");
     });
 });

@@ -690,6 +690,8 @@ impl Store {
         if board.archived {
             return refused("an archived board can't be the default; unarchive it first");
         }
+        // Tasks filed with no board named go to the default one, so a shared default would send them all out.
+        not_shared(&conn, &board, "be the default")?;
         let old = default_board_id(&conn)?;
         conn.execute("UPDATE db_boards SET is_default = (id = ?1), updated_at = ?2 WHERE is_default = 1 OR id = ?1", params![board.id, now_ms])?;
         if old != board.id {
@@ -739,6 +741,9 @@ impl Store {
         if !board.archived {
             return refused("only an archived board can be deleted; archive it first");
         }
+        // Deleting it while shared would take this computer's cards off the other computers, and a joined board would
+        // be made again with numbers it has already given.
+        not_shared(&conn, &board, "be deleted")?;
         let tasks: i64 = conn.query_row("SELECT COUNT(*) FROM db_work_cards WHERE board_id = ?1", params![board.id], |r| r.get(0))?;
         if tasks == 0 {
             conn.execute("DELETE FROM db_board_events WHERE board_id = ?1", params![board.id])?;
@@ -953,6 +958,14 @@ fn edges_of(conn: &Connection, work_id: &str) -> Result<Vec<String>, StoreError>
         Ok(if default { format!("#{num}") } else { format!("{slug}#{num}") })
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// Refuses `what` while the board is shared with other computers.
+fn not_shared(conn: &Connection, board: &Board, what: &str) -> Result<(), BoardError> {
+    if crate::backend::user_sync::kanban_share::is_shared(conn, &board.id)? {
+        return refused(format!("board {} is shared with your other computers, so it can't {what}: switch its sharing off first", board.slug));
+    }
+    Ok(())
 }
 
 /// Remove a task and everything kept for it.

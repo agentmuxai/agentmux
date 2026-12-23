@@ -41,8 +41,16 @@ pub(crate) async fn handle_work_act(
     if let Some(target) = body.get("target").cloned() {
         body["agent"] = target;
     }
+    // A move to another board may put the card on a shared one: the answer then says so.
+    let moved_to = (body["action"] == "move").then(|| body["board"].as_str().map(str::to_string)).flatten();
     match act_as(&state, body, &Actor::agent(&slug).with_uid(&uid)).await {
-        Ok(v) => Json(v).into_response(),
+        Ok(v) => {
+            let board = moved_to.and_then(|key| state.work_store.work_board_resolve(Some(&key), agentmux_common::time::now_ms()).ok());
+            match board {
+                Some(b) => Json(super::work_boards_share::with_shared_note(&state, v, &b.id).await).into_response(),
+                None => Json(v).into_response(),
+            }
+        }
         Err(e) => (StatusCode::CONFLICT, Json(json!({ "error": e }))).into_response(),
     }
 }

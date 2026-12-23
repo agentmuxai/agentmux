@@ -25,6 +25,9 @@ use crate::backend::vault::sharing::clean_label;
 
 /// How much of an overwritten value the history keeps.
 const WAS_KEPT: usize = 2000;
+/// The one kind every line copied from another machine is kept under. Some readers take meaning from a line's kind (a
+/// start, a completion, a release, an accept), and none of those happened here.
+const THEIR_KIND: &str = "reported";
 
 /// What a take is run with.
 pub struct Taking<'a> {
@@ -109,16 +112,16 @@ fn take_board(conn: &Connection, board: &Shared, ring: &KeyRing, with: &Taking, 
 }
 
 /// The board's row on a machine that joined it: made once the founder has said its name and given this machine its
-/// numbers, so no card can be filed under a number that is not this machine's.
+/// range of numbers, so no card can be filed under a number that is not this machine's.
 fn ensure_board(conn: &Connection, board: &Shared, ring: &KeyRing, with: &Taking) -> rusqlite::Result<bool> {
     let there: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM db_boards WHERE id = ?1)", params![board.board_id], |r| r.get(0))?;
     if there || board.founder == with.me {
         return Ok(there);
     }
     let name = kanban_share::value_of(conn, ring, &board.collection, "board")?;
-    let block = kanban_share::value_of(conn, ring, &board.collection, &format!("block.{}", with.me))?;
+    let range = kanban_share::value_of(conn, ring, &board.collection, &format!("range.{}", with.me))?;
     let name = name.as_ref().and_then(|v| v.get("name")).and_then(Value::as_str).map(clean_label).filter(|n| !n.is_empty());
-    let (Some(name), Some(first)) = (name, block.as_ref().and_then(|v| v.get("first")).and_then(Value::as_i64)) else { return Ok(false) };
+    let (Some(name), Some(first)) = (name, range.as_ref().and_then(|v| v.get("first")).and_then(Value::as_i64)) else { return Ok(false) };
     conn.execute(
         "INSERT INTO db_boards (id, slug, name, next_num, created_by, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, '', ?5, ?5)",
         params![board.board_id, free_slug(conn, &name)?, name, first, with.now_ms],
@@ -147,12 +150,7 @@ pub fn label_of(conn: &Connection, ring: &KeyRing, collection: &str, machine: &s
 }
 
 fn dispatch(conn: &Connection, incoming: &Incoming, ring: &KeyRing, with: &Taking) -> rusqlite::Result<bool> {
-    if incoming.record == format!("block.{}", with.me) {
-        let Some(first) = incoming.value.as_ref().and_then(|v| v.get("first")).and_then(Value::as_i64) else { return Ok(false) };
-        let moved = conn.execute("UPDATE db_boards SET next_num = ?2 WHERE id = ?1 AND next_num < ?2", params![incoming.board.board_id, first])?;
-        return Ok(moved > 0);
-    }
-    if incoming.record == "board" || incoming.record.starts_with("block.") || incoming.record.starts_with("member.") {
+    if incoming.record == "board" || incoming.record.starts_with("range.") || incoming.record.starts_with("member.") {
         return Ok(false);
     }
     let Some((task, field)) = incoming.record.split_once('.') else { return Ok(false) };
@@ -288,10 +286,19 @@ fn their_actor(line: &Value, label: &str) -> (String, &'static str) {
     }
 }
 
+/// A line another machine wrote on one of this machine's tasks: its words are kept, under [`THEIR_KIND`].
 fn copy_event(conn: &Connection, task: &str, label: &str, line: Option<&Value>) -> rusqlite::Result<bool> {
     let Some(line) = line else { return Ok(false) };
-    let (actor, kind) = their_actor(line, label);
-    add_line(conn, task, &actor, kind, line)?;
+    let (actor, actor_kind) = their_actor(line, label);
+    let text = |key: &str| line.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (was, said) = (clean_label(text("kind")), text("body"));
+    let body = match (was.is_empty(), said.is_empty()) {
+        (false, false) => format!("{was}: {said}"),
+        (false, true) => was,
+        (true, _) => said.to_string(),
+    };
+    let kept = json!({ "at": line.get("at").cloned().unwrap_or_default(), "kind": THEIR_KIND, "body": body });
+    add_line(conn, task, &actor, actor_kind, &kept)?;
     Ok(true)
 }
 

@@ -502,9 +502,12 @@ export interface KanbanFactoryGraph {
     }>;
 }
 
-/** `share_status`: the boards shared on the network (by board id) and the computers waiting for a yes. */
+/**
+ * `share_status`: the boards shared now or before (by board id) and the computers waiting for a yes. `by` is who
+ * switched it last: an agent's name, "" for the person, null for a board this computer joined.
+ */
 export interface KanbanShareStatus {
-    boards: Array<{ board: string; founded_here: boolean; computers: number; dropped: number }>;
+    boards: Array<{ board: string; on: boolean; by: string | null; founded_here: boolean; computers: number; dropped: number }>;
     waiting: Array<{ board: string; machine: string; label: string }>;
 }
 

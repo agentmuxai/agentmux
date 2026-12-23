@@ -8,6 +8,9 @@
 //!   POST /agentmux/work/boards   — { action: create | edit | archive | unarchive | delete |
 //!                                    cancel_delete | default, board, name, slug, readable, agents }
 //!
+//! `share_on`, `share_off`, `share_preview` and `share_status` switch a board's sharing with the person's other
+//! computers and say where it stands ([`super::work_boards_share`]).
+//!
 //! Moving a task to another board is `Tasks move` with a `board` (`/agentmux/work/act`).
 //! The same moves exist for the operator in the Kanban; an agent makes every one of them too, and the
 //! board's history carries the agent. A board whose agent list leaves the caller out is refused like a
@@ -277,7 +280,11 @@ pub(super) async fn handle_boards_act(
     let who = super::work_tasks::viewer(&state, caller.as_deref());
     let actor = who.as_ref().map(|(a, _)| a.clone()).unwrap_or_else(|| "agent".to_string());
     let who = who.as_ref().map(|(a, u)| (a.as_str(), u.as_str()));
-    match board_act(&state, who, &actor, req) {
+    let done = match req.action.strip_prefix("share_") {
+        Some(what) => super::work_boards_share::share_act(&state, who, &actor, what, req.board.as_deref()).await,
+        None => board_act(&state, who, &actor, req),
+    };
+    match done {
         Ok(v) => (StatusCode::OK, Json(v)),
         Err(e) => (StatusCode::CONFLICT, Json(json!({ "ok": false, "error": e }))),
     }

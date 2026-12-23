@@ -5,9 +5,9 @@
 //! §3.2). A board is shared only when the person switched it on, under a collection id made at random: every machine
 //! has a board called Main, so a board's own id says nothing about whose it is.
 //!
-//! Numbers are unique on a board because each member files from a block of its own. The founder owns the board's
-//! counter and takes a block out of it for each other member, so an AgentMux here that knows nothing of sharing
-//! numbers past the block too.
+//! Numbers are unique on a board because each computer files from a range of its own: the founder from 1, and each one
+//! that joins from the range the founder gives it. So no number is given twice however long the founder is away, none
+//! is ever renamed, and an AgentMux that knows nothing of sharing stays in the range too: its counter is in it.
 
 use std::collections::BTreeMap;
 
@@ -25,19 +25,25 @@ use crate::backend::vault::sharing::{clean_label, me, Offer};
 /// How a shared board's collection is named. The rest is made at random, so two machines' boards never share one.
 pub const PREFIX: &str = "kanban.";
 
-/// The numbers a member is given at a time.
-pub const BLOCK: i64 = 50;
-/// A member is given its next block when it has fewer than this left.
-pub const REFILL_UNDER: i64 = 10;
+/// How many numbers a range holds: the n-th computer to join files from `n * RANGE + 1`.
+pub const RANGE: i64 = 1_000_000;
 
 /// All `IF NOT EXISTS`, with no schema version: an older AgentMux never reads them. Cards of other machines are kept
 /// in `db_sync_kanban_remote` and never in the task queue, where an older build could claim one.
 pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS db_sync_kanban_boards (
-        board_id   TEXT PRIMARY KEY,
-        collection TEXT NOT NULL UNIQUE,
-        founder    TEXT NOT NULL,
-        sharing    INTEGER NOT NULL DEFAULT 1
+        board_id    TEXT PRIMARY KEY,
+        collection  TEXT NOT NULL UNIQUE,
+        founder     TEXT NOT NULL,
+        sharing     INTEGER NOT NULL DEFAULT 1,
+        switched_by TEXT
+    );
+    CREATE TABLE IF NOT EXISTS db_sync_kanban_ranges (
+        collection TEXT NOT NULL,
+        machine    TEXT NOT NULL,
+        slot       INTEGER NOT NULL,
+        PRIMARY KEY (collection, machine),
+        UNIQUE (collection, slot)
     );
     CREATE TABLE IF NOT EXISTS db_sync_kanban_remote (
         work_id    TEXT PRIMARY KEY,
@@ -75,23 +81,51 @@ pub fn shared(conn: &Connection) -> rusqlite::Result<Vec<Shared>> {
     rows.collect()
 }
 
-/// Notes that `board_id` is shared as `collection`, founded by `founder`, or switches it on again. History already
-/// there is read again by the next capture, which writes only what the collection does not hold.
-pub fn share(conn: &Connection, board_id: &str, collection: &str, founder: &str) -> rusqlite::Result<()> {
+/// Notes that `board_id` is shared as `collection`, founded by `founder`, or switches it on again. `by` is who switched
+/// it on here: an agent's name, empty for the person, none when this computer joined it. History already there is read
+/// again by the next capture, which writes only what the collection does not hold.
+pub fn share(conn: &Connection, board_id: &str, collection: &str, founder: &str, by: Option<&str>) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO db_sync_kanban_boards (board_id, collection, founder, sharing) VALUES (?1, ?2, ?3, 1)
-         ON CONFLICT(board_id) DO UPDATE SET sharing = 1",
-        params![board_id, collection, founder],
+        "INSERT INTO db_sync_kanban_boards (board_id, collection, founder, sharing, switched_by) VALUES (?1, ?2, ?3, 1, ?4)
+         ON CONFLICT(board_id) DO UPDATE SET sharing = 1, switched_by = excluded.switched_by",
+        params![board_id, collection, founder, by],
     )?;
-    conn.execute("DELETE FROM db_sync_kanban_mark WHERE name = 'events'", [])?;
+    conn.execute("DELETE FROM db_sync_kanban_mark WHERE name = 'events.' || ?1", params![board_id])?;
     conn.execute("DELETE FROM db_sync_kanban_seen WHERE board = ?1 AND work_id IN (SELECT id FROM db_work_queue)", params![board_id])?;
     Ok(())
 }
 
-/// Switches a board's sharing off. Every card stays, here and on the other machines.
-pub fn stop(conn: &Connection, board_id: &str) -> rusqlite::Result<()> {
-    conn.execute("UPDATE db_sync_kanban_boards SET sharing = 0 WHERE board_id = ?1", params![board_id])?;
-    Ok(())
+/// Switches a board's sharing off, noting who did. Every card stays, here and on the other machines. True when it was
+/// on.
+pub fn stop(conn: &Connection, board_id: &str, by: &str) -> rusqlite::Result<bool> {
+    let n = conn.execute("UPDATE db_sync_kanban_boards SET sharing = 0, switched_by = ?2 WHERE board_id = ?1 AND sharing = 1", params![board_id, by])?;
+    Ok(n > 0)
+}
+
+/// Whether a board is shared now.
+pub fn is_shared(conn: &Connection, board_id: &str) -> rusqlite::Result<bool> {
+    if !any(conn) {
+        return Ok(false);
+    }
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM db_sync_kanban_boards WHERE board_id = ?1 AND sharing = 1)", params![board_id], |r| r.get(0))
+}
+
+/// A board that is or was shared, whether it is now, and who switched it last (see [`share`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Switched {
+    pub board: Shared,
+    pub on: bool,
+    pub by: Option<String>,
+}
+
+/// Every board this computer shares or shared.
+pub fn switched(conn: &Connection) -> rusqlite::Result<Vec<Switched>> {
+    let mut stmt = conn.prepare("SELECT board_id, collection, founder, sharing, switched_by FROM db_sync_kanban_boards ORDER BY board_id")?;
+    let rows = stmt.query_map([], |r| {
+        let board = Shared { board_id: r.get(0)?, collection: r.get(1)?, founder: r.get(2)? };
+        Ok(Switched { board, on: r.get::<_, i64>(3)? != 0, by: r.get(4)? })
+    })?;
+    rows.collect()
 }
 
 /// The founder of the board a collection holds, shared now or not.
@@ -123,26 +157,9 @@ pub(super) fn value_of(conn: &Connection, ring: &KeyRing, collection: &str, reco
     Ok(seal::open(ring, &rec.header, &rec.body).ok().and_then(|plain| serde_json::from_slice(&plain).ok()))
 }
 
-/// The end (one past the last number) of the block `machine` was last given.
-fn block_end(conn: &Connection, ring: &KeyRing, collection: &str, machine: &str) -> rusqlite::Result<Option<i64>> {
-    Ok(value_of(conn, ring, collection, &format!("block.{machine}"))?.and_then(|v| v.get("end").and_then(Value::as_i64)))
-}
-
-/// The highest number a card of `machine` has on this board.
-fn highest_of(conn: &Connection, board_id: &str, machine: &str) -> rusqlite::Result<i64> {
-    let mut stmt = conn.prepare("SELECT fields FROM db_sync_kanban_remote WHERE board = ?1 AND home = ?2")?;
-    let rows = stmt.query_map(params![board_id, machine], |r| r.get::<_, String>(0))?;
-    let mut highest = 0;
-    for fields in rows {
-        let fields: Value = serde_json::from_str(&fields?).unwrap_or(Value::Null);
-        highest = highest.max(fields.get("num").and_then(Value::as_i64).unwrap_or(0));
-    }
-    Ok(highest)
-}
-
-/// The founder gives each of `members` a block when it has none, or has fewer than [`REFILL_UNDER`] numbers left, and
-/// records the board's name. Nothing on a machine that did not found the board.
-pub fn give_blocks(conn: &Connection, signer: &mut Signer, ring: &KeyRing, board: &Shared, members: &[String], now_ms: i64) -> Result<usize, SyncError> {
+/// The founder gives each of `members` its range of numbers, once, and records the board's name. Nothing on a machine
+/// that did not found the board. Returns how many ranges were newly recorded.
+pub fn give_ranges(conn: &Connection, signer: &mut Signer, ring: &KeyRing, board: &Shared, members: &[String], now_ms: i64) -> Result<usize, SyncError> {
     if board.founder != signer.machine {
         return Ok(0);
     }
@@ -151,21 +168,18 @@ pub fn give_blocks(conn: &Connection, signer: &mut Signer, ring: &KeyRing, board
     write_if_changed(conn, signer, ring, &board.collection, "board", &json!({ "id": board.board_id, "name": name }), now_ms)?;
     let mut given = 0;
     for machine in members.iter().filter(|m| m.as_str() != signer.machine) {
-        if let Some(end) = block_end(conn, ring, &board.collection, machine)? {
-            if end - 1 - highest_of(conn, &board.board_id, machine)? >= REFILL_UNDER {
-                continue;
-            }
-        }
-        // Taken out of the counter and written down together, so a number is never given twice.
-        let tx = conn.unchecked_transaction()?;
-        let first: i64 = tx.query_row(
-            "UPDATE db_boards SET next_num = next_num + ?2 WHERE id = ?1 RETURNING next_num - ?2",
-            params![board.board_id, BLOCK],
-            |r| r.get(0),
+        // The slot is noted before the record is written, so a range is never given to two computers.
+        conn.execute(
+            "INSERT OR IGNORE INTO db_sync_kanban_ranges (collection, machine, slot)
+             SELECT ?1, ?2, COALESCE(MAX(slot), 0) + 1 FROM db_sync_kanban_ranges WHERE collection = ?1",
+            params![board.collection, machine],
         )?;
-        tx.commit()?;
-        write_if_changed(conn, signer, ring, &board.collection, &format!("block.{machine}"), &json!({ "first": first, "end": first + BLOCK }), now_ms)?;
-        given += 1;
+        let slot: i64 =
+            conn.query_row("SELECT slot FROM db_sync_kanban_ranges WHERE collection = ?1 AND machine = ?2", params![board.collection, machine], |r| r.get(0))?;
+        let range = json!({ "first": slot * RANGE + 1 });
+        if write_if_changed(conn, signer, ring, &board.collection, &format!("range.{machine}"), &range, now_ms)? {
+            given += 1;
+        }
     }
     Ok(given)
 }
@@ -188,7 +202,7 @@ pub fn collection_of(conn: &Connection, board_id: &str) -> rusqlite::Result<Opti
 
 /// The person switched LAN sharing on for a board: this machine founds a collection for it, or takes up the one it
 /// had. Nothing is sent from here.
-pub fn turn_on(ctx: &mut Ctx, board_id: &str, host_label: &str) -> Result<String, String> {
+pub fn turn_on(ctx: &mut Ctx, board_id: &str, host_label: &str, by: &str) -> Result<String, String> {
     if !ctx.active {
         return Err("another AgentMux on this computer does the sharing: switch it on there".to_string());
     }
@@ -205,7 +219,7 @@ pub fn turn_on(ctx: &mut Ctx, board_id: &str, host_label: &str) -> Result<String
         Some(_) => {}
     }
     if let Some(collection) = collection_of(conn, board_id).map_err(|e| e.to_string())? {
-        share(conn, board_id, &collection, ctx.me.id).map_err(|e| e.to_string())?;
+        share(conn, board_id, &collection, ctx.me.id, Some(by)).map_err(|e| e.to_string())?;
         return Ok(collection);
     }
     let collection = format!("{PREFIX}{}", uuid::Uuid::new_v4().simple());
@@ -215,7 +229,7 @@ pub fn turn_on(ctx: &mut Ctx, board_id: &str, host_label: &str) -> Result<String
     let chains: &mut BTreeMap<_, _> = ctx.chains;
     let done = ops::found(conn, chains, ctx.keys, &collection, KIND, &subject, ctx.me.private, Policy::AutoProven, ctx.now_ms)
         .map_err(|e| format!("not shared ({})", e.code()))
-        .and_then(|()| share(conn, board_id, &collection, ctx.me.id).map_err(|e| e.to_string()));
+        .and_then(|()| share(conn, board_id, &collection, ctx.me.id, Some(by)).map_err(|e| e.to_string()));
     match done {
         Ok(()) => tx.commit().map(|()| collection).map_err(|e| e.to_string()),
         Err(e) => {
@@ -253,7 +267,7 @@ pub fn wants(ctx: &Ctx, offer: &Offer) -> bool {
 }
 
 /// This machine was added to the board `offer` names, by `from`, which proved to be the person's own: takes the chain
-/// and the keys and notes the board. The board appears once its founder has given this machine its numbers.
+/// and the keys and notes the board. The board appears once its founder has given this machine its range of numbers.
 pub fn arrive(ctx: &mut Ctx, from: &str, offer: &Offer, entries: Vec<Entry>, keys: Vec<(u32, String)>, sigs: Vec<String>) -> Result<String, String> {
     if !wants(ctx, offer) {
         return Err("not wanted".to_string());
@@ -276,7 +290,7 @@ pub fn arrive(ctx: &mut Ctx, from: &str, offer: &Offer, entries: Vec<Entry>, key
     let chains: &mut BTreeMap<_, _> = ctx.chains;
     let done = ops::adopt(conn, chains, &offer.collection, KIND, chain, ctx.now_ms)
         .map_err(|e| format!("not joined ({})", e.code()))
-        .and_then(|()| share(conn, &board_id, &offer.collection, &founder).map_err(|e| e.to_string()));
+        .and_then(|()| share(conn, &board_id, &offer.collection, &founder, None).map_err(|e| e.to_string()));
     match done {
         Ok(()) => tx.commit().map(|()| board_id).map_err(|e| e.to_string()),
         Err(e) => {

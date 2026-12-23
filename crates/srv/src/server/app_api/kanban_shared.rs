@@ -43,13 +43,19 @@ pub(super) fn their_task(state: &AppState, id: &str) -> Option<Value> {
 /// The pane's moves that are about sharing, or about a card of another computer. None for every other move.
 pub(super) async fn on_action(state: &AppState, req: &ActRequest, actor: &Actor) -> Option<Result<Value, String>> {
     if let Some(what) = req.action.strip_prefix("share_") {
-        // Sharing a board on the network, and letting a computer in, is the person's to say.
+        // These are the Kanban's own moves. Letting a computer in is the person's alone; an agent switches sharing with
+        // the boards route (`Tasks board_share`), which names it on the board.
         if !actor.is_operator {
-            return Some(Err(format!("{}: the person shares a board, in the Kanban", req.action)));
+            let why = if what == "allow" { "only the person lets a computer in, in the Kanban" } else { "an agent does this with Tasks board_share" };
+            return Some(Err(format!("{}: {why}", req.action)));
         }
         return Some(sharing(state, what, req.board.clone().unwrap_or_default(), req.machine.clone().unwrap_or_default()).await);
     }
     let id = req.id.as_deref()?;
+    // A card of this computer by that id or ref comes first.
+    if state.work_store.work_board_get(id).ok().flatten().is_some() {
+        return None;
+    }
     let found = {
         let conn = state.work_store.conn().lock().ok()?;
         kanban_cards::find(&conn, id)?
@@ -82,8 +88,8 @@ async fn sharing(state: &AppState, what: &str, board: String, machine: String) -
     let (held, what) = (state.clone(), what.to_string());
     let done = tokio::task::spawn_blocking(move || match what.as_str() {
         "status" => board_share::status(&held),
-        "on" => board_share::turn_on(&held, &board).map(|()| json!({ "ok": true })),
-        "off" => board_share::turn_off(&held, &board).map(|()| json!({ "ok": true })),
+        "on" => board_share::turn_on(&held, &board, "").map(|()| json!({ "ok": true })),
+        "off" => board_share::turn_off(&held, &board, "").map(|()| json!({ "ok": true })),
         "allow" => board_share::allow(&held, &board, &machine).map(|()| json!({ "ok": true })),
         other => Err(format!("kanban.act: no such action share_{other}")),
     })

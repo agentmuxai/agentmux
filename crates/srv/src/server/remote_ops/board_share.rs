@@ -9,7 +9,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 
 use agentmux_common::time::now_ms;
@@ -19,7 +18,7 @@ use super::sync_ops::{self, with_ctx};
 use super::{send, AppState};
 use crate::backend::reactive::registry::local_host_label;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
-use crate::backend::storage::work_boards::{Board, MAIN_ID};
+use crate::backend::storage::work_boards::{Board, BoardEvent};
 use crate::backend::user_sync::kanban::{self, Capturing};
 use crate::backend::user_sync::kanban_cards;
 use crate::backend::user_sync::kanban_share::{self, Shared};
@@ -86,15 +85,12 @@ fn run(ctx: &mut Ctx) -> Result<bool, String> {
     let keys = ctx.keys;
     let ring_of = |collection: &str| keys.ring(collection);
     let label = local_host_label();
-    let default_board: Option<String> =
-        conn.query_row("SELECT id FROM db_boards WHERE is_default = 1 LIMIT 1", [], |r| r.get(0)).optional().map_err(|e| e.to_string())?;
-    let default_board = default_board.unwrap_or_else(|| MAIN_ID.to_string());
     let now = ctx.now_ms;
     let mut signer = Signer { machine: ctx.me.id, private: ctx.me.private, clock: ctx.clock };
-    let with = Capturing { ring_of: &ring_of, label: &label, default_board: &default_board, now_ms: now };
+    let with = Capturing { ring_of: &ring_of, label: &label, now_ms: now };
     kanban::capture(conn, &mut signer, &with).map_err(|e| format!("capture: {e:?}"))?;
     for (board, others) in &members {
-        kanban_share::give_blocks(conn, &mut signer, &ring_of(&board.collection), board, others, now).map_err(|e| format!("numbers: {e:?}"))?;
+        kanban_share::give_ranges(conn, &mut signer, &ring_of(&board.collection), board, others, now).map_err(|e| format!("numbers: {e:?}"))?;
     }
     let taken = kanban_take::take(conn, &Taking { ring_of: &ring_of, me: ctx.me.id, now_ms: now }).map_err(|e| format!("take: {e}"))?;
     Ok(taken.changed > 0)
@@ -111,24 +107,62 @@ fn announce(state: &AppState) {
     tokio::spawn(async move { sync_loop::knock_peers(&told).await });
 }
 
-/// The person switched LAN sharing on for a board. Blocking.
-pub(crate) fn turn_on(state: &AppState, board: &str) -> Result<(), String> {
+/// A line in the board's history for a switch of its sharing: who, and which way. `by` is an agent's name, or empty
+/// for the person. A failure to write it never fails the switch itself.
+fn note_switch(state: &AppState, board: &Board, on: bool, by: &str) {
+    let ev = BoardEvent {
+        at: now_ms(),
+        actor: by.to_string(),
+        actor_kind: if by.is_empty() { "operator" } else { "agent" }.to_string(),
+        kind: "sharing".to_string(),
+        body: format!("switched network sharing {}", if on { "on" } else { "off" }),
+        detail: String::new(),
+    };
+    if let Err(e) = state.work_store.work_board_event_add(&board.id, &ev) {
+        tracing::warn!(board = %board.slug, error = %e, "kanban sync: could not record the switch in the board's history");
+    }
+}
+
+/// LAN sharing switched on for a board, by the person (`by` empty) or an agent. Blocking.
+pub(crate) fn turn_on(state: &AppState, board: &str, by: &str) -> Result<(), String> {
     let board = board_of(state, board)?;
     let host = local_host_label();
-    step(state, |ctx| kanban_share::turn_on(ctx, &board.id, &host))??;
+    step(state, |ctx| kanban_share::turn_on(ctx, &board.id, &host, by))??;
+    note_switch(state, &board, true, by);
     SHARING.store(true, Ordering::Relaxed);
     announce(state);
     Ok(())
 }
 
-/// The person switched a board's sharing off. Every card stays on every machine. Blocking.
-pub(crate) fn turn_off(state: &AppState, board: &str) -> Result<(), String> {
+/// A board's sharing switched off. Every card stays on every machine. Blocking.
+pub(crate) fn turn_off(state: &AppState, board: &str, by: &str) -> Result<(), String> {
     let board = board_of(state, board)?;
-    let conn = state.work_store.conn().lock().map_err(|_| "the store is busy".to_string())?;
-    if kanban_share::any(&conn) {
-        kanban_share::stop(&conn, &board.id).map_err(|e| e.to_string())?;
+    let stopped = {
+        let conn = state.work_store.conn().lock().map_err(|_| "the store is busy".to_string())?;
+        kanban_share::any(&conn) && kanban_share::stop(&conn, &board.id, by).map_err(|e| e.to_string())?
+    };
+    if stopped {
+        note_switch(state, &board, false, by);
     }
     Ok(())
+}
+
+/// What an agent is told when a card it filed or moved is on a shared board: that it goes to other computers, and to how
+/// many. None for any other board. Blocking.
+pub(crate) fn shared_note(state: &AppState, board_id: &str) -> Option<String> {
+    if !state.work_store.conn().lock().is_ok_and(|conn| kanban_share::is_shared(&conn, board_id).unwrap_or(false)) {
+        return None;
+    }
+    let computers = step(state, |ctx| {
+        let board = kanban_share::shared(ctx.conn).ok()?.into_iter().find(|b| b.board_id == board_id)?;
+        Some(members_of(ctx, &board.collection).len())
+    });
+    Some(match computers {
+        Ok(Some(0)) => "This board is shared: the card goes to the person's other computers as they join (none has yet).".to_string(),
+        Ok(Some(1)) => "This board is shared: the card also goes to 1 other computer of the person's.".to_string(),
+        Ok(Some(n)) => format!("This board is shared: the card also goes to {n} other computers of the person's."),
+        _ => "This board is shared with the person's other computers: the card goes to them.".to_string(),
+    })
 }
 
 /// The person's yes to a computer that asked to join a board. Blocking.
@@ -165,25 +199,32 @@ pub(crate) fn edit_theirs(state: &AppState, board: &str, task: &str, fields: &[(
     Ok(())
 }
 
-/// Why `named` (an id or a ref) can't be claimed here, when it is a card of another computer.
+/// Why `named` (an id or a ref) can't be claimed here, when it is a card of another computer. A card of this computer
+/// by that name comes first.
 pub(crate) fn not_ours(state: &AppState, named: &str) -> Option<String> {
+    if state.work_store.work_board_get(named).ok().flatten().is_some() {
+        return None;
+    }
     let conn = state.work_store.conn().lock().ok()?;
     let theirs = kanban_cards::find(&conn, named)?;
     Some(format!("{}'s home is {}: only the agents there can take it.", theirs.task.card.name(), theirs.home))
 }
 
-/// The boards this machine shares or shared, and the computers waiting for the person's yes. Blocking.
+/// The boards this machine shares or shared (`on` says which, `by` who switched it last: an agent's name, empty for
+/// the person, null for a board this computer joined), and the computers waiting for the person's yes. Blocking.
 pub(crate) fn status(state: &AppState) -> Result<Value, String> {
     if !any(state) {
         return Ok(json!({ "boards": [], "waiting": [] }));
     }
     step(state, |ctx| -> Result<Value, String> {
-        let boards: Vec<Value> = kanban_share::shared(ctx.conn)
+        let boards: Vec<Value> = kanban_share::switched(ctx.conn)
             .map_err(|e| e.to_string())?
             .iter()
-            .map(|b| {
+            .map(|s| {
+                let b = &s.board;
                 let dropped = kanban_share::dropped(ctx.conn, &b.collection).unwrap_or(0);
-                json!({ "board": b.board_id, "founded_here": b.founder == ctx.me.id, "computers": members_of(ctx, &b.collection).len(), "dropped": dropped })
+                let computers = members_of(ctx, &b.collection).len();
+                json!({ "board": b.board_id, "on": s.on, "by": s.by, "founded_here": b.founder == ctx.me.id, "computers": computers, "dropped": dropped })
             })
             .collect();
         let waiting: Vec<Value> =

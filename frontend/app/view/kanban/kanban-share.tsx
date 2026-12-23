@@ -34,7 +34,15 @@ export function BoardShare(props: { s: KanbanSectionState; b: KanbanBoardInfo; s
     const { s, b, share } = props;
     const [asking, setAsking] = createSignal<KanbanSharePreview | null>(null);
     const [busy, setBusy] = createSignal(false);
-    const shared = () => share.status().boards.find((x) => x.board === b.id);
+    const row = () => share.status().boards.find((x) => x.board === b.id);
+    const shared = () => (row()?.on ? row() : undefined);
+    // Who switched it last, so a switch an agent made is seen on the board it was made on.
+    const switched = () => {
+        const r = row();
+        if (!r || r.by === null) return undefined;
+        const by = r.by || t("kanbanBoard.share.you");
+        return t(r.on ? "kanbanBoard.share.onBy" : "kanbanBoard.share.offBy", { by });
+    };
     const waiting = () => share.status().waiting.filter((w) => w.board === b.id);
     const move = async (action: "share_on" | "share_off" | "share_allow", more: { machine?: string } = {}) => {
         if (busy()) return;
@@ -71,6 +79,7 @@ export function BoardShare(props: { s: KanbanSectionState; b: KanbanBoardInfo; s
                     </>
                 )}
             </Show>
+            <Show when={switched()}>{(line) => <span class="kanban-boards__by">{line()}</span>}</Show>
             <Show when={asking()}>
                 {(p) => (
                     <div class="kanban-boards__confirm" role="group" aria-label={t("kanbanBoard.share.share")}>

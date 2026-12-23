@@ -34,11 +34,10 @@ Each board is a layer collection of kind `kanban` (id, name, slug, tier, members
 
 ### 3.2 Task numbers that stay unique across machines
 
-**Numbers are per board** (decided in §9.1). Today's `num` comes from one machine's autoincrement; on a shared board:
+**Numbers are per board** (decided in §9.1). Ranges replace the blocks of 50 with provisional refs first planned here: a number is then never provisional and never renamed. Today's `num` comes from one machine's autoincrement; on a shared board:
 - **The numbering authority** of a board is one of its members (the machine that created the board; for "Main" that is narko). It owns that board's counter.
-- **Blocks:** every member machine leases a block of 50 numbers from the board's authority when it joins and again when its block runs below 10. A task gets its number from the machine's block when it is filed, and keeps it forever. Numbers are unique within the board, increase on each machine, and are not in time order across machines (a gap or an out-of-order `#` is normal).
-- **Offline with no block left:** the task is filed with a provisional ref, `#pending-<machine>-<n>`, usable in every `Tasks` call on that machine, and receives its real number the moment the machine reaches the authority. The provisional ref keeps working as an alias.
-- **If the authority is unreachable for good,** any member may take over the counter after the person approves in the host window (the next number is above every one it has seen).
+- **Ranges:** the machine that created the board numbers from 1. Each machine that joins is given a range of its own by the authority, once: the first from 1000001, the next from 2000001, and so on. A task gets the next number of its machine's range when it is filed, and keeps it forever. Numbers are unique within the board however long the authority is away, no task is ever filed under a provisional number or renamed, and a build that knows nothing of sharing still numbers inside the range, because the board's counter is in it. The price is a longer number on the cards of a machine that joined, and numbers that say which machine filed a card rather than when.
+- **If the authority is unreachable for good,** members go on filing from their ranges; only a new machine can't join until another member takes over the authority, after the person approves in the host window.
 - **Reading a number:** `#168` means task 168 **on the default board**, exactly as today. On another board a task is `work#12` (the board's slug, `#`, the number). Every answer, card and message prints the full form for a task not on the default board.
 
 ### 3.3 Home machine and who may change what
@@ -107,7 +106,7 @@ Today a card's media are files in the filestore, served by the machine. On the s
 
 1. **Today's board becomes the default board "Main"** (slug `main`) on every machine, in the same step as `board_id` is added. **The first machine to share it becomes Main's numbering authority and keeps every number it has.** Its tasks join Main unchanged: UUIDs and numbers as they are, so every `#168` anyone ever wrote still means the same task. Boards a person made earlier on one machine (§9) stay on that machine until the person shares them.
 2. **Every other machine's tasks are imported once**, when that machine joins:
-   - **Open, held, claimed, blocked and review tasks** land on Main and get a new number from that machine's first block; the old local number is kept as `legacy_num` with the machine, and `#<old>@<machine>` (for example `#5@Area54`) resolves to the task for good. On the importing machine a bare `#5` typed by an agent that knows only the old number resolves through `legacy_num` for 90 days, with a note in the answer ("this is now #17042").
+   - **Open, held, claimed, blocked and review tasks** land on Main and get a new number from that machine's range; the old local number is kept as `legacy_num` with the machine, and `#<old>@<machine>` (for example `#5@Area54`) resolves to the task for good. On the importing machine a bare `#5` typed by an agent that knows only the old number resolves through `legacy_num` for 90 days, with a note in the answer ("this is now #17042").
    - **Done, failed and cancelled tasks** are imported as history with their old number shown as `Area54 #5` (no new number is spent on them) and the same `#5@Area54` ref.
 3. **Dependencies and links** between a machine's own tasks are rewritten to UUIDs (they already are in `db_work_deps`); a PR or task number written inside a task's text is left as written (it is the author's words).
 4. **No task is lost or duplicated:** the import is keyed by the UUID (`id` is already unique), so re-running it, or two machines importing at once, is harmless.
@@ -173,7 +172,7 @@ Covered with the rest of the migration in §8 (point 1): today's board becomes "
 | A machine is offline for minutes | Its board keeps working locally; a task homed elsewhere shows "home offline"; on return the layer catches both sides up by version vector |
 | Two members edit different fields of one card | Both edits survive (per-field merge) |
 | Two members edit the same field | The newer wins; the other value is in the card's history |
-| Two machines file tasks at once | Different UUIDs, numbers from different blocks: no collision |
+| Two machines file tasks at once | Different UUIDs, numbers from different ranges: no collision |
 | A claim is made while its home is partitioned from the claimant | The claimant can't claim (no home); a claimant already holding a claim keeps the lease the home gave it; its completion applies if the fence still matches |
 | A member is offline past the tombstone horizon (30 days) | It resyncs the board from scratch; its offline edits go to the conflict inbox |
 | A machine's clock is far off | Its records are refused at the skew limit; the audit names it |
@@ -188,7 +187,7 @@ The cloud tier is the layer's (§4.3): the board's records, sealed or readable a
 
 ## 12. Edge cases and tests
 
-- **Unit (fake machines, in memory):** number blocks (exhaust, offline provisional ref, authority takeover); home-only lifecycle (a non-home write to a lifecycle field is refused); per-field merge and the history of an overwrite; a stale attempt after a partition; tombstone versus edit; import of two machines' boards with colliding numbers (`legacy_num`, `#5@Area54`, idempotent re-import); roster resolution (ambiguous slug); `scope: "anyone"` claim through a remote op; hand-off of an unclaimed task and refusal for a claimed one.
+- **Unit (fake machines, in memory):** number ranges (many cards filed with the authority away, authority takeover); home-only lifecycle (a non-home write to a lifecycle field is refused); per-field merge and the history of an overwrite; a stale attempt after a partition; tombstone versus edit; import of two machines' boards with colliding numbers (`legacy_num`, `#5@Area54`, idempotent re-import); roster resolution (ambiguous slug); `scope: "anyone"` claim through a remote op; hand-off of an unclaimed task and refusal for a claimed one.
 - **Integration (two or three real srv instances on one computer):** the whole path over `sync.*`: file on A for B's agent, B claims, A edits the title, B completes, A sees done; kill B mid-claim and watch the reaper reopen on its home; media fetch on demand.
 - **Boards (B1, local):** per-board numbers (a bare `#n` is the default board's, `work#12` is Work's; the two numberings don't interfere); `Tasks` without `board` acts on the default board, the `list` hint line, `claim` across boards with targeted-first order; create, rename (slug unchanged), archive (read-only), delete (archived only, countdown, veto), set default; an agent that isn't on a board's agent list gets "unknown" for it; a container agent route; move (new number, marker, link back, refusal with claimed or `after`); migration of a pre-boards database to Main, idempotent.
 - **The pane:** the picker (create, manage, archived group, counts), machine chips, the home line, the offline wait, the filter (component tests).
@@ -203,7 +202,7 @@ One or two PRs each, with tests and a changeset. The layer's phases S0 to S4 are
 | B1a | `db_boards` and `board_id` on the Kanban tables; the migration (today's board becomes "Main", the default, every number kept); per-board numbering and the `slug#n` ref grammar; the `board` parameter on `Tasks` (list, enqueue, claim, update…) and the `boards`, `board_create`, `board_edit`, `board_archive`, `board_unarchive`, `board_delete`, `board_default` and `move` actions, routes and MCP, including the container route; per-board agent lists enforced | none |
 | B1b | The Kanban pane: the board picker (create, manage, archived group, per-board counts, the total "Needs you" badge), "Move to board…" on a card, copyable full refs | B1a, the UI kit's menu |
 | K1 | The Kanban adapter (read a record, merge by §3.3's table, write back); the change log filled on every Kanban write; no network | layer S0, B1a |
-| K2 | Number blocks and each board's numbering authority; provisional refs; the `home` field | K1 |
+| K2 | Number ranges and each board's numbering authority; the `home` field | K1 |
 | K3 | Roster records; `target_agent` resolution across machines; `slug@machine` | K1, layer S1 |
 | K4 | The remote lifecycle ops (`board.claim`, `heartbeat`, `complete`, `release`), the queued completion, `scope: "anyone"` | K2, K3 |
 | K5 | Media as blobs, fetched on demand | layer S1 |
