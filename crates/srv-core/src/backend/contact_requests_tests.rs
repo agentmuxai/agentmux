@@ -1,0 +1,310 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use ed25519_dalek::SigningKey;
+use jekt_core::cert;
+use jekt_core::contact::{self, Contact, ContactType, RECIPIENT};
+use jekt_core::envelope::{self, Envelope, Kind, Recipient, Sender};
+use jekt_core::{keys, Refusal};
+
+use super::{receive, Lobby};
+use crate::backend::jekt_v2::{self, Expect, Inbound, PREFIX};
+use crate::backend::storage::contact_lobby::{Filing, NewInvitation, KEEP_SECS, MAX_NEW_SENDERS_PER_HOUR, MAX_WAITING};
+use crate::backend::storage::Store;
+use crate::backend::vault::seal;
+
+const NOW: i64 = 1_790_000_000;
+const HERE: &str = "abcdefghijklmnopqrstuvwxy2";
+
+/// Someone this machine has never heard of: an instance and one agent on it.
+struct Stranger {
+    instance: SigningKey,
+    agent: SigningKey,
+}
+
+/// What a request is made with.
+#[derive(Default)]
+struct With<'a> {
+    stamp_bits: Option<u32>,
+    secret: Option<&'a str>,
+}
+
+impl Stranger {
+    fn new(seed: u8) -> Stranger {
+        Stranger { instance: SigningKey::from_bytes(&[seed; 32]), agent: SigningKey::from_bytes(&[seed.wrapping_add(100); 32]) }
+    }
+
+    fn instance_key(&self) -> String {
+        keys::b64url(&self.instance.verifying_key().to_bytes())
+    }
+
+    fn envelope(&self, id: &str, created: i64) -> Envelope {
+        let from = Sender {
+            agent: "dana".to_string(),
+            key: keys::key_id(&self.agent.verifying_key().to_bytes()),
+            instance: keys::instance_id(&self.instance.verifying_key().to_bytes()),
+        };
+        let to = Recipient { agent: RECIPIENT.to_string(), instance: Some(HERE.to_string()) };
+        let mut env = Envelope::new(id, from, to, created, Kind::Info, "");
+        env.contact = Some(Contact {
+            kind: ContactType::Request,
+            name: "Dana".to_string(),
+            intro: "We met at the meetup.".to_string(),
+            instance_key: self.instance_key(),
+            invite: None,
+            stamp: None,
+        });
+        env.crit = Some(vec!["contact".to_string()]);
+        env
+    }
+
+    /// The message as it arrives.
+    fn request(&self, id: &str, now: i64, with: With<'_>) -> String {
+        let mut env = self.envelope(id, now);
+        if let Some(bits) = with.stamp_bits {
+            let stamp = contact::make_stamp(HERE, &env.from.key, id, now, bits);
+            env.contact.as_mut().unwrap().stamp = stamp;
+        }
+        if let Some(secret) = with.secret {
+            let key = contact::invitation_key(&keys::b64url_decode(secret).unwrap()).unwrap();
+            let proof = contact::invitation_proof(&key, &env.to_value());
+            env.contact.as_mut().unwrap().invite = proof;
+        }
+        self.wire(&env)
+    }
+
+    fn wire(&self, env: &Envelope) -> String {
+        let mut wire = envelope::sign(env, &self.agent).unwrap().to_value();
+        wire["cert"] = cert::make_cert(&self.instance, &env.from.agent, &self.agent.verifying_key().to_bytes(), env.created).to_value();
+        format!("{PREFIX}{wire}")
+    }
+}
+
+fn store() -> Store {
+    let store = Store::open_in_memory().unwrap();
+    store.apply_identity_schema_for_tests().unwrap();
+    store
+}
+
+fn lobby(vault: &seal::Key, now: i64) -> Lobby<'_> {
+    Lobby { open: true, instance: HERE, stamp_bits: 0, now, window_secs: 300, vault }
+}
+
+fn take(store: &Store, message: &str, now: i64) -> Result<Filing, Refusal> {
+    receive(store, message, &lobby(&seal::test_key(), now)).unwrap()
+}
+
+fn invite(store: &Store, expires_at: i64) -> (String, String) {
+    let scope = vec!["front".to_string()];
+    store.contact_invitation_create(&seal::test_key(), &NewInvitation { label: "for Dana", scope: &scope, ceiling: "coord", expires_at }).unwrap()
+}
+
+#[test]
+fn a_request_is_filed_for_the_person() {
+    let store = store();
+    let dana = Stranger::new(1);
+    let filed = take(&store, &dana.request("req-0000001", NOW, With::default()), NOW).unwrap();
+    assert!(matches!(filed, Filing::Filed(_)));
+    let waiting = store.contact_requests(NOW).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].name, "Dana");
+    assert_eq!(waiting[0].intro, "We met at the meetup.");
+    assert_eq!(waiting[0].instance_key, dana.instance_key());
+    assert_eq!(waiting[0].invitation, None);
+}
+
+#[test]
+fn a_contact_request_is_never_a_message_to_an_agent() {
+    let dana = Stranger::new(1);
+    let message = dana.request("req-0000001", NOW, With::default());
+    let public = dana.agent.verifying_key().to_bytes();
+    // With the sender's key and without it, addressed as the transport says or not: nothing is shown.
+    for key in [Some(&public[..]), None] {
+        for target in [RECIPIENT, "front"] {
+            let expect = Expect { msgid: "req-0000001", source: "dana", target, key, now: NOW, window_secs: 300, quote_tie: None, seal_secret: None };
+            assert_eq!(jekt_v2::open(&message, &expect), Inbound::Refused(Refusal::UnknownRecipient), "{target}");
+        }
+    }
+    // Nor does a `contact` member that breaks the rules get through as something else.
+    let mut wire: serde_json::Value = serde_json::from_str(message.strip_prefix(PREFIX).unwrap()).unwrap();
+    wire["envelope"]["contact"] = serde_json::json!("hello");
+    let expect = Expect { msgid: "req-0000001", source: "dana", target: "front", key: None, now: NOW, window_secs: 300, quote_tie: None, seal_secret: None };
+    assert_eq!(jekt_v2::open(&format!("{PREFIX}{wire}"), &expect), Inbound::Refused(Refusal::UnknownRecipient));
+}
+
+#[test]
+fn a_closed_lobby_takes_nothing() {
+    let store = store();
+    let vault = seal::test_key();
+    let message = Stranger::new(1).request("req-0000001", NOW, With::default());
+    let closed = Lobby { open: false, ..lobby(&vault, NOW) };
+    assert_eq!(receive(&store, &message, &closed).unwrap(), Err(Refusal::UnknownRecipient));
+    assert!(store.contact_requests(NOW).unwrap().is_empty());
+}
+
+#[test]
+fn a_request_over_the_size_bound_or_with_other_keys_is_refused() {
+    let store = store();
+    let dana = Stranger::new(1);
+    let long = format!("{}{}", dana.request("req-0000001", NOW, With::default()), " ".repeat(contact::MAX_REQUEST_BYTES));
+    assert_eq!(take(&store, &long, NOW), Err(Refusal::Malformed));
+    let env = dana.envelope("req-0000002", NOW);
+    let mut wire: serde_json::Value = serde_json::from_str(dana.wire(&env).strip_prefix(PREFIX).unwrap()).unwrap();
+    wire.as_object_mut().unwrap().remove("cert");
+    assert_eq!(take(&store, &format!("{PREFIX}{wire}"), NOW), Err(Refusal::NotCertified));
+    assert!(store.contact_requests(NOW).unwrap().is_empty());
+}
+
+#[test]
+fn without_the_stamp_asked_for_nothing_is_filed() {
+    let store = store();
+    let vault = seal::test_key();
+    let dana = Stranger::new(1);
+    let asking = Lobby { stamp_bits: 8, ..lobby(&vault, NOW) };
+    let bare = dana.request("req-0000001", NOW, With::default());
+    assert_eq!(receive(&store, &bare, &asking).unwrap(), Err(Refusal::NotPermitted));
+    let stamped = dana.request("req-0000002", NOW, With { stamp_bits: Some(8), ..With::default() });
+    assert!(matches!(receive(&store, &stamped, &asking).unwrap(), Ok(Filing::Filed(_))));
+}
+
+#[test]
+fn an_invitation_is_used_once() {
+    let store = store();
+    let vault = seal::test_key();
+    let (id, secret) = invite(&store, NOW + 3600);
+    let asking = Lobby { stamp_bits: 8, ..lobby(&vault, NOW) };
+    let first = Stranger::new(1).request("req-0000001", NOW, With { secret: Some(&secret), ..With::default() });
+    assert!(matches!(receive(&store, &first, &asking).unwrap(), Ok(Filing::Filed(_))));
+    assert_eq!(store.contact_requests(NOW).unwrap()[0].invitation.as_deref(), Some(id.as_str()));
+    // A second holder of the secret is a stranger like any other.
+    let second = Stranger::new(2).request("req-0000002", NOW, With { secret: Some(&secret), ..With::default() });
+    assert_eq!(receive(&store, &second, &asking).unwrap(), Err(Refusal::NotPermitted));
+}
+
+#[test]
+fn an_expired_or_revoked_invitation_proves_nothing() {
+    let store = store();
+    let (_, expired) = invite(&store, NOW);
+    let (revoked_id, revoked) = invite(&store, NOW + 3600);
+    assert!(store.contact_invitation_revoke(&revoked_id, NOW).unwrap());
+    for (n, secret) in [expired, revoked].iter().enumerate() {
+        let message = Stranger::new(n as u8 + 1).request("req-0000001", NOW, With { secret: Some(secret), ..With::default() });
+        assert!(matches!(take(&store, &message, NOW), Ok(Filing::Filed(_))));
+    }
+    assert!(store.contact_requests(NOW).unwrap().iter().all(|r| r.invitation.is_none()));
+}
+
+#[test]
+fn past_five_wrong_proofs_a_sender_s_proofs_are_not_looked_at() {
+    let store = store();
+    let (_, secret) = invite(&store, NOW + 3600);
+    let wrong = keys::b64url(&[9; 16]);
+    let dana = Stranger::new(1);
+    for n in 0..5 {
+        let message = dana.request(&format!("req-000000{n}"), NOW, With { secret: Some(&wrong), ..With::default() });
+        take(&store, &message, NOW).unwrap();
+    }
+    // The five that are waiting are set aside, so that the sender's own limit is not what stops the sixth.
+    for request in store.contact_requests(NOW).unwrap() {
+        store.contact_ignore(request.id).unwrap();
+    }
+    let right = dana.request("req-0000009", NOW, With { secret: Some(&secret), ..With::default() });
+    take(&store, &right, NOW).unwrap();
+    assert_eq!(store.contact_requests(NOW).unwrap()[0].invitation, None);
+    // And the invitation is still there for someone else.
+    let other = Stranger::new(2).request("req-0000001", NOW, With { secret: Some(&secret), ..With::default() });
+    take(&store, &other, NOW).unwrap();
+    assert!(store.contact_requests(NOW).unwrap()[0].invitation.is_some());
+}
+
+#[test]
+fn the_invitation_s_secret_and_key_are_not_stored_in_the_clear() {
+    let store = store();
+    let (_, secret) = invite(&store, NOW + 3600);
+    let secret = keys::b64url_decode(&secret).unwrap();
+    let key = contact::invitation_key(&secret).unwrap();
+    let conn = store.hold_for_tests();
+    let row: Vec<u8> = conn.query_row("SELECT sealed FROM db_contact_invitation", [], |r| r.get(0)).unwrap();
+    for plain in [&secret[..], &key[..]] {
+        assert!(!row.windows(plain.len()).any(|w| w == plain));
+    }
+}
+
+#[test]
+fn a_copy_is_not_filed_again_even_after_the_person_set_it_aside() {
+    let store = store();
+    let message = Stranger::new(1).request("req-0000001", NOW, With::default());
+    let Ok(Filing::Filed(id)) = take(&store, &message, NOW) else { panic!("filed") };
+    assert_eq!(take(&store, &message, NOW), Ok(Filing::Copy));
+    assert!(store.contact_ignore(id).unwrap());
+    assert_eq!(take(&store, &message, NOW), Ok(Filing::Copy));
+    assert!(store.contact_requests(NOW).unwrap().is_empty());
+}
+
+#[test]
+fn a_blocked_sender_is_dropped_and_what_waited_goes() {
+    let store = store();
+    let dana = Stranger::new(1);
+    take(&store, &dana.request("req-0000001", NOW, With::default()), NOW).unwrap();
+    store.contact_block(&dana.instance_key(), NOW).unwrap();
+    assert!(store.contact_requests(NOW).unwrap().is_empty());
+    assert_eq!(take(&store, &dana.request("req-0000002", NOW, With::default()), NOW), Ok(Filing::Blocked));
+    assert!(store.contact_unblock(&dana.instance_key()).unwrap());
+    assert!(matches!(take(&store, &dana.request("req-0000003", NOW, With::default()), NOW), Ok(Filing::Filed(_))));
+}
+
+#[test]
+fn a_sender_has_at_most_five_waiting() {
+    let store = store();
+    let dana = Stranger::new(1);
+    for n in 0..5 {
+        assert!(matches!(take(&store, &dana.request(&format!("req-000000{n}"), NOW, With::default()), NOW), Ok(Filing::Filed(_))));
+    }
+    assert_eq!(take(&store, &dana.request("req-0000005", NOW, With::default()), NOW), Ok(Filing::Limit));
+}
+
+#[test]
+fn twenty_new_senders_an_hour_and_an_invited_one_still_gets_in() {
+    let store = store();
+    let (_, secret) = invite(&store, NOW + 7200);
+    for n in 0..MAX_NEW_SENDERS_PER_HOUR as u8 {
+        assert!(matches!(take(&store, &Stranger::new(n + 1).request("req-0000001", NOW, With::default()), NOW), Ok(Filing::Filed(_))));
+    }
+    assert_eq!(take(&store, &Stranger::new(50).request("req-0000001", NOW, With::default()), NOW), Ok(Filing::Limit));
+    let invited = Stranger::new(51).request("req-0000001", NOW, With { secret: Some(&secret), ..With::default() });
+    assert!(matches!(take(&store, &invited, NOW), Ok(Filing::Filed(_))));
+    // A sender heard from already is not new, and an hour later new ones are taken again.
+    assert!(matches!(take(&store, &Stranger::new(1).request("req-0000002", NOW, With::default()), NOW), Ok(Filing::Filed(_))));
+    let later = NOW + 3600;
+    assert!(matches!(take(&store, &Stranger::new(50).request("req-0000002", later, With::default()), later), Ok(Filing::Filed(_))));
+}
+
+#[test]
+fn a_full_lobby_drops_the_oldest_that_proved_no_invitation() {
+    let store = store();
+    let (invitation, secret) = invite(&store, NOW + KEEP_SECS);
+    let first = Stranger::new(200).request("req-0000001", NOW, With { secret: Some(&secret), ..With::default() });
+    take(&store, &first, NOW).unwrap();
+    // Forty senders, twenty an hour, five each: with the invited one, one more than the lobby holds.
+    for seed in 1..=40u8 {
+        let now = NOW + 1 + i64::from((seed - 1) / 20) * 3600;
+        let who = Stranger::new(seed);
+        for n in 0..5 {
+            assert!(matches!(take(&store, &who.request(&format!("req-000000{n}"), now, With::default()), now), Ok(Filing::Filed(_))));
+        }
+    }
+    let now = NOW + 1 + 3600;
+    let waiting = store.contact_requests(now).unwrap();
+    assert_eq!(waiting.len() as i64, MAX_WAITING);
+    assert_eq!(waiting[0].invitation.as_deref(), Some(invitation.as_str()), "the invited one is kept, and first");
+    let oldest = Stranger::new(1).instance_key();
+    assert_eq!(waiting.iter().filter(|r| r.instance_key == oldest).count(), 4);
+}
+
+#[test]
+fn a_request_waits_fourteen_days() {
+    let store = store();
+    take(&store, &Stranger::new(1).request("req-0000001", NOW, With::default()), NOW).unwrap();
+    assert_eq!(store.contact_requests(NOW + KEEP_SECS - 1).unwrap().len(), 1);
+    assert!(store.contact_requests(NOW + KEEP_SECS).unwrap().is_empty());
+}

@@ -3468,7 +3468,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 [[package]]
 name = "jekt-core"
 version = "0.0.0"
-source = "git+https://github.com/agentmuxai/jekt?rev=38caa265eb7bf97d316d4e9fadc9aa141ef089d1#38caa265eb7bf97d316d4e9fadc9aa141ef089d1"
+source = "git+https://github.com/agentmuxai/jekt?rev=dfadf8bc940fb32ff0b30ba1e703bba475fddacf#dfadf8bc940fb32ff0b30ba1e703bba475fddacf"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",

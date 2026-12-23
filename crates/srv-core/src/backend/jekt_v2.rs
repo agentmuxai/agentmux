@@ -454,6 +454,11 @@ pub fn open_with(message: &str, expect: &Expect<'_>, registry: &dyn super::jekt_
         Ok(wire) => wire,
         Err(refusal) => return Inbound::Refused(refusal),
     };
+    // A contact request is for the person, never for an agent: its only way in is `backend::contact_requests`. This is
+    // decided before anything else, so that no key, address or form of it gets a word of it delivered.
+    if wire.get("envelope").is_some_and(|e| e.get("contact").is_some()) {
+        return Inbound::Refused(Refusal::UnknownRecipient);
+    }
     if let Some(name) = wire.get("envelope").and_then(|e| e.get("service")).and_then(|s| s.as_str()) {
         return open_service(&wire, name, expect, registry);
     }

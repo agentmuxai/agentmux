@@ -357,6 +357,7 @@ pub mod jekt_quotes;
 pub mod jekt_service_send;
 pub mod jekt_services;
 pub mod jekt_v2;
+pub mod contact_requests;
 pub mod lan_seal;
 /// Quota mode, a fleet setting (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md section 5).
 pub mod quota_mode;

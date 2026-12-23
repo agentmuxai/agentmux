@@ -1,0 +1,57 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Receiving a contact request (Jekt 2.3): a signed introduction from someone the person has not accepted. It is filed in
+//! the Secure Lobby (`storage::contact_lobby`) and is never a message to an agent. This is its only way in; every path
+//! that delivers a message refuses one (`backend::jekt_v2::open_with`).
+//!
+//! No transport calls this yet: the lobby is closed until the person opens it.
+
+use jekt_core::contact::{self, MAX_REQUEST_BYTES};
+use jekt_core::envelope::{self, VerifyOptions};
+use jekt_core::Refusal;
+
+use crate::backend::jekt_v2::PREFIX;
+use crate::backend::storage::contact_lobby::{Filing, Received};
+use crate::backend::storage::{Store, StoreError};
+use crate::backend::vault::seal;
+
+/// The lobby as it stands when a request arrives.
+pub struct Lobby<'a> {
+    /// Whether the person takes requests at all. Off unless they turned it on.
+    pub open: bool,
+    /// This machine's instance id.
+    pub instance: &'a str,
+    /// The stamp asked of a request that proves no invitation; 0 for none.
+    pub stamp_bits: u32,
+    pub now: i64,
+    /// How old a request may be: the transport's signature window.
+    pub window_secs: i64,
+    pub vault: &'a seal::Key,
+}
+
+/// Take a message addressed to `_contact`. `Ok(Ok(_))` is answered `accepted` whatever became of it; `Ok(Err(_))` is the
+/// refusal the sender is told.
+pub fn receive(store: &Store, message: &str, lobby: &Lobby<'_>) -> Result<Result<Filing, Refusal>, StoreError> {
+    if !lobby.open {
+        return Ok(Err(Refusal::UnknownRecipient));
+    }
+    let Some(rest) = message.strip_prefix(PREFIX).filter(|_| message.len() <= MAX_REQUEST_BYTES) else {
+        return Ok(Err(Refusal::Malformed));
+    };
+    let mut options = VerifyOptions::new(lobby.now);
+    options.window_secs = lobby.window_secs;
+    let verified = envelope::parse_wire(rest.as_bytes()).and_then(|wire| contact::verify(&wire, &options).map(|env| (wire, env)));
+    let (wire, env) = match verified {
+        Ok(verified) => verified,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let Some(signed) = wire.get("envelope") else {
+        return Ok(Err(Refusal::Malformed));
+    };
+    store.contact_file(&Received { vault: lobby.vault, envelope: &env, signed, instance: lobby.instance, stamp_bits: lobby.stamp_bits, now: lobby.now })
+}
+
+#[cfg(test)]
+#[path = "contact_requests_tests.rs"]
+mod tests;
