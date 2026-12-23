@@ -3,8 +3,8 @@
 //
 // The Factory pane (docs/specs/SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §4): one factory's flow as a graph, its stages with
 // the checkpoints between them, and a detail panel for the selected checkpoint. It shows factories only (factory-list.ts) and
-// no Kanban tasks. A factory can be
-// made here from a template and run, and its change history shows beside the graph
+// no Kanban tasks; it links to the factory's board (factory-board-link.tsx). A factory
+// can be made here from a template and run, and its change history shows beside the graph
 // (SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §3.2, §3.4).
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type Accessor } from "solid-js";
@@ -44,6 +44,7 @@ import {
     type FactoryNode,
     type FactoryPlanGate,
 } from "./factory-graph";
+import { FactoryBoardLink } from "./factory-board-link";
 import { FactoryLedgerList, FactoryNewPanel, type FactoryLedgerData } from "./factory-templates";
 import { useFactories, type Factories } from "./factory-list";
 import { FactoryRunSlot, useFactoryRun } from "./factory-run";
@@ -124,7 +125,7 @@ function FactoryGateButton(props: { gate: FactoryGate; selected: boolean; onPick
     );
 }
 
-/** The board picker, the "New factory" entry, and the graph zoom controls (hidden in a narrow pane, where the graph reflows instead) (§4.4). */
+/** The factory picker, the "New factory" entry, the shown factory's board, and the graph zoom controls (hidden in a narrow pane, where the graph reflows instead) (§4.4). */
 function FactoryToolbar(props: {
     boards: KanbanBoardInfo[];
     slug: string | null;
@@ -135,7 +136,9 @@ function FactoryToolbar(props: {
     onNewFactory: () => void;
     /** Present when the factory shown can be run. */
     onRun?: () => void;
+    onBoardRefused: (why: string) => void;
 }) {
+    const shown = () => infoOf(props.boards, props.slug ?? "");
     return (
         <div class="factory-toolbar">
             <span class="factory-toolbar__label" aria-hidden="true">
@@ -156,6 +159,7 @@ function FactoryToolbar(props: {
                     {t("factory.run.button")}
                 </Button>
             </Show>
+            <Show when={shown()}>{(board) => <FactoryBoardLink board={board()} onRefused={props.onBoardRefused} />}</Show>
             <Show when={!props.narrow}>
                 <span class="factory-zoom">
                     <IconButton icon="minus" label={t("factory.zoomOut")} onClick={() => props.onZoom(Math.max(0.5, props.zoom - 0.25))} />
@@ -524,13 +528,22 @@ function useFactorySelection(
     return { model, chain, needsNode, selectedNode, selectedGate };
 }
 
-/** The one-line note a creation or an undo leaves behind, dismissible. */
-function FactoryCreatedNote(props: { note: string | null; onDismiss: () => void }) {
+/** A line the pane says after something happened; `made` names the factory just created, whose board it links. */
+interface FactoryNote {
+    text: string;
+    made?: string;
+}
+
+/** That line, dismissible. */
+function FactoryCreatedNote(props: { note: FactoryNote | null; boards: KanbanBoardInfo[]; onBoardRefused: (why: string) => void; onDismiss: () => void }) {
     return (
         <Show when={props.note}>
             {(note) => (
                 <div class="factory-created-note" role="status">
-                    <p>{note()}</p>
+                    <div class="factory-created-note__body">
+                        <p>{note().text}</p>
+                        <Show when={infoOf(props.boards, note().made ?? "")}>{(board) => <FactoryBoardLink board={board()} onRefused={props.onBoardRefused} />}</Show>
+                    </div>
                     <CloseButton label={t("factory.dismissCreatedNote")} onClick={() => props.onDismiss()} />
                 </div>
             )}
@@ -545,7 +558,7 @@ function useFactoryActions(deps: {
     setSelected: (selected: Selection | null) => void;
     setShowNew: (show: boolean) => void;
     setShowSetup: (show: boolean) => void;
-    setCreatedNote: (note: string | null) => void;
+    setCreatedNote: (note: FactoryNote | null) => void;
     setLedger: (ledger: FactoryLedgerData | null) => void;
     setLedgerTick: (pick: (n: number) => number) => void;
 }) {
@@ -558,7 +571,7 @@ function useFactoryActions(deps: {
         deps.setShowSetup(false);
         setUndoError(null);
         deps.setLedger(null);
-        deps.setCreatedNote(summary);
+        deps.setCreatedNote({ text: summary, made: boardSlug });
         deps.setSelected(null);
         deps.factories.made(boardSlug);
         void deps.ctx.setMeta({ "factory:board": boardSlug });
@@ -586,7 +599,7 @@ function useFactoryActions(deps: {
         return Promise.resolve()
             .then(() => RpcApi.FactoryUndoCommand(TabRpcClient, { board, change_set: changeId }))
             .then(async (res) => {
-                deps.setCreatedNote(res.summary);
+                deps.setCreatedNote({ text: res.summary });
                 // An undo may also have renamed or regrouped stages, which the factory list carries.
                 await deps.factories.refresh();
                 if (!res.archived) deps.setLedgerTick((n) => n + 1);
@@ -615,7 +628,13 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const [showSetup, setShowSetup] = createSignal(false);
     const [ledger, setLedger] = createSignal<FactoryLedgerData | null>(null);
     const [ledgerTick, setLedgerTick] = createSignal(0);
-    const [createdNote, setCreatedNote] = createSignal<string | null>(null);
+    const [createdNote, setCreatedNote] = createSignal<FactoryNote | null>(null);
+    const say = (text: string) => void setCreatedNote({ text });
+    // A board that would not open is gone or archived: say so, and read the factories again so the pane leaves it.
+    const boardRefused = (why: string) => {
+        say(why);
+        void factories.refresh();
+    };
     const [containerEl, setContainerEl] = createSignal<HTMLDivElement>();
 
     useFactoryChanges(setChanged);
@@ -658,14 +677,15 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                     onZoom={setZoomLevel}
                     onNewFactory={() => setShowNew(true)}
                     onRun={run.onRun()}
+                    onBoardRefused={boardRefused}
                 />
             </Show>
-            <FactoryRunSlot run={run} slug={slug()} boards={boards()} onSent={setCreatedNote} />
+            <FactoryRunSlot run={run} slug={slug()} boards={boards()} onSent={say} />
             <Show when={showNew()}>
                 <FactoryNewPanel onCreated={onFactoryCreated} onClose={() => setShowNew(false)} />
             </Show>
             <FactoryOfferReach ledger={ledger()} creating={showNew()} forced={showSetup() || none()} onMade={onFactoryCreated} />
-            <FactoryCreatedNote note={createdNote()} onDismiss={() => setCreatedNote(null)} />
+            <FactoryCreatedNote note={createdNote()} boards={boards()} onBoardRefused={boardRefused} onDismiss={() => setCreatedNote(null)} />
             <Show when={slug()}>
                 <div class="factory-main">
                     <FactoryGraph

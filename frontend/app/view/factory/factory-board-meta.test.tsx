@@ -12,7 +12,7 @@ import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const world = vi.hoisted(() => ({
-    boards: [] as { slug: string; name: string; archived?: boolean; default?: boolean }[],
+    boards: [] as { id?: string; slug: string; name: string; archived?: boolean; default?: boolean }[],
     /** The boards with a factory record. */
     factories: new Set<string>(),
     /** Boards whose ledger read fails. */
@@ -22,6 +22,14 @@ const world = vi.hoisted(() => ({
     asked: new Map<string, number>(),
     lists: 0,
     queueMoved: new Set<() => void>(),
+    /** What the board link asked for: the boards it opened, and its own reads. */
+    opened: [] as string[],
+    lookups: [] as { board?: string; since?: number }[],
+    lookupFails: false,
+}));
+
+vi.mock("@/app/deeplinks/open-view", () => ({
+    openKanbanBoard: async (board: string) => void world.opened.push(board),
 }));
 
 vi.mock("@/app/store/mps", () => ({
@@ -33,9 +41,15 @@ vi.mock("@/app/store/mps", () => ({
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
-        KanbanListCommand: () => {
+        KanbanListCommand: (_client: unknown, req: { board?: string; since?: number }) => {
+            const answer = { default_board: "main", boards: world.boards.map((b) => ({ ...b, id: b.id ?? `id-${b.slug}` })) };
+            // The board link's read names "all"; the factory list's names nothing.
+            if (req.board) {
+                world.lookups.push(req);
+                return world.lookupFails ? Promise.reject(new Error("offline")) : Promise.resolve(answer);
+            }
             world.lists++;
-            return Promise.resolve({ default_board: "main", boards: world.boards.map((b) => ({ ...b })) });
+            return Promise.resolve(answer);
         },
         FactoryExportCommand: (_client: unknown, req: { board: string }) =>
             req.board === "beta"
@@ -64,6 +78,11 @@ vi.mock("@/app/store/rpc-api", () => ({
             world.boards = world.boards.map((b) => (b.slug === req.board ? { ...b, archived: true } : b));
             return Promise.resolve({ ok: true, change_set: "c1", restored: [], summary: `${req.board} undone`, archived: true });
         },
+        FactoryCreateCommand: () => {
+            world.boards.push({ slug: "made", name: "Software factory" });
+            world.factories.add("made");
+            return Promise.resolve({ board: { id: "id-made", slug: "made", name: "Software factory" }, summary: "Made a board" });
+        },
         FactoryTemplatesCommand: () =>
             Promise.resolve({
                 templates: [{ id: "software", type: "Software", name: "Software factory", purpose: "Ship.", version: 1, source: "builtin", preview: false, stages: [], gate_count: 1, staffing: [] }],
@@ -75,6 +94,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 
 import { create } from "./factory-instance";
+import { MAKE_GUARD_MS } from "./factory-templates";
 
 afterEach(() => cleanup());
 
@@ -90,6 +110,9 @@ beforeEach(() => {
     world.asked = new Map();
     world.lists = 0;
     world.queueMoved = new Set();
+    world.opened = [];
+    world.lookups = [];
+    world.lookupFails = false;
 });
 
 if (typeof globalThis.ResizeObserver === "undefined") {
@@ -292,6 +315,104 @@ describe("when the boards are read", () => {
             pane.setShown("active");
             await vi.waitFor(() => expect(pane.select()?.value).toBe("fresh"));
             expect(world.lists).toBe(2);
+        } finally {
+            pane.dispose();
+        }
+    });
+});
+
+describe("the factory's Kanban board", () => {
+    const link = (pane: ReturnType<typeof mount>) => pane.q(".factory-toolbar .factory-board-link") as HTMLButtonElement | null;
+
+    it("is linked by name, and the link opens that board", async () => {
+        const pane = mount("beta");
+        try {
+            await vi.waitFor(() => expect(link(pane)?.textContent).toBe("Open Kanban board “Beta”"));
+            fireEvent.click(link(pane)!);
+            await vi.waitFor(() => expect(world.opened).toEqual(["beta"]));
+            // Every board and no tasks: only what changed since the click.
+            expect(world.lookups).toEqual([{ board: "all", since: expect.any(Number) }]);
+            expect(pane.q(".factory-created-note")).toBeNull();
+        } finally {
+            pane.dispose();
+        }
+    });
+
+    it("is in a narrow pane too, where the zoom controls are not", async () => {
+        const widths: ((entries: { contentRect: { width: number; height: number } }[]) => void)[] = [];
+        const real = globalThis.ResizeObserver;
+        globalThis.ResizeObserver = class {
+            constructor(run: (entries: { contentRect: { width: number; height: number } }[]) => void) {
+                widths.push(run);
+            }
+            observe(): void {}
+            unobserve(): void {}
+            disconnect(): void {}
+        } as unknown as typeof ResizeObserver;
+        const pane = mount("alpha");
+        try {
+            await vi.waitFor(() => expect(link(pane)).toBeTruthy());
+            for (const run of widths) run([{ contentRect: { width: 320, height: 600 } }]);
+            expect(pane.q(".factory--narrow")).toBeTruthy();
+            expect(pane.q(".factory-zoom")).toBeNull();
+            expect(link(pane)).toBeTruthy();
+        } finally {
+            pane.dispose();
+            globalThis.ResizeObserver = real;
+        }
+    });
+
+    it("says an archived or deleted board is, opens nothing, and leaves that factory", async () => {
+        const cases = [
+            { change: () => (world.boards = world.boards.map((b) => (b.slug === "alpha" ? { ...b, archived: true } : b))), says: "The board “Alpha” is archived, so it was not opened." },
+            { change: () => (world.boards = world.boards.filter((b) => b.slug !== "alpha")), says: "The board “Alpha” no longer exists." },
+        ];
+        const all = world.boards;
+        for (const { change, says } of cases) {
+            world.boards = all;
+            const pane = mount("alpha");
+            try {
+                await vi.waitFor(() => expect(link(pane)?.textContent).toContain("Alpha"));
+                change();
+                fireEvent.click(link(pane)!);
+                await vi.waitFor(() => expect(pane.q(".factory-created-note")?.textContent).toContain(says));
+                await vi.waitFor(() => expect(pane.select()?.value).toBe("beta"));
+                expect(world.opened).toEqual([]);
+            } finally {
+                pane.dispose();
+                cleanup();
+            }
+        }
+    });
+
+    it("says so when the boards cannot be read, and opens nothing", async () => {
+        const pane = mount("alpha");
+        try {
+            await vi.waitFor(() => expect(link(pane)).toBeTruthy());
+            world.lookupFails = true;
+            fireEvent.click(link(pane)!);
+            await vi.waitFor(() => expect(pane.q(".factory-created-note")?.textContent).toContain("Could not open the board “Alpha”. Try again."));
+            expect(world.opened).toEqual([]);
+        } finally {
+            pane.dispose();
+        }
+    });
+
+    it("is linked from the note that says a factory was made", async () => {
+        world.factories = new Set();
+        const pane = mount();
+        try {
+            await vi.waitFor(() => expect(pane.q(".factory-template-option")).toBeTruthy());
+            fireEvent.click(pane.q(".factory-template-option")!);
+            expect(pane.view.container.textContent).toContain("Create also makes a Kanban board for this factory");
+            const now = Date.now();
+            const clock = vi.spyOn(Date, "now").mockReturnValue(now + MAKE_GUARD_MS);
+            fireEvent.click([...pane.view.container.querySelectorAll("button")].find((b) => b.textContent === "Create this factory")!);
+            clock.mockRestore();
+            const inNote = () => pane.q(".factory-created-note .factory-board-link") as HTMLButtonElement | null;
+            await vi.waitFor(() => expect(inNote()?.textContent).toBe("Open Kanban board “Software factory”"));
+            fireEvent.click(inNote()!);
+            await vi.waitFor(() => expect(world.opened).toEqual(["made"]));
         } finally {
             pane.dispose();
         }

@@ -70,7 +70,7 @@ function lookMarkup(): string {
   <div class="factory-offer__types"><section class="factory-look">
     <h4 class="factory-look__name">Research-and-Documentation-Workflow</h4>
     <ol class="factory-flow__line">${steps}</ol>
-    <p class="factory-look__makes">This adds a new board with 8 stages. It starts no agent and charges nothing.</p>
+    <p class="factory-look__makes">Create also makes a Kanban board for this factory, with 8 stages. It starts no agent and charges nothing.</p>
     <div class="factory-look__ask">
       <p class="factory-look__question">Create the “Software” factory?</p>
       <input value="Software" style="min-width:0;max-width:100%">
