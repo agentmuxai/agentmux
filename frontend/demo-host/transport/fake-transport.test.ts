@@ -3,11 +3,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { DEMO_ALLOWED_VIEWS } from "../demo-views";
+import { agentEntries } from "@/app/modals/palette-agent-entries";
 import { TranscriptCursor, type TranscriptFileEvent } from "@/app/view/agent/transcript-cursor";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { answerRpc, answerService, answerTerminalInput, createStore, REPLY_DELAY_MS } from "./answer";
 import { commandOp } from "./classify";
 import { installDemoTransport } from "./fake-transport";
+import { seedRuntime } from "./seed";
 import { runCommand } from "./shell";
 
 const realFetch = globalThis.fetch;
@@ -34,6 +36,14 @@ describe("command names", () => {
 });
 
 describe("the seeded answers", () => {
+    it("leaves each agent's palette row to draw its provider's logo, never a blank icon", () => {
+        const rows = seedRuntime() as unknown as Parameters<typeof agentEntries>[0];
+        for (const entry of agentEntries(rows, new Map(), () => {})) {
+            expect(entry.icon, entry.label).toBeUndefined();
+            expect(entry.provider, entry.label).toBeTruthy();
+        }
+    });
+
     it("returns the client in seed mode and nothing in empty mode", () => {
         const seed = createStore("seed");
         const empty = createStore("empty");
