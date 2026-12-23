@@ -74,6 +74,12 @@ vi.mock("@/app/store/mps", async () => {
     return { ...mock, onMuxEvent };
 });
 
+const reconnectHandlers = vi.hoisted(() => [] as Array<() => void>);
+vi.mock("@/app/store/ws", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("@/app/store/ws")>()),
+    addWSReconnectHandler: (h: () => void) => reconnectHandlers.push(h),
+}));
+
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         ListAgentDefinitionsCommand: (...args: unknown[]) => listAgentDefinitionsMock(...args),
@@ -1112,7 +1118,7 @@ describe("NativeMemoryManager — create actions", () => {
         await waitFor(() =>
             expect(nativeMemoryWriteMock).toHaveBeenCalledWith(
                 undefined,
-                { agent_id: "a1", filename: "ideas.md", content: "", provenance: { source: "human" } }
+                { agent_id: "a1", filename: "ideas.md", content: "", provenance: { source: "human" }, create_only: true }
             )
         );
         expect((await screen.findByTestId("history-panel")).textContent).toBe("a1:ideas.md");
@@ -1152,6 +1158,30 @@ describe("NativeMemoryManager — create actions", () => {
         fireEvent.click(screen.getByRole("button", { name: "Create" }));
         expect(await screen.findByText("taken.md already exists.")).toBeInTheDocument();
         expect(nativeMemoryWriteMock).not.toHaveBeenCalled();
+    });
+
+    test("a name that differs only in capitals is taken too, so it can't replace the file", async () => {
+        folderWith([meta("MEMORY.md", { is_index: true })]);
+        await openManoz();
+
+        fireEvent.click(await screen.findByRole("button", { name: "New file" }));
+        fireEvent.input(screen.getByLabelText("File name"), { target: { value: "memory" } });
+        fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+        expect(await screen.findByText("memory.md already exists.")).toBeInTheDocument();
+        expect(nativeMemoryWriteMock).not.toHaveBeenCalled();
+    });
+
+    test("the files are read again after the websocket reconnects", async () => {
+        folderWith([meta("notes.md")]);
+        await openManoz();
+        await waitFor(() => expect(fileTileNames()).toContain("notes.md"));
+
+        // Written while the socket was down: no change event arrives for it.
+        nativeMemoryListMock.mockResolvedValue({ files: [meta("notes.md"), meta("MEMORY.md", { is_index: true })] });
+        for (const reconnected of reconnectHandlers) reconnected();
+
+        await waitFor(() => expect(fileTileNames()).toContain("MEMORY.md"));
     });
 
     test("a failed write says why and keeps the name box open", async () => {
