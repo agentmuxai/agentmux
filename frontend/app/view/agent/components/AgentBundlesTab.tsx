@@ -35,9 +35,12 @@ export const AgentBundlesTab = (props: AgentBundlesTabProps): JSX.Element => {
     const [error, setError] = createSignal<string | null>(null);
 
     void RpcApi.GetAgentBundlesCommand(TabRpcClient, { agent_id: props.agentId })
-        .then((r) => setPicks(r.bundle_ids))
-        .catch((e) => setError(String(e)))
-        .finally(() => setLoaded(true));
+        // Loaded only by a read that worked: the save replaces the whole list, so an empty one must not be editable.
+        .then((r) => {
+            setPicks(r.bundle_ids);
+            setLoaded(true);
+        })
+        .catch((e) => setError(String(e)));
 
     // Blank is the vanilla-CLI sentinel and system entries are Global Memory,
     // not something to pick (#2782).
