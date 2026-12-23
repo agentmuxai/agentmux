@@ -35,7 +35,13 @@ export function focusedLayoutModel(): ReturnType<typeof getLayoutModelForStaticT
     return pinnedLayoutModelInFocus() ?? getLayoutModelForStaticTab();
 }
 
-/** The block id of the pane the person is working in. */
+/** The pinned pane's showing tab, when the person is working in the pinned pane. */
+export function pinnedBlockInFocus(): string | undefined {
+    const pane = workedPinnedPane();
+    return pane ? (pane.shownBlockId ?? pane.blockId) : undefined;
+}
+
+/** The block id of the pane the person is working in; for a pinned pane with several tabs, the tab that shows. */
 export function focusedPaneBlockId(): string | undefined {
-    return workedPinnedPane()?.blockId ?? getLayoutModelForStaticTab().focusedNode?.()?.data?.blockId;
+    return pinnedBlockInFocus() ?? getLayoutModelForStaticTab().focusedNode?.()?.data?.blockId;
 }

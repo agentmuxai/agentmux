@@ -216,8 +216,8 @@ async fn disconnect_timeout_drops_all_pending() {
     let (pipe, _events_rx) = make_pipe();
     // First, connect + disconnect to arm the timer.
     let (writer, _reader) = make_duplex();
-    pipe.set_writer(writer).await;
-    pipe.clear_writer().await;
+    let session = pipe.set_writer(writer).await;
+    pipe.clear_writer(Some(session)).await;
     assert!(!pipe.is_connected().await);
 
     // Buffer some Command frames (events bypass HostPipe — round 4).
@@ -296,14 +296,14 @@ async fn send_event_via_connected_writer_completes_writeflushed() {
     // compat — verify each line parses directly as Event.
     let (pipe, _) = make_pipe();
     let (writer, reader) = make_duplex();
-    pipe.set_writer(writer).await;
+    let session = pipe.set_writer(writer).await;
 
     pipe.send_event(&ping_event(1)).await.unwrap();
     pipe.send_event(&ping_event(2)).await.unwrap();
     pipe.send_event(&ping_event(3)).await.unwrap();
 
     // Drop the writer (clear) to close the read side cleanly.
-    pipe.clear_writer().await;
+    pipe.clear_writer(Some(session)).await;
 
     let events = collect_events_until_eof(reader).await;
     assert_eq!(events.len(), 3);
@@ -338,14 +338,14 @@ async fn collect_events_until_eof(reader: tokio::io::DuplexStream) -> Vec<Event>
 #[tokio::test]
 async fn clear_writer_idempotent() {
     let (pipe, _) = make_pipe();
-    pipe.clear_writer().await; // no writer set; should be a no-op
+    pipe.clear_writer(None).await; // no writer set; should be a no-op
     assert!(!pipe.is_connected().await);
     assert_eq!(pipe.pending_len().await, 0);
 
     let (writer, _reader) = make_duplex();
-    pipe.set_writer(writer).await;
-    pipe.clear_writer().await;
-    pipe.clear_writer().await;
+    let session = pipe.set_writer(writer).await;
+    pipe.clear_writer(Some(session)).await;
+    pipe.clear_writer(Some(session)).await;
     assert!(!pipe.is_connected().await);
 }
 
@@ -359,8 +359,8 @@ async fn frames_buffered_during_disconnect_arrive_after_reconnect() {
     let (pipe, _) = make_pipe();
     // Connect, disconnect.
     let (w1, _r1) = make_duplex();
-    pipe.set_writer(w1).await;
-    pipe.clear_writer().await;
+    let session = pipe.set_writer(w1).await;
+    pipe.clear_writer(Some(session)).await;
 
     // Buffer two Commands.
     pipe.send_command(&Command::SpawnPoolWindow { saga_id: 10 })
@@ -486,4 +486,22 @@ async fn try_send_no_buffer_write_failure_purges_the_rebuffered_probe() {
         0,
         "the rebuffered probe frame must be purged — stale probes never reach a future host"
     );
+}
+
+// ---- the old connection's end comes after the new host registered -----------
+
+#[tokio::test]
+async fn the_old_connections_end_leaves_the_new_hosts_writer() {
+    let (pipe, _) = make_pipe();
+    let (old_writer, _old_reader) = make_duplex();
+    let (new_writer, _new_reader) = make_duplex();
+    let old = pipe.set_writer(old_writer).await;
+    let new = pipe.set_writer(new_writer).await;
+
+    pipe.clear_writer(Some(old)).await;
+    assert!(pipe.is_connected().await, "the new host is still there");
+    pipe.clear_writer(None).await;
+    assert!(pipe.is_connected().await, "a connection that was never the host's");
+    pipe.clear_writer(Some(new)).await;
+    assert!(!pipe.is_connected().await);
 }
