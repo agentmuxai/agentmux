@@ -10,7 +10,7 @@ use serde_json::json;
 use super::super::{lookup, RemoteCaller, Verification};
 use super::*;
 use crate::backend::user_sync::hlc::{Clock, Version};
-use crate::backend::user_sync::members::{Change, Policy, Subject};
+use crate::backend::user_sync::members::{Change, Policy, Subject, RULES};
 use crate::backend::user_sync::record::{Header, Record};
 use crate::backend::user_sync::keys::{self, SqlKeys, StoreKeys};
 use crate::backend::user_sync::lock::{self, Lock, LEASE_MS};
@@ -129,8 +129,17 @@ async fn a_caller_that_is_not_a_member_is_refused_alike_for_a_collection_that_ex
     let ask = |c: &str| json!({ "collection": c, "vector": {}, "limit": 10 });
     assert_eq!(code(pull(&state, &caller("stranger"), ask(C)).await), "not_member");
     assert_eq!(code(pull(&state, &caller("stranger"), ask("board.none")).await), "not_member");
-    let held = hello(&state, &caller("stranger"), json!({ "collections": [C] })).await.unwrap();
+    let held = hello(&state, &caller("stranger"), json!({ "collections": [C], "rules": RULES })).await.unwrap();
     assert_eq!(held["held"], json!([]));
+}
+
+#[tokio::test]
+async fn a_caller_that_settles_the_member_list_by_other_rules_is_told_nothing() {
+    let state = with_identity();
+    let p = peer();
+    collection_with_peer(&state, "kanban", &p);
+    let ask = json!({ "collections": [C] });
+    assert_eq!(code(hello(&state, &caller(&p.subject.id), ask).await), "other_rules");
 }
 
 #[tokio::test]
@@ -140,7 +149,7 @@ async fn a_member_reads_what_this_install_holds_and_writes_its_own_records() {
     collection_with_peer(&state, "kanban", &p);
     write_here(&state, "card.1", "one");
     let who = caller(&p.subject.id);
-    let held = hello(&state, &who, json!({ "collections": [C] })).await.unwrap();
+    let held = hello(&state, &who, json!({ "collections": [C], "rules": RULES })).await.unwrap();
     assert_eq!(held["held"][0]["collection"], C);
     assert_eq!(held["held"][0]["n"], 2);
     let pulled = pull(&state, &who, json!({ "collection": C, "vector": {}, "limit": 10 })).await.unwrap();
@@ -318,7 +327,7 @@ async fn a_collection_is_answered_from_the_store_that_holds_it() {
     let p = peer();
     collection_in(&state.identity_store, &state, "vault", &p);
     let who = caller(&p.subject.id);
-    let held = hello(&state, &who, json!({ "collections": [C] })).await.unwrap();
+    let held = hello(&state, &who, json!({ "collections": [C], "rules": RULES })).await.unwrap();
     assert_eq!(held["held"][0]["collection"], C, "hello looks in the identity store too");
     let rec = from_peer(&p, "e-0123456789abcdef0123456789abcdef", 1, "x");
     let pushed = push(&state, &who, json!({ "collection": C, "records": [rec] })).await.unwrap();
@@ -333,7 +342,7 @@ async fn a_machine_that_holds_no_collection_in_the_identity_store_is_not_asked_f
     let state = with_two_stores();
     let p = peer();
     collection_with_peer(&state, "kanban", &p);
-    let held = hello(&state, &caller(&p.subject.id), json!({ "collections": [C] })).await.unwrap();
+    let held = hello(&state, &caller(&p.subject.id), json!({ "collections": [C], "rules": RULES })).await.unwrap();
     assert_eq!(held["held"].as_array().unwrap().len(), 1, "one answer, from the shared store");
     assert!(!has_sync_tables(&state.identity_store), "asking created no table in the identity store");
 }
@@ -378,13 +387,13 @@ async fn while_vault_sync_is_off_nothing_of_a_vault_is_answered_and_the_kanban_s
     assert_eq!(code(members(&state, &who, json!({ "collection": C, "have_n": 0, "offered": [] })).await), "not_member");
     assert_eq!(code(join(&state, &who, json!({ "collection": C, "subject": p.subject })).await), "not_member");
     assert_eq!(code(super::keys(&state, &who, json!({ "collection": C, "have": [] })).await), "not_member");
-    let held = hello(&state, &who, json!({ "collections": [C] })).await.unwrap();
+    let held = hello(&state, &who, json!({ "collections": [C], "rules": RULES })).await.unwrap();
     assert_eq!(held["held"], json!([]), "a Vault's collection is not named");
     // The same peer and collection id, but a Kanban: answered as before.
     let state = with_identity();
     collection_with_peer(&state, "kanban", &p);
     set_vault_sync(&state, false);
-    let held = hello(&state, &caller(&p.subject.id), json!({ "collections": [C] })).await.unwrap();
+    let held = hello(&state, &caller(&p.subject.id), json!({ "collections": [C], "rules": RULES })).await.unwrap();
     assert_eq!(held["held"].as_array().unwrap().len(), 1);
 }
 
@@ -422,7 +431,7 @@ async fn while_vault_sync_is_off_no_path_makes_a_collection_a_key_or_a_log_row_f
     super::super::sync_loop::wake();
     // What a peer can send for a collection it names, whether or not this machine holds one.
     assert_eq!(offers(&state, &who, json!({ "knock": true })).await.unwrap()["offers"], json!([]));
-    assert_eq!(hello(&state, &who, json!({ "collections": ["vsync-x"] })).await.unwrap()["held"], json!([]));
+    assert_eq!(hello(&state, &who, json!({ "collections": ["vsync-x"], "rules": RULES })).await.unwrap()["held"], json!([]));
     let ask = json!({ "collection": "vsync-x", "subject": p.subject });
     assert!(join(&state, &who, ask).await.is_err());
     assert!(push(&state, &who, json!({ "collection": "vsync-x", "records": [] })).await.is_err());

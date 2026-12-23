@@ -7,7 +7,8 @@
 
 use std::collections::BTreeMap;
 
-use super::members::{Change, Chain, Entry, Kind, MemberError, Policy, State, Subject, Taken, MAX_SIDE};
+use super::members::{put_out_at, Change, Chain, Entry, Kind, MemberError, Policy, State, Subject, Taken, MAX_SIDE};
+use super::ops::{lost_removals, removals_before};
 
 const C: &str = "c1";
 
@@ -519,4 +520,27 @@ fn an_answer_names_who_remains_and_never_puts_its_signer_out() {
     assert_eq!(p.take(C, answer(&chain, &ka, &a, &[&a], ended(&[(&b, 1), (&c, 1)]))), Err(MemberError::BadRemoval), "the signer");
     assert_eq!(p.take(C, answer(&chain, &ka, &a, &[], ended(&[(&a, 1)]))), Err(MemberError::BadRemoval), "counts with nobody out");
     assert_eq!(p.take(C, answer(&chain, &ka, &a, &[&b, &b], ended(&[(&a, 1), (&c, 1)]))), Err(MemberError::BadRemoval), "a name twice");
+}
+
+#[test]
+fn an_answer_that_lost_its_place_loses_its_epoch_for_each_it_put_out() {
+    let (chain, [ka, ..], [a, b, c]) = three();
+    let lost = answer(&chain, &ka, &a, &[&b, &c], ended(&[(&a, 1)]));
+    let mut p = chain.clone();
+    assert_eq!(p.take(C, lost.clone()), Ok(Taken::Extended));
+    let got: Vec<(u32, String)> = lost_removals(&removals_before(&p), &Ok(Taken::Replaced(vec![lost]))).into_iter().map(|l| (l.epoch, l.target)).collect();
+    assert_eq!(got, vec![(1, b.id), (1, c.id)]);
+}
+
+#[test]
+fn a_machine_an_answer_named_before_it_was_let_in_is_put_out_by_what_came_after() {
+    let (mut chain, [ka, ..], [a, b, c]) = three();
+    let (_, late) = machine(9);
+    let named = answer(&chain, &ka, &a, &[&late], BTreeMap::new());
+    assert_eq!(chain.take(C, named), Ok(Taken::Extended));
+    add(&mut chain, &ka, &a, &late);
+    assert_eq!(put_out_at(&chain.entries, &late.id), None);
+    let gone = chain.next(&ka, C, &a.id, Change::Remove { id: late.id.clone(), ended: ended(&[(&a, 1), (&b, 1), (&c, 1)]) }).unwrap();
+    assert_eq!(chain.take(C, gone), Ok(Taken::Extended));
+    assert_eq!(put_out_at(&chain.entries, &late.id), Some(chain.entries.len() - 1));
 }

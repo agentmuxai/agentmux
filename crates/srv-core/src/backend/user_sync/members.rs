@@ -24,6 +24,10 @@ const DOMAIN: &str = "agentmux-sync-member-v1";
 const BOX_DOMAIN: &str = "agentmux-sync-member-box-v1";
 const SEP: char = '\u{1f}';
 
+/// The number of the rules by which the member list is settled. Machines with different numbers do not sync: they could
+/// end with different members.
+pub const RULES: u32 = 1;
+
 /// What kind of subject a member is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
@@ -385,11 +389,19 @@ pub struct Chain {
 /// member cannot undo its own removal by racing it; if every entry is removed by another, they all stand. Among
 /// those that stand the earliest member wins (a member cannot change when it joined), then the lower hash.
 fn settle(base: &State, set: &[Entry]) -> Entry {
-    let removed_by_other = |e: &Entry| set.iter().any(|o| o != e && matches!(&o.change, Change::Remove { id, .. } if *id == e.signer));
+    let removed_by_other = |e: &Entry| set.iter().any(|o| o != e && o.change.puts_out().contains(&e.signer.as_str()));
     let standing: Vec<&Entry> = set.iter().filter(|e| !removed_by_other(e)).collect();
     let pool: Vec<&Entry> = if standing.is_empty() { set.iter().collect() } else { standing };
     let rank = |e: &&Entry| (base.joined.get(&e.signer).copied().unwrap_or(u64::MAX), e.hash());
     pool.into_iter().min_by_key(rank).cloned().unwrap_or_else(|| set[0].clone())
+}
+
+/// Where `entries` put `id` out after letting it in. An answer may name a machine that is not a member yet, which is
+/// not its removal.
+pub(super) fn put_out_at(entries: &[Entry], id: &str) -> Option<usize> {
+    let lets_in = |e: &Entry| matches!(&e.change, Change::Found { member, .. } | Change::Add { member } if member.id == id);
+    let from = entries.iter().position(lets_in)?;
+    entries.iter().skip(from).position(|e| e.change.puts_out().contains(&id)).map(|at| from + at)
 }
 
 impl Chain {
@@ -447,7 +459,7 @@ impl Chain {
     /// Whether a removal is in doubt: entries beside the head are held that this machine has not outgrown, and one of
     /// them, or the head, removes a member. The key epoch that removal makes is not settled, so nothing is sealed at it.
     pub fn epoch_contested(&self) -> bool {
-        let removes = |e: &Entry| matches!(e.change, Change::Remove { .. });
+        let removes = |e: &Entry| e.change.ends_epoch().is_some();
         !self.contested.is_empty() && (self.contested.iter().any(removes) || self.entries.last().is_some_and(removes))
     }
 
@@ -459,14 +471,11 @@ impl Chain {
             return Vec::new();
         }
         let added_since = |id: &str, n: u64| self.entries.iter().any(|e| e.n >= n && matches!(&e.change, Change::Add { member } if member.id == id));
-        let mut out: Vec<String> = self
-            .side()
-            .filter(|e| e.signer == signer)
-            .filter_map(|e| match &e.change {
-                Change::Remove { id, .. } if state.members.contains_key(id) && !added_since(id, e.n) => Some(id.clone()),
-                _ => None,
-            })
-            .collect();
+        let mut out: Vec<String> = Vec::new();
+        for e in self.side().filter(|e| e.signer == signer) {
+            let put_out = e.change.puts_out().into_iter().filter(|id| state.members.contains_key(*id) && !added_since(id, e.n));
+            out.extend(put_out.map(str::to_string));
+        }
         out.sort();
         out.dedup();
         out
@@ -480,23 +489,24 @@ impl Chain {
         let beside: BTreeMap<String, &Entry> = self.side().map(|e| (e.hash(), e)).collect();
         let mut out = Vec::new();
         for e in self.side() {
-            let Change::Remove { id, .. } = &e.change else { continue };
-            if !state.members.contains_key(&e.signer) {
+            let targets = e.change.puts_out();
+            if targets.is_empty() || !state.members.contains_key(&e.signer) {
                 continue;
             }
             let mut first = e;
             while let Some(parent) = first.prev.as_ref().and_then(|p| beside.get(p).copied()) {
                 first = parent;
             }
-            let is_member = state.members.contains_key(id);
-            // One that is no member holds no key made since, whichever removal made it.
-            let settled = self.entries.iter().filter(|x| x.n >= first.n).any(|x| match &x.change {
-                Change::Add { member } => member.id == *id,
-                Change::Remove { id: gone, .. } => !is_member || gone == id,
-                _ => false,
-            });
-            if !settled {
-                out.push((id.clone(), e.signer.clone(), first.n));
+            for id in targets {
+                let is_member = state.members.contains_key(id);
+                // One that is no member holds no key made since, whichever removal made it.
+                let settled = self.entries.iter().filter(|x| x.n >= first.n).any(|x| match &x.change {
+                    Change::Add { member } => member.id == id,
+                    other => other.ends_epoch().is_some() && (!is_member || other.puts_out().contains(&id)),
+                });
+                if !settled {
+                    out.push((id.to_string(), e.signer.clone(), first.n));
+                }
             }
         }
         out
@@ -507,7 +517,7 @@ impl Chain {
     /// member still.
     pub fn left_out(&self, collection: &str) -> Vec<(Subject, bool)> {
         let Ok(state) = self.state(collection) else { return Vec::new() };
-        let removed = |id: &str, n: u64| self.entries.iter().chain(self.side()).any(|e| e.n >= n && matches!(&e.change, Change::Remove { id: gone, .. } if gone == id));
+        let removed = |id: &str, n: u64| self.entries.iter().chain(self.side()).any(|e| e.n >= n && e.change.puts_out().contains(&id));
         let mut out: Vec<(Subject, bool)> = Vec::new();
         for e in self.side() {
             let Change::Add { member } = &e.change else { continue };
@@ -535,7 +545,7 @@ impl Chain {
 
     /// Whether a removal of `id` is held that is not in the chain: a person or a member took it out, though that change lost.
     pub fn removed_beside(&self, id: &str) -> bool {
-        self.side().any(|e| matches!(&e.change, Change::Remove { id: gone, .. } if gone == id))
+        self.side().any(|e| e.change.puts_out().contains(&id))
     }
 
     /// The next entry, signed by `signer` (a machine of this chain) with its key's seed.

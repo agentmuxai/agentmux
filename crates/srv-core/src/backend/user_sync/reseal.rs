@@ -171,7 +171,7 @@ fn still_in(conn: &Connection, collection: &str, chain: &Chain) -> rusqlite::Res
     let mut out = Vec::new();
     for (target, at) in targets {
         let member = members.as_ref().is_none_or(|m| m.contains_key(&target));
-        if !chain.entries.iter().any(|e| e.n >= at && matches!(&e.change, Change::Remove { id, .. } if !member || *id == target)) {
+        if !chain.entries.iter().any(|e| e.n >= at && e.change.ends_epoch().is_some() && (!member || e.change.puts_out().contains(&target.as_str()))) {
             out.push(target);
         }
     }

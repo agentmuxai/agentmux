@@ -23,7 +23,7 @@ use super::chain_store;
 use super::floor;
 use super::hlc::Clock;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
-use super::members::{Chain, Change, Entry, Kind, MemberError, Policy, State, Subject, Taken};
+use super::members::{put_out_at, Chain, Change, Entry, Kind, MemberError, Policy, State, Subject, Taken, RULES};
 use super::record::{FloorProof, Record, MAX_RECORD_BYTES};
 use super::reseal::Lost;
 use super::seal::{self, KeyRing};
@@ -259,6 +259,9 @@ pub struct Held {
     /// that does not say is pushed only what follows on from what it holds.
     #[serde(default)]
     pub machine: String,
+    /// [`RULES`] as that machine has it. A version that says none is from before them.
+    #[serde(default)]
+    pub rules: u32,
 }
 
 /// `sync.hello`: for each named collection the caller is a member of, the chain position, the key epoch and what this
@@ -271,7 +274,7 @@ pub fn hello(ctx: &Ctx, caller: &str, collections: &[String]) -> Result<Vec<Held
     let mut out = Vec::new();
     for c in collections {
         if let Standing::Current(state) = standing(ctx, c, caller) {
-            out.push(Held { collection: c.clone(), n: state.n, head: state.head.clone(), epoch: state.epoch, vector: log::vector(ctx.conn, c)?, machine: ctx.me.id.to_string() });
+            out.push(Held { collection: c.clone(), n: state.n, head: state.head.clone(), epoch: state.epoch, vector: log::vector(ctx.conn, c)?, machine: ctx.me.id.to_string(), rules: RULES });
         }
     }
     Ok(out)
@@ -503,7 +506,7 @@ fn store_chain(conn: &Connection, collection: &str, chain: &Chain) -> Result<(),
 }
 
 fn epoch_to_chain(conn: &Connection, collection: &str, chain: &Chain) -> Result<(), OpError> {
-    let removals: Vec<&BTreeMap<String, u64>> = chain.entries.iter().filter_map(|e| if let Change::Remove { ended, .. } = &e.change { Some(ended) } else { None }).collect();
+    let removals: Vec<&BTreeMap<String, u64>> = chain.entries.iter().filter_map(|e| e.change.ends_epoch()).collect();
     let cuts: Vec<(u32, &log::Vector)> = removals.iter().enumerate().map(|(i, ended)| (i as u32, *ended)).collect();
     log::reset_epochs(conn, collection, removals.len() as u32, &cuts)?;
     Ok(())
@@ -559,7 +562,7 @@ pub(super) fn removals_before(chain: &Chain) -> Vec<u32> {
     let mut counts = vec![0u32];
     for e in &chain.entries {
         let last = counts.last().copied().unwrap_or(0);
-        counts.push(last + u32::from(matches!(e.change, Change::Remove { .. })));
+        counts.push(last + u32::from(e.change.ends_epoch().is_some()));
     }
     counts
 }
@@ -579,9 +582,9 @@ pub(super) fn lost_removals(before: &[u32], taken: &Result<Taken, MemberError>) 
     let mut epoch = before.get(shared).or(before.last()).copied().unwrap_or(0);
     let mut out = Vec::new();
     for e in lost {
-        if let Change::Remove { id, .. } = &e.change {
-            epoch += 1;
-            out.push(Lost { epoch, target: id.clone(), signer: e.signer.clone(), at: fork });
+        epoch += u32::from(e.change.ends_epoch().is_some());
+        for id in e.change.puts_out() {
+            out.push(Lost { epoch, target: id.to_string(), signer: e.signer.clone(), at: fork });
         }
     }
     out
@@ -589,7 +592,7 @@ pub(super) fn lost_removals(before: &[u32], taken: &Result<Taken, MemberError>) 
 
 /// A former member is told how it was removed and nothing that came after.
 fn visible_to_former(entries: &[Entry], caller: &str) -> usize {
-    entries.iter().position(|e| matches!(&e.change, Change::Remove { id, .. } if id == caller)).map_or(0, |i| i + 1)
+    put_out_at(entries, caller).map_or(0, |i| i + 1)
 }
 
 /// `sync.members`: takes the entries a member offers (each one verified against the chain, so an entry no member
@@ -827,7 +830,7 @@ pub fn change(ctx: &mut Ctx, collection: &str, change: Change) -> Result<Entry, 
     // A removal starts the next key epoch, with a key made fresh (one left by an earlier attempt is never reused). The
     // entry and the key are one change to the store: no member is removed that cannot be given one, and no key is kept for
     // an epoch that has not started, whatever stops the write part-way.
-    let starts = if matches!(change, Change::Remove { .. }) { Some(chain_epoch(ctx, collection)? + 1) } else { None };
+    let starts = if change.ends_epoch().is_some() { Some(chain_epoch(ctx, collection)? + 1) } else { None };
     let conn = ctx.conn;
     let before = ctx.chains.get(collection).cloned();
     let done = atomically(conn, |_| {

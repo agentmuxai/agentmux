@@ -19,7 +19,7 @@ use super::aside;
 use super::away;
 use super::floor;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
-use super::members::{Change, Entry, Kind, MemberError, Taken};
+use super::members::{put_out_at, Entry, Kind, MemberError, Taken, RULES};
 use super::ops::{self, Ctx, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
 
 /// The most batches one round pulls or pushes: a peer with more waits for the next round.
@@ -161,13 +161,22 @@ pub(super) fn stop(e: CallError) -> Ended {
     }
 }
 
+/// What `peer` says it holds of `collection`, none where it leaves this machine out. A peer that settles the member list
+/// by other [`RULES`] is not synced with.
+fn held_by<P: PeerCalls>(peer: &mut P, collection: &str) -> Result<Option<Held>, Ended> {
+    match peer.hello(&[collection.to_string()]).map_err(stop)?.into_iter().find(|h| h.collection == collection) {
+        Some(held) if held.rules != RULES => Err(Ended::Distrusted("the peer settles the member list by other rules".to_string())),
+        held => Ok(held),
+    }
+}
+
 fn db(e: impl std::fmt::Display) -> Ended {
     Ended::Failed(e.to_string())
 }
 
 /// The machine that signed this machine's removal, when the chain removes it.
 fn removed_by(entries: &[Entry], me: &str) -> Option<String> {
-    entries.iter().find(|e| matches!(&e.change, Change::Remove { id, .. } if id == me)).map(|e| e.signer.clone())
+    put_out_at(entries, me).map(|at| entries[at].signer.clone())
 }
 
 /// [`Session::with`], its failure as the end of the round.
@@ -567,12 +576,12 @@ pub fn tell_removed<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
     if let Err(ended) = start {
         return out.end(ended);
     }
-    let held = match peer.hello(&[collection.to_string()]) {
+    let held = match held_by(peer, collection) {
         Ok(held) => held,
-        Err(e) => return out.end(stop(e)),
+        Err(ended) => return out.end(ended),
     };
     // A peer that does not name the collection to this machine has nothing of it to be told.
-    let Some(held) = held.into_iter().find(|h| h.collection == collection) else { return out };
+    let Some(held) = held else { return out };
     match exchange_members(s, peer, collection, held.n, held.head, false, &mut out) {
         Ok(()) => out,
         Err(ended) => out.end(ended),
@@ -596,11 +605,11 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
         Ok(n) => n,
         Err(ended) => return out.end(ended),
     };
-    let held = match peer.hello(&[collection.to_string()]) {
+    let held = match held_by(peer, collection) {
         Ok(held) => held,
-        Err(e) => return out.end(stop(e)),
+        Err(ended) => return out.end(ended),
     };
-    let Some(held) = held.into_iter().find(|h| h.collection == collection) else {
+    let Some(held) = held else {
         // The peer leaves this machine out of what it answers, which is also how it answers a machine it removed. A
         // former member may still ask for the membership entries up to its own removal, so ask: that is how a removed
         // machine learns it was, and by whom.

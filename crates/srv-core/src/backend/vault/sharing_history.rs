@@ -122,11 +122,12 @@ pub fn lines(conn: &Connection, collection: &str, me: Option<&str>) -> Vec<Histo
             Change::Found { member, .. } | Change::Add { member } if member.kind == Kind::Machine => {
                 names.insert(member.id.clone(), clean_label(&member.sealed_label));
             }
-            Change::Remove { id, .. } => {
+            other => {
                 let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.chars().take(8).collect());
-                out.push(HistoryLine { kind: "removed".into(), machine: name(id), by: name(&entry.signer), at: 0 });
+                for id in other.puts_out() {
+                    out.push(HistoryLine { kind: "removed".into(), machine: name(id), by: name(&entry.signer), at: 0 });
+                }
             }
-            _ => {}
         }
     }
     // A machine let in by one that is out now is not offered again (`vaults::list_for` offers the others), only said.

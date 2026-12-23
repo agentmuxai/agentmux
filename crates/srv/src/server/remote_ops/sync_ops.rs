@@ -21,6 +21,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::user_sync::adapter::AdapterSource;
 use crate::backend::user_sync::kanban::KanbanAdapter;
+use crate::backend::user_sync::members::RULES;
 use crate::backend::vault::seal;
 use crate::backend::vault::sharing::{self, Offer};
 use crate::backend::vault::sync_adapter::VaultSource;
@@ -51,6 +52,9 @@ pub(super) fn trust_of(trust: &Result<Path, String>) -> Trust {
 #[derive(Deserialize)]
 struct HelloReq {
     collections: Vec<String>,
+    /// [`RULES`] as the caller has it. A version that says none is from before them.
+    #[serde(default)]
+    rules: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -203,6 +207,10 @@ pub(super) fn source_for(kind: &str) -> Option<Box<dyn AdapterSource>> {
 /// What this machine holds of the named collections, from every store that can hold one.
 pub(super) async fn hello(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
     let (req, wan, proven, machine) = prelude::<HelloReq>(state, caller, "sync.hello", params).await?;
+    // Two machines that settle the member list by other rules could end with different members: nothing is told.
+    if req.rules != RULES {
+        return Err(RemoteRefusal::new("other_rules", format!("sync.hello: the member list is settled here by rules {RULES}, by the caller by {}", req.rules)));
+    }
     let gate = vault_gate(state);
     let stores = stores(state);
     let answer = tokio::task::spawn_blocking(move || -> Result<HelloAns, RemoteRefusal> {

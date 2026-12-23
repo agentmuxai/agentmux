@@ -29,10 +29,12 @@ struct Link<'a> {
     /// Answers a pull with more records than were asked for.
     pad_pull: bool,
     keys_asked: usize,
+    /// Answers `hello` as a version from before the member list's rules had a number.
+    older: bool,
 }
 
 fn link<'a>(asker: &Node, host: &'a mut Node) -> Link<'a> {
-    Link { asker: asker.id.clone(), host, down: false, pad_pull: false, keys_asked: 0 }
+    Link { asker: asker.id.clone(), host, down: false, pad_pull: false, keys_asked: 0, older: false }
 }
 
 fn refused(e: OpError) -> CallError {
@@ -44,7 +46,11 @@ impl PeerCalls for Link<'_> {
         if self.down {
             return Err(CallError::Unreachable("no route".into()));
         }
-        ops::hello(&self.host.ctx(), &self.asker, collections).map_err(refused)
+        let mut held = ops::hello(&self.host.ctx(), &self.asker, collections).map_err(refused)?;
+        if self.older {
+            held.iter_mut().for_each(|h| h.rules = 0);
+        }
+        Ok(held)
     }
     fn members(&mut self, req: &MembersReq) -> Result<MembersAns, CallError> {
         ops::members(&mut self.host.ctx(), &self.asker, req).map_err(refused)
@@ -150,6 +156,18 @@ fn an_install_without_the_lock_neither_asks_nor_answers() {
     a.active = false;
     assert_eq!(round(&mut b, &mut a).ended, Ended::PeerIdle);
     assert!(b.vector(C).is_empty(), "nothing was taken from a peer that does not hold its lock");
+}
+
+#[test]
+fn a_peer_that_settles_the_member_list_by_other_rules_is_not_synced_with() {
+    let (mut a, mut b, _) = three("kanban");
+    a.write(C, "task.1", "x");
+    let mut l = link(&b, &mut a);
+    l.older = true;
+    let r = sync_collection(&mut Mine(&mut b), &mut l, C, &NewestWins);
+    assert!(matches!(r.ended, Ended::Distrusted(_)), "{r:?}");
+    assert!(!r.changed());
+    assert!(b.vector(C).is_empty());
 }
 
 #[test]

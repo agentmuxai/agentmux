@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::members::{Chain, Change, Entry, MemberError};
+use super::members::{Chain, Entry, MemberError};
 use super::ops::PendingJoin;
 
 pub(crate) const SCHEMA: &str = "
@@ -75,7 +75,7 @@ pub(super) fn save_in(tx: &Connection, collection: &str, chain: &Chain) -> rusql
         tx.execute("INSERT INTO db_sync_chain_head (collection, n, head) VALUES (?1, ?2, ?3)", params![collection, chain.entries.len() as i64, last.hash()])?;
     }
     tx.execute("DELETE FROM db_sync_epochs WHERE collection = ?1", params![collection])?;
-    let removals = chain.entries.iter().filter(|e| matches!(e.change, Change::Remove { .. }));
+    let removals = chain.entries.iter().filter(|e| e.change.ends_epoch().is_some());
     for (epoch, e) in (1u32..).zip(removals) {
         tx.execute("INSERT INTO db_sync_epochs (collection, epoch, entry) VALUES (?1, ?2, ?3)", params![collection, epoch, e.hash()])?;
     }

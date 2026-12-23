@@ -27,7 +27,7 @@ use super::sync_rewind;
 use super::{enabled, fleet_sync, send};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
-use crate::backend::user_sync::members::Kind;
+use crate::backend::user_sync::members::{Kind, RULES};
 use crate::backend::user_sync::rewind::Marks;
 use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
 use crate::backend::user_sync::round::{self, CallError, Ended, PeerCalls, Round, Session};
@@ -598,7 +598,7 @@ impl Peer {
 
 impl PeerCalls for Peer {
     fn hello(&mut self, collections: &[String]) -> Result<Vec<Held>, CallError> {
-        Ok(self.call::<HelloAns>("sync.hello", json!({ "collections": collections }))?.held)
+        Ok(self.call::<HelloAns>("sync.hello", json!({ "collections": collections, "rules": RULES }))?.held)
     }
     fn members(&mut self, req: &MembersReq) -> Result<MembersAns, CallError> {
         self.call("sync.members", Self::params(req)?)
