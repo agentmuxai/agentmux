@@ -225,7 +225,7 @@ async fn make(state: &AppState, a: &Asked<'_>, saved: &crate::backend::storage::
 /// A password-change form of `origin` was sent in pane `block_id` with `password`. The password an agent
 /// made for it waits for the change form to be gone ([`landed`], [`form_gone`]); any other is the person's own,
 /// offered "Update password?" as a sign-in is. Never logged.
-pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>) {
+pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, mut username: Zeroizing<String>, password: Zeroizing<String>) {
     if let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) {
         let space = Space { profile, origin: origin.to_string(), realm: String::new(), proxy: false };
         match changes::sent_with(&state.identity_store, &space, &password) {
@@ -239,6 +239,15 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, username: Zer
             }
             Ok(None) => {}
             Err(e) => tracing::warn!(error = %e, "[change] couldn't look for the pending password"),
+        }
+        // A change form often has no user-name field. A name the pane was just sent alone is still whose it is; else it
+        // is the site's only saved sign-in that changed. With several it is kept apart: which one can't be told.
+        if username.is_empty() && !super::browser_signin_offer::name_held(block_id, origin) {
+            match changes::only_user(&state.identity_store, &space) {
+                Ok(Some(user)) => username = Zeroizing::new(user),
+                Ok(None) => {}
+                Err(e) => tracing::warn!(error = %e, "[change] couldn't read the saved sign-ins"),
+            }
         }
     }
     super::browser_signin_offer::offer(state, block_id, origin, username, Some(password));

@@ -43,7 +43,7 @@ function install() {
         return e;
     };
     const kinds = () => reports.map((r) => r.kind).filter((k) => k !== "form" && k !== "landed");
-    return { fire, kinds, landed: () => reports.filter((r) => r.kind === "landed") };
+    return { fire, reports, kinds, landed: () => reports.filter((r) => r.kind === "landed") };
 }
 
 const byId = (id) => document.getElementById(id);
@@ -206,5 +206,25 @@ describe("a sign-up form that was sent", () => {
         const l = install();
         vi.advanceTimersByTime(5000);
         expect(l.landed()).toEqual([{ kind: "landed", form: false, signup: true, ok: true }]);
+    });
+});
+
+// A change form often asks for no user name: it is still a change, and the account it names is none.
+describe("a change form with no user-name field", () => {
+    const unmarked = `<form id=f>
+    <input id=old type=password value="the-old-one">
+    <input id=new type=password value="a-new-password">
+    <input id=again type=password value="a-new-password">
+    <button id=go>Submit</button>
+</form>`;
+
+    it.each([
+        ["marks its fields", CHANGE],
+        ["marks nothing", unmarked],
+    ])("is reported as a change that names no account when it %s", (_how, html) => {
+        document.body.innerHTML = html;
+        const l = install();
+        send(l);
+        expect(l.reports.filter((r) => r.kind === "change")).toMatchObject([{ username: "", password: "a-new-password" }]);
     });
 });

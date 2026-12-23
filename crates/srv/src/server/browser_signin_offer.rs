@@ -119,6 +119,11 @@ pub(crate) fn profile_of(state: &AppState, block_id: &str) -> Option<String> {
     signins::profile_for_tab(block.meta.get(super::browser_identity::IDENTITY_META_KEY).and_then(Value::as_str))
 }
 
+/// Whether pane `block_id` was sent a user name alone on `origin` that a password step would still take.
+pub(crate) fn name_held(block_id: &str, origin: &str) -> bool {
+    OFFERS.lock().identifiers.get(block_id).is_some_and(|i| i.origin == origin && i.at.elapsed() < HOLD)
+}
+
 /// The host saw a sign-in sent in pane `block_id`'s frame of `origin`: hold it
 /// until the page moves on. `password` is `None` for a step that asks only for
 /// the user name.

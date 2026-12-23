@@ -568,3 +568,90 @@ async fn asking_again_after_the_site_refused_replaces_the_unconfirmed_password()
     assert_eq!(entries.len(), 1, "the refused password isn't left as an entry of its own");
     assert_eq!(entries[0].3, typed[1]["password"].as_str().unwrap());
 }
+
+/// The person sends a change form that has no user-name field, and the page moves on.
+fn person_sends_unnamed(s: &Setup, password: &str) {
+    let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+    super::super::browser_change::sent(&s.state, &s.block, &s.site, text(""), text(password));
+    super::super::browser_signin_offer::settled(&s.state, &s.block);
+}
+
+fn strip_of(s: &Setup) -> Value {
+    s.state.mstore.get::<Block>(&s.block).unwrap().unwrap().meta.get("browser:signin_offer").cloned().unwrap_or(Value::Null)
+}
+
+/// The site's entries as (user name, password), sorted.
+fn accounts(s: &Setup) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = kept(s).into_iter().map(|e| (e.2, e.3)).collect();
+    all.sort();
+    all
+}
+
+fn pair(user: &str, password: &str) -> (String, String) {
+    (user.to_string(), password.to_string())
+}
+
+#[tokio::test]
+async fn a_change_with_no_user_name_updates_the_sites_only_sign_in_and_undo_puts_the_old_one_back() {
+    use super::super::browser_signin_offer as offers;
+    let s = setup(None).await;
+    let saved = change_form(&s, "alex@example.com", "the one that works");
+    person_sends_unnamed(&s, "the new one");
+    assert_eq!(accounts(&s), [pair("alex@example.com", "the new one")], "no second entry");
+    let versions = crate::backend::vault::versions::list(&s.state.identity_store, &saved).unwrap();
+    assert_eq!(versions.len(), 1, "the old password can be got back");
+    let strip = strip_of(&s);
+    assert_eq!((strip["update"].as_bool(), strip["saved"].as_bool(), strip["user"].as_str()), (Some(true), Some(true), Some("al***")), "{strip}");
+    offers::answer(&s.state, &s.block, strip["id"].as_str().unwrap(), offers::Answer::Undo).unwrap();
+    assert_eq!(password_of(&s, &saved), "the one that works");
+}
+
+/// Which one changed can't be told: both stay, and the new password is kept apart so that it isn't lost.
+#[tokio::test]
+async fn a_change_with_no_user_name_touches_neither_of_several_sign_ins() {
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the first");
+    change_form(&s, "sam@example.com", "the second");
+    person_sends_unnamed(&s, "the new one");
+    assert_eq!(accounts(&s), [pair("", "the new one"), pair("alex@example.com", "the first"), pair("sam@example.com", "the second")]);
+}
+
+#[tokio::test]
+async fn a_change_with_no_user_name_on_a_site_with_no_sign_in_is_saved_as_it_was() {
+    let s = setup(None).await;
+    person_sends_unnamed(&s, "the new one");
+    assert_eq!(accounts(&s), [pair("", "the new one")]);
+}
+
+#[tokio::test]
+async fn a_user_name_sent_alone_just_before_the_change_is_whose_it_is() {
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    let name = zeroize::Zeroizing::new("sam@example.com".to_string());
+    super::super::browser_signin_offer::offer(&s.state, &s.block, &s.site, name, None);
+    person_sends_unnamed(&s, "the new one");
+    assert_eq!(accounts(&s), [pair("alex@example.com", "the one that works"), pair("sam@example.com", "the new one")]);
+}
+
+#[tokio::test]
+async fn a_sign_in_with_no_user_name_is_not_taken_for_the_sites_only_one() {
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+    super::super::browser_signin_offer::offer(&s.state, &s.block, &s.site, text(""), Some(text("a door code")));
+    super::super::browser_signin_offer::settled(&s.state, &s.block);
+    assert_eq!(accounts(&s), [pair("", "a door code"), pair("alex@example.com", "the one that works")]);
+}
+
+#[tokio::test]
+async fn a_sign_up_nothing_confirmed_is_not_the_sign_in_a_change_is_of() {
+    let s = setup(None).await;
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    let (status, body) = generate(&s).await;
+    ask.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let made = kept(&s)[0].3.clone();
+    change_form(&s, "sam@example.com", "the one that works");
+    person_sends_unnamed(&s, "the new one");
+    assert_eq!(accounts(&s), [pair("alex@example.com", &made), pair("sam@example.com", "the new one")]);
+}

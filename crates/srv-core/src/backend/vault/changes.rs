@@ -33,9 +33,8 @@ pub const TAKEN_BACK: &str = "took back a changed password";
 /// agent may use, and not one made on a sign-up that nothing confirmed.
 pub fn saved_login(store: &Store, s: &Space, username: &str, agent: &str) -> Result<VaultRow, String> {
     let mut rows = Vec::new();
-    for row in signins::held(store, s)? {
-        let unconfirmed = super::signups::unconfirmed(&signins::tags_of(&row));
-        if !unconfirmed && super::vaults::entry_usable(store, &row.id, Some(agent))? {
+    for row in confirmed(store, s)? {
+        if super::vaults::entry_usable(store, &row.id, Some(agent))? {
             rows.push(row);
         }
     }
@@ -49,6 +48,21 @@ pub fn saved_login(store: &Store, s: &Space, username: &str, agent: &str) -> Res
         )),
         n => Err(format!("{n} sign-ins are saved for {} in this tab's profile: give username, the user name this account signs in with", s.origin)),
     }
+}
+
+/// Whose sign-in the person's own password change is of when its form names nobody: the site's only saved one. `None`
+/// when none or several are saved, as there is no telling which.
+pub fn only_user(store: &Store, s: &Space) -> Result<Option<String>, String> {
+    let rows = confirmed(store, s)?;
+    Ok(match rows.as_slice() {
+        [only] => Some(signins::fields_of(only).get(signins::USERNAME).cloned().unwrap_or_default()),
+        _ => None,
+    })
+}
+
+/// The sign-ins saved for `s`'s site, without those made on a sign-up that nothing confirmed.
+fn confirmed(store: &Store, s: &Space) -> Result<Vec<VaultRow>, String> {
+    Ok(signins::held(store, s)?.into_iter().filter(|r| !super::signups::unconfirmed(&signins::tags_of(r))).collect())
 }
 
 /// Keeps `password` as the pending change of `row`'s password, made by `agent`. A change made earlier and
