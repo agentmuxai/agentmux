@@ -171,7 +171,8 @@ export function forgetUnsavedTextForClose(): () => void {
 
 if (typeof window !== "undefined") {
     window.addEventListener("pagehide", () => void flushAll());
-    // Text that can't be kept: the browser asks before the page goes. The desktop app's window asks in its own way.
+    // Text that can't be kept: the browser asks before the page goes. The desktop app does not ask before it reloads its
+    // window, so that text is lost there.
     window.addEventListener("beforeunload", (e) => {
         if (!flushAll() && !isHostApp()) e.preventDefault();
     });
