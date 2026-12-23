@@ -353,3 +353,62 @@ async fn with_the_setting_off_a_switch_parks_no_agent() {
 
     assert_eq!(in_tab(&state, &agent).await.as_deref(), Some(tab.as_str()), "left in its tab, not parked");
 }
+
+/// Notes which way it was shut down.
+struct Remote(String, std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>);
+
+impl blockcontroller::Controller for Remote {
+    fn start(&self, _: crate::backend::obj::MetaMapType, _: Option<Value>, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn stop(&self, _: bool, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn shutdown(&self, _: std::time::Instant) -> blockcontroller::ShutdownFuture {
+        self.1.lock().unwrap().push("ended");
+        Box::pin(async { blockcontroller::StopOutcome::Stopped })
+    }
+    fn shutdown_keeping(&self, _: std::time::Instant) -> blockcontroller::ShutdownFuture {
+        self.1.lock().unwrap().push("kept");
+        Box::pin(async { blockcontroller::StopOutcome::Stopped })
+    }
+    fn get_runtime_status(&self) -> blockcontroller::BlockControllerRuntimeStatus {
+        blockcontroller::BlockControllerRuntimeStatus { blockid: self.0.clone(), ..Default::default() }
+    }
+    fn send_input(&self, _: blockcontroller::BlockInputUnion, _: Option<u64>) -> Result<(), String> {
+        Ok(())
+    }
+    fn controller_type(&self) -> &str {
+        "shell"
+    }
+    fn block_id(&self) -> &str {
+        &self.0
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// Closing a window that stays listed, the last window (a quit), and one that is removed: only the last ends what a
+/// terminal holds on another computer.
+#[tokio::test]
+async fn a_kept_window_leaves_its_remote_sessions_and_a_removed_one_ends_them() {
+    let state = fresh_state().await;
+    let main = open_window(&state, "main", false).await;
+    let (listed, removed) = (open_window(&state, "window-2", false).await, open_window(&state, "window-3", false).await);
+    let mut how = Vec::new();
+    for w in [&listed, &removed, &main] {
+        let term = add_user_pane(&state, &w.workspaceid, "term").await;
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        blockcontroller::register_controller(&term, std::sync::Arc::new(Remote(term.clone(), seen.clone())));
+        how.push(seen);
+    }
+    assert!(rpc(&state, "DiscardWorkspaceOnClose", vec![json!(removed.oid)]).await.success);
+
+    for w in [&listed, &removed, &main] {
+        close(&state, &w.oid).await;
+    }
+
+    let how: Vec<Vec<&str>> = how.iter().map(|h| h.lock().unwrap().clone()).collect();
+    assert_eq!(how, vec![vec!["kept"], vec!["ended"], vec!["kept"]], "listed, removed, last");
+}

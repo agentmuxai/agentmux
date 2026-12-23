@@ -961,3 +961,20 @@ async fn a_recorded_tmux_session_is_kept_until_it_is_gone() {
     );
     let _ = run(&["kill-session", "-t", "amx-49345-keeper"]);
 }
+
+/// A window that closes and is kept leaves its panes' sessions on their hosts (a quit, a workspace switch, a closed window
+/// that stays listed); a pane that closes ends its own.
+#[tokio::test]
+async fn a_kept_pane_detaches_and_a_closed_one_ends_its_session() {
+    let leaves_with = |keeping: bool| {
+        let ctrl = DurableSshController::new("durable-kept".into(), None, None, None, None, String::new(), None, None);
+        let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        ctrl.inner.lock().unwrap().leave_tx = Some(leave_tx);
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        let _ = if keeping { ctrl.shutdown_keeping(deadline) } else { ctrl.shutdown(deadline) };
+        let how = *leave_rx.borrow();
+        how
+    };
+    assert_eq!(leaves_with(true), Leave::Detach);
+    assert_eq!(leaves_with(false), Leave::End);
+}

@@ -21,9 +21,10 @@
 //! - Reconnect never gives up while the pane is open (§7.4): backoff 1, 2, 5,
 //!   10, then every 30 s. A ping every 15 s, and an `ssh` silent for 35 s is
 //!   killed and replaced rather than left to its own timeout (§7.5).
-//! - Closing the pane ends the session; quitting AgentMux detaches it (it
-//!   keeps running on the host for the next start to reattach); a forced
-//!   restart or a connection change detaches too.
+//! - Closing the pane ends the session; quitting AgentMux, switching workspace
+//!   or closing a window that is kept detaches it (it keeps running on the
+//!   host for the pane to reattach); a forced restart or a connection change
+//!   detaches too.
 //! - `ssh` has no terminal here, so its prompts (a password, a passphrase, a
 //!   new host key) go to the user through the askpass bridge
 //!   (`remote::askpass`). A login it still cannot make stops the pane with
@@ -348,6 +349,33 @@ impl DurableSshController {
             let _ = tx.send(how);
         }
     }
+
+    /// Leave the session as `how` says, and wait for the `ssh` to deliver that before the deadline.
+    fn shutdown_as(&self, how: Leave, deadline: std::time::Instant) -> ShutdownFuture {
+        self.leave(how);
+        let done_rx = self.inner.lock().unwrap().done_rx.clone();
+        {
+            let mut inner = self.inner.lock().unwrap();
+            inner.status = STATUS_DONE.to_string();
+            inner.version += 1;
+            inner.input_tx = None;
+        }
+        Box::pin(async move {
+            let Some(mut rx) = done_rx else {
+                return StopOutcome::NotRunning;
+            };
+            let wait = deadline.saturating_duration_since(std::time::Instant::now());
+            let _ = tokio::time::timeout(wait, async {
+                while !*rx.borrow() {
+                    if rx.changed().await.is_err() {
+                        break;
+                    }
+                }
+            })
+            .await;
+            StopOutcome::Stopped
+        })
+    }
 }
 
 /// Show the pane `done` with `done.code`; a session that is over is
@@ -514,37 +542,20 @@ impl Controller for DurableSshController {
         Ok(())
     }
 
-    /// Pane close ends the session; AgentMux quitting detaches it. Waits for
-    /// the `ssh` to deliver that before the deadline.
+    /// Pane close ends the session; AgentMux quitting detaches it.
     fn shutdown(&self, deadline: std::time::Instant) -> ShutdownFuture {
         let how = if APP_EXITING.load(Ordering::SeqCst) {
             Leave::Detach
         } else {
             Leave::End
         };
-        self.leave(how);
-        let done_rx = self.inner.lock().unwrap().done_rx.clone();
-        {
-            let mut inner = self.inner.lock().unwrap();
-            inner.status = STATUS_DONE.to_string();
-            inner.version += 1;
-            inner.input_tx = None;
-        }
-        Box::pin(async move {
-            let Some(mut rx) = done_rx else {
-                return StopOutcome::NotRunning;
-            };
-            let wait = deadline.saturating_duration_since(std::time::Instant::now());
-            let _ = tokio::time::timeout(wait, async {
-                while !*rx.borrow() {
-                    if rx.changed().await.is_err() {
-                        break;
-                    }
-                }
-            })
-            .await;
-            StopOutcome::Stopped
-        })
+        self.shutdown_as(how, deadline)
+    }
+
+    /// The pane's window closes and is kept: a quit (its windows close before srv is told to exit), a
+    /// workspace switch, a closed window that stays listed. The pane reattaches when it is back.
+    fn shutdown_keeping(&self, deadline: std::time::Instant) -> ShutdownFuture {
+        self.shutdown_as(Leave::Detach, deadline)
     }
 
     fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {

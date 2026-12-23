@@ -82,6 +82,9 @@ pub struct Policy {
     /// `SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md`). Only for a Stop: the agent's pane and tab stay, so the
     /// panes have a tab to go back to; a closing pane or tab would take them with it.
     pub dock_floaters: bool,
+    /// The pane comes back with its window: a session it holds on another computer keeps running there
+    /// (`Controller::shutdown_keeping`) instead of ending with the pane.
+    pub keeps_sessions: bool,
 }
 
 impl Policy {
@@ -89,33 +92,37 @@ impl Policy {
     /// it runs, `Shell()` sessions included; claims stay until their lease
     /// expires, as before (spec §5).
     pub const fn close() -> Self {
-        Self { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false }
+        Self { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keeps_sessions: false }
+    }
+    /// A window closing whose contents are kept: as [`Policy::close`], but its panes come back.
+    pub const fn keep_window() -> Self {
+        Self { keeps_sessions: true, ..Self::close() }
     }
     /// `/quit`, `QuitSelf`, no-argument `ClosePane`: everything (spec §0).
     pub const fn quit() -> Self {
-        Self { cli: CliStop::Graceful, release_claims: true, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false }
+        Self { cli: CliStop::Graceful, release_claims: true, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keeps_sessions: false }
     }
     /// Stop (`agent.stop`, `FleetBulkStop`): the CLI, and its background
     /// tasks only if asked; its claims go back to the pool (spec §5). The
     /// block, its `Shell()` sessions and drawers stay.
     pub const fn stop(graceful: bool, stop_background: bool) -> Self {
-        Self { cli: CliStop::StopOnly { graceful }, release_claims: true, stop_shell_sessions: false, stop_background, stop_container: false, dock_floaters: true }
+        Self { cli: CliStop::StopOnly { graceful }, release_claims: true, stop_shell_sessions: false, stop_background, stop_container: false, dock_floaters: true, keeps_sessions: false }
     }
     /// The watchdog's max-runtime / idle stop: the CLI only, as it always
     /// has been. Its claims stay, since it may be restarted on the next
     /// message.
     pub const fn stop_cli_only(graceful: bool) -> Self {
-        Self { cli: CliStop::StopOnly { graceful }, release_claims: false, stop_shell_sessions: false, stop_background: false, stop_container: false, dock_floaters: false }
+        Self { cli: CliStop::StopOnly { graceful }, release_claims: false, stop_shell_sessions: false, stop_background: false, stop_container: false, dock_floaters: false, keeps_sessions: false }
     }
     /// Restart / controller replace: the CLI only; background tasks survive.
     pub const fn replace() -> Self {
-        Self { cli: CliStop::Replace, release_claims: false, stop_shell_sessions: false, stop_background: false, stop_container: false, dock_floaters: false }
+        Self { cli: CliStop::Replace, release_claims: false, stop_shell_sessions: false, stop_background: false, stop_container: false, dock_floaters: false, keeps_sessions: false }
     }
     /// App exit: every agent closes gracefully and its `Shell()` sessions
     /// stop. Claims stay: the agent comes back with the app and its lease
     /// covers the gap (spec §5).
     pub const fn app_exit() -> Self {
-        Self { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false }
+        Self { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keeps_sessions: false }
     }
 }
 
@@ -461,7 +468,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
             // PtyShell drawers first (spec §6.6), so teardown doesn't depend on
             // the pane being mounted to send `deletesubblock`.
             close_sub_blocks(state, &before.sub_blocks, deadline).await;
-            report.survivors = close_cli(state, block_id, &who, &before, deadline, started).await;
+            report.survivors = close_cli(state, block_id, &who, &before, policy.keeps_sessions, deadline, started).await;
             if policy.stop_container {
                 report.stopped_container = stop_container(state, block_id, &before, deadline).await;
             }
@@ -602,6 +609,34 @@ async fn close_sub_blocks(state: &AppState, sub_blocks: &[String], deadline: std
     }
 }
 
+/// The process of a closing pane: interrupt its turn, ask it to exit, force it at `deadline`. With `keeps_sessions` a session it
+/// holds on another computer is left running there; without, one that nothing holds here any more is ended too. Answers the
+/// controller's type (empty when there was none) and how it went.
+async fn end_controller(
+    state: &AppState,
+    block_id: &str,
+    ctrl: Option<std::sync::Arc<dyn blockcontroller::Controller>>,
+    keeps_sessions: bool,
+    deadline: std::time::Instant,
+) -> (String, blockcontroller::StopOutcome) {
+    match ctrl {
+        Some(ctrl) => {
+            if ctrl.get_runtime_status().turn_active {
+                publish_shutdown(state, block_id, "interrupt", "turn interrupted".into(), ShutdownExtra::default());
+                note_turn_cut_off_by_quit(state, block_id).await;
+            }
+            let outcome = if keeps_sessions { ctrl.shutdown_keeping(deadline) } else { ctrl.shutdown(deadline) }.await;
+            (ctrl.controller_type().to_string(), outcome)
+        }
+        None => {
+            if !keeps_sessions {
+                super::durable_sessions::end_left_behind(state, block_id);
+            }
+            (String::new(), blockcontroller::StopOutcome::NotRunning)
+        }
+    }
+}
+
 /// The per-agent close (`SPEC_AGENT_PANE_CLOSE_GRACEFUL_SHUTDOWN_2026_09_18.md`
 /// §4.2), then the verify step (agent teardown spec §6.2 step 8). Returns the
 /// survivors.
@@ -610,6 +645,7 @@ async fn close_cli(
     block_id: &str,
     who: &AgentIdentity,
     before: &AgentResources,
+    keeps_sessions: bool,
     deadline: std::time::Instant,
     started: std::time::Instant,
 ) -> Vec<agent_resources::ProcessEntry> {
@@ -624,17 +660,7 @@ async fn close_cli(
     let ctrl = blockcontroller::take_controller(block_id);
     // 2–4. End the turn, ask the process to exit, force-kill at the deadline;
     //      resolves once it has actually exited.
-    let (controller_type, outcome) = match ctrl {
-        Some(ctrl) => {
-            if ctrl.get_runtime_status().turn_active {
-                publish_shutdown(state, block_id, "interrupt", "turn interrupted".into(), ShutdownExtra::default());
-                note_turn_cut_off_by_quit(state, block_id).await;
-            }
-            let outcome = ctrl.shutdown(deadline).await;
-            (ctrl.controller_type().to_string(), outcome)
-        }
-        None => (String::new(), blockcontroller::StopOutcome::NotRunning),
-    };
+    let (controller_type, outcome) = end_controller(state, block_id, ctrl, keeps_sessions, deadline).await;
     let (step, text, extra) = exit_line(&label, &outcome, started.elapsed());
     publish_shutdown(state, block_id, step, text, extra);
     // 4b. What it started gets the same chance: SIGTERM to its whole tree,
@@ -890,8 +916,8 @@ mod tests {
 
     #[test]
     fn policies_encode_todays_scopes() {
-        assert_eq!(Policy::close(), Policy { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false });
-        assert_eq!(Policy::quit(), Policy { cli: CliStop::Graceful, release_claims: true, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false });
+        assert_eq!(Policy::close(), Policy { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keeps_sessions: false });
+        assert_eq!(Policy::quit(), Policy { cli: CliStop::Graceful, release_claims: true, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keeps_sessions: false });
         assert_eq!(Policy::stop(false, false).cli, CliStop::StopOnly { graceful: false });
         // Stop releases claims and keeps shells; background tasks as asked.
         assert!(Policy::stop(true, false).release_claims && !Policy::stop(true, false).stop_shell_sessions);
@@ -902,8 +928,8 @@ mod tests {
         // The watchdog's stop is the CLI only.
         let w = Policy::stop_cli_only(true);
         assert!(!w.release_claims && !w.stop_shell_sessions && !w.stop_background);
-        assert_eq!(Policy::replace(), Policy { cli: CliStop::Replace, release_claims: false, stop_shell_sessions: false, stop_background: false, stop_container: false, dock_floaters: false });
-        assert_eq!(Policy::app_exit(), Policy { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false });
+        assert_eq!(Policy::replace(), Policy { cli: CliStop::Replace, release_claims: false, stop_shell_sessions: false, stop_background: false, stop_container: false, dock_floaters: false, keeps_sessions: false });
+        assert_eq!(Policy::app_exit(), Policy { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keeps_sessions: false });
         // Only a Stop docks the floating panes its agent opened: its pane and tab stay for them to go back to.
         assert!(Policy::stop(true, false).dock_floaters && !Policy::stop_cli_only(true).dock_floaters && !Policy::close().dock_floaters && !Policy::quit().dock_floaters);
         // App exit covers the CLI's own grace and the shell sweep.

@@ -372,6 +372,12 @@ pub trait Controller: Send + Sync {
         Box::pin(async { StopOutcome::Stopped })
     }
 
+    /// [`Self::shutdown`] for a pane whose window closes and is kept (it reopens later, or with its workspace): what the pane
+    /// holds elsewhere, a session on another computer, is left running for it. Default: the same as a close.
+    fn shutdown_keeping(&self, deadline: std::time::Instant) -> ShutdownFuture {
+        self.shutdown(deadline)
+    }
+
     /// Get the current runtime status.
     fn get_runtime_status(&self) -> BlockControllerRuntimeStatus;
 

@@ -328,7 +328,8 @@ pub(crate) fn quit_under_way(store: &Store) -> bool {
 /// window unless `unlisted`, or a quit is closing every window: then the
 /// window stays open in its workspace's record and opens again with it. A
 /// listed window's agents are not stopped but parked (`agents:always_available`),
-/// and its record names them, so a reopen puts them back.
+/// and its record names them, so a reopen puts them back. A terminal's session on another computer is
+/// left running there either way (`Policy::keep_window`).
 /// `unlisted` is the close that ends the session (it emptied
 /// `Client.windowids`) and a workspace switch's closes. Contents with nothing
 /// of the user's in them are deleted instead.
@@ -370,7 +371,7 @@ pub(crate) async fn keep_workspace(state: &AppState, ws_id: String, window: Valu
             mark_parked_in_record(&st.mstore, from, &ws_id, &parked);
         }
         let stopping = crate::sagas::park_agents::not_parked(&block_ids, &parked);
-        crate::sagas::agent_teardown::run_many(&st, &stopping, crate::sagas::agent_teardown::Policy::close()).await;
+        crate::sagas::agent_teardown::run_many(&st, &stopping, crate::sagas::agent_teardown::Policy::keep_window()).await;
         // Lifts each block's respawn guard; the blocks stay, so nothing is purged.
         for block_id in &block_ids {
             crate::sagas::close_pane::finish_close(&st, block_id).await;
