@@ -595,6 +595,8 @@ wrap_task! {
         // HWND of the FullInstance main window that initiated the tear-off.
         // 0 if the caller didn't provide a source_window_label (back-compat).
         parent_main_hwnd: isize,
+        // An agent's floating pane: shown without taking the foreground.
+        unasked: bool,
     }
 
     impl Task {
@@ -655,6 +657,17 @@ wrap_task! {
                 hwnd = ?outer_hwnd,
                 "[floating-pane] outer HWND created",
             );
+
+            // Before the browser is created, which activates this window: the hook hands that activation back.
+            if self.unasked {
+                unsafe {
+                    crate::client::wndproc::install_top_level_focus_restore_hook(
+                        outer_hwnd as *mut std::ffi::c_void,
+                        &self.state,
+                    );
+                }
+                crate::client::wndproc::note_unasked(outer_hwnd as *mut std::ffi::c_void);
+            }
 
             // Bind the outer HWND in the reducer's `window_hwnds` under the
             // floater's label. Without this, `resolve_window_hwnd(label)`
@@ -828,6 +841,7 @@ pub fn post_create_floating_window(
         args.width,
         args.height,
         parent_main_hwnd,
+        args.activate == Some(false),
     );
     post_task(ThreadId::UI, Some(&mut task));
 }
