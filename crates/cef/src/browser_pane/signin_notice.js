@@ -60,7 +60,7 @@
     const described = (el) => [...(el.labels || [])].map((l) => l.textContent).join(" ") + ` ${el.name} ${el.id} ${el.placeholder || ""} ${el.getAttribute("aria-label") || ""}`;
     const marked = passwords.find((i) => ac(i).includes("current-password"));
     if (marked || passwords.length < 2) return marked || null;
-    const again = /confirm|repeat|retype|again|verify/i;
+    const again = /confirm|repeat|retype|again|verify|re-?enter|password2|passwd2|pwd2/i;
     const isNew = (i) => ac(i).includes("new-password") || /new/i.test(described(i));
     const old = passwords.find((i) => !isNew(i) && !again.test(described(i)) && /current|existing|(^|[^a-z])old([^a-z]|pass|pw|$)/i.test(described(i)));
     if (old) return old;

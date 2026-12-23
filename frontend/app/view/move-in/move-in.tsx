@@ -1204,9 +1204,15 @@ function DreamingPanel(props: { dreaming: ReturnType<typeof useDreaming> }): JSX
     );
 }
 
+/** A pass whose apply stopped part way: memory has changed, so it is finished or undone (as `dreams-model.ts` decides). */
+function stoppedPartWay(job: DreamJob): boolean {
+    return job.holdReason === "applying" || (job.canApply && job.canRevert);
+}
+
 /** What a pass proposed, its check counts, and why it is held or failed. */
 function DreamJobDetail(props: { job: DreamJob }): JSX.Element {
     const detail = () => {
+        if (stoppedPartWay(props.job)) return t("moveIn.dream.stopped");
         if (props.job.holdReason) return props.job.holdReason;
         if (props.job.error) return props.job.error;
         if (props.job.reason && props.job.state === "idle") return props.job.reason;
@@ -1304,13 +1310,15 @@ function DreamJobRow(props: { job: DreamJob; dreaming: ReturnType<typeof useDrea
                     >
                         {t("moveIn.dream.apply")}
                     </Button>
-                    <Button
-                        tone="quiet"
-                        disabled={props.dreaming.busy()}
-                        onClick={() => props.dreaming.act(props.job.proposedId, "reject")}
-                    >
-                        {t("moveIn.dream.reject")}
-                    </Button>
+                    <Show when={!stoppedPartWay(props.job)}>
+                        <Button
+                            tone="quiet"
+                            disabled={props.dreaming.busy()}
+                            onClick={() => props.dreaming.act(props.job.proposedId, "reject")}
+                        >
+                            {t("moveIn.dream.reject")}
+                        </Button>
+                    </Show>
                 </Show>
                 <Show when={props.job.canRevert}>
                     <Button

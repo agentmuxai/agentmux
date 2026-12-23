@@ -17,6 +17,8 @@ pub(super) struct Kept {
     homes: &'static [&'static str],
     /// The sign-in files inside one such home.
     sign_in: &'static [&'static str],
+    /// Settings files of one such home, by the start of their name: copies of the account's, which may have a key written in.
+    settings: Option<&'static str>,
 }
 
 /// What a delete keeps for `provider`: its history folder (`history_native_subdir`), and for a harness with none,
@@ -46,7 +48,9 @@ pub(super) fn kept_for(provider: &ProviderConfig) -> Kept {
     };
     let mut paths = paths.to_vec();
     paths.extend(provider.history_native_subdir);
-    Kept { paths, homes, sign_in }
+    // Hermes: an agent's `config.yaml` starts as a copy of the account's, which may hold `model.api_key` itself.
+    let settings = (provider.id == "hermes").then_some("config.yaml");
+    Kept { paths, homes, sign_in, settings }
 }
 
 fn join(dir: &Path, rel: &str) -> PathBuf {
@@ -129,11 +133,63 @@ pub(super) fn remove_keeping(dir: &Path, kept: Option<&Kept>) -> std::io::Result
                     failures.note(&path, remove_any(&path, false));
                 }
             }
+            let Some(start) = kept.settings else { continue };
+            for file in std::fs::read_dir(agent.path())? {
+                let file = file?;
+                if file.file_name().to_string_lossy().starts_with(start) && file.file_type().is_ok_and(|t| t.is_file()) {
+                    let path = file.path();
+                    match drop_written_keys(&path) {
+                        Ok(dropped) => removed_any |= dropped,
+                        Err(e) => failures.note(&path, Err(e)),
+                    }
+                }
+            }
         }
     }
     match failures.0 {
         Some(e) => Err(e),
         None => Ok(Removal { kept: Some(join(dir, present[0])), removed_any }),
+    }
+}
+
+/// `text` with every key written into an `api_key` blanked (a `${NAME}` reference stays), and whether any was. `None` when
+/// one is written in a way a line can't be edited for (a map, a block, an anchor), so the file must go.
+fn without_written_keys(text: &str) -> Option<(String, bool)> {
+    let mut out = String::with_capacity(text.len());
+    let mut changed = false;
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\r', '\n']);
+        let entry = body.trim_start();
+        let entry = entry.strip_prefix("- ").unwrap_or(entry).trim_start();
+        // The key `api_key` itself, bare or quoted: `api_key_env` names a variable and holds no key.
+        if entry.starts_with('#') || !["api_key:", "api_key\":", "api_key':"].iter().any(|k| entry.contains(k)) {
+            out.push_str(line);
+            continue;
+        }
+        let value = entry.strip_prefix("api_key:")?.trim();
+        let bare = value.trim_start_matches(['"', '\'']);
+        if bare.is_empty() || bare.starts_with('$') || value.starts_with('#') {
+            out.push_str(line);
+        } else if value.starts_with(['|', '>', '{', '[', '&', '*']) {
+            return None;
+        } else {
+            let key_end = body.find("api_key:")? + "api_key:".len();
+            out.push_str(&body[..key_end]);
+            out.push_str(" \"\"");
+            out.push_str(&line[body.len()..]);
+            changed = true;
+        }
+    }
+    Some((out, changed))
+}
+
+/// Blank the written keys of the settings file at `path`, or remove it when that can't be done. Whether anything changed.
+fn drop_written_keys(path: &Path) -> std::io::Result<bool> {
+    let text = String::from_utf8_lossy(&std::fs::read(path)?).into_owned();
+    match without_written_keys(&text) {
+        Some((_, false)) => Ok(false),
+        Some((new, true)) => std::fs::write(path, new).map(|()| true),
+        None => std::fs::remove_file(path).map(|()| true),
     }
 }
 

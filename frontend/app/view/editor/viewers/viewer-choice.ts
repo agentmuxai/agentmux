@@ -114,12 +114,13 @@ export function droppedViewerOptions(name: string, type: string): ViewerId[] {
 
 /** Opening these with the system runs them: the editor asks first. */
 const PROGRAM =
-    /\.(exe|msi|com|scr|bat|cmd|ps1|ps1xml|psm1|lnk|app|pkg|appx|msix|appref-ms|application|settingcontent-ms|url|reg|jar|sh|command|tool|terminal|workflow|vbs|vbe|jse|wsf|wsh|hta|cpl|pif|scf|msc|desktop|run|appimage)$/i;
+    /\.(exe|msi|com|scr|bat|cmd|ps1|ps1xml|psm1|lnk|app|pkg|appx|msix|appref-ms|application|settingcontent-ms|url|reg|jar|sh|command|tool|terminal|workflow|vbs|vbe|jse|wsf|wsh|hta|cpl|pif|scf|msc|msp|appinstaller|diagcab|desktop|run|appimage)$/i;
 
 /** Whether opening the file with the system's app would run it, as far as its name says. srv also asks for what
- *  only the file says (`fs.open`). A `.js` is run by Windows' script host; elsewhere the system opens it as text. */
+ *  only the file says (`fs.open`). Windows runs a `.js` with its script host and a `.py` with the Python launcher; elsewhere
+ *  the system opens them as text. */
 export function isProgramPath(path: string): boolean {
-    return PROGRAM.test(path) || (isWindows() && /\.js$/i.test(path));
+    return PROGRAM.test(path) || (isWindows() && /\.(js|py|pyw)$/i.test(path));
 }
 
 /** Whether the probe says the file is binary (not text, and not SVG). */

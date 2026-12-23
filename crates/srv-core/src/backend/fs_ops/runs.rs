@@ -10,7 +10,7 @@ use std::path::Path;
 /// Windows: programs, scripts and the files a script host or launcher runs, besides what `PATHEXT` says.
 const WINDOWS: &[&str] = &[
     "exe", "msi", "com", "scr", "bat", "cmd", "ps1", "ps1xml", "psm1", "lnk", "appx", "msix", "appref-ms", "application", "settingcontent-ms", "url",
-    "reg", "jar", "msc", "cpl", "pif", "scf", "hta", "vbs", "vbe", "js", "jse", "wsf", "wsh",
+    "reg", "jar", "msc", "cpl", "pif", "scf", "hta", "vbs", "vbe", "js", "jse", "wsf", "wsh", "py", "pyw", "msp", "appinstaller", "diagcab",
 ];
 const MACOS: &[&str] = &["app", "pkg", "command", "tool", "terminal", "workflow", "jar"];
 const LINUX: &[&str] = &["desktop", "run", "appimage", "jar"];

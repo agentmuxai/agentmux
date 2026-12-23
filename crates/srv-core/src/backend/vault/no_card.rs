@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use agentmux_common::allowed_origins::target_origin;
 
 use super::login_tags::{has_tag, own_origins, tags_of, MASTER_TAG};
-use super::passkeys::{host_of, rp_id_fits, RP_ID};
+use super::passkeys::{rp_id_fits, RP_ID};
 use super::signins;
 use super::uses::{UseRequest, DRONE_ACTOR};
 use super::use_pace::use_pace;
@@ -114,7 +114,7 @@ fn destination_ok(req: &UseRequest, row: &VaultRow) -> bool {
     // A passkey's site is its relying party: a page may use it when the id fits the page's host (WebAuthn's rule).
     if row.kind == "passkey" {
         let rp = signins::fields_of(row).get(RP_ID).cloned().unwrap_or_default();
-        return origin.and_then(|o| host_of(&o)).is_some_and(|host| rp_id_fits(&rp, &host));
+        return origin.and_then(|o| super::passkeys::host_of(&o)).is_some_and(|host| rp_id_fits(&rp, &host));
     }
     let own = own_origins(row);
     if !own.is_empty() {

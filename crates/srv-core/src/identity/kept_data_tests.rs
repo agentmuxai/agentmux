@@ -80,3 +80,13 @@ fn a_second_removal_deletes_nothing() {
     let again = remove_keeping(&dir, Some(&kept_for(get_provider("hermes").unwrap()))).unwrap();
     assert!(again.kept.is_some() && !again.removed_any);
 }
+
+#[test]
+fn a_key_written_into_a_settings_copy_is_blanked_and_a_reference_to_one_stays() {
+    let text = "model:\n  api_key: sk-written\n  base_url: x\nother:\n  - api_key: \"sk-two\"\n  api_key: \"${OPENAI_API_KEY}\"\n# api_key: note\n";
+    let want = "model:\n  api_key: \"\"\n  base_url: x\nother:\n  - api_key: \"\"\n  api_key: \"${OPENAI_API_KEY}\"\n# api_key: note\n";
+    assert_eq!(without_written_keys(text), Some((want.to_string(), true)));
+    assert_eq!(without_written_keys("model:\n  api_key_env: MY_KEY\n"), Some(("model:\n  api_key_env: MY_KEY\n".to_string(), false)));
+    assert_eq!(without_written_keys("model: {api_key: sk-written}\n"), None);
+    assert_eq!(without_written_keys("model:\n  api_key: |\n    sk-written\n"), None);
+}

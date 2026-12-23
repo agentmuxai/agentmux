@@ -104,7 +104,13 @@ function ViewerFor(props: { model: EditorViewModel; tabId: string; viewer: Viewe
     const file = () => (dropped() ? droppedFileOf(path()) : undefined);
     const probe = () => model.viewerTabs.probe(props.tabId);
     const revision = () => model.viewerTabs.revision(props.tabId);
-    const openWithSystem = (runConfirmed?: boolean) => openWithTheSystemsApp(path(), runConfirmed === true);
+    // The yes to "Run this file?" is for the file that was asked about: after stepping to another, nothing runs.
+    let askedAbout = "";
+    const openWithSystem = (runConfirmed?: boolean) => {
+        if (runConfirmed === true && path() !== askedAbout) return;
+        askedAbout = path();
+        return openWithTheSystemsApp(askedAbout, runConfirmed === true);
+    };
     const follows = () => !!tab()?.followFolder;
     const canFollow = () => !dropped() && (props.viewer === "image" || props.viewer === "media");
 

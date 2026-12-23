@@ -554,9 +554,11 @@ async fn type_into_in(cdp: &mut CdpSession, obj: &str, text: &str, origin: &str,
     if let Some(e) = prepared.get("error").and_then(Value::as_str) {
         return Err(e.to_string());
     }
-    let seen = call_on(cdp, obj, &check_and_set(), vec![json!(origin), json!(text), json!(TAINT_ATTR), json!(kind), json!(top)]).await?;
-    // The page has had the value unless a check refused before it was set (a page that then changed it still had it).
-    *set |= !matches!(seen.as_str(), Some("origin" | "changed" | "covered" | "framed"));
+    let seen = call_on(cdp, obj, &check_and_set(), vec![json!(origin), json!(text), json!(TAINT_ATTR), json!(kind), json!(top)]).await;
+    // The page has had the value unless a check refused before it was set: a page that then changed it still had it, and so
+    // may one whose call failed or timed out (an input handler that blocks, as an alert does).
+    *set |= !matches!(&seen, Ok(v) if matches!(v.as_str(), Some("origin" | "changed" | "covered" | "framed")));
+    let seen = seen?;
     match seen.as_str() {
         Some("ok") => Ok(()),
         Some("origin") => Err(left()),

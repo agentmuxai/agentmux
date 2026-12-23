@@ -331,6 +331,8 @@ fn a_moved_agent_takes_its_memory_to_the_new_account_and_no_sign_in() {
     assert!(!second.join("auth.json").exists(), "the sign-in does not move");
     assert!(read(&second.join("config.yaml")).contains("name: b"), "the new account's settings");
     assert!(!first.exists(), "one home, not two that drift apart");
-    // And back again.
-    assert_eq!(read(&launch("a").join("memories").join("MEMORY.md")), "learned");
+    // And back again, with the sign-in the agent made for itself under the first account.
+    let back = launch("a");
+    assert_eq!(read(&back.join("memories").join("MEMORY.md")), "learned");
+    assert_eq!(read(&back.join("auth.json")), "{}");
 }

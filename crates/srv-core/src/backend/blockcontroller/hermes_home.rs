@@ -77,6 +77,7 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result
     let model = named(env, "HERMES_MODEL");
     std::fs::create_dir_all(&home)?;
     drop_copied_sign_in(&home)?;
+    restore_own_sign_in(shared, &home, &key)?;
     // Named first: a step below that fails must not leave the agent on the account's home (the launch is stopped by the error).
     env.insert("HERMES_HOME".to_string(), home.to_string_lossy().into_owned());
     if url.is_none() {
@@ -94,20 +95,53 @@ pub(super) fn prepare_home(env: &mut HashMap<String, String>) -> std::io::Result
 }
 
 /// The agent's home under another sign-in, when this one has none: the agent was moved to this account, and what it
-/// learned comes with it. No sign-in comes, and the old account's settings are set aside so this account's are used.
+/// learned comes with it. No sign-in comes, and the old account's settings are set aside so this account's are used. All of
+/// that is done in the old place and the move is last, so a launch that stops part way does it again.
 fn carry_from_another_account(shared: &Path, home: &Path, key: &str) -> std::io::Result<()> {
     let Some(old) = home_under_another_account(shared, key) else {
         return Ok(());
     };
-    std::fs::create_dir_all(shared.join("profiles"))?;
-    std::fs::rename(&old, home)?;
+    let copies = std::fs::read_to_string(old.join(MARKER)).is_ok_and(|t| t.contains("sign-in"));
     for name in SIGN_IN {
-        remove(&home.join(name))?;
+        if copies {
+            remove(&old.join(name))?;
+        } else {
+            set_aside_own_sign_in(&old, key, name)?;
+        }
     }
-    remove(&home.join(ACCOUNT_SETTINGS))?;
-    if home.join(MARKER).exists() {
-        rename_if_there(&home.join("config.yaml"), &home.join(PREVIOUS_SETTINGS))?;
-        remove(&home.join(MARKER))?;
+    remove(&old.join(ACCOUNT_SETTINGS))?;
+    if old.join(MARKER).exists() {
+        rename_if_there(&old.join("config.yaml"), &old.join(PREVIOUS_SETTINGS))?;
+        remove(&old.join(MARKER))?;
+    }
+    std::fs::create_dir_all(shared.join("profiles"))?;
+    std::fs::rename(&old, home)
+}
+
+/// Where a root keeps the sign-in files an agent made for itself (a `hermes auth login` in its home) while the agent is on
+/// another account: with the account they were made under, and removed with it.
+fn own_sign_in_dir(root: &Path, key: &str) -> PathBuf {
+    root.join("own-sign-ins").join(key)
+}
+
+/// `old` is `<root>/profiles/<key>` or `<root>/agents/<key>`.
+fn set_aside_own_sign_in(old: &Path, key: &str, name: &str) -> std::io::Result<()> {
+    let Some(root) = old.parent().and_then(Path::parent) else { return Ok(()) };
+    if !old.join(name).is_file() {
+        return Ok(());
+    }
+    let aside = own_sign_in_dir(root, key);
+    std::fs::create_dir_all(&aside)?;
+    std::fs::rename(old.join(name), aside.join(name))
+}
+
+/// The agent is back on an account it had made a sign-in of its own under: the files return to its home.
+fn restore_own_sign_in(shared: &Path, home: &Path, key: &str) -> std::io::Result<()> {
+    let aside = own_sign_in_dir(shared, key);
+    for name in SIGN_IN {
+        if aside.join(name).is_file() && !home.join(name).exists() {
+            std::fs::rename(aside.join(name), home.join(name))?;
+        }
     }
     Ok(())
 }

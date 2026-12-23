@@ -5810,6 +5810,7 @@
     "moveIn.dream.apply": "Apply pass",
     "moveIn.dream.reject": "Reject pass",
     "moveIn.dream.revert": "Undo pass",
+    "moveIn.dream.stopped": "The pass stopped part way. Apply it to finish, or undo it.",
     "moveIn.dream.evidence": "{{found}} of {{total}} sessions · {{tokens}} tokens · about {{passes}} passes",
     "moveIn.dream.missing": "{{count}} sessions not imported yet",
     "moveIn.dream.cost": "estimate ${{low}}–${{high}}; caps apply",

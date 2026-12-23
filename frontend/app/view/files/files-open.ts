@@ -35,13 +35,13 @@ const OS_APP = new Set(
 );
 
 /** Files that run something when the OS opens them. */
-const PROGRAM = new Set("exe msi com scr lnk app pkg appx msix url reg".split(" "));
+const PROGRAM = new Set("exe msi com scr lnk app pkg appx msix url reg msp appinstaller diagcab".split(" "));
 
 /** What the system also runs when it opens the file with its default app: a script host, a launcher or a Java
  *  launcher. These files still open in the Editor on a double-click (they are source there); only opening them
  *  with the default app asks first. */
 const RUNS_WHEN_OPENED = {
-    windows: new Set("bat cmd vbs vbe js jse wsf wsh hta jar msc cpl pif application appref-ms".split(" ")),
+    windows: new Set("bat cmd vbs vbe js jse wsf wsh hta jar msc cpl pif application appref-ms py pyw".split(" ")),
     macos: new Set("command tool terminal jar".split(" ")),
     linux: new Set("desktop appimage jar".split(" ")),
 };
