@@ -15,6 +15,7 @@ import { createSignal, For, onMount, Show } from "solid-js";
 
 import { Button, CloseButton, Pill, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import english from "@/app/i18n/locales/en.json";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
@@ -87,6 +88,25 @@ export async function createFactoryFromTemplate(templateId: string, name: string
     return { slug: res.board.slug, summary: res.summary };
 }
 
+/** What a person who never saw a factory needs about one template: the four answers, when the app has words for it. */
+function FactoryExplanation(props: { id: string }) {
+    const parts = () => (`factory.explain.${props.id}.in` in english ? (["in", "stages", "waits", "out"] as const) : []);
+    return (
+        <Show when={parts().length > 0}>
+            <dl class="factory-look__explain">
+                <For each={parts()}>
+                    {(part) => (
+                        <>
+                            <dt>{t(`factory.explain.${part}`)}</dt>
+                            <dd>{t(`factory.explain.${props.id}.${part}`)}</dd>
+                        </>
+                    )}
+                </For>
+            </dl>
+        </Show>
+    );
+}
+
 /** For this long after a template opens, "Create this factory" ignores a press: the second click of a double-click lands then. */
 export const MAKE_GUARD_MS = 600;
 
@@ -134,6 +154,7 @@ export function FactoryTemplateLook(props: { template: FactoryTemplateOption; on
                 </Show>
             </h4>
             <p class="factory-look__text">{props.template.purpose}</p>
+            <FactoryExplanation id={props.template.id} />
             <FactoryTemplateFlow id={props.template.id} stages={props.template.stages} />
             <p class="factory-look__makes">{t("factory.look.makes", { count: props.template.stages.length })}</p>
             <div class="factory-look__ask">
@@ -183,6 +204,7 @@ export function FactoryNewPanel(props: { onCreated: (slug: string, summary: stri
                 keyed
                 fallback={
                     <>
+                        <p class="factory-new__hint">{t("factory.what")}</p>
                         <p class="factory-new__hint">{t("factory.pickTemplateHint")}</p>
                         <Show when={failed()} fallback={<FactoryTemplateOptions templates={templates()} onPick={setPickedId} />}>
                             <p class="factory-new__error">{t("factory.templatesFailed")}</p>

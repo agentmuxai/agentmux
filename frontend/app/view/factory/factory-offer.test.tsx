@@ -143,7 +143,7 @@ describe("the offer card", () => {
     it("shows when unseen and hides when dismissed or chosen", () => {
         const unseen = card(null);
         expect(unseen.container.textContent).toContain("Set up a factory");
-        expect(unseen.container.textContent).toContain("A factory is a board where agents hand work from idea to done, with checks along the way");
+        expect(unseen.container.textContent).toContain("A factory is a set path that work follows from start to finish");
         cleanup();
         expect(card("dismissed").container.textContent).toBe("");
         cleanup();
@@ -256,6 +256,16 @@ describe("looking at a template", () => {
         expect(h.create).not.toHaveBeenCalled();
         expect(h.input).not.toHaveBeenCalled();
         expect(h.set).not.toHaveBeenCalled();
+    });
+
+    it("explains the factory, then the template: what goes in, what happens, where it waits and what comes out", async () => {
+        const view = await offer("reach");
+        expect(view.container.textContent).toContain("waits until a check passes or a person approves");
+        press(rows(view.container)[0]);
+        for (const heading of ["What goes in", "What happens", "Where it waits for you", "What comes out"]) {
+            expect(view.container.textContent).toContain(heading);
+        }
+        expect(view.container.textContent).toContain("A person approves the spec before it is built");
     });
 
     it("ignores the second click of a double-click that lands on Create", async () => {

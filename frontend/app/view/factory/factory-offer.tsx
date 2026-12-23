@@ -107,8 +107,8 @@ export function FactoryOfferCard(props: {
         >
             <Show when={props.mode === "card"}>
                 <h3 class="factory-offer__title">{t("factory.offer.title")}</h3>
-                <p class="factory-offer__line">{t("factory.offer.line")}</p>
             </Show>
+            <p class="factory-offer__line">{t("factory.what")}</p>
             <Show
                 when={picked()}
                 keyed

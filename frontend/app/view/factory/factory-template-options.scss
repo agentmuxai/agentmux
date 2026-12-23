@@ -116,6 +116,19 @@
     font-weight: 600;
 }
 
+.factory-look__explain {
+    margin: 0;
+
+    dt {
+        font-weight: 600;
+    }
+
+    dd {
+        margin: 0 0 var(--space-2);
+        color: var(--secondary-text-color);
+    }
+}
+
 .factory-look__error {
     margin: 0;
     color: var(--error-text-color);
