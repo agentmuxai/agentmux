@@ -207,27 +207,43 @@ impl Taker<'_> {
         let none = |outcome| Taken { outcome, effect: Effect::None, kept: None };
         // The adapter is not asked about a record the layer already holds or voids.
         let Some(decision) = decision else { return Ok(none(outcome)) };
-        // Why the other side of a conflict is kept, when this record won one: a retake keeps it the same way.
-        let lost = match &decision {
-            Decision::Conflict { current: Chose::Incoming, kept, .. } => Some(kept.label()),
-            _ => None,
-        };
-        let result = match decision {
+        // `kept` is why the other side of a conflict is kept, when this record won one: a retake keeps it the same way.
+        let (kept, result) = match decision {
             Decision::KeptLocal => return Ok(none(outcome)),
-            Decision::Applied => self.current(rec, None, false, now_ms).map(|effect| Taken { outcome, effect, kept: None }),
+            Decision::Applied => (None, self.current(rec, None, false, now_ms)),
             Decision::Conflict { current: Chose::Incoming, kept, .. } => {
                 let label = kept.label();
-                self.current(rec, Some(&label), false, now_ms).map(|effect| Taken { outcome, effect, kept: Some(label) })
+                let result = self.current(rec, Some(&label), false, now_ms);
+                (Some(label), result)
             }
+            // This record lost, so it is not the record's current state and `retake` has nothing to do with it.
             Decision::Conflict { current: Chose::Local, kept, .. } => {
                 let label = kept.label();
-                self.keep_incoming(rec, &label, now_ms).map(|effect| Taken { outcome, effect, kept: Some(label) })
+                return match self.keep_or_note(rec, &label, now_ms)? {
+                    Ok(effect) => Ok(Taken { outcome, effect, kept: Some(label) }),
+                    Err(e) => Err(format!("{e}: the log holds the record, and a later pass keeps it")),
+                };
             }
         };
         // The log holds the record now. What the store could not take of it is noted, so a record that is never sent again is
         // still taken; what it took, or is not going to, is not.
-        self.note_for_retake(h, matches!(&result, Err(_) | Ok(Taken { effect: Effect::Deferred(_), .. })), lost.as_deref())?;
-        result.map_err(|e| format!("{e}: the log holds the record, and `retake` takes it again"))
+        self.note_for_retake(h, matches!(&result, Err(_) | Ok(Effect::Deferred(_))), kept.as_deref())?;
+        match result {
+            Ok(effect) => Ok(Taken { outcome, effect, kept }),
+            Err(e) => Err(format!("{e}: the log holds the record, and `retake` takes it again")),
+        }
+    }
+
+    /// Keeps `rec`, the side of a conflict that lost, beside its entry. One that cannot be kept now is noted as such, and each
+    /// pass tries it again until it can: a retake takes a record's current state, which the losing side is not.
+    fn keep_or_note(&self, rec: &Record, label: &str, now_ms: i64) -> Result<Result<Effect, String>, String> {
+        let h = &rec.header;
+        let result = self.keep_incoming(rec, label, now_ms);
+        match &result {
+            Ok(_) => sync_capture::kept_now(self.store, &h.collection, &h.record)?,
+            Err(_) => sync_capture::keep_later(self.store, h, label)?,
+        }
+        Ok(result)
     }
 
     /// The log holds the record now. What the store could not take of it (`again`) is noted, so a record that is never sent again
@@ -259,17 +275,25 @@ impl Taker<'_> {
                 sync_capture::arrived_clear(self.store, collection, &a.origin, a.seq)?;
                 continue;
             };
-            let won = if a.how == "won" { a.kept.clone() } else { None };
-            let result = match a.how.as_str() {
-                "lost" => self.keep_incoming(&rec, a.kept.as_deref().unwrap_or_default(), now_ms),
-                _ if self.written_over_here(&rec)? => {
-                    let apart = Kept::SameTime { machine: rec.header.version.machine.clone() };
-                    self.keep_incoming(&rec, &apart.label(), now_ms)
-                }
-                _ => self.current(&rec, won.as_deref(), false, now_ms),
+            // Why the record is to be kept beside the entry, if it is not to be the entry's value.
+            let keep = match a.how.as_str() {
+                "lost" => Some(a.kept.clone().unwrap_or_default()),
+                _ if self.written_over_here(&rec)? => Some(Kept::SameTime { machine: rec.header.version.machine.clone() }.label()),
+                _ => None,
             };
-            self.note_for_retake(&rec.header, matches!(&result, Err(_) | Ok(Effect::Deferred(_))), won.as_deref())?;
-            sync_capture::arrived_clear(self.store, collection, &a.origin, a.seq)?;
+            let result = match &keep {
+                Some(label) => self.keep_or_note(&rec, label, now_ms)?,
+                None => {
+                    let won = if a.how == "won" { a.kept.as_deref() } else { None };
+                    let result = self.current(&rec, won, false, now_ms);
+                    self.note_for_retake(&rec.header, matches!(&result, Err(_) | Ok(Effect::Deferred(_))), won)?;
+                    result
+                }
+            };
+            // A value that could not be kept stays here, noted, for the next pass.
+            if keep.is_none() || result.is_ok() {
+                sync_capture::arrived_clear(self.store, collection, &a.origin, a.seq)?;
+            }
             out.push((rec.header.record.clone(), result));
         }
         Ok(out)

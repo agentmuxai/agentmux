@@ -188,6 +188,31 @@ pub(super) fn arrived_pending(store: &Store, collection: &str) -> Result<Vec<Arr
     rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
 }
 
+/// Notes that the record `h` names is the side of a conflict that lost and is still to be kept beside its entry: it waits
+/// as an arrived record, which each pass takes up again, and is counted with the records waiting.
+pub(super) fn keep_later(store: &Store, h: &Header, kept: &str) -> Result<(), String> {
+    {
+        let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute(
+            "INSERT OR REPLACE INTO db_sync_vault_arrived (collection, origin, seq, how, kept) VALUES (?1, ?2, ?3, 'lost', ?4)",
+            params![h.collection, h.origin, h.seq as i64, kept],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    retried(store, &h.collection, &h.record)
+}
+
+/// The side of a conflict of `record` is kept: it is counted no more, unless the record itself still waits to be taken.
+pub(super) fn kept_now(store: &Store, vault: &str, record: &str) -> Result<(), String> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    conn.execute(
+        "DELETE FROM db_sync_vault_retries WHERE vault = ?1 AND record = ?2 AND NOT EXISTS (SELECT 1 FROM db_sync_vault_retake WHERE vault = ?1 AND record = ?2)",
+        params![vault, record],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// A record that arrived is taken, or is not going to be.
 pub(super) fn arrived_clear(store: &Store, collection: &str, origin: &str, seq: u64) -> Result<(), String> {
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
