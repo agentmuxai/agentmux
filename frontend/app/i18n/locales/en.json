@@ -6037,6 +6037,8 @@
     "drone.runs.started": "Started",
     "drone.runs.finished": "Finished",
     "drone.runs.stillRunning": "Still running",
+    "drone.runs.waitingForAnswer": "Waiting for an answer",
+    "drone.runs.waitingForAnswerHelp": "A step was running when AgentMux stopped. Ask an agent to run that step again, skip it or cancel the run.",
     "drone.runs.reason": "Reason",
     "drone.runs.summary": "Summary",
     "drone.runs.steps": "Steps",
