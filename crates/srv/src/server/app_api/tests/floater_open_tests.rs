@@ -126,6 +126,28 @@ async fn the_persons_own_floating_open_is_as_it_was() {
 }
 
 #[tokio::test]
+async fn floating_opens_still_being_made_count_toward_the_cap() {
+    let state = test_state();
+    let tab = tab_in_a_window(&state).await;
+    let seen = watch_floaters(&state, Some(rect()));
+    let agent = an_agent();
+    let mut held = Vec::new();
+    for n in 0..3 {
+        let (ahead, slot) = crate::server::app_api::floater_place::reserve(&state, &agent).await.expect("under the cap");
+        assert_eq!(ahead, n);
+        held.push(slot);
+    }
+
+    open_pane(&state, floating(&tab, Some(&agent))).await.expect("the fourth");
+    assert_eq!(seen.lock().unwrap()[0]["place"]["cascade"], json!(3), "stepped past the ones still being made");
+    let refused = open_pane(&state, floating(&tab, Some(&agent))).await.unwrap_err();
+    assert!(refused.starts_with("FLOATER_LIMIT"), "{refused}");
+
+    drop(held);
+    open_pane(&state, floating(&tab, Some(&agent))).await.expect("their places are free again");
+}
+
+#[tokio::test]
 async fn the_fifth_floating_pane_is_refused_with_the_four_that_are_open() {
     let state = test_state();
     let tab = tab_in_a_window(&state).await;

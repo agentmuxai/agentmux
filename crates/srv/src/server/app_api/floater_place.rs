@@ -234,6 +234,49 @@ pub(crate) async fn live_floaters(state: &crate::server::AppState, agent: &str) 
     named.into_iter().filter(|b| s.blocks.contains_key(b)).collect()
 }
 
+/// Floating panes each agent is having made: past the cap check, not yet on its record.
+fn reserved() -> std::sync::MutexGuard<'static, HashMap<String, usize>> {
+    static HELD: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+    HELD.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A place under the cap held for one floating pane, given up when dropped: once the pane is on the agent's record,
+/// or when making it failed.
+pub(crate) struct Slot {
+    agent: String,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut held = reserved();
+        if let Some(count) = held.get_mut(&self.agent) {
+            *count -= 1;
+            if *count == 0 {
+                held.remove(&self.agent);
+            }
+        }
+    }
+}
+
+/// Take a place under [`MAX_FLOATERS`] for `agent`, or the refusal. Counted and taken in one step, so opens that run
+/// together can't all find room for one. The number is how many floaters are ahead of this one, open or being made.
+pub(crate) async fn reserve(state: &crate::server::AppState, agent: &str) -> Result<(usize, Slot), String> {
+    let s = state.srv_state.lock().await;
+    let mut held = reserved();
+    let mut open = crate::server::pane_openers::floaters_of(agent);
+    open.retain(|b| s.blocks.contains_key(b));
+    let coming = held.get(agent).copied().unwrap_or(0);
+    if open.len() + coming >= MAX_FLOATERS {
+        if coming == 0 {
+            return Err(limit_text(&open));
+        }
+        let open = open.len();
+        return Err(format!("FLOATER_LIMIT: you have {open} floating panes open and {coming} more being opened: dock or close one first"));
+    }
+    *held.entry(agent.to_string()).or_default() += 1;
+    Ok((open.len() + coming, Slot { agent: agent.to_string() }))
+}
+
 /// Whether this system keeps a window placed above every display off every screen (checked on Windows and macOS).
 pub(crate) const BACKGROUND_PLATFORM: bool = cfg!(any(windows, target_os = "macos"));
 

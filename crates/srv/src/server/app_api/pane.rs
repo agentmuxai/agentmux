@@ -98,7 +98,7 @@ pub(super) async fn open_pane_floating(
     meta: MetaMapType,
 ) -> Result<PaneOpenResult, String> {
     let view = cmd.view.clone();
-    let open_already = floaters_under_the_cap(state, cmd).await?;
+    let (ahead, slot) = floaters_under_the_cap(state, cmd).await?;
 
     // Source workspace from the reducer's canonical tab→workspace map.
     let source_ws_id = {
@@ -129,8 +129,10 @@ pub(super) async fn open_pane_floating(
     if let Some(agent) = cmd.opener.as_deref() {
         crate::server::browser_sessions::note_opened(state, &block_id, agent, cmd);
     }
+    // On the agent's record now, which the cap counts.
+    drop(slot);
     let mut result = PaneOpenResult::docked(block_id.clone(), new_tab_id.clone(), view, true);
-    if let Err(why) = announce_floater(state, &source_ws_id, &new_ws_id, cmd, &mut result, open_already.len()).await {
+    if let Err(why) = announce_floater(state, &source_ws_id, &new_ws_id, cmd, &mut result, ahead).await {
         drop_refused_floater(state, &new_tab_id, &new_ws_id, &block_id).await;
         return Err(format!("pane.open: floating: the window could not open it ({why}); nothing was opened"));
     }
@@ -160,17 +162,12 @@ pub(crate) async fn delete_floater_workspace(state: &AppState, workspace_id: &st
     crate::server::service::publish_events(state, &events);
 }
 
-/// An agent has at most `MAX_FLOATERS` floating panes open: checked before anything is made. Returns the ones
-/// it has open now.
-async fn floaters_under_the_cap(state: &AppState, cmd: &CommandPaneOpenData) -> Result<Vec<String>, String> {
-    let open_already = match cmd.opener.as_deref() {
-        Some(agent) => super::floater_place::live_floaters(state, agent).await,
-        None => Vec::new(),
-    };
-    if open_already.len() >= super::floater_place::MAX_FLOATERS {
-        return Err(super::floater_place::limit_text(&open_already));
-    }
-    Ok(open_already)
+/// An agent has at most `MAX_FLOATERS` floating panes open: a place is taken before anything is made. Returns how
+/// many are ahead of this one, and the place (the person's own opens take none).
+async fn floaters_under_the_cap(state: &AppState, cmd: &CommandPaneOpenData) -> Result<(usize, Option<super::floater_place::Slot>), String> {
+    let Some(agent) = cmd.opener.as_deref() else { return Ok((0, None)) };
+    let (ahead, slot) = super::floater_place::reserve(state, agent).await?;
+    Ok((ahead, Some(slot)))
 }
 
 /// Create the block through the reducer (NOT wcore-direct) so it lands in

@@ -184,10 +184,7 @@ pub(crate) async fn float_pane(
     let Some((src_tab, src_ws)) = home_of(state, target).await else {
         return Err((StatusCode::NOT_FOUND, format!("that pane is gone: {target} is no longer in a tab")));
     };
-    let open = floater_place::live_floaters(state, agent).await;
-    if open.len() >= floater_place::MAX_FLOATERS {
-        return Err((StatusCode::TOO_MANY_REQUESTS, floater_place::limit_text(&open)));
-    }
+    let (ahead, slot) = floater_place::reserve(state, agent).await.map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
     super::deeplink_guard::check_place_rate(agent).map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
     let view = state.mstore.get::<Block>(target).ok().flatten().map(|b| crate::backend::obj::meta_get_string(&b.meta, "view", "")).unwrap_or_default();
     if view == "browser" {
@@ -206,8 +203,10 @@ pub(crate) async fn float_pane(
         return Err((StatusCode::BAD_GATEWAY, "the pane could not be floated: no workspace was made for it".to_string()));
     };
     super::pane_openers::set_floating(target, true);
+    // On the agent's record now, which the cap counts.
+    drop(slot);
     let mut result = PaneOpenResult::docked(target.to_string(), String::new(), view, false);
-    if let Err(why) = super::app_api::pane::announce_floater(state, &src_ws, &new_ws, &cmd, &mut result, open.len()).await {
+    if let Err(why) = super::app_api::pane::announce_floater(state, &src_ws, &new_ws, &cmd, &mut result, ahead).await {
         let end = undo_float(state, target, &new_ws, (&src_tab, &src_ws)).await;
         return Err((StatusCode::BAD_GATEWAY, format!("the window could not open the floating pane ({why}); {end}")));
     }
