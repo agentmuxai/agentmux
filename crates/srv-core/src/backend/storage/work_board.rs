@@ -149,7 +149,7 @@ pub struct TaskMatch<'a> {
     pub state: &'a str,
     pub claimed_by: &'a str,
     pub pr_url: &'a str,
-    /// Only the tasks last changed at or before this.
+    /// Only the tasks last changed at or before this; the answer then has the longest-unchanged first, so a limit keeps those.
     pub updated_at_most: Option<i64>,
 }
 
@@ -402,8 +402,8 @@ impl Store {
         self.work_board_read(board_id, &TaskMatch::default(), finished_since_ms, limit, now_ms)
     }
 
-    /// The tasks of [`Self::work_board_list`] that `wanted` keeps, on every board, newest first. The limit is applied to the
-    /// matches, so an old task is found however many newer ones there are.
+    /// The tasks of [`Self::work_board_list`] that `wanted` keeps, on every board, newest first (longest-unchanged first
+    /// with `updated_at_most`). The limit is applied to the matches, so an old task is found however many newer ones there are.
     pub fn work_board_match(
         &self,
         wanted: &TaskMatch<'_>,
@@ -439,9 +439,10 @@ impl Store {
                 AND (?5 = '' OR q.claimed_by = ?5)
                 AND (?6 = '' OR c.pr_url = ?6)
                 AND q.updated_at <= ?7
-              ORDER BY q.updated_at DESC
+              ORDER BY q.updated_at {order}
               LIMIT ?2",
             q = q_cols(),
+            order = if wanted.updated_at_most.is_some() { "ASC" } else { "DESC" },
             done = work_state::DONE,
             cancelled = work_state::CANCELLED,
             failed = work_state::FAILED,

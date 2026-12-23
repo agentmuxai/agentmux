@@ -377,7 +377,8 @@ pub(crate) fn agents_answer(rows: &[crate::backend::agent_runtime_state::AgentRu
 /// The most characters of a task's last note that a `tasks` answer carries.
 const NOTE_CHARS: usize = 300;
 
-/// `tasks`: the tasks that match, newest first as the board lists them, cut to the limit. Each says its board
+/// `tasks`: the tasks that match, in the order the store gave them (newest first as the board lists them, or the
+/// longest-untouched first when idle days are asked), cut to the limit. Each says its board
 /// and the agent it is for as well as who holds it, the head of the holder's last note, and what srv has
 /// learned of its pull request (when it merged, and the release that holds it), so a sweep can tell a task
 /// whose agent quit or whose PR merged without asking GitHub.
