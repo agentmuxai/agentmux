@@ -369,7 +369,7 @@
     // "notify:notices:toast": true,
 
     // Play the falling shutdown chime when something other than you asked to shut an agent down
-    // and you have 30 seconds to keep it running (15 when the agent is quitting itself).
+    // and you have 10 seconds to keep it running (15 when the agent is quitting itself).
     // Default true.
     // "notify:sound:agent.shutdown.pending": true,
 

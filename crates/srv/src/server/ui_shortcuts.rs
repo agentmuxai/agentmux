@@ -203,7 +203,7 @@ async fn close_pane(state: &AppState, req: &UiRunCommandRequest) -> axum::respon
     let Some(target) = req.target.as_deref().map(str::trim).filter(|t| !t.is_empty()) else {
         return err_response(
             StatusCode::BAD_REQUEST,
-            "pane:close needs `target`, the pane to close (the user gets 30 seconds to keep it)".to_string(),
+            format!("pane:close needs `target`, the pane to close (the user gets {} seconds to keep it)", crate::sagas::pending_shutdown::OVERRIDE_WINDOW.as_secs()),
         );
     };
     let (code, body) = crate::server::app_api::pane::close_pane_as(
@@ -219,7 +219,7 @@ async fn close_pane(state: &AppState, req: &UiRunCommandRequest) -> axum::respon
         StatusCode::ACCEPTED => Json(json!({ "ok": true, "data": {
             "ran": false,
             "pending": body,
-            "reason": "its user has 30 seconds to keep it, and it closes after that unless they do",
+            "reason": format!("its user has {} seconds to keep it, and it closes after that unless they do", crate::sagas::pending_shutdown::OVERRIDE_WINDOW.as_secs()),
         } }))
         .into_response(),
         _ => err_response(code, body.get("error").and_then(|e| e.as_str()).unwrap_or("close failed").to_string()),

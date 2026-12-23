@@ -524,10 +524,13 @@ pub(crate) async fn forward_stop_to_shared_channel(
     Some((entry.agent_id, outcome))
 }
 
+/// How long to watch another AgentMux's keep-running window: longer than ours, as an older one counts 30 s.
+const REMOTE_WINDOW_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
+
 /// Wait for the other instance's user to let its keep-running window run out (or keep the agent running).
 pub(crate) async fn wait_for_remote_window(state: &AppState, local_url: &str, auth_key: &str, request_id: &str) -> Result<(), String> {
     let url = format!("{}/api/v1/agent/shutdown/{request_id}", local_url.trim_end_matches('/'));
-    let give_up = std::time::Instant::now() + crate::sagas::pending_shutdown::OVERRIDE_WINDOW + std::time::Duration::from_secs(15);
+    let give_up = std::time::Instant::now() + REMOTE_WINDOW_WAIT;
     loop {
         let mut req = state.http_client.get(&url);
         if !auth_key.is_empty() {
@@ -724,11 +727,11 @@ async fn forward_stop_pending(
     })
 }
 
-/// Stop agents and KEEP their panes, behind the user's 30 s override. Internal
+/// Stop agents and KEEP their panes, behind the user's 10 s override. Internal
 /// only, since `Stop agents` closes the tab (`fleet_close_agents_with_override`):
 /// the fork slug migration, which restarts the agents in the same panes, and
 /// `Agents stop` of another agent are its callers. Every target running on
-/// this instance waits for its user's 30 s override, all windows in parallel
+/// this instance waits for its user's 10 s override, all windows in parallel
 /// (docs/specs/SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5). A target running on
 /// another instance on this machine is asked there, in that instance's own
 /// window (`forward_stop_pending`). Targets running nowhere go through
@@ -867,7 +870,7 @@ async fn ask_other_instances(
 }
 
 /// `Stop agents`, from an agent: close each target agent's tab, as the user's
-/// tab × does, after the same 30 s override window as any other shutdown the
+/// tab × does, after the same 10 s override window as any other shutdown the
 /// user didn't ask for (docs/specs/SPEC_STOP_AN_AGENT_ONE_WAY_AND_SHUTDOWN_TOAST_2026_10_23.md
 /// §3.1). The targets no request covers yet share one window, with one notification and one audit
 /// entry (`request_batch`), and the user can keep any one of them; a target that already has a window

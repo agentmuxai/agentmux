@@ -786,7 +786,7 @@ async fn closes_its_pane(state: &AppState, target: &str) -> Option<bool> {
     Some(stack.iter().all(|m| m == target || !s.blocks.contains_key(m)))
 }
 
-/// Close the tab `target_block_id` on behalf of `caller_agent_id`: it waits 30 s for its
+/// Close the tab `target_block_id` on behalf of `caller_agent_id`: it waits 10 s for its
 /// user to keep it (§6.5) and answers 202 with the pending request, which names the tab and
 /// says whether the pane closes with it (`pane_closes`: it was the pane's last tab). The
 /// pane's other tabs stay. That includes a tab the caller is in: closing it ends the caller
@@ -849,18 +849,16 @@ pub(crate) async fn close_pane_as(
         return (StatusCode::CONFLICT, json!({ "error": err }));
     }
 
-    // Its user has 30 s to keep it (§6.5; 10 s for a browser pane, which holds no conversation), whoever's tab it
+    // Its user has 10 s to keep it (§6.5), whoever's tab it
     // is. A tab the caller is in is no exception: closing it would end the caller without QuitSelf's check.
     let reason = reason.unwrap_or_default().to_string();
-    let window = crate::sagas::pending_shutdown::close_window(state, &pane_block_ids);
-    let pending = crate::sagas::pending_shutdown::request_within(
+    let pending = crate::sagas::pending_shutdown::request(
         state,
         &target_block_id,
         &caller_agent_id,
         via,
         &reason,
         crate::sagas::pending_shutdown::Action::ClosePane { block_ids: pane_block_ids },
-        window,
     );
     // `Stop pane` doesn't wait for the window: it is told by a note if the user keeps the pane.
     if via == "ClosePane" {
@@ -1041,7 +1039,7 @@ mod close_pane_tests {
         assert!(reason.starts_with("shut_down") && reason.contains("verifying the fix"), "{reason}");
     }
 
-    /// A browser pane has no conversation to lose: its user has 10 s to keep it, an agent's or any other pane 30 s.
+    /// A browser pane's user has 10 s to keep it, as with any other pane.
     #[tokio::test]
     async fn a_browser_pane_close_gives_its_user_ten_seconds() {
         let state = test_state();
