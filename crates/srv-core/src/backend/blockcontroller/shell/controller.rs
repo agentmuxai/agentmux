@@ -259,8 +259,7 @@ impl ShellController {
         obj::meta_get_bool(meta, META_KEY_CMD_RUN_ON_START, true)
     }
 
-    /// Check block meta for run-once mode (used in full lifecycle integration).
-    #[allow(dead_code)]
+    /// Whether the block's command runs once: its first start clears `cmd:runonstart`.
     pub(super) fn should_run_once(meta: &MetaMapType) -> bool {
         obj::meta_get_bool(meta, META_KEY_CMD_RUN_ONCE, false)
     }

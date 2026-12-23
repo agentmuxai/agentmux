@@ -1433,18 +1433,31 @@ pub(super) fn note_backend(
     block_id: &str,
     backend: Backend,
 ) {
-    let (Some(store), Some(bus)) = (mstore, event_bus) else {
-        return;
-    };
-    let oref = format!("block:{block_id}");
     let mut meta = MetaMapType::new();
     meta.insert(
         META_KEY_BACKEND.to_string(),
         serde_json::json!(backend.as_str()),
     );
-    if crate::backend::wcore::object_meta::update_object_meta(store, &oref, &meta).is_err() {
+    save_block_meta(mstore, event_bus, block_id, &meta);
+}
+
+/// Save `meta` into block `block_id`'s meta, and tell the windows.
+pub(super) fn save_block_meta(
+    mstore: &Option<Arc<Store>>,
+    event_bus: &Option<Arc<EventBus>>,
+    block_id: &str,
+    meta: &MetaMapType,
+) {
+    let Some(store) = mstore else {
+        return;
+    };
+    let oref = format!("block:{block_id}");
+    if crate::backend::wcore::object_meta::update_object_meta(store, &oref, meta).is_err() {
         return;
     }
+    let Some(bus) = event_bus else {
+        return;
+    };
     if let Ok(block) = store.must_get::<obj::Block>(block_id) {
         let update = obj::MuxObjUpdate {
             updatetype: "update".into(),

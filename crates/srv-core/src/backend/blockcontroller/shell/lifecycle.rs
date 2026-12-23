@@ -430,6 +430,17 @@ impl Controller for ShellController {
 
         let input_rx = self.mark_running(&conn_name);
 
+        // A one-shot command (`cmd:runonce`: a vendor's installer) runs for the click that made its
+        // pane, and never by itself again: a resync after a restart finds `cmd:runonstart` false.
+        if Self::should_run_once(&block_meta) {
+            let mut ran = MetaMapType::new();
+            ran.insert(
+                super::super::META_KEY_CMD_RUN_ON_START.to_string(),
+                serde_json::Value::Bool(false),
+            );
+            super::super::durable_ssh::save_block_meta(&self.mstore, &self.event_bus, &self.block_id, &ran);
+        }
+
         // The test-only mock connection factory: a synchronous connection, no PTY.
         if self.conn_factory.lock().unwrap().is_some() {
             return self.run_mock_connection(conn_name.clone(), &block_meta);

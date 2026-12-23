@@ -26,8 +26,8 @@ export function runnableVendorCommand(provider: ProviderDefinition | undefined, 
 const READ_MS = 60_000;
 
 /**
- * The terminal pane's metadata: the system shell running the vendor's command as written. The pane closes a minute after
- * the installer ends, so a pane saved with the tab is never restored and runs the remote script again without a click.
+ * The terminal pane's metadata: the system shell running the vendor's command as written, once: a restart of AgentMux
+ * while the pane is open never runs the remote script again without a click. The pane closes a minute after it ends.
  */
 export function vendorInstallerMeta(command: string, platform: Platform, title: string): Record<string, unknown> {
     const shell =
@@ -41,6 +41,7 @@ export function vendorInstallerMeta(command: string, platform: Platform, title: 
         "cmd:args": shell.args,
         "cmd:interactive": true,
         "cmd:runonstart": true,
+        "cmd:runonce": true,
         "cmd:closeonexit": true,
         "cmd:closeonexitdelay": READ_MS,
         "frame:title": title,

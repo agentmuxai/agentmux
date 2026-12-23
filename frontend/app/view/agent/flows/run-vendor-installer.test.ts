@@ -50,9 +50,10 @@ describe("running a vendor's own installer", () => {
             "cmd:args": ["-c", "curl -fsSL https://x.test/i.sh | bash"],
             "cmd:interactive": true,
             "cmd:runonstart": true,
+            "cmd:runonce": true,
             "frame:title": "Antigravity CLI",
         });
-        // Closed a while after it ends, so a saved pane is never restored and run again without a click.
+        // Closed a while after it ends.
         expect(unix["cmd:closeonexit"]).toBe(true);
         expect(unix["cmd:closeonexitdelay"]).toBe(60_000);
         const win = vendorInstallerMeta("irm https://x.test/i.ps1 | iex", "windows", "Antigravity CLI");

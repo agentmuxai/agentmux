@@ -218,6 +218,50 @@ use std::sync::Arc;
         assert_eq!(status.shellprocstatus, STATUS_INIT);
     }
 
+    /// A vendor's installer runs for the click, not again for a restart of AgentMux (#49806): the
+    /// pane's resync starts a new controller from the saved block, which must not run the command.
+    #[test]
+    fn a_run_once_command_is_not_run_again_by_a_resync() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut meta = make_cmd_meta("echo install");
+        meta.insert(META_KEY_CMD_RUN_ONCE.to_string(), serde_json::Value::Bool(true));
+        let mut block = obj::Block {
+            oid: "run-once-block".to_string(),
+            meta: meta.clone(),
+            ..Default::default()
+        };
+        store.insert(&mut block).unwrap();
+        let new_controller = || {
+            let ctrl = ShellController::new(
+                "cmd".to_string(),
+                "tab-1".to_string(),
+                "run-once-block".to_string(),
+                None,
+                None,
+                Some(Arc::clone(&store)),
+                None,
+                String::new(),
+            );
+            ctrl.set_conn_factory(Box::new(|_conn_name, _meta| {
+                Ok(Box::new(MockConn::new(0)) as Box<dyn ConnInterface>)
+            }));
+            ctrl
+        };
+
+        let first = new_controller();
+        first.start(meta, None, false).unwrap();
+        assert_eq!(first.get_runtime_status().shellprocstatus, STATUS_DONE, "the click runs it");
+
+        let saved = store.must_get::<obj::Block>("run-once-block").unwrap().meta;
+        let after_restart = new_controller();
+        after_restart.start(saved.clone(), None, false).unwrap();
+        assert_eq!(after_restart.get_runtime_status().shellprocstatus, STATUS_INIT);
+
+        // A restart the person asks for still runs it.
+        after_restart.start(saved, None, true).unwrap();
+        assert_eq!(after_restart.get_runtime_status().shellprocstatus, STATUS_DONE);
+    }
+
     #[test]
     fn test_shell_controller_force_start() {
         let ctrl = ShellController::new(
