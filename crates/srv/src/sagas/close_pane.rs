@@ -340,8 +340,8 @@ async fn tell_frontend(
 }
 
 /// Serialises tab closes within one workspace, from `delete_tab`'s last-tab
-/// pre-check through its `DeleteTab` dispatch (spec §9.5), and the moves that take
-/// a tab out of it, which could make the closing tab the last one. One lock per
+/// pre-check through its `DeleteTab` dispatch (spec §9.5), and a move that could
+/// make the closing tab the last one ([`wait_to_take_a_tab`]). One lock per
 /// workspace id; entries are tiny and bounded by the number of workspaces.
 pub(crate) async fn workspace_close_lock(workspace_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
     static LOCKS: std::sync::LazyLock<
@@ -354,6 +354,17 @@ pub(crate) async fn workspace_close_lock(workspace_id: &str) -> tokio::sync::Own
         .or_default()
         .clone();
     lock.lock_owned().await
+}
+
+/// Before a tab is taken out of a window (torn off, or dragged to another one): a close under way there was checked not to
+/// be of its last tab, so a move that could leave it as the last waits for it, with the lock held for the move. A window
+/// with a tab to spare is not held up: a close can take seconds, and the person is dragging.
+pub(crate) async fn wait_to_take_a_tab(state: &AppState, workspace_id: &str) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+    let tabs = state.srv_state.lock().await.workspaces.get(workspace_id).map_or(0, |w| w.tab_ids.len());
+    if tabs > 2 {
+        return None;
+    }
+    Some(workspace_close_lock(workspace_id).await)
 }
 
 /// The requested ids that no longer existed when this close began.
