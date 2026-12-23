@@ -1050,6 +1050,23 @@ fn unzips_a_bundle_exported_as_zip() {
     assert_eq!(parsed.instructions, "Be helpful.");
 }
 
+/// An agent exported with more history than the size limit is still an agent: it is read, and the history is said to be
+/// left out, once, by both ways in.
+#[test]
+fn history_over_the_size_limit_is_left_out_with_a_warning_and_the_rest_is_read() {
+    let conversation = "x".repeat(9 * 1024 * 1024);
+    let mut entries = vec![("agent/bundle.json", "{}"), ("agent/instructions/AGENTS.md", "be brief")];
+    let names: Vec<String> = (0..6).map(|n| format!("agent/history/s{n}.jsonl")).collect();
+    entries.extend(names.iter().map(|n| (n.as_str(), conversation.as_str())));
+
+    let raw = entries.iter().map(|(p, c)| BundleImportFile { path: p["agent/".len()..].to_string(), content: c.to_string() }).collect();
+    for (files, warnings) in [unzip_bundle_import(&build_zip(&entries)).unwrap(), enforce_raw_files_caps(raw).unwrap()] {
+        assert_eq!(files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["bundle.json", "instructions/AGENTS.md"]);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].starts_with("history: 6 conversation(s)"), "{warnings:?}");
+    }
+}
+
 #[test]
 fn unzip_rejects_a_non_zip_input() {
     let err = unzip_bundle_import(b"not a zip file").unwrap_err();
