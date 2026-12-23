@@ -29,4 +29,13 @@ describe("the shipped drone templates", () => {
         expect(agentSteps).toBeGreaterThan(0);
         expect(blankFirst).toEqual([]);
     });
+
+    it("have the release check see a release only once it is published", () => {
+        const template = JSON.parse(readFileSync(join(DRONES, "agentmux.verify-release", "template.json"), "utf8")) as {
+            trigger: { filter: { id: string } };
+        };
+        // A poll remembers an item by this field and takes one without it as no item. A draft has an `id` from the
+        // start, so by `id` publishing it later looked like nothing new; `published_at` is null until then.
+        expect(template.trigger.filter.id).toBe("published_at");
+    });
 });
