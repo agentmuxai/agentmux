@@ -72,7 +72,7 @@ export const NOT_BACKGROUND = ".atlas-node, .atlas-fold, .atlas-card";
  * The room the map has in the pane's `viewport` as it is (`keepFree` px at the bottom are the notes'), and the shape the
  * layout is formed for: that size rounded, and slow to follow a resize.
  */
-function usePaneMeasure(viewport: () => HTMLDivElement | undefined, keepFree: Accessor<number>) {
+function usePaneMeasure(viewport: () => HTMLDivElement | undefined, keepFree: Accessor<number>, around: Accessor<unknown>) {
     const [paneSize, setPaneSize] = createSignal({ w: 0, h: 0 });
     const [shape, setShape] = createSignal<PaneShape>({ w: 0, h: 0 });
     let settle: ReturnType<typeof setTimeout> | undefined;
@@ -96,7 +96,9 @@ function usePaneMeasure(viewport: () => HTMLDivElement | undefined, keepFree: Ac
         if (!el) return;
         createEffect(() => {
             keepFree();
-            measure();
+            around();
+            // At once: this is not a pane being dragged to a size, but a row beside the map that came or went.
+            measure(true);
         });
         const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => measure()) : null;
         ro?.observe(el);
@@ -226,16 +228,17 @@ function useHandOnMap() {
 /**
  * `size` is the map's size, `mode` the layout shown (a change of layout is a new picture: it fits again),
  * `onBackgroundPress` runs when a press starts a pan (the card closes), and `keepFree` is the height at the pane's bottom
- * that the fitted map leaves to the notes there.
+ * that the fitted map leaves to the notes there. `around` changes when a row over the map folds or opens.
  */
 export function useAtlasPanZoom(
     size: Accessor<MapSize>,
     mode: Accessor<string>,
     onBackgroundPress: () => void,
-    keepFree: Accessor<number> = () => 0
+    keepFree: Accessor<number> = () => 0,
+    around: Accessor<unknown> = () => null
 ): AtlasPanZoom {
     let viewport: HTMLDivElement | undefined;
-    const { paneSize, shape, measure } = usePaneMeasure(() => viewport, keepFree);
+    const { paneSize, shape, measure } = usePaneMeasure(() => viewport, keepFree, around);
     const { view, scale, setView, touched, setTouched, spread, fit } = useFittedView(size, mode, paneSize);
 
     /** A zoom is changing the layout itself and keeps its own place. */

@@ -24,6 +24,7 @@ import {
     type PaneShape,
     type Placed,
 } from "./atlas-layout";
+import { compactNameSize } from "./atlas-fitted-map";
 import type { AtlasLayoutMode } from "./atlas-layout-mode";
 import { fitView } from "./atlas-viewport";
 
@@ -62,6 +63,9 @@ const PANES: Record<string, PaneShape> = {
     small: { w: 440, h: 230 },
     full: { w: 1700, h: 890 },
 };
+
+/** A whole card's name at life size (atlas.scss `--text-xs`). */
+const WHOLE_NAME_PX = 11;
 
 const bottom = (p: Placed) => p.y + (p.h ?? NODE_H);
 
@@ -153,13 +157,13 @@ describe("the whole map is in the pane", () => {
         }
     });
 
-    it("shows whole cards at a readable size in a wide, a tall and a full pane", () => {
+    it("shows names of 8 px or more in a wide, a tall and a full pane, and whole cards where those are", () => {
         for (const mode of MODES) {
             for (const pane of [PANES.wide, PANES.tall, PANES.full]) {
                 const { form, k } = fitMap(realFleet(), mode, pane);
-                expect(form.compact).toBe(false);
-                expect(k).toBeGreaterThanOrEqual(MIN_READABLE_K);
+                expect(form.compact ? compactNameSize(k) * k : WHOLE_NAME_PX * k).toBeGreaterThan(7.9);
             }
+            expect(fitMap(realFleet(), mode, PANES.full).form.compact).toBe(false);
         }
     });
 

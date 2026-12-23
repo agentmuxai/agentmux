@@ -344,7 +344,8 @@ Decision 4's second half and the cloud tier, on the data three srv builds added:
    than 60 cards, and again with more than 120, fewer combinations are tried: by the count, never by a clock, so the same
    agents give the same picture on every computer. It is made in the page, in the
    same step as the change that asked for it: there is no worker and no later answer.
-4. **When whole cards would be too small to read** (a scale under `MIN_READABLE_K`, 0.6), what the cards say gives way
+4. **When whole cards would be too small to read** (a scale under `MIN_READABLE_K`, 0.72, where a name is under
+   8 px), what the cards say gives way
    before the map does, in this order: first the area, the host and the icon go, and the cards are 26 px high with the
    state and the name in letters as large as fit (`COMPACT_H`); then, when that still fits under 0.5, the gaps close to
    `MIN_SPREAD`. The host's ring and the tooltip still say what the card no longer does, and zooming in to a readable
@@ -363,6 +364,12 @@ Decision 4's second half and the cloud tier, on the data three srv builds added:
    strip of their own, so none lies on a card.
 8. **Refit** measures the pane again, forgets the picture it kept, and lays the map out anew. **Fit** only takes the
    fitted view back.
+
+**A small pane.** Under 420 px of width or 360 of height the rows over the map give way first (`atlas-fold.ts`): the bar is
+one short row, the search is a magnifier that opens it, By machine and By seat are two icons, and the key to the hosts is
+behind a button that says how many there are, and whether one of them needs a look. The two rows took 124 px of a narrow
+pane; the folded one takes about 30. The controls are the same elements folded or not, so the one with the focus keeps it
+and each keeps its name for a screen reader. A search that has text, or the focus, is never folded away.
 
 **What it does not do.** With very many agents in a very small pane the names are no longer readable: the map is still
 whole, and zooming in reads it.

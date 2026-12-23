@@ -143,10 +143,10 @@ export interface PaneShape {
 }
 
 /**
- * The scale under which a whole card (two lines, the host and the area) no longer reads: it is then 84 by 22 px. A map
- * that fits smaller than this shows compact cards.
+ * The scale under which a whole card (two lines, the host and the area) no longer reads: its name, 11 px at life size, is
+ * then under 8. A map that fits smaller than this shows compact cards, whose names are larger.
  */
-export const MIN_READABLE_K = 0.6;
+export const MIN_READABLE_K = 0.72;
 /** The largest scale a fit enlarges a small map to. */
 export const FIT_MAX_K = 1.5;
 /** The margin the fitted view leaves round the map. */

@@ -16,15 +16,15 @@
 import { leadName, specialtyTitle } from "@/app/agent-model/seat-format";
 import { SeatSpecialty, SeatTag } from "@/app/agent-model/seat-tag";
 import { tip } from "@/app/element/tip";
-import { Button, CloseButton, IconButton, SegmentedControl } from "@/app/element/ui";
+import { Button, CloseButton } from "@/app/element/ui";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { openAgentInActiveTab, startAgent } from "@/app/store/agent-runtime-live";
 import { revealBlock } from "@/app/util/reveal-block";
 import { createMemo, createRenderEffect, createSignal, For, Show, type Accessor, type JSX } from "solid-js";
 import { ByKey } from "./atlas-by-key";
 import { ByKeyOf } from "@/app/util/by-key";
-import { SwarmFilterBar } from "../swarm/swarm-filter-bar";
 import { AtlasAgentIcon } from "./atlas-agent-icon";
+import { AtlasTop } from "./atlas-bar";
 import { CardFacts } from "./atlas-card-facts";
 import { inContainer } from "./atlas-containers";
 import { edgePath, edgePoints, type Pt } from "./atlas-edge-path";
@@ -32,13 +32,14 @@ import { ExtraCard, ExtraNodes } from "./atlas-extras";
 import { AtlasFleetBar } from "./atlas-fleet-bar";
 import { flowEndResolver, labelKeepOut } from "./atlas-flow";
 import { AtlasFlowLayer } from "./atlas-flow-layer";
+import { useAtlasFold } from "./atlas-fold";
 import type { AtlasAgent, AtlasEdge, AtlasRegion, AtlasState } from "./atlas-graph";
-import { AtlasKeys, HostLabel, hostAttrs, machineDetail, onHost, ringVars } from "./atlas-host-mark";
+import { HostLabel, hostAttrs, machineDetail, onHost, ringVars } from "./atlas-host-mark";
 import { hostStyles, ringsDrawn, type HostStyle } from "./atlas-hosts";
 import { compactNameSize, sameHeights, useAtlasFittedMap, useStandingGraph } from "./atlas-fitted-map";
 import { wholeCardsFit, NODE_H, NODE_W, type AtlasLayout, type NodeHeights } from "./atlas-layout";
 import type { AtlasData } from "./atlas-model";
-import { ATLAS_LAYOUT_META, readAtlasLayout, type AtlasLayoutMode } from "./atlas-layout-mode";
+import { readAtlasLayout, type AtlasLayoutMode } from "./atlas-layout-mode";
 import { useAtlasLasso } from "./atlas-lasso";
 import { NOT_BACKGROUND, useAtlasPanZoom, type AtlasPanZoom } from "./atlas-pan-zoom";
 import { selectionKeyOf } from "./atlas-select";
@@ -61,11 +62,6 @@ const stateLabel = (state: AtlasState): string =>
         signed_out: t("atlas.state.signedOut"),
         stopped: t("atlas.state.stopped"),
     })[state];
-
-const layoutOptions = (): { value: AtlasLayoutMode; label: string; title: string }[] => [
-    { value: "machine", label: t("atlas.layout.machine"), title: t("atlas.layout.machineTip") },
-    { value: "seat", label: t("atlas.layout.seat"), title: t("atlas.layout.seatTip") },
-];
 
 /** "12k" for a context size. */
 function tokensText(n: number): string {
@@ -425,41 +421,6 @@ function AtlasMap(props: {
     );
 }
 
-/** The bar over the map: the Swarm filter, the layout toggle, Select, zoom, fit and refit. */
-function AtlasBar(props: {
-    data: AtlasData;
-    ctx: PaneTabHostContext;
-    mode: AtlasLayoutMode;
-    zoom: AtlasPanZoom;
-    selecting: boolean;
-    onSelecting: (on: boolean) => void;
-    onRefit: () => void;
-}): JSX.Element {
-    return (
-        <div class="atlas-bar">
-            <SwarmFilterBar filter={props.data.swarm.filter} />
-            <SegmentedControl<AtlasLayoutMode>
-                density="compact"
-                ariaLabel={t("atlas.layout.aria")}
-                options={layoutOptions()}
-                value={props.mode}
-                onChange={(v) => void props.ctx.setMeta({ [ATLAS_LAYOUT_META]: v === "seat" ? "seat" : null })}
-            />
-            <IconButton
-                icon="object-group"
-                label={props.selecting ? t("atlas.select.on") : t("atlas.select.off")}
-                density="compact"
-                pressed={props.selecting}
-                onClick={() => props.onSelecting(!props.selecting)}
-            />
-            <IconButton icon="magnifying-glass-minus" label={t("atlas.zoom.out")} density="compact" onClick={() => props.zoom.zoomBy(1 / 1.25)} />
-            <IconButton icon="magnifying-glass-plus" label={t("atlas.zoom.in")} density="compact" onClick={() => props.zoom.zoomBy(1.25)} />
-            <IconButton icon="expand" label={t("atlas.zoom.fit")} density="compact" onClick={props.zoom.fit} />
-            <IconButton icon="rotate-right" label={t("atlas.refit")} density="compact" onClick={props.onRefit} />
-        </div>
-    );
-}
-
 /** The map's selection: which nodes are in the Swarm's selection, and the box and the clicks that put them there. */
 function useAtlasSelection(data: AtlasData, zoom: AtlasPanZoom, layout: () => AtlasLayout) {
     const model = data.model;
@@ -602,6 +563,37 @@ function useAtlasNoted(data: AtlasData, ring: () => boolean) {
     return { stoppedCount, noted };
 }
 
+/** The card of what is selected on the map: an agent's, or a container's or a service's. */
+function SelectedCard(props: {
+    data: AtlasData;
+    hosts: ReadonlyMap<string, HostStyle>;
+    selected: string | null;
+    tasks: Parameters<typeof useAtlasWork>[1];
+    onClose: () => void;
+}): JSX.Element {
+    const { data } = props;
+    const selectedAgent = () => agentOf(data, props.selected);
+    // Branch and tasks are this instance's facts: an agent of another instance has no pane here to ask about.
+    const work = useAtlasWork(() => {
+        const agent = selectedAgent();
+        return agent && !agent.remote ? agent : null;
+    }, props.tasks);
+    return (
+        <Show when={selectedAgent()} fallback={<ExtraCard graph={data.graph()} selected={props.selected} onClose={props.onClose} />}>
+            {(agent) => (
+                <Card
+                    agent={agent()}
+                    machineTitle={props.hosts.get(agent().machine)?.name ?? data.machines().get(agent().machine)?.title ?? ""}
+                    machineDetail={machineDetailOf(data, agent().machine)}
+                    agents={data.agents()}
+                    work={work()}
+                    onClose={props.onClose}
+                />
+            )}
+        </Show>
+    );
+}
+
 export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): JSX.Element {
     const { data, ctx } = props;
     const mode = createMemo<AtlasLayoutMode>(() => readAtlasLayout(ctx.meta()));
@@ -610,7 +602,11 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
     const { stoppedCount, noted } = useAtlasNoted(data, ring);
     // The pane is measured before the first draw and the layout is formed for its shape, so the first paint is
     // already fitted (the view reads the layout lazily: it is made right below).
-    const zoom = useAtlasPanZoom(() => layout(), mode, () => setSelected(null), () => (noted() ? NOTES_H : 0));
+    let pane: HTMLDivElement | undefined;
+    const fold = useAtlasFold(() => pane, () => data.swarm.filter.text() !== "");
+    const keepFree = () => (noted() ? NOTES_H : 0);
+    const rows = () => `${fold.folded()}${fold.search()}${fold.keys()}`;
+    const zoom = useAtlasPanZoom(() => layout(), mode, () => setSelected(null), keepFree, rows);
     const graph = useStandingGraph(data.graph, () => zoom.moving() || sel.lasso.rect() !== null);
     // Zoomed in past the fitted view, the gaps close up (`zoom.spread`), so more of the cards are in the pane.
     const { tasks, nodeTaskLists, lineHeights } = useNodeTasks(data);
@@ -624,27 +620,22 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
     const { layout, compact, calm, refit } = useAtlasFittedMap({ graph, mode, heights, zoom });
     const sel = useAtlasSelection(data, zoom, layout);
     const shownCount = createMemo(() => data.graph().regions.reduce((n, r) => n + r.shown.length + r.orphans.length, 0));
-    const selectedAgent = () => agentOf(data, selected());
     const { onPointerDown, onPointerUp } = useAtlasBackground(sel, zoom, () => setSelected(null));
-    // Branch and tasks are this instance's facts: an agent of another instance has no pane here to ask about.
-    const work = useAtlasWork(() => {
-        const agent = selectedAgent();
-        return agent && !agent.remote ? agent : null;
-    }, tasks);
     const onEscape = () => (sel.lasso.rect() ? sel.lasso.cancel() : setSelected(null));
     return (
-        <div class="atlas" data-testid="atlas" onKeyDown={(e) => e.key === "Escape" && onEscape()}>
-            <AtlasBar
+        <div class="atlas" data-testid="atlas" ref={pane} onKeyDown={(e) => e.key === "Escape" && onEscape()}>
+            <AtlasTop
                 data={data}
                 ctx={ctx}
+                fold={fold}
                 mode={mode()}
                 zoom={zoom}
                 selecting={sel.selecting()}
                 onSelecting={sel.setSelecting}
                 onRefit={refit}
+                ring={ring()}
+                hosts={hosts()}
             />
-            {/* The keys: each host's ring beside its name, and the long dash of a further lead; a row only when there is something to explain. */}
-            <AtlasKeys ring={ring()} styles={hosts()} regions={data.graph().regions} alsoLines={data.graph().alsoEdges.length > 0} />
             <div
                 class="atlas-viewport"
                 classList={{ "atlas-viewport--selecting": sel.selecting() }}
@@ -683,18 +674,7 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
                     stoppedCount={stoppedCount()}
                     legend={ring()}
                 />
-                <Show when={selectedAgent()} fallback={<ExtraCard graph={data.graph()} selected={selected()} onClose={() => setSelected(null)} />}>
-                    {(agent) => (
-                        <Card
-                            agent={agent()}
-                            machineTitle={hosts().get(agent().machine)?.name ?? data.machines().get(agent().machine)?.title ?? ""}
-                            machineDetail={machineDetailOf(data, agent().machine)}
-                            agents={data.agents()}
-                            work={work()}
-                            onClose={() => setSelected(null)}
-                        />
-                    )}
-                </Show>
+                <SelectedCard data={data} hosts={hosts()} selected={selected()} tasks={tasks} onClose={() => setSelected(null)} />
             </div>
             {/* Under the map, not over it: the map's top left stays put when the first agent is selected and this appears. */}
             <AtlasFleetBar model={data.model} swarm={data.swarm} selecting={sel.selecting()} nodeKeys={sel.nodeKeys} />

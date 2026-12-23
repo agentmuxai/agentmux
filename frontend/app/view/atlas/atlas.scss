@@ -110,6 +110,40 @@
     }
 }
 
+.atlas-bar__search {
+    display: flex;
+    flex: 1 1 140px;
+    min-width: 0;
+
+    &[hidden] {
+        display: none;
+    }
+}
+
+// In a small pane: one short row. The search, while it is open, has a row of its own over it.
+.atlas-bar--folded {
+    gap: var(--space-1);
+    padding: var(--space-1);
+
+    .atlas-bar__search {
+        flex-basis: 100%;
+    }
+
+    // The map's own buttons stand together at the end.
+    .ui-segmented {
+        margin-right: auto;
+    }
+
+    .atlas-bar__hosts {
+        margin-right: auto;
+        white-space: nowrap;
+    }
+
+    .ui-segmented:has(+ .atlas-bar__hosts:not([hidden])) {
+        margin-right: 0;
+    }
+}
+
 .atlas-viewport {
     position: relative;
     flex: 1 1 auto;
