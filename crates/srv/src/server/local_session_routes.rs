@@ -325,8 +325,8 @@ async fn handle_pending(headers: HeaderMap, body: Bytes) -> Response {
 }
 
 /// `POST /auth/confirm {code, accept}`: the person's answer for the session that code made. An accept is taken only from a
-/// process found outside every agent's process tree; one from an agent's tree, from a process that cannot be found, or through
-/// a proxy is not taken (the answer says what works). Every accept, taken or not, is recorded with how it arrived
+/// process shown to be the person's; one from an agent, from a process that cannot be found or placed, or through a proxy is not
+/// taken (the answer says what works). Every accept, taken or not, is recorded with how it arrived
 /// ([`super::confirm_peer`]).
 async fn handle_confirm(
     State(state): State<AppState>,
@@ -615,7 +615,8 @@ pub(crate) fn note_session_use(id: SessionId) {
 /// file from a `blob:` URL of its bytes: left out, media falls back to `default-src 'none'` and every video and audio file is
 /// refused ("Media load rejected by URL safety check") whatever its codec. `frame-src 'self'` is for a sandboxed widget's
 /// pane, an `<iframe>` of a file this server serves (`/agentmux/widget-files/…`; its own policy allows no network): left
-/// out, frames fall back to `default-src 'none'` and every widget pane stays blank. `connect-src … blob: data:` is for the
+/// out, frames fall back to `default-src 'none'` and every widget pane stays blank. A browser holds a frame's own
+/// navigations to it too, so it also keeps a widget's frame from going to another origin: never widen it. `connect-src … blob: data:` is for the
 /// right-click Copy of a picture or video frame, which reads the bytes back from the `blob:` or `data:` URL the page
 /// shows; a request to either address never leaves the page.
 fn content_security_policy(shape: &Shape) -> String {

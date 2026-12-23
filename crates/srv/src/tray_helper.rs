@@ -118,6 +118,12 @@ pub fn start_headless(port: u16, config: &Config, version: &str) {
     }
 }
 
+/// Whether `pid` is the helper this server started, still running.
+pub fn is_helper(pid: u32) -> bool {
+    let mut helper = HELPER.lock().unwrap_or_else(|e| e.into_inner());
+    helper.as_mut().is_some_and(|child| child.id() == pid && matches!(child.try_wait(), Ok(None)))
+}
+
 /// Ask the helper to quit by closing its stdin pipe, when the server is stopping.
 pub fn stop() {
     let _child = HELPER.lock().unwrap_or_else(|e| e.into_inner()).take();

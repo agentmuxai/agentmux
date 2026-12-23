@@ -5,6 +5,7 @@
 //! budgets, gated memory-pause recovery, and HTTP-basic auth registry.
 //! Extracted verbatim from client/mod.rs.
 
+use crate::browser_pane::identity::address_for_log;
 use cef::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -296,21 +297,10 @@ impl AgentMuxHandler {
     ///   - Visible → CEF is calling the callback; early return below OR downstream path is the problem.
     ///   - Not visible → CEF is suppressing the call entirely (caching, security policy, missing vtable
     ///     wire-up).
-    fn log_auth_entry(
-        origin_url: Option<&CefString>,
-        host: Option<&CefString>,
-        port: ::std::os::raw::c_int,
-        realm: Option<&CefString>,
-        is_proxy: bool,
-        has_browser: bool,
-        has_callback: bool,
-    ) {
-        let origin_dbg = origin_url.map(CefString::to_string).unwrap_or_default();
-        let host_dbg = host.map(CefString::to_string).unwrap_or_default();
-        let realm_dbg = realm.map(CefString::to_string).unwrap_or_default();
+    fn log_auth_entry(port: ::std::os::raw::c_int, is_proxy: bool, has_browser: bool, has_callback: bool) {
         tracing::info!(
-            "[browser-pane-auth][ENTRY] origin={:?} host={:?}:{} realm={:?} is_proxy={} has_browser={} has_callback={}",
-            origin_dbg, host_dbg, port, realm_dbg, is_proxy, has_browser, has_callback,
+            "[browser-pane-auth][ENTRY] port={} is_proxy={} has_browser={} has_callback={}",
+            port, is_proxy, has_browser, has_callback,
         );
     }
 
@@ -337,7 +327,7 @@ impl AgentMuxHandler {
         _scheme: Option<&CefString>,
         callback: Option<&mut AuthCallback>,
     ) -> ::std::os::raw::c_int {
-        Self::log_auth_entry(origin_url, host, port, realm, is_proxy != 0, browser.is_some(), callback.is_some());
+        Self::log_auth_entry(port, is_proxy != 0, browser.is_some(), callback.is_some());
 
         // Resolve the pane block_id from the browser ref. If this isn't
         // a browser-pane browser (i.e. it's the host frontend's browser),
@@ -376,8 +366,8 @@ impl AgentMuxHandler {
 
         let block_id_short: String = block_id.chars().take(7).collect();
         tracing::info!(
-            "[browser-pane-auth][{}] auth-required origin={:?} host={:?}:{} realm={:?} is_proxy={} request_id={}",
-            block_id_short, origin, host_str, port, realm_str, is_proxy_bool, request_id,
+            "[browser-pane-auth][{}] auth-required origin={:?} is_proxy={} request_id={}",
+            block_id_short, address_for_log(&block_id, &origin), is_proxy_bool, request_id,
         );
 
         // Park the callback so the renderer's submit/cancel IPC can
@@ -396,6 +386,9 @@ impl AgentMuxHandler {
         let main_url = b.main_frame().map(|frame| CefString::from(&frame.url()).to_string());
         let page = crate::credential_broker::challenge_kind::page_for(b.identifier(), &host_str, main_url.as_deref());
         let subresource = crate::credential_broker::challenge_kind::is_subresource(is_proxy_bool, &host_str, &page);
+        if !is_proxy_bool && page.own_document {
+            crate::credential_broker::challenge_kind::note_page_challenge(&request_id);
+        }
         crate::credential_broker::on_auth_challenge(
             self.state.clone(),
             request_id,

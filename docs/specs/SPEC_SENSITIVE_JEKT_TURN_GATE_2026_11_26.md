@@ -150,4 +150,4 @@ Later, each its own PR: rows for the remaining actions, and each other provider'
 1. Lifetime of the mark: until the person speaks in the pane or the conversation is reset.
 2. What Allow permits: one call, for 10 minutes.
 3. Personal-scope memory writes are not in the table.
-4. For the operator, after the shadow period: changing the default from `shadow` to `enforce`.
+4. For the operator, after the shadow period: changing the default from `shadow` to `enforce`. It is not proposed until both of these are in. First, under `enforce` a gate hook that crashes, is missing or times out refuses the call: the hook is written with `onFailure: "block"`, which Claude Code honours from 2.1.295; an older one ignores it, so `enforce` is not claimed for it. Second, a new shadow count.

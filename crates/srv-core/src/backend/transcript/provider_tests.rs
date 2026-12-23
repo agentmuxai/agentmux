@@ -313,6 +313,66 @@ fn a_secret_the_store_holds_as_its_mark_matches_and_is_never_imported() {
     assert!(!imported.contains(secret) && imported.contains(super::super::withhold::MARK));
 }
 
+/// The mark, in a stored line whose value the list of values no longer holds. Each test has its own value: the list is
+/// one for the whole process.
+const MARK: &str = super::super::withhold::MARK;
+
+#[test]
+fn a_value_under_a_mark_is_learned_from_the_record_with_the_same_id_and_masked_everywhere() {
+    const GONE: &str = "s3cret-named-by-id-41c7a9";
+    let e = Env::new(&[stored_assistant(tool_use()), stored_result("toolu_1", &format!("key: {MARK}"))]);
+    let extra = provider_assistant(json!([{ "type": "text", "text": format!("also {GONE}") }]), "u9");
+    e.provider(&[provider_assistant(tool_use(), "u1"), provider_result("toolu_1", &format!("key: {GONE}"), "u2", Value::Null), extra]);
+    let out = e.end().unwrap();
+    assert_eq!((out.matched, out.imported_records), (2, 1));
+    let imported = e.text(&import_name(SID, &format!("{SID}.jsonl")));
+    assert!(!imported.contains(GONE) && imported.contains(MARK));
+    assert!(!e.text(SIDECAR_FILE).contains(GONE));
+}
+
+#[test]
+fn a_stored_line_with_no_id_is_found_between_two_matched_neighbours() {
+    const GONE: &str = "s3cret-placed-by-neighbours-52d8b0";
+    let text = |t: &str| json!([{ "type": "text", "text": t }]);
+    let e = Env::new(&[stored_assistant(text("before")), stored_user(&format!("token {MARK}")), stored_assistant(text("after"))]);
+    e.provider(&[
+        provider_assistant(text("before"), "u1"),
+        provider_user(&format!("token {GONE}"), "u2"),
+        provider_assistant(text("after"), "u3"),
+        provider_assistant(text(&format!("also {GONE}")), "u4"),
+    ]);
+    let out = e.end().unwrap();
+    assert_eq!((out.matched, out.imported_records), (3, 1));
+    let imported = e.text(&import_name(SID, &format!("{SID}.jsonl")));
+    assert!(!imported.contains(GONE) && imported.contains(MARK));
+}
+
+#[test]
+fn ordinary_words_where_a_stored_line_has_a_mark_are_imported_whole() {
+    let other = provider_user("token bucket limits are per agent", "u7");
+    let e = Env::new(&[stored_user(&format!("token {MARK}"))]);
+    e.provider(&[other.clone()]);
+    let out = e.end().unwrap();
+    assert_eq!((out.matched, out.imported_records), (0, 1));
+    assert_eq!(e.text(&import_name(SID, &format!("{SID}.jsonl"))), format!("{other}\n"), "verbatim");
+}
+
+#[test]
+fn a_session_is_kept_when_it_is_not_certain_what_a_mark_stands_for() {
+    const GONE: &str = "s3cret-never-placed-63e9c1";
+    // A value where an unnamed stored line has its mark, with no neighbours to place the record.
+    let unplaced = (stored_user(&format!("token {MARK}")), provider_user(&format!("token {GONE}"), "u1"));
+    // The same record as the stored one, with words under the mark.
+    let words = (stored_result("toolu_1", &format!("out: {MARK}")), provider_result("toolu_1", "out: two words here", "u1", Value::Null));
+    for (stored, theirs) in [unplaced, words] {
+        let e = Env::new(&[stored]);
+        e.provider(&[theirs]);
+        assert!(e.end().is_err());
+        assert!(e.files().jsonl.exists(), "the provider file stays");
+        assert_eq!(e.zone().size(&import_name(SID, &format!("{SID}.jsonl"))).unwrap(), 0, "nothing is imported");
+    }
+}
+
 #[test]
 fn removal_overwrites_each_file_before_it_is_unlinked() {
     let e = Env::new(&[stored_user("A-marker")]);

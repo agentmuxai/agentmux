@@ -119,6 +119,8 @@ export interface AssistantsModel {
     error: Accessor<string>;
     /** The connection being changed now, or empty. */
     busy: Accessor<string>;
+    /** Whether a connection's controls are off: it is being changed, or the list read after its change has not come back. */
+    held: (id: string) => boolean;
     /** Bump when the person presses Refresh, so what hangs off a row (the tally) reads again too. Timer and shown-again reads do not bump it. */
     refreshEpoch: Accessor<number>;
     refresh: () => Promise<void>;
@@ -146,38 +148,58 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
     const [shown, setShown] = createStore<{ list: AssistantList | null }>({ list: null });
     const [error, setError] = createSignal("");
     const [busy, setBusy] = createSignal("");
+    // The rows whose change went through but whose list could not be read after it: what is on screen for them is the
+    // list as it was, so their controls stay off until a read succeeds.
+    const [unread, setUnread] = createSignal<string[]>([]);
     const [refreshEpoch, setRefreshEpoch] = createSignal(0);
 
-    const read = async (wake: boolean) => {
+    // Only the read that started last may show its answer: one that began before a change and lands after it holds the
+    // list as it was, and would put the old scopes back on screen. A read answers its number: the list on screen is at least
+    // as new as it once `shownRead` has reached that number.
+    let latestRead = 0;
+    let shownRead = 0;
+    const read = async (wake: boolean): Promise<number> => {
+        const mine = ++latestRead;
         try {
-            setShown("list", reconcile(await RpcApi.ListAssistantsCommand(TabRpcClient, wake ? { refresh: true } : null), { key: "id" }));
+            const next = await RpcApi.ListAssistantsCommand(TabRpcClient, wake ? { refresh: true } : null);
+            if (mine !== latestRead) return mine;
+            shownRead = mine;
+            setShown("list", reconcile(next, { key: "id" }));
+            setUnread([]);
             setError("");
         } catch (e) {
-            setError(plainError(e));
+            if (mine === latestRead) setError(plainError(e));
         }
+        return mine;
     };
 
     createEffect(() => {
         if (!visible()) return;
         void read(false);
-        const timer = window.setInterval(() => void read(false), watching() ? ASSISTANTS_WATCH_MS : ASSISTANTS_REFRESH_MS);
+        // A change reads the list itself when it is done: a poll that began inside it would land on the list as it was.
+        const timer = window.setInterval(() => { if (busy() === "") void read(false); }, watching() ? ASSISTANTS_WATCH_MS : ASSISTANTS_REFRESH_MS);
         onCleanup(() => window.clearInterval(timer));
     });
 
-    // A change, then the list again with a wake, so the computer's gate holds what the person just set. The reason a change
-    // failed is shown after that read: a read that succeeds clears the error, and must not clear this one.
+    // A change, then the list again with a wake, so the computer's gate holds what the person just set. The row stays busy
+    // until that read has landed: a switch built from the row on screen must not be sent while the row still shows the
+    // list as it was. The reason a change failed is shown after that read: a read that succeeds clears the error, and
+    // must not clear this one.
     const change = async (id: string, run: () => Promise<unknown>): Promise<boolean> => {
         setBusy(id);
         setError("");
         let failure = "";
         try {
-            await run();
-        } catch (e) {
-            failure = plainError(e);
+            try {
+                await run();
+            } catch (e) {
+                failure = plainError(e);
+            }
+            const mine = await read(true);
+            if (shownRead < mine) setUnread((rows) => [...rows, id]);
         } finally {
             setBusy("");
         }
-        await read(true);
         if (failure) setError(failure);
         return !failure;
     };
@@ -187,10 +209,11 @@ export function createAssistantsModel(visible: () => boolean, watching: () => bo
         list: () => shown.list,
         error,
         busy,
+        held: (id) => busy() === id || unread().includes(id),
         refreshEpoch,
         refresh: () => {
             setRefreshEpoch((n) => n + 1);
-            return read(true);
+            return read(true).then(() => {});
         },
         pause: act("pause"),
         resume: act("resume"),
