@@ -4,9 +4,10 @@
 //! Delivery registration of a per-turn agent that has had no turn since srv started.
 //!
 //! A per-turn agent (`SubprocessController`) has no process between turns, so no spawn registers it for delivery: its turns did
-//! (`run_agent_turn`). After a restart, or a start with no turn, it had a controller and no registration, so every message to it
-//! was held as not running and nothing started the turn that would have registered it. It is registered as soon as it is there
-//! and wanted running: when its controller is made, and when it is recorded as running.
+//! (`run_agent_turn`). After a restart, or a start with no turn, it had a controller and no registration, so a message that may
+//! not start an agent (one from another computer, or a note that wants no reply) was held as not running, and nothing started
+//! the turn that would have registered it. It is registered as soon as it is there and wanted running: when its controller is
+//! made, and when it is recorded as running.
 
 use std::sync::Arc;
 use std::time::Duration;

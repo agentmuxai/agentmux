@@ -202,7 +202,7 @@ async fn start(state: &AppState, actor: &Actor, req: &LifecycleRequest) -> Resul
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents start: {e}")))??;
     // Running already is not a start: it costs nothing, so it does not use the sender's minute.
     if is_running(&target) {
-        // Running on record and not registered would hold every message for it: a start puts that right.
+        // Running on record and not registered holds each message that may not start it: a start puts that right.
         if let Some(block_id) = &target.block_id {
             crate::backend::blockcontroller::turn_registration::register_waiting_agent(&state.mstore, block_id);
         }
