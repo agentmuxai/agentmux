@@ -48,6 +48,25 @@ const TemplatesIntro = (): JSX.Element => (
                 </li>
             </ul>
         </div>
+        <div data-testid="agent-templates-roles">
+            <p>
+                <Rich k="agentPicker.templates.intro.operator" />
+            </p>
+            <ul>
+                <li>
+                    <Rich k="agentPicker.templates.intro.leader" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.specialist" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.worker" />
+                </li>
+            </ul>
+            <p>
+                <Rich k="agentPicker.templates.intro.assign" />
+            </p>
+        </div>
         <div data-testid="agent-templates-managed-note">
             <p>
                 <Rich k="agentPicker.templates.intro.ownCopy" />

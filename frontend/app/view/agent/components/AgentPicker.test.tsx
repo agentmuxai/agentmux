@@ -386,6 +386,19 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(hint.textContent).not.toContain("**");
     });
 
+    it("says the user is the operator, and what leaders, specialists and workers are", async () => {
+        render(() => <AgentPicker model={makeMockModel() as any} />);
+        const roles = await screen.findByTestId("agent-templates-roles");
+        expect(roles.textContent).toContain("You are the operator: you decide what gets done.");
+        expect([...roles.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+            "A leader runs a group of agents and gives out the work.",
+            "A specialist looks after one area, such as releases or design.",
+            "A worker takes one task at a time.",
+        ]);
+        expect(roles.textContent).toContain("the leader assigns specialists and workers.");
+        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "leader", "specialist", "worker"]);
+    });
+
     it("says AgentMux keeps its own copy of every harness, with no exceptions to link", async () => {
         render(() => <AgentPicker model={makeMockModel() as any} />);
         const note = await screen.findByTestId("agent-templates-managed-note");

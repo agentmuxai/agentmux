@@ -93,6 +93,8 @@ describe("chooseCompactKeys", () => {
     });
 
     it("puts the account first, Shell after the context reading, and the jump just before the view eye", () => {
+        // The role's area is the cheapest thing on the strip to give up.
+        expect(COMPACT_ORDER[0]).toBe("seat");
         expect(COMPACT_ORDER.indexOf("auth")).toBeLessThan(COMPACT_ORDER.indexOf("ctx"));
         expect(COMPACT_ORDER.indexOf("ctx")).toBeLessThan(COMPACT_ORDER.indexOf("hostShell"));
         expect(COMPACT_ORDER.indexOf("hostShell")).toBeLessThan(COMPACT_ORDER.indexOf("jump"));

@@ -67,6 +67,8 @@ import { useStatsZone } from "./composer-stats-zone";
 import { isContainerAgentMode, parseRuntimeKind } from "@/util/runtime-kind";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
+import { readSeatMeta, seatTooltipLine } from "@/app/agent-model/seat-format";
+import { SeatTag } from "@/app/agent-model/seat-tag";
 import { accountKindLabel } from "../failure/google-account-kind";
 import { fitChipLabel, unknownAccount } from "./account-unknown";
 
@@ -310,6 +312,34 @@ function createStripDerived(props: AgentComposerStripProps): StripDerived {
         return ctxText() != null;
     };
     return { showControls, ctxClass, hasSessionToManage, ctxText, ctxCountdownText, offersCompact, canCompact };
+}
+
+/** The seat the pane's meta carries (`agent:seat`, srv), the one the Swarm row and My Agents show. */
+const seatOf = (props: AgentComposerStripProps) => readSeatMeta(props.blockAtom?.()?.meta);
+
+/**
+ * The agent's role, as the tag every other surface draws (seat-tag.tsx): "Leader · product", and the role alone
+ * when the row is tight. An agent with no seat has no slot.
+ */
+function seatSlot(props: AgentComposerStripProps): Slot {
+    return {
+        key: "seat",
+        side: "left",
+        interactive: false,
+        compact: true,
+        render: (_rowSide, compact) => (
+            <Show when={seatOf(props)}>
+                {(seat) => (
+                    <SeatTag
+                        class="agent-composer-strip-seat"
+                        size="xs"
+                        seat={compact() ? { role: seat().role, qualifier: null } : seat()}
+                        title={seatTooltipLine(seat())}
+                    />
+                )}
+            </Show>
+        ),
+    };
 }
 
 function runtimeSlot(props: AgentComposerStripProps): Slot {
@@ -1076,10 +1106,14 @@ function createSlots(props: AgentComposerStripProps, d: StripDerived, jumpShed: 
     // Whether the readout has figures yet: the memo changes once, so the slots are not rebuilt by its ticks.
     const stats = props.blockId ? useBlockStats(props.blockId) : () => null;
     const hasStats = createMemo(() => stats() != null);
+    // The same for the seat: a change of role redraws the tag, not the strip.
+    const hasSeat = createMemo(() => seatOf(props) != null);
     const slots = createMemo((): Slot[] => {
         const out: Slot[] = [];
 
         if (d.showControls()) out.push(runtimeSlot(props));
+
+        if (hasSeat()) out.push(seatSlot(props));
 
         if (props.authStatus === "authenticated" || props.authStatus === "unauthenticated" || accountKnown(props)) out.push(authSlot(props));
 

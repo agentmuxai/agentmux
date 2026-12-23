@@ -892,3 +892,34 @@ describe("AgentComposerStrip — the hover names the agent as the cause of a com
         expect(hover({})).toContain("a /compact.");
     });
 });
+
+describe("AgentComposerStrip — the agent's role", () => {
+    const blockWith = (meta: Record<string, unknown>) => () => ({ meta }) as unknown as Block;
+
+    it("shows the role the pane's seat names, with its area", () => {
+        const { container } = render(() => (
+            <AgentComposerStrip {...baseProps} blockAtom={blockWith({ "agent:seat": { role: "leader", qualifier: "product" } })} />
+        ));
+        const tag = container.querySelector(".agent-composer-strip-seat");
+        expect(tag?.textContent).toContain("Leader · product");
+    });
+
+    it("shows nothing for an agent with no seat", () => {
+        const { container } = render(() => <AgentComposerStrip {...baseProps} blockAtom={blockWith({})} />);
+        expect(container.querySelector(".agent-composer-strip-seat")).toBeNull();
+    });
+
+    it("follows the seat when it is set or cleared while the pane is open", () => {
+        const [meta, setMeta] = createSignal<Record<string, unknown>>({});
+        const { container } = render(() => (
+            <AgentComposerStrip {...baseProps} blockAtom={() => ({ meta: meta() }) as unknown as Block} />
+        ));
+        const tag = () => container.querySelector(".agent-composer-strip-seat");
+        setMeta({ "agent:seat": { role: "worker" } });
+        expect(tag()?.textContent).toContain("Worker");
+        setMeta({ "agent:seat": { role: "specialist", qualifier: "releases" } });
+        expect(tag()?.textContent).toContain("Specialist · releases");
+        setMeta({});
+        expect(tag()).toBeNull();
+    });
+});

@@ -21,12 +21,12 @@ import { API_MARK } from "../failure/key-accounts";
 
 
 /**
- * Collapse order, first to collapse first: the account (to its dot and initial), the context reading (to
- * "392k/1m", Compact to an icon), Shell (to an icon), the jump to the last message (it leaves the row; its
+ * Collapse order, first to collapse first: the seat (to its role, without the area), the account (to its dot and
+ * initial), the context reading (to "392k/1m", Compact to an icon), Shell (to an icon), the jump to the last message (it leaves the row; its
  * width counts with Shell, `foldJumpWidth`), the view chip (to an eye), then the CPU readout, last, because
  * its compact form is almost as wide as its full one.
  */
-export const COMPACT_ORDER = ["auth", "ctx", "hostShell", "jump", "view", "stats"] as const;
+export const COMPACT_ORDER = ["seat", "auth", "ctx", "hostShell", "jump", "view", "stats"] as const;
 
 /**
  * The jump arrow is drawn inside Shell, left of the eye, so the row layout must not also give it a slot.
