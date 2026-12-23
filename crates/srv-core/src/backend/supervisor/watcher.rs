@@ -570,7 +570,7 @@ impl Supervisor {
     /// judgement a mode change asks for: the user is looking at the pane.
     /// `supervisor_cancelled` is true when the ended turn was cancelled as stuck before it answered.
     pub async fn evaluate(self: &Arc<Self>, block_id: &str, trigger: Option<TriggerKind>, steps: u32, notify: bool, supervisor_cancelled: bool) {
-        let mut generation = self.next_generation(block_id);
+        let generation = self.next_generation(block_id);
         let lock = self.lock_for(block_id);
         let _held = lock.lock().await;
         if !self.is_current(block_id, generation) {
@@ -943,7 +943,7 @@ impl Supervisor {
 impl Supervisor {
     /// Mute the pane for `minutes` (0 lifts a mute) on behalf of `by`: nothing is judged or continued until then. Refused over
     /// a mute a higher rank set. The mute in force afterwards, if any.
-    pub fn mute(&self, block_id: &str, minutes: u64, by: &SetBy, reason: &str) -> Result<Option<Mute>, String> {
+    pub fn mute(self: &Arc<Self>, block_id: &str, minutes: u64, by: &SetBy, reason: &str) -> Result<Option<Mute>, String> {
         let block = self.block(block_id).ok_or_else(|| "no such pane".to_string())?;
         let now_ms = agentmux_common::time::now_ms_u64();
         control::may_mute(&block.meta, by.rank, now_ms, minutes == 0)?;
@@ -956,7 +956,7 @@ impl Supervisor {
     }
 
     /// Set the limits of one agent (`control::AgentLimits`, lower than the settings' own); empty limits clear them.
-    pub fn set_limits(&self, block_id: &str, limits: AgentLimits, by: &SetBy) -> Result<(), String> {
+    pub fn set_limits(self: &Arc<Self>, block_id: &str, limits: AgentLimits, by: &SetBy) -> Result<(), String> {
         let block = self.block(block_id).ok_or_else(|| "no such pane".to_string())?;
         let value = (!limits.is_empty()).then(|| serde_json::to_value(limits).unwrap_or(serde_json::Value::Null));
         self.write_meta(block_id, control::META_LIMITS, value)?;
@@ -988,7 +988,7 @@ impl Supervisor {
 
     /// Record `text` in the history and the decision log of a supervised pane (a mute or a limit changed). An evaluation in
     /// flight gives way: what it would send was judged under what was in force before.
-    fn note(&self, block_id: &str, block: &Block, text: String, now_ms: u64) {
+    fn note(self: &Arc<Self>, block_id: &str, block: &Block, text: String, now_ms: u64) {
         let mode = task_facts::mode_in_force(&self.mstore, block).0;
         if mode == SupervisorMode::Off {
             return;

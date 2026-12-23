@@ -227,7 +227,7 @@ pub struct SupervisorState {
     pub judge: String,
     /// When the pane is looked at next, if its agent stays quiet until then; 0 when no look is to come.
     #[serde(default, skip_serializing_if = "is_zero")]
-    #[ts(optional, as = "Option<u64>", type = "number")]
+    #[ts(optional = nullable, type = "number")]
     pub look_at_ms: u64,
     /// The ask the person was last alerted to and has not answered; the same ask again raises no new alert.
     #[serde(default, skip_serializing_if = "String::is_empty")]
