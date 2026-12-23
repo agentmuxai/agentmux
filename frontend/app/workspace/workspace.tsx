@@ -48,7 +48,7 @@ import { mountedPaneIds } from "./mounted-panes";
 import { chosenReloadOffer, WindowReloadOffer } from "./window-reload-offer";
 import { peekLayoutModelForTab } from "@/layout/index";
 import { onWindowErrorBurst } from "@/app/util/window-error-burst";
-import { blurFocusInHiddenTab, keepFocusOutOfHiddenTab } from "./tab-focus-guard";
+import { blurFocusInHiddenTab, keepFocusOutOfHiddenTab, takeCaretAfterPaint } from "./tab-focus-guard";
 import { setThemeScopeActive } from "@/app/store/theme-scope";
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js";
 import type { Accessor, JSX } from "solid-js";
@@ -308,8 +308,7 @@ function WorkspaceElem(): JSX.Element {
         blurFocusInHiddenTab();
         if (focusWhenShown === id) {
             focusWhenShown = null;
-            // After the frame that shows the tab is drawn: focus() on a tab just shown reads layout.
-            requestAnimationFrame(() => setTimeout(() => focusManager.focusShownTab(id), 0));
+            takeCaretAfterPaint(() => focusManager.focusShownTab(id));
         }
     });
 
