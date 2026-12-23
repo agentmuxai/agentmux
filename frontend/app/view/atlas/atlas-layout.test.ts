@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { buildAtlasGraph, type AtlasAgent, type AtlasExtras, type AtlasMachine } from "./atlas-graph";
+import { buildAtlasGraph, type AtlasAgent, type AtlasExtras, type AtlasGraph, type AtlasMachine } from "./atlas-graph";
 import {
+    COMPACT_H,
+    FIT_MARGIN,
     FIT_MAX_K,
+    fitMap,
     fitScale,
+    formMap,
     gapsAt,
-    layoutAtlas,
-    layoutBySeat,
     MIN_READABLE_K,
     MIN_SPREAD,
     NODE_H,
@@ -17,10 +19,12 @@ import {
     TASK_LINE_H,
     TASKS_GAP,
     TASKS_PAD_BOTTOM,
-    ROW_MAX_W,
     type AtlasLayout,
     type PaneShape,
+    type Placed,
 } from "./atlas-layout";
+import type { AtlasLayoutMode } from "./atlas-layout-mode";
+import { fitView } from "./atlas-viewport";
 
 const machine = (key: string): AtlasMachine => ({
     key,
@@ -50,88 +54,226 @@ function agent(name: string, m: string, lead?: string, state: AtlasAgent["state"
     };
 }
 
-const overlap = (a: { x: number; y: number }, b: { x: number; y: number }) =>
-    Math.abs(a.x - b.x) < NODE_W && Math.abs(a.y - b.y) < NODE_H;
+const MODES: AtlasLayoutMode[] = ["machine", "seat"];
+const PANES: Record<string, PaneShape> = {
+    wide: { w: 1400, h: 330 },
+    tall: { w: 440, h: 850 },
+    small: { w: 440, h: 230 },
+    full: { w: 1700, h: 890 },
+};
 
-describe("layoutAtlas", () => {
-    it("lays out nothing for no agents, and one agent for one", () => {
-        expect(layoutAtlas(buildAtlasGraph([machine("a")], []))).toMatchObject({ width: 0, height: 0 });
-        const one = layoutAtlas(buildAtlasGraph([machine("a")], [agent("x", "a")]));
-        expect(one.nodes.size).toBe(1);
-        expect(one.regions).toHaveLength(1);
-        expect(one.width).toBeGreaterThan(0);
-    });
+const bottom = (p: Placed) => p.y + (p.h ?? NODE_H);
 
-    it("puts a lead above its reports and centres it over them", () => {
-        const l = layoutAtlas(
-            buildAtlasGraph([machine("a")], [agent("boss", "a"), agent("w1", "a", "boss"), agent("w2", "a", "boss")])
-        );
-        const boss = l.nodes.get("a/boss")!;
-        const w1 = l.nodes.get("a/w1")!;
-        const w2 = l.nodes.get("a/w2")!;
-        expect(w1.y).toBeGreaterThan(boss.y);
-        expect(w1.y).toBe(w2.y);
-        expect(boss.x).toBeCloseTo((w1.x + w2.x) / 2);
-    });
+/** No card on another, every card inside the map, and by machine every card inside its host's group and no other. */
+function expectSound(l: AtlasLayout, graph: AtlasGraph) {
+    const placed = [...l.nodes];
+    for (let i = 0; i < placed.length; i++) {
+        const [key, p] = placed[i];
+        expect(p.x >= 0 && p.y >= 0 && p.x + NODE_W <= l.width + 1e-6 && bottom(p) <= l.height + 1e-6, `${key} is on the map`).toBe(true);
+        for (let j = i + 1; j < placed.length; j++) {
+            const [other, q] = placed[j];
+            const apart = p.x + NODE_W <= q.x || q.x + NODE_W <= p.x || bottom(p) <= q.y || bottom(q) <= p.y;
+            expect(apart, `${key} and ${other}`).toBe(true);
+        }
+    }
+    for (const box of l.regions) {
+        const own = new Set(graph.regions.find((r) => r.key === box.key)!.shown.map((a) => a.key));
+        for (const [key, p] of l.nodes) {
+            const inside = p.x >= box.x - 1e-6 && p.x + NODE_W <= box.x + box.w + 1e-6 && p.y >= box.y - 1e-6 && bottom(p) <= box.y + box.h + 1e-6;
+            if (own.has(key)) expect(inside, `${key} is in ${box.key}`).toBe(true);
+        }
+    }
+}
 
-    it("ends a host's group at its lowest node, with a lead and its reports alone or a grid under them, and leaves the map's margin round it", () => {
-        const tree = [agent("boss", "a"), agent("w1", "a", "boss"), agent("w2", "a", "boss")];
-        const under = (l: AtlasLayout) => {
-            const [box] = l.regions;
-            return box.y + box.h - Math.max(...[...l.nodes.values()].map((p) => p.y + NODE_H));
-        };
-        const alone = layoutAtlas(buildAtlasGraph([machine("a")], tree));
-        const withGrid = layoutAtlas(buildAtlasGraph([machine("a")], [...tree, agent("solo", "a")]));
-        expect(under(alone)).toBe(0);
-        expect(under(withGrid)).toBe(0);
-        // The map's margin: room for a container's frame and a host's ring at its edge.
-        const pad = gapsAt().pad;
-        expect(Math.min(...[...alone.nodes.values()].map((p) => p.x))).toBe(pad);
-        expect(Math.min(...[...alone.nodes.values()].map((p) => p.y))).toBe(pad);
-        expect(alone.height).toBe(Math.max(...[...alone.nodes.values()].map((p) => p.y + NODE_H)) + pad);
-    });
+/** A lead with `n` reports, the first `leading` of which have three reports each, and `loners` agents with no lead. */
+function bigLead(n: number, leading: number, loners = 0): AtlasGraph {
+    const agents = [agent("boss", "a")];
+    for (let i = 0; i < n; i++) agents.push(agent(`r${i}`, "a", "boss"));
+    for (let i = 0; i < leading; i++) for (let j = 0; j < 3; j++) agents.push(agent(`r${i}s${j}`, "a", `r${i}`));
+    for (let i = 0; i < loners; i++) agents.push(agent(`solo${i}`, "a"));
+    return buildAtlasGraph([machine("a")], agents);
+}
 
-    it("puts agents with no lead and no reports in a grid below the trees, and no two nodes overlap", () => {
-        const agents = [agent("boss", "a"), agent("w", "a", "boss")];
-        for (let i = 0; i < 12; i++) agents.push(agent(`solo${i}`, "a"));
-        const l = layoutAtlas(buildAtlasGraph([machine("a")], agents));
-        const tree = l.nodes.get("a/w")!;
-        expect(l.nodes.get("a/solo0")!.y).toBeGreaterThan(tree.y);
-        const all = [...l.nodes.values()];
-        for (let i = 0; i < all.length; i++)
-            for (let j = i + 1; j < all.length; j++) expect(overlap(all[i], all[j])).toBe(false);
-    });
+/** Like the fleet the map was cut off with: six hosts, one lead with 25 reports on several hosts, six of them leads. */
+function realFleet(more = 0): AtlasGraph {
+    const machines = ["h1", "h2", "h3", "h4", "h5", "h6"].map(machine);
+    const agents = [agent("top", "h1"), agent("second", "h1")];
+    for (let i = 0; i < 25; i++) agents.push(agent(`t${i}`, i < 16 ? "h1" : machines[1 + (i % 5)].key, "top"));
+    for (let i = 0; i < 6; i++) agents.push(agent(`s${i}`, "h1", "second"));
+    for (let i = 0; i < 8; i++) agents.push(agent(`u${i}`, "h2", "t0"));
+    for (let i = 1; i < 6; i++) agents.push(agent(`v${i}`, i < 3 ? "h1" : "h4", `t${i}`));
+    for (let i = 0; i < 3 + more; i++) agents.push(agent(`solo${i}`, machines[i % 6].key));
+    return buildAtlasGraph(machines, agents);
+}
 
-    it("gives the same layout for the same agents", () => {
-        const agents = [agent("boss", "a"), agent("w1", "a", "boss"), agent("solo", "a")];
-        const g = buildAtlasGraph([machine("a")], agents);
-        expect(layoutAtlas(g)).toEqual(layoutAtlas(buildAtlasGraph([machine("a")], agents)));
-    });
+const chain = (n: number) =>
+    buildAtlasGraph([machine("a")], Array.from({ length: n }, (_, i) => agent(`c${i}`, "a", i ? `c${i - 1}` : undefined)));
 
-    it("wraps regions to a new row and keeps every node inside its region", () => {
-        const machines = ["a", "b", "c", "d", "e"].map(machine);
-        const agents = machines.flatMap((m) => ["p", "q", "r", "s", "t"].map((n) => agent(n, m.key)));
-        const l = layoutAtlas(buildAtlasGraph(machines, agents));
-        expect(l.width).toBeLessThanOrEqual(ROW_MAX_W);
-        expect(new Set(l.regions.map((r) => r.y)).size).toBeGreaterThan(1);
-        for (const region of l.regions) {
-            const own = [...l.nodes].filter(([k]) => k.startsWith(`${region.key}/`));
-            for (const [, p] of own) {
-                expect(p.x).toBeGreaterThanOrEqual(region.x);
-                expect(p.x + NODE_W).toBeLessThanOrEqual(region.x + region.w);
-                expect(p.y).toBeGreaterThanOrEqual(region.y);
-                expect(p.y + NODE_H).toBeLessThanOrEqual(region.y + region.h);
+const GRAPHS: Record<string, AtlasGraph> = {
+    "one agent": buildAtlasGraph([machine("a")], [agent("x", "a")]),
+    "a lead with 25 reports, six of them leads": bigLead(25, 6),
+    "a lead with 60 reports": bigLead(60, 0),
+    "the real fleet's shape": realFleet(),
+    "a busy day": realFleet(70),
+    "200 agents with no lead": bigLead(0, 0, 200),
+    "seven leads in a line": chain(7),
+};
+
+describe("the whole map is in the pane", () => {
+    for (const [name, graph] of Object.entries(GRAPHS)) {
+        it(`with ${name}, in every pane and both layouts, with no card on another`, () => {
+            for (const mode of MODES) {
+                for (const [shape, pane] of Object.entries(PANES)) {
+                    const { layout, k } = fitMap(graph, mode, pane);
+                    expect(layout.nodes.size).toBe(graph.regions.reduce((n, r) => n + r.shown.length, 0));
+                    expectSound(layout, graph);
+                    const v = fitView(layout.width, layout.height, pane.w, pane.h);
+                    expect(v.k).toBeCloseTo(k);
+                    for (const [key, p] of layout.nodes) {
+                        const [x, y] = [v.x + p.x * v.k, v.y + p.y * v.k];
+                        expect(x >= 0 && y >= 0 && x + NODE_W * v.k <= pane.w && v.y + bottom(p) * v.k <= pane.h, `${key}, ${mode}, ${shape}`).toBe(true);
+                    }
+                }
+            }
+        });
+    }
+
+    // One side always reaches the pane's margin (or the cards are at their largest), so this asks how much of the other the
+    // map takes. What stays empty is less than one more column or a short last row; the least measured here is 0.78.
+    it("uses at least 75% of the pane, for a fleet that is not a handful", () => {
+        for (const name of ["a lead with 25 reports, six of them leads", "a lead with 60 reports", "the real fleet's shape", "a busy day", "200 agents with no lead"]) {
+            for (const mode of MODES) {
+                for (const [shape, pane] of Object.entries(PANES)) {
+                    const { layout, k } = fitMap(GRAPHS[name], mode, pane);
+                    const share = (layout.width * k * layout.height * k) / ((pane.w - FIT_MARGIN * 2) * (pane.h - FIT_MARGIN * 2));
+                    if (k < FIT_MAX_K) expect(share, `${name}, ${mode}, ${shape}`).toBeGreaterThanOrEqual(0.75);
+                }
             }
         }
     });
 
-    it("gives a host of only stopped agents no room: they are not drawn, and the stopped chip lists them", () => {
-        const l = layoutAtlas(
-            buildAtlasGraph(
-                [machine("a"), machine("b")],
-                [agent("x", "a"), agent("y", "a", undefined, "stopped"), agent("z", "b", undefined, "stopped")]
-            )
+    it("shows whole cards at a readable size in a wide, a tall and a full pane", () => {
+        for (const mode of MODES) {
+            for (const pane of [PANES.wide, PANES.tall, PANES.full]) {
+                const { form, k } = fitMap(realFleet(), mode, pane);
+                expect(form.compact).toBe(false);
+                expect(k).toBeGreaterThanOrEqual(MIN_READABLE_K);
+            }
+        }
+    });
+
+    // Whatever fits a pane fits a larger one. (Whole cards that have just become readable are smaller than the compact ones
+    // before them, so only pictures of the same cards are compared.)
+    it("never shows smaller cards in a larger pane", () => {
+        for (const mode of MODES) {
+            for (const grow of [(n: number) => ({ w: 400 + n * 16, h: 320 }), (n: number) => ({ w: 432, h: 304 + n * 16 })]) {
+                // The largest cards of every smaller pane, for each kind of card and gap.
+                const most = new Map<string, number>();
+                for (let n = 0; n <= 80; n++) {
+                    const { form, k } = fitMap(realFleet(), mode, grow(n));
+                    const look = `${form.compact}, ${form.spread}`;
+                    expect(k, `${mode}, ${JSON.stringify(grow(n))}`).toBeGreaterThanOrEqual((most.get(look) ?? 0) * 0.995 - 1e-9);
+                    most.set(look, Math.max(k, most.get(look) ?? 0));
+                }
+            }
+        }
+    });
+
+    it("forms a taller picture for a tall pane than for a wide one, from the same agents", () => {
+        for (const mode of MODES) {
+            const [tall, wide] = [fitMap(realFleet(), mode, PANES.tall).layout, fitMap(realFleet(), mode, PANES.wide).layout];
+            expect(tall.height / tall.width).toBeGreaterThan(wide.height / wide.width);
+        }
+    });
+
+    it("lays out nothing for no agents, and an empty fleet in a pane without throwing", () => {
+        const none = buildAtlasGraph([machine("a")], []);
+        for (const mode of MODES) expect(fitMap(none, mode, PANES.tall).layout).toMatchObject({ width: 0, height: 0 });
+        expect(fitMap(realFleet(), "machine", { w: 0, h: 0 }).layout.nodes.size).toBeGreaterThan(0);
+    });
+});
+
+describe("a pane too small for whole cards", () => {
+    it("drops the words before the gaps: first a state and a name in larger letters, then closer gaps", () => {
+        const g = realFleet();
+        const looks = [900, 640, 440, 300].map((w) => fitMap(g, "seat", { w, h: Math.round(w * 0.52) }).form);
+        expect(looks.map((f) => [f.compact, f.spread])).toEqual([
+            [false, 1],
+            [true, 1],
+            [true, MIN_SPREAD],
+            [true, MIN_SPREAD],
+        ]);
+    });
+
+    it("gives every card the height of one line, whatever tasks its agent has", () => {
+        const { layout, form } = fitMap(realFleet(), "machine", PANES.small, new Map([["h1/top", nodeHeight(3)]]));
+        expect(form.compact).toBe(true);
+        for (const p of layout.nodes.values()) expect(p.h).toBe(COMPACT_H);
+    });
+
+    it("goes back to whole cards only with room to spare, so it does not flicker at the edge", () => {
+        const g = realFleet();
+        // The narrowest pane of this height that shows whole cards by itself.
+        let w = 300;
+        while (fitMap(g, "seat", { w, h: 500 }).form.compact) w += 10;
+        const small = fitMap(g, "seat", { w: w - 10, h: 500 }).form;
+        expect(small.compact).toBe(true);
+        expect(fitMap(g, "seat", { w, h: 500 }, undefined, small).form.compact).toBe(true);
+        // With far fewer agents there is room again.
+        expect(fitMap(bigLead(6, 0), "seat", { w, h: 500 }, undefined, small).form.compact).toBe(false);
+    });
+});
+
+describe("who stands where", () => {
+    const small = (extra: AtlasAgent[] = []) =>
+        buildAtlasGraph([machine("a")], [agent("boss", "a"), agent("w1", "a", "boss"), agent("w2", "a", "boss"), ...extra]);
+
+    it("puts every lead above all its reports, and a top one over the middle of them", () => {
+        for (const graph of Object.values(GRAPHS)) {
+            for (const mode of MODES) {
+                for (const pane of Object.values(PANES)) {
+                    const { nodes } = fitMap(graph, mode, pane).layout;
+                    const host = (key: string) => key.split("/")[0];
+                    for (const e of graph.edges) {
+                        // By machine, a line between two hosts places nothing.
+                        if (mode === "machine" && host(e.from) !== host(e.to)) continue;
+                        expect(nodes.get(e.to)!.y, `${e.from} over ${e.to}`).toBeGreaterThan(nodes.get(e.from)!.y);
+                    }
+                }
+            }
+        }
+        const { nodes } = fitMap(small(), "machine", { w: 900, h: 400 }).layout;
+        const [boss, w1, w2] = ["boss", "w1", "w2"].map((n) => nodes.get(`a/${n}`)!);
+        expect(w1.y).toBe(w2.y);
+        expect(boss.x).toBeCloseTo((w1.x + w2.x) / 2);
+    });
+
+    it("wraps the reports of a lead whose reports lead others", () => {
+        const { layout } = fitMap(bigLead(25, 6), "seat", PANES.tall);
+        expect(layout.width).toBeLessThan(5 * (NODE_W + gapsAt().x) + gapsAt().pad * 2);
+        // Each of those still stands right over its own reports.
+        for (let i = 0; i < 6; i++) {
+            const lead = layout.nodes.get(`a/r${i}`)!;
+            const first = layout.nodes.get(`a/r${i}s0`)!;
+            expect(first.y - bottom(lead)).toBeCloseTo(layout.gaps.level);
+        }
+    });
+
+    it("leaves a lead's reports in one row when the pane is wide enough for it", () => {
+        expect(fitMap(bigLead(9, 0), "machine", { w: 2400, h: 220 }).layout.wrapped.size).toBe(0);
+    });
+
+    it("puts the agents with no lead and no reports after the trees", () => {
+        const { nodes } = fitMap(small([agent("solo", "a")]), "machine", { w: 300, h: 600 }).layout;
+        expect(nodes.get("a/solo")!.y).toBeGreaterThan(nodes.get("a/w1")!.y);
+    });
+
+    it("gives a host of only stopped agents no room", () => {
+        const g = buildAtlasGraph(
+            [machine("a"), machine("b")],
+            [agent("x", "a"), agent("y", "a", undefined, "stopped"), agent("z", "b", undefined, "stopped")]
         );
+        const l = fitMap(g, "machine", PANES.wide).layout;
         const [a, b] = l.regions;
         expect(a.h).toBe(NODE_H);
         expect(b).toMatchObject({ w: 0, h: 0 });
@@ -140,305 +282,63 @@ describe("layoutAtlas", () => {
     });
 
     it("keeps agents in a lead cycle, not lost", () => {
-        const a = agent("a1", "m", "a2");
-        const b = agent("a2", "m", "a1");
-        const l = layoutAtlas({
+        const [a, b] = [agent("a1", "m", "a2"), agent("a2", "m", "a1")];
+        const cycle: AtlasGraph = {
             regions: [{ ...machine("m"), shown: [a, b], folded: [], orphans: [] }],
             edges: [
                 { from: "m/a2", to: "m/a1", kind: "lead" },
                 { from: "m/a1", to: "m/a2", kind: "lead" },
             ],
             alsoEdges: [],
-        });
-        expect(l.nodes.size).toBe(2);
+        };
+        for (const mode of MODES) expect(fitMap(cycle, mode, PANES.wide).layout.nodes.size).toBe(2);
     });
-});
 
-describe("what is not an agent", () => {
-    const extras: AtlasExtras = {
-        orphans: [{ key: "container:c1", machine: "a", name: "c1", state: "running", image: "i:1", sinceMs: 0 }],
-    };
-    const agents = [agent("boss", "a"), agent("w1", "a", "boss"), agent("x", "a"), agent("y", "b")];
-    const graph = () => buildAtlasGraph([machine("a"), machine("b")], agents, extras);
-    const noOverlap = (l: ReturnType<typeof layoutAtlas>) => {
-        const placed = [...l.nodes.values()];
-        for (let i = 0; i < placed.length; i++) {
-            for (let j = i + 1; j < placed.length; j++) expect(overlap(placed[i], placed[j])).toBe(false);
-        }
-    };
-
-    it("stands a container no agent uses with its machine's agents, in that machine's region", () => {
-        const l = layoutAtlas(graph());
-        expect(l.regions.map((r) => r.key)).toEqual(["a", "b"]);
-        expect(l.nodes.size).toBe(agents.length + 1);
-        const box = l.regions[0];
+    it("stands a container no agent uses with its machine's agents, or by seat with those that have no lead", () => {
+        const extras: AtlasExtras = {
+            orphans: [{ key: "container:c1", machine: "a", name: "c1", state: "running", image: "i:1", sinceMs: 0 }],
+        };
+        const g = buildAtlasGraph([machine("a"), machine("b")], [agent("boss", "a"), agent("w1", "a", "boss"), agent("y", "b")], extras);
+        const l = fitMap(g, "machine", PANES.wide).layout;
         const p = l.nodes.get("container:c1")!;
-        expect(p.x >= box.x && p.x + NODE_W <= box.x + box.w && p.y >= box.y && p.y + NODE_H <= box.y + box.h).toBe(true);
-        noOverlap(l);
+        const box = l.regions.find((r) => r.key === "a")!;
+        expect(p.x >= box.x && p.x + NODE_W <= box.x + box.w && p.y >= box.y && bottom(p) <= box.y + box.h).toBe(true);
+        const seat = fitMap(g, "seat", PANES.wide).layout;
+        expect(seat.regions).toEqual([]);
+        expect(seat.nodes.size).toBe(4);
+        expectSound(seat, g);
     });
 
-    it("stands it with the agents that have no lead in the By seat layout", () => {
-        const l = layoutBySeat(graph());
-        expect(l.regions).toEqual([]);
-        expect(l.nodes.size).toBe(agents.length + 1);
-        noOverlap(l);
-    });
-});
-
-/** A fleet like the operator's: five machines and about 35 agents, a lead with reports on the biggest. */
-function fleet(extra: { machine?: string; name?: string } = {}) {
-    const machines = ["narko", "area54", "starpower", "charlie", "laptop"].map(machine);
-    const agents: AtlasAgent[] = [agent("agentx", "narko"), agent("agenty", "narko")];
-    for (let i = 0; i < 4; i++) agents.push(agent(`w${i}`, "narko", i % 2 ? "agentx" : "agenty"));
-    for (let i = 0; i < 6; i++) agents.push(agent(`n${i}`, "narko"));
-    const counts: Record<string, number> = { area54: 6, starpower: 5, charlie: 5, laptop: 6 };
-    for (const [m, n] of Object.entries(counts)) for (let i = 0; i < n; i++) agents.push(agent(`${m}${i}`, m));
-    if (extra.name) agents.push(agent(extra.name, extra.machine ?? "laptop"));
-    return buildAtlasGraph(machines, agents);
-}
-
-/** The scale the fitted view shows a layout at, and the share of the pane its map then covers. */
-function shown(l: { width: number; height: number }, pane: PaneShape) {
-    const k = Math.max(MIN_READABLE_K, Math.min(FIT_MAX_K, fitScale(l, pane)));
-    return { k, cover: (Math.min(l.width * k, pane.w) * Math.min(l.height * k, pane.h)) / (pane.w * pane.h) };
-}
-
-describe("layoutAtlas for a pane", () => {
-    const panes: Record<string, PaneShape> = {
-        tall: { w: 640, h: 1700 },
-        square: { w: 1000, h: 1000 },
-        wide: { w: 1600, h: 700 },
-    };
-
-    it("lays out an empty fleet in a pane without throwing", () => {
-        const pane = panes.tall;
-        expect(layoutAtlas(buildAtlasGraph([], []), pane)).toMatchObject({ width: 0, height: 0 });
-    });
-
-    it("fills a tall, a square and a wide pane with cards a person can read", () => {
-        const g = fleet();
-        for (const [name, pane] of Object.entries(panes)) {
-            const l = layoutAtlas(g, pane);
-            const s = shown(l, pane);
-            expect(s.k, `${name}: scale`).toBeGreaterThanOrEqual(MIN_READABLE_K);
-            // Without a box round each host (its title strip, padding and least width), the same cards take less of the map.
-            expect(s.cover, `${name}: share of the pane`).toBeGreaterThan(0.5);
-        }
-    });
-
-    it("covers far more of a tall pane than the fixed-width layout did", () => {
-        const g = fleet();
-        const before = shown(layoutAtlas(g), panes.tall).cover;
-        const after = shown(layoutAtlas(g, panes.tall), panes.tall).cover;
-        expect(after).toBeGreaterThan(before * 1.5);
-    });
-
-    it("forms a taller picture for a tall pane than for a wide one, from the same agents", () => {
-        const g = fleet();
-        const tall = layoutAtlas(g, panes.tall);
-        const wide = layoutAtlas(g, panes.wide);
-        expect(tall.height / tall.width).toBeGreaterThan(wide.height / wide.width);
-    });
-
-    it("keeps the machines in their order, with no two nodes overlapping, in every pane", () => {
-        const g = fleet();
-        for (const pane of Object.values(panes)) {
-            const l = layoutAtlas(g, pane);
-            expect(l.regions.map((r) => r.key)).toEqual(g.regions.map((r) => r.key));
-            const all = [...l.nodes.values()];
-            for (let i = 0; i < all.length; i++)
-                for (let j = i + 1; j < all.length; j++) expect(overlap(all[i], all[j])).toBe(false);
-        }
-    });
-
-    it("moves no machine when an agent joins a box that has a free grid slot, or when an agent's state changes", () => {
-        const base = fleet({ name: "extra0" });
-        const more = fleet({ name: "extra0" });
-        // The same fleet again, one agent busy instead of idle, is the same picture.
-        const busy = buildAtlasGraph(
-            ["narko", "area54", "starpower", "charlie", "laptop"].map(machine),
-            [...base.regions.flatMap((r) => r.shown)].map((a, i) => (i === 3 ? { ...a, state: "working" as const } : a))
-        );
-        for (const pane of Object.values(panes)) {
-            const l = layoutAtlas(base, pane);
-            expect(layoutAtlas(more, pane).regions).toEqual(l.regions);
-            expect(layoutAtlas(busy, pane).regions).toEqual(l.regions);
-        }
-    });
-
-    it("keeps the machines' order when an agent joins and a box grows", () => {
-        const g = fleet();
-        const grown = fleet({ machine: "narko", name: "newcomer" });
-        for (const pane of Object.values(panes)) {
-            expect(layoutAtlas(grown, pane).regions.map((r) => r.key)).toEqual(
-                layoutAtlas(g, pane).regions.map((r) => r.key)
-            );
-        }
-    });
-
-    it("is the fixed layout when it has no pane to form for", () => {
-        const g = fleet();
-        expect(layoutAtlas(g, { w: 0, h: 0 }).regions).toEqual(layoutAtlas(g).regions);
+    it("gives the same picture for the same agents and pane", () => {
+        for (const mode of MODES) expect(fitMap(realFleet(), mode, PANES.tall)).toEqual(fitMap(realFleet(), mode, PANES.tall));
     });
 });
 
-describe("layoutBySeat for a pane", () => {
-    it("shapes the grid of agents with no lead to a tall and to a wide pane", () => {
-        const g = fleet();
-        const tall = layoutBySeat(g, { w: 640, h: 1700 });
-        const wide = layoutBySeat(g, { w: 1600, h: 700 });
-        expect(tall.height / tall.width).toBeGreaterThan(wide.height / wide.width);
-        expect(shown(tall, { w: 640, h: 1700 }).k).toBeGreaterThanOrEqual(MIN_READABLE_K);
-    });
-
-    it("stands the agents with no lead in the columns that match the trees' width, not in a narrow tall grid (#47748)", () => {
-        // Two leads with two reports each (trees four cards wide, nothing to wrap) and 42 agents with no lead, in a
-        // 640 x 1700 pane.
-        const agents: AtlasAgent[] = [agent("boss", "narko"), agent("chief", "narko")];
-        for (let i = 0; i < 2; i++) agents.push(agent(`r${i}`, "narko", "boss"), agent(`s${i}`, "narko", "chief"));
-        for (let i = 0; i < 42; i++) agents.push(agent(`loner${i}`, "narko"));
-        const pane = { w: 640, h: 1700 };
-        const l = layoutBySeat(buildAtlasGraph([machine("narko")], agents), pane);
-        const columns = new Set([...l.nodes].filter(([key]) => key.includes("loner")).map(([, p]) => p.x));
-        expect(columns.size).toBe(4);
-        expect(shown(l, pane).k).toBeGreaterThanOrEqual(MIN_READABLE_K);
-    });
-
-    it("takes more than six columns in a wide pane when that lets the cards grow (#47793)", () => {
-        // Two leads with two reports each and 51 agents with no lead, in a 1600 x 700 pane: six columns are 9 rows
-        // tall and leave the right half empty, so the height sets the scale.
-        const agents: AtlasAgent[] = [agent("boss", "narko"), agent("chief", "narko")];
-        for (let i = 0; i < 2; i++) agents.push(agent(`r${i}`, "narko", "boss"), agent(`s${i}`, "narko", "chief"));
-        for (let i = 0; i < 51; i++) agents.push(agent(`loner${i}`, "narko"));
-        const pane = { w: 1600, h: 700 };
-        const l = layoutBySeat(buildAtlasGraph([machine("narko")], agents), pane);
-        const columns = new Set([...l.nodes].filter(([key]) => key.includes("loner")).map(([, p]) => p.x));
-        expect(columns.size).toBeGreaterThan(6);
-        // Bigger than the 0.89 the six-column cap left.
-        expect(shown(l, pane).k).toBeGreaterThan(0.89);
-    });
-});
-
-
-/**
- * A fleet like the one a Linux look check found clipped: one machine with two leaders that have 5 and 6 reports (its box is
- * about 1,400 px wide with every report in one row), and four smaller machines.
- */
-function wideLeaderFleet(midLeads = false) {
-    const machines = ["narko", "area54", "gamerlove", "starpower", "charlie"].map(machine);
-    const agents: AtlasAgent[] = [agent("agentx", "narko"), agent("agenty", "narko")];
-    for (let i = 0; i < 5; i++) agents.push(agent(`x${i}`, "narko", "agentx"));
-    if (midLeads) {
-        agents.push(agent("m1", "narko", "agenty"), agent("m2", "narko", "agenty"));
-        for (let i = 0; i < 3; i++) agents.push(agent(`ya${i}`, "narko", "m1"));
-        for (let i = 0; i < 4; i++) agents.push(agent(`yb${i}`, "narko", "m2"));
-    } else {
-        for (let i = 0; i < 6; i++) agents.push(agent(`y${i}`, "narko", "agenty"));
-    }
-    const counts: Record<string, number> = { area54: 10, gamerlove: 6, starpower: 4, charlie: 1 };
-    for (const [m, n] of Object.entries(counts)) for (let i = 0; i < n; i++) agents.push(agent(`${m}${i}`, m));
-    return buildAtlasGraph(machines, agents);
-}
-
-describe("layoutAtlas wraps a lead's reports for a pane", () => {
-    const panes: Record<string, PaneShape> = {
-        tall: { w: 640, h: 1700 },
-        square: { w: 1000, h: 1000 },
-        wide: { w: 1600, h: 700 },
-    };
-
-    it("fits a machine with wide leaders in a tall and a square pane at a readable card size", () => {
-        const g = wideLeaderFleet();
-        // Unwrapped, the machine's box alone is wider than either pane at the readable floor.
-        expect(fitScale(layoutAtlas(g), panes.tall)).toBeLessThan(MIN_READABLE_K);
-        for (const pane of [panes.tall, panes.square]) {
-            const l = layoutAtlas(g, pane);
-            expect(fitScale(l, pane)).toBeGreaterThanOrEqual(MIN_READABLE_K);
-        }
-    });
-
-    it("does not stand a node on another, or outside its machine's box", () => {
-        for (const g of [wideLeaderFleet(), wideLeaderFleet(true)]) {
-            for (const pane of Object.values(panes)) {
-                const l = layoutAtlas(g, pane);
-                const placed = [...l.nodes.values()];
-                for (let i = 0; i < placed.length; i++) {
-                    for (let j = i + 1; j < placed.length; j++) expect(overlap(placed[i], placed[j])).toBe(false);
-                }
-                for (const region of l.regions) {
-                    for (const [k, p] of l.nodes) {
-                        if (!k.startsWith(`${region.key}/`)) continue;
-                        expect(p.x + NODE_W).toBeLessThanOrEqual(region.x + region.w);
-                        expect(p.y + NODE_H).toBeLessThanOrEqual(region.y + region.h);
-                    }
+describe("an agent more or less", () => {
+    it("keeps the picture on show while it is about as good, and still fits it whole", () => {
+        for (const mode of MODES) {
+            for (const [shape, pane] of Object.entries(PANES)) {
+                let held = fitMap(realFleet(), mode, pane).form;
+                for (let more = 1; more <= 30; more++) {
+                    const g = realFleet(more);
+                    const now = fitMap(g, mode, pane, undefined, held);
+                    const best = fitMap(g, mode, pane);
+                    if (now.form.compact === best.form.compact) expect(now.k, `${mode}, ${shape}, ${more} more`).toBeGreaterThanOrEqual(best.k * 0.9);
+                    expect(fitScale(now.layout, pane)).toBeCloseTo(now.k);
+                    held = now.form;
                 }
             }
         }
     });
 
-    it("wraps a lead's reports under it, centred, and keeps a lead above every report", () => {
-        const g = wideLeaderFleet();
-        const l = layoutAtlas(g, panes.tall);
-        const lead = l.nodes.get("narko/agenty")!;
-        const reports = [0, 1, 2, 3, 4, 5].map((i) => l.nodes.get(`narko/y${i}`)!);
-        expect(new Set(reports.map((r) => r.y)).size).toBeGreaterThan(1);
-        for (const r of reports) expect(r.y).toBeGreaterThan(lead.y);
-        const first = reports.filter((r) => r.y === Math.min(...reports.map((q) => q.y)));
-        const left = Math.min(...first.map((r) => r.x));
-        const right = Math.max(...first.map((r) => r.x)) + NODE_W;
-        expect(lead.x + NODE_W / 2).toBeCloseTo((left + right) / 2, 5);
-    });
-
-    it("leaves a lead's reports in one row when the pane is wide enough for it", () => {
-        const g = wideLeaderFleet();
-        const l = layoutAtlas(g, { w: 3000, h: 1200 });
-        const rows = new Set([0, 1, 2, 3, 4, 5].map((i) => l.nodes.get(`narko/y${i}`)!.y));
-        expect(rows.size).toBe(1);
-    });
-
-    it("never wraps a lead whose reports lead others, only the reports with none", () => {
-        const l = layoutAtlas(wideLeaderFleet(true), panes.tall);
-        const m1 = l.nodes.get("narko/m1")!;
-        const m2 = l.nodes.get("narko/m2")!;
-        expect(m1.y).toBe(m2.y);
-    });
-
-    it("fits the By seat layout the same way", () => {
-        const g = wideLeaderFleet();
-        const l = layoutBySeat(g, panes.tall);
-        expect(fitScale(l, panes.tall)).toBeGreaterThanOrEqual(MIN_READABLE_K);
+    it("moves no other card for an agent that takes a free place at the end", () => {
+        const before = fitMap(bigLead(0, 0, 10), "seat", PANES.wide);
+        const after = fitMap(bigLead(0, 0, 11), "seat", PANES.wide, undefined, before.form);
+        for (const [key, p] of before.layout.nodes) expect(after.layout.nodes.get(key)).toEqual(p);
     });
 });
 
 describe("the gaps close as the map is zoomed in", () => {
-    const panes: PaneShape[] = [
-        { w: 640, h: 1700 },
-        { w: 1000, h: 1000 },
-        { w: 1600, h: 700 },
-    ];
-    /**
-     * The keys of the nodes of each row, top to bottom, each row left to right. With `perMachine`, the rows of each
-     * machine's box on their own: two boxes side by side close their rows each at its own pace.
-     */
-    const rows = (l: AtlasLayout, perMachine: boolean): string[][] => {
-        const byRow = new Map<string, { y: number; keys: string[] }>();
-        for (const [key, p] of [...l.nodes].sort((a, b) => a[1].x - b[1].x)) {
-            const box = perMachine ? key.split("/")[0].split(":")[0] : "";
-            const row = byRow.get(`${box}@${p.y}`) ?? { y: p.y, keys: [] };
-            row.keys.push(key);
-            byRow.set(`${box}@${p.y}`, row);
-        }
-        return [...byRow]
-            .sort((a, b) => a[0].split("@")[0].localeCompare(b[0].split("@")[0]) || a[1].y - b[1].y)
-            .map(([, row]) => row.keys);
-    };
-    /** The machine boxes of each row of boxes, top to bottom, each row left to right. */
-    const boxRows = (l: AtlasLayout): string[][] => {
-        const byY = new Map<number, string[]>();
-        for (const box of [...l.regions].sort((a, b) => a.x - b.x)) byY.set(box.y, [...(byY.get(box.y) ?? []), box.key]);
-        return [...byY].sort((a, b) => a[0] - b[0]).map(([, keys]) => keys);
-    };
-
     it("keeps the full gaps in the fitted view, and closes every gap by the same share, no further than the least", () => {
         const full = gapsAt(1);
         expect(gapsAt()).toBe(full);
@@ -453,59 +353,39 @@ describe("the gaps close as the map is zoomed in", () => {
         for (const g of [full, half, least]) expect(g.x).toBeGreaterThanOrEqual(g.frame * 2);
     });
 
-    it("moves no card to another row or place in its row, and no machine to another row: the map is only smaller", () => {
-        for (const graph of [fleet(), wideLeaderFleet(), wideLeaderFleet(true)]) {
-            for (const pane of panes) {
-                for (const layout of [layoutAtlas, layoutBySeat]) {
-                    const full = layout(graph, pane);
-                    const closed = layout(graph, pane, 0.5);
-                    expect(rows(closed, layout === layoutAtlas)).toEqual(rows(full, layout === layoutAtlas));
-                    expect(boxRows(closed)).toEqual(boxRows(full));
-                    expect([...closed.wrapped]).toEqual([...full.wrapped]);
-                    expect(closed.width).toBeLessThanOrEqual(full.width);
-                    expect(closed.height).toBeLessThan(full.height);
-                    expect(closed.gaps.spread).toBe(0.5);
-                    expect(full.gaps.spread).toBe(1);
-                }
-            }
-        }
-    });
+    /** The column each card stands in, counted from the left of its host's group. */
+    const columns = (l: AtlasLayout, graph: AtlasGraph) => {
+        const left = new Map(graph.regions.flatMap((r) => r.shown.map((a) => [a.key, l.regions.find((b) => b.key === r.key)?.x ?? l.gaps.pad] as const)));
+        return Object.fromEntries([...l.nodes].map(([key, p]) => [key, Math.round(((p.x - left.get(key)!) / (NODE_W + l.gaps.x)) * 10) / 10]));
+    };
 
-    it("stands no node on another and none outside its host's group, at any spread", () => {
-        for (const spread of [0.8, 0.5, 0.1]) {
-            for (const pane of panes) {
-                const graph = wideLeaderFleet(true);
-                const l = layoutAtlas(graph, pane, spread);
-                const placed = [...l.nodes.values()];
-                for (let i = 0; i < placed.length; i++) {
-                    for (let j = i + 1; j < placed.length; j++) expect(overlap(placed[i], placed[j])).toBe(false);
-                }
-                for (const region of graph.regions) {
-                    const box = l.regions.find((r) => r.key === region.key)!;
-                    for (const a of region.shown) {
-                        const p = l.nodes.get(a.key)!;
-                        expect(p.x).toBeGreaterThanOrEqual(box.x);
-                        expect(p.x + NODE_W).toBeLessThanOrEqual(box.x + box.w + 1e-6);
-                        expect(p.y).toBeGreaterThanOrEqual(box.y);
-                        expect(p.y + NODE_H).toBeLessThanOrEqual(box.y + box.h + 1e-6);
+    it("keeps the picture: every card in its column of its host, every lead over its reports, and the map only smaller", () => {
+        for (const graph of [realFleet(), bigLead(25, 6), bigLead(12, 2, 9)]) {
+            for (const mode of MODES) {
+                for (const pane of Object.values(PANES)) {
+                    const { form, layout: full } = fitMap(graph, mode, pane);
+                    for (const share of [0.8, 0.5]) {
+                        const closed = formMap(graph, mode, form, undefined, form.spread * share);
+                        expectSound(closed, graph);
+                        expect(closed.width).toBeLessThanOrEqual(full.width);
+                        expect(closed.height).toBeLessThanOrEqual(full.height);
+                        expect(new Set(closed.wrapped)).toEqual(new Set(full.wrapped));
+                        expect(columns(closed, graph)).toEqual(columns(full, graph));
                     }
                 }
             }
         }
     });
 
-    it("is the fitted layout itself at a spread of 1 or more, and with no pane closes the fixed layout", () => {
-        const graph = fleet();
-        expect(layoutAtlas(graph, panes[0], 1)).toEqual(layoutAtlas(graph, panes[0]));
-        expect(layoutBySeat(graph, panes[0], 2)).toEqual(layoutBySeat(graph, panes[0]));
-        expect(layoutAtlas(graph, undefined, 0.5).height).toBeLessThan(layoutAtlas(graph).height);
-        expect(boxRows(layoutAtlas(graph, undefined, 0.5))).toEqual(boxRows(layoutAtlas(graph)));
+    it("is the fitted picture itself at the gaps it was fitted with", () => {
+        const { form, layout } = fitMap(realFleet(), "machine", PANES.tall);
+        expect(formMap(realFleet(), "machine", form)).toEqual(layout);
     });
 });
 
 describe("nodes that list tasks are taller", () => {
-    const agents = () => [agent("boss", "a"), agent("w1", "a", "boss"), agent("w2", "a", "boss"), agent("solo", "a"), agent("solo2", "a")];
-    const graph = () => buildAtlasGraph([machine("a")], agents());
+    const graph = () =>
+        buildAtlasGraph([machine("a")], [agent("boss", "a"), agent("w1", "a", "boss"), agent("w2", "a", "boss"), agent("solo", "a"), agent("solo2", "a")]);
     const pane: PaneShape = { w: 900, h: 600 };
 
     it("is a node's height with a gap and a line for each task, and the usual one with none", () => {
@@ -514,53 +394,28 @@ describe("nodes that list tasks are taller", () => {
         expect(nodeHeight(4)).toBe(NODE_H + TASKS_GAP + 4 * TASK_LINE_H + TASKS_PAD_BOTTOM);
     });
 
-    it("is the same picture, to the pixel, when no node is taller", () => {
-        for (const make of [layoutAtlas, layoutBySeat]) {
-            const plain = make(graph(), pane);
-            const same = make(graph(), pane, 1, new Map());
-            expect([...same.nodes]).toEqual([...plain.nodes]);
-            expect([same.width, same.height]).toEqual([plain.width, plain.height]);
-            for (const p of plain.nodes.values()) expect(p.h).toBeUndefined();
-        }
-    });
-
     it("keeps a taller node's height on its place, and none on the others", () => {
-        const l = layoutAtlas(graph(), pane, 1, new Map([["a/w1", nodeHeight(3)]]));
+        const l = fitMap(graph(), "machine", pane, new Map([["a/w1", nodeHeight(3)]])).layout;
         expect(l.nodes.get("a/w1")!.h).toBe(nodeHeight(3));
         expect(l.nodes.get("a/w2")!.h).toBeUndefined();
     });
 
-    it("starts the level under a row where its tallest node ends, and keeps a lead's reports in one row at one height", () => {
-        const plain = layoutAtlas(graph(), pane);
-        const tall = layoutAtlas(graph(), pane, 1, new Map([["a/boss", nodeHeight(3)]]));
-        const gap = plain.nodes.get("a/w1")!.y - (plain.nodes.get("a/boss")!.y + NODE_H);
-        // The reports stand a gap under the lead's own bottom, however tall it is.
-        expect(tall.nodes.get("a/w1")!.y - (tall.nodes.get("a/boss")!.y + nodeHeight(3))).toBeCloseTo(gap);
-        expect(tall.nodes.get("a/w1")!.y).toBe(tall.nodes.get("a/w2")!.y);
-        expect(tall.height).toBeGreaterThan(plain.height);
+    it("starts the reports a gap under the lead's own bottom, however tall it is", () => {
+        const l = fitMap(graph(), "machine", pane, new Map([["a/boss", nodeHeight(3)]])).layout;
+        expect(l.nodes.get("a/w1")!.y - bottom(l.nodes.get("a/boss")!)).toBeCloseTo(l.gaps.level);
     });
 
-    it("takes a row of the grid as tall as its tallest node and leaves no two nodes overlapping", () => {
+    it("leaves no two nodes overlapping, zoomed in or not", () => {
         const heights = new Map([
             ["a/solo", nodeHeight(2)],
             ["a/w2", nodeHeight(4)],
         ]);
-        for (const make of [layoutAtlas, layoutBySeat]) {
-            const l = make(graph(), pane, 1, heights);
-            const placed = [...l.nodes];
-            for (const [k, p] of placed) {
-                expect(p.y + (p.h ?? NODE_H), k).toBeLessThanOrEqual(l.height);
-                for (const [k2, q] of placed) {
-                    if (k === k2) continue;
-                    const apart = p.x + NODE_W <= q.x || q.x + NODE_W <= p.x || p.y + (p.h ?? NODE_H) <= q.y || q.y + (q.h ?? NODE_H) <= p.y;
-                    expect(apart, `${k} and ${k2}`).toBe(true);
-                }
-            }
+        for (const mode of MODES) {
+            const { form, layout } = fitMap(graph(), mode, pane, heights);
+            expectSound(layout, graph());
+            const closed = formMap(graph(), mode, form, heights, 0.5);
+            expectSound(closed, graph());
+            expect(closed.nodes.get("a/w2")!.h).toBe(nodeHeight(4));
         }
-    });
-
-    it("keeps the height of a node when the gaps close as the map is zoomed in", () => {
-        const l = layoutAtlas(graph(), pane, 0.5, new Map([["a/w1", nodeHeight(2)]]));
-        expect(l.nodes.get("a/w1")!.h).toBe(nodeHeight(2));
     });
 });

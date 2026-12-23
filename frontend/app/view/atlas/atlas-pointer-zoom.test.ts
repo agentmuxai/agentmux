@@ -163,10 +163,10 @@ describe("a zoom past the fitted view closes the rows and keeps its place", () =
             expect(zoom.spread()).toBeLessThan(1);
             const wide = map().width * v.k;
             const tall = map().height * v.k;
-            // The pane is 800 by 600, with the fit's 16 px margin round the map.
-            if (wide + 32 < 800) expect(v.x).toBeCloseTo(fitted.x);
+            // The pane is 800 by 600, with the fit's 10 px margin round the map.
+            if (wide + 20 < 800) expect(v.x).toBeCloseTo(fitted.x);
             else expect(v.x + wide / 2).toBeCloseTo(400);
-            if (tall + 32 < 600) expect(v.y).toBeCloseTo(fitted.y);
+            if (tall + 20 < 600) expect(v.y).toBeCloseTo(fitted.y);
             else expect(v.y + tall / 2).toBeCloseTo(300);
         });
     });

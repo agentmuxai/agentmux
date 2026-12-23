@@ -192,6 +192,29 @@
     transform-origin: 0 0;
 }
 
+// Agents came or went: the cards, the lines and the map move to their new places. Never while the person moves the map.
+.atlas-world--calm {
+    transition: transform var(--duration-slow) var(--ease-out);
+
+    .atlas-node {
+        transition:
+            left var(--duration-slow) var(--ease-out),
+            top var(--duration-slow) var(--ease-out);
+    }
+
+    .atlas-edge {
+        transition: d var(--duration-slow) var(--ease-out);
+    }
+
+    &,
+    .atlas-node,
+    .atlas-edge {
+        @include mixins.when-motion-reduced(transition) {
+            transition: none;
+        }
+    }
+}
+
 .atlas-empty {
     position: absolute;
     inset: 0;
@@ -519,6 +542,21 @@
     justify-content: center;
     gap: 2px;
     min-height: 0;
+}
+
+// Only the state and the name, in letters as large as the card holds: a small pane with many agents (atlas-layout.ts COMPACT_H).
+.atlas-node--compact {
+    padding: 0 2px 0 3px;
+
+    .atlas-node__name {
+        font-size: var(--atlas-name-size, var(--text-sm));
+        line-height: 1.15;
+    }
+
+    .atlas-node__dot {
+        width: 11px;
+        height: 11px;
+    }
 }
 
 .atlas-node--tasks {

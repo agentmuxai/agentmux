@@ -1,6 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { FIT_MARGIN, FIT_MAX_K, fitScale } from "./atlas-layout";
+
 /** Atlas's pan and zoom: the map's position and scale in the pane, as the Drone canvas keeps its own (drone-view.tsx). */
 export interface Viewport {
     x: number;
@@ -8,9 +10,9 @@ export interface Viewport {
     k: number;
 }
 
-export const MIN_ZOOM = 0.15;
+/** Far enough out that a fleet of hundreds is still whole in a small pane. */
+export const MIN_ZOOM = 0.05;
 export const MAX_ZOOM = 2.5;
-const FIT_MARGIN = 16;
 
 export const clampZoom = (k: number): number => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k));
 
@@ -24,8 +26,7 @@ export function zoomAt(view: Viewport, px: number, py: number, factor: number): 
 /**
  * Where a map `extent` long at scale `k` starts in a pane `pane` long, as a zoom button leaves it. A map that fills the
  * pane is centred, so a click never leaves the content off to one side. A map that is smaller than the pane stays
- * where it is (the fitted view puts it at the top left, where it stays as agents come and go), only kept inside the
- * pane: centring it would slide it sideways on the first click from the fit.
+ * where it is, only kept inside the pane: a map the person has moved is not slid back by a click.
  */
 function zoomedOrigin(origin: number, extent: number, k: number, pane: number): number {
     const scaled = extent * k;
@@ -128,20 +129,11 @@ export function pointerScale(
 }
 
 /**
- * The view that shows a `width` by `height` map whole in a `w` by `h` pane, from the top left: the map does not
- * move about as agents come and go and it grows. It is no larger than `limits.max` (life size when absent) and no
- * smaller than `limits.min` (a readable floor, where the map then overflows the pane the long way).
+ * The view that shows a `width` by `height` map in the middle of a `w` by `h` pane: always the whole of it, as large as
+ * the pane allows and no larger than `FIT_MAX_K`.
  */
-export function fitView(
-    width: number,
-    height: number,
-    w: number,
-    h: number,
-    limits: { min?: number; max?: number } = {}
-): Viewport {
+export function fitView(width: number, height: number, w: number, h: number): Viewport {
     if (width <= 0 || height <= 0 || w <= 0 || h <= 0) return { x: FIT_MARGIN, y: FIT_MARGIN, k: 1 };
-    const fitted = Math.min((w - FIT_MARGIN * 2) / width, (h - FIT_MARGIN * 2) / height, limits.max ?? 1);
-    // `min` is the readable floor: under it the map fills the pane the short way and is panned the other.
-    const k = clampZoom(Math.max(fitted, limits.min ?? 0));
-    return { k, x: FIT_MARGIN, y: FIT_MARGIN };
+    const k = Math.min(FIT_MAX_K, Math.max(MIN_ZOOM, fitScale({ width, height }, { w, h })));
+    return { k, x: (w - width * k) / 2, y: (h - height * k) / 2 };
 }

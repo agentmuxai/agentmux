@@ -319,24 +319,53 @@ Decision 4's second half and the cloud tier, on the data three srv builds added:
 | Aspect-ratio-aware layered layout: [ELK](https://eclipse.dev/elk/reference/options/org-eclipse-elk-aspectRatio.html) `org.eclipse.elk.aspectRatio` (the desired width divided by height, set on the parent), [dagre](https://github.com/dagrejs/dagre) | Layered graph drawing for the lead lines; ELK can steer a drawing toward a target ratio, dagre has no such option (rank direction and separations only) | Our lead lines are trees of at most three levels inside one machine. A layered engine would re-route everything on any change, and ELK is a large dependency (a worker and about a megabyte; not measured here) for something three small steps do. Not chosen. |
 | Rectangle packing: [ELK rectpacking](https://eclipse.dev/elk/reference/algorithms/org-eclipse-elk-rectpacking.html) (keeps the given box order, approximates a width, places boxes in rows, compacts; options `widthApproximation.targetWidth` and `aspectRatio`) | Packs unconnected boxes toward a target aspect ratio | The right shape of answer for the machines (unconnected boxes in a fixed order). The idea is taken, the library is not: row packing with a searched width is about thirty lines. |
 | Squarified [treemaps](https://vanwijk.win.tue.nl/stm.pdf) (Bruls, Huizing, van Wijk 2000) | Fills a rectangle exactly, with near-square children | It fills by stretching boxes; for cards of a fixed size that means empty space inside each box instead of outside. The nodes are not areas. Not chosen; it would be the tool if a machine's box ever sized by agent count. |
-| Strip and skyline packing; the "fit view" of flow editors ([React Flow `fitView`](https://reactflow.dev/api-reference/types/fit-view-options)) | Shelf (row) packing with a width choice; fit view is "scale and centre the bounding box, with a minimum zoom" | What is built: shelf packing of the machine boxes, then a fit that never goes under a readable card size. |
-| Compact tree layouts: Reingold and Tilford, and the non-layered [tidy tree](https://onlinelibrary.wiley.com/doi/10.1002/spe.2213) of van der Ploeg (2014); radial and balloon layouts | Tight trees, a parent centred over its reports, linear time | `layoutRegion` already is a Reingold-Tilford style tree (a lead centred over its reports). Radial and balloon layouts fill a disc, which a rectangular pane does not, and they turn labels. Kept as it is. |
-| Wrapping a wide level into rows | A level of 12 reports needs no 12 columns | Used for the grid of agents with no lead: its columns follow the pane (below) instead of being five. |
+| Strip and skyline packing; the "fit view" of flow editors ([React Flow `fitView`](https://reactflow.dev/api-reference/types/fit-view-options)) | Shelf (row) packing with a width choice; fit view is "scale and centre the bounding box, with a minimum zoom" | What is built: shelf packing of the machine boxes, then a fit. The first build stopped that fit at a readable card size; it no longer does. |
+| Compact tree layouts: Reingold and Tilford, and the non-layered [tidy tree](https://onlinelibrary.wiley.com/doi/10.1002/spe.2213) of van der Ploeg (2014); radial and balloon layouts | Tight trees, a parent centred over its reports, linear time | `layoutRegion` already is a Reingold-Tilford style tree (a lead centred over its reports). Radial and balloon layouts fill a disc, which a rectangular pane does not, and they turn labels. The first build kept it; a wide lead made the map far wider than the pane, so reports now wrap (below). |
+| Wrapping a wide level into rows | A level of 12 reports needs no 12 columns | Used for every lead's reports and for the agents with no lead (below). |
 | Force and constraint layouts with a bounding box (d3-force with a box force, [cola](https://ialab.it.monash.edu/webcola/)) | Fill any box and find good aspect ratios | Not stable: one agent changing state can move many nodes, and the map must not jump. Rejected. |
 
-**The choice: aspect-aware shelf packing of the machine boxes, with the grid's columns chosen, scored by fit.**
+> **Changed 2026-12-23: the choice below replaces the first one.** The first build packed the machine boxes in rows, left
+> each lead's tree as wide as its reports made it, and stopped the fit at a scale of 0.6, so a map that needed less ran out
+> of the pane. A later engine improved the picture in a worker and could answer too late. A lead whose reports lead others
+> never wrapped, so one such lead made the map several times wider than any pane. All of that is gone.
 
-1. The machine boxes keep their order and their inner layout (the lead trees and the grid). What changes is two numbers that were constants: the width the row of boxes wraps at, and the columns of the grid of agents with no lead.
-2. For a pane of `w` by `h`, the layout tries a short list of candidates: grid columns from 2 to 6 (a box's width follows) and, for each, wrap widths at which the row breaks after one, two, three ... boxes. Each candidate is packed in order (cheap: tens of boxes) and scored by its fit scale `k`. The best `k` wins; a tie goes to the candidate with the fewest rows. About thirty candidates, so well under a millisecond.
-3. **A readable floor.** A card is 140 by 36 px (48 high until 6.6); under a scale of `MIN_READABLE_K` (0.6, that is 84 by 22 px, the smallest where a name and a state still read) the map is not shrunk further: the view stops at 0.6, fills the pane in the shorter direction and the person pans along the longer. The candidate with the best `k` is still the one used, so the overflow is as small as it can be.
-4. **The first paint is already fitted.** The pane is measured before the first draw (the viewport is measured in `onMount`, which runs before the browser paints) and the layout is made for it, so there is no frame of a default view that then jumps.
-5. **Stability.** The layout is deterministic and keeps no state: the same graph and the same pane shape give the same picture. The pane shape it is given is rounded (its aspect to a quarter of an octave, its size to 64 px), so dragging a splitter reflows only when the shape really changed, and a resize is debounced (150 ms). The order of the boxes never changes. Adding one agent changes only its own box, and only if the box has no free grid slot: when it fits a free slot, or an agent only changes state, no box moves (the picture is the same input to the same scoring). When a box does grow, the scoring runs again and may pick another wrap or grid, so boxes can reflow, but their order never changes.
-6. **By seat** (one picture, no boxes) has no wrapping to choose: the same scoring picks the columns of its grid of agents with no lead, and the trees stay as they are.
-7. **The lead lines and message lines** are drawn between whatever positions the layout gives, as today. The review bot and CI keep their row of their own under the machines; they are packed last and counted in the fit.
+**The choice: one grid of columns, every lead's reports wrap, and the whole map is always in the pane.**
 
-**What it does not do.** It does not re-pack the agents inside a machine by the pane's shape, only the machines and the no-lead grid, because a lead stands above its reports whatever the pane is.
+1. **The rule that comes first.** The fitted view shows every node, whatever the pane's shape. There is no smallest scale
+   at which it stops and leaves the rest to panning. This is so when the pane opens, when agents come or go, when the pane
+   is resized, and after Fit or Refit.
+2. **The layout.** Every card stands on one grid of columns. A lead stands above its reports. The reports fill the columns
+   under it, row after row, each with its own reports under it as one block, so any lead can be as narrow as the pane
+   needs. A block goes to the highest free place, the leftmost of them. The agents with no lead and no reports come last.
+   By machine, the agents of one host are one block, and the hosts are packed the same way.
+3. **The search.** `fitMap` tries how many columns the map, a tree and a lead inside a tree may take, and keeps the
+   picture with the largest cards; of two as large, the one with fewer wrapped reports. It is made in the page, in the
+   same step as the change that asked for it: there is no worker and no later answer.
+4. **When whole cards would be too small to read** (a scale under `MIN_READABLE_K`, 0.6), what the cards say gives way
+   before the map does, in this order: first the area, the host and the icon go, and the cards are 26 px high with the
+   state and the name in letters as large as fit (`COMPACT_H`); then, when that still fits under 0.5, the gaps close to
+   `MIN_SPREAD`. The host's ring and the tooltip still say what the card no longer does, and zooming in to a readable
+   scale brings the words back.
+5. **Stability.** The same agents and pane give the same picture. While agents come and go in one pane, the picture on
+   show is kept, with each card in its column, for as long as its cards stay within 7% of the size they had when it was
+   chosen; then a new one is looked for. The cards move to new places over a third of a second (at once with reduced
+   motion). A change of state or of a line moves nothing.
+6. **A hand on the map comes first.** While the person drags, wheels or draws a selection, nothing moves: agents that came
+   meanwhile are placed when the hand rests. In a view the person has panned or zoomed, the card nearest the pane's middle
+   stays where it is when others come or go. Fit, Refit or a change of layout takes the fitted view back.
+7. **The first paint is already fitted.** The pane is measured before the first draw and the layout is made for it. The
+   size it is formed for is rounded to 16 px, and a resize is debounced (150 ms). The notes at the map's bottom keep a
+   strip of their own, so none lies on a card.
+8. **Refit** measures the pane again, forgets the picture it kept, and lays the map out anew. **Fit** only takes the
+   fitted view back.
 
-**Checks.** A layout test for a tall (640 by 1,700), a square (1,000 by 1,000) and a wide (1,600 by 700) pane with a fleet like the operator's (five machines, about 35 agents): the content covers at least a stated share of each pane at a `k` at or above the floor (the old layout covered about a quarter of the tall one). Adding one agent moves no box when its box has a free slot, and keeps the order of the boxes when its box grows. A change of state moves nothing.
+**What it does not do.** With very many agents in a very small pane the names are no longer readable: the map is still
+whole, and zooming in reads it.
+
+**Checks.** For a wide, a tall, a small and a full pane, in both layouts, with a fleet of about 50 agents where one lead has
+25 reports: every node is in the pane, no two overlap, and the map (its margin included) covers at least 75% of the
+pane's area, unless the cards are already at their largest scale (1.5). The same after a zoom, a pan and a resize
+followed by Refit, and while agents start and stop.
 
 ### 6.6 After v1: tighter boxes, and gaps that close when zoomed in (#47814)
 
@@ -344,11 +373,11 @@ Decision 4's second half and the cloud tier, on the data three srv builds added:
 
 **Tighter boxes.** An agent's box is 140 by 36 px (it was 48 high): its two lines are about 27 px, and the rest was empty. Its side padding is 4 px (it was 8). A machine's box keeps 10 px between its edge and its agents (it was 16), and its first row starts 40 px under its top edge, right under the title strip (it was 56): room for a container's frame, which reaches 7 px out of its node, and little more. A machine whose agents are all in a lead's tree ends 10 px under its lowest box, as one with a grid under the trees does (it kept the 40 px gap meant for that grid, empty). The gaps between boxes in the fitted view are as they were.
 
-**Gaps that close.** The map is one picture scaled by the zoom, so every gap grew with the cards. Past the fitted view's scale, every gap now keeps the size it has on screen in the fitted view: at scale `k` each is `fitK / k` of its full size (`gapSpread` in `atlas-viewport.ts`, `gapsAt` in `atlas-layout.ts`), where `fitK` is the scale of the last fit. That is one share for all of them (`Gaps`): between two nodes of a row (14 px), between a lead's row and its reports' (40), between the rows a lead's reports are wrapped into (24), between a machine box's edge and its agents (10), between two machine boxes (28), and over the review bot and CI in By seat (72). A container's dashed frame reaches out of its node by the same share of its 7 px, so two containers side by side never touch. No gap closes under 0.4 of its full size (`MIN_SPREAD`): a line and a frame still fit in it. The cards, a machine box's title strip and its folded chip keep their size.
+**Gaps that close.** The map is one picture scaled by the zoom, so every gap grew with the cards. Past the fitted view's scale, every gap now keeps the size it has on screen in the fitted view: at scale `k` each is `fitK / k` of its full size (`gapSpread` in `atlas-viewport.ts`, `gapsAt` in `atlas-layout.ts`), where `fitK` is the scale of the last fit. That is one share for all of them (`Gaps`): between two nodes of a row (14 px), between a lead's row and its reports' (40), between the rows a lead's reports are wrapped into (16), between a machine box's edge and its agents (10), between two machine boxes (28), and over the review bot and CI in By seat (72). A container's dashed frame reaches out of its node by the same share of its 7 px, so two containers side by side never touch. No gap closes under 0.4 of its full size (`MIN_SPREAD`): a line and a frame still fit in it. The cards, a machine box's title strip and its folded chip keep their size.
 
 - **Nothing rearranges.** The picture is the one chosen for the pane at the full gaps (6.5), rebuilt with the smaller ones: the same columns for the agents with no lead, the same wrap of a lead's reports, and the rows of machine boxes break where they broke at the full gaps (the boxes are narrower now, so a width could not say where). No card moves to another row or column, and no machine box to another row.
 - **A zoom keeps its place.** The layout is a new one at each scale, so a wheel zoom keeps the node nearest the pointer where it was in the pane, and a zoom button centres the map at the size it has after the step.
-- **The fitted view is unchanged**: it always has the full gaps, so the scale it is fitted at does not depend on itself. Zooming out past it changes nothing either.
+- **The fitted view is unchanged**: it has the full gaps (or the closed ones of a map too small to read, 6.5), so the scale it is fitted at does not depend on itself. Zooming out past it changes nothing either.
 - A wrapped report's line runs along the middle of the gap under its lead's row and of the gap beside its column, whatever those gaps now are (`AtlasLayout.gaps`).
 
 **Checks.** At half the gaps, in a tall, a square and a wide pane and both layouts: every node keeps its row and its place in it, every machine box its row, the map is no wider and no taller, and no node stands on another or outside its box. The share's floor. A wheel zoom keeps the node under the pointer in place while the gaps around it close; a zoom button's step leaves the map centred.

@@ -19,8 +19,8 @@ import { createMemo, Show, type JSX } from "solid-js";
 import type { AtlasAgent } from "./atlas-graph";
 
 /** Below this map scale the badge would be under 6 px on screen (DualProviderLogo's 10 px badge times 0.6): it is
- *  dropped and the harness mark kept, so an icon never reads as a muddy dot. The fitted map is never below it
- *  (`atlas-layout.ts` MIN_READABLE_K). */
+ *  dropped and the harness mark kept, so an icon never reads as a muddy dot. A fitted map below it shows
+ *  compact cards, which have no icon (`atlas-layout.ts` MIN_READABLE_K). */
 export const MIN_BADGE_SCALE = 0.6;
 
 /** The pane meta a local node's agent launched with; null for another machine's agent or one with no pane. */

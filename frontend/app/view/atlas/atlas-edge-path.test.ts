@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { buildAtlasGraph, type AtlasAgent, type AtlasMachine } from "./atlas-graph";
 import { edgePath, edgePoints, reverseRoute, wrappedRoute, type Pt } from "./atlas-edge-path";
-import { GAP_X, GAP_Y, layoutAtlas, layoutBySeat, NODE_H, NODE_W, type PaneShape } from "./atlas-layout";
+import { GAP_X, GAP_Y, fitMap, NODE_H, NODE_W, type PaneShape } from "./atlas-layout";
 
 const machine = (key: string): AtlasMachine => ({ key, title: key, badge: "LAN", platform: null, stale: false, seenAtMs: null });
 function agent(name: string, lead?: string): AtlasAgent {
@@ -105,6 +105,8 @@ describe("the lines of a wrapped fleet", () => {
         const agents: AtlasAgent[] = [agent("agentx"), agent("agenty")];
         for (let i = 0; i < 5; i++) agents.push(agent(`x${i}`, "agentx"));
         for (let i = 0; i < 9; i++) agents.push(agent(`y${i}`, "agenty"));
+        // Some of the reports lead others, and one of those as well.
+        for (let i = 0; i < 4; i++) agents.push(agent(`z${i}`, `y${i % 2}`), agent(`q${i}`, "z1"));
         return buildAtlasGraph([machine("m")], agents);
     };
     const panes: PaneShape[] = [
@@ -115,16 +117,16 @@ describe("the lines of a wrapped fleet", () => {
 
     it("cross no card, in either layout, in any of the panes", () => {
         const g = wideLeaders();
-        for (const layout of [layoutAtlas, layoutBySeat]) {
+        for (const mode of ["machine", "seat"] as const) {
             for (const pane of panes) {
-                const l = layout(g, pane);
+                const l = fitMap(g, mode, pane).layout;
                 let wrappedSeen = 0;
                 for (const e of g.edges) {
                     const from = l.nodes.get(e.from);
                     const to = l.nodes.get(e.to);
                     if (!from || !to) continue;
                     if (l.wrapped.get(e.to) !== e.from) continue;
-                    const route = wrappedRoute(from, to);
+                    const route = wrappedRoute(from, to, l.gaps);
                     wrappedSeen++;
                     for (const p of along(route)) {
                         for (const [key, n] of l.nodes) {
@@ -148,7 +150,7 @@ describe("which reports the layout says it wrapped", () => {
     };
 
     it("names only reports on a later row than the one under their lead, with their lead", () => {
-        const l = layoutAtlas(g(), { w: 640, h: 1700 });
+        const l = fitMap(g(), "machine", { w: 340, h: 1700 }).layout;
         expect(l.wrapped.size).toBeGreaterThan(0);
         const lead = l.nodes.get("m/agenty")!;
         for (const [report, leadKey] of l.wrapped) {
@@ -158,8 +160,7 @@ describe("which reports the layout says it wrapped", () => {
     });
 
     it("is empty when every lead's reports stand in one row", () => {
-        expect(layoutAtlas(g(), { w: 4000, h: 1500 }).wrapped.size).toBe(0);
-        expect(layoutAtlas(g()).wrapped.size).toBe(0);
+        expect(fitMap(g(), "machine", { w: 4000, h: 1500 }).layout.wrapped.size).toBe(0);
     });
 });
 
