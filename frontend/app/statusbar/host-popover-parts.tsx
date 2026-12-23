@@ -17,6 +17,7 @@ import { createLanFirewallSetup, LanFirewallSetupAnswer, LanFirewallSetupButton 
 import { LanLocalNetworkNotice } from "./LanLocalNetworkNotice";
 import { LanPeerList } from "./LanPeerRow";
 import { MuxBusSignOutButton } from "@/app/view/accounts/muxbus-sign-out";
+import { MuxBusCodeEntry } from "@/app/view/accounts/muxbus-code-entry";
 import { isLinux, isMacOS } from "@/util/platformutil";
 import { Button, Switch } from "@/app/element/ui";
 import { CopyButton } from "@/app/element/copybutton";
@@ -288,6 +289,7 @@ export function MuxBusCloud(props: StateProps): JSX.Element {
                     <span>⚠ {muxbus.error()}</span>
                 </div>
             </Show>
+            <MuxBusCodeEntry muxbus={muxbus} />
             {/* The sign-in page's address, while the person is signing in: to open again, or to copy when no browser opened. */}
             <Show when={muxbus.signInUrl()}>
                 {(url) => (

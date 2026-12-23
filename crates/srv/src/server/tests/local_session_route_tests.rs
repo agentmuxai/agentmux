@@ -1035,7 +1035,7 @@ async fn the_account_route_shows_how_it_stands_to_a_proved_caller_and_changes_it
     let answer = serde_json::from_str::<serde_json::Value>(&seen).unwrap()["answer"].clone();
     assert_eq!(answer["result"], "status", "{seen}");
     assert!(answer["email"].is_null() && answer["offered"].is_boolean() && answer["login_state"].is_string(), "{seen}");
-    for action in ["begin", "cancel", "disconnect"] {
+    for action in ["begin", "code", "cancel", "disconnect"] {
         for how in [ConfirmHow::Refused("agent:opaz".into()), ConfirmHow::Unknown, ConfirmHow::Forwarded] {
             let body = format!(r#"{{"action":"{action}"}}"#);
             let answer = open.ask_from(&router, "/auth/account", &body, how.clone()).await;

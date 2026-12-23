@@ -1369,11 +1369,11 @@ async fn exchange(token_url: &str, params: &[(&str, String)]) -> Result<serde_js
 
 /// What the provider sent back to the loopback listener.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Callback {
-    code: Option<String>,
-    state: Option<String>,
+pub(crate) struct Callback {
+    pub(crate) code: Option<String>,
+    pub(crate) state: Option<String>,
     /// The OAuth `error` (RFC 6749 §4.1.2.1), kept to `[a-z_]`.
-    error: Option<String>,
+    pub(crate) error: Option<String>,
     /// Google's picker: the ids of the files the person picked, comma separated.
     picked_file_ids: Option<String>,
 }
@@ -1394,7 +1394,7 @@ fn picked_ids(raw: Option<&str>) -> Vec<String> {
 
 /// Extract `code`, `state` and `error` from a raw HTTP request line
 /// `GET /callback?code=...&state=... HTTP/1.1`.
-fn parse_callback(req: &str) -> Callback {
+pub(crate) fn parse_callback(req: &str) -> Callback {
     let first = req.lines().next().unwrap_or("");
     let path = first.split_whitespace().nth(1).unwrap_or("");
     let query = path.split('?').nth(1).unwrap_or("");

@@ -19,15 +19,18 @@ use serde_json::json;
 use super::confirm_peer::{classify, is_forwarded, Conn};
 use super::local_session::ConfirmHow;
 use super::local_session_routes::{channel_gate, proved, refuse, Reason};
-use super::muxbus_handlers::{muxbus_disconnect, muxbus_login_begin, muxbus_login_cancel, muxbus_status, MuxBusLoginReq};
+use super::muxbus_handlers::{muxbus_disconnect, muxbus_login_begin, muxbus_login_cancel, muxbus_login_code, muxbus_status, MuxBusLoginCodeReq, MuxBusLoginReq};
 use super::AppState;
 
 const ROUTE: &str = "/auth/account";
 
 #[derive(Deserialize)]
 struct AccountBody {
-    /// `status`, `begin`, `cancel` or `disconnect`.
+    /// `status`, `begin`, `code`, `cancel` or `disconnect`.
     action: String,
+    /// `code`: the code the person copied from the sign-in page.
+    #[serde(default)]
+    code: Option<String>,
     /// `begin`: `Google` or `SignInWithApple` to go straight to that provider; absent for email.
     #[serde(default)]
     provider: Option<String>,
@@ -50,6 +53,8 @@ pub(crate) enum AccountAnswer {
     },
     /// The sign-in page's address, for the person to open in a browser. The sign-in goes on in the server.
     Begun { url: String },
+    /// The sign-in took the pasted code; how it ends is for `status`.
+    CodeTaken,
     /// `waiting` says whether a sign-in was under way to cancel.
     Cancelled { waiting: bool },
     SignedOut,
@@ -67,7 +72,7 @@ pub(super) async fn handle_account(State(state): State<AppState>, conn: Option<C
         Err(r) => return r,
     };
     let Ok(req) = serde_json::from_slice::<AccountBody>(&body) else { return refuse(ROUTE, Reason::Code).await };
-    if !matches!(req.action.as_str(), "status" | "begin" | "cancel" | "disconnect") {
+    if !matches!(req.action.as_str(), "status" | "begin" | "code" | "cancel" | "disconnect") {
         return refuse(ROUTE, Reason::Code).await;
     }
     let how = match conn {
@@ -87,6 +92,7 @@ async fn answer(state: &AppState, how: &ConfirmHow, req: &AccountBody) -> Accoun
     }
     match req.action.as_str() {
         "begin" => begin(state, req.provider.clone()).await,
+        "code" => take_code(req.code.clone().unwrap_or_default()),
         "cancel" => AccountAnswer::Cancelled { waiting: muxbus_login_cancel().is_ok_and(|r| r.cancelled) },
         _ => match muxbus_disconnect(state).await {
             Ok(_) => AccountAnswer::SignedOut,
@@ -109,9 +115,19 @@ async fn status(state: &AppState, with_email: bool) -> AccountAnswer {
     }
 }
 
-/// The server resolves the cloud's sign-in settings itself: the request names none.
+/// The code the person copied from the sign-in page, for the sign-in `begin` started.
+fn take_code(code: String) -> AccountAnswer {
+    match muxbus_login_code(MuxBusLoginCodeReq { code }) {
+        Ok(r) if r.accepted => AccountAnswer::CodeTaken,
+        Ok(r) => AccountAnswer::Unavailable { message: r.error.unwrap_or_else(|| "the code was not taken".into()) },
+        Err(message) => AccountAnswer::Unavailable { message },
+    }
+}
+
+/// The server resolves the cloud's sign-in settings itself: the request names none. The person's browser may be on any computer,
+/// so they paste the code from the page back.
 async fn begin(state: &AppState, provider: Option<String>) -> AccountAnswer {
-    let req = MuxBusLoginReq { cognito_domain: String::new(), client_id: String::new(), identity_provider: provider };
+    let req = MuxBusLoginReq { cognito_domain: String::new(), client_id: String::new(), identity_provider: provider, paste_code: Some(true) };
     match muxbus_login_begin(state, req).await {
         Ok(r) if r.error.is_none() && !r.url.is_empty() => AccountAnswer::Begun { url: r.url },
         Ok(r) => AccountAnswer::Unavailable { message: r.error.unwrap_or_else(|| "the sign-in page could not be started".into()) },

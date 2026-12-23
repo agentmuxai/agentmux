@@ -1,0 +1,25 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The sign-in code field (muxbus-code-entry.tsx).
+
+.muxbus-code-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-2);
+    max-width: 360px;
+}
+
+.muxbus-code-field {
+    flex: 1 1 200px;
+
+    input {
+        font-family: var(--font-mono);
+    }
+}
+
+.muxbus-code-instead {
+    align-self: flex-start;
+    text-align: left;
+}
