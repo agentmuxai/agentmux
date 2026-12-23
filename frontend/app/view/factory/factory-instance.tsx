@@ -364,7 +364,11 @@ export function useFactoryNarrow(container: Accessor<HTMLDivElement | undefined>
  * The graph of the factory shown: its own checkpoints, read again when the factory's revision moves, and the built-in ones
  * only when its plan cannot be read. Null until that is known, and with no factory.
  */
-function useFactoryPlanGraph(slug: () => string | null, ledger: () => FactoryLedgerData | null): Accessor<KanbanFactoryGraph | null> {
+function useFactoryPlanGraph(
+    ctx: PaneTabHostContext,
+    slug: () => string | null,
+    ledger: () => FactoryLedgerData | null
+): Accessor<KanbanFactoryGraph | null> {
     const [plan, setPlan] = createSignal<{ board: string; graph: KanbanFactoryGraph } | null>(null);
     const key = createMemo(() => {
         const board = slug();
@@ -373,7 +377,7 @@ function useFactoryPlanGraph(slug: () => string | null, ledger: () => FactoryLed
     });
     createEffect(() => {
         const asked = key();
-        if (!asked) return;
+        if (!asked || ctx.visibility() !== "active") return;
         const board = asked.slice(0, asked.indexOf("\n"));
         let live = true;
         void Promise.resolve()
@@ -598,7 +602,7 @@ function useFactoryActions(deps: {
 
 export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const saved = ctx.meta()?.["factory:board"];
-    const factories = useFactories(typeof saved === "string" ? saved : null);
+    const factories = useFactories(typeof saved === "string" ? saved : null, () => ctx.visibility() === "active");
     const boards = () => factories.list() ?? [];
     const slug = factories.slug;
     // No factory to show: the pane says what one is and offers the templates, and nothing else.
@@ -624,7 +628,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     useFactorySetupMeta(ctx, slug, setShowSetup);
     const run = useFactoryRun(() => ledger()?.factory?.template, slug);
 
-    const graph = useFactoryPlanGraph(slug, ledger);
+    const graph = useFactoryPlanGraph(ctx, slug, ledger);
     const { model, chain, needsNode, selectedNode, selectedGate } = useFactorySelection(boards, slug, graph, selected);
     const { onFactoryCreated, onUndoChange, undoError, switchBoard } = useFactoryActions({
         ctx,

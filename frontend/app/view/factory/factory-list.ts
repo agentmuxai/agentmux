@@ -4,10 +4,8 @@
 // Which boards are factories, for the Factory pane, and which one it shows. A factory is a live board with a factory record;
 // the window has no call that lists them, so each live board's ledger is asked (`factory: null` is a plain board).
 
-import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, untrack, type Accessor } from "solid-js";
 
-import { onMuxEvent } from "@/app/store/mps";
-import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
@@ -47,26 +45,24 @@ export interface Factories {
 }
 
 /**
- * The factories and the one shown. Read when the pane opens, when a board not among them is asked for, after a change made
- * here, and when the work queue moves and the set of boards is no longer the one last read.
+ * The factories and the one shown. Read when the pane opens, each time it comes back in front, when a board not among them is
+ * asked for, and after a change made here; never while the pane is not in front. Nothing is read on the work queue's events:
+ * the board list is large and the queue moves all the time, so a factory made elsewhere shows at the next of those moments.
  */
-export function useFactories(saved: string | null): Factories {
+export function useFactories(saved: string | null, visible: () => boolean): Factories {
     const [list, setList] = createSignal<KanbanBoardInfo[] | null>(null);
     const [wanted, setWanted] = createSignal<string | null>(saved);
     const [justMade, setJustMade] = createSignal<string | null>(null);
+    const front = createMemo(visible);
     let reads = 0;
-    let boardsRead = "";
 
-    const boardsKey = (boards: KanbanBoardInfo[]) => boards.map((b) => b.slug).join("\n");
-    const read = async (boards: () => Promise<KanbanBoardInfo[] | null>): Promise<void> => {
+    const refresh = async (): Promise<void> => {
+        if (!untrack(front)) return;
         const mine = ++reads;
         try {
-            const next = await boards();
-            if (!next || mine !== reads) return;
-            const found = await factoriesAmong(next);
+            const found = await factoriesAmong(await liveBoards());
             // A later read has started: its answer is the newer one.
             if (mine !== reads) return;
-            boardsRead = boardsKey(next);
             setList(found);
             setJustMade(null);
         } catch {
@@ -74,21 +70,9 @@ export function useFactories(saved: string | null): Factories {
             if (mine === reads && list() === null) setList([]);
         }
     };
-    const refresh = () => read(liveBoards);
 
-    onMount(() => void refresh());
-    onMount(() => {
-        let looking = false;
-        onCleanup(
-            onMuxEvent(WpsEvent.WorkQueueChanged, () => {
-                if (looking || list() === null) return;
-                looking = true;
-                void liveBoards()
-                    .then((boards) => (boardsKey(boards) === boardsRead ? undefined : read(async () => boards)))
-                    .catch(() => undefined)
-                    .finally(() => (looking = false));
-            })
-        );
+    createEffect(() => {
+        if (front()) void refresh();
     });
     createEffect(() => {
         const slug = wanted();

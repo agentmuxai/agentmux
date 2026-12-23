@@ -20,11 +20,23 @@ const world = vi.hoisted(() => ({
     /** Boards whose ledger is answered once (the listing) and then never. */
     silentAfterFirst: new Set<string>(),
     asked: new Map<string, number>(),
+    lists: 0,
+    queueMoved: new Set<() => void>(),
+}));
+
+vi.mock("@/app/store/mps", () => ({
+    onMuxEvent: (event: string, run: () => void) => {
+        if (event === "workqueue:changed") world.queueMoved.add(run);
+        return () => world.queueMoved.delete(run);
+    },
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
-        KanbanListCommand: () => Promise.resolve({ default_board: "main", boards: world.boards.map((b) => ({ ...b })) }),
+        KanbanListCommand: () => {
+            world.lists++;
+            return Promise.resolve({ default_board: "main", boards: world.boards.map((b) => ({ ...b })) });
+        },
         FactoryExportCommand: (_client: unknown, req: { board: string }) =>
             req.board === "beta"
                 ? Promise.reject(new Error("unreadable"))
@@ -76,6 +88,8 @@ beforeEach(() => {
     world.broken = new Set();
     world.silentAfterFirst = new Set();
     world.asked = new Map();
+    world.lists = 0;
+    world.queueMoved = new Set();
 });
 
 if (typeof globalThis.ResizeObserver === "undefined") {
@@ -86,9 +100,10 @@ if (typeof globalThis.ResizeObserver === "undefined") {
     } as unknown as typeof ResizeObserver;
 }
 
-function mount(board?: string) {
-    let api!: { view: ReturnType<typeof render>; setBoard: (board: string) => void };
+function mount(board?: string, shown: "active" | "dormant" = "active") {
+    let api!: { view: ReturnType<typeof render>; setBoard: (board: string) => void; setShown: (shown: "active" | "dormant") => void };
     const dispose = createRoot((dispose) => {
+        const [visibility, setShown] = createSignal(shown);
         const [meta, setMeta] = createSignal<Record<string, unknown>>({ view: "factory", ...(board ? { "factory:board": board } : {}) });
         const ctx = {
             blockId: "factory-1",
@@ -97,12 +112,12 @@ function mount(board?: string) {
                 setMeta((current) => ({ ...current, ...patch }));
             },
             isFocused: () => true,
-            visibility: () => "active" as const,
+            visibility,
         } as PaneTabHostContext;
         const inst = create(ctx);
         const View = inst.component;
         const view = render(() => <View ctx={ctx} />);
-        api = { view, setBoard: (next) => setMeta((current) => ({ ...current, "factory:board": next })) };
+        api = { view, setShown, setBoard: (next) => setMeta((current) => ({ ...current, "factory:board": next })) };
         return dispose;
     });
     const q = (selector: string) => api.view.container.querySelector(selector);
@@ -235,6 +250,48 @@ describe("an already-open Factory pane", () => {
             pane.setBoard("beta");
             expect(pane.select()?.value).toBe("beta");
             expect(pane.q(".factory-ledger")).toBeNull();
+        } finally {
+            pane.dispose();
+        }
+    });
+});
+
+describe("when the boards are read", () => {
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    it("is not on the work queue's events, however many", async () => {
+        const pane = mount("alpha");
+        try {
+            await vi.waitFor(() => expect(pane.select()?.value).toBe("alpha"));
+            const before = world.lists;
+            expect(world.queueMoved.size).toBeGreaterThan(0);
+            for (let i = 0; i < 10; i++) for (const run of world.queueMoved) run();
+            await settle();
+            expect(world.lists).toBe(before);
+        } finally {
+            pane.dispose();
+        }
+    });
+
+    it("is never while the pane is not in front, and again each time it comes back", async () => {
+        const pane = mount(undefined, "dormant");
+        try {
+            pane.setBoard("fresh");
+            await settle();
+            expect(world.lists).toBe(0);
+            expect(pane.select()).toBeNull();
+            pane.setShown("active");
+            await vi.waitFor(() => expect(pane.select()?.value).toBe("alpha"));
+            expect(world.lists).toBe(1);
+            // A factory made elsewhere while the pane was away is there when it returns.
+            pane.setShown("dormant");
+            world.boards.push({ slug: "fresh", name: "Fresh" });
+            world.factories.add("fresh");
+            await settle();
+            expect(world.lists).toBe(1);
+            pane.setShown("active");
+            await vi.waitFor(() => expect(pane.select()?.value).toBe("fresh"));
+            expect(world.lists).toBe(2);
         } finally {
             pane.dispose();
         }
