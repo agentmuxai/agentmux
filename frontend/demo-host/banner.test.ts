@@ -28,6 +28,14 @@ describe("the demo data banner", () => {
         expect(document.getElementById("agentmux-demo-banner")).toBeNull();
     });
 
+    it("keeps its own strip under the app instead of covering it", () => {
+        const dispose = installDemoBanner(document);
+        expect(document.body.style.height).toBe("calc(100vh - 32px)");
+        expect(document.getElementById("agentmux-demo-banner")?.parentElement).toBe(document.documentElement);
+        dispose();
+        expect(document.body.style.height).toBe("");
+    });
+
     it("shows a host-level notice separately from the app tree", () => {
         showDemoNotice("Example note", document, 50);
         expect(document.getElementById("agentmux-demo-notice")?.textContent).toBe("Example note");

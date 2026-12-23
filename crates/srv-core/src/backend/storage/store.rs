@@ -115,6 +115,10 @@ pub struct Store {
     pub(super) layout_writes: super::user_workspaces::LayoutWrites,
     /// What an Incognito pane's block holds that is not written to disk (`private_meta`).
     held: super::private_meta::HeldMeta,
+    /// Whether this is the shared store (`store.db`) that holds the accounts whose sign-in folders are under the shared identities
+    /// folder. `false` for a channel's own store, the identity store and an in-memory one: they hold none of those accounts, so
+    /// what they do not list is not an orphan (`identity::cleanup::sweep_orphaned_account_dirs`).
+    shared_accounts: bool,
 }
 
 /// A change to Global Memory, for [`Store::set_global_memory_observer`].
@@ -167,7 +171,13 @@ impl Store {
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
             held: Default::default(),
+            shared_accounts: false,
         })
+    }
+
+    /// Whether this is the shared store that holds the accounts of the shared identities folder ([`open_shared`](Self::open_shared)).
+    pub fn holds_shared_accounts(&self) -> bool {
+        self.shared_accounts
     }
 
     /// Open an in-memory Store for testing.
@@ -262,6 +272,7 @@ impl Store {
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
             held: Default::default(),
+            shared_accounts: true,
         })
     }
 
@@ -316,6 +327,7 @@ impl Store {
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
             held: Default::default(),
+            shared_accounts: false,
         })
     }
 
@@ -349,6 +361,7 @@ impl Store {
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
             held: Default::default(),
+            shared_accounts: false,
         })
     }
 
@@ -428,6 +441,7 @@ impl Store {
             dream_observer: Mutex::new(None),
             layout_writes: Default::default(),
             held: Default::default(),
+            shared_accounts: false,
         })
     }
 

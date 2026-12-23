@@ -74,7 +74,7 @@ Returns a compact, text-first view of the page's **accessibility tree**, the way
 | `BrowserClick({pane, ref})` | click | scroll into view, `Input.dispatchMouseEvent` at the element's centre (as `click_element` does today) |
 | `BrowserFill({pane, ref, text})` | replace a field's value | focus, select all, `Input.insertText` (a trusted input event, so React- and Vue-controlled fields accept it); if the value read back differs (some custom widgets), set it through the native `value` setter **of the element's own prototype** (the `HTMLInputElement` setter throws on a `textarea`) and dispatch `input` and `change` (bubbling) |
 | `BrowserSelect({pane, ref, option})` | pick a native `<select>` option by label or value | set and dispatch `input` and `change`. A custom (ARIA) dropdown is driven with `BrowserClick`: open it, take a snapshot, click the option |
-| `BrowserCheck({pane, ref, checked})` | checkbox, radio, switch | click only if the state differs |
+| `BrowserCheck({pane, ref, checked})` | checkbox, radio, switch | click only if the state differs; anything else is refused; the click is judged as `BrowserClick`'s is (§5.4), as are a custom dropdown's clicks in `BrowserSelect` |
 | `BrowserSetFiles({pane, ref, paths})` | file upload | `DOM.setFileInputFiles` (§5.3) |
 | `BrowserPress({pane, key})` | Enter, Tab, Escape, arrows | existing `dispatch_key` |
 | `BrowserWaitFor({pane, text? \| ref? \| url? \| gone?, timeout})` | wait for a condition instead of sleeping | polls the page; default 10 s, max 60 s |

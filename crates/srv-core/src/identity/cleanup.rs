@@ -386,7 +386,8 @@ fn is_shared_store_of(store: &Store, identities_root: &Path) -> bool {
 ///
 /// Removes nothing unless `store` is the shared store beside
 /// `identities_root` ([`is_shared_store_of`]): a folder with no row in any
-/// other store says nothing about whether it has an account.
+/// other store says nothing about whether it has an account. Also removes
+/// nothing when the store lists no account at all.
 ///
 /// Best-effort and silent-safe: `identity_get` failures or an unreadable
 /// root skip that candidate (or the whole sweep) rather than risk
@@ -400,6 +401,10 @@ pub fn sweep_orphaned_account_dirs(
     let mut removed = Vec::new();
     if !is_shared_store_of(store, identities_root) {
         tracing::info!("identity.sweep: skipped, the store read is not the shared one");
+        return removed;
+    }
+    if !matches!(store.identity_list(None), Ok(accounts) if !accounts.is_empty()) {
+        tracing::info!("identity.sweep: skipped, the store lists no account");
         return removed;
     }
     let entries = match std::fs::read_dir(identities_root) {
@@ -638,7 +643,7 @@ mod tests {
     fn account_row(id: &str, dir: &Path) -> IdentityAccount {
         IdentityAccount {
             id: id.to_string(),
-            name: "asaf-claude".to_string(),
+            name: id.to_string(),
             provider: "claude".to_string(),
             kind: "oauth".to_string(),
             display_name: String::new(),
@@ -652,12 +657,19 @@ mod tests {
         }
     }
 
+    /// A row for some other account: the sweep removes nothing from a store
+    /// that lists none.
+    fn list_an_account(store: &Store) {
+        store.identity_upsert(&account_row("another-account", Path::new("elsewhere"))).unwrap();
+    }
+
     /// An orphaned dir (no matching `IdentityAccount` row) past the age
     /// threshold is removed and reported.
     #[test]
     fn sweep_removes_orphaned_dir_past_age_threshold() {
         let tmp = tempfile::tempdir().unwrap();
         let store = shared_store(tmp.path());
+        list_an_account(&store);
         let root = tmp.path().join("identities");
         let orphan = root.join("orphan-uuid").join("claude");
         std::fs::create_dir_all(&orphan).unwrap();
@@ -694,6 +706,7 @@ mod tests {
     fn sweep_never_removes_a_dir_younger_than_the_age_threshold() {
         let tmp = tempfile::tempdir().unwrap();
         let store = shared_store(tmp.path());
+        list_an_account(&store);
         let root = tmp.path().join("identities");
         let fresh = root.join("fresh-uuid").join("claude");
         std::fs::create_dir_all(&fresh).unwrap();
@@ -719,6 +732,7 @@ mod tests {
             let db = tmp.path().join("version").join("db");
             std::fs::create_dir_all(&db).unwrap();
             let own = Store::open(&db.join("objects.db")).unwrap();
+            list_an_account(&own);
             // The lookup answers "no such account", not an error.
             assert!(own.identity_get("listed-elsewhere").unwrap().is_none());
 
@@ -741,9 +755,22 @@ mod tests {
         let _beside = shared_store(tmp.path());
 
         for other in [Store::open_in_memory().unwrap(), shared_store(elsewhere.path())] {
+            list_an_account(&other);
             assert!(sweep_orphaned_account_dirs(&other, &root, 0).is_empty());
             assert!(dir.join(".credentials.json").exists());
         }
+    }
+
+    #[test]
+    fn sweep_removes_nothing_when_the_shared_store_lists_no_account() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = shared_store(tmp.path());
+        let root = tmp.path().join("identities");
+        let dir = claude_dir_with_history(&root, "some-uuid");
+
+        assert!(sweep_orphaned_account_dirs(&store, &root, 0).is_empty());
+        assert!(dir.join(".credentials.json").exists());
+        assert!(dir.join("sessions").join("s.json").exists());
     }
 
     /// The identities root not existing yet (fresh install, nothing ever
@@ -836,6 +863,7 @@ mod tests {
     fn sweep_keeps_history_of_an_orphaned_account_dir() {
         let tmp = tempfile::tempdir().unwrap();
         let store = shared_store(tmp.path());
+        list_an_account(&store);
         let root = tmp.path().join("identities");
         let dir = claude_dir_with_history(&root, "deleted-uuid");
 

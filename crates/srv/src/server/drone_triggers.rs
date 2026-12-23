@@ -91,14 +91,18 @@ pub(crate) fn normalize(state: &AppState, cmd: &mut DroneDefinition, saved_by: &
                 t.paused_reason = "copied (paused)".to_string();
             }
         }
-        if t.created_by.trim().is_empty() {
-            t.created_by = if actor_slug.is_empty() { saved_by.trim().to_string() } else { actor_slug.clone() };
-        }
-        if t.created_by_uid.trim().is_empty() && !actor_uid.is_empty() {
-            t.created_by_uid = actor_uid.clone();
-        }
-        if t.owner.trim().is_empty() && !actor_uid.is_empty() {
-            t.owner = actor_uid.clone();
+        // Authorship is filled in for a trigger that is new here. A stored one keeps what it has: empty is how a person's
+        // trigger is recorded, and saving it does not make the saver its owner.
+        if !previous.contains_key(t.id.as_str()) {
+            if t.created_by.trim().is_empty() {
+                t.created_by = if actor_slug.is_empty() { saved_by.trim().to_string() } else { actor_slug.clone() };
+            }
+            if t.created_by_uid.trim().is_empty() && !actor_uid.is_empty() {
+                t.created_by_uid = actor_uid.clone();
+            }
+            if t.owner.trim().is_empty() && !actor_uid.is_empty() {
+                t.owner = actor_uid.clone();
+            }
         }
         if t.last_written_by.trim().is_empty() {
             t.last_written_by = saved_by.to_string();
