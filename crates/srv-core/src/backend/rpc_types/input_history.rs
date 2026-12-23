@@ -197,3 +197,36 @@ pub struct InputHistoryChangedEvent {
     /// so a pane reloads rather than reading only the newer ones).
     pub what: String,
 }
+
+/// A message a pane holds while its agent works, as srv keeps it (`agent.held-messages`).
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HeldMessageEntry {
+    pub message_id: String,
+    pub text: String,
+    #[serde(default)]
+    pub attachments: Vec<super::AttachmentRef>,
+    /// A Retry of a message the conversation already holds.
+    #[serde(default)]
+    pub resend: bool,
+}
+
+/// `agent.held-messages`: keep `add`, forget `remove` (a message id), and answer with what is kept for the agent.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandHeldMessagesData {
+    pub agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub add: Option<HeldMessageEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub remove: Option<String>,
+}
+
+/// The agent's kept messages, oldest first.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HeldMessagesResult {
+    pub messages: Vec<HeldMessageEntry>,
+}

@@ -204,6 +204,7 @@ pub(crate) mod viewer;
 pub(crate) mod away;
 pub(crate) mod away_session;
 mod input_history;
+pub(crate) mod held_messages;
 mod presence;
 pub(crate) mod client_terms;
 pub(crate) mod folder_overlap;
@@ -283,6 +284,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     viewer::register(engine, state);
     away::register(engine, state);
     input_history::register(engine, state);
+    held_messages::register(engine, state);
     app_update::register(engine, state);
     desktop::register(engine, state);
     presence::register(engine, state);

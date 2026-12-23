@@ -117,6 +117,7 @@ export function useFailureHandling(p: {
         paneModel,
         hasHeldMessages: commands.hasHeldMessages,
         flushHeldMessages: commands.flushHeldMessages,
+        restoreHeldMessages: commands.restoreHeldMessages,
         flushPendingControllerRefresh: commands.flushPendingControllerRefresh,
     });
 

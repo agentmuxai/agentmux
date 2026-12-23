@@ -267,6 +267,7 @@ import type { CommandGlobalMemoryImportData } from "@/types/rpc/CommandGlobalMem
 import type { CommandGlobalMemoryRevertData } from "@/types/rpc/CommandGlobalMemoryRevertData";
 import type { CommandGlobalMemorySectionsData } from "@/types/rpc/CommandGlobalMemorySectionsData";
 import type { CommandGlobalMemorySetReachData } from "@/types/rpc/CommandGlobalMemorySetReachData";
+import type { CommandHeldMessagesData } from "@/types/rpc/CommandHeldMessagesData";
 import type { CommandHideNamedAgentData } from "@/types/rpc/CommandHideNamedAgentData";
 import type { CommandHistoryLayerData } from "@/types/rpc/CommandHistoryLayerData";
 import type { CommandHistoryUndoPassData } from "@/types/rpc/CommandHistoryUndoPassData";
@@ -493,6 +494,7 @@ import type { GlobalMemorySection } from "@/types/rpc/GlobalMemorySection";
 import type { GpuSampleReq } from "@/types/rpc/GpuSampleReq";
 import type { GpuSampleResult } from "@/types/rpc/GpuSampleResult";
 import type { HarnessSwitchParams } from "@/types/rpc/HarnessSwitchParams";
+import type { HeldMessagesResult } from "@/types/rpc/HeldMessagesResult";
 import type { HideNamedAgentResult } from "@/types/rpc/HideNamedAgentResult";
 import type { HistoryAgentSessions } from "@/types/rpc/HistoryAgentSessions";
 import type { HistoryAgentSessionsReq } from "@/types/rpc/HistoryAgentSessionsReq";
@@ -3954,6 +3956,14 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<InputHistoryRestoredResult> {
     return client.rpcCall("agent.input-history-restore", data, opts);
+  },
+  // command "agent.held-messages"
+  AgentHeldMessagesCommand(
+    client: RpcClient,
+    data: CommandHeldMessagesData,
+    opts?: RpcOpts
+  ): Promise<HeldMessagesResult> {
+    return client.rpcCall("agent.held-messages", data, opts);
   },
   // command "agent.input-draft"
   AgentInputDraftCommand(client: RpcClient, data: CommandInputDraftData, opts?: RpcOpts): Promise<InputDraftResult> {

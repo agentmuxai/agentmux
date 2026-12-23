@@ -1,0 +1,164 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A message held in the pane while the agent works is kept by srv, per agent, so a reload of the window brings it
+ * back as queued and sends it once. A second `useAgentCommands` on a fresh pane stands for the reloaded page; only
+ * the RPC calls are stand-ins, and `kept` plays srv's table.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createRoot } from "solid-js";
+
+type Kept = { message_id: string; text: string; attachments?: unknown[]; resend?: boolean };
+
+const hub = vi.hoisted(() => ({
+    kept: new Map<string, Kept[]>(),
+    agentInput: vi.fn(),
+    status: vi.fn(),
+}));
+
+vi.mock("@/app/store/rpc-api", () => ({
+    RpcApi: {
+        AgentInputCommand: (...args: unknown[]) => hub.agentInput(...args),
+        AgentHeldMessagesCommand: async (_c: unknown, cmd: { agent_id: string; add?: Kept; remove?: string }) => {
+            let rows = hub.kept.get(cmd.agent_id) ?? [];
+            if (cmd.add) rows = [...rows, cmd.add];
+            if (cmd.remove) rows = rows.filter((r) => r.message_id !== cmd.remove);
+            hub.kept.set(cmd.agent_id, rows);
+            return { messages: rows };
+        },
+        SetMetaCommand: vi.fn().mockResolvedValue(undefined),
+    },
+}));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/store/services", () => ({ BlockService: { GetControllerStatus: (id: string) => hub.status(id) } }));
+
+import { useAgentCommands } from "./useAgentCommands";
+import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
+import { snapshot as paneSnapshot, __resetAllSlots as resetPaneStateSlots } from "@/app/store/agent-pane-state-store";
+import { __resetAllSlots as resetDocSlots } from "@/app/store/agent-document-store";
+
+const IMAGE = { path: "C:/a/shot.png", name: "shot.png", mime: "image/png", size: 3 } as never;
+const blocks: string[] = [];
+
+beforeEach(() => {
+    hub.kept.clear();
+    hub.agentInput.mockReset().mockResolvedValue(undefined);
+    hub.status.mockReset().mockResolvedValue({ turn_active: true });
+});
+afterEach(() => {
+    for (const id of blocks.splice(0)) unregisterPane(id);
+    resetDocSlots();
+    resetPaneStateSlots();
+});
+
+/** A pane showing `agentId`, mid-turn; its commands as the agent view builds them. */
+function pane(blockId: string, agentId = "agent-1") {
+    blocks.push(blockId);
+    const model: AgentPaneModel = registerPane(blockId, { agentId });
+    model.dispatchPane({ type: "InitReady", at: Date.now() }, "system");
+    model.dispatchPane({ type: "StreamSubscribe", at: Date.now() }, "system");
+    model.dispatchPane({ type: "TurnStart", at: Date.now() }, "user");
+    const commands = useAgentCommands({
+        blockId,
+        model,
+        block: () => ({ meta: { agentId } }),
+        provider: () => undefined,
+        documentNodes: () => [],
+        log: () => {},
+        setAuthUrl: () => {},
+        canRetry: () => false,
+        loginWaiting: () => false,
+        setAuthNotice: () => {},
+        notifyControllerHealthy: () => {},
+        forceControllerRefresh: async () => false,
+        beginRecoveryFlow: () => {},
+        endRecoveryFlow: () => {},
+        isCancelled: () => false,
+        resetCancelled: () => {},
+        isBackendTurnActive: () => false,
+        isBackendTurnConfirmedIdle: () => false,
+        backToPicker: async () => {},
+    });
+    return { commands, pending: () => paneSnapshot(blockId)?.pending ?? [] };
+}
+
+const sent = () => hub.agentInput.mock.calls.map((c) => c[1] as { message: string; message_id: string; attachments?: unknown[] });
+
+/** Type mid-turn, then reload: the first page is gone and a fresh one shows the same agent. */
+async function typedThenReloaded(run: (p: ReturnType<typeof pane>) => Promise<void>, agentId = "agent-1", text = "after this step") {
+    await createRoot(async (dispose) => {
+        await pane("block-before").commands.sendMessage(text, /* wasAlreadyWorking */ true, null, [IMAGE]);
+        dispose();
+    });
+    await createRoot(async (dispose) => {
+        await run(pane("block-after", agentId));
+        dispose();
+    });
+}
+
+describe("a message held in the pane survives a reload", () => {
+    it("comes back as queued with its images, waits mid-turn, and is sent once under its own id", async () => {
+        await typedThenReloaded(async ({ commands, pending }) => {
+            const id = hub.kept.get("agent-1")![0].message_id;
+
+            await commands.restoreHeldMessages();
+
+            expect(pending()).toMatchObject([{ id, text: "after this step", enqueuedWhileBusy: true, attachments: [IMAGE] }]);
+            expect(commands.hasHeldMessages()).toBe(true);
+            expect(sent()).toEqual([]);
+
+            await commands.flushHeldMessages();
+            await commands.restoreHeldMessages();
+            await commands.flushHeldMessages();
+
+            expect(sent()).toMatchObject([{ message: "after this step", message_id: id, attachments: [IMAGE] }]);
+        });
+    });
+
+    it("keeps a Retry a Retry, so no second copy of it is recorded", async () => {
+        await createRoot(async (dispose) => {
+            await pane("block-before").commands.sendMessage("again", true, null, [], false, /* resend */ true);
+            dispose();
+        });
+        await createRoot(async (dispose) => {
+            const { commands } = pane("block-after");
+            await commands.restoreHeldMessages();
+            await commands.flushHeldMessages();
+            expect(sent()).toMatchObject([{ message: "again", resend: true }]);
+            dispose();
+        });
+    });
+
+    it("is sent at once when the turn ended during the reload", async () => {
+        hub.status.mockResolvedValue({ turn_active: false });
+        await typedThenReloaded(async ({ commands }) => {
+            await commands.restoreHeldMessages();
+            expect(sent()).toMatchObject([{ message: "after this step" }]);
+        });
+    });
+
+    it("can still be taken back with ArrowUp, and is then not kept", async () => {
+        await typedThenReloaded(async ({ commands }) => {
+            await commands.restoreHeldMessages();
+            expect(commands.recallLatestQueued()).toEqual({ text: "after this step", attachments: [IMAGE] });
+            expect(hub.kept.get("agent-1")).toEqual([]);
+        });
+    });
+
+    it("belongs to the agent, not the pane", async () => {
+        await typedThenReloaded(async ({ commands, pending }) => {
+            await commands.restoreHeldMessages();
+            expect(pending()).toEqual([]);
+        }, "agent-2");
+    });
+
+    it("never keeps a message the pane sends for AgentMux", async () => {
+        await createRoot(async (dispose) => {
+            await pane("block-before").commands.sendMessage("# Session Context", true, null, [], /* system */ true);
+            expect(hub.kept.get("agent-1") ?? []).toEqual([]);
+            dispose();
+        });
+    });
+});

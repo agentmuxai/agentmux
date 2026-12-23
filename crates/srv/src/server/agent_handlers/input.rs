@@ -408,6 +408,11 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
         crate::server::app_api::person_activity::note(agentmux_common::time::now_ms());
     }
     tracing::info!(block_id = %cmd.blockid, "AgentInput");
+    // A reloaded page sends a kept message again when it didn't see the first send land: by its id, it goes once.
+    let claim = match cmd.message_id.as_deref().map(crate::server::app_api::held_messages::claim) {
+        Some(None) => return Ok(()),
+        claim => claim.flatten(),
+    };
     // Authoritative hidden-window gate for ambient digest reads
     // (next_prompt_suggestion / activity_summary / activity_watcher)
     // — set here, not reconstructed from transcript bytes. See
@@ -445,6 +450,9 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
             crate::server::app_api::agent_context::TypedNew { message_id: cmd.message_id.clone(), text: message.clone() },
         )
     {
+        if let Some(claim) = claim {
+            claim.delivered(&deps.mstore);
+        }
         return Ok(());
     }
     run_agent_turn_joining(
@@ -459,6 +467,9 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
         cmd.resend.unwrap_or(false),
     )
     .await?;
+    if let Some(claim) = claim {
+        claim.delivered(&deps.mstore);
+    }
     // Right after the hidden message's own transcript line: replay
     // shows this card in its place (parseHistoryLines.ts).
     if let Some(frame) = fallback_card {

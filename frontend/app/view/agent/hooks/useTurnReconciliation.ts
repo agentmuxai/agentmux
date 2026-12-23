@@ -108,11 +108,16 @@ export function useHeldMessageDelivery(opts: {
     paneModel: Pick<AgentPaneModel, "state">;
     hasHeldMessages: () => boolean;
     flushHeldMessages: () => unknown;
+    restoreHeldMessages?: () => unknown;
     flushPendingControllerRefresh: () => unknown;
 }): void {
     const { paneModel } = opts;
     // A reload would drop them: they live only in this page.
     onCleanup(registerRecycleBlocker(() => (opts.hasHeldMessages() ? "a message is waiting to be sent" : null)));
+    // Once the history is in, what srv kept of this agent's held messages comes back (held-kept.ts).
+    createEffect(() => {
+        if (opts.restoreHeldMessages && paneModel.state.initPhase.kind !== "InitPending") void opts.restoreHeldMessages();
+    });
     let prevTool: string | null = null;
     createEffect(() => {
         const tool = paneModel.state.currentTool;

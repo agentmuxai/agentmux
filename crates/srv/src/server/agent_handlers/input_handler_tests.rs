@@ -27,6 +27,27 @@ async fn the_window_typing_into_a_pane_with_no_controller_is_told_so() {
     assert_eq!(err, "no controller for block blk-no-controller");
 }
 
+#[tokio::test]
+async fn a_message_id_srv_already_took_is_not_delivered_again() {
+    let state = test_state();
+    let deps = AgentTurnDeps::from_state(&state);
+    let again = || CommandAgentInputData { message_id: Some("user_taken_once".into()), ..input("blk-gone") };
+    crate::server::app_api::held_messages::claim("user_taken_once").unwrap().delivered(&deps.mstore);
+    // With no controller a delivery would fail: this one is not tried.
+    agent_input(&deps, &RpcContext::operator_for_tests(), again()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_message_whose_send_failed_can_be_sent_again() {
+    let state = test_state();
+    let deps = AgentTurnDeps::from_state(&state);
+    let cmd = || CommandAgentInputData { message_id: Some("user_failed_once".into()), ..input("blk-gone-too") };
+    for _ in 0..2 {
+        let err = agent_input(&deps, &RpcContext::operator_for_tests(), cmd()).await.unwrap_err();
+        assert_eq!(err, "no controller for block blk-gone-too");
+    }
+}
+
 #[test]
 fn stopping_a_block_with_no_controller_is_a_no_op_not_an_error() {
     let cmd: CommandAgentStopData = serde_json::from_value(serde_json::json!({ "blockid": "blk-never-started" })).unwrap();

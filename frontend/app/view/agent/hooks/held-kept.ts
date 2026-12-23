@@ -1,0 +1,141 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The messages a pane holds while its agent works, kept by srv for the agent (`agent.held-messages`) so a reload of
+ * the window, an update or a restart doesn't lose them. srv drops a message's row when it takes the message
+ * (`agentinput` with its id); the pane drops it when the message leaves the queue another way (ArrowUp, a rejection).
+ * Every call is best effort: a message srv can't keep is still held in the pane as before.
+ */
+
+import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
+import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
+import type { PaneFailure } from "@/app/store/agent-pane-state/types";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
+import { BlockService } from "@/app/store/services";
+import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
+import type { HeldMessageEntry } from "@/types/rpc/HeldMessageEntry";
+
+/** A message typed while the agent was busy (or an idle send waiting on a deferred refresh), until it is delivered. */
+export interface HeldMessage {
+    id: string;
+    text: string;
+    authWasKnownBadAtQueueTime: boolean;
+    /**
+     * A live "auth" failure the caller captured before its TurnStart
+     * cleared `state.failure` (idle-send hold only).
+     * authWasKnownBadAtQueueTime can't carry it: a mid-turn 401/403
+     * never sets canRetry/loginWaiting. Without it, an item whose
+     * deferred refresh then FAILS is delivered to the bad credential.
+     * Re-dispatched on rejection so the login banner returns (#2338).
+     */
+    authFailureToPreserve: PaneFailure | null;
+    /**
+     * True only for the idle-send hold, whose caller (handleSendMessage)
+     * already dispatched an optimistic TurnStart; the busy-path hold
+     * never did. On rejection this says whether to roll that TurnStart
+     * back, or the pane stays "Working…" forever (#2338).
+     */
+    initiatedTurnOptimistically: boolean;
+    /** The agent srv keeps it for; absent when it isn't kept (AgentMux's own message, a pane with no agent). */
+    keptFor?: string;
+}
+
+/** The parts of the pane's command state the held queue needs. */
+export interface HeldState {
+    heldQueue: HeldMessage[];
+    attachmentsByMessage: Map<string, AttachmentRef[]>;
+    systemMessages: Set<string>;
+    resendMessages: Set<string>;
+    isDisposed: boolean;
+    /** The agent whose kept messages this pane has brought back. */
+    restoredFor?: string;
+}
+
+export interface HeldPane {
+    blockId: string;
+    model: AgentPaneModel;
+    block: () => { meta?: Record<string, any> } | undefined;
+    canRetry: () => boolean;
+    loginWaiting: () => boolean;
+}
+
+const agentOf = (pane: HeldPane): string | undefined => pane.block()?.meta?.["agentId"] || undefined;
+
+async function keepHeld(agentId: string, entry: HeldMessageEntry): Promise<void> {
+    try {
+        await RpcApi.AgentHeldMessagesCommand(TabRpcClient, { agent_id: agentId, add: entry });
+    } catch {
+        // Not kept: the pane still holds it.
+    }
+}
+
+export async function dropHeld(agentId: string, messageId: string): Promise<void> {
+    try {
+        await RpcApi.AgentHeldMessagesCommand(TabRpcClient, { agent_id: agentId, remove: messageId });
+    } catch {
+        // srv drops it itself when it takes the message.
+    }
+}
+
+/** The agent's held messages, oldest first. */
+async function keptHeld(agentId: string): Promise<HeldMessageEntry[]> {
+    try {
+        return (await RpcApi.AgentHeldMessagesCommand(TabRpcClient, { agent_id: agentId })).messages;
+    } catch {
+        return [];
+    }
+}
+
+/** Put a message on the held queue, and have srv keep the person's own. */
+export function hold(pane: HeldPane, s: HeldState, item: HeldMessage): void {
+    const agentId = s.systemMessages.has(item.id) ? undefined : agentOf(pane);
+    s.heldQueue.push({ ...item, keptFor: agentId });
+    if (!agentId) return;
+    const attachments = s.attachmentsByMessage.get(item.id) ?? [];
+    void keepHeld(agentId, { message_id: item.id, text: item.text, attachments, resend: s.resendMessages.has(item.id) });
+}
+
+/** Bring back what srv kept of the pane's agent: queued as before, or sent at once (`flush`) when no turn is running. */
+export async function restoreHeld(pane: HeldPane, s: HeldState, flush: () => Promise<void>): Promise<void> {
+    const agentId = agentOf(pane);
+    if (!agentId || s.restoredFor === agentId) return;
+    s.restoredFor = agentId;
+    const kept = await keptHeld(agentId);
+    if (s.isDisposed || agentOf(pane) !== agentId) return;
+    const here = new Set([...s.heldQueue, ...(paneSnapshot(pane.blockId)?.pending ?? [])].map((m) => m.id));
+    const back = kept.filter((k) => !here.has(k.message_id));
+    if (back.length === 0) return;
+    for (const k of back) {
+        const attachments = k.attachments ?? [];
+        if (attachments.length > 0) s.attachmentsByMessage.set(k.message_id, attachments);
+        if (k.resend) s.resendMessages.add(k.message_id);
+        pane.model.dispatchPane(
+            {
+                type: "PendingMessageQueued",
+                id: k.message_id,
+                text: k.text,
+                at: Date.now(),
+                enqueuedWhileBusy: true,
+                ...(attachments.length > 0 ? { attachments } : {}),
+                ...(k.resend ? { resend: true } : {}),
+            },
+            "system",
+        );
+    }
+    // Ahead of anything typed since the reload: these are older.
+    s.heldQueue.unshift(
+        ...back.map((k) => ({
+            id: k.message_id,
+            text: k.text,
+            authWasKnownBadAtQueueTime: false,
+            authFailureToPreserve: null,
+            initiatedTurnOptimistically: false,
+            keptFor: agentId,
+        })),
+    );
+    // Mid-turn they wait for the next tool call, as before. With no turn running nothing else would send them.
+    const status = await BlockService.GetControllerStatus(pane.blockId).catch(() => null);
+    if (status && !status.turn_active && !pane.canRetry() && !pane.loginWaiting()) await flush();
+}

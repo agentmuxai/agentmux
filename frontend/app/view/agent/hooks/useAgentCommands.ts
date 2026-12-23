@@ -38,6 +38,7 @@ import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
 import { recallLatestWaiting, type Recalled, type WaitingRecall } from "./recall-waiting";
+import { dropHeld, hold, restoreHeld, type HeldMessage, type HeldState } from "./held-kept";
 
 /**
  * How long a pending message can sit unacknowledged before the reducer
@@ -230,6 +231,9 @@ export interface UseAgentCommands {
     recallLatestQueued: () => Recalled | Promise<Recalled | null> | null;
     /** True when there are queued-while-busy messages awaiting delivery. */
     hasHeldMessages: () => boolean;
+    /** Bring back what srv kept of this agent's held messages (a reload, an update, a restart): queued as before,
+     *  or sent at once when no turn is running. Does nothing the second time for the same agent. */
+    restoreHeldMessages: () => Promise<void>;
     /** Return to the agent picker by clearing the agent-identity meta keys. */
     back: () => Promise<void>;
     /**
@@ -311,6 +315,7 @@ export function useAgentCommands(opts: UseAgentCommandsOptions): UseAgentCommand
         recallLatestHeld: () => recallLatestHeld(opts, s),
         recallLatestQueued: () => recallLatestHeld(opts, s) ?? recallLatestWaiting(waitingRecall(opts, s)),
         hasHeldMessages: () => s.heldQueue.length > 0,
+        restoreHeldMessages: () => restoreHeld(opts, s, () => flushHeldMessages(opts, s)),
         back: () => back(opts),
         stopAgent: () => stopAgent(opts),
         pickerSpec: picker.pickerSpec,
@@ -327,31 +332,8 @@ export function useAgentCommands(opts: UseAgentCommandsOptions): UseAgentCommand
     };
 }
 
-/** A message typed while the agent was busy (or an idle send waiting on a deferred refresh), until it is delivered. */
-interface HeldMessage {
-    id: string;
-    text: string;
-    authWasKnownBadAtQueueTime: boolean;
-    /**
-     * A live "auth" failure the caller captured before its TurnStart
-     * cleared `state.failure` (idle-send hold only).
-     * authWasKnownBadAtQueueTime can't carry it: a mid-turn 401/403
-     * never sets canRetry/loginWaiting. Without it, an item whose
-     * deferred refresh then FAILS is delivered to the bad credential.
-     * Re-dispatched on rejection so the login banner returns (#2338).
-     */
-    authFailureToPreserve: PaneFailure | null;
-    /**
-     * True only for the idle-send hold, whose caller (handleSendMessage)
-     * already dispatched an optimistic TurnStart; the busy-path hold
-     * never did. On rejection this says whether to roll that TurnStart
-     * back, or the pane stays "Working…" forever (#2338).
-     */
-    initiatedTurnOptimistically: boolean;
-}
-
 /** Everything the hook's handlers share; each piece below is a function of `(opts, s)`. */
-interface CommandsState {
+interface CommandsState extends HeldState {
     /** Rebuilt whenever the provider changes, so provider-scoped commands swap in and out. */
     registry: Accessor<SlashCommandRegistry>;
     /** Pending-message expiry timers, cleared on unmount. */
@@ -872,7 +854,7 @@ async function holdWhileBusy(opts: UseAgentCommandsOptions, s: CommandsState, ca
         opts.model.dispatchPane({ type: "PendingMessageRejected", id: messageId });
         return;
     }
-    s.heldQueue.push({
+    hold(opts, s, {
         id: messageId,
         text: message,
         authWasKnownBadAtQueueTime,
@@ -919,14 +901,15 @@ async function sendWhenIdle(opts: UseAgentCommandsOptions, s: CommandsState, cal
         // TurnStart already cleared the live failure for this idle send,
         // so authFailureToPreserve is the only record that auth was bad;
         // carry it so a later failed refresh can't deliver this item.
-        s.heldQueue.push({ id: messageId, text: message, authWasKnownBadAtQueueTime: opts.canRetry() || opts.loginWaiting(), authFailureToPreserve, initiatedTurnOptimistically: true });
+        hold(opts, s, { id: messageId, text: message, authWasKnownBadAtQueueTime: opts.canRetry() || opts.loginWaiting(), authFailureToPreserve, initiatedTurnOptimistically: true });
         return;
     }
 
+    // Anything still held is older than this send (one brought back after a restart, say): it goes first.
     // A successful deferred refresh started a background drain of older
     // held messages; await it so they go out first (FIFO) instead of
     // racing this send's AgentInputCommand.
-    if (refreshedByDeferral) {
+    if (refreshedByDeferral || s.heldQueue.length > 0) {
         await flushHeldMessages(opts, s);
     }
 
@@ -1276,6 +1259,7 @@ function rejectHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: H
         });
     }
     keepUnsent(opts, s, item.id, item.text, s.resendMessages.has(item.id));
+    if (item.keptFor) void dropHeld(item.keptFor, item.id);
     s.attachmentsByMessage.delete(item.id);
     s.systemMessages.delete(item.id);
     opts.model.dispatchPane({ type: "PendingMessageRejected", id: item.id });
@@ -1301,7 +1285,7 @@ function deliverHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: 
     const phase = snap?.turnPhase;
     const stopped = phase?.kind === "Interrupting" || (phase?.kind === "Done" && phase.outcome !== "completed");
     const joinsTurn = item.initiatedTurnOptimistically || stopped ? undefined : turnToJoin(snap?.turnLedger);
-    return deliverToBackend(
+    const delivery = deliverToBackend(
         opts,
         s,
         item.text,
@@ -1311,6 +1295,8 @@ function deliverHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: 
         /* authFailureToPreserve */ null,
         joinsTurn,
     );
+    // Sent, or refused and handed back to the person: either way a later reload must not send it again.
+    return delivery.then(() => (item.keptFor ? dropHeld(item.keptFor, item.id) : undefined));
 }
 
 /**
@@ -1325,6 +1311,7 @@ function recallLatestHeld(opts: UseAgentCommandsOptions, s: CommandsState): { te
     while (at >= 0 && s.systemMessages.has(s.heldQueue[at].id)) at--;
     const item = at >= 0 ? s.heldQueue.splice(at, 1)[0] : undefined;
     if (!item) return null;
+    if (item.keptFor) void dropHeld(item.keptFor, item.id);
     // Roll back an idle-send hold's optimistic TurnStart and restore the
     // login banner its snapshot carries, as in flushHeldMessages's
     // rejection path; otherwise recall leaves "Working…" forever and

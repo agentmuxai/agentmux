@@ -682,6 +682,7 @@ pub const COMMAND_AGENT_INPUT_HISTORY_CLEAR: &str = "agent.input-history-clear";
 pub const COMMAND_AGENT_INPUT_HISTORY_TRASH: &str = "agent.input-history-trash";
 pub const COMMAND_AGENT_INPUT_HISTORY_RESTORE: &str = "agent.input-history-restore";
 pub const COMMAND_AGENT_INPUT_DRAFT: &str = "agent.input-draft";
+pub const COMMAND_AGENT_HELD_MESSAGES: &str = "agent.held-messages";
 // What srv knows about newer AgentMux releases (backend::update::check).
 pub const COMMAND_APP_UPDATE_STATUS: &str = "app.update-status";
 /// What this computer is on the LAN, when this version was installed and who shares the shared folder, for

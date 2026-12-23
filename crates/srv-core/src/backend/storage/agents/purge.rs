@@ -42,6 +42,8 @@ pub(super) fn purge_agent_dependents(
         "db_agent_input_touch",
         "db_agent_input_history_backfilled",
         "db_agent_input_history_trash",
+        // Messages still waiting in its pane.
+        "db_agent_held_messages",
         // Which copy of its harness's CLI it runs: a row left behind would meet a later agent of the same id (a move keeps it).
         "db_agent_cli_source",
     ];

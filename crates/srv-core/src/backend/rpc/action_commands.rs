@@ -305,6 +305,7 @@ pub const ALWAYS: &[&str] = &[
 
 /// The window's own view and bookkeeping state.
 pub const UNLESS_OPERATOR: &[&str] = &[
+    "agent.held-messages",
     "agent.input-draft",
     "agent.input-history-append",
     "agent.input-history-clear",

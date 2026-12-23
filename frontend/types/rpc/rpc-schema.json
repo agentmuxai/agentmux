@@ -188,6 +188,25 @@
     }
   },
   {
+    "command": "agent.held-messages",
+    "request": "agentmux_srv_core::backend::rpc_types::input_history::CommandHeldMessagesData",
+    "requestName": "CommandHeldMessagesData",
+    "requestTs": {
+      "imports": [
+        "CommandHeldMessagesData"
+      ],
+      "name": "CommandHeldMessagesData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::input_history::HeldMessagesResult",
+    "responseName": "HeldMessagesResult",
+    "responseTs": {
+      "imports": [
+        "HeldMessagesResult"
+      ],
+      "name": "HeldMessagesResult"
+    }
+  },
+  {
     "command": "agent.input-draft",
     "request": "agentmux_srv_core::backend::rpc_types::input_history::CommandInputDraftData",
     "requestName": "CommandInputDraftData",

@@ -129,3 +129,30 @@ describe("useHeldMessageDelivery", () => {
         expect(recycleBlockers()).not.toContain("a message is waiting to be sent");
     });
 });
+
+describe("useHeldMessageDelivery brings back what was held before a reload", () => {
+    it("asks once the history is in, not while it loads", async () => {
+        const [state, setState] = createStore({
+            currentTool: null as string | null,
+            turnPhase: { kind: "Idle" },
+            initPhase: { kind: "InitPending" },
+        });
+        const restore = vi.fn();
+        const dispose = createRoot((d) => {
+            useHeldMessageDelivery({
+                paneModel: { state } as never,
+                hasHeldMessages: () => false,
+                flushHeldMessages: () => {},
+                restoreHeldMessages: restore,
+                flushPendingControllerRefresh: () => {},
+            });
+            return d;
+        });
+        await flush();
+        expect(restore).not.toHaveBeenCalled();
+        setState("initPhase", { kind: "InitReady" });
+        await flush();
+        expect(restore).toHaveBeenCalledTimes(1);
+        dispose();
+    });
+});
