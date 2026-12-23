@@ -132,7 +132,19 @@ pub(crate) enum Placement {
 /// tree, then queues the matching action for the window showing the tab,
 /// under the same action id and with the leaf's node id, so the window's
 /// mirror builds the tree srv stored.
+///
+/// A block the tab's tree already draws gets no second leaf (the leaf kept for a parked agent, a placement asked
+/// twice): one block, one pane.
 pub(crate) async fn place_block(state: &AppState, tab_id: &str, block_id: &str, placement: Placement) -> Result<(), String> {
+    let drawn = {
+        let s = state.srv_state.lock().await;
+        let root = s.tabs.get(tab_id).and_then(|t| t.rootnode.as_ref());
+        root.is_some_and(|root| crate::backend::layout::find_leaf_containing_block(root, block_id).is_some())
+    };
+    if drawn {
+        tracing::warn!(tab_id, block_id, "layout: a block the tab already draws was not placed again");
+        return Ok(());
+    }
     let node_id = uuid::Uuid::new_v4().to_string();
     let action_id = uuid::Uuid::new_v4().to_string();
     let leaf = LayoutNode {

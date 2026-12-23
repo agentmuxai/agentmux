@@ -4,7 +4,9 @@
 
 import { batch } from "solid-js";
 import { fireAndForget } from "@/util/util";
-import { findNodeByBlockId, newLayoutNode } from "./layoutNode";
+import { balanceNode, findNodeByBlockId, newLayoutNode } from "./layoutNode";
+import { duplicateBlockIds, healDuplicateBlocks } from "./layoutDuplicates";
+import { copyLayoutNode } from "./layoutIntentActions";
 import { rebuildMinimizedSet } from "./layoutMinimize";
 import { removeBlockFromLeaf, removeLeafEmptiedByMove } from "./layoutMagnify";
 import { queueLayoutCommand, reconcileWithStoredLayout } from "./layoutIntents";
@@ -32,9 +34,17 @@ import type { LayoutModel } from "./layoutModel";
  */
 export function initializeFromMuxObject(model: LayoutModel) {
     const muxObjState = model.getter(model.muxObjectAtom);
+    // A row that holds one block twice shows its first holder only, as on a later update
+    // (`reconcileWithStoredLayout`). The row itself is left as it is.
+    let rootNode = muxObjState?.rootnode as LayoutNode | undefined;
+    if (rootNode && duplicateBlockIds(rootNode).length) {
+        rootNode = copyLayoutNode(rootNode);
+        console.warn("[layout] srv's stored layout held a block twice; showing it once", healDuplicateBlocks(rootNode));
+        rootNode = balanceNode(rootNode);
+    }
 
     const initialState: LayoutTreeState = {
-        rootNode: muxObjState?.rootnode,
+        rootNode,
         focusedNodeId: muxObjState?.focusednodeid,
         magnifiedNodeId: muxObjState?.magnifiednodeid,
         leafOrder: undefined,

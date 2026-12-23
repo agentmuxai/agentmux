@@ -363,6 +363,17 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_block_the_tab_already_draws_is_not_placed_again() {
+        let state = test_state();
+        let (tab_id, target) = tab_with_one_pane(&state).await;
+        let before = (stored_tree(&state, &tab_id).await, pending_actions(&state, &tab_id).len());
+
+        queue_target_layout_insert(&state, &tab_id, &target).await.unwrap();
+
+        assert_eq!((stored_tree(&state, &tab_id).await, pending_actions(&state, &tab_id).len()), before);
+    }
+
+    #[tokio::test]
     async fn a_split_is_placed_in_srv_and_queued_with_its_node_id_and_fraction() {
         // Phase 4c: every non-Center direction carries `nodesizefraction`, the
         // exact share of the target's live size; see

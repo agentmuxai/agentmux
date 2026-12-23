@@ -11,6 +11,7 @@ import { LayoutModel } from "@/layout/lib/layoutModel";
 import { findNodeByBlockId, newLayoutNode } from "@/layout/lib/layoutNode";
 import { LayoutNode, LayoutTreeActionType, LayoutTreeInsertNodeAction } from "@/layout/lib/types";
 import { processPendingBackendActions } from "@/layout/lib/layoutPersistence";
+import { duplicateBlockIds } from "@/layout/lib/layoutDuplicates";
 import type { SignalAtom } from "@/util/util";
 
 // -- Mock store (mirrors layoutModel.test.ts) ----------------------------------
@@ -880,6 +881,25 @@ describe("processPendingBackendActions — several StackMoves that each empty a 
 
 // A tab's model is disposed when the window tab leaves this window
 // (installLayoutModelEviction). Its tree is stale from then on.
+describe("a stored layout that holds one block twice", () => {
+    beforeEach(() => {
+        layoutStateSignals.clear();
+    });
+
+    it("is shown once by a window that loads it", () => {
+        const model = createLayoutModel();
+        const twice = [newLayoutNode(undefined, undefined, undefined, { blockId: "dup-block" }), newLayoutNode(undefined, undefined, undefined, { blockId: "dup-block" })];
+        const row = model.getter(model.muxObjectAtom) as LayoutState;
+        layoutStateSignals.get(row.oid)!._set({ ...row, rootnode: newLayoutNode(undefined, undefined, twice) as any });
+        model.treeState.rootNode = undefined;
+
+        model.onBackendUpdate();
+
+        expect(duplicateBlockIds(model.treeState.rootNode)).toEqual([]);
+        expect(findBlock(model, "dup-block")).toBeTruthy();
+    });
+});
+
 describe("a disposed model", () => {
     beforeEach(() => {
         layoutStateSignals.clear();
