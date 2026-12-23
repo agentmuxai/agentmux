@@ -18,13 +18,7 @@ import { post } from "./move-in-http";
 import { ConsentPanel, ImportPanel, ProblemsList } from "./move-in-consent";
 import { choicesFromConsent, type RunConsent } from "./move-in-choices";
 import { dreamIcon, dreamStateKey, dreamTone } from "./move-in-dream";
-import {
-    MoveInSummaryFromSource,
-    type SummaryAgent,
-    type SummaryOngoing,
-    type SummaryOngoingStore,
-    type SummaryProps,
-} from "./move-in-environment";
+import { MoveInSummaryFromSource, type SummaryAgent, type SummaryOngoing, type SummaryOngoingStore, type SummaryProps } from "./move-in-environment";
 import { useSummaryState, type MoveInEnvironment, type VaultRequestRecord } from "./move-in-summary-state";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
