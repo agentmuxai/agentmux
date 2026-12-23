@@ -93,6 +93,11 @@ fn leaf(id: &str, stack: &[&str]) -> LayoutNode {
     }
 }
 
+async fn attach(state: &AppState, block_id: &str, tab_id: &str) {
+    dispatch_apply(state, Command::AttachBlock { block_id: block_id.to_string(), dst_tab_id: tab_id.to_string(), dst_index: u32::MAX }).await;
+    assert_eq!(in_tab(state, block_id).await.as_deref(), Some(tab_id));
+}
+
 async fn set_tree(state: &AppState, tab_id: &str, tree: LayoutNode) {
     dispatch_apply(state, Command::LayoutSetTree { tab_id: tab_id.to_string(), new_tree: Some(tree), correlation_id: String::new(), slices: None }).await;
 }
@@ -111,6 +116,45 @@ async fn an_agent_added_to_a_closing_tab_is_kept_like_any_other() {
     closed.unwrap();
     assert_eq!(in_tab(&state, &late).await.as_deref(), Some(""), "parked: its block and conversation stay");
     assert_eq!(in_tab(&state, &slow).await, None);
+}
+
+/// The close parked this agent, and someone opened it again in the same tab before the rest had stopped: the same block.
+#[tokio::test]
+async fn an_agent_opened_again_in_the_tab_that_parked_it_is_parked_again() {
+    let state = test_state();
+    set_always_available(&state, true);
+    let (ws, tabs) = seed_workspace(&state, 2).await;
+    let agent = seed_agent_block(&state, &tabs[1], "back-again").await;
+    let slow = seed_block(&state, &tabs[1], term()).await;
+    let stopping = runs(&slow, STOP_MS);
+    let (closed, ()) = tokio::join!(super::delete_tab::run(&state, ws, tabs[1].clone()), async {
+        while_stopping(&stopping).await;
+        assert_eq!(in_tab(&state, &agent).await.as_deref(), Some(""), "parked first");
+        attach(&state, &agent, &tabs[1]).await;
+    });
+    closed.unwrap();
+    assert_eq!(in_tab(&state, &agent).await.as_deref(), Some(""), "its block and conversation stay");
+}
+
+/// The same, but it can't be parked a second time (the setting was turned off meanwhile): it is stopped with the tab.
+#[tokio::test]
+async fn an_agent_that_came_back_and_can_not_be_parked_again_is_stopped() {
+    let state = test_state();
+    set_always_available(&state, true);
+    let (ws, tabs) = seed_workspace(&state, 2).await;
+    let agent = seed_agent_block(&state, &tabs[1], "back-to-stay").await;
+    let slow = seed_block(&state, &tabs[1], term()).await;
+    let stopping = runs(&slow, STOP_MS);
+    let (closed, asked) = tokio::join!(super::delete_tab::run(&state, ws, tabs[1].clone()), async {
+        while_stopping(&stopping).await;
+        attach(&state, &agent, &tabs[1]).await;
+        set_always_available(&state, false);
+        runs(&agent, 1)
+    });
+    closed.unwrap();
+    assert!(asked.load(Ordering::SeqCst), "stopped like the rest, not dropped");
+    assert_eq!(in_tab(&state, &agent).await, None);
+    assert!(blockcontroller::get_controller(&agent).is_none() && !blockcontroller::is_closing(&agent));
 }
 
 #[tokio::test]
@@ -182,4 +226,15 @@ async fn tearing_off_the_other_tab_waits_for_a_close_under_way() {
     assert!(torn.unwrap_err().contains("last tab"), "what is left is the window's last tab");
     let s = state.srv_state.lock().await;
     assert_eq!(s.workspaces[&ws].tab_ids, vec![tabs[1].clone()]);
+}
+
+/// With a tab to spare the close can't be left with the last one, so the drag is not held up by it.
+#[tokio::test]
+async fn tearing_off_a_tab_of_three_does_not_wait_for_a_close() {
+    let state = test_state();
+    let (ws, tabs) = seed_workspace(&state, 3).await;
+    let _closing = super::close_pane::workspace_close_lock(&ws).await;
+    let torn = tokio::time::timeout(Duration::from_secs(5), super::tear_off_tab::run(&state, tabs[1].clone(), ws.clone())).await;
+    torn.expect("it doesn't wait").unwrap();
+    assert_eq!(state.srv_state.lock().await.workspaces[&ws].tab_ids, vec![tabs[0].clone(), tabs[2].clone()]);
 }

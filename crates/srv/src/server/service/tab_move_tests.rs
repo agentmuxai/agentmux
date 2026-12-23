@@ -207,3 +207,16 @@ async fn a_tab_is_not_dragged_out_of_a_window_while_another_of_its_tabs_closes()
     assert!(moved.success, "{:?}", moved.error);
     assert!(state.srv_state.lock().await.workspaces[&to].tab_ids.contains(&dragged));
 }
+
+/// With a tab to spare the close can't be left with the last one: the drag goes through at once.
+#[tokio::test]
+async fn a_tab_dragged_out_of_a_window_of_three_does_not_wait_for_a_close() {
+    let state = test_state();
+    let (from, to) = (new_workspace(&state).await, new_workspace(&state).await);
+    let (_closing, dragged, _left) = (new_tab(&state, &from).await, new_tab(&state, &from).await, new_tab(&state, &from).await);
+    let call = call("MoveTabToWorkspace", vec![json!(dragged), json!(from), json!(to)]);
+    let _close = crate::sagas::close_pane::workspace_close_lock(&from).await;
+    let moved = tokio::time::timeout(std::time::Duration::from_secs(5), handle_move_tab_to_workspace(&state, &call)).await.expect("it doesn't wait");
+    assert!(moved.success, "{:?}", moved.error);
+    assert!(state.srv_state.lock().await.workspaces[&to].tab_ids.contains(&dragged));
+}
