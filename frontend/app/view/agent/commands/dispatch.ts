@@ -157,13 +157,13 @@ function formatResult(
     if (result.kind === "ok") {
         if (result.message) {
             ctx.log("system", result.message);
-            if (result.show) notice(cmd, result.message, "info");
+            if (result.show) notice(cmd, ctx, result.message, "info");
         }
         return;
     }
     if (result.kind === "error") {
         ctx.log("system", result.message, "warn");
-        notice(cmd, result.message, "warning");
+        notice(cmd, ctx, result.message, "warning");
         return;
     }
     // passthrough from a handler is a noop here — the dispatcher returns
@@ -173,11 +173,13 @@ function formatResult(
     ctx.log("system", t("slashDispatch.passthrough", { name: cmd.name }), "warn");
 }
 
-/** The log is in the shell drawer, which is closed by default: what the person has to read is also said in a notice. */
-function notice(cmd: SlashCommand, message: string, type: "info" | "warning"): void {
+/** The log is in the shell drawer, which is closed by default: what the person has to read is also said in a notice.
+ *  The notice is the window's, so its title says whose command it was. */
+function notice(cmd: SlashCommand, ctx: SlashCommandContext, message: string, type: "info" | "warning"): void {
+    const agent = ctx.block()?.meta?.agentName;
     pushNotification({
         icon: type === "warning" ? "fa-triangle-exclamation" : "fa-circle-info",
-        title: `/${cmd.name}`,
+        title: agent ? `/${cmd.name} · ${agent}` : `/${cmd.name}`,
         message,
         timestamp: new Date().toISOString(),
         type,

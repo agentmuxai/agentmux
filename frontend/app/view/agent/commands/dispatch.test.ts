@@ -17,7 +17,8 @@ import { SlashCommandRegistry } from "./registry";
 import type { SlashCommandContext, SlashResult } from "./types";
 
 const log = vi.fn();
-const ctx = { log } as unknown as SlashCommandContext;
+let agentName: string | undefined;
+const ctx = { log, block: () => ({ meta: { agentName } }) } as unknown as SlashCommandContext;
 
 function registryAnswering(result: SlashResult, arg: "none" | "model" = "none"): SlashCommandRegistry {
     const registry = new SlashCommandRegistry();
@@ -34,6 +35,7 @@ function registryAnswering(result: SlashResult, arg: "none" | "model" = "none"):
 
 beforeEach(() => {
     pushed.length = 0;
+    agentName = undefined;
     log.mockReset();
 });
 
@@ -54,6 +56,13 @@ describe("dispatchSlashCommand, what the person is shown", () => {
     it("says an answer that asks to be seen in a notice", async () => {
         await dispatchSlashCommand("/model", registryAnswering({ kind: "ok", message: "Model: opus", show: true }), ctx);
         expect(pushed[0]).toMatchObject({ title: "/model", message: "Model: opus", type: "info" });
+    });
+
+    // The notice is the window's, beside other agents' panes: it says whose command this was.
+    it("names the agent in the notice's title", async () => {
+        agentName = "web-frontend";
+        await dispatchSlashCommand("/model", registryAnswering({ kind: "error", message: "No." }), ctx);
+        expect(pushed[0].title).toBe("/model · web-frontend");
     });
 
     it("shows nothing for a command that simply worked", async () => {
