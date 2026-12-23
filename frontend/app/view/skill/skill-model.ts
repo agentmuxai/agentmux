@@ -16,6 +16,7 @@ import { WpsEvent } from "@/app/store/mps-events";
 import type { Skill } from "@/types/rpc/Skill";
 import type { SkillCatalogItem } from "@/types/rpc/SkillCatalogItem";
 import { CatalogModel } from "@/app/view/catalog/catalog-model";
+import { t } from "@/app/i18n/i18n";
 
 // Named so the mux-events gate sees the typed subscription plumbing.
 const skillsChanged = WpsEvent.SkillsChanged;
@@ -27,6 +28,17 @@ export interface SkillDraft {
     skill_type: string;
     description: string;
     content: string;
+}
+
+/** What is wrong with a slash command's trigger, for the line under its field, or `null`. The same rule as srv's
+ *  (`skill_command::to_save`), which refuses it too: the trigger names the command and its file. */
+export function triggerProblem(draft: Pick<SkillDraft, "trigger" | "skill_type">): string | null {
+    if (draft.skill_type === "agent-skill") return null;
+    const name = draft.trigger.trim().replace(/^\//, "").trim();
+    if (!name && !draft.trigger.trim()) return null;
+    // eslint-disable-next-line no-control-regex
+    const fits = /^[^\s./\\:*?"<>|\x00-\x1f][^\s/\\:*?"<>|\x00-\x1f]{0,59}$/u.test(name) && !name.endsWith(".");
+    return fits ? null : t("skill.manager.triggerProblem");
 }
 
 function emptySkillDraft(): SkillDraft {
@@ -72,6 +84,7 @@ export class SkillCatalogModel extends CatalogModel<SkillCatalogItem, SkillDraft
             },
             emptyDraft: emptySkillDraft,
             draftFrom: draftFromSkill,
+            validateDraft: triggerProblem,
             isBoundTo: async (skill, agentId) => {
                 const list = await RpcApi.SkillCatalogListForAgentCommand(TabRpcClient, { agent_id: agentId });
                 return list.some((s) => s.id === skill.id && s.bound_to_agent);

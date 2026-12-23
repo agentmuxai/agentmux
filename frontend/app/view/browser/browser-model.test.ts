@@ -626,6 +626,24 @@ describe("BrowserViewModel attention banner", () => {
         expect(ctxSetMeta).not.toHaveBeenCalled();
     });
 
+    it("sends nothing when the request the person answered is no longer the one shown", async () => {
+        const { invokeCommand } = await import("@/app/platform/ipc");
+        const { createSignal } = await import("solid-js");
+        const notice = { id: "n-2", kind: "notice" as const, url: "https://x.example/", why: "Stopped." };
+        const [shown, setShown] = createSignal<Record<string, unknown>>({ "browser:attention": request });
+        const vm = new BrowserViewModel({ ...fakeCtx(), meta: () => shown() });
+        expect(vm.attentionAtom()?.id).toBe("req-1");
+        // A notice takes the banner's place between the click and the send.
+        setShown({ "browser:attention": notice });
+        vi.clearAllMocks();
+        await vm.resolveAttention("approve", undefined, "req-1");
+        await vm.resolveAttention("back", undefined, "req-1");
+        expect(invokeCommand).not.toHaveBeenCalled();
+        // The request that is shown is still answered when it is the one asked about.
+        await vm.resolveAttention("cancel", undefined, "n-2");
+        expect(invokeCommand).toHaveBeenCalledWith("browser_attention_resolve", { block_id: "test-block-id", id: "n-2", decision: "cancel" });
+    });
+
     it("does nothing without a pending request", async () => {
         const { invokeCommand } = await import("@/app/platform/ipc");
         const vm = makeVM();
@@ -821,5 +839,31 @@ describe("BrowserViewModel Save link as / Save image as (SPEC_BROWSER_PANE_DOWNL
         const items = makeVM().getBodyContextMenuItems({ x: 1, y: 2, linkUrl: "https://example.com/", imageUrl: "https://example.com/p.png" });
         expect(itemNamed(items, "Save link as…").icon).toBe("download");
         expect(itemNamed(items, "Save image as…").icon).toBe("download");
+    });
+});
+
+// A load's time is kept per site so the next wake can say how long it will take; an Incognito tab leaves no trace of
+// the sites it visited, so its loads are not kept.
+describe("BrowserViewModel load times", () => {
+    const KEY = "agentmux:browser-load-history";
+    beforeEach(() => {
+        vi.clearAllMocks();
+        localStorage.removeItem(KEY);
+    });
+
+    it("keeps a Personal tab's load time for its site", async () => {
+        const vm = new BrowserViewModel({ ...fakeCtx(), meta: () => ({ url: "https://kept.example/a" }) });
+        await vm.recordLoadMs(800);
+        expect(localStorage.getItem(KEY)).toContain("https://kept.example");
+    });
+
+    it("keeps nothing of the sites an Incognito tab loads, after a load or a wake", async () => {
+        const vm = new BrowserViewModel({
+            ...fakeCtx(),
+            meta: () => ({ url: "https://secret.example/a", "browser:identity": "incognito:0123456789abcdef" }),
+        });
+        await vm.recordLoadMs(800);
+        await vm.endSleep(900);
+        expect(localStorage.getItem(KEY) ?? "").not.toContain("secret.example");
     });
 });

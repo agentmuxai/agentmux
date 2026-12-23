@@ -55,8 +55,7 @@ async fn locate(arguments: &Value, cx: &ToolCtx<'_>) -> Result<(Located, f64, f6
     let (x, y) = (coordinate(arguments, "x")?, coordinate(arguments, "y")?);
     let image_width = arguments.get("image_width").and_then(Value::as_f64);
     let req_url = format!("{}/api/v1/ui/browser/locate", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&req_url)
+    let resp = outlasting(client.post(&req_url), SRV_BROWSER_READ_LIMIT)
         .header(AUTH_KEY_HEADER, auth_key)
         .json(&UiBrowserLocateRequest { auth, pane: pane_arg(arguments), x, y, image_width })
         .send()

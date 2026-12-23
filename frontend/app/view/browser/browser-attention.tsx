@@ -88,7 +88,7 @@ function useAnswer(model: BrowserViewModel, a: Accessor<BrowserAttention>, root:
             const line = (end: string) =>
                 console.warn(`[perf] browser-answer ${decision} click-to-hidden ${shown.toFixed(1)}ms, work ${(performance.now() - worked).toFixed(1)}ms${end}`);
             model
-                .resolveAttention(decision, handoff)
+                .resolveAttention(decision, handoff, asked)
                 .then(() => {
                     model.setAnswering(false);
                     line("");

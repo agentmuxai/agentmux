@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { sha256Hex } from "@/util/sha256";
 import { formatGlobalBundleBlock, groupProvidersByStartupFilename } from "./global-bundle-model";
 import type { Bundle } from "@/app/store/rpc-api";
 
@@ -70,11 +71,13 @@ describe("formatGlobalBundleBlock", () => {
 // unawaited GetClaudeGlobalConfigCommand fetch, same pattern as
 // frontend/app/view/bundle/bundle-model.test.ts.
 const listMemoriesMock = vi.fn().mockResolvedValue([]);
+const upsertBundleMock = vi.fn().mockResolvedValue({});
 const getClaudeGlobalConfigMock = vi.fn().mockResolvedValue({ path: "/home/user/.agentmux/shared/providers/claude/CLAUDE.md", content: null, exists: false });
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         ListBundlesCommand: (...args: unknown[]) => listMemoriesMock(...args),
         GetClaudeGlobalConfigCommand: (...args: unknown[]) => getClaudeGlobalConfigMock(...args),
+        UpsertBundleCommand: (...args: unknown[]) => upsertBundleMock(...args),
     },
 }));
 
@@ -245,5 +248,25 @@ describe("groupProvidersByStartupFilename", () => {
         for (const group of groupProvidersByStartupFilename()) {
             expect(group.providerNames.length).toBeGreaterThan(0);
         }
+    });
+});
+
+describe("Remove from Global Memory", () => {
+    test("changes only the flag: the entry is sent as it is now, with its base", async () => {
+        const { GlobalBundleViewModel } = await import("./global-bundle-model");
+        listMemoriesMock.mockResolvedValue([ordinary("g-a", "Alpha")]);
+        const model = new GlobalBundleViewModel();
+        await model.refresh();
+        const newer = { ...ordinary("g-a", "Alpha"), instructions: "written since" };
+        listMemoriesMock.mockResolvedValue([newer]);
+        upsertBundleMock.mockClear();
+
+        await model.remove("g-a");
+
+        expect(upsertBundleMock.mock.calls[0][1]).toMatchObject({
+            instructions: "written since",
+            is_global: false,
+            base_sha256: await sha256Hex("Alpha\0written since"),
+        });
     });
 });
