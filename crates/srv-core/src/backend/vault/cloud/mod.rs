@@ -7,6 +7,7 @@
 
 pub mod canon;
 pub mod chain;
+pub mod ids;
 pub mod part;
 pub mod request;
 pub mod wire;
