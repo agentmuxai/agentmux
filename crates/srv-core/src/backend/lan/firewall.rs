@@ -652,8 +652,10 @@ pub fn payload(
     per_adapter: &[(Adapter, AdapterState)],
     local_rules_ignored: bool,
 ) -> LanFirewall {
+    // No adapter to judge (offline) is nothing to warn about, unlike an `unknown` about a real one.
+    let nothing_to_judge = per_adapter.is_empty() && status == FirewallStatus::Unknown;
     LanFirewall {
-        status: status.wire().to_string(),
+        status: if nothing_to_judge { "off" } else { status.wire() }.to_string(),
         local_rules_ignored,
         adapters: per_adapter
             .iter()
@@ -824,7 +826,8 @@ pub fn spawn_watcher(
                     tracing::warn!("the firewall no longer proves coverage; keeping the addresses peers reached before until the setup is done (the notice is shown)");
                 }
             }
-            let wire = report.status.wire().to_string();
+            let verdict = payload(report.status, &report.per_adapter, snapshot.local_rules_ignored);
+            let wire = verdict.status.clone();
             let changed = last.as_deref() != Some(wire.as_str());
             if changed && report.status != FirewallStatus::Ok {
                 tracing::warn!(
@@ -834,7 +837,6 @@ pub fn spawn_watcher(
                 );
             }
             if should_publish(report.status, changed) {
-                let verdict = payload(report.status, &report.per_adapter, snapshot.local_rules_ignored);
                 event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesFirewall>(&verdict, String::new()));
             }
             last = Some(wire);
@@ -1176,6 +1178,13 @@ mod tests {
             assert!(!should_publish(quiet, false));
             assert!(should_publish(quiet, true), "{quiet:?}: a change must clear an earlier warning");
         }
+    }
+
+    #[test]
+    fn a_computer_with_no_adapter_to_judge_sends_no_warning() {
+        assert_eq!(payload(FirewallStatus::Unknown, &[], false).status, "off");
+        let a = adapter("Ethernet", Some(Category::Private));
+        assert_eq!(payload(FirewallStatus::Unknown, &[(a, AdapterState::Unknown)], false).status, "unknown");
     }
 
     #[test]

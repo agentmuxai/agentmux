@@ -63,7 +63,7 @@ interface LanIndicatorInput {
     error?: string | null;
 }
 
-/** The firewall verdicts that are problems (everything but ok/unknown/off/none). */
+/** The firewall verdicts that are problems: all but `ok`, `off` (LAN off, or no network to judge) and no verdict. */
 type FirewallProblem = "blocked" | "needs-setup" | "public-network" | "managed" | "unknown";
 
 /** Where a firewall sentence is read. The popover has the Set up button as a row
