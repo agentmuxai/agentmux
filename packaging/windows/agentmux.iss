@@ -121,6 +121,8 @@ var
   LauncherAside: String;
   { This very version is already installed whole (installed-whole.iss): its program files are left as they are. }
   AlreadyWhole: Boolean;
+  { runtime\<this version>\ was there before this setup: it is a repair or an install over one. }
+  HadVersionFolder: Boolean;
 
 #include "installed-whole.iss"
 #include "running-instances.iss"
@@ -259,11 +261,12 @@ begin
     // refuses. Then move the running launcher aside (it cannot be overwritten, only renamed) and, if the rename was refused, name
     // what holds it (running-instances.iss). None of that when this very version is already here whole: nothing is replaced, so
     // a running AgentMux is in nobody's way (installed-whole.iss).
+    HadVersionFolder := DirExists(RuntimeDir + '\{#AppVersion}');
     AlreadyWhole := InstalledWhole;
     if not AlreadyWhole then
     begin
       // An ordinary upgrade has no folder of this version yet: nothing to look for.
-      if DirExists(RuntimeDir + '\{#AppVersion}') then
+      if HadVersionFolder then
         StopIfAgentMuxRuns(False);
       MoveLauncherAside;
       StopIfAgentMuxRuns(True);
@@ -275,9 +278,10 @@ begin
     PruneOldVersions(RuntimeDir, '{#AppVersion}');
     RemoveOldLaunchers;
     // The mark of a complete install: the server reads its time to end the notice of an update that was refused before this
-    // (crates/srv-core/src/backend/update/desktop_notice.rs). A setup that stops halfway never gets here, and one finished with a
-    // file skipped fails the check, so neither writes it.
-    if AlreadyWhole or ListedFilesMatch then
+    // (crates/srv-core/src/backend/update/desktop_notice.rs). A setup that stops halfway never gets here. Where the version's
+    // folder was already there (a repair), the files are checked first, so one finished with a file skipped writes nothing; a
+    // new folder is not read again: that is seconds of downtime on every upgrade.
+    if AlreadyWhole or (not HadVersionFolder) or ListedFilesMatch then
     begin
       if not SaveStringToFile(RuntimeDir + '\{#AppVersion}\setup-done.txt', '{#AppVersion}', False) then
         Log('could not write setup-done.txt');

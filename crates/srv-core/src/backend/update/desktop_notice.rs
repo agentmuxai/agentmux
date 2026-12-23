@@ -78,16 +78,17 @@ pub(crate) fn found(record: &Record, running: &str) -> Found {
         return Found::Drop;
     }
     // The version asked for runs, yet setup refused: a setup that finds it installed whole succeeds (installed-whole.iss), so a
-    // file of it is missing or differs. `recover` takes this away once setup has finished there since.
+    // file of it is missing or differs. `recover` takes this away once setup has finished there since. One rare case says so
+    // wrongly: a setup that could not read its own file list goes the ordinary way, and can be refused with every file whole.
+    // The person may have updated from inside the app and have no installer at hand, so the line names it and where it is.
     if runs_what_was_asked_for(record, running) && refused_while_running(&record.reason) {
         return Found::Say(UpgradeNotice {
             kind: "not_updated".into(),
             to: record.to.clone(),
             from: record.from.clone(),
             line: format!(
-                "AgentMux v{} is running, but a file of it is missing or differs and setup could not repair it. {} To repair it, close every AgentMux, then run setup again.",
-                record.to,
-                sentence(&record.reason)
+                "A file of AgentMux v{0} is missing or differs. Download AgentMux-{0}-x64-setup.exe from agentmux.ai/downloads, close every AgentMux, then run it.",
+                record.to
             ),
             retry_after_unix: record.finished_unix.saturating_add(TRY_AGAIN_AFTER_SECS),
         });
@@ -263,8 +264,11 @@ mod tests {
             assert_eq!(n.kind, "not_updated");
             assert_eq!(
                 n.line,
-                "AgentMux v0.60.89 is running, but a file of it is missing or differs and setup could not repair it. AgentMux is running from the same install (the stable channel). To repair it, close every AgentMux, then run setup again."
+                "A file of AgentMux v0.60.89 is missing or differs. Download AgentMux-0.60.89-x64-setup.exe from agentmux.ai/downloads, close every AgentMux, then run it."
             );
+            // The file it names is the release's own.
+            let asset = InstallKind::WindowsSetup.asset_name_on("0.60.89", "windows", "x86_64").unwrap();
+            assert!(n.line.contains(&asset), "{}", n.line);
             // A newer version runs: the record is over.
             assert_eq!(found(&r, "0.60.90"), Found::Drop);
         }
@@ -307,6 +311,12 @@ mod tests {
         assert!(recover(dir.path(), "0.60.89", Some(999)).is_some());
         assert!(desktop_upgrade::read(dir.path()).is_some());
         assert_eq!(recover(dir.path(), "0.60.89", Some(1_001)), None);
+        assert_eq!(desktop_upgrade::read(dir.path()), None);
+        // Refused because the launcher was held, and another channel installed the version later: its mark is newer than the
+        // try, so this channel, starting on it, is not told that a file differs.
+        write(&Record { reason: "AgentMux is running from the same install (another window or channel)".into(), ..record(Starting::Old) });
+        assert!(recover(dir.path(), "0.60.88", None).is_some(), "still on the old version, the refusal is said");
+        assert_eq!(recover(dir.path(), "0.60.89", Some(2_000)), None);
         assert_eq!(desktop_upgrade::read(dir.path()), None);
         // Still on the old version, a finished setup of that old version says nothing about the one asked for.
         write(&refused);

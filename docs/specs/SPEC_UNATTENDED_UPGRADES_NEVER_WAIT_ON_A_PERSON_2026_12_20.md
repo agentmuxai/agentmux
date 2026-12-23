@@ -75,8 +75,9 @@ An upgrade that worked never leaves a record, and a record left by an older fail
 
 One failure is still said when `to` is what runs: setup refused because AgentMux runs from the folder (another channel installed
 the version, and a file of it has since gone missing or changed), and the shared launcher then starts that version. The line says
-a file differs and how to repair it (close every AgentMux, run setup again), with the installer's download link and **Dismiss**.
-It ends when setup next finishes in that version's folder (it writes `setup-done.txt` there) or a newer version runs.
+a file differs, names that version's installer and the downloads page, and says to close every AgentMux before running it, with
+the download link and **Dismiss**. It ends when setup next finishes in that version's folder (it writes `setup-done.txt` there;
+for a folder that was already there, only when the files match setup's list) or a newer version runs.
 
 ## 5. Which version carries which behaviour
 

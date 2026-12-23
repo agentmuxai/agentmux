@@ -192,6 +192,8 @@ try {
   $r = Run-Setup $setupB $dir 'running'
   Check ($r.Code -eq 0) "setup of B exits 0 (got $($r.Code))"
   Check ($r.Log -notmatch 'AGENTMUX_RUNNING:') 'the log has no AGENTMUX_RUNNING line'
+  Check ($r.Log -notmatch 'files match') 'an ordinary upgrade does not read every file again'
+  Check (Test-Path (Join-Path $dir "runtime\$vB\setup-done.txt")) 'and still leaves its completion mark'
   $hostAfter = Snapshot (Join-Path $dir "runtime\$vA")
   Check ($before -eq $hostAfter) "A's folder is byte-for-byte unchanged"
   Check ((Text (Join-Path $dir "runtime\$vB\libcef.dll")) -eq "cef $vB") "B's folder has B's files"
@@ -297,6 +299,7 @@ try {
   Check ($r.Code -eq 0) "once it is closed setup exits 0 (got $($r.Code))"
   Check ((Text (Join-Path $dir5 "runtime\$vB\libcef.dll")) -eq "cef $vB") 'the damaged file is repaired'
   Check ((Get-Item -LiteralPath $done).LastWriteTimeUtc -gt $doneAt) 'the repair writes the completion mark again'
+  Check ($r.Log -match 'files match') 'a repair is checked before it is marked'
 
   Write-Host "`n6. an install folder with a typographic apostrophe still names a launcher that cannot be renamed aside"
   $typo = [string][char]0x2019
