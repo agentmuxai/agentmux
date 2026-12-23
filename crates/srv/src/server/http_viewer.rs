@@ -465,7 +465,8 @@ async fn handle_viewer_panes(State(state): State<AppState>) -> Response {
 
 /// `GET /agentmux/viewer/agents/:name/feed`: the agent's transcript as
 /// Server-Sent Events (see [`feed_stream`]). 404 for an agent that isn't
-/// this channel's or is hidden; 503 past the feed caps.
+/// this channel's or is hidden; 503 past the feed caps and for an agent with
+/// no process just now.
 async fn handle_viewer_feed(
     State(state): State<AppState>,
     Extension(caller): Extension<ViewerCaller>,
@@ -474,7 +475,7 @@ async fn handle_viewer_feed(
     headers: axum::http::HeaderMap,
 ) -> Response {
     let Some(agent) = state.reactive_handler.get_agent(&name) else {
-        return not_found();
+        return not_running_or_not_found(&state, &name);
     };
     if agent_hidden(&state, &agent.block_id) {
         return not_found();
@@ -535,6 +536,19 @@ pub(crate) fn audited_feed(state: &AppState, device_id: &str, what: &str, lease:
         }
         _ => lease,
     }
+}
+
+/// No process answers for `name` now. An agent that is still defined here and not hidden is answered as one to try again
+/// (503), so a pane watching it waits and resumes; a hidden or unknown one is a 404, the same for both.
+fn not_running_or_not_found(state: &AppState, name: &str) -> Response {
+    let shown = state.mstore.agent_def_list().unwrap_or_default().into_iter().any(|def| {
+        (def.slug.eq_ignore_ascii_case(name) || def.name.eq_ignore_ascii_case(name))
+            && !state.mstore.agent_hide_from_devices_get(&def.id).unwrap_or(true)
+    });
+    if !shown {
+        return not_found();
+    }
+    (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "that agent isn't running there right now", "reason": "not_running" }))).into_response()
 }
 
 pub(super) fn not_found() -> Response {

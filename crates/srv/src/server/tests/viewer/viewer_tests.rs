@@ -372,6 +372,21 @@ async fn a_hidden_or_unknown_agent_has_no_feed() {
     assert_eq!(state.viewer.open_feeds(), 0, "a refused feed holds no place");
 }
 
+/// A pane watching an agent whose process ended has to keep trying; a 404 ended it for good.
+#[tokio::test]
+async fn an_agent_with_no_process_is_answered_as_one_to_try_again() {
+    let state = test_state();
+    let (_, token) = pair_device(&state, "Pixel");
+    let id = format!("viewer-stopped-{}", uuid::Uuid::new_v4().simple());
+    let mut def = crate::backend::storage::agents::test_agent_def(&id, &id, "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let app = viewer_router(&state);
+    let uri = format!("/agentmux/viewer/agents/{id}/feed");
+    assert_eq!(send(&app, Method::GET, &uri, bearer(&token)).await, StatusCode::SERVICE_UNAVAILABLE);
+    state.mstore.agent_hide_from_devices_set(&id, true).unwrap();
+    assert_eq!(send(&app, Method::GET, &uri, bearer(&token)).await, StatusCode::NOT_FOUND, "hidden reads as unknown");
+}
+
 // ---- Panes ----
 
 #[tokio::test]
