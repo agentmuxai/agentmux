@@ -411,8 +411,8 @@ fn launch_dirs_need_a_cwd_and_ignore_an_empty_config_dir() {
         cwd: cwd.into(),
         config_dir: config_dir.into(),
     };
-    assert!(LaunchDirs::from_request(&req("", "/cfg")).is_none(), "an older hook sends no cwd");
-    let l = LaunchDirs::from_request(&req("/ws", " ")).unwrap();
+    assert!(LaunchDirs::from_request(&req("", "/cfg"), "a".into()).is_none(), "an older hook sends no cwd");
+    let l = LaunchDirs::from_request(&req("/ws", " "), "a".into()).unwrap();
     assert_eq!((l.cwd, l.config_dir), ("/ws".into(), None));
 }
 

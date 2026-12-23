@@ -1090,10 +1090,11 @@ impl Controller for AcpController {
         // outside the working directory when that is the user's own project (#3680).
         // None when there is none.
         // A container agent's harness starts them in its container: it reads what its launch wrote, not the host agents' config.
+        let agent = crate::backend::mcp_config_file::agent_of(&block_meta);
         let mcp_json = if in_container {
-            crate::backend::mcp_config_file::read_for_container_turn(&session_cwd(&cwd))
+            crate::backend::mcp_config_file::read_for_container_turn(&session_cwd(&cwd), &agent)
         } else {
-            crate::backend::mcp_config_file::read_for_turn(&session_cwd(&cwd))
+            crate::backend::mcp_config_file::read_for_turn(&session_cwd(&cwd), &agent)
         };
         let provider = super::super::obj::meta_get_string(&block_meta, "agentProvider", "");
         if in_container {

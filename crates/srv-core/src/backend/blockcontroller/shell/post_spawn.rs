@@ -13,6 +13,7 @@ impl ShellController {
         &self,
         pid: Option<u32>,
         is_agent: bool,
+        runs_shell: bool,
         prog_name: &str,
         agent_id: Option<String>,
         spawn_ts_ms: i64,
@@ -31,6 +32,7 @@ impl ShellController {
                 }
                 inner.child_pid = Some(pid);
             }
+            inner.runs_shell = runs_shell;
             inner.spawn_ts_ms = Some(spawn_ts_ms);
             inner.shell_name = prog_name.to_string();
             inner.is_agent_pane = is_agent;

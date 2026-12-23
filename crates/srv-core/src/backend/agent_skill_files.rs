@@ -20,15 +20,6 @@ use crate::backend::agent_config::{
 use crate::backend::obj::{meta_get_string, MetaMapType};
 use crate::backend::storage::store::Store;
 
-/// The block's agent id: a launch from a definition stamps `agentId`, `agent.open` also `agent:id`.
-fn agent_uid_of(meta: &MetaMapType) -> String {
-    ["agentId", "agent:id"]
-        .iter()
-        .map(|key| meta_get_string(meta, key, ""))
-        .find(|id| !id.is_empty())
-        .unwrap_or_default()
-}
-
 /// The skill files of one materialization in a working directory. A file that was there and is not AgentMux's is the
 /// project's own skill or command of that name: it is never written, nor recorded as AgentMux's, which would delete it
 /// once the skill is no longer bound.
@@ -82,7 +73,7 @@ impl SkillFiles {
 /// working directory is gone, is left alone, and a failure is logged, never raised: an agent must start.
 /// Returns how many skill files it wrote.
 pub fn refresh_for_block(meta: &MetaMapType, mstore: &Store, identity_store: &Store) -> usize {
-    let uid = agent_uid_of(meta);
+    let uid = crate::backend::mcp_config_file::agent_of(meta);
     let raw_dir = meta_get_string(meta, "cmd:cwd", "");
     if uid.is_empty() || raw_dir.is_empty() {
         return 0;
@@ -119,7 +110,7 @@ pub fn refresh_for_block(meta: &MetaMapType, mstore: &Store, identity_store: &St
     // is written into it.
     if crate::backend::mcp_folder_rule::folder_of(meta).is_some() {
         let given = files.iter().map(|f| (f.filename.as_str(), f.content.as_str()));
-        if let Err(e) = crate::backend::host_agent_files::refresh_skills(&work_dir, given) {
+        if let Err(e) = crate::backend::host_agent_files::refresh_skills(&work_dir, &uid, given) {
             tracing::warn!(agent_id = %agent.id, error = %e, "skill files: could not refresh the skills kept outside the folder");
         }
         return 0;
