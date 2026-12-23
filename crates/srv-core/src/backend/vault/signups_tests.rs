@@ -152,3 +152,21 @@ fn a_sent_and_unconfirmed_sign_in_is_in_the_persons_list_only() {
     assert!(confirm(&s, &sent, "alex", "made-and-sent").unwrap());
     assert!(!signins::offered_to_person(&s, &space().profile, &origins).unwrap()[0].unconfirmed);
 }
+
+/// What AgentMux does by itself when a sign-up's form is sent or comes back is its own line, never the person's: the
+/// form may have been sent by an agent.
+#[test]
+fn marking_a_sign_up_sent_or_taking_it_back_is_recorded_as_agentmux() {
+    let s = store();
+    let (made, _) = create(&s, &space(), "", "made-1").unwrap();
+    let by = |actor: &str| s.vault_activity_all().unwrap().into_iter().filter(|l| l.entry_id == made && l.actor == actor).count();
+
+    let persons = by("you");
+    assert!(mark_sent(&s, &made, "alex", "made-1").unwrap());
+    assert_eq!((by("you"), by("AgentMux")), (persons, 1), "sent");
+
+    assert!(confirm(&s, &made, "alex", "made-1").unwrap());
+    let persons = by("you");
+    assert!(unconfirm(&s, &made, "made-1").unwrap());
+    assert_eq!((by("you"), by("AgentMux")), (persons, 3), "taken back: the change and why");
+}

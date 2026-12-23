@@ -9,6 +9,7 @@
 
 use std::collections::BTreeMap;
 
+use super::setting_key::AGENTMUX;
 use super::signins::{self, Space};
 use super::{insert_in, record, seal, EntryChange, NewEntry, Parts, PERSON};
 use crate::backend::storage::store::Store;
@@ -43,7 +44,7 @@ pub fn mark_sent(store: &Store, id: &str, username: &str, password: &str) -> Res
     if !username.is_empty() {
         fields.insert(signins::USERNAME.to_string(), username.to_string());
     }
-    super::update(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields, tags, parts: Parts::default(), clear: Vec::new() })?;
+    super::update_as(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields, tags, parts: Parts::default(), clear: Vec::new() }, AGENTMUX, "", None)?;
     Ok(true)
 }
 
@@ -140,8 +141,8 @@ pub fn unconfirm(store: &Store, id: &str, password: &str) -> Result<bool, String
     tags.push(SENT.to_string());
     let fields = signins::fields_of(&row);
     let site = fields.get(signins::SITE).cloned().unwrap_or_default();
-    super::update(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields, tags, parts: Parts::default(), clear: Vec::new() })?;
-    record(store, &row.id, &row.label, "agentmux", "sign-up not taken", &site, "done");
+    super::update_as(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields, tags, parts: Parts::default(), clear: Vec::new() }, AGENTMUX, "", None)?;
+    record(store, &row.id, &row.label, AGENTMUX, "sign-up not taken", &site, "done");
     Ok(true)
 }
 
