@@ -145,14 +145,28 @@ fn with_container_shells(mut items: Vec<Item>, tasks: &[BackgroundTask], in_cont
 /// count, or idle agents would never be stopped. A read that fails answers yes. Blocking: reads the tracker and the store.
 pub fn awaits_a_command(store: &Store, block_id: &str, now_ms: i64) -> bool {
     let Ok(tasks) = store.background_task_list_for_block(block_id) else { return true };
-    let members = crate::backend::process_tracker::registry::global().map(|r| r.list_block(block_id)).unwrap_or_default();
-    let in_container = store.background_container_running().unwrap_or_default();
+    let members: Option<Vec<i64>> = crate::backend::process_tracker::registry::global()
+        .map(|r| r.list_block(block_id).into_iter().map(|m| i64::from(m.pid)).collect());
+    let in_container: Vec<String> = store
+        .background_container_running()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|c| c.block_id == block_id)
+        .map(|c| c.id)
+        .collect();
+    a_command_keeps(&tasks, members.as_deref(), &in_container, now_ms)
+}
+
+/// [`awaits_a_command`] over what was read. `members`: the pids the tracker lists for the pane, `None` with no tracker to
+/// ask. `in_container`: the ids of the pane's rows whose shell runs in a container.
+fn a_command_keeps(tasks: &[BackgroundTask], members: Option<&[i64]>, in_container: &[String], now_ms: i64) -> bool {
     tasks.iter().filter(|t| t.status == BackgroundTaskStatus::Running).any(|t| {
         let age = now_ms.saturating_sub(t.started_at_ms);
-        match t.pid {
-            Some(pid) => age < KEEPS_ITS_AGENT_FOR_MS && members.iter().any(|m| i64::from(m.pid) == pid),
-            None if in_container.iter().any(|c| c.block_id == block_id && c.id == t.id) => age < KEEPS_ITS_AGENT_FOR_MS,
-            None => age < UNCHECKED_KEEPS_FOR_MS,
+        match (t.pid, members) {
+            (Some(pid), Some(members)) => age < KEEPS_ITS_AGENT_FOR_MS && members.contains(&pid),
+            (None, _) if in_container.contains(&t.id) => age < KEEPS_ITS_AGENT_FOR_MS,
+            // No pid, or no tracker to look it up in: the row can't be checked.
+            _ => age < UNCHECKED_KEEPS_FOR_MS,
         }
     })
 }

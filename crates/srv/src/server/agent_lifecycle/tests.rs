@@ -564,3 +564,29 @@ fn a_definitions_idle_timeout_is_never_its_own_minutes_or_the_hosts_window() {
     own.idle_override = definition_idle_override(30);
     assert!(own.idle_expired(now, Some(7_200_000)), "its 30 minutes, not the host's two hours");
 }
+
+/// The lead of a worker the sweep stops is told, in a note that waits for the lead's next turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_lead_of_a_worker_stopped_as_idle_is_told() {
+    use crate::registry::{AgentSeat, DefinitionStore};
+    let state = test_state();
+    let definitions = tempfile::tempdir().unwrap();
+    let registry = DefinitionStore::open(definitions.path().join("definitions")).unwrap();
+    state.mstore.set_def_registry(std::sync::Arc::new(registry));
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let (lead, worker) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+    let lead_block = seed_agent_block(&state, &tabs[0], &lead).await;
+    let block = parked_running(&state, &tabs[0], &worker).await;
+    let seat = AgentSeat { role: "worker".into(), lead: Some(lead.clone()), ..AgentSeat::default() };
+    state.mstore.agent_seat_set(&worker, Some(&seat)).unwrap();
+    set_limits(&state, 12);
+    let mut row = state.mstore.get::<obj::Block>(&block).unwrap().unwrap();
+    row.meta.insert(META_IDLE_STOP_MINUTES.to_string(), serde_json::json!(0.000001));
+    state.mstore.update(&mut row).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+
+    assert_eq!(sweep_once(&state).await, 1);
+    let key = format!("idle-stop:{worker}");
+    assert!(crate::backend::reactive::held_notes::holds(&lead_block, &key), "held for the lead's next turn");
+    blockcontroller::delete_controller(&block);
+}

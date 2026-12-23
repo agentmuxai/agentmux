@@ -133,3 +133,17 @@ fn a_container_shell_counts_for_as_long_as_the_container_check_says_it_runs() {
     let young = task(None, NOW as i64 - 1000, BackgroundTaskStatus::Running);
     assert_eq!(with_container_shells(set_of(NOW, &[young.clone()], &[]), &[young], &["t".to_string()]).len(), 1);
 }
+
+/// A row with a pid keeps its agent while the tracker lists that process; with no tracker to ask it can't be checked,
+/// and counts for as long as a row with no pid does.
+#[test]
+fn a_declared_shell_with_a_pid_keeps_its_agent_while_tracked_or_unchecked() {
+    let now = 10 * KEEPS_ITS_AGENT_FOR_MS;
+    let row = |age: i64| [task(Some(42), now - age, BackgroundTaskStatus::Running)];
+    let young = row(60_000);
+    assert!(a_command_keeps(&young, Some(&[7, 42]), &[], now));
+    assert!(!a_command_keeps(&young, Some(&[7]), &[], now), "the process is gone");
+    assert!(a_command_keeps(&young, None, &[], now), "no tracker: not taken for ended");
+    assert!(!a_command_keeps(&row(UNCHECKED_KEEPS_FOR_MS), None, &[], now));
+    assert!(!a_command_keeps(&row(KEEPS_ITS_AGENT_FOR_MS), Some(&[42]), &[], now), "a server does not keep it for good");
+}
