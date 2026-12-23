@@ -349,6 +349,28 @@ describe("the machines in a shared Vault", () => {
     });
 });
 
+describe("stopping a Vault that is also in AgentMux Cloud", () => {
+    const cloud = (v: VaultInfo): VaultInfo => ({ ...v, sharing: { ...v.sharing!, cloud: true } });
+
+    it("says for a Vault made here that nothing is deleted and that it stays in the cloud", async () => {
+        setVaults([cloud(shared)]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        fireEvent.click(screen.getByRole("switch", { name: "Share with my other machines on this network" }));
+        expect(screen.getByText("Stop syncing Work over your network?")).toBeTruthy();
+        expect(screen.getByText(/stay on this computer and in AgentMux Cloud.*Nothing is deleted/)).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Stop syncing" }));
+        await waitFor(() => expect(stopSync).toHaveBeenCalledWith("vault-w"));
+    });
+
+    it("does not say for a Vault that arrived that its copy is deleted", () => {
+        setVaults([cloud(arrived)]);
+        render(() => <VaultSharingSection vaultId="vault-r" />);
+        fireEvent.click(screen.getByRole("button", { name: "Stop syncing over your network" }));
+        expect(screen.getByText("Stop syncing Work (from maple-laptop) over your network?")).toBeTruthy();
+        expect(screen.queryByText(/deletes its copy/)).toBeNull();
+    });
+});
+
 describe("how this computer stands with the others", () => {
     const withSharing = (extra: Partial<NonNullable<VaultInfo["sharing"]>>): VaultInfo => ({
         ...shared,
