@@ -55,9 +55,16 @@ fn lost(a: &IdentityAccount, refused: &HashSet<&str>) -> bool {
     }
 }
 
-/// Of `blocks`, the ones whose turn died on a refused sign-in: read before the move clears it.
-pub(super) fn interrupted(blocks: &[Block]) -> Vec<String> {
-    blocks.iter().filter(|b| failure_of_block(b).is_some_and(|f| f.code == FailureClass::Auth)).map(|b| b.oid.clone()).collect()
+/// Of `blocks`, the ones whose turn died on what the move is for, a refused sign-in (`expired`) or the plan's usage limit:
+/// read before the move clears it.
+pub(super) fn interrupted(blocks: &[Block], expired: bool) -> Vec<String> {
+    let cut_off = |b: &&Block| {
+        failure_of_block(b).is_some_and(|f| match expired {
+            true => f.code == FailureClass::Auth,
+            false => f.code == FailureClass::UsageLimit && f.title != crate::agents::failure::ROUTE_CREDITS_TITLE,
+        })
+    };
+    blocks.iter().filter(cut_off).map(|b| b.oid.clone()).collect()
 }
 
 /// Where the agents of `from` go: a signed-in login of the same account (stable id) that nothing
@@ -83,23 +90,24 @@ pub(super) fn choose<'a>(
 }
 
 /// What the agent whose turn was cut off is told, as the turn it starts.
-pub(super) fn resume_note(to_label: &str) -> String {
+pub(super) fn resume_note(to_label: &str, expired: bool) -> String {
     let to = crate::backend::reactive::sanitize::quote_in_system_note(to_label);
-    format!("[AgentMux] Your login expired, so AgentMux moved you to {to}. Your last step may not have finished: check git status and your PR first, then carry on.")
+    let why = if expired { "Your login expired" } else { "Your account hit its usage limit" };
+    format!("[AgentMux] {why}, so AgentMux moved you to {to}. Your last step may not have finished: check git status and your PR first, then carry on.")
 }
 
 /// Start the turn of each of `block_ids` (panes just restarted on `to_label`) with [`resume_note`],
 /// once its agent has registered.
-pub(super) fn resume(block_ids: &[String], to_label: &str) {
+pub(super) fn resume(block_ids: &[String], to_label: &str, expired: bool) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
     for block_id in block_ids {
-        let (block_id, text) = (block_id.clone(), resume_note(to_label));
+        let (block_id, text) = (block_id.clone(), resume_note(to_label, expired));
         runtime.spawn(async move {
             if crate::backend::limit_wake::tell_when_registered(&block_id, &text).await {
-                tracing::info!(block_id = %block_id, "login expiry: told the agent to carry on");
+                tracing::info!(block_id = %block_id, "failover: told the agent to carry on");
             } else {
                 // Held for the agent's next turn: the move still gets said, though nothing started a turn.
-                tracing::info!(block_id = %block_id, "login expiry: the agent didn't start, so the note is held for its next turn");
+                tracing::info!(block_id = %block_id, "failover: the agent didn't start, so the note is held for its next turn");
                 crate::backend::blockcontroller::system_note_into_turn_or_hold(&block_id, "failover:resume", &text);
             }
         });

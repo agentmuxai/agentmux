@@ -38,7 +38,7 @@ async fn limited_agent(state: &AppState, others: Vec<IdentityAccount>) -> String
 }
 
 /// A usage limit moves the agent to a signed-in account with quota, clears the limit it had, and
-/// leaves one note for the agent's next turn; a signed-out account and a marked one are never chosen.
+/// starts the turn of the pane the limit cut off; a signed-out account and a marked one are never chosen.
 #[tokio::test]
 async fn an_agent_out_of_quota_moves_to_an_account_that_can_run_and_is_told() {
     let state = test_state();
@@ -52,9 +52,9 @@ async fn an_agent_out_of_quota_moves_to_an_account_that_can_run_and_is_told() {
 
     assert_eq!(linked_account(&state, "ag"), ["b"]);
     assert_eq!(stored_failure(&state, &block), None, "the limit of the old account is cleared with the move");
-    let notes = held_for(&block);
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    assert!(notes[0].starts_with("[AgentMux] ") && notes[0].contains("b@x.com") && notes[0].contains("usage limit"), "{notes:?}");
+    assert!(held_for(&block).is_empty(), "its note is the turn it starts, not a held line");
+    let note = login_expiry::resume_note("b@x.com", false);
+    assert!(note.contains("usage limit") && note.contains("b@x.com") && note.contains("check git status and your PR first"), "{note}");
     cleanup(&[&block]);
 }
 
@@ -134,7 +134,8 @@ async fn a_busy_agent_is_moved_when_its_turn_ends() {
     register_stub(&working, BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING, false);
     switch::apply_pending(&state);
     assert_eq!(linked_account(&state, "ag"), ["b"]);
-    assert_eq!(held_for(&limited).len(), 1, "the note comes with the move that lands");
+    assert!(held_for(&limited).is_empty(), "the pane the limit cut off gets its note as a turn");
+    assert_eq!(held_for(&working).len(), 1, "the note comes with the move that lands");
     cleanup(&[&limited, &working]);
 }
 
