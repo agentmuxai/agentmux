@@ -119,7 +119,7 @@ let knownCommand: (id: string) => boolean = () => false;
 /** Why `entry` would be skipped as an entry of the `keybindings` setting, or null when it would be applied: the
  *  same check as `setUserKeybindings`, for a list that is not saved yet (an import). */
 export function entryIssue(entry: unknown): string | null {
-    return entryProblem(entry as UserKeybinding, knownCommand);
+    return entryProblem(inCurrentCommandName(entry as UserKeybinding), knownCommand);
 }
 
 /** Commands by the names they are being renamed to, so a person's entry using one binds today's command
