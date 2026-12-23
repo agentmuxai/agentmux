@@ -450,6 +450,12 @@
           "description": "Which AgentMux Cloud gateway this install talks to: production (AgentMux's own, the default), staging, or the https address of a gateway someone runs (a bare host name, no port or path), which has to serve /.well-known/agentmux-cloud.json. A sign-in belongs to one gateway: switching signs this install out of the old one and in to the new one's, never sends one gateway's tokens to another, and switching back finds the old sign-in. The environment variable AGENTMUX_MUXBUS_REST_URL (tests, a local relay) wins over this. Read when AgentMux starts: a change applies the next time it starts.",
           "x-section": "Cloud and sharing"
         },
+        "vault:cloud_staging": {
+          "type": "boolean",
+          "default": false,
+          "description": "Developer switch: let this install reach the Vault service of AgentMux Cloud staging. It works only with cloud:gateway set to staging. Off by default. Only you change it.",
+          "x-section": "Cloud and sharing"
+        },
         "swarm:sharesummaries": {
           "type": "boolean",
           "default": true,

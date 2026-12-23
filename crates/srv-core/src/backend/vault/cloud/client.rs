@@ -1,0 +1,166 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+//! The desktop's calls to the cloud Vault service. This build reaches AgentMux Cloud staging only, with the developer
+//! switch on, in an install whose gateway is staging. The address is compiled in: no setting, variable or document
+//! names it, and an answer that redirects elsewhere is not followed.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use reqwest::Method;
+use ring::rand::{SecureRandom, SystemRandom};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use zeroize::Zeroizing;
+
+use super::{canon, request};
+use crate::backend::storage::store::Store;
+use crate::muxbus::gateway::{self, Gateway};
+
+/// The developer switch in `settings.json`. Only the person changes it.
+pub const SETTING_KEY: &str = "vault:cloud_staging";
+
+/// The one address this build has for the service.
+pub const STAGING_BASE: &str = "https://cloud.staging.agentmux.ai/vault-sync";
+
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The most of an answer that is read.
+const MAX_ANSWER_BYTES: usize = 2 * 1024 * 1024;
+
+/// The sign-in a call is made with.
+pub struct SignIn {
+    pub id_token: Zeroizing<String>,
+    /// The account the token names.
+    pub sub: String,
+}
+
+/// Why a call brought nothing back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failed {
+    /// No answer that can be used: nothing changes here, and it is asked again later.
+    Away,
+    /// The service said no, with its status and its short code.
+    Refused { status: u16, code: String },
+}
+
+/// A Vault the account has in AgentMux Cloud, as the service lists it. Nothing here is signed: it is what to look at,
+/// not what to believe.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Collection {
+    pub id: String,
+    pub state: String,
+    pub generation: u64,
+    /// Whether this machine is one of its members.
+    pub admitted: bool,
+}
+
+pub struct Client {
+    http: reqwest::Client,
+    base: String,
+    seed: Zeroizing<[u8; 32]>,
+}
+
+/// Whether this install may reach the service. With the gateway set by the environment variable the stored sign-in is
+/// the install's ordinary one, which is not staging's, so it is not sent.
+fn allowed(switch: Option<&Value>, gateway: &Gateway, env_override: bool) -> bool {
+    switch == Some(&Value::Bool(true)) && *gateway == Gateway::Staging && !env_override
+}
+
+/// The short code of a refusal, kept to what a code is made of.
+fn code_of(body: &[u8]) -> String {
+    let code = serde_json::from_slice::<Value>(body).ok().and_then(|v| v.get("error")?.as_str().map(str::to_string));
+    code.unwrap_or_default().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect()
+}
+
+async fn read_capped(mut answer: reqwest::Response) -> Result<Vec<u8>, Failed> {
+    let mut body = Vec::new();
+    while let Some(chunk) = answer.chunk().await.map_err(|_| Failed::Away)? {
+        if body.len() + chunk.len() > MAX_ANSWER_BYTES {
+            return Err(Failed::Away);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+impl Client {
+    /// The client of this install, signing as the machine `seed` is the key of. `switch` is the value of
+    /// [`SETTING_KEY`]. `None` unless that switch is on and the gateway is staging.
+    pub fn staging(switch: Option<&Value>, seed: &[u8; 32]) -> Option<Client> {
+        if !allowed(switch, &gateway::active(), gateway::has_env_override()) {
+            return None;
+        }
+        Client::at(STAGING_BASE, seed)
+    }
+
+    /// Private: outside this module's tests the only address is [`STAGING_BASE`].
+    fn at(base: &str, seed: &[u8; 32]) -> Option<Client> {
+        let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(TIMEOUT).build().ok()?;
+        Some(Client { http, base: base.to_string(), seed: Zeroizing::new(*seed) })
+    }
+
+    /// The sign-in to call with, refreshed when it is due. `None` when this install is signed out.
+    pub async fn sign_in(&self, store: &Arc<Store>) -> Option<SignIn> {
+        let scheduler = crate::broker::get_global()?;
+        crate::muxbus::cloud_subscriber::load_valid_token(store, &scheduler).await?;
+        let store = store.clone();
+        let creds = tokio::task::spawn_blocking(move || store.muxbus_load()).await.ok()?.ok()??;
+        let sub = crate::muxbus::pkce::token_sub(&creds.id_token);
+        (creds.is_valid() && !sub.is_empty()).then(|| SignIn { id_token: Zeroizing::new(creds.id_token), sub })
+    }
+
+    /// Tells the service this machine's key. Safe to repeat.
+    pub async fn register(&self, sign_in: &SignIn) -> Result<(), Failed> {
+        let body = json!({ "public_key": canon::b64u(&canon::public_of(&self.seed)), "kind": "desktop" });
+        self.call(sign_in, Method::POST, "/machines", body.to_string().into_bytes()).await.map(|_| ())
+    }
+
+    /// The account's Vaults.
+    pub async fn collections(&self, sign_in: &SignIn) -> Result<Vec<Collection>, Failed> {
+        #[derive(Deserialize)]
+        struct Answer {
+            collections: Vec<Collection>,
+        }
+        let body = self.call(sign_in, Method::GET, "/collections", Vec::new()).await?;
+        serde_json::from_slice::<Answer>(&body).map(|a| a.collections).map_err(|_| Failed::Away)
+    }
+
+    /// One signed request. `route` is what follows the base, with its query if it has one; what is signed is the path,
+    /// the query and the body as they are sent.
+    async fn call(&self, sign_in: &SignIn, method: Method, route: &str, body: Vec<u8>) -> Result<Vec<u8>, Failed> {
+        let url = url::Url::parse(&format!("{}{route}", self.base)).map_err(|_| Failed::Away)?;
+        let ask = request::Ask {
+            sub: &sign_in.sub,
+            method: method.as_str(),
+            path: url.path(),
+            query: url.query().unwrap_or(""),
+            body: &body,
+        };
+        let mut nonce = [0u8; 16];
+        SystemRandom::new().fill(&mut nonce).map_err(|_| Failed::Away)?;
+        let signed = request::headers(&self.seed, &ask, agentmux_common::time::now_secs_u64(), &nonce).ok_or(Failed::Away)?;
+        let mut send = self.http.request(method, url.clone()).bearer_auth(sign_in.id_token.as_str());
+        for (name, value) in signed {
+            send = send.header(name, value);
+        }
+        if !body.is_empty() {
+            send = send.header(reqwest::header::CONTENT_TYPE, "application/json").body(body);
+        }
+        let answer = send.send().await.map_err(|_| Failed::Away)?;
+        let status = answer.status();
+        let body = read_capped(answer).await?;
+        if status.is_success() {
+            Ok(body)
+        } else if status.is_client_error() {
+            Err(Failed::Refused { status: status.as_u16(), code: code_of(&body) })
+        } else {
+            Err(Failed::Away)
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "client_tests.rs"]
+mod tests;

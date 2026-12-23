@@ -1491,6 +1491,10 @@
     // Read when AgentMux starts: a change applies the next time it starts.
     // "cloud:gateway": "production",
 
+    // Developer switch: let this install reach the Vault service of AgentMux Cloud staging. It
+    // works only with cloud:gateway set to staging. Only you change it.
+    // "vault:cloud_staging": false,
+
     // Share what my agents are working on: other AgentMux instances on this computer and on the
     // local network show each agent's summary line in their Fleet pane, from GET
     // /agentmux/reactive/agent-names (readable with the LAN key). Default true (absent means

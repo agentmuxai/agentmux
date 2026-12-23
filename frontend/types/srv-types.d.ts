@@ -1126,6 +1126,7 @@ declare global {
         "jekt:require_sealed"?: boolean;
         "cloud:publishpresence"?: boolean;
         "cloud:gateway"?: string;
+        "vault:cloud_staging"?: boolean;
         "swarm:sharesummaries"?: boolean;
         "voice:enabled"?: boolean;
         "voice:engine"?: string;

@@ -1,0 +1,135 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+//! The calls to the cloud Vault service, against a local stand-in. Every value is invented.
+
+use std::sync::{Arc, Mutex};
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use super::*;
+use crate::muxbus::discovery::STAGING_HOSTS;
+
+const SEED: [u8; 32] = [3u8; 32];
+
+fn sign_in() -> SignIn {
+    SignIn { id_token: Zeroizing::new("made-up-token".into()), sub: "11111111-2222-3333-4444-555555555555".into() }
+}
+
+/// What the stand-in was sent: each request as text.
+type Seen = Arc<Mutex<Vec<String>>>;
+
+/// Whether `bytes` hold the headers and all of the body they announce.
+fn whole(bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(bytes);
+    let Some((head, body)) = text.split_once("\r\n\r\n") else { return false };
+    let length = head.lines().find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse::<usize>().ok());
+    body.len() >= length.unwrap_or(0)
+}
+
+/// A stand-in that answers every request with `status`, `extra` headers and `body`.
+async fn stand_in(status: &'static str, extra: String, body: &'static str) -> (String, Seen) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen: Seen = Seen::default();
+    let record = seen.clone();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut got = Vec::new();
+            let mut buf = [0u8; 2048];
+            while !whole(&got) {
+                match stream.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got.extend_from_slice(&buf[..n]),
+                }
+            }
+            record.lock().unwrap().push(String::from_utf8_lossy(&got).into_owned());
+            let answer = format!("HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = stream.write_all(answer.as_bytes()).await;
+        }
+    });
+    (format!("http://{addr}/vault-sync"), seen)
+}
+
+fn client(base: &str) -> Client {
+    Client::at(base, &SEED).unwrap()
+}
+
+fn header<'a>(sent: &'a str, name: &str) -> &'a str {
+    sent.lines()
+        .find_map(|line| line.split_once(':').filter(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim()))
+        .unwrap_or("")
+}
+
+#[test]
+fn only_the_switch_on_a_staging_install_reaches_the_service() {
+    let on = Value::Bool(true);
+    assert!(allowed(Some(&on), &Gateway::Staging, false));
+    for switch in [None, Some(Value::Bool(false)), Some(json!("true")), Some(json!("https://other.example.test"))] {
+        assert!(!allowed(switch.as_ref(), &Gateway::Staging, false), "{switch:?}");
+    }
+    assert!(!allowed(Some(&on), &Gateway::Production, false));
+    assert!(!allowed(Some(&on), &Gateway::Custom("gateway.example.org".into()), false));
+    assert!(!allowed(Some(&on), &Gateway::Staging, true), "the environment variable's sign-in is not staging's");
+}
+
+#[test]
+fn the_address_is_one_of_staging_s() {
+    let url = url::Url::parse(STAGING_BASE).unwrap();
+    assert_eq!((url.scheme(), url.path(), url.port()), ("https", "/vault-sync", None));
+    assert!(STAGING_HOSTS.contains(&url.host_str().unwrap()));
+}
+
+#[tokio::test]
+async fn a_call_is_signed_over_what_is_sent() {
+    let (base, seen) = stand_in("201 Created", String::new(), "{}").await;
+    client(&base).register(&sign_in()).await.unwrap();
+    let sent = seen.lock().unwrap()[0].clone();
+    assert!(sent.starts_with("POST /vault-sync/machines HTTP/1.1\r\n"), "{sent}");
+    assert_eq!(header(&sent, "authorization"), "Bearer made-up-token");
+    let body = sent.split_once("\r\n\r\n").unwrap().1;
+    let asked: Value = serde_json::from_str(body).unwrap();
+    assert_eq!(asked, json!({ "public_key": canon::b64u(&canon::public_of(&SEED)), "kind": "desktop" }));
+    let nonce = canon::from_b64u::<16>(header(&sent, "x-av-nonce")).expect("a nonce of 16 bytes");
+    let ts: u64 = header(&sent, "x-av-ts").parse().unwrap();
+    let ask = request::Ask { sub: &sign_in().sub, method: "POST", path: "/vault-sync/machines", query: "", body: body.as_bytes() };
+    for (name, value) in request::headers(&SEED, &ask, ts, &nonce).unwrap() {
+        assert_eq!(header(&sent, name), value, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn the_account_s_vaults_are_listed() {
+    let listed = r#"{"collections":[{"id":"ab","kind":"vault","tier":"cloud","state":"active","created_at":1,"generation":4,"bytes":9,"admitted":false}]}"#;
+    let (base, seen) = stand_in("200 OK", String::new(), listed).await;
+    let got = client(&base).collections(&sign_in()).await.unwrap();
+    assert_eq!(got, vec![Collection { id: "ab".into(), state: "active".into(), generation: 4, admitted: false }]);
+    assert!(seen.lock().unwrap()[0].starts_with("GET /vault-sync/collections HTTP/1.1\r\n"));
+}
+
+#[tokio::test]
+async fn a_refusal_carries_the_service_s_code() {
+    let (base, _) = stand_in("403 Forbidden", String::new(), r#"{"error":"removed","message":"text that is not kept"}"#).await;
+    let refused = Failed::Refused { status: 403, code: "removed".into() };
+    assert_eq!(client(&base).register(&sign_in()).await, Err(refused));
+    assert_eq!(code_of(br#"{"error":"<b>no</b> such"}"#), "bnobsuch");
+    assert_eq!(code_of(br#"{"message":"Unauthorized"}"#), "");
+}
+
+#[tokio::test]
+async fn no_answer_and_an_answer_that_cannot_be_used_are_away() {
+    // Nothing listens on port 1.
+    assert_eq!(client("http://127.0.0.1:1/vault-sync").register(&sign_in()).await, Err(Failed::Away));
+    let (broken, _) = stand_in("500 Internal Server Error", String::new(), "{}").await;
+    assert_eq!(client(&broken).register(&sign_in()).await, Err(Failed::Away));
+    let (page, _) = stand_in("200 OK", String::new(), "<!doctype html>").await;
+    assert_eq!(client(&page).collections(&sign_in()).await, Err(Failed::Away));
+}
+
+#[tokio::test]
+async fn a_redirect_is_not_followed() {
+    let (elsewhere, reached) = stand_in("200 OK", String::new(), "{}").await;
+    let (base, _) = stand_in("307 Temporary Redirect", format!("Location: {elsewhere}/machines\r\n"), "").await;
+    assert_eq!(client(&base).register(&sign_in()).await, Err(Failed::Away));
+    assert!(reached.lock().unwrap().is_empty(), "nothing was sent to the other address");
+}

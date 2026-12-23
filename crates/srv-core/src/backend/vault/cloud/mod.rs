@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //! A Vault's copy in AgentMux Cloud, as this machine writes and reads it: the encoding that is signed and hashed, the
-//! signed documents, the sealed records and the framing of a sealed part. Nothing here talks to a network or keeps a
-//! key: the caller hands in the keys a record is sealed and opened with.
+//! signed documents, the sealed records, the framing of a sealed part and the calls to the service. Only [`client`] talks
+//! to a network, and nothing here keeps a key: the caller hands in the keys a record is sealed and opened with.
 
 pub mod canon;
 pub mod chain;
+pub mod client;
 pub mod ids;
 pub mod part;
 pub mod record;

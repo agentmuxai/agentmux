@@ -25,6 +25,7 @@ pub const PERSON_ONLY: &[&str] = &[
     "network:lan_discovery",
     "network:remote_ops",
     "network:vault_sync",
+    "vault:cloud_staging",
     "jekt:tokenless_sends",
     "jekt:require_sealed",
     "turn_gate",
