@@ -640,7 +640,7 @@ impl HistoryService {
     fn load(&self, candidate: &index::SearchCandidate) -> Result<Option<HistorySession>, HistoryError> {
         match &candidate.source {
             index::Source::Transcript => self.index.get_full(&candidate.meta.session_id),
-            index::Source::Record(session) if session.ranges.is_empty() => Err(HistoryError::Other(
+            index::Source::Record(session) if session.ranges.is_empty() && session.imported.is_none() => Err(HistoryError::Other(
                 "in the agent's segment log, but neither a provider transcript nor AgentMux's record holds it"
                     .into(),
             )),

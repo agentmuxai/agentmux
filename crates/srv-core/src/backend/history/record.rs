@@ -46,6 +46,9 @@ pub(crate) struct RecordSession {
     /// Receive times of its first and last lines (unix ms); 0 = unknown.
     pub first_ms: i64,
     pub last_ms: i64,
+    /// `(zone, file)` of what only the provider's own file held, imported when the session ended
+    /// (`transcript::provider_end`) and the file removed.
+    pub imported: Option<(String, String)>,
 }
 
 /// Consecutive lines of one session.
@@ -164,6 +167,7 @@ impl AgentRecords {
                         ranges: Vec::new(),
                         first_ms: 0,
                         last_ms: 0,
+                        imported: None,
                     }
                 });
                 session.ranges.push((zone.clone(), run.start, run.end));
@@ -189,12 +193,20 @@ impl AgentRecords {
                     ranges: Vec::new(),
                     first_ms: segment.start.started_at_ms,
                     last_ms: segment.ended_at_ms.unwrap_or(segment.start.started_at_ms),
+                    imported: None,
                 }
             });
         }
 
         let position: HashMap<&str, usize> = order.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
         let mut sessions: Vec<RecordSession> = by_id.into_values().collect();
+        let provider = format!("agent-uid:{uid}:provider");
+        for session in &mut sessions {
+            let file = format!("import/{0}/{0}.jsonl", session.session_id);
+            if matches!(store.stat(&provider, &file), Ok(Some(_))) {
+                session.imported = Some((provider.clone(), file));
+            }
+        }
         sessions.sort_by(|a, b| {
             b.last_ms
                 .cmp(&a.last_ms)
@@ -243,6 +255,22 @@ impl AgentRecords {
                 }
             }
             messages.extend(zone_messages);
+        }
+        // What the record lacks (a turn cut off by a crash or a full disk) is in the session's import: each goes in
+        // before the first later message.
+        if let Some((zone, file)) = &session.imported {
+            let bytes = store.read_file(zone, file).map_err(|e| HistoryError::Other(format!("agent record {zone}: {e}")))?;
+            for line in bytes.unwrap_or_default().split(|b| *b == b'\n').filter(|l| !l.iter().all(u8::is_ascii_whitespace)) {
+                let Ok(entry) = serde_json::from_slice::<serde_json::Value>(&crate::backend::transcript::withhold::lines(line)) else {
+                    skipped += 1;
+                    continue;
+                };
+                let at = entry.get("timestamp").and_then(|v| v.as_str()).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map_or(0, |t| t.timestamp_millis());
+                if let Some(message) = super::claude_adapter::message_from_entry(&entry, at) {
+                    let before = messages.iter().position(|m| at != 0 && m.timestamp > at).unwrap_or(messages.len());
+                    messages.insert(before, message);
+                }
+            }
         }
         Ok((messages, skipped))
     }
@@ -526,6 +554,21 @@ mod tests {
         crate::backend::transcript::withhold::register(value);
         let after = shown(&records);
         assert!(!after.contains(value) && after.contains(crate::backend::transcript::withhold::MARK), "{after}");
+    }
+
+    /// Ending a session imports what only its provider file held, then removes the file: History must still show it.
+    #[test]
+    fn a_session_s_messages_include_what_only_its_import_holds() {
+        let fs = store();
+        append(&fs, &zone(), &[init("s1", "/work/a"), assistant("s1", "in the record")]);
+        let provider = format!("agent-uid:{UID}:provider");
+        fs.make_file(&provider, "import/s1/s1.jsonl", FileMeta::default(), FileOpts::default()).unwrap();
+        let only = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"cut off by a crash"}]}}"#;
+        fs.append_data(&provider, "import/s1/s1.jsonl", format!("{only}\n").as_bytes()).unwrap();
+        let records = AgentRecords::new(Some(fs));
+        let (sessions, _) = records.sessions_of(UID);
+        let texts: Vec<String> = records.read(&sessions[0]).unwrap().0.into_iter().map(|m| m.content).collect();
+        assert_eq!(texts, vec!["in the record", "cut off by a crash"]);
     }
 
     /// Sessions come from the `session_id` each line carries; the message a
