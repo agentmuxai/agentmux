@@ -536,8 +536,26 @@ pub(super) fn apply_pending(state: &AppState) {
             set_pending(state, &blocks, None);
             continue;
         };
+        if super::failover::is_actor(&by) && !still_wanted(state, &def_id, &to, &provider, &accounts) {
+            tracing::info!(def_id = %def_id, "agent.account.switch: a queued failover was dropped, the accounts have changed since");
+            set_pending(state, &blocks, None);
+            continue;
+        }
         apply(state, &by, &def_id, &to, &provider, &blocks, &accounts, false);
     }
+}
+
+/// A failover queued under a turn, looked at again before it is made: the account the agent is on still can't run it, and the
+/// one it would go to still can and may be failed over to.
+fn still_wanted(state: &AppState, def_id: &str, to: &IdentityAccount, provider: &str, accounts: &[IdentityAccount]) -> bool {
+    let blocked = crate::server::app_api::agent_spawn::account_blocks(state, accounts);
+    if super::failover::is_never(to) || blocked.contains_key(&to.id) {
+        return false;
+    }
+    let Some(def) = state.mstore.agent_def_list().ok().and_then(|defs| defs.into_iter().find(|d| d.id == def_id)) else { return true };
+    let links = crate::identity::resolver::effective_identity_links(&state.mstore, &state.identity_store, &def).unwrap_or_default();
+    let mut on = links.iter().filter(|l| is_link_of(provider, &l.provider)).filter_map(|l| accounts.iter().find(|a| a.id == l.account_id)).peekable();
+    on.peek().is_none() || on.any(|a| blocked.contains_key(&a.id) || !can_receive(&a.status))
 }
 
 #[cfg(test)]
