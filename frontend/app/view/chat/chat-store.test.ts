@@ -52,6 +52,21 @@ afterEach(() => {
 });
 
 describe("the chat store", () => {
+    it("keeps the older messages read so far over a reconnect", async () => {
+        for (let n = 0; n < CHAT_PAGE + 10; n++) fake.arrive({ conversation: "gen", author: ann, body: `m${n}` });
+        await loadMessages("gen");
+        await loadOlder("gen");
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 10);
+        const missed = { id: "01J99999999", conversation: "gen", author: ann, body: "while down", state: "delivered" as const, deleted: false, reactions: [], created: Date.now() };
+        fake.messages.set("gen", [...fake.messages.get("gen")!, missed]);
+        for (const run of reconnect) run();
+        await settle();
+        const bodies = messagesOf("gen").map((m) => m.body);
+        expect(bodies).toHaveLength(CHAT_PAGE + 11);
+        expect([bodies[0], bodies[bodies.length - 1]]).toEqual(["m0", "while down"]);
+        expect(hasOlder("gen")).toBe(false);
+    });
+
     it("reads what was posted while the connection was down, without the pane closing", async () => {
         await loadMessages("gen");
         // Stored by srv, but its event never reached this window.
