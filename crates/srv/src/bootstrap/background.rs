@@ -83,6 +83,7 @@ pub fn spawn_background_subsystems(
     crate::server::reactive::replay::attach_store(Arc::clone(mstore));
     crate::backend::jekt_dedup::attach_store(Arc::clone(mstore));
     crate::backend::jekt_outbox::attach_store(Arc::clone(mstore));
+    crate::muxbus::relay_watch::set_delivery_check(crate::server::jekt_receipt_out::delivered_at_relay);
     crate::muxbus::relay_watch::attach_store(Arc::clone(mstore), reactive_handler);
 
     start_cloud_services(mstore, id_store, &event_bus, &broker, &config_watcher);

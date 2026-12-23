@@ -330,7 +330,7 @@ pub fn spawn_state_services(state: &AppState) {
         Arc::clone(&state.mstore),
         Arc::clone(&state.work_store),
         Arc::clone(&state.config_watcher),
-        state.http_client.clone(),
+        state.local_http_client.clone(),
         state.local_web_url.clone(),
     );
     // The Kanban: idle agents are reminded of the tasks waiting for them,

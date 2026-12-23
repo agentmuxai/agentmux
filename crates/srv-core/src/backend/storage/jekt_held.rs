@@ -153,6 +153,15 @@ fn inbox_claim(uid: &str) -> String {
     format!("inbox:{uid}")
 }
 
+/// The claim on a held copy that the urgent resend `resend` takes the place of.
+fn resend_claim(resend: &str) -> String {
+    format!("resend:{resend}")
+}
+
+fn drop_replaced(conn: &rusqlite::Connection, resend: &str) -> Result<usize, StoreError> {
+    Ok(conn.execute("DELETE FROM db_jekt_held WHERE claimed_by = ?1", params![resend_claim(resend)])?)
+}
+
 fn row_to_held(row: &Row) -> rusqlite::Result<HeldJekt> {
     Ok(HeldJekt {
         request_id: row.get("request_id")?,
@@ -281,7 +290,12 @@ impl Store {
     /// holds cannot both slip under a cap.
     pub fn jekt_held_insert(&self, held: &HeldJekt) -> Result<HoldOutcome, StoreError> {
         let conn = self.conn().lock().unwrap();
-        insert_locked(&conn, held)
+        let outcome = insert_locked(&conn, held)?;
+        // An urgent resend that had to be held is now what is kept of the words.
+        if outcome != HoldOutcome::Full {
+            drop_replaced(&conn, &held.request_id)?;
+        }
+        Ok(outcome)
     }
 
     /// [`Self::jekt_held_insert`], unless a message that says the same thing from the same sender is already held for the target
@@ -289,10 +303,14 @@ impl Store {
     /// are under one lock hold, so two copies arriving together are not both kept.
     pub fn jekt_held_insert_once(&self, held: &HeldJekt, now_ms: i64) -> Result<(HoldOutcome, Option<String>), StoreError> {
         let conn = self.conn().lock().unwrap();
-        if let Some(first) = find_same_locked(&conn, held, now_ms)? {
-            return Ok((HoldOutcome::AlreadyHeld, Some(first)));
+        let (outcome, first) = match find_same_locked(&conn, held, now_ms)? {
+            Some(first) => (HoldOutcome::AlreadyHeld, Some(first)),
+            None => (insert_locked(&conn, held)?, None),
+        };
+        if outcome != HoldOutcome::Full {
+            drop_replaced(&conn, &held.request_id)?;
         }
-        Ok((insert_locked(&conn, held)?, None))
+        Ok((outcome, first))
     }
 
     /// The request id of a message already held for `held.target_uid` that says the same thing from the same sender:
@@ -505,32 +523,35 @@ impl Store {
         Ok(())
     }
 
-    /// Drop the held-for-cold and held-by-quota copies of a message the sender has now sent
-    /// again to wake the agent (`urgent`), so it isn't delivered twice.
-    /// Returns how many.
-    pub fn jekt_held_delete_idle_copies(&self, target_uid: &str, source_agent: &str, message: &str) -> Result<usize, StoreError> {
-        Ok(self.jekt_held_delete_idle_copies_owed(target_uid, source_agent, message)?.0)
-    }
-
-    /// [`Self::jekt_held_delete_idle_copies`], and the receipts owed for the unread copies it removed: their words are
-    /// delivered by the resend, so their senders are told `delivered`.
-    pub fn jekt_held_delete_idle_copies_owed(
+    /// Set aside the held-for-cold and held-by-quota copies of a message the sender has now sent again to wake the agent
+    /// (`urgent`, request id `resend`), so it isn't delivered twice. They are claimed for that resend, which the replay and the
+    /// inbox pass over, and removed only once it has landed or is itself held ([`Self::jekt_held_drop_replaced`]): a resend that
+    /// is refused leaves them, free again when the claim lapses. Returns how many, and the receipts owed for the unread ones:
+    /// their words are delivered by the resend, so their senders are told `delivered`.
+    pub fn jekt_held_set_aside_idle_copies(
         &self,
         target_uid: &str,
         source_agent: &str,
         message: &str,
+        resend: &str,
+        now_ms: i64,
     ) -> Result<(usize, Vec<crate::backend::jekt_receipts::Owed>), StoreError> {
+        // A resend with no id could never be seen to land, so it takes nothing's place.
+        if resend.is_empty() {
+            return Ok((0, Vec::new()));
+        }
         use crate::muxbus::delivery_status::notes::without_delayed_prefix;
         let conn = self.conn().lock().unwrap();
         // A relayed message that came in late was held with the relay's "(sent .., delivered ..) " in front of its text,
         // so the copies are those that end in the message and are it once that prefix is off.
         let mut stmt = conn.prepare(
             "SELECT request_id, message, wan_json, read_at_ms FROM db_jekt_held
-              WHERE target_uid = ?1 AND source_agent = ?2 AND hold_reason IN (?3, ?4) AND substr(message, -length(?5)) = ?5",
+              WHERE target_uid = ?1 AND source_agent = ?2 AND hold_reason IN (?3, ?4) AND substr(message, -length(?5)) = ?5
+                AND (claimed_at_ms = 0 OR claimed_at_ms < ?6 OR claimed_by LIKE 'resend:%')",
         )?;
         let copies: Vec<(String, String, bool)> = stmt
             .query_map(
-                params![target_uid, source_agent, crate::backend::cold_hold::REASON_IDLE, crate::backend::cold_hold::REASON_QUOTA, message],
+                params![target_uid, source_agent, crate::backend::cold_hold::REASON_IDLE, crate::backend::cold_hold::REASON_QUOTA, message, now_ms.saturating_sub(CLAIM_TTL_MS)],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, i64>(3)?)),
             )?
             .collect::<Result<Vec<_>, _>>()?
@@ -539,10 +560,17 @@ impl Store {
             .map(|(id, _, wan_json, read_at)| (id, wan_json, read_at == 0))
             .collect();
         for (id, _, _) in &copies {
-            conn.execute("DELETE FROM db_jekt_held WHERE request_id = ?1", params![id])?;
+            conn.execute("UPDATE db_jekt_held SET claimed_at_ms = ?2, claimed_by = ?3 WHERE request_id = ?1", params![id, now_ms, resend_claim(resend)])?;
         }
         let owed = copies.iter().filter(|(_, _, unread)| *unread).filter_map(|(_, json, _)| owed_in(json)).collect();
         Ok((copies.len(), owed))
+    }
+
+    /// Remove the copies set aside for the resend `resend` ([`Self::jekt_held_set_aside_idle_copies`]): it has landed.
+    /// Returns how many.
+    pub fn jekt_held_drop_replaced(&self, resend: &str) -> Result<usize, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        drop_replaced(&conn, resend)
     }
 
     /// Remove one held message (delivered, or dropped).
@@ -865,6 +893,30 @@ mod idle_tests {
         assert!(s.jekt_held_for_target("uid-y", 10).unwrap().is_empty());
     }
 
+    /// The copies an urgent resend replaces, gone as they are once it has landed.
+    fn replaced(s: &Store, target_uid: &str, source_agent: &str, message: &str) -> usize {
+        let (n, _) = s.jekt_held_set_aside_idle_copies(target_uid, source_agent, message, "resend-test", 1_000).unwrap();
+        assert_eq!(s.jekt_held_drop_replaced("resend-test").unwrap(), n);
+        n
+    }
+
+    #[test]
+    fn a_resend_that_is_itself_held_takes_the_place_of_the_copies_it_replaces() {
+        use crate::backend::cold_hold::REASON_IDLE;
+        let s = Store::open_in_memory().unwrap();
+        let mut copy = held("copy", "uid-y", 0);
+        copy.hold_reason = REASON_IDLE.into();
+        s.jekt_held_insert(&copy).unwrap();
+        assert_eq!(s.jekt_held_set_aside_idle_copies("uid-y", "sender", "hello", "resend-held", 1_000).unwrap().0, 1);
+        // Its agent had no controller, or was signed out: the resend is kept, and only it.
+        assert_eq!(s.jekt_held_insert(&held("resend-held", "uid-y", 5)).unwrap(), HoldOutcome::Held);
+        assert!(s.jekt_held_unread_get("uid-y", "copy").unwrap().is_none(), "both would be delivered");
+        assert!(s.jekt_held_unread_get("uid-y", "resend-held").unwrap().is_some());
+        // A resend with no id could never be seen to land: it sets nothing aside.
+        s.jekt_held_insert(&copy).unwrap();
+        assert_eq!(s.jekt_held_set_aside_idle_copies("uid-y", "sender", "hello", "", 1_000).unwrap(), (0, vec![]));
+    }
+
     #[test]
     fn an_urgent_resend_hands_back_the_receipt_owed_for_each_unread_held_copy_it_replaces() {
         use crate::backend::cold_hold::REASON_IDLE;
@@ -878,9 +930,10 @@ mod idle_tests {
         };
         s.jekt_held_insert(&copy("copy-owing", serde_json::json!({ "owed": owed("m-copy") }).to_string())).unwrap();
         s.jekt_held_insert(&copy("copy-asked-nothing", String::new())).unwrap();
-        let (n, told) = s.jekt_held_delete_idle_copies_owed("uid-y", "sender", "hello").unwrap();
+        let (n, told) = s.jekt_held_set_aside_idle_copies("uid-y", "sender", "hello", "resend-owed", 1_000).unwrap();
         assert_eq!((n, told), (2, vec![owed("m-copy")]));
-        assert_eq!(s.jekt_held_delete_idle_copies_owed("uid-y", "sender", "hello").unwrap(), (0, vec![]), "told once");
+        assert_eq!(s.jekt_held_drop_replaced("resend-owed").unwrap(), 2);
+        assert_eq!(s.jekt_held_set_aside_idle_copies("uid-y", "sender", "hello", "resend-again", 1_000).unwrap(), (0, vec![]), "gone once it landed");
     }
 
     #[test]
@@ -927,7 +980,7 @@ mod idle_tests {
         s.jekt_held_insert(&quota("q1", "uid-y", 100)).unwrap();
         s.jekt_held_insert(&idle("i1", "uid-y", 150)).unwrap();
         s.jekt_held_insert(&held("a1", "uid-y", 200)).unwrap();
-        assert_eq!(s.jekt_held_delete_idle_copies("uid-y", "sender", "hello").unwrap(), 2);
+        assert_eq!(replaced(&s, "uid-y", "sender", "hello"), 2);
         assert_eq!(s.jekt_held_for_target("uid-y", 10).unwrap()[0].request_id, "a1");
     }
 
@@ -938,7 +991,7 @@ mod idle_tests {
         s.jekt_held_insert(&late("late", "(sent 09:01, delivered 09:14) hello")).unwrap();
         s.jekt_held_insert(&late("other", "(sent 09:01, delivered 09:14) hello there")).unwrap();
         s.jekt_held_insert(&late("not-ours", "(sent by hand, delivered later) hello")).unwrap();
-        assert_eq!(s.jekt_held_delete_idle_copies("uid-y", "sender", "hello").unwrap(), 1);
+        assert_eq!(replaced(&s, "uid-y", "sender", "hello"), 1);
         let mut left: Vec<String> = s.jekt_held_for_target("uid-y", 10).unwrap().into_iter().map(|r| r.request_id).collect();
         left.sort();
         assert_eq!(left, ["not-ours", "other"], "a longer message and a prefix that is not the relay's stay");
@@ -949,8 +1002,8 @@ mod idle_tests {
         let s = Store::open_in_memory().unwrap();
         s.jekt_held_insert(&idle("i1", "uid-y", 100)).unwrap();
         s.jekt_held_insert(&held("a1", "uid-y", 200)).unwrap();
-        assert_eq!(s.jekt_held_delete_idle_copies("uid-y", "sender", "hello").unwrap(), 1);
-        assert_eq!(s.jekt_held_delete_idle_copies("uid-y", "sender", "hello").unwrap(), 0);
+        assert_eq!(replaced(&s, "uid-y", "sender", "hello"), 1);
+        assert_eq!(replaced(&s, "uid-y", "sender", "hello"), 0);
         assert_eq!(s.jekt_held_for_target("uid-y", 10).unwrap()[0].request_id, "a1", "a not-running hold is left alone");
     }
 

@@ -188,6 +188,10 @@ pub struct InjectionRequest {
     /// it; `skip` as for `v2`.
     #[serde(skip)]
     pub lan_signer_key: Option<Vec<u8>>,
+    /// The envelope this request arrived as, kept when it was opened into its words: the LAN signature was made over it, so it is
+    /// what another AgentMux on this computer is passed. srv sets it; `skip` as for `v2`.
+    #[serde(skip)]
+    pub arrived_as: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

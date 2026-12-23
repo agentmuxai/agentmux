@@ -403,8 +403,8 @@ async fn post_jekt(client: &reqwest::Client, url: &str, auth_key: &str, req: &In
             return Ok(Sent::Queued(id.to_string(), ttl));
         }
         Ok(Sent::Delivered(result.get("files_delivered").and_then(Value::as_u64), files_note(&result).map(str::to_string)))
-    } else if let Some(reason) = crate::tool_helpers::held_until_active(&result) {
-        // Kept until the agent is next active, not lost: say so apart from the failures.
+    } else if let Some(reason) = crate::tool_helpers::held_for(&result) {
+        // Kept by srv until the agent can take it, not lost: say so apart from the failures.
         Ok(Sent::Held(reason))
     } else {
         Err(result
@@ -413,6 +413,19 @@ async fn post_jekt(client: &reqwest::Client, url: &str, auth_key: &str, req: &In
             .unwrap_or("unknown error")
             .to_string())
     }
+}
+
+/// What a broadcast says of its held targets. Only an idle or quota hold can be woken: for the others, sending again
+/// stores or delivers a second copy.
+fn held_note(held: &[Value]) -> String {
+    let mut note = "held: the message is kept and delivered when the agent can take it; do not send it again".to_string();
+    let wakes = |entry: &Value| matches!(entry["held"].as_str(), Some(crate::tool_helpers::HELD_IDLE | crate::tool_helpers::HELD_QUOTA));
+    if held.iter().any(wakes) {
+        note.push_str(
+            ". The exception: an \"idle\" one waits until the agent is next active (its session has been idle) and a \"quota\" one until then or until quota mode is off; if it is work that cannot wait, send it again with urgent: true to deliver it now",
+        );
+    }
+    note
 }
 
 /// What a broadcast tells the agent: who it reached, who held it, who failed, and the files it carried.
@@ -427,10 +440,8 @@ fn broadcast_report(succeeded: Vec<String>, failed: Vec<Value>, held: Vec<Value>
         ));
     }
     if !held.is_empty() {
+        result["held_note"] = json!(held_note(&held));
         result["held"] = json!(held);
-        result["held_note"] = json!(
-            "held: the message waits until the agent is next active (\"idle\": its session has been idle; \"quota\": quota mode is tight and it has no turn in flight, and the mode ending releases it too); send it again with urgent: true to deliver it now"
-        );
     }
     if !sent_names.is_empty() {
         result["files"] = json!(sent_names);
@@ -506,8 +517,8 @@ fn why_files_short(note: Option<&str>) -> String {
 enum Sent {
     /// Delivered; carries how many of its files arrived, when srv said, and the receiver's reason when fewer did.
     Delivered(Option<u64>, Option<String>),
-    /// Kept until the agent is next active (`idle` or `quota`), not lost.
-    Held(&'static str),
+    /// Kept by srv for the reason given (`idle`, `quota`, `usage_limit`, ...), not lost.
+    Held(String),
     /// Only queued at the cloud relay: no receiver has seen it, and it is dropped when the
     /// window the relay declared (`delivery_ttl_seconds`, when it declared one) runs out.
     Queued(String, Option<i64>),

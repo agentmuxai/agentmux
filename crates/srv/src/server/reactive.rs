@@ -19,6 +19,11 @@ use super::AppState;
 /// agent from forwarding it back and forth forever (#2350).
 const MAX_FORWARD_HOPS: u8 = 3;
 
+/// How long another machine gets to answer a Jekt v2 message: its order wait, then the usual limit. A message behind a number that
+/// never comes (one its sender cancelled) is answered only when that wait ends, and a shorter limit reports it failed just as it
+/// is delivered.
+const LAN_ENVELOPE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(crate::backend::jekt_v2::DEFAULT_WAIT_SECS as u64 + 10);
+
 pub(super) use super::jekt_echo::{echo_jekt_to_sender, EchoTrust};
 use super::jekt_echo::{echo_jekt_to_sender_with_files, echo_trust_from_peer_body};
 use super::forward::{ForwardOutcome, ForwardPeer};
@@ -58,12 +63,20 @@ pub(super) async fn forward_inject_to_peer(
         channel,
         "inject forward"
     );
-    let (mut fwd, files_head) = match super::jekt_files::forward_body(state.http_client.post(&forward_url), forwarded_req).await {
+    // A peer is another AgentMux on this computer or one on the LAN: reached directly.
+    let (mut fwd, files_head) = match super::jekt_files::forward_body(state.local_http_client.post(&forward_url), forwarded_req).await {
         Ok(built) => built,
         Err(e) => return ForwardOutcome::Refused(super::jekt_files::refused(req, e)),
     };
     if !peer.auth_key.is_empty() {
         fwd = fwd.header(AUTH_KEY_HEADER, peer.auth_key);
+    }
+    // A Jekt v2 message that leaves for a LAN peer: the install it goes to is noted, so only that install's receipt settles it.
+    if crate::backend::lan::envelope_send::is_lan_forward_kind(peer.kind) && forwarded_req.message.starts_with(crate::backend::jekt_v2::PREFIX) {
+        fwd = fwd.timeout(LAN_ENVELOPE_TIMEOUT);
+        if let Some(msg) = forwarded_req.request_id.as_deref() {
+            crate::backend::jekt_receipts::note_lan_copy(msg, crate::backend::lan::envelope_send::peer_install_id(peer.url).as_deref());
+        }
     }
     fwd = crate::backend::lan::envelope_send::attach_forward(fwd, crate::backend::lan::envelope_send::is_lan_forward_kind(peer.kind), peer.url, files_head.as_deref());
 
@@ -599,6 +612,8 @@ async fn admit(
     // What the sending agent asked of the message (kind, reply, times) is settled, and refused when the Jekt v2 draft does not allow it.
     if let Some(refused) = super::jekt_terms::settle_terms(auth_via, req) { return Err(refused); }
     // The person's words it quotes and the chain it acts on reach a receiver on this machine, as they reach one on another.
+    // Both sign the receiver's name: an agent here is named by its id first.
+    super::jekt_terms::address_by_id(&state.mstore, &state.reactive_handler, auth_via, req);
     if let Some(refused) = super::jekt_terms::attach_attested(&state.mstore, caller_uid, auth_via, req) { return Err(refused); }
     // An agent that needs the person (`turn_gate`) may reach its lead, the front door and whoever messaged it; the rest waits for the person.
     if let Some(held) = super::turn_gate_layer::hold_send(state, caller_uid, req) { return Err(held); }
@@ -754,7 +769,7 @@ pub(super) async fn handle_reactive_agents(
 ///
 /// Reachable with the broadcast `lan_key` (`lan_or_full_auth_middleware`), so
 /// its output is public to anyone on the local network. **Do not extend it**
-/// without the owner's decision.
+/// without the owner's decision. `instance_id` and `hostname` are allowed: discovery already publishes them.
 ///
 /// Built by [`crate::backend::lan::discovery::agent_names_body`], which lists
 /// the fields and the decision behind each.
@@ -764,7 +779,7 @@ pub(super) async fn handle_reactive_agent_names(
     let settings = state.config_watcher.get_full_config();
     let agents = state.reactive_handler.list_agents();
     let account_of_block = crate::identity::stable_account::stable_id_of_block(&state.mstore, &state.id_store, &state.identity_store);
-    Json(crate::backend::lan::discovery::agent_names_body(&state.mstore, &settings.settings, &agents, account_of_block))
+    Json(state.lan_discovery.agent_names_body(&state.mstore, &settings.settings, &agents, account_of_block))
 }
 
 #[derive(serde::Deserialize)]
@@ -1154,7 +1169,7 @@ async fn handle_reactive_transcript_cross_channel(
         ("forwarded", "true".to_string()),
     ];
     let resp = state
-        .http_client
+        .local_http_client
         .get(format!("{}/agentmux/reactive/transcript", entry.local_url))
         .header(AUTH_KEY_HEADER, &entry.auth_key)
         .query(&query)
@@ -1326,6 +1341,11 @@ mod is_self_registration_tests;
 #[cfg(test)]
 #[path = "tests/reactive/forward_inject_tests.rs"]
 mod forward_inject_tests;
+
+/// The calls to a machine on the LAN, with a proxy on the shared client.
+#[cfg(test)]
+#[path = "tests/reactive/lan_direct_tests.rs"]
+mod lan_direct_tests;
 
 /// `deliver`'s forwarding tiers, end to end, against stub peers.
 #[cfg(test)]
