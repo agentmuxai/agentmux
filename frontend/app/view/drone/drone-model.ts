@@ -626,6 +626,9 @@ export class DroneViewModel {
         return droneContent(this.draftAtom()) !== this.kept || !!this.openForm?.edited();
     }
 
+    /** Puts back what "Discard changes" let go of, for a drone that then could not be opened in the draft's place. */
+    private undoDiscard: (() => void) | null = null;
+
     /** True at once when the draft holds nothing unsaved; else what the person answers to the panel that asks. */
     private mayLeave(): true | Promise<boolean> {
         if (!this.unsaved()) return true;
@@ -649,6 +652,11 @@ export class DroneViewModel {
         this.pendingLeave = null;
         this._leaving[1](false);
         if (choice === "discard") {
+            const [kept, form] = [this.kept, this.openForm];
+            this.undoDiscard = () => {
+                this.kept = kept;
+                this.openForm = form;
+            };
             this.kept = droneContent(this.draftAtom());
             this.openForm = null;
         }
@@ -710,6 +718,7 @@ export class DroneViewModel {
             this.showCanvas();
             return true;
         }
+        this.undoDiscard = null;
         const may = this.mayLeave();
         if (may !== true && !(await may)) return false;
         try {
@@ -739,6 +748,8 @@ export class DroneViewModel {
         } catch (e) {
             this.setError(`Failed to open drone: ${(e as Error).message ?? e}`);
         }
+        // The draft stays, so its edits still ask before anything takes its place.
+        (this.undoDiscard as (() => void) | null)?.();
         return false;
     }
 
@@ -798,6 +809,8 @@ export class DroneViewModel {
             this.setDraft(saved);
             this._changed[1](null);
             await this.markBase(saved);
+            // Saved from the bar while a leave was asking: there is nothing left to ask about.
+            void this.answerLeave("stay");
             await this.refreshList();
             return saved.id;
         } catch (e) {

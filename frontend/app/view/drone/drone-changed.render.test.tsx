@@ -234,6 +234,28 @@ describe("leaving a drone with unsaved edits", () => {
         expect(model.screenAtom()).toBe("canvas");
     });
 
+    it("asks again after a discard when the other drone could not be read", async () => {
+        model.setName("Mine, renamed");
+        const other = model.openDrone("d2");
+        rpc.get.mockRejectedValueOnce(new Error("gone"));
+        await model.answerLeave("discard");
+        expect(await other).toBe(false);
+        expect(model.draftAtom().name).toBe("Mine, renamed");
+        model.showCards();
+        expect(model.leavingAtom()).toBe(true);
+    });
+
+    it("drops the question once the drone is saved from the bar", async () => {
+        const { container } = render(() => <DroneView model={model} />);
+        model.setName("Mine, renamed");
+        model.showCards();
+        expect(panel(container)).not.toBeNull();
+        await model.save();
+        await flush();
+        expect(panel(container)).toBeNull();
+        expect(model.screenAtom()).toBe("canvas");
+    });
+
     it("does not ask about a new drone nobody has typed in", async () => {
         model.newDrone(() => model.addNode("agent", { x: 80, y: 80 }));
         model.showCards();
