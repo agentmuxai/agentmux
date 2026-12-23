@@ -420,6 +420,8 @@ pub(crate) fn copy_definition(
     // Source's EFFECTIVE provider, from the shared resolver
     // (#2594; same as the create-from-template clone site).
     let effective_provider = id_store.resolve_effective_provider_id(&source);
+    // Before anything is made: a route that can't be used refuses the fork. A worker is given its route by its caller.
+    let route = if as_fork { route_to_carry(mstore, &source, &effective_provider)? } else { None };
     let mut fork = copied_row(&source, effective_provider, fork_name, fork_slug, (as_fork, &label), now);
     mstore
         .agent_def_insert(&mut fork)
@@ -435,6 +437,10 @@ pub(crate) fn copy_definition(
         inherit_source_account_links(mstore, identity_store, &source, &fork);
     }
     copy_content_and_skills(mstore, &source, &fork, now)?;
+    if let Some(c) = route {
+        crate::backend::model_gateway::launch::set_choice(mstore, &fork.id, &fork.provider, &c.route, &c.model)
+            .map_err(|e| format!("forkagentdefinition: its model route could not be set: {e}"))?;
+    }
     mstore
         .agent_copy_bundles_and_skills(identity_store, &source.id, &fork.id, now)
         .map_err(|e| format!("forkagentdefinition bundles and skills: {e}"))?;
@@ -445,6 +451,20 @@ pub(crate) fn copy_definition(
             .map_err(|e| format!("forkagentdefinition connectors: {e}"))?;
     }
     Ok(fork)
+}
+
+/// The model route a fork takes from `source`, checked for `harness`. A fork stays where its source is: its copy of the
+/// conversation is never sent to the account's own sign-in instead, so a route that can't be used refuses the fork. A removed
+/// or replaced harness never ran on a route, so its agent has none to take.
+fn route_to_carry(mstore: &Store, source: &AgentDefinition, harness: &str) -> Result<Option<crate::backend::model_gateway::launch::Choice>, String> {
+    use crate::backend::providers::{retired_reason, superseded_by};
+    if retired_reason(harness).is_some() || superseded_by(harness).is_some() {
+        return Ok(None);
+    }
+    let Some(choice) = crate::backend::model_gateway::launch::choice_of(mstore, &source.id) else { return Ok(None) };
+    crate::backend::model_gateway::catalog::validate(harness, &choice.route, &choice.model)
+        .map_err(|e| format!("forkagentdefinition: {}'s model route can't be used: {e}. Pick another model for it, then fork it.", source.name))?;
+    Ok(Some(choice))
 }
 
 /// The new definition's name: the label it was given (checked against the reserved and taken names), or the next
