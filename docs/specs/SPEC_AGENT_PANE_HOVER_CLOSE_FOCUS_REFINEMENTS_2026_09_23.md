@@ -193,7 +193,7 @@ where closing it still closes the pane.
 Implementation notes:
 
 - Put this in a small, testable helper, for example
-  [`frontend/app/view/agent/close-agent-tab.ts`](../../frontend/app/view/agent/close-agent-tab.ts) →
+  `frontend/app/view/agent/close-agent-tab.ts` →
   `closeAgentTab(layoutModel, blockId)`, and call it from
   `handleTabClose`. `closeBlockInStack` itself must stay generic: every
   pane type shares it, and `quick-fork.ts:153` relies on its exact
@@ -461,7 +461,7 @@ either. Today's non-last-tab close doesn't move focus either. Left as is;
 the picker filter stays un-autofocused (Q2) regardless.
 
 **§2 — where it lives.**
-- The code is [`frontend/app/view/agent/close-agent-tab.ts`](../../frontend/app/view/agent/close-agent-tab.ts)
+- The code is `frontend/app/view/agent/close-agent-tab.ts`
   (`closeAgentTab({ layoutModel, ownNodeId, blockId })`), called from
   `buildAgentPaneChromeModel`'s `handleTabClose`.
 - The replacement tab uses the `defwidget@agent` blockdef from widget
@@ -472,7 +472,7 @@ the picker filter stays un-autofocused (Q2) regardless.
   `node.data.blockStack` directly, as `open-history-tab.ts` does.
 
 **§3 Part B — per-block request registry, not a model field.**
-- The code is [`frontend/app/view/agent/composer-focus.ts`](../../frontend/app/view/agent/composer-focus.ts).
+- The code is `frontend/app/view/agent/composer-focus.ts`.
 - `launchAgentDefinition` may target a *different* block than its own
   model's (`quickForkAgent` passes `targetBlockId`), and that block has
   its own `AgentViewModel`. So the request is keyed by block id in a
