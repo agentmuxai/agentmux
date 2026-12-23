@@ -392,10 +392,8 @@ export const Modal: Component<ModalProps> = (props) => {
         setResolvedScope(resolved.scope);
         setFellBackFrom(resolved.fellBackFrom ?? null);
 
-        // Acquire the per-region scroll + inert lock. Reference-counted
-        // per lock-region element: the first modal in a region performs
-        // the real lock; later modals just bump the count so the lock
-        // stays active until the *last* modal in that region closes.
+        // Acquire the per-region scroll + inert lock. Reference-counted per lock-region element: the first modal in a
+        // region performs the real lock, later ones bump the count, and it stays until the last one there closes.
         if (lockRegion) acquireRegionLock(lockRegion);
 
         // Register in the scope-aware stack so ESC / backdrop dispatch
@@ -474,6 +472,7 @@ export const Modal: Component<ModalProps> = (props) => {
                             ref={(el) => {
                                 rootRef = el;
                                 setThemeScopeActive(el, true);
+                                if (props.coversPart) el.setAttribute("aria-modal", "false");
                                 props.rootRef?.(el);
                                 onCleanup(() => props.rootRef?.(null));
                             }}
@@ -486,7 +485,7 @@ export const Modal: Component<ModalProps> = (props) => {
                             data-operator-only={props.operatorOnly || forcedOperatorOnly ? "" : undefined}
                             data-closed={props.keepMounted && !mounted() ? "" : undefined} inert={props.keepMounted && !mounted()}
                             role="dialog"
-                            aria-modal={props.coversPart ? "false" : "true"}
+                            aria-modal="true"
                             aria-label={props.ariaLabelledBy ? undefined : props.ariaLabel}
                             aria-labelledby={labelledById()}
                             aria-describedby={props.ariaDescribedBy}
