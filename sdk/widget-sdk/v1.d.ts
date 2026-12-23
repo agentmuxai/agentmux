@@ -150,7 +150,25 @@ export interface TaskInfo {
     updatedAt: number;
 }
 
+/** One thing that waits on the user, as `waiting:read` shows it: never what is asked, which can name a site, a file or a
+ *  Vault entry. */
+export interface WaitingInfo {
+    /** For `waiting.open`, in this pane, while it waits. */
+    id: string;
+    /** `ask`: a question, a permission or a consent. `sign_in`: an agent that is signed out. `quota`: one that is out of
+     *  quota. `messages`: messages held for an agent that isn't running. `tasks`: the Kanban's, all in one row. */
+    kind: "ask" | "browser" | "vault" | "sign_in" | "quota" | "messages" | "tasks";
+    /** `null` when it isn't an agent's. */
+    agent: string | null;
+    /** Unix ms; `null` when nobody knows. */
+    since: number | null;
+    /** How many things the row stands for: 1, but for `tasks`. */
+    count: number;
+}
+
 export interface EventMap {
+    /** What waits on the user changed (`waiting:read`): read `waiting.list()` again. */
+    waiting: Record<string, never>;
     visibility: { state: Visibility };
     focus: { focused: boolean };
     theme: Theme;
@@ -231,6 +249,13 @@ export interface AgentMux {
         list(): Promise<AgentInfo[]>;
         /** Needs `agents:send`. Returns the message id. */
         send(agent: string, text: string): Promise<string>;
+    };
+    /** Needs `waiting:read`. */
+    waiting: {
+        /** Oldest first. */
+        list(): Promise<WaitingInfo[]>;
+        /** Takes the user to where it is answered; only from a click. */
+        open(id: string): Promise<void>;
     };
     tasks: {
         /** Needs `tasks:read`. The Kanban's unfinished tasks and those finished in the last 7 days. */

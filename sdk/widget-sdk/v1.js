@@ -253,6 +253,10 @@ export async function connect(options = {}) {
         tasks: {
             list: async () => (await call("tasks.list")).tasks,
         },
+        waiting: {
+            list: async () => (await call("waiting.list")).waiting,
+            open: async (id) => void (await call("waiting.open", { id })),
+        },
     };
 }
 

@@ -202,6 +202,9 @@ function heldRows(held: JektHeldAgent[]): SummaryRow[] {
 /** Names that are not an agent, so a row that uses one does not mark every agent waiting. */
 const NOT_AN_AGENT = new Set(["AgentMux", "An agent", "Kanban"]);
 
+/** Whether a row's `name` is an agent's, or a pane's own, and not a stand-in for one nobody knows. */
+export const isKnownName = (name: string): boolean => name !== "" && !NOT_AN_AGENT.has(name);
+
 /** The agents that have a row in a waiting part. */
 function waitingAgentIds(rows: SummaryRow[], agents: AgentRuntime[]): Set<string> {
     const byBlock = new Map<string, string>();

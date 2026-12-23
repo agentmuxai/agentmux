@@ -194,6 +194,8 @@ Methods marked "—" in the permission column need none.
 | `clipboard.writeText` | `{ text: string }` | `{}` | `clipboard:write` |
 | `agents.list` | `{}` | `{ agents: { id, name, state: "working"\|"idle"\|"stopped" }[] }` (the agents running on this machine) | `agents:read` |
 | `agents.send` | `{ agent: string, text: string }` | `{ id: string }` | `agents:send` |
+| `waiting.list` | `{}` | `{ waiting: { id, kind, agent, since, count }[] }`, oldest first | `waiting:read` |
+| `waiting.open` | `{ id: string }` | `{}` | `waiting:read` |
 
 Details:
 
@@ -202,6 +204,7 @@ Details:
 - **`net.fetch`** is made by srv, not the iframe: no cookies, no credentials of the user's browser profile, no `Origin` header of AgentMux. The request URL's origin must match one of the package's `net:` permissions exactly (`net:https://api.github.com` allows that origin and nothing else; `net:https://*.example.com` allows its subdomains, never the bare wildcard). Redirects are followed only to allowed origins, at most 5, and `Authorization` and `Cookie` don't follow a redirect to another origin. srv resolves the host once and connects to the addresses it checked, so a name can't resolve one way for the check and another for the request. Loopback, private, link-local and other local addresses are refused unless the permission names that address itself, port included: an IP address (`net:http://127.0.0.1:8188`, or another machine on the user's network by its address), or `localhost` for loopback. A public name that resolves to a private address is refused, and so is any wildcard. A widget can't set the connection's own headers (`Host`, `Content-Length`, `Connection`, `Transfer-Encoding`, `Proxy-*` and the like). Request and response bodies up to 10 MB; default timeout 30 s, at most 120 s.
 - **`files.pick`** opens the host's file dialog; the widget gets the chosen files' contents (up to 25 MB in all), never a path. A cancelled dialog is error `1006`. A dialog opens only on a user's click (a click in the widget's frame, or on one of its header actions); called otherwise, it's error `1005`. `files.save` opens a save dialog (or, where the host has none, downloads the file), also only on a click; `saved: false` if cancelled. Both run in the app's own document, so they work in a browser as in the desktop app.
 - **`agents.send`** delivers `text` to one of the user's own agents running on this machine (error `1003` if none has that name), as a message marked as sent by the widget (`FROM=widget:<id>`, `DELIVERY=host`, `TRUST=self-declared`), which the agent treats like any unverified message; the usual keyword escalation applies. At most 10 messages a minute per package, 8 KB each.
+- **`waiting.list`** (added 2026-12-23) is what the status bar's summary counts as waiting on the user, with the words left out: the kind (`ask`, `browser`, `vault`, `sign_in`, `quota`, `messages`, `tasks`), the agent (`null` for AgentMux itself, the Kanban, or a pane that isn't an agent's, whose label can be a page's title) and since when (`null` when nobody knows). `count` is 1, except for the one row that stands for all the Kanban's waiting tasks. What is asked is never sent, nor a Vault entry's name, and ids are made up for the pane. **`waiting.open`** takes the user to where the row is answered, only on a user's click (error `1005` otherwise; `1003` when the row no longer waits). No method answers a request. Both are answered by the window, which holds the summary, so srv has no such method.
 - **`ui.setHeaderActions` / `ui.setContextMenu`** are drawn by AgentMux, in its own style; a click comes back as the `action` event.
 
 `Theme` is `{ mode: "dark" | "light", vars: { [name: string]: string } }`: the app's colors as CSS custom properties (`--am-bg`, `--am-fg`, `--am-muted`, `--am-accent`, `--am-border`, `--am-error`, `--am-warning`, `--am-success`, `--am-font`, `--am-font-mono`, `--am-radius`, plus the pane's hue as `--am-pane-hue`, and `--am-surface-raised`, `--am-fg-faint` and `--am-info`). In a pane with a backdrop the colors are the pane's, and `mode` is its side; the `theme` event follows a change of backdrop. The SDK applies them to the document (§7).
@@ -217,6 +220,7 @@ Details:
 | `links:open` | "Open web pages in a browser pane next to it" |
 | `panes` | "Open other kinds of panes" |
 | `agents:read` | "See your agents' names and whether they're working" |
+| `waiting:read` | "See what is waiting for you: its kind, which agent, and since when, and take you there when you click. Never what is asked, and it can't answer for you." |
 | `agents:send` | "**Send messages to your agents.** An agent acts on what it's told, so only allow this for a widget you trust." |
 
 A trusted package's prompt has one line instead: "**This widget runs as part of AgentMux, with full access to everything AgentMux can do.** Only install it if you trust its author."
@@ -229,6 +233,7 @@ A trusted package's prompt has one line instead: "**This widget runs as part of 
 | `focus` | `{ focused: boolean }` | The pane gains or loses focus |
 | `theme` | `Theme` | The user changes theme or the pane's color |
 | `meta` | `{ meta: object }` | The pane's widget meta changed from outside the widget (another window, an agent, an undo) |
+| `waiting` | `{}` | What waits on the user changed; read `waiting.list` again (`waiting:read`) |
 | `action` | `{ id: string, source: "header" \| "menu" }` | The user clicked one of its header actions or menu items |
 | `command` | `{ id: string, source: "palette" \| "status" }` | The user ran one of its commands from the palette, or clicked a status item that names one (§6.8) |
 | `storage` | `{ keys: string[] }` | The package's storage changed, from any of its panes in any window (this one included); only the keys, so a pane reads what it needs again. Sent only to a package granted `storage` |
