@@ -129,6 +129,47 @@ async fn the_fifth_floating_pane_is_refused_with_the_four_that_are_open() {
 }
 
 #[tokio::test]
+async fn a_background_session_opens_beside_four_floating_panes() {
+    let state = test_state();
+    let tab = tab_in_a_window(&state).await;
+    watch_floaters(&state, Some(rect()));
+    let agent = an_agent();
+    for _ in 0..4 {
+        open_pane(&state, floating(&tab, Some(&agent))).await.expect("under the cap");
+    }
+
+    let session = open_pane(&state, CommandPaneOpenData { background: true, ..floating(&tab, Some(&agent)) }).await.expect("no screen shows it");
+
+    assert!(crate::server::pane_openers::is_background(&session.block_id));
+    crate::server::pane_openers::forget(&session.block_id);
+}
+
+#[tokio::test]
+async fn background_sessions_opened_at_once_stay_under_the_cap() {
+    use crate::server::app_api::floater_place::{reserve_background, MAX_BACKGROUND_PER_AGENT};
+    let state = test_state();
+    let tab = tab_in_a_window(&state).await;
+    watch_floaters(&state, Some(rect()));
+    let agent = an_agent();
+    let open = || open_pane(&state, CommandPaneOpenData { background: true, ..floating(&tab, Some(&agent)) });
+
+    let results = tokio::join!(open(), open(), open());
+
+    let results = [results.0, results.1, results.2];
+    let made: Vec<_> = results.iter().filter_map(|r| r.as_ref().ok()).map(|r| r.block_id.clone()).collect();
+    assert_eq!(made.len(), MAX_BACKGROUND_PER_AGENT, "{results:?}");
+    assert!(results.iter().filter_map(|r| r.as_ref().err()).all(|e| e.starts_with("BACKGROUND_LIMIT")), "{results:?}");
+
+    // One closed: its place is free, a place taken counts, and one given up is free again.
+    crate::server::pane_openers::forget(&made[0]);
+    let slot = reserve_background(&state, &agent).await.expect("one held");
+    assert!(reserve_background(&state, &agent).await.is_err(), "one held and one being made");
+    drop(slot);
+    assert!(reserve_background(&state, &agent).await.is_ok());
+    crate::server::pane_openers::forget(&made[1]);
+}
+
+#[tokio::test]
 async fn a_window_that_does_not_answer_leaves_the_open_queued() {
     let state = test_state();
     let tab = tab_in_a_window(&state).await;

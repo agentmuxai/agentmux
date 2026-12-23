@@ -99,6 +99,11 @@ pub(super) async fn open_pane_floating(
 ) -> Result<PaneOpenResult, String> {
     let view = cmd.view.clone();
     let open_already = floaters_under_the_cap(state, cmd).await?;
+    // Held until `note_opened` has recorded the session, or the open failed.
+    let slot = match cmd.opener.as_deref().filter(|_| cmd.background) {
+        Some(agent) => Some(super::floater_place::reserve_background(state, agent).await?),
+        None => None,
+    };
 
     // Source workspace from the reducer's canonical tab→workspace map.
     let source_ws_id = {
@@ -129,15 +134,16 @@ pub(super) async fn open_pane_floating(
     if let Some(agent) = cmd.opener.as_deref() {
         crate::server::browser_sessions::note_opened(state, &block_id, agent, cmd);
     }
+    drop(slot);
     let mut result = PaneOpenResult::docked(block_id.clone(), new_tab_id, view, true);
     announce_floater(state, &source_ws_id, &new_ws_id, cmd, &mut result, open_already.len()).await;
     Ok(result)
 }
 
 /// An agent has at most `MAX_FLOATERS` floating panes open: checked before anything is made. Returns the ones
-/// it has open now.
+/// it has open now. A background session is not one of them: no screen shows it, and it has caps of its own.
 async fn floaters_under_the_cap(state: &AppState, cmd: &CommandPaneOpenData) -> Result<Vec<String>, String> {
-    let open_already = match cmd.opener.as_deref() {
+    let open_already = match cmd.opener.as_deref().filter(|_| !cmd.background) {
         Some(agent) => super::floater_place::live_floaters(state, agent).await,
         None => Vec::new(),
     };

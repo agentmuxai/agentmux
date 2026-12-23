@@ -197,10 +197,8 @@ pub(crate) async fn hide(state: &AppState, agent: &str, from: &str, pane: &str) 
     if let Some(refusal) = not_hideable(agent, pane, is_browser) {
         return Err(refusal);
     }
-    let (mine, all) = (floater_place::live_background(state, Some(agent)).await, floater_place::live_background(state, None).await.len());
-    if let Some(why) = floater_place::background_limit(&mine, all) {
-        return Err((StatusCode::TOO_MANY_REQUESTS, why));
-    }
+    // Held until the pane is recorded as a session, or the window could not hide it.
+    let slot = floater_place::reserve_background(state, agent).await.map_err(|why| (StatusCode::TOO_MANY_REQUESTS, why))?;
     crate::server::deeplink_guard::check_place_rate(agent).map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
     let Some(win) = crate::server::pane_place::window_of(state, pane).await else {
         return Err((StatusCode::CONFLICT, format!("NOT_FLOATING: the window of {pane} is not open (the person may have closed it)")));
@@ -209,6 +207,7 @@ pub(crate) async fn hide(state: &AppState, agent: &str, from: &str, pane: &str) 
     match crate::server::pane_place::ask(state, win, pane, Some("size"), Some(&cmd), floater_place::WAIT).await {
         Ok(placed) => {
             crate::server::pane_openers::set_background(pane, from);
+            drop(slot);
             audit(state, agent, "hide", pane);
             Ok(json!({ "pane": pane, "placed": placed }))
         }
@@ -479,9 +478,10 @@ mod tests {
     #[test]
     fn the_caps_name_who_holds_the_sessions() {
         let two = vec!["a".to_string(), "b".to_string()];
-        assert!(floater_place::background_limit(&two, 2).expect("two is the most").starts_with("BACKGROUND_LIMIT: you hold 2"));
-        assert!(floater_place::background_limit(&two[..1], 6).expect("six is the most").contains("on this machine"));
-        assert!(floater_place::background_limit(&two[..1], 5).is_none());
+        assert!(floater_place::background_limit(&two, 0, 2).expect("two is the most").starts_with("BACKGROUND_LIMIT: you hold 2"));
+        assert!(floater_place::background_limit(&two[..1], 0, 6).expect("six is the most").contains("on this machine"));
+        assert!(floater_place::background_limit(&two[..1], 0, 5).is_none());
+        assert!(floater_place::background_limit(&two[..1], 1, 2).expect("one held, one opening").contains("(a) and are opening 1 more"));
     }
 
     #[test]
