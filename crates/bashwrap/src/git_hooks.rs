@@ -294,15 +294,27 @@ fn needs_lfs_push(holds_lfs_files: bool, own_hook: Option<&str>) -> bool {
 }
 
 fn lfs_pre_push(args: &[String], input: &[u8]) -> i32 {
-    let mut cmd = Command::new("git");
-    cmd.args(["lfs", "pre-push"]).args(args).stdin(Stdio::piped()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
-    cmd.no_window();
-    let code = cmd.spawn().ok().and_then(|mut child| {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(input);
-        }
-        child.wait().ok().and_then(|status| status.code())
-    });
+    lfs_verdict(git_output(&["lfs", "version"]).is_some(), || {
+        let mut cmd = Command::new("git");
+        cmd.args(["lfs", "pre-push"]).args(args).stdin(Stdio::piped()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
+        cmd.no_window();
+        cmd.spawn().ok().and_then(|mut child| {
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(input);
+            }
+            child.wait().ok().and_then(|status| status.code())
+        })
+    })
+}
+
+/// What a push of a clone with LFS files comes to. Where Git LFS isn't installed (a container made from an image
+/// without it) nothing can be uploaded, and the push goes on and says so. Where it is, a failed upload refuses it.
+fn lfs_verdict(installed: bool, upload: impl FnOnce() -> Option<i32>) -> i32 {
+    if !installed {
+        eprintln!("agentmux: the clone holds Git LFS files and Git LFS isn't installed here, so none were uploaded.");
+        return 0;
+    }
+    let code = upload();
     if code != Some(0) {
         eprintln!("agentmux: this push is refused: the clone holds Git LFS files and `git lfs pre-push` didn't upload them.");
     }
@@ -609,6 +621,14 @@ key = {token}
         assert!(needs_lfs_push(true, Some("#!/bin/sh\nnpm test\n")));
         assert!(!needs_lfs_push(true, Some("#!/bin/sh\ngit lfs pre-push \"$@\"\n")), "not twice");
         assert!(!needs_lfs_push(false, None), "a clone with no LFS files");
+    }
+
+    #[test]
+    fn a_machine_without_git_lfs_still_pushes_and_a_failed_upload_does_not() {
+        assert_eq!(lfs_verdict(false, || panic!("nothing to upload with")), 0);
+        assert_eq!(lfs_verdict(true, || Some(0)), 0);
+        assert_eq!(lfs_verdict(true, || Some(2)), 2);
+        assert_eq!(lfs_verdict(true, || None), 1);
     }
 
     #[test]
