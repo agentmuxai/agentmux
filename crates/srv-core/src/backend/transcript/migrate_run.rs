@@ -24,6 +24,44 @@ use crate::backend::storage::store::Store;
 /// The pass exchanges a large file only once no conversation has been written for this long (`Options::quiet_ms`).
 const QUIET_BEFORE_LARGE_SWAP_MS: i64 = 30_000;
 
+/// How often it is said that large files wait for a quiet store: on a busy machine that can be days.
+const SAY_WAITING_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Large files the passes left for a quiet store: since when some have waited, and when that was last said.
+#[derive(Debug, Default)]
+struct Waiting {
+    since_ms: i64,
+    said_ms: i64,
+}
+
+impl Waiting {
+    /// Takes one pass's count of files left waiting. `Some(since)` when it is time to say that they are.
+    fn note(&mut self, deferred: usize, now_ms: i64) -> Option<i64> {
+        if deferred == 0 {
+            self.since_ms = 0;
+            return None;
+        }
+        if self.since_ms == 0 {
+            self.since_ms = now_ms;
+        }
+        if self.said_ms != 0 && now_ms - self.said_ms < SAY_WAITING_EVERY_MS {
+            return None;
+        }
+        self.said_ms = now_ms;
+        Some(self.since_ms)
+    }
+}
+
+static WAITING: std::sync::Mutex<Waiting> = std::sync::Mutex::new(Waiting { since_ms: 0, said_ms: 0 });
+
+/// One line a day, not one a pass, while large files wait (`Options::quiet_ms`).
+fn say_waiting(deferred: usize) {
+    let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(since_ms) = waiting.note(deferred, agentmux_common::time::now_ms()) else { return };
+    let since = chrono::DateTime::from_timestamp_millis(since_ms).map(|at| at.to_rfc3339()).unwrap_or_default();
+    tracing::info!(files = deferred, since = %since, "history compact: large files are waiting for a quiet store to be compacted");
+}
+
 /// Turns the pass on.
 pub const KEY_MIGRATE: &str = "history:compactmigrate";
 /// Makes the pass read and check only.
@@ -190,6 +228,7 @@ pub fn pass_global(policy: &Policy, stop: &AtomicBool) -> Option<Summary> {
         }
     }
     let summary = summarize(&reports, policy.dry_run, opts.hold_budget_ms);
+    say_waiting(summary.deferred);
     if summary.swap_holds_over_budget > 0 {
         // The pass is supposed to hold the writer for a bounded time per swap; this is the line a
         // lab would otherwise be needed to find (#49143).
@@ -237,6 +276,19 @@ mod tests {
     fn a_dry_run_still_runs_when_the_pass_is_off() {
         let p = Policy::from_extra(&extra(&[(KEY_MIGRATE, json!(false)), (KEY_DRY_RUN, json!(true))]));
         assert_eq!(p, Policy { enabled: true, dry_run: true });
+    }
+
+    #[test]
+    fn files_that_wait_are_said_once_a_day_with_since_when() {
+        let day = SAY_WAITING_EVERY_MS;
+        let mut waiting = Waiting::default();
+        assert_eq!(waiting.note(0, 1_000), None);
+        assert_eq!(waiting.note(2, 2_000), Some(2_000));
+        assert_eq!(waiting.note(3, 2_000 + day - 1), None, "not one a pass");
+        assert_eq!(waiting.note(1, 2_000 + day), Some(2_000), "a day later, with when the wait began");
+        assert_eq!(waiting.note(0, 2_000 + day + 1), None);
+        assert_eq!(waiting.note(1, 2_000 + day + 2), None, "still not again within the day");
+        assert_eq!(waiting.note(1, 2_000 + 2 * day), Some(2_000 + day + 2), "a new wait counts from its own start");
     }
 
     #[test]
