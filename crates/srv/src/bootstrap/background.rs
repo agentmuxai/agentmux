@@ -35,7 +35,7 @@ pub fn spawn_background_subsystems(
     identity_store: &Arc<Store>,
     work_store: &Arc<Store>,
 ) -> BackgroundSubsystems {
-    install_build_slot();
+    install_process_wide(mstore, id_store, identity_store);
 
     // Event infrastructure
     let event_bus = Arc::new(EventBus::new());
@@ -130,6 +130,13 @@ pub fn spawn_background_subsystems(
 }
 
 
+/// What is installed once for the whole process, before anything that may use it: the build slot, and the stores
+/// that writing a config file outside AgentMux's folders reads (`outside_files.rs`).
+fn install_process_wide(mstore: &Arc<Store>, id_store: &Arc<Store>, identity_store: &Arc<Store>) {
+    install_build_slot();
+    crate::server::outside_files::install(mstore.clone(), id_store.clone(), identity_store.clone());
+}
+
 /// Agents' cargo waits for the host-wide build slot (build_slot.rs).
 fn install_build_slot() {
     std::thread::spawn(|| match agentmux_common::build_slot::install_for_current_user() {
@@ -172,9 +179,11 @@ fn deploy_shell_integration() {
 /// background: it reads every instance's folder listing. See `shellintegration_prune`.
 fn prune_stale_shell_integration(current_base: std::path::PathBuf) {
     std::thread::spawn(move || {
-        let home = backend::base::get_home_dir().join(".agentmux");
+        let user_home = backend::base::get_home_dir();
+        let home = user_home.join(".agentmux");
         let live = backend::shellintegration_prune::live_instance_data_dirs(&home);
-        let report = backend::shellintegration_prune::prune_stale_integration_dirs(&home.join("shell"), &current_base, &live);
+        let history = user_home.join(".zsh_history");
+        let report = backend::shellintegration_prune::prune_stale_integration_dirs(&home.join("shell"), &current_base, &live, &history);
         if report != backend::shellintegration_prune::PruneReport::default() {
             tracing::info!(
                 removed = report.removed,

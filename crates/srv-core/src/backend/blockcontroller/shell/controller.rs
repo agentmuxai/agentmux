@@ -61,6 +61,10 @@ pub(super) struct ShellControllerInner {
     pub(super) input_rx: Option<mpsc::UnboundedReceiver<BlockInputUnion>>,
     /// OS PID of the running child process, kept for signal delivery in stop().
     pub(super) child_pid: Option<u32>,
+    /// The child is the pane's shell (the pane has no command of its own).
+    /// Only a shell is hung up on stop; a command gets SIGTERM alone, so a
+    /// program that cleans up on SIGTERM still does.
+    pub(super) runs_shell: bool,
     /// Program name of that child (`pwsh`, `bash`, …), for the Shell drawer's
     /// info line. Empty until the first spawn.
     pub(super) shell_name: String,
@@ -155,6 +159,7 @@ impl ShellController {
                 input_tx: None,
                 input_rx: None,
                 child_pid: None,
+                runs_shell: false,
                 shell_name: String::new(),
                 spawn_ts_ms: None,
                 last_pty_output: None,
