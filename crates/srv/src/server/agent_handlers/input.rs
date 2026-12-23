@@ -317,7 +317,11 @@ pub fn register_agent_input_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
 /// person typed can go: `withdrawn: false` is "too late" or "not one you can take back", and nothing has changed.
 pub(crate) fn agent_withdraw(ctx: &RpcContext, cmd: &CommandAgentWithdrawData) -> Result<AgentWithdrawResult, String> {
     super::window_only(ctx)?;
-    Ok(AgentWithdrawResult { withdrawn: blockcontroller::withdraw_queued_message(&cmd.blockid, &cmd.message_id) })
+    let withdrawn = blockcontroller::withdraw_queued_message(&cmd.blockid, &cmd.message_id);
+    if withdrawn {
+        crate::server::app_api::held_messages::taken_back(&cmd.message_id);
+    }
+    Ok(AgentWithdrawResult { withdrawn })
 }
 
 /// `subprocessspawn`: run the CLI for one turn in the block's subprocess controller, creating it if needed.
@@ -409,9 +413,12 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
     }
     tracing::info!(block_id = %cmd.blockid, "AgentInput");
     // A reloaded page sends a kept message again when it didn't see the first send land: by its id, it goes once.
-    let claim = match cmd.message_id.as_deref().map(crate::server::app_api::held_messages::claim) {
-        Some(None) => return Ok(()),
-        claim => claim.flatten(),
+    use crate::server::app_api::held_messages::{self, Claimed};
+    let claim = match cmd.message_id.as_deref().map(held_messages::claim) {
+        Some(Claimed::Already) => return Ok(()),
+        Some(Claimed::TakenBack) => return Err(held_messages::TAKEN_BACK.to_string()),
+        Some(Claimed::New(claim)) => Some(claim),
+        None => None,
     };
     // Authoritative hidden-window gate for ambient digest reads
     // (next_prompt_suggestion / activity_summary / activity_watcher)

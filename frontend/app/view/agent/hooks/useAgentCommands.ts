@@ -38,7 +38,7 @@ import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
 import { recallLatestWaiting, type Recalled, type WaitingRecall } from "./recall-waiting";
-import { dropHeld, hold, restoreHeld, type HeldMessage, type HeldState } from "./held-kept";
+import { dropHeld, hold, isTakenBackError, restoreHeld, type HeldMessage, type HeldState } from "./held-kept";
 
 /**
  * How long a pending message can sit unacknowledged before the reducer
@@ -1102,15 +1102,17 @@ async function postToBackend(
         // This pane is the agent's live one: a message kept from an earlier refusal is stale.
         forgetRefusedSend(opts.blockId);
     } catch (err: any) {
-        opts.log("error", err?.message ?? String(err), "error");
+        // Taken back in another page showing this pane: the row just goes. Nothing failed and nothing is owed back.
+        const takenBack = isTakenBackError(String(err?.message ?? err));
+        opts.log(takenBack ? "send" : "error", err?.message ?? String(err), takenBack ? "info" : "error");
         // The pending message is taken off the conversation below, so it is kept: for the failure row's Move here
         // when the agent is open in another pane, else for the next Retry, which sends it and not an older one.
         // Not if the pane has left that agent meanwhile: the next agent's Retry would send it.
         const left = opts.block()?.meta?.["agentId"] !== sentTo;
         const stillShown = resend && !isOpenInOtherPaneError(String(err?.message ?? err));
-        keepUnsent(opts, s, messageId, message, left || stillShown, { attachments, system });
+        keepUnsent(opts, s, messageId, message, takenBack || left || stillShown, { attachments, system });
         // Open in another pane has its own row (Move here); AgentMux's own message is not the person's to take back.
-        if (!left && !stillShown && !system && !isOpenInOtherPaneError(String(err?.message ?? err))) giveBackWithoutRow(opts);
+        if (!takenBack && !left && !stillShown && !system && !isOpenInOtherPaneError(String(err?.message ?? err))) giveBackWithoutRow(opts);
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
         // RPC outright failed — remove the pending entry so the user

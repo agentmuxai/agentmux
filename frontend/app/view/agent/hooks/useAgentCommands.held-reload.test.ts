@@ -17,6 +17,7 @@ const hub = vi.hoisted(() => ({
     agentInput: vi.fn(),
     status: vi.fn(),
     withdraw: vi.fn(),
+    takenBack: new Set<string>(),
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -25,7 +26,10 @@ vi.mock("@/app/store/rpc-api", () => ({
         AgentHeldMessagesCommand: async (_c: unknown, cmd: { agent_id: string; add?: Kept; remove?: string }) => {
             let rows = hub.kept.get(cmd.agent_id) ?? [];
             if (cmd.add) rows = [...rows, cmd.add];
-            if (cmd.remove) rows = rows.filter((r) => r.message_id !== cmd.remove);
+            if (cmd.remove) {
+                rows = rows.filter((r) => r.message_id !== cmd.remove);
+                hub.takenBack.add(cmd.remove);
+            }
             hub.kept.set(cmd.agent_id, rows);
             return { messages: rows };
         },
@@ -37,6 +41,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/services", () => ({ BlockService: { GetControllerStatus: (id: string) => hub.status(id) } }));
 
 import { useAgentCommands } from "./useAgentCommands";
+import { refusedSendOf } from "../failure/refused-send";
 import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { snapshot as paneSnapshot, __resetAllSlots as resetPaneStateSlots } from "@/app/store/agent-pane-state-store";
 import { __resetAllSlots as resetDocSlots } from "@/app/store/agent-document-store";
@@ -46,7 +51,11 @@ const blocks: string[] = [];
 
 beforeEach(() => {
     hub.kept.clear();
-    hub.agentInput.mockReset().mockResolvedValue(undefined);
+    hub.takenBack.clear();
+    // srv refuses a message that was taken back, by its id.
+    hub.agentInput.mockReset().mockImplementation(async (_c: unknown, cmd: { message_id: string }) => {
+        if (hub.takenBack.has(cmd.message_id)) throw new Error("message taken back: not sent");
+    });
     hub.status.mockReset().mockResolvedValue({ turn_active: true });
     hub.withdraw.mockReset().mockResolvedValue({ withdrawn: true });
 });
@@ -174,6 +183,23 @@ describe("a message held in the pane survives a reload", () => {
             await commands.sendMessage("refused", true);
             await commands.flushHeldMessages();
             expect(hub.kept.get("agent-1")).toEqual([]);
+            dispose();
+        });
+    });
+
+    it("taken back in one page, is dropped by another page showing the pane rather than shown as sent", async () => {
+        await createRoot(async (dispose) => {
+            const desktop = pane("block-desktop");
+            await desktop.commands.sendMessage("not after all", true, null, [IMAGE]);
+            const web = pane("block-web");
+            await web.commands.restoreHeldMessages();
+
+            desktop.commands.recallLatestQueued();
+            await web.commands.flushHeldMessages();
+
+            expect(web.pending()).toEqual([]);
+            expect(web.commands.hasHeldMessages()).toBe(false);
+            expect(refusedSendOf("block-web"), "nothing goes back to that page's composer").toBeUndefined();
             dispose();
         });
     });

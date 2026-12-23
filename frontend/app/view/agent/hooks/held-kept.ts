@@ -63,6 +63,9 @@ export interface HeldPane {
 
 const agentOf = (pane: HeldPane): string | undefined => pane.block()?.meta?.["agentId"] || undefined;
 
+/** srv's refusal of a message that was taken back, in this page or another. */
+export const isTakenBackError = (error: string): boolean => error.includes("message taken back");
+
 async function keepHeld(agentId: string, entry: HeldMessageEntry): Promise<void> {
     try {
         await RpcApi.AgentHeldMessagesCommand(TabRpcClient, { agent_id: agentId, add: entry });
