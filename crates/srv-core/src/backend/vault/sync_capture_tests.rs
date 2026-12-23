@@ -330,7 +330,7 @@ fn cleaning_up_an_archived_entry_ends_nothing_for_the_other_machines() {
 fn the_cleanup_forgets_what_was_written_even_with_no_history_line_for_it() {
     let (mut a, entry, grant) = shared_entry();
     a.archive_long_ago("entry-1");
-    assert_eq!(a.store.vault_purge_archived(NOW).unwrap().len(), 1);
+    assert_eq!(a.store.vault_purge_archived(NOW, |_| false).unwrap().len(), 1);
     assert_eq!(a.capture(VAULT, NOW + 10).tombstoned, 0);
     assert!(!a.ended(&entry) && !a.ended(&grant));
 }

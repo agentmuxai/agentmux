@@ -346,6 +346,21 @@ pub fn sealed_version(store: &Store, row: &VaultRow, which: &str) -> Result<(i64
     found.map(|v| (v.seq, v.sealed)).ok_or_else(|| format!("{} has no {which} value", row.label))
 }
 
+/// Whether `row` has a value beside it that may be nowhere else: a version is never synced, so deleting the entry destroys
+/// it. Every version with a value counts but a plain earlier one: what a conflict kept, and what a rotation or a password
+/// change holds and a site may have taken.
+pub(super) fn holds_value_only_here(store: &Store, row: &VaultRow) -> Result<bool, String> {
+    let versions = store.vault_versions(&row.id, row.created_at).map_err(|e| e.to_string())?;
+    Ok(versions.iter().any(|v| v.state != PREVIOUS && !v.sealed.is_empty()))
+}
+
+/// Whether `row` has a value that waits on the person or the site, however long that takes ([`has_no_end`]): no clean-up
+/// deletes it.
+pub(super) fn holds_unsettled_value(store: &Store, row: &VaultRow) -> Result<bool, String> {
+    let versions = store.vault_versions(&row.id, row.created_at).map_err(|e| e.to_string())?;
+    Ok(versions.iter().any(|v| has_no_end(&v.state) && !v.sealed.is_empty()))
+}
+
 /// Whether `row` still has a value a conflict kept, which the person has not settled. It may be nowhere but here.
 pub(super) fn holds_kept_value(store: &Store, row: &VaultRow) -> Result<bool, String> {
     let versions = store.vault_versions(&row.id, row.created_at).map_err(|e| e.to_string())?;

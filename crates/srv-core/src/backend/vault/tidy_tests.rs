@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::tidy::{archive, list, merge, purge, restore, ArchiveRequest, MergeRequest, KEEP_MS};
 use super::vaults::VaultAgents;
-use super::{agent_changes, create_in, history, reveal_confirmed, seal, shares, signins, vaults, NewEntry, Store};
+use super::{agent_changes, create_in, expiry, history, reveal_confirmed, seal, shares, signins, vaults, versions, NewEntry, Store};
+use crate::backend::storage::vault_versions::VaultVersionRow;
 
 const SECRET: &str = "tidy-sentinel-5521";
 const REASON: &str = "dead test login left from task 31020";
@@ -158,6 +159,25 @@ fn archived_for_30_days_is_removed_and_not_before() {
     assert!(restore(&s, &old).is_err(), "and what was deleted cannot be restored");
     restore(&s, &recent).unwrap();
     assert!(lines(&s, &old).iter().any(|(a, _, _)| a == "removed after 30 days archived"));
+}
+
+#[test]
+fn an_entry_sync_set_aside_outlives_the_30_days_while_a_value_in_it_waits() {
+    let s = store();
+    let (waits, plain, by_an_agent) = (login(&s, "Waits", "alexander"), login(&s, "Plain", "bob"), login(&s, "Archived", "carol"));
+    for id in [&waits, &by_an_agent] {
+        let row = s.vault_get(id).unwrap().unwrap();
+        let sent = VaultVersionRow { seq: 0, entry_id: row.id.clone(), entry_created_at: row.created_at, sealed: row.sealed.clone(), replaced_at: 1, replaced_by: "you".into(), how: "password change".into(), state: versions::SENT.into() };
+        s.vault_version_add(&sent).unwrap();
+    }
+    let old = agentmux_common::time::now_ms() - KEEP_MS - 24 * 60 * 60 * 1000;
+    assert!(s.vault_archive(&waits, old, expiry::ACTOR, REASON).unwrap());
+    assert!(s.vault_archive(&plain, old, expiry::ACTOR, REASON).unwrap());
+    assert!(s.vault_archive(&by_an_agent, old, "builder", REASON).unwrap());
+    purge(&s);
+    assert!(s.vault_get_any(&waits).unwrap().is_some(), "set aside by sync, with a value that waits");
+    assert!(s.vault_get_any(&plain).unwrap().is_none());
+    assert!(s.vault_get_any(&by_an_agent).unwrap().is_none(), "archived by choice: the 30 days hold");
 }
 
 #[test]

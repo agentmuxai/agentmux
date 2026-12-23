@@ -268,6 +268,23 @@ fn a_delete_removes_the_entry_with_its_versions_and_a_second_delete_changes_noth
 }
 
 #[test]
+fn a_delete_sets_aside_an_entry_that_has_a_value_only_this_machine_holds() {
+    let states = [versions::SENT.to_string(), versions::INTERRUPTED.to_string(), versions::OVERTAKEN.to_string(), versions::failed_at(2), format!("{KEPT_PREFIX}changed on a")];
+    for state in states {
+        let (mut a, mut b, p, _, on_b) = both_hold_one();
+        let row = b.store.vault_get(&on_b).unwrap().unwrap();
+        let beside = VaultVersionRow { seq: 0, entry_id: on_b.clone(), entry_created_at: row.created_at, sealed: row.sealed.clone(), replaced_at: NOW + 50, replaced_by: "you".into(), how: "password change".into(), state: state.clone() };
+        b.store.vault_version_add(&beside).unwrap();
+        a.store.vault_delete("entry-a").unwrap();
+        a.capture(VAULT, NOW + 100);
+        ship(&a, &mut b, &p, NOW + 110);
+        assert!(matches!(&settle(&b, NOW + 200)[..], [(_, Ok(Effect::Deleted { .. }))]), "{state}");
+        assert!(crate::backend::vault::tidy::is_set_aside(&b.store, &on_b).unwrap(), "{state}");
+        assert_eq!(b.store.vault_versions(&on_b, row.created_at).unwrap().len(), 1, "{state}");
+    }
+}
+
+#[test]
 fn a_change_made_after_a_delete_brings_the_entry_back_and_keeps_the_delete() {
     let (mut a, mut b, p, _, on_b) = both_hold_one();
     let link = a.link("entry-a");
