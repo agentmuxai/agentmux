@@ -17,4 +17,17 @@ describe("the History tab's styles", () => {
         const meta = rule(compile("..", "agent-view.scss"), /\.agent-history-meta/);
         expect(meta).toMatch(/color:\s*var\(--secondary-text-color\);/);
     });
+
+    it("keeps the session select inside a narrow pane at any zoom", () => {
+        const css = compile("history-navigator.scss");
+        expect(rule(css, /\.agent-history-nav/)).toMatch(/max-width:\s*100%;/);
+        const select = rule(css, /\.agent-history-nav select/);
+        expect(select).toMatch(/min-width:\s*0;/);
+        expect(select).toMatch(/max-width:\s*min\(28em,\s*100%\);/);
+    });
+
+    it("marks the jump's target in the accent colour", () => {
+        const mark = rule(compile("..", "agent-view.scss"), /\.agent-jump-target::after/);
+        expect(mark).toMatch(/box-shadow:\s*inset 0 0 0 2px var\(--accent-color\);/);
+    });
 });

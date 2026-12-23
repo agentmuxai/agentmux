@@ -280,7 +280,7 @@
     }
 
     // The jump's current target. An inset shadow on the row sits under the message card's fill, so the
-    // mark is a layer above the card. The colour is the theme's warning yellow.
+    // mark is a layer above the card. The colour is the theme's accent, which stands out on a light card too.
     .agent-document-row.agent-jump-target {
         // A virtualized row's inline position wins. A row in normal flow needs this so the mark stays on it.
         position: relative;
@@ -290,7 +290,7 @@
             position: absolute;
             inset: 0;
             pointer-events: none;
-            box-shadow: inset 0 0 0 2px var(--warning-color);
+            box-shadow: inset 0 0 0 2px var(--accent-color);
             z-index: var(--z-over-content);
         }
     }
