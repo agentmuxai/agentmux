@@ -197,7 +197,7 @@ describe("the connect card", () => {
 
     it("sends Meta Muse as the token command's vendor id", async () => {
         answer();
-        await mintFor("Meta Muse", "meta-muse");
+        await mintFor("Meta Muse", "muse");
     });
 
     it("refuses a short name and does not ask for a token", async () => {

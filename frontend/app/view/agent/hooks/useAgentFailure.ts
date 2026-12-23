@@ -555,8 +555,12 @@ function watchFailureCleared(s: FailureHookState) {
         if (hadFailure && !hasFailureNow && !s.selfInitiatedClear) {
             s.autoRetries = 0;
         }
-        // Whatever cleared the row, an armed Take over belongs to that row.
-        if (!hasFailureNow) disarmTakeover(s);
+        // Whatever cleared the row, an armed Take over and a running countdown belong to it: left
+        // alone, the countdown would send the person's newest message a second time.
+        if (!hasFailureNow) {
+            disarmTakeover(s);
+            cancelCountdown(s);
+        }
         hadFailure = hasFailureNow;
         s.selfInitiatedClear = false;
     });

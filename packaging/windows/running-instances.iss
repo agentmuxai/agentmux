@@ -89,7 +89,8 @@ begin
 end;
 
 // The file names of the programs that hold a file this setup replaces, as `name (process N)` entries separated by ', '; '' for none.
-function RunningFromInstall: String;
+// WithLauncher is False before the launcher has been moved aside: a running one is not in the way yet.
+function RunningFromInstall(WithLauncher: Boolean): String;
 var
   Dir, VersionDir, Name, Path: String;
   Lines: TArrayOfString;
@@ -111,7 +112,7 @@ begin
       // The root launcher (the agentmux.exe in the install folder), or anything in this version's own folder; not another version's folder.
       // The launcher counts only when it could not be moved aside: a moved one keeps running from its renamed file (and may still
       // be reported under its old name), and nothing of it is replaced.
-      IsProgram := ((LauncherAside = '') and (CompareText(Name, 'agentmux.exe') = 0) and (CompareText(ExtractFilePath(Path), Dir) = 0)) or
+      IsProgram := (WithLauncher and (LauncherAside = '') and (CompareText(Name, 'agentmux.exe') = 0) and (CompareText(ExtractFilePath(Path), Dir) = 0)) or
         (CompareText(Copy(Path, 1, Length(VersionDir)), VersionDir) = 0);
       if IsProgram then
       begin
@@ -124,17 +125,17 @@ begin
 end;
 
 // Waits (up to Patience ms) for the programs of this folder to end; what still runs, as RunningFromInstall says it.
-function RunningAfterWaiting(Patience: Integer): String;
+function RunningAfterWaiting(Patience: Integer; WithLauncher: Boolean): String;
 var
   Waited: Integer;
 begin
-  Result := RunningFromInstall;
+  Result := RunningFromInstall(WithLauncher);
   Waited := 0;
   while (Result <> '') and (Waited < Patience) do
   begin
     Sleep(1000);
     Waited := Waited + 1000;
-    Result := RunningFromInstall;
+    Result := RunningFromInstall(WithLauncher);
   end;
 end;
 
@@ -175,9 +176,9 @@ begin
     Result := 'the ' + Names + ' channels';
 end;
 
-// Called at the start of ssInstall, before any file is copied. Returns only when nothing from this folder runs; otherwise the
+// Called at the start of ssInstall, before any file is copied. Returns only when nothing that counts runs; otherwise the
 // person cancels (or the setup is silent) and the setup stops here with the folder untouched.
-procedure StopIfAgentMuxRuns;
+procedure StopIfAgentMuxRuns(WithLauncher: Boolean);
 var
   Running, Said: String;
   Patience: Integer;
@@ -187,7 +188,7 @@ begin
     Patience := RunningPatienceMs;
   while True do
   begin
-    Running := RunningAfterWaiting(Patience);
+    Running := RunningAfterWaiting(Patience, WithLauncher);
     if Running = '' then
       Exit;
     // The process ids are for the log. The person, and the updater's notice (it takes the AGENTMUX_RUNNING line), get a name.

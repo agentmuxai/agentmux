@@ -85,7 +85,7 @@ export function typedTags(kind: string, source: string): string[] {
     const tags: string[] = [];
     if (kind === "slash") tags.push("slash command");
     if (kind === "bang") tags.push("shell command");
-    if (source === "swarm") tags.push("from Swarm");
+    if (source === "swarm") tags.push("from Fleet");
     if (source === "backfill") tags.push("from an earlier conversation");
     return tags;
 }
