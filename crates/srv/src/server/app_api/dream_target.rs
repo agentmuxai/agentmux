@@ -24,6 +24,13 @@ use crate::backend::storage::bundle_versions::content_hash as bundle_content_has
 use crate::backend::storage::bundles::Bundle;
 use crate::backend::storage::dreams::{memory_kind, Dream};
 
+/// Whether a version's label says that operation `op_id` of dream `dream_id` wrote it.
+fn by_op(source: &str, detail: &str, dream_id: &str, op_id: &str) -> bool {
+    source == "dream"
+        && serde_json::from_str::<serde_json::Value>(detail)
+            .is_ok_and(|d| d["dream_id"].as_str() == Some(dream_id) && d["op_id"].as_str() == Some(op_id))
+}
+
 /// The place a dream's files are, as a step needs it.
 pub(crate) trait Target {
     /// The content hash of a file as it is now, `None` when it does not exist. Never a mirror: the files are what a step changes.
@@ -37,6 +44,8 @@ pub(crate) trait Target {
     fn remove(&self, file: &str) -> Result<(), String>;
     /// The id of the latest version of `file` when it holds `content`: what an applied operation notes.
     fn version_of(&self, file: &str, content: &str) -> Option<String>;
+    /// Whether the latest version of `file` holds `content` and was written by operation `op_id` of dream `dream_id`.
+    fn wrote(&self, file: &str, content: &str, dream_id: &str, op_id: &str) -> bool;
     /// Tell whoever shows the files that they changed.
     fn publish(&self);
 }
@@ -194,6 +203,12 @@ impl Target for GlobalTarget<'_> {
         (latest.content_hash == bundle_content_hash(&entry.name, &instructions)).then_some(latest.id)
     }
 
+    fn wrote(&self, file: &str, content: &str, dream_id: &str, op_id: &str) -> bool {
+        let Some(version) = self.version_of(file, content) else { return false };
+        let Ok(Some(entry)) = self.entry(file) else { return false };
+        matches!(self.state.id_store.bundle_version_latest(&entry.id), Ok(Some(v)) if v.id == version && by_op(&v.source, &v.source_detail, dream_id, op_id))
+    }
+
     fn publish(&self) {
         self.state.broker.publish_event::<crate::backend::mps_events::MemoriesChanged>(&(), vec![], 0);
     }
@@ -274,6 +289,13 @@ impl Target for MemoryTarget<'_> {
             Ok(Some(v)) if v.content_hash == content_hash(content) => Some(v.id),
             _ => None,
         }
+    }
+
+    fn wrote(&self, file: &str, content: &str, dream_id: &str, op_id: &str) -> bool {
+        matches!(
+            self.state.id_store.agent_native_memory_version_latest(&self.owner_id, file),
+            Ok(Some(v)) if v.content_hash == content_hash(content) && by_op(&v.source, &v.source_detail, dream_id, op_id)
+        )
     }
 
     fn publish(&self) {
