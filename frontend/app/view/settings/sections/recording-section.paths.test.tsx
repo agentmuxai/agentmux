@@ -254,7 +254,7 @@ describe("RecordingSection layout", () => {
         );
         expect(row("Engine").textContent).toContain("whisper.cpp runs fully offline; Groq sends audio to Groq's API");
         expect(row("Model").textContent).toContain(
-            "Auto-downloaded on first use. Only one of Model or Model file path applies at a time"
+            "Auto-downloaded on first use. The offered models know English only; give a multilingual model file path for other languages. Only one of Model or Model file path applies at a time"
         );
     });
 
