@@ -12,7 +12,7 @@ resend: boolean,
 /**
  * In an answer only: srv has it queued behind the pane's running turn, with this many messages ahead of it.
  */
-waiting_ahead?: number,
+waiting_ahead?: number, 
 /**
  * In an answer only: when it was queued, in ms since 1970. An old one does not send itself.
  */

@@ -110,11 +110,12 @@ mod tests {
         assert!(store.held_message_add("a", &message("m1", "first"), 1).unwrap());
         assert!(store.held_message_add("a", &message("m2", "second"), 2).unwrap());
         assert!(store.held_message_add("b", &message("m3", "other"), 3).unwrap());
-        // The same id again keeps its text; the same text under another id is its own message.
+        // The same id again keeps its text and goes to the back, as in the pane it was sent from again; the same text
+        // under another id is its own message.
         store.held_message_add("a", &message("m1", "changed"), 4).unwrap();
         store.held_message_add("a", &message("m4", "first"), 5).unwrap();
         let texts: Vec<String> = store.held_messages("a").unwrap().into_iter().map(|m| m.text).collect();
-        assert_eq!(texts, ["first", "second", "first"]);
+        assert_eq!(texts, ["second", "first", "first"]);
         store.held_message_remove("m1").unwrap();
         store.held_message_remove("unknown").unwrap();
         assert_eq!(store.held_messages("a").unwrap().len(), 2);

@@ -4,7 +4,7 @@ import type { HeldMessageEntry } from "./HeldMessageEntry";
 /**
  * The agent's kept messages, oldest first.
  */
-export type HeldMessagesResult = { messages: Array<HeldMessageEntry>,
+export type HeldMessagesResult = { messages: Array<HeldMessageEntry>, 
 /**
  * This call's `remove` took a kept message: `false` when it was gone already, or nothing was to be removed.
  */
