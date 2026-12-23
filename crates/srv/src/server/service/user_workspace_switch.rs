@@ -207,8 +207,7 @@ async fn switch_now(state: &AppState, target_id: &str, window_id: &str) -> Resul
     // it. Until this has worked nothing else changes: a failure puts the
     // client back as it was, so the open workspace stays the open one and its
     // windows stay open (#5360).
-    let before = client_meta_of(store, &SWITCH_META_KEYS);
-    mark_switching(store, &acting);
+    let before = mark_switching(store, &acting);
     let main_ws = match open_target(state, &target, &acting).await {
         Ok(ws) => ws,
         Err(e) => {
@@ -257,19 +256,18 @@ async fn switch_now(state: &AppState, target_id: &str, window_id: &str) -> Resul
 #[cfg(test)]
 pub(crate) const FAIL_OPEN_NAME: &str = "fail-open (test)";
 
-/// Client meta while a switch moves the windows: the workspace that was open, the
-/// window that asked and what it showed.
+/// Client meta while a switch moves the windows: the window that asked, what it showed, and what the client held before
+/// the switch changed anything.
 const SWITCHING_META_KEY: &str = "workspace:switching";
 
-fn mark_switching(store: &Store, acting: &Window) {
-    let meta = client(store).map(|c| c.meta).unwrap_or_default();
-    let mark = json!({
-        "id": meta.get(CURRENT_META_KEY),
-        "name": meta.get(NAME_META_KEY),
-        "window": acting.oid,
-        "shows": acting.workspaceid,
-    });
+/// Marks a switch as under way. Returns what it may change, as it was: put back if the switch fails, or at the next
+/// start if the run stops first.
+fn mark_switching(store: &Store, acting: &Window) -> Vec<(String, Option<Value>)> {
+    let before = client_meta_of(store, &SWITCH_META_KEYS);
+    let held: serde_json::Map<String, Value> = before.iter().filter_map(|(k, v)| Some((k.clone(), v.clone()?))).collect();
+    let mark = json!({ "window": acting.oid, "shows": acting.workspaceid, "before": held });
     set_client_meta(store, vec![(SWITCHING_META_KEY.to_string(), Some(mark))]);
+    before
 }
 
 /// The last run stopped in the middle of a switch (a kill, a crash): the
@@ -288,15 +286,10 @@ pub(crate) fn recover_cut_off_switch(store: &Store) {
             }
         }
     }
-    let was = |key: &str| mark.get(key).filter(|v| !v.is_null()).cloned();
-    set_client_meta(
-        store,
-        vec![
-            (CURRENT_META_KEY.to_string(), was("id")),
-            (NAME_META_KEY.to_string(), was("name")),
-            (SWITCHING_META_KEY.to_string(), None),
-        ],
-    );
+    // Everything the switch may have changed, the target's waiting windows and closed list among it. The mark itself
+    // was not there before, so this removes it.
+    let held = |key: &str| mark.get("before").and_then(|before| before.get(key)).cloned();
+    set_client_meta(store, SWITCH_META_KEYS.iter().map(|key| (key.to_string(), held(key))).collect());
     tracing::warn!("user_workspace: the last run stopped during a switch; the workspace that was open is open again");
 }
 

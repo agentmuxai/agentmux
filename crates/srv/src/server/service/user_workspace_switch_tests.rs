@@ -390,6 +390,26 @@ async fn a_switch_cut_off_by_a_stop_is_undone_at_the_next_start() {
 }
 
 #[tokio::test]
+async fn a_cut_off_switch_gives_back_what_the_client_held_and_drops_what_the_target_left() {
+    let state = fresh_state().await;
+    let main = open_window(&state, "main").await;
+    let other = insert_workspace(&state.mstore, "Other").unwrap();
+    let closed = crate::server::service::session_closed::CLOSED_META_KEY;
+    let waiting = crate::server::service::session_windows::RESTORE_LIST_KEYS[0];
+    set_client_meta(&state.mstore, vec![(closed.to_string(), Some(json!(["a closed window"])))]);
+    mark_switching(&state.mstore, &main);
+    set_current(&state.mstore, &other).unwrap();
+    // What opening the target writes before the stop.
+    set_client_meta(&state.mstore, vec![(waiting.to_string(), Some(json!(["the target's"])))]);
+
+    recover_cut_off_switch(&state.mstore);
+
+    let meta = client(&state.mstore).unwrap().meta;
+    assert_eq!(meta.get(closed), Some(&json!(["a closed window"])), "the closed list is back");
+    assert!(!meta.contains_key(waiting), "the target's waiting windows don't stay under the old workspace");
+}
+
+#[tokio::test]
 async fn saves_wait_while_a_switch_moves_the_windows() {
     let state = fresh_state().await;
     open_window(&state, "main").await;
