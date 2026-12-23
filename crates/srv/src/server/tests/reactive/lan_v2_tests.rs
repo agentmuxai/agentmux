@@ -807,6 +807,14 @@ async fn an_envelope_passed_to_another_channel_is_checked_there_as_it_arrived() 
 fn a_sealed_envelope_goes_on_as_its_words_with_no_signature_to_fail() {
     let sealed = format!("{}{}", crate::backend::jekt_v2::PREFIX, r#"{"envelope":{"body":{"sealed":{"ct":"x"}}},"sig":"x"}"#);
     let mut req = InjectionRequest { delivery_tier: Some("lan".into()), message: "the words".into(), lan_sig: Some("sig".into()), arrived_as: Some(sealed.into()), ..Default::default() };
-    super::super::lan_v2_open::as_it_can_be_checked(&mut req);
+    assert!(super::super::lan_v2_open::as_it_can_be_checked(&mut req));
     assert_eq!((req.message.as_str(), req.lan_sig.as_deref(), req.arrived_as.is_none()), ("the words", None, true));
+}
+
+#[test]
+fn a_sealed_envelope_that_did_not_check_out_stays_here() {
+    let sealed = format!("{}{}", crate::backend::jekt_v2::PREFIX, r#"{"envelope":{"body":{"sealed":{"ct":"x"}}},"sig":"x"}"#);
+    let mut req = InjectionRequest { delivery_tier: Some("lan".into()), lan_verified: Some(false), lan_sig: Some("sig".into()), arrived_as: Some(sealed.into()), ..Default::default() };
+    assert!(!super::super::lan_v2_open::as_it_can_be_checked(&mut req));
+    assert_eq!(req.lan_sig.as_deref(), Some("sig"));
 }

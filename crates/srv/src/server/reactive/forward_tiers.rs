@@ -19,6 +19,8 @@ pub(super) struct Tiers<'a> {
     forwarded_req: InjectionRequest,
     same_host_req: InjectionRequest,
     same_host_tier: &'a str,
+    /// Whether it may be handed to another AgentMux on this computer at all (`as_it_can_be_checked`).
+    goes_on_here: bool,
     /// Whether any forwarding tier found the target alive elsewhere. A target that is alive but
     /// refused is not "absent" and is never held here (durable jekt spec §2.1, condition 3); a
     /// same-host entry whose process is dead — every entry after an srv restart, which changes its
@@ -67,7 +69,7 @@ impl<'a> Tiers<'a> {
             lan_v2::channel_sign_at_origin(&state.mstore, caller_uid, forwarded_req.clone());
         same_host_req.delivery_tier = Some(same_host_tier.to_string());
         // A LAN message that was opened here goes on as it arrived, for the other AgentMux to check.
-        super::lan_v2_open::as_it_can_be_checked(&mut same_host_req);
+        let goes_on_here = super::lan_v2_open::as_it_can_be_checked(&mut same_host_req);
         let alias = former_slug::delivery_alias(state, &req.target_agent);
         Self {
             state,
@@ -78,6 +80,7 @@ impl<'a> Tiers<'a> {
             forwarded_req,
             same_host_req,
             same_host_tier,
+            goes_on_here,
             candidate_seen: false,
             files_too_old: false,
             alias,
@@ -91,13 +94,16 @@ impl<'a> Tiers<'a> {
         mut self,
         replay: &mut replay::Reservation,
     ) -> Option<serde_json::Value> {
-        if let Some(body) = self.same_host_sidecar().await {
-            self.note_flow(MessageFlowVia::Channel, &body, None);
-            return Some(body);
-        }
-        if let Some(body) = self.other_channels().await {
-            self.note_flow(MessageFlowVia::Channel, &body, None);
-            return Some(body);
+        // The two tiers that hand it to another AgentMux on this computer.
+        if self.goes_on_here {
+            if let Some(body) = self.same_host_sidecar().await {
+                self.note_flow(MessageFlowVia::Channel, &body, None);
+                return Some(body);
+            }
+            if let Some(body) = self.other_channels().await {
+                self.note_flow(MessageFlowVia::Channel, &body, None);
+                return Some(body);
+            }
         }
         // Boxed: this tier's future is the largest of the tiers, and a test that awaits the whole delivery holds it on its own stack.
         if let Some(body) = Box::pin(self.lan_peer()).await {

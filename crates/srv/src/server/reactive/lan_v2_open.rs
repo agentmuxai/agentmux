@@ -170,18 +170,23 @@ fn keep_as_arrived(req: &mut InjectionRequest, words: String) {
 
 /// `req` as another AgentMux on this computer can check it for itself. Its LAN signature was made over the envelope it arrived as,
 /// so that is what goes on, not the words it was opened into, which would fail the signature. A sealed body is sealed to this
-/// install, so no other could open it: its words go on with no LAN signature, unproven rather than failing one.
-pub(super) fn as_it_can_be_checked(req: &mut InjectionRequest) {
-    let Some(envelope) = req.arrived_as.take() else { return };
+/// install, so no other could open it: its words go on with no LAN signature, unproven rather than failing one. One that
+/// did not check out here does not go on at all (`false`).
+pub(super) fn as_it_can_be_checked(req: &mut InjectionRequest) -> bool {
+    let Some(envelope) = req.arrived_as.take() else { return true };
     if req.delivery_tier.as_deref() != Some("lan") {
-        return;
+        return true;
     }
     if crate::backend::jekt_v2::is_sealed(&envelope) {
+        if req.lan_verified == Some(false) {
+            return false;
+        }
         req.lan_sig = None;
         req.lan_sig_v2 = None;
     } else {
         req.message = envelope.into();
     }
+    true
 }
 
 #[cfg(test)]
