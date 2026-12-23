@@ -200,10 +200,15 @@ fn list(state: &AppState, entry: &Entry, asked: &str) -> Answer {
     let Some(filter) = state_filter(asked) else {
         return Answer::refused("state must be one of open, claimed, held, blocked, review, done");
     };
-    match items_of(state, entry, filter, LIST_LIMIT) {
+    match items_of(state, entry, filter, LOOKUP_LIMIT) {
         Ok(items) => {
-            let tasks: Vec<Value> = items.iter().map(listed).collect();
-            let answer = json!({ "board": entry.board_slug(), "count": tasks.len(), "tasks": tasks, "more": "get a task for its payload and result" });
+            let tasks: Vec<Value> = items.iter().take(LIST_LIMIT).map(listed).collect();
+            // The numbers of the rest, so an old task is not out of sight: `get` takes each.
+            let rest: Vec<&Value> = items.iter().skip(LIST_LIMIT).filter_map(|i| i.get("num")).collect();
+            let answer = json!({
+                "board": entry.board_slug(), "count": tasks.len(), "total": items.len(), "tasks": tasks, "not_shown": rest,
+                "more": "get a task by its number for its payload and result, also one in not_shown",
+            });
             Answer::ok(format!("{UNTRUSTED_NOTE}\n{answer}"))
         }
         Err(e) => Answer::refused(format!("could not read the board: {e}")),

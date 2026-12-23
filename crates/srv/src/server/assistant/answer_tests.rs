@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A task sent back to a connected assistant: its `get` and `claim` answers say why.
+//! What a connected assistant's `get`, `claim` and `list` answers tell it about its tasks.
 
 use serde_json::{json, Value};
 
@@ -72,4 +72,17 @@ async fn get_gives_the_answer_to_a_question_until_the_next_one() {
     assert!(got.text.contains("the second one"), "{}", got.text);
     line(&state, &id, "asked", "and then?");
     assert!(!run(&state, &e, "Tasks", &get).await.text.contains("the second one"));
+}
+
+#[tokio::test]
+async fn list_says_how_many_tasks_there_are_and_which_it_leaves_out() {
+    let state = test_state();
+    let e = entry();
+    for _ in 0..30 {
+        file_task(&state, &e);
+    }
+    let listed = run(&state, &e, "Tasks", &json!({ "action": "list", "state": "open" })).await;
+    let answer: Value = serde_json::from_str(listed.text.split_once('\n').expect("after the note").1).expect("json");
+    assert_eq!((answer["count"].as_u64(), answer["total"].as_u64()), (Some(25), Some(30)));
+    assert_eq!(answer["not_shown"].as_array().expect("numbers").len(), 5);
 }
