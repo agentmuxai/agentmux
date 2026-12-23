@@ -338,6 +338,11 @@ export class CodeMirrorSession {
         const lang = model.languageAtom();
         const readOnly = model.readOnlyAtom();
 
+        // The body unmounts the container while a file loads. Back on the tab before it has, the view is still in the
+        // old one: move it into the new one, so it keeps its caret and undo history.
+        const parent = this.d.container();
+        if (parent && cm.view && cm.view.dom.parentElement !== parent) parent.appendChild(cm.view.dom);
+
         // Another tab's file was read again, and the tab in front already shows its own text: building or
         // restoring it would lose the caret and the undo history.
         const shown = this.activeTabIdForCm === activeId && this.shownPath === path ? cm.view : null;

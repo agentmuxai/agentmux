@@ -37,6 +37,8 @@ const h = vi.hoisted(() => ({
     readOnly: new Set<string>(),
     listing: [] as { name: string; is_dir: boolean; is_symlink: boolean }[],
     inflight: new Set<Promise<unknown>>(),
+    /** Reads that do not answer until the test says so. */
+    held: new Map<string, Promise<unknown>>(),
     copied: [] as string[],
 }));
 
@@ -59,7 +61,7 @@ vi.mock("@/app/store/rpc-api", () => {
         GetEditorRootsCommand: async () => ({ home: "/home/u", drives: [] }),
         FsListCommand: async (_c, req) => ({ path: req.path, entries: req.path === "/home/u" ? h.listing : [] }),
         FileProbeCommand: async (_c, req) => ({ size: 0, mtime: 0, kind: "text", mime: "text/plain", text: { encoding: "utf-8", bom: "none" }, read_only: h.readOnly.has(req.path) }),
-        ReadEditorFileCommand: (_c, req) => track(Promise.resolve({ content: h.files.get(req.path) ?? "", mtime: 1, size: 1, read_only: h.readOnly.has(req.path), line_ending: /\r\n/.test(h.files.get(req.path) ?? "") ? "crlf" : "lf" })),
+        ReadEditorFileCommand: (_c, req) => h.held.get(req.path) ?? track(Promise.resolve({ content: h.files.get(req.path) ?? "", mtime: 1, size: 1, read_only: h.readOnly.has(req.path), line_ending: /\r\n/.test(h.files.get(req.path) ?? "") ? "crlf" : "lf" })),
         CreateScratchFileCommand: async () => ({ file_path: "/tmp/scratch-1.md", scratch_id: "scratch-1", display_name: "Untitled-1" }),
         // As srv's `fs.rename`: a new name in the same folder, and a taken one refused in words.
         FsRenameCommand: async (_c, req) => {
@@ -280,6 +282,7 @@ beforeEach(() => {
     h.runners.clear();
     h.settings = {};
     h.readOnly.clear();
+    h.held.clear();
     h.listing = [{ name: "src", is_dir: true, is_symlink: false }, { name: "a.ts", is_dir: false, is_symlink: false }];
     h.lsp.startOk = true;
     h.lsp.n = 0;
@@ -450,6 +453,27 @@ describe("switching and closing tabs", () => {
         await settle();
         probe(v, "back on a");
         await expect(out()).toMatchFileSnapshot(snap("tabs-other-viewer"));
+    });
+});
+
+describe("coming back before the next file has loaded", () => {
+    it("shows the file again, with its caret, in the pane", async () => {
+        const v = await mountView();
+        const a = await open(v.model, "/home/u/a.ts");
+        moveCaret(v.model, 7);
+        let answer!: (read: unknown) => void;
+        h.held.set("/home/u/b.ts", new Promise((r) => (answer = r)));
+        void v.model.openFile("/home/u/b.ts");
+        await sleep(50);
+        v.model.switchTab(a);
+        await sleep(50);
+        expect(v.container.querySelectorAll(".cm-editor").length).toBe(1);
+        expect(cm(v.model)!.dom.isConnected).toBe(true);
+        expect(cm(v.model)!.state.selection.main.head).toBe(7);
+        answer({ content: "export const b = 2;\n", mtime: 1, size: 1, read_only: false });
+        await settle();
+        expect(cm(v.model)!.state.doc.toString()).toBe("export const a = 1;\n");
+        expect(v.container.querySelectorAll(".cm-editor").length).toBe(1);
     });
 });
 
