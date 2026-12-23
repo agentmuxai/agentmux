@@ -657,6 +657,41 @@ mod tests {
         assert_eq!(skipped, 1);
     }
 
+    /// The scan reads whole conversations, slowly on a loaded machine: none of it may wait for the store's writer,
+    /// which every agent's appends share.
+    #[test]
+    fn the_record_is_read_while_the_writer_holds_its_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = Arc::new(FileStore::open(&dir.path().join("filestore.db")).unwrap());
+        let first = init("s1", "/w");
+        append(&fs, &zone(), &[first.clone()]);
+        stamp(&fs, &zone(), 0, 1_000);
+        append(&fs, &zone(), &[assistant("s1", "answer")]);
+        stamp(&fs, &zone(), first.len() as u64 + 1, 5_000);
+
+        let held = fs.lock_conn();
+        let reader = {
+            let fs = fs.clone();
+            std::thread::spawn(move || {
+                let records = AgentRecords::new(Some(fs.clone()));
+                let (sessions, problems) = records.sessions_of(UID);
+                let (messages, _) = records.read(&sessions[0]).unwrap();
+                let zones = fs.zone_ids_with_prefix("agent:").unwrap();
+                (problems, sessions[0].last_ms, messages.len(), zones)
+            })
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !reader.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(reader.is_finished(), "the history scan waited for the writer's connection");
+        drop(held);
+        let (problems, last_ms, messages, zones) = reader.join().unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!((last_ms, messages), (5_000, 1));
+        assert_eq!(zones, vec![zone()]);
+    }
+
     #[test]
     fn no_store_reads_nothing() {
         let records = AgentRecords::new(None);
