@@ -56,6 +56,10 @@ pub struct VaultInfo {
 pub struct VaultSharing {
     // The tier (the Vault spec's section 7): `lan`.
     pub tier: String,
+    // Whether the Vault is also in AgentMux Cloud: stopping on the network then deletes nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub cloud: Option<bool>,
     // `origin` for a Vault made here, `replica` for one that arrived from another machine.
     pub role: String,
     // The machine a replica came from, as the person knows it; empty for an origin.
@@ -278,6 +282,7 @@ fn unserved(store: &Store) -> Result<std::collections::BTreeSet<String>, String>
 fn sharing_line(store: &Store, s: &super::sharing::Sharing, me: Option<&str>) -> VaultSharing {
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
     let listed = super::sharing_remove::machines(&conn, &s.collection);
+    let cloud = crate::backend::user_sync::served::is_cloud(&conn, &s.collection).ok().filter(|cloud| *cloud);
     let names: Vec<(String, String)> = listed.iter().map(|m| (m.id.clone(), m.name.clone())).collect();
     let machines = listed.into_iter().map(|m| MachineLine { here: me == Some(m.id.as_str()), id: m.id, name: m.name }).collect();
     let removed = me.is_some_and(|me| super::sharing_remove::was_removed(&conn, &s.collection, me));
@@ -295,7 +300,7 @@ fn sharing_line(store: &Store, s: &super::sharing::Sharing, me: Option<&str>) ->
     let question = me.filter(|_| !removed).and_then(|me| sharing_question::question(&conn, &s.collection, me));
     let answered = me.filter(|_| question.is_none()).and_then(|me| sharing_question::answered(&conn, &s.collection, me));
     let rejoining = removed && super::sharing_rejoin::is_asking(&conn, &s.collection);
-    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), held, restored, forks, question, answered, let_back, history, joins: Vec::new(), machines, removed, rejoining, sync, only_here }
+    VaultSharing { tier: "lan".into(), cloud, role: s.role.text().into(), from: s.from_label.clone(), held, restored, forks, question, answered, let_back, history, joins: Vec::new(), machines, removed, rejoining, sync, only_here }
 }
 
 fn clean_name(store: &Store, name: &str, besides: Option<&str>) -> Result<String, String> {

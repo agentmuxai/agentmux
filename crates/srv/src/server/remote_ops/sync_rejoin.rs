@@ -156,8 +156,9 @@ fn asked_for(store: &Store, wan: &WanIdentityStore) -> Vec<(String, Vec<String>)
         if !ctx.active {
             return Vec::new();
         }
-        let collections = sharing_rejoin::still_asking(ctx);
-        collections.into_iter().map(|c| {
+        let Ok(unserved) = crate::backend::user_sync::served::unserved(ctx.conn) else { return Vec::new() };
+        let collections = sharing_rejoin::still_asking(ctx).into_iter().filter(|c| !unserved.contains(c));
+        collections.map(|c| {
             let machines = sharing_rejoin::to_ask(ctx, &c);
             (c, machines)
         }).collect()
