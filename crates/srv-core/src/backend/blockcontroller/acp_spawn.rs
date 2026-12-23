@@ -1235,7 +1235,9 @@ fn flush_held_prompt(
     })
     .to_string();
     if let Some(ref tx) = inner.stdin_tx {
-        if tx.try_send(req).is_err() {
+        if tx.try_send(req).is_ok() {
+            crate::backend::reactive::held_notes::written_in(block_id, &prompt);
+        } else {
             tracing::warn!(block_id = %block_id, "[acp] session/prompt send failed — channel full or closed");
             // The text goes back to the head of the queue: the sender was told it would be sent, and the next turn end
             // or the next start sends it.

@@ -330,7 +330,7 @@ async fn the_picker_lists_people_of_other_machines_and_says_which_can_be_chatted
 }
 
 #[tokio::test]
-async fn a_sync_with_a_cursor_the_home_does_not_know_brings_everything_and_the_copy_asks_from_what_the_home_has() {
+async fn a_sync_with_a_cursor_the_home_does_not_know_brings_everything_and_a_copy_no_sync_answered_asks_from_the_start() {
     let state = crate::server::tests::test_state();
     let id = started_here(&state);
     say(&state, &id, "01-A", "one", 10);
@@ -338,13 +338,13 @@ async fn a_sync_with_a_cursor_the_home_does_not_know_brings_everything_and_the_c
     let unknown = serve_sync(&state, &bob, &ids_of(ME, &bob), &id, Some("01-NEVER-THERE"));
     assert!(unknown.ok, "an unknown cursor is not a failure: {}", unknown.why);
     assert_eq!(unknown.messages.len(), 1);
-    // In a copy, a message of mine that the home never took is not where the next sync starts from.
+    // A copy that was only told of messages, and never answered a sync, asks from the start.
     copy_of(&state, "COPY1", "install-bob");
     apply(&state, &bob, &ids_of(ME, &bob), WireOp::Msg { v: WIRE_VERSION, message: message("01-HOME-1", "COPY1", "loc:cy", "from the home") }).unwrap();
     let own = NewMessage { body: "never arrived".into(), id: Some("01-ME-9".into()), sending: true, ..Default::default() };
     let (mine, _) = state.mstore.chat_post("COPY1", &local_person(), &own, 50).unwrap();
     state.mstore.chat_message_state_set(&mine.id, ChatMessageState::Failed).unwrap();
-    assert_eq!(state.mstore.chat_sync_after("COPY1").unwrap().as_deref(), Some("01-HOME-1"));
+    assert_eq!(state.mstore.chat_sync_after("COPY1").unwrap(), None);
 }
 
 fn change_op(conversation: &str, message: &str, change: WireChange) -> WireOp {
@@ -723,4 +723,37 @@ async fn a_message_told_as_it_was_written_does_not_move_a_copy_past_what_it_miss
     // A page whose end is not sent (an agent's words) is passed, and more is asked for.
     assert!(apply_sync_answer(&state, &bob, &ids, "COPY1", synced(&[], "01-N-AGENT", true)));
     assert_eq!(after().as_deref(), Some("01-N-AGENT"));
+}
+
+#[tokio::test]
+async fn a_sync_with_no_cursor_or_an_unknown_one_brings_the_oldest_page_first() {
+    let state = crate::server::tests::test_state();
+    let id = started_here(&state);
+    let count = SYNC_PAGE as usize + 5;
+    for i in 0..count {
+        say(&state, &id, &format!("01-{i:04}"), &format!("m{i}"), 10 + i as i64);
+    }
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    for after in [None, Some("01-NEVER-THERE")] {
+        let first = serve_sync(&state, &bob, &ids, &id, after);
+        assert_eq!((first.messages.len(), first.messages[0].body.as_str(), first.more), (SYNC_PAGE as usize, "m0", true), "{after:?}");
+        assert_eq!(first.upto.as_deref(), Some(format!("01-{:04}", SYNC_PAGE - 1).as_str()));
+        let rest = serve_sync(&state, &bob, &ids, &id, first.upto.as_deref());
+        assert_eq!((rest.messages.len(), rest.more), (5, false));
+    }
+}
+
+#[tokio::test]
+async fn a_message_told_before_the_first_sync_does_not_hide_the_ones_missed_before_it() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let said = |id: &str| message(id, "COPY1", "loc:cy", id);
+    apply(&state, &bob, &ids, WireOp::Msg { v: WIRE_VERSION, message: said("01-M3") }).unwrap();
+    assert_eq!(state.mstore.chat_sync_after("COPY1").unwrap(), None, "the first sync asks from the start");
+    let answer = WireAnswer { messages: ["01-M1", "01-M2", "01-M3"].iter().map(|id| said(id)).collect(), upto: Some("01-M3".into()), ..WireAnswer::yes() };
+    assert!(!apply_sync_answer(&state, &bob, &ids, "COPY1", answer));
+    assert_eq!(state.mstore.chat_read("COPY1", &local_person(), None, None, None).unwrap().messages.len(), 3, "the one already here once");
 }

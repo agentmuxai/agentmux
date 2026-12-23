@@ -174,18 +174,31 @@ type WhenDelivered = Box<dyn FnOnce() + Send>;
 
 /// What waits for a note to reach its agent, by pane and key. A note that never does (dropped for a newer one, or gone with a restart)
 /// leaves its entry unrun.
-static WHEN_DELIVERED: LazyLock<Mutex<HashMap<(String, String), WhenDelivered>>> = LazyLock::new(Default::default);
+static WHEN_DELIVERED: LazyLock<Mutex<HashMap<(String, String), (String, WhenDelivered)>>> = LazyLock::new(Default::default);
 
-/// Run `then` once the note for `block_id` under `key` has gone to the agent. A later call for the same note takes this one's place.
-pub fn when_delivered(block_id: &str, key: &str, then: impl FnOnce() + Send + 'static) {
-    WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner()).insert((block_id.to_string(), key.to_string()), Box::new(then));
+/// Run `then` once the note `text` for `block_id` under `key` has gone to the agent. A later call for the same note takes this one's place.
+pub fn when_delivered(block_id: &str, key: &str, text: &str, then: impl FnOnce() + Send + 'static) {
+    let waiting: (String, WhenDelivered) = (text.to_string(), Box::new(then));
+    WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner()).insert((block_id.to_string(), key.to_string()), waiting);
 }
 
 /// The note for `block_id` under `key` has gone to the agent: held and taken by a message ([`Attached::delivered`]), or joined to a turn.
 pub fn note_delivered(block_id: &str, key: &str) {
-    let then = WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner()).remove(&(block_id.to_string(), key.to_string()));
-    if let Some(then) = then {
+    let waiting = WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner()).remove(&(block_id.to_string(), key.to_string()));
+    if let Some((_, then)) = waiting {
         then();
+    }
+}
+
+/// `prompt` was written to the agent in `block_id`: what waits for the notes in it runs. For a controller that queues messages as
+/// text, without the keys of the notes they carry.
+pub fn written_in(block_id: &str, prompt: &str) {
+    let keys: Vec<String> = {
+        let waiting = WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner());
+        waiting.iter().filter(|((block, _), (text, _))| block == block_id && prompt.contains(text.as_str())).map(|((_, key), _)| key.clone()).collect()
+    };
+    for key in keys {
+        note_delivered(block_id, &key);
     }
 }
 

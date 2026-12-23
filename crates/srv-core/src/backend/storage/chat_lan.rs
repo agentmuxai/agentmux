@@ -60,19 +60,31 @@ impl Store {
         conversation_of(&conn, conversation, &ChatPrincipal { kind, id, name: String::new() })
     }
 
-    /// Where a copy's next sync starts from: after the last message a sync answer reached. A message the home told of as it was written
-    /// does not move this: one that came after a gap would put the gap behind it for good. A copy no sync has answered starts from the
-    /// oldest message it has that the home has too (one that is `delivered`).
+    /// Where a copy's next sync starts from: after the last message a sync answer reached; None, from the start, for a copy no sync has
+    /// answered. A message the home told of as it was written does not move this: one that came after a gap would put the gap behind it.
     pub fn chat_sync_after(&self, conversation: &str) -> Result<Option<String>, ChatError> {
         let conn = self.conn().lock().unwrap();
-        let reached: Option<String> =
-            conn.query_row("SELECT after_id FROM chat_sync_cursor WHERE conversation = ?1", params![conversation], |r| r.get(0)).optional()?;
-        if reached.is_some() {
-            return Ok(reached);
-        }
-        Ok(conn
-            .query_row("SELECT id FROM chat_message WHERE conversation = ?1 AND state = 'delivered' ORDER BY seq ASC LIMIT 1", params![conversation], |r| r.get(0))
-            .optional()?)
+        Ok(conn.query_row("SELECT after_id FROM chat_sync_cursor WHERE conversation = ?1", params![conversation], |r| r.get(0)).optional()?)
+    }
+
+    /// A page of a sync for the member `who`: up to `limit` messages after `after`, oldest first, and whether there are more. From where
+    /// they joined when there is no `after`, or the conversation does not have it (a home rolled back).
+    pub fn chat_sync_page(&self, conversation: &str, who: &ChatPrincipal, after: Option<&str>, limit: u32) -> Result<(Vec<ChatMessage>, bool), ChatError> {
+        let conn = self.conn().lock().unwrap();
+        let joined: i64 = conn
+            .query_row("SELECT join_seq FROM chat_member WHERE conversation = ?1 AND kind = ?2 AND id = ?3", params![conversation, who.kind.as_str(), who.id], |r| r.get(0))
+            .optional()?
+            .ok_or(ChatError::NotMember)?;
+        let from: i64 = match after {
+            Some(id) => conn.query_row("SELECT seq FROM chat_message WHERE id = ?1 AND conversation = ?2", params![id, conversation], |r| r.get(0)).optional()?.unwrap_or(0),
+            None => 0,
+        };
+        let mut stmt = conn.prepare("SELECT id FROM chat_message WHERE conversation = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3")?;
+        let mut ids = stmt.query_map(params![conversation, from.max(joined), i64::from(limit) + 1], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        let more = ids.len() > limit as usize;
+        ids.truncate(limit as usize);
+        let messages = ids.iter().map(|id| message_by_id(&conn, id)).collect::<Result<Vec<_>, _>>()?;
+        Ok((messages, more))
     }
 
     /// A sync answer was taken up to the message `id`.

@@ -485,6 +485,35 @@ async fn a_message_sent_during_a_turn_waits_for_its_end_and_goes_then_as_the_nex
     assert_eq!(c.submit_input(BlockInputUnion::data(b"after".to_vec())).unwrap(), SendOutcome::Sent, "an idle agent gets it at once");
 }
 
+/// What waits for a note on a queued message runs when the queue is written, not when the message is taken.
+#[tokio::test]
+async fn a_note_on_a_queued_acp_message_is_delivered_when_the_queue_is_written() {
+    use crate::backend::reactive::held_notes;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let block = "queued-note-block";
+    let c = AcpController::new("tab".into(), block.into(), None, None, None, None);
+    let (tx, mut rx) = mpsc::channel(32);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+    }
+    let r = reader_of(&c);
+    c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+    let (first_id, _) = prompt_sent(&mut rx);
+    held_notes::hold(block, "queued-note", "[AgentMux] a bulletin");
+    let seen = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = seen.clone();
+    held_notes::when_delivered(block, "queued-note", "[AgentMux] a bulletin", move || flag.store(true, Ordering::SeqCst));
+    let (message, attached) = held_notes::attach(block, "second");
+    assert_eq!(c.submit_input(BlockInputUnion::data(message.into_bytes())).unwrap(), SendOutcome::Deferred);
+    attached.queued();
+    assert!(!seen.load(Ordering::SeqCst), "nothing has been written yet");
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "result": { "stopReason": "end_turn" } }).to_string());
+    assert!(prompt_sent(&mut rx).1.contains("a bulletin"));
+    assert!(seen.load(Ordering::SeqCst), "written now");
+}
+
 /// The turn ends by an error (the agent refused the prompt): a message queued behind it still goes.
 #[tokio::test]
 async fn a_message_queued_behind_a_turn_that_ends_in_an_error_still_goes() {

@@ -668,20 +668,16 @@ fn serve_sync(state: &AppState, peer: &Pairing, ids: &Ids, conversation: &str, a
         Err(e @ (ChatError::Store(_) | ChatError::NotFound(_))) => return WireAnswer::later(e.to_string()),
         Err(e) => return WireAnswer::no(e.to_string()),
     };
-    // A cursor the home does not know (a message of the copy's that never got there) is no reason to bring nothing: the whole of what the member may see.
-    let page = match state.mstore.chat_read(conversation, &author, None, after, Some(SYNC_PAGE)) {
-        Err(ChatError::NotFound(_)) if after.is_some() => state.mstore.chat_read(conversation, &author, None, None, Some(SYNC_PAGE)),
-        other => other,
-    };
-    let page = match page {
+    // Oldest first, page by page. A cursor this machine does not know is no reason to bring nothing: from where the member joined.
+    let (page, more) = match state.mstore.chat_sync_page(conversation, &author, after, SYNC_PAGE) {
         Ok(page) => page,
         Err(e @ ChatError::Store(_)) => return WireAnswer::later(e.to_string()),
         Err(e) => return WireAnswer::no(e.to_string()),
     };
-    let upto = page.messages.last().map(|m| m.id.clone());
-    let messages = page.messages.iter().filter(|m| !m.deleted).filter_map(|m| message_of(m, ids)).collect();
+    let upto = page.last().map(|m| m.id.clone());
+    let messages = page.iter().filter(|m| !m.deleted).filter_map(|m| message_of(m, ids)).collect();
     let WireOp::Conv { conversation: snapshot, .. } = conversation_op(&conv, ids) else { return WireAnswer::no("not understood") };
-    WireAnswer { conversation: Some(snapshot), messages, upto, more: page.has_newer, ..WireAnswer::yes() }
+    WireAnswer { conversation: Some(snapshot), messages, upto, more, ..WireAnswer::yes() }
 }
 
 /// Ask each home for what this machine's copies missed (a gap after the outbox gave up, a member list change that was not told): the
@@ -717,7 +713,10 @@ pub(crate) fn apply_sync_answer(state: &AppState, peer: &Pairing, ids: &Ids, con
         return false;
     }
     if let Some(snapshot) = answer.conversation {
-        let _ = apply(state, peer, ids, WireOp::Conv { v: WIRE_VERSION, conversation: snapshot });
+        // The messages may be from members this adds: with the store failing, none are taken and the next sync starts where this one did.
+        if let Err(ChatError::Store(_)) = apply(state, peer, ids, WireOp::Conv { v: WIRE_VERSION, conversation: snapshot }) {
+            return false;
+        }
     }
     let (mut reached, mut all) = (None, true);
     for message in answer.messages.into_iter().take(SYNC_PAGE as usize) {
@@ -792,7 +791,10 @@ fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), 
             if author.key() == local_person().key() {
                 // My own message coming back from the home: it is there, and delivered; one that I never wrote is refused.
                 let mine = state.mstore.chat_message(&message.id, &local_person()).map_err(|_| ChatError::Forbidden("the home cannot write as you".to_string()))?;
-                set_state(state, &mine.id, ChatMessageState::Delivered);
+                // A sync tells it again: the person hears of it only when it changes.
+                if mine.state != ChatMessageState::Delivered {
+                    set_state(state, &mine.id, ChatMessageState::Delivered);
+                }
                 return Ok(());
             }
             store_message(state, &handle, peer, &message, &author, ids)?;

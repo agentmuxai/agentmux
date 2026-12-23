@@ -92,7 +92,7 @@ pub(super) fn push_to_running(
         }
         let key = note_key(b);
         let (store, reader, id) = (store.clone(), name.clone(), b.id.clone());
-        crate::backend::reactive::held_notes::when_delivered(&r.block_id, &key, move || {
+        crate::backend::reactive::held_notes::when_delivered(&r.block_id, &key, &text, move || {
             let _ = store.bulletins_mark_seen(&reader, std::slice::from_ref(&id));
         });
         if crate::backend::blockcontroller::system_note_into_turn_or_hold(&r.block_id, &key, &text) {

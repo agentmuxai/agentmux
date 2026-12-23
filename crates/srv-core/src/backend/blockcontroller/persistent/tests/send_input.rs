@@ -3119,7 +3119,7 @@ async fn a_note_on_a_queued_message_counts_as_delivered_only_once_written() {
     held_notes::hold(&c.block_id, "queued-bulletin", "[AgentMux] a bulletin");
     let seen = std::sync::Arc::new(AtomicBool::new(false));
     let flag = seen.clone();
-    held_notes::when_delivered(&c.block_id, "queued-bulletin", move || flag.store(true, Ordering::SeqCst));
+    held_notes::when_delivered(&c.block_id, "queued-bulletin", "[AgentMux] a bulletin", move || flag.store(true, Ordering::SeqCst));
     let (message, attached) = held_notes::attach(&c.block_id, "news");
     let record = RecordOrigin { origin: MessageOrigin::user(), notes: attached.note_texts(), resend: false };
     let keyed = attached.keyed_notes();

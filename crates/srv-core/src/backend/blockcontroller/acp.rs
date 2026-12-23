@@ -890,6 +890,7 @@ impl AcpController {
             }
             return Err(e);
         }
+        crate::backend::reactive::held_notes::written_in(&self.block_id, &message);
         Ok(SendOutcome::Sent)
     }
 
