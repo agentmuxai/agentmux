@@ -134,6 +134,20 @@ fn an_images_send_copy_keeps_its_id_and_send_suffix_so_reload_and_the_image_coun
     assert_eq!(std::fs::read(cwd.path().join(CONTAINER_ATTACHMENTS_SUBDIR).join(format!("{HASH_A}.v1-e2000.send.png"))).unwrap(), b"png bytes");
 }
 
+#[test]
+fn a_containers_attachment_copies_are_kept_out_of_the_projects_commits() {
+    let host = tempfile::tempdir().unwrap();
+    let send_copy = host.path().join(format!("{HASH_A}.v1-e2000.send.png"));
+    std::fs::write(&send_copy, b"png bytes").unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(cwd.path().join(".git/info")).unwrap();
+
+    rehome_for_container(vec![resolved(1, "shot.png", send_copy)], Vec::new(), cwd.path().to_str().unwrap());
+
+    let exclude = std::fs::read_to_string(cwd.path().join(".git/info/exclude")).unwrap_or_default();
+    assert!(exclude.lines().any(|l| l == format!("/{CONTAINER_ATTACHMENTS_SUBDIR}")), "{exclude}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_cwd_reached_through_a_symlinked_ancestor_is_not_refused() {

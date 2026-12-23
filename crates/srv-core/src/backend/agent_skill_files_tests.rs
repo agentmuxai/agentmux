@@ -296,3 +296,44 @@ fn a_resume_of_a_host_agent_in_a_folder_a_container_agent_can_write_keeps_its_sk
         assert!(!crate::backend::host_agent_files::plugin_dir(&own).join("skills/tidy-disk").exists());
     });
 }
+
+/// The repository's own exclude list, without its comments.
+fn excluded(dir: &std::path::Path) -> Vec<String> {
+    let text = std::fs::read_to_string(dir.join(".git/info/exclude")).unwrap_or_default();
+    text.lines().filter(|l| !l.starts_with('#')).map(str::to_string).collect()
+}
+
+/// One launch's writes into `dir`, as the config writers make them.
+fn launch(dir: &std::path::Path, files: &[(&str, &str)]) {
+    let skill_files = SkillFiles::prepare(dir, files.iter().copied());
+    for (path, content) in files.iter().filter(|(path, _)| skill_files.may_write(path)) {
+        let at = dir.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, content).unwrap();
+    }
+    skill_files.record(dir);
+}
+
+#[test]
+fn what_agentmux_makes_in_a_project_is_kept_out_of_its_commits() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".git/info")).unwrap();
+    let files = [(".claude/settings.json", "{}"), (".claude/skills/review/SKILL.md", "body"), (".claude/commands/go.md", "body")];
+    launch(dir.path(), &files);
+    launch(dir.path(), &files);
+    assert_eq!(
+        excluded(dir.path()),
+        ["/.claude/commands/go.md", "/.claude/settings.json", "/.claude/skills/review/SKILL.md", "/.claude/.agentmux-*"]
+    );
+}
+
+#[test]
+fn a_projects_own_settings_and_commands_are_not_hidden_from_git() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".git/info")).unwrap();
+    std::fs::create_dir_all(dir.path().join(".claude/commands")).unwrap();
+    std::fs::write(dir.path().join(".claude/settings.json"), "mine").unwrap();
+    std::fs::write(dir.path().join(".claude/commands/go.md"), "mine").unwrap();
+    launch(dir.path(), &[(".claude/settings.json", "{}"), (".claude/commands/go.md", "body")]);
+    assert_eq!(excluded(dir.path()), ["/.claude/.agentmux-*"]);
+}

@@ -349,6 +349,10 @@ pub(crate) fn rehome_for_container(
         item.note = item.note.map(|note| rehome_text_companion(&note, &workdir, &container_root));
         rehomed.push(item);
     }
+    // The copies are for the agent to read, never part of the project.
+    if !rehomed.is_empty() {
+        crate::backend::git_exclude::keep_out_of_git(std::path::Path::new(host_cwd), &[CONTAINER_ATTACHMENTS_SUBDIR]);
+    }
     (rehomed, missing)
 }
 

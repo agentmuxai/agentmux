@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Keeps the startup files AgentMux writes for an agent out of the commits of the folder they are written into.
+//! Keeps the files AgentMux writes for an agent out of the commits of the folder they are written into: the startup
+//! files (below), the skill, command and settings files it makes, its own records, and a container agent's attachments.
 //!
 //! An agent's working folder can be a git repository, and the startup file AgentMux composes for it (`CLAUDE.md`
 //! and the other harnesses' equivalents, or `.claude/AGENTMUX_MEMORY.md` beside a `CLAUDE.md` that is the
@@ -31,6 +32,18 @@ pub fn keep_out_of_git(work_dir: &Path, names: &[&str]) {
     };
     if let Err(e) = add_patterns(&exclude, &patterns) {
         tracing::warn!(exclude = %exclude.display(), error = %e, "git_exclude: could not keep the startup file out of commits");
+    }
+}
+
+/// Keeps what AgentMux records about itself in `work_dir` (the `.claude/.agentmux-*` files: its lists, its lock and its
+/// copies of what it wrote) out of the repository's commits, under one pattern.
+pub fn keep_own_files_out_of_git(work_dir: &Path) {
+    let Some((exclude, mut patterns)) = entries_for(work_dir, &[".claude/.agentmux-"]) else {
+        return;
+    };
+    patterns.iter_mut().for_each(|p| p.push('*'));
+    if let Err(e) = add_patterns(&exclude, &patterns) {
+        tracing::warn!(exclude = %exclude.display(), error = %e, "git_exclude: could not keep AgentMux's own files out of commits");
     }
 }
 
