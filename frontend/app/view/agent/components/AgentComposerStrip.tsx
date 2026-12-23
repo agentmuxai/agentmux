@@ -59,7 +59,7 @@ import { compactionCountdownText, contextTitle, ctxBand } from "./context-bandwi
 import { edgeOrderer, fallbackLayout, measuredLayout, rowCountFor, type ComposerRow } from "./composer-row-layout";
 import { useBlockStats } from "@/app/hook/useBlockStats";
 import { BlockStatsBadge } from "@/element/blockstats";
-import { ACCOUNT_BUDGETS, accountInitial, foldJumpWidth, shortContextText } from "./composer-forms";
+import { ACCOUNT_BUDGETS, SEAT_KEY, accountInitial, foldJumpWidth, shortContextText } from "./composer-forms";
 import { JumpToLastMessageButton } from "./JumpToLastMessageButton";
 import { useSlotForms } from "./composer-forms-probes";
 import { latchLayout, SETTLE_MS, type Latch } from "./composer-row-latch";
@@ -323,7 +323,7 @@ const seatOf = (props: AgentComposerStripProps) => readSeatMeta(props.blockAtom?
  */
 function seatSlot(props: AgentComposerStripProps): Slot {
     return {
-        key: "seat",
+        key: SEAT_KEY,
         side: "left",
         interactive: false,
         compact: true,
@@ -846,12 +846,23 @@ function useSlotWidths(slots: Accessor<Slot[]>, stripWidth: Accessor<number>, re
             // Rounding up keeps the anti-jitter bucketing while
             // guaranteeing the JS decision always fires at-or-before the
             // point real layout would overflow.
+            // Beside a seat tag the model button can be measured while a row it shares has cut its label short (a pane
+            // as it first lays out, or as the tag arrives). Kept, that width pairs it with whatever only fits because it
+            // is cut, and the account gives up its words to join it. So it counts at its whole label, up to the strip.
+            const cut = key === "runtime" && keys.includes(SEAT_KEY) ? labelCutOff(el) * zoomRatio(refs) : 0;
+            if (cut > 0) total = Math.min(total + cut, stripWidth() || Infinity);
             widths[key] = Math.ceil(total / 8) * 8;
         }
         setSlotWidths(widths);
     });
     return slotWidths;
 }
+
+/** How much of the model button's label a squeezed row is cutting off, in the label's own px. */
+const labelCutOff = (slot: HTMLElement): number => {
+    const label = slot.querySelector<HTMLElement>(".agent-runtime-dropup-trigger-label");
+    return label ? Math.max(0, label.scrollWidth - label.clientWidth) : 0;
+};
 
 // reagent P1 on PR #2808: `<For>` (below) reconciles by referential
 // identity of each item in its `each` array — passing `slots()`

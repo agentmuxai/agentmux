@@ -74,6 +74,7 @@ const SELECTORS: [string, string][] = [
     [".runtime-badge", "badge"],
     [".agent-composer-strip-view", "view"],
     [".block-stats-badge", "stats"],
+    [".agent-composer-strip-seat", "seat"],
 ];
 function widthOf(el: Element): number {
     const probe = el.getAttribute("data-probe");
@@ -632,5 +633,30 @@ describe("AgentComposerStrip — the view eye", () => {
             expect(eye()).toBe(first);
             expect(first.isConnected).toBe(true);
         }
+    });
+});
+
+describe("AgentComposerStrip — a role tag beside a model button that was measured cut short", () => {
+    const seated = { blockAtom: () => ({ meta: { "agent:seat": { role: "leader", qualifier: "product" } } }) as never };
+    /** The model button reports 80 px: a row it shared had cut 40 px off its label. */
+    const cutShort = (container: HTMLElement) => {
+        widths.runtime = 80;
+        widths.seat = 80;
+        const label = container.querySelector(".agent-runtime-dropup-trigger-label")!;
+        Object.defineProperty(label, "scrollWidth", { configurable: true, value: 140 });
+        Object.defineProperty(label, "clientWidth", { configurable: true, value: 100 });
+    };
+
+    it("counts the button at its whole label, so nothing is paired with it that only fits because it is cut", () => {
+        const { container } = renderStrip(seated);
+        cutShort(container);
+        // 120 for the button, not 80: 120 + 104 + 80 + 160 + 112 + 4 x 8.
+        expect(narrowestOneRow(container)).toBe(608);
+    });
+
+    it("leaves a pane with no seat laid out as before", () => {
+        const { container } = renderStrip();
+        cutShort(container);
+        expect(narrowestOneRow(container)).toBe(480);
     });
 });
