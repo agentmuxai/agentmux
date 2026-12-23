@@ -305,7 +305,8 @@ purpose line of each template of §4. Two links: "What's a factory?" (opens the 
   The request is a short, fixed brief with the template id and the board's slug.
 - **Once, and dismissable.** State is `factory:offer` in settings: `unseen`, `dismissed` (with the release it was
   dismissed at), `chosen` or `done`. It shows only when `unseen`. "Not now" sets `dismissed` and it never returns
-  by itself; a later release does not re-show it. Existing users with several boards and tasks see it once, as a
+  by itself; a later release does not re-show it. Creating a factory in the app (from the card, the Factory pane or its
+  template panel) sets `chosen`, so the new factory's board does not open under the card. Existing users with several boards and tasks see it once, as a
   card, not a startup interruption.
 - **Never in the way:** not a toast on every start, not a modal, not above a pane the person is typing in. It sits at
   the top of the Kanban or the new-tab surface.

@@ -22,6 +22,7 @@ import { TemplateArt } from "@/app/view/art/TemplateArt";
 import { focusOnOpen } from "@/util/focusutil";
 
 import { FactoryTemplateFlow } from "./factory-flow";
+import { chooseFactoryOffer } from "./factory-offer-state";
 
 import "./factory-template-options.scss";
 
@@ -90,6 +91,8 @@ export function useFactoryTemplates() {
 /** Make a factory from a template, staffing nobody: making one never starts agents (§3.2, §3.5). */
 export async function createFactoryFromTemplate(templateId: string, name: string): Promise<{ slug: string; summary: string }> {
     const res = await RpcApi.FactoryCreateCommand(TabRpcClient, { template: templateId, name: name.trim() || undefined, staff: "none" });
+    // Wherever it was made from, the one-time card is done with: its board must not open under "Set up a factory".
+    chooseFactoryOffer();
     return { slug: res.board.slug, summary: res.summary };
 }
 
