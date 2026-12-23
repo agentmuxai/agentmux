@@ -363,6 +363,19 @@ function useTailRowHeights(props: AgentDocumentVirtualListProps, s: ListState): 
     onCleanup(() => s.tailRO?.disconnect());
 }
 
+/** The first row in [from, to) with a video or audio playing, else `to`. */
+function stopBeforePlaying(root: ParentNode | undefined, nodes: readonly DocumentNode[], from: number, to: number): number {
+    const playing = new Set<string>();
+    for (const el of root?.querySelectorAll<HTMLMediaElement>("video, audio") ?? []) {
+        if (el.paused || el.ended) continue;
+        const id = el.closest("[data-node-id]")?.getAttribute("data-node-id");
+        if (id) playing.add(id);
+    }
+    if (playing.size === 0) return to;
+    for (let i = from; i < to; i++) if (playing.has(nodes[i].id)) return i;
+    return to;
+}
+
 /**
  * How far the frontier may move right now, from `from` toward `to`: across
  * buffer rows that are wholly above the viewport, so no row the user can
@@ -374,8 +387,12 @@ function useTailRowHeights(props: AgentDocumentVirtualListProps, s: ListState): 
  * the next partition run retries. Past twice either ceiling the tail is
  * trimmed regardless, so it stays bounded while the user reads mid-tail;
  * and a deferral longer than TURN_TAIL_MAX_DEFERRED_* moves anyway.
+ * Neither limit moves a row with a video or audio playing.
  */
 const advanceFrontier = (props: AgentDocumentVirtualListProps, s: ListState, nodes: readonly DocumentNode[], from: number, to: number): number => {
+    // Moving a row out of the tail remounts it, which would stop a player and drop the file it fetched.
+    to = stopBeforePlaying(s.scrollRef, nodes, from, to);
+    if (to <= from) return from;
     let tailBytes = 0;
     for (let i = from; i < nodes.length; i++) tailBytes += nodeBytes(nodes[i]);
     if (nodes.length - from > 2 * TURN_TAIL_MAX_NODES || tailBytes > 2 * TURN_TAIL_MAX_BYTES) return to;

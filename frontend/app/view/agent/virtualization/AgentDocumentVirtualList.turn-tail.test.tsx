@@ -176,6 +176,25 @@ describe("turn-scoped streaming buffer", () => {
         s.assertSingleResidency();
     });
 
+    it("a row with a video playing stays mounted past the deferral limit, and moves once it stops", () => {
+        const s = setup(turn(1));
+        s.measureTail();
+        s.scrollTo(60); // a1 is on screen
+        let paused = false;
+        const video = document.createElement("video");
+        Object.defineProperty(video, "paused", { get: () => paused });
+        document.querySelector('.agent-document-streaming-buffer > [data-node-id="a1"]')!.appendChild(video);
+        const batch = Array.from({ length: 5 }, (_, k) => turn(k + 2)).flat(); // more than the deferral allows
+        s.setNodes((n) => [...n, ...batch]);
+        expect(s.tailIds()[0]).toBe("a1");
+        expect(video.isConnected).toBe(true);
+        s.assertSingleResidency();
+
+        paused = true;
+        s.setNodes((n) => [...n, md("after")]);
+        expect(s.tailIds()[0]).toBe("u6");
+    });
+
     it("an earlier tool still running keeps itself and everything after it mounted", () => {
         const s = setup([user("u1"), tool("t1", "running"), md("a1")]);
         s.measureTail();
