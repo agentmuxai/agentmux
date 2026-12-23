@@ -21,7 +21,7 @@ use cef::{AuthCallback, ImplAuthCallback};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 
 /// The site and realm a sign-in box on screen asks for.
@@ -69,6 +69,11 @@ impl<C> Parked<C> {
     fn take_block(&mut self, block_id: &str) -> Vec<(String, C)> {
         let ids: Vec<String> = self.0.iter().filter(|(_, e)| e.block_id == block_id).map(|(k, _)| k.clone()).collect();
         ids.into_iter().filter_map(|id| self.take(&id).map(|callback| (id, callback))).collect()
+    }
+
+    /// Whether a challenge of `block_id` waits for its answer, and when the last one that ended did.
+    fn waiting(&self, _block_id: &str) -> (bool, Option<Instant>) {
+        (false, None)
     }
 
     /// The box shows `request_id` now. `false` when the challenge is gone: there is nothing to show.
@@ -264,6 +269,21 @@ mod tests {
         assert_eq!(taken, [("r1".to_string(), 1), ("r2".to_string(), 2)]);
         assert_eq!(p.take("r3"), Some(3));
         assert!(!p.show("r1", space("https://a.example")), "a challenge that is gone is not shown");
+    }
+
+    #[test]
+    fn a_pane_waits_until_its_last_question_has_ended() {
+        let mut p = parked();
+        assert_eq!(p.waiting("block-1"), (true, None));
+        let before = Instant::now();
+        assert_eq!(p.take("r1"), Some(1));
+        let (open, ended) = p.waiting("block-1");
+        assert!(open, "its other question still waits");
+        assert!(ended.is_some_and(|at| at >= before));
+        assert_eq!(p.take_block("block-1").len(), 1);
+        assert!(!p.waiting("block-1").0);
+        assert_eq!(p.waiting("block-2"), (true, None), "another pane's question is its own");
+        assert_eq!(p.waiting("block-3"), (false, None));
     }
 
     #[test]

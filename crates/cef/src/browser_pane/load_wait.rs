@@ -1,0 +1,57 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! How long a pane's load has left before the load watchdog (`callbacks`) gives up on it. Time a sign-in question
+//! waits for the person is not load time.
+
+use std::time::{Duration, Instant};
+
+/// What is left at `now` of the `timeout` of a load that began at `armed_at`; `None` when it has had its time.
+/// `question` is what `auth::waiting` says of the pane.
+pub(crate) fn time_left(
+    now: Instant,
+    armed_at: Instant,
+    timeout: Duration,
+    question: (bool, Option<Instant>),
+) -> Option<Duration> {
+    let _ = (now, armed_at, timeout, question);
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TIMEOUT: Duration = Duration::from_secs(20);
+
+    fn at(start: Instant, secs: u64) -> Instant {
+        start + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn a_load_that_asks_nothing_has_its_time_once() {
+        let t = Instant::now();
+        assert_eq!(time_left(at(t, 20), t, TIMEOUT, (false, None)), None);
+    }
+
+    #[test]
+    fn an_open_question_keeps_the_load_waiting() {
+        let t = Instant::now();
+        assert_eq!(time_left(at(t, 20), t, TIMEOUT, (true, None)), Some(TIMEOUT));
+        assert_eq!(time_left(at(t, 300), t, TIMEOUT, (true, Some(at(t, 5)))), Some(TIMEOUT), "a second question");
+    }
+
+    #[test]
+    fn an_answered_question_gives_the_load_a_fresh_timeout() {
+        let t = Instant::now();
+        assert_eq!(time_left(at(t, 60), t, TIMEOUT, (false, Some(at(t, 50)))), Some(Duration::from_secs(10)));
+        assert_eq!(time_left(at(t, 20), t, TIMEOUT, (false, Some(at(t, 8)))), Some(Duration::from_secs(8)));
+        assert_eq!(time_left(at(t, 70), t, TIMEOUT, (false, Some(at(t, 50)))), None, "it hung after the answer");
+    }
+
+    #[test]
+    fn a_question_of_an_earlier_load_adds_nothing() {
+        let t = Instant::now();
+        assert_eq!(time_left(at(t, 120), at(t, 100), TIMEOUT, (false, Some(at(t, 50)))), None);
+    }
+}
