@@ -1897,6 +1897,7 @@ fn scan_subagents_dir_processes_workflow_journal_even_beyond_the_member_cap() {
 struct StubController {
     block_id: String,
     turn_active: bool,
+    shellprocstatus: &'static str,
 }
 
 impl crate::backend::blockcontroller::Controller for StubController {
@@ -1910,7 +1911,7 @@ impl crate::backend::blockcontroller::Controller for StubController {
         crate::backend::blockcontroller::BlockControllerRuntimeStatus {
             blockid: self.block_id.clone(),
             turn_active: self.turn_active,
-            shellprocstatus: crate::backend::blockcontroller::STATUS_RUNNING.to_string(),
+            shellprocstatus: self.shellprocstatus.to_string(),
             ..Default::default()
         }
     }
@@ -1929,9 +1930,13 @@ impl crate::backend::blockcontroller::Controller for StubController {
 }
 
 fn register_stub_controller(block_id: &str, turn_active: bool) {
+    register_stub_controller_as(block_id, turn_active, crate::backend::blockcontroller::STATUS_RUNNING);
+}
+
+fn register_stub_controller_as(block_id: &str, turn_active: bool, shellprocstatus: &'static str) {
     crate::backend::blockcontroller::register_controller(
         block_id,
-        Arc::new(StubController { block_id: block_id.to_string(), turn_active }),
+        Arc::new(StubController { block_id: block_id.to_string(), turn_active, shellprocstatus }),
     );
 }
 
@@ -2638,6 +2643,26 @@ fn a_racing_live_observation_promotes_a_replay_abandoned_entry_back_to_active() 
         SubAgentStatus::Active,
         "a live observation must outrank the replay's inference"
     );
+}
+
+#[test]
+fn a_line_read_after_the_parents_process_ended_does_not_revive_a_subagent() {
+    let block_id = format!("late-line-{}", now_millis());
+    register_stub_controller_as(&block_id, false, crate::backend::blockcontroller::STATUS_DONE);
+    let (_dir_scratch, dir) = temp_scratch("amx-late-line-");
+    let jsonl_path = write_unfinished_transcript(&dir, "sub-late");
+
+    let watcher = fixture_watcher();
+    watcher.process_jsonl_change("parent-1", &block_id, &jsonl_path, false);
+    assert_eq!(watcher.get_info("sub-late").expect("recorded").status, SubAgentStatus::Abandoned);
+
+    // The process's last line, seen by the file watcher after the process was gone.
+    let mut lines = std::fs::read_to_string(&jsonl_path).unwrap();
+    lines.push_str("{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"last\"}]}}\n");
+    std::fs::write(&jsonl_path, lines).unwrap();
+    watcher.process_jsonl_change("parent-1", &block_id, &jsonl_path, true);
+
+    assert_eq!(watcher.get_info("sub-late").expect("recorded").status, SubAgentStatus::Abandoned);
 }
 
 #[test]
