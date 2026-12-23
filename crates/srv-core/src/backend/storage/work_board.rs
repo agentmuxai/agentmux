@@ -437,10 +437,8 @@ impl Store {
         now_ms: i64,
     ) -> Result<(Vec<BoardTask>, i64, i64), StoreError> {
         let conn = self.conn().lock().unwrap();
-        // One read transaction gives the changed rows and the full-window count the same snapshot: a writer in
-        // another process committing between two autocommit SELECTs used to make the client think a row vanished
-        // and resync the whole board.
-        let conn = conn.unchecked_transaction()?;
+        // These can write, so they come before the read transaction: one that has read and then writes is refused at
+        // once (SQLITE_BUSY_SNAPSHOT) when another process committed in between.
         number_unboarded(&conn)?;
         let mut stmt =
             conn.prepare("SELECT id FROM db_work_queue WHERE id NOT IN (SELECT work_id FROM db_work_cards) ORDER BY created_at")?;
@@ -449,6 +447,10 @@ impl Store {
         for id in &missing {
             ensure_card(&conn, id, now_ms)?;
         }
+        // One read transaction gives the changed rows and the full-window count the same snapshot: a writer in
+        // another process committing between two autocommit SELECTs used to make the client think a row vanished
+        // and resync the whole board.
+        let conn = conn.unchecked_transaction()?;
         let sql = format!(
             "SELECT {q}, {CARD_COLS} FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
               WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)

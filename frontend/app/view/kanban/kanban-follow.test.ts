@@ -529,6 +529,21 @@ describe("the one follower of the board", () => {
         expect(merged.tasks.find((t) => t.id === "c")?.holder?.block_id).toBe("new-c");
     });
 
+    it("keeps the first of two registrations of one agent as its tasks' holder, as srv does", () => {
+        const pane = (block_id: string, uid: string) => ({ name: "a", uid, block_id, state: "working" });
+        const prev = {
+            tasks: [
+                { id: "u", v: "1", state: "claimed", updated_at: 2, claimed_by: "a", claimed_by_uid: "u1", holder: null, holder_unavailable: null, card: { num: 1 } },
+                { id: "n", v: "1", state: "claimed", updated_at: 1, claimed_by: "a", claimed_by_uid: "", holder: null, holder_unavailable: null, card: { num: 2 } },
+            ],
+            agents: [],
+        } as unknown as KanbanBoard;
+        const delta = { partial: true, tasks: [], agents: [pane("first", "u1"), pane("second", "u1")] } as unknown as KanbanBoard;
+        const merged = mergeBoard(prev, delta);
+        expect(merged.tasks.map((t) => t.holder?.block_id)).toEqual(["first", "first"]);
+        expect(mergeBoard(merged, delta).tasks[0]).toBe(merged.tasks[0]);
+    });
+
     it("waits for a read in flight and keeps an older finished page loaded during it", async () => {
         const first = {
             tasks: [

@@ -69,6 +69,16 @@ const readWaiters: (() => void)[] = [];
 const FINISHED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const isFinishedState = (state: string): boolean => state === "done" || state === "cancelled" || state === "failed";
 
+/** The agents by `key`, keeping the first of two with the same one (one agent in two panes), as srv's holder_of does. */
+function firstBy(agents: readonly KanbanAgent[], key: (a: KanbanAgent) => string | null | undefined): Map<string, KanbanAgent> {
+    const out = new Map<string, KanbanAgent>();
+    for (const a of agents) {
+        const k = key(a);
+        if (k && !out.has(k)) out.set(k, a);
+    }
+    return out;
+}
+
 /** Merge an incremental or older-finished-page answer into the board already held. `stamp` is kept on a page so a
  *  concurrent change is not skipped. */
 export function mergeBoard(prev: KanbanBoard, delta: KanbanBoard): KanbanBoard {
@@ -100,8 +110,8 @@ export function mergeBoard(prev: KanbanBoard, delta: KanbanBoard): KanbanBoard {
         a
             ? `${a.block_id}|${a.name}|${a.display ?? ""}|${a.uid ?? ""}|${a.state}|${a.color ?? ""}|${a.quiet_since_ms ?? ""}|${a.unavailable ? JSON.stringify(a.unavailable) : ""}`
             : "";
-    const agentByUid = delta.agents ? new Map(delta.agents.filter((a) => !!a.uid).map((a) => [a.uid as string, a])) : null;
-    const agentByName = delta.agents ? new Map(delta.agents.map((a) => [a.name, a])) : null;
+    const agentByUid = delta.agents ? firstBy(delta.agents, (a) => a.uid) : null;
+    const agentByName = delta.agents ? firstBy(delta.agents, (a) => a.name) : null;
     // Resolve the holder the way srv's holder_of does (uid when the task has one, else agent id), so a returned
     // agent or a new block id for the same agent is picked up even when the claimed row itself is not resent.
     const findHolder = (t: KanbanTask): KanbanAgent | null => {
