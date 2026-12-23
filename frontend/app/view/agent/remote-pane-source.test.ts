@@ -164,6 +164,46 @@ describe("remote pane source (SPEC_REMOTE_PANES phase 2)", () => {
         ]);
     });
 
+    it("starts a new transcript at the lines it shows, instead of reading it from its first", async () => {
+        const srv = fakeSrv({ lines: ["a", "b"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        const seen: string[] = [];
+        const cursor = new TranscriptCursor({
+            deliver: (text) => seen.push(text),
+            echo: () => {},
+            isOwnEcho: () => false,
+            reset: (fileop, startsAt) => seen.push(`<${fileop} ${startsAt}>`),
+            readRange: source.readRange,
+            log: () => {},
+        });
+        source.subject.subscribe((ev) => cursor.push(ev));
+        const page = await source.open();
+        cursor.settle({ stream: source.stream, gen: page.gen, next: 2 });
+        // A new session ran while the pane was asleep, longer than a snapshot is read back.
+        Object.assign(srv.ring, { gen: "g2", from: 0, lines: Array.from({ length: 2005 }, (_, i) => `n${i}`) });
+        srv.tell({ kind: "snapshot", from_line: 0, next_line: 2005 });
+        await flush();
+        await flush();
+        expect(seen[0]).toBe("<truncate 5>");
+        expect(seen[1].startsWith("n5\n")).toBe(true);
+        expect(seen).toHaveLength(2);
+    });
+
+    it("says where the first lines start when the pane opened before its feed had any", async () => {
+        const srv = fakeSrv({ gen: "", connection: "ended" });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        const starts: number[] = [];
+        source.onStartOver((from) => starts.push(from));
+        const events: TranscriptFileEvent[] = [];
+        source.subject.subscribe((ev) => events.push(ev));
+        await source.open();
+        Object.assign(srv.ring, { gen: "g1", from: 40, lines: ["x"] });
+        srv.tell({ kind: "snapshot", from_line: 40, next_line: 41 });
+        await flush();
+        expect(starts).toEqual([40]);
+        expect(events.map((e) => e.fileop)).toEqual(["append"]);
+    });
+
     it("reads a gap only from what srv holds", async () => {
         const srv = fakeSrv({ from: 10, lines: ["k", "l", "m"] });
         const source = createRemotePaneSource("block-1", TARGET, srv.rpc);

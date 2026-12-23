@@ -34,6 +34,21 @@ export const IN_FLIGHT_TEXT_BUDGET = 512 * 1024;
 /** How often a pass runs while the pane is over its text budget. */
 export const BUDGET_PASS_MS = 10_000;
 
+/** `set` without the ids `holds` no longer finds in `present`; the same set when all of them hold. */
+function prune(
+    set: Set<string>,
+    present: ReadonlySet<string>,
+    holds: (id: string, present: ReadonlySet<string>) => boolean = (id, ids) => ids.has(id),
+): Set<string> {
+    let changed = false;
+    const next = new Set<string>();
+    for (const id of set) {
+        if (holds(id, present)) next.add(id);
+        else changed = true;
+    }
+    return changed ? next : set;
+}
+
 export function useLiveFeedRollOff(opts: {
     blockId: string;
     paneModel: AgentPaneModel;
@@ -101,15 +116,6 @@ export function useLiveFeedRollOff(opts: {
         const ev = events.find((e) => e.type === "turns-rolled-off");
         if (!ev || ev.type !== "turns-rolled-off") return;
         const present = new Set(untrack(paneModel.document).map((n) => n.id));
-        const prune = (set: Set<string>, holds: (id: string, present: ReadonlySet<string>) => boolean = (id, ids) => ids.has(id)): Set<string> => {
-            let changed = false;
-            const next = new Set<string>();
-            for (const id of set) {
-                if (holds(id, present)) next.add(id);
-                else changed = true;
-            }
-            return changed ? next : set;
-        };
         batch(() => {
             setRolledOffTurns((n) => n + ev.prefixTurns);
             setGapsBefore((prev) => {
@@ -120,9 +126,9 @@ export function useLiveFeedRollOff(opts: {
             });
             // The view's own id sets must not keep ids that are gone.
             setDocState((prev) => {
-                const collapsedNodes = prune(prev.collapsedNodes);
-                const heldOpenNodes = prune(prev.heldOpenNodes);
-                const pinnedNodes = prune(prev.pinnedNodes, pinStillHolds);
+                const collapsedNodes = prune(prev.collapsedNodes, present);
+                const heldOpenNodes = prune(prev.heldOpenNodes, present);
+                const pinnedNodes = prune(prev.pinnedNodes, present, pinStillHolds);
                 return collapsedNodes === prev.collapsedNodes &&
                     heldOpenNodes === prev.heldOpenNodes &&
                     pinnedNodes === prev.pinnedNodes
@@ -277,6 +283,14 @@ export function useLiveFeedRollOff(opts: {
             ? rolledOffTurns()
             : undefined;
 
+    /** The pane's transcript was replaced by another: what rolled off the old one is not before this one. */
+    const startOver = (): void => {
+        batch(() => {
+            setRolledOffTurns(0);
+            setGapsBefore(new Set<string>());
+        });
+    };
+
     /** Reads an unloaded tool result back from its transcript line (§3.4). */
     const loadToolResult: ToolResultLoader = async (node) => {
         const result = await readToolResult(node, outputFormat(), (offset) =>
@@ -298,5 +312,6 @@ export function useLiveFeedRollOff(opts: {
         earlierTurnsKnown,
         setFollowingBottom,
         followingBottom,
+        startOver,
     };
 }

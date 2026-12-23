@@ -783,7 +783,8 @@ function onStreamTruncate(
     opts?: ReducerOptions,
 ): ReducerResult {
     const graceMs = opts?.truncateGraceMs ?? TRUNCATE_GRACE_MS;
-    if (shouldSuppressTruncate(state, nowMs, graceMs)) {
+    // Another transcript is not the reconnect race the grace window guards against.
+    if (command.reason !== "new_transcript" && shouldSuppressTruncate(state, nowMs, graceMs)) {
         return {
             state,
             events: [

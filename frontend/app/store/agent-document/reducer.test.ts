@@ -450,6 +450,14 @@ describe("agent document reducer", () => {
             });
         });
 
+        it("honors a truncate for another transcript however late it comes", () => {
+            const start = update(initialState(), { type: "SessionStart", at: 1000 }).state;
+            const withNodes = update(start, { type: "StreamFlush", newNodes: [md("s1")], updatedNodes: [] }).state;
+            const r = update(withNodes, { type: "StreamTruncate", reason: "new_transcript" }, 1000 + TRUNCATE_GRACE_MS + 1000);
+            expect(r.state.nodes).toEqual([]);
+            expect(r.events[0]).toMatchObject({ type: "truncate-applied", clearedCount: 1 });
+        });
+
         it("does NOT suppress truncate after grace window if document is empty", () => {
             const start = update(initialState(), { type: "SessionStart", at: 1000 }).state;
             const r = update(

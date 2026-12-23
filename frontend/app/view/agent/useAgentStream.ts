@@ -81,7 +81,7 @@ import {
     type TranscriptFileEvent,
     type TranscriptSettleLatch,
 } from "./transcript-cursor";
-import { createStreamPipeline, createStreamState, parseRecords, pushReleasedJekts, resetStream } from "./stream-pipeline";
+import { createStreamPipeline, createStreamState, parseRecords, pushReleasedJekts, resetStream, type StreamPipeline } from "./stream-pipeline";
 import type { RemotePaneSource } from "./remote-pane-source";
 
 export { fillCompactionCard, pushContextCompactedNodes } from "./compaction-cards";
@@ -171,6 +171,14 @@ interface UseAgentStreamOpts {
     transcriptSettle?: TranscriptSettleLatch;
     /** A remote pane's transcript (remote-pane-source.ts): its live lines come from there, not from this block. */
     remote?: RemotePaneSource;
+}
+
+/** The cursor's reset: a `truncate` that names a line is a remote pane's new transcript, which the pane is told. */
+function transcriptReset(pipeline: StreamPipeline, remote: RemotePaneSource | undefined) {
+    return (fileop: "truncate" | "replace" | "delete", startsAt?: number): void => {
+        resetStream(pipeline, fileop, startsAt !== undefined);
+        if (startsAt !== undefined) remote?.startedOver(startsAt);
+    };
 }
 
 /** The pane's live transcript events: a remote pane's feed, or the block's output file. */
@@ -399,7 +407,7 @@ export function useAgentStream({
             deliver: (text, from) => parseRecords(pipeline, text, from),
             echo: (text, from) => echoLedger.echoed(text, from),
             isOwnEcho: (line, at) => echoLedger.isOwnEcho(line, at),
-            reset: (fileop) => resetStream(pipeline, fileop),
+            reset: transcriptReset(pipeline, remote),
             readRange: transcriptRangeReader(blockId, remote),
             log: (message, level) =>
                 level === "warn" ? console.warn(`[useAgentStream] ${message}`) : console.debug(`[useAgentStream] ${message}`),
