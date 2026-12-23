@@ -891,7 +891,7 @@ impl TurnEnd {
     }
 
     /// A queued message that could not start has already left the queue: a log line alone would lose it with no trace
-    /// the person can see (reagent P1 on #2359, most likely on a lease refusal: another process claimed this session in
+    /// the person can see (#2359), most likely on a lease refusal: another process claimed this session in
     /// the gap between this turn's release and the drain). So it is shown in the pane, as other pre-spawn failures are.
     fn report_queued_failure(&self, e: &str) {
         tracing::warn!(
