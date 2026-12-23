@@ -23,6 +23,7 @@ export function useComposerVoiceHandle(
     vm: AgentViewModel | undefined,
     textarea: () => HTMLTextAreaElement | undefined,
     send?: () => void,
+    onWaiting?: (waiting: boolean) => void,
 ): void {
     onMount(() => {
         if (!vm) return;
@@ -62,6 +63,7 @@ export function useComposerVoiceHandle(
                 ta.dispatchEvent(new Event("input", { bubbles: true }));
                 lastVoiceWrite = next;
             },
+            setWaiting: (waiting) => onWaiting?.(waiting),
             submit: send,
         };
         vm.voiceTargetRef.current = handle;

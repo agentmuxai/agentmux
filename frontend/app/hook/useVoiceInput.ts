@@ -9,6 +9,9 @@ import { createWhisperVoiceSession } from "./whisperVoiceEngine";
 export interface PaneVoiceHandle {
     appendFinal: (text: string) => void;
     setInterim: (text: string) => void;
+    /** Words are on their way. Said beside the text, never in it: what is in the box is what gets sent. A pane
+     *  without it gets a "…" through `setInterim`. */
+    setWaiting?: (waiting: boolean) => void;
     /** Sends what is in the pane (the composer's Send). A pane that has it lets the person end a dictation with
      *  "send it"; a pane without it (a terminal) keeps those words as text. */
     submit?: () => void;

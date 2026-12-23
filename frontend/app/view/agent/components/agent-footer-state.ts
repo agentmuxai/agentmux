@@ -59,7 +59,8 @@ export interface AgentFooterProps extends ComposerCallbacks {
 
 export type AgentFooterState = ReturnType<typeof createAgentFooter>;
 
-/** The short hint shown above the composer after a send is refused, which goes away by itself after three seconds. */
+/** The short hint above the composer: why a send was refused, which goes away by itself after three seconds, or
+ *  that dictated words are on their way, which stays until they are in. */
 function createSendHint() {
     const [sendHint, setSendHint] = createSignal<string | null>(null);
     let sendHintTimer: ReturnType<typeof setTimeout> | undefined;
@@ -69,7 +70,9 @@ function createSendHint() {
         sendHintTimer = setTimeout(() => setSendHint(null), 3000);
     };
     onCleanup(() => clearTimeout(sendHintTimer));
-    return { sendHint, showSendHint };
+    const [waiting, setVoiceWaiting] = createSignal(false);
+    const shownHint = () => sendHint() ?? (waiting() ? t("agent.composer.transcribing") : null);
+    return { sendHint: shownHint, showSendHint, setVoiceWaiting };
 }
 
 /**
@@ -129,7 +132,7 @@ export function createAgentFooter(props: AgentFooterProps) {
     // Files attached to the unsent message (SPEC_AGENT_PANE_IMAGE_ATTACHMENTS_2026_09_26.md §5,
     // SPEC_AGENT_PANE_FILE_ATTACHMENTS_2026_09_26.md), per block like the composer draft.
     const attachmentDraft = draftBlockId ? getAttachmentDraft(draftBlockId) : undefined;
-    const { sendHint, showSendHint } = createSendHint();
+    const { sendHint, showSendHint, setVoiceWaiting } = createSendHint();
 
     const { handlePaste, pasteAttachmentsFromMenu } = useComposerPaste({ blockId: draftBlockId, draft: attachmentDraft, textarea: () => textareaRef });
 
@@ -176,7 +179,7 @@ export function createAgentFooter(props: AgentFooterProps) {
     useComposerVoiceHandle(props.viewModel, () => textareaRef, () => {
         // Only a message that went is said to have: an empty box, or a send held back, keeps its own hint.
         if (handleSend(c)) showSendHint(t("agent.composer.sentByVoice"));
-    });
+    }, setVoiceWaiting);
     useComposerFocusHandle(props.viewModel, () => textareaRef);
 
     return {

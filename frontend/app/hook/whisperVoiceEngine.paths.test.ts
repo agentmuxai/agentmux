@@ -820,6 +820,20 @@ describe("posting an utterance", () => {
         expect(handle.setInterim.mock.calls.map((c) => c[0])).toEqual(["…", ""]);
     });
 
+    // A mark written into the message box was sent with the message, or became part of what was typed.
+    it("says it waits beside the text where the pane can, and writes no mark into it", async () => {
+        const { session, handle } = open(true);
+        const setWaiting = vi.fn();
+        session.registerPane("blk", { ...handle, setWaiting });
+        session.toggleListening();
+        await flush();
+        wavUtterance();
+        await flush();
+        expect(setWaiting.mock.calls.map((c) => c[0])).toEqual([true, false]);
+        expect(handle.setInterim).not.toHaveBeenCalledWith("…");
+        expect(handle.appendFinal).toHaveBeenCalledWith("hello");
+    });
+
     it("adds the transcript, trimmed, and clears the last error detail", async () => {
         const { session, handle } = await listen(true);
         fetchMock.mockImplementationOnce(async () => failJson(500, { error: "first" }));

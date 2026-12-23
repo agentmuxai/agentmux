@@ -38,6 +38,7 @@ if ((globalThis as any).__nowMinuteInterval != null) clearInterval((globalThis a
 import { resolveTermScrollSensitivity } from "./termscrollsensitivity";
 import { computeTheme, DefaultTermTheme, termViewName } from "./termutil";
 import { BlockInputSender } from "./block-input-sender";
+import { createDictationSpacer } from "./dictation-spacer";
 import { TermWrap } from "./termwrap";
 import { basicTermModels, termModels } from "./term-models";
 import { paneZoom } from "@/app/store/pane-zoom-local";
@@ -282,7 +283,7 @@ class TermViewModel {
         // No interim preview: the terminal has no affordance for it.
         this.voiceHandle = () => ({
             appendFinal: (text: string) => {
-                const inputdata64 = stringToBase64(text);
+                const inputdata64 = stringToBase64(this._dictation.piece(text));
                 const cmd: BlockInputWSCommand = {
                     wscommand: "blockinput",
                     blockid: this.blockId,
@@ -346,8 +347,11 @@ class TermViewModel {
     // drawer — see block-input-sender.ts. Created lazily: blockId is assigned
     // in the constructor, after field initializers have run.
     private _inputSender: BlockInputSender | null = null;
+    // Dictated pieces are typed as they come: the spacer keeps them apart.
+    private _dictation = createDictationSpacer();
 
     sendDataToController(data: string) {
+        this._dictation.typed();
         (this._inputSender ??= new BlockInputSender(this.blockId)).send(data);
     }
 

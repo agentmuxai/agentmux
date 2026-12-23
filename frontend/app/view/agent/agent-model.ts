@@ -143,6 +143,7 @@ export class AgentViewModel {
         return {
             appendFinal: (text: string) => target.current?.appendFinal(text),
             setInterim: (text: string) => target.current?.setInterim(text),
+            setWaiting: (waiting: boolean) => target.current?.setWaiting?.(waiting),
             // Only while the composer is on screen and can send.
             get submit() {
                 const send = target.current?.submit;

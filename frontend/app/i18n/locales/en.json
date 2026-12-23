@@ -1663,6 +1663,7 @@
     "settings.recording.sendPhrase.label": "Send phrase",
     "settings.recording.sendPhrase.placeholder": "send it",
     "agent.composer.sentByVoice": "Sent by voice",
+    "agent.composer.transcribing": "Transcribing…",
     "settings.recording.sendPhrase.description": "It sends only when it ends what you said, after a full stop or on its own, so \"I will send it tomorrow\" does not send.",
     "settings.sounds.notificationSoundsEnabled.label": "Notification sounds",
     "settings.sounds.notificationSoundsEnabled.description": "Master enable for notification sounds",

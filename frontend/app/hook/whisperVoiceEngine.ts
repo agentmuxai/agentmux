@@ -143,7 +143,7 @@ function enqueuePost(s: WhisperState, blob: Blob, audioMs: number) {
     const askedFor = s.currentTargetId() ?? s.stoppedTarget;
     const pending = s.pending;
     pending.n++;
-    safely(() => handle.setInterim("…")); // non-streaming: spinner-ish placeholder
+    safely(() => showWaiting(handle, true));
     const work = postSegment(s, blob, id, askedFor);
     const clock = s.clock;
     void s.ordered
@@ -151,10 +151,16 @@ function enqueuePost(s: WhisperState, blob: Blob, audioMs: number) {
         .finally(() => {
             clock.chunkApplied(id, performance.now());
             if (--pending.n <= 0) pending.n = 0;
-            // The placeholder is the current dictation's: a late chunk of an earlier one does not clear it.
-            if (s.pending.n === 0) safely(() => handle.setInterim(""));
+            // The waiting mark is the current dictation's: a late chunk of an earlier one does not clear it.
+            if (s.pending.n === 0) safely(() => showWaiting(handle, false));
             logDictation(clock);
         });
+}
+
+/** A chunk's words are not in yet (there is no streaming). A terminal has nowhere to say it. */
+function showWaiting(handle: PaneVoiceHandle, waiting: boolean) {
+    if (handle.setWaiting) handle.setWaiting(waiting);
+    else handle.setInterim(waiting ? "…" : "");
 }
 
 /** Settings > Recording: saying the phrase sends (on unless switched off), and what the phrase is. */
@@ -406,8 +412,8 @@ async function stopCapture(s: WhisperState, flush = false) {
     const stream = s.stream;
     s.stream = null;
     stream?.getTracks().forEach((t) => t.stop());
-    // Nothing left to wait for: the placeholder goes. Chunks still on their way clear it when the last is in.
-    if (s.pending.n === 0) safely(() => s.activeHandle?.setInterim(""));
+    // Nothing left to wait for: the waiting mark goes. Chunks still on their way clear it when the last is in.
+    if (s.pending.n === 0) safely(() => s.activeHandle && showWaiting(s.activeHandle, false));
     // The wait is timed from the click; with nothing left to wait for, the line is logged now.
     s.clock.stopped(stoppedAt);
     logDictation(s.clock);
