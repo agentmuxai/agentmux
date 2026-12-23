@@ -33,8 +33,8 @@
 199 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_end
 103 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_error
 113 crates/cef/src/client/navigation.rs::render_load_error_html
-190 crates/cef/src/client/wndproc.rs::install_top_level_focus_restore_hook
-150 crates/cef/src/client/wndproc.rs::install_top_level_focus_restore_hook::wndproc_hook
+181 crates/cef/src/client/wndproc.rs::install_top_level_focus_restore_hook
+141 crates/cef/src/client/wndproc.rs::install_top_level_focus_restore_hook::wndproc_hook
 185 crates/cef/src/client/wndproc.rs::window_edge_resize_wndproc
 218 crates/cef/src/commands/cli_login.rs::run_cli_login
 305 crates/cef/src/commands/cli_login.rs::run_cli_login_pty
@@ -57,7 +57,7 @@
 111 crates/cef/src/commands/window_pool.rs::promote_pool_window_for_new_window
 169 crates/cef/src/commands/window_pool.rs::spawn_pool_window
 112 crates/cef/src/dev_authfile.rs::apply_owner_only_dacl
-150 crates/cef/src/floating_pane.rs::CreateFloatingWindowTask::Task::execute
+134 crates/cef/src/floating_pane.rs::CreateFloatingWindowTask::Task::execute
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 128 crates/cef/src/floating_pane.rs::create_popup
 142 crates/cef/src/floating_pane.rs::floating_pane_wndproc
