@@ -404,8 +404,7 @@
     }
 }
 
-// The jump to the person's last message, directly left of the View eye. It leaves the row before the eye
-// does (composer-forms.ts); the narrow form is absent, so it never pushes the eye or Shell out.
+// The jump to the person's last message, directly left of the View eye. It is in the strip at every pane width.
 .agent-composer-strip .agent-jump-last-message {
     flex: 0 0 auto;
 }
@@ -606,15 +605,6 @@
 // the badge's only source.) reagentx/Codex P2, PR #2408 — estimated,
 // not measured; confirm against real rendered widths in `task dev` and
 // adjust, same caveat as every breakpoint in this section.
-// The jump arrow goes with the badge. The width the badge and then the account free would otherwise let the
-// arrow back into a strip it had already left (`composer-forms.ts`). Its keyboard shortcut stays.
-@container agent-pane (max-width: 260px) {
-    .agent-composer-strip .runtime-badge,
-    .agent-composer-strip .agent-jump-last-message {
-        display: none;
-    }
-}
-
 @container agent-pane (max-width: 220px) {
     .agent-composer-strip-auth {
         display: none;

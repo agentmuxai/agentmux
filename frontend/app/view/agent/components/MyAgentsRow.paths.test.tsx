@@ -334,10 +334,9 @@ describe("the runtime and seat badges", () => {
         expect(b.getAttribute("data-runtime")).toBe("container");
     });
 
-    it("shows none for a kind it does not know", () => {
-        expect(mount({ row: { agent_type: "standalone" } }).q('[data-testid="runtime-badge"]')).toBeNull();
-        cleanup();
-        expect(mount({ row: { agent_type: "" } }).q('[data-testid="runtime-badge"]')).toBeNull();
+    it.each(["standalone", ""])("reads the stored kind \"%s\" as the host, as the rest of the app does", (agent_type) => {
+        const b = mount({ row: { agent_type } }).q('[data-testid="runtime-badge"]')!;
+        expect(b.getAttribute("data-runtime")).toBe("host");
     });
 
     it("shows the seat as a badge with its tooltip line", () => {

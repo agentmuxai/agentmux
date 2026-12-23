@@ -14,6 +14,8 @@ interface RuntimeBadgeProps {
      *  docs/specs/SPEC_AGENT_PANE_SCROLL_FOLLOW_AND_STATUS_OVERLAY_2026_07_24.md §3.2.
      *  Default: sm. */
     size?: "sm" | "md" | "tag";
+    /** The `tag` as its initial (N / C), for a strip with no room for the word. The word stays its accessible name. */
+    short?: boolean;
 }
 
 export const RuntimeBadge = (props: RuntimeBadgeProps): JSX.Element => {
@@ -30,16 +32,19 @@ export const RuntimeBadge = (props: RuntimeBadgeProps): JSX.Element => {
         if (isTag()) return isContainer() ? "CONTAINER" : isHost() ? "NATIVE" : props.runtime;
         return isContainer() ? "Container" : isHost() ? "Native" : props.runtime;
     };
+    const short = () => isTag() && props.short === true;
 
     return (
         <span
             class={`runtime-badge runtime-badge--${isKnown() ? props.runtime : "unknown"} runtime-badge--${props.size ?? "sm"}`}
             {...tip(isContainer() ? "Container (runs in Docker, isolated)" : isHost() ? "Native (runs on this computer, with full access)" : props.runtime)}
+            role={short() ? "img" : undefined}
+            aria-label={short() ? label() : undefined}
         >
             <Show when={!isTag()}>
                 <i class={`fa-solid ${isContainer() ? "fa-box" : isHost() ? "fa-server" : "fa-circle-question"}`} aria-hidden="true" />
             </Show>
-            {label()}
+            {short() ? label().charAt(0) : label()}
         </span>
     );
 };

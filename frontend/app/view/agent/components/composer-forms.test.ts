@@ -10,7 +10,7 @@ import {
     chooseCompactKeys,
     chooseForms,
     chooseMiddleBudget,
-    foldJumpWidth,
+    foldLabelWidth,
     middleTruncate,
     shortContextText,
 } from "./composer-forms";
@@ -53,16 +53,16 @@ describe("chooseCompactKeys", () => {
     });
 
     it("collapses as few slots as it takes, not the first ones in the order", () => {
-        // 654 + 4 gaps = 686 in 600 px: the view chip alone (126) is enough; the account (72) and context (48) are not.
-        const full = { runtime: 168, auth: 104, ctx: 160, hostShell: 72, view: 150 };
-        const compact = { auth: 32, ctx: 112, hostShell: 32, view: 24 };
-        expect([...chooseCompactKeys(COMPACT_ORDER, full, compact, rowsAt(600))]).toEqual(["view"]);
+        // 654 + 4 gaps = 686 in 600 px: the readout alone (126) is enough; the account (72) and context (48) are not.
+        const full = { runtime: 168, auth: 104, ctx: 160, hostShell: 72, stats: 150 };
+        const compact = { auth: 32, ctx: 112, hostShell: 32, stats: 24 };
+        expect([...chooseCompactKeys(COMPACT_ORDER, full, compact, rowsAt(600))]).toEqual(["stats"]);
     });
 
     it("of equal numbers of slots takes the earlier in the order", () => {
-        const full = { runtime: 168, auth: 104, ctx: 160, hostShell: 72, view: 150 };
-        const compact = { auth: 32, ctx: 112, hostShell: 32, view: 24 };
-        // 686 in 640: the account (72) or the context reading (48) or the chip (126) alone each do it.
+        const full = { runtime: 168, auth: 104, ctx: 160, hostShell: 72, stats: 150 };
+        const compact = { auth: 32, ctx: 112, hostShell: 32, stats: 24 };
+        // 686 in 640: the account (72) or the context reading (48) or the readout (126) alone each do it.
         expect([...chooseCompactKeys(COMPACT_ORDER, full, compact, rowsAt(640))]).toEqual(["auth"]);
     });
 
@@ -92,64 +92,52 @@ describe("chooseCompactKeys", () => {
         expect(same.has("ctx")).toBe(false);
     });
 
-    it("puts the account first, Shell after the context reading, and the jump just before the view eye", () => {
-        expect(COMPACT_ORDER.indexOf("auth")).toBeLessThan(COMPACT_ORDER.indexOf("ctx"));
-        expect(COMPACT_ORDER.indexOf("ctx")).toBeLessThan(COMPACT_ORDER.indexOf("hostShell"));
-        expect(COMPACT_ORDER.indexOf("hostShell")).toBeLessThan(COMPACT_ORDER.indexOf("jump"));
-        expect(COMPACT_ORDER.indexOf("jump")).toBeLessThan(COMPACT_ORDER.indexOf("view"));
+    it("puts the account first, the readout after Shell, and the tag last; the jump arrow has no form to give up", () => {
+        expect(COMPACT_ORDER).toEqual(["auth", "ctx", "hostShell", "stats", "label"]);
     });
 
-    it("drops the jump before the view eye, and only the jump, when the arrow alone saves the row", () => {
-        // 608 + 5 gaps = 648. The arrow (80, down to nothing) is the only collapse that reaches one row of 620.
-        const full = { runtime: 168, auth: 104, ctx: 160, hostShell: 72, jump: 80, view: 24 };
-        const compact = { auth: 96, ctx: 150, hostShell: 64, jump: 0, view: 24 };
-        expect([...chooseCompactKeys(COMPACT_ORDER, full, compact, rowsAt(620))]).toEqual(["jump"]);
+    describe("the NATIVE / CONTAINER tag", () => {
+        // 168 + 104 + 160 + 72 + 80 and 4 gaps of 8 make 616; the tag (44, to 16 when short) is inside those 72.
+        const full = { runtime: 168, auth: 104, ctx: 160, hostShell: 72, stats: 80, label: 44 };
+        const compact = { auth: 24, ctx: 112, hostShell: 32, stats: 56, label: 16 };
+        const at = (width: number) => [...chooseCompactKeys(COMPACT_ORDER, full, compact, rowsAt(width))].sort();
+
+        it("keeps its word while another collapse reaches the row, although the tag alone would", () => {
+            // 616 + the tag's slot and gap in this stand-in = 668. The tag alone saves 28; the readout saves 24.
+            expect(at(645)).toEqual(["auth"]);
+            const shellAndStats = { ...full, auth: 24, ctx: 112 };
+            const words = chooseCompactKeys(COMPACT_ORDER, shellAndStats, { ...compact, auth: 24, ctx: 112 }, rowsAt(515));
+            expect([...words]).not.toContain("label");
+        });
+
+        it("gives the account no longer form once it is short, nor any other word back", () => {
+            const middle = { 15: 100, 12: 84, 9: 68, 7: 52 };
+            const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle };
+            const chosen = chooseForms(COMPACT_ORDER, { ...full, auth: 160 }, compact, rowsAt(460), ranked);
+            expect([...chosen.keys].sort()).toEqual(["auth", "ctx", "hostShell", "label", "stats"]);
+            expect(chosen.budget).toBeUndefined();
+        });
+
+        it("shortens only when every other word has gone and the row still needs it", () => {
+            // Everything but the tag short: 168 + 24 + 112 + 32 + 56 + 44 + 5 gaps = 476.
+            expect(at(476)).not.toContain("label");
+            expect(at(460)).toEqual(["auth", "ctx", "hostShell", "label", "stats"]);
+        });
     });
 });
 
-describe("foldJumpWidth", () => {
-    it("adds the arrow onto Shell and drops the jump slot", () => {
-        expect(foldJumpWidth({ hostShell: 72, runtime: 168 }, 80)).toEqual({ hostShell: 152, runtime: 168, jump: 0 });
+describe("foldLabelWidth", () => {
+    it("adds the tag and the gap that spaces it onto Shell, and gives it no slot of its own", () => {
+        expect(foldLabelWidth({ hostShell: 72, runtime: 168 }, 44, 6)).toEqual({ hostShell: 122, runtime: 168, label: 0 });
     });
 
-    it("adds nothing once the arrow has left", () => {
-        expect(foldJumpWidth({ hostShell: 72, jump: 0 }, 0)).toEqual({ hostShell: 72, jump: 0 });
-    });
-
-    it("leaves widths alone when the arrow was not measured", () => {
+    it("leaves widths alone when the tag was not measured", () => {
         const widths = { hostShell: 72 };
-        expect(foldJumpWidth(widths, 0)).toBe(widths);
+        expect(foldLabelWidth(widths, 0)).toBe(widths);
     });
 
-    it("does not add the arrow onto a Shell the strip is not drawing", () => {
-        expect(foldJumpWidth({ hostShell: 0, jump: 80 }, 80, 6)).toEqual({ hostShell: 0, jump: 0 });
-    });
-
-    it("adds the row's gap with the arrow, as the strip spaces it from Shell's other children", () => {
-        expect(foldJumpWidth({ hostShell: 72, runtime: 168 }, 80, 6)).toEqual({ hostShell: 158, runtime: 168, jump: 0 });
-    });
-
-    it("adds no gap once the arrow has left", () => {
-        expect(foldJumpWidth({ hostShell: 72, jump: 0 }, 0, 6)).toEqual({ hostShell: 72, jump: 0 });
-    });
-
-    describe("in the form choice", () => {
-        // Full: 168 + 104 + 160 + 72 + 80 + 24 = 608, and 5 gaps of 8 make 648. Folding the arrow into Shell
-        // (80 + a 6 px gap) makes it 168 + 104 + 160 + 158 + 24 = 614 and, with 4 gaps, 646.
-        const full = { runtime: 168, auth: 104, ctx: 160, hostShell: 72, jump: 80, view: 24 };
-        const compact = { jump: 0, view: 24 };
-        const chosenAt = (width: number, gap: number) =>
-            [...chooseCompactKeys(COMPACT_ORDER, full, compact, (w) => rowsAt(width)(foldJumpWidth(w, w.jump ?? 0, gap)))];
-
-        it("sheds the arrow just under the true row, which only the gap shows", () => {
-            expect(chosenAt(645, 6)).toEqual(["jump"]);
-            expect(chosenAt(645, 0)).toEqual([]);
-        });
-
-        it("keeps the arrow when the row really fits, and sheds it at every width below that edge down to the one it saves", () => {
-            expect(chosenAt(646, 6)).toEqual([]);
-            for (let width = 645; width >= 600; width -= 5) expect(chosenAt(width, 6)).toEqual(["jump"]);
-        });
+    it("does not add the tag onto a Shell the strip is not drawing", () => {
+        expect(foldLabelWidth({ hostShell: 0, label: 44 }, 44, 6)).toEqual({ hostShell: 0, label: 0 });
     });
 });
 
@@ -269,10 +257,10 @@ describe("chooseMiddleBudget", () => {
 
 
 describe("chooseForms: the account never shows a shorter form in a wider strip", () => {
-    // A long address (full 192) with the middle forms at 30 + 8 px a character and a 32 px letter, a view chip that
-    // spells out (150) or is an eye (24), and the context reading and Shell, as the strip at about 400 to 700 px.
-    const full = { runtime: 168, auth: 192, ctx: 160, hostShell: 72, view: 150 };
-    const compact = { auth: 32, ctx: 112, hostShell: 32, view: 24 };
+    // A long address (full 192) with the middle forms at 30 + 8 px a character and a 32 px letter, a readout that
+    // spells out (150) or is short (24), and the context reading and Shell, as the strip at about 400 to 700 px.
+    const full = { runtime: 168, auth: 192, ctx: 160, hostShell: 72, stats: 150 };
+    const compact = { auth: 32, ctx: 112, hostShell: 32, stats: 24 };
     const middle = Object.fromEntries(ACCOUNT_BUDGETS.map((b) => [b, 30 + b * 8]));
     const order = COMPACT_ORDER;
     // How wide the account's form is, from its letter (0) to full: a number that only grows with the form.
@@ -340,26 +328,5 @@ describe("chooseForms: the account never shows a shorter form in a wider strip",
         const plain = [...chooseCompactKeys(order, full, compact, rows)];
         expect([...chooseForms(order, full, compact, rows).keys]).toEqual(plain);
         expect([...chooseForms(order, full, compact, rows, { key: "auth", budgets: ACCOUNT_BUDGETS, middle: {} }).keys]).toEqual(plain);
-    });
-});
-
-describe("the jump arrow in a strip that needs two rows", () => {
-    // Every compact form still makes two rows of 411 px, and collapsing the account alone reaches two.
-    const full = { runtime: 230, auth: 160, ctx: 256, hostShell: 150, jump: 80, view: 40 };
-    const compact = { auth: 32, ctx: 112, hostShell: 110, jump: 0, view: 40 };
-    const keysAt = (width: number, widths: Record<string, number> = full) =>
-        chooseForms(COMPACT_ORDER, widths, compact, (w) => rowsAt(width, 6)(foldJumpWidth(w, w.jump ?? 0, 6))).keys;
-
-    it("stays out of the strip", () => {
-        expect(keysAt(411).has("jump")).toBe(true);
-    });
-
-    it("stays while one row holds the strip", () => {
-        expect(keysAt(1000).has("jump")).toBe(false);
-    });
-
-    it("is not named when the strip has no arrow to show", () => {
-        const { jump: _, ...without } = full;
-        expect(keysAt(411, without).has("jump")).toBe(false);
     });
 });

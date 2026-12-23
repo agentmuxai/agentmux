@@ -8,7 +8,8 @@
  * otherwise the slots collapse one at a time in a fixed order until the row fits.
  *
  * The order is what collapses first. Never hidden, in any form: the runtime trigger (mode, model, effort), the
- * context reading, the CPU and memory readout, and Shell (the strip's one action).
+ * context reading, the CPU and memory readout, the jump to the last message, the NATIVE / CONTAINER tag and Shell
+ * (the strip's one action). The jump arrow has no compact form: it is part of Shell's width at every pane width.
  *
  * Once the account is collapsed, `chooseForms` gives it the widest middle form that collapsing the later slots makes room
  * for, so it is never shorter in a wider strip.
@@ -20,26 +21,39 @@
 import { API_MARK } from "../failure/key-accounts";
 
 
-/**
- * Collapse order, first to collapse first: the account (to its dot and initial), the context reading (to
- * "392k/1m", Compact to an icon), Shell (to an icon), the jump to the last message (it leaves the row; its
- * width counts with Shell, `foldJumpWidth`), the view chip (to an eye), then the CPU readout, last, because
- * its compact form is almost as wide as its full one.
- */
-export const COMPACT_ORDER = ["auth", "ctx", "hostShell", "jump", "view", "stats"] as const;
+/** The NATIVE / CONTAINER tag's key: drawn inside Shell, with a short form of its own. */
+export const LABEL_KEY = "label";
 
 /**
- * The jump arrow is drawn inside Shell, left of the eye, so the row layout must not also give it a slot.
- * Its measured width, and the row's flex `gap` (`gap`, in the same zoomed pixels) that spaces it from the
- * other Shell children, are added to Shell while it is showing, and the jump key is set to 0 so it takes no
- * row of its own. A Shell the strip is not drawing (0) does not gain the arrow. Widths with no jump
- * measurement are returned as they are.
+ * Collapse order, first to collapse first: the account (to its dot and initial), the context reading (to
+ * "392k/1m", Compact to an icon), Shell (to an icon), then the CPU readout, whose compact form is almost as wide
+ * as its full one. The tag (to its initial) is last, and only when the others do not bring the rows down.
  */
-export function foldJumpWidth(widths: Record<string, number>, jumpWidth: number, gap = 0): Record<string, number> {
+export const COMPACT_ORDER = ["auth", "ctx", "hostShell", "stats", LABEL_KEY] as const;
+
+/**
+ * The tag is drawn inside Shell, so the row layout must not also give it a slot. Its width, and the row's flex
+ * `gap` (in the same zoomed pixels) that spaces it from the other Shell children, are added to Shell, and its key
+ * is set to 0 so it takes no row of its own. A Shell the strip is not drawing (0) does not gain it. Widths with no
+ * measurement of the tag are returned as they are.
+ */
+export function foldLabelWidth(widths: Record<string, number>, labelWidth: number, gap = 0): Record<string, number> {
     const host = widths.hostShell ?? 0;
-    const add = jumpWidth > 0 && host > 0 ? jumpWidth + gap : 0;
-    if (add === 0 && widths.jump === undefined) return widths;
-    return { ...widths, jump: 0, ...(add > 0 ? { hostShell: host + add } : {}) };
+    const add = labelWidth > 0 && host > 0 ? labelWidth + gap : 0;
+    if (add === 0 && widths[LABEL_KEY] === undefined) return widths;
+    return { ...widths, [LABEL_KEY]: 0, ...(add > 0 ? { hostShell: host + add } : {}) };
+}
+
+/** The slots whose text ticks while a turn runs: the context reading, and the CPU and memory figures. */
+const TICKING = new Set(["ctx", "stats"]);
+
+/**
+ * A slot's measured width as the layout takes it, in whole pixels, never less than measured. A ticking slot goes up
+ * to the next 8 px, so a figure gaining a few pixels can't flip the forms or the rows. The others change only when
+ * what they say does, and rounding them too cost a pane room it had (#52347).
+ */
+export function slotWidthBucket(key: string, px: number): number {
+    return TICKING.has(key) ? Math.ceil(px / 8) * 8 : Math.ceil(px);
 }
 
 /**
@@ -57,7 +71,12 @@ export function chooseCompactKeys(
 ): Set<string> {
     const candidates = order.filter((k) => (full[k] ?? 0) > 0 && compact[k] !== undefined && compact[k] < full[k]);
     const target = rowCount({ ...full, ...Object.fromEntries(candidates.map((k) => [k, compact[k]])) });
-    return searchKeys(order, full, compact, rowCount, target);
+    // The tag is the last word to go: it keeps its word while the others reach the target without it, and where
+    // they can't, every one of them has given its up too.
+    const spared = order.filter((k) => k !== LABEL_KEY);
+    const keys = searchKeys(spared, full, compact, rowCount, target);
+    const reached = rowCount({ ...full, ...Object.fromEntries([...keys].map((k) => [k, compact[k]])) }) <= target + 1e-9;
+    return reached ? keys : new Set(candidates);
 }
 
 /** The fewest slots, earliest in `order` among equal numbers, whose compact forms bring the layout down to `target` rows. */
@@ -108,11 +127,10 @@ export function chooseForms(
 ): { keys: Set<string>; budget: number | undefined } {
     const candidates = order.filter((k) => (full[k] ?? 0) > 0 && compact[k] !== undefined && compact[k] < full[k]);
     const target = rowCount({ ...full, ...Object.fromEntries(candidates.map((k) => [k, compact[k]])) });
-    // Once one row cannot hold the strip the jump arrow stays out, so a narrower pane never brings it back.
-    const settle = (picked: Set<string>) => (target > 1 && (full.jump ?? 0) > 0 ? picked.add("jump") : picked);
-    const keys = settle(chooseCompactKeys(order, full, compact, rowCount));
-    if (!ranked || !keys.has(ranked.key)) return { keys, budget: undefined };
-    const others = order.filter((k) => k !== ranked.key);
+    const keys = chooseCompactKeys(order, full, compact, rowCount);
+    // With the tag short every word has gone, the account's among them: it keeps to its letter.
+    if (!ranked || !keys.has(ranked.key) || keys.has(LABEL_KEY)) return { keys, budget: undefined };
+    const others = order.filter((k) => k !== ranked.key && k !== LABEL_KEY);
     const everyOther = Object.fromEntries(others.filter((k) => candidates.includes(k)).map((k) => [k, compact[k]]));
     for (const budget of ranked.budgets) {
         const width = ranked.middle[budget];
@@ -121,7 +139,7 @@ export function chooseForms(
         const widths = { ...full, [ranked.key]: width };
         if (rowCount({ ...widths, ...everyOther }) > target + 1e-9) continue;
         const rest = searchKeys(others, widths, compact, rowCount, target);
-        return { keys: settle(new Set([ranked.key, ...rest])), budget };
+        return { keys: new Set([ranked.key, ...rest]), budget };
     }
     return { keys, budget: undefined };
 }
