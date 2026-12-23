@@ -33,6 +33,12 @@ fn named_now(state: &AppState, svc: &Service, folders: Vec<PathBuf>) -> Result<H
     if moving() {
         return Err("move_running");
     }
+    // A history or a store that did not open at start names nothing here, and what only it names is not gone. srv goes
+    // on with the channel's own store in the identity store's place.
+    let all_open = state.global_transcript_store.is_some() && state.shared_store.is_some() && !Arc::ptr_eq(&state.identity_store, &state.mstore);
+    if !all_open {
+        return Err("history_unreadable");
+    }
     let stores = [Some(&state.mstore), Some(&state.id_store), Some(&state.identity_store), Some(&state.work_store), state.shared_store.as_ref(), state.cron_store.as_ref()];
     let mut databases: Vec<&Store> = Vec::new();
     for store in stores.into_iter().flatten() {

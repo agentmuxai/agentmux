@@ -5,7 +5,7 @@
 //! what nothing names goes.
 
 use super::*;
-use crate::backend::storage::filestore::{FileMeta, FileOpts};
+use crate::backend::storage::filestore::{FileMeta, FileOpts, FileStore};
 use crate::server::tests::test_state;
 
 /// A file sent three weeks ago under `dir`, and its id.
@@ -29,9 +29,40 @@ fn conversation(state: &AppState, zone: &str, id: &str) {
     state.filestore.append_data(zone, "output", format!("1. a — /data/attachments/named/{id}/a\n").as_bytes()).unwrap();
 }
 
+/// `test_state` with the shared history and stores open, as a started srv has them.
+fn opened_state() -> AppState {
+    let mut state = test_state();
+    state.global_transcript_store = Some(Arc::new(FileStore::open_in_memory().unwrap()));
+    state.shared_store = Some(Arc::new(Store::open_in_memory().unwrap()));
+    state.identity_store = Arc::new(Store::open_in_memory().unwrap());
+    state
+}
+
+#[tokio::test]
+async fn nothing_counts_as_gone_while_the_history_or_a_store_did_not_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let without: [fn(&mut AppState); 3] = [
+        |s| s.global_transcript_store = None,
+        |s| s.shared_store = None,
+        // What a start that could not open it leaves: the channel's own store in its place.
+        |s| s.identity_store = s.mstore.clone(),
+    ];
+    for (i, close) in without.into_iter().enumerate() {
+        let mut state = opened_state();
+        close(&mut state);
+        let svc = Service::new(attachments::Store::new(dir.path().join(format!("attachments-{i}"))), state.broker.clone(), state.config_watcher.clone());
+        let unnamed = sent(dir.path(), &svc, "only-the-closed-one-names-it");
+        let shown = measure_with(&svc, &named_now(&state, &svc, Vec::new()));
+        assert_eq!((shown.usage.gone.files, shown.usage.problem.as_deref()), (0, Some("history_unreadable")), "case {i}");
+        let (result, _) = clean_up(&state, &svc, &shown, Vec::new());
+        assert_eq!(result.removed.files, 0, "case {i}");
+        assert!(svc.store().has_blob(&unnamed), "case {i}");
+    }
+}
+
 #[tokio::test]
 async fn files_of_a_deleted_conversation_are_counted_and_the_clean_up_removes_them() {
-    let (state, dir) = (test_state(), tempfile::tempdir().unwrap());
+    let (state, dir) = (opened_state(), tempfile::tempdir().unwrap());
     let svc = Service::new(attachments::Store::new(dir.path().join("attachments")), state.broker.clone(), state.config_watcher.clone());
     let [current, archived, posted, deleted] = ["current", "archived", "posted", "deleted"].map(|name| sent(dir.path(), &svc, name));
     conversation(&state, "agent:one:current", &current);
