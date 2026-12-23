@@ -1331,3 +1331,14 @@ async fn an_older_builds_codex_id_names_an_account_only_while_one_workspace_hold
     let refused = accounts::pick(&state, &both, &sent, &[], "codex").expect_err("two workspaces hold it");
     assert!(refused.to_string().contains("AMBIGUOUS_ACCOUNT"), "{refused}");
 }
+
+/// Adding an Antigravity account is not asking to move the agents on the computer's own sign-in onto it.
+#[tokio::test]
+async fn a_new_agy_account_links_no_unlinked_agy_agent() {
+    let state = test_state();
+    state.id_store.identity_upsert(&account("g", "agy", "valid")).unwrap();
+    let mut def = crate::backend::storage::agents::test_agent_def("own", "Agent own", "agy", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    assert!(link_unlinked::link(&state, "g").is_empty());
+    assert!(linked_account(&state, "own").is_empty());
+}
