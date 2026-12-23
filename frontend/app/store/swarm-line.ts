@@ -205,6 +205,22 @@ function readLivePhrase(meta: Record<string, unknown> | undefined, now: number):
 /** An agent's own status line wins over the generated title in the pane while it is this fresh. */
 export const FRESH_STATUS_MS = 60 * 60_000;
 
+/** The pane's line, and its age when it is the agent's own status line (a generated title has none to say). */
+function choosePaneSummary(meta: Record<string, unknown> | undefined, now: number): { text: string | null; ageMs: number | null } {
+    const title = readSwarmSummary(meta, now);
+    const generated = { text: title, ageMs: null };
+    const phrase = readLivePhrase(meta, now);
+    if (!phrase || phrase.source !== "declared" || phrase.setAt === undefined) return generated;
+    const own = { text: phrase.text, ageMs: phrase.ageMs ?? null };
+    // No title to show (none yet, or one too old to trust): the agent's own line, up to a day old,
+    // is better than an empty row.
+    if (title === null && (phrase.ageMs ?? Infinity) <= TITLE_SHOWN_MAX_MS) return own;
+    if ((phrase.ageMs ?? Infinity) > FRESH_STATUS_MS) return generated;
+    const titleAt = meta?.[META_TITLE_AT];
+    const titleIsNewer = title !== null && typeof titleAt === "number" && titleAt >= phrase.setAt;
+    return titleIsNewer ? generated : own;
+}
+
 /**
  * The line an agent pane shows for what the agent is doing (the working row, a tab's tooltip):
  * the agent's own status line (`Presence status`) while it is fresh and newer than the generated
@@ -213,30 +229,12 @@ export const FRESH_STATUS_MS = 60 * 60_000;
  * is not the agent's word, so it does not count here, and neither does an old line.
  */
 export function readPaneSummary(meta: Record<string, unknown> | undefined, now: number = Date.now()): string | null {
-    const title = readSwarmSummary(meta, now);
-    const phrase = readLivePhrase(meta, now);
-    if (!phrase || phrase.source !== "declared" || phrase.setAt === undefined) return title;
-    // No title to show (none yet, or one too old to trust): the agent's own line, up to a day old,
-    // is better than an empty row.
-    if (title === null && (phrase.ageMs ?? Infinity) <= TITLE_SHOWN_MAX_MS) return phrase.text;
-    if ((phrase.ageMs ?? Infinity) > FRESH_STATUS_MS) return title;
-    const titleAt = meta?.[META_TITLE_AT];
-    const titleIsNewer = title !== null && typeof titleAt === "number" && titleAt >= phrase.setAt;
-    return titleIsNewer ? title : phrase.text;
+    return choosePaneSummary(meta, now).text;
 }
 
-/**
- * How old the line `readPaneSummary` returns is, in ms, when it is the agent's own status line (a generated title has no
- * age to say); null otherwise.
- */
+/** How old the line `readPaneSummary` returns is, in ms; null for a generated title or no line. */
 export function readPaneSummaryAgeMs(meta: Record<string, unknown> | undefined, now: number = Date.now()): number | null {
-    const phrase = readLivePhrase(meta, now);
-    if (!phrase || phrase.source !== "declared" || phrase.setAt === undefined) return null;
-    if ((phrase.ageMs ?? Infinity) > FRESH_STATUS_MS) return null;
-    const title = readSwarmSummary(meta);
-    const titleAt = meta?.[META_TITLE_AT];
-    if (title !== null && typeof titleAt === "number" && titleAt >= phrase.setAt) return null;
-    return phrase.ageMs ?? null;
+    return choosePaneSummary(meta, now).ageMs;
 }
 
 /** The ranked status of a Swarm agent, from what its row knows: whether a
