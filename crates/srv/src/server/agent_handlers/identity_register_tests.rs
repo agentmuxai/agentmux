@@ -233,3 +233,20 @@ async fn linking_an_account_drops_the_route_a_moved_agent_waits_for() {
     assert!(launch::choice_of(&h.state.mstore, "moved-1").is_none(), "the account was chosen");
     assert!(pending_route::pending_of(&h.state.mstore, "moved-1").is_none());
 }
+
+/// An account the harness does not sign in with says nothing about what the agent's model runs on.
+#[tokio::test]
+async fn linking_or_unlinking_github_keeps_the_route_a_moved_agent_waits_for() {
+    use crate::backend::model_gateway::pending_route;
+    let mut h = harness();
+    let account = h.call(COMMAND_UPSERT_IDENTITY_ACCOUNT, key_account("code", "github")).await.unwrap();
+    let account_id = account["id"].as_str().unwrap().to_string();
+    h.agent("moved-2", "Moved Too");
+    let waiting = pending_route::Pending { harness: "claude".into(), route: "openrouter".into(), model: "deepseek/deepseek-v4-pro-0813".into(), key_label: "OpenRouter API key".into() };
+    pending_route::set_pending(&h.state.mstore, "moved-2", &waiting).unwrap();
+
+    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "moved-2", "account_id": account_id, "provider": "github" })).await.unwrap();
+    assert_eq!(pending_route::pending_of(&h.state.mstore, "moved-2"), Some(waiting.clone()), "linked");
+    h.call(COMMAND_UNLINK_AGENT_IDENTITY, json!({ "agent_id": "moved-2", "provider": "github" })).await.unwrap();
+    assert_eq!(pending_route::pending_of(&h.state.mstore, "moved-2"), Some(waiting), "unlinked");
+}

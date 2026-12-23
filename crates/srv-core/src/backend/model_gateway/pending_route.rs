@@ -48,6 +48,21 @@ pub fn forget(mstore: &Store, def_id: &str) {
     }
 }
 
+/// [`forget`] when the account of `provider` chosen for `def_id` (put on it or taken off it) is one the waiting route's harness
+/// signs in with, an Anthropic key for Claude Code included. Another one (GitHub, say) says nothing about what its model runs on.
+pub fn forget_for_account(mstore: &Store, def_id: &str, provider: &str) {
+    use crate::backend::providers::resolve_provider_alias;
+    let Some(pending) = pending_of(mstore, def_id) else { return };
+    let canonical = |p: &str| match resolve_provider_alias(p) {
+        "" => p.to_ascii_lowercase(),
+        known => known.to_string(),
+    };
+    let harness = canonical(&pending.harness);
+    if canonical(provider) == harness || (harness == "claude" && provider.eq_ignore_ascii_case(super::catalog::KEY_ROUTE_ID)) {
+        forget(mstore, def_id);
+    }
+}
+
 /// What settling a waiting agent came to.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Settled {
