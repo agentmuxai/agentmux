@@ -1647,7 +1647,7 @@
     "settings.lobby.received": "Received {{ago}}.",
     "settings.lobby.fromSender.one": "{{count}} request from this sender.",
     "settings.lobby.fromSender.other": "{{count}} requests from this sender.",
-    "settings.lobby.nameInUse": "An agent or contact here already has this name. Nothing shows it is the same person.",
+    "settings.lobby.nameInUse": "An agent or contact here already has this name. Nothing shows it is the same person. Accepted under it, the contact gets a short id after the name.",
     "settings.lobby.noProof": "Nothing here proves who this is. Compare the key with them some other way if it matters.",
     "settings.lobby.accept": "Accept",
     "settings.lobby.acceptTitle": "Let this person reach an agent?",

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::*;
-use crate::backend::storage::contact_lobby::Acceptance;
+use crate::backend::storage::contact_lobby::{name_key, Acceptance};
 use crate::backend::storage::StoreError;
 use crate::server::reactive::lan_continuity::fingerprint;
 use crate::server::AppState;
@@ -28,8 +28,8 @@ fn view(state: &AppState) -> Result<ContactsView, String> {
     let requests = store.contact_requests(now).map_err(failed)?;
     let contacts = store.contacts(now).map_err(failed)?;
     let blocked = store.contact_blocked().map_err(failed)?;
-    let mut names: HashSet<String> = contacts.iter().map(|c| c.name.to_lowercase()).collect();
-    names.extend(state.mstore.agent_def_list().map_err(failed)?.into_iter().map(|a| a.name.to_lowercase()));
+    let agents = agent_names(state).map_err(failed)?;
+    let names: HashSet<String> = agents.iter().chain(contacts.iter().map(|c| &c.name)).map(|n| name_key(n)).collect();
     let mut from: HashMap<String, u32> = HashMap::new();
     for request in &requests {
         *from.entry(request.instance_key.clone()).or_default() += 1;
@@ -41,7 +41,7 @@ fn view(state: &AppState) -> Result<ContactsView, String> {
                 id: r.id,
                 fingerprint: fingerprint(&r.instance_key),
                 from_sender: from.get(&r.instance_key).copied().unwrap_or(1),
-                name_in_use: names.contains(&r.name.trim().to_lowercase()),
+                name_in_use: names.contains(&name_key(&r.name)),
                 instance_key: r.instance_key,
                 name: r.name,
                 intro: r.intro,
@@ -57,14 +57,21 @@ fn view(state: &AppState) -> Result<ContactsView, String> {
     })
 }
 
+/// The names of the agents here: no contact is saved under one of them.
+fn agent_names(state: &AppState) -> Result<Vec<String>, StoreError> {
+    Ok(state.mstore.agent_def_list()?.into_iter().map(|a| a.name).collect())
+}
+
 fn accept(state: &AppState, chosen: &CommandContactsAcceptData) -> Result<(), String> {
     let now = agentmux_common::time::now_secs();
+    let agents = agent_names(state).map_err(|e| format!("contacts: not accepted: {e}"))?;
     let choice = Acceptance {
         request_id: chosen.request_id,
         name: &chosen.name,
         scope: &chosen.agents,
         ceiling: &chosen.ceiling,
         expires_at: chosen.days.map(|days| now + i64::from(days) * DAY_SECS),
+        agent_names: &agents,
     };
     match state.identity_store.contact_accept(&choice, now) {
         Ok(Some(contact)) => {

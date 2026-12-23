@@ -312,7 +312,8 @@ fn a_request_waits_fourteen_days() {
 
 fn accept(store: &Store, request_id: i64, name: &str, expires_at: Option<i64>) -> Option<crate::backend::storage::contact_lobby::Contact> {
     let scope = vec!["front".to_string()];
-    store.contact_accept(&Acceptance { request_id, name, scope: &scope, ceiling: "coord", expires_at }, NOW).unwrap()
+    let agents = vec!["AgentY".to_string(), "Front Desk".to_string()];
+    store.contact_accept(&Acceptance { request_id, name, scope: &scope, ceiling: "coord", expires_at, agent_names: &agents }, NOW).unwrap()
 }
 
 fn filed(store: &Store, who: &Stranger, id: &str) -> i64 {
@@ -346,6 +347,19 @@ fn a_second_contact_of_the_same_name_gets_its_instance_s_short_id() {
 }
 
 #[test]
+fn a_stranger_is_never_saved_under_an_agent_s_name() {
+    let store = store();
+    let chosen = ["AgentY", "agenty", "  AGENTY  ", "Agent\u{200C}Y", "\u{200B}AgentY\u{FEFF}", "front   desk", "Front\u{00A0}Desk"];
+    for (seed, name) in (1u8..).zip(chosen) {
+        let row = filed(&store, &Stranger::new(seed), "req-0000001");
+        let contact = accept(&store, row, name, None).unwrap();
+        assert_eq!(contact.name, format!("{} ({})", name.trim(), &contact.instance[..6]), "{name:?}");
+    }
+    let row = filed(&store, &Stranger::new(20), "req-0000001");
+    assert_eq!(accept(&store, row, "Agent Yu", None).unwrap().name, "Agent Yu");
+}
+
+#[test]
 fn a_contact_ends_when_it_expires_is_revoked_or_is_blocked() {
     let store = store();
     let expiring = filed(&store, &Stranger::new(1), "req-0000001");
@@ -369,9 +383,9 @@ fn a_contact_needs_a_name_an_agent_and_a_ceiling_of_info_or_coord() {
     let row = filed(&store, &Stranger::new(1), "req-0000001");
     let scope = vec!["front".to_string()];
     for choice in [
-        Acceptance { request_id: row, name: "  ", scope: &scope, ceiling: "coord", expires_at: None },
-        Acceptance { request_id: row, name: "Dana", scope: &[], ceiling: "coord", expires_at: None },
-        Acceptance { request_id: row, name: "Dana", scope: &scope, ceiling: "sensitive", expires_at: None },
+        Acceptance { request_id: row, name: "  ", scope: &scope, ceiling: "coord", expires_at: None, agent_names: &[] },
+        Acceptance { request_id: row, name: "Dana", scope: &[], ceiling: "coord", expires_at: None, agent_names: &[] },
+        Acceptance { request_id: row, name: "Dana", scope: &scope, ceiling: "sensitive", expires_at: None, agent_names: &[] },
     ] {
         assert!(store.contact_accept(&choice, NOW).is_err());
     }

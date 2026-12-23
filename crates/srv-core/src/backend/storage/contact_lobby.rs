@@ -149,6 +149,23 @@ pub struct Acceptance<'a> {
     pub scope: &'a [String],
     pub ceiling: &'a str,
     pub expires_at: Option<i64>,
+    /// The names of the agents here.
+    pub agent_names: &'a [String],
+}
+
+/// What a name is compared as: two names that a person would read as the same one give the same key. Case, the spaces
+/// around and between words, and characters that show nothing do not count. Letters of another script that only look
+/// alike still differ; the key's fingerprint beside a name is what tells senders apart.
+pub fn name_key(name: &str) -> String {
+    let shown: String = name.chars().filter(|c| !shows_nothing(*c)).collect();
+    shown.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+fn shows_nothing(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}'
+        | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}'
+        | '\u{FEFF}' | '\u{FFA0}' | '\u{E0000}'..='\u{E0FFF}')
 }
 
 /// An invitation the person makes.
@@ -346,7 +363,8 @@ impl Store {
     }
 
     /// Accept a waiting request: its instance key becomes a contact and everything waiting from it is taken off the list.
-    /// A name another contact already has gets this instance's short id after it, so two contacts never share a name.
+    /// A name an agent here or another contact already has gets this instance's short id after it, so a stranger is never
+    /// saved under one of them ([`name_key`] says when two names are the same).
     /// `None` when the request is no longer waiting.
     pub fn contact_accept(&self, choice: &Acceptance<'_>, now: i64) -> Result<Option<Contact>, StoreError> {
         let name = choice.name.trim();
@@ -369,7 +387,12 @@ impl Store {
         let Some((instance_key, instance)) = request else {
             return Ok(None);
         };
-        let taken = count(&tx, "SELECT COUNT(*) FROM db_contact WHERE lower(name) = lower(?1) AND instance_key <> ?2", params![name, instance_key])? > 0;
+        let others: Vec<String> = tx
+            .prepare("SELECT name FROM db_contact WHERE instance_key <> ?1")?
+            .query_map(params![instance_key], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        let wanted = name_key(name);
+        let taken = choice.agent_names.iter().chain(&others).any(|other| name_key(other) == wanted);
         let name = if taken { format!("{name} ({})", instance.chars().take(6).collect::<String>()) } else { name.to_string() };
         tx.execute(
             "INSERT OR REPLACE INTO db_contact (instance_key, instance, name, scope, ceiling, expires_at, accepted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
