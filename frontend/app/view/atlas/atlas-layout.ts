@@ -152,10 +152,8 @@ export const FIT_MARGIN = 10;
 const COMPACT_GOOD_K = 0.5;
 /** A map that shows compact cards goes back to whole ones only from a scale this much over the floor, so it does not flicker. */
 const WHOLE_AGAIN_K = MIN_READABLE_K * 1.06;
-/** The picture on show is kept while its cards are no smaller than this share of what they were when it was chosen. */
+/** The picture on show is kept while its cards are no smaller than this share of the largest they could be now. */
 const KEEP_SHARE = 0.93;
-/** With fewer cards than this share of those it was chosen for, a better picture is looked for. */
-const KEEP_CARDS = 0.9;
 /** Two pictures within this share of each other's scale are as large (`bestOf` says which is taken). */
 const SAME_SCALE = 0.005;
 /** The most columns tried. */
@@ -179,8 +177,6 @@ export interface MapForm {
     spread: number;
     /** The column each card with what is under it, and each host, stands in: it keeps it when the picture is made again. */
     at?: ReadonlyMap<string, number>;
-    /** What it was chosen with: the scale it had, and how many cards. */
-    chosen?: { k: number; cards: number };
 }
 
 export interface FittedMap {
@@ -215,7 +211,7 @@ function treesOf(keys: readonly string[], edges: readonly AtlasEdge[]) {
     roots.forEach(walk);
     const stray = keys.filter((k) => !reached.has(k));
     for (const k of stray) children.delete(k);
-    return { roots, loners: [...loners, ...stray], children };
+    return { keys, roots, loners: [...loners, ...stray], children };
 }
 
 /**
@@ -254,7 +250,7 @@ interface Making {
     gaps: Gaps;
     keep?: ReadonlyMap<string, number>;
     given?: Map<string, number>;
-    /** The trees already made in this search, by their lead and columns: most of them come again and again. */
+    /** The trees and groups already made in this search, by their columns: most of them come again and again. */
     made?: Map<string, Block>;
 }
 
@@ -330,6 +326,13 @@ function newTreeBlock(g: Group, root: string, reports: readonly string[], cols: 
 
 /** A group's trees, then its agents with neither a lead nor reports, in at most `cols` columns. */
 function groupBlock(g: Group, cols: number, treeCols: number, subCols: number, m: Making): Block {
+    const name = `group|${g.key}|${cols}|${treeCols}|${subCols}`;
+    const block = m.made?.get(name) ?? newGroupBlock(g, cols, treeCols, subCols, m);
+    m.made?.set(name, block);
+    return block;
+}
+
+function newGroupBlock(g: Group, cols: number, treeCols: number, subCols: number, m: Making): Block {
     const trees = g.trees.roots.map((r) => treeBlock(g, r, Math.min(cols, treeCols), subCols, m));
     // A loner has no reports here, so it is a tree of one card.
     const blocks = [...trees, ...g.trees.loners.map((k) => treeBlock(g, k, 1, 1, m))];
@@ -433,18 +436,45 @@ function bestOf(tried: readonly Tried[], most: number): Tried {
     );
 }
 
-/** The largest picture with these cards and gaps. */
-function largest(groups: readonly Group[], mode: AtlasLayoutMode, pane: PaneShape, look: Pick<MapForm, "compact" | "spread">): Tried {
+/** The least height a map of these cards can have in `cols` columns: every column filled to the same height, no gap wider than it must be. */
+function leastHeight(groups: readonly Group[], gaps: Gaps): (cols: number) => number {
+    const gap = Math.min(gaps.x, gaps.reportRow);
+    let all = 0;
+    for (const g of groups) for (const k of g.trees.keys) all += g.heightOf(k) + gap;
+    return (cols) => all / cols - gap + gaps.pad * 2;
+}
+
+/** The `SUB_COLS` that make a difference: past the most reports a lead inside a tree has, they are all the same. */
+function subColsFor(groups: readonly Group[]): number[] {
+    let most = 1;
+    for (const { trees } of groups) {
+        for (const reports of trees.children.values()) for (const k of reports) most = Math.max(most, trees.children.get(k)?.length ?? 0);
+    }
+    return SUB_COLS.filter((_, i) => i === 0 || SUB_COLS[i - 1] < most);
+}
+
+/** The largest picture with these cards and gaps, or null when none has a scale of `atLeast`. */
+function largest(
+    groups: readonly Group[],
+    mode: AtlasLayoutMode,
+    pane: PaneShape,
+    look: Pick<MapForm, "compact" | "spread">,
+    atLeast = 0
+): Tried | null {
     const gaps = gapsAt(look.spread);
-    const deep = groups.some((g) => [...g.trees.children.values()].some((c) => c.some((k) => g.trees.children.has(k))));
     const made = new Map<string, Block>();
+    const least = leastHeight(groups, gaps);
     const all: Tried[] = [];
     let most = 0;
-    for (const subCols of deep ? SUB_COLS : [1]) {
+    /** No picture smaller than this can be the answer. */
+    const floor = () => Math.max(most * (1 - SAME_SCALE), atLeast);
+    for (const subCols of subColsFor(groups)) {
         for (const share of TREE_SHARES) {
             for (let cols = 1; cols <= MAX_COLS; cols++) {
                 const treeCols = Math.max(1, Math.ceil(cols * share));
                 if (share < 1 && treeCols === cols) continue;
+                // So few columns are too tall for the pane, however well the cards pack.
+                if ((pane.h - FIT_MARGIN * 2) / least(cols) < floor()) continue;
                 const d = draft(groups, mode, { cols, treeCols, subCols }, { gaps, made });
                 const k = fitScale(d, pane);
                 all.push({
@@ -454,21 +484,32 @@ function largest(groups: readonly Group[], mode: AtlasLayoutMode, pane: PaneShap
                     room: roomFor(d, pane),
                 });
                 most = Math.max(most, k);
-                // The width alone already makes the cards smaller than the best: more columns only do worse.
-                if ((pane.w - FIT_MARGIN * 2) / d.width < most * (1 - SAME_SCALE)) break;
+                // The width alone already makes the cards too small: more columns only do worse.
+                if ((pane.w - FIT_MARGIN * 2) / d.width < floor()) break;
                 // Nothing took the last column: another one changes nothing either.
                 if (share === 1 && d.placed.w < cols) break;
             }
         }
     }
-    return bestOf(all, most);
+    return all.length > 0 && most >= atLeast ? bestOf(all, most) : null;
+}
+
+/** The best picture for `pane`: whole cards while they can be read, then compact ones, then those with the gaps closed. */
+function bestFor(graph: AtlasGraph, mode: AtlasLayoutMode, pane: PaneShape, heights: NodeHeights, leastWhole: number): Tried {
+    const whole = largest(groupsOf(graph, mode, heights, false), mode, pane, { compact: false, spread: 1 }, leastWhole);
+    if (whole) return whole;
+    const cards = groupsOf(graph, mode, heights, true);
+    return (
+        largest(cards, mode, pane, { compact: true, spread: 1 }, COMPACT_GOOD_K) ??
+        largest(cards, mode, pane, { compact: true, spread: MIN_SPREAD })!
+    );
 }
 
 /**
  * The map laid out for `pane`: the picture that shows the whole of it with the largest cards. When whole cards would be too
  * small to read, the cards say only the state and the name, in larger letters; when those get small too, the gaps close.
- * `held` is the picture on show for the same pane: it is kept while it is about as good, so one agent more or less does
- * not lay the whole map out anew.
+ * `held` is the picture on show for the same pane: it is kept while its cards are about as large as the best picture's, so
+ * one agent more or less does not lay the whole map out anew, and however many come and go it is never far from the best.
  */
 export function fitMap(
     graph: AtlasGraph,
@@ -478,30 +519,18 @@ export function fitMap(
     held?: MapForm
 ): FittedMap {
     const area = pane.w > 0 && pane.h > 0 ? pane : { w: 1000, h: 700 };
-    const cards = graph.regions.reduce((n, r) => n + r.shown.length + r.orphans.length, 0);
-    const kept = held && keptIfGood(graph, mode, area, heights, held, cards);
-    if (kept) return kept;
-    let found = largest(groupsOf(graph, mode, heights, false), mode, area, { compact: false, spread: 1 });
-    if (found.k < (held?.compact ? WHOLE_AGAIN_K : MIN_READABLE_K)) {
-        const compact = groupsOf(graph, mode, heights, true);
-        found = largest(compact, mode, area, { compact: true, spread: 1 });
-        if (found.k < COMPACT_GOOD_K) found = largest(compact, mode, area, { compact: true, spread: MIN_SPREAD });
+    const best = bestFor(graph, mode, area, heights, held?.compact ? WHOLE_AGAIN_K : MIN_READABLE_K);
+    if (held && held.compact === best.form.compact) {
+        const now = drawn(graph, mode, held, heights);
+        const k = fitScale(now.layout, area);
+        if (k >= best.k * KEEP_SHARE && (held.compact || k >= MIN_READABLE_K)) return { ...now, k };
     }
-    return drawn(graph, mode, { ...found.form, chosen: { k: found.k, cards } }, heights, found.k);
+    return { ...drawn(graph, mode, best.form, heights), k: best.k };
 }
 
 /** `form` drawn, with the columns it gave its cards. */
-function drawn(graph: AtlasGraph, mode: AtlasLayoutMode, form: MapForm, heights: NodeHeights, k: number): FittedMap {
+function drawn(graph: AtlasGraph, mode: AtlasLayoutMode, form: MapForm, heights: NodeHeights): Omit<FittedMap, "k"> {
     const at = new Map<string, number>();
     const layout = formMap(graph, mode, form, heights, form.spread, form.compact, at);
-    return { form: { ...form, at }, k, layout };
-}
-
-/** The picture on show with the agents there are now, or null when it is worth looking for a better one. */
-function keptIfGood(graph: AtlasGraph, mode: AtlasLayoutMode, pane: PaneShape, heights: NodeHeights, held: MapForm, cards: number): FittedMap | null {
-    if (!held.chosen || cards < held.chosen.cards * KEEP_CARDS) return null;
-    const now = drawn(graph, mode, held, heights, 0);
-    const k = fitScale(now.layout, pane);
-    if (k < held.chosen.k * KEEP_SHARE || (!held.compact && k < MIN_READABLE_K)) return null;
-    return { ...now, k };
+    return { form: { ...form, at }, layout };
 }

@@ -319,11 +319,12 @@ describe("an agent more or less", () => {
         for (const mode of MODES) {
             for (const [shape, pane] of Object.entries(PANES)) {
                 let held = fitMap(realFleet(), mode, pane).form;
-                for (let more = 1; more <= 30; more++) {
+                // Thirty agents start, a few at a time, then most of them stop again.
+                for (const more of [4, 8, 12, 16, 20, 25, 30, 22, 14, 6]) {
                     const g = realFleet(more);
                     const now = fitMap(g, mode, pane, undefined, held);
                     const best = fitMap(g, mode, pane);
-                    if (now.form.compact === best.form.compact) expect(now.k, `${mode}, ${shape}, ${more} more`).toBeGreaterThanOrEqual(best.k * 0.9);
+                    if (now.form.compact === best.form.compact) expect(now.k, `${mode}, ${shape}, ${more} more`).toBeGreaterThanOrEqual(best.k * 0.93);
                     expect(fitScale(now.layout, pane)).toBeCloseTo(now.k);
                     held = now.form;
                 }

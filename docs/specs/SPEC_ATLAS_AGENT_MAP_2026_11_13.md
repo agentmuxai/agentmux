@@ -347,8 +347,8 @@ Decision 4's second half and the cloud tier, on the data three srv builds added:
    `MIN_SPREAD`. The host's ring and the tooltip still say what the card no longer does, and zooming in to a readable
    scale brings the words back.
 5. **Stability.** The same agents and pane give the same picture. While agents come and go in one pane, the picture on
-   show is kept, with each card in its column, for as long as its cards stay within 7% of the size they had when it was
-   chosen; then a new one is looked for. The cards move to new places over a third of a second (at once with reduced
+   show is kept, with each card in its column, for as long as its cards are within 7% of the largest they could be for the
+   agents there are now; past that the best picture takes its place. The cards move to new places over about a quarter of a second (at once with reduced
    motion). A change of state or of a line moves nothing.
 6. **A hand on the map comes first.** While the person drags, wheels or draws a selection, nothing moves: agents that came
    meanwhile are placed when the hand rests. In a view the person has panned or zoomed, the card nearest the pane's middle

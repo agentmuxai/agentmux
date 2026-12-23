@@ -121,6 +121,7 @@ describe("the lines of a wrapped fleet", () => {
             for (const pane of panes) {
                 const l = fitMap(g, mode, pane).layout;
                 let wrappedSeen = 0;
+                const crossed = new Set<string>();
                 for (const e of g.edges) {
                     const from = l.nodes.get(e.from);
                     const to = l.nodes.get(e.to);
@@ -131,10 +132,11 @@ describe("the lines of a wrapped fleet", () => {
                     for (const p of along(route)) {
                         for (const [key, n] of l.nodes) {
                             const inside = p.x > n.x + 1 && p.x < n.x + NODE_W - 1 && p.y > n.y + 1 && p.y < n.y + NODE_H - 1;
-                            expect(inside, `${e.from}→${e.to} crosses ${key}`).toBe(false);
+                            if (inside) crossed.add(`${e.from}→${e.to} crosses ${key}`);
                         }
                     }
                 }
+                expect([...crossed]).toEqual([]);
                 // The narrow panes do wrap, so this tests something.
                 if (pane.w === 640) expect(wrappedSeen).toBeGreaterThan(0);
             }
