@@ -7,7 +7,8 @@
 //!
 //! - A Vault that arrived from another machine (a replica) loses its copy here: its entries and the Vault go. An entry no other
 //!   machine now in the Vault is known to have as it is here is not a copy: it stays, and so does one with a later record in the
-//!   log that has not reached the Vault here, and one added or changed while syncing stops. The Vault then stays on this computer
+//!   log that has not reached the Vault here, one with a value a conflict kept that the person has not settled, and one added or
+//!   changed while syncing stops. The Vault then stays on this computer
 //!   with what it kept, not shared and with the same agents as before. Nothing is moved, so nothing kept reaches another machine
 //!   or more agents. A machine back after being away longer than removals are kept for does not know what the others still
 //!   have: nothing of that Vault is taken to be theirs, and neither is an entry still waiting for the person's answer.
@@ -128,13 +129,17 @@ fn entries_of(store: &Store, vault_id: &str) -> Result<Vec<String>, ShareError> 
     Ok(ids)
 }
 
-/// Each of `ids` with the hash of what it holds now; none for one that cannot be opened, which is then kept.
+/// Each of `ids` with the hash of what it holds now. None for one that cannot be opened, and for one with a value a conflict
+/// kept, which the hash does not cover and which may be nowhere else: both count as only here, and are kept.
 pub(super) fn held_now(store: &Store, ids: Vec<String>, key: &Key, profiles: &dyn Profiles) -> Result<Vec<(String, Option<String>)>, ShareError> {
     let fail = |e: crate::backend::storage::error::StoreError| ShareError::Layer(e.to_string());
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
         let row = store.vault_get_any(&id).map_err(fail)?;
-        let hash = row.and_then(|r| super::sync_capture::seen_hash(store, &r, key, profiles).ok());
+        let hash = match row {
+            Some(r) if !super::versions::holds_kept_value(store, &r).map_err(ShareError::Layer)? => super::sync_capture::seen_hash(store, &r, key, profiles).ok(),
+            _ => None,
+        };
         out.push((id, hash));
     }
     Ok(out)
@@ -154,7 +159,7 @@ pub(super) fn delete_judged(store: &Store, vault_id: &str, judged: &[(String, Op
             deleted += 1;
         } else {
             let label = store.vault_get_any(&id).map_err(fail)?.map(|r| r.label).unwrap_or_default();
-            super::record(store, &id, &label, super::PERSON, "kept on this computer", "no other computer had it: its Vault stays here, not shared", "done");
+            super::record(store, &id, &label, super::PERSON, "kept on this computer", "no other computer is known to have all of it: its Vault stays here, not shared", "done");
             kept += 1;
         }
     }

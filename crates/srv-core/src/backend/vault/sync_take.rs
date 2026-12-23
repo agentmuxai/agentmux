@@ -577,19 +577,13 @@ impl Taker<'_> {
         }
         // A value changed apart from the delete is not destroyed with the entry: the entry is set aside instead, where nothing
         // reads it and the person can restore it. The log lets the other side of a conflict go, so here is where it lasts.
-        if lost.is_some() || self.holds_kept_value(&row)? {
+        if lost.is_some() || super::versions::holds_kept_value(self.store, &row)? {
             super::tidy::set_aside(self.store, &row, &format!("deleted on {}; a value changed apart from that is still in it", h.version.machine))?;
         } else {
             self.store.vault_delete(&id).map_err(|e| e.to_string())?;
         }
         sync_capture::forget(self.store, &id)?;
         Ok(Effect::Deleted { entry: id })
-    }
-
-    /// Whether `row` still has a value a conflict kept, which the person has not settled.
-    fn holds_kept_value(&self, row: &VaultRow) -> Result<bool, String> {
-        let versions = self.store.vault_versions(&row.id, row.created_at).map_err(|e| e.to_string())?;
-        Ok(versions.iter().any(|v| v.state.starts_with(KEPT_PREFIX) && !v.sealed.is_empty()))
     }
 
     fn unsent(&self, row: &VaultRow) -> Result<bool, String> {
