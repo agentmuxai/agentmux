@@ -303,8 +303,32 @@ async fn an_interrupted_chat_answer_still_counts_toward_the_day() {
     let state = test_state();
     *catalog::TEST_BASE_URL.lock().unwrap() = Some(unending_upstream().await);
     let (token, _) = agent_on_route(&state, "gw-stopped", true);
+    stopped_answer(&state, &token, "a question ".repeat(100)).await;
 
-    let body = json!({ "model": "x", "stream": true, "messages": [{ "role": "user", "content": "a question ".repeat(100) }] });
+    let used = spend::today("gw-stopped", agentmux_common::time::now_ms());
+    assert_eq!(used.requests, 1, "{used:?}");
+    assert!(used.cost_usd > 0.0, "{used:?}");
+    assert!(used.tokens.input >= 200 && used.tokens.output >= 20, "estimated from the request and the text read: {used:?}");
+}
+
+/// The estimate of a stopped answer's input stays within what the model can take: a request can be far more bytes (images)
+/// than tokens.
+#[tokio::test]
+async fn an_estimated_input_count_stays_within_the_models_context() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    *catalog::TEST_BASE_URL.lock().unwrap() = Some(unending_upstream().await);
+    let (token, _) = agent_on_route(&state, "gw-large", true);
+    let context = catalog::validate("claude", "openrouter", "").unwrap().1.context;
+    stopped_answer(&state, &token, "a".repeat((context as usize + 1000) * 4)).await;
+
+    let used = spend::today("gw-large", agentmux_common::time::now_ms());
+    assert_eq!(used.tokens.input, u64::from(context), "{used:?}");
+}
+
+/// Sends a streaming question of `content`, reads the five parts `unending_upstream` sends, and stops listening.
+async fn stopped_answer(state: &AppState, token: &str, content: String) {
+    let body = json!({ "model": "x", "stream": true, "messages": [{ "role": "user", "content": content }] });
     let req = Request::builder().method(Method::POST).uri("/api/v1/model/openrouter/v1/chat/completions").header("authorization", format!("Bearer {token}"));
     let resp = build_router(state.clone()).oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
@@ -315,9 +339,4 @@ async fn an_interrupted_chat_answer_still_counts_toward_the_day() {
         read += String::from_utf8_lossy(&chunk).matches("data:").count();
     }
     drop(stream);
-
-    let used = spend::today("gw-stopped", agentmux_common::time::now_ms());
-    assert_eq!(used.requests, 1, "{used:?}");
-    assert!(used.cost_usd > 0.0, "{used:?}");
-    assert!(used.tokens.input >= 200 && used.tokens.output >= 20, "estimated from the request and the text read: {used:?}");
 }
