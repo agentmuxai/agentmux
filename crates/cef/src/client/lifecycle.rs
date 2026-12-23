@@ -1062,6 +1062,7 @@ impl AgentMuxHandler {
             .as_ref()
             .map(|r| CefString::from(&r.url()).to_string())
             .unwrap_or_default();
+        let method = request.as_ref().map(|r| CefString::from(&r.method()).to_string()).unwrap_or_default();
         if crate::commands::platform::is_disallowed_pane_nav_scheme(&url) {
             tracing::warn!(
                 url = %address_for_log(&self.log_pane_of(browser.as_deref()), &url),
@@ -1140,6 +1141,7 @@ impl AgentMuxHandler {
                             &block_id,
                             b.clone(),
                             url,
+                            &method,
                         );
                     }
                 }
