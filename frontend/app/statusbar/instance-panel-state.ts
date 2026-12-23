@@ -15,6 +15,8 @@ import { getObjectValue, makeORef } from "@/store/mos";
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import { DISPLAY_NAME_MAX_LEN, DISPLAY_NAME_META_KEY, resolveWindowName } from "@/util/window-title";
 import { renameWorkspace, workspaceName } from "@/app/store/user-workspace";
+import { pushNotification } from "@/app/store/flash-notifications";
+import { t } from "@/app/i18n/i18n";
 
 export interface AboutDetails {
     version: string;
@@ -232,7 +234,19 @@ export function useWorkspaceRename(): WorkspaceRename {
         const v = value();
         cancel();
         if (v.trim() === name()) return;
-        renameWorkspace(v).catch((e) => console.error("[InstancePanel] workspace rename failed:", e));
+        renameWorkspace(v).catch((e: unknown) => {
+            console.error("[InstancePanel] workspace rename failed:", e);
+            // The logo menu and the palette rename through here too, so a failure is said, not only logged.
+            pushNotification({
+                icon: "triangle-exclamation",
+                title: t("workspaces.renameFailed"),
+                message: e instanceof Error ? e.message : String(e),
+                timestamp: new Date().toISOString(),
+                type: "error",
+                expiration: Date.now() + 15000,
+                history: true,
+            });
+        });
     };
     return { name, editing, value, setValue, enter, cancel, commit };
 }

@@ -160,8 +160,8 @@ impl AcpController {
             Ok(session) => {
                 self.spawn_stderr_drain(session.stderr);
                 self.spawn_stdin_writer(session.stdin, msg_rx);
-                self.spawn_stdout_reader(session.stdout);
-                self.wait_for_process(generation, spawn_steps::AcpProcess::Container(session.process), kill_rx);
+                let stdout_reader = self.spawn_stdout_reader(session.stdout);
+                self.wait_for_process(generation, spawn_steps::AcpProcess::Container(session.process), stdout_reader, kill_rx);
             }
             Err(e) => self.fail_container_start(generation, &e),
         }

@@ -4,10 +4,10 @@
 //! `POST /auth/account`: what `agentmux account` asks of a running Headless server (the AgentMux account sign-in, task #2811).
 //!
 //! The request proves the key the way `open` does, so a program that is not this server's own gets nothing. Starting a sign-in,
-//! cancelling one and signing out are the person's own acts, only from a process found outside every agent's process tree (the
-//! check the browser's confirm uses, unchanged): an agent's run, a run that could not be found and a request that came through a
-//! proxy start nothing and change nothing. Looking at how the account stands is open to any of them, but the account's email goes
-//! only to the person's own run.
+//! cancelling one and signing out are the person's own acts, only from a run that is the person's (the check the browser's confirm
+//! uses, `confirm_peer`): an agent's run, one that nothing shows to be the person's and a request that came through a proxy start
+//! nothing and change nothing. Looking at how the account stands is open to any of them, but the account's email goes only to the
+//! person's own run.
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, State};

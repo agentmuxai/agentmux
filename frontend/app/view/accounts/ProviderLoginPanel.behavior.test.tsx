@@ -41,6 +41,8 @@ vi.mock("@/app/view/agent/agent-launch-env", () => ({
 vi.mock("@/app/errors/translate", () => ({
     translateError: (e: any) => ({ title: "Error", message: String(e?.message ?? e), retry: e?.retry ?? "" }),
 }));
+// One id for every sign-in here, so the recorded cancels read the same on every run.
+vi.mock("@/app/view/agent/flows/login-owner", () => ({ newLoginId: () => "login-1", paneLoginId: () => undefined }));
 vi.mock("@/app/view/agent/flows/run-provider-login", () => ({
     runProviderLogin: (...args: unknown[]) => hub.runProviderLogin(...args),
 }));

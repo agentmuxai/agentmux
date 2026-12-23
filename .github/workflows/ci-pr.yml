@@ -271,8 +271,8 @@ jobs:
                && LIST="$(git diff --name-only --no-renames "$MG_BASE_SHA" "$MG_HEAD_SHA")" \
                && VERDICT="$(printf '%s\n' "$LIST" | node scripts/ci-classify-changes.mjs --queue 2>/tmp/classify.err)"; then
               echo "::notice::$(cat /tmp/classify.err)"
-              if printf '%s\n' "$VERDICT" | grep -qx 'rust=false'; then QUEUE_RUST=false; fi
-              if printf '%s\n' "$VERDICT" | grep -qx 'cef=false'; then QUEUE_CEF=false; fi
+              if grep -qx 'rust=false' <<< "$VERDICT"; then QUEUE_RUST=false; fi
+              if grep -qx 'cef=false' <<< "$VERDICT"; then QUEUE_CEF=false; fi
             else
               echo "::notice::merge queue: no usable file list for this entry, so the Rust and agentmux-cef Windows checks run (R2)"
             fi
@@ -1485,6 +1485,9 @@ jobs:
       # died at start. The helper builds a client that trusts nothing in that case.
       - name: srv HTTP clients
         run: node scripts/check-srv-http-clients.mjs
+      # `producer | grep -q` under pipefail fails, or passes, by timing (SIGPIPE).
+      - name: No pipeline ends in grep -q under pipefail
+        run: node scripts/check-quiet-grep-pipes.mjs
 
       # What the living docs say about the code is in the code: a cited path, a symbol next to
       # it, no line numbers (the 2026-11-01 architecture audit, finding 6). Today's findings

@@ -109,7 +109,7 @@ fresh_server() { # version
 
 # The state a refused upgrade must leave: the old version answering, `current` unchanged, no half-unpacked folder.
 untouched() { # version
-    [ "$(version_now)" = "$1" ] && current_is "$1" && ! ls "$B" | grep -q '\.new$'
+    [ "$(version_now)" = "$1" ] && current_is "$1" && ! grep -q '\.new$' <<< "$(ls "$B")"
 }
 
 real() {
@@ -119,7 +119,7 @@ real() {
     curl -fsSL -o "$T/$tarball" "https://github.com/agentmuxai/agentmux/releases/download/v$from/$tarball" || { fail "download $tarball"; return; }
     install_package "$T/$tarball" "$from" || { fail "unpack $tarball"; return; }
     start_server "$from" && pass "the previous release's Headless runs as $from" || { fail "the previous release's Headless did not start"; return; }
-    ag update --check 2>&1 | tee "$T/check.log" | grep -q "$from -> $to" && pass "update --check finds $to" || { fail "update --check did not find $to"; cat "$T/check.log"; }
+    ag update --check >"$T/check.log" 2>&1 && grep -q "$from -> $to" "$T/check.log" && pass "update --check finds $to" || { fail "update --check did not find $to"; cat "$T/check.log"; }
     upd 900 --version "$to" >"$T/update.log" 2>&1
     local code=$?
     cat "$T/update.log"
@@ -227,7 +227,7 @@ rehearsal() { # from to from-package release-folder
     echo "-- case 1: the upgrade"
     if clean_install; then
         pass "the previous release's Headless runs as $from"
-        ag update --check 2>&1 | tee "$T/check.log" | grep -q "$from -> $to" && pass "update --check finds $to as the latest release" || { fail "update --check did not find $to"; cat "$T/check.log"; }
+        ag update --check >"$T/check.log" 2>&1 && grep -q "$from -> $to" "$T/check.log" && pass "update --check finds $to as the latest release" || { fail "update --check did not find $to"; cat "$T/check.log"; }
         upd 300 --version "$to" >"$T/update.log" 2>&1
         local code=$?
         cat "$T/update.log"
@@ -236,7 +236,7 @@ rehearsal() { # from to from-package release-folder
         current_is "$to" && pass "current leads to $to" || fail "current does not lead to $to"
         wait_result ok && pass "the result says ok" || fail "the result does not say ok"
         [ "$(cat "$B/upgrade/previous" 2>/dev/null)" = "$from" ] && pass "the previous version is recorded" || fail "the previous version is not $from"
-        ls "$B" | grep -q '\.new$' && fail "a half-unpacked folder remains" || pass "no half-unpacked folder remains"
+        grep -q '\.new$' <<< "$(ls "$B")" && fail "a half-unpacked folder remains" || pass "no half-unpacked folder remains"
     fi
 
     # 2. A changed file is refused (the case that shows the rehearsal can fail): the server adds a byte to the package it serves, the
