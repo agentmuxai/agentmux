@@ -173,6 +173,12 @@ const fn overlay_can_activate(linux: bool) -> std::os::raw::c_int {
     linux as std::os::raw::c_int
 }
 
+/// How a pane's page view is made. The base under a page is white, as in every browser: a page that sets no colours of
+/// its own is black text on it. (Black here left such a page black on black: it looked empty.)
+fn pane_settings() -> BrowserSettings {
+    BrowserSettings { windowless_frame_rate: 60, background_color: 0xFFFF_FFFF, ..Default::default() }
+}
+
 /// Create a Views-based browser pane on the CEF UI thread, in `jar` (a named
 /// profile's) or, when `None`, in its window's.
 ///
@@ -236,11 +242,7 @@ pub fn create_browser_pane_view(
     let mut view_delegate =
         crate::app::AgentMuxBrowserViewDelegate::new(RuntimeStyle::ALLOY);
 
-    let settings = BrowserSettings {
-        windowless_frame_rate: 60,
-        background_color: 0xFF000000, // opaque black baseline
-        ..Default::default()
-    };
+    let settings = pane_settings();
 
     let url_cef = CefString::from(url.as_str());
 
@@ -326,7 +328,7 @@ pub fn create_browser_pane_view(
     // that MAY commit the bounds on Linux but silently does nothing on macOS
     // (readback: oc_w=0 oc_h=0). Without committed bounds the overlay defaults
     // to filling the entire parent window, which (a) covers the UI with the
-    // pane's opaque-black background_color and (b) intercepts all mouse events
+    // pane's opaque background_color and (b) intercepts all mouse events
     // for the window — the "black screen + UI freeze" bug.
     //
     // macOS strategy (v15): [NSWindow windowWithWindowNumber:] was removed in
@@ -805,7 +807,12 @@ pub fn detach_browser_pane_view(state: &Arc<AppState>, label: &str) {
 
 #[cfg(test)]
 mod place_tests {
-    use super::{dip_rect, overlay_can_activate, place_at, OverlayPlace, Rect};
+    use super::{dip_rect, overlay_can_activate, pane_settings, place_at, OverlayPlace, Rect};
+
+    #[test]
+    fn a_page_with_no_colours_of_its_own_is_drawn_on_opaque_white() {
+        assert_eq!(pane_settings().background_color, 0xFFFF_FFFF);
+    }
 
     /// A pane's rect is in physical pixels; Views takes it in units of the display's scale. The one
     /// macOS sizes a new pane with before its frame is set, so a 2x display gets half of it.
