@@ -47,9 +47,9 @@ fn definitely_gone(path: &Path) -> bool {
     matches!(std::fs::metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
-/// Puts the zsh history a stale folder holds in front of what `history`, the person's own file, holds, so that
-/// removing the folder loses nothing: before the integration script moved it, macOS kept it in the folder's `zsh`. The
-/// old file is removed once it is in, so it is never added twice. `Ok` when there is none.
+/// Puts the zsh history `folder` holds in front of what `history`, the person's own file, holds: before the
+/// integration script moved it, macOS kept it in the folder's `zsh`. The old file is removed once it is in, so it is
+/// never added twice. `Ok` when there is none.
 fn keep_zsh_history(folder: &Path, history: &Path) -> std::io::Result<()> {
     let old = folder.join("zsh").join(".zsh_history");
     let mut lines = match std::fs::read(&old) {
@@ -65,6 +65,32 @@ fn keep_zsh_history(folder: &Path, history: &Path) -> std::io::Result<()> {
         put_in_front(history, lines)?;
     }
     std::fs::remove_file(old)
+}
+
+/// Moves the zsh history of every integration folder, and of `shell_root` itself (where the first layout kept it),
+/// into `history`, whether or not the folder's instance is still there: only a version from before the script moved
+/// HISTFILE writes to these, and until the lines are in the person's file the up-arrow of a newer one can't reach them.
+/// Newest first, as each goes in front of what is already there, so the file ends up oldest to newest.
+fn move_zsh_histories(shell_root: &Path, history: &Path) {
+    let instances = std::fs::read_dir(shell_root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| is_instance_folder_name(&e.file_name().to_string_lossy()))
+        .map(|e| e.path());
+    let mut found: Vec<_> = std::iter::once(shell_root.to_path_buf())
+        .chain(instances)
+        .filter_map(|folder| {
+            let written = std::fs::metadata(folder.join("zsh").join(".zsh_history")).and_then(|m| m.modified()).ok()?;
+            Some((written, folder))
+        })
+        .collect();
+    found.sort_by(|a, b| b.cmp(a));
+    for (_, folder) in found {
+        if let Err(e) = keep_zsh_history(&folder, history) {
+            tracing::warn!("shell integration: the zsh history in {} could not be moved: {}", folder.display(), e);
+        }
+    }
 }
 
 /// Rewrites `history` as `older` followed by what it holds, through a new file renamed over it. In front, because zsh
@@ -120,14 +146,15 @@ fn write_beside(path: &Path, bytes: &[u8], permissions: Option<std::fs::Permissi
 }
 
 /// Sweeps `shell_root`, keeping `current_base` and every folder whose instance
-/// still exists. `live_data_dirs` are the instance data dirs found on disk. A removed folder's zsh history goes to
-/// `history`; a folder whose history can't be moved there is left.
+/// still exists. `live_data_dirs` are the instance data dirs found on disk. The zsh history of every folder goes to
+/// `history` first; a stale folder whose history can't be moved there is left.
 pub fn prune_stale_integration_dirs(
     shell_root: &Path,
     current_base: &Path,
     live_data_dirs: &[PathBuf],
     history: &Path,
 ) -> PruneReport {
+    move_zsh_histories(shell_root, history);
     let mut report = PruneReport::default();
     let Ok(entries) = std::fs::read_dir(shell_root) else { return report };
     for entry in entries.flatten() {
@@ -298,6 +325,38 @@ mod tests {
         let report = prune_stale_integration_dirs(&root, &root.join("cccccccccccccccc"), &[], &history);
         assert_eq!(report.removed, 0);
         assert!(dead.join("zsh").join(".zsh_history").exists());
+    }
+
+    /// A folder at `at` holding `lines` as its zsh history, last written `seconds` after the epoch.
+    fn history_in(at: &Path, lines: &str, seconds: u64) {
+        std::fs::create_dir_all(at.join("zsh")).unwrap();
+        let file = at.join("zsh").join(".zsh_history");
+        std::fs::write(&file, lines).unwrap();
+        let written = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(written).unwrap();
+    }
+
+    #[test]
+    fn history_moves_at_the_first_start_while_the_older_instance_is_still_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("shell");
+        let older_data = tmp.path().join("older-data");
+        std::fs::create_dir_all(&older_data).unwrap();
+        let older = folder(&root, "aaaaaaaaaaaaaaaa");
+        stamp_instance(&older, &older_data);
+        let current = folder(&root, "cccccccccccccccc");
+        let history = tmp.path().join(".zsh_history");
+        std::fs::write(&history, "own\n").unwrap();
+        // The first layout, then this folder under an earlier version, then the older version that still has its own.
+        history_in(&root, "first layout\n", 1_000);
+        history_in(&current, "same folder\n", 2_000);
+        history_in(&older, "older version\n", 3_000);
+
+        prune_stale_integration_dirs(&root, &current, &[older_data], &history);
+
+        assert_eq!(std::fs::read_to_string(&history).unwrap(), "first layout\nsame folder\nolder version\nown\n");
+        assert!(older.exists() && !older.join("zsh").join(".zsh_history").exists());
+        assert!(!current.join("zsh").join(".zsh_history").exists() && !root.join("zsh").join(".zsh_history").exists());
     }
 
     #[test]
