@@ -18,23 +18,33 @@ export const [windowId, setWindowId] = createSignal("");
 export const [clientId, setClientId] = createSignal("");
 export const [staticTabId, setStaticTabId] = createSignal("");
 
+/**
+ * The object at `oref`, kept in the cache for as long as the memo reading it depends on it. `getObjectValue` alone
+ * leaves it to be dropped after an idle spell; the next update then goes to a new entry no memo listens to, and the
+ * window stops following it (#52121). Startup pins only what the window starts with, not the workspace it switches to.
+ */
+function followed<T extends MuxObj>(oref: string): T {
+    const [value] = MOS.useMuxObjectValue<T>(oref);
+    return value();
+}
+
 // Derived objects from MOS
 export const client = createMemo<Client>(() => {
     const cid = clientId();
     if (!cid) return null;
-    return MOS.getObjectValue(MOS.makeORef("client", cid));
+    return followed<Client>(MOS.makeORef("client", cid));
 });
 
 export const muxWindow = createMemo<MuxWindow>(() => {
     const wid = windowId();
     if (!wid) return null;
-    return MOS.getObjectValue<MuxWindow>(MOS.makeORef("window", wid));
+    return followed<MuxWindow>(MOS.makeORef("window", wid));
 });
 
 export const workspace = createMemo<Workspace>(() => {
     const win = muxWindow();
     if (!win) return null;
-    return MOS.getObjectValue(MOS.makeORef("workspace", win.workspaceid));
+    return followed<Workspace>(MOS.makeORef("workspace", win.workspaceid));
 });
 
 export const tabAtom = createMemo<Tab>(() => {

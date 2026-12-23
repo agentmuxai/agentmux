@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Headless upgrade harness: a Headless install (direct start, as in a container: no systemd --user) upgrades itself with
-# `agentmux update --yes`, the way a person's terminal does (docs/specs/SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md section 9).
+# `agentmux update --yes`, from a person's login (docs/specs/SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md section 9).
 #
 #   run.sh real  <from> <to>      the published Headless <from> upgrades to the published release <to> (the real signed manifest)
-#   run.sh built <folder>         the test-only builds of build-test-packages.sh against a local release server: the upgrade
-#                                 passes, a package changed after it was signed is refused, a release signed by another key is
-#                                 refused, a program that will not start is refused, and a new version that never answers is
-#                                 rolled back
+#   run.sh built <folder>         the test-only builds of build-test-packages.sh against a local release server: an update from a
+#                                 run that is not shown to be the person's starts nothing, the upgrade passes, a package changed
+#                                 after it was signed is refused, a release signed by another key is refused, a program that will
+#                                 not start is refused, and a new version that never answers is rolled back
 #   run.sh rehearsal <from> <to> <from package> <release folder>
 #                                 the pre-publish rehearsal (scripts/upgrade-rehearsal/rehearse.sh runs it, and sets the
 #                                 network up first): the previous release's unmodified package <from package> upgrades to the
@@ -15,8 +15,11 @@
 #                                 changed file is refused, and a candidate whose server never answers is rolled back. It needs
 #                                 REHEARSAL_TAMPER_FLAG: the file whose existence makes that server change the candidate's package.
 #
-# Needs Linux x64 or macOS arm64 (the rehearsal only; the other modes Linux x64), curl, tar and (for `built`) node. Everything runs in a temporary HOME; nothing outside it is touched. It prints
-# `PASS`/`FAIL` lines and exits 1 when a case fails. `HARNESS_PORT` (default 7391) is the server's web port.
+# Needs Linux x64 or macOS arm64 (the rehearsal only; the other modes Linux x64), curl, tar and (for `built`) node. On Linux also
+# sudo, ssh and sshd, and for `built` systemd: the server starts an upgrade only for a run that is shown to be the person's, so the
+# update is typed over ssh, on a terminal, to an sshd of this run's own (127.0.0.1 only, keys made for the run, stopped at the end).
+# Everything else runs in a temporary HOME; nothing outside it is touched. It prints `PASS`/`FAIL` lines and exits 1 when a case
+# fails. `HARNESS_PORT` (default 7391) is the server's web port, `HARNESS_SSH_PORT` (default 47392) the sshd's.
 set -uo pipefail
 
 # macOS has no `timeout`: a perl alarm stands in for it (the alarm outlives the exec).
@@ -32,6 +35,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 MODE="${1:-}"
 PORT="${HARNESS_PORT:-7391}"
+SSH_PORT="${HARNESS_SSH_PORT:-47392}"
 RELEASE_PORT=47391
 ORIGIN="http://127.0.0.1:$RELEASE_PORT"
 FAILED=0
@@ -48,6 +52,7 @@ HANG_SECONDS=100017
 
 cleanup() {
     "$B/current/bin/agentmux" "${H[@]}" stop --force >/dev/null 2>&1 || true
+    [ ! -s "$T/ssh/pid" ] || sudo kill "$(cat "$T/ssh/pid")" 2>/dev/null || true
     [ -z "$SERVE_PID" ] || kill "$SERVE_PID" 2>/dev/null || true
     # What is still running from this run (a server the helper started, the stand-in that never answers) would hold the job's output
     # open and keep the step from ending: list it, then stop it.
@@ -62,8 +67,34 @@ trap cleanup EXIT
 pass() { echo "  PASS $1"; }
 fail() { echo "  FAIL $1"; FAILED=$((FAILED + 1)); }
 ag() { "$B/current/bin/agentmux" "${H[@]}" "$@"; }
-# `update --yes --now`, bounded: the command follows an upgrade for up to 30 minutes, and a hung one must not hold the job.
-upd() { local limit="$1"; shift; timeout "$limit" "$B/current/bin/agentmux" "${H[@]}" update --yes --now "$@"; }
+
+# An sshd a person can log in to: only this user, only with this run's key.
+start_sshd() {
+    local d="$T/ssh" me sshd
+    me="$(id -un)"; sshd="$(PATH="$PATH:/usr/sbin:/sbin" command -v sshd)" || { echo "sshd is needed (openssh-server)"; return 1; }
+    mkdir -m 700 "$d" && ssh-keygen -q -t ed25519 -N '' -f "$d/host" && ssh-keygen -q -t ed25519 -N '' -f "$d/id" || return 1
+    echo "[127.0.0.1]:$SSH_PORT $(cut -d' ' -f1,2 "$d/host.pub")" >"$d/known_hosts"
+    printf '%s\n' "Port $SSH_PORT" "ListenAddress 127.0.0.1" "HostKey $d/host" "PidFile $d/pid" "AllowUsers $me" "AuthorizedKeysFile $d/id.pub" \
+        "AuthenticationMethods publickey" "UsePAM yes" "StrictModes no" >"$d/config"
+    sudo mkdir -p /run/sshd && sudo "$sshd" -f "$d/config" -E "$d/log" || return 1
+    [ "$(timeout 60 "${LOGIN[@]}" echo logged in)" = "logged in" ] || { echo "no login over ssh:"; sudo cat "$d/log"; return 1; }
+}
+LOGIN=(ssh -F none -i "$T/ssh/id" -p "$SSH_PORT" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes
+    -o "UserKnownHostsFile=$T/ssh/known_hosts" -o LogLevel=ERROR "$(id -un)@127.0.0.1")
+
+# `update --yes --now`, bounded: the command follows an upgrade for up to 30 minutes, and a hung one must not hold the job. On Linux it
+# is typed the way a person at another machine does, in a terminal over ssh. On macOS a run that is in no agent's tree is the person's.
+upd() {
+    local limit="$1"; shift
+    local run=(env "HOME=$HOME" "$B/current/bin/agentmux" "${H[@]}" update --yes --now "$@")
+    [ "$PLATFORM" != macos-arm64 ] || { timeout "$limit" "${run[@]}"; return; }
+    timeout "$limit" "${LOGIN[@]}" -tt "$(printf '%q ' "${run[@]}")" </dev/null | tr -d '\r'
+}
+# The same command as a job of the system's service manager, as a timer starts one: nothing shows whose it is.
+upd_as_a_job() {
+    timeout "$1" sudo systemd-run --quiet --collect --pipe --wait --uid="$(id -u)" --gid="$(id -g)" --setenv="HOME=$HOME" \
+        "$B/current/bin/agentmux" "${H[@]}" update --yes --now
+}
 # What the helper and the server said, for a case that failed.
 dump_logs() { echo "--- helper.log"; cat "$B/upgrade/helper.log" 2>/dev/null; echo "--- server log"; ag logs --lines 60 2>&1; }
 # The version `status` reports, only while the server answers (a server that is up but not answering exits 1).
@@ -155,22 +186,32 @@ built() {
     sleep 1
     start_server "$v" && pass "$v runs" || { fail "$v did not start"; return; }
 
-    # 1. A package changed after it was signed is refused.
+    # 1. An update from a run that is not shown to be the person's starts nothing, with a good release there to go to: case 6 is the
+    #    same command and the same release, from a login.
+    publish "$rel" "$dir/agentmux-headless-$w-linux-x64.tar.gz" "$dir/key" || { fail "make the $w release"; return; }
+    upd_as_a_job 300 >"$T/job.log" 2>&1; local code=$?
+    sleep 5
+    [ "$code" -ne 0 ] && grep -q "could not be tied to the person's own terminal" "$T/job.log" && untouched "$v" && [ ! -e "$B/upgrade/result.json" ] \
+        && pass "an update that is not shown to be the person's starts nothing" || { fail "an update from a job (exit $code) was not refused as one that is not the person's"; cat "$T/job.log"; }
+
+    # 2. A package changed after it was signed is refused.
+    fresh_server "$v" || { fail "$v did not start again"; return; }
+    rm -rf "$rel" "$B/$w" "$B/$w.new" && mkdir -p "$rel"
     local pkgx="$T/agentmux-headless-$x-linux-x64.tar.gz"
     renamed_package "$dir/agentmux-headless-$w-linux-x64.tar.gz" "$x" "$pkgx"
     publish "$rel" "$pkgx" "$dir/key" || { fail "make the $x release"; return; }
     printf 'x' >>"$(find "$rel" -name "agentmux-headless-$x-linux-x64.tar.gz" | head -n 1)"
-    upd 600 >"$T/tampered.log" 2>&1; local code=$?
+    upd 600 >"$T/tampered.log" 2>&1; code=$?
     [ "$code" -ne 0 ] && grep -qiE "larger than|size|hash|sha" "$T/tampered.log" && untouched "$v" && pass "a package changed after it was signed is refused" || { fail "a changed package was not refused as one"; cat "$T/tampered.log"; }
 
-    # 2. A release signed by another key is refused.
+    # 3. A release signed by another key is refused.
     fresh_server "$v" || { fail "$v did not start again"; return; }
     rm -rf "$rel" && mkdir -p "$rel"
     publish "$rel" "$pkgx" "$dir/other-key" || { fail "make the $x release with the other key"; return; }
     upd 600 >"$T/otherkey.log" 2>&1; code=$?
     [ "$code" -ne 0 ] && grep -qi "signature" "$T/otherkey.log" && untouched "$v" && pass "a release signed by another key is refused" || { fail "another key's release was not refused as one"; cat "$T/otherkey.log"; }
 
-    # 3. A program that will not start is refused at the start test, before anything stops.
+    # 4. A program that will not start is refused at the start test, before anything stops.
     fresh_server "$v" || { fail "$v did not start again"; return; }
     local top="agentmux-headless-$x-linux-x64"
     rm -rf "$T/nostart" && mkdir -p "$T/nostart" && tar -xzf "$pkgx" -C "$T/nostart"
@@ -181,7 +222,7 @@ built() {
     upd 600 >"$T/nostart.log" 2>&1; code=$?
     [ "$code" -ne 0 ] && grep -qi "will not start" "$T/nostart.log" && untouched "$v" && pass "a program that will not start is refused and $v keeps running" || { fail "a program that will not start was not refused"; cat "$T/nostart.log"; }
 
-    # 4. A new version whose server never answers is rolled back to $v (the helper waits several minutes).
+    # 5. A new version whose server never answers is rolled back to $v (the helper waits several minutes).
     fresh_server "$v" || { fail "$v did not start again"; return; }
     rm -rf "$T/hang" && mkdir -p "$T/hang" && tar -xzf "$dir/agentmux-headless-$w-linux-x64.tar.gz" -C "$T/hang"
     printf '#!/bin/sh\nexec /bin/sleep 100000\n' >"$T/hang/agentmux-headless-$w-linux-x64/bin/agentmux-srv" && chmod +x "$T/hang/agentmux-headless-$w-linux-x64/bin/agentmux-srv"
@@ -192,7 +233,7 @@ built() {
     cat "$T/hang.log"
     wait_version "$v" 900 && current_is "$v" && wait_result rolled_back && pass "a new version that never answers is rolled back to $v" || { fail "no rollback to $v"; cat "$B/upgrade/helper.log" 2>/dev/null; }
 
-    # 5. The upgrade itself passes. The rolled-back folder stays on disk and a staged folder is used as it is, so clear the one case 4
+    # 6. The upgrade itself passes. The rolled-back folder stays on disk and a staged folder is used as it is, so clear the one case 5
     #    staged with its stand-in server: the good package has to be downloaded and unpacked.
     rm -rf "$B/$w" "$B/$w.new"
     fresh_server "$v" || { fail "$v did not start again"; return; }
@@ -267,10 +308,11 @@ rehearsal() { # from to from-package release-folder
     fi
 }
 
+ready() { [ "$PLATFORM" = macos-arm64 ] || start_sshd || { echo "the harness could not log in over ssh, so no case ran"; exit 1; }; }
 case "$MODE" in
-    real) [ $# -eq 3 ] || { echo "usage: run.sh real <from> <to>" >&2; exit 2; }; real "$2" "$3" ;;
-    built) [ $# -eq 2 ] && [ -s "$2/versions" ] || { echo "usage: run.sh built <folder made by build-test-packages.sh>" >&2; exit 2; }; built "$2" ;;
-    rehearsal) [ $# -eq 5 ] || { echo "usage: run.sh rehearsal <from> <to> <from package> <release folder>" >&2; exit 2; }; rehearsal "$2" "$3" "$4" "$5" ;;
+    real) [ $# -eq 3 ] || { echo "usage: run.sh real <from> <to>" >&2; exit 2; }; ready; real "$2" "$3" ;;
+    built) [ $# -eq 2 ] && [ -s "$2/versions" ] || { echo "usage: run.sh built <folder made by build-test-packages.sh>" >&2; exit 2; }; ready; built "$2" ;;
+    rehearsal) [ $# -eq 5 ] || { echo "usage: run.sh rehearsal <from> <to> <from package> <release folder>" >&2; exit 2; }; ready; rehearsal "$2" "$3" "$4" "$5" ;;
     *) echo "usage: run.sh real <from> <to> | run.sh built <folder> | run.sh rehearsal <from> <to> <from package> <release folder>" >&2; exit 2 ;;
 esac
 

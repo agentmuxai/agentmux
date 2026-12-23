@@ -81,6 +81,15 @@ pub(crate) fn found(record: &Record, running: &str) -> Found {
             line: format!("AgentMux could not update to v{}. You are still on v{}. {reason}{hint}", record.to, record.from),
             retry_after_unix,
         }),
+        // What was started again is newer than the version they had: another channel had moved the shared launcher on. The update
+        // they asked for still did not happen, so say what runs.
+        Starting::Old if version_core(running) > version_core(&record.from) => Found::Say(UpgradeNotice {
+            kind: "still_on_old".into(),
+            to: record.to.clone(),
+            from: record.from.clone(),
+            line: format!("AgentMux could not update to v{}. v{running} is running. {reason}{hint}", record.to),
+            retry_after_unix,
+        }),
         Starting::Old => Found::Drop,
         Starting::Nothing => Found::Say(UpgradeNotice {
             kind: "not_updated".into(),
@@ -184,6 +193,9 @@ mod tests {
         assert_eq!(n.retry_after_unix, 1_000 + TRY_AGAIN_AFTER_SECS);
         // Another version runs (an install of one since): the record is about something else.
         assert_eq!(found(&record(Starting::Old), "0.60.87"), Found::Drop);
+        // A newer version than they had, still older than the one asked for: said, by its own version.
+        let n = say(found(&Record { to: "0.60.91".into(), ..record(Starting::Old) }, "0.60.90"));
+        assert_eq!(n.line, "AgentMux could not update to v0.60.91. v0.60.90 is running. The installer ended with code 7.");
         // Nothing started: it is said on the first start after, whichever version that is.
         let n = say(found(&record(Starting::Nothing), "0.60.88"));
         assert_eq!(n.kind, "not_updated");

@@ -896,6 +896,7 @@ fn the_policy_is_closed_by_default_and_names_only_the_websocket_origins() {
         // The audio and video viewer plays a blob: URL; without this media falls back to `default-src 'none'`.
         "media-src 'self' blob:;",
         // A sandboxed widget's pane is an iframe of a file this server serves; without this frames fall back to `default-src 'none'`.
+        // A browser also holds that frame's own navigations to it, so it can't go to another origin.
         "frame-src 'self';",
         // Copying a picture or video frame reads its bytes back from the blob: or data: URL the page shows.
         "connect-src 'self' blob: data: ws://127.0.0.1:7777 ws://127.0.0.1:8080;",
@@ -1076,7 +1077,9 @@ async fn an_upgrade_is_never_started_for_a_run_that_is_not_the_persons_own() {
     // An agent's run files a request in its name; an agent this server does not know has none to file, so nothing happens.
     for how in [ConfirmHow::Refused("agent:ghost".into()), ConfirmHow::Refused("not-an-agent".into()), ConfirmHow::Unknown, ConfirmHow::Forwarded] {
         let answer = decide(&state, &how, &available, None, false).await;
-        assert!(matches!(answer, UpdateAnswer::NotPerson { .. }), "{how:?}: {answer:?}");
+        let UpdateAnswer::NotPerson { message } = &answer else { panic!("{how:?}: {answer:?}") };
+        assert!(message.contains("in their own terminal"), "{message}");
+        assert_eq!(message.contains("update:autoapply"), cfg!(target_os = "linux") && how == ConfirmHow::Unknown, "a scheduled job on Linux is told what works instead: {message}");
     }
     // Whoever asks, the same rule says what may be installed.
     let current = release_status("0.60.55", "0.60.55");

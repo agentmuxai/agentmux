@@ -325,7 +325,7 @@ fn grant_made(
         t.grants.insert(pane.to_string(), Live { grant: g.clone(), state: Some(state.clone()) });
     }
     tracing::info!(
-        pane = %pane, agent = %agent, origins = ?g.origins, minutes,
+        pane = %pane, agent = %agent, sites = g.origins.len(), minutes,
         "[browser-bypass] granted: the agent acts without asking"
     );
     publish(state, pane, strip_value(&g));

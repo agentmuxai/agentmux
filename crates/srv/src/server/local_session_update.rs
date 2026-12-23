@@ -89,6 +89,9 @@ impl From<Outcome> for UpdateAnswer {
 /// Said to a caller that is not the person's own run and has no agent to file for.
 const NOT_FOUND_TEXT: &str = "this could not be tied to the person's own terminal on this machine, so nothing was started: the person runs `agentmux update` in their own terminal, or presses Upgrade in the page";
 
+/// Added on Linux for an upgrade by a run that nothing shows to be the person's, as a scheduled job's is.
+const SCHEDULED_TEXT: &str = "A scheduled job cannot start an upgrade, and need not: with automatic updates on (update:auto, update:autodownload and update:autoapply, all on by default) a server installed with the install command installs a new release by itself";
+
 pub(super) async fn handle_update(State(state): State<AppState>, conn: Option<ConnectInfo<Conn>>, headers: HeaderMap, body: Bytes) -> Response {
     let admitted = match channel_gate(&headers, ROUTE, &body).await {
         Ok(a) => a,
@@ -172,7 +175,8 @@ pub(crate) async fn decide(state: &AppState, how: &ConfirmHow, status: &crate::b
         },
         ConfirmHow::Unknown | ConfirmHow::Forwarded => {
             tracing::warn!(how = %how.label(), "update: a run that could not be tied to the person's terminal started nothing");
-            UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() }
+            let scheduled = cfg!(target_os = "linux") && *how == ConfirmHow::Unknown;
+            UpdateAnswer::NotPerson { message: if scheduled { format!("{NOT_FOUND_TEXT}. {SCHEDULED_TEXT}") } else { NOT_FOUND_TEXT.into() } }
         }
     }
 }
