@@ -330,7 +330,7 @@ class TermViewModel {
     }
 
     paste(text: string) {
-        this.termRef.current?.terminal?.paste(text);
+        this.termRef.current?.paste(text);
     }
 
     multiInputHandler(data: string) {
@@ -471,7 +471,7 @@ class TermViewModel {
             case "term:paste":
                 clipboardReadText()
                     .then((text) => {
-                        this.termRef.current?.terminal.paste(text);
+                        this.termRef.current?.paste(text);
                     })
                     .catch((e) => console.log("clipboard read failed", e));
                 return true;

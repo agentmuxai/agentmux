@@ -638,6 +638,17 @@ export class TermWrap {
         markEnd('term-keypress', 'sent');
     }
 
+    /** A paste by a key, the menu or an agent. No DOM paste event comes with it, so it is marked here: with
+     *  multi-input on, the other terminals get the same bytes xterm hands `handleTermData`. */
+    paste(text: string) {
+        this.pasteActive = true;
+        try {
+            this.terminal.paste(text);
+        } finally {
+            this.pasteActive = false;
+        }
+    }
+
     onKeyHandler(data: { key: string; domEvent: KeyboardEvent }) {
         if (this.multiInputCallback) {
             this.multiInputCallback(data.key);
