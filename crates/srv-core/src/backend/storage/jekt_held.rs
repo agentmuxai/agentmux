@@ -353,6 +353,15 @@ impl Store {
         Ok((dropped, owed))
     }
 
+    /// The targets with a held message that is delivered as soon as the agent is there: not one waiting for its session to
+    /// be warm or for quota mode to end, unless that one has waited out its expiry at `now_ms`.
+    pub fn jekt_held_targets_going_now(&self, now_ms: i64) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare("SELECT DISTINCT target_uid FROM db_jekt_held WHERE read_at_ms = 0 AND (hold_reason NOT IN (?1, ?2) OR expires_at_ms <= ?3)")?;
+        let rows = stmt.query_map(params![crate::backend::cold_hold::REASON_IDLE, crate::backend::cold_hold::REASON_QUOTA, now_ms], |r| r.get(0))?;
+        Ok(rows.collect::<Result<Vec<String>, _>>()?)
+    }
+
     /// Every target UID with a held message, the one waiting longest first.
     pub fn jekt_held_targets(&self) -> Result<Vec<String>, StoreError> {
         let conn = self.conn().lock().unwrap();

@@ -187,7 +187,7 @@ async fn nudge_when_registered(block: &str, mstore: Arc<Store>, identity: Arc<St
     let mut held_while_waiting: HashSet<String> = HashSet::new();
     let found = until_registered(
         || {
-            held_while_waiting.extend(mstore.jekt_held_targets().unwrap_or_default());
+            held_while_waiting.extend(mstore.jekt_held_targets_going_now(agentmux_common::time::now_ms_u64() as i64).unwrap_or_default());
             registered_agent(&block)
         },
         std::time::Duration::from_millis(NUDGE_POLL_MS),
@@ -247,14 +247,14 @@ fn clear_failure(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, block_id: &str,
     true
 }
 
-/// The note to send (target, text) to the registered agent: none when a message is held for it (it
+/// The note to send (target, text) to the registered agent: none when a message is held for it that goes now (it
 /// replays into a turn of its own, now or at any look while the note waited), when it holds no
 /// claimed task, or when the limit was hit again since the wake. Blocking.
 fn nudge_for(mstore: &Arc<Store>, identity: &Store, block_id: &str, agent: &Agent, held_while_waiting: &HashSet<String>) -> Option<(String, String)> {
     if mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| failure_of_block(&b).is_some()) {
         return None;
     }
-    let held = mstore.jekt_held_targets().unwrap_or_default();
+    let held = mstore.jekt_held_targets_going_now(agentmux_common::time::now_ms_u64() as i64).unwrap_or_default();
     if !agent.uid.is_empty() && (held_while_waiting.contains(&agent.uid) || held.iter().any(|t| *t == agent.uid)) {
         return None;
     }
@@ -347,6 +347,39 @@ mod tests {
         assert_eq!(nudge_for(&store, &identity, &again, &agent(), &HashSet::new()), None);
     }
 
+    fn held_for_uid_1(hold_reason: &str) -> crate::backend::storage::jekt_held::HeldJekt {
+        let sent_at_ms = agentmux_common::time::now_ms_u64() as i64;
+        crate::backend::storage::jekt_held::HeldJekt {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            target_uid: "uid-1".into(),
+            target_agent: "a-1".into(),
+            source_agent: "other".into(),
+            audit_source_uid: String::new(),
+            message: format!("held {hold_reason}"),
+            priority: "normal".into(),
+            jekt_tier: "coord".into(),
+            delivery_tier: "host".into(),
+            sig_verified: None,
+            reagent_verified: None,
+            lan_verified: None,
+            channel_verified: None,
+            is_transcript_request: false,
+            transcript_request_escalate_forced: false,
+            read_at_ms: 0,
+            claimed_at_ms: 0,
+            claimed_by: String::new(),
+            unproven: false,
+            files_json: String::new(),
+            sent_at_ms,
+            expires_at_ms: sent_at_ms + 3_600_000,
+            sender_expires_at_ms: None,
+            attempts: 0,
+            last_error: String::new(),
+            hold_reason: hold_reason.into(),
+            wan_json: String::new(),
+        }
+    }
+
     /// A message held while the note waited for the agent has replayed by the time it registers (its row is
     /// gone): that turn was the nudge, so the note isn't sent on top of it.
     #[test]
@@ -390,6 +423,12 @@ mod tests {
         assert!(text.contains("Fix the thing"), "{text}");
         let replayed = HashSet::from(["uid-1".to_string()]);
         assert_eq!(nudge_for(&store, &identity, &block, &agent(), &replayed), None, "a replay already nudged it");
+
+        // A routine message held because the session went cold waits for a warm one: it starts nothing.
+        store.jekt_held_insert(&held_for_uid_1(crate::backend::cold_hold::REASON_IDLE)).unwrap();
+        assert!(nudge_for(&store, &identity, &block, &agent(), &HashSet::new()).is_some(), "an idle row is not a nudge");
+        store.jekt_held_insert(&held_for_uid_1("")).unwrap();
+        assert_eq!(nudge_for(&store, &identity, &block, &agent(), &HashSet::new()), None, "this one replays at once");
     }
 
     #[tokio::test]
