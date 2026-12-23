@@ -162,9 +162,13 @@
         line-clamp: 2;
     }
 
+    // Stacked buttons are tall: pinned, they would cover the headline and text of a short card (a high
+    // app zoom). They scroll with the card instead.
     .agent-notice-actions {
         flex-direction: column;
         align-items: stretch;
         padding-top: var(--space-2);
+        position: static;
+        margin-bottom: 0;
     }
 }
