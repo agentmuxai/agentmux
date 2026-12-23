@@ -249,6 +249,7 @@ mod tests {
                 name: "import/s1/hash/transcript.jsonl".into(),
                 bytes: 10,
                 source_session_id: "s1".into(),
+                source_hash: String::new(),
             }],
             replaced: Vec::new(),
         };

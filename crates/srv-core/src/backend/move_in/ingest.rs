@@ -47,7 +47,7 @@ const FREE_MARGIN_BYTES: u64 = 64 * 1024 * 1024;
 #[cfg(test)]
 thread_local! {
     /// How many sources this test thread parsed; lets the parse-once test count reads.
-    static PARSED_SOURCES: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    pub(crate) static PARSED_SOURCES: std::cell::Cell<usize> = std::cell::Cell::new(0);
 }
 
 /// The zone a tool's imported sessions are kept in.
@@ -108,6 +108,10 @@ pub struct Entry {
     /// written before this field existed.
     #[serde(default)]
     pub source_session_id: String,
+    /// The hash a scan gives the session as the source holds it, which ongoing mode compares; `content_hash`
+    /// is of the stored lines. Empty in checkpoints written before this field existed.
+    #[serde(default)]
+    pub source_hash: String,
 }
 
 /// A plan's import record: what is already in the store, so a re-run does not read the sources again for
@@ -159,10 +163,21 @@ impl CheckpointBook {
         self.entries.iter().chain(&self.replaced)
     }
 
+    fn current(&mut self, tool: &str, session_id: &str) -> Option<&mut Entry> {
+        self.entries.iter_mut().rev().find(|e| e.tool == tool && e.session_id == session_id)
+    }
+
     fn grew(&mut self, tool: &str, session_id: &str, hash: &str, bytes: u64) {
-        if let Some(entry) = self.entries.iter_mut().rev().find(|e| e.tool == tool && e.session_id == session_id) {
+        if let Some(entry) = self.current(tool, session_id) {
             entry.content_hash = hash.to_string();
             entry.bytes = bytes;
+        }
+    }
+
+    /// Note what the source held when its stored copy was last found to be up to date.
+    fn read_as(&mut self, tool: &str, session_id: &str, source_hash: &str) {
+        if let Some(entry) = self.current(tool, session_id) {
+            entry.source_hash = source_hash.to_string();
         }
     }
 }
@@ -315,9 +330,11 @@ fn ingest_session(
         tracing::warn!(tool = %row.tool, session = %row.session_id, error = %e, "move-in: the withheld value could not be added to the Vault list");
     }
     let hash = hex(&bytes);
+    let source_hash = session.content_hash();
     let sid = safe_sid(&session.session_id, &hash);
     let zone = zone_of(&row.tool);
     if checkpoint.has(&row.tool, &sid, &hash) {
+        checkpoint.read_as(&row.tool, &sid, &source_hash);
         return Ok(Outcome::Skipped);
     }
     let store = FsZone { fs, zone: zone.as_str() };
@@ -334,6 +351,7 @@ fn ingest_session(
                 return Err("the appended copy did not read back the same".to_string());
             }
             checkpoint.grew(&row.tool, &sid, &hash, now.len() as u64);
+            checkpoint.read_as(&row.tool, &sid, &source_hash);
             return Ok(Outcome::Appended(tail.len() as u64));
         }
     }
@@ -349,6 +367,7 @@ fn ingest_session(
             name,
             bytes: bytes.len() as u64,
             source_session_id: session.session_id.clone(),
+            source_hash,
         });
         return Ok(Outcome::Skipped);
     }
@@ -361,6 +380,7 @@ fn ingest_session(
         name,
         bytes: bytes.len() as u64,
         source_session_id: session.session_id.clone(),
+        source_hash,
     });
     Ok(Outcome::Imported(bytes.len() as u64))
 }
@@ -704,6 +724,7 @@ mod tests {
             name: old_name.clone(),
             bytes: old.len() as u64,
             source_session_id: "s1".to_string(),
+            source_hash: String::new(),
         });
         std::fs::create_dir_all(&dir).unwrap();
         save(&dir, &book).unwrap();

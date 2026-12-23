@@ -510,6 +510,7 @@ mod tests {
                 name: name.into(),
                 bytes: 1,
                 source_session_id: source.into(),
+                source_hash: String::new(),
             }],
             replaced: Vec::new(),
         }

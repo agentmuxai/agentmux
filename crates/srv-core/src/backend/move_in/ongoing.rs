@@ -287,7 +287,7 @@ pub fn poll(fs: &FileStore, data_dir: &Path, home: Home, now_ms: i64) -> Result<
             && !row
                 .content_hash
                 .as_deref()
-                .is_some_and(|hash| checkpoint.entries.iter().any(|e| e.tool == row.tool && e.content_hash == hash))
+                .is_some_and(|hash| checkpoint.entries.iter().any(|e| e.tool == row.tool && e.source_hash == hash))
     });
     // The scan makes its own plan id; what it imports belongs to the ongoing plan's folder, checkpoint and undo.
     found.plan_id = state.plan_id.clone();
@@ -403,6 +403,27 @@ mod tests {
         assert_eq!(fresh.imported, 1);
         let book = ingest::read_checkpoint(&data, &inv.plan_id).unwrap();
         assert_eq!(book.entries.len(), 2);
+    }
+
+    #[test]
+    fn a_poll_reads_again_only_the_sessions_that_changed() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let data = data_dir(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        plan::write(&data, &inv).unwrap();
+        start(&data, &inv.plan_id, 1_000, vec!["claude_code".into()]).unwrap();
+        let second = home.path().join(".claude/projects/-work-site/s2.jsonl");
+        let s2 = CLAUDE_ONE.replace("\"s1\"", "\"s2\"").replace("why is it slow?", "and this one?");
+        std::fs::write(&second, &s2).unwrap();
+        let home_of = || Home::for_os(Os::Linux, home.path());
+        assert_eq!(poll(&fs, &data, home_of(), 2_000).unwrap().imported, 2);
+
+        std::fs::write(&second, format!("{s2}{}", s2.replace("and this one?", "still there?"))).unwrap();
+        let read_before = ingest::PARSED_SOURCES.with(|n| n.get());
+        let out = poll(&fs, &data, home_of(), 3_000).unwrap();
+        assert_eq!((out.imported, out.failed), (1, 0));
+        assert_eq!(ingest::PARSED_SOURCES.with(|n| n.get()) - read_before, 1, "the unchanged session was not read again");
     }
 
     #[test]
