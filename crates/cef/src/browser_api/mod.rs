@@ -207,10 +207,11 @@ impl BrowserApiState {
     }
 
     /// After a discard op on the pane's page. A page discarded in place gets a new renderer when it loads again,
-    /// which numbers its nodes from the start, so its references end. What was typed from the Vault stays
-    /// remembered: the page loaded again can get its form values back.
+    /// which numbers its nodes from the start, so its references end. They end too when the answer did not come in time
+    /// (`None`): the page may still be discarded a moment later. What was typed from the Vault stays remembered: the page
+    /// loaded again can get its form values back.
     pub(crate) fn after_discard_op(&self, block_id: &str, op: DiscardOp, answer: Option<bool>) {
-        if op == DiscardOp::Discard && answer == Some(true) {
+        if op == DiscardOp::Discard && answer != Some(false) {
             self.ref_tables.forget(block_id);
         }
     }
@@ -332,9 +333,16 @@ mod discard_tests {
         api.after_discard_op("pane", DiscardOp::IsDiscarded, Some(true));
         api.after_discard_op("pane", DiscardOp::Load, Some(true));
         api.after_discard_op("pane", DiscardOp::Discard, Some(false));
-        api.after_discard_op("pane", DiscardOp::Discard, None);
         assert!(api.ref_tables.get_at("pane").is_some());
         api.after_discard_op("pane", DiscardOp::Discard, Some(true));
+        assert!(api.ref_tables.get_at("pane").is_none());
+    }
+
+    #[test]
+    fn references_end_when_a_discard_did_not_answer_in_time() {
+        let api = BrowserApiState::new();
+        api.ref_tables.put("pane", act::RefTable { url: "https://example.com/".into(), ..Default::default() });
+        api.after_discard_op("pane", DiscardOp::Discard, None);
         assert!(api.ref_tables.get_at("pane").is_none());
     }
 }
