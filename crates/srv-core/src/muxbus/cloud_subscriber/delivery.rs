@@ -15,6 +15,21 @@ pub mod steps;
 #[path = "reagent_age.rs"]
 pub mod reagent_age;
 
+#[path = "delivery_release.rs"]
+mod give_back;
+use give_back::release;
+
+/// An agent whose part of a batched pull brought nothing: the releases kept for it are sent again, with its own credential
+/// when it has one, and the pull is noted.
+pub(super) async fn nothing_in_batch(base: &str, agent_id: &str, shared: &str, http: &reqwest::Client, mstore: &Arc<Store>, body: &PendingResp) -> AgentSyncOutcome {
+    if mstore.relay_releases_for(agent_id).is_ok_and(|kept| !kept.is_empty()) {
+        let own = crate::muxbus::agent_credentials::ensure_agent_credential(agent_id, mstore, http).await;
+        give_back::send_kept(base, http, own.as_deref().unwrap_or(shared), agent_id, mstore).await;
+    }
+    delivery_status::fetched(agent_id, 0, &body.expired);
+    AgentSyncOutcome::Ok
+}
+
 /// One agent's answer to a pending pull, single or batched.
 #[derive(Deserialize)]
 pub(super) struct PendingResp {
@@ -149,6 +164,7 @@ pub(super) async fn claim_and_deliver(
     agent_token: String,
     using_per_agent: bool,
 ) -> AgentSyncOutcome {
+    give_back::send_kept(base, http, &agent_token, agent_id, mstore).await;
     if body.injections.is_empty() {
         return nothing_pulled(agent_id, &body, mstore, handler).await;
     }
@@ -216,13 +232,13 @@ pub(super) async fn claim_and_deliver(
             steps::log_claim(inj, agent_id, &delivered_at, steps::ClaimStep::GivenBack);
             note_flow(&req, MessageFlowOutcome::Queued);
             hooks.settle_files(&req, false);
-            release(base, http, &agent_token, agent_id, &inj.id, &delivered_at).await;
+            release(base, http, &agent_token, agent_id, &inj.id, &delivered_at, mstore).await;
             continue;
         }
         // W3-S §2.5: only after it landed is this signature "seen" (a release and redeliver is not a replay).
         let owed = steps::owed_receipt(&req);
         let resent = req.request_id.clone();
-        if inject_or_release(base, http, &agent_token, agent_id, inj, &delivered_at, handler, req).await {
+        if inject_or_release(base, http, &agent_token, agent_id, inj, &delivered_at, handler, req, mstore).await {
             delivered_count += 1;
             steps::record_delivered(&checked, &pr_flow);
             steps::send_delivered(owed);
@@ -302,13 +318,13 @@ async fn prepare(
             // window ends, to the same refusal. No refusal receipt can be made for it here: the
             // envelope never opened, so there is no opened `due` (msg, hash, digest) to sign over.
             if transient_refusal(code) {
-                release(base, http, agent_token, agent_id, &inj.id, delivered_at).await;
+                release(base, http, agent_token, agent_id, &inj.id, delivered_at, mstore).await;
             }
             return None;
         }
     };
     let mut req = steps::request(inj, target, &checked, mstore, opened.as_ref());
-    steps::attach_files(base, http, agent_token, agent_id, inj, &mut req, delivered_at).await.ok()?;
+    steps::attach_files(base, http, agent_token, agent_id, inj, &mut req, delivered_at, mstore).await.ok()?;
     Some((checked, req))
 }
 
@@ -367,6 +383,7 @@ async fn inject_or_release(
     delivered_at: &str,
     handler: &'static crate::backend::reactive::handler::ReactiveHandler,
     req: InjectionRequest,
+    mstore: &Store,
 ) -> bool {
     let charged = req.files_delivery.is_some().then(|| req.clone());
     let flow_req = (req.source_agent.clone(), req.target_agent.clone(), req.request_id.clone());
@@ -383,7 +400,7 @@ async fn inject_or_release(
         "cloud_subscriber: delivered injection"
     );
     if !delivery.success {
-        release(base, http, agent_token, agent_id, &inj.id, delivered_at).await;
+        release(base, http, agent_token, agent_id, &inj.id, delivered_at, mstore).await;
     } else {
         remember_taken(&origin);
     }
@@ -427,44 +444,6 @@ fn note_flow_of((from, to, msg_id): &(Option<String>, String, Option<String>), o
     let (Some(from), Some(msg_id)) = (from, msg_id) else { return };
     let here = crate::backend::reactive::registry::local_host_label();
     message_flow::note(&Seen { msg_id, from, from_host: None, to, to_host: Some(&here), via: MessageFlowVia::Wan, outcome });
-}
-
-/// Give a claimed injection back to pending, so it's delivered on a later
-/// pull. A release that fails strands it as delivered: logged loudly.
-async fn release(base: &str, http: &reqwest::Client, agent_token: &str, agent_id: &str, injection_id: &str, delivered_at: &str) {
-    let release_url = format!("{}/reactive/release", base);
-    match http
-        .post(&release_url)
-        .header("Authorization", format!("Bearer {}", agent_token))
-        .header("X-Agent-ID", agent_id)
-        .json(&serde_json::json!({
-            "injection_id": injection_id,
-            "delivered_at": delivered_at,
-        }))
-        .send()
-        .await
-    {
-        Ok(r) if r.status().is_success() => {}
-        Ok(r) => {
-            // Claim is stranded as "delivered" with no local delivery and no
-            // retry until this is visible — log loudly rather than discarding
-            // silently.
-            tracing::warn!(
-                injection_id = %injection_id,
-                agent_id = %agent_id,
-                status = %r.status(),
-                "cloud_subscriber: release request non-2xx — injection stranded as delivered, message lost"
-            );
-        }
-        Err(e) => {
-            tracing::warn!(
-                injection_id = %injection_id,
-                agent_id = %agent_id,
-                error = %e,
-                "cloud_subscriber: release request failed — injection stranded as delivered, message lost"
-            );
-        }
-    }
 }
 
 #[cfg(test)]

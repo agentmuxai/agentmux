@@ -568,6 +568,7 @@ pub(super) fn request(inj: &PendingInj, target: &str, checked: &Checked, mstore:
 }
 
 /// Fetch the files sent with `inj` into `req`. A relay that cannot be reached gives the claim back.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn attach_files(
     base: &str,
     http: &reqwest::Client,
@@ -576,6 +577,7 @@ pub(super) async fn attach_files(
     inj: &PendingInj,
     req: &mut InjectionRequest,
     delivered_at: &str,
+    mstore: &Store,
 ) -> Result<(), GivenBack> {
     // Files sent with it: fetched now that the claim is ours. A relay that
     // can't be reached gives the claim back, for a retry with its files.
@@ -584,7 +586,7 @@ pub(super) async fn attach_files(
             crate::muxbus::server_hooks::hooks().fetch_files(base, http, agent_token, agent_id, req, files, inj.wan_msg_id.as_deref()).await
         {
             tracing::warn!(injection_id = %inj.id, error = %e, "cloud_subscriber: files not fetched; releasing for a retry");
-            release(base, http, agent_token, agent_id, &inj.id, delivered_at).await;
+            release(base, http, agent_token, agent_id, &inj.id, delivered_at, mstore).await;
             return Err(GivenBack);
         }
         crate::muxbus::server_hooks::hooks().prepare_files(req).await;

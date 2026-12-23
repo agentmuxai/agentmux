@@ -1135,8 +1135,8 @@ async fn sync_agents_batched(
                 }
                 None => match serde_json::from_value::<PendingResp>(entry) {
                     Ok(body) if body.injections.is_empty() => {
-                        delivery_status::fetched(agent_id, 0, &body.expired);
-                        AgentSyncOutcome::Ok
+                        // It does not reach claim_and_deliver, which sends the releases kept for the agent.
+                        delivery::nothing_in_batch(base, agent_id, shared, http, mstore, &body).await
                     }
                     Ok(body) => {
                         // Claimed with the agent's own credential when it has

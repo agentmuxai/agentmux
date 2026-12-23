@@ -30,6 +30,7 @@ pub mod agent_native_memory;
 pub mod agent_native_memory_versions;
 pub mod jekt_held;
 pub mod agent_retirements;
+pub mod relay_release;
 pub mod dream_snapshots;
 pub mod history_layer;
 pub mod pollination_offers;
