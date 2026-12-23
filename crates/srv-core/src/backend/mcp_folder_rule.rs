@@ -186,7 +186,8 @@ pub fn not_refused(meta: &MetaMapType) -> Result<(), String> {
 /// of a turn-based agent, and the start of its process ahead of a turn.
 pub fn turn_refusal(meta: &MetaMapType) -> Option<String> {
     if crate::backend::providers::resolve_provider_alias(&provider_of(meta)) == "claude" {
-        return None;
+        // Claude Code is kept by its flags, unless the turn gate enforces and they can't be given.
+        return crate::backend::claude_project_settings::turn_refusal(meta);
     }
     refusal(meta).map(|_| TURN_REFUSAL.to_string())
 }

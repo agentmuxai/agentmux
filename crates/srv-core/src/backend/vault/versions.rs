@@ -153,6 +153,7 @@ pub fn restore(store: &Store, id: &str, seq: i64) -> Result<(), String> {
     if !store.vault_version_swap(&row.id, chosen.seq, &current, now, since).map_err(|e| e.to_string())? {
         return Err(format!("{} changed while restoring: nothing was changed", row.label));
     }
+    super::signins::offer_again(store, &row.id, &row.sealed);
     if let Err(e) = super::resettle_card(store, &row.id) {
         tracing::warn!(entry = %row.id, error = %e, "vault: a restored card's brand and expiry date could not be worked out again");
     }
@@ -249,6 +250,7 @@ pub fn finish_rotation(store: &Store, id: &str, r: &Rotation, outcome: Result<()
         let _ = store.vault_version_mark(r.seq, OVERTAKEN);
         return Err(changed());
     }
+    super::signins::offer_again(store, &row.id, &r.was);
     if let Err(e) = super::resettle_card(store, &row.id) {
         tracing::warn!(entry = %row.id, error = %e, "vault: a rotated card's brand and expiry date could not be worked out again");
     }
