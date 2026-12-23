@@ -723,19 +723,7 @@ impl Supervisor {
         let action = policy::decide(&state, mode, verdict, &facts).explained(why_not);
         let judged_verdict = judged.as_ref().map(|j| j.verdict);
         let next = judged.as_ref().map(|j| j.next.clone()).unwrap_or_default();
-        // A continuation waits `supervisor:cooldown` seconds after its turn ended, twice as long after each one it sent in
-        // the run. Anything that starts a turn in that time takes it over, so it never lands after a different turn
-        // than the one the judge saw.
-        // The person typed a moment ago: it goes when the two quiet minutes are over too.
-        let wait = pacing::backed_off(settings::SupervisorSettings::current().cooldown_secs, state.backoff).max(self.quiet_left_secs(block_id, facts.now_ms));
-        if wait > 0 && matches!(action, Action::Continue { .. }) {
-            return self.continue_later(wait, block_id, generation, &mut state, (action, judged_verdict, next), (mode, facts), notify, trigger);
-        }
-        // Nothing is left to wait for: `conclude` asks for a wait only when the person has typed in this instant.
-        let more = self.conclude(block_id, generation, &mut state, action.clone(), judged_verdict, &next, &facts, mode, notify, trigger).await;
-        if let Some(wait) = more {
-            self.continue_later(wait, block_id, generation, &mut state, (action, judged_verdict, next), (mode, facts), notify, trigger);
-        }
+        self.send_or_wait(block_id, generation, &mut state, (action, judged_verdict, next), (mode, facts), notify, trigger).await;
     }
 
     /// What a turn that needs no judge comes to: nothing to judge (the notice the router left to us goes out as usual, never
@@ -804,6 +792,32 @@ impl Supervisor {
         let text = format!("{}\n{}\n{}\n{}", policy::last_words(digest), j.reason, j.next, task_facts::titles(held));
         if let Some(what) = policy::tripwire(&text) {
             j.held_for_you(what);
+        }
+    }
+
+    /// Carry out `action`, a continuation only once its waits are over. It waits `supervisor:cooldown` seconds after its
+    /// turn ended, twice as long after each one it sent in the run: anything that starts a turn in that time takes it
+    /// over, so it never lands after a different turn than the one the judge saw. If the person typed a moment ago it
+    /// goes when the two quiet minutes are over too.
+    #[allow(clippy::too_many_arguments)]
+    async fn send_or_wait(
+        self: &Arc<Self>,
+        block_id: &str,
+        generation: u64,
+        state: &mut SupervisorState,
+        (action, verdict, next): (Action, Option<Verdict>, String),
+        (mode, facts): (SupervisorMode, TurnFacts),
+        notify: bool,
+        trigger: Option<TriggerKind>,
+    ) {
+        let wait = pacing::backed_off(settings::SupervisorSettings::current().cooldown_secs, state.backoff).max(self.quiet_left_secs(block_id, facts.now_ms));
+        if wait > 0 && matches!(action, Action::Continue { .. }) {
+            return self.continue_later(wait, block_id, generation, state, (action, verdict, next), (mode, facts), notify, trigger);
+        }
+        // Nothing is left to wait for: `conclude` asks for a wait only when the person has typed in this instant.
+        let more = self.conclude(block_id, generation, state, action.clone(), verdict, &next, &facts, mode, notify, trigger).await;
+        if let Some(wait) = more {
+            self.continue_later(wait, block_id, generation, state, (action, verdict, next), (mode, facts), notify, trigger);
         }
     }
 

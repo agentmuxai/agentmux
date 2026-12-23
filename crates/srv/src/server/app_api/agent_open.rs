@@ -423,13 +423,8 @@ pub(super) async fn open_agent_inner(
     //    the agent for set up and starts it without its instructions and tools.
     write_agent_config_files(&mstore, &state.id_store, &state.identity_store, &agent, &routing_id, &work_dir)?;
 
-    // 8. Create the block (see `create_agent_block`).
-    let meta_val = serde_json::to_value(&meta)
-        .map_err(|e| format!("agent.open: meta serialize: {e}"))?;
-    let block_id = match into_block {
-        Some(target) => steps::fill_existing_pane(state, target, meta_val).await?,
-        None => steps::create_agent_block(state, &tab_id, meta_val, headless, &cmd).await?,
-    };
+    // 8. Create the block (see `open_block`).
+    let block_id = steps::open_block(state, &meta, into_block, &tab_id, headless, &cmd).await?;
 
     tracing::info!(
         block_id = %block_id,

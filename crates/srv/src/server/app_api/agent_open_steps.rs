@@ -523,6 +523,15 @@ pub(super) fn add_launch_meta(meta: &mut MetaMapType, provider: &providers::Prov
     meta.extend(extra_meta);
 }
 
+/// Step 8: the block the agent opens in: a parked one filled with its meta, or a new one.
+pub(super) async fn open_block(state: &AppState, meta: &MetaMapType, into_block: Option<&str>, tab_id: &str, headless: bool, cmd: &CommandAgentOpenData) -> Result<String, String> {
+    let meta_val = serde_json::to_value(meta).map_err(|e| format!("agent.open: meta serialize: {e}"))?;
+    match into_block {
+        Some(target) => fill_existing_pane(state, target, meta_val).await,
+        None => create_agent_block(state, tab_id, meta_val, headless, cmd).await,
+    }
+}
+
 /// Step 7 for `layout.open` and Import: give an empty agent pane that already sits in the layout the agent's meta.
 pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val: serde_json::Value) -> Result<String, String> {
     let mstore = &state.mstore;
