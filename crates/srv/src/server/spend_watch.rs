@@ -69,6 +69,7 @@ pub(crate) fn start(state: AppState) {
     // A route out of credits stops every agent on it; its first success ends that (`on_settled`).
     crate::backend::route_credits::install(state.broker.clone(), state.mstore.clone(), state.event_bus.clone());
     tokio::spawn(super::spend_watch_dsh::poll_balance(state.clone()));
+    tokio::spawn(super::spend_watch_dsh::poll_containers(state.clone()));
     tokio::spawn(async move {
         let mut refresh = tokio::time::interval(REFRESH_EVERY);
         refresh.tick().await;

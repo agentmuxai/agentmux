@@ -12,6 +12,8 @@
 //!
 //! The figure is read, never added to: reading the same log twice gives the same day, so a restart or a re-read counts
 //! nothing twice. Only the numbers are read; the conversation in a log is neither kept nor shown.
+//!
+//! An agent in a container has its harness's home in its own volume, not on the host: [`container`] reads those logs.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -27,6 +29,9 @@ use crate::backend::usage_of::{Buckets, CallKind, CallUsage, Source};
 pub const ROUTE: &str = "dsh";
 
 const DAY_MS: i64 = 86_400_000;
+
+#[path = "dsh_spend_container.rs"]
+pub mod container;
 
 /// DeepSeek's published price for one model, in dollars per million tokens, at the peak rate. The page lists off-peak
 /// rates at half of these (`https://api-docs.deepseek.com/quick_start/pricing`).
@@ -171,33 +176,60 @@ fn read_one(path: &Path, modified: SystemTime, len: u64, now_ms: i64) -> Option<
             return Some((cwd.clone(), spend.clone(), calls.clone()));
         }
     }
-    let read = std::fs::File::open(path).and_then(zstd::decode_all).ok().map(|bytes| parse_log(&String::from_utf8_lossy(&bytes)));
     // A log that cannot be decoded now (it is being written) keeps what was read of it, but only for the same day: a day
     // read yesterday is not today's.
-    let Some(log) = read else { return seen().lock().unwrap().get(path).filter(|s| s.2 == day).map(|s| (s.3.clone(), s.4.clone(), s.5.clone())) };
+    std::fs::File::open(path)
+        .ok()
+        .and_then(|file| keep(path, modified, len, now_ms, file))
+        .or_else(|| seen().lock().unwrap().get(path).filter(|s| s.2 == day).map(|s| (s.3.clone(), s.4.clone(), s.5.clone())))
+}
+
+/// Decodes a session log and keeps what it says under `path` until the file changes. `None`, with nothing kept, when it
+/// cannot be decoded.
+fn keep(path: &Path, modified: SystemTime, len: u64, now_ms: i64, packed: impl std::io::Read) -> Option<(Option<String>, Spend, Arc<Vec<Call>>)> {
+    let log = parse_log(&String::from_utf8_lossy(&zstd::decode_all(packed).ok()?));
     let spend = day_of(&log, now_ms);
     let calls = Arc::new(log.calls);
-    seen().lock().unwrap().insert(path.to_path_buf(), (modified, len, day, log.cwd.clone(), spend.clone(), calls.clone()));
+    seen().lock().unwrap().insert(path.to_path_buf(), (modified, len, now_ms.div_euclid(DAY_MS), log.cwd.clone(), spend.clone(), calls.clone()));
     Some((log.cwd, spend, calls))
+}
+
+/// One log with today's calls: where it is, its day and its calls.
+type Read = (PathBuf, Spend, Arc<Vec<Call>>);
+
+/// The logs under `dsh_home` written today that ran in `cwd`.
+fn host_reads(dsh_home: &Path, cwd: &str, now_ms: i64) -> Vec<Read> {
+    logs_touched_today(dsh_home, now_ms)
+        .into_iter()
+        .filter_map(|(path, modified, len)| {
+            let (log_cwd, spend, calls) = read_one(&path, modified, len, now_ms)?;
+            log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)).then_some((path, spend, calls))
+        })
+        .collect()
+}
+
+/// Adds the day `more` to `sum`.
+pub fn add(sum: &mut Spend, more: &Spend) {
+    sum.requests += more.requests;
+    sum.cost_usd += more.cost_usd;
+    sum.tokens.input += more.tokens.input;
+    sum.tokens.output += more.tokens.output;
+    sum.tokens.cache_creation += more.tokens.cache_creation;
+    sum.tokens.cache_read += more.tokens.cache_read;
+}
+
+fn total(reads: &[Read]) -> Spend {
+    let mut sum = Spend::default();
+    for (_, spend, _) in reads {
+        add(&mut sum, spend);
+    }
+    sum
 }
 
 /// What the agent whose working folder is `cwd` has used today: every call of every session log under `dsh_home` that ran
 /// in that folder.
 pub fn today(dsh_home: &Path, cwd: &str, now_ms: i64) -> Spend {
-    let mut sum = Spend::default();
-    for (path, modified, len) in logs_touched_today(dsh_home, now_ms) {
-        let Some((log_cwd, spend, _)) = read_one(&path, modified, len, now_ms) else { continue };
-        if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) {
-            continue;
-        }
-        sum.requests += spend.requests;
-        sum.cost_usd += spend.cost_usd;
-        sum.tokens.input += spend.tokens.input;
-        sum.tokens.output += spend.tokens.output;
-        sum.tokens.cache_creation += spend.tokens.cache_creation;
-        sum.tokens.cache_read += spend.tokens.cache_read;
-    }
-    sum
+    total(&host_reads(dsh_home, cwd, now_ms))
 }
 
 /// What the call counts as for the per-task token ledger: the harness's four counts, in the ledger's buckets. The
@@ -226,13 +258,14 @@ fn handed_out() -> &'static Mutex<HashMap<PathBuf, usize>> {
 /// the log, which only grows, so a restart (which forgets what was handed out) counts nothing twice: the ledger keeps each
 /// id it counted. Earlier days are not read: the tally starts the day the reader does.
 pub fn found_today(dsh_home: &Path, cwd: &str, now_ms: i64) -> Vec<FoundCall> {
+    gained(host_reads(dsh_home, cwd, now_ms), now_ms)
+}
+
+/// The calls of today each of these logs has gained since it was last asked.
+fn gained(reads: Vec<Read>, now_ms: i64) -> Vec<FoundCall> {
     let day = now_ms.div_euclid(DAY_MS);
     let mut found = Vec::new();
-    for (path, modified, len) in logs_touched_today(dsh_home, now_ms) {
-        let Some((log_cwd, _, calls)) = read_one(&path, modified, len, now_ms) else { continue };
-        if !log_cwd.as_deref().is_some_and(|c| same_folder(c, cwd)) {
-            continue;
-        }
+    for (path, _, calls) in reads {
         // The session's folder names it: `<home>/sessions/<folder>/<session id>/session.v4.jsonl.zstd`.
         let session = path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let from = {
