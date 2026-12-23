@@ -289,6 +289,13 @@ describe("looking at a template", () => {
         expect(h.set).toHaveBeenCalledWith("factory:offer", "chosen");
     });
 
+    it("says what Create also does above the chart, where it is read before the button is pressed", async () => {
+        const view = await offer("card");
+        press(rows(view.container)[0]);
+        const purpose = view.container.querySelector(".factory-look__text");
+        expect(purpose?.nextElementSibling?.classList.contains("factory-look__makes")).toBe(true);
+    });
+
     it("leaves nothing behind on Escape", async () => {
         const view = await offer("card");
         press(rows(view.container)[0]);
@@ -298,7 +305,7 @@ describe("looking at a template", () => {
         expect(h.set).not.toHaveBeenCalled();
     });
 
-    it("in the Factory pane hands the new board to the pane, without changing the one-time record", async () => {
+    it("in the Factory pane hands the new board to the pane, and ends the one-time card", async () => {
         const onMade = vi.fn();
         const view = await offer("reach", onMade);
         press(rows(view.container)[0]);
@@ -306,7 +313,7 @@ describe("looking at a template", () => {
         press(buttonNamed(view.container, "Create this factory"));
         await vi.waitFor(() => expect(onMade).toHaveBeenCalledWith("made", "Made it"));
         expect(h.openPane).not.toHaveBeenCalled();
-        expect(h.set).not.toHaveBeenCalled();
+        expect(h.set).toHaveBeenCalledWith("factory:offer", "chosen");
     });
 
     it("says why when the factory could not be created, and stays on the template", async () => {

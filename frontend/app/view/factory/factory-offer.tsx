@@ -15,7 +15,6 @@ import {
     factoryOfferReachVisible,
     factoryOfferVisible,
     FACTORY_DOCS_URL,
-    chooseFactoryOffer,
     openFactoryOfferDocs,
     openFactoryPane,
     persistFactoryOfferDismiss,
@@ -143,9 +142,8 @@ export function FactoryOfferLive(props: { mode: "card" | "reach"; onMade?: (slug
     const { templates, failed } = useFactoryTemplates();
     const made = (slug: string, summary: string) => {
         if (props.onMade) return props.onMade(slug, summary);
-        // From the card on the Kanban or a new tab: the card is done with, and the new factory is shown in its pane.
+        // From the card on the Kanban or a new tab: the new factory is shown in its pane.
         void openFactoryPane(slug);
-        if (props.mode === "card") chooseFactoryOffer();
     };
     return (
         <FactoryOfferCard

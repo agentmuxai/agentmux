@@ -4,6 +4,8 @@
 // The template rows. The component imports this, so a Kanban or Shortcuts card has the rows
 // without opening a Factory pane. A word breaks only when it is wider than the row.
 
+@use "../../mixins.scss";
+
 .factory-template-options {
     display: flex;
     flex-direction: column;
@@ -13,6 +15,11 @@
     overflow-y: auto;
     overflow-x: hidden;
     container-type: inline-size;
+}
+
+// The ring is drawn inside the row: the list's sides clip, so an outset ring would lose its left and right.
+.factory-template-options .factory-template-option:focus-visible {
+    @include mixins.focus-ring-inset(2px);
 }
 
 // A row holds its picture and three lines and must not shrink to a one-line button. The list scrolls instead.

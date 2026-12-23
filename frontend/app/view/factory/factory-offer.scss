@@ -6,6 +6,9 @@
 // absorbs the remaining height and scrolls on its own. In a short pane the line goes first.
 
 .factory-offer {
+    // Above the faded logo an empty pane draws behind its content.
+    position: relative;
+    z-index: var(--z-over-content);
     flex: 0 0 auto;
     display: flex;
     flex-direction: column;

@@ -142,6 +142,8 @@ export class ShortcutsViewModel {
 
     keyDownHandler(e: MuxKeyboardEvent): boolean {
         if (this.gridLayout == null) return false;
+        // A key pressed on the factory card is the card's (Enter presses its button, the arrows scroll); Escape stays here.
+        if (!checkKeyPressed(e, "Escape") && document.activeElement?.closest(".factory-offer")) return false;
         const gridLayout = this.gridLayout;
         const filteredWidgets = this.filteredWidgets();
         const selectedIndex = this.selectedIndex();

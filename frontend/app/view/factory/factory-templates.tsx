@@ -22,6 +22,7 @@ import { TemplateArt } from "@/app/view/art/TemplateArt";
 import { focusOnOpen } from "@/util/focusutil";
 
 import { FactoryTemplateFlow } from "./factory-flow";
+import { chooseFactoryOffer } from "./factory-offer-state";
 
 import "./factory-template-options.scss";
 
@@ -90,6 +91,8 @@ export function useFactoryTemplates() {
 /** Make a factory from a template, staffing nobody: making one never starts agents (§3.2, §3.5). */
 export async function createFactoryFromTemplate(templateId: string, name: string): Promise<{ slug: string; summary: string }> {
     const res = await RpcApi.FactoryCreateCommand(TabRpcClient, { template: templateId, name: name.trim() || undefined, staff: "none" });
+    // Wherever it was made from, the one-time card is done with: its board must not open under "Set up a factory".
+    chooseFactoryOffer();
     return { slug: res.board.slug, summary: res.summary };
 }
 
@@ -157,9 +160,9 @@ export function FactoryTemplateLook(props: { template: FactoryTemplateOption; on
                 </Show>
             </h4>
             <p class="factory-look__text">{props.template.purpose}</p>
+            <p class="factory-look__makes">{t("factory.look.makes", { count: props.template.stages.length })}</p>
             <FactoryTemplateFlow id={props.template.id} stages={props.template.stages} />
             <FactoryExplanation id={props.template.id} />
-            <p class="factory-look__makes">{t("factory.look.makes", { count: props.template.stages.length })}</p>
             <div class="factory-look__ask">
                 <p class="factory-look__question">{t("factory.look.question", { name: props.template.name })}</p>
                 <TextInput
