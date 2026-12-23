@@ -1,0 +1,162 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+//! The push that founds a cloud copy: this machine alone in the member list with its sealed copy of the keys, every record
+//! sealed into one part, and the head that names it all. What is built passes the checks a reader applies before it is
+//! handed back. A copy that does not fit is not built in part.
+
+use serde::Serialize;
+
+use super::chain::{self, Mark};
+use super::ids::IdSecret;
+use super::part::{self, TooLarge, MAX_RECORDS};
+use super::record::{self, Content, Plain};
+use super::wire::{self, key_id, Head, HeadKind, Member, MemberKind, MemberList, PartRef, RecordHeader};
+use super::{canon, keys};
+use crate::backend::jekt_seal;
+use crate::backend::vault::seal::Key;
+use crate::backend::vault::sync_seal::Version;
+
+/// The epoch a cloud copy is founded at.
+const FIRST_EPOCH: u32 = 1;
+
+/// A record to go up, as this machine holds it.
+pub struct Item<'a> {
+    pub id: &'a str,
+    pub version: &'a Version,
+    pub base: Option<&'a Version>,
+    pub seq: u64,
+    pub content: Content<'a>,
+}
+
+/// The machine that founds a copy, and what the copy is sealed with.
+pub struct Founder<'a> {
+    pub collection: &'a str,
+    /// This machine's instance key.
+    pub seed: &'a [u8; 32],
+    /// The key of the copy's first epoch.
+    pub key: &'a Key,
+    pub secret: &'a IdSecret,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PartData {
+    pub n: u32,
+    pub data: String,
+    pub sha256: String,
+}
+
+/// The body of a push, as it is sent.
+#[derive(Debug, Clone, Serialize)]
+pub struct Push {
+    pub base_generation: u64,
+    pub head: Head,
+    pub member_list: Option<MemberList>,
+    pub records: Vec<RecordHeader>,
+    pub parts: Vec<PartData>,
+}
+
+/// A founding push, and the mark this machine holds once the service has taken it.
+pub struct Founding {
+    pub push: Push,
+    pub mark: Mark,
+}
+
+/// Why no push was built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotBuilt {
+    /// The Vault does not fit the cloud.
+    TooLarge(TooLarge),
+    /// A record is named twice, or something could not be sealed or signed.
+    Failed,
+}
+
+type Sealed = Vec<(String, Vec<u8>)>;
+
+fn seal_all(founder: &Founder<'_>, origin: &str, items: &[Item<'_>]) -> Result<(Vec<RecordHeader>, Sealed), NotBuilt> {
+    let mut headers = Vec::with_capacity(items.len());
+    let mut sealed = Vec::with_capacity(items.len());
+    for item in items {
+        let tombstone = matches!(item.content, Content::Tombstone);
+        let plain = Plain { id: item.id, version: item.version, base: item.base, content: item.content };
+        let record = record::seal(founder.key, founder.secret, founder.collection, FIRST_EPOCH, &plain).map_err(|_| NotBuilt::Failed)?;
+        headers.push(RecordHeader {
+            record_id: record.record_id.clone(),
+            version: item.version.text(),
+            base: item.base.map(Version::text),
+            origin: origin.to_string(),
+            seq: item.seq,
+            epoch: FIRST_EPOCH,
+            tombstone,
+            size: record.sealed.len() as u64,
+            part: 0,
+        });
+        sealed.push((record.record_id, record.sealed));
+    }
+    Ok((headers, sealed))
+}
+
+/// The one part as the head names it and as it is sent; nothing for a copy with no records.
+fn one_part(collection: &str, bytes: &[u8]) -> (Vec<PartRef>, Vec<PartData>) {
+    if bytes.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let sha256 = canon::sha256_hex(bytes);
+    let version_id = wire::part_version_id(collection, 0, 0, &sha256);
+    let named = PartRef { n: 0, version_id, bytes: bytes.len() as u64, sha256: sha256.clone() };
+    (vec![named], vec![PartData { n: 0, data: canon::b64u(bytes), sha256 }])
+}
+
+fn member_list(founder: &Founder<'_>, me: &str) -> Option<MemberList> {
+    let public = canon::public_of(founder.seed);
+    let box_key = jekt_seal::box_public(founder.seed)?;
+    let sealed = keys::seal_for(founder.key, founder.secret, founder.collection, FIRST_EPOCH, &public, box_key)?;
+    let member = Member { key_id: me.to_string(), pk: canon::b64u(&public), xpk: Some(canon::b64u(&box_key)), kind: MemberKind::Desktop, sealed: Some(sealed) };
+    let list = MemberList {
+        v: 1,
+        collection: founder.collection.to_string(),
+        seq: 1,
+        prev: chain::zeros(),
+        members: vec![member],
+        anchor: None,
+        rv: None,
+        signer: me.to_string(),
+        sig: String::new(),
+    };
+    list.sign(founder.seed)
+}
+
+/// The founding push of a cloud copy holding `items`.
+pub fn founding(founder: &Founder<'_>, items: &[Item<'_>]) -> Result<Founding, NotBuilt> {
+    if items.len() > MAX_RECORDS {
+        return Err(NotBuilt::TooLarge(TooLarge::Records));
+    }
+    let me = key_id(&canon::public_of(founder.seed));
+    let (records, sealed) = seal_all(founder, &me, items)?;
+    let frames: Vec<(&str, &[u8])> = sealed.iter().map(|(id, bytes)| (id.as_str(), bytes.as_slice())).collect();
+    let (named, parts) = one_part(founder.collection, &part::pack(&frames).map_err(NotBuilt::TooLarge)?);
+    let list = member_list(founder, &me).ok_or(NotBuilt::Failed)?;
+    let head = Head {
+        v: 1,
+        collection: founder.collection.to_string(),
+        generation: 1,
+        kind: HeadKind::Members,
+        prev: chain::zeros(),
+        epoch: FIRST_EPOCH,
+        members_ref: list.hash().ok_or(NotBuilt::Failed)?,
+        parts: named,
+        rec_count: records.len() as u64,
+        rec_digest: wire::rec_digest(&records).ok_or(NotBuilt::Failed)?,
+        recovery_ref: None,
+        signer: me,
+        sig: String::new(),
+    };
+    let head = head.sign(founder.seed).ok_or(NotBuilt::Failed)?;
+    let mark = chain::founding(founder.collection, &head, &list).map_err(|_| NotBuilt::Failed)?;
+    chain::headers_of(&head, &records).map_err(|_| NotBuilt::Failed)?;
+    Ok(Founding { push: Push { base_generation: 0, head, member_list: Some(list), records, parts }, mark })
+}
+
+#[cfg(test)]
+#[path = "push_tests.rs"]
+mod tests;

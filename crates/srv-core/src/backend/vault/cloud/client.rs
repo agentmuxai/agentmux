@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
+use super::push::Push;
 use super::{canon, request};
 use crate::backend::storage::store::Store;
 use crate::muxbus::discovery::{self, CognitoSettings};
@@ -92,6 +93,11 @@ fn allowed(switch: Option<&Value>, gateway: &Gateway, env_override: bool) -> boo
     switch == Some(&Value::Bool(true)) && *gateway == Gateway::Staging && !env_override
 }
 
+/// Whether `id` can be a collection's: 32 lower-case hex digits, so it is one segment of a route and nothing more.
+fn is_collection_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// The short code of a refusal, kept to what a code is made of.
 fn code_of(body: &[u8]) -> String {
     let code = serde_json::from_slice::<Value>(body).ok().and_then(|v| v.get("error")?.as_str().map(str::to_string));
@@ -146,6 +152,16 @@ impl Client {
         }
         let body = self.call(sign_in, Method::GET, "/collections", Vec::new()).await?;
         serde_json::from_slice::<Answer>(&body).map(|a| a.collections).map_err(|_| Failed::Away)
+    }
+
+    /// Sends a push of the collection `collection`. The service takes it only if the head it starts from is still the
+    /// current one.
+    pub async fn push(&self, sign_in: &SignIn, collection: &str, push: &Push) -> Result<(), Failed> {
+        if !is_collection_id(collection) {
+            return Err(Failed::Away);
+        }
+        let body = serde_json::to_vec(push).map_err(|_| Failed::Away)?;
+        self.call(sign_in, Method::POST, &format!("/c/{collection}/push"), body).await.map(|_| ())
     }
 
     /// One signed request. `route` is what follows the base, with its query if it has one; what is signed is the path,

@@ -21,6 +21,7 @@ use crate::backend::vault::sync_seal::{self, Place, Version};
 pub const AAD_PREFIX: &str = "agentmux-vault-cloud-v1";
 
 /// What a record carries. A deletion is said outright, never read from an empty body.
+#[derive(Clone, Copy)]
 pub enum Content<'a> {
     /// Never empty.
     Body(&'a [u8]),

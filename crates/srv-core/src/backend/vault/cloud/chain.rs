@@ -39,7 +39,8 @@ pub struct Mark {
     pub members: MemberList,
 }
 
-fn zeros() -> String {
+/// The `prev` of a first head or list.
+pub(super) fn zeros() -> String {
     "0".repeat(64)
 }
 
