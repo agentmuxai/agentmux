@@ -187,6 +187,14 @@ pub struct VaultRow {
     pub vault_id: String,
 }
 
+/// An entry written over in [`Store::vault_write_many`]: the row as it is to be, the sealed value it was read with,
+/// and the earlier value to keep.
+pub struct VaultReplace {
+    pub row: VaultRow,
+    pub was: Vec<u8>,
+    pub kept: Option<super::vault_versions::VaultVersionRow>,
+}
+
 /// A Vault of the person's on this machine.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VaultInfoRow {
@@ -601,7 +609,7 @@ impl Store {
 
     /// Inserts and updates many entries in one transaction: all of them or none.
     /// An update replaces the row's kind, label, fields, tags and sealed parts.
-    pub fn vault_write_many(&self, inserts: &[VaultRow], updates: &[VaultRow]) -> Result<(), StoreError> {
+    pub fn vault_write_many(&self, inserts: &[VaultRow], updates: &[VaultReplace]) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
         for row in inserts {
@@ -610,13 +618,21 @@ impl Store {
                 params![row.id, row.kind, row.label, row.fields, row.tags, row.sealed, row.created_at, row.updated_at, row.last_used_at, row.vault_id],
             )?;
         }
-        for row in updates {
+        for VaultReplace { row, was, kept } in updates {
+            // Only over the value it was read with: a change that landed meanwhile is never written over.
             let n = tx.execute(
-                "UPDATE db_vault_entries SET kind = ?2, label = ?3, fields = ?4, tags = ?5, sealed = ?6, updated_at = ?7 WHERE id = ?1",
-                params![row.id, row.kind, row.label, row.fields, row.tags, row.sealed, row.updated_at],
+                "UPDATE db_vault_entries SET kind = ?2, label = ?3, fields = ?4, tags = ?5, sealed = ?6, updated_at = ?7 WHERE id = ?1 AND sealed = ?8",
+                params![row.id, row.kind, row.label, row.fields, row.tags, row.sealed, row.updated_at, was],
             )?;
             if n == 0 {
                 return Err(StoreError::NotFound);
+            }
+            if let Some(v) = kept {
+                tx.execute(
+                    "INSERT INTO db_vault_versions (entry_id, entry_created_at, sealed, replaced_at, replaced_by, how, state) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![v.entry_id, v.entry_created_at, v.sealed, v.replaced_at, v.replaced_by, v.how, v.state],
+                )?;
             }
         }
         tx.commit()?;

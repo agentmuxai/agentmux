@@ -62,6 +62,18 @@ pub fn relocated_path(work_dir: &str, agent: &str) -> Option<PathBuf> {
     shared::relocated_path_for(Path::new(&expanded), agent)
 }
 
+/// The file name of the agent's Claude settings (AgentMux's hooks and the agent's own settings) in the folder of the
+/// relocated MCP config, for a launch into a user's project.
+pub const RELOCATED_CLAUDE_SETTINGS: &str = "claude-settings.json";
+
+/// The agent's Claude settings for `work_dir` when they are kept outside it: in the user's project a launch never
+/// writes the project's own `.claude/settings.json` (its permissions, deny rules and hooks are the person's), so
+/// AgentMux's are written beside the relocated MCP config and Claude is given them with `--settings`, which adds
+/// to what the project's file says. `None` when AgentMux owns the folder and the file belongs in it.
+pub fn relocated_settings_path(work_dir: &str, agent: &str) -> Option<PathBuf> {
+    relocated_dir(work_dir, agent).map(|dir| dir.join(RELOCATED_CLAUDE_SETTINGS))
+}
+
 /// Where this agent's MCP config is: in its working directory when AgentMux owns the folder,
 /// else under AgentMux's data root.
 pub fn config_path(work_dir: &str, agent: &str) -> PathBuf {

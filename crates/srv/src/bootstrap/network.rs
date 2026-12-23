@@ -180,6 +180,10 @@ fn start_lan_services(
     if cfg!(windows) {
         lan_listeners.set_firewall_gate(firewall_gate.clone());
     }
+    // AgentMux Headless serves outside the desktop's range: the firewall setup has to open these ports too.
+    if agentmux_common::server_kind::caps().listen_shape == agentmux_common::server_kind::ListenShape::FixedLoopback {
+        backend::lan::firewall_setup::set_server_ports(&[web_port, ws_port]);
+    }
     // Tells the status bar whether the OS firewall would let LAN peers in
     // (Windows only for now), and fills the same gate the listeners use.
     backend::lan::firewall::spawn_watcher(

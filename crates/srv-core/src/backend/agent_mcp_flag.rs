@@ -18,7 +18,7 @@ use crate::backend::obj::MetaMapType;
 /// A host agent in a folder a container agent can write is the exception: there Claude is given
 /// AgentMux's own config, settings, instructions and skills, and told to read no other
 /// ([`with_nothing_of_the_folder`]).
-pub(crate) fn with_mcp_config_flag(meta: &MetaMapType, mut args: Vec<String>) -> Vec<String> {
+pub(crate) fn with_mcp_config_flag(meta: &MetaMapType, args: Vec<String>) -> Vec<String> {
     let provider = crate::backend::providers::resolve_provider_alias(&crate::backend::obj::meta_get_string(meta, "agentProvider", ""));
     if provider != "claude" {
         return args;
@@ -31,6 +31,7 @@ pub(crate) fn with_mcp_config_flag(meta: &MetaMapType, mut args: Vec<String>) ->
     if crate::backend::mcp_folder_rule::folder_of(meta).is_some() {
         return with_nothing_of_the_folder(args, &work_dir, &agent);
     }
+    let mut args = with_relocated_settings(meta, args, &work_dir);
     if crate::backend::agent_runtime::flag_value(&args, &["--mcp-config"]).is_some() {
         return args;
     }
@@ -47,6 +48,21 @@ pub(crate) fn with_mcp_config_flag(meta: &MetaMapType, mut args: Vec<String>) ->
     args.push("--mcp-config".to_string());
     args.push(shown);
     args
+}
+
+/// Give a Claude turn on the host in a user's project AgentMux's own settings (its hooks and the agent's settings), which a launch
+/// keeps outside the project (`mcp_config_file::relocated_settings_path`) so the project's own `.claude/settings.json`
+/// is never replaced. `--settings` adds to the project's settings: its permissions, deny rules and hooks still apply.
+/// An agent's own `--settings` is merged with them (`claude_project_settings`). Idempotent.
+fn with_relocated_settings(meta: &MetaMapType, args: Vec<String>, work_dir: &str) -> Vec<String> {
+    // A container agent's turn names its own `--settings` for the turn gate, and its settings are written into its folder.
+    if crate::backend::runtime_adapter::RuntimeKind::of_block_meta(meta).is_container() {
+        return args;
+    }
+    let Some(path) = crate::backend::mcp_config_file::relocated_settings_path(work_dir, &crate::backend::mcp_config_file::agent_of(meta)).filter(|p| p.is_file()) else {
+        return args;
+    };
+    crate::backend::claude_project_settings::with_our_settings(args, work_dir, &path)
 }
 
 /// A Claude turn on the host in a folder a container agent can write (`mcp_folder_rule`): the CLI takes its
@@ -82,7 +98,9 @@ fn with_nothing_of_the_folder(args: Vec<String>, work_dir: &str, agent: &str) ->
     let config = crate::backend::mcp_config_file::host_config_path(work_dir, agent);
     let dir = own::dir_of(work_dir, agent);
     let given = |path: std::path::PathBuf, there: bool| there.then(|| path.to_string_lossy().into_owned());
-    let settings = dir.as_deref().and_then(|d| given(own::settings_path(d), own::settings_path(d).is_file()));
+    // While the turn gate enforces, what is given also says hooks stay on: the user's own settings load there too.
+    let kept = |path: std::path::PathBuf| crate::backend::claude_project_settings::gate_kept(&path).to_string_lossy().into_owned();
+    let settings = dir.as_deref().map(own::settings_path).filter(|path| path.is_file()).map(kept);
     let instructions = dir.as_deref().and_then(|d| given(own::instructions_dir(d), own::instructions_path(d).is_file()));
     let plugin = dir.as_deref().and_then(|d| given(own::plugin_dir(d), own::plugin_dir(d).join(".claude-plugin").join("plugin.json").is_file()));
     let is_ours = |value: &str| [&instructions, &plugin].into_iter().flatten().any(|path| path == value);
@@ -282,6 +300,41 @@ mod tests {
             meta.insert("cmd:cwd".to_string(), json!(folder.path().to_string_lossy()));
             let own = s(&["-p", "--mcp-config", "mine.json"]);
             assert_eq!(with_runtime_flags(&meta, own.clone()).iter().filter(|a| a.contains("mcp-config")).collect::<Vec<_>>(), vec!["--mcp-config"], "as before: the agent's own flag stays, nothing is added");
+        });
+    }
+
+    #[test]
+    fn a_claude_turn_in_a_users_project_is_given_agentmuxs_settings_and_keeps_the_projects() {
+        let (data, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let dir = project.path().to_string_lossy().into_owned();
+        crate::backend::mcp_config_file::with_data_home(data.path(), || {
+            let mut meta = meta_of("claude");
+            meta.insert("cmd:cwd".to_string(), json!(dir));
+            // Before AgentMux's settings are written there is nothing to name.
+            assert!(!with_runtime_flags(&meta, s(&["-p"])).iter().any(|a| a == "--settings"));
+
+            let settings = crate::backend::mcp_config_file::relocated_settings_path(&dir, "").expect("a user's project keeps them outside");
+            crate::backend::mcp_config_file::write_relocated(&settings, "{\"hooks\":{}}").unwrap();
+            let out = with_runtime_flags(&meta, s(&["-p"]));
+            assert_eq!(after(&out, "--settings").as_deref(), Some(settings.to_string_lossy().as_ref()), "{out:?}");
+            // Added to what the project says, not instead of it: no flag limits where Claude reads settings from.
+            assert!(!out.iter().any(|a| a == "--setting-sources" || a == "--strict-mcp-config"), "{out:?}");
+            assert_eq!(with_runtime_flags(&meta, out.clone()), out, "added once");
+
+            // An agent's own --settings that can't be read stays, and no second one is added.
+            let own = with_runtime_flags(&meta, s(&["-p", "--settings", "mine.json"]));
+            assert_eq!(own.iter().filter(|a| *a == "--settings").count(), 1, "{own:?}");
+            assert_eq!(after(&own, "--settings").as_deref(), Some("mine.json"));
+
+            // A container agent's settings are written into its folder, and its turn names its own for the turn gate.
+            let mut container = meta.clone();
+            container.insert("agentMode".to_string(), json!("container"));
+            assert!(!with_runtime_flags(&container, s(&["-p"])).iter().any(|a| a == "--settings"));
+
+            // Another harness gets none.
+            let mut codex = meta.clone();
+            codex.insert("agentProvider".to_string(), json!("codex"));
+            assert!(!with_runtime_flags(&codex, s(&["-p"])).iter().any(|a| a == "--settings"));
         });
     }
 }

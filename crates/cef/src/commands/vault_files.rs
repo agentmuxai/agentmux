@@ -52,6 +52,19 @@ fn suggested_name(raw: &str, extension: &str) -> String {
     format!("{}.{extension}", if stem.is_empty() { "agentmux" } else { stem })
 }
 
+/// The path to write: the one chosen, with `extension` added when it has none. The window asked about replacing the name
+/// the person typed, not the one this makes, so a file already under that name is left alone.
+fn with_extension(mut path: PathBuf, extension: &str) -> Result<PathBuf, String> {
+    if path.extension().is_none() {
+        path.set_extension(extension);
+        if path.exists() {
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            return Err(format!("{name} already exists, so nothing was written. Choose that file in the window to replace it, or give another name."));
+        }
+    }
+    Ok(path)
+}
+
 /// Relays one Vault operation to srv, as the host.
 async fn relay(state: &Arc<AppState>, body: Value) -> Result<Value, String> {
     let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
@@ -75,10 +88,8 @@ pub async fn export(state: &Arc<AppState>, args: &Value) -> Result<Value, String
     };
     let name = suggested_name(args.get("default_name").and_then(Value::as_str).unwrap_or(""), extension);
     let spec = DialogSpec::new(Kind::Save, "Export the Vault").file_name(name).filter(filter, &[extension]);
-    let Some(mut path) = ask(spec, "vault_export").await? else { return Ok(json!({ "cancelled": true })) };
-    if path.extension().is_none() {
-        path.set_extension(extension);
-    }
+    let Some(path) = ask(spec, "vault_export").await? else { return Ok(json!({ "cancelled": true })) };
+    let path = with_extension(path, extension)?;
     tracing::info!("[vault] export to a file the person chose");
     relay(
         state,
@@ -115,10 +126,8 @@ async fn export_plain(state: &Arc<AppState>, args: &Value) -> Result<Value, Stri
         let spec = DialogSpec::new(Kind::Save, "Export the Vault, unencrypted")
             .file_name(name)
             .filter(if format == "json" { "JSON" } else { "CSV" }, &[format]);
-        let Some(mut path) = ask(spec, "vault_export").await? else { return Ok(json!({ "cancelled": true })) };
-        if path.extension().is_none() {
-            path.set_extension(format);
-        }
+        let Some(path) = ask(spec, "vault_export").await? else { return Ok(json!({ "cancelled": true })) };
+        let path = with_extension(path, format)?;
         let id = uuid::Uuid::new_v4().to_string();
         let answer = json!({
             "pick_id": id,
@@ -186,10 +195,8 @@ pub async fn key_backup(state: &Arc<AppState>, args: &Value) -> Result<Value, St
     let spec = DialogSpec::new(Kind::Save, "Back up the Vault key")
         .file_name(name)
         .filter("AgentMux Vault key", &["vaultkey"]);
-    let Some(mut path) = ask(spec, "vault_key_backup").await? else { return Ok(json!({ "cancelled": true })) };
-    if path.extension().is_none() {
-        path.set_extension("vaultkey");
-    }
+    let Some(path) = ask(spec, "vault_key_backup").await? else { return Ok(json!({ "cancelled": true })) };
+    let path = with_extension(path, "vaultkey")?;
     let id = uuid::Uuid::new_v4().to_string();
     let answer = json!({
         "pick_id": id,
@@ -432,6 +439,18 @@ mod tests {
         assert!(run(json!({ "pick_id": "someone-elses", "passphrase": "x" })).unwrap_err().contains("again"));
         assert_eq!(run(json!({ "cancel": true })).unwrap(), json!({ "cancelled": true }));
         assert!(KEY_RESTORE_PICKED.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn an_added_extension_never_lands_on_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let typed = dir.path().join("backup");
+        let whole = dir.path().join("backup.vaultkey");
+        assert_eq!(with_extension(typed.clone(), "vaultkey").unwrap(), whole);
+        std::fs::write(&whole, b"older").unwrap();
+        assert!(with_extension(typed, "vaultkey").unwrap_err().contains("already exists"));
+        // A name the person gave whole is one the window itself asked about.
+        assert_eq!(with_extension(whole.clone(), "vaultkey").unwrap(), whole);
     }
 
     #[test]

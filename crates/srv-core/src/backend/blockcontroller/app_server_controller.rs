@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
-use super::app_server::{AppServerExit, AppServerIncoming, AppServerLimits, AppServerProcess};
+use super::app_server::{AppServerError, AppServerExit, AppServerIncoming, AppServerLimits, AppServerProcess};
 use super::app_server_protocol::{
     CodexAppServerEvent, CodexAppServerProtocolError, CodexAppServerSession, ThreadStartOptions,
 };
@@ -35,6 +35,8 @@ use crate::backend::mps;
 
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(10);
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a turn that could not be started waits to see whether the process is ending.
+const EXIT_WAIT: Duration = Duration::from_secs(2);
 
 /// A message waiting for its turn: the words, and the pictures that go with them (paths of files on this machine).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -298,35 +300,37 @@ impl AppServerController {
                 _ => 1,
             };
             if let Some(controller) = weak.as_ref().and_then(Weak::upgrade) {
-                // Only report/clear state for OUR OWN process. stop_process()
-                // (from stop() or a signal-triggered kill) synchronously takes
-                // inner.process out and can be followed by a resync's start()
-                // installing a brand-new one, all before this event loop's own
-                // process notices EOF (which can take up to the shutdown grace
-                // period). Without this check, that stale EOF firing here would
-                // wipe out the new, live process/session and stamp STATUS_DONE
-                // with the OLD process's exit code over an actually-running
-                // block (ReAgent P0, PR #3215).
-                let mut inner = controller.inner.lock().unwrap();
-                let is_still_ours = inner
-                    .process
-                    .as_ref()
-                    .is_some_and(|current| Arc::ptr_eq(current, &process));
-                if is_still_ours {
-                    inner.process = None;
-                    inner.session = None;
-                    inner.proc_exit_code = exit_code;
-                    drop(inner);
-                    controller.health_monitor.set_exited(exit_code);
-                    controller.set_status(STATUS_DONE);
-                }
+                controller.on_process_exit(&process, exit_code);
             }
         });
+    }
+
+    /// `process` has ended and its last frames are read. A turn it left unfinished is a failure of the agent; the state is cleared
+    /// so that a later `start()` starts a new process.
+    fn on_process_exit(&self, process: &Arc<AppServerProcess>, exit_code: i32) {
+        let mut inner = self.inner.lock().unwrap();
+        // Only for the process that is still this controller's. A stop, or a signal sent to the pane, takes the process out at once,
+        // and a restart can have put a new one in before the old one's end is seen here.
+        if !inner.process.as_ref().is_some_and(|current| Arc::ptr_eq(current, process)) {
+            return;
+        }
+        inner.process = None;
+        inner.session = None;
+        inner.proc_exit_code = exit_code;
+        drop(inner);
+        if self.health_monitor.is_active_turn() {
+            // The failure first: whoever reacts to the turn's end reads it from the block.
+            let failure = crate::agents::failure::classify(Some(exit_code), process.exit_signal(), &process.stderr_snapshot(), None);
+            super::persistent::surface_failure(&self.block_id, &failure, self.broker.as_deref(), &self.mstore, &self.event_bus);
+        }
+        self.health_monitor.set_exited(exit_code);
+        self.set_status(STATUS_DONE);
     }
 
     fn spawn_turn(&self, session: Arc<CodexAppServerSession>, message: QueuedMessage) {
         let health = self.health_monitor.clone();
         let weak = self.self_ref.lock().unwrap().clone();
+        let process = self.inner.lock().unwrap().process.clone();
         health.set_active_turn(true);
         self.set_status(STATUS_RUNNING);
         // Kept alongside `message` (which `start_turn` consumes) so a
@@ -342,6 +346,13 @@ impl AppServerController {
                 // health inactive out from under its own running turn.
                 let turn_already_active =
                     matches!(error, CodexAppServerProtocolError::TurnAlreadyActive(_));
+                // The process ended before it answered: what sees its end (`on_process_exit`, or the stop that ended it) ends the
+                // turn too, and says why.
+                if let (CodexAppServerProtocolError::Transport(AppServerError::Closed | AppServerError::Io(_)), Some(process)) = (&error, process) {
+                    if tokio::time::timeout(EXIT_WAIT, process.wait_for_exit()).await.is_ok() {
+                        return;
+                    }
+                }
                 if !turn_already_active {
                     health.set_active_turn(false);
                 }
@@ -685,6 +696,10 @@ impl CodexTurnUsage {
         (stats.steps > 0).then_some(stats)
     }
 }
+
+#[cfg(test)]
+#[path = "app_server_killed_tests.rs"]
+mod killed_tests;
 
 #[cfg(test)]
 mod tests {
