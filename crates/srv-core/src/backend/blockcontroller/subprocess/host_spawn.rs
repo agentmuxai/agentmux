@@ -153,7 +153,7 @@ impl SubprocessController {
         // "finished" (subprocess agents otherwise never showed a true→false).
         self.health_monitor.set_active_turn(true);
         // Each turn runs its own process: the watchdog's runtime counts from here.
-        self.health_monitor.note_turn_spawned(session_id_hint.as_deref());
+        self.note_turn_spawned(session_id_hint.as_deref());
         self.publish_status();
 
         let mut cmd = crate::backend::pane_env::make_cli_cmd(&cli_command);

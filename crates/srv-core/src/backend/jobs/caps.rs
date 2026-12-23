@@ -206,11 +206,13 @@ pub fn reached(cost_usd: f64, cap_usd: f64) -> bool {
     cost_usd > 0.0 && cost_usd + EPSILON >= cap_usd
 }
 
-/// Whether a run on `provider` reports what it cost. Only Claude's `result`
-/// frame carries a cost today (`PassStats::from_result_frame`); any other
-/// provider's runs have `cost_known = false`, count $0 toward the dollar caps
-/// and are bounded by their timeout (§5.3). A provider not known yet is
-/// assumed to report one.
+/// Whether a run on `provider` reports what it cost. Only Claude Code's `result`
+/// frame carries a cost (`PassStats::from_result_frame`), from a long-lived process
+/// or from one per turn (a container agent's). Any other provider's runs have
+/// `cost_known = false`, count $0 toward the dollar caps and are bounded by their
+/// timeout (§5.3); so does a turn whose cost is not known, such as a per-turn one
+/// on a model route or the agent's own server. A provider not known yet is assumed
+/// to report one.
 pub fn reports_cost(provider: &str) -> bool {
     provider.trim().is_empty() || crate::backend::providers::resolve_provider_alias(provider) == "claude"
 }

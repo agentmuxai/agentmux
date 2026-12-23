@@ -181,6 +181,7 @@ export function formatTokens(n: number): string {
 function whyNoDollars(cost: AuditCost): string {
     if (cost.usd_missing === "after_resume") return ` · ${t("auditShared.usdMissing.afterResume")}`;
     if (cost.usd_missing === "older_row") return ` · ${t("auditShared.usdMissing.olderRow")}`;
+    if (cost.usd_missing === "no_price") return ` · ${t("auditShared.usdMissing.noPrice")}`;
     return "";
 }
 

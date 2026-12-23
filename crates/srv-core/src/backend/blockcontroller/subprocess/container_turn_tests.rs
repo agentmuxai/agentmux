@@ -1793,3 +1793,25 @@ async fn a_turn_is_not_measured_from_another_sessions_total_nor_from_one_before_
     assert_eq!(turn_cost(&ctrl, &fake, &name, resume(), "sid-two", Some(10.0)).await, 0.0);
     assert_eq!(turn_cost(&ctrl, &fake, &name, resume(), "sid-two", Some(10.25)).await, 0.25);
 }
+
+/// The CLI prices a model it does not know as one of its own, so on a model route its figure is no cost.
+#[tokio::test]
+async fn a_routed_models_reported_total_does_not_trip_a_cap() {
+    use crate::backend::obj::{Block, MetaMapType};
+    let fake = FakeDocker::start().await;
+    let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let oid = uuid::Uuid::new_v4().to_string();
+    let mut meta = MetaMapType::new();
+    let route = serde_json::json!({ "route": "openrouter", "model": "a-free-model" });
+    meta.insert(crate::backend::model_gateway::launch::BLOCK_META_KEY.to_string(), route);
+    let mut block = Block { oid: oid.clone(), parentoref: String::new(), version: 0, runtimeopts: None, stickers: None, meta, subblockids: None };
+    store.insert(&mut block).unwrap();
+    let ctrl = Arc::new(SubprocessController::new("tab-1".into(), oid, None, None, Some(store), None, None, Arc::from("test-boot")));
+    ctrl.set_self_ref();
+    let name = unique("c");
+    for total in [5.0, 12.0] {
+        let cost = turn_cost(&ctrl, &fake, &name, config("go"), "sid-one", Some(total)).await;
+        assert!(!crate::backend::jobs::caps::reached(cost, 1.0), "{cost}");
+    }
+    assert_eq!(ctrl.health_monitor.ledger().unwrap().steps, 1, "the turn itself is still counted");
+}

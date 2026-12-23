@@ -2,4 +2,4 @@
 type: patch
 ---
 
-A container agent's turns now count what each one cost, so job caps see it and the Audit shows it after a resume
+Cost caps on jobs and runs now also stop agents that run in containers: each of their turns counts what it cost, and the Audit shows it. On a model route or a server of your own, a per-turn agent's cost is not known and is not counted

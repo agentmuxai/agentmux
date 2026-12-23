@@ -44,20 +44,28 @@ pub struct PaneTotal {
     total: SessionTotal,
     session: Option<String>,
     carried: bool,
+    unpriced: bool,
 }
 
 impl PaneTotal {
     /// A long-lived process started just now; `history_first` as in [`SessionTotal::starting`].
     pub fn starting(history_first: bool) -> Self {
-        Self { total: SessionTotal::starting(history_first), session: None, carried: false }
+        Self { total: SessionTotal::starting(history_first), session: None, carried: false, unpriced: false }
     }
 
     /// A process for one turn started just now, resuming the session `resumed` (`None`: a new session, counted from zero).
-    pub fn turn_started(&mut self, resumed: Option<&str>) {
+    /// `unpriced`: the harness's dollars are not what its calls cost, so no pass of this process has a cost.
+    pub fn turn_started(&mut self, resumed: Option<&str>, unpriced: bool) {
         self.carried = resumed.is_some() && resumed == self.session.as_deref() && self.total.last > 0.0;
         if !self.carried {
             *self = Self::starting(resumed.is_some());
         }
+        self.unpriced = unpriced;
+    }
+
+    /// Whether the running process's dollars are not counted (see [`Self::turn_started`]).
+    pub fn unpriced(&self) -> bool {
+        self.unpriced
     }
 
     /// What the pass that ended with `total`, reported under the session `session`, cost; `None` when that is not known,
@@ -71,7 +79,7 @@ impl PaneTotal {
         let unmeasurable = std::mem::take(&mut self.carried) && (session != self.session.as_deref() || total < self.total.last);
         self.session = session.map(str::to_string);
         let rise = self.total.rise(total);
-        rise.filter(|_| !unmeasurable)
+        rise.filter(|_| !unmeasurable && !self.unpriced)
     }
 }
 
@@ -90,7 +98,7 @@ mod tests {
     fn a_kept_total_carries_over_to_the_same_session_and_no_other() {
         let mut t = PaneTotal::default();
         let mut turn = |resumed: Option<&str>, total: f64, session: &str| {
-            t.turn_started(resumed);
+            t.turn_started(resumed, false);
             t.rise(total, Some(session))
         };
         assert_eq!(turn(None, 0.25, "a"), Some(0.25), "a new session counts from zero");
@@ -109,10 +117,19 @@ mod tests {
     #[test]
     fn a_resume_nothing_is_kept_for_has_no_first_cost() {
         let mut t = PaneTotal::default();
-        t.turn_started(Some("a"));
+        t.turn_started(Some("a"), false);
         assert_eq!(t.rise(73.5, Some("a")), None, "after a restart of AgentMux");
-        t.turn_started(Some("a"));
+        t.turn_started(Some("a"), false);
         assert_eq!(t.rise(74.0, Some("a")), Some(0.5));
+    }
+
+    #[test]
+    fn an_unpriced_process_has_no_cost_and_the_total_is_still_followed() {
+        let mut t = PaneTotal::default();
+        t.turn_started(None, true);
+        assert_eq!(t.rise(5.0, Some("a")), None);
+        t.turn_started(Some("a"), false);
+        assert_eq!(t.rise(5.5, Some("a")), Some(0.5), "only what the priced turn added");
     }
 
     #[test]

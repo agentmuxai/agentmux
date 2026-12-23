@@ -111,6 +111,7 @@ describe("wording", () => {
         const turn = { input: 1500, cache_read: 0, output: 500, basis: "measured" };
         expect(costLabel({ ...turn, usd_missing: "after_resume" })).toBe("2.0k tokens · cost not known for the first turn after a resume");
         expect(costLabel({ ...turn, usd_missing: "older_row" })).toBe("2.0k tokens · cost not known for turns recorded by an older version");
+        expect(costLabel({ ...turn, usd_missing: "no_price" })).toBe("2.0k tokens · cost not known: no price for this model");
         expect(costLabel({ ...turn, usd_missing: "a reason of a later version" })).toBe("2.0k tokens");
         expect(costLabel(turn)).toBe("2.0k tokens");
     });

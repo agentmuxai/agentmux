@@ -1094,11 +1094,12 @@ impl TurnActivityTracker {
         crate::backend::audit_activity::turn_cost::process_started(&self.block_id, resumed);
     }
 
-    /// A process for one turn was spawned just now, resuming the session `resumed` (`None`: a new session).
-    pub fn note_turn_spawned(&self, resumed: Option<&str>) {
+    /// A process for one turn was spawned just now, resuming the session `resumed` (`None`: a new session). `unpriced`: its
+    /// harness's dollars are not what its calls cost, so they are not counted.
+    pub fn note_turn_spawned(&self, resumed: Option<&str>, unpriced: bool) {
         self.spawned_ms.store((self.clock)(), Ordering::Relaxed);
-        self.inner.lock().unwrap().session_total.turn_started(resumed);
-        crate::backend::audit_activity::turn_cost::turn_started(&self.block_id, resumed);
+        self.inner.lock().unwrap().session_total.turn_started(resumed, unpriced);
+        crate::backend::audit_activity::turn_cost::turn_started(&self.block_id, resumed, unpriced);
     }
 
     /// The agent wrote output just now: a stdout line or a protocol frame.

@@ -5502,6 +5502,7 @@
     "auditSections.storageTip": "Where history is kept, how much, and for how long",
     "auditShared.usdMissing.afterResume": "cost not known for the first turn after a resume",
     "auditShared.usdMissing.olderRow": "cost not known for turns recorded by an older version",
+    "auditShared.usdMissing.noPrice": "cost not known: no price for this model",
     "auditShared.kinds.action": "Actions",
     "auditShared.kind.action": "Action",
     "auditShared.kinds.registry": "Registrations",

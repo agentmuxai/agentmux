@@ -120,6 +120,8 @@ pub mod usd_missing {
     pub const AFTER_RESUME: &str = "after_resume";
     /// The row is from a version that kept the conversation's total and not the turn's own cost.
     pub const OLDER_ROW: &str = "older_row";
+    /// The harness prices a model it does not know as one of its own: a model route, or the agent's own server.
+    pub const NO_PRICE: &str = "no_price";
 }
 
 /// What an entry cost, in tokens. Estimated from the message's length unless `basis` says measured.

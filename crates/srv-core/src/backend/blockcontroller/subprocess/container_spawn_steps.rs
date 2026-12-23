@@ -291,7 +291,8 @@ impl Turn {
         // notification Router needs (same as host_spawn).
         health_monitor.set_active_turn(true);
         // Each turn runs its own exec: the watchdog's runtime counts from here.
-        health_monitor.note_turn_spawned(resumed.as_deref());
+        let unpriced = super::super::session::harness_price_unknown(&self.mstore, block_id);
+        health_monitor.note_turn_spawned(resumed.as_deref(), unpriced);
         // An urgent message still waiting behind the queue the last turn left is timed from this turn's start.
         super::super::yield_to_queue::watch_urgent(&inner_arc, block_id, &health_monitor);
         if let Some(ref b) = broker {
