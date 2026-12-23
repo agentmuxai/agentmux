@@ -57,6 +57,7 @@ vi.mock("@/store/tab-actions", () => ({
         setCreating(null);
     },
     creatingTabId: () => creating(),
+    switchIntentTabId: () => null,
     setActiveTab: async (id: string) => {
         log(`setActiveTab ${id}`);
         if (h.gate) await h.gate;
@@ -420,5 +421,35 @@ describe("keeping the active tab in view", () => {
         log("-- unmount");
         cleanup();
         await expect(out()).toMatchFileSnapshot(snap("reveal"));
+    });
+});
+
+// The keys act on the tab the strip highlights, which is ahead of the committed tab while a switch is in flight.
+describe("the keyboard while a switch is in flight", () => {
+    it("closes the highlighted tab, not the one just left", async () => {
+        const gate = deferred();
+        h.gate = gate.promise;
+        await mount(wsOf(["t1", "t2", "t3"]), "t1");
+        click("t2", "select");
+        h.closeRequest!();
+        await flush();
+        expect(h.log.filter((l) => l.startsWith("CloseTab"))).toEqual(["CloseTab ws1 t2"]);
+        gate.release();
+        await flush();
+    });
+
+    it("switches as a click does, so a second step starts from the first and a step back is not dropped", async () => {
+        const gate = deferred();
+        h.gate = gate.promise;
+        await mount(wsOf(["t1", "t2", "t3"]), "t1");
+        const { tabStrip } = await import("./tab-strip-bridge");
+        tabStrip()!.select("t2");
+        expect(tabStrip()!.intended()).toBe("t2");
+        tabStrip()!.select("t1");
+        expect(tabStrip()!.intended()).toBe("t1");
+        h.gate = null;
+        gate.release();
+        await flush();
+        expect(activeTab()).toBe("t1");
     });
 });

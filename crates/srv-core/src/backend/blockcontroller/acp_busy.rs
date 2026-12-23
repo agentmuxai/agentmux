@@ -212,6 +212,9 @@ impl AcpStdoutReader {
     }
 
     fn retry_busy_turn(&self, retry_after: Option<u64>) -> Busy {
+        if std::mem::take(&mut self.inner_clone.lock().unwrap().busy_retry_dropped) {
+            self.watch.lock().unwrap().busy_attempts = 0;
+        }
         let sends = self.watch.lock().unwrap().busy_attempts;
         // A pool that stayed busy through the first sends: the agent moves to its fallback model, and the ladder starts again there.
         let fell_back = if sends >= FALLBACK_AFTER { self.fall_back_model(sends) } else { None };
@@ -225,14 +228,18 @@ impl AcpStdoutReader {
             };
             (sends, wait)
         };
+        let ticket = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
         let prompt = {
-            let inner = self.inner_clone.lock().unwrap();
+            let mut inner = self.inner_clone.lock().unwrap();
             // Something queued is the person's newer message: it goes next, and this turn is not repeated over it.
             if inner.pending_prompt.is_some() || !self.outstanding_prompt_ids_clone.lock().unwrap().is_empty() {
                 return Busy::Superseded;
             }
             match inner.last_prompt.clone() {
-                Some(prompt) => prompt,
+                Some(prompt) => {
+                    inner.busy_retry = Some(ticket);
+                    prompt
+                }
                 None => return Busy::Superseded,
             }
         };
@@ -252,6 +259,14 @@ impl AcpStdoutReader {
         let global_output_zone = self.global_output_zone.clone();
         tokio::spawn(async move {
             tokio::time::sleep(wait).await;
+            {
+                let mut inner = inner.lock().unwrap();
+                // Dropped by the person, or a later wait took its place.
+                if inner.busy_retry != Some(ticket) {
+                    return;
+                }
+                inner.busy_retry = None;
+            }
             crate::backend::agent_api_retry::clear_srv_retry(broker.as_deref(), &block_id);
             let mut inner = inner.lock().unwrap();
             // Still the turn that was busy: no prompt in flight, nothing queued, and the last thing sent is the one waiting

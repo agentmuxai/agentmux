@@ -19,6 +19,7 @@ import { commandRegistry } from "@/app/store/command-registry";
 import type { AgentEditResult } from "@/app/store/keybinding-agent-edit";
 import { atoms, getApi, setControlShiftDelayAtom } from "@/app/store/global";
 import { getBlockComponentModel } from "@/app/store/block-component-registry";
+import { pinnedBlockInFocus } from "@/app/store/pin-focus";
 import { getLayoutModelForStaticTab } from "@/layout/index";
 import { isFailure, type SelectionResult } from "@/app/selection/selection-machine";
 import { agentMessageJumpFlags } from "@/app/agent-model/jump-to-message";
@@ -134,8 +135,13 @@ function isTerminalFocus(el: Element | null = document.activeElement): boolean {
     return el instanceof HTMLElement && (el.classList.contains("xterm-helper-textarea") || el.closest(".xterm") != null);
 }
 
+/** The pane the person is working in: the pinned pane's, else the showing tab's. */
+function workedBlockId(): string | undefined {
+    return pinnedBlockInFocus() ?? getLayoutModelForStaticTab()?.focusedNode?.()?.data?.blockId;
+}
+
 function focusedViewType(): string {
-    const blockId = getLayoutModelForStaticTab()?.focusedNode?.()?.data?.blockId;
+    const blockId = workedBlockId();
     return (blockId && getBlockComponentModel(blockId)?.viewModel?.viewType) || "";
 }
 
@@ -230,9 +236,7 @@ export function appHandleKeyDown(muxEvent: MuxKeyboardEvent): boolean {
     if (resolved && runKeyCommand(resolved.row.command, muxEvent)) {
         return true;
     }
-    const layoutModel = getLayoutModelForStaticTab();
-    const focusedNode = layoutModel.focusedNode?.();
-    const blockId = focusedNode?.data?.blockId;
+    const blockId = workedBlockId();
     if (blockId != null && shouldDispatchToBlock(muxEvent)) {
         const bcm = getBlockComponentModel(blockId);
         const viewModel = bcm?.viewModel;

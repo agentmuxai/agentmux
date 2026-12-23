@@ -69,6 +69,28 @@ pub(crate) fn take_discard(window_id: &str) -> bool {
     marks.remove(window_id).is_some_and(|at| at.elapsed() < DISCARD_FOR)
 }
 
+/// How long a taken closed window counts as opening. A second take in that time is refused: it would open
+/// another window on the same workspace. The mark goes early when the host could not open the window
+/// (`ReleaseClosedWindow`), and when the window closes again.
+const OPENING_FOR: Duration = Duration::from_secs(30);
+
+static OPENING: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+
+fn mark_opening(ws_id: &str) {
+    let mut marks = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+    marks.retain(|_, at| at.elapsed() < OPENING_FOR);
+    marks.insert(ws_id.to_string(), Instant::now());
+}
+
+fn is_opening(ws_id: &str) -> bool {
+    let marks = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+    marks.get(ws_id).is_some_and(|at| at.elapsed() < OPENING_FOR)
+}
+
+fn clear_opening(ws_id: &str) {
+    OPENING.lock().unwrap_or_else(|e| e.into_inner()).remove(ws_id);
+}
+
 /// Where window `w` is, its name and appearance: a record entry's `window`.
 pub(crate) fn placement_of(store: &Store, w: &Window) -> Value {
     let mut window = json!({
@@ -180,6 +202,7 @@ fn worth_keeping(store: &Store, ws_id: &str) -> bool {
 /// List `ws_id` as closed at `closed_at_ms`, its window at `window`, keeping
 /// the list newest first.
 fn remember(store: &Store, ws_id: &str, window: Value, closed_at_ms: i64) {
+    clear_opening(ws_id);
     let entry = json!({
         "workspaceid": ws_id,
         "closed_at_ms": closed_at_ms,
@@ -599,6 +622,10 @@ pub(crate) async fn handle_take_closed_window(state: &AppState, call: &WebCallTy
     if store.get::<Workspace>(&ws_id).ok().flatten().is_none() {
         return WebReturnType::error("that window's contents are gone");
     }
+    // Under the workspace's close lock, so of two takes at once only one gets past here.
+    if is_opening(&ws_id) {
+        return WebReturnType::error("that window is already opening");
+    }
     // Its agents kept running without it: back into their tabs before the window shows them.
     let back = crate::sagas::park_agents::reattach_window_agents(state, &ws_id, &parked_of(&entry)).await;
     if back > 0 {
@@ -617,7 +644,20 @@ pub(crate) async fn handle_take_closed_window(state: &AppState, call: &WebCallTy
             out[key] = v.clone();
         }
     }
+    mark_opening(&ws_id);
     WebReturnType::success(out)
+}
+
+/// `window.ReleaseClosedWindow(workspaceId)`: the host could not open a window that was taken, so it can be
+/// taken again at once.
+pub(crate) fn handle_release_closed_window(call: &WebCallType) -> WebReturnType {
+    match service::get_arg::<String>(&call.args, 0) {
+        Ok(ws_id) => {
+            clear_opening(&ws_id);
+            WebReturnType::success(Value::Null)
+        }
+        Err(e) => WebReturnType::error(e),
+    }
 }
 
 /// `window.DeleteClosedWindow(workspaceId)`: remove a closed window from the

@@ -345,6 +345,21 @@ fn resolve_prompt_and_check_idle_is_a_harmless_no_op_for_an_untracked_id() {
 /// reader to send once the session exists, never sent with an empty
 /// session id (#4447).
 #[tokio::test]
+async fn stop_during_a_busy_wait_drops_the_retry_and_keeps_the_harness() {
+    let c = controller();
+    let status = {
+        let mut inner = c.inner.lock().unwrap();
+        inner.last_prompt = Some("hello".into());
+        inner.busy_retry = Some(7);
+        inner.proc_status.clone()
+    };
+    c.submit_input(BlockInputUnion::signal("SIGINT")).unwrap();
+    let inner = c.inner.lock().unwrap();
+    assert!(inner.busy_retry.is_none() && inner.last_prompt.is_none(), "the timer finds nothing to send");
+    assert_eq!(inner.proc_status, status, "the harness is not stopped");
+}
+
+#[tokio::test]
 async fn a_message_before_the_session_exists_is_queued_not_sent() {
     let c = controller();
     let (tx, mut rx) = mpsc::channel::<String>(8);

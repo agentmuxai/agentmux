@@ -435,6 +435,15 @@ pub(crate) fn copy_definition(
         inherit_source_account_links(mstore, identity_store, &source, &fork);
     }
     copy_content_and_skills(mstore, &source, &fork, now)?;
+    mstore
+        .agent_copy_bundles_and_skills(identity_store, &source.id, &fork.id, now)
+        .map_err(|e| format!("forkagentdefinition bundles and skills: {e}"))?;
+    // A fork is the same agent again; a worker gets its leader's instructions and skills, not what it can reach.
+    if as_fork {
+        mstore
+            .agent_copy_connectors(identity_store, &source.id, &fork.id, now)
+            .map_err(|e| format!("forkagentdefinition connectors: {e}"))?;
+    }
     Ok(fork)
 }
 
