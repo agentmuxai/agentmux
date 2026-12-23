@@ -688,3 +688,18 @@ async fn a_home_that_does_not_have_the_conversation_does_not_make_the_copy_go() 
     apply_sync_answer(&state, &bob, &ids_of(ME, &bob), "COPY1", answer);
     assert!(state.mstore.chat_conversation_for("COPY1", &local_person()).is_ok());
 }
+
+#[tokio::test]
+async fn an_answer_to_a_message_that_never_came_here_is_kept_without_the_link() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let answer = |id: &str, to: &str, body: &str| WireOp::Msg { v: WIRE_VERSION, message: WireMessage { reply_to: Some(to.into()), ..message(id, "COPY1", "loc:cy", body) } };
+    apply(&state, &bob, &ids, answer("01-CY-1", "01-AN-AGENTS-WORDS", "yes, do that")).unwrap();
+    let stored = state.mstore.chat_message("01-CY-1", &local_person()).unwrap();
+    assert_eq!((stored.body.as_str(), stored.reply_to), ("yes, do that", None));
+    // One that is here stays linked.
+    apply(&state, &bob, &ids, answer("01-CY-2", "01-CY-1", "and this")).unwrap();
+    assert_eq!(state.mstore.chat_message("01-CY-2", &local_person()).unwrap().reply_to.as_deref(), Some("01-CY-1"));
+}

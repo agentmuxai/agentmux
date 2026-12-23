@@ -1032,9 +1032,12 @@ async fn serve_file(state: &AppState, peer: &Pairing, ids: &Ids, sha256: &str, o
 fn store_message(state: &AppState, handle: &crate::server::chat_handlers::ChatHandle, from: &Pairing, message: &WireMessage, author: &ChatPrincipal, ids: &Ids) -> Result<Option<ChatMessage>, ChatError> {
     let mentions = message.mentions.iter().filter_map(|p| ids.to_local(p, "")).map(|p| p.key()).collect();
     let files = received_files(&message.files)?;
+    // The message answered may never have come here (an agent's words are not sent to other machines, nor is what was said before a member
+    // joined): the answer is kept, without the link.
+    let reply_to = message.reply_to.clone().filter(|id| state.mstore.chat_message(id, author).is_ok_and(|m| m.conversation == message.conversation));
     let new = NewMessage {
         body: message.body.clone(),
-        reply_to: message.reply_to.clone(),
+        reply_to,
         client_id: None,
         mentions,
         attachments: files.iter().map(|f| ChatAttachmentRef { hash: f.sha256.clone(), name: f.name.clone() }).collect(),
