@@ -3,7 +3,8 @@
 
 import { Show, type JSX } from "solid-js";
 import type { WindowEntry } from "@/store/global";
-import { IconButton, Tag } from "@/app/element/ui";
+import { Tag } from "@/app/element/ui";
+import { RowTrash } from "./RowTrash";
 import { tip } from "@/app/element/tip";
 import { DISPLAY_NAME_MAX_LEN } from "@/util/window-title";
 import { lastWindowTitle } from "@/app/store/user-workspace";
@@ -106,18 +107,10 @@ export const OpenWindowRow = (props: OpenWindowRowProps): JSX.Element => (
         <Show when={!!props.entry.windowId}>
             {props.opacityControl()}
         </Show>
-        <IconButton
-            icon="trash-can"
-            density="compact"
-            class="instance-panel-row-action"
-            label={props.onlyOpenWindow() ? lastWindowTitle() : t("openWindowRow.remove")}
+        <RowTrash
+            label={props.onlyOpenWindow() ? lastWindowTitle() : t("instancePanelRows.removeNamed", { name: props.name() })}
             disabled={props.onlyOpenWindow()}
-            onClick={(e) => {
-                e.stopPropagation();
-                props.remove();
-            }}
-            onDblClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
+            onRemove={props.remove}
         />
     </div>
 );

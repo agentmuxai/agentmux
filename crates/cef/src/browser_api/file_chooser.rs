@@ -218,7 +218,9 @@ async fn choose(
     req: &SetFilesReq,
 ) -> Result<Value, String> {
     let frame_session = frame.and_then(|f| f.session.as_deref());
-    click_element(cdp, root, frame, obj).await?;
+    // Not held to an approval: `set_files` asks the person nothing, and a click that would commit something is refused
+    // before this.
+    click_element(cdp, root, frame, obj, false).await?;
     let event = loop {
         match tokio::time::timeout(CHOOSER_WAIT, opened.recv()).await {
             Ok(Some(e)) if chooser_event_is_ours(&e, frame_session) => break e,

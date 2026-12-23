@@ -32,6 +32,8 @@ use cef::*;
 struct Registry {
     /// Block → its identity, as the frontend last said when creating it.
     by_block: HashMap<String, String>,
+    /// Every block that has had an Incognito pane, kept after its jar goes: what a log may name is asked about late events too.
+    incognito_blocks: HashSet<String>,
     /// srv's last list of the identities blocks use (`retain_jars`), so a
     /// closed tab's jar doesn't count toward the cap until the next push.
     live: Option<HashSet<String>>,
@@ -118,6 +120,9 @@ pub fn profile_id(identity: &str) -> Option<&str> {
 /// path for the block (a fresh pane, one replayed after a close) finds it.
 pub fn set_for_block(block: &str, identity: Option<&str>) {
     let mut r = registry();
+    if identity.is_some_and(is_incognito) {
+        r.incognito_blocks.insert(block.to_string());
+    }
     match identity.filter(|i| is_incognito(i) || profile_id(i).is_some()) {
         Some(i) => {
             r.by_block.insert(block.to_string(), i.to_string());
@@ -126,6 +131,13 @@ pub fn set_for_block(block: &str, identity: Option<&str>) {
             r.by_block.remove(block);
         }
     }
+}
+
+/// What a log may hold of an address the pane of `block` is at, or asks for: scheme and host, and for an Incognito pane
+/// nothing of it. `block` is empty for an address no pane is known for.
+pub fn address_for_log(block: &str, url: &str) -> String {
+    let incognito = registry().incognito_blocks.contains(block);
+    agentmux_common::log_address::log_address(url, incognito)
 }
 
 /// Drop the jars no tab uses any more, by srv's last list, past their grace.
@@ -542,5 +554,15 @@ mod tests {
         retain_jars(&HashSet::new());
         assert_eq!(registry().by_block.get("idt-c").map(String::as_str), Some("incognito:0f0e2d1c-cccc"));
         set_for_block("idt-c", None);
+    }
+
+    #[test]
+    fn an_incognito_panes_address_is_never_named_even_after_its_identity_is_dropped() {
+        set_for_block("idt-log", Some("incognito:0f0e2d1c-dddd"));
+        set_for_block("idt-log", None);
+        assert_eq!(address_for_log("idt-log", "https://example.com/a?code=s3cret"), "incognito");
+        set_for_block("idt-log-p", Some("profile:p-work1"));
+        assert_eq!(address_for_log("idt-log-p", "https://example.com/a?code=s3cret"), "https://example.com");
+        assert_eq!(address_for_log("", "https://someone:s3cret@example.com/a"), "https://example.com");
     }
 }
