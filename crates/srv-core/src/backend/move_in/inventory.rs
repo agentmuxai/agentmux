@@ -196,6 +196,10 @@ pub fn source_stamp(request: &Request) -> String {
                 continue;
             }
             parts.push(file_stamp(&source).unwrap_or_else(|| format!("{}:0:0", source.to_string_lossy())));
+            // A session kept as a folder (Copilot) grows inside it: the folder's own size and time don't move.
+            if let Some(stamp) = file_stamp(&source.join("events.jsonl")) {
+                parts.push(stamp);
+            }
             let wal = PathBuf::from(format!("{}-wal", source.to_string_lossy()));
             if let Some(stamp) = file_stamp(&wal) {
                 parts.push(stamp);
@@ -628,6 +632,20 @@ mod tests {
         req.exclusions = vec![home.join(".claude").to_string_lossy().into_owned()];
         let inv = scan(&req);
         assert!(inv.sessions.is_empty(), "{:?}", inv.sessions);
+    }
+
+    #[test]
+    fn a_copilot_chat_that_grows_changes_the_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir.path().join(".copilot").join("session-state").join("s1");
+        std::fs::create_dir_all(&session).unwrap();
+        let events = session.join("events.jsonl");
+        std::fs::write(&events, "{\"type\":\"session.start\"}\n").unwrap();
+        let mut req = request(dir.path(), 1);
+        req.tools = vec![Tool::Copilot];
+        let before = source_stamp(&req);
+        std::fs::write(&events, "{\"type\":\"session.start\"}\n{\"type\":\"user.message\"}\n").unwrap();
+        assert_ne!(source_stamp(&req), before);
     }
 
     #[test]
