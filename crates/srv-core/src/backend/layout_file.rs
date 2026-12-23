@@ -1193,16 +1193,25 @@ impl PlanBuilder<'_> {
                 meta.insert("view".into(), Value::String(k.to_string()));
                 self.summary.push(pane_label(k));
             }
-            other => {
-                // Keep the type so the pane's header names it; the body shows
-                // the app's own "no view" placeholder.
-                let shown: String = other.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(40).collect();
-                self.notes.push(format!("Pane type “{shown}” isn't known to this version — it opens as an empty pane."));
-                meta.insert("view".into(), Value::String(shown.clone()));
-                self.summary.push(format!("{shown} (unknown)"));
-            }
+            other => self.other_view_meta(other, &mut meta),
         }
         Value::Object(meta)
+    }
+
+    /// A view with no arm in [`Self::view_meta`]: a widget's pane keeps it; any other opens as an empty pane, and the
+    /// preview says so.
+    fn other_view_meta(&mut self, view: &str, meta: &mut Map<String, Value>) {
+        // One installed here opens, and one that isn't says so in the pane.
+        if crate::backend::widget::packages::is_widget_view(view) {
+            meta.insert("view".into(), Value::String(view.to_string()));
+            self.summary.push(format!("Widget: {view}"));
+            return;
+        }
+        // Keep the type so the pane's header names it; the body shows the app's own "no view" placeholder.
+        let shown: String = view.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(40).collect();
+        self.notes.push(format!("Pane type “{shown}” isn't known to this version — it opens as an empty pane."));
+        meta.insert("view".into(), Value::String(shown.clone()));
+        self.summary.push(format!("{shown} (unknown)"));
     }
 }
 

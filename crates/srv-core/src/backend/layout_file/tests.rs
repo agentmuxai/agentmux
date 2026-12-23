@@ -541,6 +541,24 @@ fn unknown_types_open_as_empty_panes_with_a_sanitized_name() {
     assert!(plan.notes.iter().any(|n| n.contains("isn't known")));
 }
 
+#[test]
+fn a_widget_pane_keeps_its_view_on_import() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::open_in_memory().unwrap();
+    let import = |view: &str| plan_from_doc(&store, &one_pane(json!({ "type": view })), &opts(home.path(), false));
+    for view in ["ext:acme.board/main", "ext:my-widget"] {
+        let plan = import(view);
+        assert_eq!(block_meta(&plan, 0, 0)["view"], view);
+        assert!(plan.notes.is_empty(), "{view}: {:?}", plan.notes);
+    }
+    // Not a widget's view under the id rules: an unknown type, sanitized as before.
+    for view in ["ext:acme.board/../x", "ext:Acme.Board/main", "ext:"] {
+        let plan = import(view);
+        assert!(plan.notes.iter().any(|n| n.contains("isn't known")), "{view}");
+        assert!(!block_meta(&plan, 0, 0)["view"].as_str().unwrap().contains(':'), "{view}");
+    }
+}
+
 /// The Shortcuts pane (once the launcher) is a plain view under either name: a saved layout that
 /// holds one imports it without an "unknown pane type" note.
 #[test]
