@@ -74,6 +74,28 @@ fn the_digest_follows_the_files_the_command_names() {
     assert_ne!(files_digest(&spec).unwrap(), first, "so is one that is gone");
 }
 
+#[test]
+fn a_character_that_cannot_be_seen_is_not_written_into_a_command() {
+    let dir = tempfile::tempdir().unwrap();
+    // A direction mark, a zero-width space, a line break.
+    for hidden in ["\u{200F}", "\u{200B}", "\n"] {
+        let data = step(dir.path(), &[&format!("--to{hidden}=x")]);
+        assert!(parse(&node(data)).unwrap_err().contains("can't be seen"), "{hidden:?}");
+        let mut data = step(dir.path(), &[]);
+        data["cwd"] = json!(format!("{}{hidden}x", dir.path().display()));
+        assert!(parse(&node(data)).unwrap_err().contains("can't be seen"), "cwd {hidden:?}");
+    }
+}
+
+#[test]
+fn the_digest_follows_the_working_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let spec = parse(&node(step(dir.path(), &["--list"]))).unwrap();
+    let elsewhere = HostSpec { cwd: other.path().display().to_string(), ..spec.clone() };
+    assert_ne!(files_digest(&spec).unwrap(), files_digest(&elsewhere).unwrap());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_program_too_large_to_be_checked_is_refused() {

@@ -314,6 +314,7 @@ impl<'a> Scheduler<'a> {
     ) -> Self {
         let mut scope = scope;
         scope.run_id = run_id.to_string();
+        scope.called = !limits.chain.is_empty();
         let capacity = limits.capacity.clone().unwrap_or_else(AgentCapacity::isolated);
         let capacity_owner = limits.capacity_owner.clone().unwrap_or_else(|| run_id.to_string());
         let mut incoming: HashMap<&str, Vec<&FlowEdge>> = HashMap::new();

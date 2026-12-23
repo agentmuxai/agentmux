@@ -4,18 +4,24 @@
 //! A Run step on this computer (`where: host`), docs/specs/SPEC_DRONE_GENERAL_AUTOMATION_2026_11_11.md §3.6 and
 //! SPEC_DRONE_AGENT_FIRST_2026_12_05.md §4.
 //!
-//! **What runs is what was let run.** A host step runs only when all of these hold, looked at when the step runs:
-//! the saved drone still has this step, unchanged; the person's countdown let this graph run with this exact command and
-//! these exact files; and nothing outside this computer starts the drone.
+//! A host step runs only when all of these hold, looked at when the step runs: the run was not called by another drone;
+//! the saved drone still has this step, unchanged; nothing outside this computer starts the drone; no container agent
+//! can write a folder the command is run from or names; and the person's countdown let this graph run with this command,
+//! this working folder and these files.
+//!
+//! **What is checked and what is not.** The command line, the working folder's real path, the program and every argument
+//! that names a file are what was let run: a change to any of them asks again. What the program reads by itself (a
+//! project file, an imported module, a git hook, a file named inside an argument such as `--config=x` or `@file`) is
+//! not hashed.
 //!
 //!   * `command`  required: the program, by its full path, then its arguments. No `{{reference}}` anywhere: what the
 //!                person is shown is what runs.
 //!   * `cwd`      required, a folder by its full path.
 //!   * `ok_exit_codes`, `timeout_seconds`  as for a container step.
 //!
-//! `env`, `secrets`, `mounts`, `pin` and `image` are refused: a host step has none of them. The program and every
-//! argument that names a file are hashed when the step is let run and again when it runs. The child gets a small
-//! environment, not AgentMux's own.
+//! `env`, `secrets`, `mounts`, `pin` and `image` are refused: a host step has none of them. The files are hashed when
+//! the person is asked, when the countdown ends and when the step runs. The child gets a small environment, not
+//! AgentMux's own.
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -27,11 +33,14 @@ use tokio::io::{AsyncRead, AsyncReadExt as _};
 
 use agentmux_common::win32::NoWindow as _;
 
+use crate::backend::container::mounts::writable::agent_folders;
 use crate::backend::container::oneshot::{OneShotOutcome, OUTPUT_CAP};
+use crate::backend::fs_ops::container_folders::{overlap, written_by_a_container_agent};
 use crate::drone::access::DroneAccessStore;
+use crate::drone::data_flow::ExecutionScope;
 use crate::drone::storage::DroneStore;
-use crate::drone::types::{DroneDefinition, DroneGraph, FlowNode};
-use crate::drone::versions::graph_hash;
+use crate::drone::types::{DroneDefinition, DroneGraph, DroneTrigger, FlowNode};
+use crate::drone::versions::{graph_hash, DroneVersionStore};
 use crate::server::AppState;
 
 /// What a container agent is told.
@@ -39,6 +48,8 @@ pub(crate) const NOT_FOR_A_CONTAINER_AGENT: &str =
     "a container agent can't make or start a step that runs on the host; use container mode, or ask a native agent or the person";
 /// What anyone is told about a drone that something outside this computer starts.
 pub(crate) const NOT_FROM_OUTSIDE: &str = "a drone with a step on this computer can't also be started by an outside event or another computer";
+/// What a step in a drone that another drone called is told.
+pub(crate) const NOT_WHEN_CALLED: &str = "a step on this computer does not run in a drone that another drone called; fire that drone itself";
 /// What a step that has not been let run is told.
 const NOT_LET_RUN: &str = "this command has not been let run as it is now (the command, the graph, the program or a file it names \
      changed, or it was never asked): fire the drone with the Drone tool so the person can let it run";
@@ -78,8 +89,9 @@ fn written(value: &str, what: &str) -> Result<(), String> {
     if value.contains("{{") {
         return Err(format!("run block: {what} must be written in the graph in full for a step on this computer, not a {{{{reference}}}}"));
     }
-    if value.contains('\0') {
-        return Err(format!("run block: {what} has a NUL character"));
+    // The command and folder read as they are written.
+    if !agentmux_common::plain_label::is_plain(value) {
+        return Err(format!("run block: {what} has a character that can't be seen or changes how the line reads (a control, direction or zero-width character)"));
     }
     Ok(())
 }
@@ -148,13 +160,71 @@ fn hash_file(path: &Path) -> Result<String, String> {
     Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// One digest of the program and of every argument that names a file, as they are on the disk now.
+/// The folders the command is run from and reads by name: the working folder, each named folder, and the folder of the
+/// program and of each named file, as it is named and as it resolves.
+fn folders_used(spec: &HostSpec) -> Vec<PathBuf> {
+    let cwd = PathBuf::from(&spec.cwd);
+    let mut used = vec![cwd.clone()];
+    for item in &spec.command {
+        let path = cwd.join(item);
+        if path.is_dir() {
+            used.push(path);
+        } else if path.is_file() {
+            used.extend(path.parent().map(Path::to_path_buf));
+            used.extend(std::fs::canonicalize(&path).ok().and_then(|real| real.parent().map(Path::to_path_buf)));
+        }
+    }
+    used
+}
+
+/// The folders written from inside a container, each with who writes it: a container agent's workspace and writable
+/// volumes, and what a container Run step of a saved drone (or of a version one calls) mounts with `write: true`.
+fn written_in_containers(state: &AppState) -> Result<Vec<(PathBuf, String)>, String> {
+    let mut writable = Vec::new();
+    let agents = state.mstore.agent_def_list().map_err(|e| format!("the agents can't be read: {e}"))?;
+    for def in agents.iter().filter(|d| d.runtime().is_container()) {
+        let workspace = crate::backend::folder_overlap::open_folder(def);
+        let folders = agent_folders(&workspace.to_string_lossy(), &def.container_volumes);
+        writable.extend(folders.into_iter().filter(|f| f.writable).map(|f| (f.host, format!("the container agent {}", def.name))));
+    }
+    for drone in state.id_store.drone_list().map_err(|e| format!("the drones can't be read: {e}"))? {
+        let called = drone.graph.nodes.iter().filter_map(|n| {
+            let id = n.data.get("drone").and_then(Value::as_str)?;
+            state.id_store.version_get(id.trim(), n.data.get("version")?.as_i64()?).ok().flatten()
+        });
+        let graphs: Vec<DroneGraph> = std::iter::once(drone.graph.clone()).chain(called.map(|v| v.graph)).collect();
+        for node in graphs.iter().flat_map(|g| &g.nodes).filter(|n| n.data.get("kind").and_then(Value::as_str) == Some("run") && !is_host(n)) {
+            // A step that is not set rightly runs nothing.
+            let mounts = super::run_mounts::parse(node.data.get("mounts")).unwrap_or_default();
+            writable.extend(mounts.into_iter().filter(|m| m.write).map(|m| (PathBuf::from(m.path), format!("a container step of the drone {:?}", drone.name))));
+        }
+    }
+    Ok(writable)
+}
+
+/// Refused when a folder the command uses is, holds or is inside one that is written from inside a container. Real paths
+/// are compared.
+pub(crate) fn refuse_container_writable(state: &AppState, spec: &HostSpec) -> Result<(), String> {
+    let writable = written_in_containers(state)?;
+    for folder in folders_used(spec) {
+        let who = writable.iter().find(|(w, _)| overlap(&folder, w)).map(|(_, who)| who.as_str());
+        if let Some(who) = who.or_else(|| written_by_a_container_agent(&folder).then_some("a container agent")) {
+            return Err(format!("{} can be written by {who}, so a step on this computer can't use it", folder.display()));
+        }
+    }
+    Ok(())
+}
+
+/// One digest of the working folder's real path, the program and every argument that names a file, as they are on the
+/// disk now.
 pub(crate) fn files_digest(spec: &HostSpec) -> Result<String, String> {
     let cwd = PathBuf::from(&spec.cwd);
     if !cwd.is_dir() {
         return Err(format!("run block: `cwd` {} is not a folder", spec.cwd));
     }
     let mut all = Sha256::new();
+    let real_cwd = std::fs::canonicalize(&cwd).map_err(|e| format!("run block: `cwd` {}: {e}", spec.cwd))?;
+    all.update(format!("cwd\0{}\n", real_cwd.display()).as_bytes());
     for (i, item) in spec.command.iter().enumerate() {
         // `join` keeps an absolute argument as it is.
         let path = cwd.join(item);
@@ -178,7 +248,12 @@ pub(crate) fn allowance_key(graph_hash: &str, node_id: &str, files: &str) -> Str
 /// Whether something outside this computer starts the drone. A schedule and a person's own start are inside; any
 /// other trigger that is on counts as outside.
 pub(crate) fn started_from_outside(drone: &DroneDefinition) -> bool {
-    drone.triggers().iter().any(|t| t.enabled && !matches!(t.kind.as_str(), "cron" | "every" | "once" | "manual"))
+    starts_outside(drone.triggers())
+}
+
+/// [`started_from_outside`] for a list of triggers.
+pub(crate) fn starts_outside(triggers: &[DroneTrigger]) -> bool {
+    triggers.iter().any(|t| t.enabled && !matches!(t.kind.as_str(), "cron" | "every" | "once" | "manual"))
 }
 
 /// Whether the step may run now, and what it is.
@@ -191,6 +266,7 @@ pub(crate) fn gate(state: &AppState, drone_id: &str, node: &FlowNode) -> Result<
         return Err(format!("run block: {NOT_FROM_OUTSIDE}"));
     }
     let spec = parse(node)?;
+    refuse_container_writable(state, &spec).map_err(|e| format!("run block: {e}"))?;
     let key = allowance_key(&graph_hash(&drone.graph), &node.id, &files_digest(&spec)?);
     if !state.id_store.host_allow_has(&drone.id, &key).map_err(|e| format!("run block: {e}"))? {
         return Err(format!("run block: {NOT_LET_RUN}"));
@@ -264,9 +340,13 @@ pub(crate) async fn spawn(spec: &HostSpec) -> Result<OneShotOutcome, String> {
 }
 
 /// The block: the gate, then the command.
-pub(crate) async fn run(node: &FlowNode, drone_id: &str) -> Result<Value, String> {
+pub(crate) async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, String> {
+    // A step on this computer runs only in a drone's own run.
+    if scope.called {
+        return Err(format!("run block: {NOT_WHEN_CALLED}"));
+    }
     let state = crate::drone::host::state()?;
-    let spec = gate(state, drone_id, node)?;
+    let spec = gate(state, &scope.drone_id, node)?;
     let outcome = spawn(&spec).await?;
     super::run::outcome_of(&outcome, &spec.ok_exit_codes)
 }

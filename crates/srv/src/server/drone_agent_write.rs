@@ -44,8 +44,16 @@ fn refused(report: &Report) -> String {
 
 /// A step on this computer is for a native agent, on a drone nothing outside this computer starts (`drone_host_run`).
 fn refuse_host_run(state: &AppState, graph: &DroneGraph, agent: &str, triggers: &[DroneTrigger]) -> Result<(), String> {
-    let outside = triggers.iter().any(|t| t.enabled && !matches!(t.kind.as_str(), "cron" | "every" | "once" | "manual"));
+    let outside = crate::drone::executor::blocks::run_host::starts_outside(triggers);
     match crate::server::drone_host_run::refusal_for_save(state, agent, graph, outside) {
+        Some(why) => Err(format!("INVALID_ARG: the graph was not saved: {why}")),
+        None => Ok(()),
+    }
+}
+
+/// A step on this computer does not run in a called drone, so a graph that calls one is not saved.
+fn refuse_host_call(state: &AppState, graph: &DroneGraph) -> Result<(), String> {
+    match crate::server::drone_host_run::refusal_for_calls(state, graph) {
         Some(why) => Err(format!("INVALID_ARG: the graph was not saved: {why}")),
         None => Ok(()),
     }
@@ -250,6 +258,7 @@ fn create_with(state: &AppState, who: (&str, &str), body: &Value, templates: Opt
         return Err(format!("INVALID_ARG: a drone named {:?} exists already (id {other}); a name picks one drone, so choose another", drone.name));
     }
     refuse_host_run(state, &drone.graph, who.1, drone.triggers())?;
+    refuse_host_call(state, &drone.graph)?;
     refuse_foreign_folders(state, &drone.graph, who.1)?;
     refuse_unusable_vault(state, &drone.graph, who.1)?;
     let fields = match trigger_fields_of(body)? {
@@ -430,6 +439,7 @@ pub(super) async fn update(state: &AppState, who: (&str, &str), body: &Value) ->
     let report = match new_graph {
         Some(mut graph) => {
             refuse_host_run(state, &graph, who.1, next.triggers())?;
+            refuse_host_call(state, &graph)?;
             refuse_foreign_folders(state, &graph, who.1)?;
             refuse_unusable_vault(state, &graph, who.1)?;
             let fields = match trigger_fields_of(body)? {
@@ -520,6 +530,9 @@ pub(super) fn apply_change(state: &AppState, slug: &str, drone: &DroneDefinition
     match change {
         Change::Update(next) => {
             refuse_host_run(state, &next.graph, slug, next.triggers())?;
+            if graph_hash(&next.graph) != graph_hash(&drone.graph) {
+                refuse_host_call(state, &next.graph)?;
+            }
             refuse_foreign_folders(state, &next.graph, slug)?;
             refuse_unusable_vault(state, &next.graph, slug)?;
             let report = check_graph(state, &next.graph, &payload_fields(state, &drone.id), Some(&drone.id));

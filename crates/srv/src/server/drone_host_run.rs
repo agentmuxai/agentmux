@@ -53,6 +53,12 @@ fn calls_a_host_step(state: &AppState, graph: &DroneGraph, depth: usize, seen: &
     false
 }
 
+/// Why a graph that calls a drone with a step on this computer is not saved, or `None`: the step would not run.
+pub(crate) fn refusal_for_calls(state: &AppState, graph: &DroneGraph) -> Option<String> {
+    calls_a_host_step(state, graph, CALL_DEPTH, &mut HashSet::new())
+        .then(|| format!("it calls a drone with a step on this computer: {}", run_host::NOT_WHEN_CALLED))
+}
+
 /// Why `agent` may not start `drone` at all, or `None`.
 pub(crate) fn refusal_for_start(state: &AppState, (uid, agent): (&str, &str), drone: &DroneDefinition) -> Option<String> {
     if calls_a_host_step(state, &drone.graph, CALL_DEPTH, &mut HashSet::new()) {
@@ -64,7 +70,11 @@ pub(crate) fn refusal_for_start(state: &AppState, (uid, agent): (&str, &str), dr
     if uid.starts_with(crate::backend::sensitive_requests::REMOTE_OWNER_PREFIX) || run_host::started_from_outside(drone) {
         return Some(NOT_FROM_OUTSIDE.to_string());
     }
-    is_container_agent(state, agent).then(|| NOT_FOR_A_CONTAINER_AGENT.to_string())
+    if is_container_agent(state, agent) {
+        return Some(NOT_FOR_A_CONTAINER_AGENT.to_string());
+    }
+    // A step that is not set rightly is the check's to say.
+    run_host::host_steps(&drone.graph).filter_map(|n| run_host::parse(n).ok()).find_map(|spec| run_host::refuse_container_writable(state, &spec).err())
 }
 
 /// Why `agent` may not save this graph, or `None`. `outside`: something outside this computer starts the drone.
@@ -123,6 +133,13 @@ pub(crate) fn notice(drone: &DroneDefinition) -> Result<Option<String>, String> 
         return Err(format!(
             "INVALID_ARG: the command(s) on this computer are too long to be shown to the person whole (at most {VALUE_MAX} characters); put the work in a script and name it"
         ));
+    }
+    // The card shows the command exactly as it runs.
+    if crate::backend::reactive::sanitize::quote_in_system_note(&text) != text {
+        return Err(
+            "INVALID_ARG: the command(s) on this computer can't be shown to the person exactly as written (two spaces in a row, or text that reads as an AgentMux marker); put the work in a script and name it"
+                .to_string(),
+        );
     }
     Ok(Some(text))
 }

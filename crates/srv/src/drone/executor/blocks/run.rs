@@ -209,7 +209,7 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<(OneSho
 
 pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, String> {
     if super::run_host::is_host(node) {
-        return super::run_host::run(node, &scope.drone_id).await;
+        return super::run_host::run(node, scope).await;
     }
     let (mut one, ok_codes) = compose(node, scope)?;
     let state = crate::drone::host::state()?;

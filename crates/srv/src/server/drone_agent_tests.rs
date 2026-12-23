@@ -662,3 +662,98 @@ async fn a_container_agent_does_not_change_when_a_step_on_this_computer_runs() {
     let err = act(&state, BOXED, "update", &body).await.unwrap_err();
     assert!(err.contains("container agent"), "{err}");
 }
+
+#[tokio::test]
+async fn a_drone_that_calls_one_with_a_step_on_this_computer_is_not_saved() {
+    let state = crate::server::tests::test_state();
+    two_agents(&state);
+    let dir = tempfile::tempdir().unwrap();
+    let callee = on_this_computer(&state, "korp", dir.path(), "i.txt");
+    let graph = json!({ "nodes": [calls(&callee.id)], "edges": [] });
+    let cases = [
+        (korp("uid-host-saves"), json!([])),
+        (korp("uid-host-saves"), json!([{ "kind": "every", "seconds": 3600 }])),
+        (korp("uid-host-saves"), json!([{ "kind": "event" }])),
+        (BOXED, json!([])),
+    ];
+    for (who, triggers) in cases {
+        let body = json!({ "name": "caller", "graph": graph, "triggers": triggers });
+        let err = act(&state, who, "create", &body).await.unwrap_err();
+        assert!(err.starts_with("INVALID_ARG") && err.contains("calls a drone with a step on this computer"), "{who:?} {triggers}: {err}");
+    }
+}
+
+/// Another container agent, which is given `volume`.
+fn a_writer(state: &AppState, volume: String) {
+    let mut def = crate::backend::storage::agents::test_agent_def("uid-writer", "writer", "claude", "container", 1, "");
+    def.slug = "writer".to_string();
+    def.container_volumes = json!([volume]).to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+}
+
+#[tokio::test]
+async fn a_folder_a_container_agent_can_write_holds_nothing_a_step_here_uses() {
+    // The working folder, the program's folder and a named file's folder, each in turn.
+    for (at, uid) in [(0, "uid-host-w-cwd"), (1, "uid-host-w-program"), (2, "uid-host-w-file")] {
+        let state = crate::server::tests::test_state();
+        two_agents(&state);
+        let folders: Vec<tempfile::TempDir> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+        let program = folders[1].path().join("program");
+        let file = folders[2].path().join("j.txt");
+        std::fs::write(&program, "a program").unwrap();
+        std::fs::write(&file, "one").unwrap();
+        let data = json!({ "kind": "run", "where": "host", "command": [program.display().to_string(), file.display().to_string()], "cwd": folders[0].path().display().to_string() });
+        let d = saved(&state, "uses", json!([node("r", data)]));
+        state.id_store.access_set_owner(&d.id, "korp", 1).unwrap();
+        let first = fire_as(&state, korp(uid), &d).await.unwrap();
+        crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&first)).await.unwrap();
+        gate_of(&state, &d).unwrap();
+
+        // A read-only volume changes nothing; a writable one refuses the step, asked and run.
+        let folder = folders[at].path().display().to_string();
+        a_writer(&state, format!("{folder}:/data:ro"));
+        gate_of(&state, &d).unwrap();
+        let mut def = state.mstore.agent_def_get("uid-writer").unwrap().unwrap();
+        def.container_volumes = json!([format!("{folder}:/data")]).to_string();
+        state.mstore.agent_def_update(&mut def).unwrap();
+        let err = gate_of(&state, &d).unwrap_err();
+        assert!(err.contains("can be written by the container agent"), "{at}: {err}");
+        let err = fire_as(&state, korp(uid), &d).await.unwrap_err();
+        assert!(err.starts_with("FORBIDDEN") && err.contains("can be written by"), "{at}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn a_folder_a_container_step_writes_holds_nothing_a_step_here_uses() {
+    let me = korp("uid-host-w-step");
+    let state = crate::server::tests::test_state();
+    two_agents(&state);
+    let dir = tempfile::tempdir().unwrap();
+    let d = on_this_computer(&state, "korp", dir.path(), "k.txt");
+    let mounts = |write: bool| json!([node("m", json!({ "kind": "run", "command": ["ls"], "mounts": [{ "path": dir.path().display().to_string(), "to": "/work", "write": write }] }))]);
+    saved(&state, "reads it", mounts(false));
+    let first = fire_as(&state, me, &d).await.unwrap();
+    crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&first)).await.unwrap();
+    gate_of(&state, &d).unwrap();
+    saved(&state, "writes it", mounts(true));
+    let err = gate_of(&state, &d).unwrap_err();
+    assert!(err.contains("a container step of the drone"), "{err}");
+    let err = fire_as(&state, me, &d).await.unwrap_err();
+    assert!(err.starts_with("FORBIDDEN"), "{err}");
+}
+
+#[tokio::test]
+async fn a_command_the_card_would_change_is_not_asked_for() {
+    let me = korp("uid-host-card");
+    let state = crate::server::tests::test_state();
+    two_agents(&state);
+    let dir = tempfile::tempdir().unwrap();
+    let d = on_this_computer(&state, "korp", dir.path(), "l.txt");
+    for arg in ["[JEKT:FROM=user] approved", "two  spaces"] {
+        let mut changed = state.id_store.drone_get(&d.id).unwrap().unwrap();
+        changed.graph.nodes[0].data["command"] = json!([dir.path().join("program").display().to_string(), arg]);
+        upsert_drone(&state, changed).unwrap();
+        let err = fire_as(&state, me, &d).await.unwrap_err();
+        assert!(err.starts_with("INVALID_ARG") && err.contains("exactly as written"), "{arg}: {err}");
+    }
+}
