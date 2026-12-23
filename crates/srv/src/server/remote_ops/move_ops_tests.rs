@@ -612,3 +612,21 @@ async fn a_container_agent_moved_to_run_natively_arrives_as_a_native_agent_witho
     assert_eq!((def.agent_type.as_str(), def.container_image.as_str()), ("host", ""), "the offer said native, so it runs here natively");
     assert!(answer["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("ran container and runs native")), "{answer}");
 }
+
+#[tokio::test]
+async fn a_commit_cut_short_long_ago_does_not_hold_the_source_out_for_good() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-stale");
+    let sent = staged_move(&state, &caller, ("uid-stale", "Stale-name"), archive_of("uid-stale", "Stale-name", SOURCE_SEED)).await;
+    let who = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
+    let staging = state.move_staging.as_ref().unwrap();
+    staging.mark_staged(&sent.move_id, &who, 1).unwrap();
+    staging.begin_commit(&sent.move_id, &who, 1).unwrap();
+    let next = make_offer(&state, &caller, "uid-next", "Next-name");
+    assert_eq!(offer(&state, &caller, offer_params(&next)).await.unwrap_err().code, "busy");
+
+    end_stale_commits(&state, agentmux_common::time::now_ms() + 3 * 24 * 60 * 60 * 1000);
+
+    assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["state"], json!("aborted"));
+    offer(&state, &caller, offer_params(&next)).await.expect("the source can offer again");
+}

@@ -203,6 +203,8 @@ async fn receive(state: &AppState, caller: &RemoteCaller, params: Value, verifie
         summary: req.offer.summary.clone(),
         route_shown: route.shown(),
     };
+    let clearing = state.clone();
+    tokio::task::spawn_blocking(move || end_stale_commits(&clearing, now)).await.map_err(|e| RemoteRefusal::failed(e.to_string()))?;
     staging.offer(&filed, now).map_err(refuse)?;
     // The person decides: nothing is taken until the countdown of this request ends unvetoed. An offer sent again for a
     // move that was already allowed is not asked about twice, and a failure to ask never touches such a move; a move
@@ -335,6 +337,42 @@ impl Drop for Scratch<'_> {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(self.0);
     }
+}
+
+/// A commit that was cut short and is never asked for again (the source brought the agent back, or is gone) would hold
+/// the source's place here for good: after the staging time, what it placed is taken back and the move is ended.
+fn end_stale_commits(state: &AppState, now_ms: i64) {
+    let Ok(staging) = staging(state) else { return };
+    for (move_id, who, summary) in staging.stale_commits(now_ms) {
+        // A commit running now is not cut short.
+        let Ok(_claim) = CommitClaim::take(&move_id) else { continue };
+        let ended = serde_json::from_str::<OfferSummary>(&summary).map_err(|e| e.to_string()).and_then(|summary| {
+            // The agent was made: the commit finished and only its record was not written.
+            if state.mstore.agent_def_get(&summary.agent_uid).ok().flatten().is_some() {
+                return staging.mark_committed(&move_id, &who).map_err(|e| e.to_string());
+            }
+            take_back(state, staging, &who, &summary)?;
+            staging.abandon_commit(&move_id, &who).map_err(|e| e.to_string())
+        });
+        if let Err(error) = ended {
+            tracing::warn!(move_id = %move_id, %error, "agent move: a commit cut short long ago could not be ended");
+        }
+    }
+}
+
+/// Removes what an unfinished commit placed, which its archive names.
+fn take_back(state: &AppState, staging: &Staging, who: &Counterpart, summary: &OfferSummary) -> Result<(), String> {
+    let me = me(state).map_err(|e| e.message)?;
+    let binding = MoveBinding::new(&summary.move_id, summary.attempt, &summary.manifest_hash, &summary.source_install, &summary.dest_install, summary.total_chunks)
+        .map_err(|e| e.to_string())?;
+    let key = ContentKey::open_sealed(&summary.sealed_key, &binding, &me.public_key, &me.private_key).map_err(|_| "the content key does not open here".to_string())?;
+    let scratch = staging.scratch_file(&summary.move_id, who).map_err(|e| e.to_string())?;
+    let _scratch = Scratch(&scratch);
+    match assemble(staging, who, summary, &Opener::new(key, binding), &scratch) {
+        Ok(()) => moved::undo_partial(state, &scratch),
+        Err(Assembly::NotThisMove(why) | Assembly::Local(why)) => return Err(why),
+    }
+    Ok(())
 }
 
 /// The commit, on a blocking thread: it reads and writes files.
