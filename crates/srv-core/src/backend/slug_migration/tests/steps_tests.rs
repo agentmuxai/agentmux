@@ -154,6 +154,40 @@ fn s6_and_s7_rewrite_names_and_keep_everything_else() {
     assert_eq!(mcp["mcpServers"]["mine"]["command"], "my-server");
 }
 
+/// S6 keeps the agent in its conversations and on the boards that list it: memberships, what it wrote and the lists
+/// move to the new name, and the undo puts them back.
+#[test]
+fn s6_moves_chat_memberships_messages_and_board_lists() {
+    let fx = Fx::standard();
+    let objects = fx.home.root.join("channels/stable/versions/0.59.1/data/db/objects.db");
+    let boards = fx.home.shared.join("identity-store.db");
+    fx.exec(
+        &objects,
+        "INSERT INTO chat_conversation (id, kind, created) VALUES ('c1', 'dm', 1);
+         INSERT INTO chat_member (conversation, kind, id, joined, read_seq) VALUES ('c1', 'agent', 'loap-loap-2', 2, 7);
+         INSERT INTO chat_member (conversation, kind, id, joined) VALUES ('c1', 'agent', 'naki', 3);
+         INSERT INTO chat_message (id, conversation, author_kind, author_id, created) VALUES ('m1', 'c1', 'agent', 'loap-loap-2', 4);",
+    );
+    fx.exec(&boards, r#"INSERT INTO db_boards (id, slug, name, agents) VALUES ('b1', 'side', 'Side', '["loap-loap-2","naki"]');"#);
+    let installs = fx.home.installs().unwrap();
+    let ctx = Ctx { home: &fx.home, installs: &installs, run_dir: Default::default(), backups: &[], retired_at: 1 };
+    let a = loap2();
+    let members = "SELECT group_concat(id || ':' || read_seq, ',') FROM (SELECT id, read_seq FROM chat_member WHERE conversation = 'c1' ORDER BY id)";
+    let author = "SELECT author_id FROM chat_message WHERE id = 'm1'";
+    let listed = "SELECT agents FROM db_boards WHERE id = 'b1'";
+
+    let before = steps::before(&ctx, &a, Step::S6).unwrap();
+    steps::apply(&ctx, &a, Step::S6, &before).unwrap();
+    assert_eq!(query::<String>(&objects, members).as_deref(), Some("loap-2:7,naki:0"));
+    assert_eq!(query::<String>(&objects, author).as_deref(), Some("loap-2"));
+    assert_eq!(query::<String>(&boards, listed).as_deref(), Some(r#"["loap-2","naki"]"#));
+
+    steps::undo(&ctx, &a, Step::S6, &before).unwrap();
+    assert_eq!(query::<String>(&objects, members).as_deref(), Some("loap-loap-2:7,naki:0"));
+    assert_eq!(query::<String>(&objects, author).as_deref(), Some("loap-loap-2"));
+    assert_eq!(query::<String>(&boards, listed).as_deref(), Some(r#"["loap-loap-2","naki"]"#));
+}
+
 /// A pane whose `cmd:env` is stored sealed is renamed like any other: S7 opens it to match and seals it again, and
 /// its undo gives the old identity back, sealed.
 #[test]

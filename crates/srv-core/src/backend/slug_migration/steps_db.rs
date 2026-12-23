@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use super::home::{fold, has_column, in_tx, open_ro, open_rw, table_exists};
 use super::steps::{parse, to_value, Agent, Ctx};
+use super::steps_chat::ChatBefore;
 
 const KEY_TABLES: [&str; 3] = ["db_agent_jekt_keys", "db_agent_lan_keys", "db_agent_wan_keys"];
 
@@ -398,6 +399,9 @@ struct S6Before {
     /// Absent in a journal written before blocks were carried.
     #[serde(default)]
     blocks: Vec<S6Block>,
+    /// Chat and the boards; absent in a journal written before they were carried.
+    #[serde(default)]
+    chat: ChatBefore,
 }
 
 fn blocks_before(conn: &Connection, db: &Path, a: &Agent) -> Result<Vec<S6Block>, String> {
@@ -515,6 +519,7 @@ pub(super) fn s6_before(ctx: &Ctx, a: &Agent) -> Result<Value, String> {
             }
         }
         b.blocks.extend(blocks_before(&conn, &db, a)?);
+        b.chat.read(&conn, &db, a)?;
     }
     to_value(&b)
 }
@@ -542,6 +547,7 @@ pub(super) fn s6_apply(_ctx: &Ctx, a: &Agent, before: &Value) -> Result<Vec<Stri
     let mut changes = Vec::new();
     let mut dbs: Vec<String> = b.updates.iter().map(|u| u.db.clone()).chain(b.grants.iter().map(|g| g.db.clone())).collect();
     dbs.extend(b.blocks.iter().map(|k| k.db.clone()));
+    dbs.extend(b.chat.dbs());
     dbs.sort();
     dbs.dedup();
     let updates = by_db(&b.updates, |u| &u.db);
@@ -578,6 +584,7 @@ pub(super) fn s6_apply(_ctx: &Ctx, a: &Agent, before: &Value) -> Result<Vec<Stri
                 n += delete_block(c, k, &k.id)?;
                 insert_block(c, k, &fold(&a.new))?;
             }
+            n += b.chat.apply(c, &db, a)?;
             Ok(n)
         })?;
         if n > 0 {
@@ -592,6 +599,7 @@ pub(super) fn s6_undo(a: &Agent, before: &Value) -> Result<Vec<String>, String> 
     let mut changes = Vec::new();
     let mut dbs: Vec<String> = b.updates.iter().map(|u| u.db.clone()).chain(b.grants.iter().map(|g| g.db.clone())).collect();
     dbs.extend(b.blocks.iter().map(|k| k.db.clone()));
+    dbs.extend(b.chat.dbs());
     dbs.sort();
     dbs.dedup();
     let updates = by_db(&b.updates, |u| &u.db);
@@ -629,6 +637,7 @@ pub(super) fn s6_undo(a: &Agent, before: &Value) -> Result<Vec<String>, String> 
                     delete_block(c, k, &fold(&a.new))?;
                 }
             }
+            b.chat.undo(c, &db, a)?;
             Ok(())
         })?;
         changes.push(format!("{db}: name-only rows back to {}", fold(&a.old)));
