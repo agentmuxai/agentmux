@@ -229,9 +229,51 @@ fn seed(shared: &Path, home: &Path) -> std::io::Result<()> {
 /// those the agent's launch has not set itself. A value is held by the process only; no file of the account's is copied.
 fn account_env(shared: &Path, env: &mut HashMap<String, String>) {
     let Ok(text) = std::fs::read_to_string(shared.join(".env")) else { return };
-    for (key, value) in parse_dotenv(&text) {
+    // What a reference reads outside the file: the launch's own, then what the child inherits of this process's.
+    let outer = |name: &str| {
+        let inherited = || (!crate::backend::pane_env::should_strip(name)).then(|| std::env::var(name).ok()).flatten();
+        env.get(name).cloned().or_else(inherited)
+    };
+    let values = resolve_dotenv(parse_dotenv(&text), &outer);
+    for (key, value) in values {
         env.entry(key).or_insert(value);
     }
+}
+
+/// The pairs of [`parse_dotenv`] as python-dotenv resolves them: the last assignment of a key is its value, and a reference in
+/// it reads `outer` first, then what the file assigned above.
+fn resolve_dotenv(pairs: Vec<(String, String)>, outer: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (key, raw) in pairs {
+        let value = expand(&raw, &|name| outer(name).or_else(|| out.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())));
+        match out.iter_mut().find(|(k, _)| *k == key) {
+            Some(slot) => slot.1 = value,
+            None => out.push((key, value)),
+        }
+    }
+    out
+}
+
+/// `${NAME}` and `${NAME:-default}` replaced by what `get` has for the name, else the default, else nothing. Any other text,
+/// `$NAME` included, stays as written.
+fn expand(raw: &str, get: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some(at) = rest.find("${") {
+        let after = &rest[at + 2..];
+        let Some(end) = after.find('}') else { break };
+        let (name, default) = after[..end].split_once(":-").unwrap_or((&after[..end], ""));
+        if name.contains(':') {
+            out.push_str(&rest[..at + 2]);
+            rest = after;
+            continue;
+        }
+        out.push_str(&rest[..at]);
+        out.push_str(&get(name).unwrap_or_else(|| default.to_string()));
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `KEY=VALUE` lines as python-dotenv reads the plain ones: blank lines and `#` lines skipped, an optional `export `, a value in

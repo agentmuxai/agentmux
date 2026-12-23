@@ -114,6 +114,26 @@ fn the_account_env_is_read_as_dotenv_reads_a_plain_file() {
 }
 
 #[test]
+fn the_account_env_takes_the_last_assignment_and_expands_references_as_dotenv_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("hermes");
+    std::fs::create_dir_all(&shared).unwrap();
+    let file = "OPENAI_API_KEY=old\nOPENAI_API_KEY=new\nTWICE_49793=1\nTWICE_49793=2\nBASE_KEY=x\nANTHROPIC_API_KEY=${BASE_KEY}\nMINE=file\n\
+                REFS=a-${BASE_KEY}-${TWICE_49793}-${MINE}-$BASE_KEY\nGONE=<${NOT_SET_ANYWHERE_49793}>\n\
+                BACK=${NOT_SET_ANYWHERE_49793:-fallback}\nBASE_KEY=${BASE_KEY}2\nOPEN=${BASE_KEY\nODD=${a:b}\n";
+    std::fs::write(shared.join(".env"), file).unwrap();
+    let mut env = env_of(&[("HERMES_HOME", shared.to_str().unwrap()), ("AGENTMUX_AGENT_UID", "u"), ("MINE", "the launch's")]);
+    prepare_home(&mut env).unwrap();
+    let got = |key: &str| env[key].as_str();
+    assert_eq!(got("OPENAI_API_KEY"), "new", "the last assignment of a key");
+    assert_eq!(got("ANTHROPIC_API_KEY"), "x", "a reference reads what the file assigned above it");
+    assert_eq!(got("REFS"), "a-x-2-the launch's-$BASE_KEY", "the launch's own value wins; a bare $NAME is text");
+    assert_eq!((got("GONE"), got("BACK")), ("<>", "fallback"));
+    assert_eq!((got("BASE_KEY"), got("MINE")), ("x2", "the launch's"));
+    assert_eq!((got("OPEN"), got("ODD")), ("${BASE_KEY", "${a:b}"), "text that is no reference stays");
+}
+
+#[test]
 fn a_moved_home_that_holds_copies_of_the_sign_in_has_them_taken_out_once() {
     let dir = tempfile::tempdir().unwrap();
     let shared = dir.path().join("hermes");
