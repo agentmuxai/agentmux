@@ -10,8 +10,15 @@ use tokio::sync::mpsc;
 
 use super::super::{BlockInputUnion, STATUS_DONE, STATUS_RUNNING};
 use super::controller::ShellController;
+use super::file_ops::handle_append_block_file;
 use super::lifecycle::{run_pty_output_flusher, PtyReadChunk};
 use super::pty::PTY_CHANNEL_CAPACITY;
+
+/// Switches off what stored output may have left on when the program that wrote it is gone: the other screen, mouse
+/// and focus reports, bracketed paste, a hidden cursor, application keys and a text style. The cursor is saved before
+/// the other screen is left because leaving it (1049) puts back the cursor saved last: on the normal screen, this one.
+pub(super) const NEW_PROCESS_RESET: &[u8] =
+    b"\x1b7\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?2004l\x1b[?25h\x1b[?1l\x1b>\x1b[0m";
 
 /// The PTY's reader and writer.
 pub(super) type PtyIo = (
@@ -138,6 +145,15 @@ impl ShellController {
         Ok((reader, writer))
     }
 
+    /// A new process starts in a pane that may show stored output: `NEW_PROCESS_RESET` goes after that output, and
+    /// before the reader starts, so before anything the process prints.
+    pub(super) fn reset_restored_terminal(&self) {
+        let (Some(broker), Some(store)) = (&self.broker, &self.filestore) else { return };
+        if matches!(store.stat(&self.block_id, "term"), Ok(Some(file)) if file.size > 0) {
+            handle_append_block_file(broker, &self.block_id, "term", NEW_PROCESS_RESET, Some(store), None);
+        }
+    }
+
     /// Starts the blocking PTY reader and the coalescing flusher it feeds. Returns the flusher's
     /// handle and a weak sender for the post-exit flush barrier.
     pub(super) fn start_output(
@@ -145,6 +161,9 @@ impl ShellController {
         reader: Box<dyn std::io::Read + Send>,
         is_agent: bool,
     ) -> (tokio::task::JoinHandle<()>, mpsc::WeakSender<PtyReadChunk>) {
+        if !is_agent {
+            self.reset_restored_terminal();
+        }
         // Spawn PTY read task (blocking I/O → spawn_blocking) + a companion
         // coalescing flusher (async task). Split in two, connected by an
         // mpsc channel, so the actual OS-level `read()` loop's blocking

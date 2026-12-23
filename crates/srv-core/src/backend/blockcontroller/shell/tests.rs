@@ -1383,3 +1383,31 @@ mod close_never_types {
         assert!(ended, "the hang-up must end the shell");
     }
 }
+
+/// A terminal restored after quitting inside a full-screen program must not stay in it: the reset goes after the
+/// stored output, and nowhere when there is none.
+#[test]
+fn a_new_process_in_a_pane_with_stored_output_resets_the_terminal_first() {
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    let broker = Arc::new(mps::Broker::new());
+    let controller = |block_id: &str| {
+        ShellController::new(
+            "shell".to_string(),
+            "tab-reset".to_string(),
+            block_id.to_string(),
+            Some(broker.clone()),
+            None,
+            None,
+            Some(fs.clone()),
+            String::new(),
+        )
+    };
+    let left_in_vim: &[u8] = b"$ vim a\r\n\x1b[?1049h\x1b[?1002h~";
+    super::file_ops::handle_append_block_file(&broker, "reset-old", "term", left_in_vim, Some(&fs), None);
+    controller("reset-old").reset_restored_terminal();
+    let stored = fs.read_file("reset-old", "term").unwrap().unwrap();
+    assert_eq!(stored, [left_in_vim, super::start_io::NEW_PROCESS_RESET].concat());
+
+    controller("reset-new").reset_restored_terminal();
+    assert!(fs.read_file("reset-new", "term").unwrap().is_none_or(|data| data.is_empty()), "a new pane gets nothing");
+}
