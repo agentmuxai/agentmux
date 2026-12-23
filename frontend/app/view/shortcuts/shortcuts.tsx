@@ -7,7 +7,6 @@ import { FilterInput, Kbd } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { atoms, MOS } from "@/app/store/global";
 import { replaceBlock } from "@/app/store/block-layout-actions";
-import { closeBlockInStack, getLayoutModelForStaticTab } from "@/layout/index";
 import { findOpenBlockByView } from "@/app/util/reveal-block";
 import { isSingletonView } from "@/app/store/widget-singleton";
 import {
@@ -30,7 +29,7 @@ import { orderByRecent } from "@/app/store/shortcuts-recent";
 import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { tip } from "@/app/element/tip";
 import { paneZoom } from "@/app/store/pane-zoom-local";
-import { moveOpenPaneHere } from "./move-singleton-here";
+import { closeInOwnTab, moveOpenPaneHere } from "./move-singleton-here";
 import { fitGrid } from "./shortcuts-fit";
 import { FactoryOfferSlot } from "@/app/view/factory/factory-offer";
 import "./shortcuts.scss";
@@ -225,9 +224,7 @@ export class ShortcutsViewModel {
      *  space. Only this block goes: when it was stacked with other panes the rest stay, and when it
      *  is the pane's last tab the pane closes. */
     async closeSelf(): Promise<void> {
-        const layoutModel = getLayoutModelForStaticTab();
-        const node = layoutModel.getNodeByBlockId(this.blockId);
-        if (node) await closeBlockInStack(layoutModel, node.id, this.blockId);
+        await closeInOwnTab(this.blockId);
     }
 
     /**
