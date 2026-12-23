@@ -837,6 +837,8 @@ mod spawn_site_coverage {
          "test: a stand-in whose parent has exited, killed at the end"),
         ("src/server/tests/confirm_peer_tests.rs", "\"setsid\"", 1,
          "test: runs a command on a terminal in its own session"),
+        ("src/server/install_task.rs", "\"cmd\"", 1,
+         "test: a stand-in for npm.cmd with a child under it, which the test ends"),
         ("src/server/install_task.rs", "if cfg!(windows", 1,
          "sanitized: installer shell, sanitize_external_command"),
         ("src/server/shell_handlers.rs", "&shell", 1,
