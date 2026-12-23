@@ -308,7 +308,7 @@
 126 frontend/app/view/swarm/swarm-fleet-toolbar.tsx::SuperviseActions
 128 frontend/app/view/swarm/swarm-view.tsx::SubagentRow
 127 frontend/app/view/sysinfo/sysinfo-model.ts::sampleReducer
-290 frontend/app/view/term/term.tsx::TerminalView
+265 frontend/app/view/term/term.tsx::TerminalView
 207 frontend/app/view/term/termViewModel.ts::TermViewModel::constructor
 110 frontend/app/view/term/termwrap.ts::TermWrap::constructor
 186 frontend/app/view/term/termwrap.ts::TermWrap::init

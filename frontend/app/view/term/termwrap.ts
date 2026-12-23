@@ -30,6 +30,7 @@ import { handleOsc7Command, handleOsc16162Command, handleOscTitleCommand, handle
 import { handleOsc52Command, terminalHasKeyboard } from "./term-osc52";
 import { markStart, markEnd } from "@/perf";
 import * as wedge from "./parser-wedge";
+import { TermStartWatch } from "./term-start";
 import { PredictiveEcho } from "./predictive-echo";
 import { resolveTermScrollSensitivity } from "./termscrollsensitivity";
 import { installFaintAsColour } from "./termfaint";
@@ -127,6 +128,8 @@ export class TermWrap {
     // exist before sending a corrective resize, instead of racing it — see
     // the comment at the rAF callback for why.
     private initResyncPromise: Promise<void> = Promise.resolve();
+    /** Says when a request to start this terminal's process fails or goes unanswered. */
+    readonly startWatch = new TermStartWatch();
 
     // ── Phase 1: CONSTRUCT (sync) ──────────────────────────────────────
 
@@ -549,6 +552,7 @@ export class TermWrap {
         }
         if (this.idleTimer != null) clearTimeout(this.idleTimer);
         this.disposed = true;
+        this.startWatch.stop();
         forgetTermRenderer(this.blockId, this);
         forgetCellSize(this.blockId);
         // Cancel pending PSReadLine-thaw callbacks so they don't fire
@@ -1120,17 +1124,19 @@ export class TermWrap {
 
     /** Asks srv for this pane's process: one that is not there is started, a running one is left alone. An ended one is
      *  started again too, unless `norespawn`. */
-    async resyncController(reason: string, opts?: { norespawn: boolean }) {
+    async resyncController(reason: string, opts?: { norespawn?: boolean; forcerestart?: boolean }) {
         dlog("resync controller", this.blockId, reason);
         const tabId = atoms.staticTabId();
         const rtOpts: RuntimeOpts = { termsize: { rows: this.terminal.rows, cols: this.terminal.cols } };
         try {
-            await RpcApi.ControllerResyncCommand(TabRpcClient, {
-                tabid: tabId,
-                blockid: this.blockId,
-                rtopts: rtOpts,
-                ...opts,
-            });
+            await this.startWatch.run(() =>
+                RpcApi.ControllerResyncCommand(TabRpcClient, {
+                    tabid: tabId,
+                    blockid: this.blockId,
+                    rtopts: rtOpts,
+                    ...opts,
+                })
+            );
         } catch (e) {
             console.log(`error controller resync (${reason})`, this.blockId, e);
         }

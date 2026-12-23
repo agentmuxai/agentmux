@@ -56,6 +56,15 @@
         margin: 0;
     }
 
+    // Over the bottom rows, so the terminal keeps its size.
+    .term-start-panel {
+        position: absolute;
+        right: var(--space-2);
+        bottom: var(--space-2);
+        left: var(--space-2);
+        z-index: var(--z-xterm-overlay);
+    }
+
     &.term-mode-term {
         .term-connectelem {
             display: flex;

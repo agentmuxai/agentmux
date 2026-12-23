@@ -8,10 +8,12 @@ import { fireAndForget } from "@/util/util";
 import { computeBgStyleFromMeta } from "@/util/muxutil";
 import { ISearchOptions } from "@xterm/addon-search";
 import clsx from "clsx";
-import { createEffect, createMemo, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
 import type { JSX } from "solid-js";
 import { resolveTermFontFamily } from "./termfontfamily";
 import { followTermResync } from "./term-resync";
+import type { TermStartProblem } from "./term-start";
+import { TermStartPanel } from "./term-start-panel";
 import { resolveTermScrollback } from "./termscrollback";
 import { TermStickers } from "./termsticker";
 import { TermThemeUpdater } from "./termtheme";
@@ -58,6 +60,40 @@ function applyLiveTermOptions(
     termWrap.terminal.options.macOptionIsMeta = o.macOptionIsMeta;
 }
 
+/** File drops: this pane's hook for the window-level file-drop controller (app/drag/file-drop.ts), which hit-tests,
+ *  draws the indicator and dispatches. A drop copies the files into the terminal's working folder
+ *  (SPEC_PANE_FILE_DROP_2026_05_30.md, SPEC_DRAG_AND_DROP_CONSOLIDATION §5.3). Without host paths the files' bytes are
+ *  copied instead. */
+function followTermFileDrop(blockId: string): void {
+    const dndEnabledAtom = getSettingsKeyAtom("dnd:enabled");
+    const dndConcurrencyAtom = getSettingsKeyAtom("dnd:concurrency");
+    const dndEnabled = () => (dndEnabledAtom() ?? true) !== false;
+    const dndConcurrency = () => {
+        const v = dndConcurrencyAtom();
+        return typeof v === "number" && v > 0 ? v : undefined;
+    };
+
+    onMount(() => {
+        const dispose = registerFileDropTarget(blockId, {
+            accept(drag) {
+                if (!dndEnabled()) return { ok: false, reason: t("termView.drop.off") };
+                const cwd = paneWorkdir(blockId);
+                const what = drag.count > 0 ? fileCount(drag.count) : t("termView.drop.files");
+                return cwd
+                    ? { ok: true, message: t("termView.drop.copy", { what, cwd }), icon: "fa-copy" }
+                    : { ok: false, reason: t("termView.drop.noWorkdir") };
+            },
+            async drop({ paths, files }) {
+                await copyIntoWorkdir(blockId, paths.length > 0 ? { paths } : { files }, {
+                    paneKind: t("termView.drop.paneKind"),
+                    concurrency: dndConcurrency(),
+                });
+            },
+        });
+        onCleanup(dispose);
+    });
+}
+
 function TerminalView(props: { model: TermViewModel }): JSX.Element {
     const model = props.model;
     const blockId = model.blockId;
@@ -66,6 +102,7 @@ function TerminalView(props: { model: TermViewModel }): JSX.Element {
 
     // The block's meta comes from the host context (Pane Tab contract Phase 2c).
     const meta = model.meta;
+    const [startProblem, setStartProblem] = createSignal<TermStartProblem | null>(null);
 
     const termSettingsAtom = getSettingsPrefixAtom("term");
     const termSettings = createMemo(() => termSettingsAtom());
@@ -197,6 +234,7 @@ function TerminalView(props: { model: TermViewModel }): JSX.Element {
                 sendDataHandler: model.sendDataToController.bind(model),
             }
         );
+        termWrap.startWatch.report = setStartProblem;
         window.term = termWrap;
         model.termRef.current = termWrap;
         // Not during a pane drag's live reflow: the terminal keeps its grid until the drag ends (pane-size-hold.ts).
@@ -301,38 +339,7 @@ function TerminalView(props: { model: TermViewModel }): JSX.Element {
     }));
 
 
-    const dndEnabledAtom = getSettingsKeyAtom("dnd:enabled");
-    const dndConcurrencyAtom = getSettingsKeyAtom("dnd:concurrency");
-    const dndEnabled = () => (dndEnabledAtom() ?? true) !== false;
-    const dndConcurrency = () => {
-        const v = dndConcurrencyAtom();
-        return typeof v === "number" && v > 0 ? v : undefined;
-    };
-
-    // File drops: this pane's hook for the window-level file-drop controller
-    // (app/drag/file-drop.ts), which hit-tests, draws the indicator and
-    // dispatches. A drop copies the files into the terminal's working folder
-    // (SPEC_PANE_FILE_DROP_2026_05_30.md, SPEC_DRAG_AND_DROP_CONSOLIDATION §5.3).
-    // Without host paths the files' bytes are copied instead.
-    onMount(() => {
-        const dispose = registerFileDropTarget(blockId, {
-            accept(drag) {
-                if (!dndEnabled()) return { ok: false, reason: t("termView.drop.off") };
-                const cwd = paneWorkdir(blockId);
-                const what = drag.count > 0 ? fileCount(drag.count) : t("termView.drop.files");
-                return cwd
-                    ? { ok: true, message: t("termView.drop.copy", { what, cwd }), icon: "fa-copy" }
-                    : { ok: false, reason: t("termView.drop.noWorkdir") };
-            },
-            async drop({ paths, files }) {
-                await copyIntoWorkdir(blockId, paths.length > 0 ? { paths } : { files }, {
-                    paneKind: t("termView.drop.paneKind"),
-                    concurrency: dndConcurrency(),
-                });
-            },
-        });
-        onCleanup(dispose);
-    });
+    followTermFileDrop(blockId);
 
     return (
         <div
@@ -344,6 +351,10 @@ function TerminalView(props: { model: TermViewModel }): JSX.Element {
             <TermThemeUpdater blockId={blockId} model={model} termRef={model.termRef} />
             <TermStickers config={stickerConfig()} />
             <div class="term-connectelem" ref={connectElemRef!} />
+            <TermStartPanel
+                problem={startProblem()}
+                onRetry={() => model.termRef.current?.resyncController("retry", { forcerestart: true })}
+            />
             <Search {...searchProps} />
         </div>
     );
