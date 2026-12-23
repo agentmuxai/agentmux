@@ -31,7 +31,12 @@ impl Migration for M0058PersonTriggerCreators {
         if !ctx.shared_store_path.exists() {
             return Ok(());
         }
-        repair(&ctx.shared_store_path).map_err(MigrationError)
+        // Never an error: a failed migration keeps AgentMux from starting, and this only repairs a label. Another
+        // running AgentMux may hold the shared store busy.
+        if let Err(e) = repair(&ctx.shared_store_path) {
+            tracing::warn!(error = %e, "person_trigger_creators: not repaired");
+        }
+        Ok(())
     }
 
     fn verify(&self, ctx: &MigrationContext) -> VerifyOutcome {
@@ -223,5 +228,35 @@ mod tests {
         }
         m.up(&ctx(&dir, &shared)).unwrap();
         assert_eq!(leftovers(&shared).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_shared_store_that_cannot_be_read_does_not_fail_the_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared.db");
+        std::fs::write(&shared, "not a database\n".repeat(64)).unwrap();
+        M0058PersonTriggerCreators.up(&ctx(&dir, &shared)).unwrap();
+    }
+
+    #[test]
+    fn a_locked_shared_store_does_not_fail_the_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared.db");
+        let store = Store::open_shared(&shared).unwrap();
+        store
+            .conn()
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO db_drone_versions (drone_id, version, graph, hash, saved_at, saved_by) VALUES ('d1', 1, '{}', 'h', 0, 'person:p1')",
+                [],
+            )
+            .unwrap();
+        // Another AgentMux in the middle of a write, for longer than the busy timeout.
+        let other = rusqlite::Connection::open(&shared).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        M0058PersonTriggerCreators.up(&ctx(&dir, &shared)).unwrap();
+        other.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(leftovers(&shared).unwrap(), 1, "the repair could not write");
     }
 }
