@@ -61,13 +61,33 @@ fn only_anthropic_is_anthropic() {
 }
 
 #[test]
+fn an_agent_on_a_server_of_its_own_is_not_on_anthropic() {
+    let served = judged(&pane("claude", json!({ "cmd:env": { "ANTHROPIC_BASE_URL": "http://192.0.2.68:11434" } })));
+    assert!(!served.anthropic, "whatever harness it runs");
+    let none = HashMap::new();
+    assert_eq!(check(&served, Judge::Claude, JudgeChoice::Claude, false, &none), Err(Barred::NotAllowedYet));
+    assert_eq!(check(&served, Judge::Claude, JudgeChoice::Claude, true, &none), Ok(()), "the person's choice, with the switch on");
+}
+
+#[test]
+fn a_store_that_cannot_be_read_is_taken_for_a_server_of_its_own() {
+    let store = Store::open_in_memory().unwrap();
+    let mut block = pane("claude", json!({ "agentId": "kimo" }));
+    store.insert(&mut block).unwrap();
+    assert!(!judged_of(&store, &block, &HashMap::new()).own_server, "an agent it does not know has none");
+    store.conn().lock().unwrap().execute_batch("ALTER TABLE db_agents RENAME TO db_agents_gone").unwrap();
+    assert!(judged_of(&store, &block, &HashMap::new()).own_server);
+}
+
+#[test]
 fn an_agent_on_its_own_server_is_read_locally_unless_the_person_chose_the_judge() {
-    let agent = Judged { own_server: true, anthropic: true, level: Privacy::Trusted };
+    let agent = Judged { own_server: true, anthropic: false, level: Privacy::Trusted };
     let none = HashMap::new();
     assert_eq!(check(&agent, Judge::Claude, JudgeChoice::Auto, true, &none), Err(Barred::OwnServer));
     assert_eq!(check(&agent, Judge::Route("anthropic"), JudgeChoice::Auto, true, &none), Err(Barred::OwnServer));
     assert_eq!(check(&agent, Judge::Local, JudgeChoice::Auto, false, &none), Ok(()));
-    assert_eq!(check(&agent, Judge::Claude, JudgeChoice::Claude, false, &none), Ok(()));
+    assert_eq!(check(&agent, Judge::Claude, JudgeChoice::Claude, false, &none), Err(Barred::NotAllowedYet));
+    assert_eq!(check(&agent, Judge::Claude, JudgeChoice::Claude, true, &none), Ok(()));
 }
 
 #[test]

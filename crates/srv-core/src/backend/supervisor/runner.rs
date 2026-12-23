@@ -466,7 +466,7 @@ mod tests {
 
     /// Under `auto`, a Claude pane on a model server of its own (`ANTHROPIC_BASE_URL`) is read by no Claude sign-in, on the
     /// first try or the retry: with no local model named there is no judge, and the pane says why. A person who chose Claude
-    /// as the judge has it judged on another agent's sign-in.
+    /// as the judge and turned the switch on has it judged on another agent's sign-in.
     #[tokio::test]
     async fn a_pane_on_its_own_model_server_is_judged_by_claude_only_when_the_person_chose_it() {
         let store = Store::open_in_memory().unwrap();
@@ -479,6 +479,9 @@ mod tests {
         let failed = cli_target(CliTarget::from_meta(&served.meta).unwrap(), "loap-3".to_string(), &served.meta);
         assert!(retry_target(&store, &served, &failed).await.is_none());
         settings::set_judge_for_test(settings(JudgeChoice::Claude, "", "", ""));
+        let why = target_for(&store, &served).await.err().expect("chosen, with the switch off").why;
+        assert!(why.contains("Let Claude judge agents on other providers"), "{why}");
+        settings::set_judge_for_test(JudgeSettings { others: true, ..settings(JudgeChoice::Claude, "", "", "") });
         assert_eq!(target_for(&store, &served).await.ok().expect("chosen").account, "loap-3");
         let plain = pane(&store, "p-plain", "kimo", "claude-kimo");
         settings::set_judge_for_test(settings(JudgeChoice::Auto, "", "", ""));
