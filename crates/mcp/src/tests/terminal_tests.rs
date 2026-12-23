@@ -439,6 +439,7 @@ async fn a_background_run_starts_a_job_and_says_how_to_wait_for_it() {
     )
     .unwrap();
     assert_eq!((said["terminal"].as_str(), said["kind"].as_str()), (Some("sh-bg-1"), Some("background")));
+    assert_eq!(said["shell"].as_str(), Some("the remote host's login shell"), "{said}");
     assert!(said["note"].as_str().unwrap().starts_with("Runs as a background job; its output streams into a shell row in this conversation. wait with until \"exit\""), "{said}");
     let seen = srv.seen.lock().unwrap().clone();
     assert_eq!(seen.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["/api/v1/shell/create"]);
