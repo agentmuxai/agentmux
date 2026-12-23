@@ -298,6 +298,8 @@ const KEY_ROUTE_PRICES: &[Model] = &[
     Model { id: "opus", label: "Opus", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 5.0, price_out: 25.0, price_cache_read: 0.5 },
     Model { id: "sonnet", label: "Sonnet", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 3.0, price_out: 15.0, price_cache_read: 0.3 },
     Model { id: "haiku", label: "Haiku", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 1.0, price_out: 5.0, price_cache_read: 0.1 },
+    // A release its name tells apart, at its own price. After the families: the first is what an unknown name counts as.
+    Model { id: "fable-5-2", label: "Fable 5.2", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 8.0, price_out: 40.0, price_cache_read: 0.2 },
 ];
 
 const KEY_ROUTE: Route = Route {
@@ -348,11 +350,11 @@ pub fn key_route_cost(model: &Model, tokens: &crate::agents::types::TokenCounts,
     per_m(tokens.input, model.price_in) + writes + per_m(tokens.cache_read, model.price_cache_read) + per_m(tokens.output, model.price_out)
 }
 
-/// The price tier a model name counts at on the key route: its family's, and the dearest (`fable`) for a name that
-/// names none, so a model that is unknown counts more, not less.
+/// The price tier a model name counts at on the key route: the longest id it holds (a release's own, else its family's),
+/// and the dearest (`fable`) for a name that names none, so a model that is unknown counts more, not less.
 pub fn key_route_price(model: &str) -> &'static Model {
     let name = model.to_ascii_lowercase();
-    KEY_ROUTE_PRICES.iter().find(|m| name.contains(m.id)).unwrap_or(&KEY_ROUTE_PRICES[0])
+    KEY_ROUTE_PRICES.iter().filter(|m| name.contains(m.id)).max_by_key(|m| m.id.len()).unwrap_or(&KEY_ROUTE_PRICES[0])
 }
 
 /// A test's stand-in upstream, in place of the route's own address.
