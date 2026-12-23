@@ -378,6 +378,20 @@ fn the_published_schema_matches_the_envelope() {
 }
 
 #[test]
+fn a_tabs_colour_is_written_and_planned_back() {
+    let store = seeded_store();
+    let mut tab = store.get::<Tab>("t-main").unwrap().unwrap();
+    tab.meta.insert("tab:color".into(), json!("#3b82f6"));
+    store.update(&mut tab).unwrap();
+
+    let doc = export_window(&store, "w-1", "x", &ctx(false)).unwrap().doc;
+    assert_eq!(doc.windows[0].tabs[0].color.as_deref(), Some("#3b82f6"));
+    assert_eq!(doc.windows[0].tabs[1].color, None);
+    let plan = plan_from_doc(&store, &doc, &opts(Path::new("/home/x"), false));
+    assert_eq!(plan.tabs[0].color.as_deref(), Some("#3b82f6"));
+}
+
+#[test]
 fn an_unknown_window_or_an_empty_one_is_an_error() {
     let store = seeded_store();
     assert!(export_window(&store, "no-such-window", "x", &ctx(false)).is_err());

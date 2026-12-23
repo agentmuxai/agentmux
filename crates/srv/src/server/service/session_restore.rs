@@ -41,6 +41,7 @@ use super::reducer_helpers::{dispatch_to_reducer, seed_layout_via_reducer};
 
 pub(crate) use crate::backend::session_snapshot::{load_last_session_snapshot, save_last_session_snapshot, SNAPSHOT_META_KEY};
 pub(crate) use crate::backend::layout_file::{placeholder, placeholder_idx};
+use crate::backend::layout_file::{hex_color, tab_color};
 
 /// Read the given workspace's tabs/blocks/layout directly from the store and
 /// build a durable, block-id-independent snapshot (real block ids are
@@ -109,6 +110,7 @@ pub(crate) fn snapshot_workspace(store: &Store, workspace_id: &str) -> Option<Va
         }
         tabs.push(json!({
             "name": tab.name,
+            "color": tab_color(&tab),
             "blocks": blocks,
             "rootnode": rootnode,
             "focusednodeid": focusednodeid,
@@ -136,7 +138,7 @@ pub(crate) fn snapshot_empty_workspace(store: &Store, workspace_id: &str) -> Opt
         if !tab.blockids.is_empty() {
             return None;
         }
-        tabs.push(json!({ "name": tab.name, "blocks": [] }));
+        tabs.push(json!({ "name": tab.name, "color": tab_color(&tab), "blocks": [] }));
     }
     if tabs.is_empty() {
         return None;
@@ -403,6 +405,7 @@ fn current_workspace_id(store: &Store) -> Option<String> {
 /// those blocks by position (`placeholder(i)` ↔ `blocks[i]`).
 pub(crate) struct ReplayTab {
     pub name: String,
+    pub color: Option<String>,
     pub blocks: Vec<Value>,
     pub rootnode: Option<LayoutNode>,
     pub focused: String,
@@ -414,6 +417,17 @@ pub(crate) struct ReplayTab {
 pub(crate) struct ReplayedTab {
     pub tab_id: String,
     pub block_ids: Vec<String>,
+}
+
+/// Give a rebuilt tab its colour back. A failure is logged and the tab stays without one.
+async fn set_tab_color(state: &AppState, tab_id: &str, color: &str, log_ctx: &str) -> Vec<Event> {
+    let command = Command::UpdateTabMeta { tab_id: tab_id.to_string(), meta_patch: json!({ "tab:color": color }) };
+    let events = dispatch_to_reducer(state, command).await;
+    if find_error(&events).is_some() || apply_and_publish(state, &events).await.is_err() {
+        tracing::warn!(tab_id = %tab_id, "{log_ctx}: the tab's colour couldn't be set");
+        return Vec::new();
+    }
+    events
 }
 
 /// Rebuild `tabs` inside an existing workspace: per tab `CreateTab`, each
@@ -463,6 +477,9 @@ pub(crate) async fn replay_tabs(
             continue;
         };
         all_events.extend(tab_events);
+        if let Some(color) = &tab.color {
+            all_events.extend(set_tab_color(state, &tab_id, color, log_ctx).await);
+        }
 
         let mut new_block_ids: Vec<String> = Vec::new();
         for meta in &tab.blocks {
@@ -625,6 +642,7 @@ pub(crate) fn replay_tabs_of(snapshot: &Value) -> Vec<ReplayTab> {
         .iter()
         .map(|tab_json| ReplayTab {
             name: tab_json.get("name").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+            color: tab_json.get("color").and_then(|v| v.as_str()).and_then(hex_color),
             blocks: tab_json
                 .get("blocks")
                 .and_then(|v| v.as_array())
@@ -730,6 +748,34 @@ mod tests {
         let blocks = tabs[0]["blocks"].as_array().unwrap();
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0]["meta"]["agent:name"], "test-agent");
+    }
+
+    #[tokio::test]
+    async fn a_tabs_colour_is_in_the_snapshot_and_on_the_rebuilt_tab() {
+        let state = test_state();
+        let (ws_id, tab_id, _block_id) = seed_workspace_tab_block(&state, "w", "mytab", json!({ "view": "agent" })).await;
+        let patch = json!({ "tab:color": "#3b82f6" });
+        dispatch_apply(&state, Command::UpdateTabMeta { tab_id, meta_patch: patch }).await;
+
+        let snap = snapshot_workspace(&state.mstore, &ws_id).expect("snapshot should be produced");
+        assert_eq!(snap["tabs"][0]["color"], "#3b82f6");
+
+        save_last_session_snapshot(&state.mstore, snap);
+        let (new_ws_id, _events) = restore_last_session(&state).await.unwrap().expect("restore should recreate the tab");
+        let workspace = state.mstore.get::<Workspace>(&new_ws_id).unwrap().unwrap();
+        let tab = state.mstore.get::<Tab>(&workspace.tabids[0]).unwrap().unwrap();
+        assert_eq!(tab.meta.get("tab:color").and_then(|v| v.as_str()), Some("#3b82f6"));
+    }
+
+    #[test]
+    fn a_saved_colour_that_is_not_a_hex_colour_is_dropped() {
+        let snap = json!({ "tabs": [
+            { "name": "a", "color": "url(https://example.invalid/x)", "blocks": [] },
+            { "name": "b", "color": "#fff", "blocks": [] },
+        ] });
+        let tabs = replay_tabs_of(&snap);
+        assert_eq!(tabs[0].color, None);
+        assert_eq!(tabs[1].color.as_deref(), Some("#fff"));
     }
 
     #[tokio::test]

@@ -137,6 +137,7 @@ pub(super) async fn layout_open_impl(
         .iter()
         .map(|t| crate::server::service::session_restore::ReplayTab {
             name: t.name.clone(),
+            color: t.color.clone(),
             blocks: t.blocks.clone(),
             rootnode: t.rootnode.clone(),
             focused: t.focused.clone(),
