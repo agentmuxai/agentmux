@@ -72,6 +72,21 @@ fn still_true(saved: Records, block_of: impl Fn(&str) -> Option<Block>) -> Recor
     Records { owners, members, lists, opened }
 }
 
+/// What of `held` may be written: nothing of an Incognito pane, whose sites are kept in memory only.
+fn for_disk(mut held: Records, incognito: impl Fn(&str) -> bool) -> Records {
+    held.owners.retain(|pane, _| !incognito(pane));
+    held.members.retain(|pane, _| !incognito(pane));
+    let members = &held.members;
+    held.lists.retain(|root, _| members.values().any(|r| r == root));
+    held.opened.retain(|root, _| members.values().any(|r| r == root));
+    held
+}
+
+/// What the next write puts in the file.
+pub(crate) fn to_write(state: &AppState) -> Records {
+    for_disk(current(), |pane| crate::server::browser_identity::is_incognito_pane(state, pane))
+}
+
 /// Read the file and put back what is still true. Called once at startup, before anything
 /// changes the records, so the first save doesn't replace the file with an empty copy.
 pub(crate) fn restore(state: &AppState) {
@@ -92,12 +107,14 @@ pub(crate) fn restore(state: &AppState) {
         }
     }
     tracing::info!(owned = kept.owners.len(), limited = kept.members.len(), "[browser-records] restored");
+    // At once, so a file an earlier build left holds nothing it may not.
+    save(state);
 }
 
 /// Write the records to the file, unless they are what the last write left there.
-pub(crate) fn save() {
+pub(crate) fn save(state: &AppState) {
     static LAST: OnceLock<Mutex<Option<Records>>> = OnceLock::new();
-    let now = current();
+    let now = to_write(state);
     let mut last = LAST.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
     if last.as_ref() == Some(&now) {
         return;

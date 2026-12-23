@@ -19,12 +19,11 @@ use super::store::Store;
 use crate::backend::obj::{Block, MetaMapType, OTYPE_BLOCK};
 
 /// The keys of an Incognito pane's meta that are written to disk. None says where the pane has been or what a page
-/// wrote, and a new key is held back until it is listed here.
-pub const SAVED_KEYS: [&str; 11] = [
+/// wrote, and a new key is held back until it is listed here. The agent that drives it is not listed: the sites it is
+/// limited to are never written, so it must not come back after a restart without them.
+pub const SAVED_KEYS: [&str; 9] = [
     "view",
     "browser:identity",
-    "browser:owner_agent",
-    "browser:last_driver",
     "browser:popup_of",
     "browser:popup_from",
     "browser:show_controls",
