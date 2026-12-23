@@ -48,7 +48,7 @@ describe("ActivityRow, an unknown row", () => {
         vi.useFakeTimers();
         vi.setSystemTime(LAST_SEEN + 2 * HOUR + 60_000);
         const { container } = renderRow(unknownRow());
-        expect(elapsedText(container)).toBe(`seen ${formatElapsedCompact(2 * HOUR + 60_000)} ago`);
+        expect(elapsedText(container)).toBe("seen 2h 1m ago");
         expect(elapsedText(container)).not.toBe("0s");
         vi.useRealTimers();
     });
@@ -59,7 +59,7 @@ describe("ActivityRow, an unknown row", () => {
         const { container } = renderRow(unknownRow());
         const before = elapsedText(container);
         vi.advanceTimersByTime(5 * 60_000);
-        expect(elapsedText(container)).toBe(`seen ${formatElapsedCompact(2 * HOUR + 5 * 60_000)} ago`);
+        expect(elapsedText(container)).toBe("seen 2h 5m ago");
         expect(elapsedText(container)).not.toBe(before);
         vi.useRealTimers();
     });
