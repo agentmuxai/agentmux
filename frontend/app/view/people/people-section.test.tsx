@@ -201,6 +201,17 @@ describe("a person's page", () => {
         expect(screen.getByText("Release")).toBeTruthy();
     });
 
+    it("says so when a share had already ended, and shows what is shared now", async () => {
+        render(() => <PersonPageView person="acct:sam" host={makeHost()} />);
+        await screen.findByText("Release");
+        // It ended elsewhere, and this page has not heard.
+        fake.sharesOf("acct:sam").splice(0, 1);
+        fireEvent.click(screen.getAllByRole("button", { name: "Revoke" })[0]);
+        expect((await screen.findByRole("alert")).textContent).toContain("That share had already ended.");
+        await waitFor(() => expect(screen.queryByText("Release")).toBeNull());
+        expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    });
+
     it("draws the share control another part registers, and none when nothing is", async () => {
         render(() => <PersonPageView person="acct:sam" host={makeHost()} />);
         await screen.findByText("Release");

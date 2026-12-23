@@ -9424,6 +9424,7 @@
     "people.remove.body": "Everything you share with them stops now; their messages stay in Conversations.",
     "people.remove.confirm": "Remove",
     "people.notice.restoreLate": "That share can no longer be put back: share it again.",
+    "people.notice.revokeGone": "That share had already ended.",
     "chat.search.open": "Search this conversation",
     "chat.search.label": "Search messages",
     "chat.search.placeholder": "Search",

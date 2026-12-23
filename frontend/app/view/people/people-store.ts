@@ -7,6 +7,7 @@
 
 import { batch, createSignal } from "solid-js";
 import { t } from "@/app/i18n/i18n";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { getPeopleClient, onPeopleClientChange, type PeopleClient } from "./people-client";
 import { shareKey, type Person, type PersonDetail, type Share } from "./people-model";
 
@@ -125,7 +126,8 @@ export function retainPeople(): () => void {
     holders += 1;
     if (holders === 1) {
         connect();
-        offClient = onPeopleClientChange(connect);
+        const stops = [onPeopleClientChange(connect), onReconnectRefresh(() => onChanged())];
+        offClient = () => stops.forEach((stop) => stop());
     }
     let released = false;
     return () => {
@@ -158,7 +160,12 @@ export async function revokeShare(personId: string, share: Share): Promise<void>
     if (!client) return;
     const key = shareKey(personId, share);
     try {
-        if (!(await client.revoke(personId, share.kind, share.ref))) return;
+        if (!(await client.revoke(personId, share.kind, share.ref))) {
+            // Nothing was taken away: it had ended already, so say so and show what is shared now.
+            setNotice(t("people.notice.revokeGone"));
+            await loadDetail(personId);
+            return;
+        }
     } catch (e) {
         failed(e);
         return;

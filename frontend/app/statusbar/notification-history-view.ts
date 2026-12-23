@@ -7,6 +7,7 @@
  * read only when the panel opens (and again on a change while it is open).
  */
 import { createSignal } from "solid-js";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -81,9 +82,16 @@ export function startHistoryBadge(): void {
     if (started) return;
     started = true;
     // The list is small and local; the badge's colour needs the types of the unread rows, so it is the one read.
-    void RpcApi.NotificationsListCommand(TabRpcClient, {})
-        .then((answer) => setBadge({ unread: answer?.unread ?? 0, worst: worstOf(answer?.rows ?? []) }))
-        .catch(() => undefined);
+    const read = () =>
+        void RpcApi.NotificationsListCommand(TabRpcClient, {})
+            .then((answer) => setBadge({ unread: answer?.unread ?? 0, worst: worstOf(answer?.rows ?? []) }))
+            .catch(() => undefined);
+    read();
+    // A change made while the connection was down was announced to nobody.
+    onReconnectRefresh(() => {
+        read();
+        if (panelOpen) void loadHistory();
+    });
     onMuxEvent(WpsEvent.NotificationsChanged, (payload) => {
         setBadge(badgeOf(payload));
         if (panelOpen) void loadHistory();
