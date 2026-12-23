@@ -165,7 +165,15 @@ type CreatedAgent = {
 type CreateFailure = { proposedId: string; name: string; reason: string };
 
 /** What the ready step made for the plan, and whether undo has run. */
-type ReadyState = { version: number; planId: string; createdMs: number; undoneMs: number | null; agents: CreatedAgent[] };
+type ReadyState = {
+    version: number;
+    planId: string;
+    createdMs: number;
+    undoneMs: number | null;
+    agents: CreatedAgent[];
+    /** Agents an undo that could not finish did remove: not listed, and the undo is still to be run again. */
+    removed?: CreatedAgent[];
+};
 
 /** What a create call did. */
 type CreateResult = {
@@ -1107,7 +1115,8 @@ function ReadyPanel(props: {
     const made = () => props.ready.state()?.agents ?? [];
     // Approved agents not yet made: a failed agent is not in the ready record, so it stays counted here and
     // the button stays enabled for a retry; once everything approved is made the count (and button) rests.
-    const remaining = () => Math.max(0, approved() - made().length);
+    const gone = () => props.ready.state()?.removed?.length ?? 0;
+    const remaining = () => Math.max(0, approved() - made().length - gone());
     const undone = () => props.ready.state()?.undoneMs != null;
     return (
         <div class="move-in-ready" data-testid="move-in-ready" data-undone={undone() ? "true" : "false"}>
@@ -1150,7 +1159,11 @@ function ReadyPanel(props: {
                             )}
                         </For>
                     </ul>
+                </Show>
+                <Show when={made().length > 0 || gone() > 0}>
                     <ReadyUndo ready={props.ready} />
+                </Show>
+                <Show when={made().length > 0}>
                     <MoveInSummaryFromSource
                         domains={props.domains}
                         agents={made()}

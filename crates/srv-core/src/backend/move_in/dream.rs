@@ -632,7 +632,7 @@ mod tests {
             sessions: vec![domain_session("s1", "claude_code")],
             created_ms: 5,
         };
-        let ready = ReadyState { version: 1, plan_id: "p1".into(), created_ms: 5, undone_ms: None, agents: vec![created] };
+        let ready = ReadyState { version: 1, plan_id: "p1".into(), created_ms: 5, undone_ms: None, agents: vec![created], removed: Vec::new() };
         let checkpoint = checkpoint_of("claude_code", "s1", "import/s1/abcd1234/transcript.jsonl");
         build_state(
             "p1",

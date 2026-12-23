@@ -1300,6 +1300,7 @@ mod tests {
                 }],
                 created_ms: 1,
             }],
+            removed: Vec::new(),
         };
         plan::write_ready(&data_dir, &ready).unwrap();
 

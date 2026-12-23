@@ -672,6 +672,22 @@ describe("MoveInView dry run", () => {
         expect(getByText(/Removed 1 agents and 0 folders/)).toBeTruthy();
     });
 
+    it("lists no removed agent after an undo that could not finish, and offers the undo again", async () => {
+        status = {
+            ok: true,
+            inventory: INVENTORY,
+            plan: DRY_RUN.plan,
+            team: TEAM.team,
+            ready: { ...READY, agents: [], removed: [READY_AGENT] },
+        };
+        const { getByRole, queryByRole } = render(() => <MoveInView ctx={ctx()} />);
+        await settle();
+        await settle();
+        expect(queryByRole("button", { name: "Open" })).toBeNull();
+        expect(getByRole("button", { name: "Undo this move-in" })).toBeTruthy();
+        expect((getByRole("button", { name: "Create 0 agents" }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
     it("says which approved agent was not made and still shows the ones that were", async () => {
         const created = {
             ok: true,

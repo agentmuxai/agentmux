@@ -87,6 +87,8 @@ pub(crate) async fn undo_plan(
     }
     let now = agentmux_common::time::now_ms();
     let undone_ready = ready.as_ref().map(|r| create::undone(r, now));
+    // If it could not finish, the agents it did remove stop being listed.
+    let left = ready.as_ref().filter(|_| !keep_agents).map(|r| create::part_undone(r, &failed_proposed));
     let mut answer = json!({
         "ok": true,
         "planId": plan_id,
@@ -102,6 +104,10 @@ pub(crate) async fn undo_plan(
     });
     let sealed = seal_undo(data_dir, plan_id, &mut manifest, &undone_ready, keep_record, failed, now)?;
     if !sealed {
+        if let Some(left) = left {
+            plan::write_ready(data_dir, &left).map_err(|e| format!("what was removed could not be recorded: {e}"))?;
+            answer["ready"] = json!(left);
+        }
         return Ok(answer);
     }
     answer["ready"] = json!(undone_ready);
@@ -440,7 +446,7 @@ fn remove_plan_record(data_dir: &Path, plan_id: &str) {
 fn created_folders(ready: &create::ReadyState) -> (Vec<String>, Vec<String>) {
     let mut removed = Vec::new();
     let mut notes = Vec::new();
-    for agent in &ready.agents {
+    for agent in ready.agents.iter().chain(&ready.removed) {
         if !agent.workspace_created {
             continue;
         }

@@ -56,6 +56,10 @@ pub struct ReadyState {
     /// When undo ran, if it has. An undone record keeps what it made, so the panel can say what went.
     pub undone_ms: Option<i64>,
     pub agents: Vec<CreatedAgent>,
+    /// Agents that an undo which could not finish did remove: no longer listed, and kept here so that the next
+    /// try still takes their folders back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<CreatedAgent>,
 }
 
 /// Why one approved agent was not made. The others are still made.
@@ -100,7 +104,7 @@ pub struct Prepared {
 
 /// A fresh record for a plan.
 pub fn new_ready(plan_id: &str, now_ms: i64) -> ReadyState {
-    ReadyState { version: READY_VERSION, plan_id: plan_id.to_string(), created_ms: now_ms, undone_ms: None, agents: Vec::new() }
+    ReadyState { version: READY_VERSION, plan_id: plan_id.to_string(), created_ms: now_ms, undone_ms: None, agents: Vec::new(), removed: Vec::new() }
 }
 
 /// The approved proposals this record does not hold yet, in the proposal's order.
@@ -110,7 +114,7 @@ pub fn pending<'a>(team: &'a TeamState, ready: &ReadyState) -> Vec<&'a ProposedA
 
 /// Whether a proposal is already in the record.
 pub fn holds(ready: &ReadyState, proposed_id: &str) -> bool {
-    ready.agents.iter().any(|agent| agent.proposed_id == proposed_id)
+    ready.agents.iter().chain(&ready.removed).any(|agent| agent.proposed_id == proposed_id)
 }
 
 /// Add one made agent to the record.
@@ -127,7 +131,19 @@ pub fn forget(ready: &mut ReadyState, proposed_id: &str) {
 
 /// The record an undo leaves: what it made stays named, and `undone_ms` says it was undone.
 pub fn undone(ready: &ReadyState, now_ms: i64) -> ReadyState {
-    ReadyState { undone_ms: Some(now_ms), ..ready.clone() }
+    let mut all = ReadyState { undone_ms: Some(now_ms), ..ready.clone() };
+    all.agents.append(&mut all.removed);
+    all
+}
+
+/// The record an undo that could not finish leaves: only the agents it could not remove are still listed, so a
+/// pane opened again does not offer the ones that are gone.
+pub fn part_undone(ready: &ReadyState, failed: &std::collections::BTreeSet<String>) -> ReadyState {
+    let (agents, gone): (Vec<CreatedAgent>, Vec<CreatedAgent>) =
+        ready.agents.iter().cloned().partition(|agent| failed.contains(&agent.proposed_id));
+    let mut removed = ready.removed.clone();
+    removed.extend(gone);
+    ReadyState { agents, removed, ..ready.clone() }
 }
 
 /// Refuse two approved agents that would take one name, before either is made: the later one is named.
@@ -492,5 +508,21 @@ mod tests {
         let after = undone(&ready, 9);
         assert_eq!(after.undone_ms, Some(9));
         assert_eq!(after.agents, ready.agents, "the panel can still say what went");
+    }
+
+    #[test]
+    fn an_undo_that_could_not_finish_lists_only_the_agents_still_there() {
+        let mut ready = new_ready("p1", 5);
+        record(&mut ready, created_of("a-1", "Webby"));
+        record(&mut ready, created_of("a-2", "Finny"));
+        let left = part_undone(&ready, &std::collections::BTreeSet::from(["a-2".to_string()]));
+        assert_eq!(left.agents.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Finny"]);
+        assert_eq!(left.removed.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Webby"]);
+        assert_eq!(left.undone_ms, None);
+        assert!(holds(&left, "a-1"), "a removed agent is not made again while the undo is unfinished");
+        // The try that finishes names them all.
+        let after = undone(&part_undone(&left, &std::collections::BTreeSet::new()), 9);
+        assert_eq!(after.agents.len(), 2);
+        assert!(after.removed.is_empty());
     }
 }
