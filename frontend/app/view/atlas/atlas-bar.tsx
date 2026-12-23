@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The rows over the Atlas's map: the Swarm filter, the layout toggle, Select, zoom, fit and refit, and under them the key
+ * The rows over the Atlas's map: the Swarm filter, the layout toggle, Select, zoom and refit, and under them the key
  * to the hosts' rings and to the lines. In a small pane they fold (atlas-fold.ts). The controls stay the same elements
  * when they do, so the one that has the focus keeps it, and each keeps its name for a screen reader.
  */
@@ -148,7 +148,6 @@ export function AtlasTop(props: AtlasTopProps): JSX.Element {
                 />
                 <IconButton icon="magnifying-glass-minus" label={t("atlas.zoom.out")} density="compact" onClick={() => props.zoom.zoomBy(1 / 1.25)} />
                 <IconButton icon="magnifying-glass-plus" label={t("atlas.zoom.in")} density="compact" onClick={() => props.zoom.zoomBy(1.25)} />
-                <IconButton icon="expand" label={t("atlas.zoom.fit")} density="compact" onClick={props.zoom.fit} />
                 <IconButton icon="rotate-right" label={t("atlas.refit")} density="compact" onClick={props.onRefit} />
             </div>
             {/* The keys: each host's ring beside its name, and the long dash of a further lead; a row only when there is something to explain. */}

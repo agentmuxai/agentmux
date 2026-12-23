@@ -103,7 +103,9 @@ describe("the Atlas's bar", () => {
         const seat = a.getByRole("radio", { name: "By seat" });
         expect(seat.textContent).toBe("");
         expect(a.getByRole("radio", { name: "By machine" }).getAttribute("aria-checked")).toBe("true");
-        for (const name of ["Filter agents", "2 hosts", "Zoom out", "Zoom in", "Fit all", "Refit"]) expect(a.getByRole("button", { name })).toBeTruthy();
+        for (const name of ["Filter agents", "2 hosts", "Zoom out", "Zoom in", "Refit"]) expect(a.getByRole("button", { name })).toBeTruthy();
+        // Refit is the one way back to the whole map: there is no second button that nearly does the same.
+        expect(a.queryByRole("button", { name: /^fit/i })).toBeNull();
         fireEvent.click(seat);
         expect(a.meta()["atlas:layout"]).toBe("seat");
         expect(seat.getAttribute("aria-checked")).toBe("true");

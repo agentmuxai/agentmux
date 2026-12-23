@@ -333,7 +333,7 @@ Decision 4's second half and the cloud tier, on the data three srv builds added:
 
 1. **The rule that comes first.** The fitted view shows every node, whatever the pane's shape. There is no smallest scale
    at which it stops and leaves the rest to panning. This is so when the pane opens, when agents come or go, when the pane
-   is resized, and after Fit or Refit.
+   is resized, and after Refit.
 2. **The layout.** Every card stands on one grid of columns. A lead stands above its reports. The reports fill the columns
    under it, row after row, each with its own reports under it as one block, so any lead can be as narrow as the pane
    needs. A block goes to the highest free place, the leftmost of them. Under a
@@ -356,14 +356,14 @@ Decision 4's second half and the cloud tier, on the data three srv builds added:
    motion). A change of state or of a line moves nothing.
 6. **A hand on the map comes first.** While the person drags, wheels or draws a selection, nothing moves: agents that came
    meanwhile are placed when the hand rests. In a view the person has panned or zoomed, the card nearest the pane's middle
-   stays where it is when others come or go. Fit, Refit or a change of layout takes the fitted view back.
+   stays where it is when others come or go. Refit or a change of layout takes the fitted view back.
    A drag writes one style of one element, at most once a frame, and makes no card, line or layout work anything out again.
    While it lasts the map is a graphics layer of its own, so a step moves its picture instead of painting every card.
 7. **The first paint is already fitted.** The pane is measured before the first draw and the layout is made for it. The
    size it is formed for is rounded to 16 px, and a resize is debounced (150 ms). The notes at the map's bottom keep a
    strip of their own, so none lies on a card.
-8. **Refit** measures the pane again, forgets the picture it kept, and lays the map out anew. **Fit** only takes the
-   fitted view back.
+8. **Refit** measures the pane again, forgets the picture it kept, lays the map out anew and shows all of it. It is the
+   only such button: one that only took the fitted view back did nearly the same, and is gone.
 
 **A small pane.** Under 420 px of width or 360 of height the rows over the map give way first (`atlas-fold.ts`): the bar is
 one short row, the search is a magnifier that opens it, By machine and By seat are two icons, and the key to the hosts is

@@ -5,7 +5,7 @@
  * The Atlas pane: the Swarm's agents as a map (docs/specs/SPEC_ATLAS_AGENT_MAP_2026_11_13.md). Agents are nodes, each
  * saying its host in words and wearing a ring in the host's colour (atlas-hosts.ts); a line runs from a lead to the
  * agent that reports to it. The wheel zooms, a drag on the
- * background pans, Fit shows it all, and Refit lays the map out again to best fit the pane
+ * background pans, and Refit lays the map out again to best fit the pane and shows all of it
  * (atlas-fitted-map.ts). A node opens a card; the card's Open and Start are the Swarm row's own actions.
  * A box dragged with Shift held (or with Select on) selects the agents it touches, for the Swarm's own Broadcast,
  * Stop and Supervisor mode (atlas-fleet-bar.tsx). A message between two agents draws a line from its sender to its
