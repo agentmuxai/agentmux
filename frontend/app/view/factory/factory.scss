@@ -289,3 +289,13 @@
 .factory-ledger__undone {
     color: var(--secondary-text-color);
 }
+
+// With no factory the templates are all there is: they may use the whole pane, not the share a card above a graph is held to.
+.factory.factory--empty .factory-offer {
+    max-height: 100%;
+    border-bottom: none;
+}
+
+.factory.factory--empty .factory-template-options {
+    max-height: none;
+}

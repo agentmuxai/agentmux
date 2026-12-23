@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Factory pane (docs/specs/SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §4): one factory's flow as a graph, its stages with
-// the checkpoints between them, and a detail panel for the selected checkpoint. It shows no Kanban tasks. A factory can be
+// the checkpoints between them, and a detail panel for the selected checkpoint. It shows factories only (factory-list.ts) and
+// no Kanban tasks. A factory can be
 // made here from a template and run, and its change history shows beside the graph
 // (SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §3.2, §3.4).
 
@@ -44,6 +45,7 @@ import {
     type FactoryPlanGate,
 } from "./factory-graph";
 import { FactoryLedgerList, FactoryNewPanel, type FactoryLedgerData } from "./factory-templates";
+import { useFactories, type Factories } from "./factory-list";
 import { FactoryRunSlot, useFactoryRun } from "./factory-run";
 import { FactoryOfferReach } from "./factory-offer";
 
@@ -342,28 +344,6 @@ export function FactoryDetail(props: { node: FactoryNode | null; gate: FactoryGa
     );
 }
 
-/** The boards the pane offers: archived ones (a factory creation undone archives its board) are left out. */
-function liveBoards(boards: KanbanBoardInfo[] | undefined): KanbanBoardInfo[] {
-    return (boards ?? []).filter((b) => !b.archived);
-}
-
-/** The board list and its default, fetched once on mount. */
-function useFactoryBoards(
-    setBoards: (boards: KanbanBoardInfo[]) => void,
-    setSlug: (pick: (current: string | null) => string | null) => void
-): void {
-    onMount(() => {
-        void Promise.resolve()
-            .then(() => RpcApi.KanbanListCommand(TabRpcClient, {}))
-            .then((board) => {
-                const live = liveBoards(board.boards);
-                setBoards(live);
-                setSlug((s) => s ?? board.default_board ?? live.find((b) => b.default)?.slug ?? live[0]?.slug ?? null);
-            })
-            .catch(() => undefined);
-    });
-}
-
 /**
  * Whether the pane is at or under the narrow width, followed as it resizes. The observer attaches
  * from an effect on the container element signal, not on mount: a pane that renders after mount
@@ -381,28 +361,29 @@ export function useFactoryNarrow(container: Accessor<HTMLDivElement | undefined>
 }
 
 /**
- * The graph the shown board draws: its factory's own checkpoints (read again when the factory's revision moves), and the
- * built-in ones for a board with no factory or a plan that could not be read.
+ * The graph of the factory shown: its own checkpoints, read again when the factory's revision moves, and the built-in ones
+ * only when its plan cannot be read. Null until that is known, and with no factory.
  */
-function useFactoryPlanGraph(slug: () => string | null, ledger: () => FactoryLedgerData | null): Accessor<KanbanFactoryGraph> {
+function useFactoryPlanGraph(slug: () => string | null, ledger: () => FactoryLedgerData | null): Accessor<KanbanFactoryGraph | null> {
     const [plan, setPlan] = createSignal<{ board: string; graph: KanbanFactoryGraph } | null>(null);
-    const revision = createMemo(() => {
+    const key = createMemo(() => {
+        const board = slug();
         const data = ledger();
-        return data?.factory ? `${data.board.slug}\n${data.factory.rev}` : "";
+        return board ? `${board}\n${data?.board.slug === board ? (data.factory?.rev ?? "") : ""}` : "";
     });
     createEffect(() => {
-        const key = revision();
-        if (!key) return;
-        const board = key.slice(0, key.indexOf("\n"));
+        const asked = key();
+        if (!asked) return;
+        const board = asked.slice(0, asked.indexOf("\n"));
         let live = true;
         void Promise.resolve()
             .then(() => RpcApi.FactoryExportCommand(TabRpcClient, { board }))
             .then((res) => {
                 const gates = res.plan.gates;
-                if (live && Array.isArray(gates)) setPlan({ board, graph: factoryPlanGraph(gates as FactoryPlanGate[]) });
+                if (live) setPlan({ board, graph: Array.isArray(gates) ? factoryPlanGraph(gates as FactoryPlanGate[]) : DEFAULT_FACTORY_GRAPH });
             })
             .catch(() => {
-                if (live) setPlan(null);
+                if (live) setPlan({ board, graph: DEFAULT_FACTORY_GRAPH });
             });
         onCleanup(() => {
             live = false;
@@ -410,7 +391,7 @@ function useFactoryPlanGraph(slug: () => string | null, ledger: () => FactoryLed
     });
     return createMemo(() => {
         const own = plan();
-        return own && own.board === slug() ? own.graph : DEFAULT_FACTORY_GRAPH;
+        return own && own.board === slug() ? own.graph : null;
     });
 }
 
@@ -454,6 +435,14 @@ function useFactoryLedger(
     });
 }
 
+/** A factory retired elsewhere shows in its own ledger first: read the factories again, so the pane leaves it. */
+function useFactoryRetired(factories: Factories, ledger: () => FactoryLedgerData | null): void {
+    createEffect(() => {
+        const data = ledger();
+        if (data && !data.factory && data.board.slug === untrack(factories.slug)) void factories.refresh();
+    });
+}
+
 /** Follows a one-shot `factory:new` in the pane's meta (the widget bar's "New factory" menu entry): clears it, then opens the picker. */
 function useFactoryNewMeta(ctx: PaneTabHostContext, setShowNew: (show: boolean) => void): void {
     createEffect(() => {
@@ -487,19 +476,14 @@ function useFactoryChanges(setChanged: (pick: (n: number) => number) => void): v
     onMount(() => onCleanup(onMuxEvent(WpsEvent.WorkQueueChanged, () => setChanged((n) => n + 1))));
 }
 
-/** Follows `factory:board` in the pane's meta, so a deep link or a reused open of an already-open pane switches its board. */
-function useFactoryBoardMeta(
-    ctx: PaneTabHostContext,
-    slug: () => string | null,
-    setSlug: (slug: string) => void,
-    setSelected: (selected: Selection | null) => void
-): void {
-    // The slug is read untracked: the effect follows the meta alone, so the picker's own setSlug
-    // (which lands before the async meta write) cannot bounce the pane back to the previous board.
+/** Follows `factory:board` in the pane's meta, so a deep link or a reused open of an already-open pane switches its factory. */
+function useFactoryBoardMeta(ctx: PaneTabHostContext, factories: Factories, setSelected: (selected: Selection | null) => void): void {
+    // Read untracked: the effect follows the meta alone, so the picker's own pick (which lands before the async meta write)
+    // cannot bounce the pane back to the previous factory.
     createEffect(() => {
         const board = ctx.meta()?.["factory:board"];
-        if (typeof board === "string" && board !== untrack(slug)) {
-            setSlug(board);
+        if (typeof board === "string" && board !== untrack(factories.wanted)) {
+            factories.want(board);
             setSelected(null);
         }
     });
@@ -514,11 +498,14 @@ function openDrone(droneId: string): void {
 function useFactorySelection(
     boards: () => KanbanBoardInfo[],
     slug: () => string | null,
-    graph: () => KanbanFactoryGraph,
+    graph: () => KanbanFactoryGraph | null,
     selected: () => Selection | null
 ) {
     const stages = createMemo(() => stagesOfBoard(infoOf(boards(), slug())));
-    const model = createMemo(() => factoryModel(graph(), stages()));
+    const model = createMemo(() => {
+        const own = graph();
+        return own ? factoryModel(own, stages()) : { nodes: [], gates: [] };
+    });
     // The chain carries every node except a lone Needs stage, drawn apart as the overlay it is (§1.1).
     const chain = createMemo(() => model().nodes.filter((n) => !(n.sources.length === 1 && n.sources[0] === "needs")));
     const needsNode = createMemo(() => model().nodes.find((n) => n.sources.length === 1 && n.sources[0] === "needs") ?? null);
@@ -547,12 +534,10 @@ function FactoryCreatedNote(props: { note: string | null; onDismiss: () => void 
     );
 }
 
-/** The pane's actions on boards and factories: adopt a just-created factory's board, switch boards, and undo a ledger change. */
+/** The pane's actions on factories: show a just-created one, switch between them, and undo a ledger change. */
 function useFactoryActions(deps: {
     ctx: PaneTabHostContext;
-    slug: () => string | null;
-    setSlug: (slug: string | null) => void;
-    setBoards: (boards: KanbanBoardInfo[]) => void;
+    factories: Factories;
     setSelected: (selected: Selection | null) => void;
     setShowNew: (show: boolean) => void;
     setShowSetup: (show: boolean) => void;
@@ -561,15 +546,6 @@ function useFactoryActions(deps: {
     setLedgerTick: (pick: (n: number) => number) => void;
 }) {
     const [undoError, setUndoError] = createSignal<string | null>(null);
-
-    const refreshBoards = () =>
-        Promise.resolve()
-            .then(() => RpcApi.KanbanListCommand(TabRpcClient, {}))
-            .then((board) => {
-                deps.setBoards(liveBoards(board.boards));
-                return board;
-            })
-            .catch(() => null);
 
     // A factory just created from the picker: close the picker, switch to its board, and leave its
     // one-line summary where the person can read it before the ledger section below explains more.
@@ -580,15 +556,15 @@ function useFactoryActions(deps: {
         deps.setLedger(null);
         deps.setCreatedNote(summary);
         deps.setSelected(null);
-        deps.setSlug(boardSlug);
+        deps.factories.made(boardSlug);
         void deps.ctx.setMeta({ "factory:board": boardSlug });
-        void refreshBoards();
+        void deps.factories.refresh();
         deps.setLedgerTick((n) => n + 1);
     };
 
-    /** Switch the board shown, clearing the selection, the previous board's ledger and notes, and recording the pick in the pane's meta. */
+    /** Switch the factory shown, clearing the selection, the previous one's ledger and notes, and recording the pick in the pane's meta. */
     const switchBoard = (next: string) => {
-        deps.setSlug(next);
+        deps.factories.want(next);
         deps.setSelected(null);
         deps.setLedger(null);
         setUndoError(null);
@@ -596,39 +572,22 @@ function useFactoryActions(deps: {
         void deps.ctx.setMeta({ "factory:board": next });
     };
 
-    // Undo one ledger change (§3.4): the summary lands in the note line, a refusal (an error string
-    // naming why, and any safe part) stays with the ledger. Undoing a creation archives its board, so
-    // the pane then falls back to the default board.
+    // Undo one ledger change (§3.4): the summary lands in the note line, a refusal (an error string naming why, and any safe
+    // part) stays with the ledger. Undoing a creation archives its board, so the factories are read again and the pane shows
+    // another one, or the templates.
     const onUndoChange = (changeId: string): Promise<void> => {
-        const board = deps.slug();
+        const board = deps.factories.slug();
         if (!board) return Promise.resolve();
         setUndoError(null);
         return Promise.resolve()
             .then(() => RpcApi.FactoryUndoCommand(TabRpcClient, { board, change_set: changeId }))
-            .then((res) => {
+            .then(async (res) => {
                 deps.setCreatedNote(res.summary);
-                if (!res.archived) {
-                    // The undo may have reverted stage names or grouping: refetch the board list the
-                    // graph derives its stages from, not only the ledger.
-                    void refreshBoards();
-                    deps.setLedgerTick((n) => n + 1);
-                    return undefined;
-                }
-                return refreshBoards().then((list) => {
-                    // The person may have switched boards while the undo was in flight; their choice
-                    // stands, and only the pane still showing the undone board falls back.
-                    if (deps.slug() !== board) return;
-                    const live = liveBoards(list?.boards);
-                    const next =
-                        (list?.default_board && live.some((b) => b.slug === list.default_board) ? list.default_board : undefined) ??
-                        live.find((b) => b.default)?.slug ??
-                        live[0]?.slug ??
-                        null;
-                    deps.setLedger(null);
-                    deps.setSlug(next);
-                    if (next) void deps.ctx.setMeta({ "factory:board": next });
-                    deps.setSelected(null);
-                });
+                // An undo may also have renamed or regrouped stages, which the factory list carries.
+                await deps.factories.refresh();
+                if (!res.archived) deps.setLedgerTick((n) => n + 1);
+                // The ids of the factory that is gone mean nothing on the one now shown.
+                else if (deps.factories.slug() !== board) deps.setSelected(null);
             })
             .catch((err: unknown) => setUndoError(err instanceof Error ? err.message : String(err)))
             .then(() => undefined);
@@ -638,10 +597,12 @@ function useFactoryActions(deps: {
 }
 
 export function create(ctx: PaneTabHostContext): PaneTabInstance {
-    const [boards, setBoards] = createSignal<KanbanBoardInfo[]>([]);
-    const [slug, setSlug] = createSignal<string | null>(
-        typeof ctx.meta()?.["factory:board"] === "string" ? (ctx.meta()?.["factory:board"] as string) : null
-    );
+    const saved = ctx.meta()?.["factory:board"];
+    const factories = useFactories(typeof saved === "string" ? saved : null);
+    const boards = () => factories.list() ?? [];
+    const slug = factories.slug;
+    // No factory to show: the pane says what one is and offers the templates, and nothing else.
+    const none = () => factories.list() !== null && slug() === null;
     const [selected, setSelected] = createSignal<Selection | null>(null);
     const [zoomLevel, setZoomLevel] = createSignal(1);
     const [narrow, setNarrow] = createSignal(false);
@@ -654,11 +615,11 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const [containerEl, setContainerEl] = createSignal<HTMLDivElement>();
 
     useFactoryChanges(setChanged);
-    useFactoryBoards(setBoards, setSlug);
     useFactoryNarrow(containerEl, setNarrow);
     useFactoryLedger(ctx, slug, changed, ledgerTick, setLedger);
+    useFactoryRetired(factories, ledger);
 
-    useFactoryBoardMeta(ctx, slug, setSlug, setSelected);
+    useFactoryBoardMeta(ctx, factories, setSelected);
     useFactoryNewMeta(ctx, setShowNew);
     useFactorySetupMeta(ctx, slug, setShowSetup);
     const run = useFactoryRun(() => ledger()?.factory?.template, slug);
@@ -667,9 +628,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const { model, chain, needsNode, selectedNode, selectedGate } = useFactorySelection(boards, slug, graph, selected);
     const { onFactoryCreated, onUndoChange, undoError, switchBoard } = useFactoryActions({
         ctx,
-        slug,
-        setSlug,
-        setBoards,
+        factories,
         setSelected,
         setShowNew,
         setShowSetup,
@@ -681,43 +640,47 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const component = () => (
         <div
             class="factory"
-            classList={{ "factory--narrow": narrow() }}
+            classList={{ "factory--narrow": narrow(), "factory--empty": none() }}
             style={{ zoom: paneZoom(ctx.blockId, ctx.meta()) }}
             ref={(el) => setContainerEl(el)}
         >
-            <FactoryToolbar
-                boards={boards()}
-                slug={slug()}
-                narrow={narrow()}
-                zoom={zoomLevel()}
-                onBoard={switchBoard}
-                onZoom={setZoomLevel}
-                onNewFactory={() => setShowNew(true)}
-                onRun={run.onRun()}
-            />
+            <Show when={slug()}>
+                <FactoryToolbar
+                    boards={boards()}
+                    slug={slug()}
+                    narrow={narrow()}
+                    zoom={zoomLevel()}
+                    onBoard={switchBoard}
+                    onZoom={setZoomLevel}
+                    onNewFactory={() => setShowNew(true)}
+                    onRun={run.onRun()}
+                />
+            </Show>
             <FactoryRunSlot run={run} slug={slug()} boards={boards()} onSent={setCreatedNote} />
             <Show when={showNew()}>
                 <FactoryNewPanel onCreated={onFactoryCreated} onClose={() => setShowNew(false)} />
             </Show>
-            <FactoryOfferReach ledger={ledger()} creating={showNew()} forced={showSetup()} onMade={onFactoryCreated} />
+            <FactoryOfferReach ledger={ledger()} creating={showNew()} forced={showSetup() || none()} onMade={onFactoryCreated} />
             <FactoryCreatedNote note={createdNote()} onDismiss={() => setCreatedNote(null)} />
-            <div class="factory-main">
-                <FactoryGraph
-                    chain={chain()}
-                    gates={model().gates}
-                    needs={needsNode()}
-                    narrow={narrow()}
-                    zoom={zoomLevel()}
-                    blockId={ctx.blockId}
-                    selected={selected()}
-                    onPickNode={(id) => setSelected({ kind: "node", id })}
-                    onPickGate={(id) => setSelected({ kind: "gate", id })}
-                />
-                <Show when={selected()}>
-                    <FactoryDetail node={selectedNode()} gate={selectedGate()} onOpenDrone={openDrone} />
-                </Show>
-                <FactoryLedgerList data={ledger()} onUndo={onUndoChange} undoError={undoError()} />
-            </div>
+            <Show when={slug()}>
+                <div class="factory-main">
+                    <FactoryGraph
+                        chain={chain()}
+                        gates={model().gates}
+                        needs={needsNode()}
+                        narrow={narrow()}
+                        zoom={zoomLevel()}
+                        blockId={ctx.blockId}
+                        selected={selected()}
+                        onPickNode={(id) => setSelected({ kind: "node", id })}
+                        onPickGate={(id) => setSelected({ kind: "gate", id })}
+                    />
+                    <Show when={selected()}>
+                        <FactoryDetail node={selectedNode()} gate={selectedGate()} onOpenDrone={openDrone} />
+                    </Show>
+                    <FactoryLedgerList data={ledger()} onUndo={onUndoChange} undoError={undoError()} />
+                </div>
+            </Show>
         </div>
     );
 
