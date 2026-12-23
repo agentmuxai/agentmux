@@ -383,10 +383,7 @@ pub fn ensure_settings_file(state: &Arc<AppState>) -> Result<serde_json::Value, 
 // --- Settings helpers (ported from src-tauri/src/commands/platform.rs) ---
 
 pub(crate) fn read_settings_jsonc(path: &std::path::Path) -> serde_json::Map<String, serde_json::Value> {
-    if !path.exists() {
-        return serde_json::Map::new();
-    }
-    match std::fs::read_to_string(path).ok().and_then(|c| agentmux_common::settings_jsonc::parse_jsonc(&c)) {
+    match agentmux_common::settings_jsonc::read_file_or_last_good(path) {
         Some(serde_json::Value::Object(map)) => map,
         _ => serde_json::Map::new(),
     }
