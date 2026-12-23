@@ -422,3 +422,29 @@ async fn filing_on_a_shared_board_says_it_is_shared() {
     assert!(on_shared["shared"].as_str().unwrap_or_default().starts_with("This board is shared"), "{on_shared}");
     assert!(file(&state, "stays", None).await.get("shared").is_none());
 }
+
+#[tokio::test]
+async fn sharing_status_says_nothing_of_a_board_the_asking_agent_is_not_on() {
+    use crate::backend::storage::wan_identity::WanIdentityStore;
+    use crate::backend::user_sync::{kanban, kanban_share};
+    let state = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    state.mstore.set_wan_identity(std::sync::Arc::new(WanIdentityStore::open(&dir.path().join("wan.db")).unwrap()));
+    create(&state, "Work", &[]);
+    create(&state, "Team", &["agentx"]);
+    let id_of = |key: &str| state.work_store.work_board_resolve(Some(key), 0).unwrap().id;
+    {
+        let (work, team) = (id_of("work"), id_of("team"));
+        let conn = state.work_store.conn().lock().unwrap();
+        kanban::init(&conn).unwrap();
+        kanban_share::share(&conn, &work, "kanban.work", "other", None).unwrap();
+        kanban_share::share(&conn, &team, "kanban.team", "other", None).unwrap();
+    }
+    let ask = |who: &'static str| crate::server::work_boards_share::share_act(&state, Some((who, "")), who, "status", None);
+    let seen = ask("naki").await.unwrap();
+    let all = seen.to_string();
+    assert!(all.contains("work: shared"), "{all}");
+    assert!(!all.contains("team") && !all.contains(&id_of("team")), "{all}");
+    let listed = ask("agentx").await.unwrap();
+    assert!(listed["note"].as_str().unwrap().contains("team: shared"), "{listed}");
+}

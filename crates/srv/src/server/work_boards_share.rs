@@ -23,7 +23,8 @@ fn sent_words(preview: &Value) -> (i64, String) {
     (cards, to)
 }
 
-/// Where every board `who` sees stands, in words.
+/// Where every board `who` sees stands, in words. Only the words: the pane's own status names every board and waiting
+/// computer, which an agent left off a board's list is not to be told.
 async fn status(state: &AppState, who: Option<(&str, &str)>) -> Result<Value, String> {
     let reading = state.clone();
     let status = tokio::task::spawn_blocking(move || board_share::status(&reading)).await.map_err(|e| e.to_string())??;
@@ -52,7 +53,7 @@ async fn status(state: &AppState, who: Option<(&str, &str)>) -> Result<Value, St
     if lines.is_empty() {
         lines.push("No board is shared with other computers.".to_string());
     }
-    Ok(json!({ "ok": true, "note": lines.join("\n"), "status": status }))
+    Ok(json!({ "ok": true, "note": lines.join("\n") }))
 }
 
 /// One sharing move by an agent named `actor`. `who` is its id and UID, to hold it to the boards it sees.
