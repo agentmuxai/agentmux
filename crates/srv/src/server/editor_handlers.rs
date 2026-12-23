@@ -163,11 +163,11 @@ pub fn register_editor_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     register_agent_config(engine, state);
 }
 
-/// The user's home folder, or the command's own message when there is none.
 fn scratch_dir(home: &std::path::Path) -> std::path::PathBuf {
     scratch::scratch_dir_in(home, std::env::var_os("AGENTMUX_HOME_OVERRIDE"))
 }
 
+/// The user's home folder, or the command's own message when there is none.
 fn home_or(message: &str) -> Result<std::path::PathBuf, String> {
     dirs::home_dir().ok_or_else(|| message.to_string())
 }
