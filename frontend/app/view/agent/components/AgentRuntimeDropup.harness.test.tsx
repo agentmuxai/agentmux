@@ -248,6 +248,17 @@ describe("AgentRuntimeDropup model routes for an ACP harness", () => {
         expect(screen.getByRole("option", { name: /GLM 5/ })).toBeInTheDocument();
     });
 
+    it("puts the stored pick back when a fresh session is refused and no running model is reported", async () => {
+        modelPanel.mockResolvedValue(routed());
+        moveAgent.mockRejectedValueOnce(new Error("so this model change was not made"));
+        renderDropup({ "agent:harness-choice": { model: "grok-4.5" } });
+        await open();
+        await userEvent.click(await screen.findByRole("option", { name: /Start a fresh session/ }));
+        await userEvent.click(screen.getByRole("option", { name: /Grok 4\.7 Fast/ }));
+        const written = setMeta.mock.calls.map((c) => (c[1] as { meta: Record<string, { model: string }> }).meta["agent:harness-choice"].model);
+        expect(written).toEqual(["grok-4.7-build-fast", "grok-4.5"]);
+    });
+
     it("takes a model too small for the conversation only with a fresh session, as the harness can't be compacted here", async () => {
         modelPanel.mockResolvedValue(routed({ compact_first: "Holds 200K and the conversation is 300K" }));
         renderDropup(paneMeta("grok-4.7", "high"));

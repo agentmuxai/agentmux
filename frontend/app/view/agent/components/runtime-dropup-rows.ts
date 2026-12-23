@@ -5,7 +5,7 @@
 
 import { getProvider } from "../providers";
 import { refreshCodexModels } from "../providers/codex-models-refresh";
-import { refreshHarnessModels } from "../harness-options";
+import { harnessChoiceOf, refreshHarnessModels } from "../harness-options";
 import { dismissModelUndone } from "../model-undone";
 import { runningModelNote } from "../resolved-model";
 import { isPersistentLaunch } from "../launch-args";
@@ -244,7 +244,8 @@ function createModelPick(s: DropupState) {
         // The harness's own model with a fresh session: the pick is saved without a restart of its own, then srv starts the
         // next session on it (leaving a route on the way). Refused, srv changed nothing, so the pane's model goes back.
         const pickOwnFresh = async (model: string) => {
-            const before = s.isHarness() ? s.runningModel() : s.shown().model;
+            // A harness that has reported no running model yet goes back to the pick it had stored.
+            const before = s.isHarness() ? s.runningModel() || harnessChoiceOf(s.props.blockAtom()?.meta)?.model : s.shown().model;
             const save = (value: string) => (s.isHarness() ? s.pickHarness("model", value, false) : s.updateRuntime({ model: value }, { restart: false }));
             if (!(await save(model))) return false;
             try {
