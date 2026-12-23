@@ -280,7 +280,8 @@ export function seedRuntime(story?: DemoStoryState): Obj[] {
             desired: "running",
             name: agent.name,
             provider: agent.provider,
-            icon: agent.provider === "gemini" ? "gemini" : agent.provider === "codex" ? "openai" : "claude",
+            // No icon of its own, so the palette draws the provider's logo.
+            icon: "",
             color: agent.color,
             runtime: "host",
         };
