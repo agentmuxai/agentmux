@@ -36,14 +36,14 @@ import type { AtlasAgent, AtlasEdge, AtlasRegion, AtlasState } from "./atlas-gra
 import { AtlasKeys, HostLabel, hostAttrs, machineDetail, onHost, ringVars } from "./atlas-host-mark";
 import { hostStyles, ringsDrawn, type HostStyle } from "./atlas-hosts";
 import { compactNameSize, sameHeights, useAtlasFittedMap, useStandingGraph } from "./atlas-fitted-map";
-import { fitMap, NODE_H, NODE_W, type AtlasLayout, type NodeHeights } from "./atlas-layout";
+import { wholeCardsFit, NODE_H, NODE_W, type AtlasLayout, type NodeHeights } from "./atlas-layout";
 import type { AtlasData } from "./atlas-model";
 import { ATLAS_LAYOUT_META, readAtlasLayout, type AtlasLayoutMode } from "./atlas-layout-mode";
 import { useAtlasLasso } from "./atlas-lasso";
 import { NOT_BACKGROUND, useAtlasPanZoom, type AtlasPanZoom } from "./atlas-pan-zoom";
 import { selectionKeyOf } from "./atlas-select";
 import { clampZoom, type Viewport } from "./atlas-viewport";
-import { nodeHeights, nodeTasksOf, showTaskLines } from "./atlas-node-tasks";
+import { nodeHeights, nodeTasksOf, showTaskLines, TASK_LINES_MIN_K } from "./atlas-node-tasks";
 import { NodeTasksList, TaskCount } from "./atlas-node-tasks-view";
 import type { AtlasWork, NodeTasks } from "./atlas-work";
 import { useAtlasTasks, useAtlasWork } from "./atlas-work-store";
@@ -612,10 +612,10 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
     const { tasks, nodeTaskLists, lineHeights } = useNodeTasks(data);
     // Nodes list their tasks line by line when the fitted map with the lines is big enough to read them, or the person has
     // zoomed in to a scale that is. Otherwise a node says how many it has, and keeps the height every node has.
-    const fitWithLines = createMemo(() =>
-        lineHeights().size === 0 ? 0 : fitMap(graph(), mode(), zoom.shape(), lineHeights()).k
+    const linesFit = createMemo(
+        () => lineHeights().size > 0 && wholeCardsFit(graph(), mode(), zoom.shape(), lineHeights(), TASK_LINES_MIN_K)
     );
-    const lines = createMemo(() => lineHeights().size > 0 && showTaskLines(fitWithLines(), zoom.touched(), zoom.view().k));
+    const lines = createMemo(() => lineHeights().size > 0 && showTaskLines(linesFit(), zoom.touched(), zoom.view().k));
     const heights = createMemo(() => (lines() ? lineHeights() : NO_NODE_HEIGHTS));
     const { layout, compact, calm, refit } = useAtlasFittedMap({ graph, mode, heights, zoom });
     const sel = useAtlasSelection(data, zoom, layout);

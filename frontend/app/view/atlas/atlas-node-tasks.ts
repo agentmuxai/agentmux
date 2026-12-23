@@ -39,9 +39,8 @@ export function nodeHeights(tasks: ReadonlyMap<string, NodeTasks>): NodeHeights 
 }
 
 /**
- * Whether nodes list their tasks: when the fitted view of the map with the lines (`fitK`, its scale) reads them, or when
- * the person has zoomed in (`touched`) to a scale (`k`) that does. A busy map fits small and shows counts; zooming in shows the lines.
+ * Whether nodes list their tasks: when whole cards with the lines fit at a scale that reads them (`fits`), or when the person has zoomed in (`touched`) to a scale (`k`) that does. A busy map fits small and shows counts; zooming in shows the lines.
  */
-export function showTaskLines(fitK: number, touched: boolean, k: number): boolean {
-    return fitK >= TASK_LINES_MIN_K || (touched && k >= TASK_LINES_MIN_K);
+export function showTaskLines(fits: boolean, touched: boolean, k: number): boolean {
+    return fits || (touched && k >= TASK_LINES_MIN_K);
 }

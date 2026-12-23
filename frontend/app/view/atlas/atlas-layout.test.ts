@@ -19,6 +19,7 @@ import {
     TASK_LINE_H,
     TASKS_GAP,
     TASKS_PAD_BOTTOM,
+    wholeCardsFit,
     type AtlasLayout,
     type PaneShape,
     type Placed,
@@ -314,6 +315,34 @@ describe("who stands where", () => {
     });
 });
 
+describe("whose report a card is", () => {
+    it("is plain: under a lead's reports, a card of another lead stands clearly farther away than their own rows do", () => {
+        for (const [name, graph] of Object.entries(GRAPHS)) {
+            for (const mode of MODES) {
+                // By machine a report on another host than its lead stands in its own host's grid, under nobody.
+                const host = (key: string) => (mode === "machine" ? key.split("/")[0] : "");
+                const leadOf = new Map(graph.edges.filter((e) => host(e.from) === host(e.to)).map((e) => [e.to, e.from]));
+                for (const [shape, pane] of Object.entries(PANES)) {
+                    const { layout } = fitMap(graph, mode, pane);
+                    const { region, reportRow } = layout.gaps;
+                    expect(region).toBeGreaterThan(reportRow * 1.5);
+                    const tooNear: string[] = [];
+                    for (const [upper, p] of layout.nodes) {
+                        const lead = leadOf.get(upper);
+                        // A lead's own row of single reports is what the next card can be taken for.
+                        if (lead === undefined || [...leadOf.values()].includes(upper)) continue;
+                        for (const [lower, q] of layout.nodes) {
+                            const under = Math.abs(p.x - q.x) < NODE_W && q.y >= bottom(p);
+                            if (under && leadOf.get(lower) !== lead && q.y - bottom(p) < region - 1e-6) tooNear.push(`${lower} under ${upper}`);
+                        }
+                    }
+                    expect(tooNear, `${name}, ${mode}, ${shape}`).toEqual([]);
+                }
+            }
+        }
+    });
+});
+
 describe("an agent more or less", () => {
     it("keeps the picture on show while it is about as good, and still fits it whole", () => {
         for (const mode of MODES) {
@@ -381,6 +410,31 @@ describe("the gaps close as the map is zoomed in", () => {
     it("is the fitted picture itself at the gaps it was fitted with", () => {
         const { form, layout } = fitMap(realFleet(), "machine", PANES.tall);
         expect(formMap(realFleet(), "machine", form)).toEqual(layout);
+    });
+});
+
+describe("whether whole cards fit", () => {
+    const tall = (graph: AtlasGraph) => new Map(graph.regions.flatMap((r) => r.shown).map((a) => [a.key, nodeHeight(3)]));
+
+    it("is never answered by the compact cards that would", () => {
+        const graph = bigLead(0, 0, 15);
+        const pane = { w: 448, h: 256 };
+        expect(fitMap(graph, "machine", pane, tall(graph))).toMatchObject({ form: { compact: true } });
+        expect(fitMap(graph, "machine", pane, tall(graph)).k).toBeGreaterThan(0.8);
+        expect(wholeCardsFit(graph, "machine", pane, tall(graph), 0.8)).toBe(false);
+        expect(wholeCardsFit(graph, "machine", pane, new Map(), MIN_READABLE_K)).toBe(true);
+    });
+
+    it("gives the same map after the question as without it", () => {
+        for (const mode of MODES) {
+            for (const pane of Object.values(PANES)) {
+                const [asked, fresh] = [realFleet(), realFleet()];
+                const heights = tall(asked);
+                for (const atLeast of [0.9, MIN_READABLE_K, 0.3]) wholeCardsFit(asked, mode, pane, heights, atLeast);
+                expect(fitMap(asked, mode, pane, heights)).toEqual(fitMap(fresh, mode, pane, tall(fresh)));
+                expect(fitMap(asked, mode, pane)).toEqual(fitMap(fresh, mode, pane));
+            }
+        }
     });
 });
 

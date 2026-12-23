@@ -336,10 +336,13 @@ Decision 4's second half and the cloud tier, on the data three srv builds added:
    is resized, and after Fit or Refit.
 2. **The layout.** Every card stands on one grid of columns. A lead stands above its reports. The reports fill the columns
    under it, row after row, each with its own reports under it as one block, so any lead can be as narrow as the pane
-   needs. A block goes to the highest free place, the leftmost of them. The agents with no lead and no reports come last.
+   needs. A block goes to the highest free place, the leftmost of them. Under a
+   report that has its own reports the gap is clearly larger (28 px, not 16), so the next card is not taken for one of theirs. The agents with no lead and no reports come last.
    By machine, the agents of one host are one block, and the hosts are packed the same way.
 3. **The search.** `fitMap` tries how many columns the map, a tree and a lead inside a tree may take, and keeps the
-   picture with the largest cards; of two as large, the one with fewer wrapped reports. It is made in the page, in the
+   picture with the largest cards; of two as large, the one with fewer wrapped reports. With more
+   than 60 cards, and again with more than 120, fewer combinations are tried: by the count, never by a clock, so the same
+   agents give the same picture on every computer. It is made in the page, in the
    same step as the change that asked for it: there is no worker and no later answer.
 4. **When whole cards would be too small to read** (a scale under `MIN_READABLE_K`, 0.6), what the cards say gives way
    before the map does, in this order: first the area, the host and the icon go, and the cards are 26 px high with the

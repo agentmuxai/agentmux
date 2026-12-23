@@ -43,11 +43,14 @@ export const CONTAINER_FRAME_OUT = 7;
 /** The gap between two nodes of a row, and between one level and the next. */
 export const GAP_X = 14;
 export const GAP_Y = 40;
-/** Between the rows a lead's reports are wrapped into. */
+/**
+ * Between the rows a lead's reports are wrapped into. Under a report that has its own reports it is `REGION_GAP`, so the
+ * next card is not taken for one of theirs.
+ */
 const REPORT_ROW_GAP = 16;
 /** Between the edge of the map and its nodes: room for a container's frame (CONTAINER_FRAME_OUT) and a host's ring. */
 const PAD = 10;
-/** Between the groups of two hosts, side by side or one row under another: wide enough that a group reads as one. */
+/** Between two groups of cards, one host's or one lead's with its reports, and the next: wide enough that a group reads as one. */
 const REGION_GAP = 28;
 
 /**
@@ -158,10 +161,17 @@ const KEEP_SHARE = 0.93;
 const SAME_SCALE = 0.005;
 /** The most columns tried. */
 const MAX_COLS = 40;
-/** How many columns the reports of a lead inside a tree may take, tried in turn. */
-const SUB_COLS = [1, 2, 3, 4, 6, 9];
-/** The share of the map's columns one tree (By seat) or one host (By machine) may take, tried in turn. */
-const TREE_SHARES = [1, 0.75, 0.5, 0.34];
+/**
+ * What is tried in turn, by how many cards there are: `sub`, how many columns the reports of a lead inside a tree may take,
+ * and `share`, the share of the map's columns one tree (By seat) or one host (By machine) may take. With more cards there is
+ * more to place in each picture and less between one and the next, so fewer are tried. It goes by the count alone, never by
+ * a clock: the same agents give the same picture on every computer.
+ */
+const TRIES = [
+    { upTo: 60, sub: [1, 2, 3, 4, 6, 9], share: [1, 0.75, 0.5, 0.34] },
+    { upTo: 120, sub: [1, 2, 4], share: [1, 0.5, 0.34] },
+    { upTo: Number.POSITIVE_INFINITY, sub: [1, 2, 3], share: [1, 0.5] },
+];
 
 /** How a picture is formed: enough to make the same one again, with other gaps or heights. */
 export interface MapForm {
@@ -308,7 +318,7 @@ function newTreeBlock(g: Group, root: string, reports: readonly string[], cols: 
     const leads = reports.filter((r) => g.trees.children.has(r));
     const rest = reports.filter((r) => !g.trees.children.has(r));
     const blocks = [...leads, ...rest].map((r) => treeBlock(g, r, Math.min(cols, subCols), subCols, m, true));
-    const placed = pack(blocks, cols, m, () => m.gaps.reportRow);
+    const placed = pack(blocks, cols, m, (b) => (b.inside.length > 0 ? m.gaps.region : m.gaps.reportRow));
     const top = headH + m.gaps.level;
     // Over the middle of its reports. Inside another tree it stands on the grid too: that tree's lines run down the gaps.
     const middle = (placed.w - 1) / 2;
@@ -444,13 +454,16 @@ function leastHeight(groups: readonly Group[], gaps: Gaps): (cols: number) => nu
     return (cols) => all / cols - gap + gaps.pad * 2;
 }
 
-/** The `SUB_COLS` that make a difference: past the most reports a lead inside a tree has, they are all the same. */
-function subColsFor(groups: readonly Group[]): number[] {
+/** What to try for these cards. Past the most reports a lead inside a tree has, more columns for them change nothing. */
+function triesFor(groups: readonly Group[]) {
+    let cards = 0;
     let most = 1;
     for (const { trees } of groups) {
+        cards += trees.keys.length;
         for (const reports of trees.children.values()) for (const k of reports) most = Math.max(most, trees.children.get(k)?.length ?? 0);
     }
-    return SUB_COLS.filter((_, i) => i === 0 || SUB_COLS[i - 1] < most);
+    const { sub, share } = TRIES.find((t) => cards <= t.upTo)!;
+    return { subs: sub.filter((_, i) => i === 0 || sub[i - 1] < most), shares: share };
 }
 
 /** The largest picture with these cards and gaps, or null when none has a scale of `atLeast`. */
@@ -468,8 +481,9 @@ function largest(
     let most = 0;
     /** No picture smaller than this can be the answer. */
     const floor = () => Math.max(most * (1 - SAME_SCALE), atLeast);
-    for (const subCols of subColsFor(groups)) {
-        for (const share of TREE_SHARES) {
+    const { subs, shares } = triesFor(groups);
+    for (const subCols of subs) {
+        for (const share of shares) {
             for (let cols = 1; cols <= MAX_COLS; cols++) {
                 const treeCols = Math.max(1, Math.ceil(cols * share));
                 if (share < 1 && treeCols === cols) continue;
@@ -494,9 +508,29 @@ function largest(
     return all.length > 0 && most >= atLeast ? bestOf(all, most) : null;
 }
 
+/** The last search for whole cards of a graph: the pane asks whether they fit with their task lines, then for the map. */
+const lastWhole = new WeakMap<AtlasGraph, { of: string; heights: NodeHeights; atLeast: number; found: Tried | null }>();
+
+/** The largest picture of whole cards, or null when none has a scale of `atLeast`. */
+function largestWhole(graph: AtlasGraph, mode: AtlasLayoutMode, pane: PaneShape, heights: NodeHeights, atLeast: number): Tried | null {
+    const of = `${mode}|${pane.w}x${pane.h}`;
+    const last = lastWhole.get(graph);
+    if (last && last.of === of && last.heights === heights && (last.found || atLeast >= last.atLeast)) {
+        return last.found && last.found.k >= atLeast ? last.found : null;
+    }
+    const found = largest(groupsOf(graph, mode, heights, false), mode, pane, { compact: false, spread: 1 }, atLeast);
+    lastWhole.set(graph, { of, heights, atLeast, found });
+    return found;
+}
+
+/** Whether whole cards of these heights fit `pane` at a scale of `atLeast`. */
+export function wholeCardsFit(graph: AtlasGraph, mode: AtlasLayoutMode, pane: PaneShape, heights: NodeHeights, atLeast: number): boolean {
+    return pane.w > 0 && pane.h > 0 && largestWhole(graph, mode, pane, heights, atLeast) !== null;
+}
+
 /** The best picture for `pane`: whole cards while they can be read, then compact ones, then those with the gaps closed. */
 function bestFor(graph: AtlasGraph, mode: AtlasLayoutMode, pane: PaneShape, heights: NodeHeights, leastWhole: number): Tried {
-    const whole = largest(groupsOf(graph, mode, heights, false), mode, pane, { compact: false, spread: 1 }, leastWhole);
+    const whole = largestWhole(graph, mode, pane, heights, leastWhole);
     if (whole) return whole;
     const cards = groupsOf(graph, mode, heights, true);
     return (

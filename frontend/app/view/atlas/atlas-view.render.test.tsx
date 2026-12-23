@@ -926,6 +926,17 @@ describe("the tasks on the nodes", () => {
         expect(words()).toBe("A0");
     });
 
+    it("keeps whole cards with how many tasks where only compact ones would fit with the lines", () => {
+        size.w = 448;
+        size.h = 256;
+        const names = Array.from({ length: 16 }, (_, i) => `A${i}`);
+        workFor.board = names.flatMap((n, i) => [1, 2, 3].map((t) => held(i * 10 + t, `b-${n}`)));
+        const { getAllByTestId, queryAllByTestId } = rig(names.map((n) => agent(n, "local", { blockId: `b-${n}` })));
+        expect(getAllByTestId("atlas-node-count")).toHaveLength(16);
+        expect(queryAllByTestId("atlas-node-tasks")).toHaveLength(0);
+        expect(getAllByTestId("atlas-node")[0].textContent).toContain("No seat");
+    });
+
     it("says only how many in a busy map that fits too small to read the lines, and lists them once the person zooms in", () => {
         size.w = 520;
         size.h = 320;
