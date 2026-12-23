@@ -106,6 +106,8 @@ fn may_ask(uid: &str, drone: &str, graph: &str, now_ms: i64) -> Result<(), Strin
 struct Held {
     drone_id: String,
     graph_hash: String,
+    /// Each step on this computer with the digest of its files, as the person was shown them.
+    host: Vec<(String, String)>,
     input: Value,
     /// For a change: what to do, and the revision the agent saw (the change is not made over another one).
     change: Option<(Change, String)>,
@@ -158,8 +160,12 @@ fn outside_calls(drone: &DroneDefinition) -> String {
 pub(crate) async fn ask(state: &AppState, who: (&str, &str), drone: &DroneDefinition, input: Value, what: What) -> Result<Value, String> {
     let hash = graph_hash(&drone.graph);
     let can_do = fit(&format!("{}{}", can_do(drone), outside_calls(drone)));
-    let held = Held { drone_id: drone.id.clone(), graph_hash: hash.clone(), input: input.clone(), change: None, at: std::time::Instant::now() };
-    file(state, who, drone, (what, can_do, payload_fact(&input), graph_fact(&hash), reaches_of(drone)), held).await
+    // A step on this computer is shown whole, and what it runs is noted as it is now.
+    let commands = crate::server::drone_host_run::notice(drone)?;
+    let host = crate::server::drone_host_run::files_now(drone).map_err(|e| format!("INVALID_ARG: {e}"))?;
+    let reaches = commands.unwrap_or_else(|| reaches_of(drone));
+    let held = Held { drone_id: drone.id.clone(), graph_hash: hash.clone(), host, input: input.clone(), change: None, at: std::time::Instant::now() };
+    file(state, who, drone, (what, can_do, payload_fact(&input), graph_fact(&hash), reaches), held).await
 }
 
 /// Whether running `drone` reaches outside AgentMux, and why, as the notice says it.
@@ -192,6 +198,7 @@ pub(crate) async fn ask_change(
     let held = Held {
         drone_id: drone.id.clone(),
         graph_hash: graph_hash(&drone.graph),
+        host: Vec::new(),
         input: Value::Null,
         change: Some((change.clone(), base_revision.to_string())),
         at: std::time::Instant::now(),
@@ -298,6 +305,14 @@ pub(crate) async fn run_after_countdown(state: AppState, request: Request) -> Re
     if let Some(why) = crate::server::drone_agent::why_vault_refuses(&state, &drone, &request.requester_slug) {
         return Err(why);
     }
+    if let Some(why) = crate::server::drone_host_run::refusal_for_start(&state, (&request.requester_uid, &request.requester_slug), &drone) {
+        return Err(why);
+    }
+    if crate::server::drone_host_run::files_now(&drone)? != entry.host {
+        return Err(format!("a program or script of {:?} changed while the request waited, so it is not what the person saw; ask again", drone.name));
+    }
+    // Before the run starts: the step looks for it when it runs.
+    crate::server::drone_host_run::let_run(&state, &drone.id, &request.requester_uid, &entry.graph_hash, &entry.host, agentmux_common::time::now_ms())?;
     let run_id = crate::server::drone_handlers::start_agent_drone_run(&state, &drone, entry.input, &request.requester_uid).await?;
     // The person's countdown let this agent run this graph: the same graph runs again without asking.
     if crate::server::drone_agent::calls_a_drone(&drone) {

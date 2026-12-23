@@ -172,6 +172,7 @@ mod drone_run_on;
 pub(crate) mod drone_approval_handlers;
 pub(crate) mod drone_access_handlers;
 pub(crate) mod drone_fire;
+pub(crate) mod drone_host_run;
 pub(crate) mod drone_handlers;
 pub(crate) mod drone_payload;
 pub(crate) mod drone_replay;

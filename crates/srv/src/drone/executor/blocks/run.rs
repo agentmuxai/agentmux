@@ -21,8 +21,8 @@
 //!                stops the step before it starts.
 //!   * `cwd`      optional, a directory inside the container.
 //!   * `image`    optional, the container image; this AgentMux's base image when absent.
-//!   * `where`    `"container"` (the default). `"host"` is refused: it needs a named allowance that
-//!                this build has no way to give.
+//!   * `where`    `"container"` (the default) or `"host"`: a step on this computer, which has its own, narrower settings
+//!                and runs only once the person has let that exact command run (`run_host`).
 //!   * `ok_exit_codes`  optional, the exit codes that are not a failure (`[0]` when absent).
 //!   * `timeout_seconds`  how long it may run: 5 minutes when absent, at most 60 minutes.
 //!
@@ -95,7 +95,8 @@ pub(crate) fn parse(node: &FlowNode) -> Result<RunSpec, String> {
     }
     match data.get("where").and_then(Value::as_str).map(str::trim) {
         None | Some("") | Some("container") => {}
-        Some("host") => return Err("run block: `where: host` needs a named allowance that this build can't give yet; use `where: container`".to_string()),
+        // A step on this computer is `run_host`'s: never composed for a container.
+        Some("host") => return Err("run block: a step on this computer is not a container step".to_string()),
         Some(other) => return Err(format!("run block: `where` is `container` or `host`, not `{other}`")),
     }
     let command: Vec<String> = data
@@ -172,6 +173,9 @@ pub(crate) fn parse(node: &FlowNode) -> Result<RunSpec, String> {
 
 /// The block is set rightly. Called when a graph is checked.
 pub fn check(node: &FlowNode) -> Result<(), String> {
+    if super::run_host::is_host(node) {
+        return super::run_host::parse(node).map(|_| ());
+    }
     parse(node).map(|_| ())
 }
 
@@ -204,6 +208,9 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<(OneSho
 }
 
 pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, String> {
+    if super::run_host::is_host(node) {
+        return super::run_host::run(node, &scope.drone_id).await;
+    }
     let (mut one, ok_codes) = compose(node, scope)?;
     let state = crate::drone::host::state()?;
     let spec = parse(node)?;

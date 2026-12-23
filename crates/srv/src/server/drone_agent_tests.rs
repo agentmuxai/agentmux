@@ -483,3 +483,169 @@ async fn a_run_of_a_drone_that_is_not_the_agents_shows_it_no_output() {
     let shown = call(&state, "runs", json!({ "drone_id": d.id })).await.unwrap();
     assert!(shown["runs"][0]["output"].as_str().unwrap().contains("private"), "{shown}");
 }
+
+// ── a step on this computer ─────────────────────────────────────────────
+
+/// `korp` runs on this computer and `boxed` in a container.
+fn two_agents(state: &AppState) {
+    for (uid, slug, kind) in [("uid-korp", "korp", "agent"), ("uid-boxed", "boxed", "container")] {
+        let mut def = crate::backend::storage::agents::test_agent_def(uid, slug, "claude", kind, 1, "");
+        def.slug = slug.to_string();
+        state.mstore.agent_def_insert(&mut def).unwrap();
+    }
+}
+
+const KORP: (&str, &str) = ("uid-korp", "korp");
+const BOXED: (&str, &str) = ("uid-boxed", "boxed");
+
+/// A drone of `owner`'s with one step on this computer, run in `dir`: this test binary, with `script` as its argument.
+fn on_this_computer(state: &AppState, owner: &str, dir: &std::path::Path, script: &str) -> DroneDefinition {
+    std::fs::write(dir.join(script), "one").unwrap();
+    let program = std::env::current_exe().unwrap().display().to_string();
+    let data = json!({ "kind": "run", "where": "host", "command": [program, script], "cwd": dir.display().to_string() });
+    let drone = saved(state, &format!("host {script}"), json!([node("r", data)]));
+    state.id_store.access_set_owner(&drone.id, owner, 1).unwrap();
+    drone
+}
+
+fn runs(state: &AppState, drone: &DroneDefinition) -> usize {
+    state.mstore.drone_runs_for(&drone.id, 10).unwrap().len()
+}
+
+fn gate_of(state: &AppState, drone: &DroneDefinition) -> Result<(), String> {
+    let stored = state.id_store.drone_get(&drone.id).unwrap().unwrap();
+    crate::drone::executor::blocks::run_host::gate(state, &stored.id, &stored.graph.nodes[0]).map(drop)
+}
+
+async fn fire_as(state: &AppState, who: (&str, &str), drone: &DroneDefinition) -> Result<Value, String> {
+    act(state, who, "fire", &json!({ "drone_id": drone.id })).await
+}
+
+#[tokio::test]
+async fn a_step_on_this_computer_runs_only_after_the_person_was_shown_the_command() {
+    let state = crate::server::tests::test_state();
+    two_agents(&state);
+    let dir = tempfile::tempdir().unwrap();
+    let d = on_this_computer(&state, "korp", dir.path(), "a.txt");
+    assert!(gate_of(&state, &d).unwrap_err().contains("has not been let run"), "nothing was asked yet");
+    let first = fire_as(&state, KORP, &d).await.unwrap();
+    assert_eq!(first["asked"], true, "{first}");
+    let shown = open_request(&first).facts["reaches"].clone();
+    assert!(shown.starts_with("runs on this computer: [") && shown.contains("a.txt"), "{shown}");
+    assert_eq!(runs(&state, &d), 0);
+    assert!(gate_of(&state, &d).is_err(), "asking is not being let");
+    crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&first)).await.unwrap();
+    assert_eq!(runs(&state, &d), 1);
+    gate_of(&state, &d).unwrap();
+}
+
+#[tokio::test]
+async fn a_container_agent_neither_makes_nor_starts_a_step_on_this_computer() {
+    let state = crate::server::tests::test_state();
+    two_agents(&state);
+    let dir = tempfile::tempdir().unwrap();
+    let theirs = on_this_computer(&state, "boxed", dir.path(), "b.txt");
+    let err = fire_as(&state, BOXED, &theirs).await.unwrap_err();
+    assert!(err.starts_with("FORBIDDEN") && err.contains("container agent"), "{err}");
+    let graph = serde_json::to_value(&theirs.graph).unwrap();
+    let err = act(&state, BOXED, "create", &json!({ "name": "mine", "graph": graph })).await.unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("container agent"), "{err}");
+    // An agent that can't be told apart is taken to be one.
+    let err = fire_as(&state, ("uid-who", "nobody-known"), &theirs).await.unwrap_err();
+    assert!(err.contains("container agent"), "{err}");
+    assert_eq!(runs(&state, &theirs), 0);
+}
+
+#[tokio::test]
+async fn a_drone_started_from_outside_has_no_step_on_this_computer() {
+    let state = crate::server::tests::test_state();
+    two_agents(&state);
+    let dir = tempfile::tempdir().unwrap();
+    let d = on_this_computer(&state, "korp", dir.path(), "c.txt");
+    let remote = (&*format!("{}korp@elsewhere", crate::backend::sensitive_requests::REMOTE_OWNER_PREFIX), "korp@elsewhere");
+    let err = fire_as(&state, remote, &d).await.unwrap_err();
+    assert!(err.starts_with("FORBIDDEN") && err.contains("another computer"), "{err}");
+    // Let run first, then given an event trigger: neither an agent nor the step itself goes on.
+    let first = fire_as(&state, KORP, &d).await.unwrap();
+    crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&first)).await.unwrap();
+    let mut outside = state.id_store.drone_get(&d.id).unwrap().unwrap();
+    outside.triggers = Some(vec![serde_json::from_value(json!({ "id": "t-out", "kind": "event" })).unwrap()]);
+    state.id_store.drone_upsert(&outside).unwrap();
+    let err = fire_as(&state, KORP, &d).await.unwrap_err();
+    assert!(err.contains("outside event"), "{err}");
+    assert!(gate_of(&state, &d).unwrap_err().contains("outside event"));
+}
+
+#[tokio::test]
+async fn a_changed_command_is_not_the_one_that_was_let_run() {
+    let state = crate::server::tests::test_state();
+    two_agents(&state);
+    let dir = tempfile::tempdir().unwrap();
+    let d = on_this_computer(&state, "korp", dir.path(), "d.txt");
+    let first = fire_as(&state, KORP, &d).await.unwrap();
+    crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&first)).await.unwrap();
+
+    // The script it names changes: the step refuses, and the next fire asks again.
+    std::fs::write(dir.path().join("d.txt"), "two").unwrap();
+    assert!(gate_of(&state, &d).unwrap_err().contains("has not been let run"));
+    assert_eq!(fire_as(&state, KORP, &d).await.unwrap()["asked"], true);
+    std::fs::write(dir.path().join("d.txt"), "one").unwrap();
+    gate_of(&state, &d).unwrap();
+
+    // The command itself changes.
+    let mut edited = state.id_store.drone_get(&d.id).unwrap().unwrap();
+    edited.graph.nodes[0].data["command"].as_array_mut().unwrap().push(json!("--more"));
+    upsert_drone(&state, edited).unwrap();
+    assert!(gate_of(&state, &d).unwrap_err().contains("has not been let run"));
+}
+
+#[tokio::test]
+async fn what_changed_while_the_person_was_asked_does_not_run() {
+    let state = crate::server::tests::test_state();
+    two_agents(&state);
+    let dir = tempfile::tempdir().unwrap();
+    let d = on_this_computer(&state, "korp", dir.path(), "e.txt");
+    let asked = fire_as(&state, KORP, &d).await.unwrap();
+    std::fs::write(dir.path().join("e.txt"), "swapped").unwrap();
+    let err = crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&asked)).await.unwrap_err();
+    assert!(err.contains("changed while the request waited"), "{err}");
+    assert_eq!(runs(&state, &d), 0);
+    assert!(gate_of(&state, &d).is_err());
+}
+
+#[tokio::test]
+async fn a_command_too_long_to_be_shown_whole_is_not_asked_for() {
+    let state = crate::server::tests::test_state();
+    two_agents(&state);
+    let dir = tempfile::tempdir().unwrap();
+    let d = on_this_computer(&state, "korp", dir.path(), "f.txt");
+    let mut long = state.id_store.drone_get(&d.id).unwrap().unwrap();
+    long.graph.nodes[0].data["command"].as_array_mut().unwrap().push(json!("x".repeat(500)));
+    upsert_drone(&state, long).unwrap();
+    let err = fire_as(&state, KORP, &d).await.unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("too long"), "{err}");
+}
+
+#[tokio::test]
+async fn a_drone_that_calls_one_with_a_step_on_this_computer_is_not_started_by_an_agent() {
+    let state = crate::server::tests::test_state();
+    two_agents(&state);
+    let dir = tempfile::tempdir().unwrap();
+    let callee = on_this_computer(&state, "korp", dir.path(), "g.txt");
+    let caller = saved(&state, "calls it", json!([calls(&callee.id)]));
+    state.id_store.access_set_owner(&caller.id, "korp", 1).unwrap();
+    let err = fire_as(&state, KORP, &caller).await.unwrap_err();
+    assert!(err.contains("calls a drone with a step on this computer"), "{err}");
+}
+
+#[tokio::test]
+async fn a_container_agent_does_not_change_when_a_step_on_this_computer_runs() {
+    let state = crate::server::tests::test_state();
+    two_agents(&state);
+    let dir = tempfile::tempdir().unwrap();
+    let theirs = on_this_computer(&state, "boxed", dir.path(), "h.txt");
+    let got = act(&state, BOXED, "get", &json!({ "drone_id": theirs.id })).await.unwrap();
+    let body = json!({ "drone_id": theirs.id, "expected_revision": got["revision"], "triggers": [{ "kind": "every", "seconds": 1 }] });
+    let err = act(&state, BOXED, "update", &body).await.unwrap_err();
+    assert!(err.contains("container agent"), "{err}");
+}

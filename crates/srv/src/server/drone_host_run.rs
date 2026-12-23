@@ -1,0 +1,128 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Who may make, start and be let run a drone with a Run step on this computer (`drone::executor::blocks::run_host`).
+//!
+//! A native agent may, and the person's countdown lets the exact command through before it first runs. A container agent
+//! may not: the step executes on the host. A drone that something outside this computer starts has none.
+
+use std::collections::HashSet;
+
+use serde_json::Value;
+
+use crate::backend::sensitive_ops::VALUE_MAX;
+use crate::drone::access::DroneAccessStore;
+use crate::drone::executor::blocks::run_host::{self, NOT_FOR_A_CONTAINER_AGENT, NOT_FROM_OUTSIDE};
+use crate::drone::storage::DroneStore;
+use crate::drone::types::{DroneDefinition, DroneGraph};
+use crate::drone::versions::{graph_hash, DroneVersionStore};
+use crate::server::AppState;
+
+/// How deep the drones a drone calls are looked into.
+const CALL_DEPTH: usize = 8;
+
+/// Whether the agent `slug` runs in a container. One that can't be told is taken to.
+pub(crate) fn is_container_agent(state: &AppState, slug: &str) -> bool {
+    let Ok(defs) = state.mstore.agent_def_list() else { return true };
+    defs.iter().find(|d| d.slug == slug).map_or(true, |d| d.runtime().is_container())
+}
+
+/// Whether the drone's graph has a step on this computer.
+pub(crate) fn has_host_step(drone: &DroneDefinition) -> bool {
+    run_host::host_steps(&drone.graph).next().is_some()
+}
+
+/// Whether a drone this graph calls, at any depth, has a step on this computer. A call that can't be read counts.
+fn calls_a_host_step(state: &AppState, graph: &DroneGraph, depth: usize, seen: &mut HashSet<(String, Option<i64>)>) -> bool {
+    for node in graph.nodes.iter().filter(|n| n.data.get("kind").and_then(Value::as_str) == Some("drone")) {
+        let Some(id) = node.data.get("drone").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) else { continue };
+        let version = node.data.get("version").and_then(Value::as_i64);
+        if !seen.insert((id.to_string(), version)) {
+            continue;
+        }
+        let called = match version {
+            Some(v) => state.id_store.version_get(id, v).ok().flatten().map(|gv| gv.graph),
+            None => state.id_store.drone_get(id).ok().flatten().map(|d| d.graph),
+        };
+        // A drone that isn't there runs nothing; the check says so.
+        let Some(called) = called else { continue };
+        if run_host::host_steps(&called).next().is_some() || depth == 0 || calls_a_host_step(state, &called, depth - 1, seen) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Why `agent` may not start `drone` at all, or `None`.
+pub(crate) fn refusal_for_start(state: &AppState, (uid, agent): (&str, &str), drone: &DroneDefinition) -> Option<String> {
+    if calls_a_host_step(state, &drone.graph, CALL_DEPTH, &mut HashSet::new()) {
+        return Some("it calls a drone with a step on this computer; fire that drone itself".to_string());
+    }
+    if !has_host_step(drone) {
+        return None;
+    }
+    if uid.starts_with(crate::backend::sensitive_requests::REMOTE_OWNER_PREFIX) || run_host::started_from_outside(drone) {
+        return Some(NOT_FROM_OUTSIDE.to_string());
+    }
+    is_container_agent(state, agent).then(|| NOT_FOR_A_CONTAINER_AGENT.to_string())
+}
+
+/// Why `agent` may not save this graph, or `None`. `outside`: something outside this computer starts the drone.
+pub(crate) fn refusal_for_save(state: &AppState, agent: &str, graph: &DroneGraph, outside: bool) -> Option<String> {
+    let nodes: Vec<&str> = run_host::host_steps(graph).map(|n| n.id.as_str()).collect();
+    if nodes.is_empty() {
+        return None;
+    }
+    let why = if is_container_agent(state, agent) {
+        NOT_FOR_A_CONTAINER_AGENT
+    } else if outside {
+        NOT_FROM_OUTSIDE
+    } else {
+        return None;
+    };
+    Some(format!("node(s) {}: {why}", nodes.join(", ")))
+}
+
+/// Each step on this computer with the digest of its program and files as they are now.
+pub(crate) fn files_now(drone: &DroneDefinition) -> Result<Vec<(String, String)>, String> {
+    run_host::host_steps(&drone.graph)
+        .map(|n| run_host::parse(n).and_then(|spec| run_host::files_digest(&spec)).map(|files| (n.id.clone(), files)))
+        .collect()
+}
+
+/// Whether every step on this computer has been let run as it and its files are now.
+pub(crate) fn all_let_run(state: &AppState, drone: &DroneDefinition) -> bool {
+    let graph = graph_hash(&drone.graph);
+    files_now(drone).is_ok_and(|steps| {
+        steps.iter().all(|(node, files)| state.id_store.host_allow_has(&drone.id, &run_host::allowance_key(&graph, node, files)).unwrap_or(false))
+    })
+}
+
+/// Keep the person's say-so for `steps` of the graph `graph`, given to the agent with uid `uid`.
+pub(crate) fn let_run(state: &AppState, drone_id: &str, uid: &str, graph: &str, steps: &[(String, String)], now_ms: i64) -> Result<(), String> {
+    for (node, files) in steps {
+        state
+            .id_store
+            .host_allow_set(drone_id, uid, &run_host::allowance_key(graph, node, files), now_ms)
+            .map_err(|e| format!("drone: {e}"))?;
+    }
+    Ok(())
+}
+
+/// The commands the person is shown before they are let run, whole, or `None` for a drone with no step on this computer.
+/// A command too long to be shown whole is refused: what can't be read can't be let run.
+pub(crate) fn notice(drone: &DroneDefinition) -> Result<Option<String>, String> {
+    let commands: Vec<String> = run_host::host_steps(&drone.graph)
+        .map(|n| run_host::parse(n).map(|spec| format!("{} in {}", Value::from(spec.command), spec.cwd)))
+        .collect::<Result<_, _>>()?;
+    if commands.is_empty() {
+        return Ok(None);
+    }
+    let text = format!("runs on this computer: {}", commands.join("; "));
+    if text.chars().count() > VALUE_MAX {
+        return Err(format!(
+            "INVALID_ARG: the command(s) on this computer are too long to be shown to the person whole (at most {VALUE_MAX} characters); put the work in a script and name it"
+        ));
+    }
+    Ok(Some(text))
+}

@@ -720,7 +720,7 @@
             "container",
             "host"
           ],
-          "description": "container (the default). host needs a named allowance this build does not give yet.",
+          "description": "container (the default). host runs on this computer: the command by its full path, a cwd, nothing filled in, and the person lets it run first.",
           "fixed": false,
           "name": "where",
           "required": false,

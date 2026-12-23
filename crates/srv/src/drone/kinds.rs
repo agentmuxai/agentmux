@@ -276,7 +276,7 @@ const JOIN: &[Param] = &[
 ];
 const RUN: &[Param] = &[
     p("command", Ty::List, "Command", "The program, then its arguments, as a list of text. No shell. A {{reference}} may not read text from outside.").req().default("[]"),
-    p("where", Ty::Text, "Where", "container (the default). host needs a named allowance this build does not give yet.").choices(&["container", "host"]).trimmed(),
+    p("where", Ty::Text, "Where", "container (the default). host runs on this computer: the command by its full path, a cwd, nothing filled in, and the person lets it run first.").choices(&["container", "host"]).trimmed(),
     p("env", Ty::Object, "Environment", "Environment variables: names and text."),
     p("secrets", Ty::Object, "Secrets", "Environment variables filled from the Vault: { \"NAME\": \"<entry id>\" }. The person is asked the first time. Only ever in the environment, never in the command; the output has the value taken out, which hides an accidental print and no more."),
     p("mounts", Ty::List, "Mounted folders", "Up to 4 host folders: [{ \"path\": \"/srv/repo\", \"to\": \"/work\", \"write\": false }]. The folder is at `to` in the container, read-only unless write is true. Written in the graph, not a {{reference}}. Never the home folder, AgentMux's own data, a system folder or a credential folder. A folder that is written is listed with the drone's writes outside AgentMux."),

@@ -88,6 +88,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "not-windows: a unix-only test runs the container turn launcher's argv"),
     ("crates/srv-core/src/backend/lan/firewall_setup.rs", "helper", 1,
      "no-window: calls no_window() in this file"),
+    ("crates/srv/src/drone/executor/blocks/run_host.rs", "&spec.command[0]", 1,
+     "no-window: calls no_window() in this file"),
     ("crates/srv/src/agentmux_cli/keyring_probe.rs", "srv", 1,
      "no-window: calls no_window() in this file"),
     ("crates/srv/src/agentmux_cli/vault_key.rs", "&srv", 1,

@@ -556,6 +556,9 @@ fn effects(graph: &DroneGraph) -> Vec<Value> {
                     ("reads_outside", call)
                 }
             }
+            BlockKind::Run if crate::drone::executor::blocks::run_host::is_host(node) => {
+                ("writes_outside", format!("runs on this computer: {}", node.data.get("command").cloned().unwrap_or(Value::Null)))
+            }
             BlockKind::Run => ("writes_outside", format!("runs {}", node.data.get("command").and_then(Value::as_array).and_then(|c| c.first()).and_then(Value::as_str).unwrap_or("a command"))),
             BlockKind::Drone => ("writes_outside", format!("calls the drone {}", text("drone"))),
             BlockKind::Agent if rule_of_two::writes_outside(node, kind.kind) => ("writes_outside", "starts an agent that may run commands".to_string()),

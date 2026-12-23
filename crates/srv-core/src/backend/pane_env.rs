@@ -523,6 +523,8 @@ mod spawn_site_coverage {
     /// `program` is the literal text between `new(` and the first `,` or `)`,
     /// which is stable across edits in a way line numbers are not.
     const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
+        ("src/drone/executor/blocks/run_host.rs", "&spec.command[0]", 1,
+         "allowlisted: a drone step on this computer the person let run; env_clear, then only the named system variables, none of this instance's"),
         ("src/identity/gh_agent_token.rs", "&exe", 3,
          "sanitized: the host's `gh-agent token` for a container agent's repository, sanitize_external_command (it is told only the agent id); and its `scan-push`, which judges a container's push from data on stdin, sanitize_external_command, run in a temp directory with fixed arguments; and its `pr merge`, which srv runs for a container agent with arguments it builds itself, sanitize_external_command, run in a temp directory"),
         ("src/backend/disk_encryption.rs", "FDESETUP", 1,

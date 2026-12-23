@@ -18,6 +18,8 @@ const GRANTED: &str = "granted";
 /// uid, never its name: an agent made later under a deleted agent's name has another uid and inherits nothing) and one graph.
 /// Every query that reads owners and grants matches its own kinds only, so these rows are never read as either.
 const APPROVED: &str = "approved:";
+/// A command the person let run on this computer: the kind is `hostrun:<graph hash>:<node>:<files digest>`.
+const HOST_RUN: &str = "hostrun:";
 
 /// What an agent may do with a drone, as far as firing goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
@@ -55,6 +57,10 @@ pub trait DroneAccessStore {
     fn approval_set(&self, drone_id: &str, agent_uid: &str, graph_hash: &str, now_ms: i64) -> Result<(), StoreError>;
     /// Whether the person let the agent with uid `agent_uid` run this graph of `drone_id`. An empty uid never has one.
     fn approval_has(&self, drone_id: &str, agent_uid: &str, graph_hash: &str) -> Result<bool, StoreError>;
+    /// Record that the person let a command of `drone_id` run on this computer, asked for by the agent `agent_uid`.
+    fn host_allow_set(&self, drone_id: &str, agent_uid: &str, key: &str, now_ms: i64) -> Result<(), StoreError>;
+    /// Whether that command was let run, whoever asked.
+    fn host_allow_has(&self, drone_id: &str, key: &str) -> Result<bool, StoreError>;
 }
 
 impl DroneAccessStore for Store {
@@ -129,6 +135,29 @@ impl DroneAccessStore for Store {
         let n: i64 = conn.query_row(
             "SELECT COUNT(*) FROM db_drone_access WHERE drone_id = ?1 AND agent = ?2 AND kind = ?3",
             params![drone_id, agent_uid.trim(), format!("{APPROVED}{graph_hash}")],
+            |r| r.get(0),
+        )?;
+        Ok(n > 0)
+    }
+
+    fn host_allow_set(&self, drone_id: &str, agent_uid: &str, key: &str, now_ms: i64) -> Result<(), StoreError> {
+        let agent = agent_uid.trim();
+        if agent.is_empty() || key.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn().lock().unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO db_drone_access (drone_id, agent, kind, set_at, set_by) VALUES (?1, ?2, ?3, ?4, 'person: countdown')",
+            params![drone_id, agent, format!("{HOST_RUN}{key}"), now_ms],
+        )?;
+        Ok(())
+    }
+
+    fn host_allow_has(&self, drone_id: &str, key: &str) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM db_drone_access WHERE drone_id = ?1 AND kind = ?2",
+            params![drone_id, format!("{HOST_RUN}{key}")],
             |r| r.get(0),
         )?;
         Ok(n > 0)
