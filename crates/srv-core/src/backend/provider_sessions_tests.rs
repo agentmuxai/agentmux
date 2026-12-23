@@ -125,22 +125,6 @@ impl Env {
     fn codex_start(&self, at: i64, sid: &str) -> String {
         self.start_as("codex", at, sid, &self.codex_home().to_string_lossy())
     }
-
-    fn provider_zone_bytes(&self, name: &str) -> Vec<u8> {
-        FsZone { fs: &self.fs, zone: &format!("agent-uid:{UID}:provider") }.read_all(name).unwrap()
-    }
-}
-
-/// Sets when `path` was last written, in ms since the epoch.
-fn written_at(path: &std::path::Path, ms: i64) {
-    let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
-    file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms as u64)).unwrap();
-}
-
-/// Ten days on: a thread the agent left has been idle for the limit of 7 days by then, the one it is in (written five days
-/// on, with [`written_at`]) has not.
-fn ten_days_on() -> i64 {
-    now() + 10 * DAY_MS
 }
 
 const ROLLOUT: &str = concat!(
@@ -151,101 +135,8 @@ const ROLLOUT: &str = concat!(
 );
 
 #[test]
-fn a_codex_session_the_agent_left_is_imported_whole_and_removed_and_the_current_one_stays() {
-    let e = Env::new();
-    let t = now();
-    let (old, old_file) = e.codex_put(t - 5_000, ROLLOUT);
-    let (cur, cur_file) = e.codex_put(t - 4_000, "the thread the agent is in\n");
-    let a = e.codex_start(1_000, &old);
-    e.end(&a, 2_000);
-    e.codex_start(3_000, &cur);
-    written_at(&cur_file, now() + 5 * DAY_MS);
-    let r = sweep(&e.fs, &e.roots, &on(7), ten_days_on(), &e.admit);
-    assert_eq!((r.agents, r.ended, r.removed_files, r.imported_files, r.failed), (1, 1, 1, 1, 0), "{r:?}");
-    assert!(!old_file.exists() && cur_file.exists());
-    assert_eq!(e.provider_zone_bytes(&format!("import/{old}/{old}.jsonl")), ROLLOUT.as_bytes(), "every record, the tool call and its output");
-}
-
-#[test]
-fn a_codex_session_is_not_matched_against_the_store_so_what_the_store_holds_changes_nothing() {
-    // The proof is the whole file read back, not a match: the same result with the conversation in the store or without.
-    for in_store in [false, true] {
-        let e = Env::new();
-        let t = now();
-        let (old, old_file) = e.codex_put(t - 5_000, ROLLOUT);
-        let (cur, cur_file) = e.codex_put(t - 4_000, "current\n");
-        let a = e.codex_start(1_000, &old);
-        e.end(&a, 2_000);
-        e.codex_start(3_000, &cur);
-        written_at(&cur_file, now() + 5 * DAY_MS);
-        if in_store {
-            e.store(&format!("agent:{DEF}:current"), &old, "echo C-marker");
-        }
-        let r = sweep(&e.fs, &e.roots, &on(7), ten_days_on(), &e.admit);
-        assert_eq!((r.removed_files, r.imported_files, r.imported_records, r.failed), (1, 1, 0, 0), "in_store={in_store}");
-        assert!(!old_file.exists());
-    }
-}
-
-#[test]
-fn an_older_codex_thread_that_was_written_lately_is_not_ended_because_a_newer_one_began() {
-    // A thread is recorded once, when first seen: an agent that went back to an older one added no segment, so the newest
-    // segment is not proof that the older thread is never resumed. Its own writes are.
-    let e = Env::new();
-    let t = now();
-    let (old, old_file) = e.codex_put(t - 5_000, ROLLOUT);
-    let (cur, cur_file) = e.codex_put(t - 4_000, "newer thread\n");
-    let a = e.codex_start(1_000, &old);
-    e.end(&a, 2_000);
-    e.codex_start(3_000, &cur);
-    written_at(&old_file, t + 4 * DAY_MS);
-    written_at(&cur_file, t + 5 * DAY_MS);
-    assert!(e.ended(&on(7), ten_days_on()).is_empty(), "both were written within the last 7 days");
-    written_at(&old_file, t);
-    let ended = e.ended(&on(7), ten_days_on());
-    assert_eq!(ended.iter().map(|x| (x.sid.clone(), x.reason)).collect::<Vec<_>>(), [(old, Reason::Replaced)]);
-}
-
-#[test]
-fn the_newest_codex_session_is_kept_however_long_it_is_idle_and_ends_when_the_agent_is_deleted() {
-    // The Codex controller resumes it on the next turn and cannot go on without its rollout.
-    let e = Env::new();
-    let (sid, file) = e.codex_put(now() - 1_000, ROLLOUT);
-    e.codex_start(1_000, &sid);
-    assert!(e.ended(&on(1), later()).is_empty(), "40 days idle, and still the thread the agent is in");
-    let r = sweep(&e.fs, &e.roots, &on(1), later(), &e.admit);
-    assert_eq!((r.ended, r.removed_files), (0, 0));
-    assert!(file.exists());
-    let defs = definitions(&e);
-    defs.upsert(&definition(DEF)).unwrap();
-    defs.retire(DEF).unwrap();
-    let ended = e.ended(&on(7), later());
-    assert_eq!(ended.iter().map(|x| (x.harness, x.reason, x.files.jsonl.clone())).collect::<Vec<_>>(), [(Harness::Codex, Reason::Deleted, file)]);
-}
-
-#[test]
-fn a_codex_session_written_in_the_last_hour_or_in_a_home_agentmux_does_not_own_is_left_alone() {
-    let e = Env::new();
-    let t = now();
-    let (old, _) = e.codex_put(t - 5_000, ROLLOUT);
-    let (cur, _) = e.codex_put(t - 4_000, "current\n");
-    let a = e.codex_start(1_000, &old);
-    e.end(&a, 2_000);
-    e.codex_start(3_000, &cur);
-    assert!(e.ended(&on(7), t).is_empty(), "written a moment ago");
-    // The same kind of session in a person's own home is never looked at.
-    let own = tempfile::tempdir().unwrap();
-    let theirs = own.path().join(".codex");
-    let (sid, file) = codex_path(&theirs, t - 6_000);
-    std::fs::write(&file, ROLLOUT).unwrap();
-    let b = e.start_as("codex", 500, &sid, &theirs.to_string_lossy());
-    e.end(&b, 600);
-    let ended = e.ended(&on(7), later());
-    assert!(ended.iter().all(|x| x.files.jsonl != file), "a home that is not agentmux's: {ended:?}");
-}
-
-#[test]
-fn an_agent_that_holds_its_lease_keeps_its_codex_session_files_until_it_lets_go() {
+fn no_codex_session_is_ended_or_removed() {
+    // A thread the agent left, the one it is in, and then a deleted agent's: every rollout stays where it is.
     let e = Env::new();
     let t = now();
     let (old, old_file) = e.codex_put(t - 5_000, ROLLOUT);
@@ -253,15 +144,14 @@ fn an_agent_that_holds_its_lease_keeps_its_codex_session_files_until_it_lets_go(
     let a = e.codex_start(1_000, &old);
     e.end(&a, 2_000);
     e.codex_start(3_000, &cur);
-    written_at(&cur_file, now() + 5 * DAY_MS);
-    let running = e.leases.claim(UID, &Arc::from("a-live-process"), "pane-1", None).unwrap();
-    let r = sweep(&e.fs, &e.roots, &on(7), ten_days_on(), &e.admit);
-    assert_eq!((r.ended, r.removed_files, r.skipped, r.failed), (1, 0, 1, 0));
-    assert!(old_file.exists());
-    e.leases.release(&running).unwrap();
-    let r = sweep(&e.fs, &e.roots, &on(7), ten_days_on(), &e.admit);
-    assert_eq!((r.removed_files, r.failed), (1, 0));
-    assert!(!old_file.exists());
+    assert!(e.ended(&on(1), later()).is_empty(), "left behind and long idle");
+    let defs = definitions(&e);
+    defs.upsert(&definition(DEF)).unwrap();
+    defs.retire(DEF).unwrap();
+    assert!(e.ended(&on(1), later()).is_empty(), "the agent is deleted");
+    let r = sweep(&e.fs, &e.roots, &on(1), later(), &e.admit);
+    assert_eq!((r.ended, r.removed_files, r.imported_files, r.imported_records, r.failed), (0, 0, 0, 0, 0), "{r:?}");
+    assert!(old_file.exists() && cur_file.exists());
 }
 
 #[test]
@@ -389,9 +279,8 @@ fn a_sweep_removes_the_session_the_store_holds_and_keeps_the_current_one() {
     assert!(!e.file(SID1).exists() && e.file(SID2).exists());
 }
 
-/// Only a Claude session file (matched record by record) and a Codex rollout (imported whole and read back) have a proof,
-/// so a session of any other harness is never swept: the file stays whatever the store holds, and a harness added later is
-/// left alone until its own proof exists. One run per registered harness.
+/// Only a Claude session file is swept, so a session of any other harness is left where it is: the file stays whatever the
+/// store holds, and a harness added later is left alone until it is taken in. One run per registered harness.
 #[test]
 fn a_session_of_a_harness_without_a_proof_is_never_swept() {
     let others: Vec<&str> = crate::backend::providers::all_providers().map(|p| p.id).filter(|id| !Harness::ALL.iter().any(|h| h.provider() == *id)).collect();
