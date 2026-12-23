@@ -262,6 +262,46 @@ pub fn panels_for_block(block_id: &str) -> Vec<Panel> {
     g.iter().filter(|(_, e)| e.ask_ready && e.auth_requests.iter().any(|r| r.block_id == block_id)).map(|(id, e)| panel_of(id, e)).collect()
 }
 
+/// What one pane took off a question it was riding.
+pub struct Left {
+    pub approval_id: String,
+    /// That pane's own requests.
+    pub request_ids: Vec<String>,
+    /// Set when no pane is left on the question, which is then gone.
+    pub closed_window: Option<String>,
+}
+
+/// Take `block_id`'s requests off every pending approval `of` picks. A question other panes ride stays for them.
+fn leave(block_id: &str, of: impl Fn(&Entry) -> bool) -> Vec<Left> {
+    let mut left = Vec::new();
+    pending().lock().retain(|approval_id, e| {
+        if !of(e) || !e.auth_requests.iter().any(|r| r.block_id == block_id) {
+            return true;
+        }
+        let (mine, others): (Vec<AuthRequest>, Vec<AuthRequest>) =
+            std::mem::take(&mut e.auth_requests).into_iter().partition(|r| r.block_id == block_id);
+        e.auth_requests = others;
+        let keep = !e.auth_requests.is_empty();
+        left.push(Left {
+            approval_id: approval_id.clone(),
+            request_ids: mine.into_iter().map(|r| r.request_id).collect(),
+            closed_window: e.window_id.clone().filter(|_| !keep),
+        });
+        keep
+    });
+    left
+}
+
+/// The person answered the site's own box in `block_id`: that pane has nothing left to ask for this site and realm.
+pub fn leave_for(block_id: &str, origin: &str, realm: &str, is_proxy: bool) -> Vec<Left> {
+    leave(block_id, |e| e.origin == origin && e.realm == realm && e.is_proxy == is_proxy)
+}
+
+/// Pane `block_id` closed or went on to another page: it leaves every question.
+pub fn leave_all(block_id: &str) -> Vec<Left> {
+    leave(block_id, |_| true)
+}
+
 /// Abandon a `New` reservation whose window creation failed — removes the
 /// entry outright (there's no window to ever finalize) and returns **every**
 /// parked request so the caller can fall each through to the normal prompt.
@@ -297,20 +337,7 @@ pub fn abandon(approval_id: &str) -> Vec<ParkedRequest> {
 /// on. The others kept a stale `AuthRequest` for an already-closed pane, and
 /// their subwindows stayed open, until the 60s TTL swept them.
 pub fn cancel_for_block(block_id: &str) -> Vec<String> {
-    let mut g = pending().lock();
-    let mut emptied_ids: Vec<String> = Vec::new();
-    for (id, entry) in g.iter_mut() {
-        let before = entry.auth_requests.len();
-        entry.auth_requests.retain(|r| r.block_id != block_id);
-        if entry.auth_requests.len() != before && entry.auth_requests.is_empty() {
-            emptied_ids.push(id.clone());
-        }
-    }
-    emptied_ids
-        .into_iter()
-        .filter_map(|id| g.remove(&id))
-        .filter_map(|e| e.window_id)
-        .collect()
+    leave_all(block_id).into_iter().filter_map(|left| left.closed_window).collect()
 }
 
 /// Same rationale as `browser_pane::auth`'s own TTL timer — this can be
@@ -640,6 +667,62 @@ mod tests {
         };
         assert!(finalize_window(&approval_id, "win-1".into()));
         assert_eq!(take(&approval_id).and_then(|r| r.window_id).as_deref(), Some("win-1"));
+        drain();
+    }
+
+    #[test]
+    fn an_answer_in_the_box_takes_the_question_for_that_pane_and_site_only() {
+        let _guard = TEST_LOCK.lock();
+        drain();
+        reserve_or_join("id-a", "https://a", "host-a", 443, "realm", false, "req-1".into(), "block-1".into());
+        assert!(leave_for("block-2", "https://a", "realm", false).is_empty());
+        assert!(leave_for("block-1", "https://b", "realm", false).is_empty());
+        assert!(leave_for("block-1", "https://a", "other", false).is_empty());
+        assert!(leave_for("block-1", "https://a", "realm", true).is_empty());
+        assert_eq!(leave_for("block-1", "https://a", "realm", false).len(), 1);
+        assert!(leave_for("block-1", "https://a", "realm", false).is_empty(), "taken once");
+        drain();
+    }
+
+    /// Two panes can ride one question. What the person types into one pane's box is for that pane only.
+    #[test]
+    fn an_answer_in_one_panes_box_leaves_the_other_pane_asking() {
+        let _guard = TEST_LOCK.lock();
+        drain();
+        let approval_id = match reserve_or_join("id-a", "https://a", "host-a", 443, "realm", false, "req-1".into(), "block-1".into()) {
+            Reservation::New { approval_id } => approval_id,
+            Reservation::Joined => unreachable!(),
+        };
+        reserve_or_join("id-a", "https://a", "host-a", 443, "realm", false, "req-2".into(), "block-2".into());
+        assert!(note_ask(&approval_id, "al***".into(), false).is_some());
+        assert!(finalize_window(&approval_id, "win-1".into()));
+
+        let left = leave_for("block-1", "https://a", "realm", false);
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].approval_id, approval_id);
+        assert_eq!(left[0].request_ids, vec!["req-1".to_string()], "only this pane's request takes the typed answer");
+        assert!(left[0].closed_window.is_none(), "another pane still rides the question");
+        assert!(panel_for_block("block-1").is_none());
+        assert!(panel_for_block("block-2").is_some(), "the other pane's question stays up");
+
+        let resolved = take(&approval_id).expect("still pending for the other pane");
+        assert_eq!(resolved.auth_requests.iter().map(|r| r.request_id.as_str()).collect::<Vec<_>>(), vec!["req-2"]);
+        drain();
+    }
+
+    #[test]
+    fn the_last_pane_to_leave_closes_the_question() {
+        let _guard = TEST_LOCK.lock();
+        drain();
+        let approval_id = match reserve_or_join("id-a", "https://a", "host-a", 443, "realm", false, "req-1".into(), "block-1".into()) {
+            Reservation::New { approval_id } => approval_id,
+            Reservation::Joined => unreachable!(),
+        };
+        reserve_or_join("id-a", "https://a", "host-a", 443, "realm", false, "req-2".into(), "block-2".into());
+        assert!(finalize_window(&approval_id, "win-1".into()));
+        assert!(leave_all("block-1")[0].closed_window.is_none());
+        assert_eq!(leave_all("block-2")[0].closed_window.as_deref(), Some("win-1"));
+        assert!(take(&approval_id).is_none());
         drain();
     }
 
