@@ -42,6 +42,8 @@ export function conversationById(id: string | null | undefined): ChatConversatio
 }
 
 let holders = 0;
+/** Conversations cached when the last pane closed: nothing was heard of them since, so they are read again. */
+const stale = new Set<string>();
 let stop: (() => void) | null = null;
 let stopWatch: (() => void) | null = null;
 let generation = 0;
@@ -184,6 +186,7 @@ export function retainChat(): () => void {
         connect();
         stopWatch = onChatClientChange(() => {
             // A different client: what was read from the old one is not this one's.
+            stale.clear();
             batch(() => {
                 setMessages({});
                 setMore({});
@@ -201,17 +204,32 @@ export function retainChat(): () => void {
             stop = null;
             stopWatch?.();
             stopWatch = null;
+            for (const conversation of Object.keys(messages())) stale.add(conversation);
         }
     };
 }
 
-/** Reads the newest page of a conversation if none has been read yet. */
+/**
+ * The newest page, over a cache that stopped being told of changes: the page, then only what it can't hold, which is
+ * what arrived during the read and the pane's own unsent messages. Older pages go, as messages may be missing between.
+ */
+function freshened(cached: ChatMessage[], page: ChatMessage[]): ChatMessage[] {
+    const newest = page[page.length - 1]?.id ?? "";
+    const kept = cached.filter((m) => (isLocalOnly(m) ? !page.some((p) => m.client_id && p.client_id === m.client_id) : m.id > newest));
+    return kept.reduce((list, m) => merge(list, m), page);
+}
+
+/** Reads the newest page of a conversation if none has been read, or none since the last pane closed. */
 export async function loadMessages(conversation: string): Promise<void> {
     const c = client();
-    if (!c || messages()[conversation]) return;
+    if (!c || (messages()[conversation] && !stale.has(conversation))) return;
     const page = await c.read({ conversation, limit: CHAT_PAGE });
+    const again = stale.delete(conversation);
     batch(() => {
-        setMessages((all) => ({ ...all, [conversation]: all[conversation] ?? page }));
+        setMessages((all) => {
+            const cached = all[conversation];
+            return { ...all, [conversation]: !cached ? page : again ? freshened(cached, page) : cached };
+        });
         setMore((m) => ({ ...m, [conversation]: page.length >= CHAT_PAGE }));
     });
 }
@@ -221,7 +239,7 @@ export async function loadOlder(conversation: string): Promise<void> {
     const c = client();
     const shown = messages()[conversation];
     const oldest = shown?.find((m) => !isLocalOnly(m));
-    if (!c || !oldest) return;
+    if (!c || !oldest || stale.has(conversation)) return;
     const page = await c.read({ conversation, before: oldest.id, limit: CHAT_PAGE });
     batch(() => {
         setMessages((all) => ({
@@ -427,6 +445,7 @@ export function resetChatStore(): void {
     stopWatch?.();
     stopWatch = null;
     generation += 1;
+    stale.clear();
     clearTimeout(jumpTimer);
     batch(() => {
         setJump(null);
