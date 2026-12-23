@@ -6,6 +6,8 @@
 // the saved sign-ins srv lists in `browser:signins` for the key button
 // (browser-signin-key.tsx).
 
+import { t } from "@/app/i18n/i18n";
+
 export interface SigninOffer {
     id: string;
     origin: string;
@@ -27,15 +29,18 @@ export function readSigninOffer(meta: Record<string, unknown> | undefined): Sign
 }
 
 export function signinOfferQuestion(o: SigninOffer): string {
-    const who = o.user ? ` (${o.user})` : "";
+    // Each sentence twice, with and without the user name: a language puts the name where it belongs.
+    const { origin, user } = o;
     if (o.unconfirmed && !o.update) {
-        return `Couldn't tell whether ${o.origin} created the account${who}. Save the sign-in to the Vault?`;
+        return user ? t("browser.signinOffer.accountUnsureUser", { origin, user }) : t("browser.signinOffer.accountUnsure", { origin });
     }
     if (o.unconfirmed) {
-        return `Couldn't tell whether ${o.origin} took the new password${who}. If it now asks for the new one, update the saved password.`;
+        return user ? t("browser.signinOffer.changeUnsureUser", { origin, user }) : t("browser.signinOffer.changeUnsure", { origin });
     }
-    if (o.saved) return o.update ? `Updated the saved password for ${o.origin}${who}.` : `Saved the sign-in for ${o.origin}${who} to the Vault.`;
-    return o.update ? `Update the saved password for ${o.origin}${who}?` : `Save the sign-in for ${o.origin}${who} to the Vault?`;
+    if (o.saved && o.update) return user ? t("browser.signinOffer.updatedUser", { origin, user }) : t("browser.signinOffer.updated", { origin });
+    if (o.saved) return user ? t("browser.signinOffer.savedUser", { origin, user }) : t("browser.signinOffer.saved", { origin });
+    if (o.update) return user ? t("browser.signinOffer.askUpdateUser", { origin, user }) : t("browser.signinOffer.askUpdate", { origin });
+    return user ? t("browser.signinOffer.askSaveUser", { origin, user }) : t("browser.signinOffer.askSave", { origin });
 }
 
 /** A saved sign-in the page's form can take: never its password. */
@@ -48,7 +53,8 @@ export interface SavedSignin {
     unconfirmed?: boolean;
 }
 
-const NOT_CONFIRMED = " (not confirmed)";
+/** `label`, marked when the site was never seen to take the sign-in. */
+const marked = (label: string, unconfirmed?: boolean): string => (unconfirmed ? t("browser.signins.notConfirmed", { label }) : label);
 
 export function readSavedSignins(meta: Record<string, unknown> | undefined): SavedSignin[] {
     const v = meta?.["browser:signins"];
@@ -62,9 +68,11 @@ export function readSavedSignins(meta: Record<string, unknown> | undefined): Sav
 
 /** "Sign in as al***", naming the site too when the page has forms of more than one. */
 export function savedSigninLabel(s: SavedSignin, all: SavedSignin[]): string {
-    const who = s.user ? `Sign in as ${s.user}` : "Sign in (no user name)";
-    const where = all.some((o) => o.origin !== s.origin) ? `${who} on ${s.origin}` : who;
-    return s.unconfirmed ? where + NOT_CONFIRMED : where;
+    const { origin, user } = s;
+    const label = all.some((o) => o.origin !== origin)
+        ? user ? t("browser.signins.signInAsOn", { user, origin }) : t("browser.signins.signInOn", { origin })
+        : user ? t("browser.signins.signInAs", { user }) : t("browser.signins.signIn");
+    return marked(label, s.unconfirmed);
 }
 
 /** A field for a new password the person is in (§6.2), as srv writes `browser:signup`. */
@@ -77,7 +85,7 @@ export function readSignupOffer(meta: Record<string, unknown> | undefined): Sign
     return v && typeof v === "object" && typeof v.origin === "string" ? { origin: v.origin } : undefined;
 }
 
-export const STRONG_PASSWORD_LABEL = "Use a strong password (saved to the Vault)";
+export const strongPasswordLabel = (): string => t("browser.signins.strongPassword");
 
 /** "<agent> is signing in", shown before a sign-in under the person's "Always" is typed. */
 export interface SigninPending {
@@ -101,15 +109,17 @@ export function readSigninPending(meta: Record<string, unknown> | undefined): Si
 
 export function signinPendingText(p: SigninPending, nowMs: number): string {
     const left = Math.max(0, Math.ceil((p.deadlineMs - nowMs) / 1000));
-    if (p.kind === "account") return `${p.agent} is creating an account on ${p.origin}: the password comes from your Vault (${left} s)`;
-    if (p.kind === "change") return `${p.agent} is changing your password on ${p.origin}: the new one comes from your Vault and the old one is kept for 7 days (${left} s)`;
-    const as = p.user ? ` as ${p.user}` : "";
-    return `${p.agent} is signing in to ${p.origin}${as} with your saved sign-in (${left} s)`;
+    const { agent, origin, user } = p;
+    if (p.kind === "account") return t("browser.signinPending.account", { agent, origin, left });
+    if (p.kind === "change") return t("browser.signinPending.change", { agent, origin, left });
+    return user
+        ? t("browser.signinPending.signinUser", { agent, origin, user, left })
+        : t("browser.signinPending.signin", { agent, origin, left });
 }
 
 /** The accessible name of the list of saved sign-ins under a login field. */
-export const SIGNIN_LIST_LABEL = "Saved sign-ins for this page";
-export const MANAGE_PASSWORDS_LABEL = "Manage passwords";
+export const signinListLabel = (): string => t("browser.signins.listLabel");
+export const managePasswordsLabel = (): string => t("browser.signins.managePasswords");
 
 /** The list of saved sign-ins under a login field the person is in, as srv writes `browser:signin-list`
  *  (docs/specs/SPEC_VAULT_AUTOFILL_IN_BROWSER_PANE_2026_11_14.md §P2.3): masked user names, never a value. */
@@ -139,6 +149,5 @@ export function readSigninList(meta: Record<string, unknown> | undefined): Signi
 
 /** What a row says: the masked user name, or that the sign-in has none. */
 export function listRowLabel(row: { user: string; unconfirmed?: boolean }): string {
-    const who = row.user || "No user name";
-    return row.unconfirmed ? who + NOT_CONFIRMED : who;
+    return marked(row.user || t("browser.signins.noUserName"), row.unconfirmed);
 }

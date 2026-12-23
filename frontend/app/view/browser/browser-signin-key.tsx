@@ -16,7 +16,7 @@ import clsx from "clsx";
 import { Button, Menu } from "@/app/element/ui";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { readSavedSignins, readSignupOffer, savedSigninLabel, STRONG_PASSWORD_LABEL } from "./browser-signin-offer-model";
+import { readSavedSignins, readSignupOffer, savedSigninLabel, strongPasswordLabel } from "./browser-signin-offer-model";
 import { t } from "@/app/i18n/i18n";
 
 export function BrowserSigninKey(props: { blockId: string; meta: () => Record<string, unknown> | undefined }): JSX.Element {
@@ -36,7 +36,7 @@ export function BrowserSigninKey(props: { blockId: string; meta: () => Record<st
         return error() ? `${saved}. The last fill failed: ${error()}` : saved;
     };
     const items = () => [
-        ...(signup() ? [{ label: STRONG_PASSWORD_LABEL, icon: "wand-magic-sparkles", onSelect: strongPassword }] : []),
+        ...(signup() ? [{ label: strongPasswordLabel(), icon: "wand-magic-sparkles", onSelect: strongPassword }] : []),
         ...signins().map((s) => ({ label: savedSigninLabel(s, signins()), icon: "key", onSelect: () => fill(s.entry) })),
     ];
     return (
