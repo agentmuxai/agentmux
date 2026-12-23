@@ -555,14 +555,14 @@ impl Controller for ShellController {
             pid
         };
 
-        // Send SIGTERM to the process group so that child processes spawned by
-        // the shell (e.g. `claude --dangerously-skip-permissions` and its subtree)
-        // are also signalled. Negative pid targets the whole process group.
-        // Schedule SIGKILL after KILL_GRACE_SECS as a backstop for processes
-        // that ignore or delay on SIGTERM.
+        // Signal the whole process group (a negative pid), so what the shell started goes too (`claude` and its subtree):
+        // SIGHUP as from a closing terminal, then SIGTERM, and SIGKILL after KILL_GRACE_SECS for what ignores them. An
+        // interactive shell ignores SIGTERM, and passes the hangup on to its `&` jobs: each has a group of its own, which
+        // these signals don't reach (one kept with `nohup` or `disown` stays).
         #[cfg(unix)]
         if let Some(pid) = pid_to_kill {
             // SAFETY: kill() is a well-defined POSIX syscall.
+            unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGHUP) };
             unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGTERM) };
             tokio::spawn(async move {
                 tokio::time::sleep(tokio::time::Duration::from_secs(KILL_GRACE_SECS)).await;

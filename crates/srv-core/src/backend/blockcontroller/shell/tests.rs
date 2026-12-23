@@ -647,6 +647,61 @@ use std::sync::Arc;
         }
     }
 
+    /// A job started with `&` in an interactive shell has a process group of its own, so the signals to the shell's
+    /// group never reached it: closing the terminal left it running, holding its port.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stop_ends_a_background_job_of_an_interactive_shell() {
+        use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+        use std::io::{Read as _, Write as _};
+
+        let Ok(bash) = which::which("bash") else {
+            eprintln!("skipped: no bash");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let mut command = CommandBuilder::new(bash);
+        command.args(["--noprofile", "--norc", "-i"]);
+        let mut shell = pair.slave.spawn_command(command).unwrap();
+        drop(pair.slave);
+        // Read as the pane does: this end of the terminal stays open, so nothing hangs the shell up but `stop`.
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while reader.read(&mut buf).is_ok_and(|n| n > 0) {}
+        });
+        let mut writer = pair.master.take_writer().unwrap();
+        writeln!(writer, "sleep 300 & echo $! > '{0}.new' && mv '{0}.new' '{0}'", pid_file.display()).unwrap();
+        let wait = |what: &'static str, limit: u64, done: &dyn Fn() -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(limit);
+            while !done() {
+                assert!(std::time::Instant::now() < deadline, "{what}");
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        };
+        tokio::task::block_in_place(|| wait("the job never started", 15, &|| pid_file.exists()));
+        let job: libc::pid_t = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        let alive = || unsafe { libc::kill(job, 0) == 0 };
+        assert!(alive());
+
+        let ctrl = ShellController::new("shell".to_string(), "tab-1".to_string(), "test-stop-bg-job".to_string(), None, None, None, None, String::new());
+        ctrl.inner.lock().unwrap().child_pid = shell.process_id();
+        Controller::stop(&ctrl, true, STATUS_DONE).unwrap();
+
+        let reaped = std::thread::spawn(move || shell.wait());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while alive() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let left = alive();
+        // Never leave it behind, whatever the test finds.
+        unsafe { libc::kill(job, libc::SIGKILL) };
+        let _ = reaped.join();
+        assert!(!left, "the background job outlived its terminal");
+    }
+
     #[test]
     fn test_register_and_get_controller() {
         let ctrl: Arc<dyn Controller> = Arc::new(ShellController::new(
