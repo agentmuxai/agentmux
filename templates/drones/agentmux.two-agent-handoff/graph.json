@@ -11,7 +11,7 @@
       "data": {
         "kind": "agent",
         "label": "Second agent builds on it",
-        "task": "{{param.second}}\n\nThe first agent's answer, to work from:\n{{first.response}}",
+        "task": "Your part of the work:\n\n{{param.second}}\n\nThe first agent's answer, to work from:\n{{first.response}}",
         "max_turns": 20
       }
     },

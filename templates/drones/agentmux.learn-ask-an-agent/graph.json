@@ -9,7 +9,7 @@
       "data": {
         "kind": "agent",
         "label": "Ask the agent",
-        "task": "{{param.question}}\n\nAnswer in a few lines.",
+        "task": "Answer this in a few lines:\n\n{{param.question}}",
         "max_turns": 10
       }
     },
