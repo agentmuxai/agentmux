@@ -154,9 +154,10 @@ fn drone_trigger(state: &AppState, job: &CronJob, run_id: &str) -> Result<serde_
     Ok(serde_json::Value::Object(fields))
 }
 
-/// Whether the operator created `job`: it carries no agent's UID.
+/// Whether the operator created `job`: it carries no agent's UID. A `person:` label is how a person's window was
+/// recorded before it saved as `operator`; a row keeps it where the repair (m0058) did not run.
 pub(crate) fn operator_made(job: &CronJob) -> bool {
-    job.created_by == jobs::BY_OPERATOR && job.created_by_uid.is_empty()
+    job.created_by_uid.is_empty() && (job.created_by == jobs::BY_OPERATOR || job.created_by.starts_with("person:"))
 }
 
 /// The agent a task is for, `(name, uid)`; none for the backlog.
@@ -275,4 +276,25 @@ pub(crate) fn file_task_by(
     };
     store.work_event_add(&event)?;
     Ok((item.id, num))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(created_by: &str, created_by_uid: &str) -> CronJob {
+        CronJob { created_by: created_by.into(), created_by_uid: created_by_uid.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_job_still_labelled_with_a_person_and_no_uid_is_the_operators() {
+        assert!(operator_made(&job("person:p1 (AgentMux Web)", "")));
+        assert!(operator_made(&job(jobs::BY_OPERATOR, "")));
+        assert!(!operator_made(&job("opaz", "")));
+    }
+
+    #[test]
+    fn a_person_label_with_an_agents_uid_is_not_the_operators() {
+        assert!(!operator_made(&job("person:p1 (AgentMux Web)", "uid-1")));
+    }
 }
