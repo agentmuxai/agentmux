@@ -252,6 +252,15 @@ async fn drag(cdp: &mut CdpSession, from: (f64, f64), to: (f64, f64)) -> Result<
     moved.and(released)
 }
 
+/// Why nothing was found at a point. No node there is a point the page does not show yet: the pane may still be giving the
+/// page back the room the approval card had, so it is the same answer as a point out of view, and is looked for again.
+fn no_hit(e: &str) -> String {
+    match e.contains("No node found") {
+        true => NOT_IN_VIEW.to_string(),
+        false => format!("what is at that point of the pane could not be found: {e}"),
+    }
+}
+
 /// Is the canvas `backend` what the mouse would reach at `at` (a dialog, a sticky bar or anything else over it would take
 /// the click, which the person approved for the canvas)?
 async fn reaches_canvas(cdp: &mut CdpSession, backend: i64, at: (f64, f64)) -> Result<(), String> {
@@ -259,7 +268,7 @@ async fn reaches_canvas(cdp: &mut CdpSession, backend: i64, at: (f64, f64)) -> R
     let hit = cdp
         .call("DOM.getNodeForLocation", json!({ "x": x.round() as i64, "y": y.round() as i64, "includeUserAgentShadowDOM": false, "ignorePointerEventsNone": false }))
         .await
-        .map_err(|e| format!("what is at that point of the pane could not be found: {e}"))?;
+        .map_err(|e| no_hit(&e.to_string()))?;
     if hit.get("backendNodeId").and_then(Value::as_i64) == Some(backend) {
         return Ok(());
     }
@@ -299,13 +308,22 @@ const SETTLE_PAUSE: Duration = Duration::from_millis(200);
 /// How often the points are taken again when the page changes size under them.
 const RESIZE_TRIES: u32 = 3;
 
+/// [`placed`], each point checked to reach the canvas.
+async fn placed_on_canvas(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<(f64, f64)>, String> {
+    let at = placed(cdp, backend, name, g, drawn).await?;
+    for v in &at {
+        reaches_canvas(cdp, backend, *v).await?;
+    }
+    Ok(at)
+}
+
 /// The points of `g` in the viewport once the page has its size back after the card, each still reaching the canvas.
 async fn aimed(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<(f64, f64)>, String> {
     let (mut hidden, mut resized) = (0, 0);
     loop {
         click_delivery::settle(cdp).await;
         let before = click_delivery::page_size(cdp).await;
-        let at = match placed(cdp, backend, name, g, drawn).await {
+        let at = match placed_on_canvas(cdp, backend, name, g, drawn).await {
             Err(e) if e == NOT_IN_VIEW && hidden < SETTLE_TRIES => {
                 hidden += 1;
                 tokio::time::sleep(SETTLE_PAUSE).await;
@@ -313,9 +331,6 @@ async fn aimed(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn
             }
             done => done?,
         };
-        for v in &at {
-            reaches_canvas(cdp, backend, *v).await?;
-        }
         if resized >= RESIZE_TRIES || click_delivery::page_size(cdp).await == before {
             return Ok(at);
         }
@@ -405,6 +420,13 @@ pub async fn route(state: &Arc<AppState>, cdp: &mut CdpSession, table: &RefTable
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_point_with_nothing_there_yet_is_looked_for_again_and_a_real_failure_is_told() {
+        assert_eq!(no_hit("CDP DOM.getNodeForLocation error: No node found at given location"), NOT_IN_VIEW);
+        let failed = no_hit("CDP timeout waiting for reply to DOM.getNodeForLocation");
+        assert!(failed.contains("could not be found") && failed.contains("timeout"), "{failed}");
+    }
 
     fn at(x: f64, y: f64, to: Option<(f64, f64)>) -> Point {
         Point { x, y, to_x: to.map(|t| t.0), to_y: to.map(|t| t.1) }
