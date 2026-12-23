@@ -601,6 +601,13 @@ fn resolve_whisper_cli(settings: &Option<serde_json::Value>) -> Result<String, S
     Ok(cli)
 }
 
+/// The `-l` whisper-cli gets: the request's language, else `auto` for a model that knows more than English, since
+/// whisper-cli's own default is English. An English-only model (`base.en`) takes none.
+fn cli_language<'a>(lang: Option<&'a str>, model: &std::path::Path) -> Option<&'a str> {
+    let name = model.file_stem().and_then(|n| n.to_str()).unwrap_or_default();
+    lang.or_else(|| (!name.ends_with(".en") && !name.contains(".en-")).then_some("auto"))
+}
+
 async fn transcribe_local_whisper(
     audio: Bytes,
     lang: Option<&str>,
@@ -629,7 +636,7 @@ async fn transcribe_local_whisper(
     // Third-party transcription CLI (whisper.cpp).
     crate::backend::pane_env::sanitize_external_command(&mut cmd);
     cmd.arg("-m").arg(&model).arg("-f").arg(&wav_path).arg("-nt").arg("-np");
-    if let Some(l) = lang {
+    if let Some(l) = cli_language(lang, &model) {
         cmd.arg("-l").arg(l);
     }
     // Bound the run: a wedged CLI (corrupt model, pathological input) must not
@@ -899,5 +906,15 @@ mod tests {
         // A good answer from the key clears it.
         forget_refused(key_identity(&None, &refused, None));
         assert_eq!(setup_gap_with(None, &refused, "groq", None), None);
+    }
+
+    #[test]
+    fn a_multilingual_model_is_told_to_find_the_language_and_an_english_one_is_not() {
+        let of = |file: &str| cli_language(None, std::path::Path::new(file));
+        assert_eq!(of("/m/ggml-base.bin"), Some("auto"));
+        assert_eq!(of("/m/ggml-large-v3-turbo.bin"), Some("auto"));
+        assert_eq!(of("/m/ggml-base.en.bin"), None);
+        assert_eq!(of("/m/ggml-small.en-q5_1.bin"), None);
+        assert_eq!(cli_language(Some("es"), std::path::Path::new("/m/ggml-base.bin")), Some("es"), "a given language wins");
     }
 }
