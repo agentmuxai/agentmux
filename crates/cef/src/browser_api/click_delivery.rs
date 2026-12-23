@@ -11,6 +11,7 @@
 
 use std::time::{Duration, Instant};
 
+use agentmux_common::browser_control_types::CLICK_UNANSWERED;
 use serde_json::{json, Value};
 
 use super::act::{call, call_on, explain_unclickable, isolated_context, resolve, CLICK_POINT};
@@ -236,12 +237,13 @@ async fn click_at(cdp: &mut CdpSession, x: f64, y: f64) -> Result<(), String> {
     let (x, y) = super::zoom::scale_point(cdp.label(), x, y);
     for event_type in ["mouseMoved", "mousePressed", "mouseReleased"] {
         let (button, buttons) = if event_type == "mouseMoved" { ("none", 0) } else { ("left", 1) };
-        call(
+        let sent = call(
             cdp,
             "Input.dispatchMouseEvent",
             json!({ "type": event_type, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": 1 }),
         )
-        .await?;
+        .await;
+        button_reply(event_type, sent)?;
     }
     Ok(())
 }
@@ -321,7 +323,9 @@ async fn send_in_frame(
     let Some((x, y)) = p.get("x").and_then(Value::as_f64).zip(p.get("y").and_then(Value::as_f64)) else { return Ok(None) };
     let watching = watch(cdp, root, object_id, iframe, approved).await?;
     if let Err(e) = click_at(cdp, x, y).await {
-        unwatch(cdp, root, object_id, iframe).await;
+        if page_still_answers(&e) {
+            unwatch(cdp, root, object_id, iframe).await;
+        }
         return Err(e);
     }
     let page = match iframe {
@@ -356,7 +360,10 @@ pub(super) async fn click_element(
         let at = match send(cdp, root, frame, object_id).await {
             Ok(at) => at,
             Err(e) => {
-                unwatch(cdp, root, object_id, iframe).await;
+                // A watch left behind lets go of the page's clicks by itself (click_watch.js).
+                if page_still_answers(&e) {
+                    unwatch(cdp, root, object_id, iframe).await;
+                }
                 return Err(e);
             }
         };
@@ -397,9 +404,41 @@ pub(super) fn frame_not_delivered(origin: &str) -> String {
     format!("{NOT_DELIVERED} The element is inside a frame from {origin}, and the click was also sent through that frame's own session without reaching it: another frame may cover it (a captcha or challenge frame appearing is one cause). Take a new snapshot; if a challenge is showing, hand the pane to the person to clear it, then click again")
 }
 
+/// A mouse event's reply. A page that asks "Are you sure?" from the click holds the button's reply until the person
+/// answers: the click was sent then, and calling it failed would have it made twice.
+pub(super) fn button_reply(event_type: &str, sent: Result<Value, String>) -> Result<(), String> {
+    match sent {
+        Ok(_) => Ok(()),
+        Err(e) if event_type != "mouseMoved" && e.contains("CDP timeout") => Err(CLICK_UNANSWERED.to_string()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether the page can be asked anything more after a click failed with `error`. A page that holds a click's reply holds
+/// every later call too, and waiting for those would outlast the time srv gives the whole act.
+pub(super) fn page_still_answers(error: &str) -> bool {
+    error != CLICK_UNANSWERED
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_button_event_with_no_reply_says_the_click_was_sent() {
+        let timeout = || Err("CDP Input.dispatchMouseEvent: CDP timeout waiting for reply".to_string());
+        assert_eq!(button_reply("mouseReleased", timeout()), Err(CLICK_UNANSWERED.to_string()));
+        assert_eq!(button_reply("mousePressed", timeout()), Err(CLICK_UNANSWERED.to_string()));
+        // Moving there clicks nothing, and any other failure is still a failure.
+        assert!(button_reply("mouseMoved", timeout()).unwrap_err().contains("CDP timeout"));
+        assert_eq!(button_reply("mouseReleased", Err("no node".to_string())), Err("no node".to_string()));
+    }
+
+    #[test]
+    fn a_page_holding_a_click_is_not_asked_anything_more() {
+        assert!(!page_still_answers(CLICK_UNANSWERED));
+        assert!(page_still_answers("no node"));
+    }
 
     #[test]
     fn only_an_event_on_the_element_counts_as_reached() {

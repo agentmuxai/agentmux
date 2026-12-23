@@ -474,6 +474,7 @@ dependencies = [
  "windows 0.61.3",
  "windows-native-keyring-store",
  "windows-sys 0.59.0",
+ "xattr",
  "zbus",
  "zbus-secret-service-keyring-store",
  "zeroize",
