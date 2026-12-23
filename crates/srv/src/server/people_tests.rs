@@ -92,6 +92,19 @@ async fn the_window_renames_merges_splits_and_removes() {
 }
 
 #[tokio::test]
+async fn remove_keeps_a_person_whose_paired_computers_cannot_be_read() {
+    let mut h = harness(RpcContext::operator_for_tests()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wan.db");
+    let wan = Arc::new(crate::backend::storage::wan_identity::WanIdentityStore::open(&path).unwrap());
+    h.state.mstore.set_wan_identity(wan);
+    rusqlite::Connection::open(&path).unwrap().execute("DROP TABLE lan_pairings", []).unwrap();
+    let err = h.call(COMMAND_PEOPLE_REMOVE, json!({ "person_id": KIT })).await.unwrap_err();
+    assert!(err.contains("could not be read"), "{err}");
+    assert!(h.state.work_store.people_person_get(KIT).unwrap().is_some());
+}
+
+#[tokio::test]
 async fn what_is_never_shareable_and_who_is_not_a_person_are_refused() {
     let mut h = harness(RpcContext::operator_for_tests()).await;
     for kind in ["vault", "terminal", "browser", "credential"] {

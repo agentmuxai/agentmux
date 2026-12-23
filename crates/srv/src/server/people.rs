@@ -312,7 +312,7 @@ fn register_manage(engine: &Arc<WshRpcEngine>, state: &AppState) {
             if done {
                 // Their computers first: a person must not leave the page while one of them is still paired.
                 let ids = store.people_ids_of(&cmd.person_id).map_err(|e| e.to_string())?;
-                people_pairings::end_all(&state, &ids).await;
+                people_pairings::end_all(&state, &ids).await?;
                 store.people_remove(&cmd.person_id).map_err(|e| e.to_string())?;
                 changed(&state, Some(&cmd.person_id));
             }

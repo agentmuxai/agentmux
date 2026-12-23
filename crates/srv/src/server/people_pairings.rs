@@ -15,10 +15,10 @@ use crate::server::lan_gate::people::SHARE_AGENT;
 use crate::server::{lan_pairing, AppState};
 
 /// The pairings with another person's computers under any of `ids`.
-fn pairings_of(state: &AppState, ids: &[String]) -> Vec<Pairing> {
-    let Some(wan) = lan_pairing::wan(state) else { return Vec::new() };
-    let all = wan.lan_pairings_list().unwrap_or_default();
-    all.into_iter().filter(|p| p.relation == Relation::Other && ids.contains(&p.person_id)).collect()
+fn pairings_of(state: &AppState, ids: &[String]) -> Result<Vec<Pairing>, String> {
+    let Some(wan) = lan_pairing::wan(state) else { return Ok(Vec::new()) };
+    let all = wan.lan_pairings_list().map_err(|e| format!("the paired computers could not be read: {e}"))?;
+    Ok(all.into_iter().filter(|p| p.relation == Relation::Other && ids.contains(&p.person_id)).collect())
 }
 
 /// What is shared with `id` that still stands for the agent it was shared for: each name, with the uid recorded.
@@ -57,7 +57,11 @@ fn is_agent(state: &AppState, name: &str, target: &str) -> bool {
 /// Stop `ids` messaging the agent `target`, here at once, and tell their computers. `false` if they could not message it.
 pub(crate) async fn stop_sharing_agent(state: &AppState, ids: &[String], target: &str) -> Result<bool, String> {
     let Some(wan) = lan_pairing::wan(state) else { return Ok(false) };
-    let pairings = pairings_of(state, ids);
+    // Only for telling their computers: the revoke below holds without it.
+    let pairings = pairings_of(state, ids).unwrap_or_else(|why| {
+        tracing::warn!(reason = %why, "people: paired computers won't be told what is shared now");
+        Vec::new()
+    });
     let mut stopped = false;
     for id in ids {
         let standing = standing_shares(state, &wan, id)?;
@@ -87,9 +91,10 @@ pub(crate) async fn stop_sharing_agent(state: &AppState, ids: &[String], target:
     Ok(stopped)
 }
 
-/// End every pairing under `ids` as Unpair does, and withdraw what is shared with them.
-pub(crate) async fn end_all(state: &AppState, ids: &[String]) {
-    let pairings = pairings_of(state, ids);
+/// End every pairing under `ids` as Unpair does, and withdraw what is shared with them. An error means a computer of
+/// theirs may still be paired.
+pub(crate) async fn end_all(state: &AppState, ids: &[String]) -> Result<(), String> {
+    let pairings = pairings_of(state, ids)?;
     if !pairings.is_empty() {
         match lan_pairing::me(state).await {
             // `unpair` ends the pairing here before it sends its notice, so polled together they all end at once
@@ -114,6 +119,10 @@ pub(crate) async fn end_all(state: &AppState, ids: &[String]) {
             let _ = wan.lan_shares_set(id, SHARE_AGENT, &[], lan_pairing::now());
         }
     }
+    if !pairings_of(state, ids)?.is_empty() {
+        return Err("a paired computer of theirs could not be unpaired".to_string());
+    }
+    Ok(())
 }
 
 /// Put anyone with a paired computer who is not in People yet into it.
