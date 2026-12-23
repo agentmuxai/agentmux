@@ -423,6 +423,9 @@ impl PersistentSubprocessController {
                 return (written, Some(e));
             }
             inner.deferred_deliveries.pop_front();
+            for (key, _) in &head.notes {
+                crate::backend::reactive::held_notes::note_delivered(block_id, key);
+            }
             written.push(head);
         }
         (written, None)

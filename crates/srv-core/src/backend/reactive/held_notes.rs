@@ -315,14 +315,20 @@ impl Attached {
     }
 
     /// The message carrying the notes went to the agent.
-    pub fn delivered(mut self) {
+    pub fn delivered(self) {
+        for (key, _) in &self.notes {
+            note_delivered(&self.block_id, key);
+        }
+        self.queued();
+    }
+
+    /// The message carrying the notes was taken to be written later: they go with it, and what waits for their delivery runs when
+    /// it is written ([`note_delivered`]).
+    pub fn queued(mut self) {
         if !self.notes.is_empty() {
             let keys = self.notes.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>().join(", ");
             let tokens = crate::backend::context_reading::tokens_now(&self.block_id);
             tracing::info!(block_id = %self.block_id, notes = %keys, tokens, "held notes: went to the agent with a message");
-        }
-        for (key, _) in &self.notes {
-            note_delivered(&self.block_id, key);
         }
         self.notes.clear();
         if let Some(suffix) = self.suffix.take() {

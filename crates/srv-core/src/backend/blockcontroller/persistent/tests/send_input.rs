@@ -3111,6 +3111,27 @@ async fn a_backlog_is_written_first_and_in_order() {
     assert!(c.inner.lock().unwrap().deferred_deliveries.is_empty());
 }
 
+#[tokio::test]
+async fn a_note_on_a_queued_message_counts_as_delivered_only_once_written() {
+    use crate::backend::reactive::held_notes;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (c, _rx) = starting_controller();
+    held_notes::hold(&c.block_id, "queued-bulletin", "[AgentMux] a bulletin");
+    let seen = std::sync::Arc::new(AtomicBool::new(false));
+    let flag = seen.clone();
+    held_notes::when_delivered(&c.block_id, "queued-bulletin", move || flag.store(true, Ordering::SeqCst));
+    let (message, attached) = held_notes::attach(&c.block_id, "news");
+    let record = RecordOrigin { origin: MessageOrigin::user(), notes: attached.note_texts(), resend: false };
+    let keyed = attached.keyed_notes();
+    let outcome = c.send_user_message_with_images_from(message, None, Vec::new(), record, None, keyed).unwrap();
+    assert_eq!(outcome, SendOutcome::Deferred);
+    attached.queued();
+    assert!(!seen.load(Ordering::SeqCst), "nothing has been written yet");
+    c.inner.lock().unwrap().spawning_in_progress = false;
+    assert_eq!(c.send_user_message_outcome("on time".to_string()).unwrap(), SendOutcome::Sent);
+    assert!(seen.load(Ordering::SeqCst), "written now");
+}
+
 /// Issue #3894: a jekt queued while the process could not take a write is
 /// dropped at write time once the sender's expiry has passed — one log line,
 /// not a message injected stale after the wait — and the queue after it keeps

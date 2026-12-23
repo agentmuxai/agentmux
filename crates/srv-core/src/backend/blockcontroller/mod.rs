@@ -894,19 +894,29 @@ pub fn deliver_agent_message_from(
     {
         let record = RecordOrigin { origin: from, notes: held.note_texts(), resend: false };
         let outcome = persistent_ctrl.send_user_message_with_images_from(message, origin, inline.to_vec(), record, expires_at_ms, held.keyed_notes())?;
-        held.delivered();
         return Ok(match outcome {
-            SendOutcome::Sent => AgentDelivery::Structured,
-            SendOutcome::Deferred => AgentDelivery::StructuredDeferred,
+            SendOutcome::Sent => {
+                held.delivered();
+                AgentDelivery::Structured
+            }
+            SendOutcome::Deferred => {
+                held.queued();
+                AgentDelivery::StructuredDeferred
+            }
         });
     }
 
     if let Some(agent) = session_agent::session_agent(ctrl.as_ref()) {
         let outcome = agent.send_message(message, None, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false }))?;
-        held.delivered();
         return Ok(match outcome {
-            SendOutcome::Sent => AgentDelivery::Structured,
-            SendOutcome::Deferred => AgentDelivery::StructuredDeferred,
+            SendOutcome::Sent => {
+                held.delivered();
+                AgentDelivery::Structured
+            }
+            SendOutcome::Deferred => {
+                held.queued();
+                AgentDelivery::StructuredDeferred
+            }
         });
     }
 

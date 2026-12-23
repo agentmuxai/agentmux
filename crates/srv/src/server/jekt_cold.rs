@@ -178,10 +178,10 @@ pub(super) async fn hold_if_cold(
     req: &InjectionRequest,
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
-    let held = hold_decision(state, auth_via, req).await?;
+    let (held, kept) = hold_decision(state, auth_via, req).await?;
     replay.delivered();
     // This hold can outlast the time its sender goes on sending: without `accepted`, a late copy's answer reads there as a delivery.
-    super::jekt_hold::tell_sender_accepted(req, true);
+    super::jekt_hold::tell_sender_accepted(req, kept);
     let reason = if held.hold_reason == REASON_QUOTA { HoldReason::Quota } else { HoldReason::Idle };
     Some(held_answer(&req.target_agent, &held.request_id, reason))
 }
@@ -216,7 +216,7 @@ async fn hold_decision(
     state: &AppState,
     auth_via: super::ReactiveAuthVia,
     req: &InjectionRequest,
-) -> Option<crate::backend::storage::jekt_held::HeldJekt> {
+) -> Option<(crate::backend::storage::jekt_held::HeldJekt, bool)> {
     hold_decision_for(state, auth_via, req, false).await
 }
 
@@ -250,7 +250,7 @@ pub(crate) async fn hold_assistant_message(state: &AppState, req: &InjectionRequ
         delivered_because(req, &why);
         return None;
     }
-    hold_decision_for(state, super::ReactiveAuthVia::FullAuthKey, req, true).await
+    hold_decision_for(state, super::ReactiveAuthVia::FullAuthKey, req, true).await.map(|(row, _)| row)
 }
 
 /// Whether the cold hold lets `req` through without judging it, saying why in the log: a message it does not take (`outside_the_hold`),
@@ -269,13 +269,14 @@ fn delivered_without_the_hold(auth_via: super::ReactiveAuthVia, req: &InjectionR
     false
 }
 
-/// [`hold_decision`]; `assistant` for a message of an outside assistant that [`waits_as_assistant_message`] has taken.
+/// [`hold_decision`]; `assistant` for a message of an outside assistant that [`waits_as_assistant_message`] has taken. With the held
+/// row, whether it was stored now (not one already held).
 async fn hold_decision_for(
     state: &AppState,
     auth_via: super::ReactiveAuthVia,
     req: &InjectionRequest,
     assistant: bool,
-) -> Option<crate::backend::storage::jekt_held::HeldJekt> {
+) -> Option<(crate::backend::storage::jekt_held::HeldJekt, bool)> {
     // The messages the hold takes (`outside_the_hold`): a full-key host-tier caller, or a peer on
     // another machine that proved who it is, with an id and a named sender that is not cron. Not a
     // message an agent sends itself (its own loops and reminders). Every other one is let through
@@ -342,14 +343,14 @@ async fn hold_decision_for(
         row.target_uid = target_uid;
         row.hold_reason = reason.to_string();
         match mstore.jekt_held_insert(&row) {
-            Ok(HoldOutcome::Held) | Ok(HoldOutcome::AlreadyHeld) => Ok(row),
+            Ok(outcome @ (HoldOutcome::Held | HoldOutcome::AlreadyHeld)) => Ok((row, outcome == HoldOutcome::Held)),
             // Full, or a store fault: deliver it rather than lose or refuse it.
             Ok(HoldOutcome::Full) | Err(_) => Err("the held-message store is full or failed, so it is delivered rather than lost".to_string()),
         }
     })
     .await;
-    let held = match held {
-        Ok(Ok(row)) => row,
+    let (held, kept) = match held {
+        Ok(Ok(stored)) => stored,
         Ok(Err(why)) => {
             delivered_because(req, &why);
             return None;
@@ -364,7 +365,7 @@ async fn hold_decision_for(
         reason = reason.as_str(),
         "reactive inject: holding a routine message until the agent is next active"
     );
-    Some(held)
+    Some((held, kept))
 }
 
 /// The answer to a routine message held because the target's session is cold (`Idle`), or because
