@@ -736,20 +736,28 @@ jobs:
         with:
           ref: ${{ github.sha }}
         if: steps.retry_checkout.outcome == 'failure'
+      # A demo that does not build never stops a release: these steps may fail, and the job still succeeds.
       - uses: actions/setup-node@v4
+        continue-on-error: true
         with:
           node-version: '24'
           cache: npm
       - run: npm ci
+        continue-on-error: true
+        timeout-minutes: 8
       # The demo bundle is frontend only: without this the licence plugin runs `cargo metadata`, which on this runner
       # would fetch the toolchain and every crate while publish waits for the job.
       - name: Build and package landing demo
+        id: demo
+        continue-on-error: true
+        timeout-minutes: 12
         env:
           VERSION: ${{ needs.gate.outputs.version }}
           AGENTMUX_NOTICES_SKIP_RUST: "1"
         run: node scripts/package-demo.mjs --version "$VERSION" --out "dist/agentmux-demo-${VERSION}.tar.gz"
       - uses: actions/upload-artifact@v4
         id: upload_landing_demo
+        if: steps.demo.outcome == 'success'
         continue-on-error: true
         with:
           name: landing-demo
@@ -767,6 +775,9 @@ jobs:
           name: landing-demo
           path: dist/agentmux-demo-*.tar.gz
           if-no-files-found: error
+      - name: Say that the release ships without the demo
+        if: steps.demo.outcome != 'success'
+        run: echo "::warning::the landing demo did not build; this release ships without it"
 
   # ── Phase 2b: Sign the release's manifest ───────────────────────────────
   # docs/specs/SPEC_SIGNED_UPDATE_CHECKSUMS_2026_10_25.md. The app downloads

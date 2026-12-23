@@ -13,6 +13,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const source = readFileSync(join(ROOT, ".github/workflows/release-core.yml"), "utf8").replace(/\r\n/g, "\n");
 
 // The jobs that build or package something the release ships. A new one is added here, and the test then requires it.
+// build-demo succeeds even when the demo does not build (it is for the website, not the app), so it never holds a release back.
 const PACKAGE_JOBS = ["build-windows", "build-linux", "build-macos", "build-server-package", "build-demo"];
 // The checks that every Windows and macOS program is signed (scripts/workflow-release-signed-checks.test.mjs): a release that is not signed is not published.
 const CHECK_JOBS = ["check-signed-windows", "check-signed-macos"];
