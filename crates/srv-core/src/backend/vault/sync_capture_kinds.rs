@@ -23,7 +23,8 @@ use zeroize::Zeroizing;
 
 use super::sync_activity::{self, ActivityBody};
 use super::sync_capture::{sealer, tombstone};
-use super::sync_grant::GrantBody;
+use super::sync_grant::{self, GrantBody};
+use super::sync_store::links_of;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::{VaultActivityRow, VaultRow};
 use crate::backend::user_sync::log::{self, Signer};
@@ -117,17 +118,25 @@ struct Grant {
     origin: String,
     granted_at: i64,
     entry_created_at: i64,
+    /// The id this grant's record has under each of its entry's link ids.
+    records: Vec<String>,
 }
 
 /// Every grant with its entry, read in one step, so that an entry deleted and made again while a capture reads is never
 /// given the grant of the one before it.
 fn grants(store: &Store) -> Result<Vec<Grant>, String> {
-    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
-    let mut stmt = conn
-        .prepare("SELECT g.entry_id, g.origin, g.granted_at, e.created_at FROM db_vault_grants g JOIN db_vault_entries e ON e.id = g.entry_id ORDER BY g.entry_id, g.origin")
-        .map_err(|e| e.to_string())?;
-    let rows = stmt.query_map([], |r| Ok(Grant { entry_id: r.get(0)?, origin: r.get(1)?, granted_at: r.get(2)?, entry_created_at: r.get(3)? })).map_err(|e| e.to_string())?;
-    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+    let mut grants: Vec<Grant> = {
+        let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn
+            .prepare("SELECT g.entry_id, g.origin, g.granted_at, e.created_at FROM db_vault_grants g JOIN db_vault_entries e ON e.id = g.entry_id ORDER BY g.entry_id, g.origin")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], |r| Ok(Grant { entry_id: r.get(0)?, origin: r.get(1)?, granted_at: r.get(2)?, entry_created_at: r.get(3)?, records: Vec::new() })).map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
+    };
+    for grant in &mut grants {
+        grant.records = links_of(store, &grant.entry_id)?.ids().iter().map(|id| sync_grant::record_id(id, &grant.origin)).collect();
+    }
+    Ok(grants)
 }
 
 /// What [`write`] did.
@@ -234,7 +243,9 @@ fn write_grants(conn: &Connection, signer: &mut Signer, vault_id: &str, ring: &K
     let seen = seen_grants(conn, vault_id)?;
     let (mut written, mut ended) = (0, 0);
     let mut current = HashSet::new();
-    for Grant { entry_id, origin, granted_at, entry_created_at } in &reads.grants {
+    // Every id a current grant's record can have.
+    let mut held: HashSet<&str> = HashSet::new();
+    for Grant { entry_id, origin, granted_at, entry_created_at, records: ids } in &reads.grants {
         let (Some(&created_at), Some(entry_record)) = (captured.get(entry_id.as_str()), records.get(entry_id)) else { continue };
         if !is_site(origin) || *entry_created_at != created_at {
             continue;
@@ -242,6 +253,7 @@ fn write_grants(conn: &Connection, signer: &mut Signer, vault_id: &str, ring: &K
         let body = GrantBody::new(entry_record, origin, *granted_at, created_at);
         let record = body.record_id();
         current.insert(record.clone());
+        held.extend(ids.iter().map(String::as_str));
         if seen.iter().any(|s| s.record == record && s.granted_at == *granted_at && s.entry_created_at == created_at) {
             continue;
         }
@@ -257,6 +269,11 @@ fn write_grants(conn: &Connection, signer: &mut Signer, vault_id: &str, ring: &K
     for s in seen.iter().filter(|s| !current.contains(&s.record)) {
         // An entry that is only no longer kept here (its profile is gone) keeps its grants for the other machines.
         if here.contains(s.entry_id.as_str()) && !captured.contains_key(s.entry_id.as_str()) {
+            continue;
+        }
+        // A current grant's record under another of its entry's ids (the entry moved to a smaller one). A machine that takes
+        // the end of a grant's record ends the grant under any of those ids, so this one is ended only when the grant is.
+        if held.contains(s.record.as_str()) {
             continue;
         }
         if tombstone(conn, signer, vault_id, &s.record, now_ms)? {
