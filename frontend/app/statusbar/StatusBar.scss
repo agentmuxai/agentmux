@@ -282,6 +282,11 @@
             line-height: 1;
         }
 
+        // A button inside an item (the summary items) takes the same ring as an item that is itself the button.
+        button:focus-visible {
+            @include mixins.focus-ring-inset(2px);
+        }
+
         .status-icon-spin {
             display: inline-block;
             animation: am-spin var(--duration-spin) linear infinite;
@@ -537,6 +542,12 @@
                 opacity: 0.7;
                 background: var(--hover-bg-color);
                 color: inherit;
+            }
+
+            // At full strength: the chip is dimmed, and its ring would be too.
+            &:focus-visible {
+                @include mixins.focus-ring-inset(2px);
+                opacity: 1;
             }
         }
 
