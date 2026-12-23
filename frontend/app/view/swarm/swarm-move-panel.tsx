@@ -167,7 +167,7 @@ export function MoveRunPanel(): JSX.Element {
                     </div>
                     <Show when={run().busy}>
                         <p class="swarm-move-note swarm-move-run-note" role="status" data-testid="swarm-move-busy">
-                            {t("agentMove.waiting", { computer: run().computer })}
+                            {run().stands}
                         </p>
                     </Show>
                     <div class="swarm-fleet-result-rows" data-testid="swarm-move-rows">

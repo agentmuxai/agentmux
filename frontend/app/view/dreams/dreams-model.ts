@@ -13,6 +13,8 @@ import type { DreamView } from "@/types/rpc/DreamView";
 export const DREAMS_PAGE = 50;
 /** How often the list is read again while a dream is queued or running. */
 export const REFRESH_MS = 10_000;
+/** How often the pane asks whether a second model can still check a pass, while no dream is queued or running. */
+export const SECOND_MODEL_MS = 60_000;
 
 interface Named {
     id: string;

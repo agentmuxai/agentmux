@@ -223,13 +223,13 @@ async fn call_as(state: &AppState, slug: &str, uid: &str, host: &str, op: &str, 
     result
 }
 
-async fn post(state: &AppState, peer: &LanInstance, signed: &SignedRemoteOp) -> RemoteOpResult {
+pub(crate) async fn post(state: &AppState, peer: &LanInstance, signed: &SignedRemoteOp) -> RemoteOpResult {
     let base = crate::backend::lan::discovery::peer_base_url(&peer.address, peer.port);
     if let Err(why) = crate::server::lan_gate::may_send(state, &base, crate::backend::lan::gate::Surface::RemoteOp).await {
         return RemoteOpResult::refused(&why);
     }
     let url = format!("{base}/agentmux/remote/op");
-    let request = state.http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(PEER_TIMEOUT).json(signed);
+    let request = state.local_http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(PEER_TIMEOUT).json(signed);
     let response = crate::backend::lan::envelope_send::attach(request, &base).send().await;
     match response {
         Ok(resp) if resp.status().is_success() => resp.json::<RemoteOpResult>().await.unwrap_or_else(|e| RemoteOpResult::failed(&format!("that machine's answer was not understood: {e}"))),

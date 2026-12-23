@@ -68,6 +68,8 @@ export interface NewVaultEntry {
 
 export interface VaultEntryChange {
     id: string;
+    /** The entry's `updated_at` when the form was opened: the save is refused if it has changed since. */
+    opened_at?: number;
     label: string;
     fields: Record<string, string>;
     tags?: string[];

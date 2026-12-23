@@ -153,6 +153,8 @@ pub(super) fn tombstone_key_names(
             params![n, id, now],
         )?;
     }
+    // The names just recorded are also how the dead agent is known in Chat.
+    super::super::chat_departed::end_deleted_agents_memberships(conn, Some(id))?;
     Ok(())
 }
 

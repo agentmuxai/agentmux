@@ -776,6 +776,7 @@ declared_routes! {
     GET "/api/v1/agent/memory/read" => handle_agent_memory_read;
     POST "/api/v1/agent/memory/write", Always => handle_agent_memory_write;
     GET "/api/v1/agent/memory/history" => handle_agent_memory_history;
+    GET "/api/v1/agent/memory/history/search" => handle_agent_memory_history_search;
     GET "/api/v1/agent/memory/diff" => handle_agent_memory_diff;
     POST "/api/v1/agent/memory/revert", Always => handle_agent_memory_revert;
     // Global Memory (agent-facing) — SPEC_AGENT_FACING_GLOBAL_MEMORY_
@@ -1052,7 +1053,7 @@ declared_routes! {
     // Not recorded: an instance asking another whether it sent a forwarded broadcast; the forward itself is recorded.
     POST "/agentmux/agent/broadcast/confirm", Never => handle_agent_broadcast_confirm;
     // The same forward, for an agent's FleetBulkStop: this instance's
-    // user gets the 30 s override window (SPEC_AGENT_SELF_QUIT §6.5).
+    // user gets the 10 s override window (SPEC_AGENT_SELF_QUIT §6.5).
     POST "/agentmux/agent/stop-pending", Always => handle_agent_stop_pending_forward;
     GET "/api/messaging/status" => messaging_handlers::handle_status;
     POST "/api/messaging/discord/send", Always => messaging_handlers::handle_discord_send;
@@ -1112,6 +1113,7 @@ declared_routes! {
     POST "/api/v1/agent/pin-ask", Handler => app_api::pin_ask::handle_pin_ask;
     POST "/api/v1/agent/service-ask", Handler => app_api::service_ask::handle_service_ask;
     GET "/api/v1/agent/message-receipt" => app_api::message_receipt::handle_message_receipt;
+    POST "/api/v1/agent/message-cancel", Always => app_api::message_receipt::handle_message_cancel;
     // What this machine has pinned to agent names, read-only (the `Agents pins` action): fingerprints and refused values,
     // never a key. An agent's token is required; it is the list an agent's own connection may read over RPC.
     GET "/api/v1/agent/pins" => app_api::pins::handle_pins_list;

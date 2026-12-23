@@ -13,8 +13,11 @@
 //! - **sync**: link an installation that appeared since `start` (called while the person is on
 //!   GitHub; the broker checks the installation against their own token);
 //! - **refresh**: present a fresh user token to the broker, which re-reads what the account can see
-//!   (`links/revalidate`), and link every installation the sign-in sees that isn't linked yet;
-//! - **unlink**: end the account's link; the installation stays on GitHub.
+//!   (`links/revalidate`), and link every installation the sign-in sees that isn't linked yet, except
+//!   the ones the person unlinked here;
+//! - **unlink**: end the account's link; the installation stays on GitHub, and is remembered here
+//!   (`storage::github_unlinked`);
+//! - **link**: link one installation again.
 //!
 //! The GitHub user token is read here and goes to the broker and to GitHub only; nothing of it is
 //! stored or shown.
@@ -36,6 +39,7 @@ pub enum GithubInstallationsAction {
     Sync,
     Refresh,
     Unlink,
+    Link,
 }
 
 /// Request for `github.installations`.
@@ -45,7 +49,7 @@ pub enum GithubInstallationsAction {
 pub struct GithubInstallationsReq {
     #[serde(default)]
     pub action: GithubInstallationsAction,
-    /// `unlink`: the installation's id, as text.
+    /// `unlink` and `link`: the installation's id, as text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installation_id: Option<String>,
 }
@@ -69,6 +73,17 @@ pub struct GithubInstallation {
     pub verified_at_ms: i64,
 }
 
+/// An installation the person unlinked on this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "camelCase")]
+pub struct GithubUnlinkedInstallation {
+    /// GitHub's installation id, as text.
+    pub installation_id: String,
+    /// The GitHub account the App is installed on.
+    pub account_login: String,
+}
+
 /// What `github.installations` answers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -86,6 +101,9 @@ pub struct GithubInstallations {
     /// `start`: the page that was opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install_url: Option<String>,
+    /// Installations unlinked here: a check leaves them unlinked until the person links them again.
+    #[serde(default)]
+    pub unlinked: Vec<GithubUnlinkedInstallation>,
 }
 
 /// At most this many installations are linked by one call.
@@ -124,6 +142,29 @@ pub fn row_of(link: &LinkedInstallation) -> GithubInstallation {
 /// The installations on GitHub that the account has no live link to.
 pub fn unlinked(on_github: &[u64], linked: &[LinkedInstallation]) -> Vec<u64> {
     on_github.iter().copied().filter(|id| !linked.iter().any(|l| l.installation_id == *id && l.link_status == "active")).collect()
+}
+
+/// What a refresh links: what is [`unlinked`], less what the person unlinked here.
+pub fn to_link(on_github: &[u64], linked: &[LinkedInstallation], by_the_person: &[(u64, String)]) -> Vec<u64> {
+    unlinked(on_github, linked).into_iter().filter(|id| !by_the_person.iter().any(|(ended, _)| ended == id)).collect()
+}
+
+/// What is still unlinked of what the person unlinked: an installation that has a link again (made on
+/// another computer, or on GitHub's install page) is forgotten here. `just_ended` is the one this call
+/// unlinked: the broker's list may still show it for a moment, so it is kept and not listed as ended.
+fn still_unlinked(store: &Store, cloud_sub: &str, linked: &[LinkedInstallation], just_ended: Option<u64>) -> Vec<GithubUnlinkedInstallation> {
+    let mut out = Vec::new();
+    for (id, account_login) in store.github_unlinked(cloud_sub).unwrap_or_default() {
+        let has_link = linked.iter().any(|l| l.installation_id == id);
+        if has_link && just_ended != Some(id) {
+            if let Err(e) = store.github_unlinked_forget(cloud_sub, id) {
+                tracing::warn!(target: "identity", error = %e, installation_id = id, "identity.github: couldn't forget an unlinked installation");
+            }
+        } else if !has_link {
+            out.push(GithubUnlinkedInstallation { installation_id: id.to_string(), account_login });
+        }
+    }
+    out
 }
 
 /// The installations that were not there when the trip began.
@@ -242,6 +283,9 @@ pub async fn run(mstore: &Arc<Store>, identity_store: &Arc<Store>, req: GithubIn
     };
     let http = crate::identity::oauth_client::http();
     let mut out = GithubInstallations { signed_in: true, ..Default::default() };
+    // Whose unlinked installations these are.
+    let cloud_sub = mstore.muxbus_load().ok().flatten().map(|c| c.user_sub).unwrap_or_default();
+    let mut just_ended = None;
     let done: Result<(), String> = async {
         match req.action {
             GithubInstallationsAction::List => {}
@@ -264,14 +308,33 @@ pub async fn run(mstore: &Arc<Store>, identity_store: &Arc<Store>, req: GithubIn
                 let token = user_token(mstore, identity_store).await?;
                 github_broker::revalidate(http, &who, &token).await.map_err(text)?;
                 let linked = github_broker::installations(http, &who).await.map_err(text)?;
-                let ids = unlinked(&user_installations(&token).await?, &linked);
+                // Unread, the record can't say what to leave out, so nothing is linked.
+                let ended = identity_store.github_unlinked(&cloud_sub).map_err(|e| format!("couldn't read what you unlinked: {e}"))?;
+                let ids = to_link(&user_installations(&token).await?, &linked, &ended);
                 out.linked = link_all(http, &who, &token, ids).await?.iter().map(u64::to_string).collect();
             }
             GithubInstallationsAction::Unlink => {
                 let id: u64 = req.installation_id.as_deref().and_then(|s| s.parse().ok()).ok_or("unlink needs the installation's id")?;
+                let login = github_broker::installations(http, &who)
+                    .await
+                    .ok()
+                    .and_then(|list| list.into_iter().find(|l| l.installation_id == id))
+                    .map_or_else(|| id.to_string(), |l| l.github_account.login);
+                // Remembered first: a link that is ended but not remembered would come back at the next
+                // check. Should the unlink fail, the link is still there, and the next call forgets this.
+                identity_store.github_unlinked_add(&cloud_sub, id, &login).map_err(|e| format!("couldn't remember the unlink, so nothing was changed: {e}"))?;
+                just_ended = Some(id);
                 github_broker::unlink_installation(http, &who, id).await.map_err(text)?;
                 // The tokens minted while it was linked are no longer handed to agents.
                 crate::identity::github_tokens::global().forget();
+            }
+            GithubInstallationsAction::Link => {
+                let id: u64 = req.installation_id.as_deref().and_then(|s| s.parse().ok()).ok_or("link needs the installation's id")?;
+                let token = user_token(mstore, identity_store).await?;
+                let state = state_for_link(http, &who).await.map_err(text)?;
+                github_broker::link_installation(http, &who, id, &state, &token).await.map_err(text)?;
+                identity_store.github_unlinked_forget(&cloud_sub, id).map_err(|e| format!("linked, but couldn't update what you unlinked: {e}"))?;
+                out.linked = vec![id.to_string()];
             }
         }
         Ok(())
@@ -280,11 +343,15 @@ pub async fn run(mstore: &Arc<Store>, identity_store: &Arc<Store>, req: GithubIn
     if let Err(e) = done {
         out.error = Some(e);
     }
-    match github_broker::installations(http, &who).await {
-        Ok(list) => out.installations = list.iter().map(row_of).collect(),
-        Err(e) if out.error.is_none() => out.error = Some(text(e)),
-        Err(_) => {}
-    }
+    let list = match github_broker::installations(http, &who).await {
+        Ok(list) => list,
+        Err(e) => {
+            out.error.get_or_insert_with(|| text(e));
+            Vec::new()
+        }
+    };
+    out.installations = list.iter().map(row_of).collect();
+    out.unlinked = still_unlinked(identity_store, &cloud_sub, &list, just_ended);
     out
 }
 
@@ -328,6 +395,34 @@ mod tests {
         let linked = vec![link(1, "active", "active"), link(2, "active", "revoked")];
         assert_eq!(unlinked(&[1, 2, 3], &linked), vec![2, 3]);
         assert!(unlinked(&[1], &linked).is_empty());
+    }
+
+    #[test]
+    fn a_refresh_leaves_out_what_the_person_unlinked() {
+        let store = Store::open_in_memory().unwrap();
+        store.apply_identity_schema_for_tests().unwrap();
+        store.github_unlinked_add("me", 2, "org2").unwrap();
+        // 1 and 2 were linked, 2 was ended, both are still on GitHub, and 3 is new.
+        let linked = vec![link(1, "active", "active")];
+        let ended = store.github_unlinked("me").unwrap();
+        assert_eq!(to_link(&[1, 2, 3], &linked, &ended), vec![3]);
+        // Another AgentMux Cloud account's unlinks are not this one's.
+        assert_eq!(to_link(&[1, 2, 3], &linked, &store.github_unlinked("someone else").unwrap()), vec![2, 3]);
+    }
+
+    #[test]
+    fn what_was_unlinked_is_listed_until_it_has_a_link_again() {
+        let store = Store::open_in_memory().unwrap();
+        store.apply_identity_schema_for_tests().unwrap();
+        store.github_unlinked_add("me", 2, "org2").unwrap();
+        let row = GithubUnlinkedInstallation { installation_id: "2".to_string(), account_login: "org2".to_string() };
+        assert_eq!(still_unlinked(&store, "me", &[link(1, "active", "active")], None), vec![row.clone()]);
+        // The broker may still show the link the same call ended: the record stays.
+        assert!(still_unlinked(&store, "me", &[link(2, "active", "active")], Some(2)).is_empty());
+        assert_eq!(still_unlinked(&store, "me", &[], None), vec![row]);
+        // Linked again elsewhere: forgotten, so ending it elsewhere does not list it here.
+        assert!(still_unlinked(&store, "me", &[link(2, "active", "active")], None).is_empty());
+        assert!(store.github_unlinked("me").unwrap().is_empty());
     }
 
     #[test]

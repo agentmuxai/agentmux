@@ -164,6 +164,7 @@ function mount(initial: Record<string, any> = {}) {
         pendingDecisions: decisions,
         onDecide: (...a: unknown[]) => (log(`onDecide ran ${JSON.stringify(a)}`), "decided"),
         pendingQuestions: questions,
+        mayAutoAnswer: () => true,
         onAnswer: (...a: unknown[]) => log(`onAnswer ran ${JSON.stringify(a)}`),
         onCancel: (...a: unknown[]) => log(`onCancel ran ${JSON.stringify(a)}`),
         pendingMessages,

@@ -64,11 +64,7 @@ fn pr_number_or_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<
 
 /// `ms` as local wall-clock time, `HH:MM`.
 pub fn hhmm(ms: i64) -> String {
-    use chrono::TimeZone;
-    match chrono::Local.timestamp_millis_opt(ms) {
-        chrono::LocalResult::Single(t) | chrono::LocalResult::Ambiguous(t, _) => t.format("%H:%M").to_string(),
-        chrono::LocalResult::None => "--:--".to_string(),
-    }
+    crate::backend::person_zone::format(ms, "%H:%M").unwrap_or_else(|| "--:--".to_string())
 }
 
 /// A relay-supplied name as it may appear inside a system note: printable

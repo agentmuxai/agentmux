@@ -159,12 +159,14 @@
 /api/v1/agent/keep-running	everyone	open
 /api/v1/agent/memory/diff	everyone	open
 /api/v1/agent/memory/history	everyone	open
+/api/v1/agent/memory/history/search	everyone	open
 /api/v1/agent/memory/list	everyone	open
 /api/v1/agent/memory/read	everyone	open
 /api/v1/agent/memory/revert	everyone	open
 /api/v1/agent/memory/session-start/ack	everyone	open
 /api/v1/agent/memory/session-start/part	everyone	open
 /api/v1/agent/memory/write	everyone	open
+/api/v1/agent/message-cancel	everyone	open
 /api/v1/agent/message-receipt	everyone	open
 /api/v1/agent/migrate-ids	everyone	open
 /api/v1/agent/move	everyone	open

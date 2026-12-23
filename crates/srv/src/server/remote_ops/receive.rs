@@ -39,10 +39,10 @@ use crate::server::{AppState, ReactiveAuthVia};
 const RUN_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Longer than the clock window on both sides of it, so a request can't outlive its nonce.
-const NONCE_TTL_SECS: i64 = 2 * REMOTE_OP_MAX_SKEW_SECS + 60;
+pub(crate) const NONCE_TTL_SECS: i64 = 2 * REMOTE_OP_MAX_SKEW_SECS + 60;
 /// Answers kept at most. Past this, with every entry still live, a new request is refused
 /// rather than evict a nonce a captured copy could then pass as.
-const MAX_NONCES: usize = 5_000;
+pub(crate) const MAX_NONCES: usize = 5_000;
 
 enum Seen {
     /// The first copy is still running.

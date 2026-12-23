@@ -211,6 +211,8 @@ const RETIRED_PINS = new Map<string, string>([
     // open the Drone pane, which opens on Drones.
     ["warden", "drone"],
     ["jobs", "drone"],
+    // The Swarm pane's coming name (docs/specs/SPEC_SWARM_PANE_RENAMED_FLEET_2026_12_21.md) pins today's pane.
+    ["fleet", "swarm"],
 ]);
 
 /** What a retired pin opens its replacement on: a saved Reviews pin opens the Kanban on the cards

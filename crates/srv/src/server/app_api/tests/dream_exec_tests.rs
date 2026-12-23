@@ -309,6 +309,7 @@ async fn a_pass_that_passed_every_check_is_applied_on_its_own() {
     assert_eq!(dream_apply_checked_impl(&state, "d1", NOW).unwrap(), Ran::Done { steps: 5 });
     let d = state.id_store.dream_get("d1").unwrap().unwrap();
     assert_eq!((d.state.as_str(), d.decided_by.as_str()), (dstate::APPLIED, AUTO));
+    assert_eq!(d.hold_reason, "", "the mark that the apply began is gone once it ended");
     assert_eq!(read(&state, "a.md").as_deref(), Some("A2"));
 }
 

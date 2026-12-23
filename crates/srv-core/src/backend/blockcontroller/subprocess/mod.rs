@@ -421,6 +421,32 @@ impl SubprocessController {
         yield_to_queue::watch_urgent(&self.inner, &self.block_id, &self.health_monitor);
     }
 
+    /// Start `next`, taken from the queue; one that can't start is reported (`failed`) and the one behind it is tried, so
+    /// nothing is left waiting with nothing running. The same failure twice in a row is the agent's and not the message's
+    /// (its session held elsewhere, its CLI not starting): the second goes back to the front, and it and those behind it
+    /// wait for the next turn. `start` queues it again if a turn has started meanwhile.
+    fn start_queued(
+        &self,
+        mut next: Option<SubprocessSpawnConfig>,
+        mut start: impl FnMut(SubprocessSpawnConfig) -> Result<(), String>,
+        mut failed: impl FnMut(&str),
+    ) {
+        let mut last_failure = None;
+        while let Some(config) = next {
+            let again = config.clone();
+            let Err(error) = start(config) else { return };
+            // Digits apart: a lease refusal says how long ago the lease was renewed.
+            let failure: String = error.chars().filter(|c| !c.is_ascii_digit()).collect();
+            if last_failure.as_ref() == Some(&failure) {
+                self.inner.lock().unwrap().pending_messages.push_front(again);
+                return;
+            }
+            failed(&error);
+            last_failure = Some(failure);
+            next = self.inner.lock().unwrap().pending_messages.pop_front();
+        }
+    }
+
     /// Put `config` in the queue, under the lock the caller already holds: where it went (`ahead` messages in front of
     /// it) and its message id, for the notice [`Self::emit_message_queued`] sends once the lock is released.
     fn insert_queued(&self, inner: &mut SubprocessControllerInner, config: SubprocessSpawnConfig, what: &str) -> (Option<String>, usize) {

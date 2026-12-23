@@ -126,7 +126,7 @@ pub(crate) async fn mark_read(state: &AppState, uid: &str, msgids: Vec<String>) 
             owed.send(crate::backend::jekt_receipts::State::Delivered);
         }
         // A held urgent resend that was read: the copies it replaced are told too.
-        rows.iter().for_each(|row| crate::backend::jekt_receipts::resend_landed(Some(&row.request_id)));
+        rows.iter().for_each(|row| crate::backend::jekt_receipts::resend_landed(&mstore, Some(&row.request_id)));
         Ok::<_, crate::backend::storage::StoreError>(marked)
     })
     .await

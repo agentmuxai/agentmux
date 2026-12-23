@@ -691,10 +691,7 @@ async fn widget_health(data: serde_json::Value) -> Result<WidgetHealthResult, St
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
     let url = format!("http://127.0.0.1:{}{}", port, path);
-    let client = crate::http_client::builder()
-        .timeout(std::time::Duration::from_secs(3))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::http_client::local_client_with(|b| b.timeout(std::time::Duration::from_secs(3)));
     match client.get(&url).send().await {
         Ok(resp) => {
             let status = resp.status().as_u16();
@@ -750,11 +747,9 @@ async fn widget_api(data: serde_json::Value) -> Result<WidgetApiResult, String> 
     let headers_obj = data.get("headers").and_then(|v| v.as_object()).cloned();
 
     let url = format!("http://127.0.0.1:{}{}", port, path);
-    let client = crate::http_client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = crate::http_client::local_client_with(|b| {
+        b.timeout(std::time::Duration::from_secs(30)).redirect(reqwest::redirect::Policy::none())
+    });
 
     let mut req = match method.as_str() {
         "POST" => client.post(&url),

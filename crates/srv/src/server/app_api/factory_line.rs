@@ -16,6 +16,7 @@ use agentmux_common::time::now_ms;
 
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::*;
+use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_board_stages::{self as stages, StageSet};
 use crate::backend::storage::work_factory::FactoryRecord;
@@ -74,7 +75,7 @@ pub(super) struct View<'a> {
 /// A board's line: its stages with counts, limits and state, and its gates with what waits at them.
 pub(crate) fn line(state: &AppState, actor: &Actor, board_key: &str) -> Result<Value, Refused> {
     let (slug, rec, graph, c, set, marked) = load(state, actor, board_key)?;
-    let limits = limits_of(rec.as_ref());
+    let limits = limits_of(&state.work_store, rec.as_ref(), &set)?;
     let view = View { set: &set, limits: &limits, tasks: &c.tasks, holders: &c.holders, now: c.now };
     Ok(line_json(&slug, rec.as_ref(), &view, &graph, &marked))
 }
@@ -82,7 +83,7 @@ pub(crate) fn line(state: &AppState, actor: &Actor, board_key: &str) -> Result<V
 /// The stages over a limit and the longest stuck tasks, at most `limit` of them (10 unless asked, 50 at most).
 pub(crate) fn bottlenecks(state: &AppState, actor: &Actor, board_key: &str, limit: Option<usize>) -> Result<Value, Refused> {
     let (_, rec, _, c, set, _) = load(state, actor, board_key)?;
-    let limits = limits_of(rec.as_ref());
+    let limits = limits_of(&state.work_store, rec.as_ref(), &set)?;
     let view = View { set: &set, limits: &limits, tasks: &c.tasks, holders: &c.holders, now: c.now };
     Ok(bottlenecks_json(&view, limit.unwrap_or(DEFAULT_STUCK).clamp(1, MAX_STUCK)))
 }
@@ -129,8 +130,17 @@ pub(crate) fn boards(state: &AppState, actor: &Actor) -> Result<Value, Refused> 
     Ok(json!({ "boards": out }))
 }
 
-fn limits_of(rec: Option<&FactoryRecord>) -> Value {
-    rec.map_or(Value::Null, |r| r.record["stages"].clone())
+/// Each stage's seat and limits as they are enforced now, for a factory's board; null for a board with no record.
+fn limits_of(store: &Store, rec: Option<&FactoryRecord>, set: &StageSet) -> Result<Value, Refused> {
+    let Some(rec) = rec else { return Ok(Value::Null) };
+    let mut out = Vec::new();
+    for stage in &set.stages {
+        if let Some(op) = store.factory_stage_get(&rec.board_id, &stage.id).map_err(|e| Refused::new(e.to_string()))? {
+            let seat = Some(op.seat).filter(|s| !s.is_empty());
+            out.push(json!({ "id": stage.id, "seat": seat, "wip": op.wip, "age_limit_s": op.age_limit_s, "enforce": op.enforce }));
+        }
+    }
+    Ok(Value::Array(out))
 }
 
 /// One stage of the line, before it is written out.
