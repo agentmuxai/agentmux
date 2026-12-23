@@ -81,6 +81,10 @@ pub(super) const SCHEMA: &str = "
         collection TEXT PRIMARY KEY,
         asked_at   INTEGER NOT NULL
     );
+    -- An ask whose answer was not taken, its list not holding all this machine holds.
+    CREATE TABLE IF NOT EXISTS db_vault_rejoin_short (
+        collection TEXT PRIMARY KEY
+    );
     -- A stop that has not finished: the entries of the Vault judged to be on the other machines, each with what it held then.
     CREATE TABLE IF NOT EXISTS db_vault_stopping (
         vault_id TEXT PRIMARY KEY,

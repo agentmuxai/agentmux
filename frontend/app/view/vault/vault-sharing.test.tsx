@@ -333,6 +333,12 @@ describe("the machines in a shared Vault", () => {
         render(() => <VaultSharingSection vaultId="vault-r" />);
         expect(screen.queryByRole("button", { name: "Ask to join again" })).toBeNull();
         expect(screen.getByText(/Asked to join Work again. Someone has to allow it on one of your other computers that is in it/)).toBeTruthy();
+        expect(screen.queryByRole("alert")).toBeNull();
+        cleanup();
+        const sync = { state: "rejoin_short", behind: 0, at: 0, stuck_gone: false };
+        setVaults([{ ...removed, sharing: { ...removed.sharing!, rejoining: true, sync } }]);
+        render(() => <VaultSharingSection vaultId="vault-r" />);
+        expect(screen.getByRole("alert").textContent).toMatch(/list of computers is missing changes this one has, so nothing was taken/);
     });
 
     it("offers no ask to join again to a machine that is in the Vault", () => {

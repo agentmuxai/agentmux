@@ -330,6 +330,11 @@ function RemovedLine(props: { vault: VaultInfo; sharing: VaultSharing }): JSX.El
                 }
             >
                 <p class="warden-manager-dim">{t("vault.sharing.rejoinAsked", { name: arrivedName(props.vault.name) })}</p>
+                <Show when={props.sharing.sync?.state === "rejoin_short"}>
+                    <p class="warden-manager-error" role="alert">
+                        {t("vault.sharing.rejoinShort")}
+                    </p>
+                </Show>
             </Show>
             <Show when={error()}>
                 <div class="warden-manager-error" role="alert">

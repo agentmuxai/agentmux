@@ -7,7 +7,7 @@
 //! - **its ask to join again**: this machine was removed and its person asked to be let in (`sharing_rejoin`), so it sends the join to the
 //!   machines the chain lists every few seconds until a person on one of them allows it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -43,6 +43,8 @@ pub(super) struct Memory {
     told: HashMap<(String, String, u32), Told>,
     /// When the join was last sent to a machine, by collection and machine.
     asked: HashMap<(String, String), Instant>,
+    /// The answers not taken that the pane has been told of, by collection and machine.
+    not_taken: HashSet<(String, String)>,
 }
 
 /// Whether this install holds any collection at all: one that holds none never asks for the computer's sync lock, which another install of this
@@ -184,7 +186,12 @@ pub(super) async fn ask_rejoins(state: &AppState, memory: &mut Memory) {
                             crate::server::vault_handlers::publish_event(&state.broker);
                             super::sync_loop::wake();
                         }
-                        Ok(Ok(Err(e))) => tracing::warn!(peer = %peer.host, error = %e, "sync: this machine was let into a Vault again, but could not take it"),
+                        Ok(Ok(Err(e))) => {
+                            tracing::warn!(peer = %peer.host, error = %e, "sync: this machine was let into a Vault again, but could not take it");
+                            if memory.not_taken.insert(key.clone()) {
+                                crate::server::vault_handlers::publish_event(&state.broker);
+                            }
+                        }
                         _ => {}
                     }
                 }

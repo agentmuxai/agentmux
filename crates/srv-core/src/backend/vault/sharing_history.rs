@@ -150,6 +150,10 @@ pub fn lines(conn: &Connection, collection: &str, me: Option<&str>) -> Vec<Histo
 
 /// What the last rounds said of the Vault `collection`, if there has been one lately.
 pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<SyncLine> {
+    // A machine that was removed and asked to join again is told when the answer could not be taken.
+    if super::sharing_rejoin::was_short(conn, collection) {
+        return Some(SyncLine { state: "rejoin_short".into(), behind: 0, at: now_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false });
+    }
     // Entries only this machine has wait for an answer, and until then nothing is sent (`away`): that is what to say. Counted
     // as the card lists them, so the line never asks for an answer the card has nothing for.
     let review = super::sharing_review::lines(conn, collection).len();

@@ -531,22 +531,22 @@ pub(super) fn store_taken(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, co
     })
 }
 
-/// Takes the chain `sent` by the machine that let this one in again, over what is held of the collection: the entries held
-/// and the entries sent are settled together, and the chain sent is stored only if it is what they settle to. So one that
-/// stops short of what is held here, this machine's own removal included, changes nothing. What a branch that lost had
-/// sealed is dealt with as in [`members`]. False if it is not taken.
+/// Takes the chain `sent` by the machine that let this one in again: only one that begins with every entry held here, this
+/// machine's removal included, and goes on from there. Entries held beside the chain stay beside it. False if it is not
+/// taken, and nothing is stored then.
 pub fn take_again(ctx: &mut Ctx, collection: &str, sent: &Chain) -> Result<bool, OpError> {
     let mut chain = ctx.chains.get(collection).ok_or(OpError::NotMember)?.clone();
-    let mut lost: Vec<Lost> = Vec::new();
-    for e in &sent.entries {
-        let epochs = removals_before(&chain);
-        let taken = chain.take(collection, e.clone());
-        lost.extend(lost_removals(&epochs, &taken));
+    let held = chain.entries.len();
+    if sent.entries.len() <= held || !sent.entries.starts_with(&chain.entries) {
+        return Ok(false);
+    }
+    for e in &sent.entries[held..] {
+        let _ = chain.take(collection, e.clone());
     }
     if chain.entries != sent.entries {
         return Ok(false);
     }
-    store_taken(ctx.conn, ctx.keys, &ctx.me, collection, &chain, &lost)?;
+    store_taken(ctx.conn, ctx.keys, &ctx.me, collection, &chain, &[])?;
     ctx.chains.insert(collection.to_string(), chain);
     Ok(true)
 }

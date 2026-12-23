@@ -8,8 +8,8 @@
 //! - The ask is a row that says this machine wants to join the Vault's collection again. It takes off the mark that this machine stopped
 //!   taking part (`declined`), and the loop then sends the join to the machines the chain lists, every few seconds, until one lets it in.
 //! - Being let in is the join of any machine: the chain, now with the removal and the new member after it, and the key of the new epoch,
-//!   signed for this machine. The chain is taken only if it is what the entries held here and the entries sent settle to together, so one
-//!   that stops short of this machine's removal changes nothing. The Vault, its entries and this machine's log stay as they are.
+//!   signed for this machine. The chain is taken only if it begins with every entry held here, this machine's removal among them, and adds
+//!   this machine after it; otherwise the pane says it was not taken. The Vault, its entries and this machine's log stay as they are.
 //! - What this machine wrote after the removal and before it learned of it is not lost, and is not taken as it was written: the others
 //!   keep it apart as a record that changes nothing, and this machine writes it again at the new epoch, as a new write of the same entry
 //!   (`ops::reissue`), judged like any edit.
@@ -42,6 +42,7 @@ pub fn ask(store: &Store, me: &Identity, vault_id: &str, now_ms: i64) -> Result<
             return Err(ShareError::NotRemoved);
         }
         declined::clear(conn, &shared.collection).map_err(db)?;
+        forget_ask(conn, &shared.collection).map_err(db)?;
         conn.execute("INSERT OR REPLACE INTO db_vault_rejoin (collection, asked_at) VALUES (?1, ?2)", params![shared.collection, now_ms]).map_err(db)?;
         Ok(())
     })
@@ -67,8 +68,13 @@ pub fn to_ask(ctx: &Ctx, collection: &str) -> Vec<String> {
     state.members.values().filter(|m| m.kind == Kind::Machine && m.id != ctx.me.id).map(|m| m.id.clone()).collect()
 }
 
+/// Whether the last answer that let this machine in was not taken, because its list did not begin with all this one holds.
+pub fn was_short(conn: &Connection, collection: &str) -> bool {
+    sharing::init(conn).is_ok() && conn.query_row("SELECT EXISTS (SELECT 1 FROM db_vault_rejoin_short WHERE collection = ?1)", params![collection], |r| r.get(0)).unwrap_or(false)
+}
+
 /// This machine was let in again by `from`: takes the chain and the keys it handed over, as a machine does that joins, and keeps the Vault and
-/// everything in it. Nothing is kept unless all of it is.
+/// everything in it. Nothing is kept unless all of it is. A list that does not begin with every entry held here is not taken, and the pane says so.
 pub fn rejoined(ctx: &mut Ctx, from: &str, collection: &str, entries: Vec<Entry>, keys: Vec<(u32, String)>, sigs: Vec<String>) -> Result<(), ShareError> {
     if !is_asking(ctx.conn, collection) {
         return Err(ShareError::NotWanted);
@@ -81,23 +87,38 @@ pub fn rejoined(ctx: &mut Ctx, from: &str, collection: &str, entries: Vec<Entry>
     let tx = conn.unchecked_transaction().map_err(db)?;
     // The chain, the keys and the ask answered are one change: what is not all taken leaves the store as it was.
     let before = ctx.chains.get(collection).cloned();
-    let done = take_in(ctx, collection, &chain, &keys).and_then(|()| {
-        conn.execute("DELETE FROM db_vault_rejoin WHERE collection = ?1", params![collection]).map(|_| ()).map_err(db)
+    let done = take_in(ctx, collection, &chain, &keys).and_then(|taken| {
+        if taken {
+            forget_ask(conn, collection).map_err(db)?;
+            tx.commit().map_err(db)?;
+        }
+        Ok(taken)
     });
-    let done = done.and_then(|()| tx.commit().map_err(db));
-    if let (Err(_), Some(before)) = (&done, before) {
-        ctx.chains.insert(collection.to_string(), before);
+    if !matches!(done, Ok(true)) {
+        if let Some(before) = before {
+            ctx.chains.insert(collection.to_string(), before);
+        }
     }
-    done
+    if done? {
+        return Ok(());
+    }
+    conn.execute("INSERT OR IGNORE INTO db_vault_rejoin_short (collection) VALUES (?1)", params![collection]).map_err(db)?;
+    Err(ShareError::Layer("its list of computers does not hold all this one holds".into()))
 }
 
-/// The chain sent goes over what is held here, then its keys: a key of a branch that lost is forgotten before the one sent takes its place.
-fn take_in(ctx: &mut Ctx, collection: &str, chain: &Chain, keys: &[(u32, String)]) -> Result<(), ShareError> {
+fn forget_ask(conn: &Connection, collection: &str) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM db_vault_rejoin WHERE collection = ?1", params![collection])?;
+    conn.execute("DELETE FROM db_vault_rejoin_short WHERE collection = ?1", params![collection])?;
+    Ok(())
+}
+
+/// The chain sent goes over what is held here, then its keys. False if the chain is not taken.
+fn take_in(ctx: &mut Ctx, collection: &str, chain: &Chain, keys: &[(u32, String)]) -> Result<bool, ShareError> {
     if !ops::take_again(ctx, collection, chain).map_err(|e| ShareError::Layer(format!("{e:?}")))? {
-        return Err(ShareError::Layer("its list of computers does not hold all this one holds".into()));
+        return Ok(false);
     }
     if ctx.keys.take(collection, keys) == 0 {
         return Err(ShareError::NoKey);
     }
-    Ok(())
+    Ok(true)
 }

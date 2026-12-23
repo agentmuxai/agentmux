@@ -3626,6 +3626,7 @@
     "vault.sharing.removedHere": "This computer was removed from {{name}}. It keeps what it had and receives nothing new.",
     "vault.sharing.rejoinButton": "Ask to join again",
     "vault.sharing.rejoinAsked": "Asked to join {{name}} again. Someone has to allow it on one of your other computers that is in it.",
+    "vault.sharing.rejoinShort": "A computer let this one in, but its list of computers is missing changes this one has, so nothing was taken. It keeps asking.",
     "vault.sharing.arrivedTitle": "{{name}} arrived from {{machine}}",
     "vault.sharing.arrivedBody": "Agents on this computer cannot use it until you allow them.",
     "vault.sharing.joinTitle": "{{machine}} asks to join {{name}}",

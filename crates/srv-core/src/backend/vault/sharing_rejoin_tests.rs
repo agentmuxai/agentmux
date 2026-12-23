@@ -26,6 +26,7 @@ fn an_answer_that_stops_short_of_what_is_held_here_is_not_taken() {
     assert!(b.step(false, |ctx| sharing_rejoin::rejoined(ctx, &a.id, &collection, entries, keys, sigs)).is_err());
     let after = vaults::list_for(&b.store, Some(&b.id)).unwrap().into_iter().find(|v| v.id == on_b).unwrap().sharing.unwrap();
     assert!(after.removed && after.rejoining, "nothing was changed");
+    assert_eq!(after.sync.map(|s| s.state).as_deref(), Some("rejoin_short"), "and the person is told");
 }
 
 #[test]
