@@ -149,3 +149,24 @@ async fn a_held_urgent_resend_that_is_replayed_tells_the_senders_of_the_copies_i
     assert!(outcomes.contains(&("req-resend".to_string(), ReplayOutcome::Delivered)), "{outcomes:?}");
     assert_eq!(take_waiting("req-resend"), vec![], "told when the resend landed");
 }
+
+/// A replay just after an upgrade: the message's files may still be in the older version's store, so it is neither tried
+/// (they would be reported missing and the row dropped) nor counted.
+#[tokio::test]
+async fn a_held_message_with_files_waits_for_older_versions_attachments() {
+    let t = starting_agent();
+    let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, "req-files"), "req-files".to_string(), agentmux_common::time::now_ms());
+    row.target_uid = t.uid.clone();
+    row.files_json = "[]".to_string();
+    t.state.mstore.jekt_held_insert(&row).unwrap();
+    testing::controller_arrived(&t.block_id);
+    t.controller.store(true, Ordering::SeqCst);
+
+    let outcomes = replay_pass_while(&t.state, true).await;
+    assert!(outcomes.contains(&("req-files".to_string(), ReplayOutcome::Deferred)), "{outcomes:?}");
+    assert_eq!(attempts(&t, "req-files"), Some(0));
+    assert!(t.deliveries.lock().unwrap().is_empty(), "not delivered without its files");
+
+    let outcomes = replay_pass_while(&t.state, false).await;
+    assert!(outcomes.contains(&("req-files".to_string(), ReplayOutcome::Delivered)), "{outcomes:?}");
+}

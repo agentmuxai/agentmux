@@ -19,6 +19,8 @@ pub(super) struct Tiers<'a> {
     forwarded_req: InjectionRequest,
     same_host_req: InjectionRequest,
     same_host_tier: &'a str,
+    /// Whether it may be handed to another AgentMux on this computer at all (`as_it_can_be_checked`).
+    goes_on_here: bool,
     /// Whether any forwarding tier found the target alive elsewhere. A target that is alive but
     /// refused is not "absent" and is never held here (durable jekt spec §2.1, condition 3); a
     /// same-host entry whose process is dead — every entry after an srv restart, which changes its
@@ -66,6 +68,8 @@ impl<'a> Tiers<'a> {
         let mut same_host_req =
             lan_v2::channel_sign_at_origin(&state.mstore, caller_uid, forwarded_req.clone());
         same_host_req.delivery_tier = Some(same_host_tier.to_string());
+        // A LAN message that was opened here goes on as it arrived, for the other AgentMux to check.
+        let goes_on_here = super::lan_v2_open::as_it_can_be_checked(&mut same_host_req);
         let alias = former_slug::delivery_alias(state, &req.target_agent);
         Self {
             state,
@@ -76,6 +80,7 @@ impl<'a> Tiers<'a> {
             forwarded_req,
             same_host_req,
             same_host_tier,
+            goes_on_here,
             candidate_seen: false,
             files_too_old: false,
             alias,
@@ -89,13 +94,16 @@ impl<'a> Tiers<'a> {
         mut self,
         replay: &mut replay::Reservation,
     ) -> Option<serde_json::Value> {
-        if let Some(body) = self.same_host_sidecar().await {
-            self.note_flow(MessageFlowVia::Channel, &body, None);
-            return Some(body);
-        }
-        if let Some(body) = self.other_channels().await {
-            self.note_flow(MessageFlowVia::Channel, &body, None);
-            return Some(body);
+        // The two tiers that hand it to another AgentMux on this computer.
+        if self.goes_on_here {
+            if let Some(body) = self.same_host_sidecar().await {
+                self.note_flow(MessageFlowVia::Channel, &body, None);
+                return Some(body);
+            }
+            if let Some(body) = self.other_channels().await {
+                self.note_flow(MessageFlowVia::Channel, &body, None);
+                return Some(body);
+            }
         }
         // Boxed: this tier's future is the largest of the tiers, and a test that awaits the whole delivery holds it on its own stack.
         if let Some(body) = Box::pin(self.lan_peer()).await {
@@ -289,7 +297,7 @@ impl<'a> Tiers<'a> {
     }
 
     async fn lan_peer(&mut self) -> Option<serde_json::Value> {
-        let candidates = self.state.lan_discovery.find_agent_all(&self.req.target_agent, &self.state.http_client).await;
+        let candidates = self.state.lan_discovery.find_agent_all(&self.req.target_agent, &self.state.local_http_client).await;
         self.try_peers(candidates).await
     }
 
@@ -308,7 +316,7 @@ impl<'a> Tiers<'a> {
         let mut action_refused = None;
         for (peer_url, peer_auth_key) in candidates {
             match crate::server::jekt_files::lan_peer_takes(
-                &state.http_client,
+                &state.local_http_client,
                 req,
                 &peer_url,
                 &peer_auth_key,
@@ -451,7 +459,7 @@ impl<'a> Tiers<'a> {
         if let Some(held) = self.hold_for_peer_cases(&mut *replay).await {
             return Some(held);
         }
-        if !self.candidate_seen
+        if peer_hold::local_hold_may_follow(self.candidate_seen, self.silent_peer, req)
             && route_for_absent(state, auth_via, req, resp).await == AbsentRoute::HoldHere
         {
             if let Some(held) = hold_for_absent_target(
@@ -469,7 +477,7 @@ impl<'a> Tiers<'a> {
         }
         // An agent of a LAN peer that is down: kept here for 24 h, not left to the relay's 30 minutes
         // (`peer_hold`).
-        if !self.candidate_seen {
+        if peer_hold::down_hold_may_follow(self.candidate_seen, self.silent_peer) {
             if let Some(held) = peer_hold::hold_for_down_peer(state, auth_via, req, resp, caller_uid).await {
                 return Some(held);
             }
@@ -481,11 +489,11 @@ impl<'a> Tiers<'a> {
             CloudVerdict::Accepted(body) => return Some(body),
             CloudVerdict::Limited(plain) => limited = Some(plain),
             CloudVerdict::Refused(plain) => return Some(refused_answer(req, plain)),
-            CloudVerdict::Skipped => {}
+            CloudVerdict::Skipped | CloudVerdict::KeyUsed => {}
         }
         // 5. No tier knew the target: hold it for the agent's return, when
         //    the durable jekt conditions hold.
-        if !self.candidate_seen {
+        if peer_hold::local_hold_may_follow(self.candidate_seen, self.silent_peer, req) {
             if let Some(held) = hold_for_absent_target(
                 state,
                 auth_via,

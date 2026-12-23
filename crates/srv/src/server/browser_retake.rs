@@ -87,7 +87,7 @@ pub(crate) async fn since_person_input(state: &AppState, pane: &str) -> Option<s
     let host = crate::server::ui_handlers::get_host_ipc(state).await.ok()?;
     // Not `post_to_host_awake`: a sleeping pane has no page to use, and asking must not wake it.
     let answer = crate::server::host_http::post_to_host(
-        &state.http_client,
+        &state.local_http_client,
         &host,
         "last_input",
         json!({ "block_id": pane }),

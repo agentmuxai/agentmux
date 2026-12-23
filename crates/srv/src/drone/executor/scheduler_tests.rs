@@ -608,4 +608,3 @@ async fn a_step_stopped_by_its_time_limit_leaves_the_runs_cost_unknown() {
     let cost = crate::backend::jobs::drone_cost(&*states.lock().await);
     assert_eq!((spent, cost.cost_usd, cost.cost_known), (2.0, 2.0, false));
 }
-

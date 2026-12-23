@@ -933,25 +933,18 @@ impl QueueDrain {
             let mut inner = inner_arc.lock().unwrap();
             inner.pending_messages.pop_front()
         };
-        if let Some(cfg) = next_config {
-            if let Some(ctrl) = self_ref_done.upgrade() {
-                tracing::info!(block_id = %block_id, "draining queued container message via spawn_container_turn");
-                if let Err(e) = ctrl.spawn_container_turn(
-                    cm_for_drain.clone(),
-                    container_name_for_drain.clone(),
-                    base_cmd_for_drain.clone(),
-                    cfg,
-                ) {
+        if let Some(ctrl) = self_ref_done.upgrade() {
+            ctrl.start_queued(
+                next_config,
+                |cfg| {
+                    tracing::info!(block_id = %block_id, "draining queued container message via spawn_container_turn");
+                    ctrl.spawn_container_turn(cm_for_drain.clone(), container_name_for_drain.clone(), base_cmd_for_drain.clone(), cfg)
+                },
+                |e| {
                     tracing::warn!(error = %e, "failed to spawn queued container turn");
-                    SubprocessController::publish_queued_spawn_error(
-                        block_id,
-                        &e,
-                        broker,
-                        filestore,
-                        mstore,
-                    );
-                }
-            }
+                    SubprocessController::publish_queued_spawn_error(block_id, e, broker, filestore, mstore);
+                },
+            );
         }
     }
 }

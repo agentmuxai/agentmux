@@ -531,10 +531,17 @@ async fn send(state: &AppState, peer: &Pairing, op: &WireOp) -> Result<WireAnswe
     let plain = serde_json::to_vec(op).map_err(|e| e.to_string())?;
     let sealed = crate::backend::lan_seal::seal(&peer.install_id, &plain).map_err(|e| format!("this conversation needs the machines paired by a code: {}", e.reason()))?;
     let found = state.lan_discovery.get_all_instances().into_iter().find(|i| i.install_id == peer.install_id).ok_or("that machine is not on the network now")?;
+    let bytes = post_sealed(state, &found, sealed).await?;
+    let opened = crate::backend::lan_seal::open(&peer.install_id, &bytes).map_err(|e| format!("that machine's answer could not be opened: {}", e.reason()))?;
+    serde_json::from_slice(&opened).map_err(|e| format!("that machine's answer was not understood: {e}"))
+}
+
+/// The sealed bytes to the machine at its LAN address, and the sealed bytes it answers.
+pub(crate) async fn post_sealed(state: &AppState, found: &crate::backend::lan::discovery::LanInstance, sealed: Vec<u8>) -> Result<Vec<u8>, String> {
     let base = crate::backend::lan::discovery::peer_base_url(&found.address, found.port);
     crate::server::lan_gate::may_send(state, &base, Surface::Chat).await?;
     let request = state
-        .http_client
+        .local_http_client
         .post(format!("{base}{PATH}"))
         .header(agentmux_common::AUTH_KEY_HEADER, &found.auth_key)
         .header(header::CONTENT_TYPE, "application/octet-stream")
@@ -544,9 +551,7 @@ async fn send(state: &AppState, peer: &Pairing, op: &WireOp) -> Result<WireAnswe
     if !response.status().is_success() {
         return Err(format!("that machine answered {}", response.status()));
     }
-    let bytes = response.bytes().await.map_err(|e| e.to_string())?;
-    let opened = crate::backend::lan_seal::open(&peer.install_id, &bytes).map_err(|e| format!("that machine's answer could not be opened: {}", e.reason()))?;
-    serde_json::from_slice(&opened).map_err(|e| format!("that machine's answer was not understood: {e}"))
+    response.bytes().await.map(|b| b.to_vec()).map_err(|e| e.to_string())
 }
 
 /// Start of the loop that tries again what waits for a peer, and lets go of what has waited a day.

@@ -194,6 +194,7 @@ pub fn build_app_state(
         lsp_supervisor: net.lsp_supervisor.clone(),
         local_web_url: net.local_web_url.clone(),
         http_client: build_bounded_http_client(),
+        local_http_client: crate::http_client::local_client_with(|b| b.timeout(CROSS_INSTANCE_TIMEOUT)),
         host_ipc: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
         host_reg_secret: config.host_reg_secret.clone(),
         process_tracker: net.process_tracker.clone(),
@@ -219,7 +220,7 @@ pub fn build_app_state(
         shell_sessions: crate::backend::shell_node::ShellSessionRegistry::new(),
         cron_scheduler: crate::backend::cron::CronScheduler::new(
             jobs_store,
-            crate::http_client::client(),
+            crate::http_client::local_client_with(|b| b),
             net.local_web_url.clone(),
             config.auth_key.clone(),
             Arc::clone(&broker),
@@ -254,6 +255,9 @@ fn build_viewer_and_fleet_feed(
     (viewer, fleet_feed)
 }
 
+/// How long one request of `AppState`'s two clients may take, unless the request says otherwise.
+const CROSS_INSTANCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The client behind cross-instance requests, with a bounded request timeout:
 /// cross-instance reactive-inject forwards (Tier 2/2b/3) chain through it, and
 /// an unbounded client combined with a forwarding cycle (two channels each
@@ -262,7 +266,7 @@ fn build_viewer_and_fleet_feed(
 /// server/reactive.rs bounds the cycle; this bounds each individual hop.
 fn build_bounded_http_client() -> reqwest::Client {
     crate::http_client::builder()
-        .timeout(std::time::Duration::from_secs(10))
+        .timeout(CROSS_INSTANCE_TIMEOUT)
         .build()
         .unwrap_or_else(|e| {
             tracing::warn!(error = %e, "failed to build http_client with timeout, using default");
