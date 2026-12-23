@@ -311,7 +311,7 @@
 290 frontend/app/view/term/term.tsx::TerminalView
 207 frontend/app/view/term/termViewModel.ts::TermViewModel::constructor
 110 frontend/app/view/term/termwrap.ts::TermWrap::constructor
-268 frontend/app/view/term/termwrap.ts::TermWrap::init
+186 frontend/app/view/term/termwrap.ts::TermWrap::init
 125 frontend/app/view/toolchain/CliDiskSpace.tsx::CliDiskSpace
 102 frontend/app/view/toolchain/SystemToolInstallInline.tsx::SystemToolInstallInline
 105 frontend/app/view/tower/tower-agents.tsx::Detail
