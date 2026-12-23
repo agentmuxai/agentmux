@@ -14,7 +14,8 @@ fn at(cgroup: &str) -> String {
 }
 
 fn p(pid: u32, name: &str, cgroup: &str) -> Seen {
-    Seen { pid, ppid: pid + 1, name: name.into(), cgroup: at(cgroup), ..Seen::default() }
+    let cgroup = at(cgroup);
+    Seen { pid, ppid: pid + 1, name: name.into(), logged_in: login_session(&cgroup).is_some(), cgroup, ..Seen::default() }
 }
 
 fn on_tty(seen: Seen) -> Seen {
@@ -87,6 +88,37 @@ fn a_command_over_ssh_or_at_a_console_is_the_persons() {
     assert_eq!(shows_person(&console, &here()), Some(Proof::Login));
     let window_manager = ends_at_init(vec![on_tty(p(10, "agentmux", session)), on_tty(p(11, "bash", session)), p(12, "foot", session)]);
     assert_eq!(shows_person(&window_manager, &here()), Some(Proof::Login), "a desktop that runs inside its login session");
+}
+
+/// The system records what each session is for: a person's login, or work in the background.
+#[test]
+fn a_job_in_a_session_nobody_logged_in_to_is_not_shown_to_be_the_persons() {
+    let session = "/user.slice/user-1000.slice/session-c10.scope";
+    let job = |logged_in: bool| {
+        let own = |seen: Seen| Seen { logged_in, ..seen };
+        ends_at_init(vec![
+            own(p(10, "agentmux", session)),
+            own(p(11, "sh", session)),
+            own(root(p(12, "runner", session))),
+            root(p(13, "runner", "/system.slice/runner.service")),
+        ])
+    };
+    assert_eq!(shows_person(&job(false), &here()), None);
+    assert_eq!(shows_person(&job(false), &Here { srv_cgroup: session.into(), ..here() }), None, "the server was started by the job too");
+    assert_eq!(shows_person(&job(true), &here()), Some(Proof::Login), "the record decides, not the group");
+}
+
+#[test]
+fn a_session_is_a_persons_by_its_record() {
+    let record = |class: &str| format!("# This is private data. Do not parse.\nUID=1000\nACTIVE=1\nTYPE=tty\nORIGINAL_TYPE=tty\nCLASS={class}\nSCOPE=session-c1.scope\nSERVICE=sshd\n");
+    for class in ["user", "user-early", "user-light", "user-early-light"] {
+        assert!(is_a_persons_login(&record(class)), "{class}");
+    }
+    for class in ["background", "background-light", "greeter", "lock-screen", "manager", "manager-early", "user-incomplete", "none", "", "users"] {
+        assert!(!is_a_persons_login(&record(class)), "{class}");
+    }
+    assert!(!is_a_persons_login(""));
+    assert!(!is_a_persons_login("SERVICE=CLASS=user\n"));
 }
 
 #[test]
