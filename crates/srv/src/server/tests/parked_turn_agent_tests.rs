@@ -8,7 +8,10 @@ use agentmux_common::ipc::Command;
 
 use crate::backend::blockcontroller;
 use crate::backend::obj::{Block, MetaMapType};
-use crate::sagas::park_agents_tests::{dispatch_apply, seed_agent_block, seed_workspace};
+use crate::backend::spawn_env::block_identity::persisted_agent_identity;
+use crate::backend::storage::agents::{test_agent_instance, AgentDefinition, AgentInstance};
+use crate::sagas::park_agents_tests::{dispatch_apply, seed_agent_block, seed_block, seed_workspace};
+use crate::server::agent_handlers::turn_steps::register_turn_agent;
 use crate::server::app_api::agent_attach::{set_desired, DESIRED_RUNNING, DESIRED_STOPPED};
 use crate::server::tests::test_state;
 use crate::server::AppState;
@@ -91,5 +94,44 @@ async fn an_agent_registered_on_another_pane_stays_there() {
     resync(&state, &block);
     assert_eq!(state.reactive_handler.block_for_uid(&id).as_deref(), Some(other.as_str()));
     state.reactive_handler.unregister_block(&other);
+    forget(&state, &block);
+}
+
+/// The waiting registration and the first turn's are one: the same uid and names, also for a template agent, whose pane's
+/// `agentId` names the template while its row has an id of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_turn_registers_it_as_it_was_registered_while_waiting() {
+    let state = test_state();
+    let tag = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+    let (template, row, name) = (format!("tpl-{tag}"), format!("row-{tag}"), format!("Waits{tag}"));
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let meta = serde_json::json!({ "view": "agent", "agentId": template, "agentInstanceId": row });
+    let block = seed_block(&state, &tabs[0], meta).await;
+    let mut def: AgentDefinition = serde_json::from_value(serde_json::json!({
+        "id": template, "slug": template, "name": template, "icon": "robot", "provider": "claude", "description": "",
+        "created_at": 1, "is_seeded": 1,
+    }))
+    .unwrap();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let launch = AgentInstance { session_id: "sess".to_string(), ..test_agent_instance(&row, &template, &block, 1000) };
+    state.mstore.instance_create(&launch).unwrap();
+    let meta: MetaMapType =
+        serde_json::from_value(serde_json::json!({ "controller": "subprocess", "agentProvider": "claude", "agentName": name })).unwrap();
+    crate::server::service::update_object_meta(&state.mstore, &format!("block:{block}"), &meta).unwrap();
+
+    set_desired(&state.mstore, &block, DESIRED_RUNNING);
+    resync(&state, &block);
+    // What a turn's spawn env carries: the uid and the slug of this row.
+    let identity = persisted_agent_identity(&state.mstore, &block).unwrap();
+    assert_eq!(identity.uid, row);
+    assert_eq!(state.reactive_handler.block_for_uid(&row).as_deref(), Some(block.as_str()));
+    let waiting_names = state.reactive_handler.names_for_block(&block);
+    assert_eq!(waiting_names.len(), 2, "its name and its slug: {waiting_names:?}");
+
+    let stored = state.mstore.must_get::<Block>(&block).unwrap();
+    register_turn_agent(&stored, &block, &state.local_web_url, identity.slug.as_deref(), Some(&identity.uid));
+    assert_eq!(state.reactive_handler.names_for_block(&block), waiting_names);
+    assert_eq!(state.reactive_handler.block_for_uid(&row).as_deref(), Some(block.as_str()));
+    assert_eq!(state.reactive_handler.block_for_uid(&template), None);
     forget(&state, &block);
 }

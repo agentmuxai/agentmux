@@ -578,7 +578,7 @@ pub(super) async fn dispatch_subprocess(
 }
 
 /// Register the agent with the cloud subscriber and the reactive handler, so cloud-injected messages reach it.
-pub(super) fn register_turn_agent(block: &Block, block_id: &str, local_web_url: &str, turn_agent_id: Option<&str>, turn_uid: Option<&str>) {
+pub(crate) fn register_turn_agent(block: &Block, block_id: &str, local_web_url: &str, turn_agent_id: Option<&str>, turn_uid: Option<&str>) {
     // Register with cloud subscriber + reactive handler so cloud-injected
     // messages (e.g. GitHub PR review notifications) reach this agent.
     // Uses agentName (the logical display name, e.g. "smike") as the name

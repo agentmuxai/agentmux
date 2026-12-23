@@ -331,6 +331,11 @@ impl SubprocessController {
         *self.self_ref.lock().unwrap() = Some(Arc::downgrade(self));
     }
 
+    /// The object store it was made with.
+    pub(crate) fn store(&self) -> Option<Arc<Store>> {
+        self.mstore.clone()
+    }
+
     /// Try to acquire the run lock. Returns false if a turn is already in progress.
     fn try_lock_run(&self) -> bool {
         self.run_lock

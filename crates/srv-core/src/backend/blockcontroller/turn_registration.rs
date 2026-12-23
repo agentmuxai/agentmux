@@ -8,11 +8,13 @@
 //! was held as not running and nothing started the turn that would have registered it. It is registered as soon as it is there
 //! and wanted running: when its controller is made, and when it is recorded as running.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::subprocess::SubprocessController;
 use crate::backend::obj::{meta_get_string, Block};
 use crate::backend::reactive::get_global_handler;
+use crate::backend::spawn_env::identity::carry_agent_id_env;
 use crate::backend::storage::store::Store;
 
 /// How often a registration that found the handler's lock busy is tried again, and how long apart.
@@ -21,8 +23,11 @@ const RETRY_GAP: Duration = Duration::from_millis(250);
 
 /// What a turn of the block's agent would register it under.
 struct Waiting {
+    /// The display binding: the pane's `agentName` as a route name.
     name: String,
-    slug: Option<String>,
+    /// The stable binding: `AGENTMUX_AGENT_ID` as the turn's spawn env carries it.
+    stable: Option<String>,
+    /// The row's id, which the spawn env carries as `AGENTMUX_AGENT_UID`.
     uid: String,
 }
 
@@ -40,18 +45,25 @@ fn waiting(mstore: &Store, block_id: &str) -> Option<Waiting> {
     if meta_get_string(&block.meta, "agent:desired", "") == "stopped" {
         return None;
     }
-    let name = crate::backend::reactive::sanitize::route_name(&meta_get_string(&block.meta, "agentName", "")).filter(|n| !n.is_empty())?;
-    let instance = mstore.instance_get_active_for_block(block_id).ok().flatten()?;
+    let display = meta_get_string(&block.meta, "agentName", "");
+    let name = crate::backend::reactive::sanitize::route_name(&display).filter(|n| !n.is_empty())?;
+    let instance = mstore.instance_get_active_for_block(block_id).ok().flatten().filter(|i| !i.id.trim().is_empty())?;
+    // Not the row's id for a template agent, whose pane names the template.
     let agent_id = meta_get_string(&block.meta, "agentId", "");
     if crate::backend::agent_admission::handed_over_check(mstore, &agent_id, &name).is_some() {
         return None;
     }
-    let leases = crate::backend::agent_admission::lease_store_for(mstore.shared_agent_registry());
-    if leases.and_then(|l| l.live_holder_block(&instance.id).ok().flatten()).is_some_and(|holder| holder != block_id) {
-        return None;
+    // A per-turn agent's turn claims its lease under the pane's `agentId`, a persistent CLI under the row's id.
+    if let Some(leases) = crate::backend::agent_admission::lease_store_for(mstore.shared_agent_registry()) {
+        let elsewhere = |key: &str| !key.is_empty() && leases.live_holder_block(key).ok().flatten().is_some_and(|holder| holder != block_id);
+        if elsewhere(&agent_id) || elsewhere(&instance.id) {
+            return None;
+        }
     }
     let slug = mstore.agent_def_get(&instance.definition_id).ok().flatten().map(|d| d.slug).filter(|s| !s.trim().is_empty());
-    Some(Waiting { name, slug, uid: instance.id })
+    let mut env = super::cmd_env_of(&block.meta);
+    carry_agent_id_env(&mut env, &display, slug.as_deref());
+    Some(Waiting { name, stable: env.remove("AGENTMUX_AGENT_ID"), uid: instance.id })
 }
 
 /// Register the per-turn agent on `block_id` for delivery, when it should be and is not. Replaces no registration, and never
@@ -61,6 +73,7 @@ pub fn register_waiting_agent(mstore: &Store, block_id: &str) {
     if attempt(&agent, block_id) {
         return;
     }
+    let Some(store) = store_of(block_id) else { return };
     let block_id = block_id.to_string();
     // Registering runs hooks that spawn tasks: the thread enters this runtime.
     let runtime = tokio::runtime::Handle::try_current().ok();
@@ -68,15 +81,22 @@ pub fn register_waiting_agent(mstore: &Store, block_id: &str) {
         let _in_runtime = runtime.as_ref().map(|r| r.enter());
         for _ in 0..RETRIES {
             std::thread::sleep(RETRY_GAP);
-            if !is_per_turn(&block_id) || attempt(&agent, &block_id) {
+            // Asked again each time: it may have been stopped, closed or handed over meanwhile.
+            let Some(agent) = waiting(&store, &block_id) else { return };
+            if attempt(&agent, &block_id) {
                 return;
             }
         }
-        tracing::warn!(block_id = %block_id, agent_id = %agent.name, "muxbus: per-turn agent still not registered after every try");
+        tracing::warn!(block_id = %block_id, "muxbus: per-turn agent still not registered after every try");
     };
     if let Err(e) = std::thread::Builder::new().name("register-waiting".to_string()).spawn(retry) {
         tracing::warn!(error = %e, "muxbus: could not start the registration retry");
     }
+}
+
+/// The store of the block's per-turn controller, for the thread that tries again.
+fn store_of(block_id: &str) -> Option<Arc<Store>> {
+    super::get_controller(block_id)?.as_any().downcast_ref::<SubprocessController>()?.store()
 }
 
 /// One try: `false` only when it is worth another.
@@ -86,7 +106,7 @@ fn attempt(agent: &Waiting, block_id: &str) -> bool {
         block_id,
         None,
         0,
-        agent.slug.as_deref(),
+        agent.stable.as_deref(),
         Some(&agent.uid),
         "registration.no_uid.waiting",
     );
