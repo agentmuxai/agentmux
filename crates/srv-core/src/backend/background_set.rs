@@ -28,6 +28,10 @@ pub const GRACE_MS: u64 = 30_000;
 /// A declared background shell with no pid to check counts for this long, then no more (rows have stuck
 /// `running` before, #2518).
 const NO_PID_FOR_MS: i64 = 30 * 60 * 1000;
+/// A declared background shell keeps its idle agent from being stopped for at most this long: a dev server runs for good.
+const KEEPS_ITS_AGENT_FOR_MS: i64 = 4 * 60 * 60 * 1000;
+/// The same for a row with no pid to check, which may be one stuck `running`: longer than the idle window, not for long.
+const UNCHECKED_KEEPS_FOR_MS: i64 = 2 * 60 * 60 * 1000;
 /// How often the shadow looks. The tracker read is not free and a minute of latency costs nothing here.
 const SAMPLE_EVERY_MS: u64 = 10_000;
 /// Daemons that outlive the command that started them and are not work the agent waits on (sccache, a git
@@ -134,6 +138,23 @@ fn with_container_shells(mut items: Vec<Item>, tasks: &[BackgroundTask], in_cont
         }
     }
     items
+}
+
+/// Whether the agent in pane `block_id` may still be waiting on a background command of its own: a declared shell that
+/// runs and is young enough. Stopped as idle, it would never be woken when the command ends. Processes left behind do not
+/// count, or idle agents would never be stopped. A read that fails answers yes. Blocking: reads the tracker and the store.
+pub fn awaits_a_command(store: &Store, block_id: &str, now_ms: i64) -> bool {
+    let Ok(tasks) = store.background_task_list_for_block(block_id) else { return true };
+    let members = crate::backend::process_tracker::registry::global().map(|r| r.list_block(block_id)).unwrap_or_default();
+    let in_container = store.background_container_running().unwrap_or_default();
+    tasks.iter().filter(|t| t.status == BackgroundTaskStatus::Running).any(|t| {
+        let age = now_ms.saturating_sub(t.started_at_ms);
+        match t.pid {
+            Some(pid) => age < KEEPS_ITS_AGENT_FOR_MS && members.iter().any(|m| i64::from(m.pid) == pid),
+            None if in_container.iter().any(|c| c.block_id == block_id && c.id == t.id) => age < KEEPS_ITS_AGENT_FOR_MS,
+            None => age < UNCHECKED_KEEPS_FOR_MS,
+        }
+    })
 }
 
 /// Who entered or left the would-be Background set since the last look, and how long each who left was in it.
