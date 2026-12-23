@@ -130,6 +130,9 @@ pub(crate) fn install(state: AppState) {
         // The collections a round with a peer has finished in since this machine started: a Vault's changes are written into its log only
         // after one, so a machine restored from a backup does not write over sequences its peers hold.
         let mut verified: BTreeSet<String> = BTreeSet::new();
+        // What stands for a round where a collection is served to no machine: the collections whose cloud copy this run has
+        // read. Nothing reads one yet.
+        let cloud_read: BTreeSet<String> = BTreeSet::new();
         let mut contacted: BTreeSet<(String, String)> = BTreeSet::new();
         // What this machine last kept of its own records, outside the data folder (`user_sync::rewind`): a collection whose log is not
         // behind it may be written to without every member having been heard.
@@ -147,7 +150,10 @@ pub(crate) fn install(state: AppState) {
                 // Vault sync is off unless the person turned it on: then no Vault is looked at, offered or taken.
                 let vaults = sync_ops::vault_sync_on(&state);
                 let heard: BTreeSet<String> = contacted.iter().map(|(collection, _)| collection.clone()).collect();
-                let clean = sync_rewind::clean(&state, &stores, &verified, &heard, &mut marks).await;
+                let (clean, unserved) = sync_rewind::clean(&state, &stores, &verified, &heard, &cloud_read, &mut marks).await;
+                // A round finished before a collection stopped being served says nothing once it is served again.
+                contacted.retain(|(collection, _)| !unserved.contains(collection));
+                verified.retain(|collection| !unserved.contains(collection));
                 // What changed in the shared Vaults is written into the log before the rounds, so they carry it; what the rounds bring
                 // is taken into the Vaults after them.
                 // A record that is put off (a delete, in case its entry moved to another Vault) is taken only after a round has

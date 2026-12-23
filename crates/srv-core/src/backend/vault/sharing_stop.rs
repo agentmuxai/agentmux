@@ -29,8 +29,7 @@ use super::sharing_remove;
 use super::sync_record::Profiles;
 use crate::backend::storage::store::Store;
 use crate::backend::user_sync::forget::forget_collection;
-use crate::backend::user_sync::members::{Change, Policy};
-use crate::backend::user_sync::ops::{self, Ctx};
+use crate::backend::user_sync::ops::Ctx;
 use crate::backend::user_sync::{away, declined, floor, log, served};
 use crate::backend::user_sync::within::{within, Identity};
 
@@ -171,16 +170,14 @@ pub(super) fn delete_judged(store: &Store, vault_id: &str, judged: &[(String, Op
 }
 
 /// Stops serving a collection that stays for AgentMux Cloud: no machine is offered it, answered for it or asked
-/// about it, and one waiting to join it is let go.
+/// about it, and one waiting to join it is let go. Nothing is signed: the chain is the other machines' too, and what
+/// this machine serves is its own affair.
 fn unserve(ctx: &mut Ctx, s: &sharing::Sharing) -> Result<(), ShareError> {
     let conn = ctx.conn;
     if !served::is(conn, &s.collection).map_err(db)? {
         return Err(ShareError::NotShared);
     }
-    let tx = conn.unchecked_transaction().map_err(db)?;
     served::set(conn, &s.collection, false).map_err(db)?;
-    ops::change(ctx, &s.collection, Change::SetPolicy { policy: Policy::Approve }).map_err(|e| ShareError::Layer(format!("{e:?}")))?;
-    tx.commit().map_err(db)?;
     ctx.pending.retain(|p| p.collection != s.collection);
     Ok(())
 }

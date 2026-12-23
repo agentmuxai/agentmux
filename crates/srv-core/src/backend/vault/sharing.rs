@@ -277,7 +277,9 @@ pub fn turn_on_lan(ctx: &mut Ctx, vault_id: &str, host_label: &str) -> Result<St
 }
 
 /// The person turned AgentMux Cloud on for `vault_id`: a Vault with no collection gets one that no machine is offered or
-/// answered about; one that has a collection is only marked. Returns the collection's id.
+/// answered about; one that has a collection is only marked. Returns the collection's id. A collection that is not served
+/// has no rounds with other machines: after a restart its changes are written into its log only once this run has read
+/// its cloud copy (`sync_rewind`).
 pub fn turn_on_cloud(ctx: &mut Ctx, vault_id: &str, host_label: &str) -> Result<String, ShareError> {
     let Some(existing) = shareable(ctx, vault_id)? else { return found_collection(ctx, vault_id, host_label, true) };
     served::set_cloud(ctx.conn, &existing.collection, true).map_err(db)?;
@@ -295,12 +297,22 @@ fn shareable(ctx: &Ctx, vault_id: &str) -> Result<Option<Sharing>, ShareError> {
     get(ctx.conn, vault_id).map_err(db)
 }
 
-/// Serves a collection that was not: it is offered to the person's other machines from now on.
+/// Whether `collection` was founded for the cloud alone and still lets no machine join by itself.
+fn closed_since_founding(ctx: &Ctx, collection: &str) -> bool {
+    let Some(chain) = ctx.chains.get(collection) else { return false };
+    let founded = chain.entries.first().is_some_and(|e| matches!(e.change, Change::Found { policy: Policy::Approve, .. }));
+    founded && chain.state(collection).is_ok_and(|state| state.policy != Policy::AutoProven)
+}
+
+/// Serves a collection that was not. One founded for the cloud alone now lets the person's own machines join by
+/// themselves; any other keeps the policy it has.
 fn serve(ctx: &mut Ctx, collection: &str) -> Result<(), ShareError> {
     let conn = ctx.conn;
     let tx = conn.unchecked_transaction().map_err(db)?;
     served::set(conn, collection, true).map_err(db)?;
-    ops::change(ctx, collection, Change::SetPolicy { policy: Policy::AutoProven }).map_err(layer)?;
+    if closed_since_founding(ctx, collection) {
+        ops::change(ctx, collection, Change::SetPolicy { policy: Policy::AutoProven }).map_err(layer)?;
+    }
     tx.commit().map_err(db)
 }
 
@@ -309,8 +321,9 @@ fn mark_cloud_only(conn: &Connection, collection: &str) -> Result<(), ShareError
     served::set_cloud(conn, collection, true).map_err(db)
 }
 
-/// Founds the collection of `vault_id` and records it as the Vault's. One made for the cloud only lets no machine join
-/// by itself, is served to none, and is so from the moment it exists.
+/// Founds the collection of `vault_id` and records it as the Vault's. One made for the cloud only is served to none from
+/// the moment it exists. Its policy is `Approve` so that an older build, which does not know it is unserved, still lets
+/// no machine join it by itself.
 fn found_collection(ctx: &mut Ctx, vault_id: &str, host_label: &str, cloud_only: bool) -> Result<String, ShareError> {
     let conn = ctx.conn;
     let policy = if cloud_only { Policy::Approve } else { Policy::AutoProven };

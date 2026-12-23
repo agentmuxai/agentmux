@@ -1465,3 +1465,22 @@ fn stopping_the_network_on_a_vault_that_is_also_in_the_cloud_keeps_its_collectio
     assert_eq!(served_and_cloud(&b, &collection), (false, true));
     assert_eq!(stop(&b, &arrival.vault_id, NOW + 3), Err(ShareError::NotShared));
 }
+
+/// How many entries the membership chain of `collection` holds on `m`.
+fn chain_len(m: &Machine, collection: &str) -> usize {
+    crate::backend::user_sync::chain_store::load_all(&m.store.conn().lock().unwrap()).unwrap()[collection].entries.len()
+}
+
+#[test]
+fn stopping_and_starting_again_signs_nothing_into_the_chain() {
+    let a = machine(1);
+    a.add_vault(WORK, "Work");
+    let collection = a.step(false, |ctx| turn_on_cloud(ctx, WORK, "a")).unwrap();
+    let founded = chain_len(&a, &collection);
+    a.share(WORK, "a");
+    assert_eq!(chain_len(&a, &collection), founded + 1, "founded for the cloud: its first turn on the network opens it");
+    stop(&a, WORK, NOW + 1).unwrap();
+    a.share(WORK, "a");
+    stop(&a, WORK, NOW + 2).unwrap();
+    assert_eq!(chain_len(&a, &collection), founded + 1);
+}
