@@ -27,7 +27,8 @@ fn write_cmd(path: &Path, content: &str) -> CommandWriteEditorFileData {
 
 fn scratch_meta(dir: &Path, id: &str, created_at: u64, saved_to: Option<&str>) {
     std::fs::create_dir_all(dir).unwrap();
-    std::fs::write(dir.join(format!("{id}.md")), "").unwrap();
+    let note = std::fs::File::create(dir.join(format!("{id}.md"))).unwrap();
+    note.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(created_at)).unwrap();
     let meta = serde_json::json!({ "scratch_id": id, "created_at": created_at, "display_name": id, "saved_to": saved_to });
     std::fs::write(dir.join(format!("{id}.md.meta")), meta.to_string()).unwrap();
 }
@@ -218,6 +219,19 @@ fn the_scan_skips_saved_buffers_and_prunes_those_over_thirty_days_old() {
     assert_eq!(ids, ["fresh"]);
     assert!(!dir.path().join("stale.md").exists() && !dir.path().join("stale.md.meta").exists());
     assert!(dir.path().join("saved.md").exists(), "a saved buffer is skipped, not pruned");
+}
+
+#[test]
+fn a_note_written_lately_is_kept_however_long_ago_it_was_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms_u64();
+    scratch_meta(dir.path(), "in-use", now - 31 * 24 * 60 * 60 * 1000, None);
+    std::fs::write(dir.path().join("in-use.md"), "written today").unwrap();
+
+    let found = scratch::scan_candidates(dir.path(), None, now);
+    let ids: Vec<&str> = found.iter().map(|c| c.scratch_id.as_str()).collect();
+    assert_eq!(ids, ["in-use"]);
+    assert!(dir.path().join("in-use.md").exists() && dir.path().join("in-use.md.meta").exists());
 }
 
 #[test]

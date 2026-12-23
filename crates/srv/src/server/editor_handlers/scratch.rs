@@ -69,7 +69,9 @@ pub(super) fn scan_candidates(scratch_dir: &Path, exclude: Option<&[String]>, no
         if exclude.map_or(false, |ex| ex.iter().any(|e| e == &sid)) {
             continue;
         }
-        if now_ms.saturating_sub(created_at) > THIRTY_DAYS_MS {
+        // A note's age counts from its last write: one still in use is not old, however long ago it was made.
+        let written_at = written_ms(&scratch_dir.join(format!("{}.md", sid)));
+        if now_ms.saturating_sub(created_at.max(written_at)) > THIRTY_DAYS_MS {
             // Prune the expired note and its sidecars, unless a running AgentMux still holds it.
             let claim_path = scratch_dir.join(format!("{}.md.claim", sid));
             if lock_claim(&claim_path).is_some() {
@@ -83,6 +85,15 @@ pub(super) fn scan_candidates(scratch_dir: &Path, exclude: Option<&[String]>, no
         candidates.push(Candidate { created_at, scratch_id: sid, display_name });
     }
     candidates
+}
+
+/// When the file was last written, in ms since 1970; 0 when that can't be read.
+fn written_ms(path: &Path) -> u64 {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// The locks of the notes this process holds. Each lasts until the process ends, or the note is saved elsewhere.
