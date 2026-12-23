@@ -350,6 +350,26 @@ async fn an_agents_retry_is_recorded_under_its_name() {
     assert!(has_event(&state, &id, "retried", "AgentY", "agent"));
 }
 
+#[tokio::test]
+async fn a_question_from_a_connected_assistant_can_be_answered() {
+    let state = test_state();
+    let slug = "assistant-ef123456";
+    let now = agentmux_common::time::now_ms();
+    let board = crate::backend::storage::work_boards::BoardEdit { name: Some("Assistant".into()), slug: Some(slug.into()), ..Default::default() };
+    state.work_store.work_board_create(&board, "assistant:conn_1", now).expect("its board");
+    let made = act(&state, json!({"action": "create", "title": "Ask me", "payload": "do it", "board": slug})).await.unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let filter = crate::backend::storage::work_queue::ClaimFilter { agent_id: slug.into(), ..Default::default() };
+    let (item, _) = state.work_store.work_claim_one(&id, &filter, now, 60_000).unwrap().expect("claimed");
+    state.work_store.work_ask(&id, slug, "", item.attempts, now).unwrap().expect("asked");
+
+    let refused = act(&state, json!({"action": "answer", "id": id, "text": "use 192.0.2.7"})).await.unwrap_err();
+    assert!(refused.contains("an IP address"), "{refused}");
+    act(&state, json!({"action": "answer", "id": id, "text": "the second one"})).await.unwrap();
+    assert_eq!(board_task(&state, &id).item.state, work_state::CLAIMED);
+    assert!(has_event(&state, &id, "answered", "operator", "operator"));
+}
+
 // ---- cancel ----
 
 #[tokio::test]

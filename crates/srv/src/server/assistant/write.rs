@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use super::entry::Entry;
 use super::gate::{find, sent_back_reason, Answer, UNTRUSTED_NOTE};
-use crate::backend::storage::work_board::CardUpdate;
+use crate::backend::storage::work_board::{BoardTask, CardUpdate};
 use crate::backend::storage::work_queue::{work_state, ClaimFilter, WorkItem};
 use crate::server::work_tasks::{clean, finish, record, text_too_long};
 use crate::server::AppState;
@@ -91,6 +91,20 @@ fn labelled(entry: &Entry, text: &str) -> String {
 
 fn changed(state: &AppState) {
     crate::server::work_queue::publish_changed(state);
+}
+
+/// Whether a connected assistant holds `task`: it claims under the name of its own board, and is never a registered agent.
+pub(crate) fn holds_task(state: &AppState, task: &BoardTask) -> bool {
+    let holder = task.item.claimed_by.as_str();
+    holder.starts_with("assistant-")
+        && state.work_store.work_board_resolve(Some(holder), agentmux_common::time::now_ms()).is_ok_and(|b| b.id == task.card.board_id)
+}
+
+/// The assistant's question was answered: the task is its again, for its own lease. `get` reads the answer from the history,
+/// so it is checked here, where whoever wrote it can still say it another way.
+pub(crate) fn answered(state: &AppState, work_id: &str, answer: &str, now: i64) -> Result<(), String> {
+    super::outbound_scan::screen(answer, &state.hostname)?;
+    state.work_store.work_answered(work_id, now, LEASE_MS).map(|_| ()).map_err(|e| e.to_string())
 }
 
 pub(super) fn claim(state: &AppState, entry: &Entry, id: &str) -> Answer {

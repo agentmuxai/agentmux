@@ -247,17 +247,22 @@ impl Act<'_> {
         if t.item.state != work_state::BLOCKED {
             return Err("this task isn't waiting on a question".into());
         }
-        let reg = holder_of(regs, &t.item).cloned().filter(alive).ok_or("its agent isn't running")?;
-        let msg = format!(
-            "Answer{} on task {} \"{}\": {text}\n\nCarry on with it (id {}, attempt {}).",
-            if actor.is_operator { String::new() } else { format!(" from {}", quote_in_system_note(&actor.name)) },
-            t.card.name(),
-            quote_in_system_note(&t.item.title),
-            t.card.id_arg(),
-            t.item.attempts
-        );
-        tell(state, &reg, actor, msg).await.map_err(|e| format!("couldn't reach {}: {e}", reg.agent_id))?;
-        store.work_answered(&t.item.id, now, LEASE_MS).map_err(|e| e.to_string())?;
+        // A connected assistant can't be told anything: it reads the answer when it next gets the task.
+        if crate::server::assistant::holds_task(state, &t) {
+            crate::server::assistant::answered(state, &t.item.id, text, now)?;
+        } else {
+            let reg = holder_of(regs, &t.item).cloned().filter(alive).ok_or("its agent isn't running")?;
+            let msg = format!(
+                "Answer{} on task {} \"{}\": {text}\n\nCarry on with it (id {}, attempt {}).",
+                if actor.is_operator { String::new() } else { format!(" from {}", quote_in_system_note(&actor.name)) },
+                t.card.name(),
+                quote_in_system_note(&t.item.title),
+                t.card.id_arg(),
+                t.item.attempts
+            );
+            tell(state, &reg, actor, msg).await.map_err(|e| format!("couldn't reach {}: {e}", reg.agent_id))?;
+            store.work_answered(&t.item.id, now, LEASE_MS).map_err(|e| e.to_string())?;
+        }
         store.work_card_set_question(&t.item.id, "", now).map_err(|e| e.to_string())?;
         record(state, &t.item.id, &actor.name, actor.kind(), "answered", work_state::BLOCKED, work_state::CLAIMED, text);
         Ok(json!({ "ok": true }))

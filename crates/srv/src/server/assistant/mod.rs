@@ -30,6 +30,7 @@ mod pull;
 mod roster;
 #[cfg(test)]
 mod sent_back_tests;
+pub(crate) use write::{answered, holds_task};
 mod write;
 #[cfg(test)]
 mod tests;

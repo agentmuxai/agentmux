@@ -66,3 +66,18 @@ async fn get_and_claim_say_why_a_task_was_sent_back_until_it_is_handed_in_again(
     line(&state, &id, "submitted", "done again");
     assert!(!run(&state, &e, "Tasks", &get).await.text.contains("sent_back"));
 }
+
+#[tokio::test]
+async fn get_gives_the_answer_to_a_question_until_the_next_one() {
+    let state = test_state();
+    let e = entry();
+    let (num, id) = file_task(&state, &e);
+    let get = json!({ "action": "get", "id": num });
+    assert!(!run(&state, &e, "Tasks", &json!({ "action": "claim", "id": num })).await.is_error);
+    line(&state, &id, "asked", "which one?");
+    line(&state, &id, "answered", "the second one");
+    let got = run(&state, &e, "Tasks", &get).await;
+    assert!(got.text.contains("the second one"), "{}", got.text);
+    line(&state, &id, "asked", "and then?");
+    assert!(!run(&state, &e, "Tasks", &get).await.text.contains("the second one"));
+}
