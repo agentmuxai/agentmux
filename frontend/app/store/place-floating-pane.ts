@@ -88,6 +88,7 @@ export async function placeFloatingPane(data: PlaceFloatingPaneEvent, w: Floater
         area,
         fallback: { width: current.width, height: current.height },
         anchor: current,
+        least: data.keep === "size" ? { width: current.width, height: current.height } : undefined,
     });
     // A pane put back in the background keeps its size and goes above every display, as a session opens.
     const r = data.place.background ? offScreen(placed, area) : placed;
