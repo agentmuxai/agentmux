@@ -1052,7 +1052,7 @@ declared_routes! {
     // Not recorded: an instance asking another whether it sent a forwarded broadcast; the forward itself is recorded.
     POST "/agentmux/agent/broadcast/confirm", Never => handle_agent_broadcast_confirm;
     // The same forward, for an agent's FleetBulkStop: this instance's
-    // user gets the 30 s override window (SPEC_AGENT_SELF_QUIT §6.5).
+    // user gets the 10 s override window (SPEC_AGENT_SELF_QUIT §6.5).
     POST "/agentmux/agent/stop-pending", Always => handle_agent_stop_pending_forward;
     GET "/api/messaging/status" => messaging_handlers::handle_status;
     POST "/api/messaging/discord/send", Always => messaging_handlers::handle_discord_send;
