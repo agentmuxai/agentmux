@@ -204,6 +204,10 @@ pub(crate) fn post(state: &AppState, me: &ChatPrincipal, conversation: &str, rep
         return Err(ChatError::Forbidden("an agent posts to a repository's channel with Message post".to_string()));
     }
     let text = crate::server::coord_channel_handlers::clean_text(body).ok_or_else(|| ChatError::Invalid("nothing to post".to_string()))?;
+    // The person's words are refused rather than cut: they keep the message and can shorten it.
+    if let Some(over) = crate::server::coord_channel_handlers::cut_by_limits(body) {
+        return Err(ChatError::Invalid(format!("not posted: {over}")));
+    }
     if let Some(word) = post_refusal_reason(&text) {
         return Err(ChatError::Invalid(format!(
             "not posted: it has \"{word}\", which reads as being about credentials or a destructive action, and a shared channel must not hold that. Reword that part.{}",

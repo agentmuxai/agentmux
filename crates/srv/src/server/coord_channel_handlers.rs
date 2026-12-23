@@ -103,6 +103,19 @@ pub(crate) fn clean_text(s: &str) -> Option<String> {
     })
 }
 
+/// Why [`clean_text`] would cut words off `s`, saying the limits and how far over it is; `None` when every word is kept.
+pub(crate) fn cut_by_limits(s: &str) -> Option<String> {
+    let lines: Vec<String> = s
+        .lines()
+        .map(|l| l.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty())
+        .collect();
+    let chars = lines.join("\n").chars().count();
+    (lines.len() > MAX_LINES || chars > MAX_TEXT).then(|| {
+        format!("a channel post holds {MAX_LINES} lines and {MAX_TEXT} characters, and this has {} lines and {chars} characters. Shorten it, or send it in parts.", lines.len())
+    })
+}
+
 /// The question, resolved as `WhoIsWorkingOn` resolves it against the caller's
 /// facts; also the caller's block, for `claimer`.
 async fn resolve_target(state: &AppState, me_block: Option<&str>, q: matching::WhoQuery) -> Result<matching::Target, String> {
