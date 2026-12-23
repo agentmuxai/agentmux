@@ -89,6 +89,7 @@ pub mod shown_url;
 pub mod secret_eq;
 pub mod secret_env;
 pub mod system_certs;
+pub mod task_scheduler;
 #[cfg(feature = "local-http")]
 pub mod local_http;
 pub mod settings_file;

@@ -665,8 +665,7 @@ pub fn read_entry() -> Option<Entry> {
                 current: true,
             });
         }
-        let out = schtasks_command()
-            .args(["/Query", "/TN", AUTOSTART_ID, "/XML"])
+        let out = agentmux_common::task_scheduler::query_xml_command(AUTOSTART_ID)
             .stderr(std::process::Stdio::null())
             .output()
             .ok()?;
@@ -700,7 +699,7 @@ pub fn read_entry() -> Option<Entry> {
     }
 }
 
-/// `schtasks /XML` writes UTF-16LE when its output is redirected.
+/// The task's XML as text: UTF-8 as `query_xml_command` asks for it, or UTF-16LE where `schtasks` writes that.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn decode_console_output(bytes: &[u8]) -> String {
     let body = bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(bytes);

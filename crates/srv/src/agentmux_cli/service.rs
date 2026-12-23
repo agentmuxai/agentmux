@@ -508,11 +508,17 @@ pub fn runs_elsewhere(user_home: &Path, channel: &str, data_home: Option<&Path>)
 /// unpacked by hand, the folder the install script used before the rename) does not count as using `base`.
 pub fn runs_from(user_home: &Path, channel: &str, base: &Path) -> bool {
     let definition = match manager() {
-        Some(Manager::Task) => run_output("schtasks", &["/Query", "/TN", &task_name(channel), "/XML"]).ok(),
+        Some(Manager::Task) => task_definition(&task_name(channel)),
         Some(m) => std::fs::read_to_string(file_path(m, user_home, channel)).ok(),
         None => None,
     };
     definition.is_some_and(|text| super::uninstall::text_names_under(&text, base))
+}
+
+/// The Scheduled Task's XML, every letter of its paths intact; `None` when the scheduler has no such task.
+fn task_definition(name: &str) -> Option<String> {
+    let out = agentmux_common::task_scheduler::query_xml_command(name).stdin(Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 fn run_quiet(program: &str, args: &[&str]) -> Result<(), String> {

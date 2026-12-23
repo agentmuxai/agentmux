@@ -400,6 +400,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "test: the Windows integration tests run the hand-off script hidden via no_window()"),
     ("crates/launcher/src/updating_window.rs", "&copy", 2,
      "mixed: the Windows copy calls no_window(); the other is the macOS clone's launcher (a unix-only code path, no console)"),
+    ("crates/common/src/task_scheduler.rs", "&argv[0]", 1,
+     "no-window: calls no_window() in this file"),
     ("crates/launcher/src/autostart/mod.rs", "\"schtasks\"", 1,
      "no-window: calls no_window()/creation_flags in this file"),
     ("crates/srv/src/crash_monitor.rs", "&exe", 1,
