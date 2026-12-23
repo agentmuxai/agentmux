@@ -1274,3 +1274,21 @@ fn the_stuck_row_clears_when_the_turn_ends() {
     assert_eq!(state.status, SupervisorStatus::Watching);
     assert!(state.reason.is_empty());
 }
+
+/// A continuation judged just after the person typed waits out the quiet time; it used to be dropped for good.
+#[tokio::test]
+async fn a_continuation_held_only_by_typing_waits_and_is_not_dropped() {
+    settings::set_enabled_for_test(true);
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('agent-typed', 'A', 'claude')", []).unwrap();
+    let sup = watcher::for_test(store.clone());
+    let block = judging_claude_pane(&store, "agent-typed");
+    let f = facts(Some(TriggerKind::User));
+    store.input_draft_set("agent-typed", "half a thought", (f.now_ms - 60_000) as i64).unwrap();
+    let mut state = running(SupervisorMode::Steady);
+    let action = Action::Continue { n: 1, reason: "more to do".to_string() };
+    let wait = sup.conclude(&block.oid, 1, &mut state, action, Some(Verdict::Continue), "", &f, SupervisorMode::Steady, true, f.trigger).await;
+    assert_eq!(wait, Some(60));
+    assert_eq!(state.status, SupervisorStatus::Waiting);
+    assert!(state.reason.starts_with(pacing::WAIT_PREFIX) && state.reason.contains("you wrote to it"), "{}", state.reason);
+}

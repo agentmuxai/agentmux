@@ -45,6 +45,16 @@ pub fn blocker(facts: &SendFacts, now_ms: u64) -> Option<String> {
     }
 }
 
+/// How much of the quiet time after the person's typing is left, when that is all that holds a continuation back: it is
+/// sent once this has passed, not dropped. `None` when nothing was typed lately, or something else holds it.
+pub fn quiet_left_ms(facts: &SendFacts, now_ms: u64) -> Option<u64> {
+    if facts.waiting_on_person || facts.queued > 0 {
+        return None;
+    }
+    let ago = now_ms.saturating_sub(facts.person_active_ms?);
+    Some(TYPING_QUIET_MS.saturating_sub(ago)).filter(|left| *left > 0)
+}
+
 /// [`SendFacts`] for the agent in `block`, as the app reads them now.
 pub fn facts_of(mstore: &Store, block: &Block, now_ms: u64) -> SendFacts {
     let controller = blockcontroller::get_controller(&block.oid);
@@ -125,6 +135,16 @@ mod tests {
         assert!(blocker(&typed(TYPING_QUIET_MS - 1), NOW).is_some());
         assert_eq!(blocker(&typed(TYPING_QUIET_MS), NOW), None, "two minutes have passed");
         assert!(blocker(&SendFacts { person_active_ms: Some(NOW + 5), ..idle }, NOW).is_some(), "a clock a little ahead is still recent");
+    }
+
+    #[test]
+    fn typing_alone_holds_a_continuation_for_the_rest_of_the_two_minutes() {
+        let typed = |ago: u64| SendFacts { person_active_ms: Some(NOW - ago), ..SendFacts::default() };
+        assert_eq!(quiet_left_ms(&typed(60_000), NOW), Some(TYPING_QUIET_MS - 60_000));
+        assert_eq!(quiet_left_ms(&typed(TYPING_QUIET_MS), NOW), None);
+        assert_eq!(quiet_left_ms(&SendFacts::default(), NOW), None, "nothing typed");
+        assert_eq!(quiet_left_ms(&SendFacts { queued: 1, ..typed(60_000) }, NOW), None, "the queued message is the next turn");
+        assert_eq!(quiet_left_ms(&SendFacts { waiting_on_person: true, ..typed(60_000) }, NOW), None);
     }
 
     #[test]

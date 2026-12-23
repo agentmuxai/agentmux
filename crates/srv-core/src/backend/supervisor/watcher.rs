@@ -726,11 +726,16 @@ impl Supervisor {
         // A continuation waits `supervisor:cooldown` seconds after its turn ended, twice as long after each one it sent in
         // the run. Anything that starts a turn in that time takes it over, so it never lands after a different turn
         // than the one the judge saw.
-        let wait = pacing::backed_off(settings::SupervisorSettings::current().cooldown_secs, state.backoff);
+        // The person typed a moment ago: it goes when the two quiet minutes are over too.
+        let wait = pacing::backed_off(settings::SupervisorSettings::current().cooldown_secs, state.backoff).max(self.quiet_left_secs(block_id, facts.now_ms));
         if wait > 0 && matches!(action, Action::Continue { .. }) {
             return self.continue_later(wait, block_id, generation, &mut state, (action, judged_verdict, next), (mode, facts), notify, trigger);
         }
-        self.conclude(block_id, generation, &mut state, action, judged_verdict, &next, &facts, mode, notify, trigger).await;
+        // Nothing is left to wait for: `conclude` asks for a wait only when the person has typed in this instant.
+        let more = self.conclude(block_id, generation, &mut state, action.clone(), judged_verdict, &next, &facts, mode, notify, trigger).await;
+        if let Some(wait) = more {
+            self.continue_later(wait, block_id, generation, &mut state, (action, judged_verdict, next), (mode, facts), notify, trigger);
+        }
     }
 
     /// What a turn that needs no judge comes to: nothing to judge (the notice the router left to us goes out as usual, never
@@ -823,12 +828,17 @@ impl Supervisor {
         let sup = self.clone();
         let block_id = block_id.to_string();
         tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(u64::from(wait))).await;
-            sup.continue_after_wait(&block_id, generation, mode, action, verdict, next, facts, notify, trigger).await;
+            let mut wait = Some(wait);
+            // The person typed meanwhile: wait out the quiet time from their last key, as often as it takes.
+            while let Some(secs) = wait {
+                tokio::time::sleep(std::time::Duration::from_secs(u64::from(secs))).await;
+                wait = sup.continue_after_wait(&block_id, generation, mode, action.clone(), verdict, next.clone(), facts.clone(), notify, trigger).await;
+            }
         });
     }
 
-    /// The end of a continuation's wait: send it unless something has taken the pane over.
+    /// The end of a continuation's wait: send it unless something has taken the pane over. `Some` is a further wait, in
+    /// seconds, before asking again.
     #[allow(clippy::too_many_arguments)]
     async fn continue_after_wait(
         self: &Arc<Self>,
@@ -841,7 +851,7 @@ impl Supervisor {
         mut facts: TurnFacts,
         notify: bool,
         trigger: Option<TriggerKind>,
-    ) {
+    ) -> Option<u32> {
         let lock = self.lock_for(block_id);
         let _held = lock.lock().await;
         let block = self.block(block_id);
@@ -858,20 +868,20 @@ impl Supervisor {
             // A newer request owns the pane and its state. Otherwise this one's "continuing in ..."
             // line is cleared here: a Stop is recorded as one, the rest say why it was not sent.
             if over.superseded {
-                return;
+                return None;
             }
-            let Some(block) = block else { return };
+            let block = block?;
             if over.stopped {
                 self.stand_down_for_stop(block_id, generation, &block, mode, now_ms);
-                return;
+                return None;
             }
             let mut state = self.state_for(block_id, &block, mode, now_ms);
             state.status = SupervisorStatus::Watching;
             state.reason = format!("Not continued: {why}.");
             self.save(block_id, generation, &state);
-            return;
+            return None;
         }
-        let Some(block) = block else { return };
+        let block = block?;
         facts.now_ms = now_ms;
         let mut state = self.state_for(block_id, &block, mode, now_ms);
         // The wait counts toward the time cap: it may have run out while this waited.
@@ -882,13 +892,14 @@ impl Supervisor {
             },
             other => other,
         };
-        self.conclude(block_id, generation, &mut state, action, verdict, &next, &facts, mode, notify, trigger).await;
+        self.conclude(block_id, generation, &mut state, action, verdict, &next, &facts, mode, notify, trigger).await
     }
 
     /// Carry out `action`: send a continuation (inside the fleet budget), record the outcome
-    /// in `state` and the pane's meta, and send the notice its group allows.
+    /// in `state` and the pane's meta, and send the notice its group allows. `Some` is how many seconds a continuation
+    /// held only by the person's typing has still to wait: nothing was sent, and the caller asks again.
     #[allow(clippy::too_many_arguments)]
-    async fn conclude(
+    pub(super) async fn conclude(
         self: &Arc<Self>,
         block_id: &str,
         generation: u64,
@@ -900,17 +911,25 @@ impl Supervisor {
         mode: SupervisorMode,
         notify: bool,
         trigger: Option<TriggerKind>,
-    ) {
+    ) -> Option<u32> {
         let mut undeliverable = false;
         let mut repeat_budget_notice = false;
         // From here this carries out its own notice: nothing is left for a mute to send.
         self.pending_finish.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        let quiet = if matches!(action, Action::Continue { .. }) { self.quiet_left_secs(block_id, facts.now_ms) } else { 0 };
+        if quiet > 0 {
+            state.status = SupervisorStatus::Waiting;
+            state.reason = format!("{}{quiet} s wait: you wrote to it a moment ago", pacing::WAIT_PREFIX);
+            self.save(block_id, generation, state);
+            self.hold_finish_notice(block_id, trigger, notify);
+            return Some(quiet);
+        }
         if let (Action::Continue { .. }, Some(why)) = (&action, self.send_blocker(block_id, facts.now_ms)) {
             // Not now, and not a stop for the person: the agent is in the middle of something of its own.
             state.status = SupervisorStatus::Watching;
             state.reason = format!("Not continued: {why}.");
             self.save(block_id, generation, state);
-            return;
+            return None;
         }
         if let Action::Continue { n, reason } = &action {
             let hourly = settings::SupervisorSettings::current().hourly;
@@ -939,7 +958,7 @@ impl Supervisor {
                         // over owns its row, its notice and its next judgement.
                         if e == super::send_gate::NO_LONGER_WANTED {
                             self.settle_dropped_continuation(block_id, generation, state);
-                            return;
+                            return None;
                         }
                         undeliverable = true;
                         action = Action::Pause(pacing::undelivered(&e));
@@ -950,7 +969,7 @@ impl Supervisor {
         policy::apply(state, &action, verdict, facts);
         self.save(block_id, generation, state);
         if !notify {
-            return;
+            return None;
         }
         match &action {
             Action::Continue { .. } => {}
@@ -962,6 +981,7 @@ impl Supervisor {
             }
             Action::Done(_) | Action::Wait(_) | Action::NoVerdict(_) => self.notify_finished(block_id, trigger),
         }
+        None
     }
 
     /// Note whether a judgement of the pane gave a verdict; at the second turn in a row with none, tell the pane's lead why
@@ -1020,6 +1040,13 @@ impl Supervisor {
             reason: STOPPED_BY_USER.to_string(),
         });
         self.save(block_id, generation, &state);
+    }
+
+    /// The seconds a continuation still waits out the person's typing (`send_gate::quiet_left_ms`); 0 when it need not.
+    fn quiet_left_secs(&self, block_id: &str, now_ms: u64) -> u32 {
+        let Some(block) = self.block(block_id) else { return 0 };
+        let left = super::send_gate::quiet_left_ms(&super::send_gate::facts_of(&self.mstore, &block, now_ms), now_ms);
+        left.map_or(0, |ms| u32::try_from(ms.div_ceil(1000)).unwrap_or(u32::MAX))
     }
 
     /// Why a continuation is not sent to this pane now (`send_gate::blocker`), or `None`.
