@@ -63,7 +63,7 @@ pub use def_schema::{
     FormerSlug, AgentSeat, Handover, DEF_MAX_SUPPORTED_SCHEMA, DEF_MIN_SUPPORTED_SCHEMA,
 };
 pub use def_slug_index::SlugEntry;
-pub use def_store::{record_bytes, DefStoreError, DefinitionStore, LockedRecord, SlugAllocationLock};
+pub use def_store::{record_bytes, DefStoreError, DefinitionStore, LockedRecord, RetiredMark, SlugAllocationLock};
 pub use leases::{ClaimantInfo, Lease, LeaseError, LeaseHolder, LeaseStore, LEASE_TTL_MS, RENEW_INTERVAL_MS};
 pub use schema::{
     NamedAgentRecord, NamedAgentRecordV1, ValidationError, MAX_SUPPORTED_SCHEMA,

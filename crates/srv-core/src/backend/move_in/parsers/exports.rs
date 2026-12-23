@@ -5,8 +5,8 @@
 //! conversation, or that file picked directly. One export holds many conversations, so this parser returns
 //! one session per conversation.
 //!
-//! ChatGPT writes a `mapping` tree (order is the tree's, not the file's), Claude.ai an ordered
-//! `chat_messages` array. Both shapes are read here; an unknown shape is refused with a reason rather than
+//! ChatGPT writes a `mapping` tree (order is the tree's, not the file's, and only the branch the person was on
+//! is the conversation), Claude.ai an ordered `chat_messages` array. Both shapes are read here; an unknown shape is refused with a reason rather than
 //! guessed.
 
 use std::io::Read;
@@ -57,7 +57,7 @@ pub fn parse_into(path: &Path, f: &mut dyn FnMut(Session)) -> Result<Vec<ParseRe
             .unwrap_or_else(|| format!("conversation-{}", index + 1));
         let mut session = blank(Tool::Exports, path, id);
         if let Some(mapping) = conversation.get("mapping").and_then(Value::as_object) {
-            chatgpt(&mut session, mapping);
+            chatgpt(&mut session, mapping, conversation.get("current_node").and_then(Value::as_str));
         } else if let Some(messages) = conversation.get("chat_messages").and_then(Value::as_array) {
             claude_ai(&mut session, messages);
         }
@@ -74,9 +74,37 @@ pub fn parse_into(path: &Path, f: &mut dyn FnMut(Session)) -> Result<Vec<ParseRe
     Ok(Vec::new())
 }
 
-/// ChatGPT's tree: walk from the root through each node's `children`, so the messages come out in the order
-/// they were written whatever order the file lists the nodes in.
-fn chatgpt(session: &mut Session, mapping: &serde_json::Map<String, Value>) {
+/// ChatGPT's tree holds every branch: each regenerated answer and edited question. One branch is read, the one
+/// ending at `current_node`; without it, the last child at each step from the root, which is the newest.
+fn chatgpt(session: &mut Session, mapping: &serde_json::Map<String, Value>, current: Option<&str>) {
+    let branch = match current.filter(|id| mapping.contains_key(*id)) {
+        Some(leaf) => path_to(mapping, leaf),
+        None => newest_path(mapping),
+    };
+    for message in branch.into_iter().filter_map(|node| node.get("message")) {
+        chatgpt_message(session, message);
+    }
+}
+
+/// The nodes from the root down to `leaf`, found by following `parent` upwards.
+fn path_to<'a>(mapping: &'a serde_json::Map<String, Value>, leaf: &'a str) -> Vec<&'a Value> {
+    let mut path = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut next = Some(leaf);
+    while let Some(id) = next {
+        if path.len() > MAX_DEPTH || !seen.insert(id) {
+            break;
+        }
+        let Some(node) = mapping.get(id) else { break };
+        path.push(node);
+        next = node.get("parent").and_then(Value::as_str);
+    }
+    path.reverse();
+    path
+}
+
+/// The nodes from the root down, taking the last child at each step.
+fn newest_path(mapping: &serde_json::Map<String, Value>) -> Vec<&Value> {
     let referenced: std::collections::HashSet<&str> = mapping
         .values()
         .filter_map(|node| node.get("children").and_then(Value::as_array))
@@ -87,24 +115,21 @@ fn chatgpt(session: &mut Session, mapping: &serde_json::Map<String, Value>) {
         .iter()
         .find(|(id, _)| !referenced.contains(id.as_str()))
         .or_else(|| mapping.iter().next());
-    let Some((root_id, _)) = root else { return };
+    let mut path = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    let mut stack: Vec<(&str, usize)> = vec![(root_id.as_str(), 0)];
-    while let Some((id, depth)) = stack.pop() {
-        if depth > MAX_DEPTH || !seen.insert(id.to_string()) {
-            continue;
+    let mut next = root.map(|(id, _)| id.as_str());
+    while let Some(id) = next {
+        if path.len() > MAX_DEPTH || !seen.insert(id) {
+            break;
         }
-        let Some(node) = mapping.get(id) else { continue };
-        if let Some(message) = node.get("message") {
-            chatgpt_message(session, message);
-        }
-        if let Some(children) = node.get("children").and_then(Value::as_array) {
-            // Reversed so the first child is visited first by the stack.
-            for child in children.iter().rev().filter_map(Value::as_str) {
-                stack.push((child, depth + 1));
-            }
-        }
+        let Some(node) = mapping.get(id) else { break };
+        path.push(node);
+        next = node
+            .get("children")
+            .and_then(Value::as_array)
+            .and_then(|children| children.iter().rev().filter_map(Value::as_str).find(|child| mapping.contains_key(*child)));
     }
+    path
 }
 
 fn chatgpt_message(session: &mut Session, message: &Value) {
@@ -228,6 +253,34 @@ mod tests {
         assert_eq!((s.messages[0].role, s.messages[0].text.as_str()), (Role::User, "does it work?"));
         assert_eq!(s.messages[1].text, "it works");
         assert_eq!(s.started_ms, Some(1_765_000_005_000));
+    }
+
+    #[test]
+    fn only_the_branch_the_person_was_on_is_read() {
+        // One question answered twice: the answer was regenerated.
+        let tree = |current: &str| {
+            let node = |parent: Option<&str>, children: &[&str], role: &str, text: &str| {
+                serde_json::json!({ "parent": parent, "children": children,
+                    "message": { "author": { "role": role }, "content": { "parts": [text] } } })
+            };
+            let mut conversation = serde_json::json!({ "id": "c1", "mapping": {
+                "q": node(None, &["a1", "a2"], "user", "which one?"),
+                "a1": node(Some("q"), &[], "assistant", "the first answer"),
+                "a2": node(Some("q"), &[], "assistant", "the second answer"),
+            }});
+            if !current.is_empty() {
+                conversation["current_node"] = current.into();
+            }
+            serde_json::json!([conversation]).to_string()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("conversations.json");
+        for (current, answer) in [("a2", "the second answer"), ("a1", "the first answer"), ("", "the second answer")] {
+            std::fs::write(&path, tree(current)).unwrap();
+            let parsed = parse(&path).unwrap();
+            let texts: Vec<&str> = parsed.sessions[0].messages.iter().map(|m| m.text.as_str()).collect();
+            assert_eq!(texts, ["which one?", answer], "current_node {current:?}");
+        }
     }
 
     #[test]

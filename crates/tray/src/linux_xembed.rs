@@ -7,6 +7,7 @@
 //! `_NET_SYSTEM_TRAY_S<screen>` selection. Pure X11 through `x11rb`'s Rust connection: no GTK or
 //! Xlib main loop. The icon is a plain 22x22 window, and its menu is a small override-redirect
 //! popup drawn with X core font text (flat items, headings, separators and nested submenus).
+//! A tray that is restarted (a panel reload) is followed: the icon docks into the new one.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -14,7 +15,7 @@ use std::time::Duration;
 
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ChangeGCAux, ClientMessageData, ClientMessageEvent, ColormapAlloc, ConnectionExt as _,
+    Atom, AtomEnum, ChangeGCAux, ChangeWindowAttributesAux, ClientMessageData, ClientMessageEvent, ColormapAlloc, ConnectionExt as _,
     CreateGCAux, CreateWindowAux, EventMask, GrabMode, GrabStatus, ImageFormat, PropMode, Rectangle, Screen,
     Visualid, Window, WindowClass,
 };
@@ -354,7 +355,34 @@ fn dock_message(owner: Window, icon: Window, opcode: Atom) -> ClientMessageEvent
     )
 }
 
+/// What a change on the X server means for the docked icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrayChange {
+    /// A tray took the selection (a panel that was restarted): dock into it.
+    Dock(Window),
+    /// The tray let the icon go and the server put it back on the root window: hide it until a tray returns.
+    LetGo,
+    /// The icon's window went with the tray: make another.
+    IconDestroyed,
+}
+
+/// `manager` is the `MANAGER` atom a new tray announces itself with, `selection` this screen's tray selection.
+fn tray_change(ev: &Event, root: Window, icon: Window, manager: Atom, selection: Atom) -> Option<TrayChange> {
+    match ev {
+        Event::ClientMessage(e) if e.window == root && e.type_ == manager && e.format == 32 => {
+            let [_, of, tray, ..] = e.data.as_data32();
+            (of == selection && tray != NONE).then_some(TrayChange::Dock(tray))
+        }
+        Event::ReparentNotify(e) if e.window == icon && e.parent == root => Some(TrayChange::LetGo),
+        Event::DestroyNotify(e) if e.window == icon => Some(TrayChange::IconDestroyed),
+        _ => None,
+    }
+}
+
 struct Atoms {
+    /// A new tray announces itself on the root window with a `MANAGER` message naming `selection`.
+    manager: Atom,
+    selection: Atom,
     opcode: Atom,
     xembed_info: Atom,
     tray_visual: Atom,
@@ -376,6 +404,8 @@ fn open_tray() -> Result<(RustConnection, Screen, Window, Atoms), String> {
         return Err("no X11 system-tray manager owns the selection".to_string());
     }
     let atoms = Atoms {
+        manager: intern(&conn, b"MANAGER")?,
+        selection,
         opcode: intern(&conn, b"_NET_SYSTEM_TRAY_OPCODE")?,
         xembed_info: intern(&conn, b"_XEMBED_INFO")?,
         tray_visual: intern(&conn, b"_NET_SYSTEM_TRAY_VISUAL")?,
@@ -487,6 +517,12 @@ fn setup_menu(conn: &RustConnection, root: Window) -> Result<MenuSetup, String> 
 struct XEmbed {
     conn: RustConnection,
     root: Window,
+    screen: Screen,
+    atoms: Atoms,
+    /// The tray the icon was last docked into.
+    docked_in: Window,
+    /// The icon's window was destroyed with its tray: the next tray gets a new one.
+    icon_destroyed: bool,
     screen_width: u16,
     screen_height: u16,
     screen_depth: u8,
@@ -509,6 +545,9 @@ impl XEmbed {
         let (conn, screen, owner, atoms) = open_tray()?;
         let icon = setup_icon(&conn, &screen, owner, &atoms, host.as_ref())?;
         let menu = setup_menu(&conn, screen.root)?;
+        // The root window's structure events carry the `MANAGER` message of a tray that starts later.
+        let watch = ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY);
+        conn.change_window_attributes(screen.root, &watch).map_err(conn_err)?;
         let dock = dock_message(owner, icon.window, atoms.opcode);
         conn.send_event(false, owner, EventMask::NO_EVENT, dock).map_err(conn_err)?;
         conn.flush().map_err(conn_err)?;
@@ -521,6 +560,10 @@ impl XEmbed {
             screen_height: screen.height_in_pixels,
             screen_depth: screen.root_depth,
             screen_visual: screen.root_visual,
+            screen,
+            atoms,
+            docked_in: owner,
+            icon_destroyed: false,
             icon_window: icon.window,
             icon_gc: icon.gc,
             icon_data: icon.data,
@@ -543,12 +586,7 @@ impl XEmbed {
             let mut closed = false;
             loop {
                 match self.conn.poll_for_event() {
-                    Ok(Some(ev)) => {
-                        if !self.handle_event(ev) {
-                            closed = true;
-                            break;
-                        }
-                    }
+                    Ok(Some(ev)) => self.handle_event(ev),
                     Ok(None) => break,
                     Err(_) => {
                         closed = true;
@@ -566,7 +604,53 @@ impl XEmbed {
         let _ = self.conn.flush();
     }
 
-    fn handle_event(&mut self, ev: Event) -> bool {
+    /// Keep an icon in whichever tray there is: a panel that is restarted takes its tray with it.
+    fn follow_tray(&mut self, ev: &Event) {
+        let Some(change) = tray_change(ev, self.root, self.icon_window, self.atoms.manager, self.atoms.selection) else { return };
+        match change {
+            TrayChange::Dock(tray) => self.dock(tray),
+            TrayChange::LetGo => {
+                let _ = self.conn.unmap_window(self.icon_window);
+                self.host.log("tray: the system tray went away; waiting for one");
+            }
+            TrayChange::IconDestroyed => {
+                self.icon_destroyed = true;
+                // Its replacement may have announced itself before the old window was reported gone.
+                let tray = self.conn.get_selection_owner(self.atoms.selection).ok().and_then(|c| c.reply().ok()).map_or(NONE, |r| r.owner);
+                if tray != NONE && tray != self.docked_in {
+                    self.dock(tray);
+                }
+            }
+        }
+        let _ = self.conn.flush();
+    }
+
+    fn dock(&mut self, tray: Window) {
+        if self.icon_destroyed {
+            match setup_icon(&self.conn, &self.screen, tray, &self.atoms, self.host.as_ref()) {
+                Ok(icon) => {
+                    let _ = self.conn.free_gc(self.icon_gc);
+                    self.icon_window = icon.window;
+                    self.icon_gc = icon.gc;
+                    self.icon_data = icon.data;
+                    self.icon_depth = icon.depth;
+                    self.icon_destroyed = false;
+                }
+                Err(e) => return self.host.log(&format!("tray: could not make the icon again: {e}")),
+            }
+        }
+        let message = dock_message(tray, self.icon_window, self.atoms.opcode);
+        match self.conn.send_event(false, tray, EventMask::NO_EVENT, message) {
+            Ok(_) => {
+                self.docked_in = tray;
+                self.host.log("tray: legacy X11 XEmbed icon docked again");
+            }
+            Err(e) => self.host.log(&format!("tray: could not dock the icon: {e}")),
+        }
+    }
+
+    fn handle_event(&mut self, ev: Event) {
+        self.follow_tray(&ev);
         match ev {
             Event::Expose(e) if e.window == self.icon_window => self.redraw_icon(),
             Event::ConfigureNotify(e) if e.window == self.icon_window => self.redraw_icon(),
@@ -580,10 +664,8 @@ impl XEmbed {
                 3 => self.open_menu(e.root_x, e.root_y),
                 _ => {}
             },
-            Event::DestroyNotify(e) if e.window == self.icon_window => return false,
             _ => {}
         }
-        true
     }
 
     fn redraw_icon(&self) {
@@ -741,7 +823,8 @@ impl XEmbed {
                     PopupOutcome::CloseAll
                 });
             }
-            _ => {}
+            // A tray can be restarted while the menu is open.
+            other => self.follow_tray(&other),
         }
         None
     }
@@ -882,6 +965,7 @@ impl XEmbed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use x11rb::protocol::xproto::{DestroyNotifyEvent, ReparentNotifyEvent};
 
     #[test]
     fn the_dock_message_addresses_the_manager_and_names_the_icon_window() {
@@ -890,6 +974,22 @@ mod tests {
         assert_eq!(msg.window, 0x1111, "the event window is the selection-owner manager");
         assert_eq!(msg.type_, 0x3333);
         assert_eq!(msg.data.as_data32(), [CURRENT_TIME, SYSTEM_TRAY_REQUEST_DOCK, 0x2222, 0, 0]);
+    }
+
+    #[test]
+    fn a_tray_that_goes_and_comes_back_is_noticed() {
+        let (root, icon, manager, selection, tray) = (1, 2, 3, 4, 5);
+        let change = |ev: &Event| tray_change(ev, root, icon, manager, selection);
+        let announced = |window, of| Event::ClientMessage(ClientMessageEvent::new(32, window, manager, ClientMessageData::from([CURRENT_TIME, of, tray, 0, 0])));
+        assert_eq!(change(&announced(root, selection)), Some(TrayChange::Dock(tray)), "a restarted panel");
+        assert_eq!(change(&announced(root, 99)), None, "another manager, not the tray");
+        assert_eq!(change(&announced(7, selection)), None, "not the root's announcement");
+        let moved = |parent| Event::ReparentNotify(ReparentNotifyEvent { response_type: 21, sequence: 0, event: icon, window: icon, parent, x: 0, y: 0, override_redirect: false });
+        assert_eq!(change(&moved(root)), Some(TrayChange::LetGo));
+        assert_eq!(change(&moved(tray)), None, "taken into a tray");
+        let gone = |window| Event::DestroyNotify(DestroyNotifyEvent { response_type: 17, sequence: 0, event: window, window });
+        assert_eq!(change(&gone(icon)), Some(TrayChange::IconDestroyed));
+        assert_eq!(change(&gone(9)), None);
     }
 
     #[test]

@@ -411,6 +411,23 @@ describe("a skill's details", () => {
     });
 });
 
+describe("saving a skill over a change made elsewhere", () => {
+    it("is refused once, and saves when pressed again", async () => {
+        await openSkill();
+        fireEvent.click(btn("Edit"));
+        rpc.SkillCatalogListCommand.mockResolvedValue([skill({ content: "written since by an agent" })]);
+        rpc.SkillCatalogUpsertCommand.mockResolvedValue({ id: "k1" });
+
+        fireEvent.click(btn("Save"));
+        expect(await screen.findByText(/changed elsewhere/)).toBeInTheDocument();
+        expect(rpc.SkillCatalogUpsertCommand).not.toHaveBeenCalled();
+
+        await waitFor(() => expect(btn("Save").disabled).toBe(false));
+        fireEvent.click(btn("Save"));
+        await waitFor(() => expect(rpc.SkillCatalogUpsertCommand).toHaveBeenCalledTimes(1));
+    });
+});
+
 describe("who gets a skill", () => {
     it("turning on every agent also turns on new agents, whatever they were", async () => {
         await openSkill();
@@ -504,8 +521,8 @@ describe("a new skill", () => {
         rpc.SkillCatalogUpsertCommand.mockResolvedValue({ id: "k1" });
         await startNew();
         fireEvent.input(nameInput(), { target: { value: " pdf-extraction " } });
-        fireEvent.input(screen.getByPlaceholderText("When should this skill be invoked?"), {
-            target: { value: "on a PDF" },
+        fireEvent.input(screen.getByPlaceholderText("The command's name, like review"), {
+            target: { value: "/pdf" },
         });
         const [description] = Array.from(document.querySelectorAll("input.agent-primitive-modal-input")).slice(
             -1
@@ -519,7 +536,7 @@ describe("a new skill", () => {
                 {
                     id: undefined,
                     name: "pdf-extraction",
-                    trigger: "on a PDF",
+                    trigger: "/pdf",
                     skill_type: "prompt",
                     description: "Reads PDFs",
                     content: "Step one",
@@ -528,6 +545,24 @@ describe("a new skill", () => {
         );
         expect(await screen.findByRole("heading", { name: "pdf-extraction" })).toBeInTheDocument();
         expect(screen.queryByText("Name *")).toBeNull();
+    });
+
+    it("says under the trigger what a command's name can be, and saves nothing until it is one", async () => {
+        rpc.SkillCatalogUpsertCommand.mockResolvedValue({ id: "k1" });
+        await startNew();
+        fireEvent.input(nameInput(), { target: { value: "review" } });
+        const trigger = screen.getByPlaceholderText("The command's name, like review") as HTMLInputElement;
+        fireEvent.input(trigger, { target: { value: "When reviewing a PR?" } });
+        const line = await waitFor(() => document.getElementById("skill-trigger-problem")!);
+        expect(line.textContent).toContain("like review for /review");
+        expect(trigger.getAttribute("aria-describedby")).toBe("skill-trigger-problem");
+        fireEvent.click(btn("Save"));
+        await Promise.resolve();
+        expect(rpc.SkillCatalogUpsertCommand).not.toHaveBeenCalled();
+        fireEvent.input(trigger, { target: { value: "/review" } });
+        expect(document.getElementById("skill-trigger-problem")).toBeNull();
+        fireEvent.click(btn("Save"));
+        await waitFor(() => expect(rpc.SkillCatalogUpsertCommand).toHaveBeenCalledTimes(1));
     });
 
     it("saves on submit and stops the page from reloading", async () => {
@@ -584,12 +619,12 @@ describe("a new skill", () => {
             ["prompt", "Slash command (/trigger)"],
             ["agent-skill", "Agent Skill (SKILL.md) — beta ABF format"],
         ]);
-        expect(screen.getByPlaceholderText("When should this skill be invoked?")).toBeInTheDocument();
+        expect(screen.getByPlaceholderText("The command's name, like review")).toBeInTheDocument();
         fireEvent.change(format, { target: { value: "agent-skill" } });
-        expect(screen.queryByPlaceholderText("When should this skill be invoked?")).toBeNull();
+        expect(screen.queryByPlaceholderText("The command's name, like review")).toBeNull();
         expect(screen.queryByText("Trigger", { selector: ".agent-primitive-modal-field-label" })).toBeNull();
         fireEvent.change(format, { target: { value: "prompt" } });
-        expect(screen.getByPlaceholderText("When should this skill be invoked?")).toBeInTheDocument();
+        expect(screen.getByPlaceholderText("The command's name, like review")).toBeInTheDocument();
     });
 
     it("saves the format picked", async () => {
@@ -605,7 +640,7 @@ describe("a new skill", () => {
         await startNew();
         const inputs = [
             nameInput(),
-            screen.getByPlaceholderText("When should this skill be invoked?"),
+            screen.getByPlaceholderText("The command's name, like review"),
             Array.from(document.querySelectorAll("input.agent-primitive-modal-input")).slice(-1)[0],
             document.querySelector("textarea")!,
         ];
@@ -633,7 +668,7 @@ describe("editing a skill", () => {
             content: "Step one",
         });
         expect((screen.getByPlaceholderText("e.g. pdf-extraction") as HTMLInputElement).value).toBe("pdf-extraction");
-        expect((screen.getByPlaceholderText("When should this skill be invoked?") as HTMLInputElement).value).toBe(
+        expect((screen.getByPlaceholderText("The command's name, like review") as HTMLInputElement).value).toBe(
             "on a PDF"
         );
         expect((document.querySelector("textarea") as HTMLTextAreaElement).value).toBe("Step one");
@@ -652,7 +687,7 @@ describe("editing a skill", () => {
 
     it("hides the trigger field for an Agent Skill", async () => {
         await startEdit({ skill_type: "agent-skill", trigger: "stale" });
-        expect(screen.queryByPlaceholderText("When should this skill be invoked?")).toBeNull();
+        expect(screen.queryByPlaceholderText("The command's name, like review")).toBeNull();
     });
 
     it("Cancel returns to the skill's details", async () => {
@@ -837,7 +872,7 @@ describe("details of the buttons and selects", () => {
     it("shows a skill with no format as a slash command", async () => {
         await startEdit({ skill_type: "" });
         expect((field("Format").nextElementSibling as HTMLSelectElement).value).toBe("prompt");
-        expect(screen.getByPlaceholderText("When should this skill be invoked?")).toBeInTheDocument();
+        expect(screen.getByPlaceholderText("The command's name, like review")).toBeInTheDocument();
     });
 
     it("names every field of the form", async () => {
