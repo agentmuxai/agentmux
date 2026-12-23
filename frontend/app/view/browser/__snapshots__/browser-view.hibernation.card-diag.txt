@@ -1,4 +1,4 @@
-diag view-mount window_label=main initial-urlAtom="https://example.com/page"
+diag view-mount window_label=main initial-urlAtom=https://example.com
 register pane
 -- shown
 diag [hibernate] wake-start why=show visible=true

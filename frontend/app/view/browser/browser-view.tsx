@@ -37,6 +37,7 @@ import { estimatedLoadMs } from "./load-history";
 import "./browser-view.scss";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
+import { logAddress } from "@/util/log-address";
 
 // How long the drag catcher waits for the page snapshot before opening the
 // hole anyway: a drop that works beats a pretty one. Captures measured
@@ -220,7 +221,7 @@ function BrowserViewInner(props: { model: BrowserViewModel }): JSX.Element {
     // the misrouting).
     const windowLabel =
         new URLSearchParams(window.location.search).get("windowLabel") ?? "main";
-    diag(`view-mount window_label=${windowLabel} initial-urlAtom=${JSON.stringify(model.urlAtom())}`);
+    diag(`view-mount window_label=${windowLabel} initial-urlAtom=${logAddress(model.urlAtom(), model.identityAtom?.())}`);
 
     let placeholderRef: HTMLDivElement | undefined;
     // Find in page (Ctrl/Cmd+F): the find bar floats at the top-end of the page area.

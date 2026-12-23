@@ -523,3 +523,67 @@ fn a_zip_made_by_finder_installs_without_its_system_files() {
     assert!(widgets.join("acme.finder/index.html").exists());
     assert!(!widgets.join("acme.finder/.DS_Store").exists());
 }
+
+#[test]
+fn a_new_version_waits_beside_the_approved_one_until_it_is_approved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, svc) = (tmp.path().join("src"), service(tmp.path()));
+    let built = package(&src, "acme.test");
+    let offer = || pending::offer(&svc.widgets_dir, true, |into| install(into, &built, true)).unwrap();
+    let listed = || svc.rescan(&HashMap::new()).remove(0);
+    offer();
+    let first = listed();
+    svc.approve("acme.test", &first.hash, "").unwrap();
+
+    std::fs::write(built.join("index.html"), "<p>two</p>").unwrap();
+    offer();
+    let now = listed();
+    assert_eq!((now.state, now.hash.as_str()), (WidgetState::Approved, first.hash.as_str()));
+    let key = files_key("secret", "acme.test", &first.hash);
+    assert_eq!(svc.read_file("acme.test", &first.hash, &key, "index.html").unwrap(), b"<p>hi</p>");
+
+    // A no: the new copy goes and the approved version is as it was.
+    let second = svc.waiting("acme.test").unwrap();
+    assert_ne!(second.hash, first.hash);
+    svc.decline_waiting("acme.test", &second.hash);
+    assert!(svc.waiting("acme.test").is_none());
+    assert_eq!(listed().hash, first.hash);
+
+    // A yes: it takes the installed one's place.
+    offer();
+    svc.approve("acme.test", &second.hash, "").unwrap();
+    let after = listed();
+    assert_eq!((after.state, after.hash), (WidgetState::Approved, second.hash));
+    assert!(svc.waiting("acme.test").is_none());
+}
+
+#[test]
+fn an_offer_without_replace_leaves_an_installed_widget_and_nothing_waiting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (src, svc) = (tmp.path().join("src"), service(tmp.path()));
+    let built = package(&src, "acme.test");
+    let offer = |replace| pending::offer(&svc.widgets_dir, replace, |into| install(into, &built, true));
+    offer(false).unwrap();
+    std::fs::write(built.join("index.html"), "<p>two</p>").unwrap();
+    assert!(offer(false).unwrap_err().contains("already installed"));
+    assert!(svc.waiting("acme.test").is_none());
+    // The same files again leave nothing waiting either.
+    std::fs::write(built.join("index.html"), "<p>hi</p>").unwrap();
+    offer(true).unwrap();
+    assert!(svc.waiting("acme.test").is_none());
+}
+
+/// `widget.json` rewritten between the read that is parsed and the walk that hashes: the hash stays the parsed version's,
+/// so no listed package pairs one version's permissions with the other's content.
+#[test]
+fn the_hash_is_of_the_manifest_bytes_that_were_parsed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = package(tmp.path(), "acme.test");
+    let parsed = std::fs::read(dir.join(MANIFEST_FILE)).unwrap();
+    let before = package_hash(&hash_files(&dir).unwrap());
+    let mut wider = manifest("acme.test");
+    wider["permissions"] = serde_json::json!(["storage", "agents:send"]);
+    std::fs::write(dir.join(MANIFEST_FILE), wider.to_string()).unwrap();
+    assert_eq!(package_hash(&files_with_manifest(&dir, &parsed).unwrap()), before);
+    assert_ne!(package_hash(&hash_files(&dir).unwrap()), before, "the disk holds the other version");
+}

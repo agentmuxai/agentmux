@@ -67,6 +67,9 @@ cef = { version = "156", default-features = false, features = ["build-util"] }
 # IFileDialog / macOS NSOpenPanel / Linux GTK3).
 rfd = "0.15"
 base64 = "0.22"
+# Pictures decoded here: a canvas compared after an approval (browser_api/canvas_act.rs), and on Windows the one that
+# follows a torn-off tab's cursor (commands/live_follow.rs).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
@@ -95,8 +98,6 @@ reqwest = { version = "0.13", default-features = false, features = ["json"] }
 agentmux-procstats = { path = "../procstats" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-# The picture that follows a torn-off tab's cursor (commands/live_follow.rs): decoded and scaled here.
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",

@@ -93,6 +93,10 @@ pub(super) async fn handle_credential_service(state: &AppState, call: &WebCallTy
         "Signup" => handle_signup(state, call),
         "SignupSent" => handle_signup_sent(state, call),
         "ChangeSent" => handle_change_sent(state, call),
+        "ChangePosted" => handle_change_posted(state, call),
+        "ChangeLeft" => handle_change_left(state, call),
+        "ChangeBack" => handle_change_back(state, call),
+        "ChangeLanded" => handle_change_landed(state, call),
         "FieldOpen" => handle_field_open(state, call),
         "FieldKey" => handle_field_key(state, call),
         "FieldClose" => handle_field_close(state, call),
@@ -475,6 +479,7 @@ fn handle_navigated(state: &AppState, call: &WebCallType) -> WebReturnType {
         Err(e) => return WebReturnType::error(format!("credential.Navigated: {e}")),
     };
     crate::server::browser_signin_offer::settled(state, &args.block_id);
+    crate::server::browser_signin_offer::navigated(&args.block_id);
     crate::server::browser_signin_fill::navigated(state, &args.block_id);
     crate::server::browser_signup::navigated(state, &args.block_id);
     crate::server::browser_signin_list::navigated(state, &args.block_id);
@@ -600,6 +605,62 @@ fn handle_change_sent(state: &AppState, call: &WebCallType) -> WebReturnType {
     };
     let Some(password) = args.password.filter(|p| !p.is_empty()).map(zeroize::Zeroizing::new) else { return WebReturnType::success_empty() };
     crate::server::browser_change::sent(state, &args.block_id, &args.origin, zeroize::Zeroizing::new(args.username), password);
+    WebReturnType::success_empty()
+}
+
+/// Pane `block_id`'s form with a new password (a change or a sign-up) is posting itself.
+fn handle_change_posted(_state: &AppState, call: &WebCallType) -> WebReturnType {
+    let args: SettledArgs = match get_arg(&call.args, 0) {
+        Ok(a) => a,
+        Err(e) => return WebReturnType::error(format!("credential.ChangePosted: {e}")),
+    };
+    crate::server::browser_change::posted(&args.block_id);
+    crate::server::browser_signup::posted(&args.block_id);
+    WebReturnType::success_empty()
+}
+
+/// Pane `block_id`'s change form went from its document and stayed gone.
+fn handle_change_left(state: &AppState, call: &WebCallType) -> WebReturnType {
+    let args: SettledArgs = match get_arg(&call.args, 0) {
+        Ok(a) => a,
+        Err(e) => return WebReturnType::error(format!("credential.ChangeLeft: {e}")),
+    };
+    crate::server::browser_change::form_gone(state, &args.block_id);
+    crate::server::browser_signup::form_gone(state, &args.block_id);
+    // A password the person changed by hand is offered as before.
+    crate::server::browser_signin_offer::settled(state, &args.block_id);
+    WebReturnType::success_empty()
+}
+
+/// The change form that had left pane `block_id`'s document is there again.
+fn handle_change_back(state: &AppState, call: &WebCallType) -> WebReturnType {
+    let args: SettledArgs = match get_arg(&call.args, 0) {
+        Ok(a) => a,
+        Err(e) => return WebReturnType::error(format!("credential.ChangeBack: {e}")),
+    };
+    crate::server::browser_change::form_back(state, &args.block_id);
+    crate::server::browser_signup::form_back(state, &args.block_id);
+    WebReturnType::success_empty()
+}
+
+#[derive(Deserialize)]
+struct LandedArgs {
+    block_id: String,
+    form: bool,
+    /// It shows a field for a new password, as a sign-up form does.
+    #[serde(default)]
+    signup: bool,
+    ok: bool,
+}
+
+/// Pane `block_id` has a new document after a form with a new password was sent.
+fn handle_change_landed(state: &AppState, call: &WebCallType) -> WebReturnType {
+    let args: LandedArgs = match get_arg(&call.args, 0) {
+        Ok(a) => a,
+        Err(e) => return WebReturnType::error(format!("credential.ChangeLanded: {e}")),
+    };
+    crate::server::browser_change::landed(state, &args.block_id, args.form, args.ok);
+    crate::server::browser_signup::landed(state, &args.block_id, args.form || args.signup, args.ok);
     WebReturnType::success_empty()
 }
 

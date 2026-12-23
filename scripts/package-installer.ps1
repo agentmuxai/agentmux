@@ -80,12 +80,21 @@ Write-Host "  output   : $OutputDir`n"
 
 # ── build ────────────────────────────────────────────────────────────────────
 $iss = Join-Path $repo "packaging\windows\agentmux.iss"
-& $iscc /Qp `
-  "/DAppVersion=$version" `
-  "/DSourceDir=$PortableDir" `
-  "/DOutputDir=$OutputDir" `
-  $iss
-if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
+# The program files with their hashes, carried inside setup.exe (packaging/windows/installed-whole.iss).
+$fileList = Join-Path ([IO.Path]::GetTempPath()) "agentmux-install-files-$([guid]::NewGuid().ToString('N')).txt"
+try {
+  & (Join-Path $repo "packaging\windows\install-file-list.ps1") -PortableDir $PortableDir -Version $version -Out $fileList
+  & $iscc /Qp `
+    "/DAppVersion=$version" `
+    "/DSourceDir=$PortableDir" `
+    "/DOutputDir=$OutputDir" `
+    "/DFileList=$fileList" `
+    $iss
+  if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
+}
+finally {
+  Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $fileList
+}
 
 $setup = Join-Path $OutputDir "AgentMux-$version-x64-setup.exe"
 if (-not (Test-Path $setup)) { throw "expected installer not produced: $setup" }

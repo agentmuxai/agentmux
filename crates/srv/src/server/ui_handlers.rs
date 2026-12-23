@@ -494,7 +494,7 @@ pub(crate) async fn handle_ui_browser_navigate(
     if let Err(resp) = sent {
         return resp;
     }
-    tracing::info!(agent_id = %req.auth.agent_id, block_id = %block_id, url = %req.url, "[ui-automation] browser navigate");
+    tracing::info!(agent_id = %req.auth.agent_id, block_id = %block_id, url = %crate::server::browser_identity::address_for_log(&state, &block_id, &req.url), "[ui-automation] browser navigate");
     log().record(&state);
     (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
 }
@@ -790,7 +790,7 @@ pub(crate) async fn handle_ui_browser_open(
     crate::server::browser_owner::record(&result.block_id, &req.auth.agent_id);
     crate::server::pane_openers::note_docked(opener.as_deref(), &result, floating);
     tracing::info!(
-        agent_id = %req.auth.agent_id, own_block = %own, pane = %result.block_id, url = %url, browsing_as = %browsing_as, from_container = grant.is_some(),
+        agent_id = %req.auth.agent_id, own_block = %own, pane = %result.block_id, url = %crate::server::browser_identity::address_for_log(&state, &result.block_id, url), browsing_as = %browsing_as, from_container = grant.is_some(),
         "[ui-automation] browser open (agent-owned)"
     );
     // An id is only returned for a pane a window drew: one docked in a tab nobody shows has no page, and every call on it fails (#49722).
@@ -1258,6 +1258,7 @@ pub(crate) async fn handle_ui_browser_act(
             "approved": approved.is_some(),
             "approved_as": approved,
             "point": req.point,
+            "opened_sites": crate::server::browser_allowlist::opened_for(&block_id),
         })
     };
     let first = match proxy_value(&state, "act", body(None), std::time::Duration::from_secs(20)).await {

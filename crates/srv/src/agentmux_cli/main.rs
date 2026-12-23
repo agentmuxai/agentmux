@@ -191,7 +191,7 @@ enum Cmd {
         /// Only show what would happen; change nothing.
         #[arg(long)]
         check: bool,
-        /// Do not ask first (for scripts).
+        /// Do not ask first, for a script you start yourself. On Linux a scheduled job (cron, a timer) cannot upgrade the server.
         #[arg(long)]
         yes: bool,
         /// The release to install: only the latest, and only when it is newer than the running one.
