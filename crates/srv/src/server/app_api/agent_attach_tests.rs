@@ -171,3 +171,50 @@ async fn a_start_of_an_agent_on_a_removed_harness_is_refused_and_leaves_no_block
     assert!(err.contains("no longer available"), "{err}");
     assert!(blocks_of(&state, "ag-term").is_empty(), "no block was made");
 }
+
+/// Give the block an environment value that can't be opened here, as after the Vault key is lost: its process is never started.
+fn seal_env_shut(state: &AppState, block: &str) {
+    let mut stored = state.mstore.must_get::<Block>(block).unwrap();
+    stored.meta.insert("cmd:env".to_string(), serde_json::json!({ "MY_TOKEN": "agentmux-sealed-block-env:1:00" }));
+    state.mstore.update(&mut stored).unwrap();
+}
+
+/// A start whose process was refused answered "started" and wanted the agent running, so nobody learned why it did nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_that_is_refused_says_why_and_does_not_want_the_agent_running() {
+    let state = crate::server::tests::test_state();
+    let (block, _tabs) = parked_agent(&state, "ag-shut").await;
+    seal_env_shut(&state, &block);
+
+    let err = agent_attach::start_agent(&state, "ag-shut").await.expect_err("the refusal is the answer");
+
+    assert!(err.contains("MY_TOKEN") && err.contains("Vault key"), "{err}");
+    let stored = state.mstore.get::<Block>(&block).unwrap().unwrap();
+    assert_eq!(agent_attach::desired_of(&stored), None, "it is not recorded as wanted running");
+    assert!(blockcontroller::get_controller(&block).is_none());
+    // Asked again, it says so again.
+    assert!(agent_attach::start_agent(&state, "ag-shut").await.is_err());
+}
+
+/// The same for an open: the agent's pane is shown where it was asked for, and the answer says why it does not run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_that_is_refused_says_why_wherever_the_agents_pane_is() {
+    let state = crate::server::tests::test_state();
+    let (parked, tabs) = parked_agent(&state, "ag-shut-parked").await;
+    let shown = seed_agent_block(&state, &tabs[0], "ag-shut-shown").await;
+    for block in [&parked, &shown] {
+        seal_env_shut(&state, block);
+    }
+
+    // Parked, shown in the tab it is opened in, and shown in another tab.
+    for (agent, tab) in [("ag-shut-parked", &tabs[1]), ("ag-shut-shown", &tabs[0]), ("ag-shut-shown", &tabs[1])] {
+        let err = open_agent_impl(&state, open_cmd(agent, Some(tab))).await.err().unwrap_or_else(|| panic!("{agent} in {tab}: opened"));
+        assert!(err.contains("MY_TOKEN"), "{agent}: {err}");
+    }
+
+    assert_eq!(in_tab(&state, &parked).await.as_deref(), Some(tabs[1].as_str()), "the parked pane is shown where it was opened");
+    for block in [&parked, &shown] {
+        let stored = state.mstore.get::<Block>(block).unwrap().unwrap();
+        assert_eq!(agent_attach::desired_of(&stored), None);
+    }
+}

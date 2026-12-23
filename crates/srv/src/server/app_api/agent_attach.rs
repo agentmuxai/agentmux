@@ -128,20 +128,16 @@ pub(super) fn controller_type_of(agent: &crate::backend::storage::agents::AgentD
 }
 
 /// Register the block's controller when it has none (a pane the frontend made, or a parked block
-/// after a restart), resuming the agent's session. With `revive`, a controller whose process has
-/// ended is resynced too, which resumes it (a start, or an open with the setting on). `tab_id` is
-/// empty for a parked block.
+/// after a restart), resuming the agent's session. An open is a start: a controller whose process has
+/// ended is resynced too, which restarts it in place. `tab_id` is empty for a parked block.
 fn ensure_controller(
     state: &AppState,
     agent: &crate::backend::storage::agents::AgentDefinition,
     provider: &providers::ProviderConfig,
     block_id: &str,
     tab_id: &str,
-    revive: bool,
 ) -> Result<(), String> {
-    let ended = revive
-        && blockcontroller::get_block_controller_status(block_id)
-            .is_some_and(|s| s.shellprocstatus == blockcontroller::STATUS_DONE);
+    let ended = blockcontroller::get_block_controller_status(block_id).is_some_and(|s| s.shellprocstatus == blockcontroller::STATUS_DONE);
     if blockcontroller::get_controller(block_id).is_some() && !ended {
         return Ok(());
     }
@@ -155,7 +151,7 @@ fn ensure_controller(
     // and that capture finds the row by block (#3584).
     record_agent_open_launch(mstore, &agent.id, block_id)?;
     let block = mstore.must_get::<Block>(block_id).map_err(|e| format!("agent.open: reload block: {e}"))?;
-    let _ = blockcontroller::resync_controller(
+    blockcontroller::resync_controller(
         &block,
         tab_id,
         None,
@@ -171,7 +167,20 @@ fn ensure_controller(
         state.boot_id.clone(),
         &state.auth_key,
         Some(state.config_watcher.clone()),
-    );
+    )
+}
+
+/// [`ensure_controller`], and the agent is wanted running from now on. A start that is refused (its pane is closing, its
+/// harness was removed, a sealed environment value can't be opened) is the caller's answer, and changes nothing it wanted.
+fn start_in_place(
+    state: &AppState,
+    agent: &crate::backend::storage::agents::AgentDefinition,
+    provider: &providers::ProviderConfig,
+    block_id: &str,
+    tab_id: &str,
+) -> Result<(), String> {
+    ensure_controller(state, agent, provider, block_id, tab_id)?;
+    set_desired(&state.mstore, block_id, DESIRED_RUNNING);
     Ok(())
 }
 
@@ -255,12 +264,9 @@ pub(super) async fn reuse_existing_pane(
         super::agent_block::AgentPanePlan::Create => return Ok(None),
     };
     let block_id = found.block.oid.clone();
-    // An open is a start: a pane whose process has ended is restarted in place.
-    let revive = true;
     match found.tab_id {
         Some(shown_in) if !tab_id.is_empty() && shown_in == tab_id => {
-            ensure_controller(state, agent, provider, &block_id, tab_id, revive)?;
-            set_desired(mstore, &block_id, DESIRED_RUNNING);
+            start_in_place(state, agent, provider, &block_id, tab_id)?;
             Ok(Some(result(&block_id, tab_id, &agent.provider)))
         }
         // A layout import fills a placeholder; it does not move or start an agent that is somewhere else.
@@ -275,8 +281,7 @@ pub(super) async fn reuse_existing_pane(
         None if into_block.is_some() => Ok(Some(result(&block_id, "", &agent.provider))),
         None => {
             if headless {
-                ensure_controller(state, agent, provider, &block_id, "", true)?;
-                set_desired(mstore, &block_id, DESIRED_RUNNING);
+                start_in_place(state, agent, provider, &block_id, "")?;
                 return Ok(Some(result(&block_id, "", &agent.provider)));
             }
             dispatch_all(state, Command::AttachBlock { block_id: block_id.clone(), dst_tab_id: tab_id.to_string(), dst_index: u32::MAX })
@@ -290,17 +295,17 @@ pub(super) async fn reuse_existing_pane(
             if let Err(e) = crate::server::service::layout_intents::place_block(state, tab_id, &block_id, placement).await {
                 tracing::warn!("agent.open: placing the attached pane failed: {e}");
             }
-            ensure_controller(state, agent, provider, &block_id, tab_id, true)?;
-            set_desired(mstore, &block_id, DESIRED_RUNNING);
+            start_in_place(state, agent, provider, &block_id, tab_id)?;
             Ok(Some(result(&block_id, tab_id, &agent.provider)))
         }
         Some(shown_in) => {
             tracing::info!(agent = %agent.id, block_id = %block_id, tab_id = %shown_in, "agent.open: the agent already has a pane in another tab: reusing it");
-            ensure_controller(state, agent, provider, &block_id, &shown_in, revive)?;
-            set_desired(mstore, &block_id, DESIRED_RUNNING);
+            let started = start_in_place(state, agent, provider, &block_id, &shown_in);
             if !headless && cmd.focus.unwrap_or(true) {
                 focus_shown(state, &shown_in, &block_id).await;
             }
+            // The pane is brought up either way: it is where the person sees the agent that did not start.
+            started?;
             Ok(Some(result(&block_id, &shown_in, &agent.provider)))
         }
     }
