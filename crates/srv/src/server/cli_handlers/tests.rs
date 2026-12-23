@@ -108,6 +108,29 @@ async fn agy_is_signed_in_by_its_own_account_then_google_cloud_and_otherwise_ask
     assert_eq!((asks.authenticated, asks.auth_method), (false, None), "neither: the person is asked to sign in");
 }
 
+/// A reconnect's account still holds its old token: only one written since the sign-in started says it is done.
+#[tokio::test]
+async fn an_agy_reconnect_is_not_signed_in_by_the_token_it_had_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let token = dir.path().join("antigravity-cli").join("antigravity-oauth-token");
+    std::fs::create_dir_all(token.parent().unwrap()).unwrap();
+    std::fs::write(&token, "old").unwrap();
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options().write(true).open(&token).unwrap().set_modified(hour_ago).unwrap();
+    let account = dir.path().to_str().unwrap().to_string();
+    async fn ask(account: &str, started_ago: Option<&str>) -> bool {
+        let mut auth_env: std::collections::HashMap<String, String> =
+            [("AGENTMUX_AGY_HOME", account), ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")].map(|(k, v)| (k.to_string(), v.to_string())).into();
+        auth_env.extend(started_ago.map(|ms| ("AGENTMUX_SIGNIN_STARTED_AGO_MS".to_string(), ms.to_string())));
+        let cmd = super::CommandCheckCliAuthData { cli_path: "agy".to_string(), auth_check_args: vec![], auth_env };
+        super::agy_auth_result(&cmd).await.authenticated
+    }
+    assert!(ask(&account, None).await, "an agent on the account is signed in by it");
+    assert!(!ask(&account, Some("5000")).await, "a sign-in started five seconds ago has not written it");
+    std::fs::write(&token, "new").unwrap();
+    assert!(ask(&account, Some("5000")).await);
+}
+
 /// Antigravity CLI comes from Google's own installer and AgentMux installs none of it, so the copy on PATH is the one a launch
 /// runs, with no `cli:usepath`; a harness AgentMux does install is still not found on PATH until the person asks.
 #[tokio::test]

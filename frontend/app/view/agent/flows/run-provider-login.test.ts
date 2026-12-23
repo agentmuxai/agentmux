@@ -572,6 +572,21 @@ describe("runProviderLogin", () => {
         );
     });
 
+    it("a reconnect of an agy account tells each check how long ago the sign-in started, so the old token is not the answer", async () => {
+        hub.ensureAccountDir.mockResolvedValue({ accountId: "acct-agy", dir: "C:/agentmux/identities/acct-agy/agy" });
+        const login = { provider: agy, cliPath: "agy", authEnv: {}, setAuthUrl: vi.fn(), log: vi.fn(), skipTier1: true, allowTerminalFallback: true };
+        const checked = () => hub.checkCliAuthCommand.mock.calls.map((c) => (c[1] as { auth_env: Record<string, string> }).auth_env.AGENTMUX_SIGNIN_STARTED_AGO_MS);
+
+        await runProviderLogin({ ...login, existingAccountId: "acct-agy" });
+        expect(checked()).toEqual([expect.stringMatching(/^\d+$/)]);
+        // The sign-in itself is not given it.
+        expect(hub.openLoginTerminal.mock.calls[0][2]).not.toHaveProperty("AGENTMUX_SIGNIN_STARTED_AGO_MS");
+
+        hub.checkCliAuthCommand.mockClear();
+        await runProviderLogin({ ...login, addAccount: true });
+        expect(checked()).toEqual([undefined]);
+    });
+
     it("an agy agent's own sign-in panel stays the machine's agy login: no folder is made, the command is as it was (task #49920)", async () => {
         const outcome = await runProviderLogin({
             provider: agy,

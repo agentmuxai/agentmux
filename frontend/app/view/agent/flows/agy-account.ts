@@ -36,3 +36,14 @@ export function accountLoginArgs(providerId: string, args: string[], authEnv: Re
 export function mintsAccountDir(providerId: string, p: { addAccount?: boolean; existingAccountId?: string }): boolean {
     return providerId !== AGY || !!p.addAccount || !!p.existingAccountId;
 }
+
+/**
+ * What a reconnect adds to each check of the sign-in: the account's old token file is still in its folder, so srv is told how
+ * long ago this sign-in started and counts only a token written since (`agy_signin`). A new connect, and any other provider,
+ * add nothing. Call it when the sign-in starts.
+ */
+export function reconnectCheckEnv(providerId: string, existingAccountId: string | undefined): () => Record<string, string> {
+    const startedAt = performance.now();
+    return (): Record<string, string> =>
+        providerId === AGY && existingAccountId ? { AGENTMUX_SIGNIN_STARTED_AGO_MS: String(Math.round(performance.now() - startedAt)) } : {};
+}

@@ -497,7 +497,8 @@ async fn agy_auth_result(cmd: &CommandCheckCliAuthData) -> CheckCliAuthResult {
     let own = crate::backend::agy_signin::has_own_account(&cmd.auth_env);
     if let Some(dir) = cmd.auth_env.get(crate::backend::agy_signin::ACCOUNT_DIR_VAR).map(|d| d.trim()).filter(|d| own && !d.is_empty()) {
         let signed_in = crate::identity::resolver::probe_oauth_status("agy", dir, agentmux_common::time::now_ms())
-            .is_some_and(|s| s == crate::identity::resolver::OAuthProbeStatus::Valid);
+            .is_some_and(|s| s == crate::identity::resolver::OAuthProbeStatus::Valid)
+            && crate::backend::agy_signin::token_from_this_sign_in(&cmd.auth_env, std::path::Path::new(dir));
         let email = signed_in.then(|| crate::backend::agy_signin::account_email(std::path::Path::new(dir))).flatten();
         return CheckCliAuthResult { authenticated: signed_in, email, auth_method: signed_in.then(|| "Google account".to_string()), ..CheckCliAuthResult::signed_out("") };
     }

@@ -87,7 +87,7 @@ import { codeDeliveredAt, loginBackend } from "./login-backend";
 import { whyFromStoreProblem, type NotStoredWhy } from "@/app/agent-model/login-store-notice";
 import { ensureAccountDir, persistSeededAccount } from "./register-seeded-account";
 import { companionCliEnv } from "../providers/companion-env";
-import { accountLoginArgs, mintsAccountDir, withAccountEnv } from "./agy-account";
+import { accountLoginArgs, mintsAccountDir, reconnectCheckEnv, withAccountEnv } from "./agy-account";
 
 export interface RunProviderLoginParams extends ForceLoginParams {
     provider: ForceLoginParams["provider"] & {
@@ -323,7 +323,7 @@ async function pollForCliAuthReady(
     authCheckArgs: string[],
     authEnv: Record<string, string>,
     isCancelled: () => boolean,
-    opts: { pollMs?: number; timeoutMs?: number; terminalClosed?: () => Promise<boolean> } = {},
+    opts: { pollMs?: number; timeoutMs?: number; terminalClosed?: () => Promise<boolean>; checkEnv?: () => Record<string, string> } = {},
 ): Promise<CliAuthWait> {
     const pollMs = opts.pollMs ?? 5_000;
     const timeoutMs = opts.timeoutMs ?? 5 * 60 * 1_000;
@@ -346,7 +346,7 @@ async function pollForCliAuthReady(
         try {
             const result = await RpcApi.CheckCliAuthCommand(
                 TabRpcClient,
-                { cli_path: cliPath, auth_check_args: authCheckArgs, auth_env: authEnv },
+                { cli_path: cliPath, auth_check_args: authCheckArgs, auth_env: { ...authEnv, ...opts.checkEnv?.() } },
                 { timeout: 10000 },
             );
             if (result.authenticated) return "ready";
@@ -363,10 +363,10 @@ async function pollForCliAuthReady(
 type CliAuthWait = "ready" | "closed" | "timeout";
 
 /** Waits for the CLI to report a sign-in, or for the person to close the terminal it is running in. */
-function waitForTerminalSignIn(p: RunProviderLoginParams, env: Record<string, string>, isCancelled: () => boolean, terminal?: number): Promise<CliAuthWait> {
+function waitForTerminalSignIn(p: RunProviderLoginParams, env: Record<string, string>, isCancelled: () => boolean, terminal?: number, checkEnv?: () => Record<string, string>): Promise<CliAuthWait> {
     // Only a CLI that keeps its own login: an OAuth provider with no check command (Grok, Muse) is asked through its credential file.
     if (p.provider.authCheckCommand.length === 0 && p.provider.authType === "cli-managed") return waitForWizardEnd(isCancelled, terminal);
-    return pollForCliAuthReady(p.cliPath, p.provider.authCheckCommand, env, isCancelled, { terminalClosed: () => signInTerminalClosed(terminal) });
+    return pollForCliAuthReady(p.cliPath, p.provider.authCheckCommand, env, isCancelled, { terminalClosed: () => signInTerminalClosed(terminal), checkEnv });
 }
 
 /** A sign-in with no status command (Hermes: `hermes setup`, a wizard in a terminal) is over when its terminal is closed: the
@@ -716,7 +716,7 @@ export async function runProviderLogin(params: RunProviderLoginParams): Promise<
     if (minted) {
         // One completion strategy for every provider now (see terminalEnv
         // above): ask the CLI whether it's authenticated IN THE ISOLATED DIR.
-        const wait = await waitForTerminalSignIn(p, terminalEnv, isCancelled, terminal);
+        const wait = await waitForTerminalSignIn(p, terminalEnv, isCancelled, terminal, reconnectCheckEnv(p.provider.id, p.existingAccountId));
         if (wait !== "ready") return terminalOutcome(wait);
     } else if (p.provider.authType === "cli-managed" && (p.provider.authCheckCommand.length > 0 || p.provider.requiresLoginTty)) {
         // The CLI keeps its own login (Pi): ask it, in the env the terminal

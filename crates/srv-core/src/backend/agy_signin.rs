@@ -35,6 +35,18 @@ pub fn has_own_account(env: &HashMap<String, String>) -> bool {
 /// The file agy keeps an account's sign-in in, inside the account's folder (with [`FILE_STORAGE_VAR`] set).
 const TOKEN_FILE: [&str; 2] = ["antigravity-cli", "antigravity-oauth-token"];
 
+/// Set on the check of a reconnect (`agy-account.ts`): how long ago this sign-in started, in milliseconds. The account's old
+/// token file is still there, so only one written since then says the person finished the new sign-in.
+pub const SIGN_IN_AGE_VAR: &str = "AGENTMUX_SIGNIN_STARTED_AGO_MS";
+
+/// Whether the account folder's token is the one to believe: any, unless `env` says a new sign-in started ([`SIGN_IN_AGE_VAR`]).
+pub fn token_from_this_sign_in(env: &HashMap<String, String>, dir: &Path) -> bool {
+    let Some(started_ago) = env.get(SIGN_IN_AGE_VAR).and_then(|v| v.trim().parse::<u128>().ok()) else { return true };
+    let token = dir.join(TOKEN_FILE[0]).join(TOKEN_FILE[1]);
+    let written = std::fs::metadata(token).and_then(|m| m.modified());
+    written.is_ok_and(|at| at.elapsed().map_or(0, |age| age.as_millis()) <= started_ago)
+}
+
 /// An agy agent whose account folder (`AGENTMUX_AGY_HOME`) holds a sign-in runs on it: the launch sets [`FILE_STORAGE_VAR`] (the
 /// sign-in wrote its token to a file because it was made with the switch, and agy reads that file only with it) so
 /// [`has_own_account`] holds and `agy_home` names the folder as agy's home. Without this a launch on an agent whose own
