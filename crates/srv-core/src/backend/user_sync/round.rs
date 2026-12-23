@@ -255,7 +255,7 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
                 let epochs = ops::removals_before(chain);
                 match chain.take(collection, entry) {
                     Ok(t) => {
-                        lost.extend(ops::lost_removals(&epochs, &Ok(t.clone())));
+                        lost.extend(ops::lost_removals(chain, collection, &epochs, &Ok(t.clone())));
                         taken.push(Ok(t));
                     }
                     // An entry on a branch that loses is a result, as `ops::members` records it. So is one that follows no entry

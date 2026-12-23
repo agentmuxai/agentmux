@@ -481,6 +481,14 @@ impl Chain {
         out
     }
 
+    /// The names `e`, an entry held, took out where it stands: a name that was no member there was out already. Every
+    /// name counts when the entries `e` follows are not all held.
+    pub(super) fn took_out<'e>(&self, collection: &str, e: &'e Entry) -> Vec<&'e str> {
+        let held: Vec<&Entry> = self.entries.iter().chain(self.side()).collect();
+        let before = Chain::before(collection, &held, e).ok();
+        e.change.puts_out().into_iter().filter(|id| before.as_ref().is_none_or(|s| s.members.contains_key(*id))).collect()
+    }
+
     /// The removals held beside the chain that count for a machine that never had them in it: signed by a member, of a
     /// machine that has been neither added nor shut out since its branch left the chain. Each as (machine taken out,
     /// signer, the position where the branch left).
@@ -489,7 +497,7 @@ impl Chain {
         let beside: BTreeMap<String, &Entry> = self.side().map(|e| (e.hash(), e)).collect();
         let mut out = Vec::new();
         for e in self.side() {
-            let targets = e.change.puts_out();
+            let targets = self.took_out(collection, e);
             if targets.is_empty() || !state.members.contains_key(&e.signer) {
                 continue;
             }

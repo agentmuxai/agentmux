@@ -572,7 +572,7 @@ pub(super) fn removals_before(chain: &Chain) -> Vec<u32> {
 /// when it is offered. A branch that lost may hold several removals, each at the epoch the entries before it on that branch
 /// made. `before` is [`removals_before`] of the chain as it was just before this entry was taken, so the epoch the displaced
 /// branch started at is the one that chain had there, whatever later entries of the same batch replace.
-pub(super) fn lost_removals(before: &[u32], taken: &Result<Taken, MemberError>) -> Vec<Lost> {
+pub(super) fn lost_removals(chain: &Chain, collection: &str, before: &[u32], taken: &Result<Taken, MemberError>) -> Vec<Lost> {
     let Ok(Taken::Replaced(lost)) = taken else {
         return Vec::new();
     };
@@ -583,7 +583,7 @@ pub(super) fn lost_removals(before: &[u32], taken: &Result<Taken, MemberError>) 
     let mut out = Vec::new();
     for e in lost {
         epoch += u32::from(e.change.ends_epoch().is_some());
-        for id in e.change.puts_out() {
+        for id in chain.took_out(collection, e) {
             out.push(Lost { epoch, target: id.to_string(), signer: e.signer.clone(), at: fork });
         }
     }
@@ -619,7 +619,7 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
             .map(|e| {
                 let epochs = removals_before(chain);
                 let t = chain.take(&req.collection, e.clone());
-                lost.extend(lost_removals(&epochs, &t));
+                lost.extend(lost_removals(chain, &req.collection, &epochs, &t));
                 t
             })
             .collect();
