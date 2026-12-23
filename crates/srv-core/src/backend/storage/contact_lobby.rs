@@ -44,6 +44,9 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_contact_request (
     instance_key TEXT NOT NULL,
     instance     TEXT NOT NULL,
     agent_key    TEXT NOT NULL,
+    agent        TEXT NOT NULL,
+    msg_id       TEXT NOT NULL,
+    seal_key     TEXT,
     name         TEXT NOT NULL,
     intro        TEXT NOT NULL,
     invitation   TEXT,
@@ -75,7 +78,10 @@ CREATE TABLE IF NOT EXISTS db_contact (
     scope        TEXT NOT NULL,
     ceiling      TEXT NOT NULL,
     expires_at   INTEGER,
-    accepted_at  INTEGER NOT NULL
+    accepted_at  INTEGER NOT NULL,
+    request      TEXT NOT NULL,
+    agent        TEXT NOT NULL,
+    seal_key     TEXT
 );
 CREATE TABLE IF NOT EXISTS db_contact_invitation (
     id         TEXT PRIMARY KEY,
@@ -138,6 +144,12 @@ pub struct Contact {
     pub ceiling: String,
     pub expires_at: Option<i64>,
     pub accepted_at: i64,
+    /// The id of the request that was accepted, which an answer names.
+    pub request: String,
+    /// The agent the request came from: the one of theirs that may be written to until they say otherwise.
+    pub agent: String,
+    /// The key to seal to them, when they gave one of their own.
+    pub seal_key: Option<String>,
 }
 
 /// What the person chose on accepting a request.
@@ -194,6 +206,8 @@ pub enum Filing {
 /// A request whose keys and signature have verified, and what it is checked with.
 pub struct Received<'a> {
     pub vault: &'a seal::Key,
+    /// This install's X25519 secret, which the introduction is sealed to.
+    pub secret: &'a [u8; 32],
     pub envelope: &'a Envelope,
     /// The envelope as received: what a proof is made over.
     pub signed: &'a Value,
@@ -258,7 +272,7 @@ impl Store {
         // A lobby that is filling asks for more.
         let asked = if request.stamp_bits > 0 && waiting > MAX_WAITING / 2 { request.stamp_bits + 2 } else { request.stamp_bits };
         let mut found: Result<Option<String>, StoreError> = Ok(None);
-        let checked = contact::check(request.envelope, request.instance, asked, || {
+        let checked = contact::check(request.envelope, request.instance, asked, request.secret, || {
             found = invitation_of(&tx, request, sender);
             matches!(found, Ok(Some(_)))
         });
@@ -292,9 +306,9 @@ impl Store {
             tx.execute("INSERT INTO db_contact_new_sender (instance_key, at) VALUES (?1, ?2)", params![sender, request.now])?;
         }
         tx.execute(
-            "INSERT INTO db_contact_request (instance_key, instance, agent_key, name, intro, invitation, stamp_bits, received_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![sender, request.envelope.from.instance, request.envelope.from.key, filed.name, filed.intro, invitation, filed.stamp_bits, request.now],
+            "INSERT INTO db_contact_request (instance_key, instance, agent_key, name, intro, invitation, stamp_bits, received_at, agent, msg_id, seal_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![sender, request.envelope.from.instance, request.envelope.from.key, filed.name, filed.intro, invitation, filed.stamp_bits, request.now, request.envelope.from.agent, request.envelope.id, filed.seal_key],
         )?;
         let id = tx.last_insert_rowid();
         if let Some(invitation) = &invitation {
@@ -381,10 +395,12 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
         prune(&tx, now)?;
-        let request: Option<(String, String)> = tx
-            .query_row("SELECT instance_key, instance FROM db_contact_request WHERE id = ?1", params![choice.request_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        let request = tx
+            .query_row("SELECT instance_key, instance, msg_id, agent, seal_key FROM db_contact_request WHERE id = ?1", params![choice.request_id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?))
+            })
             .optional()?;
-        let Some((instance_key, instance)) = request else {
+        let Some((instance_key, instance, request, agent, seal_key)) = request else {
             return Ok(None);
         };
         let others: Vec<String> = tx
@@ -395,19 +411,20 @@ impl Store {
         let taken = choice.agent_names.iter().chain(&others).any(|other| name_key(other) == wanted);
         let name = if taken { format!("{name} ({})", instance.chars().take(6).collect::<String>()) } else { name.to_string() };
         tx.execute(
-            "INSERT OR REPLACE INTO db_contact (instance_key, instance, name, scope, ceiling, expires_at, accepted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![instance_key, instance, name, scope, choice.ceiling, choice.expires_at, now],
+            "INSERT OR REPLACE INTO db_contact (instance_key, instance, name, scope, ceiling, expires_at, accepted_at, request, agent, seal_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![instance_key, instance, name, scope, choice.ceiling, choice.expires_at, now, request, agent, seal_key],
         )?;
         tx.execute("DELETE FROM db_contact_request WHERE instance_key = ?1", params![instance_key])?;
         tx.commit()?;
-        Ok(Some(Contact { instance_key, instance, name, scope: choice.scope.to_vec(), ceiling: choice.ceiling.to_string(), expires_at: choice.expires_at, accepted_at: now }))
+        Ok(Some(Contact { instance_key, instance, name, scope: choice.scope.to_vec(), ceiling: choice.ceiling.to_string(), expires_at: choice.expires_at, accepted_at: now, request, agent, seal_key }))
     }
 
     /// The contacts that have not expired, by name.
     pub fn contacts(&self, now: i64) -> Result<Vec<Contact>, StoreError> {
         let conn = self.conn.lock().unwrap();
         conn.execute("DELETE FROM db_contact WHERE expires_at <= ?1", params![now])?;
-        let mut stmt = conn.prepare("SELECT instance_key, instance, name, scope, ceiling, expires_at, accepted_at FROM db_contact ORDER BY lower(name), instance_key")?;
+        let mut stmt = conn.prepare("SELECT instance_key, instance, name, scope, ceiling, expires_at, accepted_at, request, agent, seal_key FROM db_contact ORDER BY lower(name), instance_key")?;
         let rows = stmt.query_map([], |r| {
             let scope: String = r.get(3)?;
             Ok(Contact {
@@ -419,6 +436,9 @@ impl Store {
                 ceiling: r.get(4)?,
                 expires_at: r.get(5)?,
                 accepted_at: r.get(6)?,
+                request: r.get(7)?,
+                agent: r.get(8)?,
+                seal_key: r.get(9)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

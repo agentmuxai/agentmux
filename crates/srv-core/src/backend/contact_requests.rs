@@ -40,6 +40,9 @@ pub struct Lobby<'a> {
     /// How old a request may be: the transport's signature window.
     pub window_secs: i64,
     pub vault: &'a seal::Key,
+    /// The X25519 secret of this install (`jekt_core::seal::secret_of` its instance key): a request's name and
+    /// introduction are sealed to it.
+    pub secret: &'a [u8; 32],
 }
 
 /// Take a message addressed to `_contact`. `Ok(Ok(_))` is answered `accepted` whatever became of it; `Ok(Err(_))` is the
@@ -61,7 +64,7 @@ pub fn receive(store: &Store, message: &str, lobby: &Lobby<'_>) -> Result<Result
     let Some(signed) = wire.get("envelope") else {
         return Ok(Err(Refusal::Malformed));
     };
-    store.contact_file(&Received { vault: lobby.vault, envelope: &env, signed, instance: lobby.instance, stamp_bits: lobby.stamp_bits, now: lobby.now })
+    store.contact_file(&Received { vault: lobby.vault, secret: lobby.secret, envelope: &env, signed, instance: lobby.instance, stamp_bits: lobby.stamp_bits, now: lobby.now })
 }
 
 #[cfg(test)]

@@ -1,10 +1,13 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+use std::sync::LazyLock;
+
 use ed25519_dalek::SigningKey;
 use jekt_core::cert;
-use jekt_core::contact::{self, Contact, ContactType, RECIPIENT};
+use jekt_core::contact::{self, Contact, ContactType, Introduction, RECIPIENT};
 use jekt_core::envelope::{self, Envelope, Kind, Recipient, Sender};
+use jekt_core::seal::{seal_key_of, secret_of};
 use jekt_core::{keys, Refusal};
 
 use super::{is_contact_request, receive, Lobby};
@@ -16,6 +19,14 @@ use crate::backend::vault::seal;
 
 const NOW: i64 = 1_790_000_000;
 const HERE: &str = "abcdefghijklmnopqrstuvwxy2";
+
+/// This machine's instance key, which a request is sealed to.
+static INSTALL: LazyLock<SigningKey> = LazyLock::new(|| SigningKey::from_bytes(&[251; 32]));
+static SECRET: LazyLock<[u8; 32]> = LazyLock::new(|| secret_of(&INSTALL));
+
+fn introduction() -> Introduction {
+    Introduction { name: "Dana".to_string(), intro: "We met at the meetup.".to_string(), seal_key: None }
+}
 
 /// Someone this machine has never heard of: an instance and one agent on it.
 struct Stranger {
@@ -47,15 +58,9 @@ impl Stranger {
         };
         let to = Recipient { agent: RECIPIENT.to_string(), instance: Some(HERE.to_string()) };
         let mut env = Envelope::new(id, from, to, created, Kind::Info, "");
-        env.contact = Some(Contact {
-            kind: ContactType::Request,
-            name: "Dana".to_string(),
-            intro: "We met at the meetup.".to_string(),
-            instance_key: self.instance_key(),
-            invite: None,
-            stamp: None,
-        });
+        env.contact = Some(Contact { kind: ContactType::Request, instance_key: self.instance_key(), request: None, invite: None, stamp: None });
         env.crit = Some(vec!["contact".to_string()]);
+        introduction().seal_into(&mut env, &seal_key_of(&INSTALL.verifying_key())).unwrap();
         env
     }
 
@@ -88,7 +93,7 @@ fn store() -> Store {
 }
 
 fn lobby(vault: &seal::Key, now: i64) -> Lobby<'_> {
-    Lobby { open: true, instance: HERE, stamp_bits: 0, now, window_secs: 300, vault }
+    Lobby { open: true, instance: HERE, stamp_bits: 0, now, window_secs: 300, vault, secret: &SECRET }
 }
 
 fn take(store: &Store, message: &str, now: i64) -> Result<Filing, Refusal> {
@@ -154,6 +159,26 @@ fn a_request_over_the_size_bound_or_with_other_keys_is_refused() {
     wire.as_object_mut().unwrap().remove("cert");
     assert_eq!(take(&store, &format!("{PREFIX}{wire}"), NOW), Err(Refusal::NotCertified));
     assert!(store.contact_requests(NOW).unwrap().is_empty());
+}
+
+#[test]
+fn a_name_and_introduction_travel_sealed_to_this_install() {
+    let store = store();
+    let (_, secret) = invite(&store, NOW + 3600);
+    let dana = Stranger::new(1);
+    let request = dana.request("req-0000001", NOW, With { secret: Some(&secret), ..With::default() });
+    assert!(!request.contains("Dana") && !request.contains("meetup"), "a carrier reads neither");
+    // In the open, or sealed to a key that is not this install's, nothing is filed and no invitation is used.
+    let mut plain = dana.envelope("req-0000002", NOW);
+    plain.body = envelope::Body { text: "Dana".to_string(), sealed: None };
+    assert_eq!(take(&store, &dana.wire(&plain), NOW), Err(Refusal::Malformed));
+    let vault = seal::test_key();
+    let elsewhere = secret_of(&SigningKey::from_bytes(&[9; 32]));
+    let other = Lobby { secret: &elsewhere, ..lobby(&vault, NOW) };
+    assert_eq!(receive(&store, &request, &other).unwrap(), Err(Refusal::Malformed));
+    assert!(store.contact_requests(NOW).unwrap().is_empty());
+    assert!(matches!(take(&store, &request, NOW), Ok(Filing::Filed(_))));
+    assert!(store.contact_requests(NOW).unwrap()[0].invitation.is_some());
 }
 
 #[test]
@@ -331,6 +356,8 @@ fn accepting_makes_a_contact_of_the_instance_and_clears_what_waited_from_it() {
     filed(&store, &dana, "req-0000002");
     let contact = accept(&store, first, " Dana ", None).unwrap();
     assert_eq!((contact.name.as_str(), contact.instance_key.clone()), ("Dana", dana.instance_key()));
+    // What an answer needs is kept with the contact: which request, and which agent of theirs.
+    assert_eq!((contact.request.as_str(), contact.agent.as_str(), contact.seal_key.as_deref()), ("req-0000001", "dana", None));
     assert!(store.contact_requests(NOW).unwrap().is_empty());
     assert_eq!(store.contacts(NOW).unwrap(), vec![contact]);
     assert_eq!(accept(&store, first, "Dana", None), None, "it is not waiting any more");
