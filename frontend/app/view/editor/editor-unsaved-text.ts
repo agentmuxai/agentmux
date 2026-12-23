@@ -79,6 +79,8 @@ export function dropUnsavedText(blockId?: string): void {
 
 /** Each pane's keeper: one built later for the same pane takes over from the one before it. */
 const keepers = new Map<string, UnsavedTextKeeper>();
+/** Set once the window is on its way out, so that what was discarded is not stored again as the page goes. */
+let closing = false;
 
 /** Keeps one pane's unsaved text stored as `unsaved` says it is. */
 export class UnsavedTextKeeper {
@@ -116,7 +118,7 @@ export class UnsavedTextKeeper {
     flush(): boolean {
         clearTimeout(this.timer);
         this.timer = undefined;
-        if (keepers.get(this.blockId) !== this) return true;
+        if (closing || keepers.get(this.blockId) !== this) return true;
         const now = this.unsaved();
         for (const path of [...this.stored.keys()].filter((p) => !now.some((kept) => kept.path === p))) {
             storage()?.removeItem(keyOf(this.blockId, path));
@@ -130,6 +132,13 @@ export class UnsavedTextKeeper {
             else all = false;
         }
         return all;
+    }
+
+    /** Nothing of this pane counts as stored any more. */
+    forget(): void {
+        clearTimeout(this.timer);
+        this.timer = undefined;
+        this.stored.clear();
     }
 
     /** The pane is gone, and its text with it. */
@@ -146,6 +155,20 @@ function flushAll(): boolean {
     return [...keepers.values()].map((keeper) => keeper.flush()).every(Boolean);
 }
 
+/**
+ * The window is about to close, every question answered: forget what is kept and store no more. Call what this returns if
+ * the window stays after all.
+ */
+export function forgetUnsavedTextForClose(): () => void {
+    closing = true;
+    for (const keeper of keepers.values()) keeper.forget();
+    dropUnsavedText();
+    return () => {
+        closing = false;
+        flushAll();
+    };
+}
+
 if (typeof window !== "undefined") {
     window.addEventListener("pagehide", () => void flushAll());
     // Text that can't be kept: the browser asks before the page goes. The desktop app's window asks in its own way.
@@ -157,4 +180,5 @@ if (typeof window !== "undefined") {
 /** Test hook: forget the page's own copies, as a reload does. */
 export function resetUnsavedTextForTests(): void {
     keepers.clear();
+    closing = false;
 }
