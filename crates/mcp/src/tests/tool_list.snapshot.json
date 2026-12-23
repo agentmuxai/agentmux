@@ -1571,6 +1571,7 @@
           "enum": [
             "text",
             "large",
+            "table",
             "image",
             "media",
             "pdf",
