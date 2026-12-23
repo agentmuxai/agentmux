@@ -261,10 +261,26 @@ describe("the window a provider login opens at the click", () => {
         expect(heard).toEqual([{ type: "go", url: "https://example.com/login" }]);
     });
 
-    it("refuses when the browser blocked the window and the page never came up, so the login shows its link", () => {
-        opening(null);
+    it("holds a URL that arrives before the page is up when the browser gave no handle", () => {
+        const open = opening(null);
         const win = buildWebApi().reserveExternalWindow()!;
-        expect(() => win.navigate("https://example.com/login")).toThrow("did not open");
+        const { heard, up } = waitingPage(String(open.mock.calls[0][0]));
+        win.navigate("https://example.com/login");
+        expect(heard).toEqual([]);
+        up();
+        expect(heard).toEqual([{ type: "go", url: "https://example.com/login" }]);
+    });
+
+    it("refuses when the browser blocked the window and the page never came up, so the login shows its link", () => {
+        vi.useFakeTimers();
+        try {
+            opening(null);
+            const win = buildWebApi().reserveExternalWindow()!;
+            vi.advanceTimersByTime(5000);
+            expect(() => win.navigate("https://example.com/login")).toThrow("did not open");
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("sends only web addresses", () => {

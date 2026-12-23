@@ -54,6 +54,8 @@ function webUrl(url: string): string {
 
 /** The page a reserved login window shows until its URL arrives (public/login-wait.html). */
 const LOGIN_WAIT_PAGE = "/login-wait.html";
+/** How long the waiting page has to say it is up before a window with no handle is taken to be blocked. */
+const PAGE_UP_MS = 5000;
 
 /**
  * A provider login's window, opened during the click that started the login
@@ -65,13 +67,15 @@ const LOGIN_WAIT_PAGE = "/login-wait.html";
  * tab, and an empty window there would stay blank for good. The waiting page
  * cuts itself off from this page (no opener, no referrer) and accepts only
  * http(s). Null when the browser can't do it; `navigate` refuses when the
- * browser blocked the window, so the login then shows its link to click instead.
+ * browser blocked the window (no handle, and no word from the page in
+ * `PAGE_UP_MS`), so the login then points at its link instead.
  */
 function reserveExternalWindow(): ExternalWindow | null {
     if (typeof BroadcastChannel === "undefined") return null;
     const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
     const channel = new BroadcastChannel(`agentmux-login-window-${id}`);
     const w = window.open(`${LOGIN_WAIT_PAGE}?c=${id}`, "_blank");
+    const openedAt = Date.now();
     let ready = false;
     let waiting: string | null = null;
     const finish = () => setTimeout(() => channel.close(), 1000);
@@ -88,8 +92,9 @@ function reserveExternalWindow(): ExternalWindow | null {
         navigate(url) {
             const href = webUrl(url);
             if (ready) return go(href);
-            // The page has not said it is up: it may still be loading, unless the browser blocked the window.
-            if (!w) {
+            // The page has not said it is up: it may still be loading. With no handle and no word from it in all
+            // this time, the browser blocked the window.
+            if (!w && Date.now() - openedAt >= PAGE_UP_MS) {
                 channel.close();
                 throw new Error("the sign-in window did not open");
             }
