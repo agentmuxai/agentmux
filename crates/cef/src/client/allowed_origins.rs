@@ -9,6 +9,7 @@
 //! cancelled here and reported to srv. srv adds the site to the pane's list
 //! and loads the address again.
 
+use crate::browser_pane::identity::address_for_log;
 use cef::*;
 use parking_lot::Mutex;
 
@@ -187,7 +188,7 @@ impl AgentMuxHandler {
         if !self.off_list(&pane, url) {
             return false;
         }
-        tracing::info!(pane = %pane, target = %target, url = %url, "browser pane: stopped a navigation off its allowed sites");
+        tracing::info!(pane = %pane, target = %target, url = %address_for_log(&pane, url), "browser pane: stopped a navigation off its allowed sites");
         {
             let mut stopped = self.state.site_limits.stopped.lock();
             if stopped.len() >= MAX_STOPPED {
@@ -218,7 +219,7 @@ impl AgentMuxHandler {
     pub(super) fn popup_from_our_page(&self, browser: &Browser, url: &str) -> bool {
         let ours = super::navigation::on_marked_page(browser);
         if ours {
-            super::lifecycle::open_popup_in_system_browser(url);
+            super::popup_system_browser::open_popup_in_system_browser(url, &self.log_pane_of(Some(browser)));
         }
         ours
     }
@@ -234,7 +235,7 @@ impl AgentMuxHandler {
         }
         let sites = self.state.site_limits.list(&pane).unwrap_or_default();
         let html = super::stopped_page::render_stopped_html(failed_url, &sites);
-        tracing::info!(pane = %pane, url = %failed_url, "browser pane: nothing to show where a navigation was stopped, showing the stopped page");
+        tracing::info!(pane = %pane, url = %address_for_log(&pane, failed_url), "browser pane: nothing to show where a navigation was stopped, showing the stopped page");
         super::navigation::load_html_page(frame, &html, failed_url);
     }
 
@@ -488,7 +489,7 @@ fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, t
                 AfterReport::Settled if was_replayed(&answer) && note_settled(&state.site_limits, &pane, std::time::Instant::now()) => {
                     // srv keeps saying "load it" and the list keeps stopping it: stop
                     // reporting it for a while, and show why.
-                    tracing::warn!(pane = %pane, url = %url, "srv keeps loading an address the host's list keeps stopping; no longer reporting it");
+                    tracing::warn!(pane = %pane, url = %address_for_log(&pane, &url), "srv keeps loading an address the host's list keeps stopping; no longer reporting it");
                     local_notice(&state, &pane, &url, "AgentMux stopped this address again and again, so it paused for a minute. Try it again then, or open it in the system browser.");
                 }
                 AfterReport::Settled => {
@@ -503,7 +504,7 @@ fn report_off_list(state: &std::sync::Arc<crate::state::AppState>, pane: &str, t
                 AfterReport::Notice => {
                     match &answer {
                         Err(e) => tracing::warn!(pane = %pane, error = %e, "couldn't tell srv about a navigation off the allowed sites"),
-                        Ok(data) => tracing::info!(pane = %pane, answer = %data, "srv didn't settle a stopped navigation"),
+                        Ok(data) => tracing::info!(pane = %pane, settled = %data.get("settled").and_then(|v| v.as_str()).unwrap_or(""), "srv didn't settle a stopped navigation"),
                     }
                     local_notice(&state, &pane, &url, "AgentMux couldn't ask you about it.");
                 }
@@ -532,7 +533,7 @@ fn replay_stopped_popup(state: &std::sync::Arc<crate::state::AppState>, opener: 
         if let Some(browser) = &replay.browser {
             let mut task = DeferredOpenPopupTask::new(browser.clone(), url.to_string());
             cef::post_task(cef::ThreadId::UI, Some(&mut task));
-            tracing::info!(opener = %opener, url = %url, "browser-pane sign-in popup re-opened with window.open after its site was allowed");
+            tracing::info!(opener = %opener, url = %address_for_log(&opener, &url), "browser-pane sign-in popup re-opened with window.open after its site was allowed");
             return;
         }
     }
@@ -548,15 +549,15 @@ fn replay_stopped_popup(state: &std::sync::Arc<crate::state::AppState>, opener: 
     });
     match crate::client::backend_browser_popup(&web_endpoint, &auth_key, &ipc_token, &body) {
         Ok(data) if data.get("admitted").and_then(|v| v.as_bool()) == Some(true) => {
-            tracing::info!(opener = %opener, url = %url, "browser-pane stopped popup opened as a pane after its site was allowed");
+            tracing::info!(opener = %opener, url = %address_for_log(&opener, &url), "browser-pane stopped popup opened as a pane after its site was allowed");
         }
         Ok(data) => {
-            tracing::info!(opener = %opener, url = %url, reason = %data.get("reason").and_then(|v| v.as_str()).unwrap_or(""), "browser-pane stopped popup not opened as a pane");
-            super::lifecycle::open_popup_in_system_browser(url);
+            tracing::info!(opener = %opener, url = %address_for_log(&opener, &url), reason = %data.get("reason").and_then(|v| v.as_str()).unwrap_or(""), "browser-pane stopped popup not opened as a pane");
+            super::popup_system_browser::open_popup_in_system_browser(url, opener);
         }
         Err(e) => {
-            tracing::warn!(opener = %opener, url = %url, error = %e, "couldn't ask srv about a stopped browser-pane popup");
-            super::lifecycle::open_popup_in_system_browser(url);
+            tracing::warn!(opener = %opener, url = %address_for_log(&opener, &url), error = %e, "couldn't ask srv about a stopped browser-pane popup");
+            super::popup_system_browser::open_popup_in_system_browser(url, opener);
         }
     }
 }
@@ -588,7 +589,9 @@ pub(crate) fn report_frame_sites(state: &std::sync::Arc<crate::state::AppState>,
         move || {
             let answer = crate::client::backend_browser_navigation(&web_endpoint, &auth_key, &ipc_token, &body);
             if frame_question_lost(&answer) {
-                tracing::info!(pane = %pane, site = %site, answer = ?answer, "srv didn't take the report about a frame's site; reporting it again at the next snapshot");
+                // Only the outcome: srv's words can name the site.
+                let settled = answer.as_ref().map(|data| data.get("settled").and_then(|v| v.as_str()).unwrap_or(""));
+                tracing::info!(pane = %pane, site = %address_for_log(&pane, &site), settled = ?settled, "srv didn't take the report about a frame's site; reporting it again at the next snapshot");
                 forget_frame_site(&state.site_limits, &pane, &site);
             }
         }

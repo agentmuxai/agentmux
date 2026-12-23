@@ -147,7 +147,7 @@ pub(crate) async fn handle(state: &AppState, a: Asked<'_>) -> Response {
         Ok(Err(e)) => return refuse(state, &a, e),
         Err(e) => return refuse(state, &a, e.to_string()),
     };
-    tracing::info!(agent = %a.agent, block_id = %a.block_id, origin = %origin, "[change] an agent asked to change a saved password");
+    tracing::info!(agent = %a.agent, block_id = %a.block_id, origin = %crate::server::browser_identity::address_for_log(state, &a.block_id, &origin), "[change] an agent asked to change a saved password");
     if let Err((ended, code, how, why)) = approve(state, &a, &origin).await {
         line(state, &saved.id, &saved.label, &a, ASKED, ended.outcome());
         note(a.block_id, a.agent, Kind::Fill).detail(DETAIL).how(how).record(state);

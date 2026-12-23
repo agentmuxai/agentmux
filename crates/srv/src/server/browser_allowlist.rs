@@ -355,7 +355,7 @@ pub(crate) async fn handle_host_browser_navigation(
     let settled = settle_stopped_navigation(&state, stopped.clone()).await;
     let (outcome, reason) = settled.describe();
     tracing::info!(
-        pane = %stopped.pane, target = %stopped.target, kind = %stopped.kind, outcome, reason = %reason,
+        pane = %stopped.pane, target = %stopped.target, kind = %stopped.kind, outcome,
         "[browser-allowlist] stopped navigation"
     );
     let data = json!({ "settled": outcome, "reason": reason });
@@ -449,7 +449,7 @@ async fn went_ahead(state: &AppState, stopped: &Stopped, origin: &str) -> Settle
             .how(crate::server::browser_actions::How::Allowed)
             .record(state);
     }
-    tracing::info!(pane = %stopped.pane, origin = %origin, kind, outcome = %outcome, "[browser-allowlist] went ahead without asking");
+    tracing::info!(pane = %stopped.pane, origin = %crate::server::browser_identity::address_for_log(state, &stopped.pane, origin), kind, outcome = %outcome, "[browser-allowlist] went ahead without asking");
     Settled::Replayed(reason)
 }
 
@@ -478,7 +478,7 @@ fn show_notice(state: &AppState, stopped: &Stopped, origin: Option<&str>, why: &
                 let (answer, waiting) = raised.answer(None).await;
                 if let (Answer::Yes | Answer::YesAlways | Answer::YesAsking, Some(origin)) = (answer, allow) {
                     let outcome = allow_and_load(&st, &stopped, &origin).await;
-                    tracing::info!(pane = %stopped.pane, origin = %origin, outcome = %outcome, "[browser-allowlist] allowed from the notice");
+                    tracing::info!(pane = %stopped.pane, origin = %crate::server::browser_identity::address_for_log(&st, &stopped.pane, &origin), outcome = %outcome, "[browser-allowlist] allowed from the notice");
                 }
                 drop(waiting);
             });

@@ -12,7 +12,7 @@ export const DEMO = {
     kanban: "block-kanban",
     board: "demo-board",
     boardSlug: "acme-web",
-    agentBlock: "demo-agent-web-frontend",
+    agentBlock: "demo-agent-endpoint-tests",
     editorFile: "/acme-web/src/components/Header.tsx",
     product: "acme-web",
     boardName: "Acme Web",
@@ -20,13 +20,40 @@ export const DEMO = {
 
 type Obj = Record<string, unknown>;
 
+/** The size the app gives a pane (frontend/layout/lib/types.ts). */
+const DefaultNodeSize = 10;
+
+/** Story branches the visitor's own actions can take in the in-memory demo. */
+export type DemoStoryState = {
+    /** The payment-provider option chosen for the tests agent's question. */
+    paymentProvider: string | null;
+    /** The one named Kanban card was dragged to its agent. */
+    movedCard: boolean;
+    /** How far the tests agent has carried on since the answer: 0 none, 1 told, 2 stub written, 3 tests pass, 4 in review. */
+    phase?: number;
+    /** Where the visitor's drags left waiting cards, by card id. */
+    moves?: Record<string, { agent: string; rank?: number }>;
+    /** Cards the visitor started on an agent, by card id. */
+    started?: Record<string, string>;
+};
+
 function row(otype: string, oid: string, extra: Obj): Obj {
     return { otype, oid, version: 1, meta: {}, ...extra };
 }
 
 function leaf(id: string, blockId: string): Obj {
     // A child of a row is a column, the same way a stored layout tree is.
-    return { id, flexDirection: "column", size: 1, data: { blockId } };
+    return { id, flexDirection: "column", size: DefaultNodeSize, data: { blockId } };
+}
+
+/**
+ * The first pane holds every agent as a pane tab, the tests agent in front. An agent pane a tab lists but no layout
+ * node holds would be given a pane of its own when the app loads.
+ */
+function teamLeaf(id: string): Obj {
+    const tests = DEMO.agentBlock as string;
+    const stack = [tests, ...AGENT_BLOCK_IDS.filter((block) => block !== tests)];
+    return { id, flexDirection: "column", size: DefaultNodeSize, data: { blockId: tests, blockStack: stack, activeBlockId: tests } };
 }
 
 /** The five invented role agents of the acme-web story; names match the landing scenes. */
@@ -98,12 +125,13 @@ function agentMeta(agent: (typeof AGENTS)[number]): Obj {
 /** The objects a window needs before any view can mount: client, window, workspace, tab, layout, Swarm, Kanban. */
 export function seedObjects(): Map<string, Obj> {
     const layout = row("layout", DEMO.layout, {
-        focusednodeid: "demo-n-welcome",
+        focusednodeid: "demo-n-agent",
+        // The team at work: the agent with the open question beside the board it is on.
         rootnode: {
             id: "demo-root",
             flexDirection: "row",
-            size: 1,
-            children: [leaf("demo-n-welcome", "demo-welcome")],
+            size: DefaultNodeSize,
+            children: [teamLeaf("demo-n-agent"), leaf("demo-n-kanban", DEMO.kanban)],
         },
     });
     const objects: Obj[] = [
@@ -123,57 +151,140 @@ export function seedObjects(): Map<string, Obj> {
         row("tab", DEMO.tab, {
             name: DEMO.boardName,
             layoutstate: DEMO.layout,
-            blockids: ["demo-welcome"],
+            // Every agent's pane belongs to the tab, so a link or "Open agent" can bring it into the layout.
+            blockids: [...AGENT_BLOCK_IDS, DEMO.kanban],
         }),
         layout,
-        row("block", "demo-welcome", {
-            parentoref: `tab:${DEMO.tab}`,
-            meta: { view: "help", "help:title": `${DEMO.boardName} demo` },
-        }),
+        row("block", DEMO.kanban, { parentoref: `tab:${DEMO.tab}`, meta: { view: "kanban" } }),
         ...AGENTS.map((agent) => row("block", agent.blockId, { parentoref: `tab:${DEMO.tab}`, meta: agentMeta(agent) })),
     ];
     return new Map(objects.map((obj) => [`${obj.otype}:${obj.oid}`, obj]));
 }
 
-/** A created agent pane is seeded as web-frontend so the tour shows a real conversation, not a blank picker. */
-export function seededCreatedBlock(def: unknown): { oid: string; meta: Obj } | null {
+/**
+ * A created agent pane shows one of the story's agents, not an empty picker: the tests agent, which holds the
+ * question, unless its pane is already open, then the next one that is not. With all five open, a second view of
+ * the next teammate, in a block of its own.
+ */
+export function seededCreatedBlock(def: unknown, shown: Set<string> = new Set(), made = 0): { oid?: string; meta: Obj } | null {
     const meta = (def as { meta?: Obj } | null)?.meta ?? {};
     if (meta.view !== "agent") return null;
-    const agent = AGENTS[0];
-    return { oid: agent.blockId, meta: { ...meta, ...agentMeta(agent) } };
+    const tests = AGENTS.find((a) => a.slug === "endpoint-tests")!;
+    const free = [tests, ...AGENTS].find((a) => !shown.has(a.blockId));
+    const agent = free ?? AGENTS[made % AGENTS.length];
+    return { ...(free ? { oid: free.blockId } : {}), meta: { ...meta, ...agentMeta(agent) } };
 }
 
 function isoAt(now: number, minutesAgo: number): string {
     return new Date(now - minutesAgo * 60_000).toISOString();
 }
 
-/** One agent pane's transcript: the invented acme-web cart-total exchange, as stream-json NDJSON lines. */
-export function seedAgentLines(now = Date.now()): string[] {
+/** One agent pane's transcript: the tests agent's early cart-total test and its pending three-option question. */
+export function seedAgentLines(now = Date.now(), story?: DemoStoryState): string[] {
     const raws: Obj[] = [
         {
             type: "user",
-            message: { role: "user", content: "Can you show the cart total in the header too?" },
+            message: { role: "user", content: "Can you wire tests for the cart total and the new endpoint?" },
             timestamp: isoAt(now, 42),
         },
         {
             type: "text",
             content:
-                "I'll add the cart total beside the cart badge in `Header.tsx`. First I'll check how the item count and prices reach the header.",
+                "I'll cover the header total and the endpoint total. One choice blocks the stub tests before I continue.",
         },
         {
             type: "tool_call",
             tool: "Write",
-            id: "demo-tool-header",
-            params: { file_path: "/acme-web/src/components/Header.tsx" },
+            id: "demo-tool-tests",
+            params: { file_path: "/acme-web/tests/cart.test.ts" },
         },
-        { type: "tool_result", tool: "Write", id: "demo-tool-header", status: "success", duration: 0.2 },
+        { type: "tool_result", tool: "Write", id: "demo-tool-tests", status: "success", duration: 0.2 },
         {
             type: "text",
-            content:
-                "The header now shows the item count and the total in dollars. The test card is waiting on your payment-provider choice before the stub tests can finish.",
+            content: "The header test is ready. One decision blocks the stub tests before I can finish.",
+        },
+        {
+            type: "tool_call",
+            tool: "AskUserQuestion",
+            id: "demo-tool-ask",
+            params: {
+                questions: [
+                    {
+                        question: "Which payment provider should the tests stub?",
+                        header: "Payment stub",
+                        multiSelect: false,
+                        options: [
+                            { label: "Stripe", description: "Stub the Stripe card flow." },
+                            { label: "PayPal", description: "Stub the PayPal redirect flow." },
+                            { label: "Manual test double", description: "Use a local fake provider in tests." },
+                        ],
+                    },
+                ],
+            },
         },
     ];
+    if (story?.paymentProvider) raws.push(...replyLines(story.paymentProvider, story.phase ?? STORY_DONE));
     return raws.map((raw) => JSON.stringify(raw));
+}
+
+/** The last phase of the story: the tests are written, they pass, and the card is in review. */
+export const STORY_DONE = 4;
+
+/** What the tests agent says and does after the answer, up to `phase`. */
+function replyLines(provider: string, phase: number): Obj[] {
+    const stub = `tests/${provider === "Manual test double" ? "payment-double" : provider.toLowerCase()}.stub.ts`;
+    const tool = (name: string, id: string, params: Obj, duration: number, result?: Obj): Obj[] => [
+        { type: "tool_call", tool: name, id, params },
+        { type: "tool_result", tool: name, id, status: "success", duration, ...(result ? { result } : {}) },
+    ];
+    const lines: Obj[] = [
+        { type: "tool_result", tool: "AskUserQuestion", id: "demo-tool-ask", status: "success", duration: 0.4, result: provider },
+        { type: "text", content: `Using ${provider} as the test stub. Writing it now, then the cart total tests.` },
+    ];
+    if (phase >= 2) lines.push(...tool("Bash", "demo-tool-stub", { command: "git diff --stat" }, 0.3, { stdout: ` ${stub} | 5 +++++\n 1 file changed, 5 insertions(+)\n` }));
+    if (phase >= 3) {
+        lines.push(...tool("Bash", "demo-tool-run", { command: "npm test -- cart" }, 6.2, { stdout: "\u2713 cart total (12 tests)\n\nTests  12 passed (12)\n" }));
+        lines.push({ type: "text", content: "All 12 cart total tests pass. Opening a pull request." });
+    }
+    if (phase >= STORY_DONE) {
+        // colour: fixed (a pull request reference in demo copy, not a colour)
+        lines.push({ type: "text", content: "\n\nPull request #143 is up and the card is in Review." });
+        // The turn ends here; without it a live pane stays on "Working…".
+        lines.push({ type: "result", subtype: "success" });
+    }
+    return lines;
+}
+
+/** A neutral transcript for the other seeded role agents; only endpoint-tests carries the pending question. */
+export function seedNeutralAgentLines(now = Date.now()): string[] {
+    const raws: Obj[] = [
+        {
+            type: "user",
+            message: { role: "user", content: "Can you show the cart total in the header too?" },
+            timestamp: isoAt(now, 60),
+        },
+        { type: "text", content: "I'll keep this lane scoped to the cart-total change and report on the board.\n\nThe work is in progress; no decision is waiting on the person in this lane." },
+    ];
+    return raws.map((raw) => JSON.stringify(raw));
+}
+
+/** Every agent's live row: what the status bar counts and what "Open agent" looks the pane up in. */
+export function seedRuntime(story?: DemoStoryState): Obj[] {
+    return AGENTS.map((agent) => {
+        const asking = agent.slug === "endpoint-tests" && !story?.paymentProvider;
+        const done = agent.slug === "endpoint-tests" && (story?.phase ?? 0) >= STORY_DONE;
+        return {
+            agent_id: `demo-uid-${agent.slug}`,
+            state: asking ? "waiting_on_user" : done ? "idle" : agent.state,
+            block_id: agent.blockId,
+            desired: "running",
+            name: agent.name,
+            provider: agent.provider,
+            icon: agent.provider === "gemini" ? "gemini" : agent.provider === "codex" ? "openai" : "claude",
+            color: agent.color,
+            runtime: "host",
+        };
+    });
 }
 
 /** The invented file the read-only Editor opens during the tour. */
@@ -324,11 +435,11 @@ function seedTaskListEarly(now: number, agentOf: (slug: string) => Obj): Obj[] {
     ];
 }
 
-function seedTaskListLate(now: number, agentOf: (slug: string) => Obj): Obj[] {
-    const task = (id: string, num: number, title: string, kind: string, state: string, target: string | null, claimed: string | null, card: Obj = {}, extra: Obj = {}): Obj =>
-        kanbanTask(now, agentOf, id, num, title, kind, state, target, claimed, card, extra);
+function seedTaskListWaiting(now: number, agentOf: (slug: string) => Obj): Obj[] {
     return [
-        task(
+        kanbanTask(
+            now,
+            agentOf,
             "demo-task-5",
             5,
             "Build: Stub the payment provider in tests",
@@ -343,7 +454,12 @@ function seedTaskListLate(now: number, agentOf: (slug: string) => Obj): Obj[] {
             },
             { question: "Which payment provider should the tests stub?" }
         ),
-        task("demo-task-6", 6, "Build: Cart total endpoint with tax", "build", "claimed", "totals-service", "totals-service", {
+    ];
+}
+
+function seedTaskListReview(now: number, agentOf: (slug: string) => Obj): Obj[] {
+    return [
+        kanbanTask(now, agentOf, "demo-task-6", 6, "Build: Cart total endpoint with tax", "build", "claimed", "totals-service", "totals-service", {
             branch: "team/cart-total-endpoint",
             pr_url: "https://demo.example/acme-web/pull/142",
             pr: { merged_at: null, released_in: null, released_at: null },
@@ -364,7 +480,12 @@ function seedTaskListLate(now: number, agentOf: (slug: string) => Obj): Obj[] {
                 },
             ],
         }),
-        task("demo-task-7", 7, "Build: Cart badge pluralization", "build", "done", "web-frontend", "web-frontend", {
+    ];
+}
+
+function seedTaskListDone(now: number, agentOf: (slug: string) => Obj): Obj[] {
+    return [
+        kanbanTask(now, agentOf, "demo-task-7", 7, "Build: Cart badge pluralization", "build", "done", "web-frontend", "web-frontend", {
             branch: "team/cart-badge",
             pr_url: "https://demo.example/acme-web/pull/139",
             pr: { merged_at: now - 2 * 24 * 60 * 60_000, released_in: null, released_at: null },
@@ -385,7 +506,7 @@ function seedTaskListLate(now: number, agentOf: (slug: string) => Obj): Obj[] {
                 },
             ],
         }),
-        task("demo-task-8", 8, "Build: Product catalog page", "build", "done", "totals-service", "totals-service", {
+        kanbanTask(now, agentOf, "demo-task-8", 8, "Build: Product catalog page", "build", "done", "totals-service", "totals-service", {
             branch: "team/catalog",
             pr_url: "https://demo.example/acme-web/pull/128",
             pr: { merged_at: now - 8 * 24 * 60 * 60_000, released_in: "1.4.2", released_at: now - 6 * 24 * 60 * 60_000 },
@@ -409,10 +530,128 @@ function seedTaskListLate(now: number, agentOf: (slug: string) => Obj): Obj[] {
     ];
 }
 
-export function seedKanban(now = Date.now()): Obj {
+function applyStoryToTasks(tasks: Obj[], agentOf: (slug: string) => Obj, story?: DemoStoryState): void {
+    if (story?.movedCard) {
+        const moved = tasks.find((t) => t.id === "demo-task-2");
+        if (moved) {
+            const holder = agentOf("web-frontend");
+            moved.v = "v2-moved";
+            moved.state = "claimed";
+            moved.attempts = 1;
+            moved.claimed_by = holder.name as string;
+            moved.claimed_by_uid = holder.uid as string;
+            moved.claimed_by_name = holder.display as string;
+            moved.holder = holder;
+            moved.card = {
+                ...(moved.card as Obj),
+                branch: "team/header-cart-total",
+                note: "Started from the board in the demo.",
+            };
+        }
+    }
+    for (const [id, move] of Object.entries(story?.moves ?? {})) {
+        const task = tasks.find((t) => t.id === id);
+        if (!task || task.state !== "open") continue;
+        const target = move.agent ? agentOf(move.agent) : null;
+        task.v = `${String(task.v)}-${move.agent}-${move.rank ?? ""}`;
+        task.target_agent = target?.name ?? "";
+        task.target_agent_uid = target?.uid ?? "";
+        task.target_agent_name = target?.display ?? "";
+        if (move.rank != null) task.card = { ...(task.card as Obj), rank: move.rank };
+    }
+    for (const [id, name] of Object.entries(story?.started ?? {})) {
+        const task = tasks.find((t) => t.id === id);
+        if (!task || task.state !== "open") continue;
+        const holder = agentOf(name);
+        Object.assign(task, { v: `${String(task.v)}-started`, state: "claimed", attempts: 1, holder });
+        Object.assign(task, { target_agent: holder.name, target_agent_uid: holder.uid, target_agent_name: holder.display });
+        Object.assign(task, { claimed_by: holder.name, claimed_by_uid: holder.uid, claimed_by_name: holder.display });
+        task.card = { ...(task.card as Obj), branch: `team/card-${String(task.id).split("-").pop()}`, note: "Started from the board in the demo." };
+    }
+    if (story?.paymentProvider) {
+        const answered = tasks.find((t) => t.id === "demo-task-5");
+        if (answered) {
+            const holder = agentOf("endpoint-tests");
+            const phase = story.phase ?? STORY_DONE;
+            answered.v = `v5-answered-${phase}`;
+            answered.state = "claimed";
+            answered.attempts = 1;
+            answered.question = "";
+            answered.claimed_by = holder.name as string;
+            answered.claimed_by_uid = holder.uid as string;
+            answered.claimed_by_name = holder.display as string;
+            answered.holder = holder;
+            answered.card = {
+                ...(answered.card as Obj),
+                question: "",
+                note: `Using ${story.paymentProvider} for the test stub.`,
+            };
+            if (phase >= STORY_DONE) Object.assign(answered, inReview(answered, Date.now()));
+        }
+    }
+}
+
+/** The answered card once its pull request is open: the fields that put it in Review. */
+function inReview(task: Obj, now: number): Obj {
+    const url = "https://demo.example/acme-web/pull/143";
+    return {
+        card: {
+            ...(task.card as Obj),
+            note: "",
+            pr_url: url,
+            pr: { merged_at: null, released_in: null, released_at: null },
+            prs: [
+                {
+                    id: "pr-143",
+                    url,
+                    title: "Stub the payment provider in the cart tests",
+                    state: "open",
+                    draft: false,
+                    author: "endpoint-tests",
+                    reviewers: [],
+                    review_decision: "",
+                    checks: [{ name: "tests", state: "success" }],
+                    mergeable: "clean",
+                    waits_on: "review",
+                    updated_at: now,
+                },
+            ],
+        },
+    };
+}
+
+/** One card with a short invented history, for the drawer. */
+export function seedTaskDetail(id: string, now = Date.now(), story?: DemoStoryState): Obj | null {
+    const board = seedKanban(now, story) as { tasks: Obj[] };
+    const task = board.tasks.find((t) => t.id === id);
+    if (!task) return null;
+    const events: Obj[] = [];
+    const add = (minutesAgo: number, kind: string, actor: string, from: string, to: string, body = "") =>
+        events.push({ id: events.length + 1, work_id: id, at: now - minutesAgo * 60_000, actor, actor_kind: actor === "operator" ? "operator" : "agent", kind, from_state: from, to_state: to, body });
+    const holder = String(task.claimed_by_name ?? task.target_agent ?? "");
+    add(34, "created", "operator", "", "open");
+    if (task.state !== "open") add(21, "claimed", holder, "open", "claimed");
+    if (id === "demo-task-5") {
+        add(5, "asked", holder, "claimed", "blocked", "Which payment provider should the tests stub?");
+        if (story?.paymentProvider) add(0, "answered", "operator", "blocked", "claimed", story.paymentProvider);
+        // colour: fixed (a pull request reference in demo copy, not a colour)
+        if (story?.paymentProvider && (story.phase ?? STORY_DONE) >= STORY_DONE) add(0, "submitted", holder, "claimed", "claimed", "Pull request #143");
+    } else if (task.state === "done") {
+        add(12, "completed", holder, "claimed", "done", "Merged.");
+    }
+    return { task, events };
+}
+
+export function seedKanban(now = Date.now(), story?: DemoStoryState): Obj {
     const agents = AGENTS.map((a) => kanbanAgent(a.slug, a.state));
     const agentOf = (slug: string) => agents.find((a) => a.name === slug)!;
-    const tasks = [...seedTaskListEarly(now, agentOf), ...seedTaskListLate(now, agentOf)];
+    const tasks = [
+        ...seedTaskListEarly(now, agentOf),
+        ...seedTaskListWaiting(now, agentOf),
+        ...seedTaskListReview(now, agentOf),
+        ...seedTaskListDone(now, agentOf),
+    ];
+    applyStoryToTasks(tasks, agentOf, story);
     const boardInfo = {
         id: DEMO.board,
         slug: DEMO.boardSlug,
@@ -443,23 +682,33 @@ export function seedKanban(now = Date.now()): Obj {
     };
 }
 
-/** Widget entries so Memory and Editor, which have no palette command, can be clicked. */
+/** A widget for every view the demo offers, so the bar and the "+" menu list them all. */
 export function spikeWidgets(): Record<string, Obj> {
-    const entry = (view: string, label: string, order: number, meta: Obj = {}): Obj => ({
+    const entry = (view: string, label: string, icon: string, order: number, meta: Obj = {}, extra: Obj = {}): Obj => ({
         label,
+        icon,
         "display:pinned": true,
         "display:order": order,
         blockdef: { meta: { view, ...meta } },
+        ...extra,
     });
+    const one = { singleton: true };
     return {
-        "defwidget@memory": entry("memory", "Memory", 1),
-        "defwidget@editor": entry("editor", "Editor", 2, { file: DEMO.editorFile }),
+        "defwidget@agent": entry("agent", "Agent", "robot", 1, { controller: "cmd" }),
+        "defwidget@swarm": entry("swarm", "Swarm", "people-group", 2, {}, one),
+        "defwidget@kanban": entry("kanban", "Kanban", "table-columns", 3, {}, one),
+        "defwidget@atlas": entry("atlas", "Atlas", "map", 4, {}, one),
+        "defwidget@drone": entry("drone", "Drone", "diagram-project", 5, {}, one),
+        "defwidget@memory": entry("memory", "Memory", "brain", 6),
+        "defwidget@editor": entry("editor", "Editor", "file-code", 7, { file: DEMO.editorFile }),
+        "defwidget@terminal": entry("term", "Terminal", "terminal", 8, { controller: "shell" }),
+        "defwidget@help": entry("help", "Help", "circle-question", 9, {}, one),
     };
 }
 
 /** Stage counts for the seeded board, so the stage/count reads also carry data. */
-export function seedStageCounts(now = Date.now()): Obj {
-    const board = seedKanban(now) as { tasks: Array<{ state: string; kind: string; card: Obj }>; board: string };
+export function seedStageCounts(now = Date.now(), story?: DemoStoryState): Obj {
+    const board = seedKanban(now, story) as { tasks: Array<{ state: string; kind: string; card: Obj }>; board: string };
     const sources = ["backlog", "research", "specd", "progress", "needs", "review", "merged", "released"];
     // A card is in Spec'd only after a research card it followed is done; otherwise a waiting card is Backlog.
     const isSpecd = (t: { card: Obj }) => {
@@ -485,7 +734,7 @@ export function seedStageCounts(now = Date.now()): Obj {
         board: board.board,
         now,
         stages: sources.map((source) => ({
-            source,
+            stage: source,
             count: count(source),
             held: 0,
             oldest_updated_at: null,

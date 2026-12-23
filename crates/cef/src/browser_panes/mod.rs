@@ -39,6 +39,7 @@
 //!   (`set_pane_overlay_clip`, `focus`, `defocus_all`); `views_clip`: what a
 //!   Views pane shows under an overlay.
 
+use crate::browser_pane::identity::address_for_log;
 use std::sync::Arc;
 
 use cef::*;
@@ -228,7 +229,7 @@ impl BrowserPaneManager {
                 crate::browser_pane::trace::pane_trace(
                     block_id,
                     "create-already-live",
-                    &format!("label={label} requested_win={window_label} url={url}"),
+                    &format!("label={label} requested_win={window_label} url={}", address_for_log(&block_id, &url)),
                 );
                 if let Some(browser) = state.get_browser(&label) {
                     if let Some(frame) = browser.main_frame() {
@@ -303,8 +304,8 @@ impl BrowserPaneManager {
                     block_id,
                     "create-request",
                     &format!(
-                        "url={url} label={label} win={window_label} rect=({},{},{},{})",
-                        rect.x, rect.y, rect.width, rect.height
+                        "url={} label={label} win={window_label} rect=({},{},{},{})",
+                        address_for_log(&block_id, &url), rect.x, rect.y, rect.width, rect.height
                     ),
                 );
                 post_creation(state, block_id, label, url, rect, window_label);

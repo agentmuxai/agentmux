@@ -2,10 +2,13 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it } from "vitest";
-import { answerRpc, answerService, createStore } from "./answer";
+import { DEMO_ALLOWED_VIEWS } from "../demo-views";
+import { TranscriptCursor, type TranscriptFileEvent } from "@/app/view/agent/transcript-cursor";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { answerRpc, answerService, answerTerminalInput, createStore, REPLY_DELAY_MS } from "./answer";
 import { commandOp } from "./classify";
 import { installDemoTransport } from "./fake-transport";
+import { runCommand } from "./shell";
 
 const realFetch = globalThis.fetch;
 const RealWS = globalThis.WebSocket;
@@ -47,7 +50,7 @@ describe("the seeded answers", () => {
         const made = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "term" } }] }, store, "seed");
         expect(made.answer).toBe("shape");
         expect(made.body.data).toBe("block-made-1");
-        expect(made.body.updates).toHaveLength(1);
+        expect((made.body.updates as { otype: string }[]).map((u) => u.otype)).toEqual(["block", "tab"]);
         const again = answerService({ service: "object", method: "CreateBlock", args: [{}] }, store, "seed");
         expect(again.body.data).toBe("block-made-2");
         const miss = answerService({ service: "object", method: "GetObject", args: ["block:nope"] }, store, "seed");
@@ -73,11 +76,143 @@ describe("the seeded answers", () => {
         expect((store.get("block:demo-agent-web-frontend")?.meta as Record<string, unknown>)["term:live_phrase"]).toBe("Changed again");
     });
 
+    it("answers the tests agent's question once, moving its card, and keeps a dragged card where it was dropped", () => {
+        const store = createStore("seed");
+        const initial = answerRpc("kanban.list", "seed", undefined, store).data as {
+            tasks: Array<{ id: string; state: string; card: { question: string; note: string } }>;
+        };
+        expect(initial.tasks.find((t) => t.id === "demo-task-5")?.state).toBe("blocked");
+        expect(initial.tasks.find((t) => t.id === "demo-task-5")?.card.question).toContain("payment provider");
+
+        const answer = answerRpc(
+            "agentanswer",
+            "seed",
+            {
+                blockid: "demo-agent-endpoint-tests",
+                tool_use_id: "demo-tool-ask",
+                answers: { "Which payment provider should the tests stub?": "Stripe" },
+            },
+            store
+        );
+        expect(answer.answer).toBe("copy");
+        expect(store.story.paymentProvider).toBe("Stripe");
+        const afterAnswer = answerRpc("kanban.list", "seed", undefined, store).data as {
+            tasks: Array<{ id: string; state: string; card: { question: string; note: string } }>;
+            now: number;
+        };
+        const testsCard = afterAnswer.tasks.find((t) => t.id === "demo-task-5")!;
+        expect(testsCard.state).toBe("claimed");
+        expect(testsCard.card.question).toBe("");
+        expect(testsCard.card.note).toContain("Stripe");
+        const lines = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-endpoint-tests", offset: 0, limit: 20 }, store).data as { lines: string[] };
+        expect(lines.lines.join("\n")).toContain("Using Stripe as the test stub");
+
+        // A waiting card dropped on another agent's group stays there; dropped on an agent's name, it starts.
+        const card = (id: string) =>
+            (answerRpc("kanban.list", "seed", undefined, store).data as { tasks: Array<{ id: string; state: string; target_agent: string; card: { rank: number } }> }).tasks.find((t) => t.id === id)!;
+        answerRpc("kanban.act", "seed", { action: "move", id: "demo-task-1", agent: "web-frontend", rank: 7 }, store);
+        expect(card("demo-task-1")).toMatchObject({ state: "open", target_agent: "web-frontend", card: { rank: 7 } });
+        answerRpc("kanban.act", "seed", { action: "start", id: "demo-task-1", agent: "readme-writer" }, store);
+        expect(card("demo-task-1")).toMatchObject({ state: "claimed", target_agent: "readme-writer" });
+        expect(answerRpc("kanban.act", "seed", { action: "start", id: "demo-task-1", agent: "nobody" }, store).notice).toMatch(/Changes are off/);
+        const moved = answerRpc("kanban.act", "seed", { action: "move", id: "demo-task-2", agent: "web-frontend" }, store);
+        expect(moved.answer).toBe("copy");
+        const afterMove = answerRpc("kanban.list", "seed", undefined, store).data as {
+            tasks: Array<{ id: string; state: string }>;
+        };
+        expect(afterMove.tasks.find((t) => t.id === "demo-task-2")?.state).toBe("claimed");
+        const typed = answerRpc("agentinput", "seed", { blockid: "demo-agent-endpoint-tests", message: "secret typed text" }, store);
+        expect(typed.notice).toBe("This is a demo — nothing you type leaves the page.");
+        expect(JSON.stringify(store.story)).not.toContain("secret typed text");
+    });
+
+    it("gives a left-out view the plain Not in the demo card and keeps the offered views", () => {
+        const store = createStore("seed");
+        const leftOut = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "vault" } }] }, store, "seed");
+        expect(leftOut.answer).toBe("shape");
+        const oid = leftOut.body.data as string;
+        const made = store.get(`block:${oid}`);
+        expect(made?.meta).toEqual({ view: "demo-unavailable", "demo-unavailable:view": "vault" });
+        const allowed = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "swarm" } }] }, store, "seed");
+        expect((store.get(`block:${allowed.body.data as string}`)?.meta as { view?: string }).view).toBe("swarm");
+        const noView = answerService({ service: "object", method: "CreateBlock", args: [{ meta: {} }] }, store, "seed");
+        expect((store.get(`block:${noView.body.data as string}`)?.meta as { view?: string }).view).toBeUndefined();
+    });
+
+    it("applies layout intents to the in-memory layout copy so opened panes stay in the tree", () => {
+        const store = createStore("seed");
+        const inserted = answerRpc(
+            "layout.applyIntent",
+            "seed",
+            { tab_id: "demo-tab", action_id: "act-1", intent: { type: "insert", node: { id: "n-agent", data: { blockId: "demo-agent-endpoint-tests" } }, focused: true }, focused_node_id: "n-agent", magnified_node_id: "" },
+            store
+        ).data as { applied: boolean; version: number };
+        expect(inserted.applied).toBe(true);
+        const layout = store.get("layout:demo-layout") as { version: number; focusednodeid: string; rootnode: { children: Array<{ id: string }> } };
+        expect(layout.focusednodeid).toBe("n-agent");
+        expect(layout.rootnode.children.map((c) => c.id)).toContain("n-agent");
+        const deleted = answerRpc(
+            "layout.applyIntent",
+            "seed",
+            { tab_id: "demo-tab", action_id: "act-2", intent: { type: "delete", nodeId: "n-agent" }, focused_node_id: "", magnified_node_id: "" },
+            store
+        ).data as { applied: boolean; version: number };
+        expect(deleted.applied).toBe(true);
+        expect(deleted.version).toBeGreaterThan(inserted.version);
+        expect((store.get("layout:demo-layout")?.rootnode as { children: Array<{ id: string }> }).children.map((c) => c.id)).not.toContain("n-agent");
+        answerRpc(
+            "layout.applyIntent",
+            "seed",
+            { tab_id: "demo-tab", action_id: "act-3", intent: { type: "view" }, focused_node_id: "demo-welcome", magnified_node_id: "n-agent" },
+            store
+        );
+        expect(store.get("layout:demo-layout")?.magnifiednodeid).toBe("n-agent");
+        answerRpc(
+            "layout.applyIntent",
+            "seed",
+            { tab_id: "demo-tab", action_id: "act-4", intent: { type: "view" }, focused_node_id: "demo-welcome", magnified_node_id: "" },
+            store
+        );
+        expect(store.get("layout:demo-layout")?.magnifiednodeid).toBe("");
+        const edgeStore = createStore("seed");
+        answerRpc("layout.applyIntent", "seed", { tab_id: "demo-tab", action_id: "e-1", intent: { type: "insert", node: { id: "n-card", data: { blockId: "demo-welcome" } } }, focused_node_id: "n-card", magnified_node_id: "" }, edgeStore);
+        const edged = answerRpc("layout.applyIntent", "seed", { tab_id: "demo-tab", action_id: "e-2", intent: { type: "movetoedge", nodeId: "n-card", edge: "left" }, focused_node_id: "n-card", magnified_node_id: "" }, edgeStore).data as { applied: boolean };
+        expect(edged.applied).toBe(true);
+        const edgeRoot = edgeStore.get("layout:demo-layout")?.rootnode as { children: Array<{ id: string; children?: unknown[] }> };
+        expect(edgeRoot.children[0].id).toBe("n-card");
+        expect(edgeRoot.children[1].children?.length ?? 0).toBeGreaterThan(0);
+        answerRpc("layout.applyIntent", "seed", { tab_id: "demo-tab", action_id: "e-3", intent: { type: "clear" }, focused_node_id: "demo-welcome", magnified_node_id: "" }, edgeStore);
+        answerRpc("layout.applyIntent", "seed", { tab_id: "demo-tab", action_id: "e-4", intent: { type: "insert", node: { id: "n-first", data: { blockId: "demo-welcome" } } }, focused_node_id: "n-first", magnified_node_id: "" }, edgeStore);
+        answerRpc("layout.applyIntent", "seed", { tab_id: "demo-tab", action_id: "e-5", intent: { type: "insert", node: { id: "n-second", data: { blockId: "demo-welcome" } } }, focused_node_id: "n-second", magnified_node_id: "" }, edgeStore);
+        const grown = edgeStore.get("layout:demo-layout")?.rootnode as { children: Array<{ id: string }> };
+        expect(grown.children.map((c) => c.id)).toEqual(["n-first", "n-second"]);
+    });
+
+    it("shows the pending question only in the endpoint-tests transcript", () => {
+        const store = createStore("seed");
+        const other = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-web-frontend", offset: 0, limit: 50 }, store).data as { lines: string[] };
+        expect(other.lines.join("\n")).not.toMatch(/AskUserQuestion/);
+        const tests = answerRpc("blockfile:read_range", "seed", { block_id: "demo-agent-endpoint-tests", offset: 0, limit: 50 }, store).data as { lines: string[] };
+        expect(tests.lines.join("\n")).toMatch(/AskUserQuestion/);
+    });
+
+    it("does not pick a payment provider from unmatched Kanban answer text", () => {
+        const store = createStore("seed");
+        const bad = answerRpc("kanban.act", "seed", { action: "answer", id: "demo-task-5", text: "something else" }, store);
+        expect(bad.data).toMatchObject({ ok: false });
+        expect(bad.notice).toBe("Changes are off in the demo.");
+        expect(store.story.paymentProvider).toBeNull();
+    });
+
     it("answers the operator challenge and the two widgets the tour clicks", () => {
         expect(answerRpc("operator.challenge", "empty")).toEqual({ data: { nonce: "demo-nonce" }, answer: "shape" });
         const config = answerRpc("getfullconfig", "seed");
         expect(config.answer).toBe("shape");
-        expect(Object.keys((config.data as { widgets: object }).widgets).sort()).toEqual(["defwidget@editor", "defwidget@memory"]);
+        const widgets = (config.data as { widgets: Record<string, { blockdef: { meta: { view: string } } }> }).widgets;
+        // A widget for every view the demo offers, so the bar and the "+" menu list them all.
+        expect(Object.values(widgets).map((w) => w.blockdef.meta.view).sort()).toEqual([...DEMO_ALLOWED_VIEWS].sort());
+        // The question waits for the visitor, and no first-run card covers the board.
+        expect((config.data as { settings: Record<string, unknown> }).settings).toMatchObject({ "factory:offer": "chosen", "agent:askquestiontimeoutms": 2_000_000_000 });
         expect(answerRpc("getfullconfig", "empty").data).toBeNull();
     });
 
@@ -116,9 +251,10 @@ describe("the seeded answers", () => {
 
         const store = createStore("seed");
         const made = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "agent" } }] }, store, "seed");
+        // Every agent already has a pane tab, so a new agent pane is a second view of a teammate, never an empty picker.
         expect(made.answer).toBe("seed");
-        expect((made.body.updates?.[0] as { obj: { meta: { agentName: string } } }).obj.meta.agentName).toBe("web-frontend");
-        const seededBlock = answerService({ service: "object", method: "GetObject", args: ["block:demo-agent-web-frontend"] }, store, "seed");
+        expect((made.body.updates?.[0] as { obj: { oid: string; meta: { agentName: string } } }).obj).toMatchObject({ oid: "block-made-1", meta: { agentName: "web-frontend" } });
+        const seededBlock = answerService({ service: "object", method: "GetObject", args: ["block:demo-agent-endpoint-tests"] }, store, "seed");
         expect(seededBlock.answer).toBe("seed");
 
         const count = answerRpc("blockfile:line_count", "seed", { block_id: "b", filename: "output" });
@@ -129,13 +265,13 @@ describe("the seeded answers", () => {
 
         const probe = answerRpc("fileprobe", "seed", { path: "/acme-web/src/components/Header.tsx" });
         expect(probe.answer).toBe("seed");
-        expect((probe.data as { read_only: boolean; kind: string }).read_only).toBe(true);
+        expect((probe.data as { read_only: boolean; kind: string }).read_only).toBe(false);
         expect((probe.data as { kind: string }).kind).toBe("text");
         const file = answerRpc("readeditorfile", "seed", { path: "/acme-web/src/components/Header.tsx" });
         expect(file.answer).toBe("seed");
-        expect((file.data as { read_only: boolean }).read_only).toBe(true);
+        expect((file.data as { read_only: boolean }).read_only).toBe(false);
 
-        const status = answerService({ service: "block", method: "GetControllerStatus", args: ["demo-agent-web-frontend"] }, store, "seed");
+        const status = answerService({ service: "block", method: "GetControllerStatus", args: ["demo-agent-endpoint-tests"] }, store, "seed");
         expect(status.answer).toBe("seed");
         expect((status.body.data as { turn_active: boolean }).turn_active).toBe(true);
     });
@@ -166,8 +302,9 @@ describe("the fake transport", () => {
         expect(report.commands.some((row) => row.kind === "rpc" && row.name.startsWith("http"))).toBe(false);
         expect(report.commands.find((row) => row.name === "operator.challenge")?.kind).toBe("rpc");
         expect(report.commands.find((row) => row.name === "blockinput")?.kind).toBe("ws");
-        expect(messages[0]?.data?.resid).toBe("r1");
-        expect(messages[0]?.data?.data?.nonce).toBe("demo-nonce");
+        const reply = messages.find((m) => m.data?.resid === "r1");
+        expect(reply).toBeDefined();
+        expect(reply?.data?.data?.nonce).toBe("demo-nonce");
         expect(report.distinct).toBe(3);
         expect(report.http).toBe(1);
     });
@@ -178,5 +315,271 @@ describe("the fake transport", () => {
         console.error("call client.GetClientData error: boom");
         expect(log.calls.at(-1)?.broke).toBe(true);
         expect(log.report().commands[0]?.broke).toBe(true);
+    });
+});
+
+describe("what the open panes are told", () => {
+    const tests = "demo-agent-endpoint-tests";
+    const answer = (store: ReturnType<typeof createStore>, provider: string) =>
+        answerRpc("agentanswer", "seed", { blockid: tests, tool_use_id: "demo-tool-ask", answers: { q: provider } }, store);
+    const read = (store: ReturnType<typeof createStore>) =>
+        (answerRpc("blockfile:read_range", "seed", { block_id: tests, offset: 0, limit: 50 }, store).data as { lines: string[] }).lines;
+
+    it("appends the agent's reply to the live transcript, once", () => {
+        const store = createStore("seed");
+        const before = read(store).length;
+        const [event] = answer(store, "PayPal").events as Array<{ event: string; scopes: string[]; data: TranscriptFileEvent }>;
+        expect(event.event).toBe("blockfile");
+        expect(event.scopes).toEqual([`block:${tests}`]);
+
+        const delivered: string[] = [];
+        const cursor = new TranscriptCursor({
+            deliver: (text) => delivered.push(text),
+            echo: () => {},
+            isOwnEcho: () => false,
+            reset: () => {},
+            readRange: () => Promise.reject(new Error("no gap expected")),
+            log: () => {},
+        });
+        cursor.settle({ stream: `b:${tests}`, gen: "demo-gen-1", next: before });
+        cursor.push(event.data);
+        expect(delivered.join("")).toContain("Using PayPal as the test stub");
+        expect(delivered.join("").trim().split("\n")).toHaveLength(read(store).length - before);
+        expect(answer(store, "Stripe").events).toBeUndefined();
+    });
+
+    it("carries on after the answer until the card is in review, with its history", () => {
+        const store = createStore("seed");
+        const before = read(store).length;
+        const { later } = answer(store, "Stripe");
+        const events = later!.flatMap((step) => step.make()) as Array<{ event: string; data: { data64?: string } }>;
+        const said = events.filter((e) => e.event === "blockfile").map((e) => atob(e.data.data64!)).join("");
+        expect(said).toContain("npm test -- cart");
+        expect(said).toContain("Pull request #143");
+        expect(JSON.parse(said.trim().split("\n").at(-1)!)).toMatchObject({ type: "result" });
+        expect(read(store).length).toBeGreaterThan(before + 6);
+        expect(events.map((e) => e.event)).toContain("workqueue:changed");
+        const card = (answerRpc("kanban.list", "seed", undefined, store).data as { tasks: Array<{ id: string; card: { pr_url: string } }> }).tasks.find((t) => t.id === "demo-task-5")!;
+        expect(card.card.pr_url).toBe("https://demo.example/acme-web/pull/143");
+        const detail = answerRpc("kanban.task", "seed", { id: "demo-task-5" }, store).data as { events: Array<{ kind: string }> };
+        expect(detail.events.map((e) => e.kind)).toEqual(["created", "claimed", "asked", "answered", "submitted"]);
+    });
+    it("lists every agent as running, the tests agent waiting until it is answered", () => {
+        const store = createStore("seed");
+        const rows = () => answerRpc("agentruntime.list", "seed", {}, store).data as Array<{ name: string; state: string; block_id: string }>;
+        expect(rows()).toHaveLength(5);
+        expect(rows().find((r) => r.name === "endpoint-tests")?.state).toBe("waiting_on_user");
+        answer(store, "Stripe").later!.forEach((step) => step.make());
+        expect(rows().find((r) => r.name === "endpoint-tests")?.state).toBe("idle");
+    });
+    it("counts the seeded tasks under each stage", () => {
+        const store = createStore("seed");
+        const counts = answerRpc("kanban.stage-counts", "seed", undefined, store).data as { stages: Array<{ stage: string; count: number }> };
+        expect(counts.stages.map((s) => s.stage)).toEqual(["backlog", "research", "specd", "progress", "needs", "review", "merged", "released"]);
+        expect(counts.stages.find((s) => s.stage === "needs")?.count).toBe(1);
+    });
+
+    it("splits beside the target when its parent already runs that way", () => {
+        const store = createStore("seed");
+        const intent = (actionId: string, body: Record<string, unknown>) =>
+            answerRpc("layout.applyIntent", "seed", { tab_id: "demo-tab", action_id: actionId, intent: body }, store);
+        const leaf = (id: string) => ({ id, flexDirection: "column", size: 1, data: { blockId: "demo-welcome" } });
+        intent("s-0", { type: "clear" });
+        intent("s-1", { type: "insert", node: leaf("n-a") });
+        intent("s-2", { type: "insert", node: leaf("n-b") });
+        intent("s-3", { type: "splithorizontal", targetNodeId: "n-a", newNode: leaf("n-c"), position: "after" });
+        intent("s-4", { type: "splitvertical", targetNodeId: "n-b", newNode: leaf("n-d"), position: "before" });
+        const root = store.get("layout:demo-layout")?.rootnode as { flexDirection: string; children: Array<{ id: string; flexDirection: string; children?: Array<{ id: string }> }> };
+        expect(root.flexDirection).toBe("row");
+        expect(root.children.map((c) => c.id)).toEqual(["n-a", "n-c", "demo-branch-s-4"]);
+        expect(root.children[2].flexDirection).toBe("column");
+        expect(root.children[2].children?.map((c) => c.id)).toEqual(["n-d", "n-b"]);
+    });
+
+    it("says its version as soon as the socket opens, then replies after an answer", async () => {
+        vi.useFakeTimers();
+        try {
+            installDemoTransport("seed");
+            const socket = new WebSocket("ws://demo.example/ws");
+            const frames: Array<{ data: { command?: string; resid?: string; data?: { event?: string } } }> = [];
+            socket.onmessage = (event) => frames.push(JSON.parse(String(event.data)));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(frames[0].data.data?.event).toBe("srvinfo");
+            socket.send(JSON.stringify({ wscommand: "rpc", message: { command: "agentanswer", reqid: "r1", data: { answers: { q: "Stripe" } } } }));
+            await vi.advanceTimersByTimeAsync(1000);
+            expect(frames.map((f) => f.data.resid ?? f.data.data?.event)).toEqual(["srvinfo", "r1", "blockfile", "workqueue:changed", "agentruntime:changed:demo-uid-endpoint-tests"]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
+describe("window tabs", () => {
+    const call = (store: ReturnType<typeof createStore>, service: string, method: string, ...args: unknown[]) =>
+        answerService({ service, method, args }, store, "seed").body;
+    const workspace = (store: ReturnType<typeof createStore>) => store.get("workspace:demo-ws") as Record<string, any>;
+
+    it("makes a tab with its own layout, switches to it and closes it again", () => {
+        const store = createStore("seed");
+        const first = workspace(store).activetabid as string;
+        const made = call(store, "workspace", "CreateTab", "demo-ws", "", false, false);
+        const id = made.data as string;
+        expect(workspace(store).tabids).toEqual([first, id]);
+        expect(workspace(store).activetabid).toBe(first);
+        const tab = store.get(`tab:${id}`) as Record<string, any>;
+        expect(tab.name).toBe("Tab 2");
+        expect(store.get(`layout:${tab.layoutstate}`)).toBeDefined();
+        expect((made.updates as { otype: string }[]).map((u) => u.otype)).toEqual(["layout", "tab", "workspace"]);
+
+        call(store, "workspace", "SetActiveTab", "demo-ws", id);
+        expect(workspace(store).activetabid).toBe(id);
+        const pane = call(store, "object", "CreateBlock", { meta: { view: "term" } }, {}, id);
+        expect((store.get(`tab:${id}`) as Record<string, any>).blockids).toEqual([pane.data]);
+        call(store, "object", "DeleteBlock", pane.data);
+        expect((store.get(`tab:${id}`) as Record<string, any>).blockids).toEqual([]);
+
+        expect(call(store, "workspace", "CloseTab", "demo-ws", id).data).toEqual({ newactivetabid: first });
+        expect(workspace(store).tabids).toEqual([first]);
+    });
+
+    it("keeps the only tab, and reorders and renames tabs", () => {
+        const store = createStore("seed");
+        const first = workspace(store).activetabid as string;
+        expect(call(store, "workspace", "CloseTab", "demo-ws", first).error).toBeTruthy();
+        const id = call(store, "workspace", "CreateTab", "demo-ws", "", true, false).data as string;
+        call(store, "workspace", "ReorderTab", "demo-ws", id, 0);
+        expect(workspace(store).tabids).toEqual([id, first]);
+        const before = (store.get(`tab:${id}`) as Record<string, any>).version;
+        call(store, "object", "UpdateTabName", id, "Notes");
+        expect(store.get(`tab:${id}`)).toMatchObject({ name: "Notes", version: before + 1 });
+    });
+});
+
+it("runs the same pretend shell in a block inside an agent pane", () => {
+    const store = createStore("seed");
+    const made = answerRpc("createsubblock", "seed", { parentblockid: "p", blockdef: { meta: { view: "term", controller: "shell" } } }, store);
+    const blockid = String(made.data).replace(/^block:/, "");
+    expect(store.get(`block:${blockid}`)?.parentoref).toBe("block:p");
+    expect(answerRpc("controllerresync", "seed", { blockid }, store).events).toHaveLength(1);
+    expect(answerTerminalInput(store, blockid, btoa("pwd\r"))).toHaveLength(1);
+    answerRpc("deletesubblock", "seed", { blockid }, store);
+    expect(answerTerminalInput(store, blockid, btoa("pwd\r"))).toHaveLength(0);
+});
+
+it("tells the app about a pane setting it saved, with a higher version", () => {
+    const store = createStore("seed");
+    const before = Number(store.get("block:block-kanban")?.version);
+    const reply = answerRpc("setmeta", "seed", { oref: "block:block-kanban", meta: { "demo:pick": "x" } }, store);
+    expect(reply.events).toMatchObject([{ event: "waveobj:update", data: { oid: "block-kanban", obj: { version: before + 1 } } }]);
+});
+
+it("gives the Memory pages the empty lists they read", () => {
+    const store = createStore("seed");
+    const read = (command: string) => answerRpc(command, "seed", {}, store).data;
+    expect(read("globalmemory:import_sources")).toMatchObject({ sources: [] });
+    expect(read("agent:memory:dreams_list")).toMatchObject({ dreams: [] });
+    expect(read("agent:memory:pollination")).toEqual({ answer: {} });
+});
+
+describe("pane tabs", () => {
+    type Node = { data?: { blockId?: string; blockStack?: string[] }; children?: Node[] };
+    const leaves = (node: Node): Node["data"][] => (node.children ? node.children.flatMap(leaves) : [node.data]);
+    const panes = (store: ReturnType<typeof createStore>, layout = "demo-layout") =>
+        leaves(store.get(`layout:${layout}`)!.rootnode as Node);
+    const open = (store: ReturnType<typeof createStore>, anchor: string, view: string) =>
+        (answerRpc("pane.open", "seed", { view, meta: { view }, stack_onto_block_id: anchor }, store).data as { block_id: string }).block_id;
+
+    it("adds the + tab to its pane, then switches and closes it", () => {
+        const store = createStore("seed");
+        const anchor = panes(store)[1]!.blockId!;
+        const added = open(store, anchor, "term");
+        expect(store.get(`block:${added}`)?.meta).toEqual({ view: "term" });
+        expect(panes(store)[1]).toEqual({ blockId: added, blockStack: [anchor, added], activeBlockId: added });
+        answerRpc("pane.activateTab", "seed", { block_id: anchor }, store);
+        expect(panes(store)[1]?.blockId).toBe(anchor);
+        answerRpc("pane.removeTab", "seed", { block_id: added }, store);
+        expect(panes(store)[1]).toEqual({ blockId: anchor, blockStack: [anchor], activeBlockId: anchor });
+    });
+
+    it("moves a dragged tab to another pane", () => {
+        const store = createStore("seed");
+        const [left, right] = panes(store).map((pane) => pane!.blockId!);
+        const team = panes(store)[0]!.blockStack!;
+        const added = open(store, right, "help");
+        answerRpc("pane.moveTab", "seed", { block_id: added, target_block_id: left, position: "before", activate: true }, store);
+        expect(panes(store).map((pane) => pane?.blockStack)).toEqual([[added, ...team], [right]]);
+        answerRpc("pane.moveTabs", "seed", { block_ids: [right], target_block_id: left }, store);
+        expect(panes(store).map((pane) => pane?.blockStack)).toEqual([[added, ...team, right]]);
+    });
+
+    it("keeps a new window tab's panes out of the first tab's layout", () => {
+        const store = createStore("seed");
+        const before = JSON.stringify(panes(store));
+        const id = answerService({ service: "workspace", method: "CreateTab", args: ["demo-ws", "", true, false] }, store, "seed").body.data as string;
+        const node = { id: "n-new", data: { blockId: "new-block" } };
+        answerRpc("layout.applyIntent", "seed", { tab_id: id, action_id: "t-1", intent: { type: "insert", node } }, store);
+        const layout = store.get(`tab:${id}`)!.layoutstate as string;
+        expect(JSON.stringify(store.get(`layout:${layout}`)!.rootnode)).toContain("new-block");
+        expect(JSON.stringify(panes(store))).toBe(before);
+    });
+});
+
+describe("the pretend terminal and the editor", () => {
+    const keys = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+    const printed = (events: Record<string, unknown>[]) => events.map((e) => atob((e.data as { data64: string }).data64)).join("");
+
+    it("echoes keys, runs a command and keeps the session for a pane shown again", () => {
+        const store = createStore("seed");
+        store.put({ otype: "block", oid: "t", version: 1, meta: { view: "term" } });
+        expect(answerTerminalInput(store, "t", keys("x"))).toEqual([]);
+        expect(printed(answerRpc("controllerresync", "seed", { blockid: "t" }, store).events ?? [])).toContain("Demo shell");
+        const out = printed(answerTerminalInput(store, "t", keys("pwx\x7fd\r")));
+        expect(out).toContain("pwx\b \bd\r\n/acme-web\r\n");
+        expect(printed(answerTerminalInput(store, "t", keys("\x1b[A")))).toBe("pwd");
+        expect(printed(answerRpc("controllerresync", "seed", { blockid: "t" }, store).events ?? [])).toContain("/acme-web");
+    });
+
+    it("keeps a saved file, and the terminal shows it", () => {
+        const store = createStore("seed");
+        const path = "/acme-web/src/components/Header.tsx";
+        answerRpc("writeeditorfile", "seed", { path, content: "// changed\n" }, store);
+        expect((answerRpc("readeditorfile", "seed", { path }, store).data as { content: string }).content).toBe("// changed\n");
+        expect(runCommand("cat src/components/Header.tsx", store.saved)).toBe("// changed\n");
+        expect(runCommand("rm -rf /")).toContain("not part of this demo");
+    });
+});
+it("answers a stored-output read with no file, so a terminal pane goes on to start its shell", async () => {
+    installDemoTransport("seed");
+    const resp = await fetch("http://demo.local/agentmux/file?zoneid=t&name=term");
+    expect(resp.status).toBe(204);
+});
+
+it("keeps a changed widget setting and tells the app", () => {
+    const store = createStore("seed");
+    const set = answerRpc("setconfig", "seed", { "widget:pinned": ["agent"] }, store);
+    const sent = set.events?.[0] as { event: string; data: { fullconfig: { settings: Record<string, unknown> } } };
+    expect(sent.event).toBe("config");
+    expect(sent.data.fullconfig.settings["widget:pinned"]).toEqual(["agent"]);
+    answerRpc("setconfig", "seed", { "widget:pinned": null }, store);
+    const full = answerRpc("getfullconfig", "seed", undefined, store).data as { settings: Record<string, unknown> };
+    expect(full.settings).not.toHaveProperty("widget:pinned");
+    expect(full.settings["editor:lsp.enabled"]).toBe(false);
+});
+
+describe("the demo's pushes", () => {
+    it("reach the app at once, except the agent's reply", () => {
+        const store = createStore("seed");
+        expect(answerRpc("setconfig", "seed", { "widget:pinned": ["agent"] }, store).delay).toBeUndefined();
+        const answered = answerRpc("agentanswer", "seed", { answers: { q: "Stripe" } }, store);
+        expect(answered.delay).toBe(REPLY_DELAY_MS);
+    });
+});
+
+describe("splitting a pane", () => {
+    it("opens the Shortcuts pane, not the left-out card", () => {
+        const store = createStore("seed");
+        const made = answerService({ service: "object", method: "CreateBlock", args: [{ meta: { view: "shortcuts" } }] }, store, "seed");
+        const id = (made.body as { data: string }).data;
+        expect((store.get(`block:${id}`)?.meta as { view: string }).view).toBe("shortcuts");
     });
 });

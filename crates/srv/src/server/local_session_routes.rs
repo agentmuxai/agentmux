@@ -325,8 +325,8 @@ async fn handle_pending(headers: HeaderMap, body: Bytes) -> Response {
 }
 
 /// `POST /auth/confirm {code, accept}`: the person's answer for the session that code made. An accept is taken only from a
-/// process found outside every agent's process tree; one from an agent's tree, from a process that cannot be found, or through
-/// a proxy is not taken (the answer says what works). Every accept, taken or not, is recorded with how it arrived
+/// process shown to be the person's; one from an agent, from a process that cannot be found or placed, or through a proxy is not
+/// taken (the answer says what works). Every accept, taken or not, is recorded with how it arrived
 /// ([`super::confirm_peer`]).
 async fn handle_confirm(
     State(state): State<AppState>,
