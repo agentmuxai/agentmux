@@ -14,7 +14,7 @@
  * hands the page when it loads. No dependencies.
  */
 
-export const SDK_VERSION = "1.2.0";
+export const SDK_VERSION = "1.3.1";
 export const PROTOCOL = 1;
 
 // After `dispose`, calls still go through for this long (AgentMux keeps the port open as long).
