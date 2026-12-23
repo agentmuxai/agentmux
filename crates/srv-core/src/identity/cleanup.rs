@@ -22,7 +22,9 @@
 //!   when it resolves INSIDE the agentmux identities root
 //!   (`~/.agentmux/shared/identities/`). The legacy `~/.claude`
 //!   migration case (and any other ambient/global CLI dir) is the
-//!   user's own login — log and skip, never delete.
+//!   user's own login — log and skip, never delete. On macOS Claude Code
+//!   keeps the login in the Keychain instead, under a name made from the
+//!   dir: that one entry is deleted too.
 //!
 //! Other variants (`Env`, `SecretsManager`, `PlaintextDev`) hold no
 //! agentmux-owned on-host state → no-op.
@@ -107,6 +109,16 @@ pub fn cleanup_account_secrets(
     acct: &IdentityAccount,
     identities_root: Option<&Path>,
 ) -> SecretCleanup {
+    cleanup_account_secrets_with(acct, identities_root, &crate::backend::container::keychain_credentials::remove::forget_login)
+}
+
+/// [`cleanup_account_secrets`] with `forget_login`, which deletes the login Claude Code keeps in the macOS Keychain
+/// for a config dir (a test hands in its own).
+fn cleanup_account_secrets_with(
+    acct: &IdentityAccount,
+    identities_root: Option<&Path>,
+    forget_login: &dyn Fn(&str) -> Result<(), String>,
+) -> SecretCleanup {
     match &acct.secret_ref {
         SecretRef::Keychain { .. } => match crate::identity::secret_store::delete(&acct.id) {
             Ok(()) => {
@@ -129,11 +141,47 @@ pub fn cleanup_account_secrets(
                 SecretCleanup::KeychainFailed(e)
             }
         },
-        SecretRef::OAuthConfigDir { dir } => cleanup_oauth_dir(acct, Path::new(dir), identities_root),
+        SecretRef::OAuthConfigDir { dir } => {
+            let files = cleanup_oauth_dir(acct, Path::new(dir), identities_root);
+            forget_keychain_login(acct, dir, identities_root, files, forget_login)
+        }
         // The Vault entry is deleted by the caller, which holds the store (`identity_delete`).
         SecretRef::Env { .. } | SecretRef::SecretsManager { .. } | SecretRef::PlaintextDev { .. } | SecretRef::Vault { .. } => {
             SecretCleanup::NoOp
         }
+    }
+}
+
+/// After the files of `dir` (`files` says how that went): the login Claude Code keeps for it in the macOS Keychain, which
+/// is not in the folder. Only for a Claude account whose folder is AgentMux's own; a skipped folder is the person's login.
+fn forget_keychain_login(
+    acct: &IdentityAccount,
+    dir: &str,
+    identities_root: Option<&Path>,
+    files: SecretCleanup,
+    forget_login: &dyn Fn(&str) -> Result<(), String>,
+) -> SecretCleanup {
+    let path = Path::new(dir);
+    let ours = match &files {
+        // Shown to be inside the root before anything was removed.
+        SecretCleanup::OAuthDirRemoved(_) | SecretCleanup::OAuthDirHistoryKept { .. } | SecretCleanup::OAuthDirFailed { .. } => true,
+        // Gone already, so there is nothing to resolve: by its text.
+        SecretCleanup::OAuthDirAbsent(_) => {
+            identities_root.is_some_and(|root| path.starts_with(root)) && !path.components().any(|c| c == std::path::Component::ParentDir)
+        }
+        _ => false,
+    };
+    let claude = get_provider("claude").is_some_and(|p| acct.provider == p.id || path.file_name().is_some_and(|n| n == p.auth_dir_name));
+    if !ours || !claude {
+        return files;
+    }
+    let Err(e) = forget_login(dir) else { return files };
+    let service = crate::backend::container::keychain_credentials::service_name(dir);
+    tracing::warn!(account_id = %acct.id, provider = %acct.provider, service = %service, error = %e, "identity.delete: Claude Code's Keychain login could not be deleted");
+    let left = format!("the Keychain entry {service} could not be deleted: {e}");
+    match files {
+        SecretCleanup::OAuthDirFailed { dir, error } => SecretCleanup::OAuthDirFailed { dir, error: format!("{error}; {left}") },
+        _ => SecretCleanup::KeychainFailed(left),
     }
 }
 
@@ -877,5 +925,92 @@ mod tests {
         let again = sweep_orphaned_account_dirs(&store, &root, 0);
         assert!(again.is_empty(), "history-only dir must not be reported again: {again:?}");
         assert!(dir.join("projects").join("C--work").join("t.jsonl").exists());
+    }
+
+    /// A Keychain of the test's own: the entries by name, and whether it refuses to delete.
+    struct FakeKeychain {
+        entries: std::cell::RefCell<std::collections::BTreeSet<String>>,
+        refuses: bool,
+    }
+
+    impl FakeKeychain {
+        fn holding(dirs: &[&Path]) -> Self {
+            let entries = dirs.iter().map(|d| service_name(d.to_str().unwrap())).collect();
+            Self { entries: std::cell::RefCell::new(entries), refuses: false }
+        }
+        fn has(&self, dir: &Path) -> bool {
+            self.entries.borrow().contains(&service_name(dir.to_str().unwrap()))
+        }
+        fn clean(&self, provider: &str, dir: &Path, root: Option<&Path>) -> SecretCleanup {
+            let mut acct = acct_with(SecretRef::OAuthConfigDir { dir: dir.to_string_lossy().to_string() });
+            acct.provider = provider.to_string();
+            cleanup_account_secrets_with(&acct, root, &|config_dir| {
+                if self.refuses {
+                    return Err("security exited with 36".to_string());
+                }
+                self.entries.borrow_mut().remove(&service_name(config_dir));
+                Ok(())
+            })
+        }
+    }
+
+    use crate::backend::container::keychain_credentials::service_name;
+
+    /// On a Mac Claude Code keeps the login in the Keychain, not in the folder: deleting the account removed the folder,
+    /// said the login was gone, and left it there for good.
+    #[test]
+    fn deleting_a_claude_account_removes_its_own_keychain_login_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("identities");
+        let (gone, other) = (claude_dir_with_history(&root, "acct-a"), claude_dir_with_history(&root, "acct-b"));
+        let keychain = FakeKeychain::holding(&[&gone, &other]);
+
+        let out = keychain.clean("claude", &gone, Some(&root));
+
+        assert!(matches!(out, SecretCleanup::OAuthDirHistoryKept { .. }), "got {out:?}");
+        assert!(!keychain.has(&gone), "the deleted account's login is still in the Keychain");
+        assert!(keychain.has(&other), "another account's login must stay");
+        // The folder may be gone already (a delete tried again): the login still goes.
+        std::fs::remove_dir_all(&other).unwrap();
+        assert!(matches!(keychain.clean("claude", &other, Some(&root)), SecretCleanup::OAuthDirAbsent(_)));
+        assert!(!keychain.has(&other));
+    }
+
+    /// A Keychain that refuses is said, with the entry's name and no folder to remove: the login is still there.
+    #[test]
+    fn a_keychain_login_that_could_not_be_deleted_is_reported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("identities");
+        let dir = claude_dir_with_history(&root, "acct-a");
+        let keychain = FakeKeychain { refuses: true, ..FakeKeychain::holding(&[&dir]) };
+
+        let report = keychain.clean("claude", &dir, Some(&root)).report();
+
+        assert_eq!(report["outcome"], "failed", "{report}");
+        let detail = report["detail"].as_str().unwrap();
+        assert!(detail.contains(&service_name(dir.to_str().unwrap())) && detail.contains("36"), "{detail}");
+        assert!(report.get("path").is_none(), "the folder is gone, there is nothing to remove there: {report}");
+        assert!(!dir.join(".credentials.json").exists());
+    }
+
+    /// The person's own login (`~/.claude`, outside AgentMux's folder) and other providers' accounts are not touched.
+    #[test]
+    fn a_login_that_is_not_the_accounts_own_stays_in_the_keychain() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("identities");
+        std::fs::create_dir_all(&root).unwrap();
+        let personal = tmp.path().join("home").join(".claude");
+        std::fs::create_dir_all(&personal).unwrap();
+        let absent = root.join("..").join("elsewhere").join("claude");
+        let codex = root.join("acct-c").join("codex");
+        std::fs::create_dir_all(&codex).unwrap();
+        let keychain = FakeKeychain::holding(&[&personal, &absent, &codex]);
+
+        for (provider, dir) in [("claude", &personal), ("claude", &absent), ("codex", &codex)] {
+            keychain.clean(provider, dir, Some(&root));
+            assert!(keychain.has(dir), "{} was deleted", dir.display());
+        }
+        keychain.clean("claude", &personal, None);
+        assert!(keychain.has(&personal));
     }
 }
