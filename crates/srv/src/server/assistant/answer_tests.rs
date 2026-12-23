@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 use super::entry::{parse_list, Entry};
 use super::gate::{ensure_board, find, run};
+use super::write::answered;
 use crate::server::tests::test_state;
 use crate::server::work_tasks::record;
 use crate::server::AppState;
@@ -15,6 +16,13 @@ use crate::server::AppState;
 fn entry() -> Entry {
     let body = r#"{"connections":[{"id":"conn_AbCdEf123456","name":"Claude","vendor":"claude","scopes":["tasks","tasks:write"],"status":"active","created_at":0,"last_used_at":null}]}"#;
     parse_list(body).pop().expect("one connection")
+}
+
+/// A connection of a vendor limited to public work, its board marked as holding only that.
+fn public_only_entry(id: &str) -> Entry {
+    let e = Entry { id: id.to_string(), vendor: "grok".to_string(), ..entry() };
+    super::public_mark::set_marked(&e.id, true).expect("marked");
+    e
 }
 
 /// A task on the connection's board: its number and its work id.
@@ -31,6 +39,10 @@ fn file_task(state: &AppState, e: &Entry) -> (String, String) {
 
 fn line(state: &AppState, work_id: &str, kind: &str, body: &str) {
     record(state, work_id, "operator", "operator", kind, "review", "claimed", body);
+}
+
+fn agents_line(state: &AppState, work_id: &str, kind: &str, body: &str) {
+    record(state, work_id, "AgentY", "agent", kind, "review", "claimed", body);
 }
 
 #[tokio::test]
@@ -72,6 +84,53 @@ async fn get_gives_the_answer_to_a_question_until_the_next_one() {
     assert!(got.text.contains("the second one"), "{}", got.text);
     line(&state, &id, "asked", "and then?");
     assert!(!run(&state, &e, "Tasks", &get).await.text.contains("the second one"));
+}
+
+#[tokio::test]
+async fn a_public_only_assistant_is_given_the_persons_words_and_no_agents() {
+    let state = test_state();
+    let e = public_only_entry("conn_PublicOnly01");
+    let (num, id) = file_task(&state, &e);
+    let get = json!({ "action": "get", "id": num });
+    let claim = json!({ "action": "claim", "id": num });
+    assert!(!run(&state, &e, "Tasks", &claim).await.is_error);
+
+    for (kind, said) in [("sent_back", "the reason isn't passed on"), ("answered", "the answer isn't passed on")] {
+        agents_line(&state, &id, kind, "the billing job is the slow one");
+        let got = run(&state, &e, "Tasks", &get).await;
+        assert!(!got.text.contains("billing") && got.text.contains(said), "{}", got.text);
+        line(&state, &id, kind, "please add the tests");
+        let got = run(&state, &e, "Tasks", &get).await;
+        assert!(got.text.contains("please add the tests"), "{}", got.text);
+    }
+
+    agents_line(&state, &id, "sent_back", "the billing job is the slow one");
+    assert!(!run(&state, &e, "Tasks", &json!({ "action": "release", "id": num, "reason": "later" })).await.is_error);
+    let claimed = run(&state, &e, "Tasks", &claim).await;
+    assert!(!claimed.is_error && !claimed.text.contains("billing"), "{}", claimed.text);
+}
+
+#[tokio::test]
+async fn an_agents_answer_to_a_public_only_assistant_is_refused_and_the_persons_goes() {
+    let state = test_state();
+    let e = public_only_entry("conn_PublicOnly02");
+    super::roster::remember_also(&e);
+    let (num, id) = file_task(&state, &e);
+    assert!(!run(&state, &e, "Tasks", &json!({ "action": "claim", "id": num })).await.is_error);
+    assert!(!run(&state, &e, "Tasks", &json!({ "action": "ask", "id": num, "question": "which one?" })).await.is_error);
+    let task = state.work_store.work_board_get(&id).expect("read").expect("there");
+    let now = agentmux_common::time::now_ms();
+    let refused = answered(&state, &task, "the second one", false, now).expect_err("an agent's");
+    assert!(refused.contains("public work only"), "{refused}");
+    answered(&state, &task, "the second one", true, now).expect("the person's");
+}
+
+#[test]
+fn an_agents_words_wait_until_the_connection_is_known_and_go_to_a_vendor_that_may_see_more() {
+    use super::write::agent_words_may_go;
+    assert!(agent_words_may_go(None).is_err());
+    assert!(agent_words_may_go(Some(&entry())).is_ok());
+    assert!(agent_words_may_go(Some(&Entry { vendor: "muse".to_string(), ..entry() })).is_err());
 }
 
 #[tokio::test]

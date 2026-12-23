@@ -253,7 +253,7 @@ impl Act<'_> {
         }
         // A connected assistant can't be told anything: it reads the answer when it next gets the task.
         if crate::server::assistant::holds_task(state, &t) {
-            crate::server::assistant::answered(state, &t.item.id, text, now)?;
+            crate::server::assistant::answered(state, &t, text, actor.is_operator, now)?;
         } else {
             let reg = holder_of(regs, &t.item).cloned().filter(alive).ok_or("its agent isn't running")?;
             let msg = format!(

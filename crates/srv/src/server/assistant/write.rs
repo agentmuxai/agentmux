@@ -100,11 +100,27 @@ pub(crate) fn holds_task(state: &AppState, task: &BoardTask) -> bool {
         && state.work_store.work_board_resolve(Some(holder), agentmux_common::time::now_ms()).is_ok_and(|b| b.id == task.card.board_id)
 }
 
+/// Whether an agent's words may be given to the connection holding a task. `mail.rs` sends a public-only vendor no free text
+/// from an agent, and this is the same rule; a connection not listed yet could be one.
+pub(super) fn agent_words_may_go(holding: Option<&Entry>) -> Result<(), String> {
+    match holding {
+        Some(e) if !e.public_only() => Ok(()),
+        Some(e) => Err(format!(
+            "{} may see public work only, and a scan cannot tell private text from public, so an agent's answer is not sent to it: put what it needs in the task's own text, and leave the question to the person",
+            e.label()
+        )),
+        None => Err("that assistant's connection has not been read yet, so an agent's answer cannot be sent: try again in a minute".to_string()),
+    }
+}
+
 /// The assistant's question was answered: the task is its again, for its own lease. `get` reads the answer from the history,
 /// so it is checked here, where whoever wrote it can still say it another way.
-pub(crate) fn answered(state: &AppState, work_id: &str, answer: &str, now: i64) -> Result<(), String> {
+pub(crate) fn answered(state: &AppState, task: &BoardTask, answer: &str, by_person: bool, now: i64) -> Result<(), String> {
+    if !by_person {
+        agent_words_may_go(super::roster::holding(&task.item.claimed_by).as_ref())?;
+    }
     super::outbound_scan::screen(answer, &state.hostname)?;
-    state.work_store.work_answered(work_id, now, LEASE_MS).map(|_| ()).map_err(|e| e.to_string())
+    state.work_store.work_answered(&task.item.id, now, LEASE_MS).map(|_| ()).map_err(|e| e.to_string())
 }
 
 pub(super) fn claim(state: &AppState, entry: &Entry, id: &str) -> Answer {
@@ -123,7 +139,7 @@ pub(super) fn claim(state: &AppState, entry: &Entry, id: &str) -> Answer {
             record(state, &work_id, &entry.actor(), "agent", "claimed", &before, work_state::CLAIMED, "");
             changed(state);
             let mut out = json!({ "state": item.state, "title": item.title, "payload": item.payload, "lease": "2 hours, renewed by update" });
-            if let Some(reason) = sent_back_reason(state, &work_id) {
+            if let Some(reason) = sent_back_reason(state, entry, &work_id) {
                 out["sent_back"] = reason.into();
             }
             Answer::ok(format!("{UNTRUSTED_NOTE}\n{out}"))

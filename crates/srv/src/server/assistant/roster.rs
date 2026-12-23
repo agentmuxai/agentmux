@@ -63,6 +63,19 @@ pub(crate) fn known(id: &str) -> Option<Entry> {
     KNOWN.lock().ok().and_then(|k| k.iter().find(|e| e.id == id).cloned())
 }
 
+/// The connection of the last list that holds tasks under `holder`, its board's slug.
+pub(super) fn holding(holder: &str) -> Option<Entry> {
+    KNOWN.lock().ok().and_then(|k| k.iter().find(|e| e.holder() == holder).cloned())
+}
+
+/// A test's connection, beside what other tests listed.
+#[cfg(test)]
+pub(super) fn remember_also(entry: &Entry) {
+    if let Ok(mut known) = KNOWN.lock() {
+        known.push(entry.clone());
+    }
+}
+
 /// Remembers the connections the loop has just listed.
 pub(super) fn remember(entries: &[Entry]) {
     if let Ok(mut known) = KNOWN.lock() {

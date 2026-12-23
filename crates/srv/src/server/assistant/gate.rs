@@ -232,18 +232,21 @@ pub(super) fn find(state: &AppState, entry: &Entry, id: &str) -> Result<Option<V
 }
 
 /// Why the task was last sent back, until it is handed in again.
-pub(super) fn sent_back_reason(state: &AppState, work_id: &str) -> Option<String> {
-    last_word(state, work_id, "sent_back", &["submitted", "completed"])
+pub(super) fn sent_back_reason(state: &AppState, entry: &Entry, work_id: &str) -> Option<String> {
+    let withheld = "it was sent back; the reason isn't passed on, read the task";
+    last_word(state, entry, work_id, "sent_back", &["submitted", "completed"], withheld)
 }
 
 /// What was answered to the assistant's last question, until it asks another or hands the task in.
-pub(super) fn answer_given(state: &AppState, work_id: &str) -> Option<String> {
-    last_word(state, work_id, "answered", &["asked", "submitted", "completed"])
+pub(super) fn answer_given(state: &AppState, entry: &Entry, work_id: &str) -> Option<String> {
+    let withheld = "it was answered; the answer isn't passed on, read the task";
+    last_word(state, entry, work_id, "answered", &["asked", "submitted", "completed"], withheld)
 }
 
 /// The text of the task's last `kind` line, unless one of `ended_by` came after it. It goes to the assistant's vendor, so it
-/// passes the same scan as a leader's answer.
-fn last_word(state: &AppState, work_id: &str, kind: &str, ended_by: &[&str]) -> Option<String> {
+/// passes the same scan as a leader's answer. A public-only vendor is given only the person's own words (`withheld` else):
+/// a scan can't tell an agent's private prose from public.
+fn last_word(state: &AppState, entry: &Entry, work_id: &str, kind: &str, ended_by: &[&str], withheld: &str) -> Option<String> {
     let history = state.work_store.work_events(work_id, 200).ok()?;
     let last = history.iter().rev().find(|e| e.kind == kind || ended_by.contains(&e.kind.as_str()))?;
     if last.kind != kind {
@@ -251,6 +254,9 @@ fn last_word(state: &AppState, work_id: &str, kind: &str, ended_by: &[&str]) -> 
     }
     if last.body.is_empty() {
         return Some("nothing was written".to_string());
+    }
+    if entry.public_only() && last.actor_kind != "operator" {
+        return Some(withheld.to_string());
     }
     Some(match super::outbound_scan::screen(&last.body, &state.hostname) {
         Ok(()) => last.body.clone(),
@@ -267,10 +273,10 @@ fn get(state: &AppState, entry: &Entry, id: &str) -> Answer {
         Ok(Some(task)) => {
             let mut out = shown(&task);
             let work_id = task.get("id").and_then(Value::as_str).unwrap_or("");
-            if let Some(reason) = sent_back_reason(state, work_id) {
+            if let Some(reason) = sent_back_reason(state, entry, work_id) {
                 out["sent_back"] = reason.into();
             }
-            if let Some(answer) = answer_given(state, work_id) {
+            if let Some(answer) = answer_given(state, entry, work_id) {
                 out["answer"] = answer.into();
             }
             Answer::ok(format!("{UNTRUSTED_NOTE}\n{out}"))
