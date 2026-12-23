@@ -133,14 +133,14 @@ async fn relay_copy(state: &AppState, req: &InjectionRequest, caller_uid: &str) 
 /// The hold itself, for [`hold_for_down_peer`] and [`hold_for_silent_peer`]. `down`: the peer did not answer at all, so nothing reached it;
 /// a silent peer may have taken the message, and it is not told "not sent".
 async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse, name: &str, host: String, caller_uid: &str, down: bool) -> Option<serde_json::Value> {
-    // A message in the outbox that is sent again by its schedule (Jekt 2.1, section 4): a second sender for it would deliver it twice.
-    if req.request_id.as_deref().is_some_and(|id| crate::backend::jekt_outbox::row_of(id).is_some_and(|row| row.state.max_attempts > 1)) {
-        return None;
-    }
     let mstore = state.mstore.clone();
     let target = req.target_agent.clone();
     if tokio::task::spawn_blocking(move || defined_here(&mstore, &target)).await.ok()?.is_some() {
         return None;
+    }
+    // A message in the outbox that is sent again by its schedule (Jekt 2.1, section 4): a second sender for it would deliver it twice.
+    if req.request_id.as_deref().is_some_and(|id| crate::backend::jekt_outbox::row_of(id).is_some_and(|row| row.state.max_attempts > 1)) {
+        return being_sent_again(state, req, resp, &host).await;
     }
     if relay_has_it(state, req.source_agent.as_deref(), name).await {
         return None;
@@ -192,6 +192,27 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
             relayed
         }
     }
+}
+
+/// The answer for a message the outbox is still sending, when no relay can take it: it is on its way, so "agent not found" would
+/// have its sender send the same work again. `None` when the sender is signed in to the relay, which is tried next.
+async fn being_sent_again(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse, host: &str) -> Option<serde_json::Value> {
+    let source = req.source_agent.as_deref().filter(|s| !s.is_empty());
+    if let Some(source) = source {
+        if crate::muxbus::relay::relay_token(source, &state.id_store, &state.http_client).await.is_some() {
+            return None;
+        }
+    }
+    let target = &req.target_agent;
+    Some(serde_json::json!({
+        "success": false,
+        "held": true,
+        "held_reason": HoldReason::PeerOffline.as_str(),
+        "retry_when": "peer_online",
+        "held_host": host,
+        "request_id": resp.request_id,
+        "error": format!("agent {target} is on {host}, which did not answer — it is being sent again for up to 24 h, so don't send it again"),
+    }))
 }
 
 /// What one held message came to on a replay pass.

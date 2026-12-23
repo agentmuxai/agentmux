@@ -353,3 +353,13 @@ fn a_copy_the_relay_already_holds_ends_the_row_or_sends_it_anew_and_never_waits_
     assert_eq!(after_used_key(false, Some("gave up"), None), UsedKey::Later, "the relay could not be asked this time");
     assert_eq!(after_used_key(false, None, None), UsedKey::SendAnew, "nothing is watched any more");
 }
+
+#[tokio::test]
+async fn a_message_still_being_sent_again_says_so_when_no_relay_can_take_it() {
+    let state = test_state();
+    let (req, resp) = request("Pholdresent", "req-resent-1");
+    let answer = being_sent_again(&state, &req, &resp, "otherbox").await.expect("held");
+    assert_eq!((answer["success"].as_bool(), answer["held"].as_bool(), answer["held_reason"].as_str()), (Some(false), Some(true), Some("peer_offline")));
+    assert_eq!(answer["request_id"].as_str(), Some("req-resent-1"));
+    assert!(state.mstore.jekt_held_for_target("peer:pholdresent", 10).unwrap().is_empty(), "the outbox has it: no second copy");
+}
