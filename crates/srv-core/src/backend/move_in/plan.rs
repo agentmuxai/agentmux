@@ -515,6 +515,7 @@ mod tests {
             created_ms,
             undone_ms,
             agents,
+            removed: Vec::new(),
         };
         for state in [
             ready("old", 1, None, vec![agent.clone()]),
