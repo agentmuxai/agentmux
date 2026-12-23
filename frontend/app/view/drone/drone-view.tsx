@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, untrack, type Accessor, type JSX, type Setter } from "solid-js";
 import { beginDrag, endDrag, session, type DragEndReason } from "@/app/drag/drag-session";
 
 import { NodeStatusBadge } from "./drone-node-status";
@@ -35,6 +35,7 @@ import {
 import { boxBeyondEdges, boxOf } from "./drone-fit";
 
 export { nodeCopyEntries, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-helpers";
+import { pollWhileVisible } from "@/app/view/warden-shared/warden-shared";
 import { DroneChangedNotice } from "./drone-changed-notice";
 import { DroneLanding } from "./drone-landing";
 import { DroneTemplatePicker } from "./drone-template-picker";
@@ -1419,8 +1420,14 @@ const AgentResultPanel = (p: {
 
 // ── Run panel ─────────────────────────────────────────────────────────
 
+const ENDED_RUN = new Set(["done", "failed", "cancelled"]);
+
 const RunPanel = (p: { model: DroneViewModel }): JSX.Element => {
     const m = p.model;
+    // Only a run this pane started sends it events, so one that a trigger or an agent started, or that waited across
+    // a reopen, is read again until it has ended. A memo, so reading the list again does not restart the poll.
+    const unended = createMemo(() => m.shown() && m.runsAtom().some((r) => !ENDED_RUN.has(r.status)));
+    pollWhileVisible(() => void m.refreshRuns(untrack(() => m.draftAtom().id)), unended);
     // Bottom overlay drawer — only present when there's something to
     // show, so the empty canvas stays clean.
     return (
