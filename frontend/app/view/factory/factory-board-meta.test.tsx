@@ -20,8 +20,12 @@ vi.mock("@/app/store/rpc-api", () => ({
                     { slug: "beta", name: "Beta" },
                 ],
             }),
-        KanbanStageCountsCommand: (_client: unknown, req: { board: string }) =>
-            Promise.resolve({ board: req.board, stages: [], now: 0 }),
+        FactoryExportCommand: (_client: unknown, req: { board: string }) =>
+            Promise.resolve({
+                board: { id: "a", slug: req.board, name: "Alpha" },
+                plan: { gates: [{ id: "draft-read", after: "progress", label: "Draft read" }] },
+                rev: 1,
+            }),
         // Alpha's ledger lands at once; Beta's never lands, so a switch can be watched mid-flight.
         FactoryLedgerCommand: (_client: unknown, req: { board: string }) =>
             req.board === "alpha"
@@ -80,13 +84,26 @@ describe("an already-open Factory pane", () => {
         try {
             const select = () => view.container.querySelector("select");
             await vi.waitFor(() => expect(select()?.value).toBe("alpha"));
-            const node = view.container.querySelector("[data-factory-node]");
-            expect(node).toBeTruthy();
-            node?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+            const gate = view.container.querySelector("[data-factory-gate]");
+            expect(gate).toBeTruthy();
+            gate?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
             expect(view.container.querySelector(".factory-detail")).toBeTruthy();
             setBoard("beta");
             expect(select()?.value).toBe("beta");
             expect(view.container.querySelector(".factory-detail")).toBeNull();
+        } finally {
+            dispose();
+        }
+    });
+
+    it("draws the checkpoints of the factory shown, and the built-in ones for a board with none", async () => {
+        const { view, setBoard, dispose } = mount("alpha");
+        try {
+            await vi.waitFor(() => expect(view.container.querySelector("[data-factory-gate='draft-read']")).toBeTruthy());
+            expect(view.container.querySelector("[data-factory-gate='spec-approval']")).toBeNull();
+            setBoard("beta");
+            expect(view.container.querySelector("[data-factory-gate='draft-read']")).toBeNull();
+            expect(view.container.querySelector("[data-factory-gate='spec-approval']")).toBeTruthy();
         } finally {
             dispose();
         }
