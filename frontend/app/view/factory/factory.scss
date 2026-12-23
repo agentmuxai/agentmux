@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Factory pane (SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §4.2, §4.4): toolbar, the flow chart
-// (factory-flow.scss) and the detail panel beside it, below it in a narrow pane.
+// (factory-flow.scss) and the detail panel beside it, after it in a narrow pane. The panel stays in view as the chart scrolls.
 
 .factory {
     display: flex;
@@ -56,13 +56,17 @@
     padding: var(--space-2);
 }
 
+// Sticky, so a checkpoint pressed far down a tall chart still shows its rule. The chart scrolls under it: the solid layer
+// keeps the chart from showing through a translucent window.
 .factory-detail {
+    position: sticky;
+    top: 0;
     flex: 0 1 18rem;
     max-width: 100%;
     padding: var(--space-2);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
-    background: var(--main-bg-color);
+    background: linear-gradient(var(--main-bg-color), var(--main-bg-color)), var(--block-bg-solid-color);
     box-sizing: border-box;
 }
 
@@ -74,7 +78,11 @@
     align-items: stretch;
 }
 
+// Its place is after the chart; until that is scrolled to, it holds at the foot of the pane, over the pane's padding so
+// that no strip of chart shows under it.
 .factory--narrow .factory-detail {
+    top: auto;
+    bottom: calc(-1 * var(--space-2));
     flex-basis: auto;
 }
 

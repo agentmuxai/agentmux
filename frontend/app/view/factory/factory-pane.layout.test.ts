@@ -3,7 +3,8 @@
 
 /**
  * The open factory in the box a pane gives it: it takes the pane's width, so a checkpoint's rule opens beside the chart in a
- * wide pane and under it in a narrow one, and a chart taller than the pane can be scrolled to its end.
+ * wide pane and after it in a narrow one, a chart taller than the pane can be scrolled to its end, and the rule stays in view
+ * wherever the chart is scrolled to.
  * Skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
  */
 
@@ -42,15 +43,26 @@ const MEASURE = `
 const results = {};
 for (const name of ${JSON.stringify(Object.keys(PANES))}) {
   const view = document.getElementById(name);
+  const detail = view.querySelector(".factory-detail");
+  const inView = () => {
+    const rule = detail.getBoundingClientRect();
+    const box = view.getBoundingClientRect();
+    return rule.top >= box.top && rule.bottom <= box.bottom;
+  };
   const graph = view.querySelector(".factory-graph").getBoundingClientRect();
-  const rule = view.querySelector(".factory-detail").getBoundingClientRect();
+  const beside = detail.getBoundingClientRect().left >= graph.right && detail.getBoundingClientRect().top < graph.bottom;
+  const inViewAtTop = inView();
+  const gapAtTop = Math.round(view.getBoundingClientRect().bottom - detail.getBoundingClientRect().bottom);
   view.scrollTop = 100000;
   results[name] = {
     width: view.getBoundingClientRect().width,
     height: view.getBoundingClientRect().height,
     scrolled: view.scrollTop,
-    beside: rule.left >= graph.right && rule.top < graph.bottom,
-    under: rule.top >= graph.bottom,
+    beside,
+    after: detail.getBoundingClientRect().top >= view.querySelector(".factory-graph").getBoundingClientRect().bottom,
+    inViewAtTop,
+    gapAtTop,
+    inViewAtEnd: inView(),
   };
 }
 const out = document.createElement("pre");
@@ -59,7 +71,7 @@ out.textContent = JSON.stringify(results);
 document.body.appendChild(out);
 `;
 
-type Measure = { width: number; height: number; scrolled: number; beside: boolean; under: boolean };
+type Measure = { width: number; height: number; scrolled: number; beside: boolean; after: boolean; inViewAtTop: boolean; inViewAtEnd: boolean; gapAtTop: number };
 let measured: Record<keyof typeof PANES, Measure>;
 
 beforeAll(async () => {
@@ -78,9 +90,21 @@ describe("the open factory in its pane", () => {
         expect(view.scrolled).toBeGreaterThan(0);
     });
 
-    it("opens a checkpoint's rule beside the chart in a wide pane and under it in a narrow one", () => {
+    it("opens a checkpoint's rule beside the chart in a wide pane and after it in a narrow one", () => {
         if (!BROWSER) return;
         expect(measured.wide.beside).toBe(true);
-        expect(measured.narrow.under).toBe(true);
+        expect(measured.narrow.after).toBe(true);
+    });
+
+    it.each(Object.keys(PANES))("keeps the rule in view in the %s pane, at the top of the chart and at its end", (name) => {
+        if (!BROWSER) return;
+        const view = measured[name as keyof typeof PANES];
+        expect(view.inViewAtTop).toBe(true);
+        expect(view.inViewAtEnd).toBe(true);
+    });
+
+    it("docks the rule on the narrow pane's bottom edge, with no strip of chart showing under it", () => {
+        if (!BROWSER) return;
+        expect(measured.narrow.gapAtTop).toBe(0);
     });
 });
