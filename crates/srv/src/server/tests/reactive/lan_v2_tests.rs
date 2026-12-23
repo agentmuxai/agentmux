@@ -640,7 +640,7 @@ fn the_install_a_message_came_from_is_kept_for_its_receipt_and_never_set_by_a_bo
         message: "hello".into(),
         v2: Some(crate::backend::jekt_v2::Delivery {
             chain: None, kind: "work", reply: "optional", priority: "normal", expires: None, quote: None, order: None, service: None,
-            due: Some(Box::new(crate::backend::jekt_v2::Due { msg: "msg-1".into(), env: "hash".into(), digest: "d".into() })),
+            due: Some(Box::new(crate::backend::jekt_v2::Due { msg: "msg-1".into(), env: "hash".into(), digest: "d".into(), to: "lark".into() })),
         }),
         ..Default::default()
     };

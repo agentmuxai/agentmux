@@ -271,7 +271,7 @@ impl Owed {
             crate::backend::reactive::types::LanOrigin::Install(id) => id.clone(),
             _ => String::new(),
         };
-        Some(Owed { msg: due.msg.clone(), env: due.env.clone(), from: req.target_agent.clone(), to, digest: due.digest.clone(), expires: req.v2.as_ref()?.expires, install })
+        Some(Owed { msg: due.msg.clone(), env: due.env.clone(), from: due.to.clone(), to, digest: due.digest.clone(), expires: req.v2.as_ref()?.expires, install })
     }
 
     /// The receipt for `state`, signed with this install's key (`seed`) and carried as text (`make`).

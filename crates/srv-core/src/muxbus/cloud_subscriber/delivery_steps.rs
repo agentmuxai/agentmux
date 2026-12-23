@@ -883,6 +883,8 @@ mod tests {
         let req = opened_request(&inj, "lazo", "lazo-renamed", &checked, &mstore).unwrap();
         assert_eq!((req.target_agent.as_str(), req.message.as_str()), ("lazo-renamed", "sent to the old name"));
         assert!(req.v2.is_some());
+        // Its receipt goes out under the name the sender wrote to: from any other, the sender drops it.
+        assert_eq!(owed_receipt(&req).map(|owed| owed.from).as_deref(), Some("lazo"));
         // Addressed to another name than the one it was pulled for: refused as before.
         assert_eq!(opened_request(&inj, "someone", "lazo", &checked, &mstore).unwrap_err(), jekt_core::Refusal::Malformed);
     }
@@ -967,7 +969,7 @@ mod tests {
                 reply: "optional",
                 priority: "normal",
                 expires: None,
-                due: asked.then(|| Box::new(Due { msg: "msg-owed-0001".into(), env: "hash".into(), digest: "digest".into() })),
+                due: asked.then(|| Box::new(Due { msg: "msg-owed-0001".into(), env: "hash".into(), digest: "digest".into(), to: "lazo".into() })),
                 quote: None,
                 order: None, service: None,
             }),

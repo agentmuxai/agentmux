@@ -772,7 +772,7 @@ mod tests {
             reply: "optional",
             priority: "normal",
             expires: None,
-            due: asked.then(|| Box::new(Due { msg: "msg-held-owed-1".into(), env: "hash".into(), digest: "digest".into() })),
+            due: asked.then(|| Box::new(Due { msg: "msg-held-owed-1".into(), env: "hash".into(), digest: "digest".into(), to: "lazo".into() })),
             quote: None,
             order: None, service: None,
         };

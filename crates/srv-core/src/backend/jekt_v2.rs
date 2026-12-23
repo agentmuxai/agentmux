@@ -73,6 +73,9 @@ pub struct Due {
     pub env: String,
     /// What was said (`jekt_core::reliable::message_digest`): a copy of the message, sent again, has the same one.
     pub digest: String,
+    /// The name the envelope is addressed to, as its sender wrote it: the receipt goes out under it, whatever the pane is
+    /// called now, since the sender drops a receipt from any other name.
+    pub to: String,
 }
 
 /// What a v2 message proved, as the marker shows it.
@@ -480,7 +483,7 @@ pub fn open_with(message: &str, expect: &Expect<'_>, registry: &dyn super::jekt_
         },
         (true, None) => return Inbound::Refused(Refusal::UnsupportedBody),
     };
-    let due = (env.receipt == Some(true)).then(|| due_of(&env.id, &wire["envelope"])).flatten();
+    let due = (env.receipt == Some(true)).then(|| due_of(&env.id, &env.to.agent, &wire["envelope"])).flatten();
     let quote = env.quote.as_ref().map(|q| Box::new(check_quote_of(q, &env, expect)));
     // A message that asks for a sensitive action without a verified chain is refused here (Jekt 2.2, section 6.3).
     let chain = match super::jekt_chain_open::check(&env, quote.as_deref(), expect) {
@@ -513,10 +516,10 @@ fn open_unkeyed(wire: &serde_json::Value, expect: &Expect<'_>) -> Inbound {
 }
 
 /// The receipt owed for the envelope `value`, whose id is `id`: the hash of its signed bytes and the digest of what it says.
-fn due_of(id: &str, value: &serde_json::Value) -> Option<Box<Due>> {
+fn due_of(id: &str, to: &str, value: &serde_json::Value) -> Option<Box<Due>> {
     let env = envelope::envelope_hash(value).ok()?;
     let digest = jekt_core::reliable::message_digest(value).ok()?;
-    Some(Box::new(Due { msg: id.to_string(), env, digest }))
+    Some(Box::new(Due { msg: id.to_string(), env, digest, to: to.to_string() }))
 }
 
 /// An envelope that names a service (draft part 4, section 4): the key is the one the registry holds for that name and `from.key`,
