@@ -15,6 +15,7 @@ import { Button, Tag, TextInput } from "@/app/element/ui";
 import { formatBytes } from "@/util/format-bytes";
 import { post } from "./move-in-http";
 import { ConsentPanel, ImportPanel, ProblemsList } from "./move-in-consent";
+import { choicesFromConsent, type RunConsent } from "./move-in-choices";
 import { dreamIcon, dreamStateKey, dreamTone } from "./move-in-dream";
 import {
     MoveInSummaryFromSource,
@@ -65,6 +66,8 @@ type Inventory = {
     tools: ToolLine[];
     problems: Problem[];
     summary: { sessions: number; parsed: number; duplicates: number; failed: number; bytes: number; projects: number };
+    /** What the run was given: the stores left ticked, the folders added, whether a model may be used. */
+    consent?: RunConsent;
 };
 
 type PlanPaths = { dir: string; plan: string; inventory: string };
@@ -745,6 +748,14 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         // A panel opened after a dry run shows that run rather than an empty form.
         await restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState, dreaming.setState, summary.setEnvironment, summary.setVaultRequests, summary.setOngoing);
         await summary.refreshOngoing();
+        // A run started again from a reopened pane starts from what that run was given, not from every store found.
+        const last = s.inventory()?.consent;
+        if (last) {
+            const choices = choicesFromConsent(last, s.stores());
+            s.setChosen(choices.chosen);
+            s.setFolders(choices.folders);
+            s.setModel(choices.model);
+        }
         setLoaded(true);
     };
     onMount(() => {

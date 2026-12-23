@@ -1,0 +1,17 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/** What a run was given, as srv records it with the plan. */
+export type RunConsent = { model: boolean; tools: string[]; extraFolders: string[]; exclusions: string[] };
+
+/** A store as the pane lists it (only what the choice needs). */
+export type ListedStore = { id: string };
+
+/**
+ * The pane's choices for a run that starts from the last one: the stores the person left ticked (a store that is new
+ * since then stays listed but unticked), the folders they added, and whether a model may be used.
+ */
+export function choicesFromConsent(consent: RunConsent, stores: ListedStore[]): { chosen: Set<string>; folders: string[]; model: boolean } {
+    const listed = new Set(stores.map((s) => s.id));
+    return { chosen: new Set(consent.tools.filter((id) => listed.has(id))), folders: [...consent.extraFolders], model: consent.model };
+}
