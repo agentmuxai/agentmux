@@ -162,7 +162,7 @@ The search found no source that measures early-stop or hang detection for coding
 - Measure: judge calls a week, about 3,700 to about 1,100 (30% of turns were still quiet at 10 minutes); waiting's share of verdicts down from 83%.
 - Cost: a real early stop waits 10 minutes instead of seconds. An ask that another message buries within 10 minutes is only seen at a later turn.
 
-**D6. One alert per ask (fix).** A needs_user that repeats the pane's last alert updates it silently.
+**D6. One alert per ask (fix).** A needs_user that repeats the pane's last alert updates it silently. Once the person has written to the agent, the same question asked again is a new ask and alerts.
 - Code: `watcher.rs`, the notice.
 - Measure: repeats, 23% to near 0.
 - Cost: small.
@@ -174,7 +174,7 @@ The search found no source that measures early-stop or hang detection for coding
 
 **D7a. The judge reads a conversation only where the person allows (fix).** The judge is given the end of the agent's conversation, so which vendor and account judge it is the person's choice. This refines the donor sign-in of the earlier spec.
 1. An agent on a local model or a model server of its own, whatever its harness and however the server is set, is judged only by a local judge, unless the person has chosen the judge in `supervisor:judge`. With no local judge it is not judged, and the chip says why.
-2. An agent on a vendor other than Anthropic is judged by Claude only after the person has been told once, where they turn the Supervisor on, which account reads the end of the conversation. This holds for whoever switched it on, a leader or the default for a worker holding a task: until the person has been told, Claude does not judge it. Where agents have a privacy level, the judge is never below the agent's.
+2. An agent on a vendor other than Anthropic is judged by Claude only after the person has been told once, where they turn the Supervisor on, which account reads the end of the conversation. This holds for whoever switched it on, a leader or the default for a worker holding a task: until the person has been told, Claude does not judge it. Where agents have a privacy level, the judge is never below the agent's. The telling is built as a switch in the Supervisor's settings, off by default; an agent not judged because it is off says so on its chip and names the switch.
 3. The pane's Supervisor chip and the decision log always name the judge and the account.
 4. These hold on the first try and on a retry after a failed call.
 5. A Claude agent whose account is out of quota or signed out may be judged on another of the person's Claude accounts. The chip and the log name it.

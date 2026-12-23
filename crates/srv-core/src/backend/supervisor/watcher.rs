@@ -31,7 +31,7 @@ use look::Due;
 
 use super::control::{self, AgentLimits, Mute, Rank, SetBy};
 use super::judge::{self, Judgement};
-use super::runner::JudgeTarget;
+use super::runner::{JudgeTarget, Refused};
 use super::pacing;
 use super::settings::{self, NoticeGroup};
 use super::policy::{self, Action, PreJudge, TurnFacts};
@@ -331,9 +331,9 @@ impl Supervisor {
 
     /// The judge that may be asked now: one that exists (`supervisor:judge`), inside the daily caps and the hourly budget,
     /// which this call takes a unit of. When not, why not, and the notice group of that stop.
-    pub(super) async fn judge_target(&self, block: &Block, now_ms: u64) -> Result<(JudgeTarget, super::caps::Ticket), (String, NoticeGroup)> {
+    pub(super) async fn judge_target(&self, block: &Block, now_ms: u64) -> Result<(JudgeTarget, super::caps::Ticket), (Refused, NoticeGroup)> {
         let target = super::runner::target_for(&self.mstore, block).await.map_err(|why| (why, NoticeGroup::Failed))?;
-        self.admit_call(block, now_ms).map(|ticket| (target, ticket)).map_err(|why| (why, NoticeGroup::Limit))
+        self.admit_call(block, now_ms).map(|ticket| (target, ticket)).map_err(|why| (why.into(), NoticeGroup::Limit))
     }
 
     /// One judge call taken from the daily caps (with this agent's own cap, when its lead set one) and the hourly budget.
@@ -355,20 +355,22 @@ impl Supervisor {
         facts: &TurnFacts,
         notify: bool,
     ) -> Option<(JudgeTarget, super::caps::Ticket)> {
-        let (why, group) = match self.judge_target(block, facts.now_ms).await {
+        let refused = match self.judge_target(block, facts.now_ms).await {
             Ok(admitted) => return Some(admitted),
             Err(refused) => refused,
         };
-        self.pause_for_refusal(block_id, generation, state, facts, (why, group), notify);
+        self.pause_for_refusal(block_id, generation, state, facts, refused, notify);
         None
     }
 
     /// A rule of the person's keeps the judge from this agent. Nothing is wrong with the agent, so the pane only says why:
     /// it does not ask for the person, and no notice of its own goes out.
-    fn say_not_judged(&self, block_id: &str, generation: u64, state: &mut SupervisorState, facts: &TurnFacts, why: String) {
+    fn say_not_judged(&self, block_id: &str, generation: u64, state: &mut SupervisorState, facts: &TurnFacts, refused: Refused) {
+        let Refused { why, account_id } = refused;
         state.status = SupervisorStatus::Watching;
         state.reason = why.clone();
         state.judge.clear();
+        state.judge_account = account_id;
         state.record(SupervisorDecision { at_ms: facts.now_ms, action: SupervisorAction::Waited, verdict: None, reason: why });
         self.save(block_id, generation, state);
     }
@@ -381,15 +383,17 @@ impl Supervisor {
         generation: u64,
         state: &mut SupervisorState,
         facts: &TurnFacts,
-        (why, group): (String, NoticeGroup),
+        (refused, group): (Refused, NoticeGroup),
         notify: bool,
     ) {
-        if why.starts_with(super::runner::NOT_JUDGED) {
-            return self.say_not_judged(block_id, generation, state, facts, why);
+        if refused.why.starts_with(super::runner::NOT_JUDGED) {
+            return self.say_not_judged(block_id, generation, state, facts, refused);
         }
+        let why = refused.why;
         let repeat = state.status == SupervisorStatus::Paused && state.reason == why;
         policy::apply_pause(state, &why, facts);
         state.judge.clear();
+        state.judge_account.clear();
         self.save(block_id, generation, state);
         if why.starts_with(pacing::BUDGET_REACHED) {
             let hourly = settings::SupervisorSettings::current().hourly;
@@ -479,6 +483,11 @@ impl Supervisor {
         notes.get(block_id).map_or_else(String::new, |note| super::runner::judged_words(&note.model, &note.account))
     }
 
+    /// The account of the sign-in that ran it, for the chip to name.
+    fn judged_account(&self, block_id: &str) -> String {
+        self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).map_or_else(String::new, |note| note.account_id.clone())
+    }
+
     /// What a judgement came to as a verdict (the reason there is none, when it gave none), after keeping what ran it for
     /// the decision log, also when it gave none; `None` outright when a newer request took the pane over.
     fn note_judgement(&self, block_id: &str, outcome: judge::Outcome, target: &JudgeTarget, ms: u64) -> Option<Result<Judgement, String>> {
@@ -487,11 +496,11 @@ impl Supervisor {
             judge::Outcome::Failed(why) | judge::Outcome::NoVerdict(why) | judge::Outcome::Gated(why) => Err(why),
             judge::Outcome::Judged(j) => Ok(j),
         };
-        let account = target.account.clone();
+        let (account, account_id) = (target.account.clone(), target.account_id.clone());
         let note = match &judged {
-            Ok(j) => JudgeNote { runner: j.runner.clone(), model: j.model.clone(), next: j.next.clone(), tokens_in: j.tokens_in, tokens_out: j.tokens_out, account, ms },
+            Ok(j) => JudgeNote { runner: j.runner.clone(), model: j.model.clone(), next: j.next.clone(), tokens_in: j.tokens_in, tokens_out: j.tokens_out, account, account_id, ms },
             // Who was asked, so a run of no-verdict rows says which judge it was that did not answer.
-            Err(_) => JudgeNote { runner: target.runner.to_string(), model: target.model.clone(), account, ms, ..JudgeNote::default() },
+            Err(_) => JudgeNote { runner: target.runner.to_string(), model: target.model.clone(), account, account_id, ms, ..JudgeNote::default() },
         };
         self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), note);
         Some(judged)
@@ -727,6 +736,7 @@ impl Supervisor {
         let mut repeat_budget_notice = false;
         if verdict.is_some() || matches!(action, Action::NoVerdict(_)) {
             state.judge = self.judged_words(block_id);
+            state.judge_account = self.judged_account(block_id);
         }
         // From here this carries out its own notice: nothing is left for a mute to send.
         self.pending_finish.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);

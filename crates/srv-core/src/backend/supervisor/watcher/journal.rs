@@ -21,6 +21,8 @@ pub(super) struct JudgeNote {
     pub tokens_out: u64,
     /// Whose sign-in ran a CLI judge (`JudgeTarget::account`), and how long the judgement took, for the srv log.
     pub account: String,
+    /// That sign-in's Connectors account (`JudgeTarget::account_id`).
+    pub account_id: String,
     pub ms: u64,
 }
 
@@ -60,6 +62,14 @@ fn verdict_word(v: Verdict) -> &'static str {
         Verdict::NeedsUser => "needs_user",
         Verdict::Blocked => "blocked",
         Verdict::Waiting => "waiting",
+    }
+}
+
+/// The log's account: what Connectors calls it, beside whose sign-in it was. With no name, whose sign-in alone.
+fn account_for_log(label: Option<String>, account: &str) -> String {
+    match label {
+        Some(label) if !account.is_empty() => format!("{label} ({})", super::super::runner::sign_in_of(account)),
+        _ => account.to_string(),
     }
 }
 
@@ -159,8 +169,12 @@ impl Supervisor {
     }
 
     /// One line a decision, so a read of the log answers "is the Supervisor working" without the database.
-    fn write_row(&self, block_id: &str, row: SupervisorLogRow, judged: bool) {
-        let ms = if judged { self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).map_or(0, |n| n.ms) } else { 0 };
+    fn write_row(&self, block_id: &str, mut row: SupervisorLogRow, judged: bool) {
+        let (ms, account_id) = if judged {
+            self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).map_or_else(Default::default, |n| (n.ms, n.account_id.clone()))
+        } else {
+            (0, String::new())
+        };
         tracing::info!(
             target: "supervisor",
             agent = %row.agent_id,
@@ -173,6 +187,8 @@ impl Supervisor {
             ms,
             "supervisor: decided"
         );
+        // The account's name is for the database on this computer alone, not for a log someone may send on.
+        row.account = account_for_log(super::super::runner::account_name(&account_id), &row.account);
         if let Err(e) = self.mstore.supervisor_log_add(&row) {
             tracing::warn!(block_id = %block_id, error = %e, "supervisor: could not write its decision log");
         }

@@ -235,8 +235,8 @@ impl Supervisor {
         let Some(activity) = self.read_activity(block) else { return };
         let (target, ticket) = match self.judge_target(block, now_ms).await {
             Ok(admitted) => admitted,
-            Err((why, _)) => {
-                let unlooked = Shown { status: SupervisorStatus::Stuck, action: None, verdict: None, reason: format!("{line} Not looked at: {why}") };
+            Err((refused, _)) => {
+                let unlooked = Shown { status: SupervisorStatus::Stuck, action: None, verdict: None, reason: format!("{line} Not looked at: {}", refused.why) };
                 return self.show(block_id, generation, block, mode, unlooked);
             }
         };

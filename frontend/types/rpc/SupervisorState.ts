@@ -37,6 +37,11 @@ last_reply?: string, updated_at_ms: number, history: Array<SupervisorDecision>,
  */
 judge?: string, 
 /**
+ * The Connectors account of the sign-in that judged, or that would read the conversation when the switch keeps it from
+ * doing so. Its id alone: the screen names it, so the account's label is in nothing that leaves this computer.
+ */
+judge_account?: string, 
+/**
  * When the pane is looked at next, if its agent stays quiet until then; 0 when no look is to come.
  */
 look_at_ms?: number, auto?: boolean, };

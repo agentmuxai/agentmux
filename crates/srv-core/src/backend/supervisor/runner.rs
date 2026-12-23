@@ -9,7 +9,10 @@
 //! sign-in of a Claude agent that is signed in on this computer, as an ambient call does (`ambient::cli`).
 //! Which of them may read a given agent's conversation is `judge_rules`'s.
 
+use std::sync::{Arc, OnceLock};
+
 use crate::ambient::call::CliTarget;
+use crate::backend::agent_state::RUN_ACCOUNT_META_KEY;
 use crate::backend::local_models::LocalModel;
 use crate::backend::obj::{self, Block, MetaMapType};
 use crate::backend::storage::store::Store;
@@ -46,14 +49,49 @@ pub struct JudgeTarget {
     pub account: String,
     /// The config folder a CLI judge signs in from (empty for the default one, and for no CLI).
     pub sign_in: String,
+    /// The Connectors account of that sign-in, as the pane it comes from recorded it (`agent:run_account`); empty when it
+    /// recorded none. An id: the screen names it, so its label is in no state, message or API answer.
+    pub account_id: String,
+}
+
+/// Why nothing judges a pane: the sentence it shows, and, when the switch is all that keeps Claude from it, the account
+/// that would read its conversation.
+#[derive(Clone, Debug, Default)]
+pub struct Refused {
+    pub why: String,
+    pub account_id: String,
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Refused { why, account_id: String::new() }
+    }
+}
+
+/// What a person sees for an account id, registered by the server layer, which holds the accounts. For the decision log
+/// alone: a name goes in no state, message or API answer.
+pub type AccountNamer = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+static ACCOUNT_NAMER: OnceLock<AccountNamer> = OnceLock::new();
+
+/// Register the namer. Later calls change nothing.
+pub fn set_account_namer(namer: AccountNamer) {
+    let _ = ACCOUNT_NAMER.set(namer);
+}
+
+pub(super) fn account_name(account_id: &str) -> Option<String> {
+    if account_id.is_empty() {
+        return None;
+    }
+    ACCOUNT_NAMER.get().and_then(|namer| namer(account_id))
 }
 
 /// [`JudgeTarget::account`] for a Claude pane judged on its own sign-in.
 pub const OWN_SIGN_IN: &str = "its own sign-in";
 
 /// The runner to judge `block`'s turn with, as `supervisor:judge` says, among those that may read its conversation
-/// (`judge_rules`). `Err` is the sentence for the pane: there is none, or a rule keeps every one there is from this agent.
-pub async fn target_for(mstore: &Store, block: &Block) -> Result<JudgeTarget, String> {
+/// (`judge_rules`). `Err` says why not: there is none, or a rule keeps every one there is from this agent.
+pub async fn target_for(mstore: &Store, block: &Block) -> Result<JudgeTarget, Refused> {
     let chosen = JudgeSettings::current();
     let kinds: &[Kind] = match chosen.choice {
         JudgeChoice::Claude => &[Kind::Claude],
@@ -77,10 +115,10 @@ pub async fn target_for(mstore: &Store, block: &Block) -> Result<JudgeTarget, St
             // Claude waits for the person's leave: say so only when there is a sign-in it would be, and name it.
             Err(Barred::NotAllowedYet) => {
                 if let Some(target) = claude_target(mstore, block).await {
-                    barred.push((Barred::NotAllowedYet, target.account));
+                    barred.push((Barred::NotAllowedYet, target.account, target.account_id));
                 }
             }
-            Err(why) => barred.push((why, String::new())),
+            Err(why) => barred.push((why, String::new(), String::new())),
         }
     }
     Err(refusal(&barred))
@@ -125,24 +163,25 @@ impl<'a> Allowed<'a> {
     }
 }
 
-/// The sentence for a pane nothing may judge: what the person can do about it first.
-fn refusal(barred: &[(Barred, String)]) -> String {
-    if let Some((_, account)) = barred.iter().find(|(why, _)| *why == Barred::NotAllowedYet) {
-        return format!(
-            "{NOT_JUDGED}this agent is not on Claude, and Claude ({}) would read the end of its conversation. Allow that in Settings > Supervisor.",
+/// What a pane nothing may judge says: what the person can do about it first.
+fn refusal(barred: &[(Barred, String, String)]) -> Refused {
+    if let Some((_, account, account_id)) = barred.iter().find(|(why, ..)| *why == Barred::NotAllowedYet) {
+        let why = format!(
+            "{NOT_JUDGED}this agent is not on Claude, and Claude ({}) would read the end of its conversation. To allow that, turn on \"Let Claude judge agents on other providers\" in Settings > Supervisor.",
             sign_in_of(account)
         );
+        return Refused { why, account_id: account_id.clone() };
     }
-    if barred.iter().any(|(why, _)| *why == Barred::OwnServer) {
-        return format!("{NOT_JUDGED}this agent is on a model server of its own, so only a local judge reads it. Name one in Settings > Supervisor.");
+    if barred.iter().any(|(why, ..)| *why == Barred::OwnServer) {
+        return format!("{NOT_JUDGED}this agent is on a model server of its own, so only a local judge reads it. Name one in Settings > Supervisor.").into();
     }
-    if barred.iter().any(|(why, _)| *why == Barred::LessTrusted) {
-        return format!("{NOT_JUDGED}the judge there is has a lower privacy level than this agent. Choose another in Settings > Supervisor.");
+    if barred.iter().any(|(why, ..)| *why == Barred::LessTrusted) {
+        return format!("{NOT_JUDGED}the judge there is has a lower privacy level than this agent. Choose another in Settings > Supervisor.").into();
     }
-    NO_JUDGE.to_string()
+    NO_JUDGE.to_string().into()
 }
 
-fn sign_in_of(account: &str) -> String {
+pub(super) fn sign_in_of(account: &str) -> String {
     if account == OWN_SIGN_IN {
         account.to_string()
     } else {
@@ -183,7 +222,8 @@ fn own_account_unavailable(mstore: &Store, block: &Block) -> bool {
 
 fn cli_target(cli: CliTarget, account: String, meta: &MetaMapType) -> JudgeTarget {
     let (model, sign_in) = (crate::ambient::cli::AMBIENT_MODEL.to_string(), sign_in_key(meta));
-    JudgeTarget { ask: Ask::Cli(cli), runner: CLAUDE_HAIKU, model, account, sign_in }
+    let account_id = obj::meta_get_string(meta, RUN_ACCOUNT_META_KEY, "");
+    JudgeTarget { ask: Ask::Cli(cli), runner: CLAUDE_HAIKU, model, account, sign_in, account_id }
 }
 
 /// How long a sign-in that failed is left alone: long enough not to fail every look, short enough to be tried again once
@@ -277,7 +317,7 @@ fn route_target_with(chosen: &JudgeSettings, ready: impl Fn(&str, &str) -> bool)
         return None;
     }
     let ask = Ask::Route { route: route.to_string(), model: model.to_string() };
-    Some(JudgeTarget { ask, runner: ROUTE_MODEL, model: format!("{route}/{model}"), account: String::new(), sign_in: String::new() })
+    Some(JudgeTarget { ask, runner: ROUTE_MODEL, model: format!("{route}/{model}"), account: String::new(), sign_in: String::new(), account_id: String::new() })
 }
 
 /// The model server the settings name, else (not under `auto`, which uses only one the person named) the first model found
@@ -297,7 +337,7 @@ fn local_target_with(chosen: &JudgeSettings, found: &[LocalModel], own: &[String
         let pick = found.iter().find(|m| chosen.model.is_empty() || m.id == chosen.model)?;
         (pick.base_url.clone(), pick.id.clone())
     };
-    Some(JudgeTarget { ask: Ask::Local { base, model: model.clone() }, runner: LOCAL_MODEL, model, account: String::new(), sign_in: String::new() })
+    Some(JudgeTarget { ask: Ask::Local { base, model: model.clone() }, runner: LOCAL_MODEL, model, account: String::new(), sign_in: String::new(), account_id: String::new() })
 }
 
 /// The Claude agent whose sign-in a judgement of another harness's agent runs on: a native Claude agent on its own

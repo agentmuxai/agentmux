@@ -181,7 +181,7 @@ impl Supervisor {
         }
         // The first call failed and a cap refused its retry: the pane stops with the cap's reason, as at the first call.
         if judged.is_none() && super::super::caps::is_refusal(&why_not) {
-            let group = (why_not.clone(), settings::NoticeGroup::Limit);
+            let group = (why_not.clone().into(), settings::NoticeGroup::Limit);
             return self.pause_for_refusal(block_id, generation, state, &facts, group, notify);
         }
         if self.default_gone(block_id, generation, mode, state) {
