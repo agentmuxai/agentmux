@@ -753,11 +753,17 @@ impl PolicyState {
         let mut folded = 0u32;
         for g in due {
             let n = self.live[&g].notification.clone();
-            if !self.should_show(&n, s) || self.paused(&n, now_ms, s) {
-                // Gated out at due time → gone for good. Not re-offered later:
-                // a "finished" toast an hour after the user already saw the
-                // pane would be noise.
+            if !self.should_show(&n, s) {
+                // Gated out at due time → gone for good.
                 self.live.remove(&g);
+                continue;
+            }
+            if self.paused(&n, now_ms, s) {
+                // A pause or quiet hours hold back what still needs the user: it stays live and is shown when they end,
+                // unless it is resolved first. The rest is gone for good: a "finished" toast an hour later is noise.
+                if n.priority != Priority::Attention {
+                    self.live.remove(&g);
+                }
                 continue;
             }
             if self.rate_limited(&n, now_ms, self.live[&g].replaces_shown) {

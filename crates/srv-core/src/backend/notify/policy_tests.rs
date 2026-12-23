@@ -265,9 +265,9 @@ fn pause_holds_back_everything_but_optionally_attention() {
     p.step(Input::Emit(req_b(NotifyKind::TurnCompleted, "b3")), 30_000, &s);
     p.step(Input::Emit(req_b(NotifyKind::InputWaiting, "b4")), 30_000, &s);
     let a = p.step(Input::Tick, 45_000, &s);
-    let n = shows(&a);
-    assert_eq!(n.len(), 1);
-    assert_eq!(n[0].block_id, "b4");
+    // The question held since the pause is shown with the new one; neither "finished" is.
+    let blocks: Vec<&str> = shows(&a).iter().map(|n| n.block_id.as_str()).collect();
+    assert_eq!(blocks, ["b2", "b4"]);
 
     // Pause expired → normal again.
     p.step(Input::Emit(req_b(NotifyKind::TurnCompleted, "b5")), 100_000, &s);
@@ -390,6 +390,20 @@ fn quiet_hours_hold_back_like_a_pause_but_are_not_shown_as_one() {
     p.step(Input::Emit(req_b(NotifyKind::TurnCompleted, "b1")), 0, &s);
     assert!(shows(&p.step(Input::Tick, 20_000, &s)).is_empty());
     assert_eq!(p.tray_state(&s, 20_000).paused_until_ms, 0);
+}
+
+#[test]
+fn a_question_asked_in_quiet_hours_is_shown_once_when_they_end() {
+    let s = Settings { quiet_until_ms: 100_000, ..Settings::default() };
+    let mut p = PolicyState::new();
+    p.step(Input::Emit(req_b(NotifyKind::InputWaiting, "b1")), 0, &s);
+    p.step(Input::Emit(req_b(NotifyKind::InputWaiting, "b2")), 0, &s);
+    assert!(shows(&p.step(Input::Tick, 20_000, &s)).is_empty());
+    // Answered before the quiet hours end: nothing to tell.
+    p.step(Input::Resolve { block_id: "b2".into(), family: Family::Input }, 50_000, &s);
+    let a = p.step(Input::Tick, 100_000, &s);
+    assert_eq!(shows(&a).iter().map(|n| n.block_id.as_str()).collect::<Vec<_>>(), ["b1"]);
+    assert!(shows(&p.step(Input::Tick, 101_000, &s)).is_empty(), "once");
 }
 
 #[test]
