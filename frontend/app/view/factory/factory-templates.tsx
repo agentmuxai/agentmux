@@ -18,6 +18,7 @@ import { t } from "@/app/i18n/i18n";
 import english from "@/app/i18n/locales/en.json";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { TemplateArt } from "@/app/view/art/TemplateArt";
 
 import { FactoryTemplateFlow } from "./factory-flow";
 
@@ -54,14 +55,17 @@ export function FactoryTemplateOptions(props: { templates: FactoryTemplateOption
                         aria-label={`${template.name}. ${template.purpose}`}
                         onClick={() => props.onPick(template.id)}
                     >
-                        <span class="factory-template-option__name">
-                            {template.name}
-                            <Show when={template.preview}>
-                                <Pill>{t("factory.templatePreview")}</Pill>
-                            </Show>
+                        <TemplateArt id={template.id} />
+                        <span class="factory-template-option__text">
+                            <span class="factory-template-option__name">
+                                {template.name}
+                                <Show when={template.preview}>
+                                    <Pill>{t("factory.templatePreview")}</Pill>
+                                </Show>
+                            </span>
+                            <span class="factory-template-option__purpose">{template.purpose}</span>
+                            <span class="factory-template-option__meta">{templateMetaLine(template)}</span>
                         </span>
-                        <span class="factory-template-option__purpose">{template.purpose}</span>
-                        <span class="factory-template-option__meta">{templateMetaLine(template)}</span>
                     </Button>
                 )}
             </For>
