@@ -267,7 +267,7 @@ describe("an open Vault form and the Vault picked", () => {
         const onChange = vi.fn(setValue);
         render(() => <VaultPicker value={value()} onChange={onChange} />);
         fireEvent.click(screen.getByRole("button", { name: "Change Work" }));
-        return { onChange };
+        return { onChange, elsewhere: setValue };
     }
     const nameBox = () => document.querySelector<HTMLInputElement>(".vault-editor input")!;
     const rename = (name: string) => fireEvent.input(nameBox(), { target: { value: name } });
@@ -306,6 +306,19 @@ describe("an open Vault form and the Vault picked", () => {
         expect(form("Work")).toBeNull();
         expect(nameBox().value).toBe("Mine only");
         expect(updateVault).not.toHaveBeenCalled();
+    });
+
+    it("asks too when the pick is changed from elsewhere in the pane", () => {
+        const { elsewhere } = openWork();
+        rename("Work, renamed");
+        elsewhere("vault-n");
+        fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+        expect(select().value).toBe("vault-w");
+        expect(nameBox().value).toBe("Work, renamed");
+        elsewhere("vault-n");
+        fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+        expect(form("Work")).toBeNull();
+        expect(nameBox().value).toBe("Mine only");
     });
 
     it("closes, with its Save and any question, when its Vault is gone", () => {
