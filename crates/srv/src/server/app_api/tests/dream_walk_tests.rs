@@ -147,6 +147,7 @@ async fn a_walk_that_goes_away_closes_the_tasks_its_pass_made_for_assistants() {
         last_used_at: None,
         paused_for: None,
         paused_until: None,
+        home: None,
     };
     let work_id = crate::server::assistant::dream_pass::make_task(&state, &entry).unwrap();
     let mut walk = ctx(Vec::new(), "", Privacy::Private);
@@ -308,4 +309,39 @@ async fn a_conversation_history_or_global_pass_is_never_offered_to_an_assistant(
         let direct = assistant_call(&state, &c, &c.proposers[0], "prompt".into()).await.unwrap_err();
         assert_eq!(direct.reason, "assistant_personal_notes_only");
     }
+}
+
+#[tokio::test]
+async fn a_runner_whose_calls_report_no_cost_still_reaches_its_day_cap_by_its_tokens() {
+    use crate::backend::memory::dream_runner::ModelAnswer;
+    use crate::backend::storage::dream_runs::role;
+    use crate::backend::storage::dreams::{memory_kind, trigger, Dream};
+    let state = crate::server::tests::test_state();
+    let now = 1_800_000_000_000;
+    state.id_store.dream_insert(&Dream::queued("d1", memory_kind::PERSONAL, "a", trigger::NIGHTLY, now)).unwrap();
+    let mut cfg = harness_cfg("claude");
+    cfg.id = "capped-claude".into();
+    cfg.model = "claude-haiku-5-5".into();
+    cfg.caps.agent_day_usd = Some(0.5);
+    let runner = rec::harness_runner(&extra(&[]), role::PROPOSER, &cfg.id, "claude", &cfg.model, "own");
+    let answer = |tokens| Ok(ModelAnswer { text: String::new(), model: cfg.model.clone(), account_id: String::new(), input_tokens: tokens, output_tokens: 0, cost_usd: None });
+    rec::record(&state.id_store, "d1", 1, &runner, now - 2, now - 1, &answer(10));
+    assert!(!capped(&state, &cfg, "a", now), "a few tokens are far under half a dollar");
+    // A million input tokens of Haiku at the key route's price is a dollar, though the call reported no cost.
+    rec::record(&state.id_store, "d1", 2, &runner, now - 2, now - 1, &answer(1_000_000));
+    assert!(capped(&state, &cfg, "a", now));
+    assert!(!capped(&state, &cfg, "another-agent", now), "the cap is the agent's own spend of the day");
+}
+
+#[test]
+fn a_runner_with_a_lower_input_cap_than_the_prompt_is_not_sent_it() {
+    let prompt = "x".repeat(2_200);
+    // 2,200 bytes at the measured 2.2 bytes a token is 1,000 tokens.
+    let mut cfg = harness_cfg("claude");
+    assert!(!over_input_cap(&cfg, &prompt), "no cap of its own: the pass's cap built the prompt");
+    cfg.caps.max_input_tokens = Some(1_000);
+    assert!(!over_input_cap(&cfg, &prompt), "a prompt exactly at the cap fits");
+    cfg.caps.max_input_tokens = Some(999);
+    assert!(over_input_cap(&cfg, &prompt));
+    assert_eq!(reason::INPUT_CAP, "input_cap");
 }

@@ -19,7 +19,7 @@
 //!   count of real tokens, not a guess that a pass then overruns.
 
 use super::dream_index;
-use super::dream_proposal::{label, MemoryFile, Source};
+use super::dream_proposal::{can_be_changed, label, MemoryFile, Source};
 use super::pollination_give::Target;
 use super::pollination_match::Kind;
 use super::pollination_receive::{source_text, Offered};
@@ -102,7 +102,7 @@ pub struct Built {
     pub included: Vec<MemoryFile>,
     /// The text a quote may cite, with its label: each included file, each session part carried.
     pub sources: Vec<Source>,
-    /// What the input cap kept out, one line each (`file omitted: x.md`, `session cut: s1 (oldest part left out)`).
+    /// What was kept out, by the input cap or a note's name, one line each (`file omitted: x.md`, `session cut: s1 (oldest part left out)`).
     pub caps_hit: Vec<String>,
     /// The estimate of what the prompt costs to send.
     pub input_tokens: u64,
@@ -117,7 +117,7 @@ pub struct Built {
 pub enum Refused {
     /// A session carried a label other than `person` or `agent`: untrusted text, never sent (§6.1).
     UntrustedSource(String),
-    /// There is nothing to organize: no memory file and no session text.
+    /// There is nothing to organize: no memory file a pass can change and no session text.
     Nothing,
     /// The instructions alone fill the input cap, so no memory text could be carried.
     HeadTooLarge,
@@ -359,12 +359,13 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
             return Err(Refused::UntrustedSource(s.label.to_string()));
         }
     }
-    if input.files.is_empty() && input.sessions.iter().all(|s| s.text.trim().is_empty()) {
+    // A note no change could be applied to is not read: it is named below, as one that does not fit is.
+    let (files, unwritable): (Vec<&MemoryFile>, Vec<&MemoryFile>) = input.files.iter().partition(|f| can_be_changed(&f.name));
+    if files.is_empty() && input.sessions.iter().all(|s| s.text.trim().is_empty()) {
         return Err(Refused::Nothing);
     }
     let offered: Vec<String> = input.offers.iter().map(source_text).collect();
-    let texts: Vec<&str> = input
-        .files
+    let texts: Vec<&str> = files
         .iter()
         .map(|f| f.text.as_str())
         .chain(input.sessions.iter().map(|s| s.text.as_str()))
@@ -379,7 +380,7 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
         return Err(Refused::HeadTooLarge);
     }
     let mut budget = caps.max_input_tokens - head_tokens;
-    let mut caps_hit = Vec::new();
+    let mut caps_hit: Vec<String> = unwritable.iter().map(|f| format!("file omitted: {} (its name is not one AgentMux writes)", f.name)).collect();
 
     // The offers come before the rest: they are few and short (an offer is at most 2,000 characters), and what is decided about
     // one is the reason the pass runs. An offer that does not fit is named and stays open for a later pass.
@@ -394,12 +395,12 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     // The files, pinned ones first: the index, then every other index and conflict copy. What a merge is about is never
     // left out for being old (the first real test lost the one file the index said to merge to the cap). The rest follow
     // newest change first, as given.
-    let ordered: Vec<&MemoryFile> = input
-        .files
+    let ordered: Vec<&MemoryFile> = files
         .iter()
+        .copied()
         .filter(|f| f.name == INDEX_NAME)
-        .chain(input.files.iter().filter(|f| f.name != INDEX_NAME && pinned(f)))
-        .chain(input.files.iter().filter(|f| !pinned(f)))
+        .chain(files.iter().copied().filter(|f| f.name != INDEX_NAME && pinned(f)))
+        .chain(files.iter().copied().filter(|f| !pinned(f)))
         .collect();
     let pin_cost: u64 = ordered.iter().filter(|f| pinned(f)).map(|f| tk(&file_block(&mark, f))).sum();
     // Session text yields to the pinned files: it takes its share, but never what they need.
