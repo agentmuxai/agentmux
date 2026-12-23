@@ -902,10 +902,20 @@ fn fetch_in_background(state: &AppState, from: &Pairing, files: Vec<JektFile>) {
     spawn(async move { fetch_files(&state, &from, files).await });
 }
 
+/// Whether this machine has a file a message names. One it has is marked sent: the message names it for as long as the message is kept,
+/// and a file nothing marked is removed after a week.
+fn keep_if_here(store: &crate::backend::attachments::store::Store, sha256: &str) -> bool {
+    let here = store.has_blob(sha256);
+    if here {
+        store.mark_sent(sha256);
+    }
+    here
+}
+
 async fn fetch_files(state: &AppState, from: &Pairing, files: Vec<JektFile>) {
     let svc = crate::backend::attachments::init(state.broker.clone(), state.config_watcher.clone());
     for file in files {
-        if svc.store().has_blob(&file.sha256) || !fetching().lock().unwrap().insert(file.sha256.clone()) {
+        if keep_if_here(svc.store(), &file.sha256) || !fetching().lock().unwrap().insert(file.sha256.clone()) {
             continue;
         }
         let tmp = svc.store().new_incoming_path();
@@ -913,6 +923,9 @@ async fn fetch_files(state: &AppState, from: &Pairing, files: Vec<JektFile>) {
             Ok(()) => svc.store_undecoded(tmp.clone(), file.sha256.clone(), file.name.clone()).await.map_err(|e| e.message),
             Err(why) => Err(why),
         };
+        if result.is_ok() {
+            keep_if_here(svc.store(), &file.sha256);
+        }
         if let Err(why) = result {
             let _ = tokio::fs::remove_file(&tmp).await;
             tracing::info!("chat: a file from another machine was not fetched: {why}");

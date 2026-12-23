@@ -656,3 +656,22 @@ async fn a_failed_message_sent_again_by_its_id_waits_again_and_is_queued_again()
     }
     assert_eq!(state_now, ChatMessageState::Failed);
 }
+
+#[test]
+fn a_file_another_machine_sent_is_not_removed_after_the_week_a_file_nothing_sent_is_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::backend::attachments::store::Store::new(dir.path().join("attachments"));
+    store.ensure_dirs().unwrap();
+    let src = dir.path().join("plan.bin");
+    std::fs::write(&src, b"plan").unwrap();
+    let (tmp, id, _) = store.copy_in(&src, |_| true).unwrap();
+    store.place_undecoded(&tmp, &id, "plan.bin").unwrap();
+    assert!(keep_if_here(&store, &id));
+    let then = std::time::SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60);
+    for path in [store.find_blob(&id).unwrap().0, store.root().join("unread").join(&id)] {
+        std::fs::File::options().write(true).open(path).unwrap().set_modified(then).unwrap();
+    }
+    store.sweep_counted(Duration::from_secs(90 * 24 * 60 * 60));
+    assert!(store.has_blob(&id), "the message still names it");
+    assert!(!keep_if_here(&store, &sha(9)), "a file that never came is still to be fetched");
+}
