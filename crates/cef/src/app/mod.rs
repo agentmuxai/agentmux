@@ -1225,7 +1225,7 @@ wrap_browser_process_handler! {
             // Create the client (browser-level callbacks) with state for IPC port injection.
             {
                 let mut client = self.client.borrow_mut();
-                *client = Some(AgentMuxClient::new(
+                *client = Some(AgentMuxClient::for_handler(
                     AgentMuxHandler::new(self.state.clone()),
                     false, // is_browser_pane = false — main browser takes focus normally
                     true,  // drag_capture — OS file drops into panes
