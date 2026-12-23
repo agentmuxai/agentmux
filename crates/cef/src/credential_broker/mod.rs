@@ -234,6 +234,11 @@ pub(crate) fn fall_through_resolved(state: &Arc<AppState>, r: &approval::Resolve
     }
 }
 
+/// The panes of `requests` whose own request still waits for its answer.
+fn panes_still_waiting(requests: &[approval::ParkedRequest], is_parked: impl Fn(&str) -> bool) -> Vec<&str> {
+    requests.iter().filter(|p| is_parked(&p.request_id)).map(|p| p.block_id.as_str()).collect()
+}
+
 /// The person said yes (in the approval window, or earlier by choosing "always" for this agent): read the secret, answer
 /// every parked request riding the approval with it, and tell an agent driving a pane that it was answered.
 pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::ResolvedApproval) {
@@ -243,8 +248,9 @@ pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::
             let key = recent_fill::key(&resolved.identity_id, &resolved.origin, &resolved.realm, resolved.is_proxy);
             // A page loading says the answer was taken only where the page's own document asked for it: for anything
             // else on the page, the document loads whatever the password was.
-            // A box already up for this site and realm in one of these panes takes the same answer and comes down.
-            let blocks: Vec<&str> = resolved.auth_requests.iter().map(|p| p.block_id.as_str()).collect();
+            // A box already up for this site and realm in one of these panes takes the same answer and comes down. Only in a
+            // pane whose own approved request still waits: one that went to another page meanwhile was not asked about this.
+            let blocks = panes_still_waiting(&resolved.auth_requests, crate::browser_pane::auth::is_parked);
             let space = crate::browser_pane::auth::Space { origin: resolved.origin.clone(), realm: resolved.realm.clone(), is_proxy: resolved.is_proxy };
             let boxed: Vec<approval::ParkedRequest> = crate::browser_pane::auth::boxes(&blocks, &space).into_iter().map(|(request_id, block_id)| approval::ParkedRequest { request_id, block_id }).collect();
             let all = || resolved.auth_requests.iter().chain(&boxed);
@@ -718,6 +724,13 @@ mod tests {
         assert!(super::password_arg(&serde_json::json!({})).is_err());
         assert!(super::password_arg(&serde_json::json!({ "password": 1 })).is_err());
         assert!(super::password_arg(&serde_json::json!({ "username": "ada" })).is_err());
+    }
+
+    #[test]
+    fn a_pane_that_went_to_another_page_gets_no_part_of_the_approval() {
+        let parked = |request_id: &str, block_id: &str| super::approval::ParkedRequest { request_id: request_id.to_string(), block_id: block_id.to_string() };
+        let requests = [parked("r1", "stayed"), parked("r2", "moved-on")];
+        assert_eq!(super::panes_still_waiting(&requests, |id| id == "r1"), ["stayed"]);
     }
 
     #[test]
