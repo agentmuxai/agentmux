@@ -26,7 +26,7 @@ use crate::backend::storage::StoreError;
 use crate::backend::mps::Broker;
 
 use super::errors::{refusal_linked, SpawnGateError};
-use super::oauth_probe::{oauth_status, probe_oauth_status};
+use super::oauth_probe::{oauth_status, probe_oauth_status, probe_oauth_status_twice};
 use super::provider::{provider_class, ProviderClass};
 use super::secret::{resolve_account_secret, resolve_secret};
 

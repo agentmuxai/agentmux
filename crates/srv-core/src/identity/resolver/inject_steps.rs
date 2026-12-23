@@ -443,7 +443,8 @@ impl BindingInjector<'_> {
         // returned None, silently never refreshing an alias-bound
         // account's status or publishing identityaccounts:changed.
         let canonical_provider = resolve_provider_alias(&binding.provider);
-        let probed = probe_oauth_status(canonical_provider, dir, now_ms);
+        // A stored sign-out moves the account's agents, so it takes two looks, as every other reader of the file does.
+        let probed = probe_oauth_status_twice(canonical_provider, dir, now_ms, || std::thread::sleep(std::time::Duration::from_millis(100)));
         // Self-heal a stale false-positive (Codex P1, PR #2645): the
         // macOS Keychain carve-out in oauth_probe.rs makes a missing
         // token file return `None` for `claude` on macOS instead of
