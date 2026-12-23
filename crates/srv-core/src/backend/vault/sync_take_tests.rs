@@ -996,18 +996,6 @@ fn tags_merged_by_a_conflict_are_not_lost_to_a_change_made_without_seeing_them()
     }
 }
 
-/// Brings what `from` holds and `to` lacks into `to`'s log, as a round does, and takes none of it into the store.
-fn arrive(from: &Machine, to: &mut Machine, pins: &Pins, at: i64) {
-    let vector = log::vector(&to.store.conn().lock().unwrap(), VAULT).unwrap();
-    let records = log::since(&from.store.conn().lock().unwrap(), VAULT, &vector, 100).unwrap();
-    let conn = to.store.conn().lock().unwrap();
-    VaultSource.with(&conn, &mut |adapter| {
-        for r in &records {
-            log::apply_remote(&conn, r, pins, &mut to.clock, at, adapter).unwrap();
-        }
-    });
-}
-
 #[test]
 fn a_value_that_lost_and_could_not_be_kept_is_kept_by_a_later_pass() {
     let (mut a, mut b, p, _, on_b) = both_hold_one();
