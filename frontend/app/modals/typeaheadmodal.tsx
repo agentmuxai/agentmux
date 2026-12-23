@@ -52,24 +52,28 @@ const Suggestions = (props: SuggestionsProps) => {
         </div>
     );
 
-    let fullIndex = -1;
+    // The count starts again each time the list is drawn: a row's index is its place in the list drawn now.
+    const rows = () => {
+        let fullIndex = -1;
+        return props.suggestions.map((item) => {
+            if ("headerText" in item) {
+                return (
+                    <div>
+                        {item.headerText && <div class="suggestion-header">{item.headerText}</div>}
+                        {item.items.map((subItem) => {
+                            fullIndex += 1;
+                            return renderItem(subItem, fullIndex);
+                        })}
+                    </div>
+                );
+            }
+            fullIndex += 1;
+            return renderItem(item as SuggestionBaseItem, fullIndex);
+        });
+    };
     return (
         <div ref={props.ref} class="suggestions">
-            {props.suggestions.map((item) => {
-                if ("headerText" in item) {
-                    return (
-                        <div>
-                            {item.headerText && <div class="suggestion-header">{item.headerText}</div>}
-                            {item.items.map((subItem) => {
-                                fullIndex += 1;
-                                return renderItem(subItem, fullIndex);
-                            })}
-                        </div>
-                    );
-                }
-                fullIndex += 1;
-                return renderItem(item as SuggestionBaseItem, fullIndex);
-            })}
+            {rows()}
         </div>
     );
 };

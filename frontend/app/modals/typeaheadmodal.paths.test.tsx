@@ -344,7 +344,7 @@ describe("Suggestions", () => {
         expect(() => items()[0].click()).not.toThrow();
     });
 
-    it("keeps counting rows where it stopped when the suggestions change, so the highlight is lost", () => {
+    it("keeps the highlight on the selected row when the suggestions change", () => {
         const [list, setList] = createSignal<SuggestionsType[]>(flat("a", "b"));
         render(() => (
             <TypeAheadModal
@@ -357,7 +357,9 @@ describe("Suggestions", () => {
         expect(items().map((it) => it.classList.contains("selected"))).toEqual([true, false]);
         setList(flat("x", "y", "z"));
         expect(items().map((it) => it.textContent)).toEqual(["x", "y", "z"]);
-        expect(items().map((it) => it.classList.contains("selected"))).toEqual([false, false, false]);
+        expect(items().map((it) => it.classList.contains("selected"))).toEqual([true, false, false]);
+        setList([{ headerText: "SSH", items: flat("p", "q") }]);
+        expect(items().map((it) => it.classList.contains("selected"))).toEqual([true, false]);
     });
 });
 
