@@ -1003,17 +1003,45 @@ impl PersistentSubprocessController {
             tracing::info!(block_id = %block_id, tool_use_id = %tool_use_id, tool_name = %tool_name, "tool-permission request parked; awaiting user decision");
         } else {
             // Auto-allow every other tool (preserve today's bypass UX).
-            let resp = serde_json::json!({
-                "type": "control_response",
-                "response": {
-                    "subtype": "success",
-                    "request_id": request_id,
-                    "response": { "behavior": "allow", "updatedInput": input }
-                }
-            });
-            Self::push_stdin(inner, resp.to_string());
+            Self::push_stdin(inner, auto_allow_response(&request_id, input));
         }
     }
+
+    /// The answer to a permission request srv grants by itself. `None` for any other line, and for a request that is
+    /// parked for the person (AskUserQuestion, or a tool sent to the decision panel).
+    pub(super) fn auto_allow_answer(line: &str) -> Option<String> {
+        if !line.contains("\"control_request\"") {
+            return None;
+        }
+        let parsed: serde_json::Value = serde_json::from_str(line).ok()?;
+        if parsed.get("type")?.as_str()? != "control_request" {
+            return None;
+        }
+        let req = parsed.get("request")?;
+        if req.get("subtype")?.as_str()? != "can_use_tool" {
+            return None;
+        }
+        let tool_name = req.get("tool_name").and_then(|v| v.as_str()).unwrap_or("");
+        if tool_name == "AskUserQuestion" || should_route_to_decision_panel(tool_name) {
+            return None;
+        }
+        let request_id = parsed.get("request_id").and_then(|v| v.as_str()).unwrap_or("");
+        let input = req.get("input").cloned().unwrap_or_else(|| serde_json::json!({}));
+        Some(auto_allow_response(request_id, input))
+    }
+}
+
+/// The `control_response` line that allows a tool call with the input it asked for.
+fn auto_allow_response(request_id: &str, input: serde_json::Value) -> String {
+    serde_json::json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": request_id,
+            "response": { "behavior": "allow", "updatedInput": input }
+        }
+    })
+    .to_string()
 }
 
 /// The warn-level lines one dead-air fallback logs: re-delivered, stdin send

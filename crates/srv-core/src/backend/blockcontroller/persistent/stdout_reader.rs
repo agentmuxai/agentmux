@@ -99,7 +99,7 @@ impl PersistentSubprocessController {
     /// for the process waiter.
     pub(super) async fn run_stdout_reader(ctx: StdoutReaderCtx) {
         let (stdout, mut reader) = StdoutReader::from_ctx(ctx);
-        let mut lines = BufReader::new(stdout).lines();
+        let lines = BufReader::new(stdout).lines();
 
         // NOTE: OSC window-title extraction is NOT done here.
         // PersistentSubprocessController uses piped stdout with stream-json
@@ -116,18 +116,21 @@ impl PersistentSubprocessController {
         // (a shadow-copy snapshot), until the runtime runs nothing. So the lines go, in order, to one blocking
         // task that owns the reader; this task only reads the pipe.
         let block_id = reader.block_id_read.clone();
+        let inner = Arc::clone(&reader.inner_read);
+        let (seq, health) = (Arc::clone(&reader.stdout_seq_read), Arc::clone(&reader.health_read));
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         let worker = tokio::task::spawn_blocking(move || {
             while let Some(line) = rx.blocking_recv() {
                 reader.handle_line(line);
             }
         });
-        while let Ok(Some(line)) = lines.next_line().await {
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-        drop(tx);
+        forward_lines(lines, tx, |response| {
+            // Counted as output here, since the storing task never sees the line.
+            seq.fetch_add(1, Ordering::Relaxed);
+            health.note_output();
+            Self::push_stdin(&inner, response);
+        })
+        .await;
         if let Err(e) = worker.await {
             if e.is_panic() {
                 std::panic::resume_unwind(e.into_panic());
@@ -135,6 +138,23 @@ impl PersistentSubprocessController {
         }
 
         tracing::info!(block_id = %block_id, "persistent stdout reader finished");
+    }
+}
+
+/// Reads the CLI's pipe. A permission request srv allows by itself is answered here, at once: the storing task takes
+/// one line at a time, and the CLI would wait behind every line of the write it is asking about while the store is slow.
+/// Every other line goes to that task, in order.
+pub(super) async fn forward_lines<R: tokio::io::AsyncBufRead + Unpin>(
+    mut lines: tokio::io::Lines<R>,
+    store: tokio::sync::mpsc::UnboundedSender<String>,
+    mut answer: impl FnMut(String),
+) {
+    while let Ok(Some(line)) = lines.next_line().await {
+        if let Some(response) = PersistentSubprocessController::auto_allow_answer(&line) {
+            answer(response);
+        } else if store.send(line).is_err() {
+            break;
+        }
     }
 }
 

@@ -4338,3 +4338,42 @@ fn a_stop_while_the_child_starts_is_honored_at_installation() {
     );
     assert_eq!(inner.restart_spawn_for, None);
 }
+
+// ── A permission request does not wait behind the lines being stored ──
+
+#[test]
+fn only_a_request_srv_allows_by_itself_is_answered_from_the_line() {
+    let ask = |tool: &str| {
+        serde_json::json!({ "type": "control_request", "request_id": "r1",
+            "request": { "subtype": "can_use_tool", "tool_name": tool, "tool_use_id": "tu", "input": { "file_path": "a" } } })
+        .to_string()
+    };
+    let answer = PersistentSubprocessController::auto_allow_answer(&ask("Write")).expect("a tool call is allowed");
+    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(answer["response"]["request_id"], "r1");
+    assert_eq!(answer["response"]["response"]["behavior"], "allow");
+    assert_eq!(answer["response"]["response"]["updatedInput"]["file_path"], "a");
+    assert_eq!(PersistentSubprocessController::auto_allow_answer(&ask("AskUserQuestion")), None, "the person's to answer");
+    let quoted = serde_json::json!({ "type": "assistant", "text": "a \"control_request\" in a reply" }).to_string();
+    assert_eq!(PersistentSubprocessController::auto_allow_answer(&quoted), None);
+}
+
+#[tokio::test]
+async fn a_permission_request_is_answered_while_the_lines_before_it_are_still_to_be_stored() {
+    use tokio::io::AsyncBufReadExt;
+    let request = r#"{"type":"control_request","request_id":"r2","request":{"subtype":"can_use_tool","tool_name":"Write","input":{}}}"#;
+    let piped = format!("{{\"type\":\"stream_event\"}}\n{{\"type\":\"stream_event\"}}\n{request}\n{{\"type\":\"result\"}}\n");
+    let lines = tokio::io::BufReader::new(std::io::Cursor::new(piped.into_bytes())).lines();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let mut answers = Vec::new();
+    // Nothing takes from `rx` while the pipe is read, as with a storing task that is waiting for the store.
+    super::super::stdout_reader::forward_lines(lines, tx, |response| answers.push(response)).await;
+    assert_eq!(answers.len(), 1);
+    assert!(answers[0].contains("\"r2\""));
+    let mut stored = Vec::new();
+    while let Some(line) = rx.recv().await {
+        stored.push(line);
+    }
+    assert_eq!(stored.len(), 3, "every other line goes to the store, in order: {stored:?}");
+    assert!(stored[2].contains("result"));
+}
