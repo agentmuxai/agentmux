@@ -20,7 +20,7 @@ import type { ChatConversation } from "../chat/chat-model";
 import { ChatRail } from "../chat/chat-rail";
 import { ChatSearch } from "../chat/chat-search";
 import { ChatTimeline } from "../chat/chat-timeline";
-import { reportChatView } from "@/app/chat/chat-visibility";
+import { chatPaneAsked, reportChatView } from "@/app/chat/chat-visibility";
 import { chatConversations, chatStatus, conversationById, reloadChat, retainChat } from "../chat/chat-store";
 import { registeredPeopleSections, registeredPersonPage, type PeopleSection, type PeopleSectionHost } from "./people-sections";
 import "../chat/chat.scss";
@@ -286,6 +286,18 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     };
     // Picking a conversation or a person ends it.
     createEffect(on([shownId, personId], () => setCreating(false), { defer: true }));
+    // So does being asked for the conversation from outside (a toast's Open), even the one it already had.
+    createEffect(
+        on(
+            chatPaneAsked,
+            (ask) => {
+                if (ask?.paneId !== ctx.blockId) return;
+                setCreating(false);
+                setOnRail(false);
+            },
+            { defer: true },
+        ),
+    );
     const showRail = () => (narrow() ? onRail() : railOpen());
     const showMain = () => !narrow() || !onRail();
     reportShownConversation(ctx, () => {

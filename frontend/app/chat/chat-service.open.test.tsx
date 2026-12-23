@@ -24,6 +24,7 @@ vi.mock("./chat-attachment-slots", () => ({ startChatAttachments: () => () => {}
 
 import { ChatStatus } from "@/app/statusbar/ChatStatus";
 import { openChat, startChat } from "./chat-service";
+import { chatPaneAsked } from "./chat-visibility";
 
 describe("opening Chat from outside a pane", () => {
     let stop: (() => void) | undefined;
@@ -47,5 +48,7 @@ describe("opening Chat from outside a pane", () => {
         await vi.waitFor(() => expect(opened).toHaveBeenCalled());
         const show = { "chat:conversation": "c1", "people:person": null };
         expect(opened.mock.calls[0]).toEqual(["people", { meta: { view: "people", "chat:conversation": "c1" } }, show, { switchTabs: true }]);
+        // A pane already on this conversation is asked too: its meta does not change.
+        await vi.waitFor(() => expect(chatPaneAsked()).toEqual({ paneId: "block-1" }));
     });
 });

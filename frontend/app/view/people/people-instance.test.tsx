@@ -18,7 +18,7 @@ import type { ChatPrincipal } from "../chat/chat-model";
 import { create } from "./people-instance";
 import { registerChatSlots } from "../chat/chat-slots";
 import { resetChatStore } from "../chat/chat-store";
-import { conversationInViewAndFocused, resetChatViews } from "@/app/chat/chat-visibility";
+import { askChatPane, conversationInViewAndFocused, resetChatViews } from "@/app/chat/chat-visibility";
 import { registerPeopleSection, registerPersonPage } from "./people-sections";
 
 const ann: ChatPrincipal = { kind: "person", id: "ann", name: "Ann" };
@@ -139,6 +139,18 @@ describe("the People pane", () => {
         } finally {
             for (const key of ["scrollHeight", "clientHeight", "scrollTop"]) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
         }
+    });
+
+    it("leaves a narrow pane's list when asked for the conversation it already had", async () => {
+        Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, value: 300 });
+        setBlockMeta({ "chat:conversation": "gen" });
+        mount();
+        fireEvent.click(await screen.findByRole("button", { name: "Conversations" }));
+        expect(screen.queryByRole("log")).toBeNull();
+        askChatPane("another-pane");
+        expect(screen.queryByRole("log")).toBeNull();
+        askChatPane("chat-block");
+        expect(await screen.findByRole("log")).toBeTruthy();
     });
 
     it("picks a conversation from the rail and keeps it in the pane's meta", async () => {

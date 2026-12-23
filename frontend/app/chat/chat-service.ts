@@ -22,7 +22,7 @@ import type { ChatPrincipal } from "@/types/rpc/ChatPrincipal";
 import { ChatNotifier, type ChatToast } from "./chat-notify";
 import { ChatPresenceStore, PresenceReporter, TypingSender } from "./chat-presence";
 import { startChatAttachments } from "./chat-attachment-slots";
-import { conversationInViewAndFocused } from "./chat-visibility";
+import { askChatPane, conversationInViewAndFocused } from "./chat-visibility";
 import { t } from "@/app/i18n/i18n";
 
 /** How long a chat toast stays. */
@@ -54,6 +54,9 @@ function openChatPane(conversation: string | null): void {
     // Loaded here: the pane registry reaches most of the app, and the status bar and the composer read this module.
     void import("@/app/store/block-component-registry")
         .then((r) => r.openOrFocusPaneIdByView("people", { meta } as BlockDef, show as MetaType | undefined, { switchTabs: true }))
+        .then((pane) => {
+            if (pane && conversation) askChatPane(pane);
+        })
         .catch((e) => console.warn("[chat] couldn't open the People pane", e));
 }
 
