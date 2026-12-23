@@ -79,6 +79,10 @@ results.pressed = [under, under + 3, steps.length - 1].map((index) => {
   clearOfRule(steps[index]);
   return { before, after: clear(steps[index]), inPane: steps[index].getBoundingClientRect().top >= narrow.getBoundingClientRect().top };
 });
+// A step above the pane, as Shift+Tab reaches it.
+narrow.scrollTop = 100000;
+clearOfRule(steps[5]);
+results.ringRoom = Math.round(steps[5].getBoundingClientRect().top - narrow.getBoundingClientRect().top);
 const out = document.createElement("pre");
 out.id = "result";
 out.textContent = JSON.stringify(results);
@@ -86,7 +90,7 @@ document.body.appendChild(out);
 `;
 
 type Measure = { width: number; height: number; scrolled: number; beside: boolean; after: boolean; inViewAtTop: boolean; inViewAtEnd: boolean; gapAtTop: number };
-let measured: Record<keyof typeof PANES, Measure> & { pressed: { before: boolean; after: boolean; inPane: boolean }[] };
+let measured: Record<keyof typeof PANES, Measure> & { pressed: { before: boolean; after: boolean; inPane: boolean }[]; ringRoom: number };
 
 beforeAll(async () => {
     if (!BROWSER) return;
@@ -120,6 +124,11 @@ describe("the open factory in its pane", () => {
     it("scrolls a step pressed under the docked rule to above it", () => {
         if (!BROWSER) return;
         expect(measured.pressed).toEqual(Array(3).fill({ before: false, after: true, inPane: true }));
+    });
+
+    it("leaves room for the focus ring above a step scrolled down to", () => {
+        if (!BROWSER) return;
+        expect(measured.ringRoom).toBeGreaterThanOrEqual(3);
     });
 
     it("docks the rule on the narrow pane's bottom edge, with no strip of chart showing under it", () => {
