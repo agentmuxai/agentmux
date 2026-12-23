@@ -274,9 +274,15 @@ begin
     PlaceTransitionLink;
     PruneOldVersions(RuntimeDir, '{#AppVersion}');
     RemoveOldLaunchers;
-    // Setup finished: the server reads when, to end the notice of an update that was refused before this
-    // (crates/srv-core/src/backend/update/desktop_notice.rs).
-    if not SaveStringToFile(RuntimeDir + '\{#AppVersion}\setup-done.txt', '{#AppVersion}', False) then
-      Log('could not write setup-done.txt');
+    // The mark of a complete install: the server reads its time to end the notice of an update that was refused before this
+    // (crates/srv-core/src/backend/update/desktop_notice.rs). A setup that stops halfway never gets here, and one finished with a
+    // file skipped fails the check, so neither writes it.
+    if AlreadyWhole or ListedFilesMatch then
+    begin
+      if not SaveStringToFile(RuntimeDir + '\{#AppVersion}\setup-done.txt', '{#AppVersion}', False) then
+        Log('could not write setup-done.txt');
+    end
+    else
+      Log('setup-done.txt not written: the installed files do not match the list');
   end;
 end;
