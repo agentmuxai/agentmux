@@ -462,6 +462,8 @@ impl Taker<'_> {
                         if settled != local {
                             store.vault_links_set(&old.id, settled.primary.as_deref(), &settled.aliases).map_err(|e| e.to_string())?;
                         }
+                        // A grant that came naming one of the ids just learned has its entry now.
+                        self.apply_waiting(&old.id, &h.collection)?;
                         return Ok(Some(Effect::Skipped("another record of an entry here: the one with the smaller id is followed".to_string())));
                     }
                     adopting = Some((vault, mine));
