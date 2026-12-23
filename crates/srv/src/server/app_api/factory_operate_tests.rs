@@ -417,6 +417,21 @@ fn a_hand_in_ends_the_hold() {
 }
 
 #[test]
+fn a_task_that_failed_and_was_retried_can_be_advanced_again() {
+    let (s, _d) = store();
+    add(&s, "again", "build");
+    for _ in 0..3 {
+        let (item, _) = s.work_claim_one("again", &filter(), NOW, LEASE_MS).unwrap().unwrap();
+        s.work_queue_release("again", "agent-a", "uid-a", item.attempts, "broke", NOW).unwrap().unwrap();
+    }
+    assert_eq!(s.work_queue_get("again").unwrap().unwrap().state, work_state::FAILED);
+    // Reading it records how it ended, for its token figures.
+    s.work_board_get("again").unwrap().unwrap();
+    s.work_retry("again", NOW).unwrap().unwrap();
+    assert_eq!(advance(&s, "again").unwrap()["to"], "progress");
+}
+
+#[test]
 fn advance_waits_for_earlier_work_and_for_its_start_time() {
     let (s, _d) = store();
     add(&s, "spec", "spec");
