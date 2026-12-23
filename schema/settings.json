@@ -1122,7 +1122,7 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "default": 30,
-          "description": "Days an attachment's files are kept after last use. Images that were never sent are removed after 7 days (or this, if shorter). Default 30.",
+          "description": "A file that was never sent is removed after 7 days, or after this many days if that is fewer. A file that was sent is not removed by age. Default 30.",
           "x-section": "Attachments"
         },
         "app:showtray": {

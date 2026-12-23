@@ -61,7 +61,7 @@ describe("what the card says", () => {
         expect(profileCardRows(input()).name).toBe("Personal");
         expect(profileCardRows(input()).kind).toBe("Your own saved sign-ins");
         const incognito = profileCardRows(input({ identity: { kind: "incognito" } }));
-        expect([incognito.name, incognito.kind]).toEqual(["Incognito", "Nothing is saved; gone when the tab closes"]);
+        expect([incognito.name, incognito.kind]).toEqual(["Incognito", "Cookies, history and site data are gone when the tab closes"]);
         const own = profileCardRows(
             input({ identity: { kind: "profile", id: "work" }, profile: { name: "Work", agents_allowed: false } })
         );
