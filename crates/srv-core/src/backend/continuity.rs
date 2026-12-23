@@ -225,6 +225,12 @@ fn is_from_another(record: &Value, said: &str) -> bool {
     }
 }
 
+/// Whether what the person typed only tends the session (`/compact`, `/clear`): it asks the agent for nothing, so it is
+/// not their last request.
+fn is_session_command(said: &str) -> bool {
+    matches!(said.split_whitespace().next(), Some("/compact" | "/clear"))
+}
+
 /// `text` redacted, then cut to `TURN_CAP_CHARS`. In that order: a cut
 /// through a secret could leave a fragment too short for `redact_secrets` to
 /// recognize (ReAgent P1 on #3673).
@@ -474,7 +480,7 @@ pub(crate) fn build_continuation_packet(
     let (turns, steps) = parse_stream(tail, starts_mid_line);
     let last_user = turns
         .iter()
-        .rposition(|t| matches!(t, Turn::User(_)))
+        .rposition(|t| matches!(t, Turn::User(said) if !is_session_command(said)))
         .or_else(|| turns.iter().rposition(|t| matches!(t, Turn::Relayed(_))))?;
     let (Turn::User(last_request) | Turn::Relayed(last_request)) = &turns[last_user] else { return None };
     // Only the turn right after the request is its reply; anything later
@@ -731,6 +737,13 @@ mod tests {
     }
 
     /// §1.1: the user re-sent a request the old session had already finished.
+    #[test]
+    fn a_typed_compact_is_not_the_persons_last_request() {
+        let p = packet(&[user("fix the login bug"), say("on it"), user("/compact")]);
+        let request = p.split("## Last request from the user").nth(1).unwrap().split("## Recent exchange").next().unwrap();
+        assert!(request.contains("fix the login bug") && !request.contains("/compact"), "{request}");
+    }
+
     /// An unanswered request must say so, so the new session knows it's open.
     #[test]
     fn an_unanswered_last_request_is_flagged() {
