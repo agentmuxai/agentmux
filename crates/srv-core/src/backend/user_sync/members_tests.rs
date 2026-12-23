@@ -485,3 +485,38 @@ fn a_machine_left_out_is_named_as_a_member_named_it() {
     let left: Vec<(String, bool)> = chain.left_out(C).into_iter().map(|(m, by_a_member)| (m.sealed_label, by_a_member)).collect();
     assert_eq!(left, vec![("by-a-member".to_string(), true)]);
 }
+
+fn answer(chain: &Chain, by: &[u8; 32], signer: &Subject, out: &[&Subject], ended: BTreeMap<String, u64>) -> Entry {
+    let out = out.iter().map(|s| s.id.clone()).collect();
+    chain.next(by, C, &signer.id, Change::Settle { asked: Vec::new(), out, over: Vec::new(), ended }).unwrap()
+}
+
+#[test]
+fn an_answer_that_puts_a_member_out_starts_a_new_epoch_like_a_removal() {
+    let (mut chain, [ka, ..], [a, b, c]) = three();
+    let entry = answer(&chain, &ka, &a, &[&b], ended(&[(&a, 1), (&c, 1)]));
+    assert_eq!(entry.change.ends_epoch().map(BTreeMap::len), Some(2));
+    assert_eq!(chain.take(C, entry), Ok(Taken::Extended));
+    let state = chain.state(C).unwrap();
+    assert_eq!((state.epoch, state.members.contains_key(&b.id), state.members.len()), (1, false, 2));
+}
+
+#[test]
+fn an_answer_that_names_no_member_keeps_the_epoch() {
+    let (mut chain, [ka, ..], [a, ..]) = three();
+    let (_, gone) = machine(9);
+    let entry = answer(&chain, &ka, &a, &[&gone], BTreeMap::new());
+    assert_eq!(entry.change.ends_epoch(), None);
+    assert_eq!(chain.take(C, entry), Ok(Taken::Extended));
+    assert_eq!(chain.state(C).map(|s| (s.epoch, s.members.len())), Ok((0, 3)));
+}
+
+#[test]
+fn an_answer_names_who_remains_and_never_puts_its_signer_out() {
+    let (chain, [ka, ..], [a, b, c]) = three();
+    let mut p = chain.clone();
+    assert_eq!(p.take(C, answer(&chain, &ka, &a, &[&b], ended(&[(&a, 1)]))), Err(MemberError::BadRemoval), "one left out");
+    assert_eq!(p.take(C, answer(&chain, &ka, &a, &[&a], ended(&[(&b, 1), (&c, 1)]))), Err(MemberError::BadRemoval), "the signer");
+    assert_eq!(p.take(C, answer(&chain, &ka, &a, &[], ended(&[(&a, 1)]))), Err(MemberError::BadRemoval), "counts with nobody out");
+    assert_eq!(p.take(C, answer(&chain, &ka, &a, &[&b, &b], ended(&[(&a, 1), (&c, 1)]))), Err(MemberError::BadRemoval), "a name twice");
+}

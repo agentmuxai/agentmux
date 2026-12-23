@@ -12,7 +12,7 @@
 //! pinned, but a new epoch's key is sealed to it too). A member's label is inside the seal: this module only carries
 //! the sealed bytes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use agentmux_common::jekt_sign::{ed25519_sign_b64, ed25519_verify_b64, wan_instance_id};
 use serde::{Deserialize, Serialize};
@@ -138,19 +138,43 @@ pub enum Change {
     Remove { id: String, ended: BTreeMap<String, u64> },
     /// Changes how machines join; signed like any change, so no peer can quietly relax `approve`.
     SetPolicy { policy: Policy },
+    /// A person's answer where members put each other out, or where one that is out had put another out: `asked` are the
+    /// machines whose changes raised the question, `out` the ones the answer puts out (none: everyone stays) and `over` the
+    /// hashes of the entries it answers. Those of `out` that are still members leave, and `ended` is then as in `Remove`;
+    /// with none of them a member it is empty and the key epoch stays.
+    Settle { asked: Vec<String>, out: Vec<String>, over: Vec<String>, ended: BTreeMap<String, u64> },
 }
 
 impl Change {
+    /// For a change that starts a new key epoch, what each machine had written at the one it ends.
+    pub fn ends_epoch(&self) -> Option<&BTreeMap<String, u64>> {
+        match self {
+            Change::Remove { ended, .. } => Some(ended),
+            Change::Settle { ended, .. } if !ended.is_empty() => Some(ended),
+            _ => None,
+        }
+    }
+
+    /// The machines the change puts out.
+    pub fn puts_out(&self) -> Vec<&str> {
+        match self {
+            Change::Remove { id, .. } => vec![id.as_str()],
+            Change::Settle { out, .. } => out.iter().map(String::as_str).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     fn text(&self) -> String {
         let policy = |p: &Policy| if *p == Policy::AutoProven { "auto_proven" } else { "approve" };
+        let counts = |ended: &BTreeMap<String, u64>| ended.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",");
         match self {
             Change::Found { member, policy: p } => ["found".to_string(), member.text(), policy(p).to_string()].join(&SEP.to_string()),
             Change::Add { member } => ["add".to_string(), member.text()].join(&SEP.to_string()),
-            Change::Remove { id, ended } => {
-                let ended: Vec<String> = ended.iter().map(|(k, v)| format!("{k}={v}")).collect();
-                ["remove", id, &ended.join(",")].join(&SEP.to_string())
-            }
+            Change::Remove { id, ended } => ["remove", id, &counts(ended)].join(&SEP.to_string()),
             Change::SetPolicy { policy: p } => ["policy", policy(p)].join(&SEP.to_string()),
+            Change::Settle { asked, out, over, ended } => {
+                ["settle".to_string(), asked.join(","), out.join(","), over.join(","), counts(ended)].join(&SEP.to_string())
+            }
         }
     }
 }
@@ -202,7 +226,8 @@ pub enum MemberError {
     /// A subject whose id, keys or signature are not what they say.
     BadSubject,
     AlreadyMember,
-    /// A removal of someone who is not a member, or of the last machine, or an `ended` naming a non-member.
+    /// A removal of someone who is not a member, or of the last machine, or an `ended` naming a non-member; an answer
+    /// that lists a name twice or badly, or puts its own signer out.
     BadRemoval,
     /// An entry on a branch that settled against the chain (beside the head, or beside an earlier entry the chain has gone
     /// on from), or a second founding entry.
@@ -241,6 +266,24 @@ impl State {
 
     fn machines(&self) -> usize {
         self.members.values().filter(|m| m.kind == Kind::Machine).count()
+    }
+
+    /// Takes the members `gone` out and moves to the next key epoch. `ended` names every machine that remains, and may
+    /// name a machine that leaves too (the last record of its own that the remover held, which stays): a machine left out
+    /// would have its old-epoch records refused for good.
+    fn end_epoch(&mut self, gone: &[&str], ended: &BTreeMap<String, u64>) -> Result<(), MemberError> {
+        let stays = |m: &&Subject| m.kind == Kind::Machine && !gone.contains(&m.id.as_str());
+        let remaining: Vec<&String> = self.members.values().filter(stays).map(|m| &m.id).collect();
+        let named_leaving = gone.iter().filter(|id| ended.contains_key(**id) && self.members.get(**id).is_some_and(|m| m.kind == Kind::Machine)).count();
+        if ended.len() != remaining.len() + named_leaving || remaining.iter().any(|m| !ended.contains_key(*m)) {
+            return Err(MemberError::BadRemoval);
+        }
+        for id in gone {
+            self.members.remove(*id);
+            self.joined.remove(*id);
+        }
+        self.epoch += 1;
+        Ok(())
     }
 
     /// Checks `entry` against this state and, if it holds, takes it in.
@@ -285,18 +328,24 @@ impl State {
                 if removed.kind == Kind::Machine && self.machines() == 1 {
                     return Err(MemberError::BadRemoval);
                 }
-                // `ended` names every machine that remains, and may name the machine removed too (the last record of its own that the
-                // remover held, which stays): a machine left out would have its old-epoch records refused for good.
-                let remaining: Vec<&String> = self.members.values().filter(|m| m.kind == Kind::Machine && m.id != *id).map(|m| &m.id).collect();
-                let names_removed = removed.kind == Kind::Machine && ended.contains_key(id);
-                if ended.len() != remaining.len() + usize::from(names_removed) || remaining.iter().any(|m| !ended.contains_key(*m)) {
-                    return Err(MemberError::BadRemoval);
-                }
-                self.members.remove(id);
-                self.joined.remove(id);
-                self.epoch += 1;
+                self.end_epoch(&[id.as_str()], ended)?;
             }
             Change::SetPolicy { policy } => self.policy = *policy,
+            Change::Settle { asked, out, over, ended } => {
+                // Each list is signed as one line of names, so a name is plain and listed once.
+                let plain = |list: &Vec<String>| {
+                    list.iter().all(|x| !x.is_empty() && !x.contains(',') && !x.contains(SEP)) && list.iter().collect::<BTreeSet<_>>().len() == list.len()
+                };
+                if !plain(asked) || !plain(out) || !plain(over) || out.contains(&entry.signer) {
+                    return Err(MemberError::BadRemoval);
+                }
+                let gone: Vec<&str> = out.iter().map(String::as_str).filter(|id| self.members.contains_key(*id)).collect();
+                if !gone.is_empty() {
+                    self.end_epoch(&gone, ended)?;
+                } else if !ended.is_empty() {
+                    return Err(MemberError::BadRemoval);
+                }
+            }
         }
         self.n = entry.n;
         self.head = Some(entry.hash());
