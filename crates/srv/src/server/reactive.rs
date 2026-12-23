@@ -563,7 +563,7 @@ pub(crate) async fn deliver(
     }
 
     // 6. Every tier declined — return the original local error.
-    serde_json::to_value(&resp).unwrap_or_default()
+    cloud_tier::declined(resp, crate::muxbus::unreachable_note().filter(|_| is_not_found))
 }
 
 /// The answer to a message from another person's computer for an agent that is not running here: it is not passed on to another

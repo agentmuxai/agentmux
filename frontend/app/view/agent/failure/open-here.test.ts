@@ -1,8 +1,24 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
-import { closeHolderAfterMove, forgetOpenHere, requestOpenHere, takeOpenHere } from "./open-here";
+import { describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({ close: vi.fn() }));
+vi.mock("@/layout/lib/layoutStack", () => ({ closeBlockInStack: h.close }));
+vi.mock("@/app/util/reveal-block", () => ({ findTabHolding: async () => "tab-1" }));
+vi.mock("@/layout/lib/layoutModelHooks", () => ({
+    getLayoutModelForTabById: () => ({ getNodeByBlockId: () => ({ id: "node-held" }) }),
+}));
+vi.mock("./moved-holder", () => ({ markHolderMoved: vi.fn() }));
+
+import { closeHolderAfterMove, closeHolderPane, forgetOpenHere, requestOpenHere, takeOpenHere } from "./open-here";
+
+describe("closing the pane that held the agent", () => {
+    it("closes its tab the ordinary way, so a pane left empty goes", async () => {
+        expect(await closeHolderPane("held")).toBe(true);
+        expect(h.close).toHaveBeenCalledWith(expect.anything(), "node-held", "held");
+    });
+});
 
 describe("the Open here mark", () => {
     it("is taken once, then used up", () => {

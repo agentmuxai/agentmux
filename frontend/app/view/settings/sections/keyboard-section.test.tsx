@@ -23,6 +23,7 @@ vi.mock("../settings-controls", async (orig) => {
     return { ...actual, set: (key: string, value: unknown) => void h.writes.push([key, value]) };
 });
 
+import { planChange, planReset } from "@/app/keybindings/edit";
 import { setUserKeybindings } from "@/app/keybindings/registry";
 import * as global from "@/app/store/global";
 import { requestKeyboardRow } from "@/app/store/keyboard-focus-request";
@@ -157,6 +158,30 @@ describe("Unbind", () => {
         expect(text(line("tab:close"))).toContain("Not set");
         expect(screen.queryByRole("button", { name: "Unbind Close tab" })).toBeNull();
         expect(screen.getByRole("button", { name: "Reset Close tab" })).toBeTruthy();
+    });
+});
+
+describe("Reset of a command whose default key another command has since taken", () => {
+    const entries = () => planChange([], "open:agent", [{ key: "ctrl+shift+d" }], "other", { replace: true }).entries;
+    const ask = () => screen.queryByRole("group", { name: "Reset Split right?" });
+
+    it("asks in the line, naming who has the key, and Cancel writes nothing", () => {
+        useEntries(entries());
+        render(() => <KeyboardSection />);
+        fireEvent.click(button("Reset Split right"));
+        expect(text(ask())).toContain("New agent");
+        expect(h.writes).toEqual([]);
+        fireEvent.click(button("Cancel"));
+        expect(ask()).toBeNull();
+        expect(h.writes).toEqual([]);
+    });
+
+    it("Replace gives the key back", () => {
+        useEntries(entries());
+        render(() => <KeyboardSection />);
+        fireEvent.click(button("Reset Split right"));
+        fireEvent.click(button("Replace"));
+        expect(h.writes).toEqual([["keybindings", planReset(entries(), "split:right", "other", { replace: true }).entries]]);
     });
 });
 

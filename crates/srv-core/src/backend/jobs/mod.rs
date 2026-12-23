@@ -738,6 +738,14 @@ impl RunLedger {
             .map(|r| r.id)
     }
 
+    /// The ledger row of Drone run `drone_run_id` when it has ended, whichever version of AgentMux ended it.
+    pub fn ended_run_of_drone(&self, drone_run_id: &str) -> Option<JobRun> {
+        self.store.job_run_ended_for_drone(drone_run_id).unwrap_or_else(|e| {
+            tracing::warn!(drone_run_id, error = %e, "jobs: couldn't ask whether a Drone run ended");
+            None
+        })
+    }
+
     /// [`recover_after_restart`](Self::recover_after_restart), except that the
     /// Drone runs in `resuming` (by Drone run id) are being taken up again from
     /// their checkpoints: their rows stay open, in the ledger and in

@@ -112,6 +112,21 @@ export function conflictsFor(candidate: { command: string; key: string; when?: s
     return out;
 }
 
+/** Takes from the other commands the keys that block, as named by `clashes`, leaving their other keys. */
+function unbindClashing(entries: unknown[], clashes: Conflict[], platform: KeyPlatform): unknown[] {
+    const bumped = new Map<string, Set<string>>();
+    for (const c of clashes) {
+        if (!c.blocking) continue;
+        (bumped.get(c.command) ?? bumped.set(c.command, new Set()).get(c.command)!).add(keyId(c.key, platform));
+    }
+    let next = entries;
+    for (const [other, gone] of bumped) {
+        const left = choicesOf(next, other, platform).filter((k) => !gone.has(keyId(k.key, platform)));
+        next = planChange(next, other, left, platform).entries;
+    }
+    return next;
+}
+
 /**
  * The setting after `command` is given exactly the keys `wanted` on `platform`.
  *
@@ -155,17 +170,7 @@ export function planChange(entries: unknown[], command: string, wanted: KeyChoic
     let next = [...kept.slice(0, cut), ...group, ...kept.slice(cut)];
 
     if (options.replace) {
-        const bumped = new Map<string, Set<string>>();
-        for (const w of added) {
-            for (const c of conflictsFor({ command, key: w.key, when: w.when }, kept, platform)) {
-                if (!c.blocking) continue;
-                (bumped.get(c.command) ?? bumped.set(c.command, new Set()).get(c.command)!).add(keyId(c.key, platform));
-            }
-        }
-        for (const [other, gone] of bumped) {
-            const left = choicesOf(next, other, platform).filter((k) => !gone.has(keyId(k.key, platform)));
-            next = planChange(next, other, left, platform).entries;
-        }
+        next = unbindClashing(next, added.flatMap((w) => conflictsFor({ command, key: w.key, when: w.when }, kept, platform)), platform);
     }
 
     return {
@@ -176,4 +181,23 @@ export function planChange(entries: unknown[], command: string, wanted: KeyChoic
             return r ? [{ key: tidy(w.key), reserved: r }] : [];
         }),
     };
+}
+
+/**
+ * `command` back on its default keys. A default that another command has been given since is a clash: without
+ * `replace` the conflicts name it, and the entries would leave one key on two commands, so they must not be saved;
+ * with it the other command loses that key. What the defaults themselves share is not a clash.
+ */
+export function planReset(entries: unknown[], command: string, platform: KeyPlatform, options: PlanOptions = {}): PlannedChange {
+    const defaults = defaultKeysOf(command, platform);
+    const plan = planChange(entries, command, defaults, platform);
+    const had = choicesOf(entries, command, platform);
+    const back = defaults.filter((d) => !had.some((h) => keyId(h.key, platform) === keyId(d.key, platform) && (h.when ?? "") === (d.when ?? "")));
+    const clashes = (now: unknown[]) =>
+        back.flatMap((d) => {
+            const shared = conflictsFor({ command, ...d }, [], platform);
+            return conflictsFor({ command, ...d }, now, platform).filter((c) => c.blocking && !shared.some((s) => s.command === c.command && s.key === c.key));
+        });
+    const next = options.replace ? unbindClashing(plan.entries, clashes(plan.entries), platform) : plan.entries;
+    return { ...plan, entries: next, conflicts: clashes(next) };
 }
