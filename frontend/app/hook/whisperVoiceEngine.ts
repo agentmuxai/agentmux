@@ -200,9 +200,8 @@ async function postSegment(s: WhisperState, blob: Blob, id: number, askedFor: st
     if (!handle) return null;
     try {
         const base = getWebServerEndpoint();
-        const url = `${base}/api/v1/voice/transcribe?mime=${encodeURIComponent(s.mime)}&lang=${encodeURIComponent(
-            (navigator.language || "").split("-")[0] || "",
-        )}`;
+        // No `lang`: the app ships English only, so navigator.language says "en" whatever the person speaks.
+        const url = `${base}/api/v1/voice/transcribe?mime=${encodeURIComponent(s.mime)}`;
         const resp = await fetch(url, {
             method: "POST",
             headers: authHeaders({ "Content-Type": s.mime }),

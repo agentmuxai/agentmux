@@ -765,10 +765,10 @@ describe("posting an utterance", () => {
         return o;
     };
 
-    it("posts the clip to the transcribe endpoint with the mime and language, and the auth headers", async () => {
+    it("posts the clip to the transcribe endpoint with the mime and the auth headers", async () => {
         await utter();
         const [url, init] = fetchMock.mock.calls[0];
-        expect(url).toBe("http://srv:1/api/v1/voice/transcribe?mime=audio%2Fwav&lang=en");
+        expect(url).toBe("http://srv:1/api/v1/voice/transcribe?mime=audio%2Fwav");
         expect(init.method).toBe("POST");
         expect(init.headers).toEqual({ "Content-Type": "audio/wav", "X-Auth": "key" });
     });
@@ -786,16 +786,15 @@ describe("posting an utterance", () => {
         expect(init.headers["Content-Type"]).toBe("audio/ogg;codecs=opus");
     });
 
-    it("sends an empty language when the browser has none", async () => {
-        setLanguage("");
-        await utter();
-        expect(fetchMock.mock.calls[0][0]).toMatch(/&lang=$/);
-    });
-
-    it("encodes the language it sends", async () => {
-        setLanguage("x y-Z");
-        await utter();
-        expect(fetchMock.mock.calls[0][0]).toMatch(/&lang=x%20y$/);
+    // The app ships English only, so the browser says "en" whatever the person speaks: a hint from it made
+    // Whisper write other languages as English. With none, Whisper finds the language itself.
+    it("sends no language, whatever the browser says", async () => {
+        for (const language of ["en-US", "de-DE", ""]) {
+            setLanguage(language);
+            fetchMock.mockClear();
+            await utter();
+            expect(fetchMock.mock.calls[0][0], language).not.toContain("lang=");
+        }
     });
 
     it("keeps posting later utterances after a pane's handle throws while one is being reported", async () => {
