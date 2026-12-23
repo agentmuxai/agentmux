@@ -15,6 +15,7 @@ import { DESKTOP_DRIVING_SETTING, DesktopDriving } from "./desktop-driving";
 import { FLOAT_BROWSERS_SETTING, FloatBrowsers } from "./float-browsers";
 import { FORK_SLUG_SETTING, ForkSlugMigration } from "./fork-slug-migration";
 import { INSTRUCTION_SETS_SETTING, InstructionSets } from "./instruction-sets";
+import { LOCAL_SERVERS_SETTING, LocalServers } from "./local-servers";
 import { SIGN_IN_TEST_DRIVERS_SETTING, SIGN_IN_TEST_MODE_SETTING, SignInTestMode } from "./sign-in-test-mode";
 import { START_AGENTS_SETTING, StartAgents } from "./start-agents";
 
@@ -30,6 +31,7 @@ export const AGENTS_SETTINGS = {
     agentView: AGENT_VIEW_SETTING,
     outdatedIds: FORK_SLUG_SETTING,
     instructionSets: INSTRUCTION_SETS_SETTING,
+    localServers: LOCAL_SERVERS_SETTING,
 };
 
 export function AgentsSection(): JSX.Element {
@@ -49,6 +51,8 @@ export function AgentsSection(): JSX.Element {
             <AgentViewSetting />
             <SectionHeader label={t("settings.agents.group.agentIds")} />
             <ForkSlugMigration />
+            <SectionHeader label={t("settings.agents.group.localServers")} />
+            <LocalServers />
             <SectionHeader label={t("settings.agents.group.advanced")} />
             <InstructionSets />
         </div>
