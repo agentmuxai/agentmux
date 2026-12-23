@@ -150,17 +150,30 @@ describe("a message held in the pane survives a reload", () => {
             await commands.flushHeldMessages();
             dispose();
         });
-        hub.kept.set("agent-1", [{ message_id: "user_waiting", text: "when this turn ends", attachments: [IMAGE], waiting_ahead: 0 }]);
+        const [row] = hub.kept.get("agent-1")!;
+        expect(row, "the pane leaves the copy of a message srv took to srv").toBeDefined();
+        hub.kept.set("agent-1", [{ ...row, waiting_ahead: 0 }]);
         hub.agentInput.mockClear();
         await createRoot(async (dispose) => {
             const { commands, pending } = pane("block-after");
             await commands.restoreHeldMessages();
 
-            expect(pending()).toMatchObject([{ id: "user_waiting", flushing: true, waiting: { ahead: 0 } }]);
+            expect(pending()).toMatchObject([{ id: row.message_id, flushing: true, waiting: { ahead: 0 } }]);
             expect(commands.hasHeldMessages()).toBe(false);
             expect(await commands.recallLatestQueued()).toEqual({ text: "when this turn ends", attachments: [IMAGE] });
-            expect(hub.withdraw).toHaveBeenCalledWith({}, { blockid: "block-after", message_id: "user_waiting" });
+            expect(hub.withdraw).toHaveBeenCalledWith({}, { blockid: "block-after", message_id: row.message_id });
             expect(sent()).toEqual([]);
+            dispose();
+        });
+    });
+
+    it("drops the copy of a send srv refused, so a later reload does not send it", async () => {
+        hub.agentInput.mockRejectedValue(new Error("no controller for block"));
+        await createRoot(async (dispose) => {
+            const { commands } = pane("block-before");
+            await commands.sendMessage("refused", true);
+            await commands.flushHeldMessages();
+            expect(hub.kept.get("agent-1")).toEqual([]);
             dispose();
         });
     });

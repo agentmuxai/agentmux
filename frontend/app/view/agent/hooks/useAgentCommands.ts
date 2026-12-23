@@ -950,23 +950,25 @@ async function deliverToBackend(
     authFailureToPreserve: PaneFailure | null,
     /** The turn a held message was held during, for its flush. */
     joinsTurn?: number,
-): Promise<void> {
-    if (!checkAuthGuard(opts, s, message, messageId, initiatesTurn, authFailureToPreserve)) return;
+): Promise<boolean> {
+    // false: refused, and the pane has said so and kept the text.
+    if (!checkAuthGuard(opts, s, message, messageId, initiatesTurn, authFailureToPreserve)) return false;
 
     await applyRuntimeArgs(opts);
 
     // Re-check after the SetMetaCommand gap — see checkAuthGuard.
-    if (!checkAuthGuard(opts, s, message, messageId, initiatesTurn, authFailureToPreserve)) return;
+    if (!checkAuthGuard(opts, s, message, messageId, initiatesTurn, authFailureToPreserve)) return false;
 
-    if (!(await postToBackend(opts, s, message, messageId, initiatesTurn, joinsTurn))) return;
+    if (!(await postToBackend(opts, s, message, messageId, initiatesTurn, joinsTurn))) return false;
 
     if (!armExpiry) {
         // A held message has no expiry, so nothing else would end its "Sending" row if the acceptance event
         // never reached the pane: srv's answer is the evidence the pane settles it on.
         opts.model.dispatchPane({ type: "PendingMessageDelivered", id: messageId, at: Date.now() });
-        return;
+        return true;
     }
     armPendingExpiry(opts, s, messageId);
+    return true;
 }
 
 // Fast-fail when the pane already knows auth is bad, instead of a
@@ -1265,7 +1267,7 @@ function rejectHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: H
     opts.model.dispatchPane({ type: "PendingMessageRejected", id: item.id });
 }
 
-function deliverHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: HeldMessage): Promise<void> {
+async function deliverHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: HeldMessage): Promise<void> {
     // initiatesTurn from the item, not false: if an idle-send
     // hold's RPC fails, its optimistic TurnStart must be rolled
     // back, and with no expiry timer nothing else would (#2338).
@@ -1285,7 +1287,7 @@ function deliverHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: 
     const phase = snap?.turnPhase;
     const stopped = phase?.kind === "Interrupting" || (phase?.kind === "Done" && phase.outcome !== "completed");
     const joinsTurn = item.initiatedTurnOptimistically || stopped ? undefined : turnToJoin(snap?.turnLedger);
-    const delivery = deliverToBackend(
+    const taken = await deliverToBackend(
         opts,
         s,
         item.text,
@@ -1295,8 +1297,9 @@ function deliverHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: 
         /* authFailureToPreserve */ null,
         joinsTurn,
     );
-    // Sent, or refused and handed back to the person: either way a later reload must not send it again.
-    return delivery.then(() => (item.keptFor ? dropHeld(item.keptFor, item.id) : undefined));
+    // Refused and handed back to the person: a later reload must not send it. One srv took is srv's to forget: it
+    // may only have queued it behind the running turn, and the copy is what survives a reload or a quit then.
+    if (!taken && item.keptFor) await dropHeld(item.keptFor, item.id);
 }
 
 /**
