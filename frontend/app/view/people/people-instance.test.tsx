@@ -122,7 +122,7 @@ describe("the People pane", () => {
                 close = dispose;
                 return create(host());
             });
-            const first = render(() => <instance.component />);
+            const first = render(() => <instance.component ctx={host()} />);
             await screen.findByText("seen");
             first.unmount();
             close();
