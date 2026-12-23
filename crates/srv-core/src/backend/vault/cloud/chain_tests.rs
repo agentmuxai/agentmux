@@ -18,7 +18,7 @@ fn id(seed: &[u8; 32]) -> String {
 
 fn member(seed: &[u8; 32]) -> Member {
     let public = canon::public_of(seed);
-    Member { key_id: key_id(&public), pk: canon::b64u(&public), xpk: None, kind: MemberKind::Desktop, sealed: None }
+    Member { key_id: key_id(&public), pk: canon::b64u(&public), xpk: Some(canon::b64u(&[7; 32])), kind: MemberKind::Desktop, sealed: Some(canon::b64u(b"sealed key")) }
 }
 
 fn list(seq: u64, prev: String, seeds: &[&[u8; 32]], signer: &[u8; 32]) -> MemberList {
@@ -102,6 +102,18 @@ fn a_machine_cannot_admit_itself_and_the_epoch_moves_only_with_a_new_key() {
     assert_eq!(one.next(&head_of(HeadKind::Members, 1, &two, &FIRST), Some(&first)), Err(Refused::Members), "another list");
     let unchained = list(2, "1".repeat(64), &[&FIRST, &SECOND], &FIRST);
     assert_eq!(one.next(&head_of(HeadKind::Members, 1, &unchained, &FIRST), Some(&unchained)), Err(Refused::Gap));
+}
+
+#[test]
+fn a_member_without_its_sealed_key_and_a_head_out_of_shape_are_refused() {
+    let (one, first) = founded();
+    let mut two = list(2, first.hash().unwrap(), &[&FIRST, &SECOND], &FIRST);
+    two.members[0].sealed = None;
+    let two = two.sign(&FIRST).unwrap();
+    assert_eq!(one.next(&head(2, HeadKind::Members, one.head_hash.clone(), 1, &two, &FIRST), Some(&two)), Err(Refused::Malformed));
+    let mut big = head(2, HeadKind::Data, one.head_hash.clone(), 1, &first, &FIRST);
+    big.rec_count = 2_001;
+    assert_eq!(one.next(&big.sign(&FIRST).unwrap(), None), Err(Refused::Malformed));
 }
 
 #[test]

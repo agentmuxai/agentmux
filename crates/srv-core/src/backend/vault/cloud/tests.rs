@@ -118,6 +118,28 @@ fn a_document_with_a_field_of_its_own_is_not_read() {
 }
 
 #[test]
+fn a_document_that_leaves_a_field_out_is_not_read() {
+    let mut value = serde_json::to_value(list()).unwrap();
+    assert!(value.as_object_mut().unwrap().remove("rv").is_some());
+    assert!(serde_json::from_value::<MemberList>(value).is_err());
+    let mut member = serde_json::to_value(&list().members[0]).unwrap();
+    assert!(member.as_object_mut().unwrap().remove("xpk").is_some());
+    assert!(serde_json::from_value::<Member>(member).is_err());
+    let mut record = serde_json::to_value(header("r1", 1)).unwrap();
+    assert!(record.as_object_mut().unwrap().remove("base").is_some());
+    assert!(serde_json::from_value::<RecordHeader>(record).is_err());
+}
+
+#[test]
+fn a_weak_key_signs_nothing() {
+    let mut identity = [0_u8; 32];
+    identity[0] = 1;
+    let mut signature = [0_u8; 64];
+    signature[0] = 1;
+    assert!(!canon::verify(&identity, LABEL_MEMBERS, &list(), &canon::b64u(&signature)));
+}
+
+#[test]
 fn a_record_named_twice_has_no_digest() {
     assert_eq!(rec_digest(&[header("r1", 1), header("r1", 2)]), None);
 }

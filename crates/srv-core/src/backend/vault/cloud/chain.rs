@@ -3,6 +3,8 @@
 //
 //! What a machine checks before it believes a head. It holds a mark, the last head it checked with the member list
 //! that head stands on, and moves it forward one generation at a time. Nothing the service says is taken on its word.
+//! In a list that is believed every member, a desktop or a recovery key, has a 32-byte sealing key and its own sealed
+//! copy of the Vault's key.
 
 use super::canon;
 use super::wire::{rec_digest, Head, HeadKind, Member, MemberKind, MemberList, RecordHeader};
@@ -46,9 +48,14 @@ fn signer_key(list: &MemberList, key_id: &str) -> Result<[u8; 32], Refused> {
     list.member(key_id).filter(|m| m.kind == MemberKind::Desktop).and_then(Member::public).ok_or(Refused::Signer)
 }
 
+/// Whether every member of `list` can be given the Vault's key and has been.
+fn keyed(list: &MemberList) -> bool {
+    list.members.iter().all(|m| m.xpk.is_some() && m.sealed.is_some())
+}
+
 /// The mark a new Vault starts with: its first head and list, both signed by the one machine in it.
 pub fn founding(collection: &str, head: &Head, list: &MemberList) -> Result<Mark, Refused> {
-    let first = head.v == 1
+    let first = head.well_formed()
         && head.collection == collection
         && list.collection == collection
         && head.generation == 1
@@ -58,6 +65,7 @@ pub fn founding(collection: &str, head: &Head, list: &MemberList) -> Result<Mark
         && list.seq == 1
         && list.prev == zeros()
         && list.well_formed()
+        && keyed(list)
         && list.members.len() == 1;
     if !first {
         return Err(Refused::Malformed);
@@ -101,7 +109,7 @@ impl Mark {
         if head.generation <= self.generation {
             return self.same(head).map(|()| self.clone());
         }
-        if head.v != 1 || head.collection != self.members.collection {
+        if !head.well_formed() || head.collection != self.members.collection {
             return Err(Refused::Malformed);
         }
         if Some(head.generation) != self.generation.checked_add(1) || head.prev != self.head_hash {
@@ -132,7 +140,7 @@ impl Mark {
         if head.kind == HeadKind::Data || list.hash().as_deref() != Some(head.members_ref.as_str()) {
             return Err(Refused::Members);
         }
-        if list.collection != self.members.collection || !list.well_formed() {
+        if list.collection != self.members.collection || !list.well_formed() || !keyed(list) {
             return Err(Refused::Malformed);
         }
         if Some(list.seq) != self.members.seq.checked_add(1) || list.prev != held {

@@ -6,7 +6,7 @@
 //! the same document.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -24,6 +24,11 @@ pub fn b64u(bytes: &[u8]) -> String {
 /// Exactly `N` bytes from their one unpadded base64url spelling.
 pub fn from_b64u<const N: usize>(text: &str) -> Option<[u8; N]> {
     URL_SAFE_NO_PAD.decode(text).ok()?.try_into().ok()
+}
+
+/// How many bytes an unpadded base64url text holds, when it is one.
+pub fn b64u_len(text: &str) -> Option<usize> {
+    URL_SAFE_NO_PAD.decode(text).ok().map(|bytes| bytes.len())
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -125,11 +130,12 @@ pub fn sign<T: Serialize>(seed: &[u8; 32], label: &str, doc: &T) -> Option<Strin
     Some(b64u(&signature.to_bytes()))
 }
 
+/// Whether `sig` is that key's signature of `doc`. A weak (small-order) key signs nothing.
 pub fn verify<T: Serialize>(public: &[u8; 32], label: &str, doc: &T, sig: &str) -> bool {
     let Some(signature) = from_b64u::<64>(sig) else { return false };
     let Ok(key) = VerifyingKey::from_bytes(public) else { return false };
     let Some(bytes) = signed_bytes(label, doc) else { return false };
-    key.verify(&bytes, &Signature::from_bytes(&signature)).is_ok()
+    key.verify_strict(&bytes, &Signature::from_bytes(&signature)).is_ok()
 }
 
 /// The public half of a signing seed.
