@@ -190,8 +190,12 @@ function onMountFinished(state: LaunchPhaseState, command: Cmd<"MountFinished">)
         case "error":
             next = { ...state, agentReady: true };
             break;
-        case "fatal":
+        case "fatal": {
+            // Nothing will run: end the spinner and keep the reason on screen (the phase goes with MountEnded).
+            const why = state.phase?.kind === "failed" ? ` ${state.phase.reason}` : " See the Log panel for why.";
+            next = { ...state, agentReady: true, authNotice: `The agent could not start.${why}` };
             break;
+        }
     }
     return { state: next, events: [{ type: "mount-finished", result: command.result }] };
 }

@@ -89,7 +89,7 @@ describe("launch-phase-state: the mount-time launch flow", () => {
         ["success", false, { agentReady: true, authStatus: "unknown", canRetry: false }],
         ["auth_failed", false, { agentReady: true, authStatus: "unauthenticated", canRetry: true }],
         ["error", false, { agentReady: true, authStatus: "unknown", canRetry: false }],
-        ["fatal", false, { agentReady: false, authStatus: "unknown", canRetry: false }],
+        ["fatal", false, { agentReady: true, authStatus: "unknown", canRetry: false }],
     ] as const)("MountFinished(%s, confirmed=%s)", (result, authConfirmed, expected) => {
         const { state, events } = run([{ type: "MountStarted" }, { type: "MountFinished", result, authConfirmed }]);
         expect(state).toMatchObject({ ...expected, mountRunning: true });
@@ -115,6 +115,17 @@ describe("launch-phase-state: the mount-time launch flow", () => {
         ]);
         expect(state).toMatchObject({ mountRunning: false, phase: null, agentReady: true });
         expect(types(events)).toContain("mount-ended");
+    });
+
+    it("a fatal launch ends its spinner and says why, so the pane is not left on a Working row", () => {
+        const { state } = run([
+            { type: "MountStarted" },
+            { type: "MountPhaseReported", phase: { kind: "failed", reason: "Docker is not running." } },
+            { type: "MountFinished", result: "fatal", authConfirmed: false },
+            { type: "MountEnded" },
+        ]);
+        expect(state).toMatchObject({ mountRunning: false, agentReady: true, phase: null });
+        expect(state.authNotice).toBe("The agent could not start. Docker is not running.");
     });
 
     it("MountFinished without a running flow is dropped", () => {
