@@ -93,8 +93,6 @@ describe("chooseCompactKeys", () => {
     });
 
     it("puts the account first, Shell after the context reading, and the jump just before the view eye", () => {
-        // The role's area is the cheapest thing on the strip to give up.
-        expect(COMPACT_ORDER[0]).toBe("seat");
         expect(COMPACT_ORDER.indexOf("auth")).toBeLessThan(COMPACT_ORDER.indexOf("ctx"));
         expect(COMPACT_ORDER.indexOf("ctx")).toBeLessThan(COMPACT_ORDER.indexOf("hostShell"));
         expect(COMPACT_ORDER.indexOf("hostShell")).toBeLessThan(COMPACT_ORDER.indexOf("jump"));
@@ -342,6 +340,36 @@ describe("chooseForms: the account never shows a shorter form in a wider strip",
         const plain = [...chooseCompactKeys(order, full, compact, rows)];
         expect([...chooseForms(order, full, compact, rows).keys]).toEqual(plain);
         expect([...chooseForms(order, full, compact, rows, { key: "auth", budgets: ACCOUNT_BUDGETS, middle: {} }).keys]).toEqual(plain);
+    });
+});
+
+describe("chooseForms: the seat never shrinks anything else", () => {
+    // The account ("Logged in"), then the seat's tag: "Leader · product", or "Leader".
+    const full = { runtime: 168, auth: 152, seat: 200, ctx: 256, hostShell: 72 };
+    const compact = { auth: 32, seat: 90, ctx: 112, hostShell: 32 };
+    const without = { ...full, seat: 0 };
+    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: Object.fromEntries(ACCOUNT_BUDGETS.map((b) => [b, 30 + b * 8])) };
+    const widths = Array.from({ length: 176 }, (_, i) => 200 + i * 4);
+
+    it("leaves every other slot as it is without a seat, at every width", () => {
+        for (const width of widths) {
+            const withSeat = chooseForms(COMPACT_ORDER, full, compact, rowsAt(width), ranked);
+            const alone = chooseForms(COMPACT_ORDER, without, compact, rowsAt(width), ranked);
+            withSeat.keys.delete("seat");
+            expect([...withSeat.keys].sort(), `${width} px`).toEqual([...alone.keys].sort());
+            expect(withSeat.budget, `${width} px`).toBe(alone.budget);
+        }
+    });
+
+    it("drops the area only where that saves a row", () => {
+        for (const width of widths) {
+            const rows = rowsAt(width);
+            const { keys, budget } = chooseForms(COMPACT_ORDER, full, compact, rows, ranked);
+            const others: Record<string, number> = { ...full };
+            for (const k of keys) if (k !== "seat") others[k] = compact[k as keyof typeof compact];
+            if (budget !== undefined) others.auth = ranked.middle[budget];
+            expect(keys.has("seat"), `${width} px`).toBe(rows({ ...others, seat: compact.seat }) < rows(others));
+        }
     });
 });
 

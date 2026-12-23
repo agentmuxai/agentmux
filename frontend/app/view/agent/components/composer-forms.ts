@@ -19,14 +19,17 @@
  */
 import { API_MARK } from "../failure/key-accounts";
 
+/** The agent's role tag. It is not in `COMPACT_ORDER`: it never shrinks another slot (`chooseForms`). */
+export const SEAT_KEY = "seat";
+
 
 /**
- * Collapse order, first to collapse first: the seat (to its role, without the area), the account (to its dot and
- * initial), the context reading (to "392k/1m", Compact to an icon), Shell (to an icon), the jump to the last message (it leaves the row; its
+ * Collapse order, first to collapse first: the account (to its dot and initial), the context reading (to
+ * "392k/1m", Compact to an icon), Shell (to an icon), the jump to the last message (it leaves the row; its
  * width counts with Shell, `foldJumpWidth`), the view chip (to an eye), then the CPU readout, last, because
  * its compact form is almost as wide as its full one.
  */
-export const COMPACT_ORDER = ["seat", "auth", "ctx", "hostShell", "jump", "view", "stats"] as const;
+export const COMPACT_ORDER = ["auth", "ctx", "hostShell", "jump", "view", "stats"] as const;
 
 /**
  * The jump arrow is drawn inside Shell, left of the eye, so the row layout must not also give it a slot.
@@ -100,6 +103,26 @@ export interface RankedSlot {
  * slot, did not have.
  */
 export function chooseForms(
+    order: readonly string[],
+    full: Record<string, number>,
+    compact: Record<string, number>,
+    rowCount: (widths: Record<string, number>) => number,
+    ranked?: RankedSlot
+): { keys: Set<string>; budget: number | undefined } {
+    if (!((full[SEAT_KEY] ?? 0) > 0)) return chooseRest(order, full, compact, rowCount, ranked);
+    // The seat is fitted into what the others leave: they take the forms they would have without it, and it drops
+    // its area only where that saves a row. With no room beside them it has a row of its own.
+    const forms = chooseRest(order, { ...full, [SEAT_KEY]: 0 }, compact, rowCount, ranked);
+    const widths = { ...full };
+    for (const k of forms.keys) widths[k] = compact[k] ?? full[k];
+    if (ranked && forms.budget !== undefined) widths[ranked.key] = ranked.middle[forms.budget]!;
+    const narrow = compact[SEAT_KEY];
+    if (narrow !== undefined && rowCount({ ...widths, [SEAT_KEY]: narrow }) < rowCount(widths)) forms.keys.add(SEAT_KEY);
+    return forms;
+}
+
+/** `chooseForms` for every slot but the seat. */
+function chooseRest(
     order: readonly string[],
     full: Record<string, number>,
     compact: Record<string, number>,
