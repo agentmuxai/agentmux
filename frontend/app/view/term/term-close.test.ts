@@ -17,7 +17,7 @@ function aTerminal() {
         sized: vi.fn(),
         started: vi.fn(async () => {}),
     };
-    const wrap = Object.assign(Object.create(TermWrap.prototype) as TermWrap, {
+    const wrap = Object.assign(Object.create(TermWrap.prototype), {
         blockId: "closed-block",
         connectElem: document.createElement("div"),
         terminal: { rows: 24, cols: 80, options: {}, open: () => {}, onData: none, onKey: none, onSelectionChange: none, dispose: () => {} },
@@ -37,7 +37,8 @@ function aTerminal() {
         processAndCacheData: spies.saved,
         sendTermSize: spies.sized,
         resyncController: spies.started,
-    });
+        startWatch: { stop: () => {} },
+    }) as TermWrap;
     return { wrap, spies, finishReplay };
 }
 

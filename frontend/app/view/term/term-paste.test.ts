@@ -13,13 +13,13 @@ import { TermWrap } from "./termwrap";
 function multiInputPane() {
     const focused: string[] = [];
     const others: string[] = [];
-    const wrap = Object.assign(Object.create(TermWrap.prototype) as TermWrap, {
+    const wrap = Object.assign(Object.create(TermWrap.prototype), {
         loaded: true,
         pasteActive: false,
         predict: null,
         sendDataHandler: (data: string) => focused.push(data),
         multiInputCallback: (data: string) => others.push(data),
-    });
+    }) as TermWrap;
     // As xterm does: a paste turns line breaks into \r, adds the bracketed paste marks, and hands it on at once.
     Object.assign(wrap, {
         terminal: {
@@ -28,7 +28,7 @@ function multiInputPane() {
             paste: (text: string) => wrap.handleTermData(`\x1b[200~${text.replace(/\n/g, "\r")}\x1b[201~`),
         },
     });
-    const model = Object.assign(Object.create(TermViewModel.prototype) as TermViewModel, { termRef: { current: wrap } });
+    const model = Object.assign(Object.create(TermViewModel.prototype), { termRef: { current: wrap } }) as TermViewModel;
     return { wrap, model, focused, others };
 }
 
