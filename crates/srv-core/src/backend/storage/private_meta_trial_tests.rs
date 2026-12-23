@@ -8,6 +8,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use agentmux_common::win32::NoWindow;
 use rusqlite::params;
 use rusqlite::types::Value as Cell;
 use serde_json::{json, Value};
@@ -239,6 +240,7 @@ fn scrub_trial_run_ended_halfway() {
     let before = dump(&fill(&path));
     let flag = flags.path().join("stopped");
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .no_window()
         .args(["scrub_trial_child", "--ignored", "--nocapture"])
         .env("SCRUB_TRIAL_DB", &path)
         .env("SCRUB_STOP_AT", "55")
