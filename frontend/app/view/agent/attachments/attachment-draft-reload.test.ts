@@ -92,6 +92,31 @@ describe("attachment draft across a reload", () => {
         expect(JSON.parse(sessionStorage.getItem("agentmux:attachment-draft:b1")!)).toEqual([{ id: "a1", name: "one.png" }]);
     });
 
+    it("a reload while the files are still being looked up keeps them", async () => {
+        sessionStorage.setItem("agentmux:attachment-draft:b1", JSON.stringify([{ id: "a1", name: "one.png" }]));
+        hub.info.mockImplementationOnce(() => new Promise(() => {}));
+        const before = await freshModule();
+        before.getAttachmentDraft("b1");
+        expect(before.saveAllAttachmentDrafts()).toBe(true);
+
+        const after = await freshModule();
+        const draft = after.getAttachmentDraft("b1");
+        await vi.waitFor(() => expect(draft.refs()).toEqual([{ id: "a1", name: "one.png" }]));
+    });
+
+    it("a reload right after the pane changes back to an agent keeps that agent's files", async () => {
+        const before = await freshModule();
+        const first = before.getAttachmentDraft("b1");
+        await first.restoreRefs([{ id: "a1", name: "one.png" }]);
+        first.handOver("agent-a", "agent-b");
+        hub.info.mockImplementationOnce(() => new Promise(() => {}));
+        first.handOver("agent-b", "agent-a");
+
+        const after = await freshModule();
+        const draft = after.getAttachmentDraft("b1");
+        await vi.waitFor(() => expect(draft.refs()).toEqual([{ id: "a1", name: "one.png" }]));
+    });
+
     it("a send clears what's stored", async () => {
         const { getAttachmentDraft } = await freshModule();
         const draft = getAttachmentDraft("b1");
