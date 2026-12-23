@@ -18,6 +18,9 @@ import { VaultArrivalCards, VaultJoinCards } from "./vault-sharing";
 import { deleteVault, vaultList } from "./vault-store";
 import { agentsSummary, ALL_VAULTS } from "./vault-vaults";
 
+/** Where the person went while the open form had unsaved text: a Vault picked, or a form asked for. */
+type Leaving = { pick: string } | { open: VaultInfo | null };
+
 /** What the Vaults row has open under it, and the Vault about to be deleted. */
 function createVaultsRow(props: { value: string; onChange: (id: string) => void }) {
     // `undefined`: nothing; `null`: a new Vault's form; a Vault: that one's.
@@ -30,22 +33,33 @@ function createVaultsRow(props: { value: string; onChange: (id: string) => void 
         ...(vaultList().length > 1 ? [{ value: ALL_VAULTS, label: t("vault.vaults.all") }] : []),
         ...vaultList().map((v) => ({ value: v.id, label: `${v.label} (${v.entries})` })),
     ]);
-    // Whether the open form has changes not saved, and the Vault picked while it had: asked about before leaving them.
+    // Whether the open form has changes not saved, and where the person went while it had: asked about first.
     const [dirty, setDirty] = createSignal(false);
-    const [asking, setAsking] = createSignal<string | null>(null);
+    const [asking, setAsking] = createSignal<Leaving | null>(null);
     const close = () => {
         setEditing(undefined);
         setDirty(false);
         setAsking(null);
     };
     const done = (created?: string) => {
-        const picked = created ?? asking();
+        const to = asking();
         close();
-        if (picked !== null) props.onChange(picked);
+        if (created) props.onChange(created);
+        else if (to && "pick" in to) props.onChange(to.pick);
+        else if (to && "open" in to) setEditing(to.open);
+    };
+    /** The pencil (a Vault) and New Vault (null). */
+    const openForm = (vault: VaultInfo | null) => {
+        const open = editing();
+        // Already open. By id: a list read makes a new object of the same Vault.
+        if (open !== undefined && open?.id === vault?.id) return;
+        if (open !== undefined && dirty()) return void setAsking({ open: vault });
+        setAsking(null);
+        setEditing(vault);
     };
     const pick = (id: string) => {
         const open = editing();
-        if (open && dirty() && id !== open.id) return void setAsking(id);
+        if (open && dirty() && id !== open.id) return void setAsking({ pick: id });
         setAsking(null);
         props.onChange(id);
     };
@@ -57,17 +71,20 @@ function createVaultsRow(props: { value: string; onChange: (id: string) => void 
         setEditing(picked);
     };
     const discard = () => {
-        const id = asking();
+        const to = asking();
+        if (!to) return;
         setDirty(false);
         setAsking(null);
-        if (id !== null) props.onChange(id);
+        if ("pick" in to) props.onChange(to.pick);
+        else setEditing(to.open);
         follow();
     };
     const keepEditing = () => {
         const open = editing();
+        const to = asking();
         setAsking(null);
-        // The pick was changed from elsewhere in the pane: it goes back to the form's Vault.
-        if (open && chosen()?.id !== open.id) props.onChange(open.id);
+        // The pick may have been changed from elsewhere in the pane: it goes back to the form's Vault.
+        if (open && to && "pick" in to && chosen()?.id !== open.id) props.onChange(open.id);
     };
     // A Vault's open form is that of the picked Vault: it follows the pick, and closes when its Vault is gone or
     // none is picked. A new Vault's form belongs to no Vault and stays.
@@ -77,7 +94,7 @@ function createVaultsRow(props: { value: string; onChange: (id: string) => void 
             if (!open) return;
             if (!list.some((v) => v.id === open.id)) return close();
             if (picked?.id === open.id) return;
-            if (dirty()) setAsking(props.value);
+            if (dirty()) setAsking({ pick: props.value });
             else follow();
         })
     );
@@ -87,14 +104,19 @@ function createVaultsRow(props: { value: string; onChange: (id: string) => void 
         try {
             await deleteVault(v.id);
             setError(null);
-            setEditing(undefined);
+            // Only that Vault's form goes with it: text typed for a new Vault stays.
+            if (editing()?.id === v.id) close();
             props.onChange(ALL_VAULTS);
         } catch (e) {
             setError(errorText(e));
         }
         setDeleting(null);
     };
-    return { editing, setEditing, deleting, setDeleting, error, chosen, options, done, confirmDelete, asking, setDirty, pick, discard, keepEditing };
+    const picked = () => {
+        const to = asking();
+        return to && "pick" in to ? to.pick : undefined;
+    };
+    return { editing, deleting, setDeleting, error, chosen, options, done, confirmDelete, asking, picked, setDirty, openForm, pick, discard, keepEditing };
 }
 
 /** The Vaults row: a dropdown that narrows the list to one Vault (or all of them), who the chosen Vault is for,
@@ -109,26 +131,26 @@ export function VaultPicker(props: { value: string; onChange: (id: string) => vo
     return (
         <>
             <div class="vault-picker" ref={row}>
-                <Select class="vault-picker-select" density="compact" ariaLabel={t("vault.vaults.choose")} options={s.options()} value={s.asking() ?? s.chosen()?.id ?? ALL_VAULTS} onChange={s.pick} />
+                <Select class="vault-picker-select" density="compact" ariaLabel={t("vault.vaults.choose")} options={s.options()} value={s.picked() ?? s.chosen()?.id ?? ALL_VAULTS} onChange={s.pick} />
                 <Show when={s.chosen()}>
                     {(v) => (
                         <>
                             <span class="warden-manager-dim vault-picker-agents">{agentsSummary(v().agents)}</span>
-                            <IconButton icon="pen" label={t("vault.vaults.change", { name: v().name })} density="compact" onClick={() => s.setEditing(v())} />
+                            <IconButton icon="pen" label={t("vault.vaults.change", { name: v().name })} density="compact" onClick={() => s.openForm(v())} />
                             <Show when={v().id !== "personal"}>
                                 <IconButton icon="trash" label={t("vault.vaults.delete", { name: v().name })} density="compact" onClick={() => s.setDeleting(v())} />
                             </Show>
                         </>
                     )}
                 </Show>
-                <Button density="compact" icon="plus" onClick={() => s.setEditing(null)}>
+                <Button density="compact" icon="plus" onClick={() => s.openForm(null)}>
                     {t("vault.vaults.new")}
                 </Button>
                 {props.extra}
             </div>
-            <Show when={s.asking() !== null}>
+            <Show when={s.asking()}>
                 <ConfirmPanel
-                    title={t("vault.vaults.discardTitle", { name: s.editing()?.name ?? "" })}
+                    title={s.editing() ? t("vault.vaults.discardTitle", { name: s.editing()?.name ?? "" }) : t("vault.vaults.discardNewTitle")}
                     confirmLabel={t("vault.vaults.discardConfirm")}
                     cancelLabel={t("vault.vaults.discardKeep")}
                     destructive

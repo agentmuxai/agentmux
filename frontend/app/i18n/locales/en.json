@@ -3503,6 +3503,7 @@
     "vault.vaults.change": "Change {{name}}",
     "vault.vaults.discardTitle": "Discard the changes to {{name}}?",
     "vault.vaults.discardAbout": "They are not saved.",
+    "vault.vaults.discardNewTitle": "Discard the new Vault?",
     "vault.vaults.discardConfirm": "Discard changes",
     "vault.vaults.discardKeep": "Keep editing",
     "vault.vaults.delete": "Delete {{name}}",
