@@ -16,7 +16,7 @@
 
 use std::path::PathBuf;
 
-use crate::registry::{Handover, RetiredMark};
+use crate::registry::RetiredMark;
 
 use agentmux_common::api_types::ImportAgentRequest;
 
@@ -155,7 +155,8 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let st = state.clone();
     let path = file;
     let name = plan.name.clone();
-    let outcome = tokio::task::spawn_blocking(move || apply(&st, &path, &loaded, plan))
+    let by = leader.def.slug.clone();
+    let outcome = tokio::task::spawn_blocking(move || apply(&st, &path, &loaded, plan, &by))
         .await
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {e}")))?;
     match outcome {
@@ -363,17 +364,24 @@ fn recheck_restore(state: &AppState, uid: &str, restores: bool) -> Result<(), St
     Ok(())
 }
 
-/// Makes the agent. A restored agent's shared record is still where its deletion put it, and a write skips such an id, so it is
-/// brought back first, without the retire mark it may carry (the start gate refuses an agent that has one, and a restore says
-/// it is back); both are put back if the agent could not be made.
-fn insert_agent(state: &AppState, uid: &str, restores: bool, def: &mut AgentDefinition) -> Result<(), String> {
-    let kept = if restores { Some(restore::kept_record(state, uid)) } else { None };
+/// Makes the agent. One that keeps its id may have been deleted here: its shared record is still where the deletion put it, and
+/// a write skips such an id, so it is brought back first, without the mark it may carry (the start gate refuses an agent that
+/// has one). A restore, with no mode asked for, only ever clears a retire mark (`recheck_restore`); a move was asked for by
+/// name, or is a hand-over the person accepted, and clears whichever there is. Both are put back if the agent could not be
+/// made. `kept_id_by` is who imports an agent that keeps its id; `None` makes a copy under an id of its own.
+fn insert_agent(state: &AppState, uid: &str, restores: bool, kept_id_by: Option<&str>, def: &mut AgentDefinition) -> Result<(), String> {
     if restores {
-        // Looked at once more with the record that is brought back: only a retire mark is cleared, never one that keeps an agent
-        // from running in two places.
+        // Looked at once more with the record that is brought back.
         recheck_restore(state, uid, true)?;
+    }
+    // A kept record that cannot be read stays where it is.
+    let kept = match state.mstore.agent_retired_mark_get(uid) {
+        Ok(kept) if kept_id_by.is_some() && kept != RetiredMark::Absent => Some(kept),
+        _ => None,
+    };
+    if let Some(kept) = &kept {
         state.mstore.agent_retired_restore(uid).map_err(|e| format!("the agent's kept record could not be brought back: {e}"))?;
-        if matches!(&kept, Some(RetiredMark::Marked(h)) if h.state == Handover::RETIRED) {
+        if matches!(kept, RetiredMark::Marked(_)) {
             if let Err(e) = state.mstore.agent_handover_set(uid, None) {
                 let _ = state.mstore.agent_retired_keep_again(uid);
                 return Err(format!("the agent's retire mark could not be cleared: {e}"));
@@ -388,7 +396,14 @@ fn insert_agent(state: &AppState, uid: &str, restores: bool, def: &mut AgentDefi
             let _ = state.mstore.agent_retired_keep_again(uid);
         }
         format!("the agent could not be made: {e}")
-    })
+    })?;
+    // A retirement has a row of its own too, which the lists and the scheduler read. It changes only a retired one.
+    if let Some(by) = kept_id_by {
+        if let Err(e) = state.id_store.retirement_restored(uid, by, agentmux_common::time::now_ms()) {
+            tracing::warn!(agent = uid, error = %e, "import: the retirement could not be marked restored; Restore in My Agents does the same");
+        }
+    }
+    Ok(())
 }
 
 /// Puts the archive's conversations into the store, a long one part by part in the order of the part names; `zones` is every
@@ -413,7 +428,7 @@ fn place_conversations(gfs: &crate::backend::storage::filestore::FileStore, read
 }
 
 /// Makes the agent: its conversation, its memory, then the definition, last. A failure takes back what was put.
-fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) -> Result<Applied, SpawnError> {
+fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, by: &str) -> Result<Applied, SpawnError> {
     let fail = |m: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {m}"));
     let file = std::fs::File::open(path).map_err(|e| fail(format!("cannot open the file again: {e}")))?;
     let mut reader = ArchiveReader::open(std::io::BufReader::new(file), Limits::default()).map_err(|e| fail(e.to_string()))?;
@@ -481,7 +496,7 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
 
     // The agent is made last: it is only then in My Agents.
     let mut def = definition_of(&plan);
-    if let Err(e) = insert_agent(state, &plan.uid, plan.restores, &mut def) {
+    if let Err(e) = insert_agent(state, &plan.uid, plan.restores, matches!(plan.mode, Mode::Move).then_some(by), &mut def) {
         undo(&zones, &extra.memory_placed);
         return Err(fail(e));
     }

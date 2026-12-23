@@ -36,6 +36,7 @@ pub(super) fn kept_record(state: &AppState, id: &str) -> RetiredMark {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::storage::agent_retirements::{source, NewProposal, Proposal};
 
     fn here() -> Origin {
         Origin::Pinned { computer: "narko".into(), how: Pin::ThisComputer }
@@ -124,10 +125,27 @@ mod tests {
     async fn a_restored_agent_that_was_retired_before_it_was_deleted_starts_again() {
         let (state, _dir, id) = deleted_agent(Some(Handover::RETIRED));
         assert!(keeps_its_id(&here(), true, &kept_record(&state, &id)));
+        // It was retired here before it was deleted: the retirement has a row of its own.
+        let proposal = NewProposal { agent_id: &id, agent_name: "Restored", source: source::REQUEST, proposed_by: "Lead", reason: "done", now_ms: 1, retire_now: true };
+        let Proposal::Created(row) = state.id_store.retirement_propose(&proposal).unwrap() else { panic!("a new countdown") };
+        assert!(state.id_store.retirement_retired(&row.id, "Lead", "", "", &[], 2).unwrap());
         let mut def = crate::backend::storage::agents::test_agent_def(&id, "Restored", "claude", "host", 1, "");
-        super::super::insert_agent(&state, &id, true, &mut def).unwrap();
+        super::super::insert_agent(&state, &id, true, Some("Lead"), &mut def).unwrap();
+        assert!(state.id_store.retirements_in(crate::backend::storage::agent_retirements::state::RETIRED).unwrap().is_empty(), "no longer listed as retired");
+        let again = NewProposal { now_ms: 3, ..proposal };
+        assert!(matches!(state.id_store.retirement_propose(&again).unwrap(), Proposal::Created(_)), "and can be retired again");
         assert_eq!(state.mstore.agent_handover_get(&id).unwrap(), None, "no mark is left on the record");
         assert_eq!(crate::backend::agent_admission::handed_over_check(&state.mstore, &id, "Restored"), None, "the start gate lets it start");
+    }
+
+    #[tokio::test]
+    async fn a_deleted_agent_that_arrives_again_by_a_move_has_its_shared_record_back() {
+        let (state, dir, id) = deleted_agent(Some(Handover::MOVED));
+        let mut def = crate::backend::storage::agents::test_agent_def(&id, "Restored", "claude", "host", 1, "");
+        super::super::insert_agent(&state, &id, false, Some("Lead"), &mut def).unwrap();
+        let after_restart = crate::registry::DefinitionStore::open(dir.path().join("definitions")).unwrap();
+        assert!(after_restart.exists(&id), "its shared record is active");
+        assert_eq!(state.mstore.agent_handover_get(&id).unwrap(), None, "and it may start here");
     }
 
     #[tokio::test]
@@ -142,7 +160,7 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
         assert!(super::super::recheck_restore(&state, &id, true).is_err(), "the look after the yes refuses");
         let mut def = crate::backend::storage::agents::test_agent_def(&id, "Restored", "claude", "host", 1, "");
-        assert!(super::super::insert_agent(&state, &id, true, &mut def).is_err(), "and so does the making of the agent");
+        assert!(super::super::insert_agent(&state, &id, true, Some("Lead"), &mut def).is_err(), "and so does the making of the agent");
         assert!(state.mstore.agent_def_get(&id).unwrap().is_none(), "nothing was made");
         assert!(matches!(kept_record(&state, &id), RetiredMark::Marked(h) if h.state == Handover::MOVED), "the mark is still on the kept record");
     }
