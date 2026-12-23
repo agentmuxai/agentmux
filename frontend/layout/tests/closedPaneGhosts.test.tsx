@@ -16,6 +16,7 @@ vi.mock("@/app/drag/CrossWindowDragMonitor", () => ({ setCurrentDragPayload: () 
 vi.mock("@atlaskit/pragmatic-drag-and-drop/element/adapter", () => ({ dropTargetForElements: () => () => {} }));
 
 import { setAnimationSettings } from "@/app/motion/motion";
+import { beginLeaving } from "../lib/layoutClosing";
 import type { SettlingPass } from "../lib/settlingPass";
 import { ClosedPaneGhosts } from "../lib/tilelayout-shared";
 
@@ -62,5 +63,36 @@ describe("ClosedPaneGhosts (the frame of a pane that just closed)", () => {
         setAnimationSettings({ "animation:preset": "custom", "animation:reducemovement": true });
         const { container } = render(() => <ClosedPaneGhosts layoutModel={{ settlingPass: () => passWith("c") } as any} />);
         expect(container.querySelector<HTMLElement>(".tile-ghost")!.style.animationDuration).toBe("var(--duration-fast)");
+    });
+
+    // What a late first frame does to the drawn fade is measured in a browser: closedPaneGhosts.layout.test.ts.
+    it("starts a leaving pane's ghost on the clock its delay was read on, and leaves another ghost's clock alone", () => {
+        const frames: FrameRequestCallback[] = [];
+        vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+        const animations = new Map<Element, { startTime: number | null }>();
+        const had = Object.getOwnPropertyDescriptor(Element.prototype, "getAnimations");
+        Element.prototype.getAnimations = function (this: Element) {
+            if (!animations.has(this)) animations.set(this, { startTime: null });
+            return [animations.get(this) as unknown as Animation];
+        };
+        const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+        try {
+            const model = { settlingPass: () => passWith("c", "d") } as any;
+            beginLeaving(model, "c");
+            now.mockReturnValue(1040);
+            const { container } = render(() => <ClosedPaneGhosts layoutModel={model} />);
+            const [leaving, other] = container.querySelectorAll<HTMLElement>(".tile-ghost");
+            expect(leaving.style.animationDelay).toBe("-40ms");
+            // The next frame comes late: the fade's clock must not move with it.
+            now.mockReturnValue(1190);
+            frames.forEach((callback) => callback(1190));
+            expect(animations.get(leaving)?.startTime).toBe(1040);
+            expect(animations.get(other)?.startTime ?? null).toBeNull();
+        } finally {
+            now.mockRestore();
+            vi.unstubAllGlobals();
+            if (had) Object.defineProperty(Element.prototype, "getAnimations", had);
+            else delete (Element.prototype as { getAnimations?: unknown }).getAnimations;
+        }
     });
 });
