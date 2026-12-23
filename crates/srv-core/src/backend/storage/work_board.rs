@@ -143,6 +143,16 @@ pub struct BoardTask {
     pub card: WorkCard,
 }
 
+/// Which tasks [`Store::work_board_match`] keeps; an empty field or `None` matches any.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TaskMatch<'a> {
+    pub state: &'a str,
+    pub claimed_by: &'a str,
+    pub pr_url: &'a str,
+    /// Only the tasks last changed at or before this.
+    pub updated_at_most: Option<i64>,
+}
+
 /// One line of a task's history.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkEvent {
@@ -389,6 +399,29 @@ impl Store {
         limit: usize,
         now_ms: i64,
     ) -> Result<Vec<BoardTask>, StoreError> {
+        self.work_board_read(board_id, &TaskMatch::default(), finished_since_ms, limit, now_ms)
+    }
+
+    /// The tasks of [`Self::work_board_list`] that `wanted` keeps, on every board, newest first. The limit is applied to the
+    /// matches, so an old task is found however many newer ones there are.
+    pub fn work_board_match(
+        &self,
+        wanted: &TaskMatch<'_>,
+        finished_since_ms: i64,
+        limit: usize,
+        now_ms: i64,
+    ) -> Result<Vec<BoardTask>, StoreError> {
+        self.work_board_read(None, wanted, finished_since_ms, limit, now_ms)
+    }
+
+    fn work_board_read(
+        &self,
+        board_id: Option<&str>,
+        wanted: &TaskMatch<'_>,
+        finished_since_ms: i64,
+        limit: usize,
+        now_ms: i64,
+    ) -> Result<Vec<BoardTask>, StoreError> {
         let conn = self.conn().lock().unwrap();
         number_unboarded(&conn)?;
         let mut stmt =
@@ -402,6 +435,10 @@ impl Store {
             "SELECT {q}, {CARD_COLS} FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
               WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
                 AND (?3 = '' OR c.board_id = ?3)
+                AND (?4 = '' OR q.state = ?4)
+                AND (?5 = '' OR q.claimed_by = ?5)
+                AND (?6 = '' OR c.pr_url = ?6)
+                AND q.updated_at <= ?7
               ORDER BY q.updated_at DESC
               LIMIT ?2",
             q = q_cols(),
@@ -410,9 +447,19 @@ impl Store {
             failed = work_state::FAILED,
         );
         let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params![finished_since_ms, limit as i64, board_id.unwrap_or("")], |r| {
-            Ok(BoardTask { item: row_to_item(r)?, card: row_to_card(r)? })
-        })?;
+        let updated_at_most = wanted.updated_at_most.unwrap_or(i64::MAX);
+        let rows = stmt.query_map(
+            params![
+                finished_since_ms,
+                limit as i64,
+                board_id.unwrap_or(""),
+                wanted.state,
+                wanted.claimed_by,
+                wanted.pr_url,
+                updated_at_most
+            ],
+            |r| Ok(BoardTask { item: row_to_item(r)?, card: row_to_card(r)? }),
+        )?;
         let mut out = Vec::new();
         for r in rows {
             out.push(r?);
