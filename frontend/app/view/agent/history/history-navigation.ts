@@ -87,6 +87,7 @@ function useStartAt(s: HistoryReader): void {
     const openAt = async (at: HistoryAt): Promise<void> => {
         const archive = at.zone && !at.zone.endsWith(":current") ? at.zone : null;
         if (at.prompt === "before") return openBefore(at, archive);
+        s.forgetLanding?.();
         try {
             const loc = await RpcApi.HistoryLocateCommand(TabRpcClient, {
                 block_id: s.readBlockId,

@@ -27,6 +27,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         AgentSessionListArchivesCommand: vi.fn(async () => archiveRows.rows),
+        HistoryLocateCommand: vi.fn(async () => ({ line: 2 })),
         BlockfileLineCountCommand: vi.fn(async (_c: unknown, req: { archive_zone?: string }) => ({
             count: (req.archive_zone ? disk.archived : disk.lines).length,
             stream: "g:agent:a1:current",
@@ -112,6 +113,31 @@ describe("opened by Up from the conversation", () => {
 
         controls().next();
         expect(back).toHaveBeenCalledTimes(1);
+    });
+
+    it("no longer leads back once the tab is reopened at a position from somewhere else", async () => {
+        const back = vi.fn();
+        const [startAt, setStartAt] = createSignal<unknown>(makeHistoryAt({ prompt: "before", at_line: 2 }));
+        render(() => (
+            <AgentHistoryView
+                blockId="hist"
+                agentId="a1"
+                outputFormat={() => "claude-stream-json"}
+                startAt={startAt}
+                onStartAtApplied={() => setStartAt(null)}
+                onBackToConversation={back}
+            />
+        ));
+        await settle();
+        // The Audit's "In history", on the tab Up opened.
+        setStartAt(makeHistoryAt({ at_ms: 1 }));
+        await settle();
+        expect(words().length).toBeGreaterThan(0);
+        for (let i = 0; i < 6; i++) {
+            controls().next();
+            await settle();
+        }
+        expect(back).not.toHaveBeenCalled();
     });
 
     it("has a button back to the conversation", async () => {
