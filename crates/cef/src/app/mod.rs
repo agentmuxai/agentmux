@@ -747,6 +747,10 @@ wrap_app! {
                 // The last two were the actual Google QUIC traffic observed via
                 // net-log; AgentMux makes no such calls itself.
                 //
+                //   MacActivateWidgetOnFocusRequest — from CEF 160 (macOS): with it on,
+                //     a browser pane's overlay never becomes the key window, so
+                //     typed keys don't reach the page.
+                //
                 //   MacAppCodeSignClone — Chromium's "code-sign safe updates"
                 //     feature: at startup it clonefile()s the whole .app into a
                 //     temp dir on the boot volume so an in-place auto-update can
@@ -803,7 +807,7 @@ wrap_app! {
                     "CalculateNativeWinOcclusion,MediaRouter,PreconnectToSearch,\
                      AutofillServerCommunication,MachPortRendezvousValidatePeerRequirements,\
                      MachPortRendezvousEnforcePeerRequirements,MacAppCodeSignClone,\
-                     WebRtcHideLocalIpsWithMdns",
+                     WebRtcHideLocalIpsWithMdns,MacActivateWidgetOnFocusRequest",
                 );
                 cmd.append_switch_with_value(Some(&key), Some(&val));
                 #[cfg(target_os = "windows")]
