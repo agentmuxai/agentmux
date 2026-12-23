@@ -25,6 +25,7 @@ import {
 import { browserStartPageAtom } from "@/store/config-signals";
 import { refocusNode } from "@/app/store/block-component-registry";
 import { createEffect, createMemo, createRoot, createSignal, onCleanup, type Accessor } from "solid-js";
+import { createAddressSaver } from "./address-saver";
 import { originCovered, pageOrigin } from "./bypass";
 import { titleMetaFor } from "./given-title";
 import {
@@ -163,6 +164,10 @@ export class BrowserViewModel {
      *  Called from `dispose()` to release the memos cleanly. */
     private _memoRootDispose: (() => void) | null = null;
 
+
+    private readonly addressSaver = createAddressSaver((url) => {
+        this.ctx.setMeta({ url, ...titleMetaFor(this.meta(), url) }).catch(() => {});
+    });
 
     private _url = createSignal<string>("");
     urlAtom: Accessor<string> = this._url[0];
@@ -691,7 +696,7 @@ export class BrowserViewModel {
         // here would bypass dispatchLoadingChanged's debounce hold (layer 3).
         // Persist the real URL to block meta so pane restore lands
         // on the last page, not whatever was passed at create time.
-        if (hasUrl) this.ctx.setMeta({ url: payload.url, ...titleMetaFor(this.meta(), payload.url) }).catch(() => {});
+        if (hasUrl) this.addressSaver.save(payload.url);
     }
 
     /** Clicks, close requests, notices and downloads of this pane's page. */
@@ -846,6 +851,7 @@ export class BrowserViewModel {
         // Persist the requested URL to block meta immediately so a quick
         // pane restore before load_end still has something. The nav-state
         // event will overwrite this with the post-redirect final URL.
+        this.addressSaver.wrote(normalized);
         this.ctx.setMeta({ url: normalized, ...titleMetaFor(this.meta(), normalized) }).catch(() => {});
     }
 
@@ -1146,6 +1152,7 @@ export class BrowserViewModel {
             ...(memoryBytes != null && memoryBytes > 0 ? { memoryBytes: Math.round(memoryBytes) } : {}),
         };
         this.diag(`hibernate reason=${reason} url=${logAddress(sleep.url, this.identityAtom?.())}`);
+        this.addressSaver.flush();
         return this.ctx.setMeta({ [SLEEP_META_KEY]: sleep });
     }
 
@@ -1256,6 +1263,8 @@ export class BrowserViewModel {
         // A model that lost the slot to a newer one (its tab's view was rebuilt and this one is disposed after the
         // new one registered) leaves the slot alone: marking it closed or dropping it would end the new model's pane.
         const ownsSlot = bpOwnsPane(this.blockId, this._projections);
+        if (ownsSlot) this.addressSaver.flush();
+        else this.addressSaver.drop();
         if (ownsSlot) this._dispatch({ type: "Disposed" }, "dispose");
         if (this._navUnsub) {
             this._navUnsub();

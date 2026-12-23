@@ -435,6 +435,27 @@ describe("BrowserViewModel nav-state loading wiring", () => {
         expect(ctxSetMeta).toHaveBeenCalledWith(expect.objectContaining({ url: "https://example.com/" }));
     });
 
+    it("saves a fast-moving address once at first, then only its latest, and on close", () => {
+        vi.useFakeTimers();
+        const { vm, navStateHandler } = makeVMWithNavStateHandler();
+        const saved = () => ctxSetMeta.mock.calls.map(([patch]) => patch.url);
+        const moveTo = (step: number) => navStateHandler({ block_id: "test-block-id", url: `https://example.com/?at=${step}`, url_only: true });
+        for (let step = 1; step <= 50; step++) moveTo(step);
+        expect(vm.urlAtom()).toBe("https://example.com/?at=50");
+        expect(saved()).toEqual(["https://example.com/?at=1"]);
+        vi.advanceTimersByTime(1000);
+        expect(saved()).toEqual(["https://example.com/?at=1", "https://example.com/?at=50"]);
+        // The same address again is not saved again; a newer one still held is saved when the pane closes.
+        vi.advanceTimersByTime(1000);
+        moveTo(50);
+        expect(saved()).toHaveLength(2);
+        moveTo(51);
+        moveTo(52);
+        vm.dispose();
+        expect(saved().slice(2)).toEqual(["https://example.com/?at=51", "https://example.com/?at=52"]);
+        vi.useRealTimers();
+    });
+
     it("a nav-state event for a different block_id is ignored", () => {
         const { vm, navStateHandler } = makeVMWithNavStateHandler();
         expect(vm.loadingAtom()).toBe(true);
