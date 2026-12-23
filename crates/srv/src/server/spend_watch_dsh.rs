@@ -123,8 +123,8 @@ mod tests {
     }
 
     /// An agent started by a schedule or a message, or whose pane was closed, has a parked block and no pane: its spend is still read.
-    #[test]
-    fn a_parked_agents_sessions_are_found_so_its_day_is_counted() {
+    #[tokio::test]
+    async fn a_parked_agents_sessions_are_found_so_its_day_is_counted() {
         let state = crate::server::tests::test_state();
         let mut meta = obj::MetaMapType::new();
         meta.insert("agentId".into(), serde_json::json!("dsh-parked"));
