@@ -563,6 +563,7 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
         if tombstone(&conn, signer, &collection, &record, now_ms)? {
             out.tombstoned += 1;
         }
+        kinds::note_gone(conn, collection, &entry_id, &record, now_ms)?;
         conn.execute("DELETE FROM db_sync_vault_seen WHERE entry_id = ?1", params![entry_id]).map_err(|e| e.to_string())?;
     }
     // An entry that waits for keep or delete and has left this Vault in the list, not on its card (deleted, or moved out):

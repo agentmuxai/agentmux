@@ -35,6 +35,15 @@ pub(super) const SCHEMA: &str = "
         vault TEXT PRIMARY KEY,
         seq   INTEGER NOT NULL
     );
+    -- Entries deleted here whose record a capture has ended: a delete writes its own line after it takes the entry, so that
+    -- line can come after the capture, and still has to go.
+    CREATE TABLE IF NOT EXISTS db_sync_vault_gone (
+        vault    TEXT NOT NULL,
+        entry_id TEXT NOT NULL,
+        record   TEXT NOT NULL,
+        at       INTEGER NOT NULL,
+        PRIMARY KEY (vault, entry_id)
+    );
     -- The grants written, and what they were written for: a grant is written again only when one of these changed.
     CREATE TABLE IF NOT EXISTS db_sync_vault_grants_seen (
         vault            TEXT NOT NULL,
@@ -131,13 +140,27 @@ pub(super) fn write(conn: &Connection, signer: &mut Signer, vault_id: &str, ring
     Ok(out)
 }
 
+/// How long after a capture ends a deleted entry's record its lines are still looked for. A delete's line follows the delete
+/// at once; this is far more than that.
+const GONE_FOR_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Remembers the record of `entry_id`, deleted here, whose record is being ended.
+pub(super) fn note_gone(conn: &Connection, vault_id: &str, entry_id: &str, record: &str, now_ms: i64) -> Result<(), String> {
+    conn.execute("DELETE FROM db_sync_vault_gone WHERE at < ?1", params![now_ms - GONE_FOR_MS]).map_err(|e| e.to_string())?;
+    conn.execute("INSERT OR REPLACE INTO db_sync_vault_gone (vault, entry_id, record, at) VALUES (?1, ?2, ?3, ?4)", params![vault_id, entry_id, record, now_ms]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// The entries whose lines go to `vault_id`, each with its record: the ones captured now, and the ones it has written that are
 /// gone since (their last lines, the delete's included, are still to go). An entry that still exists is not one of the second
 /// kind: one that moved to another Vault, or stays on this machine, has its lines go where it is, not here.
 fn entries_of(conn: &Connection, vault_id: &str, records: &HashMap<String, String>) -> Result<HashMap<String, String>, String> {
     let mut ids = records.clone();
     let mut stmt = conn
-        .prepare("SELECT entry_id, record FROM db_sync_vault_seen s WHERE vault = ?1 AND NOT EXISTS (SELECT 1 FROM db_vault_entries e WHERE e.id = s.entry_id)")
+        .prepare(
+            "SELECT entry_id, record FROM db_sync_vault_seen s WHERE vault = ?1 AND NOT EXISTS (SELECT 1 FROM db_vault_entries e WHERE e.id = s.entry_id) \
+             UNION ALL SELECT entry_id, record FROM db_sync_vault_gone g WHERE vault = ?1 AND NOT EXISTS (SELECT 1 FROM db_vault_entries e WHERE e.id = g.entry_id)",
+        )
         .map_err(|e| e.to_string())?;
     let seen = stmt.query_map(params![vault_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
     for pair in seen {
