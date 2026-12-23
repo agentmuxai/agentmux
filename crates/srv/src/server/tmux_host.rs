@@ -11,7 +11,8 @@ use agentmux_common::layout_types::LayoutNode;
 use super::service::reducer_helpers::seed_layout_via_reducer;
 use super::service::{dispatch_to_reducer, publish_events};
 use super::AppState;
-use crate::backend::tmux_control::{HostError, HostFuture, Meta, MirrorHost};
+use crate::backend::obj::Block;
+use crate::backend::tmux_control::{mirror_meta, HostError, HostFuture, Meta, MirrorHost};
 
 /// The terminal output file of a block, the one the terminal view reads.
 const TERM_FILE: &str = "term";
@@ -55,6 +56,59 @@ fn patch(meta: Meta) -> serde_json::Value {
     serde_json::Value::Object(meta)
 }
 
+/// `mirror`, tmux's tree for the tab, with the panes the tab also holds kept beside it: a terminal or an Editor the
+/// person split into it isn't tmux's to remove.
+async fn with_own_panes(state: &AppState, tab_id: &str, mirror: LayoutNode) -> LayoutNode {
+    let current = state.srv_state.lock().await.tabs.get(tab_id).and_then(|t| t.rootnode.clone());
+    let Some(current) = current else {
+        return mirror;
+    };
+    let own = |block_id: &str| {
+        matches!(state.mstore.get::<Block>(block_id), Ok(Some(block)) if !block.meta.contains_key(mirror_meta::PANE))
+    };
+    keep_own_panes(mirror, &current, &own, uuid::Uuid::new_v4().to_string())
+}
+
+/// The leaves of `node`, in order.
+fn leaves(node: &LayoutNode) -> Vec<&LayoutNode> {
+    if node.children.is_empty() {
+        return vec![node];
+    }
+    node.children.iter().flat_map(leaves).collect()
+}
+
+/// `mirror` alone, or a node holding it and the parts of `current` whose blocks are all `own`, each on the side of
+/// the tmux panes it was on and at its size. From a part that holds both, the own leaves come after the mirror.
+fn keep_own_panes(mirror: LayoutNode, current: &LayoutNode, own: &dyn Fn(&str) -> bool, root_id: String) -> LayoutNode {
+    let is_own = |leaf: &LayoutNode| {
+        leaf.data.as_ref().is_some_and(|data| own(&data.block_id) && data.block_stack.iter().all(|id| own(id)))
+    };
+    let parts = if current.children.is_empty() { std::slice::from_ref(current) } else { &current.children[..] };
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    let mut mirror_size = 0.0;
+    for part in parts {
+        if leaves(part).into_iter().all(&is_own) {
+            let side = if mirror_size == 0.0 { &mut before } else { &mut after };
+            side.push(part.clone());
+        } else {
+            mirror_size += part.size;
+            after.extend(leaves(part).into_iter().filter(|leaf| is_own(leaf)).cloned());
+        }
+    }
+    if before.is_empty() && after.is_empty() {
+        return mirror;
+    }
+    // Not in the tab yet: half of it.
+    if mirror_size == 0.0 {
+        mirror_size = before.iter().map(|node: &LayoutNode| node.size).sum();
+    }
+    let size = mirror.size;
+    let mut children = before;
+    children.push(LayoutNode { size: mirror_size, ..mirror });
+    children.extend(after);
+    LayoutNode { id: root_id, flex_direction: current.flex_direction, size, children, ..Default::default() }
+}
+
 impl MirrorHost for TmuxHost {
     fn create_tab(&self, name: String, meta: Meta) -> HostFuture<String> {
         let (state, workspace_id) = (self.state.clone(), self.workspace_id.clone());
@@ -88,6 +142,7 @@ impl MirrorHost for TmuxHost {
     fn set_layout(&self, tab_id: String, tree: LayoutNode) -> HostFuture<()> {
         let state = self.state.clone();
         Box::pin(async move {
+            let tree = with_own_panes(&state, &tab_id, tree).await;
             seed_layout_via_reducer(&state, &tab_id, tree, String::new(), String::new())
                 .await
                 .map_err(|why| failed("tmux: layout", why))

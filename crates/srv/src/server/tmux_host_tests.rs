@@ -170,3 +170,26 @@ async fn a_mirrored_tab_refuses_the_browser_agent_and_widget_panes_but_takes_ter
         .await
         .expect("a terminal is what a mirrored tab holds");
 }
+
+#[tokio::test]
+async fn a_tmux_layout_change_keeps_a_pane_the_person_put_beside_tmuxs() {
+    let state = test_state();
+    let host = TmuxHost::new(state.clone(), workspace_with_a_tab(&state).await);
+    let tab_id = host.create_tab("build".into(), meta(&[("tmux:session", "work")])).await.unwrap();
+    let pane = host.create_block(tab_id.clone(), meta(&[("tmux:pane", "%1")])).await.unwrap();
+    let own = host.create_block(tab_id.clone(), meta(&[("view", "term")])).await.unwrap();
+    let split = LayoutNode {
+        id: "root".into(),
+        size: 1.0,
+        children: vec![leaf("a", &pane), leaf("b", &own)],
+        ..Default::default()
+    };
+    host.set_layout(tab_id.clone(), split).await.unwrap();
+
+    // tmux resizes: its tree holds its own panes only.
+    host.set_layout(tab_id.clone(), leaf("c", &pane)).await.unwrap();
+
+    let root = state.srv_state.lock().await.tabs.get(&tab_id).and_then(|t| t.rootnode.clone()).expect("a tree");
+    let shown: Vec<&str> = root.children.iter().filter_map(|n| n.data.as_ref()).map(|d| d.block_id.as_str()).collect();
+    assert_eq!(shown, [pane.as_str(), own.as_str()], "{root:?}");
+}
