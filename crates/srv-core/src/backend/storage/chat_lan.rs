@@ -60,13 +60,29 @@ impl Store {
         conversation_of(&conn, conversation, &ChatPrincipal { kind, id, name: String::new() })
     }
 
-    /// The id of the newest message of a conversation that the home has (one that is `delivered`: not one of this machine's own still waiting for the
-    /// home, or that failed), for a copy that asks its home for what came after it.
-    pub fn chat_last_message_id(&self, conversation: &str) -> Result<Option<String>, ChatError> {
+    /// Where a copy's next sync starts from: after the last message a sync answer reached. A message the home told of as it was written
+    /// does not move this: one that came after a gap would put the gap behind it for good. A copy no sync has answered starts from the
+    /// oldest message it has that the home has too (one that is `delivered`).
+    pub fn chat_sync_after(&self, conversation: &str) -> Result<Option<String>, ChatError> {
         let conn = self.conn().lock().unwrap();
+        let reached: Option<String> =
+            conn.query_row("SELECT after_id FROM chat_sync_cursor WHERE conversation = ?1", params![conversation], |r| r.get(0)).optional()?;
+        if reached.is_some() {
+            return Ok(reached);
+        }
         Ok(conn
-            .query_row("SELECT id FROM chat_message WHERE conversation = ?1 AND state = 'delivered' ORDER BY seq DESC LIMIT 1", params![conversation], |r| r.get(0))
+            .query_row("SELECT id FROM chat_message WHERE conversation = ?1 AND state = 'delivered' ORDER BY seq ASC LIMIT 1", params![conversation], |r| r.get(0))
             .optional()?)
+    }
+
+    /// A sync answer was taken up to the message `id`.
+    pub fn chat_sync_reached(&self, conversation: &str, id: &str) -> Result<(), ChatError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute(
+            "INSERT INTO chat_sync_cursor (conversation, after_id) VALUES (?1, ?2) ON CONFLICT(conversation) DO UPDATE SET after_id = excluded.after_id",
+            params![conversation, id],
+        )?;
+        Ok(())
     }
 
     /// The copies this machine keeps: each conversation and the install that is its home.

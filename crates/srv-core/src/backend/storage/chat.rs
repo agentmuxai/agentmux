@@ -86,6 +86,10 @@ pub(crate) const SCHEMA: &str = "
         kind    TEXT NOT NULL DEFAULT 'file',
         PRIMARY KEY (message, hash)
     );
+    CREATE TABLE IF NOT EXISTS chat_sync_cursor (
+        conversation TEXT PRIMARY KEY REFERENCES chat_conversation(id) ON DELETE CASCADE,
+        after_id     TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS chat_outbox (
         id         INTEGER PRIMARY KEY AUTOINCREMENT,
         install_id TEXT NOT NULL,

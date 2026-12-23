@@ -44,6 +44,8 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(8);
 const RETRY_EVERY: Duration = Duration::from_secs(20);
 /// How many retry rounds make five minutes.
 const SYNC_EVERY_TICKS: u32 = 15;
+/// The most pages one sync asks a home for in a row.
+const SYNC_ROUNDS: u32 = 25;
 /// What one delivery pass takes from a peer's outbox.
 const PASS: i64 = 50;
 
@@ -676,43 +678,61 @@ fn serve_sync(state: &AppState, peer: &Pairing, ids: &Ids, conversation: &str, a
         Err(e @ ChatError::Store(_)) => return WireAnswer::later(e.to_string()),
         Err(e) => return WireAnswer::no(e.to_string()),
     };
+    let upto = page.messages.last().map(|m| m.id.clone());
     let messages = page.messages.iter().filter(|m| !m.deleted).filter_map(|m| message_of(m, ids)).collect();
     let WireOp::Conv { conversation: snapshot, .. } = conversation_op(&conv, ids) else { return WireAnswer::no("not understood") };
-    WireAnswer { conversation: Some(snapshot), messages, ..WireAnswer::yes() }
+    WireAnswer { conversation: Some(snapshot), messages, upto, more: page.has_newer, ..WireAnswer::yes() }
 }
 
 /// Ask each home for what this machine's copies missed (a gap after the outbox gave up, a member list change that was not told): the
-/// conversation as it is now, and the messages after the newest the copy has. A home this machine is no longer paired with is left alone.
+/// conversation as it is now, and the messages after where the last sync got to. A home this machine is no longer paired with is left alone.
 pub(crate) async fn sync_copies(state: &AppState) {
     let Some(me) = my_person(state).await else { return };
     for (conversation, home) in state.mstore.chat_copies().unwrap_or_default() {
         let Some(peer) = pairing_of(state, &home) else { continue };
-        let after = state.mstore.chat_last_message_id(&conversation).ok().flatten();
-        let op = WireOp::Sync { v: WIRE_VERSION, conversation: conversation.clone(), after };
-        if let Ok(answer) = send(state, &peer, &op).await {
-            apply_sync_answer(state, &peer, &ids_of(&me, &peer), &conversation, answer);
+        let ids = ids_of(&me, &peer);
+        // A copy that was long away is caught up page by page, in this pass.
+        for _ in 0..SYNC_ROUNDS {
+            let after = state.mstore.chat_sync_after(&conversation).ok().flatten();
+            let op = WireOp::Sync { v: WIRE_VERSION, conversation: conversation.clone(), after };
+            let Ok(answer) = send(state, &peer, &op).await else { break };
+            if !apply_sync_answer(state, &peer, &ids, &conversation, answer) {
+                break;
+            }
         }
     }
 }
 
 /// What a home answered a sync: the copy goes when the home says it is not kept for this machine; otherwise the conversation and the messages are taken
 /// as if the home had told them (each by the same rules: only from the home, never a message of the local person that it never wrote).
-pub(crate) fn apply_sync_answer(state: &AppState, peer: &Pairing, ids: &Ids, conversation: &str, answer: WireAnswer) {
+/// True when there is more to ask for.
+pub(crate) fn apply_sync_answer(state: &AppState, peer: &Pairing, ids: &Ids, conversation: &str, answer: WireAnswer) -> bool {
     if answer.gone {
         if state.mstore.chat_copy_drop(conversation, &peer.install_id).unwrap_or(false) {
             crate::server::chat_handlers::ChatHandle::new(state).changed(&local_person(), conversation, None, true);
         }
-        return;
+        return false;
     }
     if !answer.ok {
-        return;
+        return false;
     }
     if let Some(snapshot) = answer.conversation {
         let _ = apply(state, peer, ids, WireOp::Conv { v: WIRE_VERSION, conversation: snapshot });
     }
+    let (mut reached, mut all) = (None, true);
     for message in answer.messages.into_iter().take(SYNC_PAGE as usize) {
-        let _ = apply(state, peer, ids, WireOp::Msg { v: WIRE_VERSION, message });
+        let id = message.id.clone();
+        // A store that fails may take it next time: the next sync starts before it.
+        if let Err(ChatError::Store(_)) = apply(state, peer, ids, WireOp::Msg { v: WIRE_VERSION, message }) {
+            all = false;
+            break;
+        }
+        reached = Some(id);
     }
+    // All taken: past what the home looked at and did not send too. A home that does not say leaves the last it sent.
+    let reached = if all { answer.upto.or(reached) } else { reached };
+    let Some(reached) = reached else { return false };
+    state.mstore.chat_sync_reached(conversation, &reached).is_ok() && all && answer.more
 }
 
 fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), ChatError> {

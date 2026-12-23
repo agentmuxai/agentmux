@@ -146,6 +146,12 @@ pub struct WireAnswer {
     pub conversation: Option<WireConversation>,
     #[serde(default)]
     pub messages: Vec<WireMessage>,
+    /// For a sync: the last message the home looked at for this answer, sent or not (an agent's is not): the next one starts after it.
+    #[serde(default)]
+    pub upto: Option<String>,
+    /// For a sync: there is more after `upto`.
+    #[serde(default)]
+    pub more: bool,
     /// For a file: the chunk asked for, base64, and the file's whole size.
     #[serde(default)]
     pub data: Option<String>,
@@ -155,7 +161,7 @@ pub struct WireAnswer {
 
 impl WireAnswer {
     pub fn yes() -> Self {
-        Self { ok: true, why: String::new(), retry: false, gone: false, conversation: None, messages: Vec::new(), data: None, total: 0 }
+        Self { ok: true, why: String::new(), retry: false, gone: false, conversation: None, messages: Vec::new(), upto: None, more: false, data: None, total: 0 }
     }
     pub fn no(why: impl Into<String>) -> Self {
         Self { ok: false, why: why.into(), ..Self::yes() }

@@ -234,6 +234,7 @@ async fn a_member_asks_the_home_what_it_missed_and_is_answered_as_the_member_onl
     // After the newest it has, only what came later.
     let later = serve_sync(&state, &bob, &ids, &id, Some("01-B"));
     assert_eq!(later.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["three"]);
+    assert_eq!((later.upto.as_deref(), later.more), (Some("01-C"), false));
     // Someone who is not in it is told it is gone; a copy is not asked here.
     let eve = peer("install-eve", "loc:eve", "Eve");
     assert!(serve_sync(&state, &eve, &ids_of(ME, &eve), &id, None).gone);
@@ -343,7 +344,7 @@ async fn a_sync_with_a_cursor_the_home_does_not_know_brings_everything_and_the_c
     let own = NewMessage { body: "never arrived".into(), id: Some("01-ME-9".into()), sending: true, ..Default::default() };
     let (mine, _) = state.mstore.chat_post("COPY1", &local_person(), &own, 50).unwrap();
     state.mstore.chat_message_state_set(&mine.id, ChatMessageState::Failed).unwrap();
-    assert_eq!(state.mstore.chat_last_message_id("COPY1").unwrap().as_deref(), Some("01-HOME-1"));
+    assert_eq!(state.mstore.chat_sync_after("COPY1").unwrap().as_deref(), Some("01-HOME-1"));
 }
 
 fn change_op(conversation: &str, message: &str, change: WireChange) -> WireOp {
@@ -702,4 +703,24 @@ async fn an_answer_to_a_message_that_never_came_here_is_kept_without_the_link() 
     // One that is here stays linked.
     apply(&state, &bob, &ids, answer("01-CY-2", "01-CY-1", "and this")).unwrap();
     assert_eq!(state.mstore.chat_message("01-CY-2", &local_person()).unwrap().reply_to.as_deref(), Some("01-CY-1"));
+}
+
+#[tokio::test]
+async fn a_message_told_as_it_was_written_does_not_move_a_copy_past_what_it_missed() {
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let said = |id: &str| message(id, "COPY1", "loc:cy", id);
+    let synced = |sent: &[&str], upto: &str, more: bool| WireAnswer { messages: sent.iter().map(|id| said(id)).collect(), upto: Some(upto.into()), more, ..WireAnswer::yes() };
+    let after = || state.mstore.chat_sync_after("COPY1").unwrap();
+    assert!(!apply_sync_answer(&state, &bob, &ids, "COPY1", synced(&["01-M0"], "01-M0", false)));
+    // Away while 01-M1 and 01-M2 were written; 01-M3 is told as it is written.
+    apply(&state, &bob, &ids, WireOp::Msg { v: WIRE_VERSION, message: said("01-M3") }).unwrap();
+    assert_eq!(after().as_deref(), Some("01-M0"), "the next sync still asks for what came in between");
+    assert!(!apply_sync_answer(&state, &bob, &ids, "COPY1", synced(&["01-M1", "01-M2", "01-M3"], "01-M3", false)));
+    assert_eq!(after().as_deref(), Some("01-M3"));
+    // A page whose end is not sent (an agent's words) is passed, and more is asked for.
+    assert!(apply_sync_answer(&state, &bob, &ids, "COPY1", synced(&[], "01-N-AGENT", true)));
+    assert_eq!(after().as_deref(), Some("01-N-AGENT"));
 }
