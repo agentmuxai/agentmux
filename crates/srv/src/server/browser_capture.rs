@@ -317,6 +317,7 @@ pub(crate) fn store_captured(
 pub(super) fn take_read(mut v: Value) -> Result<(Zeroizing<String>, String), String> {
     let origin = v.get("origin").and_then(Value::as_str).unwrap_or("").to_string();
     match v.get_mut("value").map(Value::take) {
+        Some(Value::String(s)) if agentmux_common::typed_secrets::holds_marker(&s) => Err("what the page holds there came from the Vault, so nothing was saved".into()),
         Some(Value::String(s)) => Ok((Zeroizing::new(s), origin)),
         _ => Err("the browser didn't send the element's value".into()),
     }

@@ -263,7 +263,7 @@ impl AgentMuxHandler {
         // Emit live title to frontend for browser panes.
         if let Some(block_id) = pane_block {
             let block_id_short: String = block_id.chars().take(7).collect();
-            tracing::info!("[browser-pane:diag][{}] emit-title-change title={:?}", block_id_short, title_str);
+            tracing::info!("[browser-pane:diag][{}] emit-title-change len={}", block_id_short, title_str.chars().count());
             crate::events::emit_browser_pane_event(
                 &self.state,
                 &block_id,
@@ -361,10 +361,9 @@ impl AgentMuxHandler {
 
         let block_id_short: String = block_id.chars().take(7).collect();
         tracing::info!(
-            "[browser-pane:diag][{}] emit-favicon-urls count={} first={:?}",
+            "[browser-pane:diag][{}] emit-favicon-urls count={}",
             block_id_short,
             urls.len(),
-            urls.first(),
         );
         crate::events::emit_browser_pane_event(
             &self.state,

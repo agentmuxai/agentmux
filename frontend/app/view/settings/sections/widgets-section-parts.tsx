@@ -29,7 +29,8 @@ function ApprovalPrompt(props: { pkg: WidgetPackageInfo; onDone: () => void }): 
         setBusy(true);
         try {
             // With the key the prompt showed: srv refuses if another signs it now.
-            await getApi().approvals.decideWidget(props.pkg.id, props.pkg.hash, approve, props.pkg.signature?.fingerprint ?? "");
+            const shown = { kind: props.pkg.kind, permissions: props.pkg.permissions };
+            await getApi().approvals.decideWidget(props.pkg.id, props.pkg.hash, approve, props.pkg.signature?.fingerprint ?? "", shown);
             props.onDone();
         } catch (e) {
             setError(errorText(e));

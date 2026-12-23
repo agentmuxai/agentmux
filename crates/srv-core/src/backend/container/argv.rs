@@ -110,8 +110,8 @@ pub fn container_argv(argv: Vec<String>, provider_id: &str) -> Vec<String> {
 
 /// [`container_argv`] for a turn the agent runs in its container, which also keeps Plan.
 ///
-/// Plan is the one mode besides Bypass that a one-shot turn runs: the CLI refuses edits itself, with nothing to
-/// answer a prompt. It has to replace `--dangerously-skip-permissions`, which outranks it when both are given.
+/// Plan is the one mode besides Bypass that a one-shot turn runs, since nothing there can answer a prompt. It has
+/// to replace `--dangerously-skip-permissions`, which outranks it when both are given.
 /// The last permission flag in the argv decides, as it does for what the Runtime menu shows
 /// (`permissionModeFromFlags`); every other mode runs in Bypass.
 pub fn container_turn_argv(argv: Vec<String>, provider_id: &str) -> Vec<String> {

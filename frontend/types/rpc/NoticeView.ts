@@ -12,7 +12,7 @@ export type NoticeView = { id: string,
  * (`identity::resolver::signin_notice`): a line with no countdown and no buttons, kept until the person
  * dismisses it, or srv takes it down (the credential works again).
  */
-kind: "spawn" | "ssh" | "google" | "memory" | "move_in" | "github" | "aws" | "memorylimit" | "exchangelimit" | "signin", block_id: string, agent: string, headline: string, body: string, 
+kind: "spawn" | "ssh" | "google" | "google_send" | "memory" | "move_in" | "github" | "aws" | "memorylimit" | "exchangelimit" | "signin", block_id: string, agent: string, headline: string, body: string, 
 /**
  * The agent's own words, for the quote.
  */

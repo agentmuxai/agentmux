@@ -60,6 +60,8 @@ pub enum Kind {
     SshAccess,
     /// A Google connector action the agent's definition asks to confirm.
     Google,
+    /// Sending mail through a Google connector. Only the person's click lets it go, and the card says so.
+    GoogleSend,
     /// Adopting memory from the agent's earlier accounts.
     Memory,
     /// Running a Move in step that reads the person's other tools' history, creates agents or undoes them.
@@ -72,6 +74,7 @@ impl Kind {
             Kind::Spawn => "spawn",
             Kind::SshAccess => "ssh",
             Kind::Google => "google",
+            Kind::GoogleSend => "google_send",
             Kind::Memory => "memory",
             Kind::MoveIn => "move_in",
         }
@@ -82,7 +85,7 @@ impl Kind {
             Kind::Spawn => Some(Topic::Spawn),
             Kind::Google => Some(Topic::Google),
             Kind::Memory => Some(Topic::Memory),
-            Kind::SshAccess | Kind::MoveIn => None,
+            Kind::GoogleSend | Kind::SshAccess | Kind::MoveIn => None,
         }
     }
 }

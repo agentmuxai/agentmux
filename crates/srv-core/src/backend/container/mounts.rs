@@ -278,12 +278,12 @@ pub(super) fn agent_home_mounts(container_name: &str, spec: &ContainerMountSpec)
     mounts
 }
 
-/// Every mount target the container manager owns. Anything NOT in here (the caller's `agent:container_volumes`) is
-/// the user's business and is never a reason to rebuild their container.
 /// Where containers made before they signed in on their own had the host's login file bound. Nothing is mounted there
 /// now; it stays in the drift check, so a container that still has it is recreated without it, whatever it runs on.
 pub(super) const RETIRED_CREDENTIALS_TARGET: &str = "/home/agent/.claude/.credentials.json";
 
+/// Every mount target the container manager owns. Anything NOT in here (the caller's `agent:container_volumes`) is
+/// the user's business and is never a reason to rebuild their container.
 pub(super) fn owned_mount_targets() -> [String; 8] {
     [
         RETIRED_CREDENTIALS_TARGET.to_string(),

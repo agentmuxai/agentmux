@@ -64,7 +64,7 @@ pub struct NoticeView {
     /// on this machine to tell (`server::jekt_exchange`), `signin` an agent whose saved sign-in could not be read at launch
     /// (`identity::resolver::signin_notice`): a line with no countdown and no buttons, kept until the person
     /// dismisses it, or srv takes it down (the credential works again).
-    #[ts(type = r#""spawn" | "ssh" | "google" | "memory" | "move_in" | "github" | "aws" | "memorylimit" | "exchangelimit" | "signin""#)]
+    #[ts(type = r#""spawn" | "ssh" | "google" | "google_send" | "memory" | "move_in" | "github" | "aws" | "memorylimit" | "exchangelimit" | "signin""#)]
     pub kind: &'static str,
     pub block_id: String,
     pub agent: String,

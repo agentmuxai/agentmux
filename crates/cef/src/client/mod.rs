@@ -79,6 +79,7 @@ pub(crate) mod helpers;
 pub(crate) mod srv_failure;
 mod lifecycle;
 mod popup_created;
+mod popup_system_browser;
 pub(crate) mod popup_route;
 // The one raw-TCP `/agentmux/service` transport `helpers.rs`'s backend_*
 // wrappers share — see service_call.rs's module doc.

@@ -43,11 +43,13 @@ export function BrowserSigninOffer(props: {
                                     <Button density="compact" tone="accent" onClick={() => answer(o().id, "save")}>
                                         {o().update ? t("browserSigninOffer.update") : t("browserSigninOffer.save")}
                                     </Button>
-                                    <Button density="compact" onClick={() => answer(o().id, "never")}>
-                                        {t("browserSigninOffer.never")}
-                                    </Button>
+                                    <Show when={!o().unconfirmed}>
+                                        <Button density="compact" onClick={() => answer(o().id, "never")}>
+                                            {t("browserSigninOffer.never")}
+                                        </Button>
+                                    </Show>
                                     <Button density="compact" tone="quiet" onClick={() => answer(o().id, "not_now")}>
-                                        {t("browserSigninOffer.notNow")}
+                                        {o().unconfirmed && o().update ? t("browserSigninOffer.keepSaved") : t("browserSigninOffer.notNow")}
                                     </Button>
                                 </>
                             }

@@ -45,6 +45,11 @@ describe("the demo tour gate", () => {
                 errors: [],
                 banner: "DEMO DATA — preview only",
                 views: [{ label: "Agent", opened: true }],
+                interactions: {
+                    questionOptions: ["Stripe", "PayPal", "Manual test double"],
+                    answered: true,
+                    cardMoved: true,
+                },
             })
         ).toEqual([]);
     });
@@ -56,12 +61,16 @@ describe("the demo tour gate", () => {
             errors: ["blocked request: connect-src https://example.com"],
             banner: null,
             views: [{ label: "Swarm", opened: false }],
+            interactions: { questionOptions: ["Stripe"], answered: false, cardMoved: false },
         });
         expect(problems.join("\n")).toMatch(/did not boot/);
         expect(problems.join("\n")).toMatch(/blocked request/);
         expect(problems.join("\n")).toMatch(/banner is missing/);
         expect(problems.join("\n")).toMatch(/view did not open: Swarm/);
         expect(problems.join("\n")).toMatch(/exceed the limit 150/);
+        expect(problems.join("\n")).toMatch(/did not offer three options/);
+        expect(problems.join("\n")).toMatch(/question was not answered/);
+        expect(problems.join("\n")).toMatch(/named Kanban card did not move/);
     });
 });
 
