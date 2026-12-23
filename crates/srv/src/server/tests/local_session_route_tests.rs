@@ -896,6 +896,7 @@ fn the_policy_is_closed_by_default_and_names_only_the_websocket_origins() {
         // The audio and video viewer plays a blob: URL; without this media falls back to `default-src 'none'`.
         "media-src 'self' blob:;",
         // A sandboxed widget's pane is an iframe of a file this server serves; without this frames fall back to `default-src 'none'`.
+        // A browser also holds that frame's own navigations to it, so it can't go to another origin.
         "frame-src 'self';",
         // Copying a picture or video frame reads its bytes back from the blob: or data: URL the page shows.
         "connect-src 'self' blob: data: ws://127.0.0.1:7777 ws://127.0.0.1:8080;",

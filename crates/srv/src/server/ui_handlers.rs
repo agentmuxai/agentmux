@@ -1258,6 +1258,7 @@ pub(crate) async fn handle_ui_browser_act(
             "approved": approved.is_some(),
             "approved_as": approved,
             "point": req.point,
+            "opened_sites": crate::server::browser_allowlist::opened_for(&block_id),
         })
     };
     let first = match proxy_value(&state, "act", body(None), std::time::Duration::from_secs(20)).await {

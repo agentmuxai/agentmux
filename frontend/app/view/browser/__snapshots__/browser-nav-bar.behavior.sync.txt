@@ -6,8 +6,9 @@ diag sync urlAtom=https://example.com addressBar=https://example.com focused=fal
 after nav value=https://example.com/next
 diag input-focus value=https://example.com relatedTarget=null
 reclaimWindowFocus main
+diag sync urlAtom=https://example.com addressBar=https://example.com focused=true willUpdate=true
 diag sync urlAtom=https://example.com addressBar=https://example.com focused=true willUpdate=false
-while focused value=https://example.com/next
+while focused value=https://example.com/while-focused
 diag sync urlAtom=https://example.com addressBar=https://example.com focused=false willUpdate=true
 diag sync urlAtom=https://example.com addressBar=https://example.com focused=false willUpdate=false
 after blur value=https://example.com/after-blur
