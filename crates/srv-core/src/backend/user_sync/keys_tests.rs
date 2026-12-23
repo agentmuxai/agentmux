@@ -124,11 +124,16 @@ struct Watching<'a> {
     conn: &'a Connection,
     inner: StoreKeys<'a>,
     forgotten: std::cell::RefCell<Vec<(u32, bool)>>,
+    made: std::cell::RefCell<Vec<(u32, bool)>>,
 }
 
 impl KeyDelivery for Watching<'_> {
     fn keys_for(&self, collection: &str, to: &Subject) -> Vec<(u32, String)> {
         self.inner.keys_for(collection, to)
+    }
+    fn mint(&self, collection: &str, epoch: u32) -> bool {
+        self.made.borrow_mut().push((epoch, !self.conn.is_autocommit()));
+        self.inner.mint(collection, epoch)
     }
     fn discard(&self, collection: &str, epoch: u32) {
         self.forgotten.borrow_mut().push((epoch, !self.conn.is_autocommit()));
@@ -148,11 +153,36 @@ fn the_key_of_a_lost_epoch_is_forgotten_in_the_change_that_stores_the_chain() {
     a.found("kanban", Policy::AutoProven);
     assert!(keys::mint(&SqlKeys(&a.conn), C, 1));
     let store = SqlKeys(&a.conn);
-    let watching = Watching { conn: &a.conn, inner: StoreKeys { store: &store, wan_public: a.public, wan_seed: a.seed }, forgotten: Default::default() };
+    let watching = Watching { conn: &a.conn, inner: StoreKeys { store: &store, wan_public: a.public, wan_seed: a.seed }, forgotten: Default::default(), made: Default::default() };
     let lost = [super::reseal::Lost { epoch: 1, target: "gone".into(), signer: a.id.clone(), at: 2 }];
     ops::store_taken(&a.conn, &watching, &Me { id: &a.id, private: &a.seed }, C, &a.chains[C], &lost).unwrap();
     assert_eq!(*watching.forgotten.borrow(), [(1, true)]);
     assert_eq!(a.epochs(), [0]);
+}
+
+#[test]
+fn the_key_of_a_removal_is_made_in_the_change_that_stores_its_entry() {
+    let (mut a, mut b) = (n(1), n(2));
+    a.found("kanban", Policy::AutoProven);
+    join(&mut a, &mut b, "kanban");
+    let store = SqlKeys(&a.conn);
+    let watching = Watching { conn: &a.conn, inner: StoreKeys { store: &store, wan_public: a.public, wan_seed: a.seed }, forgotten: Default::default(), made: Default::default() };
+    let ended = BTreeMap::from([(a.id.clone(), 0)]);
+    let mut ctx = Ctx {
+        conn: &a.conn,
+        chains: &mut a.chains,
+        clock: &mut a.clock,
+        pending: &mut a.pending,
+        me: Me { id: &a.id, private: &a.seed },
+        proof: &Yes,
+        keys: &watching,
+        now_ms: NOW,
+        chain_cap: ops::MAX_ENTRIES,
+        active: true,
+    };
+    ops::change(&mut ctx, C, Change::Remove { id: b.id.clone(), ended }).unwrap();
+    assert_eq!(*watching.made.borrow(), [(1, true)]);
+    assert_eq!(a.epochs(), [0, 1]);
 }
 
 /// `joiner` joins `host`'s collection, takes the chain and the keys it is given.

@@ -802,18 +802,26 @@ pub fn remove_again(ctx: &mut Ctx, collection: &str, machine: &str) -> Result<()
 pub fn change(ctx: &mut Ctx, collection: &str, change: Change) -> Result<Entry, OpError> {
     gate(ctx)?;
     // A removal starts the next key epoch: its key is made first, fresh (one left by an earlier attempt is never
-    // reused), so no member is removed that cannot be given one. If the removal is not then signed and taken, the key
-    // is forgotten again, so no key exists for an epoch that has not started.
+    // reused), so no member is removed that cannot be given one. The key and the entry are one change to the store, so
+    // no key is ever kept for an epoch that has not started, whatever stops the write part-way.
     let starts = if matches!(change, Change::Remove { .. }) { Some(chain_epoch(ctx, collection)? + 1) } else { None };
-    if let Some(next) = starts {
-        ctx.keys.discard(collection, next);
-        if !ctx.keys.mint(collection, next) {
-            return Err(OpError::NoKey);
+    let conn = ctx.conn;
+    let before = ctx.chains.get(collection).cloned();
+    let done = atomically(conn, |_| {
+        if let Some(next) = starts {
+            ctx.keys.discard(collection, next);
+            if !ctx.keys.mint(collection, next) {
+                return Err(OpError::NoKey);
+            }
         }
-    }
-    let done = sign_and_take(ctx, collection, change);
-    if let (Err(_), Some(next)) = (&done, starts) {
-        ctx.keys.discard(collection, next);
+        let done = sign_and_take(ctx, collection, change);
+        if let (Err(_), Some(next)) = (&done, starts) {
+            ctx.keys.discard(collection, next);
+        }
+        done
+    });
+    if let (Err(_), Some(before)) = (&done, before) {
+        ctx.chains.insert(collection.to_string(), before);
     }
     // A removal signed here may be the one something held back waits for.
     if done.is_ok() {
