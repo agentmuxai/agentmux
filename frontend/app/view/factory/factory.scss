@@ -47,6 +47,11 @@
     min-width: 0;
 }
 
+// A step scrolled to stops short of the pane's edge, so its focus ring is whole.
+.factory-graph button {
+    scroll-margin: var(--space-1);
+}
+
 .factory-graph {
     // Basis 0: the graph takes the space the detail panel leaves, and wraps below it when the
     // pane cannot hold both side by side — so stacking never depends on the narrow signal alone.
