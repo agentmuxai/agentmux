@@ -20,6 +20,7 @@ pub mod aws_import_batch;
 pub mod backed;
 pub mod capture;
 pub mod changes;
+pub mod cloud;
 pub mod card;
 pub mod card_fill;
 pub mod card_target;
