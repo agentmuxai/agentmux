@@ -652,18 +652,18 @@ pub(crate) async fn handle_chat_lan(State(state): State<AppState>, via: Option<E
 }
 
 /// What a copy missed, for a member's machine that asks: the conversation as it is now and the messages after the one it has, as that member may
-/// see them (from when they joined). A conversation this machine does not keep, or one the asker is not in, is answered "gone".
+/// see them (from when they joined). Only an asker who is not in it is answered "gone".
 fn serve_sync(state: &AppState, peer: &Pairing, ids: &Ids, conversation: &str, after: Option<&str>) -> WireAnswer {
     if matches!(state.mstore.chat_home(conversation), Ok(Some(_))) {
         return WireAnswer::no("this machine does not keep that conversation");
     }
     let Some(author) = ids.author(&peer.person_name) else { return WireAnswer::no("that machine has no person") };
-    // Only a conversation that is not there, or one the asker is not in, is "gone": a store that fails is trouble that passes, and a copy
-    // told it is gone is dropped with its history.
+    // A copy told it is gone is dropped with its history. A conversation that is not here at all does not say the asker is out: this machine's
+    // database may have been rolled back or begun again. Nor does a store that fails.
     let conv = match state.mstore.chat_conversation_for(conversation, &author) {
         Ok(c) if c.kind != ChatConversationKind::System => c,
-        Ok(_) | Err(ChatError::NotFound(_) | ChatError::NotMember) => return WireAnswer::gone(),
-        Err(e @ ChatError::Store(_)) => return WireAnswer::later(e.to_string()),
+        Ok(_) | Err(ChatError::NotMember) => return WireAnswer::gone(),
+        Err(e @ (ChatError::Store(_) | ChatError::NotFound(_))) => return WireAnswer::later(e.to_string()),
         Err(e) => return WireAnswer::no(e.to_string()),
     };
     // A cursor the home does not know (a message of the copy's that never got there) is no reason to bring nothing: the whole of what the member may see.

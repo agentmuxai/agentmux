@@ -234,10 +234,9 @@ async fn a_member_asks_the_home_what_it_missed_and_is_answered_as_the_member_onl
     // After the newest it has, only what came later.
     let later = serve_sync(&state, &bob, &ids, &id, Some("01-B"));
     assert_eq!(later.messages.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(), vec!["three"]);
-    // Someone who is not in it is told it is gone, and so is a conversation that does not exist; a copy is not asked here.
+    // Someone who is not in it is told it is gone; a copy is not asked here.
     let eve = peer("install-eve", "loc:eve", "Eve");
     assert!(serve_sync(&state, &eve, &ids_of(ME, &eve), &id, None).gone);
-    assert!(serve_sync(&state, &bob, &ids, "NOPE", None).gone);
     copy_of(&state, "COPY1", "install-home");
     assert!(!serve_sync(&state, &bob, &ids, "COPY1", None).ok);
 }
@@ -674,4 +673,18 @@ fn a_file_another_machine_sent_is_not_removed_after_the_week_a_file_nothing_sent
     store.sweep_counted(Duration::from_secs(90 * 24 * 60 * 60));
     assert!(store.has_blob(&id), "the message still names it");
     assert!(!keep_if_here(&store, &sha(9)), "a file that never came is still to be fetched");
+}
+
+#[tokio::test]
+async fn a_home_that_does_not_have_the_conversation_does_not_make_the_copy_go() {
+    // The home was rolled back to before the conversation, or started afresh.
+    let home = crate::server::tests::test_state();
+    let cy = peer("install-cy", "loc:cy", "Cy");
+    let answer = serve_sync(&home, &cy, &ids_of(ME, &cy), "COPY1", None);
+    assert!(!answer.gone && !answer.ok);
+    let state = crate::server::tests::test_state();
+    copy_of(&state, "COPY1", "install-bob");
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    apply_sync_answer(&state, &bob, &ids_of(ME, &bob), "COPY1", answer);
+    assert!(state.mstore.chat_conversation_for("COPY1", &local_person()).is_ok());
 }
