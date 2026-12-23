@@ -14,7 +14,7 @@ import { routeModelOf } from "./runtime-dropup-routes";
 export function createHarnessFacts(
     props: AgentRuntimeDropupProps,
     setApplyError: (why: string | null) => void,
-    updateRuntime: (patch: Partial<AgentRuntimeConfig>) => Promise<void>,
+    updateRuntime: (patch: Partial<AgentRuntimeConfig>) => Promise<unknown>,
 ) {
     const isHarness = () => isHarnessProvider(props.providerId);
     const pane = () => harnessPaneOf(props.blockAtom()?.meta);

@@ -221,16 +221,16 @@ function createRouteOpening(s: DropupState, build: () => { options: OptionRow[] 
 
 /** Applying a row of the Model section. */
 function createModelPick(s: DropupState) {
+    // Saved, but a pane that could not restart still runs the old model: say so, as the pick cannot be retried.
+    const showSwitched = (failed: string[]) => s.setApplyError(failed.length > 0 ? `Saved, but the running pane did not switch: ${failed.join("; ")}` : null);
     // A route model or Back moves the agent through srv; a harness model off a route is the runtime setting it always was,
     // and from a route it first leaves the route (without a restart of its own: the runtime change restarts).
     const pickModel = async (value: string) => {
         const panel = s.routes.panel();
-        // The choice to start a fresh session is for a route model or Back, not for leaving the route to a harness model.
         const move = async (route: string, model: string, restart: boolean, fresh = false) => {
             try {
                 const { failed } = await s.routes.moveTo(route, model, restart, fresh);
-                // Saved, but a pane that could not restart still runs the old model: say so, as the pick cannot be retried.
-                s.setApplyError(failed.length > 0 ? `Saved, but the running pane did not switch: ${failed.join("; ")}` : null);
+                showSwitched(failed);
                 return true;
             } catch (err: any) {
                 s.setApplyError(err?.message ?? String(err));
@@ -241,6 +241,21 @@ function createModelPick(s: DropupState) {
         const compactTarget = parseCompactValue(value);
         let moved = false;
         const fresh = s.routes.fresh();
+        // The harness's own model with a fresh session: the pick is saved without a restart of its own, then srv starts the
+        // next session on it (leaving a route on the way). Refused, srv changed nothing, so the pane's model goes back.
+        const pickOwnFresh = async (model: string) => {
+            const before = s.isHarness() ? s.runningModel() : s.shown().model;
+            const save = (value: string) => (s.isHarness() ? s.pickHarness("model", value, false) : s.updateRuntime({ model: value }, { restart: false }));
+            if (!(await save(model))) return false;
+            try {
+                showSwitched((await s.routes.moveTo("", model, false, true)).failed);
+                return true;
+            } catch (err: any) {
+                if (before) await save(before);
+                s.setApplyError(err?.message ?? String(err));
+                return false;
+            }
+        };
         // A fresh session does not read the conversation, so a model too small for it needs no compacting first.
         if (compactTarget && fresh) moved = await move(compactTarget.route, compactTarget.model, true, true);
         else if (compactTarget && s.props.compactThenSwitch) {
@@ -253,6 +268,7 @@ function createModelPick(s: DropupState) {
             }
         } else if (value === BACK_VALUE && panel?.previous) moved = await move(panel.previous.route, panel.previous.model, true, fresh);
         else if (target) moved = await move(target.route, target.model, true, fresh);
+        else if (fresh) moved = await pickOwnFresh(value);
         // An ACP harness's own model: moved onto its open session. From a route that session is the route's, so the pick is
         // saved first and the restart that leaves the route opens with it.
         else if (s.isHarness()) {
@@ -269,7 +285,7 @@ function createModelPick(s: DropupState) {
         // The agent was moved on by hand: a card about the change srv undid no longer says where it is.
         if (moved && s.props.blockId) await dismissModelUndone(s.props.blockId);
         // The choice was for this change: a later pick in the same opening resumes the conversation unless it is turned on again.
-        if (moved && fresh && (compactTarget || target || value === BACK_VALUE)) s.routes.resetFresh();
+        if (moved && fresh) s.routes.resetFresh();
     };
 
     return pickModel;

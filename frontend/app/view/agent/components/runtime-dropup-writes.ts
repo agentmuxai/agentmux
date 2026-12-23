@@ -12,12 +12,15 @@ export function createRuntimeWriters(props: AgentRuntimeDropupProps, setApplyErr
     // Goes through `patchRuntime`: changes to a pane are applied one at a time,
     // each built on the last, so two quick selections (the panel stays open for
     // exactly that) cannot undo each other.
-    const updateRuntime = async (patch: Partial<AgentRuntimeConfig>) => {
+    const updateRuntime = async (patch: Partial<AgentRuntimeConfig>, options?: { restart: boolean }): Promise<boolean> => {
         try {
-            await patchRuntime(props.blockId, getProvider(props.providerId), patch, () => props.blockAtom()?.meta);
+            const change = [props.blockId, getProvider(props.providerId), patch, () => props.blockAtom()?.meta] as const;
+            await (options ? patchRuntime(...change, options) : patchRuntime(...change));
             setApplyError(null);
+            return true;
         } catch (err: any) {
             setApplyError(err?.message ?? String(err));
+            return false;
         }
     };
 

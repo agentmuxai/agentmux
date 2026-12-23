@@ -228,7 +228,22 @@ describe("the model panel's routes", () => {
         expect(option(/Start a fresh session/).getAttribute("aria-selected")).toBe("false");
     });
 
-    it("does not start a fresh session when a harness model is picked from a route, and keeps the choice on", async () => {
+    it("starts a fresh session on the harness's own model too, saving the pick without a restart of its own", async () => {
+        panelCommand.mockResolvedValue(panelOf());
+        mount(plain);
+        await openPanel();
+        fireEvent.click(option(/Start a fresh session/));
+        await flush();
+        fireEvent.click(option(/Opus/));
+        await flush();
+        await flush();
+        expect(patchRuntime.mock.calls[0][2]).toEqual({ model: "opus" });
+        expect(patchRuntime.mock.calls[0][4]).toEqual({ restart: false });
+        expect(switchCommand).toHaveBeenCalledWith({}, { blockid: "block-1", route: "", model: "opus", restart: false, fresh: true, handoff: null }, { timeout: 120000 });
+        expect(option(/Start a fresh session/).getAttribute("aria-selected")).toBe("false");
+    });
+
+    it("leaves the route and starts fresh in one move when a harness model is picked on a route", async () => {
         panelCommand.mockResolvedValue(panelOf());
         mount(onRoute);
         await openPanel();
@@ -236,8 +251,22 @@ describe("the model panel's routes", () => {
         await flush();
         fireEvent.click(option(/Opus/));
         await flush();
-        expect(switchCommand).toHaveBeenCalledWith({}, { blockid: "block-1", route: "", model: "", restart: false, fresh: false, handoff: null }, { timeout: 120000 });
-        expect(patchRuntime.mock.calls[0][2]).toEqual({ model: "opus" });
+        expect(switchCommand.mock.calls.length).toBe(1);
+        expect(switchCommand).toHaveBeenCalledWith({}, { blockid: "block-1", route: "", model: "opus", restart: false, fresh: true, handoff: null }, { timeout: 120000 });
+    });
+
+    it("puts the model back and shows srv's reason when the fresh session for a harness model is refused", async () => {
+        panelCommand.mockResolvedValue(panelOf());
+        switchCommand.mockRejectedValueOnce(new Error("a fresh session is not possible for this agent, so this model change was not made"));
+        mount(plain);
+        await openPanel();
+        fireEvent.click(option(/Start a fresh session/));
+        await flush();
+        fireEvent.click(option(/Opus/));
+        await flush();
+        expect(patchRuntime.mock.calls.map((c) => c[2])).toEqual([{ model: "opus" }, { model: "sonnet" }]);
+        expect(patchRuntime.mock.calls[1][4]).toEqual({ restart: false });
+        expect(document.body.innerHTML).toContain("so this model change was not made");
         expect(option(/Start a fresh session/).getAttribute("aria-selected")).toBe("true");
     });
 

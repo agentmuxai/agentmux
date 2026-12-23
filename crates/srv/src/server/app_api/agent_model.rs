@@ -372,7 +372,10 @@ pub(crate) fn start_fresh_panes(state: &AppState, def_id: &str, message: &str) -
 /// Where the agent is moved to, as its first message says it: the model's name and its route, or the harness's own sign-in.
 pub(crate) fn place_label(harness: &str, route: &str, model: &str) -> String {
     if route.is_empty() {
-        return "the harness's own sign-in".to_string();
+        return match model {
+            "" => "the harness's own sign-in".to_string(),
+            m => format!("{m} on the harness's own sign-in"),
+        };
     }
     match catalog::validate(harness, route, model) {
         Ok((r, m)) => format!("{} on {}", m.label, r.label),
@@ -401,7 +404,8 @@ pub(crate) fn switch_model(state: &AppState, req: &AgentModelSwitchReq) -> Resul
         check_fresh(state, &def.id, handoff)?;
     }
     let moved = switch::move_to(&state.mstore, &def.id, &harness, target, |r| route_key::present(&state.identity_store, r.key_label))?;
-    if !moved.changed() || (!req.restart && !req.fresh) {
+    // A fresh session is owed even when the agent is already there: a harness model is picked on an unchanged route.
+    if !req.fresh && (!moved.changed() || !req.restart) {
         return Ok(AgentModelSwitchResult { changed: moved.changed(), restarted: 0, failed: Vec::new(), fresh: 0 });
     }
     if req.fresh {
@@ -583,6 +587,7 @@ mod tests {
     #[test]
     fn a_place_is_named_by_its_model_and_route_or_as_the_harness_own_sign_in() {
         assert_eq!(place_label("claude", "", ""), "the harness's own sign-in");
+        assert_eq!(place_label("claude", "", "haiku"), "haiku on the harness's own sign-in");
         let flash = place_label("claude", "openrouter", "deepseek/deepseek-v4.1-flash-1017");
         assert!(flash.contains("Flash") && flash.contains(" on "), "{flash}");
         assert_eq!(place_label("claude", "nowhere", "m"), "nowhere m", "a place that does not validate is named as given");
