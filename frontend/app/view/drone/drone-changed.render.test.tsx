@@ -171,3 +171,87 @@ describe("the notice that someone else saved the open drone", () => {
         expect(sent).toMatchObject({ id: "", updated_at: 0, created_at: 0 });
     });
 });
+
+describe("leaving a drone with unsaved edits", () => {
+    const panel = (root: HTMLElement) => root.querySelector('[data-testid="drone-leave"]');
+
+    beforeEach(() => {
+        rpc.upsert.mockImplementation(async (sent: DroneDefinition) => ({ ...sent, id: "d1" }));
+    });
+
+    it("asks at Back, and keeps the edits when the person stays", async () => {
+        const { container } = render(() => <DroneView model={model} />);
+        model.setName("Mine, renamed");
+        model.showCards();
+        expect(model.screenAtom()).toBe("canvas");
+        expect(panel(container)?.textContent).toContain("unsaved changes");
+        fireEvent.click(button(container, "Keep editing")!);
+        await flush();
+        expect(panel(container)).toBeNull();
+        expect(model.screenAtom()).toBe("canvas");
+        expect(model.draftAtom().name).toBe("Mine, renamed");
+    });
+
+    it("leaves once the edits are discarded, and saves them first when asked to", async () => {
+        const { container } = render(() => <DroneView model={model} />);
+        model.setName("Dropped");
+        model.showCards();
+        fireEvent.click(button(container, "Discard changes")!);
+        await waitFor(() => expect(model.screenAtom()).toBe("cards"));
+        expect(rpc.upsert).not.toHaveBeenCalled();
+        await model.openDrone("d1");
+        await flush();
+        expect(model.draftAtom().name).toBe("Mine");
+        model.setName("Kept");
+        model.showCards();
+        fireEvent.click(button(panel(container) as HTMLElement, "Save")!);
+        await waitFor(() => expect(model.screenAtom()).toBe("cards"));
+        expect(rpc.upsert.mock.calls[0][0].name).toBe("Kept");
+    });
+
+    it("shows the drone asked for when it is the one being edited, edits and all", async () => {
+        model.setName("Mine, renamed");
+        model.showCards();
+        expect(await model.openDrone("d1")).toBe(true);
+        expect(model.draftAtom().name).toBe("Mine, renamed");
+        expect(model.leavingAtom()).toBe(false);
+    });
+
+    it("asks before another drone or a new one takes the draft's place, a never-saved one too", async () => {
+        model.setName("Mine, renamed");
+        const other = model.openDrone("d2");
+        expect(model.leavingAtom()).toBe(true);
+        await model.answerLeave("stay");
+        expect(await other).toBe(false);
+        model.newDrone();
+        expect(model.draftAtom().name).toBe("Mine, renamed");
+        await model.answerLeave("discard");
+        await flush();
+        expect(model.draftAtom().id).toBe("");
+        model.setName("Never saved");
+        model.showCards();
+        expect(model.leavingAtom()).toBe(true);
+        expect(model.screenAtom()).toBe("canvas");
+    });
+
+    it("does not ask about a new drone nobody has typed in", async () => {
+        model.newDrone(() => model.addNode("agent", { x: 80, y: 80 }));
+        model.showCards();
+        expect(model.leavingAtom()).toBe(false);
+        expect(model.screenAtom()).toBe("cards");
+    });
+
+    it("saves what is typed in the open trigger form, and adds nothing for an untouched one", async () => {
+        const { container } = render(() => <DroneView model={model} />);
+        fireEvent.click(button(container, "Add trigger")!);
+        await model.save();
+        expect(rpc.upsert.mock.calls[0][0].triggers ?? []).toEqual([]);
+        await flush();
+        const add = button(container, "Add trigger")!;
+        if (!add.disabled) fireEvent.click(add);
+        const name = container.querySelector<HTMLInputElement>(".drone-when-editor input")!;
+        fireEvent.input(name, { target: { value: "Mornings" } });
+        await model.save();
+        expect(rpc.upsert.mock.calls[1][0].triggers.map((t: { name: string }) => t.name)).toEqual(["Mornings"]);
+    });
+});

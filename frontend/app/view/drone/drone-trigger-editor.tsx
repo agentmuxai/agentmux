@@ -495,16 +495,20 @@ export function TriggerEditor(props: { model: DroneViewModel; trigger: DroneTrig
     const [form, setForm] = createStore<TriggerForm>(formFromTrigger(props.trigger));
     const [errors, setErrors] = createSignal<string[]>([]);
     const asOpened = JSON.stringify(formFromTrigger(props.trigger));
-    onCleanup(m.watchTriggerForm(() => JSON.stringify(form) !== asOpened));
-    const save = () => {
-        const built = triggerFromForm(form, props.trigger, m.draftAtom().name);
+    const save = (): boolean => {
+        // A pause or resume may have landed since the form opened: the draft's is kept, not the form's.
+        const now = m.triggersAtom().find((trigger) => trigger.id === props.trigger?.id);
+        const base = props.trigger && now ? { ...props.trigger, enabled: now.enabled, paused_reason: now.paused_reason } : props.trigger;
+        const built = triggerFromForm(form, base, m.draftAtom().name);
         if (built.errors.length > 0) {
             setErrors(built.errors);
-            return;
+            return false;
         }
         m.upsertTrigger(built.trigger);
         props.onClose();
+        return true;
     };
+    onCleanup(m.watchTriggerForm({ edited: () => JSON.stringify(form) !== asOpened, commit: save }));
     return (
         <div class="drone-when-editor">
             <Field label={t("drone.when.name")} layout="compact">

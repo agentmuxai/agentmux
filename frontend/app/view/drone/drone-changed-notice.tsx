@@ -5,6 +5,7 @@ import { Show, type JSX } from "solid-js";
 
 import { t } from "@/app/i18n/i18n";
 import { Button } from "@/app/element/ui";
+import { focusWhenRendered } from "@/util/focusutil";
 import type { DroneViewModel } from "./drone-model";
 
 /**
@@ -40,6 +41,27 @@ export const DroneChangedNotice = (props: { model: DroneViewModel }): JSX.Elemen
                     </Show>
                 </div>
             )}
+        </Show>
+    );
+};
+
+/** Under the Drone bar when the draft holds unsaved edits and something would take its place. */
+export const DroneLeaveNotice = (props: { model: DroneViewModel }): JSX.Element => {
+    const m = props.model;
+    return (
+        <Show when={m.leavingAtom()}>
+            <div class="drone-changed" role="alert" data-testid="drone-leave">
+                <span>{t("drone.leave.question")}</span>
+                <Button class="drone-btn" onClick={() => m.answerLeave("save")}>
+                    {t("drone.view.save")}
+                </Button>
+                <Button class="drone-btn" onClick={() => m.answerLeave("discard")}>
+                    {t("drone.leave.discard")}
+                </Button>
+                <Button class="drone-btn" ref={(el: HTMLButtonElement) => focusWhenRendered(() => el)} onClick={() => m.answerLeave("stay")}>
+                    {t("drone.leave.stay")}
+                </Button>
+            </div>
         </Show>
     );
 };

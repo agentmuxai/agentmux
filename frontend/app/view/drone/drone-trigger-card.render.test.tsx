@@ -191,7 +191,9 @@ describe("the When-to-run card", () => {
         const { container } = mount([trigger({ id: "a", name: "Nightly" })]);
         fireEvent.click(tileNamed(container, "Nightly").querySelector(".drone-trigger-tile-main")!);
         await waitFor(() => expect(container.querySelector(".drone-when-editor")).toBeTruthy());
+        // The draft has a trigger nobody saved, so New asks first.
         model!.newDrone();
+        await model!.answerLeave("discard");
         await waitFor(() => expect(container.querySelector(".drone-when-editor")).toBeNull());
         expect(model!.triggersAtom()).toHaveLength(0);
 
