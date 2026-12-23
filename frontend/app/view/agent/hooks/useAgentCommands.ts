@@ -297,6 +297,8 @@ export interface UseAgentCommands {
      * authFailureToPreserve snapshot knows it is stale (#2338).
      */
     flushPendingControllerRefresh: () => Promise<boolean>;
+    /** A deferred refresh is waiting for the backend to confirm the turn ended (`useFocusRepoll` asks it). */
+    awaitingIdleForRefresh: () => boolean;
 }
 
 // Slash commands are data-driven via `frontend/app/view/agent/commands/`
@@ -327,6 +329,7 @@ export function useAgentCommands(opts: UseAgentCommandsOptions): UseAgentCommand
         closeHelp: help.closeHelp,
         availableCommands: () => s.registry().list(buildCommandContext(opts, s)),
         flushPendingControllerRefresh: () => flushPendingControllerRefresh(opts, s),
+        awaitingIdleForRefresh: () => s.controllerRefreshPendingUntilIdle && !opts.isBackendTurnConfirmedIdle(),
         btwOverlay: btw.btwOverlay,
         closeBtw: btw.closeBtw,
         askSideQuestion: btw.askSideQuestion,

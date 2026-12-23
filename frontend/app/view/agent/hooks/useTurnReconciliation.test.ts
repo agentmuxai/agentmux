@@ -3,9 +3,9 @@
 
 import { createRoot, createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { recycleBlockers } from "@/app/store/recycle-blockers";
-import { useFocusRepoll, useHeldMessageDelivery } from "./useTurnReconciliation";
+import { DEFERRED_REFRESH_REPOLL_MS, useFocusRepoll, useHeldMessageDelivery } from "./useTurnReconciliation";
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
@@ -127,5 +127,66 @@ describe("useHeldMessageDelivery", () => {
         expect(recycleBlockers()).toContain("a message is waiting to be sent");
         m.dispose();
         expect(recycleBlockers()).not.toContain("a message is waiting to be sent");
+    });
+});
+
+describe("a deferred refresh that waits to hear the turn ended", () => {
+    afterEach(() => vi.useRealTimers());
+
+    function mount() {
+        vi.useFakeTimers();
+        const state = { awaiting: true, active: false };
+        const track = vi.fn();
+        const flushRefresh = vi.fn();
+        const getStatus = vi.fn(async () => ({ turn_active: state.active }));
+        const dispose = createRoot((d) => {
+            useFocusRepoll({
+                blockId: "b1",
+                windowFocused: () => true,
+                trackTurnJustEnded: track,
+                flushPendingControllerRefresh: flushRefresh,
+                awaitingIdleForRefresh: () => state.awaiting,
+                getControllerStatus: getStatus,
+            });
+            return d;
+        });
+        const ask = (times: number) => vi.advanceTimersByTimeAsync(times * DEFERRED_REFRESH_REPOLL_MS);
+        return { state, track, flushRefresh, getStatus, ask, dispose };
+    }
+
+    it("asks the backend without any refocus, and acts on the second idle answer in a row", async () => {
+        const m = mount();
+        await m.ask(1);
+        expect(m.getStatus).toHaveBeenCalledTimes(1);
+        expect(m.track).not.toHaveBeenCalled();
+        expect(m.flushRefresh).not.toHaveBeenCalled();
+        await m.ask(1);
+        expect(m.track).toHaveBeenCalledWith(false);
+        expect(m.flushRefresh).toHaveBeenCalledTimes(1);
+        m.dispose();
+    });
+
+    it("starts over after an answer that says a turn is running", async () => {
+        const m = mount();
+        await m.ask(1);
+        m.state.active = true;
+        await m.ask(1);
+        m.state.active = false;
+        await m.ask(1);
+        expect(m.flushRefresh).not.toHaveBeenCalled();
+        await m.ask(1);
+        expect(m.flushRefresh).toHaveBeenCalledTimes(1);
+        m.dispose();
+    });
+
+    it("asks nothing when no refresh is waiting, or after the pane has gone", async () => {
+        const m = mount();
+        m.state.awaiting = false;
+        await m.ask(3);
+        expect(m.getStatus).not.toHaveBeenCalled();
+        m.state.awaiting = true;
+        m.dispose();
+        await m.ask(3);
+        expect(m.getStatus).not.toHaveBeenCalled();
     });
 });

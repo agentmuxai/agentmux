@@ -48,12 +48,14 @@ export function useTurnStreams(p: { found: PaneFoundation; model: AgentViewModel
         onActiveTurnConfirmed: () => late.declareAuthHealthy((found.provider()?.authCheckCommand?.length ?? 0) > 0),
     });
 
-    // Re-poll turn state on refocus, to recover a missed turn-end push (hooks/useTurnReconciliation.ts).
+    // Re-poll turn state on refocus, and while a deferred refresh waits, to recover a missed turn-end push
+    // (hooks/useTurnReconciliation.ts).
     useFocusRepoll({
         blockId: model.blockId,
         windowFocused: makeWindowFocusSignal(),
         trackTurnJustEnded,
         flushPendingControllerRefresh: () => late.commands.flushPendingControllerRefresh(),
+        awaitingIdleForRefresh: () => late.commands.awaitingIdleForRefresh(),
     });
 
     // OSC window titles -> `term:osc_title`, the free fallback for the activity summary (readActivitySummary()

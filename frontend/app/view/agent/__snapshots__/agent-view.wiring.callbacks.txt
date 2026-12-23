@@ -29,6 +29,7 @@ declareAuthHealthy(true)
 windowFocused = true
 trackTurnJustEnded: same
 commands.flushPendingControllerRefresh()
+commands.awaitingIdleForRefresh()
 > activity summary and next-prompt suggestion
 turnPhase = "idle"
 rootWidth = 321
