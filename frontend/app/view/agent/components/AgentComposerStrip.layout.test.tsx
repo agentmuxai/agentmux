@@ -690,19 +690,31 @@ describe("AgentComposerStrip — the arrow and the NATIVE / CONTAINER tag (#5234
         expect(["NATIVE", "N"]).toContain(tag(container).textContent);
     });
 
-    it("says N, named Native, only where the other words have already gone", () => {
-        // With the account's middle forms measured too: a longer name must not be what keeps the tag short.
-        Object.assign(probeWidths, { "auth:b15": 101, "auth:b12": 83, "auth:b9": 65, "auth:b7": 53 });
+    const names = { "auth:b15": 101, "auth:b12": 83, "auth:b9": 65, "auth:b7": 53 };
+    const account = (container: HTMLElement) => real(container, ".agent-composer-strip-auth").textContent ?? "";
+
+    it.each([460, 458, 380])("takes two lines at %i px rather than cut the tag or the account's name", (width) => {
+        Object.assign(probeWidths, names);
         const { container } = measuredPane();
+        resizeTo(container, width);
+        expect(layout(container)).toHaveLength(2);
+        expect(tag(container).textContent).toBe("NATIVE");
+        expect(account(container).length).toBeGreaterThan(1);
+    });
+
+    it("says N, named Native, only where two lines cannot hold the word, the other words short by then", () => {
+        Object.assign(probeWidths, names);
+        const { container } = measuredPane();
+        let shortened = 0;
         for (let width = 700; width >= 200; width -= 2) {
             resizeTo(container, width);
             if (tag(container).textContent !== "N") continue;
+            shortened++;
+            expect(width, "a pane this wide holds the word on two lines").toBeLessThan(340);
             expect(tag(container).getAttribute("aria-label")).toBe("NATIVE");
-            expect(real(container, ".agent-composer-strip-auth").textContent, `at ${width} px`).toBe("A");
             expect(real(container, ".agent-composer-strip-log-btn").textContent, `at ${width} px`).toBe("");
-            expect(real(container, ".agent-composer-strip-compact-btn").textContent, `at ${width} px`).toBe("");
-            expect(real(container, ".block-stats-badge").dataset.form, `at ${width} px`).toBe("compact");
         }
+        expect(shortened).toBeGreaterThan(0);
     });
 
     it("does not change its forms when a CPU figure changes width by a digit", () => {

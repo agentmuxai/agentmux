@@ -7,6 +7,9 @@
  * this picks. The same idea as the top band's priority layout (`top-band/layout.ts`): everything full when it fits;
  * otherwise the slots collapse one at a time in a fixed order until the row fits.
  *
+ * Two words are worth a second line: the NATIVE / CONTAINER tag, and an account name long enough to tell two
+ * accounts apart (`keptWords`). Every other word goes to keep one line.
+ *
  * The order is what collapses first. Never hidden, in any form: the runtime trigger (mode, model, effort), the
  * context reading, the CPU and memory readout, the jump to the last message, the NATIVE / CONTAINER tag and Shell
  * (the strip's one action). The jump arrow has no compact form: it is part of Shell's width at every pane width.
@@ -109,14 +112,53 @@ export interface RankedSlot {
     middle: Readonly<Record<number, number | undefined>>;
 }
 
+/** The shortest account name that still tells two accounts apart: nine characters reach into the domain. */
+export const ACCOUNT_NAME_BUDGET = 9;
+
+/** How many lines the strip takes with every given compact form on. A row wider than the strip wraps onto another. */
+function lines(
+    order: readonly string[],
+    full: Record<string, number>,
+    compact: Record<string, number>,
+    rowCount: (widths: Record<string, number>) => number
+): number {
+    const on = order.filter((k) => (full[k] ?? 0) > 0 && compact[k] !== undefined && compact[k] < full[k]);
+    return Math.ceil(rowCount({ ...full, ...Object.fromEntries(on.map((k) => [k, compact[k]])) }) - 1e-9);
+}
+
+/** The compact widths with `keep`'s words held: the tag has no short form, the account stops at its shortest name. */
+function holding(keep: ReadonlySet<string>, compact: Record<string, number>, ranked?: RankedSlot): Record<string, number> {
+    const held = { ...compact };
+    if (keep.has(LABEL_KEY)) delete held[LABEL_KEY];
+    if (ranked && keep.has(ranked.key)) held[ranked.key] = ranked.middle[ACCOUNT_NAME_BUDGET]!;
+    return held;
+}
+
+/**
+ * The words the strip keeps at this width: the tag's and the account's name where two lines can hold them, and
+ * where no form of anything does better than the lines they take. Else they are given up one at a time.
+ */
+function keptWords(
+    order: readonly string[],
+    full: Record<string, number>,
+    compact: Record<string, number>,
+    rowCount: (widths: Record<string, number>) => number,
+    ranked?: RankedSlot
+): ReadonlySet<string> {
+    const name = ranked?.middle[ACCOUNT_NAME_BUDGET] === undefined ? [] : [ranked.key];
+    const allowed = Math.max(2, lines(order, full, compact, rowCount));
+    const choices = [[LABEL_KEY, ...name], [LABEL_KEY], name, []].map((words) => new Set(words));
+    return choices.find((keep) => lines(order, full, holding(keep, compact, ranked), rowCount) <= allowed) ?? new Set();
+}
+
 /**
  * The slots that show their compact form, and the budget of the ranked slot's middle form (none: its one letter).
- * Whether the ranked slot is compact at all is `chooseCompactKeys`' answer, so the order above holds and the rows are
- * the same. With it compact, its form comes before the later collapses: it gets the widest middle form that any
- * collapse of the other slots makes room for, and those collapse only as far as that takes (the fewest, then the
- * earliest in `order`). So at the same rows the slot never shows a shorter form in a wider strip, as it did when a
- * narrower strip had to collapse the view chip, which freed room for a form that the wider one, collapsing only the
- * slot, did not have.
+ * First the words worth a line are held (`keptWords`). Whether the ranked slot is compact at all is then
+ * `chooseCompactKeys`' answer, so the order above holds and the rows are the same. With it compact, its form comes
+ * before the later collapses: it gets the widest middle form that any collapse of the other slots makes room for,
+ * and those collapse only as far as that takes (the fewest, then the earliest in `order`). So at the same rows the
+ * slot never shows a shorter form in a wider strip, as it did when a narrower strip had to collapse the view chip,
+ * which freed room for a form that the wider one, collapsing only the slot, did not have.
  */
 export function chooseForms(
     order: readonly string[],
@@ -125,23 +167,28 @@ export function chooseForms(
     rowCount: (widths: Record<string, number>) => number,
     ranked?: RankedSlot
 ): { keys: Set<string>; budget: number | undefined } {
-    const candidates = order.filter((k) => (full[k] ?? 0) > 0 && compact[k] !== undefined && compact[k] < full[k]);
-    const target = rowCount({ ...full, ...Object.fromEntries(candidates.map((k) => [k, compact[k]])) });
-    const keys = chooseCompactKeys(order, full, compact, rowCount);
-    // With the tag short every word has gone, the account's among them: it keeps to its letter.
-    if (!ranked || !keys.has(ranked.key) || keys.has(LABEL_KEY)) return { keys, budget: undefined };
+    const keep = keptWords(order, full, compact, rowCount, ranked);
+    const held = holding(keep, compact, ranked);
+    const candidates = order.filter((k) => (full[k] ?? 0) > 0 && held[k] !== undefined && held[k] < full[k]);
+    const target = rowCount({ ...full, ...Object.fromEntries(candidates.map((k) => [k, held[k]])) });
+    const keys = chooseCompactKeys(order, full, held, rowCount);
+    if (!ranked || !keys.has(ranked.key)) return { keys, budget: undefined };
+    const floor = keep.has(ranked.key) ? ACCOUNT_NAME_BUDGET : undefined;
+    // With the tag short every word has gone: the account keeps to its floor.
+    if (keys.has(LABEL_KEY)) return { keys, budget: floor };
     const others = order.filter((k) => k !== ranked.key && k !== LABEL_KEY);
-    const everyOther = Object.fromEntries(others.filter((k) => candidates.includes(k)).map((k) => [k, compact[k]]));
+    const everyOther = Object.fromEntries(others.filter((k) => candidates.includes(k)).map((k) => [k, held[k]]));
     for (const budget of ranked.budgets) {
+        if (floor !== undefined && budget < floor) break;
         const width = ranked.middle[budget];
         // A form that was not measured, or is no narrower than the full one, is no step down.
         if (width === undefined || width >= (full[ranked.key] ?? 0)) continue;
         const widths = { ...full, [ranked.key]: width };
         if (rowCount({ ...widths, ...everyOther }) > target + 1e-9) continue;
-        const rest = searchKeys(others, widths, compact, rowCount, target);
+        const rest = searchKeys(others, widths, held, rowCount, target);
         return { keys: new Set([ranked.key, ...rest]), budget };
     }
-    return { keys, budget: undefined };
+    return { keys, budget: floor };
 }
 
 /** The context reading short: "392k / 1.0m" is "392k/1m". Anything else is left as it is. */

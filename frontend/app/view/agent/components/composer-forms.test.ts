@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import {
     ACCOUNT_BUDGETS,
+    ACCOUNT_NAME_BUDGET,
     COMPACT_ORDER,
     accountInitial,
     chooseCompactKeys,
@@ -108,14 +109,6 @@ describe("chooseCompactKeys", () => {
             const shellAndStats = { ...full, auth: 24, ctx: 112 };
             const words = chooseCompactKeys(COMPACT_ORDER, shellAndStats, { ...compact, auth: 24, ctx: 112 }, rowsAt(515));
             expect([...words]).not.toContain("label");
-        });
-
-        it("gives the account no longer form once it is short, nor any other word back", () => {
-            const middle = { 15: 100, 12: 84, 9: 68, 7: 52 };
-            const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle };
-            const chosen = chooseForms(COMPACT_ORDER, { ...full, auth: 160 }, compact, rowsAt(460), ranked);
-            expect([...chosen.keys].sort()).toEqual(["auth", "ctx", "hostShell", "label", "stats"]);
-            expect(chosen.budget).toBeUndefined();
         });
 
         it("shortens only when every other word has gone and the row still needs it", () => {
@@ -287,6 +280,15 @@ describe("chooseForms: the account never shows a shorter form in a wider strip",
     };
     const widths = Array.from({ length: 121 }, (_, i) => 330 + i * 4);
 
+    /** The lines the strip takes with the forms `chooseForms` picked. */
+    const linesAt = (width: number) => {
+        const { keys, budget } = chooseForms(order, full, compact, rowsAt(width), { key: "auth", budgets: ACCOUNT_BUDGETS, middle });
+        return rowsAt(width)({
+            ...full,
+            ...Object.fromEntries([...keys].map((k) => [k, compact[k as keyof typeof compact]])),
+            ...(keys.has("auth") && budget !== undefined ? { auth: middle[budget] } : {}),
+        });
+    };
     // The rows the strip keeps at a width: the fewest its compact forms give. A strip that gets a row fewer by
     // giving the account its letter is the one trade the account's form does not win (rows first).
     const rowsKept = (width: number) => rowsAt(width)({ ...full, ...compact });
@@ -296,30 +298,26 @@ describe("chooseForms: the account never shows a shorter form in a wider strip",
     const sameRows = widths.flatMap((w, i) =>
         i > 0 && rowsKept(w) === rowsKept(widths[i - 1]) && compactAt(w) && compactAt(widths[i - 1]) ? [[widths[i - 1], w]] : []
     );
+    const samePicked = widths.flatMap((w, i) =>
+        i > 0 && linesAt(w) === linesAt(widths[i - 1]) && after(w) <= ACCOUNT_BUDGETS.length && after(widths[i - 1]) <= ACCOUNT_BUDGETS.length
+            ? [[widths[i - 1], w]]
+            : []
+    );
 
     it("was not monotone before: a wider strip, with the same rows, gave the account a shorter form", () => {
         expect(sameRows.some(([narrow, wide]) => before(wide) < before(narrow))).toBe(true);
     });
 
-    it("is monotone now: at the same rows, the account's form only grows as the strip widens", () => {
-        for (const [narrow, wide] of sameRows) {
+    it("is monotone now: at the same lines, the account's form only grows as the strip widens", () => {
+        expect(samePicked.length).toBeGreaterThan(20);
+        for (const [narrow, wide] of samePicked) {
             expect(after(wide), `${narrow} px to ${wide} px`).toBeGreaterThanOrEqual(after(narrow));
         }
     });
 
-    it("keeps the rows the strip had, and a slot that stays full stays full", () => {
+    it("takes a second line for the name, never a third", () => {
         for (const width of widths) {
-            const rows = rowsAt(width);
-            const { keys, budget } = chooseForms(order, full, compact, rows, { key: "auth", budgets: ACCOUNT_BUDGETS, middle });
-            const old = chooseCompactKeys(order, full, compact, rows);
-            const widthsNow = {
-                ...full,
-                ...Object.fromEntries([...keys].map((k) => [k, compact[k as keyof typeof compact]])),
-                ...(keys.has("auth") && budget !== undefined ? { auth: middle[budget] } : {}),
-            };
-            const rowsOld = rows({ ...full, ...Object.fromEntries([...old].map((k) => [k, compact[k as keyof typeof compact]])) });
-            expect(rows(widthsNow), `rows at ${width} px`).toBeLessThanOrEqual(rowsOld);
-            if (!old.has("auth")) expect(keys.has("auth")).toBe(false);
+            expect(linesAt(width), `lines at ${width} px`).toBeLessThanOrEqual(Math.max(2, rowsKept(width)));
         }
     });
 
@@ -328,5 +326,41 @@ describe("chooseForms: the account never shows a shorter form in a wider strip",
         const plain = [...chooseCompactKeys(order, full, compact, rows)];
         expect([...chooseForms(order, full, compact, rows).keys]).toEqual(plain);
         expect([...chooseForms(order, full, compact, rows, { key: "auth", budgets: ACCOUNT_BUDGETS, middle: {} }).keys]).toEqual(plain);
+    });
+});
+
+describe("chooseForms: the words worth a second line", () => {
+    // Runtime 172, the account (112, names of 100 / 82 / 64 / 52, letter 16), context, Shell's group, the readout
+    // and the tag. Every other word short and both of these kept: 172 + 64 + 76 + 74 + 56 + 42 + 5 gaps = 524.
+    const full = { runtime: 172, auth: 112, ctx: 137, hostShell: 93, stats: 71, label: 42 };
+    const compact = { auth: 16, ctx: 76, hostShell: 74, stats: 56, label: 14 };
+    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: { 15: 100, 12: 82, 9: 64, 7: 52 } };
+    const at = (width: number) => chooseForms(COMPACT_ORDER, full, compact, rowsAt(width), ranked);
+
+    it("takes a second line rather than cut the tag or the name", () => {
+        // One line of 450 would need "A" and "N" (172 + 16 + 76 + 74 + 56 + 14 + 40 = 448).
+        const chosen = at(450);
+        expect(chosen.keys.has("label")).toBe(false);
+        expect(chosen.keys.has("auth")).toBe(false);
+    });
+
+    it("stays on one line, the other words short, where the tag and a telling name fit it", () => {
+        const chosen = at(530);
+        expect([...chosen.keys].sort()).toEqual(["auth", "ctx", "hostShell", "stats"]);
+        expect(chosen.budget).toBe(ACCOUNT_NAME_BUDGET);
+    });
+
+    it("never shows a name shorter than the telling one while two lines hold it", () => {
+        for (let width = 600; width >= 300; width -= 4) {
+            const chosen = at(width);
+            if (chosen.keys.has("auth")) expect(chosen.budget, `at ${width} px`).toBeGreaterThanOrEqual(ACCOUNT_NAME_BUDGET);
+            expect(chosen.keys.has("label"), `at ${width} px`).toBe(false);
+        }
+    });
+
+    it("gives the words up where two lines can't hold them", () => {
+        // 524 in lines of 250 is three lines; "A" and "N" make 448, two.
+        const chosen = at(250);
+        expect(chosen.keys.has("label") || chosen.budget === undefined).toBe(true);
     });
 });

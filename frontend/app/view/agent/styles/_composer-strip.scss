@@ -188,6 +188,8 @@
 .agent-composer-strip-row-right {
     gap: var(--space-1-5);
     justify-content: flex-end;
+    // A right half that wraps under its row's left half stays on the right, like the other lines.
+    margin-left: auto;
 }
 
 // The consolidated Mode/Model/Effort trigger — a single <button> laying out
