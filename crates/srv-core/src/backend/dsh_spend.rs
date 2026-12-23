@@ -154,6 +154,16 @@ fn logs_touched_today(dsh_home: &Path, now_ms: i64) -> Vec<(PathBuf, SystemTime,
     found
 }
 
+/// The most of one log that is unpacked: a log copied out of a container is the agent's own file, and a small one can
+/// unpack to any size.
+const MAX_LOG: u64 = 256 << 20;
+
+fn decode(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(zstd::Decoder::new(std::fs::File::open(path)?)?, MAX_LOG), &mut bytes)?;
+    Ok(bytes)
+}
+
 /// What one log read: its folder, its day and its calls, kept until the file changes.
 type Seen = (SystemTime, u64, i64, Option<String>, Spend, Arc<Vec<Call>>);
 
@@ -171,7 +181,7 @@ fn read_one(path: &Path, modified: SystemTime, len: u64, now_ms: i64) -> Option<
             return Some((cwd.clone(), spend.clone(), calls.clone()));
         }
     }
-    let read = std::fs::File::open(path).and_then(zstd::decode_all).ok().map(|bytes| parse_log(&String::from_utf8_lossy(&bytes)));
+    let read = decode(path).ok().map(|bytes| parse_log(&String::from_utf8_lossy(&bytes)));
     // A log that cannot be decoded now (it is being written) keeps what was read of it, but only for the same day: a day
     // read yesterday is not today's.
     let Some(log) = read else { return seen().lock().unwrap().get(path).filter(|s| s.2 == day).map(|s| (s.3.clone(), s.4.clone(), s.5.clone())) };

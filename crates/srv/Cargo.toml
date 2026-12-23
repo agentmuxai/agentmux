@@ -193,6 +193,9 @@ tokio = { version = "1", features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 serde_json = "1"
 libc = "0.2"
+# A container's session logs, packed as the container would (spend_watch_dsh's test).
+tar = "0.4"
+zstd = "0.13"
 # `blocking` feature enabled for the integration test target only —
 # `tests/integration_test.rs` spawns the srv as a subprocess and
 # wants synchronous HTTP from a non-tokio test fn. Production code
