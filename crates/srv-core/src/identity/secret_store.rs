@@ -976,6 +976,8 @@ pub(crate) use other_channel::read_in_channel;
 
 #[cfg(test)]
 mod lock_tests;
+#[cfg(test)]
+mod runtime_tests;
 
 #[cfg(test)]
 mod tests {
