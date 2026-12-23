@@ -356,6 +356,8 @@ Decision 4's second half and the cloud tier, on the data three srv builds added:
 6. **A hand on the map comes first.** While the person drags, wheels or draws a selection, nothing moves: agents that came
    meanwhile are placed when the hand rests. In a view the person has panned or zoomed, the card nearest the pane's middle
    stays where it is when others come or go. Fit, Refit or a change of layout takes the fitted view back.
+   A drag writes one style of one element, at most once a frame, and makes no card, line or layout work anything out again.
+   While it lasts the map is a graphics layer of its own, so a step moves its picture instead of painting every card.
 7. **The first paint is already fitted.** The pane is measured before the first draw and the layout is made for it. The
    size it is formed for is rounded to 16 px, and a resize is debounced (150 ms). The notes at the map's bottom keep a
    strip of their own, so none lies on a card.

@@ -9,7 +9,7 @@
  * layout is a new one at each scale: a zoom keeps the node under the pointer, or the map's centre, where it was.
  */
 
-import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor } from "solid-js";
 import { NODE_H, NODE_W, type PaneShape } from "./atlas-layout";
 import {
     fitView,
@@ -34,6 +34,8 @@ interface MapSize {
 
 export interface AtlasPanZoom {
     view: Accessor<Viewport>;
+    /** The view's scale by itself: a drag changes the view with every frame and never this, so what goes by the scale rests. */
+    scale: Accessor<number>;
     /** The pane's shape the layout is formed for: its size rounded, and slow to follow a resize. */
     shape: Accessor<PaneShape>;
     /** The share of its gaps the layout keeps: 1 in the fitted view, less once zoomed in past it. */
@@ -42,6 +44,8 @@ export interface AtlasPanZoom {
     touched: Accessor<boolean>;
     /** A hand is on the map: a drag that has not ended, or a wheel that has only just stopped. */
     moving: Accessor<boolean>;
+    /** The map is being dragged: from the first step to the release. */
+    panning: Accessor<boolean>;
     /** Takes the pane's size as it is now for the layout, without waiting for a resize to settle. */
     measure: () => void;
     /** The element the pointer events are on. */
@@ -110,8 +114,9 @@ function useFittedView(size: Accessor<MapSize>, mode: Accessor<string>, paneSize
     const [touched, setTouched] = createSignal(false);
     /** The scale of the last fitted view: what a zoom in is measured from. */
     const [fitK, setFitK] = createSignal(1);
+    const scale = createMemo(() => view().k);
     // The fitted view always has the full gaps, so the size it is fitted to does not depend on its own scale.
-    const spread = createMemo(() => (touched() ? gapSpread(fitK(), view().k) : 1));
+    const spread = createMemo(() => (touched() ? gapSpread(fitK(), scale()) : 1));
 
     const fitNow = () => {
         const fitted = fitView(size().width, size().height, paneSize().w, paneSize().h);
@@ -132,7 +137,76 @@ function useFittedView(size: Accessor<MapSize>, mode: Accessor<string>, paneSize
             setTouched(false);
         }
     });
-    return { view, setView, touched, setTouched, spread, fit };
+    return { view, scale, setView, touched, setTouched, spread, fit };
+}
+
+/**
+ * A drag's steps, at most one a frame: a mouse can report several times between two frames, and only the last of them is
+ * ever seen. `flush` takes the last one at once, for the release.
+ */
+function useDragSteps(take: (at: { x: number; y: number }) => void) {
+    let last: { x: number; y: number } | undefined;
+    let frame: number | undefined;
+    const flush = () => {
+        if (frame !== undefined) cancelAnimationFrame(frame);
+        frame = undefined;
+        const at = last;
+        last = undefined;
+        if (at) take(at);
+    };
+    onCleanup(() => {
+        last = undefined;
+        flush();
+    });
+    const step = (x: number, y: number) => {
+        last = { x, y };
+        frame ??= requestAnimationFrame(flush);
+    };
+    return { step, flush };
+}
+
+/** A press on the background that pans the map while it is held. `onPress` runs as it starts (the card closes). */
+function useDragPan(opts: {
+    viewport: () => HTMLDivElement | undefined;
+    view: Accessor<Viewport>;
+    moveView: (next: Viewport) => void;
+    onPress: () => void;
+    setDragging: (on: boolean) => void;
+}): Pick<AtlasPanZoom, "panning" | "onPointerDown" | "onPointerMove" | "onPointerUp"> {
+    const { viewport, view } = opts;
+    // The drag's start on screen and in the map, and the screen pixels one map pixel is (the pane zoom).
+    let pan: { id: number; sx: number; sy: number; ox: number; oy: number; kx: number; ky: number } | null = null;
+    const [panning, setPanning] = createSignal(false);
+    const steps = useDragSteps((at) => {
+        if (!pan) return;
+        const next = { k: view().k, x: pan.ox + (at.x - pan.sx) / pan.kx, y: pan.oy + (at.y - pan.sy) / pan.ky };
+        batch(() => {
+            setPanning(true);
+            opts.moveView(next);
+        });
+    });
+    return {
+        panning,
+        onPointerDown: (e) => {
+            const el = viewport();
+            if (!el || e.button !== 0 || (e.target as HTMLElement).closest(NOT_BACKGROUND)) return;
+            const { sx: kx, sy: ky } = pointerScale(el.getBoundingClientRect(), { w: el.clientWidth, h: el.clientHeight });
+            pan = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: view().x, oy: view().y, kx, ky };
+            opts.setDragging(true);
+            el.setPointerCapture(e.pointerId);
+            opts.onPress();
+        },
+        onPointerMove: (e) => {
+            if (pan && e.pointerId === pan.id) steps.step(e.clientX, e.clientY);
+        },
+        onPointerUp: (e) => {
+            if (pan?.id !== e.pointerId) return;
+            steps.flush();
+            pan = null;
+            setPanning(false);
+            opts.setDragging(false);
+        },
+    };
 }
 
 /** Whether a hand is on the map: a drag, or a wheel that has only just stopped. */
@@ -162,7 +236,7 @@ export function useAtlasPanZoom(
 ): AtlasPanZoom {
     let viewport: HTMLDivElement | undefined;
     const { paneSize, shape, measure } = usePaneMeasure(() => viewport, keepFree);
-    const { view, setView, touched, setTouched, spread, fit } = useFittedView(size, mode, paneSize);
+    const { view, scale, setView, touched, setTouched, spread, fit } = useFittedView(size, mode, paneSize);
 
     /** A zoom is changing the layout itself and keeps its own place. */
     let zooming = false;
@@ -196,14 +270,15 @@ export function useAtlasPanZoom(
     };
     const centred = (factor: number) =>
         zoomCentered(view(), factor, size().width, size().height, paneSize().w, paneSize().h);
-    // The drag's start on screen and in the map, and the screen pixels one map pixel is (the pane zoom).
-    let pan: { id: number; sx: number; sy: number; ox: number; oy: number; kx: number; ky: number } | null = null;
+    const { panning, ...drag } = useDragPan({ viewport: () => viewport, view, moveView, onPress: onBackgroundPress, setDragging });
     return {
         view,
+        scale,
         shape,
         spread,
         touched,
         moving,
+        panning,
         measure,
         setViewport: (el) => (viewport = el),
         fit,
@@ -224,25 +299,6 @@ export function useAtlasPanZoom(
             const v = view();
             zoomKeeping(zoomAt(v, at.x, at.y, wheelFactor(e)), { x: (at.x - v.x) / v.k, y: (at.y - v.y) / v.k });
         },
-        onPointerDown: (e) => {
-            if (e.button !== 0 || (e.target as HTMLElement).closest(NOT_BACKGROUND)) return;
-            const { sx: kx, sy: ky } = pointerScale(viewport!.getBoundingClientRect(), {
-                w: viewport!.clientWidth,
-                h: viewport!.clientHeight,
-            });
-            pan = { id: e.pointerId, sx: e.clientX, sy: e.clientY, ox: view().x, oy: view().y, kx, ky };
-            setDragging(true);
-            viewport?.setPointerCapture(e.pointerId);
-            onBackgroundPress();
-        },
-        onPointerMove: (e) => {
-            if (!pan || e.pointerId !== pan.id) return;
-            moveView({ ...view(), x: pan.ox + (e.clientX - pan.sx) / pan.kx, y: pan.oy + (e.clientY - pan.sy) / pan.ky });
-        },
-        onPointerUp: (e) => {
-            if (pan?.id !== e.pointerId) return;
-            pan = null;
-            setDragging(false);
-        },
+        ...drag,
     };
 }

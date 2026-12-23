@@ -20,7 +20,7 @@ import { Button, CloseButton, IconButton, SegmentedControl } from "@/app/element
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { openAgentInActiveTab, startAgent } from "@/app/store/agent-runtime-live";
 import { revealBlock } from "@/app/util/reveal-block";
-import { createMemo, createSignal, For, Show, type Accessor, type JSX } from "solid-js";
+import { createMemo, createRenderEffect, createSignal, For, Show, type Accessor, type JSX } from "solid-js";
 import { ByKey } from "./atlas-by-key";
 import { ByKeyOf } from "@/app/util/by-key";
 import { SwarmFilterBar } from "../swarm/swarm-filter-bar";
@@ -334,11 +334,14 @@ function AtlasEdgeLines(props: { data: AtlasData; layout: AtlasLayout }): JSX.El
     );
 }
 
+const worldTransform = (v: Viewport): string => `translate(${v.x}px, ${v.y}px) scale(${clampZoom(v.k)})`;
+
 /** The map itself: the lines and a node per running agent, in map pixels. */
 function AtlasMap(props: {
     data: AtlasData;
     layout: AtlasLayout;
-    view: Viewport;
+    /** Where the map is. While it is dragged it has a graphics layer of its own, so a step moves its picture and paints nothing. */
+    zoom: Pick<AtlasPanZoom, "view" | "scale" | "panning">;
     hosts: ReadonlyMap<string, HostStyle>;
     /** Rings are drawn (more than one host). */
     ring: boolean;
@@ -362,12 +365,13 @@ function AtlasMap(props: {
     return (
         <div
             class="atlas-world"
-            classList={{ "atlas-world--calm": props.calm }}
+            classList={{ "atlas-world--calm": props.calm, "atlas-world--panning": props.zoom.panning() }}
+            // By itself, so a drag writes this one style and works out nothing else.
+            ref={(el) => createRenderEffect(() => (el.style.transform = worldTransform(props.zoom.view())))}
             style={{
-                "--atlas-name-size": `${compactNameSize(props.view.k)}px`,
+                "--atlas-name-size": `${compactNameSize(props.zoom.scale())}px`,
                 width: `${props.layout.width}px`,
                 height: `${props.layout.height}px`,
-                transform: `translate(${props.view.x}px, ${props.view.y}px) scale(${clampZoom(props.view.k)})`,
                 // A container's frame closes in with the gaps it stands in (atlas.scss `.atlas-node--container`).
                 "--atlas-frame-out": `${props.layout.gaps.frame}px`,
                 // So does a host's ring, so two neighbours' rings never meet (atlas-host-mark.tsx `ringVars`).
@@ -400,7 +404,7 @@ function AtlasMap(props: {
                                 compact={props.compact}
                                 host={props.hosts.get(agent().machine)}
                                 ring={props.ring}
-                                scale={props.view.k}
+                                scale={props.zoom.scale()}
                                 selected={props.selected === key}
                                 picked={props.picked(agent())}
                                 onSelect={props.onSelect}
@@ -615,7 +619,7 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
     const linesFit = createMemo(
         () => lineHeights().size > 0 && wholeCardsFit(graph(), mode(), zoom.shape(), lineHeights(), TASK_LINES_MIN_K)
     );
-    const lines = createMemo(() => lineHeights().size > 0 && showTaskLines(linesFit(), zoom.touched(), zoom.view().k));
+    const lines = createMemo(() => lineHeights().size > 0 && showTaskLines(linesFit(), zoom.touched(), zoom.scale()));
     const heights = createMemo(() => (lines() ? lineHeights() : NO_NODE_HEIGHTS));
     const { layout, compact, calm, refit } = useAtlasFittedMap({ graph, mode, heights, zoom });
     const sel = useAtlasSelection(data, zoom, layout);
@@ -659,7 +663,7 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
                     <AtlasMap
                         data={data}
                         layout={layout()}
-                        view={zoom.view()}
+                        zoom={zoom}
                         hosts={hosts()}
                         ring={ring()}
                         selected={selected()}

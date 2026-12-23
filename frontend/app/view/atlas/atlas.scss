@@ -192,6 +192,13 @@
     transform-origin: 0 0;
 }
 
+// While it is dragged the map is a layer of its own: the browser moves the picture it has and paints none of the cards again
+// (it painted all of them at every step). Only then: a layer kept at rest would hold its picture in memory, and would be
+// stretched, not drawn sharp, by a zoom.
+.atlas-world--panning {
+    will-change: transform;
+}
+
 // Agents came or went: the cards, the lines and the map move to their new places. Never while the person moves the map.
 .atlas-world--calm {
     transition: transform var(--duration-slow) var(--ease-out);

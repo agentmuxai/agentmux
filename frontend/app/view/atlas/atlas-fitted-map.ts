@@ -67,20 +67,24 @@ export function useAtlasFittedMap(opts: {
     /** The picture on show, and what it was made for: another pane, layout or Refit starts from nothing. */
     let held: MapForm | undefined;
     let madeFor = "";
-    const fitted = createMemo<FittedMap & { mode: AtlasLayoutMode }>((standing) => {
+    const fitted = createMemo<FittedMap & { mode: AtlasLayoutMode; graph: AtlasGraph; heights: NodeHeights }>((standing) => {
         const now = mode();
         if (standing && standing.mode === now && zoom.touched()) return standing;
         const { w, h } = zoom.shape();
         const key = `${now}|${w}x${h}|${asked()}`;
-        const found = fitMap(graph(), now, { w, h }, heights(), key === madeFor ? held : undefined);
+        const of = { mode: now, graph: graph(), heights: heights() };
+        const found = fitMap(of.graph, now, { w, h }, of.heights, key === madeFor ? held : undefined);
         madeFor = key;
         held = found.form;
-        return { ...found, mode: now };
+        return { ...found, ...of };
     });
-    const compact = createMemo(() => fitted().form.compact && !(zoom.touched() && zoom.view().k >= MIN_READABLE_K));
+    const compact = createMemo(() => fitted().form.compact && !(zoom.touched() && zoom.scale() >= MIN_READABLE_K));
     const layout = createMemo<AtlasLayout>(() => {
-        const { form, layout: whole, mode: shown } = fitted();
+        const { form, layout: whole, mode: shown, ...of } = fitted();
         if (!zoom.touched()) return whole;
+        // A drag of the fitted map: the same picture, the same object, so no card looks at its place again.
+        const same = of.graph === graph() && of.heights === heights() && zoom.spread() === 1 && compact() === form.compact;
+        if (same) return whole;
         return formMap(graph(), shown, form, heights(), Math.max(MIN_SPREAD, form.spread * zoom.spread()), compact());
     });
 

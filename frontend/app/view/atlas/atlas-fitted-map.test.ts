@@ -33,9 +33,12 @@ function fleet(solo = 4): AtlasGraph {
     return buildAtlasGraph(MACHINES, agents);
 }
 
+const FRAME_MS = 16;
 let resized: () => void = () => {};
 beforeEach(() => {
     vi.useFakeTimers();
+    vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, FRAME_MS));
+    vi.stubGlobal("cancelAnimationFrame", (id: ReturnType<typeof setTimeout>) => clearTimeout(id));
     vi.stubGlobal(
         "ResizeObserver",
         class {
@@ -92,6 +95,7 @@ function rig(pane: PaneShape, run: (r: Rig) => void, first = fleet(), mode0: Atl
             drag: (dx, dy) => {
                 zoom.onPointerDown(event(100, 100));
                 zoom.onPointerMove(event(100 + dx, 100 + dy));
+                vi.advanceTimersByTime(FRAME_MS);
                 return () => zoom.onPointerUp(event(100 + dx, 100 + dy));
             },
         };
