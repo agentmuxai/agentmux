@@ -8,8 +8,9 @@
 //! The run does not repeat the step on its own. It waits, `needs_attention`, for
 //! a person or an agent to say: *run it again*, *skip it* (saying what it is taken
 //! to have said, which is outside text, so tainted) or *cancel the run*. A run
-//! that is stopped meanwhile (its job's timeout, the next run of its job) ends as
-//! any run does.
+//! that is stopped meanwhile (its job's timeout, the next run of its job, a day
+//! without an answer when a job started it: `backend::jobs::answer`) ends as any
+//! run does.
 
 use serde_json::Value;
 

@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use super::withheld_by_store::{self, Marked};
 use super::withhold;
 
 /// What one record carries, by content: a 128-bit digest of the kind and the exact text.
@@ -80,7 +81,7 @@ fn canon(v: &Value) -> String {
 }
 
 /// A tool result's content as text: a string as it is, a list of text blocks joined, anything else as canonical JSON.
-fn result_text(content: &Value) -> String {
+pub(super) fn result_text(content: &Value) -> String {
     match content {
         Value::String(s) => s.clone(),
         Value::Array(blocks) if blocks.iter().all(|b| b.get("type").and_then(Value::as_str) == Some("text")) => {
@@ -134,6 +135,7 @@ pub fn items_of(v: &Value) -> Vec<Item> {
 pub struct StoreIndex {
     at: HashMap<Item, Vec<usize>>,
     next: usize,
+    marked: Vec<Marked>,
 }
 
 impl StoreIndex {
@@ -147,6 +149,9 @@ impl StoreIndex {
         let named = v.get("session_id").or_else(|| v.get("sessionId")).and_then(Value::as_str);
         if named.is_some_and(|n| n != sid) {
             return;
+        }
+        if line.contains(withhold::MARK) {
+            self.marked.extend(withheld_by_store::marked(&v, self.next));
         }
         for it in items_of(&v) {
             self.at.entry(it).or_default().push(self.next);
@@ -163,6 +168,16 @@ impl StoreIndex {
     pub fn len(&self) -> usize {
         self.next
     }
+
+    /// Whether `it` is stored anywhere.
+    pub(super) fn holds(&self, it: &Item) -> bool {
+        self.at.contains_key(it)
+    }
+
+    /// The stored blocks that show a withheld value, to find it again in a provider file.
+    pub(super) fn marked(&self) -> &[Marked] {
+        &self.marked
+    }
 }
 
 /// One line of a provider file.
@@ -171,8 +186,8 @@ pub struct Record {
     pub n: usize,
     /// The line, with srv's secrets replaced as the store would: what an import writes.
     pub line: String,
-    value: Option<Value>,
-    items: Vec<Item>,
+    pub(super) value: Option<Value>,
+    pub(super) items: Vec<Item>,
 }
 
 /// Read one line of a provider file.
@@ -197,18 +212,23 @@ impl<'a> Matcher<'a> {
     /// Whether every item of `r` is stored, in order and after the previous matched record. A record that matches
     /// moves the position past its items; one that does not leaves it where it was.
     pub fn matches(&mut self, r: &Record) -> bool {
+        self.positions(r).is_some()
+    }
+
+    /// [`Matcher::matches`], with the store position of each of the record's items.
+    pub(super) fn positions(&mut self, r: &Record) -> Option<Vec<usize>> {
         if r.items.is_empty() {
-            return false;
+            return None;
         }
         let mut at = self.cursor;
+        let mut out = Vec::with_capacity(r.items.len());
         for it in &r.items {
-            match self.index.first_from(it, at) {
-                Some(p) => at = p + 1,
-                None => return false,
-            }
+            let p = self.index.first_from(it, at)?;
+            out.push(p);
+            at = p + 1;
         }
         self.cursor = at;
-        true
+        Some(out)
     }
 }
 

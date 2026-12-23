@@ -63,6 +63,8 @@ export interface ComposerCtx {
     hist: { pos: number; draft: string };
     /** Draft cleared by Esc, held for Undo. One level deep: Esc-clear is the only destructive programmatic edit. */
     escClearedDraft: string | null;
+    /** What the box holds while that snapshot can be restored: nothing after an Esc-clear, the pick after Ctrl+R. */
+    undoWhile: string;
     /** True between compositionstart and compositionend. */
     composing: boolean;
     typingScrollPending: boolean;

@@ -80,7 +80,7 @@ async fn cross_channel_conversation_rows(state: &AppState) -> Vec<serde_json::Va
 
     let mut join_set = tokio::task::JoinSet::new();
     for entry in cross_channel_entries {
-        join_set.spawn(cross_channel_row(state.http_client.clone(), entry));
+        join_set.spawn(cross_channel_row(state.local_http_client.clone(), entry));
     }
     let mut rows = Vec::new();
     while let Some(res) = join_set.join_next().await {

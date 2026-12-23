@@ -124,7 +124,7 @@ async fn uid_key_owed(state: &AppState, claimed: &str, name_key: &[u8]) -> Optio
     if !state.mstore.lan_peer_uid_pin_exists(claimed).unwrap_or(true) {
         return None;
     }
-    state.lan_discovery.refetch_lan_uid_key(claimed, name_key, &state.http_client).await
+    state.lan_discovery.refetch_lan_uid_key(claimed, name_key, &state.local_http_client).await
 }
 
 /// The LAN forward of a jekt from an agent that signed nothing itself. A Codex
@@ -200,7 +200,7 @@ pub(super) struct PeerJekt {
 
 /// What the LAN peer at `url` says it speaks for `target` (its agent answer's `jekt_versions` and `jekt_features`), kept for a minute:
 /// `None` when it says no version or the question went unanswered, which is a version 1 peer to this sender.
-async fn peer_jekt(state: &AppState, url: &str, auth_key: &str, target: &str) -> Option<std::sync::Arc<PeerJekt>> {
+pub(super) async fn peer_jekt(state: &AppState, url: &str, auth_key: &str, target: &str) -> Option<std::sync::Arc<PeerJekt>> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
@@ -214,7 +214,7 @@ async fn peer_jekt(state: &AppState, url: &str, auth_key: &str, target: &str) ->
         }
     }
     crate::backend::lan::envelope_send::may_send(url, crate::backend::lan::gate::Surface::Lookup).await.ok()?;
-    let mut get = state.http_client.get(format!("{url}/agentmux/reactive/agent")).query(&[("id", target)]);
+    let mut get = state.local_http_client.get(format!("{url}/agentmux/reactive/agent")).query(&[("id", target)]);
     if !auth_key.is_empty() {
         get = get.header(agentmux_common::AUTH_KEY_HEADER, auth_key);
     }

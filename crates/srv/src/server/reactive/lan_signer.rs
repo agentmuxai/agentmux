@@ -35,6 +35,7 @@ pub(crate) async fn resolve_for(state: &AppState, claimed: &str, origin: &crate:
         if let Some(key) = person_key(state, id, claimed) {
             return key;
         }
+        return resolve_from(state, claimed, Some(id)).await;
     }
     resolve(state, claimed).await
 }
@@ -52,7 +53,15 @@ fn person_key(state: &AppState, install_id: &str, claimed: &str) -> Option<Signe
 
 /// Ask the LAN peers for `claimed`'s key and check it against this machine's pin.
 pub(crate) async fn resolve(state: &AppState, claimed: &str) -> SignerKey {
-    let observed_key = match state.lan_discovery.find_agent_lan_pubkey_asking_again(claimed, &state.http_client).await {
+    resolve_from(state, claimed, None).await
+}
+
+/// [`resolve`] for a request whose envelope proved `install`: that machine is asked first, and among several answers the pinned
+/// key is preferred, so another of my machines with an agent of the same name is not asked for this one's.
+async fn resolve_from(state: &AppState, claimed: &str, install: Option<&str>) -> SignerKey {
+    // Only a preference: the pin itself is read and judged below.
+    let pinned = state.mstore.lan_peer_pubkey_pin_since(claimed).ok().flatten().and_then(|(key, _)| BASE64.decode(key).ok());
+    let observed_key = match state.lan_discovery.find_agent_lan_pubkey_for(claimed, install, pinned.as_deref(), &state.local_http_client).await {
         LanPubkeyLookup::Found(key) => key,
         // Genuinely unknown sender: nothing to check against, not a red flag on its own.
         LanPubkeyLookup::NotFound => return SignerKey::Unknown,

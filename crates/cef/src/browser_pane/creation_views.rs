@@ -45,7 +45,7 @@
 //!    only after the view is added to a Widget hierarchy via `AddedToWidget`.
 //! 2. Look up the cached primary `CefWindow` from `state.windows`
 //!    (populated by `AgentMuxWindowDelegate::on_window_created`).
-//! 3. `window.add_overlay_view(view, DockingMode::CUSTOM, can_activate=1)`
+//! 3. `window.add_overlay_view(view, DockingMode::CUSTOM, can_activate)`
 //!    returns an `OverlayController`. CEF then creates the underlying
 //!    Browser, which fires `on_after_created` on our existing handler — same
 //!    callback path as the Windows pane (`callbacks::on_after_created_browser_pane`).
@@ -158,6 +158,19 @@ pub(crate) fn place_overlay(controller: &cef::OverlayController, window: Option<
 fn place_at(controller: &impl OverlayPlace, rect: &Rect) {
     controller.set_origin(rect.x, rect.y);
     controller.set_extent(rect.width, rect.height);
+}
+
+/// `add_overlay_view`'s `can_activate` for a pane's overlay.
+///
+/// Linux needs it: there a window takes keyboard focus only if every window it is in may take it, and one
+/// that may not be activated may not. In such an overlay a click still puts the caret in the page's field and
+/// Views reports the pane as focused, but `document.hasFocus()` stays false and no key reaches the page.
+///
+/// Elsewhere it stays off. On macOS an activatable overlay takes key and main status from the window, and
+/// the app's own page stops taking clicks; there the page gets the keyboard when `give_pane_overlay_key`
+/// makes its window key.
+const fn overlay_can_activate(linux: bool) -> std::os::raw::c_int {
+    linux as std::os::raw::c_int
 }
 
 /// Create a Views-based browser pane on the CEF UI thread, in `jar` (a named
@@ -282,15 +295,12 @@ pub fn create_browser_pane_view(
     //    myself" — the corner modes (TOP_LEFT etc.) IGNORE subsequent
     //    set_bounds calls (verified empirically: spike with TOP_LEFT showed
     //    set_bounds returning success but bounds() reading back as 0,0,0,0).
-    //    can_activate=1 — pane should be able to receive keyboard focus
-    //    (clicking inside the pane focuses it).
+    //    can_activate: `overlay_can_activate`.
     let mut view = View::from(&pane_view);
     let overlay_controller = parent_window.add_overlay_view(
         Some(&mut view),
         DockingMode::CUSTOM,
-        0, // can_activate=0: overlay never steals key/main status.
-           // RWHVC::mouseDown: processes clicks because we swizzle
-           // NativeWidgetMacNSWindow::isMainWindow → YES in the task.
+        overlay_can_activate(cfg!(target_os = "linux")),
     );
 
     let overlay_controller = match overlay_controller {
@@ -795,7 +805,7 @@ pub fn detach_browser_pane_view(state: &Arc<AppState>, label: &str) {
 
 #[cfg(test)]
 mod place_tests {
-    use super::{dip_rect, place_at, OverlayPlace, Rect};
+    use super::{dip_rect, overlay_can_activate, place_at, OverlayPlace, Rect};
 
     /// A pane's rect is in physical pixels; Views takes it in units of the display's scale. The one
     /// macOS sizes a new pane with before its frame is set, so a 2x display gets half of it.
@@ -865,5 +875,13 @@ mod place_tests {
         let overlay = Overlay::at((1000, 800), (0, 0, 500, 400));
         place_at(&overlay, &rect(600, 500, 500, 400));
         assert_eq!(overlay.bounds.get(), (600, 500, 400, 300));
+    }
+
+    /// A page in a pane gets no key on Linux unless its overlay may be activated; on macOS an overlay that
+    /// may be takes clicks from the app's page.
+    #[test]
+    fn a_pane_overlay_may_be_activated_on_linux_only() {
+        assert_eq!(overlay_can_activate(true), 1);
+        assert_eq!(overlay_can_activate(false), 0);
     }
 }

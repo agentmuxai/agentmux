@@ -208,7 +208,7 @@ describe("resolveAccounts", () => {
         expect(result).toHaveLength(2);
         expect(result[0].provider).toBe("github");
         expect(result[0].name).toBe("Work GitHub");
-        expect(result[0].accessMethod).toBe("env:GITHUB_TOKEN");
+        expect(result[0].accessMethod).toBe("env");
         expect(result[0].context.github_username).toBe("octocat");
     });
 
@@ -229,12 +229,30 @@ describe("resolveAccounts", () => {
         expect(result).toHaveLength(0);
     });
 
-    it("describes secrets_manager access method", () => {
+    it("describes a secrets_manager account by its kind only, never where the secret is kept", () => {
         const result = resolveAccounts(
             { aws: "acct-aws-1" },
             mockAccounts,
         );
-        expect(result[0].accessMethod).toBe("secrets_manager:/prod/aws/key");
+        expect(result[0].accessMethod).toBe("secrets_manager");
+        expect(result[0].accessMethod).not.toContain("/prod/aws/key");
+    });
+
+    it("keeps the secret's location and variable name out of the message sent to the model", () => {
+        const accounts = resolveAccounts({ github: "acct-github-1", aws: "acct-aws-1" }, mockAccounts);
+        const payload = buildStartupPayload(makeOpts({ accounts })) ?? "";
+        expect(payload).toContain("Work GitHub");
+        expect(payload).toContain("Prod AWS");
+        expect(payload).not.toContain("/prod/aws/key");
+        expect(payload).not.toContain("GITHUB_TOKEN");
+    });
+
+    it("names no more than the kind for every backend", () => {
+        const kinds = ["env", "secrets_manager", "plaintext_dev", "something_new"].map(
+            (backend) => resolveAccounts({ github: "a" }, [{ id: "a", name: "A", provider: "github", kind: "pat", secret_ref: { backend, env_var: "SECRET_VAR", sm_path: "/secret/path" }, context: {} }])[0].accessMethod,
+        );
+        expect(kinds.join(" ")).not.toMatch(/SECRET_VAR|\/secret\/path/);
+        expect(kinds.slice(0, 3)).toEqual(["env", "secrets_manager", "plaintext (dev-only)"]);
     });
 
     it("flattens array context values", () => {

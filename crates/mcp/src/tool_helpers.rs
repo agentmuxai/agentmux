@@ -228,8 +228,8 @@ pub(crate) fn pending_windows(pending: &[Value], fallback_deadline_ms: Option<i6
 /// outlive it.
 pub(crate) fn close_pane_pending(block: &str, body: &Value, now_ms: i64) -> String {
     let entry = json!({ "block_id": block, "request_id": body["request_id"], "deadline_ms": body["deadline_ms"] });
-    // A browser pane's window is shorter than the 30 s of the rest: say what srv set.
-    let secs = body["deadline_ms"].as_i64().map_or(30, |d| ((d - now_ms).max(0) as u64).div_ceil(1000));
+    // Say what srv set.
+    let secs = body["deadline_ms"].as_i64().map_or(agentmux_common::stop_window::STOP_OVERRIDE_SECS, |d| ((d - now_ms).max(0) as u64).div_ceil(1000));
     let mut note = pending_note(secs);
     note.push_str(pane_goes_note(body["pane_closes"].as_bool()));
     if let Some(via) = body["via"].as_str().filter(|v| !matches!(*v, "ClosePane" | "Browser close")).map(public_stop) {
@@ -303,19 +303,21 @@ pub(crate) const HELD_IDLE: &str = "idle";
 /// `held_reason` of a routine message kept back by quota mode (srv's `cold_hold::REASON_QUOTA`).
 pub(crate) const HELD_QUOTA: &str = "quota";
 
-/// Which of the two "kept until the agent is next active" holds srv's answer names, for a send to
-/// many: a held message is not a failed one.
-pub(crate) fn held_until_active(result: &Value) -> Option<&'static str> {
-    match result.get("held_reason").and_then(|v| v.as_str()) {
-        Some(HELD_IDLE) => Some(HELD_IDLE),
-        Some(HELD_QUOTA) => Some(HELD_QUOTA),
-        _ => None,
+/// Why srv kept the message rather than delivering it (`held: true`), for a send to many: a kept message is not a failed
+/// one, and sent again it arrives twice. `None` when the answer is not a hold. An agent that is not running is held with
+/// no reason of its own.
+pub(crate) fn held_for(result: &Value) -> Option<String> {
+    if result.get("held").and_then(|v| v.as_bool()) != Some(true) {
+        return None;
     }
+    let reason = result.get("held_reason").and_then(|v| v.as_str()).filter(|r| !r.is_empty());
+    Some(reason.unwrap_or("not_running").to_string())
 }
 
 /// How long a send waits for srv's answer. srv's own tiers for an agent it does not run (a LAN peer, the cloud
-/// relay, then the hold) can add up to more than the client's default 10 s, and srv finishes the delivery anyway.
-pub(crate) const INJECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+/// relay, then the hold) can add up to more than the client's default 10 s, and srv finishes the delivery anyway. Two
+/// LAN machines that answer their polls and not the message take 20 s each before the relay is asked.
+pub(crate) const INJECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// What a send tells the sender when srv's answer did not arrive, in place of the transport's own words
 /// ("error sending request for url ..."), which say nothing about whether the message was kept.
@@ -441,7 +443,9 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
         "QUEUED for {to} via the cloud relay (unconfirmed, expires in {window}) — not confirmed \
          yet, and it may already have arrived: do not send it again now. The relay accepted \
          it; their AgentMux picks it up when it next syncs, and the relay drops it after {window} \
-         if nothing does (which is what happens if that instance stays offline). If {to} has not written \
+         if nothing does (which is what happens if that instance stays offline). When their AgentMux \
+         has it, it answers with a receipt: Message receipt with this message's id says if it \
+         arrived, so look there before sending it again. If {to} has not written \
          to you by then, you get a note that it was never confirmed, and that is the time to \
          send it again. You get this same result for an agent name that \
          does not exist anywhere, so check the spelling against Agents list if you \

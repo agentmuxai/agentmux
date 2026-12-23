@@ -33,6 +33,7 @@ import type { ProviderDefinition } from "../providers";
 import type { DocumentNode } from "../../../agent-model/types";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { forgetRefusedSend, isOpenInOtherPaneError, rememberRefusedSend } from "../failure/refused-send";
+import { restoreRefusedSend } from "../failure/refused-send-restore";
 import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
@@ -1129,6 +1130,8 @@ async function postToBackend(
         const left = opts.block()?.meta?.["agentId"] !== sentTo;
         const stillShown = resend && !isOpenInOtherPaneError(String(err?.message ?? err));
         keepUnsent(opts, s, messageId, message, left || stillShown, { attachments, system });
+        // Open in another pane has its own row (Move here); AgentMux's own message is not the person's to take back.
+        if (!left && !stillShown && !system && !isOpenInOtherPaneError(String(err?.message ?? err))) giveBackWithoutRow(opts);
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
         // RPC outright failed — remove the pending entry so the user
@@ -1150,6 +1153,17 @@ async function postToBackend(
         return false;
     }
     return true;
+}
+
+/** srv raises a refusal's failure row along with the refusal; this is how long the pane waits to see it. */
+const REFUSAL_ROW_WAIT_MS = 1_000;
+
+/** A refused message with no failure row has no Retry and no Dismiss, so nothing would offer it again: it goes back
+ *  to the composer with its attachments and no copy is kept. With a row it stays kept, and Dismiss gives it back. */
+function giveBackWithoutRow(opts: UseAgentCommandsOptions): void {
+    setTimeout(() => {
+        if (!paneSnapshot(opts.blockId)?.failure) void restoreRefusedSend(opts.blockId);
+    }, REFUSAL_ROW_WAIT_MS);
 }
 
 function armPendingExpiry(opts: UseAgentCommandsOptions, s: CommandsState, messageId: string): void {

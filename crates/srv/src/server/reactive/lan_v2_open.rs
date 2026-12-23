@@ -31,10 +31,10 @@ pub(super) fn take_receipt(req: &InjectionRequest, made_here: bool) -> Result<()
         LanOrigin::Install(id) => Some(id.as_str()),
         _ => None,
     };
-    let key = install
-        .filter(|_| req.delivery_tier.as_deref() == Some("lan") && req.lan_verified == Some(true))
-        .and_then(|id| crate::backend::storage::wan_identity::global()?.lan_pairing_get(id).ok().flatten())
-        .and_then(|pairing| agentmux_common::jekt_sign::decode_public_key_b64(&pairing.public_key));
+    let key = receipt_key(req, |id| {
+        let pairing = crate::backend::storage::wan_identity::global()?.lan_pairing_get(id).ok().flatten()?;
+        agentmux_common::jekt_sign::decode_public_key_b64(&pairing.public_key)
+    });
     let proof = Proof { agent: req.source_agent.as_deref().unwrap_or(""), install, key };
     match jekt_receipts::take(&req.message, &proof) {
         Taken::Kept(kept) => {
@@ -43,7 +43,8 @@ pub(super) fn take_receipt(req: &InjectionRequest, made_here: bool) -> Result<()
                 jekt_receipts::tell_sender(&crate::backend::reactive::get_global_handler(), &msg, &kept);
             }
         }
-        Taken::Dropped(why) => tracing::info!(source = ?req.source_agent, why, "a receipt was dropped"), // seen, not debug: a sender whose receipts never settle anything must show why
+        // seen, not debug: a sender whose receipts never settle anything must show why
+        Taken::Dropped(why) => tracing::info!(source = ?req.source_agent, why, tier = ?req.delivery_tier, origin = origin_kind(&req.lan_origin), lan_verified = ?req.lan_verified, "a receipt was dropped"),
         Taken::NotAReceipt => return Ok(()),
     }
     Err(serde_json::json!({
@@ -52,6 +53,30 @@ pub(super) fn take_receipt(req: &InjectionRequest, made_here: bool) -> Result<()
         "request_id": req.request_id.clone().unwrap_or_default(),
         "timestamp": agentmux_common::time::now_ms_u64(),
     }))
+}
+
+/// The public key a receipt is checked against: the key of the install the transport proved the request came from (its envelope held),
+/// from the pairing stored for it (`pairing_key`) or, for an install the account lists, the key its envelope came with
+/// ([`account_instance`]). A receipt is made by the peer's srv with its install key and no agent's token, so it carries no agent
+/// signature and its `lan_verified` is never `Some(true)`: the install the envelope proves is what ties it to a key. A signature that
+/// was sent and failed still rules it out.
+fn receipt_key(req: &InjectionRequest, pairing_key: impl FnOnce(&str) -> Option<[u8; 32]>) -> Option<[u8; 32]> {
+    use crate::backend::reactive::types::LanOrigin;
+    let LanOrigin::Install(id) = &req.lan_origin else { return None };
+    if req.delivery_tier.as_deref() != Some("lan") || req.lan_verified == Some(false) {
+        return None;
+    }
+    pairing_key(id).or_else(|| account_instance(req, id).map(|(_, key, _)| key))
+}
+
+/// What the transport proved of where a request came from, in a word, for a log line.
+fn origin_kind(origin: &crate::backend::reactive::types::LanOrigin) -> &'static str {
+    use crate::backend::reactive::types::LanOrigin;
+    match origin {
+        LanOrigin::Install(_) => "install",
+        LanOrigin::NoEnvelope => "no envelope",
+        _ => "other",
+    }
 }
 
 /// The person id a quote must name for a pairing: none for one of the person's own machines, and the person the pairing is
@@ -112,11 +137,11 @@ pub(super) fn open_envelope(req: &mut InjectionRequest) -> Result<(), serde_json
     match jekt_v2::open(&req.message, &expect) {
         Inbound::Plain => Ok(()),
         Inbound::Unsigned(text) => {
-            req.message = text;
+            keep_as_arrived(req, text);
             Ok(())
         }
         Inbound::V2 { text, delivery } => {
-            req.message = text;
+            keep_as_arrived(req, text);
             req.priority = Some(delivery.priority.to_string());
             if delivery.reply == "none" {
                 req.reply = Some("none".to_string());
@@ -138,6 +163,32 @@ pub(super) fn open_envelope(req: &mut InjectionRequest) -> Result<(), serde_json
     }
 }
 
+/// The envelope gives way to its words, and is kept for a hop on to another AgentMux (`as_it_can_be_checked`).
+fn keep_as_arrived(req: &mut InjectionRequest, words: String) {
+    req.arrived_as = Some(std::mem::replace(&mut req.message, words).into_boxed_str());
+}
+
+/// `req` as another AgentMux on this computer can check it for itself. Its LAN signature was made over the envelope it arrived as,
+/// so that is what goes on, not the words it was opened into, which would fail the signature. A sealed body is sealed to this
+/// install, so no other could open it: its words go on with no LAN signature, unproven rather than failing one. One that
+/// did not check out here does not go on at all (`false`).
+pub(super) fn as_it_can_be_checked(req: &mut InjectionRequest) -> bool {
+    let Some(envelope) = req.arrived_as.take() else { return true };
+    if req.delivery_tier.as_deref() != Some("lan") {
+        return true;
+    }
+    if crate::backend::jekt_v2::is_sealed(&envelope) {
+        if req.lan_verified == Some(false) {
+            return false;
+        }
+        req.lan_sig = None;
+        req.lan_sig_v2 = None;
+    } else {
+        req.message = envelope.into();
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +202,29 @@ mod tests {
         req.lan_account_key = Some(Box::new(key));
         assert_eq!(account_instance(&req, &id), Some((String::new(), key, Relation::Own)));
         assert!(account_instance(&req, "some-other-install").is_none(), "a key is the install's only when its id is the install's");
+    }
+
+    #[test]
+    fn a_receipt_is_checked_against_the_key_of_the_install_its_envelope_proves_with_no_agent_signature_needed() {
+        use crate::backend::reactive::types::LanOrigin;
+        let lan = |origin: LanOrigin, verified: Option<bool>| InjectionRequest {
+            delivery_tier: Some("lan".into()),
+            lan_origin: origin,
+            lan_verified: verified,
+            ..Default::default()
+        };
+        let paired = |_: &str| Some([5u8; 32]);
+        let none = |_: &str| None;
+        assert_eq!(receipt_key(&lan(LanOrigin::Install("i".into()), None), paired), Some([5u8; 32]), "a srv-made receipt has no agent signature");
+        assert_eq!(receipt_key(&lan(LanOrigin::Install("i".into()), Some(true)), paired), Some([5u8; 32]));
+        assert_eq!(receipt_key(&lan(LanOrigin::Install("i".into()), Some(false)), paired), None, "a signature that failed rules it out");
+        assert_eq!(receipt_key(&lan(LanOrigin::NoEnvelope, None), paired), None, "no install proven");
+        let host = InjectionRequest { delivery_tier: Some("host".into()), lan_origin: LanOrigin::Install("i".into()), ..Default::default() };
+        assert_eq!(receipt_key(&host, paired), None, "not a LAN request");
+        let mut listed = lan(LanOrigin::Install(agentmux_common::jekt_sign::wan_instance_id(&[7u8; 32])), None);
+        assert_eq!(receipt_key(&listed, none), None, "no pairing and no key from the account");
+        listed.lan_account_key = Some(Box::new([7u8; 32]));
+        assert_eq!(receipt_key(&listed, none), Some([7u8; 32]), "an install the account lists, by the key its envelope came with");
     }
 
     #[test]

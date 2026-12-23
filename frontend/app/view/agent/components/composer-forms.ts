@@ -30,13 +30,14 @@ export const COMPACT_ORDER = ["auth", "ctx", "hostShell", "jump", "view", "stats
 
 /**
  * The jump arrow is drawn inside Shell, left of the eye, so the row layout must not also give it a slot.
- * Its measured width is added to Shell while it is showing, and the jump key is set to 0 so it takes no row
- * of its own. A Shell the strip is not drawing (0) does not gain the arrow. Widths with no jump measurement
- * are returned as they are.
+ * Its measured width, and the row's flex `gap` (`gap`, in the same zoomed pixels) that spaces it from the
+ * other Shell children, are added to Shell while it is showing, and the jump key is set to 0 so it takes no
+ * row of its own. A Shell the strip is not drawing (0) does not gain the arrow. Widths with no jump
+ * measurement are returned as they are.
  */
-export function foldJumpWidth(widths: Record<string, number>, jumpWidth: number): Record<string, number> {
+export function foldJumpWidth(widths: Record<string, number>, jumpWidth: number, gap = 0): Record<string, number> {
     const host = widths.hostShell ?? 0;
-    const add = jumpWidth > 0 && host > 0 ? jumpWidth : 0;
+    const add = jumpWidth > 0 && host > 0 ? jumpWidth + gap : 0;
     if (add === 0 && widths.jump === undefined) return widths;
     return { ...widths, jump: 0, ...(add > 0 ? { hostShell: host + add } : {}) };
 }
@@ -105,10 +106,12 @@ export function chooseForms(
     rowCount: (widths: Record<string, number>) => number,
     ranked?: RankedSlot
 ): { keys: Set<string>; budget: number | undefined } {
-    const keys = chooseCompactKeys(order, full, compact, rowCount);
-    if (!ranked || !keys.has(ranked.key)) return { keys, budget: undefined };
     const candidates = order.filter((k) => (full[k] ?? 0) > 0 && compact[k] !== undefined && compact[k] < full[k]);
     const target = rowCount({ ...full, ...Object.fromEntries(candidates.map((k) => [k, compact[k]])) });
+    // Once one row cannot hold the strip the jump arrow stays out, so a narrower pane never brings it back.
+    const settle = (picked: Set<string>) => (target > 1 && (full.jump ?? 0) > 0 ? picked.add("jump") : picked);
+    const keys = settle(chooseCompactKeys(order, full, compact, rowCount));
+    if (!ranked || !keys.has(ranked.key)) return { keys, budget: undefined };
     const others = order.filter((k) => k !== ranked.key);
     const everyOther = Object.fromEntries(others.filter((k) => candidates.includes(k)).map((k) => [k, compact[k]]));
     for (const budget of ranked.budgets) {
@@ -118,7 +121,7 @@ export function chooseForms(
         const widths = { ...full, [ranked.key]: width };
         if (rowCount({ ...widths, ...everyOther }) > target + 1e-9) continue;
         const rest = searchKeys(others, widths, compact, rowCount, target);
-        return { keys: new Set([ranked.key, ...rest]), budget };
+        return { keys: settle(new Set([ranked.key, ...rest])), budget };
     }
     return { keys, budget: undefined };
 }

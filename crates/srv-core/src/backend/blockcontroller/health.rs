@@ -16,6 +16,7 @@
 //! docs/specs/SPEC_AGENT_TURN_MODEL_AND_LIVE_STATUS_2026_10_08.md §3, §4.3).
 //! `active_turn` stays per pass; the ledger is display data on top of it.
 
+use crate::backend::session_total::PaneTotal;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -248,31 +249,6 @@ pub struct TurnLedger {
     cancelled: bool,
 }
 
-impl TurnActivityTrackerInner {
-    /// What a pass cost, given the `total_cost_usd` its `result` reported: the rise over the last
-    /// total. A total below the last is a new process (a restart resumes at zero), so it is all
-    /// this pass's.
-    ///
-    /// The first pass of a process that resumed a session is the exception: Claude restores the session's
-    /// spend with the session, so that first total is the whole history plus this pass, and nothing here
-    /// says how much was history. The total becomes the baseline and the pass is counted as costing
-    /// nothing known (a job woken from a stopped agent read its pane's $73 history as one run's cost).
-    fn pass_cost(&mut self, total: f64) -> f64 {
-        // A frame with no total (an error or interrupted result, a provider that reports none) reads as 0: it says
-        // nothing about the session, so it must neither set the baseline nor use up the wait for the first real total.
-        if total <= 0.0 {
-            return 0.0;
-        }
-        if std::mem::take(&mut self.baseline_pending) {
-            self.session_cost_usd = total;
-            return 0.0;
-        }
-        let cost = if total >= self.session_cost_usd { total - self.session_cost_usd } else { total };
-        self.session_cost_usd = total;
-        cost
-    }
-}
-
 impl TurnLedger {
     fn absorb(&mut self, trigger: Option<TurnTrigger>) {
         if let Some(t) = trigger.filter(|_| self.absorbed.len() < ABSORBED_CAP) {
@@ -334,6 +310,13 @@ impl PassStats {
             duration_api_ms: u64_at(frame.get("duration_api_ms")),
         }
     }
+}
+
+/// The figures of a per-turn process's `result` frame and the session it names; `None` for a frame that reports no cost
+/// (only Claude Code's do).
+fn turn_result(frame: &serde_json::Value) -> Option<(PassStats, Option<&str>)> {
+    frame.get("total_cost_usd")?;
+    Some((PassStats::from_result_frame(frame), frame.get("session_id").and_then(|v| v.as_str())))
 }
 
 /// How a pass is starting, for the ledger's join decision (§4.3).
@@ -471,12 +454,8 @@ impl TurnProvenance {
 }
 
 struct TurnActivityTrackerInner {
-    /// The `total_cost_usd` of the last `result` frame. Claude's figure counts the whole
-    /// session (the process), not the pass, so a pass costs the rise since the one before.
-    session_cost_usd: f64,
-    /// The process resumed a session and has not reported a total yet: its first total is the session's
-    /// history, not a pass's cost (`pass_cost`).
-    baseline_pending: bool,
+    /// The `total_cost_usd` of the last `result` frame, which a pass's own cost is measured from.
+    session_total: PaneTotal,
     active_turn: bool,
     exit_code: Option<i32>,
     /// What started the CURRENT turn. Cleared on every idle→active flip that
@@ -631,6 +610,15 @@ impl TurnActivityTrackerInner {
         });
     }
 
+    /// The session's running total becomes this pass's own cost, whether or not a turn is open to take it, so the next
+    /// pass starts from here.
+    fn count_pass(&mut self, stats: PassStats, session: Option<&str>) {
+        let stats = PassStats { cost_usd: self.session_total.rise(stats.cost_usd, session).unwrap_or(0.0), ..stats };
+        if let Some(l) = self.ledger.as_mut().filter(|l| l.active) {
+            l.add_stats(stats);
+        }
+    }
+
     /// The running pass ended (active→idle). The turn waits for a next pass
     /// when one is expected, and is over otherwise.
     fn end_pass(&mut self, now: u64, provenance: Option<TurnProvenance>) {
@@ -694,8 +682,7 @@ impl TurnActivityTracker {
         Self {
             block_id,
             inner: Mutex::new(TurnActivityTrackerInner {
-                session_cost_usd: 0.0,
-                baseline_pending: false,
+                session_total: PaneTotal::default(),
                 active_turn: false,
                 exit_code: None,
                 provenance: None,
@@ -900,17 +887,26 @@ impl TurnActivityTracker {
     /// frame carries them) go to the turn it belonged to in the same step as
     /// the idle flip, so input that arrives right after can't take them.
     pub fn end_pass(&self, stats: Option<PassStats>) {
+        self.end_pass_of(stats, None);
+    }
+
+    /// [`Self::end_pass`] with the `result` frame of a process that lives one turn.
+    pub fn end_turn_pass(&self, result: &serde_json::Value) {
+        match turn_result(result) {
+            Some((stats, session)) => self.end_pass_of(Some(stats), session),
+            None => self.end_pass_of(None, None),
+        }
+    }
+
+    fn end_pass_of(&self, stats: Option<PassStats>, session: Option<&str>) {
         let now = (self.clock)();
         let mut inner = self.inner.lock().unwrap();
         let before = inner.ledger.clone();
         let was_active = inner.active_turn;
         inner.active_turn = false;
         let ended = inner.provenance.take();
-        // The session's running total becomes this pass's own cost, whether or not a turn is
-        // open to take it, so the next pass starts from here.
-        let stats = stats.map(|s| PassStats { cost_usd: inner.pass_cost(s.cost_usd), ..s });
-        if let (Some(stats), Some(l)) = (stats, inner.ledger.as_mut().filter(|l| l.active)) {
-            l.add_stats(stats);
+        if let Some(stats) = stats {
+            inner.count_pass(stats, session);
         }
         if was_active {
             inner.end_pass(now, ended);
@@ -977,9 +973,20 @@ impl TurnActivityTracker {
     /// recorded as completed, not as a process that exited under it: the leader of a worker is told
     /// "stopped: its process exited" for the second, and a job follows it as interrupted.
     pub fn set_turn_exited(&self, exit_code: i32, completed: bool) {
+        self.set_turn_exited_with(exit_code, completed, None);
+    }
+
+    /// [`Self::set_turn_exited`] with the turn's `result` frame, when it had one: its figures go to the turn in the same
+    /// step that closes it, unless the pass that reported them already counted them.
+    pub fn set_turn_exited_with(&self, exit_code: i32, completed: bool, result: Option<&serde_json::Value>) {
         let now = (self.clock)();
         let mut inner = self.inner.lock().unwrap();
         let before = inner.ledger.clone();
+        if let Some((stats, session)) = result.and_then(turn_result) {
+            if inner.ledger.as_ref().is_some_and(|l| l.active) {
+                inner.count_pass(stats, session);
+            }
+        }
         inner.active_turn = false;
         inner.exit_code = Some(exit_code);
         inner.provenance = None;
@@ -1062,19 +1069,37 @@ impl TurnActivityTracker {
         was_active
     }
 
+    /// Whether the first total a resumed process reports is the session's history (see [`crate::backend::session_total::SessionTotal::starting`]). The harness's own figure comes
+    /// back with the session, so on a plan it is. On a route or a key the figure is the gateway's, which is zeroed for the new process
+    /// (`spend::reset_session`), so the first total is that first turn's real cost and is counted.
+    /// Only the persistent reader puts the gateway's figure on a `result` line: the per-turn paths report the harness's own, on a
+    /// route or a key too, and start through [`Self::note_turn_spawned`].
+    pub fn first_total_is_history(resumed: bool, on_route: bool) -> bool {
+        resumed && !on_route
+    }
+
     /// The agent's process was spawned just now.
     pub fn note_spawned(&self) {
         self.note_spawned_resuming(false);
     }
 
-    /// The agent's process was spawned just now, `resumed` when it was started on an earlier session
-    /// (`--resume`): that session's spend comes back with it, so the first total it reports is history.
+    /// The agent's process was spawned just now, `resumed` when it was started on an earlier session (`--resume`) whose
+    /// spend comes back with it, so the first total it reports holds that history.
     pub fn note_spawned_resuming(&self, resumed: bool) {
         self.spawned_ms.store((self.clock)(), Ordering::Relaxed);
         // A new process counts its session's cost from zero, whatever the last one reached.
         let mut inner = self.inner.lock().unwrap();
-        inner.session_cost_usd = 0.0;
-        inner.baseline_pending = resumed;
+        inner.session_total = PaneTotal::starting(resumed);
+        drop(inner);
+        crate::backend::audit_activity::turn_cost::process_started(&self.block_id, resumed);
+    }
+
+    /// A process for one turn was spawned just now, resuming the session `resumed` (`None`: a new session). `unpriced`: its
+    /// harness's dollars are not what its calls cost, so they are not counted.
+    pub fn note_turn_spawned(&self, resumed: Option<&str>, unpriced: bool) {
+        self.spawned_ms.store((self.clock)(), Ordering::Relaxed);
+        self.inner.lock().unwrap().session_total.turn_started(resumed, unpriced);
+        crate::backend::audit_activity::turn_cost::turn_started(&self.block_id, resumed, unpriced);
     }
 
     /// The agent wrote output just now: a stdout line or a protocol frame.

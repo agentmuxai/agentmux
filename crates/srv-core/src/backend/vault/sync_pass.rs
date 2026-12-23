@@ -130,7 +130,9 @@ pub fn run(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now
         pass.captured.grants += c.grants;
     }
     // Then what the rounds brought: the records that arrived, and the ones the store could not take yet.
-    for m in &shared {
+    // Only into the Vaults whose changes are in the log: what changed here in a held or not yet verified one is not, and a
+    // record taken into it could replace or delete that change before it is ever sent.
+    for &m in &writing {
         let taker = Taker { machine: me.instance_id, store, ring: &m.ring, key, profiles };
         let collection = &m.sharing.collection;
         // The ones waiting from an earlier pass first: a record this pass defers waits for the next.

@@ -300,6 +300,9 @@ pub async fn app_exit(state: &AppState) -> usize {
     record_turns_in_flight(state, &ids).await;
     // And which parked agents are running, for the restart resume to bring back whatever their last turn.
     crate::server::restart_resume::record_running_at_exit(state, &ids).await;
+    // And what they left running in the background, which goes with their panes. A stop with no window has no
+    // quit save to record it.
+    crate::backend::background_work::record_stopping().await;
     let all_closed = async {
         run_many(state, &ids, Policy::app_exit()).await;
         // And every close already in flight: its controller has left the

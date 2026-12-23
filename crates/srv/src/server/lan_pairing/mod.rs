@@ -157,7 +157,7 @@ pub(crate) fn ip_of(peer: &LanInstance) -> Option<IpAddr> {
 /// Send one signed message to a peer's pairing route. The answer is the peer's own sentence when it refused.
 pub(crate) async fn post(state: &AppState, peer: &LanInstance, route: &str, msg: &Signed) -> Result<(), String> {
     let url = format!("{}{PEER_ROUTE}/{route}", peer_base_url(&peer.address, peer.port));
-    let response = state.http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(std::time::Duration::from_secs(8)).json(msg).send().await;
+    let response = state.local_http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(std::time::Duration::from_secs(8)).json(msg).send().await;
     let response = response.map_err(|e| format!("couldn't reach that machine: {e}"))?;
     if response.status().is_success() {
         return Ok(());
