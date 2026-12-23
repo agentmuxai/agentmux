@@ -203,24 +203,14 @@ export function useEditorKeys(root: Root, docTabs: DocTabsModel<EditorBuffer>, r
         if (!el) return;
 
         const handleEditorKeys = (ev: KeyboardEvent) => {
-            const mod = ev.ctrlKey || ev.metaKey;
-            if (!mod) {
-                // A plain character is typing, never a command.
-                if (ev.key.length === 1) return;
-                // Rename file (F2 by default) has no modifier. The tree renames its own row with
-                // that key, and a text box (the name box itself) keeps it.
-                const target = ev.target as Element | null;
-                const elsewhere = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || !!target?.closest?.(".editor-tree-column");
-                if (!elsewhere && paneCommandFor(ev, "editor") === "editor:renameFile" && runEditorCommand("editor:renameFile")) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                }
-                return;
-            }
+            // A plain character is typing, never a command. A rebound key can carry Ctrl, Cmd or Alt, or be a named
+            // key (F3) with none of them.
+            if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) return;
+            const textBox = ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement;
             // Document-tab keys (SPEC_DOCUMENT_TABS §4.3), before CodeMirror
             // sees them. A text box (Save As, a tree rename) keeps its own.
             const tabKey = docTabKeyAction(ev);
-            if (tabKey && !(ev.target instanceof HTMLInputElement || ev.target instanceof HTMLTextAreaElement)) {
+            if (tabKey && !textBox) {
                 ev.preventDefault();
                 ev.stopPropagation();
                 runDocTabAction(tabKey, docTabs);
@@ -229,7 +219,11 @@ export function useEditorKeys(root: Root, docTabs: DocTabsModel<EditorBuffer>, r
             // The editor's keys are the `editor:*` rows of the shortcut table.
             // Save and Save As are CodeMirror keys (the save keymap).
             const command = paneCommandFor(ev, "editor");
-            if ((command === "editor:find" || command === "editor:togglePreview" || command === "editor:focusTree") && runEditorCommand(command)) {
+            // Rename file: the tree renames its own row with that key, and a text box (the name box itself) keeps it.
+            const ownRename =
+                command === "editor:renameFile" && !textBox && !(ev.target as Element | null)?.closest?.(".editor-tree-column");
+            const runs = command === "editor:find" || command === "editor:togglePreview" || command === "editor:focusTree" || ownRename;
+            if (runs && runEditorCommand(command!)) {
                 ev.preventDefault();
                 ev.stopPropagation();
             }

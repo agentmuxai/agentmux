@@ -21,7 +21,7 @@ use cef::{AuthCallback, ImplAuthCallback};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 
 /// The site and realm a sign-in box on screen asks for.
@@ -46,8 +46,9 @@ struct Entry<C> {
     shown: Option<Space>,
 }
 
-/// The parked challenges by request id. Generic over the callback so that what it does can be tested.
-struct Parked<C>(HashMap<String, Entry<C>>);
+/// The parked challenges by request id, and when each pane's last one ended. Generic over the callback so that
+/// what it does can be tested.
+struct Parked<C>(HashMap<String, Entry<C>>, HashMap<String, Instant>);
 
 impl<C> Parked<C> {
     /// `false` when a challenge already held this id (it is replaced).
@@ -55,8 +56,11 @@ impl<C> Parked<C> {
         self.0.insert(request_id, Entry { block_id, callback, epoch, shown: None }).is_none()
     }
 
+    /// Every way a challenge ends goes through here.
     fn take(&mut self, request_id: &str) -> Option<C> {
-        self.0.remove(request_id).map(|e| e.callback)
+        let entry = self.0.remove(request_id)?;
+        self.1.insert(entry.block_id, Instant::now());
+        Some(entry.callback)
     }
 
     fn take_epoch(&mut self, request_id: &str, epoch: u64) -> Option<C> {
@@ -69,6 +73,11 @@ impl<C> Parked<C> {
     fn take_block(&mut self, block_id: &str) -> Vec<(String, C)> {
         let ids: Vec<String> = self.0.iter().filter(|(_, e)| e.block_id == block_id).map(|(k, _)| k.clone()).collect();
         ids.into_iter().filter_map(|id| self.take(&id).map(|callback| (id, callback))).collect()
+    }
+
+    /// Whether a challenge of `block_id` waits for its answer, and when the last one that ended did.
+    fn waiting(&self, block_id: &str) -> (bool, Option<Instant>) {
+        (self.0.values().any(|e| e.block_id == block_id), self.1.get(block_id).copied())
     }
 
     /// The box shows `request_id` now. `false` when the challenge is gone: there is nothing to show.
@@ -95,7 +104,7 @@ impl<C> Parked<C> {
 /// HashMap::new is not const-fn so the static needs lazy init.
 fn pending() -> &'static Mutex<Parked<AuthCallback>> {
     static CELL: OnceLock<Mutex<Parked<AuthCallback>>> = OnceLock::new();
-    CELL.get_or_init(|| Mutex::new(Parked(HashMap::new())))
+    CELL.get_or_init(|| Mutex::new(Parked(HashMap::new(), HashMap::new())))
 }
 
 static NEXT_EPOCH: std::sync::atomic::AtomicU64 =
@@ -205,6 +214,11 @@ pub fn boxes(blocks: &[&str], space: &Space) -> Vec<(String, String)> {
     pending().lock().boxes(blocks, space)
 }
 
+/// [`Parked::waiting`] of the parked challenges, for the pane load watchdog.
+pub(crate) fn waiting(block_id: &str) -> (bool, Option<Instant>) {
+    pending().lock().waiting(block_id)
+}
+
 /// Cancel every callback parked for `block_id` — called when the pane
 /// closes or goes on to another page, so a prompt left behind doesn't
 /// leak CEF refcounts. Returns the ids cancelled.
@@ -235,7 +249,7 @@ mod tests {
     }
 
     fn parked() -> Parked<u32> {
-        let mut p = Parked(HashMap::new());
+        let mut p = Parked(HashMap::new(), HashMap::new());
         assert!(p.insert("r1".into(), "block-1".into(), 1, 1));
         assert!(p.insert("r2".into(), "block-1".into(), 2, 2));
         assert!(p.insert("r3".into(), "block-2".into(), 3, 3));
@@ -264,6 +278,21 @@ mod tests {
         assert_eq!(taken, [("r1".to_string(), 1), ("r2".to_string(), 2)]);
         assert_eq!(p.take("r3"), Some(3));
         assert!(!p.show("r1", space("https://a.example")), "a challenge that is gone is not shown");
+    }
+
+    #[test]
+    fn a_pane_waits_until_its_last_question_has_ended() {
+        let mut p = parked();
+        assert_eq!(p.waiting("block-1"), (true, None));
+        let before = Instant::now();
+        assert_eq!(p.take("r1"), Some(1));
+        let (open, ended) = p.waiting("block-1");
+        assert!(open, "its other question still waits");
+        assert!(ended.is_some_and(|at| at >= before));
+        assert_eq!(p.take_block("block-1").len(), 1);
+        assert!(!p.waiting("block-1").0);
+        assert_eq!(p.waiting("block-2"), (true, None), "another pane's question is its own");
+        assert_eq!(p.waiting("block-3"), (false, None));
     }
 
     #[test]

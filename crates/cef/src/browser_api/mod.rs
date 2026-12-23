@@ -29,6 +29,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
 
+use crate::browser_panes::discard::DiscardOp;
 use crate::state::AppState;
 
 pub mod accessible_name;
@@ -76,6 +77,7 @@ pub mod pane_size;
 pub mod press;
 mod read_back_text;
 pub mod ref_tables;
+mod put_back;
 mod refind;
 pub mod resolver;
 pub mod routes;
@@ -89,6 +91,7 @@ pub mod attach_bridge;
 pub mod attach_profile;
 pub mod shown_once;
 pub mod signin_fill;
+pub mod signin_named;
 pub mod signup_fill;
 pub mod signup_probe;
 pub mod snapshot;
@@ -204,6 +207,16 @@ impl BrowserApiState {
         self.typed.forget(block_id);
     }
 
+    /// After a discard op on the pane's page. A page discarded in place gets a new renderer when it loads again,
+    /// which numbers its nodes from the start, so its references end. They end too when the answer did not come in time
+    /// (`None`): the page may still be discarded a moment later. What was typed from the Vault stays remembered: the page
+    /// loaded again can get its form values back.
+    pub(crate) fn after_discard_op(&self, block_id: &str, op: DiscardOp, answer: Option<bool>) {
+        if op == DiscardOp::Discard && answer != Some(false) {
+            self.ref_tables.forget(block_id);
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             target_cache: resolver::TargetCache::new(),
@@ -305,5 +318,32 @@ mod token_layer_tests {
         let (status, answer) = post_to(addr, "/agentmux/browser/query", Some(&state.ipc_token), "{}").await;
         assert_eq!(status, 422, "{answer}");
         assert!(!answer.contains("unauthorized"), "{answer}");
+    }
+}
+
+#[cfg(test)]
+mod discard_tests {
+    use super::*;
+
+    #[test]
+    fn a_discarded_pages_references_end() {
+        let api = BrowserApiState::new();
+        let table = act::RefTable { url: "https://example.com/".into(), ..Default::default() };
+        api.ref_tables.put("pane", table);
+        // Asking, loading, or a discard that didn't happen: the page is the same one.
+        api.after_discard_op("pane", DiscardOp::IsDiscarded, Some(true));
+        api.after_discard_op("pane", DiscardOp::Load, Some(true));
+        api.after_discard_op("pane", DiscardOp::Discard, Some(false));
+        assert!(api.ref_tables.get_at("pane").is_some());
+        api.after_discard_op("pane", DiscardOp::Discard, Some(true));
+        assert!(api.ref_tables.get_at("pane").is_none());
+    }
+
+    #[test]
+    fn references_end_when_a_discard_did_not_answer_in_time() {
+        let api = BrowserApiState::new();
+        api.ref_tables.put("pane", act::RefTable { url: "https://example.com/".into(), ..Default::default() });
+        api.after_discard_op("pane", DiscardOp::Discard, None);
+        assert!(api.ref_tables.get_at("pane").is_none());
     }
 }

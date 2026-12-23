@@ -27,6 +27,16 @@ export function completeGrants(raw: Partial<BrowserGrantsResult> | null | undefi
     } as BrowserGrantsResult;
 }
 
+/** A typed site as srv names it (`allowed_origins`): the origin, with https when no scheme is written. */
+export function originOf(site: string): string {
+    const s = site.trim();
+    try {
+        return new URL(s.includes("://") ? s : `https://${s}`).origin.toLowerCase();
+    } catch {
+        return s.toLowerCase();
+    }
+}
+
 /** What a power is called beside its checkbox. */
 export const POWER_LABELS: Record<string, string> = {
     terminal: "Terminal: type and run commands",

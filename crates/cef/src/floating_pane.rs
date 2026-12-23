@@ -693,7 +693,7 @@ wrap_task! {
                 true,
                 &self.window_label,
             );
-            let mut client = Some(crate::client::AgentMuxClient::new(handler, true, /* drag_capture: a floater renders panes that take file drops */ true));
+            let mut client = Some(crate::client::AgentMuxClient::for_handler(handler, true, /* drag_capture: a floater renders panes that take file drops */ true));
 
             let url_cef = CefString::from(self.url.as_str());
             let mut settings = BrowserSettings::default();
@@ -927,7 +927,7 @@ wrap_task! {
                 true,
                 &self.label,
             );
-            let mut client = Some(crate::client::AgentMuxClient::new(handler, true, /* drag_capture: a floater renders panes that take file drops */ true));
+            let mut client = Some(crate::client::AgentMuxClient::for_handler(handler, true, /* drag_capture: a floater renders panes that take file drops */ true));
             let url_cef = CefString::from(self.url.as_str());
             let mut settings = BrowserSettings::default();
             // Opaque dark base (theme #1e1e2e) so the browser surface paints

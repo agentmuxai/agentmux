@@ -47,8 +47,7 @@ async fn run_snapshot(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let auth = sign_ui_automation_auth()?;
     let (scope, scope_match) = scope_arg(arguments.get("scope"))?;
     let req_url = format!("{}/api/v1/ui/browser/snapshot", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&req_url)
+    let resp = outlasting(client.post(&req_url), SRV_BROWSER_READ_LIMIT)
         .header(AUTH_KEY_HEADER, auth_key)
         .json(&agentmux_common::api_types::UiBrowserSnapshotRequest { auth, pane: pane_arg(arguments), scope, scope_match, max_text: arguments.get("max_text").and_then(|v| v.as_u64()).map(|v| v.min(u64::from(u32::MAX)) as u32), include_hidden: arguments.get("include_hidden").and_then(|v| v.as_bool()).unwrap_or(false) })
         .send()
@@ -95,8 +94,7 @@ async fn run_find(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     }
     let query = agentmux_common::api_types::UiBrowserElementMatch { role, name, exact };
     let req_url = format!("{}/api/v1/ui/browser/find", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&req_url)
+    let resp = outlasting(client.post(&req_url), SRV_BROWSER_READ_LIMIT)
         .header(AUTH_KEY_HEADER, auth_key)
         .json(&agentmux_common::api_types::UiBrowserFindRequest { auth, pane: pane_arg(arguments), query: query.clone() })
         .send()
@@ -130,7 +128,7 @@ async fn run_signin(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
-    browser_signin(cx, auth, pane_arg(arguments), (arguments.get("entry").and_then(Value::as_str), arguments.get("part").and_then(Value::as_str)), arguments.get("reason").and_then(Value::as_str)).await
+    browser_signin(cx, auth, pane_arg(arguments), (arguments.get("entry").and_then(Value::as_str), arguments.get("part").and_then(Value::as_str), arguments.get("ref").and_then(Value::as_str)), arguments.get("reason").and_then(Value::as_str)).await
 }
 
 /// `passkey`: a passkey kept in the Vault is held in the pane's authenticator for one step, or the pane makes one.
@@ -1035,8 +1033,8 @@ async fn browser_capture(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiA
     Ok(capture_text(&body))
 }
 
-async fn browser_signin(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, (entry, part): (Option<&str>, Option<&str>), reason: Option<&str>) -> Result<String> {
-    let body = json!({ "auth": auth, "pane": pane, "entry": entry, "part": part, "reason": reason });
+async fn browser_signin(cx: &ToolCtx<'_>, auth: agentmux_common::api_types::UiAutomationAuth, pane: Option<String>, (entry, part, field): (Option<&str>, Option<&str>, Option<&str>), reason: Option<&str>) -> Result<String> {
+    let body = json!({ "auth": auth, "pane": pane, "entry": entry, "part": part, "ref": field, "reason": reason });
     let url = format!("{}/api/v1/ui/browser/signin", cx.local_url.trim_end_matches('/'));
     // The first sign-in with an entry waits for the person.
     let resp = cx

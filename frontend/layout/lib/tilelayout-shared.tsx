@@ -24,12 +24,13 @@ import { Dynamic } from "solid-js/web";
 import { Key } from "@/util/keyed";
 import { debounce, throttle } from "throttle-debounce";
 import { LayoutModel } from "./layoutModel";
-import { leavingForMs } from "./layoutClosing";
+import { leavingForMs, pinFadeStart } from "./layoutClosing";
 import { markedGhostCarryMs } from "./layoutControlMark";
 import { isRestorePreview } from "./layoutRestorePreview";
 import { containerRectOf } from "./containerRect";
 import { computeMoveNode } from "./layoutTree";
 import { useNodeModel } from "./layoutModelHooks";
+import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import { activeKeyFor } from "./layoutNodeModels";
 import {
     DropDirection,
@@ -135,9 +136,17 @@ export function ClosedPaneGhosts(props: { layoutModel: LayoutModel }) {
                     // A pane that began its exit in its click carries on from where that fade has got to; so does one that
                     // merged away after its Minimize dimmed it (layoutControlMark.ts). Read once, when the ghost appears:
                     // a running animation's delay must not move when the close ends or another pane's begins.
-                    const carriedOn = `-${Math.round(untrack(() => Math.max(leavingForMs(props.layoutModel, ghost().id), markedGhostCarryMs(props.layoutModel, ghost().id, shouldReduceMotion("transition")))))}ms`;
+                    const leaving = untrack(() => leavingForMs(props.layoutModel, ghost().id));
+                    const madeAt = performance.now();
+                    const carriedOn = `-${Math.round(untrack(() => Math.max(leaving, markedGhostCarryMs(props.layoutModel, ghost().id, shouldReduceMotion("transition")))))}ms`;
                     return (
                         <div
+                            // A leaving pane's fade has gone on while this frame waits to be drawn: the ghost's clock
+                            // starts now, not then (layoutClosing.ts `pinFadeStart`). A dimmed pane (the other carry)
+                            // stands still at its dim, so its ghost starts when it is drawn.
+                            ref={(el) => {
+                                if (leaving > 0) requestAnimationFrame(() => pinFadeStart(el, madeAt));
+                            }}
                             class="tile-ghost"
                             style={{
                                 ...(setTransform(ghost().rect) as JSX.CSSProperties),
@@ -225,9 +234,11 @@ export const MagnifiedPaneOverlay = (props: { layoutModel: LayoutModel }) => {
         return props.layoutModel.leafs().find((leaf) => leaf.id === nodeId) ?? null;
     });
 
-    // Escape key handler to unmagnify
+    // Escape key handler to unmagnify. Every window tab's layout stays mounted and listens, so only the showing one
+    // acts, and not on a key something else used (a picker closing).
+    const displayed = useWindowTabDisplayed();
     const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape" && magnifiedNodeId()) {
+        if (e.key === "Escape" && !e.defaultPrevented && displayed() && magnifiedNodeId()) {
             props.layoutModel.magnifyNodeToggle(magnifiedNodeId());
         }
     };

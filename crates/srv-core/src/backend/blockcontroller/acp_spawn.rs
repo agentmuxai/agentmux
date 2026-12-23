@@ -386,7 +386,7 @@ impl AcpController {
                     let turn_was_active = health_wait.is_active_turn();
                     if turn_was_active && !stop_asked {
                         // The failure first: whoever reacts to the turn's end reads it from the block.
-                        let failure = crate::agents::failure::classify(Some(exit_code), signal, reason.as_deref().unwrap_or(""), None);
+                        let failure = crate::agents::failure::classify_cut_off(exit_code, signal, reason.as_deref().unwrap_or(""));
                         super::super::persistent::surface_failure(&block_id_wait, &failure, broker_wait.as_deref(), &mstore_wait, &event_bus_wait);
                         health_wait.set_exited(exit_code);
                     } else {

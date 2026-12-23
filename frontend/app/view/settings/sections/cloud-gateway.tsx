@@ -8,7 +8,7 @@
 // one. The gateway's side is crates/srv-core/src/muxbus/gateway.rs.
 
 import { Button, SegmentedControl, TextInput } from "@/app/element/ui";
-import { createEffect, createSignal, on, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onMount, Show, type JSX } from "solid-js";
 
 import { t } from "@/app/i18n/i18n";
 import { settingsAtom } from "@/app/store/global";
@@ -37,19 +37,21 @@ export function choiceOf(text: string): Choice {
 export function CloudGateway(): JSX.Element {
     const muxbus = useMuxBusStatus();
     onMount(() => void muxbus.refresh());
-    const saved = () => settingsAtom()?.["cloud:gateway"] ?? "production";
+    // A memo: the settings are a new object whenever any key is saved, and only this key changing may move the row.
+    const saved = createMemo(() => settingsAtom()?.["cloud:gateway"] ?? "production");
+    const ownAddress = (text: string) => (choiceOf(text) === "own" ? text : "");
     const [choice, setChoice] = createSignal<Choice>(choiceOf(saved()));
-    const [draft, setDraft] = createSignal(choiceOf(saved()) === "own" ? saved() : "");
-    // The setting also changes from elsewhere (an agent's setconfig, an edit of the file, a reset): the row follows it.
+    const [draft, setDraft] = createSignal(ownAddress(saved()));
+    // The setting also changes from elsewhere (an agent's setconfig, an edit of the file, a reset): the row follows it,
+    // unless the person is typing an address they have not saved.
+    // Not `defer`: a deferred `on` gives the first change no previous value. The first run has nothing to follow.
     createEffect(
-        on(
-            saved,
-            (text) => {
-                setChoice(choiceOf(text));
-                if (choiceOf(text) === "own") setDraft(text);
-            },
-            { defer: true }
-        )
+        on(saved, (text, before) => {
+            if (before === undefined) return;
+            if (choice() === "own" && draft().trim() !== ownAddress(before)) return;
+            setChoice(choiceOf(text));
+            if (choiceOf(text) === "own") setDraft(text);
+        })
     );
     const problem = () => (choice() === "own" ? (draft().trim() === "" ? "Type the gateway's https address." : gatewayTextProblem(draft())) : null);
 

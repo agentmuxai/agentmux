@@ -41,6 +41,8 @@ pub(super) struct Turn {
     user_record: super::super::UserRecordSink,
     self_ref_done: std::sync::Weak<SubprocessController>,
     session_id_field: String,
+    /// The session this turn's argv resumes, for a CLI that resumes by flag.
+    pub(super) resumed: Option<String>,
 }
 
 /// What reading the exec's output left behind.
@@ -127,8 +129,33 @@ pub(super) async fn run_turn(mut turn: Turn, update_guard: tokio::sync::OwnedRwL
     turn.prompt_path = prompt_path_for_kill.clone();
     let crate::backend::container::ExecSession { exec_id, input, output } = exec_session;
     drop(input);
-    let read = turn.read_output(output, &mut kill_rx, &prompt_path_for_kill).await;
+    let mut exec_id = exec_id;
+    let mut read = turn.read_output(output, &mut kill_rx, &prompt_path_for_kill).await;
+    // A session the container does not have (a fork's starts with none): the same message again, in a new one.
+    if let Some(sid) = turn.resumed.take().filter(|_| !read.killed && no_such_conversation(&read)) {
+        turn.start_over(&sid);
+        let again = match turn.open_exec(false, &mut prompt_path_for_kill).await {
+            Ok(s) => s,
+            Err(e) => {
+                turn.fail_exec(e).await;
+                return;
+            }
+        };
+        turn.prompt_path = prompt_path_for_kill.clone();
+        drop(again.input);
+        exec_id = again.exec_id;
+        read = turn.read_output(again.output, &mut kill_rx, &prompt_path_for_kill).await;
+    }
     turn.finish(exec_id, read, oom_before).await;
+}
+
+/// Whether the CLI refused to resume: Claude Code's answer for a session it does not have, in its error result or on
+/// stderr. A successful answer that quotes the words is not one.
+fn no_such_conversation(read: &Read) -> bool {
+    const SAID: &str = "No conversation found with session ID";
+    let failed = read.last_result_frame.as_ref().filter(|f| f.get("is_error").and_then(|v| v.as_bool()) == Some(true));
+    let in_frame = failed.and_then(|f| f.get("errors")).is_some_and(|errors| errors.to_string().contains(SAID));
+    in_frame || read.stderr_tail.iter().any(|line| line.contains(SAID))
 }
 
 /// Name a failure from the exit code and what the CLI said, on stdout or stderr.
@@ -151,19 +178,13 @@ fn classify_failure(exit_code: i32, read: &Read) -> Option<crate::agents::failur
         let inband_is_api_error = last_inband_error.is_some();
         if exit_code != 0 || frame_is_error || inband_is_api_error {
             let tail = stderr_tail.join("\n");
-            // Merge the in-band error text so classify() sees the
-            // "authentication_failed" / "401" string even though it
-            // arrived on stdout, not stderr.
+            // The in-band error arrived on stdout, not stderr: `classify_turn` reads it first.
             let inband_text = last_inband_error.as_ref().map(crate::agents::limit_reset::inband_error_text).unwrap_or_default();
-            let combined_tail = if inband_text.trim().is_empty() {
-                tail
-            } else {
-                format!("{tail}\n{inband_text}")
-            };
-            run_failure = Some(crate::agents::failure::classify(
+            run_failure = Some(crate::agents::failure::classify_turn(
                 Some(exit_code),
                 None, // container exec has no OS process signal
-                &combined_tail,
+                &tail,
+                &inband_text,
                 last_result_frame.as_ref(),
             ));
         }
@@ -249,11 +270,37 @@ impl SubprocessController {
             user_record,
             self_ref_done,
             session_id_field: config.session_id_field.clone(),
+            resumed: None,
         }
     }
 }
 
 impl Turn {
+    /// Let go of a session that cannot be resumed, tell the pane a new one starts, and set this turn up to run the
+    /// CLI without it. The message is already in the transcript, so it is not recorded again.
+    fn start_over(&mut self, sid: &str) {
+        tracing::warn!(block_id = %self.block_id, session_id = %sid, "container turn: no such conversation in this container, starting a new session");
+        {
+            let mut inner = self.inner_arc.lock().unwrap();
+            inner.session_id = None;
+            inner.retired_sessions.push(sid.to_string());
+        }
+        core::persist_session_id(&self.block_id, "", &self.mstore, &self.event_bus);
+        if let Some(broker) = &self.broker {
+            let zone = crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
+            shell::handle_append_block_file(
+                broker,
+                &self.block_id,
+                SUBPROCESS_OUTPUT_SUBJECT,
+                crate::backend::blockcontroller::persistent::outcome_line::fresh_by_choice_line().as_bytes(),
+                self.filestore.as_ref(),
+                zone.as_deref(),
+            );
+        }
+        self.cmd = self.base_cmd_for_drain.clone();
+        self.user_record.mstore = None;
+    }
+
     /// Install the kill channel, mark the turn running and tell the pane. Returns the receiving end.
     fn begin(&self) -> tokio::sync::oneshot::Receiver<bool> {
         let inner_arc = &self.inner_arc;

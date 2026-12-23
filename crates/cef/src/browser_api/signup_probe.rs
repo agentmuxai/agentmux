@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use super::act::{call_on, fail, isolated_context, resolve};
 use super::signin_fill::VISIBLE;
-use super::signup_fill::SHOWN;
+use super::signup_fill::{CURRENT_OF, SHOWN};
 use super::types::ApiResponse;
 use super::vault_fill::locate;
 use crate::state::AppState;
@@ -69,13 +69,13 @@ fn probe_js() -> String {
   if (!visible(this)) return {{ error: "that password field isn't visible and enabled, so no password was made" }};
   const group = this.form || this.closest("form");
   const passwords = [...(group || document).querySelectorAll("input[type=password]")].filter(shown);
-  // A form that also holds a `current-password` field is a password change (§7.3): the field for the new
+  // A form that also asks for the current password is a password change (§7.3): the field for the new
   // password is the other one marked `new-password`, else the first password field after the current one
   // (signin_notice.js and signup_fill.rs say the same). Naming the current one is an error, never marked.
-  const current = passwords.find((i) => ac(i).includes("current-password"));
+  const current = ({CURRENT_OF})(passwords);
   if (current) {{
-    if (ac(this).includes("current-password")) return {{ error: "that is the field for the current password: name the field for the new one" }};
-    const others = passwords.filter((i) => !ac(i).includes("current-password"));
+    if (this === current || ac(this).includes("current-password")) return {{ error: "that is the field for the current password: name the field for the new one" }};
+    const others = passwords.filter((i) => i !== current && !ac(i).includes("current-password"));
     const next = others.find((i) => ac(i).includes("new-password")) || others.find((i) => passwords.indexOf(i) > passwords.indexOf(current));
     if (!next || !visible(next)) return {{ error: "this form changes a password but has no visible field for the new one, so no password was made" }};
     const account = [...(group || document).querySelectorAll("input")].find((i) => i.type !== "password" && /\b(username|email)\b/.test(ac(i)) && i.value);
@@ -147,7 +147,7 @@ mod tests {
     fn a_password_change_marks_the_field_for_the_new_password_and_never_the_current_one() {
         let js = probe_js();
         let at = |needle: &str| js.find(needle).unwrap_or_else(|| panic!("{needle}"));
-        assert!(at(r#"if (ac(this).includes("current-password")) return"#) < at("randomUUID"), "the current-password field gets no token");
+        assert!(at(r#"if (this === current || ac(this).includes("current-password")) return"#) < at("randomUUID"), "the current-password field gets no token");
         assert!(at("const next = others.find") < at("next.setAttribute"), "the token goes on the field for the new password");
         assert!(at("visible(next)") < at("next.setAttribute"), "a hidden field for the new password gets none");
         assert!(at("visible(this)") < at("randomUUID"), "a hidden field gets no token");

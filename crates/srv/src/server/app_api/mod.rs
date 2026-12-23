@@ -63,6 +63,7 @@ pub(crate) mod agent_export;
 pub(crate) mod agent_retire;
 pub(crate) mod agent_handover;
 pub(crate) mod agent_move;
+mod agent_move_archive;
 pub(crate) mod agent_rename;
 pub(crate) mod agent_definition;
 pub(crate) mod agent_model;

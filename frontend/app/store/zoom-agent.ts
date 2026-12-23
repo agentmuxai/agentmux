@@ -9,13 +9,15 @@
 import { t } from "@/app/i18n/i18n";
 import { setNotificationAction } from "@/app/notification/usenotification";
 import { getBlockComponentModel } from "@/app/store/block-component-registry";
-import { pushNotification } from "@/app/store/flash-notifications";
+import { notifications, pushNotification } from "@/app/store/flash-notifications";
+import { markNotificationRead, recordNotification } from "@/app/notification/notification-history";
 import { listPaneTabs, paneTabCapability, paneTabLabelFor } from "@/app/store/pane-tab-registry";
 import { operatorPromptOpen } from "@/app/store/keymodel-dispatch";
 import { chromeZoomAtom } from "./chrome-zoom";
 import { getBlockZoom, setChromeZoomTo, zoomBlockTo } from "./zoom";
 import {
     checkValue,
+    mergeChanges,
     noticeOf,
     planUndo,
     rangeOf,
@@ -73,21 +75,34 @@ function paneProblem(block: string): ZoomRefusal | null {
     return null;
 }
 
+/** What each agent's notice shows and its Undo puts back, and the history rows of those changes. */
+const shown = new Map<string, { changes: ZoomChange[]; rows: string[] }>();
+let rowCount = 0;
+
 /** The notice, with Undo: who changed what. The agent's name is the proven one srv sent. */
 function announce(agent: string, changes: ZoomChange[]): void {
     const id = `zoom-agent:${agent}`;
-    const { title, message } = noticeOf(agent, changes, nameOf);
     const at = Date.now();
+    // A notice still up takes the new changes in: one Undo, back to before the first of them.
+    const up = notifications().some((n) => n.id === id) ? shown.get(agent) : undefined;
+    const all = up ? mergeChanges(up.changes, changes) : changes;
+    const note = { icon: "fa-magnifying-glass", timestamp: new Date().toISOString(), type: "info" as const };
+    // Each call keeps its own history row: the notice replaces itself, and its row would be replaced with it.
+    const row = { id: `${id}:${at}:${rowCount++}`, ...note, ...noticeOf(agent, changes, nameOf) };
+    recordNotification(row, at);
+    const rows = [...(up?.rows ?? []), row.id];
+    shown.set(agent, { changes: all, rows });
     setNotificationAction(`${id}:undo`, () => {
-        if (undoable(at, Date.now())) undoNow(agent, changes);
+        if (!undoable(at, Date.now())) return;
+        shown.delete(agent);
+        for (const rowId of rows) markNotificationRead({ id: rowId });
+        undoNow(agent, all);
     });
     pushNotification({
         id,
-        icon: "fa-magnifying-glass",
-        title,
-        message,
-        timestamp: new Date().toISOString(),
-        type: "info",
+        ...note,
+        ...noticeOf(agent, all, nameOf),
+        history: false,
         expiration: at + UNDO_MS,
         expiresWithActions: true,
         actions: [{ label: t("filesFooter.undo"), actionKey: `${id}:undo` }],
@@ -144,7 +159,7 @@ function zoomGet(req: GetReq): Record<string, unknown> {
 }
 
 /** `set`: a pane's zoom, or the window's chrome, by value. */
-function zoomSet(req: SetReq): Record<string, unknown> {
+export function zoomSet(req: SetReq): Record<string, unknown> {
     const range = req.target === "chrome" ? chromeRange() : req.block ? paneRange(req.block) : null;
     if (!range) return refusal("not_found", "set with target pane needs `block`");
     const problem = req.target === "pane" && req.block ? paneProblem(req.block) : null;

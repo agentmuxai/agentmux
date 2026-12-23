@@ -6,6 +6,7 @@
 
 pub mod agent_activity_summaries;
 pub mod agent_bundles;
+mod agent_copy_links;
 pub mod agent_credentials;
 pub mod agent_groups;
 pub mod agent_jekt_keys;
@@ -84,6 +85,7 @@ pub mod filestore;
 pub mod history;
 pub mod host_lan_keys;
 pub mod identities;
+pub mod stand_in;
 pub mod managed;
 pub mod project_instructions;
 pub mod mcp_origin;

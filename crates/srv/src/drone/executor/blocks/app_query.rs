@@ -221,6 +221,18 @@ pub(crate) fn poll_check() -> crate::backend::jobs::poll::Check {
     })
 }
 
+/// An empty filter is no filter, so one written as a reference that came out empty would ask for everything, and
+/// the next step would act on all of it.
+fn no_filter_from_nothing(node: &FlowNode, scope: &ExecutionScope, keys: &[&str]) -> Result<(), String> {
+    for key in keys {
+        let written = node.data.get(*key).and_then(Value::as_str).unwrap_or("").trim();
+        if written.contains("{{") && scope.resolve(written).trim().is_empty() {
+            return Err(format!("app query: `{key}` is filled from {written}, which is empty, and an empty filter would match everything"));
+        }
+    }
+    Ok(())
+}
+
 /// What the node asks, with the filters' references resolved. Pure, so it is testable without a server.
 pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, String> {
     let text = |key: &str| node.data.get(key).and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
@@ -246,6 +258,7 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
                 Some(n) => (n as usize).clamp(1, MAX_LIMIT),
                 None => DEFAULT_LIMIT,
             };
+            no_filter_from_nothing(node, scope, &["holder", "state", "pr", "idle_days"])?;
             let resolved = |key: &str| scope.resolve(text(key)).trim().to_string();
             // A whole number of days, or the text of one (a template's setting arrives as text). Anything else is an error: a value
             // quietly read as 0 would ask for no filter, and the nudge would list every task as stale.
@@ -291,6 +304,7 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
             Ok(Query::Memory(MemoryFilter { entry: entry.to_string(), max_chars }))
         }
         "presence" => {
+            no_filter_from_nothing(node, scope, &["repo", "path", "branch"])?;
             let resolved = |key: &str| scope.resolve(text(key)).trim().to_string();
             let filter = PresenceFilter { repo: resolved("repo"), path: resolved("path"), branch: resolved("branch") };
             if filter.repo.is_empty() && filter.path.is_empty() && filter.branch.is_empty() {
@@ -716,6 +730,17 @@ mod tests {
         );
         let q = plan(&node(json!({ "query": "tasks" })), &s).unwrap();
         assert_eq!(q, Query::Tasks(TaskFilter { limit: DEFAULT_LIMIT, ..Default::default() }));
+    }
+
+    #[test]
+    fn a_filter_filled_from_nothing_is_refused_not_dropped() {
+        let mut s = ExecutionScope::new();
+        s.outputs.insert("api".to_string(), json!({ "body": "Service Unavailable" }));
+        for (query, key) in [("tasks", "holder"), ("tasks", "state"), ("tasks", "pr"), ("tasks", "idle_days"), ("presence", "repo")] {
+            let data = json!({ "query": query, "path": "src", key: "{{api.body.user}}" });
+            let err = plan(&node(data), &s).unwrap_err();
+            assert!(err.contains(&format!("`{key}`")) && err.contains("is empty"), "{query} {key}: {err}");
+        }
     }
 
     fn entry(id: &str, name: &str, text: &str, system: bool) -> crate::backend::storage::bundles::Bundle {

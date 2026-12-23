@@ -138,6 +138,7 @@ import { getPaneTab } from "@/app/store/pane-tab-registry";
 import { runCommand } from "@/app/keybindings/app-api";
 import { onSrvInfo } from "@/app/store/srv-info";
 import { setPlatform } from "@/util/platformutil";
+import { NO_HOST_CAPS } from "@/util/host-caps";
 import { FilesModel } from "./files-model";
 import { openTargetOf, runsWhenOpenedByOs } from "./files-open";
 import { clipboard, setClipboard } from "./files-ops";
@@ -476,7 +477,7 @@ describe("the Files pane: navigation", () => {
         fireEvent.dblClick(v.row("setup.exe"));
         expect(h.rpc.FsOpenCommand).not.toHaveBeenCalled();
         fireEvent.click(screen.getByText("Run"));
-        expect(h.rpc.FsOpenCommand).toHaveBeenCalledWith(expect.anything(), { path: `${HOME}\\setup.exe`, block_id: "b1" });
+        expect(h.rpc.FsOpenCommand).toHaveBeenCalledWith(expect.anything(), { path: `${HOME}\\setup.exe`, block_id: "b1", run_confirmed: true });
     });
 
     it("knows what each system runs when it opens a file with its default app, and still opens scripts in the Editor", async () => {
@@ -510,7 +511,7 @@ describe("the Files pane: navigation", () => {
         await chooseFromMenu(v, "build.bat", "Open with default app");
         expect(h.rpc.FsOpenCommand).not.toHaveBeenCalled();
         fireEvent.click(screen.getByText("Run"));
-        expect(h.rpc.FsOpenCommand).toHaveBeenCalledWith(expect.anything(), { path: `${HOME}\\build.bat`, block_id: "b1" });
+        expect(h.rpc.FsOpenCommand).toHaveBeenCalledWith(expect.anything(), { path: `${HOME}\\build.bat`, block_id: "b1", run_confirmed: true });
         h.rpc.FsOpenCommand.mockClear();
         fireEvent.keyDown(document.body, { key: "Escape" });
         await chooseFromMenu(v, "notes.docx", "Open with default app");
@@ -527,6 +528,17 @@ describe("the Files pane: navigation", () => {
         expect(document.body.textContent).toContain("the folder of aria, a container agent that can change it");
         fireEvent.click(screen.getByText("Open"));
         expect(h.rpc.FsOpenCommand).toHaveBeenLastCalledWith(expect.anything(), { path: `${HOME}\\notes.docx`, block_id: "b1", confirmed: true });
+    });
+
+    it("asks to run a file srv says the system would run, and opens it once confirmed", async () => {
+        h.state.dirs.set(HOME, [f("notes.docx")]);
+        h.rpc.FsOpenCommand.mockRejectedValueOnce(new Error("[asks-first-run] Opening this file with your computer's app runs it."));
+        const v = mount();
+        await waitFor(() => expect(v.names()).toEqual(["notes.docx"]));
+        await chooseFromMenu(v, "notes.docx", "Open with default app");
+        await waitFor(() => expect(screen.getByText("Run")).toBeTruthy());
+        fireEvent.click(screen.getByText("Run"));
+        expect(h.rpc.FsOpenCommand).toHaveBeenLastCalledWith(expect.anything(), { path: `${HOME}\\notes.docx`, block_id: "b1", run_confirmed: true });
     });
 
     it("shows any other failure to open as a status, not a question", async () => {
@@ -1055,12 +1067,32 @@ describe("the Files pane: copy and move (Phase 2a)", () => {
         await waitFor(() => expect(h.rpc.FsOpStartCommand).toHaveBeenCalled());
         opEvent({
             state: "conflict",
-            conflict: { source: "D:\\b.txt", dest: `${HOME}\\b.txt`, source_is_dir: false, dest_is_dir: false, source_size: 2048, dest_size: 10 },
+            conflict: { question: 1, source: "D:\\b.txt", dest: `${HOME}\\b.txt`, source_is_dir: false, dest_is_dir: false, source_size: 2048, dest_size: 10 },
         });
         await waitFor(() => expect(screen.getByText("“b.txt” already exists here")).toBeTruthy());
         fireEvent.click(screen.getByLabelText(/Do this for every conflict/));
         fireEvent.click(screen.getByText("Keep both"));
-        expect(h.rpc.FsOpResolveCommand.mock.lastCall?.[1]).toEqual({ op_id: "op1", choice: "keep_both", apply_to_all: true });
+        expect(h.rpc.FsOpResolveCommand.mock.lastCall?.[1]).toEqual({ op_id: "op1", question: 1, choice: "keep_both", apply_to_all: true });
+    });
+
+    it("takes one answer for a conflict, so a double click can't answer the next one", async () => {
+        const v = mount();
+        await waitFor(() => expect(v.names()).toHaveLength(4));
+        setClipboard({ kind: "copy", paths: ["D:\\b.txt"] });
+        fireEvent.keyDown(v.list(), { key: "v", ctrlKey: true });
+        await waitFor(() => expect(h.rpc.FsOpStartCommand).toHaveBeenCalled());
+        const clash = (question: number, name: string) =>
+            opEvent({ state: "conflict", conflict: { question, source: `D:\\${name}`, dest: `${HOME}\\${name}`, source_is_dir: false, dest_is_dir: false } });
+        const before = h.rpc.FsOpResolveCommand.mock.calls.length;
+        clash(1, "b.txt");
+        await waitFor(() => expect(screen.getByText("“b.txt” already exists here")).toBeTruthy());
+        fireEvent.click(screen.getByText("Replace"));
+        fireEvent.click(screen.getByText("Replace"));
+        expect(h.rpc.FsOpResolveCommand.mock.calls.length).toBe(before + 1);
+        clash(2, "c.txt");
+        await waitFor(() => expect(screen.getByText("“c.txt” already exists here")).toBeTruthy());
+        fireEvent.click(screen.getByText("Replace"));
+        expect(h.rpc.FsOpResolveCommand.mock.lastCall?.[1]).toEqual({ op_id: "op1", question: 2, choice: "replace", apply_to_all: false });
     });
 
     it("a click outside the conflict question doesn't stop the copy", async () => {
@@ -2491,5 +2523,25 @@ describe("the Files pane: a link's folder and entry (deep-link focus step 8, F9)
         (document.activeElement as HTMLElement).blur();
         v.model.focusList!();
         expect(document.activeElement).toBe(v.list());
+    });
+});
+
+describe("the Files pane in AgentMux Web", () => {
+    afterEach(() => delete (window as unknown as { api?: unknown }).api);
+    const labels = (items: { type?: string; label?: string }[]) => items.map((i) => i.label ?? "");
+
+    it("offers nothing that would act on srv's machine, and says so when a file only an app could open is opened", async () => {
+        (window as unknown as { api: unknown }).api = { getHostCaps: () => NO_HOST_CAPS };
+        h.state.dirs.set(HOME, [f("setup.exe")]);
+        const v = mount();
+        await waitFor(() => expect(v.names()).toContain("setup.exe"));
+        const entry = v.model.entries().find((e) => e.name === "setup.exe")!;
+        const menu = labels(buildRowMenu(v.model, entry, { openEntry: () => {}, openWithDefaultApp: () => {}, openInNewTab: () => {}, copyPaths: () => {}, askDeletePermanently: () => {} }));
+        expect(menu).not.toContain("Open with default app");
+        expect(menu.some((l) => /^(Reveal in|Open Containing Folder)/.test(l))).toBe(false);
+        // Deleting is srv's own and stays.
+        expect(menu.some((l) => /Trash|Recycle/.test(l))).toBe(true);
+        fireEvent.dblClick(v.row("setup.exe"));
+        await waitFor(() => expect(v.container.textContent).toContain("Opening a file with its app needs the AgentMux desktop app."));
     });
 });

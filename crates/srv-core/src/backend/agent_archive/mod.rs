@@ -12,6 +12,7 @@ pub mod manifest;
 pub mod place;
 pub mod reader;
 pub mod transcript_md;
+pub mod word_scrub;
 pub mod writer;
 
 #[cfg(test)]

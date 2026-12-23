@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it } from "vitest";
-import { choicesOf, conflictsFor, planChange } from "./edit";
+import { DEFAULT_KEYBINDINGS } from "./defaults";
+import { choicesOf, conflictsFor, planChange, planReset } from "./edit";
 import { setUserKeybindings } from "./registry";
 
 afterEach(() => setUserKeybindings([]));
@@ -206,5 +207,35 @@ describe("planChange with conflicts", () => {
             { key: "Escape", reserved: expect.objectContaining({ tier: "blocked" }) },
             { key: "ctrl+alt+t", reserved: expect.objectContaining({ tier: "warned" }) },
         ]);
+    });
+});
+
+describe("planReset", () => {
+    // Ctrl+Shift+D is Split right's default; the person gave it to New agent and chose Replace.
+    const taken = () => planChange([], "open:agent", [{ key: "ctrl+shift+d" }], "other", { replace: true }).entries;
+
+    it("names the command that has since taken a default key", () => {
+        const plan = planReset(taken(), "split:right", "other");
+        expect(plan.conflicts.map((c) => [c.command, c.key])).toEqual([["open:agent", "ctrl+shift+d"]]);
+    });
+
+    it("with replace, takes the key back so that one command holds it", () => {
+        const plan = planReset(taken(), "split:right", "other", { replace: true });
+        expect(plan.conflicts).toEqual([]);
+        expect(keysOf(plan.entries, "split:right", "other")).toContain("ctrl+shift+d");
+        expect(keysOf(plan.entries, "open:agent", "other")).toEqual([]);
+    });
+
+    it("has no clash when nothing took the key", () => {
+        const unbound = planChange([], "split:right", [], "other").entries;
+        const plan = planReset(unbound, "split:right", "other");
+        expect(plan).toMatchObject({ entries: [], conflicts: [] });
+    });
+
+    it("leaves alone what the defaults themselves share", () => {
+        for (const command of new Set(DEFAULT_KEYBINDINGS.map((r) => r.command))) {
+            const unbound = planChange([], command, [], "other").entries;
+            expect([command, planReset(unbound, command, "other").conflicts]).toEqual([command, []]);
+        }
     });
 });

@@ -23,7 +23,9 @@ function openInApp(href: string, floating: boolean, owner?: MediaOwner): boolean
             void import("./link-destinations").then((d) => d.openPathLink(target.path, { floating, owner })).catch(failed);
             return true;
         case "task":
-            void import("./link-destinations").then((d) => d.openTaskLink(target.num, { floating })).catch(failed);
+            void import("./link-destinations")
+                .then((d) => d.openTaskLink(target.num, { floating, ...(target.board ? { board: target.board } : {}) }))
+                .catch(failed);
             return true;
         case "agent":
             // The agent's pane: shown if open, else opened (the palette's and the Swarm's way).
