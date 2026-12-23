@@ -3,8 +3,6 @@
 //
 //! The push that founds a cloud copy, read back the way another machine would. Every value is invented.
 
-use zeroize::Zeroizing;
-
 use super::*;
 
 const VAULT: &str = "0123456789abcdef0123456789abcdef";
@@ -13,16 +11,8 @@ const FIRST: &str = "e_0000000000000001";
 const GONE: &str = "e_0000000000000002";
 const BODY: &[u8] = b"{\"value\":\"made-up-value\"}";
 
-fn key() -> Key {
-    Zeroizing::new([9u8; 32])
-}
-
-fn secret() -> IdSecret {
-    IdSecret::derive(&[7u8; 32], VAULT)
-}
-
 fn built(items: &[Item<'_>]) -> Result<Founding, NotBuilt> {
-    founding(&Founder { collection: VAULT, seed: &SEED, key: &key(), secret: &secret() }, items)
+    founding(&Founder { collection: VAULT, seed: &SEED }, items)
 }
 
 fn version() -> Version {
@@ -85,10 +75,29 @@ fn another_machine_cannot_open_the_founder_s_copy() {
 }
 
 #[test]
-fn a_copy_with_no_records_has_no_part() {
+fn an_empty_vault_founds_and_reads_back() {
     let got = built(&[]).ok().expect("it is built");
-    assert!(got.push.parts.is_empty() && got.push.head.parts.is_empty());
-    assert_eq!(got.push.head.rec_count, 0);
+    let (head, list) = (&got.push.head, got.push.member_list.as_ref().unwrap());
+    assert_eq!(chain::founding(VAULT, head, list), Ok(got.mark.clone()));
+    assert_eq!(chain::headers_of(head, &got.push.records), Ok(()));
+    assert!(got.push.parts.is_empty() && head.parts.is_empty());
+    assert_eq!(head.rec_count, 0);
+    let (key, secret) = keys::open_mine(list.members[0].sealed.as_deref().unwrap(), VAULT, 1, &SEED).expect("it opens");
+    assert_eq!(*key, *got.key);
+    assert_eq!(secret.bytes(), IdSecret::derive(&got.key, VAULT).bytes());
+}
+
+#[test]
+fn every_founding_makes_a_key_of_its_own() {
+    let (one, two) = (built(&[]).ok().expect("it is built"), built(&[]).ok().expect("it is built"));
+    assert_ne!(*one.key, *two.key);
+}
+
+#[test]
+fn an_item_named_twice_is_refused() {
+    let version = version();
+    let twice = [item(FIRST, &version, Content::Body(BODY)), item(FIRST, &version, Content::Body(BODY))];
+    assert_eq!(built(&twice).err(), Some(NotBuilt::Failed));
 }
 
 #[test]
@@ -97,6 +106,4 @@ fn a_vault_that_does_not_fit_is_not_built_in_part() {
     let body = vec![b'x'; 40_000];
     let two = [item(FIRST, &version, Content::Body(&body)), item(GONE, &version, Content::Body(&body))];
     assert_eq!(built(&two).err(), Some(NotBuilt::TooLarge(TooLarge::Part)));
-    let twice = [item(FIRST, &version, Content::Body(BODY)), item(FIRST, &version, Content::Body(BODY))];
-    assert_eq!(built(&twice).err(), Some(NotBuilt::Failed), "a record named twice");
 }

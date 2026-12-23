@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //! The push that founds a cloud copy: this machine alone in the member list with its sealed copy of the keys, every record
-//! sealed into one part, and the head that names it all. What is built passes the checks a reader applies before it is
-//! handed back. A copy that does not fit is not built in part.
+//! sealed into one part, and the head that names it all. A copy is founded with a key made for it, never one the Vault
+//! already uses elsewhere. What is built passes the checks a reader applies before it is handed back, and a copy that does
+//! not fit is not built in part.
 
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 use super::chain::{self, Mark};
 use super::ids::IdSecret;
@@ -29,14 +32,28 @@ pub struct Item<'a> {
     pub content: Content<'a>,
 }
 
-/// The machine that founds a copy, and what the copy is sealed with.
+/// The machine that founds a copy.
 pub struct Founder<'a> {
     pub collection: &'a str,
     /// This machine's instance key.
     pub seed: &'a [u8; 32],
-    /// The key of the copy's first epoch.
-    pub key: &'a Key,
-    pub secret: &'a IdSecret,
+}
+
+/// What the records of one founding are sealed with.
+struct Sealing<'a> {
+    collection: &'a str,
+    key: Key,
+    secret: IdSecret,
+}
+
+impl<'a> Sealing<'a> {
+    /// A new key for a new copy, and the record id secret that comes from it.
+    fn new(collection: &'a str) -> Option<Sealing<'a>> {
+        let mut key = Zeroizing::new([0u8; 32]);
+        SystemRandom::new().fill(&mut key[..]).ok()?;
+        let secret = IdSecret::derive(&key, collection);
+        Some(Sealing { collection, key, secret })
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -56,10 +73,11 @@ pub struct Push {
     pub parts: Vec<PartData>,
 }
 
-/// A founding push, and the mark this machine holds once the service has taken it.
+/// A founding push, the mark this machine holds once the service has taken it, and the copy's key to keep.
 pub struct Founding {
     pub push: Push,
     pub mark: Mark,
+    pub key: Key,
 }
 
 /// Why no push was built.
@@ -73,13 +91,13 @@ pub enum NotBuilt {
 
 type Sealed = Vec<(String, Vec<u8>)>;
 
-fn seal_all(founder: &Founder<'_>, origin: &str, items: &[Item<'_>]) -> Result<(Vec<RecordHeader>, Sealed), NotBuilt> {
+fn seal_all(sealing: &Sealing<'_>, origin: &str, items: &[Item<'_>]) -> Result<(Vec<RecordHeader>, Sealed), NotBuilt> {
     let mut headers = Vec::with_capacity(items.len());
     let mut sealed = Vec::with_capacity(items.len());
     for item in items {
         let tombstone = matches!(item.content, Content::Tombstone);
         let plain = Plain { id: item.id, version: item.version, base: item.base, content: item.content };
-        let record = record::seal(founder.key, founder.secret, founder.collection, FIRST_EPOCH, &plain).map_err(|_| NotBuilt::Failed)?;
+        let record = record::seal(&sealing.key, &sealing.secret, sealing.collection, FIRST_EPOCH, &plain).map_err(|_| NotBuilt::Failed)?;
         headers.push(RecordHeader {
             record_id: record.record_id.clone(),
             version: item.version.text(),
@@ -107,10 +125,10 @@ fn one_part(collection: &str, bytes: &[u8]) -> (Vec<PartRef>, Vec<PartData>) {
     (vec![named], vec![PartData { n: 0, data: canon::b64u(bytes), sha256 }])
 }
 
-fn member_list(founder: &Founder<'_>, me: &str) -> Option<MemberList> {
+fn member_list(founder: &Founder<'_>, sealing: &Sealing<'_>, me: &str) -> Option<MemberList> {
     let public = canon::public_of(founder.seed);
     let box_key = jekt_seal::box_public(founder.seed)?;
-    let sealed = keys::seal_for(founder.key, founder.secret, founder.collection, FIRST_EPOCH, &public, box_key)?;
+    let sealed = keys::seal_for(&sealing.key, &sealing.secret, founder.collection, FIRST_EPOCH, &public, box_key)?;
     let member = Member { key_id: me.to_string(), pk: canon::b64u(&public), xpk: Some(canon::b64u(&box_key)), kind: MemberKind::Desktop, sealed: Some(sealed) };
     let list = MemberList {
         v: 1,
@@ -132,10 +150,11 @@ pub fn founding(founder: &Founder<'_>, items: &[Item<'_>]) -> Result<Founding, N
         return Err(NotBuilt::TooLarge(TooLarge::Records));
     }
     let me = key_id(&canon::public_of(founder.seed));
-    let (records, sealed) = seal_all(founder, &me, items)?;
+    let sealing = Sealing::new(founder.collection).ok_or(NotBuilt::Failed)?;
+    let (records, sealed) = seal_all(&sealing, &me, items)?;
     let frames: Vec<(&str, &[u8])> = sealed.iter().map(|(id, bytes)| (id.as_str(), bytes.as_slice())).collect();
     let (named, parts) = one_part(founder.collection, &part::pack(&frames).map_err(NotBuilt::TooLarge)?);
-    let list = member_list(founder, &me).ok_or(NotBuilt::Failed)?;
+    let list = member_list(founder, &sealing, &me).ok_or(NotBuilt::Failed)?;
     let head = Head {
         v: 1,
         collection: founder.collection.to_string(),
@@ -154,7 +173,8 @@ pub fn founding(founder: &Founder<'_>, items: &[Item<'_>]) -> Result<Founding, N
     let head = head.sign(founder.seed).ok_or(NotBuilt::Failed)?;
     let mark = chain::founding(founder.collection, &head, &list).map_err(|_| NotBuilt::Failed)?;
     chain::headers_of(&head, &records).map_err(|_| NotBuilt::Failed)?;
-    Ok(Founding { push: Push { base_generation: 0, head, member_list: Some(list), records, parts }, mark })
+    let push = Push { base_generation: 0, head, member_list: Some(list), records, parts };
+    Ok(Founding { push, mark, key: sealing.key })
 }
 
 #[cfg(test)]

@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::*;
-use crate::backend::vault::cloud::ids::IdSecret;
 use crate::backend::vault::cloud::push;
 use crate::muxbus::discovery::STAGING_HOSTS;
 
@@ -184,9 +183,7 @@ async fn the_compiled_address_s_client_sends_nothing_over_plain_http() {
 async fn a_push_goes_to_its_collection_and_an_id_that_is_not_one_is_not_sent() {
     let (base, seen) = stand_in("200 OK", String::new(), "{}").await;
     let collection = "ab".repeat(16);
-    let key = Zeroizing::new([9u8; 32]);
-    let secret = IdSecret::derive(&[7u8; 32], &collection);
-    let built = push::founding(&push::Founder { collection: &collection, seed: &SEED, key: &key, secret: &secret }, &[]);
+    let built = push::founding(&push::Founder { collection: &collection, seed: &SEED }, &[]);
     let push = built.ok().expect("it is built").push;
     for other in ["", "ab", "../machines", &"AB".repeat(16), &format!("{}?q=1", "ab".repeat(14))] {
         assert_eq!(client(&base).push(&sign_in(), other, &push).await, Err(Failed::Away), "{other}");
