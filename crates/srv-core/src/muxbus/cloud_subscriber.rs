@@ -1109,7 +1109,7 @@ async fn sync_agents_batched(
                 }
                 Err(e) => tracing::warn!(error = %e, "cloud_subscriber: parse batch pull failed"),
             },
-            Ok(r) => tracing::warn!(status = %r.status(), "cloud_subscriber: batch pull non-2xx; pulling those agents one by one"),
+            Ok(r) => answers.extend(super::relay::batch_refusal_answers(r.status(), chunk)),
             Err(e) => tracing::warn!(error = %e, "cloud_subscriber: batch pull failed; pulling those agents one by one"),
         }
     }

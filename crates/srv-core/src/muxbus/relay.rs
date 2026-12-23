@@ -91,6 +91,18 @@ pub(crate) fn note_batch_routes_missing(base: &str) {
         .insert(base.to_string(), std::time::Instant::now() + BATCH_ROUTES_RETRY);
 }
 
+/// What a refused batch pull means for the agents it asked for. A relay that says to slow down (429), or that it cannot serve
+/// now (503), gets no pull per agent on top: each is answered as a failed pull, and is pulled again at the next wake or
+/// catch-up. Any other refusal answers nothing, so they are pulled one by one.
+pub(crate) fn batch_refusal_answers<S: AsRef<str>>(status: reqwest::StatusCode, agents: &[S]) -> Vec<(String, serde_json::Value)> {
+    let busy = matches!(status.as_u16(), 429 | 503);
+    tracing::warn!(status = %status, pulled_one_by_one = !busy, "cloud_subscriber: batch pull non-2xx");
+    if !busy {
+        return Vec::new();
+    }
+    agents.iter().map(|agent| (agent.as_ref().trim().to_lowercase(), serde_json::json!({ "error": "busy" }))).collect()
+}
+
 /// The W3-S carried tuple (`SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md` §2.1):
 /// the sender's WAN signature and the exact values it signed, so a receiver
 /// can re-check it. Field names are the cloud's; an old cloud silently
@@ -559,6 +571,19 @@ pub struct RelayCredential {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_busy_relay_answers_for_every_agent_and_another_refusal_for_none() {
+        let agents = ["Lark".to_string(), "wren ".to_string()];
+        for status in [429u16, 503] {
+            let answers = batch_refusal_answers(reqwest::StatusCode::from_u16(status).unwrap(), &agents);
+            assert_eq!(answers.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["lark", "wren"], "{status}");
+            assert!(answers.iter().all(|(_, a)| a["error"] == "busy"), "{status}: each is a failed pull");
+        }
+        for status in [400u16, 401, 500, 502] {
+            assert!(batch_refusal_answers(reqwest::StatusCode::from_u16(status).unwrap(), &agents).is_empty(), "{status}");
+        }
+    }
 
     /// A stub relay capturing the request it receives, so the tests can assert
     /// on the wire contract (headers especially) and not just the outcome.
