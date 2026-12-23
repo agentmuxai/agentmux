@@ -697,7 +697,7 @@ mod tests {
         let mut entry = instance();
         entry.instance_id.clear();
         entry.hostname.clear();
-        let peer = parse_agent_names_body(&json!({"instance_id": "area54-29700", "hostname": "AREA54", "agents": ["new-agent"]}));
+        let peer = parse_agent_names_body(&json!({"instance_id": "host-a-29700", "hostname": "HOST-A", "agents": ["new-agent"]}));
         assert!(apply_agent_names_poll(&mut entry, Some(peer), 1000));
         assert_eq!(entry.last_seen, 1000);
         assert_eq!(entry.last_polled_ok, 1000);

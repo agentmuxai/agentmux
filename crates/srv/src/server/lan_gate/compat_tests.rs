@@ -28,7 +28,7 @@ fn machine() -> (AppState, tempfile::TempDir, Arc<WanIdentityStore>, String) {
     let state = test_state();
     let dir = tempfile::tempdir().unwrap();
     let wan = Arc::new(WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
-    let me = wan.instance_ensure("narko").unwrap().instance_id;
+    let me = wan.instance_ensure("host-a").unwrap().instance_id;
     state.mstore.set_wan_identity(wan.clone());
     (state, dir, wan, me)
 }
@@ -43,7 +43,7 @@ fn previous_release(n: u8) -> ([u8; 32], String) {
 
 fn announced(address: &str, install_id: &str) -> crate::backend::lan::discovery::LanInstance {
     serde_json::from_value(serde_json::json!({
-        "instance_id": "v0", "hostname": "narko", "version": "0.60.63", "address": address, "port": 29700, "auth_key": "k",
+        "instance_id": "v0", "hostname": "host-a", "version": "0.60.63", "address": address, "port": 29700, "auth_key": "k",
         "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": install_id
     }))
     .unwrap()
@@ -70,7 +70,7 @@ fn refused_by_the_gate(status: StatusCode, answer: &serde_json::Value) -> bool {
 
 /// Every route the gate covers, each with a request the route can read: a jekt that is one, so that it gets as far as the jekt gate.
 fn routes() -> [(&'static str, &'static str, Vec<u8>); 6] {
-    let jekt = serde_json::json!({ "target_agent": "korp", "message": "hi", "delivery_tier": "lan" }).to_string().into_bytes();
+    let jekt = serde_json::json!({ "target_agent": "agent-b", "message": "hi", "delivery_tier": "lan" }).to_string().into_bytes();
     // A message with files starts with its length, then the jekt.
     let with_files = [&(jekt.len() as u32).to_be_bytes()[..], &jekt[..]].concat();
     [
@@ -114,7 +114,7 @@ async fn a_peer_on_the_previous_release_pinned_before_pairing_is_answered_on_eve
     let (state, _d, wan, me) = machine();
     let app = crate::server::build_router(state.clone());
     let (seed, id) = previous_release(91);
-    wan.agent_instance_pin_get_or_set("clare", "stable", &id, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("agent-a", "stable", &id, "host-b", now()).unwrap();
     assert_eq!(classify(&state, &id).await.state, PeerState::Legacy);
     answered_on_every_route(&app, &state, &seed, &me).await;
 }
@@ -139,9 +139,9 @@ async fn this_release_sends_to_a_peer_on_the_previous_release_on_every_surface_t
     let (_, account) = previous_release(92);
     let (_, pinned) = previous_release(93);
     seed_directory_for_test(&account, Dir::Live);
-    wan.agent_instance_pin_get_or_set("clare", "stable", &pinned, "starpower", now()).unwrap();
+    wan.agent_instance_pin_get_or_set("agent-a", "stable", &pinned, "host-b", now()).unwrap();
     state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.60", &account), announced("192.0.2.61", &pinned)]);
-    let req = InjectionRequest { target_agent: "korp".into(), message: "hi".into(), request_id: Some("out-1".into()), ..Default::default() };
+    let req = InjectionRequest { target_agent: "agent-b".into(), message: "hi".into(), request_id: Some("out-1".into()), ..Default::default() };
     for ip in ["192.0.2.60", "192.0.2.61"] {
         let url = format!("http://{ip}:29700");
         for surface in [Surface::RemoteOp, Surface::Lookup, Surface::Files, Surface::Jekt] {

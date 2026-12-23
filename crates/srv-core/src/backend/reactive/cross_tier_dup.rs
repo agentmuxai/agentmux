@@ -150,32 +150,32 @@ mod tests {
 
     #[test]
     fn two_messages_with_the_same_words_make_two_duplicates_each_used_once() {
-        note_delivered("dup-narko-h", "masty", "lan", "same", T0);
-        note_delivered("dup-narko-h", "masty", "lan", "same", T0 + 1_000);
-        assert!(is_cross_tier_duplicate("dup-narko-h", "masty", "wan", "same", T0 + 10_000), "the first relay copy");
-        assert!(is_cross_tier_duplicate("dup-narko-h", "masty", "wan", "same", T0 + 11_000), "the second relay copy");
-        assert!(!is_cross_tier_duplicate("dup-narko-h", "masty", "wan", "same", T0 + 12_000), "a third is a message of its own");
+        note_delivered("dup-host-h", "peer-b", "lan", "same", T0);
+        note_delivered("dup-host-h", "peer-b", "lan", "same", T0 + 1_000);
+        assert!(is_cross_tier_duplicate("dup-host-h", "peer-b", "wan", "same", T0 + 10_000), "the first relay copy");
+        assert!(is_cross_tier_duplicate("dup-host-h", "peer-b", "wan", "same", T0 + 11_000), "the second relay copy");
+        assert!(!is_cross_tier_duplicate("dup-host-h", "peer-b", "wan", "same", T0 + 12_000), "a third is a message of its own");
     }
 
     #[test]
     fn a_copy_uses_up_the_oldest_delivery_still_inside_the_window() {
-        note_delivered("dup-narko-i", "masty", "lan", "again", T0);
-        note_delivered("dup-narko-i", "masty", "lan", "again", T0 + WINDOW_MS - 1_000);
+        note_delivered("dup-host-i", "peer-b", "lan", "again", T0);
+        note_delivered("dup-host-i", "peer-b", "lan", "again", T0 + WINDOW_MS - 1_000);
         // The first one has aged out by now; the second is still a delivery its copy can match.
-        assert!(is_cross_tier_duplicate("dup-narko-i", "masty", "wan", "again", T0 + WINDOW_MS + 5_000));
-        assert!(!is_cross_tier_duplicate("dup-narko-i", "masty", "wan", "again", T0 + WINDOW_MS + 6_000));
+        assert!(is_cross_tier_duplicate("dup-host-i", "peer-b", "wan", "again", T0 + WINDOW_MS + 5_000));
+        assert!(!is_cross_tier_duplicate("dup-host-i", "peer-b", "wan", "again", T0 + WINDOW_MS + 6_000));
     }
 
     #[test]
     fn the_total_kept_stays_within_the_cap_and_the_oldest_delivery_goes_first() {
         for n in 0..=MAX_KEPT {
             // Older than every other test's delivery, so the cap lets these go first and leaves theirs alone.
-            note_delivered("dup-narko-j", "masty", "lan", &format!("words {n}"), T0 - 1_000 + n as u64);
+            note_delivered("dup-host-j", "peer-b", "lan", &format!("words {n}"), T0 - 1_000 + n as u64);
         }
         let kept = seen().lock().unwrap();
-        let total: usize = kept.iter().filter(|(k, _)| k.0 == "dup-narko-j").map(|(_, w)| w.len()).sum();
+        let total: usize = kept.iter().filter(|(k, _)| k.0 == "dup-host-j").map(|(_, w)| w.len()).sum();
         assert!(total < MAX_KEPT + 1, "{total}");
-        assert!(!kept.contains_key(&key_of("dup-narko-j", "masty", "words 0")), "the oldest was let go");
+        assert!(!kept.contains_key(&key_of("dup-host-j", "peer-b", "words 0")), "the oldest was let go");
     }
 
     #[test]
