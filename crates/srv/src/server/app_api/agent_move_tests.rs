@@ -466,3 +466,17 @@ async fn the_audit_names_the_person_for_what_they_did_with_the_leader_as_through
         assert!(row.reason.as_deref().unwrap_or("").starts_with(&format!("the person, through {} ", lead.slug)), "{row:?}");
     }
 }
+
+#[test]
+fn every_export_warning_reaches_the_person_who_decides_and_the_answer() {
+    let cut = "memory file notes.md could not be read and was left out: access denied";
+    let contents = contents_of(&json!({ "memory_files": 1, "sessions": 1, "warnings": [cut] }));
+    assert!(contents.iter().any(|line| line.contains("notes.md")), "the offer names it: {contents:?}");
+
+    let answer = warnings_of(&contents, &json!({ "warnings": ["one session was opened read-only"] }));
+    assert_eq!(answer, vec![json!(cut), json!("one session was opened read-only")]);
+
+    let many: Vec<String> = (0..25).map(|i| format!("memory file {i}.md was cut")).collect();
+    let contents = contents_of(&json!({ "warnings": many }));
+    assert_eq!(contents.last().map(String::as_str), Some("note: and 5 more things were cut or left out"));
+}

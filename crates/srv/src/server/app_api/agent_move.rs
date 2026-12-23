@@ -447,9 +447,22 @@ fn contents_of(body: &Value) -> Vec<String> {
     let files = body["memory_files"].as_u64().unwrap_or(0);
     let sessions = body["sessions"].as_u64().unwrap_or(0);
     let mut lines = vec![format!("memory: {files} files"), format!("history: {sessions} conversations, carried as it is")];
-    // What the export cut or left out is said to the person who decides, not only in the source's answer.
-    lines.extend(body["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|w| w.starts_with("history/")).map(|w| format!("note: {w}")));
+    // What the export cut or left out is said to the person who decides, and again in the move's answer (`warnings_of`).
+    let notes: Vec<&str> = body["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    lines.extend(notes.iter().take(NOTES_NAMED).map(|w| format!("note: {w}")));
+    if notes.len() > NOTES_NAMED {
+        lines.push(format!("note: and {} more things were cut or left out", notes.len() - NOTES_NAMED));
+    }
     lines
+}
+
+/// How many of an export's notes the offer and the answer name one by one.
+const NOTES_NAMED: usize = 20;
+
+/// The move's warnings: what the export here cut or left out, as the kept offer holds it, then what the destination said.
+fn warnings_of(contents: &[String], registered: &Value) -> Vec<Value> {
+    let here = contents.iter().filter_map(|line| line.strip_prefix("note: ")).map(|w| json!(w));
+    here.chain(registered["warnings"].as_array().into_iter().flatten().cloned()).collect()
 }
 
 /// What the history store holds of the agent, said before anything is stopped: how many conversations, how large, and what
@@ -662,7 +675,6 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     }
     let mut body = finish(state, &target, &host, &journal, &committed, &tell).await?;
     body["resumed"] = json!(resumed);
-    body["warnings"] = committed["warnings"].clone();
     Ok(body)
 }
 
@@ -727,6 +739,7 @@ async fn finish(state: &AppState, target: &crate::backend::storage::AgentDefinit
         "agent": target.name,
         "agent_id": target.id,
         "to": host,
+        "warnings": warnings_of(&journal.contents, registered),
         "note": if brought_back {
             "The agent is registered at the destination, but its hand-over was cleared here while the move ran, so it may be running here now: stop it here. It is marked moved and starts nowhere here from now on."
         } else {
