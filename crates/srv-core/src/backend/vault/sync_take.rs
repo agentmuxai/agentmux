@@ -432,6 +432,26 @@ impl Taker<'_> {
         })
     }
 
+    /// One entry is one record. An entry written here under another record than `h`'s has two, and the smaller id's is the one
+    /// every machine follows. `Err` is what the take comes to when `h`'s is the larger: it is not taken, but the ids it names
+    /// are learned, so a link made from it opens the entry. Otherwise the answer is this machine's own larger record, to be
+    /// left for `h`'s, if it has one.
+    fn followed(&self, h: &Header, old: &VaultRow, ids: &[String]) -> Result<Result<Option<(String, String)>, Effect>, String> {
+        let store = self.store;
+        let Some((vault, mine)) = sync_capture::identity_of(store, &old.id)?.filter(|(_, mine)| *mine != h.record) else { return Ok(Ok(None)) };
+        if h.record < mine {
+            return Ok(Ok(Some((vault, mine))));
+        }
+        let local = links_of(store, &old.id)?;
+        let settled = sync_links::settle(store, &old.id, &local, ids);
+        if settled != local {
+            store.vault_links_set(&old.id, settled.primary.as_deref(), &settled.aliases).map_err(|e| e.to_string())?;
+        }
+        // A grant that came naming one of the ids just learned has its entry now.
+        self.apply_waiting(&old.id, &h.collection)?;
+        Ok(Err(Effect::Skipped("another record of an entry here: the one with the smaller id is followed".to_string())))
+    }
+
     /// One try at writing `body` as the entry's value. `None` if the entry changed here between the read and the write.
     fn write(&self, rec: &Record, body: &EntryBody, lost: Option<&str>, now_ms: i64) -> Result<Option<Effect>, String> {
         let _writing = super::write_lock();
@@ -449,27 +469,13 @@ impl Taker<'_> {
         if let Some(stop) = existing.as_ref().filter(|r| r.vault_id != local_vault).map(|old| self.moves_in(old, h)).transpose()?.flatten() {
             return Ok(Some(stop));
         }
-        // One entry is one record. An entry that is written under another record than this one has two: the smaller id's is
-        // the one every machine follows, so the larger's is not taken (it names the entry's ids, so a link made from it
-        // opens it), and this machine's own larger one is left for the smaller (below).
-        let mut adopting: Option<(String, String)> = None;
-        if let Some(old) = &existing {
-            if let Some((vault, mine)) = sync_capture::identity_of(store, &old.id)? {
-                if mine != h.record {
-                    if h.record > mine {
-                        let local = links_of(store, &old.id)?;
-                        let settled = sync_links::settle(store, &old.id, &local, &ids);
-                        if settled != local {
-                            store.vault_links_set(&old.id, settled.primary.as_deref(), &settled.aliases).map_err(|e| e.to_string())?;
-                        }
-                        // A grant that came naming one of the ids just learned has its entry now.
-                        self.apply_waiting(&old.id, &h.collection)?;
-                        return Ok(Some(Effect::Skipped("another record of an entry here: the one with the smaller id is followed".to_string())));
-                    }
-                    adopting = Some((vault, mine));
-                }
-            }
-        }
+        let adopting = match &existing {
+            Some(old) => match self.followed(h, old, &ids)? {
+                Ok(adopting) => adopting,
+                Err(stop) => return Ok(Some(stop)),
+            },
+            None => None,
+        };
         let entry_id = existing.as_ref().map_or_else(|| uuid::Uuid::new_v4().to_string(), |r| r.id.clone());
         // The ids: the record's own, then the ones the sender says the entry has. A new entry takes the record's as its own.
         let local = if existing.is_some() { links_of(store, &entry_id)? } else { Links::default() };
