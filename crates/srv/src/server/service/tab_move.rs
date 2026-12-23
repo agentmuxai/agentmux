@@ -50,6 +50,9 @@ pub(crate) async fn handle_move_block_to_tab(state: &AppState, call: &WebCallTyp
     if source_tab_id == dest_tab_id {
         return WebReturnType::success_empty();
     }
+    if let Err(e) = crate::server::tmux_mirrors::refuse_moved_pane(state, &dest_tab_id, &block_id) {
+        return WebReturnType::error(e);
+    }
     // Append to the destination: MoveBlock clamps dst_index to
     // dst.block_ids.len(), so u32::MAX lands at the end.
     let events = dispatch_to_reducer(
