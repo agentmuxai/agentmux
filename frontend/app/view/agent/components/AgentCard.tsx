@@ -249,7 +249,15 @@ const onChip = (e: Event) =>
 function handleCardClick(s: CardState, e: MouseEvent) {
     const { props } = s;
     if (onChip(e)) return;
+    // The click that ends a drag over the card's words selected them: that is not a pick.
+    if (holdsSelection(s.el.current)) return;
     if (!props.disabled) props.onLaunch(props.agent, e);
+}
+
+/** Whether text of `el` is selected. */
+function holdsSelection(el: HTMLElement | undefined): boolean {
+    const sel = window.getSelection();
+    return !!el && !!sel && !sel.isCollapsed && (el.contains(sel.anchorNode) || el.contains(sel.focusNode));
 }
 
 function handleKeyDown(s: CardState, e: KeyboardEvent) {

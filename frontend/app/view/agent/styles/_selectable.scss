@@ -28,7 +28,15 @@
     .btw-overlay,
     .bg-sessions,
     .in-app-login-hint,
-    .in-app-login-waiting {
+    .in-app-login-waiting,
+    // The New agent pane: its explainer, headings, rows' panels and cards are words a person copies.
+    .agent-picker,
+    .agent-picker-empty {
         @include selectable.selectable-text;
+    }
+
+    // A card is a button that opens, and its words are still selectable: a drag selects, a click picks (AgentCard).
+    .agent-picker .agent-card[role="button"] {
+        user-select: text;
     }
 }

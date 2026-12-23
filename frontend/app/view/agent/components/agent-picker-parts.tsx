@@ -14,6 +14,7 @@ import type { AgentDefinition } from "@/app/store/rpc-api";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { MENU_ICON } from "@/app/util/menu-icons";
+import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { onMount, Show, type JSX } from "solid-js";
 import { isWindows } from "@/util/platformutil";
 import { museSandboxSetupNeeded, refreshMuseSandbox } from "../defaults/muse-sandbox-store";
@@ -411,6 +412,9 @@ function TemplateMenu(part: { s: AgentPickerState }): JSX.Element {
                     anchor={{ x: m.x, y: m.y }}
                     aria-label={t("agentPicker.menu.label")}
                     items={[
+                        ...(m.selected.trim()
+                            ? [{ label: t("blockFrame.copy"), icon: MENU_ICON.copy, onSelect: () => void clipboardWriteText(m.selected) }]
+                            : []),
                         {
                             label: t("agentPicker.menu.hide", { name: m.agent.name || m.agent.slug || m.agent.id }),
                             icon: MENU_ICON.hide,

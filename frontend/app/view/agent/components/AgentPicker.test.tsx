@@ -19,6 +19,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import type { AgentViewModel } from "../agent-model";
 
+const clipboard = vi.hoisted(() => ({ writeText: vi.fn(async () => {}), readText: vi.fn(async () => "") }));
+vi.mock("@/util/clipboard", () => clipboard);
+
 vi.mock("@/app/store/rpc-api", () => {
     const RpcApi = {
         // Default resolved values keep the picker's mount-time RPC
@@ -469,6 +472,20 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(items[0].textContent).toContain("Hide template");
         expect(items[0].textContent).toContain("Claude Code");
         expect(screen.getByRole("menu").classList.contains("ui-menu")).toBe(true);
+    });
+
+    it("right-click on a card with words selected offers to copy them", async () => {
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        const card = await screen.findByTestId("agent-card-tpl-claude");
+        window.getSelection()!.selectAllChildren(card);
+        const words = window.getSelection()!.toString();
+        fireEvent.contextMenu(card);
+        const items = await screen.findAllByRole("menuitem");
+        expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining("Copy"), expect.stringContaining("Hide template")]);
+        fireEvent.click(items[0]);
+        expect(clipboard.writeText).toHaveBeenCalledWith(words);
+        window.getSelection()!.removeAllRanges();
     });
 
     it("picking Hide fires AgentDefHideCommand with the template id and closes the menu", async () => {

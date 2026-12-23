@@ -538,3 +538,38 @@ describe("AgentCard tags", () => {
         }
     });
 });
+
+describe("AgentCard words can be selected", () => {
+    afterEach(() => window.getSelection()?.removeAllRanges());
+
+    function renderCard() {
+        const onLaunch = vi.fn();
+        render(() => <AgentCard agent={makeAgent()} launching={false} disabled={false} installed={true} onLaunch={onLaunch} />);
+        const card = document.querySelector<HTMLElement>(".agent-card")!;
+        return { card, title: card.querySelector(".agent-card-title")!, onLaunch };
+    }
+
+    it("does not pick the card at the click that ends a drag over its words", () => {
+        const { card, title, onLaunch } = renderCard();
+        window.getSelection()!.selectAllChildren(title);
+        fireEvent.click(card);
+        expect(onLaunch).not.toHaveBeenCalled();
+    });
+
+    it("picks on a plain click, also while text elsewhere is selected", () => {
+        const { card, onLaunch } = renderCard();
+        const elsewhere = document.body.appendChild(document.createElement("p"));
+        elsewhere.textContent = "other words";
+        window.getSelection()!.selectAllChildren(elsewhere);
+        fireEvent.click(card);
+        expect(onLaunch).toHaveBeenCalledTimes(1);
+        elsewhere.remove();
+    });
+
+    it("still picks from the keyboard with its words selected", () => {
+        const { card, title, onLaunch } = renderCard();
+        window.getSelection()!.selectAllChildren(title);
+        fireEvent.keyDown(card, { key: "Enter" });
+        expect(onLaunch).toHaveBeenCalledTimes(1);
+    });
+});

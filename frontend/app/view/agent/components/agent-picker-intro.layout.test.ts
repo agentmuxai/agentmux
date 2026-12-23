@@ -42,10 +42,10 @@ const INTRO = `<div class="agent-picker-templates-intro">
 <li>optional <strong>pairing</strong> with your other computers (your system may ask about it)</li>
 <li>on Windows, a small <strong>service that guards the Vault key</strong></li>
 </ul>
-<p><strong>Agents are the one thing to know about:</strong></p>
+<p><strong>What an agent can touch depends on its kind:</strong></p>
 <ul>
 <li>A <strong>native agent</strong> works with your account's permissions, like any program you run.</li>
-<li>A <strong>container agent</strong> stays inside its fence and cannot leave it.</li>
+<li>A <strong>container agent</strong> runs in its own container and can't touch files outside the folders shared with it.</li>
 </ul>
 </div>
 </div>`;

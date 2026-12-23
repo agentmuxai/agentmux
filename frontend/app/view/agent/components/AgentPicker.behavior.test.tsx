@@ -349,11 +349,11 @@ describe("AgentPicker, pinned", () => {
         await flush();
         h.fake.templates.templateMenu();
         f.set.setLaunching(null);
-        (f as any).templates.setTemplateMenu({ x: 10, y: 20, agent: agent("c1", { name: "" }) });
+        (f as any).templates.setTemplateMenu({ x: 10, y: 20, selected: "", agent: agent("c1", { name: "" }) });
         await flush();
         look("menu with the slug as the name");
         await press("Menu", "select");
-        (f as any).templates.setTemplateMenu({ x: 1, y: 2, agent: agent("c1", { name: "", slug: "" }) });
+        (f as any).templates.setTemplateMenu({ x: 1, y: 2, selected: "", agent: agent("c1", { name: "", slug: "" }) });
         await flush();
         look("menu with the id as the name");
         await press("Menu", "onClose");
