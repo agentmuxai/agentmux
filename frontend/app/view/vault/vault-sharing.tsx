@@ -164,6 +164,9 @@ function SyncLine(props: { sharing: VaultSharing }): JSX.Element {
                     <Show when={line().state === "new_key"}>
                         {t("vault.sharing.syncNewKey", { count: line().behind, machine: line().machine || t("vault.sharing.machineUnnamed") })}
                     </Show>
+                    <Show when={line().state === "full"}>
+                        {t("vault.sharing.syncFull", { machine: line().machine || t("vault.sharing.machineUnnamed") })}
+                    </Show>
                     <Show when={line().state === "unshared" && !line().stuck_id}>
                         {t("vault.sharing.syncUnshared", { count: line().behind, machine: line().machine || t("vault.sharing.machineUnnamed") })}
                     </Show>
@@ -440,11 +443,24 @@ function ArrivalCard(props: { vault: VaultInfo }): JSX.Element {
 }
 
 /** A machine that asks to join a Vault that is shared: it is a machine of the person's (listed in the account, or paired) that has not been let in, so
- *  it waits for one yes on a machine that holds the Vault before it is given anything. "Not now" hides the ask here; it lapses by itself. */
-function JoinCard(props: { vault: VaultInfo; ask: JoinAsk }): JSX.Element {
+ *  it waits for one yes on a machine that holds the Vault before it is given anything. "Not now" hides the ask here; it lapses by itself.
+ *  One that was let in by a change that didn't go through can also be refused for good ("Don't allow"), which takes it out of the Vault. */
+function JoinCard(props: { vault: VaultInfo; ask: JoinAsk; onRefused: (done: MachineRemoved) => void }): JSX.Element {
     const [hidden, setHidden] = createSignal(false);
+    const [refusing, setRefusing] = createSignal(false);
     const { busy, error, run } = createAsyncAction({ keepError: true });
     const who = () => `${props.ask.name || t("vault.sharing.joinUnnamed")} (${props.ask.machine.slice(0, 8)})`;
+    const words = () => ({ machine: who(), name: arrivedName(props.vault.name) });
+    const refuse = async () => {
+        // Read before the call: the list is read again when it answers, and this card goes with the ask.
+        const machine = who();
+        const onRefused = props.onRefused;
+        await run(async () => {
+            const done = await removeMachine(props.vault.id, props.ask.machine);
+            setRefusing(false);
+            onRefused({ ...done, machine });
+        });
+    };
     return (
         <Show when={!hidden()}>
             <Notice
@@ -452,10 +468,15 @@ function JoinCard(props: { vault: VaultInfo; ask: JoinAsk }): JSX.Element {
                 title={t("vault.sharing.joinTitle", { machine: who(), name: arrivedName(props.vault.name) })}
                 actions={
                     <>
-                        <Button density="compact" tone="accent" busy={busy()} onClick={() => run(() => allowJoin(props.vault.id, props.ask.machine))}>
+                        <Button density="compact" tone="accent" busy={busy()} disabled={refusing()} onClick={() => run(() => allowJoin(props.vault.id, props.ask.machine))}>
                             {t("vault.sharing.joinAllow")}
                         </Button>
-                        <Button density="compact" disabled={busy()} onClick={() => setHidden(true)}>
+                        <Show when={props.ask.left_out}>
+                            <Button density="compact" disabled={busy() || refusing()} onClick={() => setRefusing(true)}>
+                                {t("vault.sharing.joinDeny")}
+                            </Button>
+                        </Show>
+                        <Button density="compact" disabled={busy() || refusing()} onClick={() => setHidden(true)}>
                             {t("vault.sharing.joinNotNow")}
                         </Button>
                     </>
@@ -463,6 +484,18 @@ function JoinCard(props: { vault: VaultInfo; ask: JoinAsk }): JSX.Element {
             >
                 {t("vault.sharing.joinBody", { name: arrivedName(props.vault.name) })}
             </Notice>
+            <Show when={refusing()}>
+                <ConfirmPanel
+                    title={t("vault.sharing.joinDenyTitle", words())}
+                    confirmLabel={t("vault.sharing.joinDeny")}
+                    cancelLabel={t("vault.sharing.cancel")}
+                    destructive
+                    onConfirm={refuse}
+                    onCancel={() => setRefusing(false)}
+                >
+                    <p>{t("vault.sharing.joinDenyBody", words())}</p>
+                </ConfirmPanel>
+            </Show>
             <Show when={error()}>
                 <div class="warden-manager-error" role="alert">
                     {error()}
@@ -475,7 +508,14 @@ function JoinCard(props: { vault: VaultInfo; ask: JoinAsk }): JSX.Element {
 /** Under the Vaults row: a card for each machine that asks to join a Vault shared from here or from another machine of the person's. */
 export function VaultJoinCards(): JSX.Element {
     const asks = () => vaultList().flatMap((v) => (v.sharing?.joins ?? []).map((ask) => ({ vault: v, ask })));
-    return <For each={asks()}>{(a) => <JoinCard vault={a.vault} ask={a.ask} />}</For>;
+    // Kept here, not in the card: the card goes with the ask, and what the refused machine could read is still to be said.
+    const [refused, setRefused] = createSignal<{ vault: VaultInfo; done: MachineRemoved } | null>(null);
+    return (
+        <>
+            <For each={asks()}>{(a) => <JoinCard vault={a.vault} ask={a.ask} onRefused={(done) => setRefused({ vault: a.vault, done })} />}</For>
+            <Show when={refused()}>{(r) => <RemovedNotice vault={r().vault} done={r().done} onDone={() => setRefused(null)} />}</Show>
+        </>
+    );
 }
 
 /** Under the Vaults row: a card for each Vault that arrived from another machine and that no agent here may use yet. */

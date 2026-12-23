@@ -167,6 +167,17 @@ pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<Syn
     let stuck = reseal::to_decide(conn, collection).into_iter().next();
     if held.is_some() || stuck.is_some() {
         let listed = super::sharing_remove::machines(conn, collection);
+        // A machine that is no member can't be taken out again once the list is full: nothing here to press. One that is a
+        // member can still be removed or kept, and is said first.
+        if reseal::no_room(conn, collection) && !stuck.as_ref().is_some_and(|id| listed.iter().any(|m| m.id == *id)) {
+            let ids = held.as_ref().map(|(_, ids)| ids.clone()).unwrap_or_default();
+            let chain = chain_store::load(conn, collection).ok().flatten();
+            let mut names: Vec<String> = ids.iter().chain(&stuck).filter(|id| !listed.iter().any(|m| m.id == **id)).filter_map(|id| chain.as_ref()?.subject_of(id)).map(|m| clean_label(&m.sealed_label)).collect();
+            names.dedup();
+            let behind = u32::try_from(held.map_or(0, |(records, _)| records)).unwrap_or(u32::MAX);
+            let machine = (!names.is_empty()).then(|| names.join(", "));
+            return Some(SyncLine { state: "full".into(), behind, at: now_ms, machine, stuck_id: None, stuck_name: None, stuck_gone: false });
+        }
         let (records, ids) = held.unwrap_or_default();
         let names: Vec<String> = listed.iter().filter(|m| ids.contains(&m.id)).map(|m| m.name.clone()).collect();
         // Only machines that are no member are waited for: none can be removed again, so the wait is for a new key.

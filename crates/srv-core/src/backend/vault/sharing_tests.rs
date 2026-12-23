@@ -1316,3 +1316,66 @@ fn a_delete_made_after_an_edit_is_taken_wins_on_every_machine() {
     b.pass(NOW + 13);
     assert!(held(&b, &on_b, "Invoice provider key").is_none());
 }
+
+#[test]
+fn a_machine_let_in_by_a_change_that_lost_can_be_refused_and_is_not_asked_about_again() {
+    let (a, b, _c, collection, on_b, _) = three_in_work();
+    let d = machine(4);
+    let key = seal::test_key();
+    // b lets d in while a changes the policy, apart, for the same place.
+    let on_d = b_joins(&b, &d, "birch-desktop").vault_id;
+    a.step(false, |ctx| ops::change(ctx, &collection, Change::SetPolicy { policy: Policy::Approve }).map(drop)).unwrap();
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    let listed = |m: &Machine, vault: &str| vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == vault).unwrap().sharing.unwrap();
+    let asked = listed(&a, WORK).joins;
+    assert_eq!(asked.iter().map(|j| (j.machine.clone(), j.left_out)).collect::<Vec<_>>(), vec![(d.id.clone(), true)], "offered to the person again");
+
+    let had = a.step(false, |ctx| ctx.keys.held(&collection));
+    let refused = sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &d.id, NOW + 5).unwrap();
+    assert!(had.iter().all(|e| *e < refused.epoch), "a key d was never given: {had:?} and {}", refused.epoch);
+    assert!(listed(&a, WORK).joins.is_empty());
+    assert!(a.step(true, |ctx| ops::approve(ctx, &collection, &d.id)).is_err(), "no longer on offer");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert!(listed(&b, &on_b).joins.is_empty(), "nor on the person's other computers");
+    assert!(matches!(round(&d, &a, &collection).ended, Ended::Removed { .. }));
+    assert!(listed(&d, &on_d).removed);
+}
+
+/// `a` changes the policy until one more entry fits in the chain of `collection`, and the two of taking a machine in and
+/// out do not.
+fn fill_the_chain(a: &Machine, collection: &str) {
+    for i in 0.. {
+        if a.step(false, |ctx| ctx.chains[collection].entries.len()) + 1 >= ops::MAX_ENTRIES {
+            break;
+        }
+        let policy = if i % 2 == 0 { Policy::Approve } else { Policy::AutoProven };
+        a.step(false, |ctx| ops::change(ctx, collection, Change::SetPolicy { policy }).map(drop)).unwrap();
+    }
+}
+
+#[test]
+fn a_vault_whose_list_of_machine_changes_is_full_says_so() {
+    let (a, b, _c, collection, on_b, _) = three_in_work();
+    let d = machine(4);
+    b_joins(&b, &d, "birch-desktop");
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &d.id, NOW + 2).unwrap();
+    // a's changes take the place of b's, and leave no room to let d in and out again.
+    fill_the_chain(&a, &collection);
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.add_entry("entry-2", "Mail login", &on_b);
+    b.pass(NOW + 10);
+    let listed = vaults::list_for(&b.store, Some(&b.id)).unwrap().into_iter().find(|v| v.id == on_b).unwrap();
+    assert_eq!(listed.sharing.unwrap().sync.expect("the pane says it").state, "full");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced), "the rest goes on");
+}
+
+#[test]
+fn refusing_a_machine_where_the_list_is_full_says_why_it_cannot_be_done() {
+    let (a, b, _c, collection, _, _) = three_in_work();
+    let d = machine(4);
+    b_joins(&b, &d, "birch-desktop");
+    fill_the_chain(&a, &collection);
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    let refused = sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &d.id, NOW + 11);
+    assert!(refused.is_err_and(|e| e.to_string().contains("full")));
+}

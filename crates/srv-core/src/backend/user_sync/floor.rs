@@ -9,7 +9,8 @@
 //! - A row is let go of once it is no record's state and every member of the collection has said (by the vector it asked with) that it
 //!   holds it; a deleted record's last row (the tombstone) goes the same way once it is older than the horizon. A removed member's
 //!   word is dropped, and a member that has said nothing holds everything back.
-//! - A machine that lacks rows below a floor (it joined, or was restored) is told the floor with the records: a floor only moves up, and
+//! - A machine that lacks rows below a floor (it joined, or was restored) is told the floor with the records, whether it pulls them or is
+//!   sent them: a floor only moves up, and
 //!   only as far as records it holds or was sent in the same answer verify to. A floor that claims more is refused and recorded, as a fork
 //!   is, and so is one near the top of the number range.
 //! - A machine's own origin is the exception to "as far as records reach": it goes on from what the others held of it, but only on the
@@ -146,7 +147,7 @@ pub fn check_claims(
 ) -> rusqlite::Result<Claims> {
     let mut sent = Vector::new();
     for r in records {
-        if pins.get(&r.header.origin).is_some_and(|key| r.verify(key).is_ok()) {
+        if r.header.collection == collection && pins.get(&r.header.origin).is_some_and(|key| r.verify(key).is_ok()) {
             let e = sent.entry(r.header.origin.clone()).or_insert(0);
             *e = (*e).max(r.header.seq);
         }
@@ -178,8 +179,9 @@ pub fn check_claims(
     Ok(out)
 }
 
-/// Keeps of `records` (about to be pushed to a peer holding `theirs`) what follows on from what the peer holds of its origin, for an origin
-/// that has a floor here: the rest would be refused as a skipped sequence, and the peer takes it from its own pull, with the floor.
+/// Keeps of `records` (about to be pushed to a peer holding `theirs`, which takes no floors with a push) what follows on from what the peer
+/// holds of its origin, for an origin that has a floor here: the rest would be refused as a skipped sequence, and the peer takes it from its
+/// own pull, with the floor.
 pub fn keep_contiguous(conn: &Connection, collection: &str, records: &mut Vec<Record>, theirs: &Vector) -> rusqlite::Result<()> {
     let mut next: BTreeMap<String, u64> = BTreeMap::new();
     let mut kept = Vec::with_capacity(records.len());

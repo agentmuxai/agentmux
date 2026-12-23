@@ -255,6 +255,10 @@ pub struct Held {
     pub head: Option<String>,
     pub epoch: u32,
     pub vector: Vector,
+    /// The machine answering, so what is pushed to it can state the floors and the proof it needs (see `floor`). A version
+    /// that does not say is pushed only what follows on from what it holds.
+    #[serde(default)]
+    pub machine: String,
 }
 
 /// `sync.hello`: for each named collection the caller is a member of, the chain position, the key epoch and what this
@@ -267,7 +271,7 @@ pub fn hello(ctx: &Ctx, caller: &str, collections: &[String]) -> Result<Vec<Held
     let mut out = Vec::new();
     for c in collections {
         if let Standing::Current(state) = standing(ctx, c, caller) {
-            out.push(Held { collection: c.clone(), n: state.n, head: state.head.clone(), epoch: state.epoch, vector: log::vector(ctx.conn, c)? });
+            out.push(Held { collection: c.clone(), n: state.n, head: state.head.clone(), epoch: state.epoch, vector: log::vector(ctx.conn, c)?, machine: ctx.me.id.to_string() });
         }
     }
     Ok(out)
@@ -387,10 +391,19 @@ pub fn check_pull_answer(ans: &PullAns, asked: usize) -> Result<(), OpError> {
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushReq {
     pub collection: String,
     pub records: Vec<Record>,
+    /// As a pull answer's: the sequence up to which each origin's older records were let go of by the pusher.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub floors: Vector,
+    /// As a pull answer's: for the receiver's own origin, the signed header of its last record the pusher let go of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor_proof: Option<FloorProof>,
+    /// More follows these.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -407,21 +420,29 @@ pub struct PushAns {
 /// anything is applied; each record is checked and applied on its own.
 pub fn push(ctx: &mut Ctx, caller: &str, req: &PushReq, adapter: &dyn Adapter) -> Result<PushAns, OpError> {
     let state = member(ctx, &req.collection, caller)?;
-    if !within_caps(&req.records) {
+    if !within_caps(&req.records) || req.floors.len() > MAX_NAMES {
         return Err(OpError::TooBig);
     }
     let pins = state.pins();
+    // The floors stated are used only as far as the records sent (and what is held) reach, as a pull answer's are.
+    let claims = floor::check_claims(ctx.conn, &req.collection, &req.records, &req.floors, req.floor_proof.as_ref(), &pins, ctx.me.id, ctx.me.private, ctx.now_ms)?;
     let mut results = Vec::with_capacity(req.records.len());
     for (i, rec) in req.records.iter().enumerate() {
         if rec.header.collection != req.collection {
             results.push(Err(Refused::UnknownCollection));
             continue;
         }
-        match aside::apply_in_batch(ctx.conn, rec, &req.records[i + 1..], &pins, ctx.clock, ctx.now_ms, adapter, &Vector::new()) {
+        match aside::apply_in_batch(ctx.conn, rec, &req.records[i + 1..], &pins, ctx.clock, ctx.now_ms, adapter, &claims.usable) {
             Ok(o) => results.push(Ok(o)),
             Err(SyncError::Refused(r)) => results.push(Err(r)),
             Err(SyncError::Db(e)) => return Err(e.into()),
             Err(SyncError::Seal(e)) => return Err(OpError::Db(e)),
+        }
+    }
+    // This machine goes on from what the pusher held of it once every record of the last batch is taken.
+    if let (false, Some(own)) = (req.more, claims.own) {
+        if results.iter().all(Result::is_ok) {
+            floor::raise_floor(ctx.conn, &req.collection, ctx.me.id, own)?;
         }
     }
     Ok(PushAns { results, vector: log::vector(ctx.conn, &req.collection)?, epoch: state.epoch })
@@ -496,6 +517,7 @@ pub(super) fn store_taken(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, co
                 return Err(OpError::NoKey);
             }
         }
+        super::reseal::note_beside(c, me, collection, chain)?;
         Ok(())
     })?;
     for l in lost {
@@ -727,11 +749,20 @@ pub fn redo_removals(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> 
         Some(chain) => super::reseal::gone_to_remove(ctx.conn, collection, chain, ctx.me.id)?,
         None => Vec::new(),
     };
-    // One is enough: the key its removal starts is one none of them was given.
-    if let Some(machine) = gone.first() {
+    // One is enough: the key its removal starts is one none of them was given. At the chain's cap there is no room to let
+    // it in and out again: it stays waited for and what is written here stays held (`reseal::no_room`, which the person is
+    // told), and the round goes on.
+    let room = ctx.chains.get(collection).is_some_and(|c| room_to_remove_again(c, ctx.chain_cap));
+    let again = gone.first().filter(|_| room);
+    if let Some(machine) = again {
         remove_again(ctx, collection, machine)?;
     }
-    Ok(targets.len() + usize::from(!gone.is_empty()))
+    Ok(targets.len() + usize::from(again.is_some()))
+}
+
+/// Whether the two entries [`remove_again`] signs still fit under `cap`.
+pub(super) fn room_to_remove_again(chain: &Chain, cap: usize) -> bool {
+    chain.entries.len() + 2 <= cap
 }
 
 /// Takes `machine` out of a collection it is no member of: only a branch that lost had let it in, and it was removed there, so
@@ -743,7 +774,7 @@ pub fn remove_again(ctx: &mut Ctx, collection: &str, machine: &str) -> Result<()
     gate(ctx)?;
     let chain = ctx.chains.get(collection).ok_or(OpError::NotMember)?;
     let subject = chain.subject_of(machine).cloned().ok_or(OpError::Bad)?;
-    if chain.entries.len() + 2 > ctx.chain_cap {
+    if !room_to_remove_again(chain, ctx.chain_cap) {
         return Err(OpError::TooBig);
     }
     let before = chain.clone();

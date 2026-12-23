@@ -158,7 +158,7 @@ describe("the card for a Vault that arrived", () => {
 });
 
 describe("a machine that asks to join a shared Vault", () => {
-    const asked: VaultInfo = { ...shared, sharing: { tier: "lan", role: "origin", from: "", joins: [{ machine: "3fa91c27d0aa", name: "studio-pc" }], machines: [], removed: false, rejoining: false } };
+    const asked: VaultInfo = { ...shared, sharing: { tier: "lan", role: "origin", from: "", joins: [{ machine: "3fa91c27d0aa", name: "studio-pc", left_out: false }], machines: [], removed: false, rejoining: false } };
 
     it("is shown under the Vaults row with what it is and what it would be shown, and is allowed only by the person's yes", async () => {
         setVaults([asked]);
@@ -181,6 +181,25 @@ describe("a machine that asks to join a shared Vault", () => {
         render(() => <VaultJoinCards />);
         fireEvent.click(screen.getByRole("button", { name: "Allow" }));
         await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("no longer asking"));
+    });
+
+    it("offers Don't allow only for one let in by a change that didn't go through, asks in the card, and says what it could read", async () => {
+        setVaults([asked]);
+        render(() => <VaultJoinCards />);
+        expect(screen.queryByRole("button", { name: "Don't allow" })).toBeNull();
+        cleanup();
+        removeMachine.mockResolvedValue({ machine: "studio-pc", epoch: 2, held: [{ id: "e1", label: "Invoice provider key" }] });
+        setVaults([{ ...asked, sharing: { ...asked.sharing!, joins: [{ machine: "3fa91c27d0aa", name: "studio-pc", left_out: true }] } }]);
+        render(() => <VaultJoinCards />);
+        fireEvent.click(screen.getByRole("button", { name: "Don't allow" }));
+        expect(screen.getByText("Keep studio-pc (3fa91c27) out of Work?")).toBeTruthy();
+        expect(removeMachine).not.toHaveBeenCalled();
+        const yes = screen.getAllByRole("button", { name: "Don't allow" }).at(-1)!;
+        fireEvent.click(yes);
+        await waitFor(() => expect(removeMachine).toHaveBeenCalledWith("vault-w", "3fa91c27d0aa"));
+        await waitFor(() => expect(screen.getByText("studio-pc (3fa91c27) was removed from Work")).toBeTruthy());
+        expect(screen.getByText("Invoice provider key")).toBeTruthy();
+        expect(allowJoin).not.toHaveBeenCalled();
     });
 
     it("has no card when nothing waits", () => {
@@ -254,6 +273,13 @@ describe("the machines in a shared Vault", () => {
         setVaults([{ ...two, sharing: { ...two.sharing!, sync: { state: "new_key", behind: 1, at: 0, machine: "studio-pc" } } }]);
         render(() => <VaultSharingSection vaultId="vault-w" />);
         expect(screen.getByText(/1 change made here waits for a new key, because removing studio-pc didn't go through/)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: /Keep/ })).toBeNull();
+    });
+
+    it("says the list of machine changes is full and what to do, with nothing to press", () => {
+        setVaults([{ ...two, sharing: { ...two.sharing!, sync: { state: "full", behind: 1, at: 0, machine: "studio-pc" } } }]);
+        render(() => <VaultSharingSection vaultId="vault-w" />);
+        expect(screen.getByText(/list of machine changes is full, so studio-pc can't be taken out again/)).toBeTruthy();
         expect(screen.queryByRole("button", { name: /Keep/ })).toBeNull();
     });
 

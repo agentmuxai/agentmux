@@ -78,6 +78,7 @@ pub(crate) const SCHEMA: &str = "
         target     TEXT NOT NULL,
         signer     TEXT NOT NULL,
         at         INTEGER NOT NULL,
+        beside     INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (collection, target, signer)
     );
     CREATE TABLE IF NOT EXISTS db_sync_aside (

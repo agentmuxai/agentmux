@@ -104,6 +104,8 @@ pub struct JoinAsk {
     pub machine: String,
     // What it calls itself (its own word, cleaned of control characters).
     pub name: String,
+    // It was let in by a change that lost its place, so the person can also say no for good.
+    pub left_out: bool,
 }
 
 
@@ -128,14 +130,20 @@ fn join_asks(store: &Store) -> Vec<(String, JoinAsk)> {
     let mut asks: Vec<(String, JoinAsk)> = waiting
         .into_iter()
         .filter(|p| now - p.asked_at < crate::backend::user_sync::ops::PENDING_TTL_MS)
-        .map(|p| (p.collection, JoinAsk { machine: p.subject.id, name: super::sharing::clean_label(&p.subject.sealed_label) }))
+        .map(|p| (p.collection, JoinAsk { machine: p.subject.id, name: super::sharing::clean_label(&p.subject.sealed_label), left_out: false }))
         .collect();
     // A machine let in by a change that lost its place asks the person again, until it is let in or removed.
     for (collection, chain) in crate::backend::user_sync::chain_store::load_all(&conn).unwrap_or_default() {
         for (machine, by_a_member) in chain.left_out(&collection) {
-            if by_a_member && !asks.iter().any(|(c, a)| *c == collection && a.machine == machine.id) {
-                let name = super::sharing::clean_label(&machine.sealed_label);
-                asks.push((collection.clone(), JoinAsk { machine: machine.id, name }));
+            if !by_a_member {
+                continue;
+            }
+            match asks.iter_mut().find(|(c, a)| *c == collection && a.machine == machine.id) {
+                Some((_, ask)) => ask.left_out = true,
+                None => {
+                    let name = super::sharing::clean_label(&machine.sealed_label);
+                    asks.push((collection.clone(), JoinAsk { machine: machine.id, name, left_out: true }));
+                }
             }
         }
     }

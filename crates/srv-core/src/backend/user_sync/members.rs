@@ -423,6 +423,36 @@ impl Chain {
         out
     }
 
+    /// The removals held beside the chain that count for a machine that never had them in it: signed by a member, of a
+    /// machine that has been neither added nor shut out since its branch left the chain. Each as (machine taken out,
+    /// signer, the position where the branch left).
+    pub fn removals_beside(&self, collection: &str) -> Vec<(String, String, u64)> {
+        let Ok(state) = self.state(collection) else { return Vec::new() };
+        let beside: BTreeMap<String, &Entry> = self.side().map(|e| (e.hash(), e)).collect();
+        let mut out = Vec::new();
+        for e in self.side() {
+            let Change::Remove { id, .. } = &e.change else { continue };
+            if !state.members.contains_key(&e.signer) {
+                continue;
+            }
+            let mut first = e;
+            while let Some(parent) = first.prev.as_ref().and_then(|p| beside.get(p).copied()) {
+                first = parent;
+            }
+            let is_member = state.members.contains_key(id);
+            // One that is no member holds no key made since, whichever removal made it.
+            let settled = self.entries.iter().filter(|x| x.n >= first.n).any(|x| match &x.change {
+                Change::Add { member } => member.id == *id,
+                Change::Remove { id: gone, .. } => !is_member || gone == id,
+                _ => false,
+            });
+            if !settled {
+                out.push((id.clone(), e.signer.clone(), first.n));
+            }
+        }
+        out
+    }
+
     /// The machines let in by an entry that is no longer in the chain (another, made apart, took its place) that are not
     /// members and that no removal has named since, each as it was let in, with whether the machine that let it in is a
     /// member still.

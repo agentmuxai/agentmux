@@ -636,3 +636,177 @@ fn a_removal_whose_signer_is_still_a_member_is_not_the_persons_to_keep() {
     let cid = c.id.clone();
     assert_eq!(e.with(|ctx| super::reseal::keep(ctx, C, &cid)), Err(OpError::Bad));
 }
+
+/// `to` is offered, by `from`, the last `n` entries of the chain `of` holds, and nothing else passes between them.
+fn offered(to: &mut N, from: &str, of: &N, n: usize) {
+    let entries = &of.chains[C].entries;
+    let req = MembersReq { collection: C.into(), have_n: to.chains[C].entries.len() as u64, offered: entries[entries.len() - n..].to_vec() };
+    to.with(|ctx| ops::members(ctx, from, &req)).unwrap();
+}
+
+/// `e` holds a's change in its chain, and `b`'s removal of `c` only beside it.
+fn held_only_beside() -> (N, N, N, N) {
+    let (mut a, mut b, mut c) = three();
+    let mut e = n(4);
+    join(&mut a, &mut e, "kanban");
+    catch_up(&mut b, &mut a);
+    catch_up(&mut c, &mut a);
+    let seen = ended(&[(&a, 0), (&b, 0), (&e, 0)]);
+    remove(&mut b, &c.id, seen);
+    changes_apart(&mut a);
+    round(&mut e, &mut a);
+    let aid = a.id.clone();
+    offered(&mut e, &aid, &b, 1);
+    (a, b, c, e)
+}
+
+#[test]
+fn a_machine_that_only_held_the_lost_removal_beside_its_chain_waits_too() {
+    let (mut a, mut b, mut c, mut e) = held_only_beside();
+    e.write("task.1", "written on e");
+    assert_eq!(super::reseal::held_back(&e.conn, C), Some((1, vec![c.id.clone()])));
+    round(&mut a, &mut e);
+    catch_up(&mut c, &mut a);
+    ask(&mut c, &mut e);
+    ask(&mut c, &mut a);
+    not_sent(&c, "task.1");
+    // The machine that signed the removal signs it again, and what waited goes.
+    round(&mut b, &mut a);
+    round(&mut e, &mut b);
+    round(&mut b, &mut e);
+    round(&mut a, &mut b);
+    assert_eq!(super::reseal::held_back(&e.conn, C), None);
+    for node in [&a, &b, &e] {
+        assert_eq!(read(node, "task.1").as_deref(), Some("written on e"));
+    }
+    ask(&mut c, &mut a);
+    kept_from(&c, &a, "task.1");
+}
+
+#[test]
+fn removing_the_machine_ends_a_wait_that_came_from_beside_the_chain() {
+    let (mut a, b, c, mut e) = held_only_beside();
+    e.write("task.1", "written on e");
+    let seen = ended(&[(&a, 0), (&b, 0), (&e, 0)]);
+    remove(&mut e, &c.id, seen);
+    assert_eq!(super::reseal::held_back(&e.conn, C), None);
+    round(&mut a, &mut e);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("written on e"));
+}
+
+#[test]
+fn a_removal_beside_the_chain_stops_counting_once_its_signer_is_out() {
+    let (mut a, b, c, mut e) = held_only_beside();
+    e.write("task.1", "written on e");
+    let seen = ended(&[(&a, 0), (&c, 0), (&e, 0)]);
+    remove(&mut a, &b.id, seen);
+    round(&mut e, &mut a);
+    assert_eq!(super::reseal::held_back(&e.conn, C), None);
+    assert!(super::reseal::to_decide(&e.conn, C).is_empty());
+    round(&mut a, &mut e);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("written on e"));
+}
+
+#[test]
+fn a_removal_beside_the_chain_by_a_machine_that_is_out_freezes_nobody() {
+    let (mut a, mut b, mut c) = three();
+    let mut e = n(4);
+    join(&mut a, &mut e, "kanban");
+    catch_up(&mut b, &mut a);
+    catch_up(&mut c, &mut a);
+    let seen = ended(&[(&a, 0), (&b, 0), (&e, 0)]);
+    remove(&mut b, &c.id, seen);
+    let seen = ended(&[(&a, 0), (&c, 0), (&e, 0)]);
+    remove(&mut a, &b.id, seen);
+    round(&mut e, &mut a);
+    let aid = a.id.clone();
+    offered(&mut e, &aid, &b, 1);
+    e.write("task.1", "written on e");
+    assert_eq!(super::reseal::held_back(&e.conn, C), None);
+    round(&mut a, &mut e);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("written on e"));
+}
+
+#[test]
+fn a_machine_let_in_and_removed_beside_the_chain_is_waited_for_there_too() {
+    let (mut a, mut b, mut c, e) = let_in_on_the_losing_side(true);
+    round(&mut c, &mut a);
+    let aid = a.id.clone();
+    offered(&mut c, &aid, &b, 2);
+    c.write("task.1", "written on c");
+    assert_eq!(super::reseal::held_back(&c.conn, C), Some((1, vec![e.id.clone()])));
+    round(&mut a, &mut c);
+    assert_eq!(read(&a, "task.1"), None);
+    // b takes e out again, and what waited goes, under a key e never had.
+    round(&mut b, &mut a);
+    round(&mut c, &mut b);
+    round(&mut a, &mut c);
+    assert_eq!(super::reseal::held_back(&c.conn, C), None);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("written on c"));
+    assert_eq!(e.open(&log::current(&a.conn, C, "task.1").unwrap().unwrap()), None);
+}
+
+#[test]
+fn a_chain_with_no_room_to_remove_it_again_holds_the_writes_and_syncs_the_rest() {
+    let (mut a, mut b, _c, e) = let_in_on_the_losing_side(true);
+    // a's chain grows to where one more entry fits, and the two it takes to let e in and out do not.
+    for i in 0.. {
+        if a.chains[C].entries.len() + 1 >= ops::MAX_ENTRIES {
+            break;
+        }
+        let policy = if i % 2 == 0 { Policy::AutoProven } else { Policy::Approve };
+        a.with(|ctx| ops::change(ctx, C, Change::SetPolicy { policy })).unwrap();
+    }
+    a.write("task.a", "from a");
+    // b learns that its changes lost, and the round goes on to its end.
+    round(&mut b, &mut a);
+    assert_eq!(read(&b, "task.a").as_deref(), Some("from a"));
+    assert_eq!(b.with(|ctx| ops::redo_removals(ctx, C)), Ok(0), "nothing it can sign");
+    assert_eq!(b.with(|ctx| ops::remove_again(ctx, C, &e.id)), Err(OpError::TooBig));
+    b.write("task.b", "from b");
+    assert_eq!(super::reseal::held_back(&b.conn, C), Some((1, vec![e.id.clone()])));
+    assert!(super::reseal::no_room(&b.conn, C));
+    round(&mut b, &mut a);
+    round(&mut a, &mut b);
+    assert_eq!(read(&a, "task.b"), None, "it stays here");
+}
+
+#[test]
+fn a_peer_that_only_hosts_gets_rows_past_a_hole_by_push_alone() {
+    let (mut a, mut b) = (n(1), n(2));
+    a.found("kanban", Policy::AutoProven);
+    join(&mut a, &mut b, "kanban");
+    a.write("task.1", "first");
+    a.write("task.1", "second");
+    a.write("task.2", "two");
+    a.write("task.3", "three");
+    // The rewritten row is let go of: b has nothing of a's, so what a sends starts past a hole.
+    floor::let_go(&a.conn, C, &[(a.id.clone(), 1)]).unwrap();
+    let r = round(&mut a, &mut b);
+    assert!(r.refused.is_empty(), "{r:?}");
+    assert_eq!(r.pushed, 3, "{r:?}");
+    for (record, body) in [("task.1", "second"), ("task.2", "two"), ("task.3", "three")] {
+        assert_eq!(read(&b, record).as_deref(), Some(body), "{record}");
+    }
+}
+
+#[test]
+fn a_peer_that_only_hosts_is_given_its_own_rows_back_past_a_hole_by_push() {
+    let (mut a, mut h) = (n(1), n(2));
+    a.found("kanban", Policy::AutoProven);
+    join(&mut a, &mut h, "kanban");
+    h.write("task.1", "first");
+    h.write("task.1", "second");
+    h.write("task.2", "two");
+    round(&mut a, &mut h);
+    floor::let_go(&a.conn, C, &[(h.id.clone(), 1)]).unwrap();
+    // h is put back to before it wrote any of them.
+    for table in ["db_sync_log", "db_sync_state"] {
+        h.conn.execute(&format!("DELETE FROM {table} WHERE collection = ?1"), [C]).unwrap();
+    }
+    let r = round(&mut a, &mut h);
+    assert!(r.refused.is_empty(), "{r:?}");
+    assert_eq!(read(&h, "task.1").as_deref(), Some("second"));
+    assert_eq!(read(&h, "task.2").as_deref(), Some("two"));
+    assert_eq!(log::have(&h.conn, C, &h.id).unwrap(), 3, "it goes on from what the others held of it");
+}

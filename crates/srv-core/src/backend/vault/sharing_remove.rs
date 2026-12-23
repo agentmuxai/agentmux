@@ -73,6 +73,10 @@ fn layer(e: OpError) -> ShareError {
     match e {
         OpError::NotActive => ShareError::NotActive,
         OpError::NoKey => ShareError::NoKey,
+        // Only `remove_again` is capped: a member can still be removed.
+        OpError::TooBig => ShareError::Layer(
+            "this Vault's list of machine changes is full, so that machine can't be taken out again: unpair it, then turn sharing for the Vault off and on again on the computer that made it".into(),
+        ),
         other => ShareError::Layer(format!("{other:?}")),
     }
 }
@@ -91,8 +95,11 @@ fn sign_removal(ctx: &mut Ctx, vault_id: &str, machine: &str) -> Result<(String,
     if !state.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine) {
         return Err(ShareError::Removed);
     }
-    // One that only a change that lost had let in, whose removal nobody signs again, is taken out here on the person's word.
-    let gone = !state.members.contains_key(machine) && reseal::to_decide(ctx.conn, &s.collection).iter().any(|m| m == machine);
+    // One that only a change that lost had let in is taken out here on the person's word: offered to them again and not
+    // allowed, or one whose removal nobody signs again.
+    let chain = ctx.chains.get(&s.collection).ok_or(ShareError::NotShared)?;
+    let offered = chain.left_out(&s.collection).iter().any(|(m, by_a_member)| *by_a_member && m.id == machine);
+    let gone = !state.members.contains_key(machine) && (offered || reseal::to_decide(ctx.conn, &s.collection).iter().any(|m| m == machine));
     let target = match state.members.get(machine) {
         Some(member) => Some(member),
         None if gone => ctx.chains.get(&s.collection).and_then(|c| c.subject_of(machine)),
@@ -106,6 +113,7 @@ fn sign_removal(ctx: &mut Ctx, vault_id: &str, machine: &str) -> Result<(String,
     }
     if gone {
         ops::remove_again(ctx, &s.collection, machine).map_err(layer)?;
+        ctx.pending.retain(|p| !(p.collection == s.collection && p.subject.id == machine));
     } else {
         let change = ops::removal(ctx, &s.collection, machine).map_err(layer)?;
         ops::change(ctx, &s.collection, change).map_err(layer)?;

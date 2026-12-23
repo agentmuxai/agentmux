@@ -20,7 +20,6 @@ use super::away;
 use super::floor;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{Change, Entry, Kind, MemberError, Taken};
-use super::record::Record;
 use super::ops::{self, Ctx, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
 
 /// The most batches one round pulls or pushes: a peer with more waits for the next round.
@@ -427,21 +426,34 @@ fn sweep<S: Session>(s: &mut S, collection: &str) -> Result<(), Ended> {
     Ok(())
 }
 
-/// The next batch for a peer holding `theirs`, and whether its last record is only there to show that this machine's clock
-/// was put back (`aside::proof`).
-fn next_push(ctx: &mut Ctx, collection: &str, theirs: &log::Vector) -> Result<(Vec<Record>, bool), Ended> {
-    let mut records = log::since(ctx.conn, collection, theirs, ops::MAX_BATCH_RECORDS).map_err(db)?;
-    floor::keep_contiguous(ctx.conn, collection, &mut records, theirs).map_err(db)?;
-    ops::cap_bytes(&mut records);
-    let Some(proof) = aside::proof(ctx.conn, collection, ctx.me.id, &records).map_err(db)? else {
-        return Ok((records, false));
-    };
-    records.push(proof);
-    // Room for it is made before it, from the end: what is left out comes in the next batch.
-    while records.len() > 2 && !ops::within_caps(&records) {
-        records.remove(records.len() - 2);
+/// The next batch for the machine `to`, which holds `theirs`, and whether its last record is only there to show that this
+/// machine's clock was put back (`aside::proof`). The batch states the floors and the proof a pull answer would
+/// (`floor::floors_for`), so rows past a hole are taken by push too. A peer that does not say which machine it is takes
+/// neither, and is sent only what follows on from what it holds.
+fn next_push(ctx: &mut Ctx, collection: &str, theirs: &log::Vector, to: &str) -> Result<(PushReq, bool), Ended> {
+    let mut records = log::since(ctx.conn, collection, theirs, ops::MAX_BATCH_RECORDS + 1).map_err(db)?;
+    let mut more = records.len() > ops::MAX_BATCH_RECORDS;
+    records.truncate(ops::MAX_BATCH_RECORDS);
+    if to.is_empty() {
+        floor::keep_contiguous(ctx.conn, collection, &mut records, theirs).map_err(db)?;
     }
-    Ok((records, true))
+    more |= ops::cap_bytes(&mut records);
+    let clock_proof = aside::proof(ctx.conn, collection, ctx.me.id, &records).map_err(db)?;
+    let proof = clock_proof.is_some();
+    if let Some(record) = clock_proof {
+        records.push(record);
+        // Room for it is made before it, from the end: what is left out comes in the next batch.
+        while records.len() > 2 && !ops::within_caps(&records) {
+            records.remove(records.len() - 2);
+            more = true;
+        }
+    }
+    let (floors, floor_proof) = if to.is_empty() {
+        Default::default()
+    } else {
+        floor::floors_for(ctx.conn, collection, &records[..records.len() - usize::from(proof)], to).map_err(db)?
+    };
+    Ok((PushReq { collection: collection.to_string(), records, floors, floor_proof, more }, proof))
 }
 
 /// Writes again what the peer refused as dated ahead, where this machine's clock says so too (`aside::restamp`): the peer
@@ -466,15 +478,16 @@ fn write_again<S: Session>(s: &mut S, collection: &str, peer_has: u64, out: &mut
 }
 
 /// Pushes what the peer lacks, batch by batch, until it holds all of it or a batch moves nothing.
-fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, mut theirs: log::Vector, out: &mut Round) -> Result<log::Vector, Ended> {
+fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, to: &str, mut theirs: log::Vector, out: &mut Round) -> Result<log::Vector, Ended> {
     let me = lent(s, |ctx| ctx.me.id.to_string())?;
     let mut written_again = false;
     for _ in 0..MAX_BATCHES {
-        let (records, proof) = lent(s, |ctx| next_push(ctx, collection, &theirs))??;
-        if records.is_empty() {
+        let (req, proof) = lent(s, |ctx| next_push(ctx, collection, &theirs, to))??;
+        if req.records.is_empty() {
             break;
         }
-        let ans = peer.push(&PushReq { collection: collection.to_string(), records: records.clone() }).map_err(stop)?;
+        let ans = peer.push(&req).map_err(stop)?;
+        let records = req.records;
         if ans.results.len() != records.len() {
             return Err(Ended::Distrusted("a push answer that does not match the request".into()));
         }
@@ -615,7 +628,7 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
         let mut theirs = held.vector.clone();
         if !lent(s, |ctx| away::holds(ctx.conn, collection, ctx.now_ms))?.map_err(db)? {
             reissue(s, collection, &mut out)?;
-            theirs = push_all(s, peer, collection, theirs, &mut out)?;
+            theirs = push_all(s, peer, collection, &held.machine, theirs, &mut out)?;
         }
         out.unsent = unsent(s, collection, &theirs)?;
         sweep(s, collection)?;
