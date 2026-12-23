@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 use super::hlc::{Clock, Version};
 use super::log::{self, SealAt};
 use super::members::{Chain, Change};
-use super::ops::{self, Ctx, KeyDelivery, Me, OpError};
+use super::ops::{self, Ctx, Me, OpError};
 use super::record::{Header, Record};
 use super::seal::{self, KeyRing};
 use super::{aside, chain_store, floor};
@@ -47,13 +47,12 @@ pub(super) struct Lost {
 /// Holds back what this machine wrote under the `lost` epochs and lets go of what others did. The epochs whose keys are
 /// still needed to open what is held back. Several statements and no transaction of its own: the caller makes them one
 /// change, with the chain that lost the epochs.
-pub(super) fn carry_over(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, collection: &str, lost: &[Lost]) -> rusqlite::Result<BTreeSet<u32>> {
+pub(super) fn carry_over(conn: &Connection, ring: &KeyRing, me: &Me, collection: &str, lost: &[Lost]) -> rusqlite::Result<BTreeSet<u32>> {
     let mut waiting = BTreeSet::new();
     if lost.is_empty() {
         return Ok(waiting);
     }
     let epochs: Vec<u32> = lost.iter().map(|l| l.epoch).collect();
-    let ring = keys.ring(collection);
     let set_aside = aside::all(conn, collection)?;
     let mut gone = Vec::new();
     let mut stateless = BTreeSet::new();
@@ -69,7 +68,7 @@ pub(super) fn carry_over(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, col
             continue;
         }
         // A delete is read without a key, and a row the lost key does not open was not sealed under it: both stay.
-        if h.origin != me.id && (h.tombstone || (ring.get(h.epoch).is_some() && seal::open(&ring, h, &rec.body).is_err())) {
+        if h.origin != me.id && (h.tombstone || (ring.get(h.epoch).is_some() && seal::open(ring, h, &rec.body).is_err())) {
             continue;
         }
         if is_state(conn, h)? {

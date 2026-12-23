@@ -185,6 +185,31 @@ fn the_key_of_a_removal_is_made_in_the_change_that_stores_its_entry() {
     assert_eq!(a.epochs(), [0, 1]);
 }
 
+#[test]
+fn a_key_kept_for_another_removal_is_neither_sealed_with_nor_given_and_makes_way() {
+    let (mut a, mut b) = (n(1), n(2));
+    a.found("kanban", Policy::AutoProven);
+    join(&mut a, &mut b, "kanban");
+    let gone = ended(&[(&a, 0)]);
+    let bid = b.id.clone();
+    a.with(|ctx| ops::change(ctx, C, Change::Remove { id: bid, ended: gone })).unwrap();
+    let store = SqlKeys(&a.conn);
+    let kept = store.get(C, 1).unwrap();
+    assert!(a.ring().get(1).is_some(), "the key of the removal the chain names");
+
+    // The same key, as if it had been kept for another removal.
+    a.conn.execute("UPDATE db_sync_key_entries SET entry = 'another-entry' WHERE epoch = 1", []).unwrap();
+    assert!(a.ring().get(1).is_none(), "nothing is sealed with it");
+    let delivery = StoreKeys { store: &store, wan_public: a.public, wan_seed: a.seed };
+    assert_eq!(delivery.keys_for(C, &a.subject).iter().map(|(e, _)| *e).collect::<Vec<_>>(), [0], "and no member is given it");
+    assert_eq!(delivery.held(C), [0], "so it is asked for again");
+
+    // The right one takes its place.
+    assert!(keys::mint(&store, C, 1));
+    assert_ne!(store.get(C, 1).unwrap().as_slice(), kept.as_slice());
+    assert_eq!(delivery.held(C), [0, 1]);
+}
+
 /// `joiner` joins `host`'s collection, takes the chain and the keys it is given.
 pub(super) fn join(host: &mut N, joiner: &mut N, kind: &str) -> Vec<(u32, String)> {
     let req = JoinReq { collection: C.into(), subject: joiner.subject.clone() };
@@ -236,10 +261,11 @@ fn a_key_reaches_a_joiner_sealed_to_it_and_opens_nowhere_else() {
     take_record(&mut b, &rec);
     assert_eq!(b.open(&rec).as_deref(), Some(&b"hello"[..]), "the new member opens what was written before it joined");
     let (epoch, text) = &sealed[0];
-    assert!(keys::open_sealed(text, &b.public, &b.seed, C, *epoch).is_some());
-    assert!(keys::open_sealed(text, &c.public, &c.seed, C, *epoch).is_none(), "another machine cannot open it");
-    assert!(keys::open_sealed(text, &b.public, &b.seed, "board.other", *epoch).is_none(), "nor for another collection");
-    assert!(keys::open_sealed(text, &b.public, &b.seed, C, epoch + 1).is_none(), "nor for another epoch");
+    assert!(keys::open_sealed(text, &b.public, &b.seed, C, *epoch, "").is_some());
+    assert!(keys::open_sealed(text, &c.public, &c.seed, C, *epoch, "").is_none(), "another machine cannot open it");
+    assert!(keys::open_sealed(text, &b.public, &b.seed, "board.other", *epoch, "").is_none(), "nor for another collection");
+    assert!(keys::open_sealed(text, &b.public, &b.seed, C, epoch + 1, "").is_none(), "nor for another epoch");
+    assert!(keys::open_sealed(text, &b.public, &b.seed, C, *epoch, "another-entry").is_none(), "nor for another removal");
     let stranger = c.id.clone();
     let ask = KeysReq { collection: C.into(), have: vec![] };
     assert_eq!(a.with(|ctx| ops::keys(ctx, &stranger, &ask)), Err(OpError::NotMember));
@@ -437,7 +463,7 @@ fn a_delivered_key_is_kept_only_when_a_member_signed_it_for_this_machine_and_it_
 
     // A member signs a key that is not the epoch's: it does not open the record b holds at that epoch, so it is not kept.
     let wrong = seal::generate_key().unwrap();
-    let sealed = keys::seal_to(&wrong, C, 1, &b.subject).unwrap();
+    let sealed = keys::seal_to(&wrong, C, 1, &keys::entry_of(&a.conn, C, 1), &b.subject).unwrap();
     let sig = keys::sign_delivery(&a.seed, C, 1, &sealed, &bid).unwrap();
     let evil = KeysAns { keys: vec![(1, sealed)], signer: a.id.clone(), sigs: vec![sig] };
     assert_eq!(b.with(|ctx| ops::accept_keys(ctx, C, &evil)), 0);

@@ -471,12 +471,14 @@ pub fn arrive(ctx: &mut Ctx, from: &str, from_label: &str, offer: &Offer, entrie
     let named = clean_text(&offer.name, MAX_NAME);
     let called = if named.is_empty() { "Vault".to_string() } else { named };
     let tx = conn.unchecked_transaction().map_err(db)?;
-    // Inside the change: a join that fails keeps no key at an epoch's place.
-    if ctx.keys.take(&offer.collection, &keys) == 0 {
-        return Err(ShareError::NoKey);
-    }
+    let delivery = ctx.keys;
     let chains: &mut BTreeMap<_, _> = ctx.chains;
     let done = ops::adopt(conn, chains, &offer.collection, sync_capture::KIND, chain, ctx.now_ms).map_err(layer).and_then(|()| {
+        // After the chain, since a key is kept as the entry's that starts its epoch; inside the change, so a join that
+        // fails keeps none.
+        if delivery.take(&offer.collection, &keys) == 0 {
+            return Err(ShareError::NoKey);
+        }
         let name = free_name(conn, &format!("{called} (from {label})")).map_err(db)?;
         let vault_id = format!("{VAULT_PREFIX}{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
         // The same row `Store::vault_add` writes, with no agent allowed.

@@ -30,7 +30,7 @@ fn an_answer_that_stops_short_of_what_is_held_here_is_not_taken() {
 }
 
 #[test]
-fn a_join_that_cannot_store_its_chain_keeps_no_key() {
+fn a_join_that_fails_after_its_keys_keeps_none() {
     let (a, b) = (machine(1), machine(2));
     let collection = shared_work_on_a(&a);
     let offer = a.step(true, |ctx| offers(ctx, &b.id)).unwrap().remove(0);
@@ -38,7 +38,7 @@ fn a_join_that_cannot_store_its_chain_keeps_no_key() {
     let subject = b.step(false, |ctx| me(ctx, "b-host")).unwrap();
     let join = JoinReq { collection: collection.clone(), subject };
     let Joined::Added { entries, keys, sigs } = a.step(true, |ctx| ops::join(ctx, &b.id, &join)).unwrap() else { panic!("a proven machine joins at once") };
-    b.store.conn().lock().unwrap().execute_batch("CREATE TRIGGER no_chain BEFORE INSERT ON db_sync_chain BEGIN SELECT RAISE(ABORT, 'full'); END").unwrap();
+    b.store.conn().lock().unwrap().execute_batch("CREATE TRIGGER no_vault BEFORE INSERT ON db_vaults BEGIN SELECT RAISE(ABORT, 'full'); END").unwrap();
 
     assert!(b.step(false, |ctx| arrive(ctx, &a.id, "maple-laptop", &offer, entries, keys, sigs)).is_err());
     assert!(SqlKeys(&b.store.conn().lock().unwrap()).epochs(&collection).is_empty());
