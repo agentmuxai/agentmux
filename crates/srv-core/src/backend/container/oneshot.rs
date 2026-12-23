@@ -142,6 +142,12 @@ impl ContainerManager {
     /// Run `spec` once and give what it said. The container is removed whatever happens, including
     /// when this future is dropped. A command that exits non-zero is an outcome, not an error.
     pub async fn run_oneshot(&self, spec: &OneShot) -> Result<OneShotOutcome, String> {
+        self.run_oneshot_keeping(spec, OUTPUT_CAP).await
+    }
+
+    /// [`run_oneshot`](Self::run_oneshot), keeping up to `keep` bytes of stdout and of stderr, for a caller that
+    /// works on the output before it cuts it.
+    pub async fn run_oneshot_keeping(&self, spec: &OneShot, keep: usize) -> Result<OneShotOutcome, String> {
         let docker = &self.inner.docker;
         let mut spec = spec.clone();
         if !self.has_image_locally(&spec.image).await {
@@ -164,7 +170,7 @@ impl ContainerManager {
             .map_err(|e| format!("couldn't attach to the container: {e}"))?;
         let started = Instant::now();
         docker.start_container(&name, None::<StartContainerOptions<String>>).await.map_err(|e| format!("couldn't start the container: {e}"))?;
-        let (ended, logs) = tokio::join!(wait(docker, &name), read_output(attached.output));
+        let (ended, logs) = tokio::join!(wait(docker, &name), read_output(attached.output, keep));
         let duration_ms = started.elapsed().as_millis() as u64;
         remove.now().await;
         let exit_code = ended?;
@@ -185,8 +191,8 @@ pub(super) async fn wait(docker: &Docker, name: &str) -> Result<i64, String> {
     }
 }
 
-/// What the container wrote to stdout and stderr, each cut at [`OUTPUT_CAP`]; reads until it ends.
-async fn read_output(mut logs: impl futures_util::Stream<Item = Result<LogOutput, bollard::errors::Error>> + Unpin) -> Result<(String, String, bool), String> {
+/// What the container wrote to stdout and stderr, each cut at `keep` bytes; reads until it ends.
+async fn read_output(mut logs: impl futures_util::Stream<Item = Result<LogOutput, bollard::errors::Error>> + Unpin, keep: usize) -> Result<(String, String, bool), String> {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let mut truncated = false;
     while let Some(line) = logs.next().await {
@@ -195,7 +201,7 @@ async fn read_output(mut logs: impl futures_util::Stream<Item = Result<LogOutput
             LogOutput::StdErr { message } => (&mut err, message),
             _ => continue,
         };
-        let room = OUTPUT_CAP.saturating_sub(into.len());
+        let room = keep.saturating_sub(into.len());
         truncated |= bytes.len() > room;
         into.extend_from_slice(&bytes[..bytes.len().min(room)]);
     }
@@ -258,6 +264,17 @@ mod tests {
     #[test]
     fn it_is_labelled_so_a_leftover_can_be_found() {
         assert_eq!(oneshot_config(&spec(&["true"])).labels.unwrap().get(LABEL).map(String::as_str), Some("1"));
+    }
+
+    #[tokio::test]
+    async fn each_stream_is_kept_up_to_the_bytes_asked_for() {
+        let said = vec![
+            Ok(LogOutput::StdOut { message: "abcdef".into() }),
+            Ok(LogOutput::StdErr { message: "xy".into() }),
+            Ok(LogOutput::StdOut { message: "ghi".into() }),
+        ];
+        let got = read_output(futures_util::stream::iter(said), 8).await.unwrap();
+        assert_eq!(got, ("abcdefgh".to_string(), "xy".to_string(), true));
     }
 
     /// Needs a container runtime and an image: `cargo test ... -- --ignored one_shot`.

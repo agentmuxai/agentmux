@@ -1,6 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { parseLink } from "@/app/deeplinks/parse";
+import { classifyHref } from "@/app/element/link-target";
+import { hrefOf } from "../entity-href";
 import { describe, expect, it } from "vitest";
 import { buildAgentIndex, buildTaskIndex } from "./indexes";
 import { explainLinks, linkify } from "./linkify";
@@ -62,6 +65,18 @@ describe("tasks and pull requests: the order of §3.1", () => {
         expect(links("#12", { board: "work" })).toEqual(["task:#12"]);
         const [seg] = linkify("work#12", testContext());
         expect(seg).toMatchObject({ destination: { kind: "task", number: 12, board: "work" } });
+    });
+    it("writes the board into a task's address, and reads it back", () => {
+        const [seg] = linkify("work#12", testContext());
+        const dest = (seg as { destination: Parameters<typeof hrefOf>[0] }).destination;
+        expect(hrefOf(dest)).toBe("agentmux://kanban/board/work/task/12");
+        // What the app writes is what a pasted or OS-opened link is read with.
+        expect(parseLink(hrefOf(dest)).ok).toBe(true);
+        expect(classifyHref(hrefOf(dest))).toEqual({ kind: "task", num: 12, board: "work" });
+        const again = linkify(hrefOf(dest), testContext());
+        // The whole address is one link, the board with it.
+        expect(again).toHaveLength(1);
+        expect(again[0]).toMatchObject({ destination: { kind: "task", number: 12, board: "work" }, name: "Open task work#12" });
     });
     it("does not link a task that is not on a board the viewer sees", () => {
         expect(links("task 999999 and work#99 and nowhere#12")).toEqual([]);

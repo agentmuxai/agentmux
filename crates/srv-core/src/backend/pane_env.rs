@@ -609,6 +609,8 @@ mod spawn_site_coverage {
          "test: re-runs the test harness as a child that sleeps, to prove the extraction deadline kills it"),
         ("src/backend/spawn_env/endpoint.rs", "\"claude\"", 1,
          "test: builds a command only to read the environment it would get, to prove an emptied login variable is removed from it; never spawned"),
+        ("src/backend/storage/private_meta_trial_tests.rs", "std::env::current_exe(", 1,
+         "test: re-runs the test harness as a child that the test ends halfway through the Incognito scrub (ignored; run by hand)"),
         ("src/http_client_tests.rs", "std::env::current_exe(", 2,
          "test: re-runs the test harness as a child whose SSL_CERT_FILE names an empty, a valid or a replaced certificate bundle, or whose proxy variables name a loopback stand-in, because both are read from the environment when a client is built; the child makes requests to loopback servers only"),
         ("src/backend/storage/muxbus.rs", "std::env::current_exe(", 1,

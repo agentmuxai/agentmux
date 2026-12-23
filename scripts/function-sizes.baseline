@@ -18,14 +18,14 @@
 107 crates/cef/src/browser_api/act.rs::snapshot_route
 153 crates/cef/src/browser_api/routes.rs::dispatch_key
 126 crates/cef/src/browser_api/routes.rs::screenshot
-197 crates/cef/src/browser_pane/creation.rs::CreateBrowserPaneTask::Task::execute
+193 crates/cef/src/browser_pane/creation.rs::CreateBrowserPaneTask::Task::execute
 394 crates/cef/src/browser_pane/creation_views.rs::create_browser_pane_view
 119 crates/cef/src/browser_pane/creation_views.rs::resize_browser_pane_view_inner
 240 crates/cef/src/browser_pane/hwnd.rs::install_browser_pane_subclass
 168 crates/cef/src/browser_pane/hwnd.rs::install_browser_pane_subclass::wndproc_hook
 267 crates/cef/src/browser_panes/clip.rs::BrowserPaneManager::clip_hwnd_panes
 143 crates/cef/src/browser_panes/mod.rs::BrowserPaneManager::create
-264 crates/cef/src/client/crash_recovery.rs::AgentMuxHandler::on_render_process_terminated
+261 crates/cef/src/client/crash_recovery.rs::AgentMuxHandler::on_render_process_terminated
 137 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
 504 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_after_created
 569 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close

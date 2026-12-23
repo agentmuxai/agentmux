@@ -160,7 +160,10 @@ pub(crate) use bundle::{bundle_list_impl, bundle_get_impl, bundle_self_get_impl}
 pub(crate) use bundle::SelfOwner;
 pub(crate) use global_memory::GlobalMemoryWriteProvenance;
 pub(crate) use memory::MemoryWriteProvenance;
-pub(crate) use memory::{memory_list_filtered_impl, memory_list_impl, MemoryListFilter, memory_read_impl, memory_write_impl, memory_history_impl, memory_diff_impl, memory_revert_impl};
+pub(crate) use memory::{
+    memory_diff_impl, memory_history_impl, memory_history_search_impl, memory_list_filtered_impl, memory_list_impl,
+    memory_read_impl, memory_revert_impl, memory_write_impl, MemoryListFilter,
+};
 pub(crate) use global_memory::{append_to_global_order, removed_global_entries, global_memory_write_impl, global_memory_write_inner, global_memory_write_with_reach_impl, global_memory_reach_impl, global_memory_reaches, GlobalListFilter, global_memory_list_impl, global_memory_read_impl, global_memory_remove_impl, global_memory_history_impl, global_memory_diff_impl, bundle_version_diff, global_memory_revert_impl};
 mod skill;
 mod mcp;

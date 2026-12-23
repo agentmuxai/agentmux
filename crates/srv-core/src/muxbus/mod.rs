@@ -44,15 +44,37 @@ pub fn person_account_relay_allowed_for(kind: agentmux_common::server_kind::Serv
     account_sign_in_offered_for(kind) && agentmux_common::server_kind::caps_for(kind).relay_connect
 }
 
+/// What a sender on a cloud workspace is told beside "agent not found": no other computer was asked, and why.
+const CLOUD_WORKSPACE_REACH: &str = "This is a cloud workspace: it can't reach agents on other computers, and they can't reach it. \
+     Review and CI notices don't arrive here either: check your pull requests directly.";
+
+/// The sentence for a server that is not on the relay (a cloud workspace); `None` for one that can be.
+pub fn unreachable_note() -> Option<&'static str> {
+    unreachable_note_for(agentmux_common::server_kind::server_kind())
+}
+
+fn unreachable_note_for(kind: agentmux_common::server_kind::ServerKind) -> Option<&'static str> {
+    (!agentmux_common::server_kind::caps_for(kind).relay_connect).then_some(CLOUD_WORKSPACE_REACH)
+}
+
 #[cfg(test)]
 mod capability_tests {
-    use super::{account_sign_in_offered_for, person_account_relay_allowed, person_account_relay_allowed_for};
+    use super::{account_sign_in_offered_for, person_account_relay_allowed, person_account_relay_allowed_for, unreachable_note_for};
     use agentmux_common::server_kind::{caps_for, ServerKind};
 
     #[test]
     fn web_does_not_offer_person_account_sign_in_or_person_account_relay() {
         assert!(!account_sign_in_offered_for(ServerKind::Web));
         assert!(!caps_for(ServerKind::Web).relay_connect);
+    }
+
+    #[test]
+    fn only_a_cloud_workspace_says_that_no_other_computer_can_be_reached() {
+        let note = unreachable_note_for(ServerKind::Web).expect("a cloud workspace says it");
+        assert!(note.contains("cloud workspace") && note.contains("other computers") && note.contains("Review and CI notices"), "{note}");
+        assert!(!note.contains("  "), "one sentence after another: {note}");
+        assert_eq!(unreachable_note_for(ServerKind::Desktop), None);
+        assert_eq!(unreachable_note_for(ServerKind::Headless), None);
     }
 
     #[test]

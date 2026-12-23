@@ -404,7 +404,8 @@ impl TabBuilder<'_> {
             if block_id == active_block {
                 active = views.len();
             }
-            views.push(view_from_block(self.store, &block.meta, self.ctx, self.warnings));
+            let meta = crate::backend::storage::private_meta::saved(&block.meta);
+            views.push(view_from_block(self.store, &meta, self.ctx, self.warnings));
         }
         if views.is_empty() {
             return None;

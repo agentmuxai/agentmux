@@ -15,6 +15,7 @@ import { Button, Tag, TextInput } from "@/app/element/ui";
 import { formatBytes } from "@/util/format-bytes";
 import { post } from "./move-in-http";
 import { ConsentPanel, ImportPanel, ProblemsList } from "./move-in-consent";
+import { choicesFromConsent, type RunConsent } from "./move-in-choices";
 import { dreamIcon, dreamStateKey, dreamTone } from "./move-in-dream";
 import {
     MoveInSummaryFromSource,
@@ -65,6 +66,8 @@ type Inventory = {
     tools: ToolLine[];
     problems: Problem[];
     summary: { sessions: number; parsed: number; duplicates: number; failed: number; bytes: number; projects: number };
+    /** What the run was given: the stores left ticked, the folders added, whether a model may be used. */
+    consent?: RunConsent;
 };
 
 type PlanPaths = { dir: string; plan: string; inventory: string };
@@ -274,12 +277,12 @@ async function editDomains(planId: string, edit: DomainEdit): Promise<DomainStat
 }
 
 /** POST a JSON body to srv and return its answer, or the reason it refused. */
-/** A dry run over the chosen stores and folders, with whether a later step may use a model. */
-async function startDryRun(tools: string[], folders: string[], model: boolean): Promise<{ inventory: Inventory; plan: PlanPaths }> {
+/** A dry run over the chosen stores and folders, never reading the excluded paths, with whether a later step may use a model. */
+async function startDryRun(tools: string[], folders: string[], exclusions: string[], model: boolean): Promise<{ inventory: Inventory; plan: PlanPaths }> {
     const answer = await post<{ ok: true; inventory: Inventory; plan: PlanPaths }>("/api/v1/move-in/inventory", {
         tools,
         extraFolders: folders,
-        exclusions: [],
+        exclusions,
         model,
     });
     return { inventory: answer.inventory, plan: answer.plan };
@@ -720,6 +723,7 @@ function usePanelState() {
     const [stores, setStores] = createSignal<StoreRow[]>([]);
     const [chosen, setChosen] = createSignal<Set<string>>(new Set());
     const [folders, setFolders] = createSignal<string[]>([]);
+    const [exclusions, setExclusions] = createSignal<string[]>([]);
     const [folderDraft, setFolderDraft] = createSignal("");
     const [model, setModel] = createSignal(false);
     const [inventory, setInventory] = createSignal<Inventory | null>(null);
@@ -734,7 +738,7 @@ function usePanelState() {
     const team = useTeam(() => inventory()?.planId ?? "");
     const ready = useReady(() => inventory()?.planId ?? "", setError, summary.applyCreate);
     const dreaming = useDreaming(() => inventory()?.planId ?? "", setError);
-    return { stores, setStores, chosen, setChosen, folders, setFolders, folderDraft, setFolderDraft, model, setModel, inventory, setInventory, plan, setPlan, busy, setBusy, error, setError, loaded, setLoaded, ingesting, setIngesting, report, setReport, summary, domains, team, ready, dreaming };
+    return { stores, setStores, chosen, setChosen, folders, setFolders, exclusions, setExclusions, folderDraft, setFolderDraft, model, setModel, inventory, setInventory, plan, setPlan, busy, setBusy, error, setError, loaded, setLoaded, ingesting, setIngesting, report, setReport, summary, domains, team, ready, dreaming };
 }
 
 /** The panel's mount effect and its actions. */
@@ -745,6 +749,15 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         // A panel opened after a dry run shows that run rather than an empty form.
         await restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState, dreaming.setState, summary.setEnvironment, summary.setVaultRequests, summary.setOngoing);
         await summary.refreshOngoing();
+        // A run started again from a reopened pane starts from what that run was given, not from every store found.
+        const last = s.inventory()?.consent;
+        if (last) {
+            const choices = choicesFromConsent(last, s.stores());
+            if (choices.chosen) s.setChosen(choices.chosen);
+            s.setFolders(choices.folders);
+            s.setExclusions(choices.exclusions);
+            s.setModel(choices.model);
+        }
         setLoaded(true);
     };
     onMount(() => {
@@ -763,7 +776,7 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         s.setFolderDraft("");
     };
     const run = async () => {
-        const answer = await settling(setBusy, setError, () => startDryRun([...s.chosen()], s.folders(), s.model()));
+        const answer = await settling(setBusy, setError, () => startDryRun([...s.chosen()], s.folders(), s.exclusions(), s.model()));
         if (!answer) return;
         setInventory(answer.inventory);
         s.setPlan(answer.plan);
@@ -805,6 +818,8 @@ function usePanel(ctx: PaneTabHostContext) {
         chosen: s.chosen,
         folders: s.folders,
         setFolders: s.setFolders,
+        exclusions: s.exclusions,
+        setExclusions: s.setExclusions,
         folderDraft: s.folderDraft,
         setFolderDraft: s.setFolderDraft,
         model: s.model,
@@ -1417,6 +1432,7 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
                     stores={panel.stores()}
                     chosen={panel.chosen()}
                     folders={panel.folders()}
+                    exclusions={panel.exclusions()}
                     folderDraft={panel.folderDraft()}
                     busy={panel.busy()}
                     loaded={panel.loaded()}
@@ -1427,6 +1443,7 @@ function MoveInView(props: { ctx: PaneTabHostContext }): JSX.Element {
                     onDraft={panel.setFolderDraft}
                     onAddFolder={panel.addFolder}
                     onRemoveFolder={(folder) => panel.setFolders(panel.folders().filter((f) => f !== folder))}
+                    onRemoveExclusion={(path) => panel.setExclusions(panel.exclusions().filter((x) => x !== path))}
                     onRun={panel.run}
                 />
             </Show>

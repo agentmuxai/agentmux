@@ -94,6 +94,8 @@ export class CodeMirrorSession {
     /** Per-tab CodeMirror state: cursor, selection, scroll and undo history across tab switches. */
     private readonly cmStates = new Map<string, EditorState>();
     private activeTabIdForCm: string | null = null;
+    /** The file the view was last built, restored or renamed for: a preview tab keeps its id when it moves on to another. */
+    private shownPath: string | undefined;
     /** Guards `setup` against concurrent calls (see there). */
     private setupGeneration = 0;
     /**
@@ -336,25 +338,35 @@ export class CodeMirrorSession {
         const lang = model.languageAtom();
         const readOnly = model.readOnlyAtom();
 
+        // The body unmounts the container while a file loads. Back on the tab before it has, the view is still in the
+        // old one: move it into the new one, so it keeps its caret and undo history.
+        const parent = this.d.container();
+        if (parent && cm.view && cm.view.dom.parentElement !== parent) parent.appendChild(cm.view.dom);
+
+        // Another tab's file was read again, and the tab in front already shows its own text: building or
+        // restoring it would lose the caret and the undo history.
+        const shown = this.activeTabIdForCm === activeId && this.shownPath === path ? cm.view : null;
+        if (shown?.state.doc.toString() === content) return;
+
         // Snapshot outgoing tab's CodeMirror state for cursor/scroll/undo preservation.
         // Skipped on first mount (no prevId).
         if (this.activeTabIdForCm && this.activeTabIdForCm !== activeId && cm.view) {
             this.cmStates.set(this.activeTabIdForCm, cm.view.state);
         }
         this.activeTabIdForCm = activeId;
+        this.shownPath = path;
 
         // A saved state for this tab is restored via setState on the existing view (no destroy);
         // otherwise a fresh one is built. The snapshot is dropped when the tab's content was
         // reloaded underneath us (#3260): cmStates is only cleared on
         // TabClosed, so restoring a stale one would never reach setup() with the freshly-read
         // content and a later save would clobber the external change. Compare the SNAPSHOT against
-        // the content, not the live view (it still holds the OUTGOING tab). Never when dirty: a
-        // dirty buffer legitimately differs from disk and is never reloaded.
+        // the content, not the live view (it still holds the OUTGOING tab). The content is the tab's
+        // newest text, typed or read, so this holds for a dirty tab too. Used once: from here on the
+        // live view has the tab's state.
         let saved = this.cmStates.get(activeId);
-        if (saved && !model.dirtyAtom() && saved.doc.toString() !== content) {
-            this.cmStates.delete(activeId);
-            saved = undefined;
-        }
+        this.cmStates.delete(activeId);
+        if (saved && saved.doc.toString() !== content) saved = undefined;
         if (saved && cm.view) {
             cm.view.setState(saved);
             // Resync the pane-wide settings: the restored state was snapshotted with whatever
@@ -407,6 +419,7 @@ export class CodeMirrorSession {
                     if (!before || !id || before[0] !== id || before[1] === path) return;
                     const tab = untrack(model.activeTabAtom);
                     if (!cm.view || this.activeTabIdForCm !== id || !tab?.contentLoaded || untrack(model.loadingAtom)) return;
+                    this.shownPath = path;
                     void this.applyLanguage(id, lang);
                     void this.lsp.startIfSupported(path, lang, cm.view.state.doc.toString());
                 },

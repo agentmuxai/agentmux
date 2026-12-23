@@ -14,7 +14,7 @@
 import { createSignal } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { sha256Hex } from "./editor-hash";
+import { editorText, sha256Hex } from "./editor-hash";
 
 /** The part of a tab the check reads. */
 export interface DiskConflictTab {
@@ -108,7 +108,7 @@ export class DiskConflicts {
                 { path: tab.filePath, ...this.host.on(tab.id) },
                 this.host.on(tab.id).connection ? { timeout: 180_000 } : undefined,
             );
-            return await sha256Hex(result?.content ?? "");
+            return await sha256Hex(editorText(result?.content));
         } catch {
             return null;
         }

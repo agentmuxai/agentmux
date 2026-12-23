@@ -85,7 +85,7 @@ pub(crate) fn snapshot_workspace(store: &Store, workspace_id: &str) -> Option<Va
                 continue;
             };
             idx_by_block_id.insert(block_id.clone(), blocks.len());
-            blocks.push(json!({ "meta": block.meta }));
+            blocks.push(json!({ "meta": crate::backend::storage::private_meta::saved(&block.meta) }));
         }
         if blocks.is_empty() {
             continue;

@@ -230,6 +230,13 @@ describe("resolveSwarmLine", () => {
         // A transcript is history too: providers with no context reading
         // (codex, gemini, …) and panes that haven't mirrored one yet.
         expect(line({ meta: { "session:line_count": 40 } })).toEqual({ text: STATUS_SUMMARIZING, source: "status" });
+    });
+
+    it("names the failure the last turn ended on, not completed work, until the agent works again", () => {
+        const meta = { "session:line_count": 40, "agent:last_failure": { code: "killed", title: "Agent process was killed" } };
+        expect(line({ meta })).toEqual({ text: "Agent process was killed", source: "status" });
+        expect(line({ meta, status: "running" }).text).toBe(STATUS_THINKING);
+        expect(line({ meta: { ...meta, "agent:last_failure": null } }).text).toBe(STATUS_SUMMARIZING);
         expect(line({ meta: { "session:line_count": 0 } })).toEqual({ text: STATUS_NO_ACTIVITY, source: "status" });
     });
 

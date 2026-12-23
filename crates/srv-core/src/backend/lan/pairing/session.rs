@@ -224,7 +224,8 @@ impl Registry {
         ip.and_then(|ip| self.blocked_until.get(&ip)).is_some_and(|until| now < *until)
     }
 
-    fn open_with(&self, install_id: &str) -> bool {
+    /// Whether a session with `install_id` is open (call `sweep` first: a session past its time is open until then).
+    pub fn open_with(&self, install_id: &str) -> bool {
         self.sessions.values().any(|s| s.is_open() && s.peer_install == install_id)
     }
 

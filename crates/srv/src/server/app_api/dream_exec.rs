@@ -24,6 +24,7 @@ use super::dream_offers;
 use super::dream_target::{target_of, Target};
 use super::AppState;
 use crate::backend::memory::dream_apply::{plan_apply, plan_revert, Change, Expect, Plan, Step};
+use crate::backend::storage::agent_native_memory_versions::REVERTED_DREAM;
 use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, verdict, Dream, DreamOp};
 
 /// The sentinel an operation that only removed files notes as the version it wrote (it wrote none).
@@ -204,6 +205,11 @@ fn apply_inner(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, 
         Plan::Malformed(why) => return Err(format!("{L}: {why}")),
     };
     let n = steps.len();
+    // Say so on the record before the first file is written: a srv that quits mid-apply marks no operation applied until its
+    // files are all done, and the sweep of interrupted passes must still know files may have changed.
+    if n > 0 && from == dstate::CHECKING {
+        state.id_store.dream_mark_applying(dream_id).map_err(|e| format!("{L}: store: {e}"))?;
+    }
     // From here files may change: an error is no longer "nothing happened".
     *wrote = n > 0;
     let result = run_steps(
@@ -283,7 +289,7 @@ pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &s
         return Ok(Ran::Stale(stale));
     }
     let n = steps.len();
-    let result = run_steps(&*target, &steps, "revert", &|_| json!({ "reverted_dream": dream.id }).to_string(), |_| Ok(()));
+    let result = run_steps(&*target, &steps, "revert", &|_| json!({ REVERTED_DREAM: dream.id }).to_string(), |_| Ok(()));
     target.publish();
     result.map_err(|e| format!("{L}: stopped part way ({e}); revert again to finish"))?;
     for o in &standing {

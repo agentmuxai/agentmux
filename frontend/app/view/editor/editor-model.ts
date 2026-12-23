@@ -74,7 +74,7 @@ import { revealInFileManagerLabel } from "@/app/util/file-manager-label";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { DiskConflicts } from "./editor-disk-conflict";
 import { saveScratchAs, saveTab, type SaveHost } from "./editor-save";
-import { sha256Hex } from "./editor-hash";
+import { editorText, sha256Hex } from "./editor-hash";
 import { t } from "@/app/i18n/i18n";
 
 const META_SHOW_HIDDEN = "editor:show_hidden";
@@ -809,7 +809,7 @@ export class EditorViewModel {
                 // Over ssh, which may first ask the user something.
                 this.on(tabId).connection ? { timeout: 180_000 } : undefined
             );
-            const content = result?.content ?? "";
+            const content = editorText(result?.content);
 
             // Re-check the slice: the tab's path may have been swapped out
             // from under us (preview-swap, or the tab closed) while this RPC
@@ -827,13 +827,14 @@ export class EditorViewModel {
             const refused = refuseContent(this._refusalHost(), tabId, canonical, content, allowBinaryText, opts);
             if (refused !== undefined) return refused;
             const hash = await sha256Hex(content);
+            // Also for the same text: its line endings or encoding may be what changed.
+            this._rememberEncoding(tabId, result);
             if (opts?.skipIfHashMatches !== undefined && opts.skipIfHashMatches === hash) {
                 return hash;
             }
             if (this._keptEdits(tabId, before, opts)) return null; // typed while the hash was computed
 
             this._contentByTab.set(tabId, content);
-            this._rememberEncoding(tabId, result);
             this._contentVersion[1]((v) => v + 1);
 
             dispatch(this.blockId, {
@@ -1070,7 +1071,7 @@ export class EditorViewModel {
             const fileResult = await RpcApi.ReadEditorFileCommand(TabRpcClient, { path: result.file_path }).finally(() =>
                 this._loadingPaths.delete(scratchCanon)
             );
-            const content = fileResult?.content ?? "";
+            const content = editorText(fileResult?.content);
             this._contentByTab.set(tabId, content);
             this._rememberEncoding(tabId, fileResult);
             this._contentVersion[1]((v) => v + 1);
