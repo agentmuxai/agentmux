@@ -188,7 +188,13 @@ function AgyVertexSpendSettings(): JSX.Element {
         const value = s()[AGY_VERTEX_SERVICE_ACCOUNT];
         return typeof value === "string" && value.trim() ? value.trim() : t("settings.advanced.agyVertexSpend.ownerUnknown");
     };
-    const confirmed = () => s()[AGY_VERTEX_CONFIRMED] === true && s()[AGY_VERTEX_CONFIRMED_PROJECT] === project();
+    // The projects confirmed for billing; an earlier build stored the one name alone.
+    const confirmedProjects = (): string[] => {
+        const value = s()[AGY_VERTEX_CONFIRMED_PROJECT];
+        const all = Array.isArray(value) ? value : [value];
+        return s()[AGY_VERTEX_CONFIRMED] === true ? all.filter((p): p is string => typeof p === "string" && p !== "") : [];
+    };
+    const confirmed = () => confirmedProjects().includes(project() ?? "");
     return (
         <>
             <SectionHeader label={t("settings.advanced.agyVertexSpend.group")} />
@@ -218,10 +224,13 @@ function AgyVertexSpendSettings(): JSX.Element {
                             onChange={(value) => {
                                 // The cap and the lost acknowledgement are one write: the new cap cannot take effect
                                 // while the old owner_confirmed=true still stands before reconfirmation.
-                                setMany({ [AGY_VERTEX_CAP]: Math.max(0, value), [AGY_VERTEX_CONFIRMED]: false });
+                                setMany({ [AGY_VERTEX_CAP]: Math.max(0, value), [AGY_VERTEX_CONFIRMED]: false, [AGY_VERTEX_CONFIRMED_PROJECT]: [] });
                             }}
                         />
                         <div>{t("settings.advanced.agyVertexSpend.monthReset")}</div>
+                        <Show when={project() && !confirmed()}>
+                            <div role="status">{t("settings.advanced.agyVertexSpend.notConfirmed")}</div>
+                        </Show>
                         <Show
                             when={confirmed()}
                             fallback={
@@ -230,8 +239,9 @@ function AgyVertexSpendSettings(): JSX.Element {
                                     onClick={() => {
                                         const connectedProject = project();
                                         if (!connectedProject) return;
+                                        const all = [...confirmedProjects(), connectedProject];
                                         set(AGY_VERTEX_CONFIRMED, true);
-                                        set(AGY_VERTEX_CONFIRMED_PROJECT, connectedProject);
+                                        set(AGY_VERTEX_CONFIRMED_PROJECT, all);
                                     }}
                                 >
                                     {t("settings.advanced.agyVertexSpend.confirm")}

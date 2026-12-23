@@ -419,10 +419,13 @@ fn ensure_loaded(ledger: &mut Ledger) -> bool {
     false
 }
 
-/// Whether the person confirmed `project` for the billing guardrails: `get` reads one of the settings.
+/// Whether the person confirmed `project` for the billing guardrails: `get` reads one of the settings. The confirmed
+/// projects are a list, so that agents billing two projects do not take each other's confirmation away; one name alone is
+/// what an earlier build stored.
 fn confirmed_for<'a>(get: impl Fn(&str) -> Option<&'a serde_json::Value>, project: &str) -> bool {
+    let named = |value: &serde_json::Value| value.as_str() == Some(project);
     get(SETTING_OWNER_CONFIRMED).and_then(serde_json::Value::as_bool).unwrap_or(false)
-        && get(SETTING_CONFIRMED_PROJECT).and_then(serde_json::Value::as_str) == Some(project)
+        && get(SETTING_CONFIRMED_PROJECT).is_some_and(|stored| stored.as_array().map_or_else(|| named(stored), |all| all.iter().any(named)))
 }
 
 /// The refusal `reserve_prompt` would give a prompt billed to `project` because the guardrails are not confirmed for it, or
@@ -846,6 +849,9 @@ mod tests {
         assert!(!is(&settings(Some(false), Some("p1")), "p1"), "a cleared confirmation is not one");
         assert!(!is(&settings(Some(true), None), "p1"), "no project confirmed");
         assert!(!is(&settings(None, None), "p1"), "nothing set");
+        let mut two = settings(Some(true), None);
+        two.insert(SETTING_CONFIRMED_PROJECT.into(), serde_json::json!(["p1", "p2"]));
+        assert!(is(&two, "p1") && is(&two, "p2") && !is(&two, "p3"), "each confirmed project, and no other");
     }
 
     #[test]

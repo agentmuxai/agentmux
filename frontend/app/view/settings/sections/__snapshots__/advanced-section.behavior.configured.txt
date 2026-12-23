@@ -178,7 +178,7 @@
                   <span data-cb="onChange">
                     "change"
                 <div>
-                  "Resets at the start of each UTC month. The owner must confirm before the first billed request, a new project, or a cap change."
+                  "Resets at the start of each UTC month. The owner must confirm before the first billed request, for each new project, and again after a cap change."
                 <button type="button" class="ui-button ui-tone-neutral" disabled="">
                   "Confirm billing guardrails"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">

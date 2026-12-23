@@ -80,16 +80,17 @@ pub fn at_launch(
     let Some(entry) = wanted(provider, env)? else { return Ok(None) };
     let (account, who) = account_of(&entry, block_id, env, mstore, identity_store.as_deref()).map_err(|why| not_started(&why))?;
     let (project, service_account) = (account.project_id.clone(), account.client_email.clone());
-    publish_account_details(&project, &service_account);
+    // Resolved from the person's own lines, before point_env fills the defaults: a defaulted quota
+    // project must not shadow a cloud project the person set (see effective_project).
+    let billing = effective_project(env, &project);
+    // The project the person is asked to confirm is the one that is billed.
+    publish_account_details(&billing, &service_account);
     let store = identity_store.ok_or_else(|| not_started("there is no Vault to read it from"))?;
     let (audit, gate) = (recorder(store.clone(), entry.clone(), who.slug), grant_gate(store, entry, who.id));
     let minter = server::Minter::new(account, TOKEN_URI, audit, gate, &format!("agy-vertex:{block_id}"));
     let mut running = server::start(minter).map_err(|why| not_started(&why))?;
     let (folder, file) = write_credentials_file(&running, block_id).map_err(|why| not_started(&why))?;
     running.remove_on_drop(folder);
-    // Resolved from the person's own lines, before point_env fills the defaults: a defaulted quota
-    // project must not shadow a cloud project the person set (see effective_project).
-    let billing = effective_project(env, &project);
     running.set_billing_project(billing.clone());
     point_env(env, &project, &billing, &file);
     tracing::info!(block_id, account = %service_account, "agy: Vertex tokens are served to this agent from a Vault service account key");
@@ -101,12 +102,6 @@ fn publish_account_details(project: &str, service_account: &str) {
     let mut keys = serde_json::Map::new();
     keys.insert(SETTING_PROJECT.to_string(), serde_json::json!(project));
     keys.insert(SETTING_SERVICE_ACCOUNT.to_string(), serde_json::json!(service_account));
-    let settings = config.get_settings();
-    let project_changed = settings.extra.get(SETTING_PROJECT).and_then(serde_json::Value::as_str) != Some(project);
-    if project_changed {
-        keys.insert(SETTING_OWNER_CONFIRMED.to_string(), serde_json::Value::Bool(false));
-        keys.insert(SETTING_CONFIRMED_PROJECT.to_string(), serde_json::Value::Null);
-    }
     if let Err(error) = crate::backend::config_watcher_fs::merge_settings_to_disk(keys.clone()) {
         tracing::warn!(project, error = %error, "could not persist connected Vertex account details");
         return;
