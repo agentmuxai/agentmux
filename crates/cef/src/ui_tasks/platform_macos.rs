@@ -196,6 +196,17 @@ mod keywin_objc {
     pub(super) unsafe fn key_window() -> *mut c_void {
         get(ns_app(), b"keyWindow\0")
     }
+    /// The app's windows on screen, front to back (`-[NSApplication orderedWindows]`).
+    pub(super) unsafe fn ordered_windows() -> Vec<*mut c_void> {
+        let count: extern "C" fn(*mut c_void, *const c_void) -> usize =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let at: extern "C" fn(*mut c_void, *const c_void, usize) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let windows = get(ns_app(), b"orderedWindows\0");
+        if windows.is_null() { return Vec::new(); }
+        let sel_at = sel_registerName(b"objectAtIndex:\0".as_ptr() as _);
+        (0..count(windows, sel_registerName(b"count\0".as_ptr() as _))).map(|i| at(windows, sel_at, i)).collect()
+    }
     /// The page view (`RenderWidgetHostViewCocoa`) under `win`'s contentView
     /// that takes typing: a shown one, else a hidden one, else null. A
     /// navigation can swap the renderer and leave the old page's view in the
@@ -455,11 +466,13 @@ pub(crate) fn reclaim_key_for_window(win: *mut std::ffi::c_void) {
 /// bring the app forward. That dispatch skips `-[NSWindow sendEvent:]`, the
 /// step where AppKit activates the app and keys the window for a click. Without
 /// it a press on the uncovered part of a window behind another window or app
-/// reaches the page but leaves the keyboard with the window in front. When a
-/// pane overlay holds key, `reclaim_key_for_window` hands it back instead.
+/// reaches the page but leaves the keyboard with the window in front. When one
+/// of `win`'s own pane overlays holds key, `win` is in front already and
+/// `reclaim_key_for_window` hands key back. An overlay of another window doesn't
+/// count: `reclaim_key_for_window` moves key without bringing `win` forward.
 #[cfg(any(target_os = "macos", test))]
-fn press_needs_key(app_active: bool, win_is_key: bool, pane_overlay_is_key: bool) -> bool {
-    !app_active || !(win_is_key || pane_overlay_is_key)
+fn press_needs_key(app_active: bool, win_is_key: bool, own_pane_is_key: bool) -> bool {
+    !app_active || !(win_is_key || own_pane_is_key)
 }
 
 /// Make `win` key and the app active when a press on it needs that
@@ -470,10 +483,42 @@ fn key_window_for_press(win: *mut std::ffi::c_void) {
         let app = keywin_objc::ns_app();
         let key = keywin_objc::key_window();
         let app_active = keywin_objc::get_bool(app, b"isActive\0");
-        if !press_needs_key(app_active, key == win, is_tagged_pane_overlay(key)) { return; }
+        let own_pane_is_key = is_tagged_pane_overlay(key) && keywin_objc::get(key, b"parentWindow\0") == win;
+        if !press_needs_key(app_active, key == win, own_pane_is_key) { return; }
         keywin_objc::send_bool(app, b"activateIgnoringOtherApps:\0", true);
         keywin_objc::send_id(win, b"makeKeyAndOrderFront:\0", std::ptr::null_mut());
+        // Another window's pane may have held key until now.
+        release_inactive_pane_responders();
         tracing::info!(win = win as usize, app_active, "[pane-key] press on a window that was not key: app activated, window made key");
+    }
+}
+
+/// The app window in front, from the app's windows front to back, each as
+/// `(window, its parent or 0)`. A pane overlay is a child window and sits above
+/// the window it belongs to, so an overlay in front means its parent is.
+#[cfg(any(target_os = "macos", test))]
+fn front_window(front_to_back: impl IntoIterator<Item = (usize, usize)>) -> Option<usize> {
+    front_to_back.into_iter().next().map(|(win, parent)| if parent != 0 { parent } else { win })
+}
+
+/// Bring the window that pane overlay `overlay` belongs to in front of the
+/// app's other windows, for a press on the pane's page. Left alone, macOS does
+/// that when the button comes up, not when it goes down, and now and then not
+/// at all: the page had the keyboard while its window stayed behind another
+/// one. Nothing to do when the window is in front already. UI thread only.
+#[cfg(target_os = "macos")]
+fn raise_window_of_pane(overlay: *mut std::ffi::c_void) {
+    unsafe {
+        let win = keywin_objc::get(overlay, b"parentWindow\0");
+        if win.is_null() { return; }
+        let front = front_window(
+            keywin_objc::ordered_windows()
+                .into_iter()
+                .map(|w| (w as usize, keywin_objc::get(w, b"parentWindow\0") as usize)),
+        );
+        if front == Some(win as usize) { return; }
+        keywin_objc::send_id(win, b"orderFront:\0", std::ptr::null_mut());
+        tracing::info!(win = win as usize, "[pane-key] press on a pane of a window behind another: window brought to the front");
     }
 }
 
@@ -1052,11 +1097,11 @@ pub(crate) extern "C" fn swizzled_nsapp_send_event(
                         .and_then(|m| m.get(&win_usize).cloned());
                     if let Some((_, block_id, weak_state)) = hit {
                         if let Some(state) = weak_state.upgrade() {
-                            // The user clicked into the page: the input owner
-                            // gives its overlay key status at once, BEFORE the
-                            // click is dispatched, so the keystrokes that follow
-                            // reach the page instead of the main window (and the
+                            // The user clicked into the page: its window comes to the front, and the input
+                            // owner gives its overlay key status at once, BEFORE the click is dispatched, so
+                            // the keystrokes that follow reach the page instead of the main window (and the
                             // click itself is handled as a key-window click).
+                            raise_window_of_pane(win);
                             crate::input_owner::views::pane_pointer_down(&state, &block_id);
                             // Route to the pane's ACTUAL owning window, not
                             // "main" — see the identical fix + rationale in
@@ -1137,7 +1182,7 @@ pub(crate) extern "C" fn swizzled_nsapp_send_event(
 
 #[cfg(test)]
 mod tests {
-    use super::{press_needs_key, press_route};
+    use super::{front_window, press_needs_key, press_route};
 
     #[test]
     fn a_press_on_a_window_behind_another_one_makes_it_key() {
@@ -1151,9 +1196,18 @@ mod tests {
     }
 
     #[test]
-    fn a_press_on_the_key_window_or_with_a_pane_holding_key_changes_nothing() {
+    fn the_window_of_a_pane_overlay_in_front_is_the_one_in_front() {
+        // Window 1 with its pane overlay 11 above window 2 with its overlay 22.
+        assert_eq!(front_window([(11, 1), (1, 0), (22, 2), (2, 0)]), Some(1));
+        // A window without a pane in front.
+        assert_eq!(front_window([(2, 0), (11, 1), (1, 0)]), Some(2));
+        assert_eq!(front_window([]), None);
+    }
+
+    #[test]
+    fn a_press_on_the_key_window_or_with_its_own_pane_holding_key_changes_nothing() {
         assert!(!press_needs_key(true, true, false));
-        // A pane overlay holds key: `reclaim_key_for_window` hands it back.
+        // The window's own pane overlay holds key: `reclaim_key_for_window` hands it back.
         assert!(!press_needs_key(true, false, true));
     }
 
