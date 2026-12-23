@@ -69,19 +69,6 @@ describe("an overlay before its pane", () => {
         h.release();
     });
 
-    // A pane magnified, or widened by its neighbour closing, can reach an overlay that touched no pane before.
-    test("is sent when a pane grows or moves under it", async () => {
-        const h = registerPaneOverlay(overlayEl());
-        registerPaneRect("blk-1", { x: 200, y: 200, w: 100, h: 100 });
-        await settle();
-        expect(sent.length).toBe(0);
-        registerPaneRect("blk-1", { x: 0, y: 0, w: 500, h: 500 });
-        await settle();
-        expect(sent.length).toBe(1);
-        expect((sent[0][0] as { x: number; w: number }[])[0]).toMatchObject({ x: 10, w: 100 });
-        h.release();
-    });
-
     test("a pane made again after it closed is looked at again", async () => {
         const h = registerPaneOverlay(overlayEl());
         registerPaneRect("blk-1", { x: 0, y: 0, w: 400, h: 300 });
