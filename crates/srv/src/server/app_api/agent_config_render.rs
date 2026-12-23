@@ -262,7 +262,7 @@ mod tests {
         let wd = crate::backend::workdir_fs::Workdir::open(dir.path()).unwrap();
         let written = |filename: &str| {
             let file = AgentConfigFile { filename: filename.to_string(), content: "x".to_string() };
-            write_config_file(&wd, dir.path(), &dir.path().to_string_lossy(), &file, true)
+            write_config_file(&wd, dir.path(), &dir.path().to_string_lossy(), "", &file, true)
         };
         assert_eq!(written(".claude/commands/review.md"), Ok(()));
         assert!(written(".claude/other/settings.md").unwrap_err().starts_with("failed to write .claude/other/settings.md"));
