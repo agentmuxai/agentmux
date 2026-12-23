@@ -28,7 +28,6 @@
 264 crates/cef/src/client/crash_recovery.rs::AgentMuxHandler::on_render_process_terminated
 137 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
 562 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_after_created
-104 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_browse
 569 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close
 165 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_popup
 199 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_end
