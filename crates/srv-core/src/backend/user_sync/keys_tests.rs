@@ -343,6 +343,8 @@ fn a_removal_that_loses_a_fork_leaves_no_key_behind_and_one_that_cannot_be_given
 
     // A removal that cannot be given a key is not signed.
     let before = a.chains[C].entries.len();
+    // It names every machine that remains: one that did not would be refused before a key was asked for.
+    let (cid, gone) = (c.id.clone(), ended(&[(&a, 0), (&b, 0)]));
     let mut ctx_cannot = Ctx {
         conn: &a.conn,
         chains: &mut a.chains,
@@ -355,8 +357,6 @@ fn a_removal_that_loses_a_fork_leaves_no_key_behind_and_one_that_cannot_be_given
         chain_cap: ops::MAX_ENTRIES,
         active: true,
     };
-    let cid = c.id.clone();
-    let gone = ended(&[(&b, 0)]);
     assert_eq!(ops::change(&mut ctx_cannot, C, Change::Remove { id: cid, ended: gone }), Err(OpError::NoKey));
     assert_eq!(ctx_cannot.chains[C].entries.len(), before);
 }
