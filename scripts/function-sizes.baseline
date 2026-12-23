@@ -92,7 +92,7 @@
 150 crates/launcher/src/ipc/mod.rs::ensure_ipc_socket_dir
 283 crates/launcher/src/ipc/server.rs::enforce_register_first
 467 crates/launcher/src/ipc/server.rs::handle_connection
-160 crates/launcher/src/main.rs::launcher_main
+152 crates/launcher/src/main.rs::launcher_main
 141 crates/launcher/src/notify/linux.rs::run
 109 crates/launcher/src/notify/mod.rs::session
 308 crates/launcher/src/reducer/mod.rs::update
@@ -107,7 +107,7 @@
 172 crates/launcher/src/splash_mac.rs::build_window_with
 109 crates/launcher/src/splash_mac.rs::flatten_rows
 230 crates/launcher/src/srv_spawner.rs::spawn_srv_once
-790 crates/launcher/src/supervisor/unix.rs::run_unix
+789 crates/launcher/src/supervisor/unix.rs::run_unix
 1191 crates/launcher/src/supervisor/windows.rs::run_windows
 102 crates/launcher/src/wrr/mod.rs::apply_hwnd_destroyed
 175 crates/launcher/src/wrr/mod.rs::apply_hwnd_opened

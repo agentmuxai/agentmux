@@ -592,11 +592,11 @@ pub(crate) async fn run_windows(
             // KILL_ON_JOB_CLOSE reaps srv. Degraded path (J0 absent):
             // kill srv explicitly or it orphans (kill_on_drop is false).
             log("FATAL: could not start CEF host — terminating");
-            eprintln!("Failed to launch AgentMux.");
             if job.is_none() {
                 let _ = srv_child.start_kill();
             }
             drop(job);
+            crate::install_gate::host_start_failed();
             std::process::exit(1);
         }
     };

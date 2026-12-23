@@ -77,11 +77,11 @@ fn collect_staged_installers(updates: &Path, candidates: &mut Vec<(crate::old_ve
     }
 }
 
-/// The repair message shown when the bundled frontend is missing. Names the missing file and, when a staged installer
+/// The repair message shown when a file of the install is missing. Names the missing file and, when a staged installer
 /// is present, the installer to run again.
 pub(crate) fn repair_message(missing: &Path, installer: Option<&Path>) -> String {
     let mut body = format!(
-        "AgentMux cannot start because its frontend files are missing:\n\n    {}\n\n\
+        "AgentMux cannot start because one of its files is missing:\n\n    {}\n\n\
          The installation is incomplete (for example, an upgrade that stopped partway).\n\n",
         missing.display()
     );
@@ -93,6 +93,27 @@ pub(crate) fn repair_message(missing: &Path, installer: Option<&Path>) -> String
         None => body.push_str("Reinstall AgentMux by running the installer again."),
     }
     body
+}
+
+const HOST_START_TITLE: &str = "AgentMux — couldn't start";
+const HOST_START_BODY: &str = "AgentMux's window program could not be started. Antivirus software may be \
+blocking it: check there, or run the AgentMux installer again.";
+
+/// The window program would not start.
+pub(crate) fn host_start_failed() {
+    eprintln!("Failed to launch AgentMux.");
+    show_start_failure(HOST_START_TITLE, HOST_START_BODY);
+}
+
+/// The window program is not there: end the launcher, saying how to repair a packaged install.
+pub(crate) fn refuse_missing_program(real_exe: &Path, exe_dir: &Path, runtime_dir: &Path, version: &str) -> ! {
+    crate::logging::log(&format!("FATAL: CEF binary not found at {}", real_exe.display()));
+    // A packaged install says what is missing and how to repair it: nothing printed here is seen.
+    if let Some(code) = check_before_start(real_exe, exe_dir, version) {
+        std::process::exit(code);
+    }
+    eprintln!("AgentMux runtime not found in: {}\nMake sure the runtime/ folder is intact.", runtime_dir.display());
+    std::process::exit(1);
 }
 
 /// A start that failed, said where a desktop launch can see it. The macOS and Linux start window is taken down first, or
@@ -165,15 +186,23 @@ fn show_repair_notice(title: &str, body: &str) {
     }
 }
 
+/// The first file a packaged install needs that is not there: the window program, then the page's files.
+fn missing_install_file(real_exe: &Path, dev: bool) -> Option<PathBuf> {
+    if !dev && !real_exe.is_file() {
+        return Some(real_exe.to_path_buf());
+    }
+    missing_frontend(real_exe, dev)
+}
+
 /// Check the packaged install before the supervisor spawns srv and the host. Returns the launcher's exit code when the
 /// install is incomplete and starting the host must not happen.
 pub(crate) fn check_before_start(real_exe: &Path, exe_dir: &Path, version: &str) -> Option<i32> {
-    let missing = missing_frontend(real_exe, agentmux_common::is_dev_self())?;
+    let missing = missing_install_file(real_exe, agentmux_common::is_dev_self())?;
     let data_dir = crate::data_dir::resolve_paths(exe_dir, version).ok().map(|p| p.data_dir);
     let installer = data_dir.as_deref().and_then(repair_installer);
     let body = repair_message(&missing, installer.as_deref());
     crate::logging::log(&format!(
-        "FATAL: frontend assets missing at {} — refusing to start the host",
+        "FATAL: a file of the install is missing: {} — refusing to start",
         missing.display()
     ));
     if let Some(path) = installer.as_deref() {
@@ -203,6 +232,16 @@ mod tests {
         let real_exe = fake_install(dir.path(), false);
         let missing = missing_frontend(&real_exe, false).expect("missing frontend is detected");
         assert_eq!(missing, dir.path().join("runtime").join("frontend").join("index.html"));
+    }
+
+    #[test]
+    fn an_install_without_its_window_program_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_exe = fake_install(dir.path(), true);
+        assert_eq!(missing_install_file(&real_exe, false), Some(real_exe.clone()), "a blocked or removed program");
+        std::fs::write(&real_exe, b"program").unwrap();
+        assert_eq!(missing_install_file(&real_exe, false), None);
+        assert_eq!(missing_install_file(&dir.path().join("not-built-yet"), true), None, "a dev checkout");
     }
 
     #[test]

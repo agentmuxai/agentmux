@@ -366,9 +366,10 @@ pub(crate) async fn run_unix(
                 Some("spawn failed".to_string()),
             );
             log("FATAL: could not start CEF host — terminating");
-            eprintln!("Failed to launch AgentMux.");
+            let _ = std::fs::remove_file(&socket_path);
             terminate_child_gracefully(&srv.child);
             let _ = srv.child.start_kill();
+            crate::install_gate::host_start_failed();
             std::process::exit(1);
         }
     };

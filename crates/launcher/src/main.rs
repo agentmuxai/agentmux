@@ -454,15 +454,7 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
         }
     }
     if !real_exe.exists() {
-        log(&format!(
-            "FATAL: CEF binary not found at {}",
-            real_exe.display()
-        ));
-        eprintln!(
-            "AgentMux runtime not found in: {}\nMake sure the runtime/ folder is intact.",
-            runtime_dir.display()
-        );
-        std::process::exit(1);
+        install_gate::refuse_missing_program(&real_exe, exe_dir, &runtime_dir, env!("CARGO_PKG_VERSION"));
     }
 
     log(&format!("forwarding {} CLI args to host", args.len()));
