@@ -13,6 +13,7 @@ pub mod floor;
 pub mod forget;
 pub mod hlc;
 pub mod kanban;
+pub mod kanban_cards;
 pub mod kanban_share;
 pub mod kanban_take;
 pub mod keys;

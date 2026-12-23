@@ -659,6 +659,9 @@ async fn claim_named(
         _ => named.to_string(),
     };
     let id = super::work_tasks::resolve_id(state, &named);
+    if let Some(why) = super::remote_ops::board_share::not_ours(state, &named) {
+        return (StatusCode::OK, Json(json!({ "claimed": false, "why": why })));
+    }
     if let Some(why) = unclaimable_board(state, &id, &named, filter) {
         return (StatusCode::OK, Json(json!({ "claimed": false, "why": why })));
     }

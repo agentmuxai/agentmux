@@ -199,7 +199,7 @@ fn save_seen(conn: &Connection, work_id: &str, task: &Task, hash: &str) -> rusql
 }
 
 /// Writes a record, sealed, unless its current state already opens to exactly this value. True when it was written.
-pub(super) fn write_if_changed(
+pub fn write_if_changed(
     conn: &Connection,
     signer: &mut Signer,
     ring: &KeyRing,

@@ -418,7 +418,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
                 .chain(tasks.iter().flat_map(|t| [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()])),
         );
         let colors: Vec<Option<String>> = regs.iter().map(|r| r.uid.as_deref().and_then(|u| color_of(&mstore, u))).collect();
-        let tasks_json: Vec<Value> = tasks
+        let mut tasks_json: Vec<Value> = tasks
             .iter()
             .map(|t| {
                 let held = holder_of(&regs, &t.item).and_then(|r| regs.iter().position(|x| x.block_id == r.block_id));
@@ -441,6 +441,9 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
             }
         }
         let default_board = boards.iter().find(|b| b.is_default).map(|b| b.slug.clone());
+        // A page of older finished tasks is this computer's alone; every other answer carries the others' cards too.
+        let theirs = if page { 0 } else { shared::add_theirs(&work, scope_id, cutoff, &mut tasks_json) };
+        let task_total = task_total.map(|total| total + theirs);
         Ok(super::kanban_audit::logged(json!({
             "tasks": tasks_json, "agents": agents, "agent_colors": agent_colors, "names": names, "stamp": stamp, "now": now,
             "boards": boards.iter().map(|b| crate::server::work_boards::board_listed(&work, &mstore, b)).collect::<Vec<_>>(), "board": scope.as_ref().map(|b| b.slug.clone()).unwrap_or_else(|| "all".into()),
@@ -454,45 +457,12 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Where a task's pictures are stored, for the card's thumbnails and the Editor.
-fn fill_media_paths(t: &mut BoardTask) {
-    let Some(root) = crate::backend::task_media::default_root() else { return };
-    for p in &mut t.card.media.first {
-        if let Some(path) = crate::backend::task_media::blob_path(&root, &p.sha256, &p.mime) {
-            p.path = path.to_string_lossy().into_owned();
-        }
-        if let Some(thumb) = crate::backend::task_media::thumb_path(&root, &p.sha256).filter(|t| t.exists()) {
-            p.thumb = thumb.to_string_lossy().into_owned();
-        }
-    }
-}
-
-/// Every file a task carries, with where each is stored (a removed one has no path).
-fn media_json(id: &str, store: &crate::backend::storage::store::Store) -> Value {
-    let root = crate::backend::task_media::default_root();
-    let rows = store.work_media_list(id).unwrap_or_default();
-    Value::Array(
-        rows.into_iter()
-            .map(|mut m| {
-                let mut thumb = String::new();
-                if let (Some(root), None) = (&root, m.removed_at) {
-                    m.path = crate::backend::task_media::blob_path(root, &m.sha256, &m.mime).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-                    if let Some(t) = crate::backend::task_media::thumb_path(root, &m.sha256).filter(|t| t.exists()) {
-                        thumb = t.to_string_lossy().into_owned();
-                    }
-                }
-                let mut v = serde_json::to_value(&m).unwrap_or_default();
-                v["thumb"] = json!(thumb);
-                v
-            })
-            .collect(),
-    )
-}
-
 async fn task(state: &AppState, data: &Value) -> Result<Value, String> {
     let id = data.get("id").and_then(Value::as_str).ok_or("kanban.task: id is required")?;
     let id = resolve_id(state, id);
-    let mut t = state.work_store.work_board_get(&id).map_err(|e| e.to_string())?.ok_or("no such task")?;
+    let Some(mut t) = state.work_store.work_board_get(&id).map_err(|e| e.to_string())? else {
+        return shared::their_task(state, &id).ok_or_else(|| "no such task".to_string());
+    };
     fill_media_paths(&mut t);
     super::kanban_tokens::mark_not_measured(&state.work_store, &state.mstore, &state.id_store, std::slice::from_mut(&mut t));
     let events = state.work_store.work_events(&t.item.id, 200).map_err(|e| e.to_string())?;
@@ -509,6 +479,9 @@ async fn task(state: &AppState, data: &Value) -> Result<Value, String> {
 #[derive(Debug, Deserialize, Default)]
 struct ActRequest {
     action: String,
+    /// share_allow: the computer to let in.
+    #[serde(default)]
+    machine: Option<String>,
     #[serde(default)]
     id: Option<String>,
     #[serde(default)]
@@ -806,6 +779,9 @@ pub(crate) async fn act_as(state: &AppState, data: Value, actor: &Actor) -> Resu
         };
         return crate::server::work_boards::board_act(state, None, &actor.name, board_req);
     }
+    if let Some(answer) = shared::on_action(state, &req, actor).await {
+        return answer;
+    }
     let now = now_ms();
     let regs = state.reactive_handler.list_agents();
     let text = req.text.as_deref().map(clean).unwrap_or_default();
@@ -841,6 +817,11 @@ pub(crate) async fn act_as(state: &AppState, data: Value, actor: &Actor) -> Resu
 
 #[path = "kanban_act.rs"]
 mod act_steps;
+#[path = "kanban_media.rs"]
+mod media;
+use media::{fill_media_paths, media_json};
+#[path = "kanban_shared.rs"]
+mod shared;
 #[cfg(test)]
 #[path = "kanban_act_tests.rs"]
 mod act_tests;

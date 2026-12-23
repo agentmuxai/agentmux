@@ -326,8 +326,8 @@ fn other_task(conn: &Connection, incoming: &Incoming, with: &Taking, task: &str,
         home = incoming.origin.to_string();
     }
     conn.execute(
-        "INSERT OR REPLACE INTO db_sync_kanban_remote (work_id, board, home, fields) VALUES (?1, ?2, ?3, ?4)",
-        params![task, board, home, Value::Object(fields).to_string()],
+        "INSERT OR REPLACE INTO db_sync_kanban_remote (work_id, board, home, fields, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![task, board, home, Value::Object(fields).to_string(), with.now_ms],
     )?;
     Ok(true)
 }

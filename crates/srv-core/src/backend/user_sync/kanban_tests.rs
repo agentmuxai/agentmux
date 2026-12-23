@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 
 use super::hlc::Clock;
 use super::kanban::{self, write_if_changed, Captured, Capturing, KanbanAdapter};
+use super::kanban_cards;
 use super::kanban_share::{self, Shared};
 use super::kanban_take::{self, Taking};
 use super::log::{self, Outcome, Pins, Signer, Vector};
@@ -276,6 +277,20 @@ fn a_card_filed_on_one_machine_appears_on_the_other_and_each_numbers_from_its_ow
     send(&a, &mut b, NOW + 16);
     b.take(NOW + 17);
     assert_eq!(b.card_of_theirs(&claimed.id)["claimed_by"], "naki-2");
+}
+
+#[test]
+fn another_machines_card_is_named_as_that_machines_and_never_as_this_persons() {
+    let (_a, b) = two();
+    let conn = b.store.conn().lock().unwrap();
+    let cards = kanban_cards::theirs(&conn, Some(BOARD)).unwrap();
+    assert_eq!(cards.len(), 1);
+    let card = &cards[0];
+    assert_eq!((card.home.as_str(), card.task.card.task_ref.as_str()), ("a", "work#1"));
+    assert_eq!((card.task.item.created_by.as_str(), card.task.card.filed_by.as_str()), ("tester@a", "Loap-3@a"));
+    assert_eq!(card.task.card.request_text, "");
+    assert!(kanban_cards::find(&conn, "work#1").is_some() && kanban_cards::find(&conn, "t1").is_some());
+    assert!(kanban_cards::find(&conn, "work#2").is_none());
 }
 
 #[test]

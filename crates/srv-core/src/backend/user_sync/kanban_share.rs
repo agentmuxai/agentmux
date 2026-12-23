@@ -40,10 +40,11 @@ pub(super) const SCHEMA: &str = "
         sharing    INTEGER NOT NULL DEFAULT 1
     );
     CREATE TABLE IF NOT EXISTS db_sync_kanban_remote (
-        work_id TEXT PRIMARY KEY,
-        board   TEXT NOT NULL,
-        home    TEXT NOT NULL DEFAULT '',
-        fields  TEXT NOT NULL
+        work_id    TEXT PRIMARY KEY,
+        board      TEXT NOT NULL,
+        home       TEXT NOT NULL DEFAULT '',
+        fields     TEXT NOT NULL,
+        updated_at INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS db_sync_kanban_applied (
         collection TEXT NOT NULL,

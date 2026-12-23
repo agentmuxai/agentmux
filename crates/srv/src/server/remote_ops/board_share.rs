@@ -21,6 +21,7 @@ use crate::backend::reactive::registry::local_host_label;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::storage::work_boards::{Board, MAIN_ID};
 use crate::backend::user_sync::kanban::{self, Capturing};
+use crate::backend::user_sync::kanban_cards;
 use crate::backend::user_sync::kanban_share::{self, Shared};
 use crate::backend::user_sync::kanban_take::{self, Taking};
 use crate::backend::user_sync::log::Signer;
@@ -138,6 +139,39 @@ pub(crate) fn allow(state: &AppState, board: &str, machine: &str) -> Result<(), 
     Ok(())
 }
 
+/// Writes this computer's edit of another computer's card into the board's log, and takes it into the card as shown
+/// here. The card's home takes it when it hears of it. Blocking.
+pub(crate) fn edit_theirs(state: &AppState, board: &str, task: &str, fields: &[(&str, Value)]) -> Result<(), String> {
+    step(state, |ctx| -> Result<(), String> {
+        if !ctx.active {
+            return Err("another AgentMux on this computer does the sharing: edit it there".to_string());
+        }
+        let conn = ctx.conn;
+        let collection = kanban_share::collection_of(conn, board).map_err(|e| e.to_string())?.ok_or("this board is not shared")?;
+        if kanban_share::switched_off(conn, &collection) {
+            return Err("sharing of this board is off here, so the card's computer would not hear of the change".to_string());
+        }
+        let ring = ctx.keys.ring(&collection);
+        let now = ctx.now_ms;
+        let mut signer = Signer { machine: ctx.me.id, private: ctx.me.private, clock: ctx.clock };
+        for (field, value) in fields {
+            let record = format!("{task}.{field}");
+            kanban::write_if_changed(conn, &mut signer, &ring, &collection, &record, value, now).map_err(|e| format!("not written: {e:?}"))?;
+        }
+        Ok(())
+    })??;
+    pass(state);
+    sync_loop::wake();
+    Ok(())
+}
+
+/// Why `named` (an id or a ref) can't be claimed here, when it is a card of another computer.
+pub(crate) fn not_ours(state: &AppState, named: &str) -> Option<String> {
+    let conn = state.work_store.conn().lock().ok()?;
+    let theirs = kanban_cards::find(&conn, named)?;
+    Some(format!("{}'s home is {}: only the agents there can take it.", theirs.task.card.name(), theirs.home))
+}
+
 /// The boards this machine shares or shared, and the computers waiting for the person's yes. Blocking.
 pub(crate) fn status(state: &AppState) -> Result<Value, String> {
     if !any(state) {
@@ -164,7 +198,8 @@ pub(crate) async fn preview(state: &AppState, board: &str) -> Result<Value, Stri
     let board = board_of(state, board)?;
     let cards: i64 = {
         let conn = state.work_store.conn().lock().map_err(|_| "the store is busy".to_string())?;
-        conn.query_row("SELECT COUNT(*) FROM db_work_cards WHERE board_id = ?1", [&board.id], |r| r.get(0)).map_err(|e| e.to_string())?
+        let counted: rusqlite::Result<i64> = conn.query_row("SELECT COUNT(*) FROM db_work_cards WHERE board_id = ?1", [&board.id], |r| r.get(0));
+        counted.map_err(|e| e.to_string())?
     };
     let mut computers = Vec::new();
     for peer in sync_loop::seen_on_lan(state) {
