@@ -27,9 +27,11 @@ use crate::backend::vault::sync_adapter::VaultSource;
 use crate::backend::vault::sharing_rejoin;
 use crate::backend::vault::sharing_remove;
 use crate::backend::vault::sharing_stop;
+use crate::backend::vault::versions::KEPT_PREFIX;
 use crate::backend::vault::sync_pass::{self, Pass};
 use crate::backend::vault::vaults;
 use crate::backend::vault::sync_record::Known;
+use crate::backend::vault::endpoint_key;
 
 const NOW: i64 = 1_800_000_000_000;
 const WORK: &str = "vault-aaaaaaaaaaaa";
@@ -343,6 +345,20 @@ fn what_a_pass_writes_and_a_round_brings_reaches_the_vault_on_the_other_machine_
 }
 
 #[test]
+fn a_vault_not_yet_verified_takes_no_record_until_it_is() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    let mut verified = std::collections::BTreeSet::new();
+    assert_eq!(b.pass_in(NOW + 1, &verified).taken, 0);
+    assert!(b.store.vault_list().unwrap().is_empty());
+    verified.insert(collection.clone());
+    assert_eq!(b.pass_in(NOW + 2, &verified).taken, 1);
+}
+
+#[test]
 fn a_machine_that_shares_nothing_does_nothing_in_a_pass_and_makes_no_table() {
     let a = machine(1);
     a.add_vault(WORK, "Work");
@@ -356,6 +372,11 @@ fn identity(m: &Machine) -> Identity<'_> {
     Identity { instance_id: &m.id, public_key: m.public, private_key: m.private }
 }
 
+/// Stop syncing on `m`, its Vault open.
+fn stop(m: &Machine, vault: &str, at: i64) -> Result<sharing_stop::Stopped, ShareError> {
+    sharing_stop::stop(&m.store, &identity(m), Some(&seal::test_key()), &Known(&[]), vault, at)
+}
+
 #[test]
 fn stopping_syncing_where_a_vault_arrived_deletes_the_copy_and_the_vault_is_not_taken_again() {
     let (a, b) = (machine(1), machine(2));
@@ -365,7 +386,7 @@ fn stopping_syncing_where_a_vault_arrived_deletes_the_copy_and_the_vault_is_not_
     assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
     assert_eq!(b.pass(NOW + 1).taken, 1);
 
-    let stopped = sharing_stop::stop(&b.store, &identity(&b), &arrival.vault_id, NOW + 2).unwrap();
+    let stopped = stop(&b, &arrival.vault_id, NOW + 2).unwrap();
     assert_eq!((stopped.role, stopped.entries_deleted), (Role::Replica, Some(1)));
     assert!(b.store.vault_info(&arrival.vault_id).unwrap().is_none(), "the Vault is gone here");
     assert!(b.store.vault_list().unwrap().is_empty(), "so are its entries");
@@ -380,16 +401,221 @@ fn stopping_syncing_where_a_vault_arrived_deletes_the_copy_and_the_vault_is_not_
 }
 
 #[test]
+fn an_edit_not_yet_sent_is_kept_whatever_the_clocks_say() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    // b's clock is behind a's: its edit is stamped earlier than the version it took.
+    let mut row = b.store.vault_list().unwrap().remove(0);
+    row.label = "Changed here".into();
+    row.updated_at = 2;
+    b.store.vault_update(&row).unwrap();
+
+    let locked = sharing_stop::stop(&b.store, &identity(&b), None, &Known(&[]), &arrival.vault_id, NOW + 2);
+    assert_eq!(locked, Err(ShareError::Locked), "what is only here cannot be told: nothing is stopped");
+    assert!(b.store.vault_info(&arrival.vault_id).unwrap().is_some());
+
+    let stopped = stop(&b, &arrival.vault_id, NOW + 3).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
+    assert_eq!(b.store.vault_get(&row.id).unwrap().unwrap().label, "Changed here");
+}
+
+#[test]
+fn an_entry_with_a_later_record_not_yet_in_the_vault_is_kept() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    let mine = b.store.vault_list().unwrap().remove(0);
+    let mut row = a.store.vault_list().unwrap().remove(0);
+    row.label = "Changed on a".into();
+    row.updated_at = NOW + 2;
+    a.store.vault_update(&row).unwrap();
+    assert_eq!(a.pass(NOW + 3).captured.written, 1);
+    // It is in b's log and not yet in b's Vault.
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+
+    let stopped = stop(&b, &arrival.vault_id, NOW + 4).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
+    assert_eq!(b.store.vault_get(&mine.id).unwrap().unwrap().label, mine.label, "what b had is what it keeps");
+}
+
+#[test]
+fn an_entry_added_or_changed_after_it_was_judged_is_kept_not_deleted() {
+    let a = machine(1);
+    a.add_vault(WORK, "Work");
+    a.add_entry("entry-same", "Left as it was", WORK);
+    a.add_entry("entry-changed", "Before", WORK);
+    let key = seal::test_key();
+    let judged = sharing_stop::held_now(&a.store, vec!["entry-same".into(), "entry-changed".into()], &key, &Known(&[])).unwrap();
+    // Between the judging and the delete.
+    let mut row = a.store.vault_get("entry-changed").unwrap().unwrap();
+    row.label = "After".into();
+    a.store.vault_update(&row).unwrap();
+    a.add_entry("entry-late", "Added late", WORK);
+
+    assert_eq!(sharing_stop::delete_judged(&a.store, WORK, &judged, &key, &Known(&[])).unwrap(), (1, 2));
+    assert!(a.store.vault_get("entry-same").unwrap().is_none());
+    for id in ["entry-changed", "entry-late"] {
+        assert_eq!(a.store.vault_get(id).unwrap().unwrap().vault_id, WORK, "{id}");
+    }
+}
+
+#[test]
+fn stopping_syncing_keeps_what_no_other_machine_has() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    b.add_entry("entry-new", "Made here", &arrival.vault_id);
+    assert_eq!(b.pass(NOW + 2).captured.written, 1, "written, but no machine has asked for it");
+    vaults::update(&b.store, &arrival.vault_id, "Work", vaults::VaultAgents::All).unwrap();
+
+    let stopped = stop(&b, &arrival.vault_id, NOW + 3).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(1), 1));
+    let left: Vec<(String, String)> = b.store.vault_list().unwrap().into_iter().map(|r| (r.id, r.vault_id)).collect();
+    assert_eq!(left, [("entry-new".to_string(), arrival.vault_id.clone())]);
+    assert!(b.store.vault_info(&arrival.vault_id).unwrap().is_some(), "the Vault stays with what it kept");
+    assert!(get(&b.store.conn().lock().unwrap(), &arrival.vault_id).unwrap().is_none(), "and is not shared");
+}
+
+#[test]
+fn an_entry_kept_from_a_vault_closed_to_agents_stays_closed_to_them() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    b.add_entry("entry-new", "Made here", &arrival.vault_id);
+
+    assert_eq!(stop(&b, &arrival.vault_id, NOW + 2).unwrap().entries_kept, 1);
+    assert_eq!(b.store.vault_get("entry-new").unwrap().unwrap().vault_id, arrival.vault_id);
+    assert_eq!(b.store.vault_info(&arrival.vault_id).unwrap().unwrap().agents, "none");
+    assert!(endpoint_key::problem(&b.store, "entry-new", "uid-1").is_some(), "an agent is still refused it");
+}
+
+#[test]
+fn a_stop_that_ended_half_way_is_finished_by_stopping_again() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    let arrival = b_joins(&a, &b, "maple-laptop");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 1);
+    b.add_entry("entry-new", "Made here", &arrival.vault_id);
+    // As an error after the first step leaves it: the collection is forgotten, the Vault still says it is shared.
+    crate::backend::user_sync::forget::forget_collection(&b.store.conn().lock().unwrap(), &collection).unwrap();
+
+    let stopped = stop(&b, &arrival.vault_id, NOW + 2).unwrap();
+    // Nothing says any more which entries another machine has, so all are kept.
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 2));
+    assert!(b.store.vault_info(&arrival.vault_id).unwrap().is_some(), "the Vault stays with them");
+    assert!(list(&b.store.conn().lock().unwrap()).unwrap().is_empty(), "and no longer says it is shared");
+}
+
+/// A Vault that arrived on `b` with two entries of `a`'s, taken; its id there.
+fn arrived_with_two_entries(a: &Machine, b: &Machine) -> String {
+    let collection = shared_work_on_a(a);
+    a.add_entry("entry-2", "Second key", WORK);
+    a.pass(NOW);
+    let arrival = b_joins(a, b, "maple-laptop");
+    assert!(matches!(round(b, a, &collection).ended, Ended::Synced));
+    assert_eq!(b.pass(NOW + 1).taken, 2);
+    arrival.vault_id
+}
+
+#[test]
+fn an_entry_kept_on_stop_is_never_put_in_a_shared_vault() {
+    let (a, b, c) = (machine(1), machine(2), machine(3));
+    // Personal of b's goes to c before b has any other Vault to offer it.
+    let personal = b.share("personal", "b-host");
+    b_joins(&b, &c, "b-host");
+    let on_b = arrived_with_two_entries(&a, &b);
+    b.add_entry("entry-new", "Made here", &on_b);
+
+    let stopped = stop(&b, &on_b, NOW + 2).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(2), 1));
+    assert_eq!(b.store.vault_get("entry-new").unwrap().unwrap().vault_id, on_b, "it stays where it was");
+    assert!(get(&b.store.conn().lock().unwrap(), &on_b).unwrap().is_none(), "and that Vault is not shared");
+    // What b then sends of Personal to the third computer.
+    b.pass(NOW + 3);
+    assert!(matches!(round(&c, &b, &personal).ended, Ended::Synced));
+    c.pass(NOW + 4);
+    assert!(c.store.vault_list().unwrap().is_empty(), "the third computer does not have it");
+}
+
+#[test]
+fn a_stop_that_failed_at_any_step_ends_as_one_that_did_not_when_asked_again() {
+    // With an entry only b has the Vault stays with it; with none the Vault goes.
+    for made_here in [true, false] {
+        for trigger in [
+            "BEFORE DELETE ON db_sync_collections",
+            "BEFORE DELETE ON db_vault_sync_members",
+            "BEFORE DELETE ON db_vault_entries WHEN old.label = 'Invoice provider key'",
+            "BEFORE DELETE ON db_vault_entries WHEN old.label = 'Second key'",
+            "BEFORE DELETE ON db_vaults",
+            "BEFORE DELETE ON db_vault_sharing",
+        ] {
+            // The Vault is not removed while it holds an entry, so there is no removal to fail.
+            if made_here && trigger.ends_with("ON db_vaults") {
+                continue;
+            }
+            let (a, b) = (machine(1), machine(2));
+            let on_b = arrived_with_two_entries(&a, &b);
+            if made_here {
+                b.add_entry("entry-new", "Made here", &on_b);
+            }
+            b.store.conn().lock().unwrap().execute_batch(&format!("CREATE TRIGGER fails {trigger} BEGIN SELECT RAISE(ABORT, 'no'); END")).unwrap();
+            assert!(stop(&b, &on_b, NOW + 2).is_err(), "{trigger}");
+            b.store.conn().lock().unwrap().execute_batch("DROP TRIGGER fails").unwrap();
+
+            stop(&b, &on_b, NOW + 3).unwrap();
+            let left: Vec<String> = b.store.vault_list().unwrap().into_iter().map(|r| r.id).collect();
+            let expected: &[&str] = if made_here { &["entry-new"] } else { &[] };
+            assert_eq!(left, expected, "{trigger}");
+            assert_eq!(b.store.vault_info(&on_b).unwrap().is_some(), made_here, "{trigger}: the Vault stays only with what it kept");
+            assert!(list(&b.store.conn().lock().unwrap()).unwrap().is_empty(), "{trigger}: and no longer says it is shared");
+        }
+    }
+}
+
+#[test]
+fn an_entry_held_only_by_a_computer_since_removed_is_kept() {
+    let (_a, b, c, collection, on_b, _) = three_in_work();
+    b.add_entry("entry-new", "Made here", &on_b);
+    assert_eq!(b.pass(NOW + 2).captured.written, 1);
+    // Twice: the second time c says it holds what the first brought.
+    for _ in 0..2 {
+        assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    }
+    let said = crate::backend::user_sync::floor::held_by_peers(&b.store.conn().lock().unwrap(), &collection, std::slice::from_ref(&c.id)).unwrap();
+    assert!(said.get(&b.id).is_some_and(|seq| *seq > 0), "c has said it holds what b wrote: {said:?}");
+    sharing_remove::remove_machine(&b.store, &identity(&b), &seal::test_key(), &on_b, &c.id, NOW + 3).unwrap();
+
+    let stopped = stop(&b, &on_b, NOW + 4).unwrap();
+    assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(1), 1));
+    assert_eq!(b.store.vault_get("entry-new").unwrap().unwrap().vault_id, on_b);
+}
+
+#[test]
 fn stopping_syncing_where_a_vault_was_shared_keeps_it_and_stops_offering_it() {
     let a = machine(1);
     let collection = shared_work_on_a(&a);
-    let stopped = sharing_stop::stop(&a.store, &identity(&a), WORK, NOW).unwrap();
+    let stopped = stop(&a, WORK, NOW).unwrap();
     assert_eq!((stopped.role, stopped.entries_deleted), (Role::Origin, None));
     assert!(a.store.vault_info(WORK).unwrap().is_some(), "the Vault stays");
     assert_eq!(a.store.vault_list().unwrap().len(), 1, "with its entry");
     assert!(get(&a.store.conn().lock().unwrap(), WORK).unwrap().is_none());
     assert!(a.step(true, |ctx| offers(ctx, "another-machine")).unwrap().is_empty());
-    assert_eq!(sharing_stop::stop(&a.store, &identity(&a), WORK, NOW + 1), Err(ShareError::NotShared));
+    assert_eq!(stop(&a, WORK, NOW + 1), Err(ShareError::NotShared));
     assert_ne!(a.share(WORK, "maple-laptop"), collection, "turned on again, it is a collection of its own");
 }
 
@@ -717,4 +943,124 @@ fn what_a_removed_machine_wrote_before_the_removal_stays_with_the_machines_that_
     assert_eq!(a.label_in(WORK, &record).as_deref(), Some("from b"), "the removal does not take b's earlier write from a");
     assert_eq!(a.pass(NOW + 6).taken, 0);
     assert_eq!(a.label_in(WORK, &record).as_deref(), Some("from b"));
+}
+
+const SITE: &str = "https://billing.example.com";
+const AGENT_KEY: &str = "signin:agent-x|profile-y|https://billing.example.com";
+const EDITED: &str = "sk_test_invented_value_0002";
+
+fn change_value(m: &Machine, entry: &str, value: &str, at: i64) {
+    let mut row = m.store.vault_get(entry).unwrap().unwrap();
+    row.sealed = seal::seal(&seal::test_key(), entry, &Parts(BTreeMap::from([("value".to_string(), value.to_string())]))).unwrap();
+    row.updated_at = at;
+    m.store.vault_update(&row).unwrap();
+}
+
+/// The id and value of the entry of `vault` labelled `label`, if there is one.
+fn held(m: &Machine, vault: &str, label: &str) -> Option<(String, String)> {
+    let row = m.store.vault_list().unwrap().into_iter().find(|r| r.vault_id == vault && r.label == label)?;
+    let value = seal::open(&seal::test_key(), &row.id, &row.sealed).unwrap().get("value")?.to_string();
+    Some((row.id, value))
+}
+
+/// `b` has `a`'s two entries, the first with a site and an agent allowed on `a`, and has changed both; the changes have
+/// reached `a`'s log and `a` has not taken them. The collection, and the Vault's id on `b`.
+fn edits_arrived_and_not_taken(a: &Machine, b: &Machine) -> (String, String) {
+    let collection = shared_work_on_a(a);
+    a.add_entry("entry-2", "Second key", WORK);
+    a.store.vault_grant_add("entry-1", SITE, NOW, 1).unwrap();
+    a.store.vault_grant_add("entry-1", AGENT_KEY, NOW, 1).unwrap();
+    a.pass(NOW);
+    let on_b = b_joins(a, b, "maple-laptop").vault_id;
+    assert!(matches!(round(b, a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 1);
+    for label in ["Invoice provider key", "Second key"] {
+        change_value(b, &held(b, &on_b, label).unwrap().0, EDITED, NOW + 2);
+    }
+    b.pass(NOW + 2);
+    assert!(matches!(round(b, a, &collection).ended, Ended::Synced));
+    (collection, on_b)
+}
+
+/// The entry deleted on `a` before it took `b`'s edit is back on both, with that edit, with nothing allowed on it, and says so.
+fn assert_back_on_both(a: &Machine, b: &Machine, collection: &str, on_b: &str) {
+    let (id, value) = held(a, WORK, "Invoice provider key").expect("the delete had not seen the edit, so the entry is back");
+    assert_ne!(id, "entry-1");
+    assert_eq!(value, EDITED);
+    assert!(a.store.vault_grant_rows().unwrap().is_empty(), "what the delete removed stays removed");
+    let row = a.store.vault_get(&id).unwrap().unwrap();
+    let versions: Vec<(String, bool)> = a.store.vault_versions(&id, row.created_at).unwrap().into_iter().map(|v| (v.state, !v.sealed.is_empty())).collect();
+    assert_eq!(versions, [(format!("{KEPT_PREFIX}deleted on {} while it was changed elsewhere", a.id), false)]);
+    let kept = a.store.vault_kept_counts(KEPT_PREFIX).unwrap();
+    assert_eq!(kept.get(&id).map(|(_, n)| *n), Some(1), "the row says there is something to look at");
+
+    assert_eq!(a.pass(NOW + 20).captured.written, 0, "taking it writes nothing new");
+    assert!(matches!(round(b, a, collection).ended, Ended::Synced));
+    b.pass(NOW + 21);
+    let (on_b_id, value) = held(b, on_b, "Invoice provider key").expect("and it is still on the other machine");
+    assert_eq!(value, EDITED);
+    assert!(!b.store.vault_grant_check(&on_b_id, SITE).unwrap(), "the site the delete removed is removed there too");
+}
+
+#[test]
+fn a_delete_made_before_an_arrived_edit_is_taken_keeps_the_edit_on_every_machine() {
+    let (a, b) = (machine(1), machine(2));
+    let (collection, on_b) = edits_arrived_and_not_taken(&a, &b);
+    crate::backend::vault::delete(&a.store, "entry-1").unwrap();
+    a.pass(NOW + 10);
+    assert_back_on_both(&a, &b, &collection, &on_b);
+}
+
+#[test]
+fn a_delete_made_while_the_vault_is_not_yet_writing_keeps_an_arrived_edit_too() {
+    let (a, b) = (machine(1), machine(2));
+    let (collection, on_b) = edits_arrived_and_not_taken(&a, &b);
+    crate::backend::vault::delete(&a.store, "entry-1").unwrap();
+    let mut verified = std::collections::BTreeSet::new();
+    let waiting = a.pass_in(NOW + 10, &verified);
+    assert_eq!((waiting.captured.written, waiting.captured.tombstoned, waiting.taken), (0, 0, 0));
+    assert!(held(&a, WORK, "Invoice provider key").is_none(), "the delete holds until the Vault is written again");
+    verified.insert(collection.clone());
+    a.pass_in(NOW + 11, &verified);
+    assert_back_on_both(&a, &b, &collection, &on_b);
+}
+
+#[test]
+fn an_arrived_edit_that_cannot_be_opened_brings_nothing_back_and_holds_up_nothing_else() {
+    let (a, b) = (machine(1), machine(2));
+    // Added before the set-up shares the Vault, which the set-up makes.
+    a.add_entry("entry-3", "Third key", WORK);
+    let (_, on_b) = edits_arrived_and_not_taken(&a, &b);
+    assert!(held(&b, &on_b, "Third key").is_some(), "the other machine has it before it is deleted here");
+    let record = crate::backend::vault::link_ids(&a.store, &["entry-1"]).unwrap()["entry-1"].clone();
+    let damaged = a.store.conn().lock().unwrap().execute("UPDATE db_sync_log SET body = X'00' WHERE record = ?1 AND machine = ?2", [&record, &b.id]).unwrap();
+    assert_eq!(damaged, 1);
+    let collection = collection_of(&a.store, WORK);
+    crate::backend::vault::delete(&a.store, "entry-1").unwrap();
+    crate::backend::vault::delete(&a.store, "entry-3").unwrap();
+    a.pass(NOW + 10);
+    a.pass(NOW + 11);
+    assert!(held(&a, WORK, "Invoice provider key").is_none(), "the delete stays in force here");
+    assert_eq!(held(&a, WORK, "Second key").unwrap().1, EDITED, "another arrived edit is taken");
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 12);
+    // A delete another machine made waits one round, in case the entry moved.
+    b.pass(NOW + 13);
+    assert!(held(&b, &on_b, "Third key").is_none(), "and another delete is sent");
+}
+
+#[test]
+fn a_delete_made_after_an_edit_is_taken_wins_on_every_machine() {
+    let (a, b) = (machine(1), machine(2));
+    let (collection, on_b) = edits_arrived_and_not_taken(&a, &b);
+    a.pass(NOW + 10);
+    let (id, value) = held(&a, WORK, "Invoice provider key").unwrap();
+    assert_eq!(value, EDITED);
+    crate::backend::vault::delete(&a.store, &id).unwrap();
+    a.pass(NOW + 11);
+    assert!(held(&a, WORK, "Invoice provider key").is_none());
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 12);
+    b.pass(NOW + 13);
+    assert!(held(&b, &on_b, "Invoice provider key").is_none());
 }

@@ -70,6 +70,19 @@ fn without_a_site_the_words_of_the_label_must_all_be_in_the_entry() {
 }
 
 #[test]
+fn a_single_letter_or_digit_in_a_label_tells_entries_apart() {
+    let s = store();
+    let found = |label: &str| ids(&find(&s, None, None, "", "api-key", label, &None).unwrap()).into_iter().map(str::to_string).collect::<Vec<_>>();
+    key(&s, "AWS key", &[], "personal");
+    assert!(found("AWS key 2").is_empty(), "the second key is not the first");
+    assert!(found("AWS key B").is_empty() && found("AWS plan A").is_empty());
+    let second = key(&s, "AWS key 2", &[], "personal");
+    assert_eq!(found("AWS key 2"), [second]);
+    assert_eq!(found("a key for AWS").len(), 2, "the article says nothing");
+    assert_eq!(found("AWS's key").len(), 2, "nor does a possessive");
+}
+
+#[test]
 fn only_what_the_agent_may_use_fits_and_a_refused_or_unsent_login_does_not() {
     let s = store();
     let closed = vaults::create(&s, "Closed", VaultAgents::None).unwrap();
