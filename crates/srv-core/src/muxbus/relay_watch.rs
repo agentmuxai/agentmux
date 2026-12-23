@@ -80,8 +80,8 @@ struct Watched {
     /// When the window passed (ms), for sweeping an ended entry once it is past keeping.
     #[serde(default)]
     ended_ms: u64,
-    /// The sender has been told (the note is held for its next turn). An ended entry not yet
-    /// noted is retried until it is: at startup the sender may not be registered with the
+    /// The sender has been told (the note is held for its next turn), or no note is owed (the
+    /// target wrote to the sender). An ended entry not yet noted is retried until it is: at startup the sender may not be registered with the
     /// handler yet, so the first hold can fail for a reason that clears minutes later.
     #[serde(default)]
     noted: bool,
@@ -150,18 +150,16 @@ impl Book {
         gone
     }
 
-    /// The target wrote to the sender: it is reachable, so nothing live it was sent is reported.
-    /// Ended entries stay: the target writing after the window does not un-end them.
-    fn heard_from(&mut self, sender: &str, receiver: &str) -> Vec<String> {
-        let mut gone = Vec::new();
-        self.entries.retain(|w| {
-            let hit = !w.ended && w.to.eq_ignore_ascii_case(sender) && w.from.eq_ignore_ascii_case(receiver);
-            if hit {
-                gone.push(w.id.clone());
-            }
-            !hit
-        });
-        gone
+    /// The target wrote to the sender: it is reachable, so nothing live it was sent is reported. The entry stays until its
+    /// window ends: it is how the relay is asked about that message, and a held copy of one forgotten here went out again,
+    /// after the target had already answered. No word of the message itself, so it is not `picked_up`. Returns what changed.
+    /// Ended entries stay as they are: the target writing after the window does not un-end them.
+    fn heard_from(&mut self, sender: &str, receiver: &str) -> Vec<Watched> {
+        let hit = |w: &&mut Watched| !w.ended && !w.noted && w.to.eq_ignore_ascii_case(sender) && w.from.eq_ignore_ascii_case(receiver);
+        self.entries.iter_mut().filter(hit).map(|w| {
+            w.noted = true;
+            w.clone()
+        }).collect()
     }
 
     /// The live entry `id`, if it is still watched and has not ended.
@@ -424,12 +422,12 @@ pub fn watch(handler: &'static ReactiveHandler, from: &str, to: &str, id: &str, 
 }
 
 /// A message from `sender` to `receiver` arrived: if `receiver` had queued one for `sender`, `sender`
-/// is reachable and that one is no longer watched.
+/// is reachable and no note is owed for that one.
 pub fn heard_from(sender: Option<&str>, receiver: &str) {
     if let Some(sender) = sender.filter(|s| !s.is_empty()) {
-        let gone = book().heard_from(sender, receiver);
-        for id in &gone {
-            forget(id);
+        let changed = book().heard_from(sender, receiver);
+        for w in &changed {
+            keep(w);
         }
     }
 }
@@ -552,6 +550,21 @@ mod tests {
         assert_eq!(receipt_of("watch-unknown-sender", "inj-unknown-1").unwrap().state, "gave up");
     }
 
+    /// A reply from the target stops the note and keeps the entry: a held copy of the same message asks the relay about it
+    /// by this entry.
+    #[tokio::test]
+    async fn a_reply_keeps_the_message_askable_until_its_window_ends_and_owes_no_note() {
+        seed_for_test("watch-replied-sender", "watch-replied-target", "inj-replied-1", Some("origin-replied-1"));
+        heard_from(Some("watch-replied-target"), "watch-replied-sender");
+        let receipt = receipt_of("watch-replied-sender", "origin-replied-1").expect("still there to ask about");
+        assert_eq!((receipt.state, receipt.picked_up), ("sent", false), "a reply is no word of this message");
+        make_due("inj-replied-1");
+        let handler: &'static ReactiveHandler = Box::leak(Box::new(ReactiveHandler::new()));
+        expire(handler, "inj-replied-1");
+        let w = book().get("inj-replied-1").expect("kept");
+        assert!(w.ended && w.noted && !w.picked_up, "{w:?}");
+    }
+
     #[test]
     fn a_receipt_ends_the_watch_with_no_note() {
         seed_for_test("watch-receipted-sender", "lazo", "inj-receipted-1", Some("origin-receipted-1"));
@@ -567,12 +580,13 @@ mod tests {
         b.add(w("inj-1", "agent2-5", "lazo"));
         b.add(w("inj-2", "agent2-5", "posa"));
         // Someone else writing to the sender, or the sender writing, says nothing about the target.
-        assert_eq!(b.heard_from("manoz", "agent2-5"), Vec::<String>::new());
-        assert_eq!(b.heard_from("agent2-5", "lazo"), Vec::<String>::new());
-        // The target writing back, in any case, drops only what was queued for it.
-        assert_eq!(b.heard_from("Lazo", "AGENT2-5"), vec!["inj-1".to_string()]);
-        assert!(b.live("inj-1").is_none());
-        assert_eq!(b.live("inj-2").map(|x| x.to), Some("posa".to_string()));
+        assert!(b.heard_from("manoz", "agent2-5").is_empty());
+        assert!(b.heard_from("agent2-5", "lazo").is_empty());
+        // The target writing back, in any case, ends the note owed for what was queued for it, and only that.
+        let changed: Vec<String> = b.heard_from("Lazo", "AGENT2-5").into_iter().map(|w| w.id).collect();
+        assert_eq!(changed, ["inj-1"]);
+        assert_eq!(b.live("inj-1").map(|x| x.noted), Some(true));
+        assert_eq!(b.live("inj-2").map(|x| x.noted), Some(false));
     }
 
     #[test]
