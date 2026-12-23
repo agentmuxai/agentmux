@@ -820,9 +820,10 @@ async fn wait_gone(mut procs: Vec<agent_resources::ProcessEntry>) -> Vec<agent_r
 /// reopened). SQLite reads and writes, off the async workers.
 async fn release_claims_and_list_crons(state: &AppState, who: &AgentIdentity, reason: &'static str) -> (usize, Vec<String>) {
     let (identity_store, jobs_store) = (state.work_store.clone(), crate::server::cron::jobs_store(state));
+    let mstore = state.mstore.clone();
     let (a, u) = (who.agent_id.clone(), who.uid.clone());
     let result = tokio::task::spawn_blocking(move || {
-        let released = release_claims(&identity_store, &a, u.as_deref(), reason, agentmux_common::time::now_ms());
+        let released = release_claims(&identity_store, &mstore, &a, u.as_deref(), reason, agentmux_common::time::now_ms());
         let crons = jobs_store
             .and_then(|s| s.cron_list().ok())
             .map(|jobs| agent_resources::crons_targeting(&jobs, &a, u.as_deref()))
@@ -881,11 +882,11 @@ mod tests {
         let korp = claim_as("Korp", "uid-korp");
 
         let reason = "stopped by the watchdog after 4 h";
-        assert_eq!(release_claims(&store, "Lark", Some("uid-lark"), reason, 3000), 1);
+        assert_eq!(release_claims(&store, &store, "Lark", Some("uid-lark"), reason, 3000), 1);
         let back = store.work_queue_get(&lark.id).unwrap().unwrap();
         assert_eq!((back.state.as_str(), back.attempts, back.result.as_str()), (work_state::OPEN, 1, reason));
         assert_eq!(store.work_queue_get(&korp.id).unwrap().unwrap().state, work_state::CLAIMED, "another agent's claim stays");
-        assert_eq!(release_claims(&store, "Lark", Some("uid-lark"), reason, 3000), 0, "nothing left to release");
+        assert_eq!(release_claims(&store, &store, "Lark", Some("uid-lark"), reason, 3000), 0, "nothing left to release");
     }
 
     #[test]

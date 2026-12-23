@@ -644,6 +644,30 @@ fn a_task_whose_holder_stopped_with_its_pull_request_open_goes_to_review_with_th
 }
 
 #[test]
+fn a_quit_holder_s_claims_follow_the_rules_of_a_run_out_lease() {
+    use crate::backend::work_claims::release_claims;
+    let (s, _d) = store();
+    let mstore = Store::open_in_memory().unwrap();
+    claimed_with_pr(&s, "open-pr", "https://github.com/o/r/pull/7");
+    s.work_queue_enqueue(&WorkItem { max_attempts: 1, ..item("noted", 1100) }).unwrap();
+    s.work_card_create("noted", &NewCard::default(), 1100).unwrap();
+    s.work_card_update("noted", &CardUpdate { note: Some("half done".into()), ..Default::default() }, 1500).unwrap();
+    s.work_queue_enqueue(&item("theirs", 1200)).unwrap();
+    for (agent, uid, id) in [("mirin", "uid-m", "open-pr"), ("mirin", "uid-m", "noted"), ("korp", "uid-k", "theirs")] {
+        assert_eq!(claim(&s, agent, uid).unwrap().id, id);
+    }
+
+    assert_eq!(release_claims(&s, &mstore, "mirin", Some("uid-m"), "quit", 1_000_000), 2);
+
+    let kept = s.work_queue_get("open-pr").unwrap().unwrap();
+    assert_eq!((kept.state.as_str(), kept.claimed_by.as_str()), (work_state::REVIEW, "mirin"));
+    let held = s.work_queue_get("noted").unwrap().unwrap();
+    assert_eq!((held.state.as_str(), held.result.as_str()), (work_state::HELD, "quit"));
+    // Another agent's claim stays, though its lease has run out too.
+    assert_eq!(s.work_queue_get("theirs").unwrap().unwrap().state, work_state::CLAIMED);
+}
+
+#[test]
 fn a_lease_expired_task_can_be_completed_by_its_last_holder() {
     let (s, _d) = store();
     s.work_queue_enqueue(&item("w", 1_000)).unwrap();

@@ -617,28 +617,8 @@ fn reap_before_claim(state: &AppState, now: i64) {
             super::work_tasks::record(state, &gone.id, &gone.claimed_by, "system", "expired", "claimed", &to, "lease expired");
         }
         if to == crate::backend::storage::work_queue::work_state::REVIEW {
-            tell_leader_pr_open(state, &gone);
+            crate::backend::work_claims::tell_leader_pr_open(&state.mstore, &state.work_store, &gone);
         }
-    }
-}
-
-/// The words of the note to the lead of a holder that stopped with a pull request of its task still open.
-fn pr_open_note(holder: &str, title: &str, pr_url: &str) -> String {
-    format!(
-        "{holder} stopped while holding \"{title}\", whose pull request is still open ({pr_url}). The task is in Review, still {holder}'s: it closes when the pull request merges, and no claim gives it to another agent. If the pull request is approved and green, merge it; else {holder} or a new holder takes it up."
-    )
-}
-
-/// Tell the lead (once: the task has left Claimed) that the holder stopped with the pull request open.
-fn tell_leader_pr_open(state: &AppState, gone: &crate::backend::storage::work_queue::WorkItem) {
-    let Some(task) = state.work_store.work_board_get(&gone.id).ok().flatten() else { return };
-    if gone.claimed_by_uid.is_empty() {
-        return;
-    }
-    let note = pr_open_note(&gone.claimed_by, &task.item.title, &task.card.pr_url);
-    let key = format!("pr-open-{}", gone.id);
-    if !crate::backend::worker_notes::tell_leader_held(&state.mstore, &gone.claimed_by_uid, &note, &key) {
-        tracing::info!(target: "workqueue", task = %gone.id, "no leader to tell that the holder stopped with a pull request open");
     }
 }
 
@@ -995,7 +975,7 @@ mod review_for_tests {
 
 #[cfg(test)]
 mod pr_open_note_tests {
-    use super::pr_open_note;
+    use crate::backend::work_claims::pr_open_note;
 
     #[test]
     fn the_note_names_the_holder_the_task_the_pull_request_and_what_happens_next() {

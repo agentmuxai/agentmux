@@ -122,10 +122,10 @@ pub(crate) fn limit_text(reason: StopReason, limits: Limits) -> String {
 /// and raise one `AgentCrashed` notification
 /// (`SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md` §8). `agent` is the pane's agent
 /// id and uid, read before the stop: the exit path unregisters the block. Blocking.
-fn after_stop(work_store: &Store, broker: &Arc<Broker>, block_id: &str, limit: &str, agent: Option<(String, Option<String>)>) {
+fn after_stop(work_store: &Store, mstore: &Store, broker: &Arc<Broker>, block_id: &str, limit: &str, agent: Option<(String, Option<String>)>) {
     let reason = format!("stopped by the watchdog after {limit}");
     if let Some((agent_id, uid)) = agent {
-        let released = crate::backend::work_claims::release_claims(work_store, &agent_id, uid.as_deref(), &reason, agentmux_common::time::now_ms());
+        let released = crate::backend::work_claims::release_claims(work_store, mstore, &agent_id, uid.as_deref(), &reason, agentmux_common::time::now_ms());
         if released > 0 {
             tracing::info!(block_id = %block_id, released, "watchdog: released the stopped agent's claimed tasks");
             broker.publish_event::<crate::backend::mps_events::WorkQueueChanged>(&(), vec![], 0);
@@ -224,9 +224,9 @@ pub async fn run_watchdog_loop(config: Arc<ConfigState>, store: Arc<Store>, work
                 .map(|r| (r.agent_id, r.uid));
             if crate::backend::teardown_hooks::hooks().stop_now(&block_id, true).is_ok() && !agent.is_shell {
                 if let Some(reason) = verdict {
-                    let (work_store, broker, block_id) = (work_store.clone(), broker.clone(), block_id.clone());
+                    let (work_store, mstore, broker, block_id) = (work_store.clone(), store.clone(), broker.clone(), block_id.clone());
                     let limit = limit_text(reason, limits);
-                    let _ = tokio::task::spawn_blocking(move || after_stop(&work_store, &broker, &block_id, &limit, who)).await;
+                    let _ = tokio::task::spawn_blocking(move || after_stop(&work_store, &mstore, &broker, &block_id, &limit, who)).await;
                 }
             }
         }
