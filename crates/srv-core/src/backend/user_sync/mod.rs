@@ -26,6 +26,7 @@ pub mod resolve;
 pub mod rewind;
 pub mod round;
 pub mod seal;
+pub mod served;
 pub mod status;
 pub mod vault_keys;
 pub mod within;
