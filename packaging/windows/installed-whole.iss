@@ -7,7 +7,9 @@
 // stop for: it ends successfully, and the updater that ran it starts this version for its channel. That holds for an updater of
 // any version, because it only reads setup's exit code and the files. Anything missing or different goes the ordinary way.
 
-function InstalledWhole: Boolean;
+// True when every listed file is on disk with its hash. False when one is not, and when that can't be told (no list in this
+// setup, or it can't be read).
+function ListedFilesMatch: Boolean;
 #ifdef FileList
 var
   Lines: TArrayOfString;
@@ -18,14 +20,11 @@ begin
   Result := False;
 #ifdef FileList
   App := ExpandConstant('{app}') + '\';
-  // Nothing of this version here (the ordinary upgrade): no file is read.
-  if not FileExists(App + 'runtime\{#AppVersion}\agentmux-{#AppVersion}.exe') then
-    Exit;
   try
     ExtractTemporaryFile('install-files.txt');
     if not LoadStringsFromFile(ExpandConstant('{tmp}\install-files.txt'), Lines) then
     begin
-      Log('installed: could not read the file list; installing');
+      Log('installed: could not read the file list');
       Exit;
     end;
     Listed := 0;
@@ -38,16 +37,27 @@ begin
       Path := Copy(Lines[I], P + 1, Length(Lines[I]));
       if (not FileExists(App + Path)) or (CompareText(GetSHA256OfFile(App + Path), Want) <> 0) then
       begin
-        Log('installed: ' + Path + ' is missing or differs; installing');
+        Log('installed: ' + Path + ' is missing or differs');
         Exit;
       end;
       Listed := Listed + 1;
     end;
     Result := Listed > 0;
     if Result then
-      Log('installed: {#AppVersion} is already here whole (' + IntToStr(Listed) + ' files match); no program file is replaced');
+      Log('installed: ' + IntToStr(Listed) + ' files match');
   except
-    Log('installed: could not check (' + GetExceptionMessage + '); installing');
+    Log('installed: could not check (' + GetExceptionMessage + ')');
   end;
 #endif
+end;
+
+function InstalledWhole: Boolean;
+begin
+  Result := False;
+  // Nothing of this version here (the ordinary upgrade): no file is read.
+  if not FileExists(ExpandConstant('{app}') + '\runtime\{#AppVersion}\agentmux-{#AppVersion}.exe') then
+    Exit;
+  Result := ListedFilesMatch;
+  if Result then
+    Log('installed: {#AppVersion} is already here whole; no program file is replaced');
 end;
