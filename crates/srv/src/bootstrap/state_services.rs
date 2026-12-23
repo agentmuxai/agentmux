@@ -301,6 +301,8 @@ pub fn publish_instance_record(state: &AppState) {
 /// only an unproven send and the inbox of a presented token), and the host's pane-ownership sync. The person's saved time zone
 /// is read first, before anything asks what day or hour it is for them.
 fn spawn_local_services(state: &AppState) {
+    // A claim whose holder runs here is renewed, so no other instance sharing the queue takes the task.
+    crate::server::work_tasks::keep_leases(state);
     backend::person_zone::load(&state.id_store);
     crate::server::jekt_endpoint::spawn(state.clone());
     // Keeps the host's copy of which panes agents own current (for its popup
@@ -337,8 +339,6 @@ pub fn spawn_state_services(state: &AppState) {
         state.http_client.clone(),
     );
     tokio::spawn(backend::kanban::run_reminder_loop());
-    // A claim whose holder runs here is renewed, so no other instance sharing the queue takes the task.
-    crate::server::work_tasks::keep_leases(state);
     // A Vault entry's expiry date is reminded of, and its rotation filed as a task
     // (SPEC_VAULT_GENERATE_CAPTURE_AND_BROWSER_SIGNINS_2026_10_28.md §15.2).
     tokio::spawn(backend::vault::expiry::run(
