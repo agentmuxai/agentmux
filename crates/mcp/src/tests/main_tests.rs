@@ -284,10 +284,13 @@ fn send_message_outcome_names_the_state_and_the_id() {
     assert!(t.ends_with(" id=1-2-3") && !t.contains("  ") && !t.contains("not running"), "{t:?}");
     let t = ok(json!({ "success": false, "held": true, "held_reason": "peer_offline", "request_id": "1-2-3" }));
     assert!(t.contains("its machine"), "{t}");
-    // A send to many files both holds under `held`, and anything else not delivered stays a failure.
-    let held = |reason: &str| crate::tool_helpers::held_until_active(&json!({ "success": false, "held_reason": reason }));
-    assert_eq!((held("idle"), held("quota")), (Some("idle"), Some("quota")));
-    assert_eq!((held("needs_login"), held("usage_limit"), held("")), (None, None, None));
+    // A send to many files every hold under `held`, whatever the reason; only what srv did not keep is a failure.
+    let held = |body: serde_json::Value| crate::tool_helpers::held_for(&body);
+    for reason in ["idle", "quota", "needs_login", "usage_limit", "api_offline", "peer_offline"] {
+        assert_eq!(held(json!({ "success": false, "held": true, "held_reason": reason })).as_deref(), Some(reason));
+    }
+    assert_eq!(held(json!({ "success": false, "held": true, "starting": true })).as_deref(), Some("not_running"));
+    assert_eq!(held(json!({ "success": false, "error": "agent unavailable: not kept" })), None);
 
     // Out of quota where it can't be held (a LAN hop): refused, not kept.
     let e = err(json!({ "success": false, "error": "agent unavailable: Camper's account is out of quota until Sun 7:00 PM" }));

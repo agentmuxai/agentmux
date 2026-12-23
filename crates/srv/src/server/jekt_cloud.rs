@@ -100,7 +100,7 @@ pub(crate) async fn relay(state: &super::AppState, req: &InjectionRequest, calle
         super::reactive::CloudVerdict::Limited(plain) => Err(crate::muxbus::cloud_limits::files_not_sent(&plain)),
         // The files could not be put into the form they are relayed in: the sentence says so, and nothing was sent.
         super::reactive::CloudVerdict::Refused(why) => Err(why),
-        super::reactive::CloudVerdict::Skipped => Ok(None),
+        super::reactive::CloudVerdict::Skipped | super::reactive::CloudVerdict::KeyUsed => Ok(None),
     }
 }
 

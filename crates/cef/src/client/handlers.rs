@@ -925,6 +925,9 @@ wrap_request_handler! {
             };
             let cancel = self.inner.lock().on_before_browse(browser, frame, request, user_gesture, is_redirect);
             if cancel == 0 {
+                if is_pane {
+                    crate::credential_broker::on_navigation(&state, b.as_ref(), f.as_ref(), is_redirect != 0);
+                }
                 // The navigation goes ahead: the page's pending pane-rects queries end with it.
                 crate::ipc_query::on_before_browse(b.as_ref(), f.as_ref());
                 if let Some(url) = app_url {

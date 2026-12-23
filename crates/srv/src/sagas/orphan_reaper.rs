@@ -168,7 +168,7 @@ impl Unplaced {
 
     /// One of the app's own management views, which holds nothing of the person's.
     fn is_management(&self) -> bool {
-        MANAGEMENT_VIEWS.contains(&self.view.as_str())
+        MANAGEMENT_VIEWS.contains(&crate::backend::wconfig::current_view_name(&self.view))
     }
 
     /// What the doctor repairs once it has been in no pane for too long: an agent's block is closed, a management view's is

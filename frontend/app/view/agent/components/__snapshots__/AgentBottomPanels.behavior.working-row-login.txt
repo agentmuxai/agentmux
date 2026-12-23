@@ -18,7 +18,7 @@ readSwarmSummary({"model":"sonnet"})
         "onDecide"
       <span data-cb=onDefer>
         "onDefer"
-    <div data-stand=AgentQuestionPanel data-props={"blockId":"\"blk-1\"","onAnswer":"<fn>","onCancel":"<fn>","pending":"[]"}>
+    <div data-stand=AgentQuestionPanel data-props={"blockId":"\"blk-1\"","mayAutoAnswer":"<fn>","onAnswer":"<fn>","onCancel":"<fn>","pending":"[]"}>
       <span data-cb=onAnswer>
         "onAnswer"
       <span data-cb=onCancel>

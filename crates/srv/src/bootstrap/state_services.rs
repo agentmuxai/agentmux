@@ -298,8 +298,10 @@ pub fn publish_instance_record(state: &AppState) {
 }
 
 /// Start the per-user local endpoint `agentmux jekt` reaches (the tmux support spec §7.2: it serves
-/// only an unproven send and the inbox of a presented token), and the host's pane-ownership sync.
+/// only an unproven send and the inbox of a presented token), and the host's pane-ownership sync. The person's saved time zone
+/// is read first, before anything asks what day or hour it is for them.
 fn spawn_local_services(state: &AppState) {
+    backend::person_zone::load(&state.id_store);
     crate::server::jekt_endpoint::spawn(state.clone());
     // Keeps the host's copy of which panes agents own current (for its popup
     // decisions; docs/specs/SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §3).
@@ -322,7 +324,7 @@ pub fn spawn_state_services(state: &AppState) {
         Arc::clone(&state.mstore),
         Arc::clone(&state.work_store),
         Arc::clone(&state.config_watcher),
-        state.http_client.clone(),
+        state.local_http_client.clone(),
         state.local_web_url.clone(),
     );
     // The Kanban: idle agents are reminded of the tasks waiting for them,

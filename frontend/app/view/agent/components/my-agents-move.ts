@@ -7,8 +7,11 @@
 import { t } from "@/app/i18n/i18n";
 import type { LanInstance } from "@/types/rpc/LanInstance";
 
-/** The person at the other computer has five minutes to decide, then the agent is carried: a move's call waits for the whole of it. */
-export const MOVE_TIMEOUT_MS = 15 * 60 * 1000;
+/**
+ * The person at the other computer has five minutes to decide, then the agent is carried, which for a very large history takes most of
+ * an hour: a move's call waits for the whole of it.
+ */
+export const MOVE_TIMEOUT_MS = 90 * 60 * 1000;
 
 /** One computer the person may move an agent to. */
 export interface ComputerChoice {

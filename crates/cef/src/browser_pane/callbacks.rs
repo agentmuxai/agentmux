@@ -160,10 +160,9 @@ fn fire_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, epoch: u64) {
 /// target here, which jumped the address bar to where a navigation was
 /// headed before it committed, and got the bar stuck on a redirect chain's
 /// first hop for the whole chain (reagent P2 on PR #2642). Passing the
-/// current URL instead makes this event's `UrlConfirmed` dispatch a
-/// harmless no-op — `on_load_end_browser_pane`/`on_load_error` already did
-/// this correctly (frame's now-current committed or failed URL);
-/// `on_before_browse` now passes `Frame::url()` (the previous page) too.
+/// current URL instead keeps the bar on the page shown —
+/// `on_load_end_browser_pane`/`on_load_error` pass the frame's committed or
+/// failed URL, and `on_before_browse` the page still on screen.
 ///
 /// No epoch/generation guard is needed for the `false` case (unlike
 /// `browser_pane_load_watchdog`'s epoch): a `false` call only ever
@@ -196,8 +195,8 @@ pub(crate) fn set_pane_main_frame_loading(
             // "changed" (and emits) even if a stale entry for the same
             // block_id was left behind by a not-yet-cleaned-up predecessor.
             // A redirect hop of an already-loading navigation (same
-            // browser, same label) leaves the owner unchanged — correctly
-            // a no-op, it's the same loading episode, not a new one.
+            // browser, same label) leaves the owner unchanged: the same
+            // loading episode, so there is no state to tell.
             let owner = resolve_pane_label(state, browser).unwrap_or_default();
             map.insert(block_id.to_string(), owner.clone())
                 .as_deref()
@@ -207,7 +206,12 @@ pub(crate) fn set_pane_main_frame_loading(
         }
     };
     if !changed {
-        return; // already in the target state — no redundant emit
+        // A navigation that starts while another is loading: the bar may hold the address just typed, so say again
+        // which page is on screen. Otherwise the state is as it was, and there is nothing to tell.
+        if loading {
+            emit_address(state, block_id, url);
+        }
+        return;
     }
     tracing::info!(
         "[browser-pane:diag][{}] main-frame-loading={} url={:?}",
@@ -225,6 +229,22 @@ pub(crate) fn set_pane_main_frame_loading(
             "is_loading": loading,
         }),
     );
+}
+
+/// Tell pane `block_id`'s address bar which page it shows, and nothing else: the loading state and back/forward come
+/// from their own callbacks.
+fn emit_address(state: &Arc<AppState>, block_id: &str, url: &str) {
+    let block_id_short: String = block_id.chars().take(7).collect();
+    tracing::debug!("[browser-pane:diag][{}] emit-nav-state url={:?} url_only=true", block_id_short, address_for_log(&block_id, url));
+    crate::events::emit_browser_pane_event(state, block_id, "browser-pane-nav-state", &serde_json::json!({ "block_id": block_id, "url": url, "url_only": true }));
+}
+
+/// A pane's main frame shows another address: a page just shown, or a move within one. The bar follows now rather than
+/// when the load ends.
+pub(crate) fn on_address_change_browser_pane(state: &Arc<AppState>, browser: &Browser) {
+    if let Some(block_id) = resolve_pane_block_id(state, browser) {
+        emit_address(state, &block_id, &main_frame_url(browser));
+    }
 }
 
 /// Current value of the main-frame-loading tracker for `block_id`. Read by
@@ -530,34 +550,11 @@ pub fn on_load_end_browser_pane(state: &Arc<AppState>, browser: &Browser, http_s
         }
     }
 
-    // URL-only event emit at load_end so the address bar catches redirects
-    // that resolve during frame load (e.g. google.com → www.google.com).
-    // `can_go_back` / `can_go_forward` are intentionally not read here —
-    // `on_load_end` fires before the navigation controller commits the
-    // history entry, so calling `browser.can_go_back()` from this hook
-    // can return the pre-navigation state. Those flags flow through the
-    // dedicated `on_loading_state_change_browser_pane` callback below, which CEF
-    // provides with correct values as direct parameters.
+    // Again at load end, for an address that changed without the address callback. `can_go_back` / `can_go_forward`
+    // are not read here: `on_load_end` can fire before the history entry is committed, so they come from
+    // `on_loading_state_change_browser_pane`.
     if let Some(block_id) = pane_block_id {
-        let url = main_frame_url(browser);
-        let block_id_short: String = block_id.chars().take(7).collect();
-        tracing::info!(
-            "[browser-pane:diag][{}] emit-nav-state url={:?} url_only=true",
-            block_id_short, address_for_log(&block_id, &url),
-        );
-        crate::events::emit_browser_pane_event(
-            state,
-            &block_id,
-            "browser-pane-nav-state",
-            &serde_json::json!({
-                "block_id": block_id,
-                "url": url,
-                // can_* omitted on purpose — frontend treats missing
-                // fields as "no change" and keeps the last values from
-                // on_loading_state_change.
-                "url_only": true,
-            }),
-        );
+        emit_address(state, &block_id, &main_frame_url(browser));
     } else {
         tracing::warn!("[pane-load-end] couldn't resolve block_id for nav-state emit");
     }

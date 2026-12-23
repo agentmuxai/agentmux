@@ -105,7 +105,7 @@ pub(crate) async fn notes(state: &AppState, agent: &str) -> Vec<Value> {
     if let Ok(host) = get_host_ipc(state).await {
         for pane in panes {
             let body = json!({ "block_id": pane, "status": true });
-            let asked = crate::server::host_http::post_to_host(&state.http_client, &host, "zoom", body, Some(STATUS_TIMEOUT)).await;
+            let asked = crate::server::host_http::post_to_host(&state.local_http_client, &host, "zoom", body, Some(STATUS_TIMEOUT)).await;
             if let Some(data) = asked.ok().filter(|r| r.get("ok").and_then(|o| o.as_bool()) == Some(true)).and_then(|r| r.get("data").cloned()) {
                 set(&pane, agent, &data);
             }

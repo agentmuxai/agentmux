@@ -19,6 +19,7 @@ import { keepsRunningSetting } from "@/app/view/agent/shutdown/keeps-running-tex
 import { WindowCloseConfirm } from "./window-close-confirm";
 import { confirmClosingUnsaved, unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { revealForQuestion } from "@/app/view/editor/editor-unsaved-reveal";
+import { forgetUnsavedTextForClose } from "@/app/view/editor/editor-unsaved-text";
 
 /** The setting: warn before closing a window while an agent in it is
  *  mid-turn. Unset is on. */
@@ -131,6 +132,17 @@ async function agentsUnlessAsking(windowId: string): Promise<WindowAgent[] | nul
 
 const currentWorkspaceName = (): string => workspaceName(atoms.client());
 
+/** Close this page's own window, nothing left to ask: what the person discarded is not stored again as it goes. */
+async function leave(close: () => Promise<unknown>): Promise<void> {
+    const stays = forgetUnsavedTextForClose();
+    try {
+        await close();
+    } catch (e) {
+        stays();
+        throw e;
+    }
+}
+
 /** Close this window, as the close button, ☰ → Exit and the palette do.
  *  Warns first when an agent in it is mid-turn. */
 export async function requestCloseWindow(): Promise<void> {
@@ -141,7 +153,7 @@ export async function requestCloseWindow(): Promise<void> {
     if (!agents) return;
     const settings = settingsAtom() as Record<string, unknown>;
     if (closeKeepsAgentsRunning(settings, openWindowEntriesAtom().length) || !warnsBeforeClosing(agents, settings)) {
-        await getApi().closeWindow();
+        await leave(() => getApi().closeWindow());
         return;
     }
     openModal(WindowCloseConfirm, {
@@ -150,7 +162,7 @@ export async function requestCloseWindow(): Promise<void> {
             if (dontAskAgain) {
                 RpcApi.SetConfigCommand(TabRpcClient, DONT_ASK_AGAIN as any).catch(console.error);
             }
-            getApi().closeWindow().catch(console.error);
+            leave(() => getApi().closeWindow()).catch(console.error);
         },
     });
 }
@@ -232,9 +244,10 @@ export async function requestRemoveWindow(
     const close = how.close ?? ((label: string) => getApi().closeWindow(label));
     const name = how.name ?? w.label;
     const confirmLabel = how.pane ? t("windowClose.removePane") : undefined;
+    const own = !!w.windowId && w.windowId === atoms.muxWindow()?.oid;
     const closeIt = async (): Promise<void> => {
         try {
-            await close(w.label);
+            await (own ? leave(() => close(w.label)) : close(w.label));
         } catch (err) {
             notifyError(t("windowClose.removeFailed"), err);
             onFailed?.();
@@ -250,7 +263,6 @@ export async function requestRemoveWindow(
         return;
     }
     // This window's Editors are asked themselves; another window's can't be, so its record is read instead.
-    const own = w.windowId === atoms.muxWindow()?.oid;
     if (own && !(await confirmClosingUnsaved(unsavedBlocks(), revealForQuestion))) return;
     const [agents, unsaved] = await Promise.all([agentsUnlessAsking(w.windowId), own ? 0 : unsavedIn(w.windowId)]);
     if (!agents) return;

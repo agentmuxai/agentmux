@@ -369,6 +369,7 @@ const NameField = (props: FieldProps & { onKeyDown: (e: KeyboardEvent) => void }
 
 const RuntimeField = (props: FieldProps & { template: AgentDefinition; runtime: RuntimeChoice }): JSX.Element => {
     const { containerSupported, canPickContainer, dockerChecking, imageAccess, pickRuntime } = props.runtime;
+    const workspaceOnly = () => props.runtime.workspaceOnly?.() === true;
     // Why the option is off is the first reason that holds: the harness has no container build (whatever Docker says), then
     // Docker not answered yet, then Docker not there.
     const containerLabel = () =>
@@ -389,13 +390,15 @@ const RuntimeField = (props: FieldProps & { template: AgentDefinition; runtime: 
                 disabled={props.submitting()}
                 data-testid="create-from-template-runtime-select"
             >
-                <option value="host">{t("agentCreate.runtime.native")}</option>
-                <option value="container" disabled={!canPickContainer()}>
-                    {containerLabel()}
-                </option>
+                <option value="host">{workspaceOnly() ? t("agentCreate.runtime.workspace") : t("agentCreate.runtime.native")}</option>
+                <Show when={!workspaceOnly()}>
+                    <option value="container" disabled={!canPickContainer()}>
+                        {containerLabel()}
+                    </option>
+                </Show>
             </Select>
             <span class="agent-create-form-note" data-testid="create-from-template-runtime-note">
-                {t("agentCreate.runtime.note")}
+                {workspaceOnly() ? t("agentCreate.runtime.workspaceNote") : t("agentCreate.runtime.note")}
             </span>
             <Show when={containerSupported() && containerImageNote(imageAccess())}>
                 {(note) => (
@@ -404,7 +407,7 @@ const RuntimeField = (props: FieldProps & { template: AgentDefinition; runtime: 
                     </span>
                 )}
             </Show>
-            <Show when={!containerSupported()}>
+            <Show when={!containerSupported() && !workspaceOnly()}>
                 <span class="agent-create-form-note">{t("agentCreate.runtime.nativeOnly", { name: props.template.name })}</span>
             </Show>
         </label>

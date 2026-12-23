@@ -340,6 +340,8 @@ impl Store {
             let _ = std::fs::remove_file(&tmp);
             return link.is_file().then_some(link);
         }
+        // Some systems give a copy the date of what it was copied from; it was made now.
+        let _ = set_mtime(&tmp, filetime_now());
         if std::fs::rename(&tmp, &link).is_err() {
             let _ = std::fs::remove_file(&tmp);
             // The old copy may be open in an agent's editor (Windows keeps it
@@ -445,6 +447,8 @@ impl Store {
             let _ = std::fs::create_dir_all(dir);
         }
         let _ = std::fs::write(&marker, b"");
+        // Sending it again is a use of it, and writing nothing over nothing may not date the file.
+        let _ = set_mtime(&marker, filetime_now());
     }
 
     fn is_sent(&self, id: &str) -> bool {
@@ -870,7 +874,7 @@ impl Store {
     /// Every send to an agent, a Chat message or a held message marks its attachment sent, and conversation
     /// history names a sent file by its hash for as long as the history exists, so a sent attachment's blob,
     /// derived files, named links and marker are kept whatever their age. That is the sweep turned off for sent
-    /// files until history can be searched for the hashes it still names (then a file nothing names can go);
+    /// files: one that nothing names any more goes when a person asks for it (`attachments::cleanup`);
     /// only a file never sent (a draft, 7 days) and the housekeeping files are removed by age.
     pub fn sweep_counted(&self, retention: Duration) -> (usize, usize) {
         let now = SystemTime::now();
@@ -887,15 +891,7 @@ impl Store {
                 continue;
             };
             for path in entries {
-                // The attachment a file belongs to: named by its file (blobs, derived, unread), or by its
-                // folder (a named link is `named/<id>/<name>`).
-                let id = if sub == "incoming" || sub == "sessions" {
-                    None
-                } else if sub == "named" {
-                    path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).filter(|id| is_valid_id(id)).map(str::to_string)
-                } else {
-                    path.file_name().and_then(|n| n.to_str()).and_then(|n| n.get(..64)).filter(|id| is_valid_id(id)).map(str::to_string)
-                };
+                let id = owner_of(sub, &path);
                 // A named link is made when the file is sent, so one that exists is a sent file's.
                 let sent = id.as_ref().is_some_and(|id| sub == "named" || *sent_cache.entry(id.clone()).or_insert_with(|| self.is_sent(id)));
                 if sent {
@@ -1098,7 +1094,18 @@ fn io_error(e: std::io::Error) -> process::ProcessError {
     }
 }
 
-fn walk_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+/// The attachment a file under `sub` belongs to: named by its file (blobs, derived, unread), or by its folder (a named
+/// link is `named/<id>/<name>`).
+pub(super) fn owner_of(sub: &str, path: &Path) -> Option<String> {
+    let id = match sub {
+        "incoming" | "sessions" => return None,
+        "named" => path.parent()?.file_name()?.to_str()?,
+        _ => path.file_name()?.to_str()?.get(..64)?,
+    };
+    is_valid_id(id).then(|| id.to_string())
+}
+
+pub(super) fn walk_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;

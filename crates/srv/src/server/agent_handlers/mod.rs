@@ -401,6 +401,7 @@ mod recent_sessions_tests {
             config_watcher,
             messagebus: Arc::new(crate::backend::messagebus::MessageBus::new()),
             http_client: reqwest::Client::new(),
+            local_http_client: crate::http_client::local_client_with(|b| b),
             host_ipc: Arc::new(tokio::sync::Mutex::new(None)),
             host_reg_secret: None,
             local_web_url: String::new(),

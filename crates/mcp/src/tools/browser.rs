@@ -1142,6 +1142,8 @@ fn vault_fill_text(r: &str, body: &Value) -> String {
             d("site"),
             d("field")
         )
+    } else if let Some(parts) = body.pointer("/data/parts_filled").and_then(Value::as_array) {
+        card_fill_text(r, body, parts)
     } else {
         format!(
             "BrowserFill {r}: filled from the Vault entry {} (the value stays hidden: it is not shown to you, in snapshots or in read-backs) on {}, field {:?}.",
@@ -1176,6 +1178,8 @@ fn wait_result_text(body: &serde_json::Value) -> String {
     format!("Done waiting after {waited} ms{in_frame}; the page is {url}.{note} Take a new snapshot before acting.")
 }
 
+mod card_fill_answer;
+use card_fill_answer::card_fill_text;
 mod granted;
 use granted::granted_text;
 

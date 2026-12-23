@@ -22,6 +22,7 @@ vi.mock("@/app/element/disk-encryption", async (importOriginal) => {
 
 import { DiskEncryptionLine, DiskEncryptionNotice } from "./disk-encryption-notice";
 import { setPlatform } from "@/util/platformutil";
+import { onSrvInfo, UI_VERSION } from "@/app/store/srv-info";
 
 afterEach(() => {
     cleanup();
@@ -76,5 +77,23 @@ describe("DiskEncryptionLine", () => {
         await waitFor(() => expect(container.querySelectorAll("li")).toHaveLength(1));
         expect(container.textContent).toContain("Disk encryption is off");
         expect(container.textContent).toContain("LUKS");
+    });
+});
+
+describe("in a cloud workspace", () => {
+    afterEach(() => onSrvInfo({ version: UI_VERSION }));
+
+    it.each(["off", "unknown", "on"] as const)("says nothing about the disk, which is not the person's to encrypt (%s)", async (state) => {
+        onSrvInfo({ version: UI_VERSION, serverKind: "web", caps: { "lan.discovery": "never", "relay.connect": "no", "container.agents": "no", "secrets.store": "workspace-files" } });
+        h.state = state;
+        h.platform = "linux";
+        const { container } = render(() => (
+            <>
+                <DiskEncryptionNotice />
+                <DiskEncryptionLine />
+            </>
+        ));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(container.textContent).toBe("");
     });
 });

@@ -136,6 +136,7 @@ vi.mock("@/app/store/mps", () => {
 
 import { getPaneTab } from "@/app/store/pane-tab-registry";
 import { runCommand } from "@/app/keybindings/app-api";
+import { onSrvInfo } from "@/app/store/srv-info";
 import { setPlatform } from "@/util/platformutil";
 import { NO_HOST_CAPS } from "@/util/host-caps";
 import { FilesModel } from "./files-model";
@@ -1585,6 +1586,14 @@ describe("the Files pane: macOS access prompts (§9.1)", () => {
             ],
         });
         h.state.dirs.set("/Users/a/Documents", [f("cv.pdf")]);
+    });
+    afterEach(() => onSrvInfo({ version: "0.0.1", platform: "" }));
+
+    it("asks nothing when the files are on a server that is not a Mac", async () => {
+        onSrvInfo({ version: "0.0.1", platform: "linux" });
+        const v = mount({ "files:path": "/Users/a/Documents" });
+        await waitFor(() => expect(v.names()).toEqual(["cv.pdf"]));
+        expect(v.container.querySelector(".files-notice")).toBeNull();
     });
 
     it("never lists a protected folder on restore: it waits for a click", async () => {
