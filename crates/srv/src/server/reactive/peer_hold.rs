@@ -139,8 +139,8 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
         return None;
     }
     // A message in the outbox that is sent again by its schedule (Jekt 2.1, section 4): a second sender for it would deliver it twice.
-    if req.request_id.as_deref().is_some_and(|id| crate::backend::jekt_outbox::row_of(id).is_some_and(|row| row.state.max_attempts > 1)) {
-        return being_sent_again(state, req, resp, &host).await;
+    if let Some(row) = req.request_id.as_deref().and_then(crate::backend::jekt_outbox::row_of).filter(|row| row.state.max_attempts > 1) {
+        return being_sent_again(state, req, resp, &host, row.state.expires).await;
     }
     if relay_has_it(state, req.source_agent.as_deref(), name).await {
         return None;
@@ -194,9 +194,19 @@ async fn hold_for_peer(state: &AppState, req: &InjectionRequest, resp: &Injectio
     }
 }
 
+/// The time a message has left until `expires`, rounded up.
+fn time_left(expires: i64, now: i64) -> String {
+    let left = expires.saturating_sub(now).max(0) as u64;
+    if left >= 2 * 3600 {
+        format!("{} h", left.div_ceil(3600))
+    } else {
+        format!("{} min", left.div_ceil(60).max(1))
+    }
+}
+
 /// The answer for a message the outbox is still sending, when no relay can take it: it is on its way, so "agent not found" would
 /// have its sender send the same work again. `None` when the sender is signed in to the relay, which is tried next.
-async fn being_sent_again(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse, host: &str) -> Option<serde_json::Value> {
+async fn being_sent_again(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse, host: &str, expires: i64) -> Option<serde_json::Value> {
     let source = req.source_agent.as_deref().filter(|s| !s.is_empty());
     if let Some(source) = source {
         if crate::muxbus::relay::relay_token(source, &state.id_store, &state.http_client).await.is_some() {
@@ -204,6 +214,7 @@ async fn being_sent_again(state: &AppState, req: &InjectionRequest, resp: &Injec
         }
     }
     let target = &req.target_agent;
+    let left = time_left(expires, agentmux_common::time::now_secs());
     Some(serde_json::json!({
         "success": false,
         "held": true,
@@ -211,7 +222,7 @@ async fn being_sent_again(state: &AppState, req: &InjectionRequest, resp: &Injec
         "retry_when": "peer_online",
         "held_host": host,
         "request_id": resp.request_id,
-        "error": format!("agent {target} is on {host}, which did not answer — it is being sent again for up to 24 h, so don't send it again"),
+        "error": format!("agent {target} is on {host}, which did not answer — it is being sent again for up to {left}, so don't send it again"),
     }))
 }
 

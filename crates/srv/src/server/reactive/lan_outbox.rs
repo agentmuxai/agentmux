@@ -45,7 +45,7 @@ const TELL_FOR_SECS: i64 = 24 * 60 * 60;
 async fn settle(state: &AppState, row: &Row, now: i64) {
     let msg = row.state.msg.as_str();
     if let Some(how) = row.tell.as_deref() {
-        return tell_then_end(row, how, now);
+        return tell_owed(row, how, now);
     }
     match jekt_outbox::step(msg, now) {
         Step::Send => send_again(state, row, now).await,
@@ -54,6 +54,18 @@ async fn settle(state: &AppState, row: &Row, now: i64) {
             tracing::info!(msg, how, "a Jekt v2 message ended with no receipt that settled it");
             tell_then_end(row, how, now);
         }
+    }
+}
+
+/// The note `row` still owes its sender. A receipt may have come since it was owed: a message since delivered has nothing to tell,
+/// and one refused or expired is told with that receipt's own note.
+fn tell_owed(row: &Row, how: &str, now: i64) {
+    use crate::backend::jekt_receipts::{state_of, State};
+    let msg = row.state.msg.as_str();
+    match state_of(msg).map(|kept| kept.state) {
+        Some(State::Delivered) => jekt_outbox::ended(msg, now),
+        Some(State::Refused | State::Expired) => tell_then_end(row, "refused", now),
+        _ => tell_then_end(row, how, now),
     }
 }
 
@@ -188,6 +200,28 @@ mod tests {
         jekt_receipts::record(msg, "hash-1", "beeb", "parlo", None, 1_790_000_000);
         jekt_receipts::put_in_outbox(msg, 1_790_086_400, true, 0);
         InjectionRequest { request_id: Some(msg.to_string()), ..Default::default() }
+    }
+
+    /// A row of `from`'s message `msg` that still owes its sender the note `gave up`.
+    fn owing(msg: &str, from: &str) -> Row {
+        jekt_receipts::record(msg, "hash-1", from, "parlo", None, 1_790_000_000);
+        jekt_receipts::put_in_outbox(msg, 1_790_086_400, true, 0);
+        let state = jekt_receipts::to_keep(msg).unwrap();
+        Row { state, request: String::new(), caller_uid: String::new(), pin_expires: None, pin_reply_by: None, pin_quote: None, pin_seq: None, pin_chain: None, pin_action: None, told: false, tell: Some("gave up".into()) }
+    }
+
+    #[test]
+    fn a_note_still_owed_follows_a_receipt_that_came_since() {
+        let handler = crate::backend::reactive::get_global_handler();
+        handler.register_agent("owedsender", "owed-sender-block", None).unwrap();
+        let delivered = owing("owed-delivered-1", "owedsender");
+        assert!(jekt_receipts::delivered_here("owed-delivered-1", 1_790_000_100));
+        tell_owed(&delivered, "gave up", 1_790_000_200);
+        assert!(!handler.holds_system_note("owedsender", "jekt-receipt:parlo"), "it arrived: nothing to tell");
+        let refused = owing("owed-refused-1", "owedsender");
+        assert!(jekt_receipts::refused_here("owed-refused-1", Some("not_permitted"), 1_790_000_100));
+        tell_owed(&refused, "gave up", 1_790_000_200);
+        assert!(handler.holds_system_note("owedsender", "jekt-receipt:parlo"), "the refusal is told");
     }
 
     #[test]

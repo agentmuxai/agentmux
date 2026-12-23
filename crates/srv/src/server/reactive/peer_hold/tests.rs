@@ -358,7 +358,9 @@ fn a_copy_the_relay_already_holds_ends_the_row_or_sends_it_anew_and_never_waits_
 async fn a_message_still_being_sent_again_says_so_when_no_relay_can_take_it() {
     let state = test_state();
     let (req, resp) = request("Pholdresent", "req-resent-1");
-    let answer = being_sent_again(&state, &req, &resp, "otherbox").await.expect("held");
+    let answer = being_sent_again(&state, &req, &resp, "otherbox", agentmux_common::time::now_secs() + 300).await.expect("held");
+    assert!(answer["error"].as_str().unwrap().contains("for up to 5 min"), "the message's own end: {answer}");
+    assert_eq!((time_left(86_400, 0).as_str(), time_left(10, 0).as_str(), time_left(0, 10).as_str()), ("24 h", "1 min", "1 min"));
     assert_eq!((answer["success"].as_bool(), answer["held"].as_bool(), answer["held_reason"].as_str()), (Some(false), Some(true), Some("peer_offline")));
     assert_eq!(answer["request_id"].as_str(), Some("req-resent-1"));
     assert!(state.mstore.jekt_held_for_target("peer:pholdresent", 10).unwrap().is_empty(), "the outbox has it: no second copy");
