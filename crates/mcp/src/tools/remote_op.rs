@@ -16,6 +16,10 @@ pub(super) fn host_arg(arguments: &Value) -> Option<String> {
     arguments.get("host").and_then(Value::as_str).map(str::trim).filter(|h| !h.is_empty()).map(str::to_string)
 }
 
+/// How long a call with `host` waits: srv gives the other machine 30 s, and its work may take 25. Giving up earlier
+/// drops srv's handler, and reports as failed what the other machine then does.
+const REMOTE_OP_WAIT: std::time::Duration = std::time::Duration::from_secs(40);
+
 /// Run `op` with `params` on `host` as this agent. The answer is srv's `RemoteOpResult` as JSON
 /// (`status`, `result`, `audit_id`, `refused_reason`); an error is only a failure to ask.
 pub(crate) async fn remote_op_call(cx: &ToolCtx<'_>, host: &str, op: &str, params: Value, reason: &str) -> Result<Value> {
@@ -26,6 +30,7 @@ pub(crate) async fn remote_op_call(cx: &ToolCtx<'_>, host: &str, op: &str, param
         .client
         .post(&url)
         .header(AUTH_KEY_HEADER, cx.auth_key)
+        .timeout(REMOTE_OP_WAIT)
         .json(&body)
         .send()
         .await
@@ -84,6 +89,15 @@ pub(crate) fn pretty(host: &str, answer: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::test_stub::{stub_srv_after, Fixture};
+
+    #[tokio::test]
+    async fn a_call_with_host_outwaits_the_clients_own_limit() {
+        let wait = std::time::Duration::from_millis(600);
+        let srv = stub_srv_after(wait, "200 OK", json!({ "status": "done", "result": {} }).to_string());
+        let fx = Fixture::impatient(&srv, wait / 3);
+        remote_op_call(&fx.cx(), "Area54", "agents.list", json!({}), "").await.unwrap();
+    }
 
     #[test]
     fn a_refusal_for_an_older_machine_names_the_version_to_update_to_once() {
