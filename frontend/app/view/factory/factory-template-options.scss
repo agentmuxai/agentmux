@@ -74,3 +74,102 @@
     white-space: normal;
     overflow-wrap: anywhere;
 }
+
+// One template looked at, before it is made.
+.factory-look {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.factory-look__name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0;
+}
+
+.factory-look__text,
+.factory-look__makes,
+.factory-flow__aside {
+    margin: 0;
+    color: var(--secondary-text-color);
+}
+
+// The question stays in view while the chart above it scrolls.
+.factory-look__ask {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-2) 0;
+    border-top: 1px solid var(--border-color);
+    background: var(--main-bg-color);
+}
+
+.factory-look__question {
+    margin: 0;
+    font-weight: 600;
+}
+
+.factory-look__error {
+    margin: 0;
+    color: var(--error-text-color);
+}
+
+.factory-look__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+// The flow, top to bottom: stages in boxes on one line, and the points where work stops between them.
+.factory-flow__line {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.factory-flow__step {
+    position: relative;
+    max-width: 100%;
+    margin: 0;
+    padding: var(--space-1) var(--space-2);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    box-sizing: border-box;
+}
+
+// The line from the step above.
+.factory-flow__step + .factory-flow__step {
+    margin-top: var(--space-3);
+}
+
+.factory-flow__step + .factory-flow__step::before {
+    content: "";
+    position: absolute;
+    left: var(--space-3);
+    bottom: calc(100% + 1px);
+    height: var(--space-3);
+    border-left: 1px solid var(--secondary-text-color);
+}
+
+.factory-flow__step--check,
+.factory-flow__step--person {
+    border-style: dashed;
+    border-radius: var(--radius-full);
+    color: var(--secondary-text-color);
+}
+
+.factory-flow__step--person {
+    border: 2px solid var(--accent-color);
+    color: inherit;
+    font-weight: 600;
+}
