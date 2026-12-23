@@ -273,4 +273,6 @@ pub(crate) fn enabled(state: &AppState) -> bool {
 }
 
 #[cfg(test)]
+mod receive_limits_tests;
+#[cfg(test)]
 mod tests;
