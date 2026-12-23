@@ -116,6 +116,12 @@ pub(crate) fn forward_launch(
     data_dir: &std::path::Path,
     dir_hash: &str,
 ) -> Result<(), ForwardError> {
+    // This process was started by what the person just did, so Windows lets it bring a window forward. The running
+    // AgentMux, which shows what was asked for, may only if it is allowed to before it is handed the launch.
+    #[cfg(target_os = "windows")]
+    unsafe {
+        let _ = ::windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(::windows::Win32::UI::WindowsAndMessaging::ASFW_ANY);
+    }
     match crate::launch_link::link() {
         Some(link) => forward_host_cmd_with_args(data_dir, dir_hash, "open_link", serde_json::json!({ "link": link })),
         None => forward_open_new_window(data_dir, dir_hash),
@@ -511,6 +517,15 @@ pub(crate) fn bind_socket_with_recovery(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_running_app_may_come_forward_before_it_is_handed_the_launch() {
+        let source = include_str!("second_instance.rs");
+        let body = &source[source.find("pub(crate) fn forward_launch(").expect("forward_launch")..];
+        let allow = body.find("AllowSetForegroundWindow(").expect("the call");
+        let hand_over = body.find("crate::launch_link::link()").expect("the hand-over");
+        assert!(allow < hand_over);
+    }
+
     use super::{await_running_instance, ForwardError, Handoff};
 
     /// A relaunch during a quit takes the socket/pipe as soon as the old

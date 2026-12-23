@@ -106,12 +106,31 @@ fn hand_over(state: &Arc<AppState>, link: &str, window: Option<&str>) {
     };
     let outcome = answer.get("outcome").and_then(|v| v.as_str()).unwrap_or("");
     tracing::info!(outcome, "[deeplink] a link from another program");
+    if outcome == "refused" {
+        return say_refused(state, &answer, window);
+    }
     if !matches!(outcome, "opened" | "reused") {
         return;
     }
     if let Some(label) = answer.get("window_id").and_then(|v| v.as_str()).and_then(|w| label_of_window(state, w)) {
         crate::ui_tasks::focus::focus_window_blocking(state, &label);
     }
+}
+
+/// A refused link opens nothing: the person is brought to AgentMux, and its window says why.
+fn say_refused(state: &Arc<AppState>, answer: &serde_json::Value, window: Option<&str>) {
+    let label = window.and_then(|w| label_of_window(state, w)).or_else(|| {
+        let ids = state.shadow_backend_window_ids.lock();
+        ids.contains_key("main").then(|| "main".to_string()).or_else(|| ids.keys().next().cloned())
+    });
+    let Some(label) = label else { return };
+    crate::ui_tasks::focus::focus_window_blocking(state, &label);
+    crate::events::emit_event_to_window(state, &label, "deeplink-refused", &refusal_of(answer));
+}
+
+/// What the window is told of a refused link: srv's reason and what would work, and nothing of the link.
+fn refusal_of(answer: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({ "reason": answer.get("reason"), "remedy": answer.get("remedy") })
 }
 
 /// The host's label of the window srv knows as `window_id`.
@@ -131,6 +150,12 @@ mod tests {
         for raw in ["https://example.com", "agentmux:/settings", "agentmux", "", "--background", "agentmux://a\u{7}b"] {
             assert_eq!(link_of(raw), None, "{raw:?}");
         }
+    }
+
+    #[test]
+    fn a_window_is_told_why_a_link_was_refused_and_nothing_of_the_link() {
+        let answer = serde_json::json!({ "outcome": "refused", "label": "agentmux://task/9", "reason": "No such view.", "remedy": "Update AgentMux." });
+        assert_eq!(refusal_of(&answer), serde_json::json!({ "reason": "No such view.", "remedy": "Update AgentMux." }));
     }
 
     #[test]

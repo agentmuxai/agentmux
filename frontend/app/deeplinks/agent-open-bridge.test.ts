@@ -7,7 +7,8 @@ vi.mock("@/app/store/mps", () => ({ onMuxEvent: vi.fn() }));
 vi.mock("@/app/store/mps-history", () => ({ readMuxEventHistory: vi.fn(async () => []) }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/store/global", () => ({ atoms: { muxWindow: () => undefined }, workspace: () => undefined }));
+const notices = vi.hoisted(() => [] as { message: string }[]);
+vi.mock("@/app/store/global", () => ({ atoms: { muxWindow: () => undefined }, workspace: () => undefined, pushNotification: (n: { message: string }) => void notices.push(n) }));
 
 import type { DeepLinkOpenEvent } from "@/types/rpc/DeepLinkOpenEvent";
 import { carryOut, isMine, startDeepLinkOpens, storedHandled, targetOf, wireOutcome, type BridgeDeps } from "./agent-open-bridge";
@@ -48,6 +49,11 @@ describe("opens sent before the window listened", () => {
         const os = { agent_id: "", source: "os" as const, caller_block_id: undefined, tab_id: undefined, window_id: undefined };
         const d = deps({
             lastUsed: () => true,
+            // The host's word that srv refused a link another program handed over.
+            refusals: (show) => {
+                show({ reason: "No such view.", remedy: "Update AgentMux." });
+                show({ reason: null });
+            },
             held: async () => [
                 ev({ ...os, request_id: "started-it", link: "agentmux://kanban" }),
                 ev({ request_id: "expired", expires_at_ms: BigInt(NOW - 1) }),
@@ -57,6 +63,7 @@ describe("opens sent before the window listened", () => {
             ],
         });
         startDeepLinkOpens(d);
+        expect(notices.map((n) => n.message)).toEqual(["No such view. Update AgentMux."]);
         await vi.waitFor(() => expect(d.answered.map(([id]) => id)).toEqual(["started-it", "agent-at-start"]));
         expect(d.openForOs).toHaveBeenCalledWith("agentmux://kanban");
         expect(d.open).toHaveBeenCalledTimes(1);

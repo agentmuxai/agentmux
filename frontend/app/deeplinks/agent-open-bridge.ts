@@ -9,7 +9,7 @@
  * over (G4e): carried out by the operating system's rules (`open.ts` `handleOsOpen`).
  */
 
-import { atoms, workspace } from "@/app/store/global";
+import { atoms, getApi, workspace } from "@/app/store/global";
 import { onMuxEvent } from "@/app/store/mps";
 import { readMuxEventHistory } from "@/app/store/mps-history";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -18,6 +18,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import type { DeepLinkOpenEvent } from "@/types/rpc/DeepLinkOpenEvent";
 import type { DeepLinkOutcome } from "@/types/rpc/DeepLinkOutcome";
 import type { OpenOutcome, OpenTarget } from "./open-types";
+import { showRefusal } from "./refusal-notice";
 
 /** What the bridge reads of the window and does, so it can be tested without one. */
 export interface BridgeDeps {
@@ -36,6 +37,20 @@ export interface BridgeDeps {
     held?(): Promise<DeepLinkOpenEvent[]>;
     /** The requests this window carried out, kept across a reload (srv still holds them then). */
     handled?(): Handled;
+    /** Calls `show` for each link from another program that srv refused and the host brought this window forward for. */
+    refusals?(show: (why: HostRefusal) => void): void;
+}
+
+/** Why srv refused a link another program handed over, as the host passes it on. */
+export interface HostRefusal {
+    reason?: string | null;
+    remedy?: string | null;
+}
+
+/** The notice for a refused link from another program. The link itself is not named: it can hold a private place. */
+function showHostRefusal(why: HostRefusal): void {
+    if (!why.reason) return;
+    showRefusal({ outcome: "refused", label: "", reason: { code: "not_allowed", text: why.reason }, ...(why.remedy ? { remedy: { text: why.remedy } } : {}) }, "");
 }
 
 /** The requests a window carried out. */
@@ -127,6 +142,7 @@ export function startDeepLinkOpens(deps?: BridgeDeps): void {
     started = true;
     const d = deps ?? windowBridgeDeps();
     const seen = d.handled?.() ?? new Set<string>();
+    d.refusals?.(showHostRefusal);
     onMuxEvent(WpsEvent.DeepLinkOpen, (ev: DeepLinkOpenEvent) => void carryOut(ev, d, seen));
     // An open sent while the app was starting (a link that started AgentMux, an agent's open at start-up) came before
     // this window listened: srv holds it until it expires, and `carryOut` takes it once, if it is still this window's.
@@ -148,6 +164,7 @@ function windowBridgeDeps(): BridgeDeps {
         },
         lastUsed: () => typeof document !== "undefined" && document.hasFocus(),
         held: () => readMuxEventHistory(WpsEvent.DeepLinkOpen, "", HELD_OPENS),
+        refusals: (show) => void getApi().listen<HostRefusal>("deeplink-refused", show),
         handled: () => storedHandled(typeof sessionStorage === "undefined" ? undefined : sessionStorage),
         async open(req) {
             const { handleAgentOpen } = await import("./open");
