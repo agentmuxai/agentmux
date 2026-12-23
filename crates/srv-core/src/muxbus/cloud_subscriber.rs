@@ -50,7 +50,7 @@ pub mod sign_in;
 pub mod supervisor;
 use delivery::{claim_and_deliver, PendingResp};
 use session::{SessionLimits, Watchdog};
-use sign_in::{note_refresh, refreshed_same_account, token_for_loop, usable_or_refreshable, wait_for_sign_in};
+use sign_in::{classify_refresh_token_error, note_refresh, refreshed_same_account, token_for_loop, usable_or_refreshable, wait_for_sign_in};
 
 // The relay's WebSocket endpoint has its own domain, and the handshake is at
 // the domain root: no path suffix. The relay side is designed in the private
@@ -1278,30 +1278,6 @@ pub async fn load_valid_token(
     }
 }
 
-/// Classify a `pkce::refresh_token` failure for the broker's
-/// `RefreshErrorKind` — `NoRefreshToken`/`Rejected` in the 4xx range mean
-/// the credential itself is the problem (only a fresh `muxbus.login` fixes
-/// it) *except* 408/429, which mean the request itself was throttled or
-/// timed out, not that the refresh_token was rejected — treating those as
-/// permanent would strand the credential in `NeedsReauth` past a temporary
-/// rate limit (#2275). No response at all is `Unreachable` (never counts
-/// toward needs-reauth); 5xx and parse failures are retried on the next tick.
-fn classify_refresh_token_error(e: crate::muxbus::pkce::RefreshTokenError) -> RefreshErrorKind {
-    use crate::muxbus::pkce::RefreshTokenError;
-    match &e {
-        RefreshTokenError::NoRefreshToken => RefreshErrorKind::PermanentAuthFailure(e.to_string()),
-        RefreshTokenError::Rejected { status, .. }
-            if (400..500).contains(status) && !matches!(status, 408 | 429) =>
-        {
-            RefreshErrorKind::PermanentAuthFailure(e.to_string())
-        }
-        RefreshTokenError::Network(_) => RefreshErrorKind::Unreachable(e.to_string()),
-        RefreshTokenError::Rejected { .. } | RefreshTokenError::ParseFailed(_) => {
-            RefreshErrorKind::Transient(e.to_string())
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::classify_refresh_token_error;
@@ -1621,7 +1597,7 @@ mod tests {
         assert!(matches!(
             classify_refresh_token_error(RefreshTokenError::Rejected {
                 status: 400,
-                body: "invalid_grant".into(),
+                body: r#"{"error":"invalid_grant"}"#.into(),
             }),
             RefreshErrorKind::PermanentAuthFailure(_)
         ));

@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 use super::supervisor::beat;
 use super::CtrlMsg;
 use crate::backend::storage::store::Store;
+use crate::broker::RefreshErrorKind;
 
 /// [`super::load_valid_token`] for the subscriber's own loop, which stamps its progress once the
 /// call returns. Only code that runs in the loop may stamp: the helper is shared with callers
@@ -21,6 +22,33 @@ pub(super) async fn token_for_loop(mstore: &Arc<Store>, scheduler: &crate::broke
     let token = super::load_valid_token(mstore, scheduler).await;
     beat();
     token
+}
+
+/// Classify a `pkce::refresh_token` failure for the broker's `RefreshErrorKind`. Only a missing refresh token, or a refusal in
+/// the token server's own words, means the credential itself is the problem (only a fresh `muxbus.login` fixes it). A 4xx with
+/// any other body is someone else's answer (a company network's own page, say), and 408/429 mean the request was throttled or
+/// timed out (#2275): both are tried again. No response at all is `Unreachable` (never counts toward needs-reauth).
+pub(super) fn classify_refresh_token_error(e: crate::muxbus::pkce::RefreshTokenError) -> RefreshErrorKind {
+    use crate::muxbus::pkce::RefreshTokenError;
+    match &e {
+        RefreshTokenError::NoRefreshToken => RefreshErrorKind::PermanentAuthFailure(e.to_string()),
+        RefreshTokenError::Rejected { status, body }
+            if (400..500).contains(status) && !matches!(status, 408 | 429) && is_token_server_refusal(body) =>
+        {
+            RefreshErrorKind::PermanentAuthFailure(e.to_string())
+        }
+        RefreshTokenError::Network(_) => RefreshErrorKind::Unreachable(e.to_string()),
+        RefreshTokenError::Rejected { .. } | RefreshTokenError::ParseFailed(_) => RefreshErrorKind::Transient(e.to_string()),
+    }
+}
+
+/// Whether `body` is an OAuth token server's error answer (RFC 6749, section 5.2).
+fn is_token_server_refusal(body: &str) -> bool {
+    let error = serde_json::from_str::<serde_json::Value>(body).ok().and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string));
+    matches!(
+        error.as_deref(),
+        Some("invalid_grant" | "invalid_client" | "invalid_request" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope")
+    )
 }
 
 /// What the last refresh failure said, while it still stands: the one the log has already shown.
@@ -92,6 +120,18 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+
+    #[test]
+    fn a_4xx_page_that_is_not_the_token_servers_is_tried_again() {
+        use crate::muxbus::pkce::RefreshTokenError;
+        let rejected = |status, body: &str| classify_refresh_token_error(RefreshTokenError::Rejected { status, body: body.into() });
+        for body in ["<html><body>Blocked by your network</body></html>", "", r#"{"error":"forbidden_by_policy"}"#] {
+            assert!(matches!(rejected(403, body), RefreshErrorKind::Transient(_)), "{body}");
+        }
+        for body in [r#"{"error":"invalid_grant"}"#, r#"{"error":"invalid_client","error_description":"x"}"#] {
+            assert!(matches!(rejected(400, body), RefreshErrorKind::PermanentAuthFailure(_)), "{body}");
+        }
+    }
 
     #[test]
     fn a_failure_is_news_once_and_again_only_when_it_changes() {
