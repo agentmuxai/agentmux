@@ -17,6 +17,8 @@ export const AWAY_SETTING = "away:allow";
 
 /** How often the list is read while a code is showing, so a browser that just paired appears without a click. */
 export const WATCH_MS = 4000;
+/** How often it is read with no code showing, while a pairing waits for the browser's key. */
+export const WAITING_MS = 10_000;
 
 /** A pairing code on screen: what to type, and the unix ms its time is up. */
 export type AwayCode = { code: string; expiresAt: number };
@@ -54,6 +56,7 @@ export function createAwayPanel(now: () => number = Date.now) {
     let tick: ReturnType<typeof setInterval> | undefined;
     let expiry: ReturnType<typeof setTimeout> | undefined;
     let watch: ReturnType<typeof setInterval> | undefined;
+    let waiting: ReturnType<typeof setTimeout> | undefined;
 
     const stopTimers = () => {
         if (expiry !== undefined) clearTimeout(expiry);
@@ -61,21 +64,40 @@ export function createAwayPanel(now: () => number = Date.now) {
         if (tick !== undefined) clearInterval(tick);
         expiry = watch = tick = undefined;
     };
+    const stopWaiting = () => {
+        if (waiting !== undefined) clearTimeout(waiting);
+        waiting = undefined;
+    };
     // Bumped when AgentMux Away is turned off or the block goes away: an answer that comes after that is dropped.
     let generation = 0;
     onCleanup(() => {
         generation++;
         stopTimers();
+        stopWaiting();
     });
+
+    /**
+     * A pairing with no check code yet gets one when the browser sends its key, which nothing here is told of: the list is
+     * read again while one waits. With a code on screen the watch is already reading it.
+     */
+    const readWhileWaiting = () => {
+        stopWaiting();
+        if (code() !== null || !pairings().some((p) => !p.confirmed && !p.check_code)) return;
+        waiting = setTimeout(() => void refresh(), WAITING_MS);
+    };
 
     /** Reads the browsers paired from this computer. A failure is shown; the list stays as it was. */
     const refresh = async (): Promise<void> => {
+        const started = generation;
         try {
             const out = await RpcApi.AwayPairingsCommand(TabRpcClient);
+            if (started !== generation) return;
             setPairings(out.pairings.filter((p) => !p.revoked));
         } catch (e) {
+            if (started !== generation) return;
             setError(refusalText(e));
         }
+        readWhileWaiting();
     };
 
     /** Drops the code from the screen: its time is up, or AgentMux Away was turned off. */
@@ -137,6 +159,7 @@ export function createAwayPanel(now: () => number = Date.now) {
     const reset = () => {
         generation++;
         clearCode();
+        stopWaiting();
         setPairings([]);
         setError(null);
     };
