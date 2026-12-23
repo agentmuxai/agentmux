@@ -37,6 +37,22 @@ pub fn global() -> Option<Arc<AgentProcessRegistry>> {
     GLOBAL.get().cloned()
 }
 
+/// How much higher than srv's own `oom_score_adj` what it starts for an agent or a pane is set.
+#[cfg(target_os = "linux")]
+const OOM_SCORE_RAISE: i32 = 500;
+
+/// Has the kernel end `pid`, and whatever it forks from here on, before srv when memory runs out. Best effort: a
+/// process that has already gone has nothing to raise.
+fn kill_before_srv(pid: u32) {
+    #[cfg(target_os = "linux")]
+    {
+        let own = std::fs::read_to_string("/proc/self/oom_score_adj").ok().and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(0);
+        let _ = std::fs::write(format!("/proc/{pid}/oom_score_adj"), (own + OOM_SCORE_RAISE).min(1000).to_string());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = pid;
+}
+
 /// Assign a freshly-spawned child PID to `block_id`'s tracker, creating the
 /// tracker if needed. The single call site every `Controller` impl should use
 /// immediately after its own spawn — no-ops silently if the registry global
@@ -167,6 +183,7 @@ pub fn record_untracked_cli(pid: Option<u32>) {
     #[cfg(unix)]
     if let Some(pid) = pid {
         debug_assert!(agentmux_common::process::leads_own_group(pid), "{pid} should lead its own process group");
+        kill_before_srv(pid);
         if global().is_some() {
             super::roots_file::record(pid);
         }
@@ -464,6 +481,7 @@ impl AgentProcessRegistry {
     /// The tracker is an agent's or a terminal's (see
     /// [`ensure_tracker_kind`](Self::ensure_tracker_kind)).
     pub fn assign_kind(&self, block_id: &str, pid: u32, agent: bool) -> Result<(), String> {
+        kill_before_srv(pid);
         let tracker = self.ensure_tracker_kind(block_id, agent);
         // Before the assignment: what srv started here is recorded even when the tracker refuses it.
         self.note_started(block_id, pid);
@@ -510,6 +528,7 @@ impl AgentProcessRegistry {
     /// Add `pid` to `block_id`'s tracker if it has one, without marking it a
     /// root. `Ok(false)` when the block has no tracker.
     pub fn adopt(&self, block_id: &str, pid: u32) -> Result<bool, String> {
+        kill_before_srv(pid);
         let tracker = match self.inner.lock().get(block_id) {
             Some(e) => e.tracker.clone(),
             None => return Ok(false),
@@ -1067,6 +1086,18 @@ mod tests {
 
         // Reap before `registry` drops, so KILL_ON_JOB_CLOSE has nothing left
         // to terminate.
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_srv_starts_for_a_pane_is_ended_for_memory_before_srv() {
+        let score = |pid: &str| std::fs::read_to_string(format!("/proc/{pid}/oom_score_adj")).unwrap().trim().parse::<i32>().unwrap();
+        let registry = AgentProcessRegistry::new(None);
+        let mut child = std::process::Command::new("sleep").arg("5").spawn().unwrap();
+        let _ = registry.assign_kind("test-block-oom", child.id(), true);
+        assert!(score(&child.id().to_string()) > score("self"));
         let _ = child.kill();
         let _ = child.wait();
     }
