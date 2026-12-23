@@ -17,15 +17,19 @@
 //! schedule is rebuilt from block meta at start ([`install`]); one already due
 //! runs at once. The failure is cleared at the wake whatever the agent is doing;
 //! the note waits up to [`NUDGE_PENDING_MS`] for the agent to register (a pane
-//! with no process yet, or one srv's restart resume hasn't reached).
+//! with no process yet, or one srv's restart resume hasn't reached). One that is
+//! wanted running and has no process is started first ([`set_starter`]): restart
+//! resume passes over an agent that is out of quota, and nothing else would.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::agents::failure::{AgentFailure, FailureClass};
 use crate::backend::agent_state::failure_of_block;
 use crate::backend::eventbus::EventBus;
-use crate::backend::obj::Block;
+use crate::backend::obj::{self, Block};
 use crate::backend::storage::store::Store;
 
 /// How long after the reset the wake is, before the jitter.
@@ -47,6 +51,34 @@ struct Context {
 }
 
 static CONTEXT: OnceLock<Context> = OnceLock::new();
+
+/// Starts the agent of a definition id with no pane: the server layer's, which owns what a start needs.
+pub type Starter = Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>;
+
+static STARTER: OnceLock<Starter> = OnceLock::new();
+
+/// Register the starter. Later calls change nothing.
+pub fn set_starter(starter: Starter) {
+    let _ = STARTER.set(starter);
+}
+
+/// The definition to start for `block_id`: wanted running, and with no controller.
+fn to_start(mstore: &Store, block_id: &str, has_controller: bool) -> Option<String> {
+    let block = mstore.get::<Block>(block_id).ok().flatten()?;
+    if has_controller || obj::meta_get_string(&block.meta, "agent:desired", "") != "running" {
+        return None;
+    }
+    Some(obj::meta_get_string(&block.meta, "agentId", "")).filter(|id| !id.is_empty())
+}
+
+async fn start_if_wanted(mstore: &Store, block_id: &str) {
+    let Some(start) = STARTER.get() else { return };
+    let has_controller = crate::backend::blockcontroller::get_controller(block_id).is_some();
+    let Some(agent_id) = to_start(mstore, block_id, has_controller) else { return };
+    if let Err(e) = start(agent_id).await {
+        tracing::info!(block_id = %block_id, error = %e, "limit wake: the agent could not be started");
+    }
+}
 /// The reset each pane was last scheduled (or woken) for: one wake per value.
 static SCHEDULED: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
 
@@ -180,6 +212,7 @@ pub(crate) const NUDGE_STAGGER_MS: u64 = 2_000;
 async fn nudge_when_registered(block: &str, mstore: Arc<Store>, identity: Arc<Store>) {
     let block_id = block;
     let block = block.to_string();
+    start_if_wanted(&mstore, &block).await;
     // The agent may not be registered yet (srv just started and its resume is staggered, or it is slow to
     // start): the note waits for it instead of being dropped.
     // A message held for the agent replays the moment it registers and deletes its row, so what is held is
@@ -447,6 +480,23 @@ mod tests {
         assert_eq!((found, calls), (Some("registered"), 5));
         let never: Option<()> = until_registered(|| None, poll, std::time::Duration::from_millis(30)).await;
         assert_eq!(never, None);
+    }
+
+    #[test]
+    fn only_an_agent_wanted_running_with_no_controller_is_started() {
+        let store = Store::open_in_memory().unwrap();
+        let block = |desired: &str| {
+            let mut b = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+            b.meta.insert("agentId".into(), serde_json::json!("def-1"));
+            b.meta.insert("agent:desired".into(), serde_json::json!(desired));
+            store.insert(&mut b).unwrap();
+            b.oid
+        };
+        let (running, stopped) = (block("running"), block("stopped"));
+        assert_eq!(to_start(&store, &running, false).as_deref(), Some("def-1"));
+        assert_eq!(to_start(&store, &running, true), None, "it has a process");
+        assert_eq!(to_start(&store, &stopped, false), None, "stopping is not undone");
+        assert_eq!(to_start(&store, "no-such-block", false), None);
     }
 
     #[test]

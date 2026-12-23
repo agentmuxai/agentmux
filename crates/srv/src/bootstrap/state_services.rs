@@ -354,6 +354,7 @@ pub fn spawn_state_services(state: &AppState) {
     let vault = Arc::clone(&state.identity_store);
     tokio::task::spawn_blocking(move || backend::vault::signins::move_from_keychain(&vault));
     // An agent out of quota is woken at its reset (SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md §7).
+    install_limit_starter(state);
     backend::limit_wake::install(
         Arc::clone(&state.mstore),
         Arc::clone(&state.work_store),
@@ -417,6 +418,21 @@ pub fn spawn_state_services(state: &AppState) {
 
 /// What this machine sends the machines on the LAN that are behind: fleet Global Memory entries, and the collections
 /// (Kanban boards) it shares with them (SPEC_USER_DATA_SYNC_LAYER §4.2).
+/// How the limit wake starts an agent that has no process at its reset: as restart resume does, never stopping another
+/// agent to make room, and not at all where agents without a pane are turned off.
+fn install_limit_starter(state: &AppState) {
+    let state = state.clone();
+    backend::limit_wake::set_starter(std::sync::Arc::new(move |agent_id: String| {
+        let state = state.clone();
+        Box::pin(async move {
+            if !crate::sagas::park_agents::enabled(&state) {
+                return Err("agents without a pane are turned off".to_string());
+            }
+            crate::server::app_api::agent_attach::start_agent_without_eviction(&state, &agent_id).await.map(|_| ())
+        })
+    }));
+}
+
 fn install_lan_sync(state: &AppState) {
     crate::server::remote_ops::fleet_sync::install(state.clone());
     crate::server::remote_ops::sync_loop::install(state.clone());
