@@ -120,9 +120,10 @@ impl Policy {
     }
     /// App exit: every agent closes gracefully and its `Shell()` sessions
     /// stop. Claims stay: the agent comes back with the app and its lease
-    /// covers the gap (spec §5).
+    /// covers the gap (spec §5). Its panes come back too, so what they hold on other
+    /// computers stays, also of a pane its window's close has detached a moment ago.
     pub const fn app_exit() -> Self {
-        Self { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keeps_sessions: false }
+        Self { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keeps_sessions: true }
     }
 }
 
@@ -929,7 +930,7 @@ mod tests {
         let w = Policy::stop_cli_only(true);
         assert!(!w.release_claims && !w.stop_shell_sessions && !w.stop_background);
         assert_eq!(Policy::replace(), Policy { cli: CliStop::Replace, release_claims: false, stop_shell_sessions: false, stop_background: false, stop_container: false, dock_floaters: false, keeps_sessions: false });
-        assert_eq!(Policy::app_exit(), Policy { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keeps_sessions: false });
+        assert_eq!(Policy::app_exit(), Policy { cli: CliStop::Graceful, release_claims: false, stop_shell_sessions: true, stop_background: false, stop_container: true, dock_floaters: false, keeps_sessions: true });
         // Only a Stop docks the floating panes its agent opened: its pane and tab stay for them to go back to.
         assert!(Policy::stop(true, false).dock_floaters && !Policy::stop_cli_only(true).dock_floaters && !Policy::close().dock_floaters && !Policy::quit().dock_floaters);
         // App exit covers the CLI's own grace and the shell sweep.
