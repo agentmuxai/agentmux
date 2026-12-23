@@ -1078,7 +1078,7 @@ async fn an_upgrade_is_never_started_for_a_run_that_is_not_the_persons_own() {
         let answer = decide(&state, &how, &available, None, false).await;
         let UpdateAnswer::NotPerson { message } = &answer else { panic!("{how:?}: {answer:?}") };
         assert!(message.contains("in their own terminal"), "{message}");
-        assert_eq!(message.contains("update:autoapply"), matches!(how, ConfirmHow::Unknown | ConfirmHow::Forwarded), "a scheduled job is told what works instead: {message}");
+        assert_eq!(message.contains("update:autoapply"), cfg!(target_os = "linux") && how == ConfirmHow::Unknown, "a scheduled job on Linux is told what works instead: {message}");
     }
     // Whoever asks, the same rule says what may be installed.
     let current = release_status("0.60.55", "0.60.55");
