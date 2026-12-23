@@ -636,3 +636,112 @@ fn a_removal_whose_signer_is_still_a_member_is_not_the_persons_to_keep() {
     let cid = c.id.clone();
     assert_eq!(e.with(|ctx| super::reseal::keep(ctx, C, &cid)), Err(OpError::Bad));
 }
+
+/// `to` is offered, by `from`, the last `n` entries of the chain `of` holds, and nothing else passes between them.
+fn offered(to: &mut N, from: &str, of: &N, n: usize) {
+    let entries = &of.chains[C].entries;
+    let req = MembersReq { collection: C.into(), have_n: to.chains[C].entries.len() as u64, offered: entries[entries.len() - n..].to_vec() };
+    to.with(|ctx| ops::members(ctx, from, &req)).unwrap();
+}
+
+/// `e` holds a's change in its chain, and `b`'s removal of `c` only beside it.
+fn held_only_beside() -> (N, N, N, N) {
+    let (mut a, mut b, mut c) = three();
+    let mut e = n(4);
+    join(&mut a, &mut e, "kanban");
+    catch_up(&mut b, &mut a);
+    catch_up(&mut c, &mut a);
+    let seen = ended(&[(&a, 0), (&b, 0), (&e, 0)]);
+    remove(&mut b, &c.id, seen);
+    changes_apart(&mut a);
+    round(&mut e, &mut a);
+    let aid = a.id.clone();
+    offered(&mut e, &aid, &b, 1);
+    (a, b, c, e)
+}
+
+#[test]
+fn a_machine_that_only_held_the_lost_removal_beside_its_chain_waits_too() {
+    let (mut a, mut b, mut c, mut e) = held_only_beside();
+    e.write("task.1", "written on e");
+    assert_eq!(super::reseal::held_back(&e.conn, C), Some((1, vec![c.id.clone()])));
+    round(&mut a, &mut e);
+    catch_up(&mut c, &mut a);
+    ask(&mut c, &mut e);
+    ask(&mut c, &mut a);
+    not_sent(&c, "task.1");
+    // The machine that signed the removal signs it again, and what waited goes.
+    round(&mut b, &mut a);
+    round(&mut e, &mut b);
+    round(&mut b, &mut e);
+    round(&mut a, &mut b);
+    assert_eq!(super::reseal::held_back(&e.conn, C), None);
+    for node in [&a, &b, &e] {
+        assert_eq!(read(node, "task.1").as_deref(), Some("written on e"));
+    }
+    ask(&mut c, &mut a);
+    kept_from(&c, &a, "task.1");
+}
+
+#[test]
+fn removing_the_machine_ends_a_wait_that_came_from_beside_the_chain() {
+    let (mut a, b, c, mut e) = held_only_beside();
+    e.write("task.1", "written on e");
+    let seen = ended(&[(&a, 0), (&b, 0), (&e, 0)]);
+    remove(&mut e, &c.id, seen);
+    assert_eq!(super::reseal::held_back(&e.conn, C), None);
+    round(&mut a, &mut e);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("written on e"));
+}
+
+#[test]
+fn a_removal_beside_the_chain_stops_counting_once_its_signer_is_out() {
+    let (mut a, b, c, mut e) = held_only_beside();
+    e.write("task.1", "written on e");
+    let seen = ended(&[(&a, 0), (&c, 0), (&e, 0)]);
+    remove(&mut a, &b.id, seen);
+    round(&mut e, &mut a);
+    assert_eq!(super::reseal::held_back(&e.conn, C), None);
+    assert!(super::reseal::to_decide(&e.conn, C).is_empty());
+    round(&mut a, &mut e);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("written on e"));
+}
+
+#[test]
+fn a_removal_beside_the_chain_by_a_machine_that_is_out_freezes_nobody() {
+    let (mut a, mut b, mut c) = three();
+    let mut e = n(4);
+    join(&mut a, &mut e, "kanban");
+    catch_up(&mut b, &mut a);
+    catch_up(&mut c, &mut a);
+    let seen = ended(&[(&a, 0), (&b, 0), (&e, 0)]);
+    remove(&mut b, &c.id, seen);
+    let seen = ended(&[(&a, 0), (&c, 0), (&e, 0)]);
+    remove(&mut a, &b.id, seen);
+    round(&mut e, &mut a);
+    let aid = a.id.clone();
+    offered(&mut e, &aid, &b, 1);
+    e.write("task.1", "written on e");
+    assert_eq!(super::reseal::held_back(&e.conn, C), None);
+    round(&mut a, &mut e);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("written on e"));
+}
+
+#[test]
+fn a_machine_let_in_and_removed_beside_the_chain_is_waited_for_there_too() {
+    let (mut a, mut b, mut c, e) = let_in_on_the_losing_side(true);
+    round(&mut c, &mut a);
+    let aid = a.id.clone();
+    offered(&mut c, &aid, &b, 2);
+    c.write("task.1", "written on c");
+    assert_eq!(super::reseal::held_back(&c.conn, C), Some((1, vec![e.id.clone()])));
+    round(&mut a, &mut c);
+    assert_eq!(read(&a, "task.1"), None);
+    // b takes e out again, and what waited goes, under a key e never had.
+    round(&mut b, &mut a);
+    round(&mut c, &mut b);
+    round(&mut a, &mut c);
+    assert_eq!(super::reseal::held_back(&c.conn, C), None);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("written on c"));
+    assert_eq!(e.open(&log::current(&a.conn, C, "task.1").unwrap().unwrap()), None);
+}

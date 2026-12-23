@@ -496,6 +496,7 @@ pub(super) fn store_taken(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, co
                 return Err(OpError::NoKey);
             }
         }
+        super::reseal::note_beside(c, me, collection, chain)?;
         Ok(())
     })?;
     for l in lost {

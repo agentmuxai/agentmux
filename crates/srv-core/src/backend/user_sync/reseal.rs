@@ -10,6 +10,9 @@
 //! under it. Once every machine the lost removal took out is removed in the chain held here (`db_sync_waiting_for`),
 //! they are sealed again under the key that stands and sent ([`settle`]).
 //!
+//! A machine that only ever held such a removal beside its chain waits the same way ([`note_beside`]), as long as the
+//! machine that signed it is a member.
+//!
 //! A machine that only the losing branch let in holds the key that stands and is no member, so no removal names it. Where it
 //! was also removed there, the writes wait until it is removed again ([`gone_to_remove`], `ops::remove_again`), which starts
 //! a key it never had.
@@ -18,7 +21,7 @@
 //! What others wrote under the lost key is let go of, with the floor that names the hole (`floor::let_go`), and a record
 //! left without a state by that is looked at again (`log::recheck`): its origin sends it again.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{params, Connection};
 use zeroize::Zeroizing;
@@ -86,11 +89,25 @@ pub(super) fn carry_over(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, col
     for l in lost.iter().filter(|l| l.target != me.id) {
         conn.execute(
             "INSERT INTO db_sync_waiting_for (collection, target, signer, at) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (collection, target, signer) DO UPDATE SET at = MAX(at, excluded.at)",
+             ON CONFLICT (collection, target, signer) DO UPDATE SET at = MAX(at, excluded.at), beside = 0",
             params![collection, l.target, l.signer, l.at as i64],
         )?;
     }
     Ok(waiting)
+}
+
+/// Records the removals this machine holds only beside its chain ([`Chain::removals_beside`]), so that what it writes
+/// waits for them as it does on a machine that had them. Such a record counts only while its signer is a member
+/// ([`still_in`]).
+pub(super) fn note_beside(conn: &Connection, me: &Me, collection: &str, chain: &Chain) -> rusqlite::Result<()> {
+    for (target, signer, at) in chain.removals_beside(collection).into_iter().filter(|(target, ..)| target != me.id) {
+        conn.execute(
+            "INSERT INTO db_sync_waiting_for (collection, target, signer, at, beside) VALUES (?1, ?2, ?3, ?4, 1)
+             ON CONFLICT (collection, target, signer) DO UPDATE SET at = MAX(at, excluded.at)",
+            params![collection, target, signer, at as i64],
+        )?;
+    }
+    Ok(())
 }
 
 /// Holds back a row this machine just wrote while a machine that was to be removed is still in: the key the row is
@@ -140,12 +157,20 @@ fn waits_on_a_removal(conn: &Connection, collection: &str) -> rusqlite::Result<b
 /// The machines that were to be removed and are not shut out yet. A member is shut out by a removal of it since; a machine
 /// that is no member holds no key made since, whichever removal made it. A chain that can't be read counts each as a member.
 fn still_in(conn: &Connection, collection: &str, chain: &Chain) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = conn.prepare("SELECT target, MAX(at) FROM db_sync_waiting_for WHERE collection = ?1 GROUP BY target ORDER BY target")?;
-    let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?;
+    let mut stmt = conn.prepare("SELECT target, signer, at, beside FROM db_sync_waiting_for WHERE collection = ?1")?;
+    let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)? as u64, r.get::<_, bool>(3)?)))?;
     let members = chain.state(collection).ok().map(|s| s.members);
-    let mut out = Vec::new();
+    let mut targets = BTreeMap::new();
     for row in rows {
-        let (target, at) = row?;
+        let (target, signer, at, beside) = row?;
+        if beside && members.as_ref().is_some_and(|m| !m.contains_key(&signer)) {
+            continue;
+        }
+        let latest = targets.entry(target).or_insert(at);
+        *latest = at.max(*latest);
+    }
+    let mut out = Vec::new();
+    for (target, at) in targets {
         let member = members.as_ref().is_none_or(|m| m.contains_key(&target));
         if !chain.entries.iter().any(|e| e.n >= at && matches!(&e.change, Change::Remove { id, .. } if !member || *id == target)) {
             out.push(target);
