@@ -170,6 +170,25 @@ pub fn holds(block_id: &str, key: &str) -> bool {
     held().holds(block_id, key)
 }
 
+type WhenDelivered = Box<dyn FnOnce() + Send>;
+
+/// What waits for a note to reach its agent, by pane and key. A note that never does (dropped for a newer one, or gone with a restart)
+/// leaves its entry unrun.
+static WHEN_DELIVERED: LazyLock<Mutex<HashMap<(String, String), WhenDelivered>>> = LazyLock::new(Default::default);
+
+/// Run `then` once the note for `block_id` under `key` has gone to the agent. A later call for the same note takes this one's place.
+pub fn when_delivered(block_id: &str, key: &str, then: impl FnOnce() + Send + 'static) {
+    WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner()).insert((block_id.to_string(), key.to_string()), Box::new(then));
+}
+
+/// The note for `block_id` under `key` has gone to the agent: held and taken by a message ([`Attached::delivered`]), or joined to a turn.
+pub fn note_delivered(block_id: &str, key: &str) {
+    let then = WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner()).remove(&(block_id.to_string(), key.to_string()));
+    if let Some(then) = then {
+        then();
+    }
+}
+
 /// `message`, then the notes held for its pane, one per line.
 pub fn with_notes(message: &str, notes: &[(String, String)]) -> String {
     if notes.is_empty() {
@@ -301,6 +320,9 @@ impl Attached {
             let keys = self.notes.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>().join(", ");
             let tokens = crate::backend::context_reading::tokens_now(&self.block_id);
             tracing::info!(block_id = %self.block_id, notes = %keys, tokens, "held notes: went to the agent with a message");
+        }
+        for (key, _) in &self.notes {
+            note_delivered(&self.block_id, key);
         }
         self.notes.clear();
         if let Some(suffix) = self.suffix.take() {
