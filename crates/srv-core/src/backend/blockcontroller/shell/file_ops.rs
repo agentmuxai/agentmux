@@ -69,6 +69,7 @@ enum ExistingFileStat {
     Error,
 }
 
+#[track_caller]
 pub fn handle_append_block_file(
     broker: &mps::Broker,
     block_id: &str,

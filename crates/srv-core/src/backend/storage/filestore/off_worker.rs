@@ -14,7 +14,7 @@
 /// move to another thread while `f` blocks (`tokio::task::block_in_place`).
 /// Anywhere else (a plain thread, a blocking-pool thread, a current-thread
 /// runtime, a test without a runtime) it just calls `f`.
-pub(super) fn off_worker<T>(f: impl FnOnce() -> T) -> T {
+pub(crate) fn off_worker<T>(f: impl FnOnce() -> T) -> T {
     match tokio::runtime::Handle::try_current() {
         Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(f),
         _ => f(),

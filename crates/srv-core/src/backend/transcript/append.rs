@@ -17,6 +17,7 @@ use base64::Engine as _;
 use super::{live, origin_sig, withhold};
 use crate::backend::message_origin::RecordOrigin;
 use crate::backend::mps;
+use crate::backend::storage::filestore::off_worker::off_worker;
 use crate::backend::storage::filestore::{AppendPos, FileStore};
 
 use crate::backend::blockcontroller::shell::handle_append_block_file;
@@ -47,6 +48,7 @@ fn is_defined_agent_zone(zone: &str) -> bool {
 /// A message a paired device sent is the exception: no pane typed it, so it
 /// is stored with who sent it (`viewer::origin`) and published as a plain
 /// record, which the open pane shows.
+#[track_caller]
 pub fn persist_user_line(
     broker: Option<&mps::Broker>,
     block_id: &str,
@@ -61,6 +63,7 @@ pub fn persist_user_line(
 /// [`persist_user_line`] for a message no pane typed (a jekt, a broadcast, a
 /// schedule, the app API): the record is published as a plain one, which an
 /// open pane shows, because no `agent-message-accepted` node stands for it.
+#[track_caller]
 pub fn persist_injected_user_line(
     broker: Option<&mps::Broker>,
     block_id: &str,
@@ -72,6 +75,7 @@ pub fn persist_injected_user_line(
     persist_user_line_as(broker, block_id, data, filestore, global_output_zone, false, record);
 }
 
+#[track_caller]
 fn persist_user_line_as(
     broker: Option<&mps::Broker>,
     block_id: &str,
@@ -131,6 +135,7 @@ fn origin_of_echo(block_id: &str, line: &str, global_output_zone: Option<&str>) 
 ///
 /// A line that is the provider echoing a prompt srv delivered (`origin_ledger`) is stored with
 /// that message's origin, signed like a record srv writes itself; any other line is stored as it is.
+#[track_caller]
 pub fn append_output_line(
     broker: &mps::Broker,
     block_id: &str,
@@ -143,6 +148,7 @@ pub fn append_output_line(
 
 /// [`append_output_line`] for a line an agent's process wrote: besides an echo's origin, it is stored with which
 /// runtime wrote it (`origin_sig::stamp_writer`), so a reader decides what the message may name by who wrote it.
+#[track_caller]
 pub fn append_agent_output_line(
     broker: &mps::Broker,
     block_id: &str,
@@ -154,6 +160,7 @@ pub fn append_agent_output_line(
     append_output_line_by(broker, block_id, line, filestore, global_output_zone, Some(runtime));
 }
 
+#[track_caller]
 fn append_output_line_by(
     broker: &mps::Broker,
     block_id: &str,
@@ -309,6 +316,7 @@ fn append_transcript_with(
 /// still written when there is no global write to rely on: a fenced writer (it
 /// passes no global zone), a quick-launch pane (a provider's shared zone), or a
 /// global write that failed (the line must not be lost).
+#[track_caller]
 pub(crate) fn append_transcript(
     broker: Option<&mps::Broker>,
     block_id: &str,
@@ -471,6 +479,7 @@ fn append_lines_run(
 /// event can interleave with them and one block's events stay in order
 /// (review of #3636). `f` must not append to the same block: the lock isn't
 /// reentrant.
+#[track_caller]
 pub fn with_transcript_order<T>(block_id: &str, f: impl FnOnce() -> T) -> T {
     let _order = transcript_order_lock(block_id);
     f()
@@ -527,19 +536,37 @@ pub(crate) fn publish_transcript_changed_from(
     broker.publish_event::<crate::backend::mps_events::BlockFile>(&event_data, vec![format!("block:{block_id}")], 0);
 }
 
+/// A wait for the order lock this long is logged, with who asked.
+const SLOW_ORDER_LOCK: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Serializes one block's transcript appends with their publish (see
 /// [`append_transcript`]). Striped rather than per block: bounded memory and
 /// nothing to clean up; two blocks that share a stripe only wait for each
 /// other's append.
+///
+/// The holder writes to the store under it, so while one write is slow every later
+/// append on the stripe waits here. That wait is made off the runtime's workers, as
+/// the store's own is (`FileStore::lock_conn`): waiters left on them stall the runtime.
+#[track_caller]
 fn transcript_order_lock(block_id: &str) -> std::sync::MutexGuard<'static, ()> {
     use std::hash::{Hash, Hasher};
     const STRIPES: usize = 64;
     static LOCKS: [std::sync::Mutex<()>; STRIPES] = [const { std::sync::Mutex::new(()) }; STRIPES];
     let mut h = std::collections::hash_map::DefaultHasher::new();
     block_id.hash(&mut h);
-    LOCKS[(h.finish() % STRIPES as u64) as usize]
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    let lock = &LOCKS[(h.finish() % STRIPES as u64) as usize];
+    let asked = std::time::Instant::now();
+    let guard = match lock.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => off_worker(|| lock.lock().unwrap_or_else(|e| e.into_inner())),
+    };
+    let waited = asked.elapsed();
+    if waited >= SLOW_ORDER_LOCK {
+        let site = std::panic::Location::caller();
+        tracing::warn!(site = %site, waited_ms = waited.as_millis() as u64, "transcript: slow to get the order lock");
+    }
+    guard
 }
 
 /// Resolve a block's GLOBAL transcript zone (`agent:<defId>:current`) from its
@@ -684,6 +711,88 @@ mod damage_tests {
         append_transcript(None, block, LINE, Some(&own), Some((&gfs, zone)), true, None);
         assert_eq!(gfs.read_file(zone, "output").unwrap().unwrap(), LINE);
         assert!(!damage::is_damaged(zone));
+    }
+}
+
+/// An append waiting for the order lock leaves the runtime's workers free.
+#[cfg(test)]
+mod order_lock_tests {
+    use std::sync::{mpsc, Arc};
+    use std::time::{Duration, Instant};
+
+    use super::{append_output_line, with_transcript_order};
+    use crate::backend::mps;
+    use crate::backend::storage::filestore::FileStore;
+
+    const HOLD: Duration = Duration::from_millis(600);
+    const CALLERS: usize = 6;
+
+    /// Runs `hold` on a plain thread (it says when it holds, then keeps it for `HOLD`) and `call` in more tasks than
+    /// there are workers meanwhile. The longest gap between ticks of an unrelated task that sleeps 10 ms at a time.
+    async fn longest_tick_gap(
+        hold: impl FnOnce(mpsc::Sender<()>) + Send + 'static,
+        call: impl Fn() + Send + Sync + 'static,
+    ) -> Duration {
+        let (held_tx, held_rx) = mpsc::channel();
+        let holder = std::thread::spawn(move || hold(held_tx));
+        tokio::task::spawn_blocking(move || held_rx.recv().unwrap()).await.unwrap();
+
+        let call = Arc::new(call);
+        let tasks: Vec<_> = (0..CALLERS)
+            .map(|_| {
+                let call = call.clone();
+                tokio::spawn(async move { call() })
+            })
+            .collect();
+
+        let started = Instant::now();
+        let mut last = Instant::now();
+        let mut longest = Duration::ZERO;
+        while started.elapsed() < HOLD {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            longest = longest.max(last.elapsed());
+            last = Instant::now();
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+        holder.join().unwrap();
+        longest
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn appends_queued_behind_a_held_store_do_not_stall_the_runtime() {
+        const BLOCK: &str = "blk-order-lock-store";
+        let fs = Arc::new(FileStore::open_in_memory().unwrap());
+        let (held, written) = (fs.clone(), fs.clone());
+        let gap = longest_tick_gap(
+            move |holding| {
+                let _conn = held.lock_conn();
+                holding.send(()).unwrap();
+                std::thread::sleep(HOLD);
+            },
+            move || append_output_line(&mps::Broker::new(), BLOCK, r#"{"type":"a"}"#, Some(&written), None),
+        )
+        .await;
+        assert!(gap < Duration::from_millis(250), "the runtime stalled for {gap:?} while appends queued on one block");
+        let stored = fs.read_file(BLOCK, "output").unwrap().unwrap();
+        assert_eq!(stored.iter().filter(|b| **b == b'\n').count(), CALLERS, "every queued append was written");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn waiters_on_the_order_lock_itself_do_not_stall_the_runtime() {
+        const BLOCK: &str = "blk-order-lock-held";
+        let gap = longest_tick_gap(
+            |holding| {
+                with_transcript_order(BLOCK, || {
+                    holding.send(()).unwrap();
+                    std::thread::sleep(HOLD);
+                })
+            },
+            || with_transcript_order(BLOCK, || ()),
+        )
+        .await;
+        assert!(gap < Duration::from_millis(250), "the runtime stalled for {gap:?} while waiting on the order lock");
     }
 }
 
