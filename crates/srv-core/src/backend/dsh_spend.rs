@@ -15,7 +15,8 @@
 //!
 //! An agent in a container has its harness's home in its own volume, not on the host: [`container`] reads those logs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
@@ -29,6 +30,16 @@ use crate::backend::usage_of::{Buckets, CallKind, CallUsage, Source};
 pub const ROUTE: &str = "dsh";
 
 const DAY_MS: i64 = 86_400_000;
+
+/// The most of one session log that is decompressed, of one line that is parsed, and of the calls one log may hold. A
+/// container agent writes its own logs, so a log is not trusted to be of any size.
+#[cfg(not(test))]
+const MOST_DECODED: u64 = 256 << 20;
+/// Small in tests, so that a log over it is cheap to make.
+#[cfg(test)]
+const MOST_DECODED: u64 = 4 << 20;
+const MOST_LINE: usize = 16 << 20;
+const MOST_CALLS: usize = 500_000;
 
 #[path = "dsh_spend_container.rs"]
 pub mod container;
@@ -91,14 +102,21 @@ pub struct SessionLog {
 pub fn parse_log(jsonl: &str) -> SessionLog {
     let mut log = SessionLog::default();
     for line in jsonl.lines() {
-        let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else { continue };
-        match row.get("type").and_then(|t| t.as_str()) {
-            Some("session") => log.cwd = row.get("cwd").and_then(|c| c.as_str()).map(str::to_string),
-            Some("assistant/message") => log.calls.extend(call_of(&row)),
-            _ => {}
-        }
+        read_line(&mut log, line);
     }
     log
+}
+
+fn read_line(log: &mut SessionLog, line: &str) {
+    if line.len() > MOST_LINE {
+        return;
+    }
+    let Ok(row) = serde_json::from_str::<serde_json::Value>(line) else { return };
+    match row.get("type").and_then(|t| t.as_str()) {
+        Some("session") => log.cwd = row.get("cwd").and_then(|c| c.as_str()).map(str::to_string),
+        Some("assistant/message") => log.calls.extend(call_of(&row)),
+        _ => {}
+    }
 }
 
 fn call_of(row: &serde_json::Value) -> Option<Call> {
@@ -117,12 +135,7 @@ pub fn day_of(log: &SessionLog, now_ms: i64) -> Spend {
     let day = now_ms.div_euclid(DAY_MS);
     let mut sum = Spend::default();
     for call in log.calls.iter().filter(|c| c.at_ms.div_euclid(DAY_MS) == day) {
-        sum.requests += 1;
-        sum.cost_usd += call.cost_usd();
-        sum.tokens.input += call.tokens.input;
-        sum.tokens.output += call.tokens.output;
-        sum.tokens.cache_creation += call.tokens.cache_creation;
-        sum.tokens.cache_read += call.tokens.cache_read;
+        add(&mut sum, &Spend { requests: 1, tokens: call.tokens.clone(), cost_usd: call.cost_usd() });
     }
     sum
 }
@@ -180,18 +193,59 @@ fn read_one(path: &Path, modified: SystemTime, len: u64, now_ms: i64) -> Option<
     // read yesterday is not today's.
     std::fs::File::open(path)
         .ok()
-        .and_then(|file| keep(path, modified, len, now_ms, file))
+        .and_then(|file| keep(path, modified, len, now_ms, file).ok())
         .or_else(|| seen().lock().unwrap().get(path).filter(|s| s.2 == day).map(|s| (s.3.clone(), s.4.clone(), s.5.clone())))
 }
 
-/// Decodes a session log and keeps what it says under `path` until the file changes. `None`, with nothing kept, when it
-/// cannot be decoded.
-fn keep(path: &Path, modified: SystemTime, len: u64, now_ms: i64, packed: impl std::io::Read) -> Option<(Option<String>, Spend, Arc<Vec<Call>>)> {
-    let log = parse_log(&String::from_utf8_lossy(&zstd::decode_all(packed).ok()?));
-    let spend = day_of(&log, now_ms);
-    let calls = Arc::new(log.calls);
-    seen().lock().unwrap().insert(path.to_path_buf(), (modified, len, now_ms.div_euclid(DAY_MS), log.cwd.clone(), spend.clone(), calls.clone()));
-    Some((log.cwd, spend, calls))
+/// Why a log's bytes gave nothing.
+#[derive(Debug, PartialEq)]
+enum Unread {
+    /// Not a whole compressed stream, as one being written is not.
+    Undecodable,
+    /// Over [`MOST_DECODED`] or [`MOST_CALLS`].
+    TooLarge,
+}
+
+/// The log `packed` holds, within the bounds. Lines are taken one at a time, so no second copy of the whole is made.
+fn decode(packed: impl std::io::Read) -> Result<SessionLog, Unread> {
+    let mut bytes = Vec::new();
+    let decoder = zstd::stream::read::Decoder::new(packed).map_err(|_| Unread::Undecodable)?;
+    decoder.take(MOST_DECODED + 1).read_to_end(&mut bytes).map_err(|_| Unread::Undecodable)?;
+    if bytes.len() as u64 > MOST_DECODED {
+        return Err(Unread::TooLarge);
+    }
+    let mut log = SessionLog::default();
+    for line in bytes.split(|b| *b == b'\n').filter(|line| line.len() <= MOST_LINE) {
+        read_line(&mut log, &String::from_utf8_lossy(line));
+        if log.calls.len() > MOST_CALLS {
+            return Err(Unread::TooLarge);
+        }
+    }
+    Ok(log)
+}
+
+/// Says once for each log and day that it was not read.
+fn warn_once(path: &Path, now_ms: i64, why: &str) {
+    static SAID: OnceLock<Mutex<HashSet<(PathBuf, i64)>>> = OnceLock::new();
+    if SAID.get_or_init(Default::default).lock().unwrap().insert((path.to_path_buf(), now_ms.div_euclid(DAY_MS))) {
+        tracing::warn!(path = %path.display(), why, "a DeepSeek Harness session log was not read: the day's spend may be short");
+    }
+}
+
+/// Decodes a session log and keeps what it says under `path` until the file changes. One that cannot be decoded keeps
+/// nothing, so it is read again; one that is too large keeps what was read of it before, until it changes.
+fn keep(path: &Path, modified: SystemTime, len: u64, now_ms: i64, packed: impl std::io::Read) -> Result<(Option<String>, Spend, Arc<Vec<Call>>), Unread> {
+    let day = now_ms.div_euclid(DAY_MS);
+    let (cwd, spend, calls) = match decode(packed) {
+        Ok(log) => (log.cwd.clone(), day_of(&log, now_ms), Arc::new(log.calls)),
+        Err(Unread::TooLarge) => {
+            warn_once(path, now_ms, "it is too large");
+            seen().lock().unwrap().get(path).filter(|s| s.2 == day).map(|s| (s.3.clone(), s.4.clone(), s.5.clone())).unwrap_or_default()
+        }
+        Err(why) => return Err(why),
+    };
+    seen().lock().unwrap().insert(path.to_path_buf(), (modified, len, day, cwd.clone(), spend.clone(), calls.clone()));
+    Ok((cwd, spend, calls))
 }
 
 /// One log with today's calls: where it is, its day and its calls.
@@ -210,12 +264,12 @@ fn host_reads(dsh_home: &Path, cwd: &str, now_ms: i64) -> Vec<Read> {
 
 /// Adds the day `more` to `sum`.
 pub fn add(sum: &mut Spend, more: &Spend) {
-    sum.requests += more.requests;
+    sum.requests = sum.requests.saturating_add(more.requests);
     sum.cost_usd += more.cost_usd;
-    sum.tokens.input += more.tokens.input;
-    sum.tokens.output += more.tokens.output;
-    sum.tokens.cache_creation += more.tokens.cache_creation;
-    sum.tokens.cache_read += more.tokens.cache_read;
+    sum.tokens.input = sum.tokens.input.saturating_add(more.tokens.input);
+    sum.tokens.output = sum.tokens.output.saturating_add(more.tokens.output);
+    sum.tokens.cache_creation = sum.tokens.cache_creation.saturating_add(more.tokens.cache_creation);
+    sum.tokens.cache_read = sum.tokens.cache_read.saturating_add(more.tokens.cache_read);
 }
 
 fn total(reads: &[Read]) -> Spend {

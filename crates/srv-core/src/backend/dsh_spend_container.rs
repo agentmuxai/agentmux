@@ -4,11 +4,14 @@
 //! The session logs of a harness that runs in its agent's container. They are in the agent's own volume, so they are
 //! listed and read through the running container, counted from memory, and never written to the host. The volume is the
 //! one agent's, so every session in it is that agent's, whatever folder it ran in.
+//!
+//! The logs are the agent's own to write: the figure is only as honest as they are. Their names, sizes and times are
+//! checked, and how much of them is read and held is bounded.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::{gained, keep, seen, total, Read, DAY_MS};
+use super::{gained, keep, seen, total, warn_once, Read, DAY_MS, MOST_CALLS};
 use crate::backend::container::acp_start::provider_home;
 use crate::backend::container::mounts::read_exec;
 use crate::backend::model_gateway::spend::Spend;
@@ -32,10 +35,12 @@ fn entry(line: &str) -> Option<(u64, SystemTime, &str)> {
     let mut parts = line.splitn(3, ' ');
     let len = parts.next()?.parse().ok()?;
     let secs: f64 = parts.next()?.parse().ok()?;
-    let modified = UNIX_EPOCH + Duration::try_from_secs_f64(secs).ok()?;
+    // Both are the agent's to set: a time past what the clock holds must not be added, and a part that reads as a drive
+    // or a separator on Windows would replace the name the log is kept under.
+    let modified = UNIX_EPOCH.checked_add(Duration::try_from_secs_f64(secs).ok()?)?;
     let path = parts.next()?;
     path.split('/')
-        .all(|part| !part.is_empty() && part != "..")
+        .all(|part| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':']))
         .then_some((len, modified, path))
 }
 
@@ -57,6 +62,10 @@ pub async fn sync(container: &str, now_ms: i64) -> Result<(), String> {
         .lines()
         .filter_map(|line| entry(line).map(|(len, at, path)| (len, at, path.to_string())))
         .collect();
+    let mut held: usize = reads(container, now_ms)
+        .iter()
+        .map(|(_, _, calls)| calls.len())
+        .sum();
     for (len, modified, path) in logs {
         let key = kept_under(container).join(&path);
         let day = now_ms.div_euclid(DAY_MS);
@@ -68,6 +77,18 @@ pub async fn sync(container: &str, now_ms: i64) -> Result<(), String> {
         {
             continue;
         }
+        if len > MOST_LOG as u64 {
+            warn_once(&key, now_ms, "it is too large");
+            continue;
+        }
+        if held > MOST_CALLS {
+            warn_once(
+                &kept_under(container),
+                now_ms,
+                "its logs hold too many calls",
+            );
+            break;
+        }
         let argv = [
             "cat".to_string(),
             "--".to_string(),
@@ -76,11 +97,12 @@ pub async fn sync(container: &str, now_ms: i64) -> Result<(), String> {
         match read_exec::read(container, &argv, &[], LIMIT, MOST_LOG).await {
             Ok(read) if read.exit == Some(0) => {
                 // One being written does not decode yet; what was read of it before stands.
-                keep(&key, modified, len, now_ms, read.stdout.as_slice());
+                if let Ok((_, _, calls)) = keep(&key, modified, len, now_ms, read.stdout.as_slice())
+                {
+                    held += calls.len();
+                }
             }
-            other => {
-                tracing::warn!(container, path = %path, why = ?other.map(|o| o.exit), "a session log was not read")
-            }
+            other => warn_once(&key, now_ms, &format!("{:?}", other.map(|o| o.exit))),
         }
     }
     Ok(())
@@ -116,7 +138,8 @@ pub fn keep_for_test(container: &str, path: &str, jsonl: &str, now_ms: i64) {
         packed.len() as u64,
         now_ms,
         packed.as_slice(),
-    );
+    )
+    .expect("a test log is read");
 }
 
 #[cfg(test)]

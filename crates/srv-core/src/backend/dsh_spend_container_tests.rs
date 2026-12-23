@@ -88,3 +88,63 @@ async fn a_container_that_gives_no_list_is_an_error() {
         Err(read_exec::NOT_RUNNING.to_string())
     );
 }
+
+#[test]
+fn a_listed_name_that_could_replace_the_key_is_dropped() {
+    let under = kept_under("agentmux-dsh-logs-names");
+    for name in [
+        "C:\\Users\\x\\session.jsonl.zstd",
+        "C:x/session.jsonl.zstd",
+        "a\\b/session.jsonl.zstd",
+        "a/./session.jsonl.zstd",
+        "../session.jsonl.zstd",
+        "/etc/session.jsonl.zstd",
+        "a//b",
+    ] {
+        assert_eq!(entry(&format!("10 5.0 {name}")), None, "{name}");
+    }
+    let (len, _, path) =
+        entry("10 5.0 -workspace/s 1/session.v4.jsonl.zstd").expect("a plain name");
+    assert_eq!(len, 10);
+    assert!(under.join(path).starts_with(&under));
+    assert_eq!(
+        entry("10 1e300 a/session.jsonl.zstd"),
+        None,
+        "a time past what the clock holds"
+    );
+}
+
+#[tokio::test]
+async fn a_log_that_decompresses_past_the_bound_keeps_what_was_read_before() {
+    let container = "agentmux-dsh-logs-large";
+    let (lists, cats) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let asked = cats.clone();
+    let good = zstd::encode_all(log(2).as_bytes(), 3).unwrap();
+    // A few hundred bytes that decompress to twice the bound.
+    let large = zstd::encode_all(vec![b'\n'; 8 << 20].as_slice(), 3).unwrap();
+    assert!(large.len() < 64 << 10, "{}", large.len());
+    stand_in_for_test(container, move |argv, _| match argv[0].as_str() {
+        "sh" => {
+            let size = if lists.fetch_add(1, Ordering::SeqCst) == 0 {
+                100
+            } else {
+                200
+            };
+            said(format!("{size} 1796300000.5 w/s/session.v4.jsonl.zstd\n").into_bytes())
+        }
+        _ => said(if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+            good.clone()
+        } else {
+            large.clone()
+        }),
+    });
+    for _ in 0..3 {
+        sync(container, NOON).await.unwrap();
+    }
+    assert_eq!(today(container, NOON).requests, 2);
+    assert_eq!(
+        cats.load(Ordering::SeqCst),
+        2,
+        "the large one is not read again until it changes"
+    );
+}
