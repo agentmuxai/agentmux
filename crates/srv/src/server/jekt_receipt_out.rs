@@ -31,7 +31,7 @@ fn owed(req: &InjectionRequest) -> Option<(String, String)> {
 /// `req` was delivered to its agent: send the sender its `delivered` receipt, when one is owed. Never waits and never fails the
 /// delivery: it is made and sent on its own.
 pub(super) fn delivered(state: &AppState, req: &InjectionRequest) {
-    jekt_receipts::resend_landed(req.request_id.as_deref());
+    jekt_receipts::resend_landed(&state.mstore, req.request_id.as_deref());
     let Some((msg, env)) = owed(req) else { return };
     if let Some(owed) = jekt_receipts::Owed::of(req) {
         crate::backend::jekt_dedup::note(&owed, State::Delivered, None, agentmux_common::time::now_secs()); // a copy of it is now answered from the record
@@ -49,6 +49,15 @@ pub(super) fn delivered(state: &AppState, req: &InjectionRequest) {
 async fn send(state: &AppState, out: InjectionRequest, msg: &str) {
     let answer = Box::pin(super::reactive::deliver(state, super::ReactiveAuthVia::FullAuthKey, "", out)).await;
     tracing::debug!(msg, success = answer.get("success").and_then(|v| v.as_bool()), "a delivered receipt was sent");
+}
+
+/// Ask the relay whether the injection `id` that agent `from` sent was picked up (`relay_watch`'s delivery check).
+pub(crate) fn delivered_at_relay(from: String, id: String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<bool>> + Send>> {
+    Box::pin(async move {
+        let state = super::jekt_cold::relay_state()?;
+        let credential = crate::muxbus::relay::relay_token(&from, &state.id_store, &state.http_client).await?;
+        crate::muxbus::relay::injection_delivered(&crate::muxbus::relay::rest_base_url(), &state.http_client, &credential.token, &from, &id).await
+    })
 }
 
 /// Send a receipt the relay's delivery path made (a message that came by the cloud relay), in the background. Nothing is

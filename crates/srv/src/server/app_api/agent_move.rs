@@ -226,7 +226,7 @@ async fn destination_key(state: &AppState, peer: &crate::backend::lan::discovery
         return Err(refuse(StatusCode::BAD_GATEWAY, "that computer does not say which install it is, so its key cannot be checked; it needs a newer AgentMux"));
     }
     for name in peer.agents.iter().take(8) {
-        state.lan_discovery.find_agent_lan_pubkey_asking_again(name, &state.http_client).await;
+        state.lan_discovery.find_agent_lan_pubkey_asking_again(name, &state.local_http_client).await;
         let Some(cert) = state.lan_discovery.cached_lan_cert(name) else { continue };
         if cert.instance_id == peer.install_id && cert.check_chain().is_some() {
             if let Some(key) = agentmux_common::jekt_sign::decode_public_key_b64(&cert.instance_pubkey) {

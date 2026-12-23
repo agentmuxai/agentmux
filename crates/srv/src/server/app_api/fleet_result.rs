@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! What a broadcast reports per target (`fleet::fleet_broadcast_impl`): delivered, kept for an agent
-//! out of quota (`person_hold`), or failed. Each is recorded in the audit log as it happened.
+//! that can't take it yet (here, `person_hold`; on another machine, by that machine), or failed. Each is recorded in the audit log as it happened.
 
 use crate::backend::rpc_types::{FleetActionFailure, FleetActionHeld, FleetActionResult};
 
@@ -33,9 +33,9 @@ pub(super) fn settle_broadcast(
                 }
                 result.succeeded.push(outcome.block_id);
             }
-            // Kept for an agent out of quota, with its check started: not a failure.
+            // Kept for later: not a failure.
             Err(error) if crate::server::person_hold::held_note(error).is_some() => {
-                audit(true, None, Some("held for an agent out of quota"));
+                audit(true, None, Some(error));
                 let note = crate::server::person_hold::held_note(error).unwrap_or_default().to_string();
                 result.held.push(FleetActionHeld { id: outcome.block_id, note });
             }
