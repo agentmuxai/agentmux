@@ -294,7 +294,7 @@ pub const KEY_ROUTE_ID: &str = "anthropic";
 /// rate ([`key_route_cost`]) or, when the usage report does not say which kind it was, at the dearest, so the count errs
 /// early, never late.
 const KEY_ROUTE_PRICES: &[Model] = &[
-    Model { id: "fable", label: "Fable", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 10.0, price_out: 50.0, price_cache_read: 0.25 },
+    Model { id: "fable", label: "Fable", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 10.0, price_out: 50.0, price_cache_read: 1.0 },
     Model { id: "opus", label: "Opus", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 5.0, price_out: 25.0, price_cache_read: 0.5 },
     Model { id: "sonnet", label: "Sonnet", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 3.0, price_out: 15.0, price_cache_read: 0.3 },
     Model { id: "haiku", label: "Haiku", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 1.0, price_out: 5.0, price_cache_read: 0.1 },
@@ -445,6 +445,13 @@ mod tests {
         for r in ROUTES {
             assert!(r.model(r.default_model).is_some(), "{}", r.id);
         }
+    }
+
+    #[test]
+    fn a_million_cache_reads_of_fable_5_on_the_key_route_cost_a_dollar() {
+        let tokens = crate::agents::types::TokenCounts { cache_read: 1_000_000, ..Default::default() };
+        let cost = key_route_cost(key_route_price("claude-fable-5"), &tokens, None);
+        assert!((cost - 1.0).abs() < 1e-9, "{cost}");
     }
 
     #[test]

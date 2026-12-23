@@ -276,3 +276,48 @@ async fn a_route_agents_result_frame_carries_what_the_gateway_counted() {
     assert!((frame["total_cost_usd"].as_f64().unwrap() - 0.004).abs() < 1e-12, "{frame}");
     assert!((spend::session_usd(&uid).unwrap_or(0.0) - 0.004).abs() < 1e-12);
 }
+
+/// A stand-in upstream that sends five parts of a Chat Completions stream and then nothing more: the answer never ends.
+async fn unending_upstream() -> String {
+    async fn chat() -> impl IntoResponse {
+        let parts = (0..5).map(|_| {
+            Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(
+                b"data: {\"model\":\"deepseek/deepseek-v4.1-flash-1017\",\"choices\":[{\"delta\":{\"content\":\"some words of the answer \"}}]}\n\n",
+            ))
+        });
+        let body = Body::from_stream(futures_util::StreamExt::chain(futures_util::stream::iter(parts), futures_util::stream::pending()));
+        ([(header::CONTENT_TYPE, "text/event-stream")], body)
+    }
+    let app = axum::Router::new().route("/v1/chat/completions", post(chat));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    url
+}
+
+/// An answer the person stops (or a dropped connection) was still generated and charged: with no count from the provider it is
+/// estimated from what was sent and what was read, and counted as a request.
+#[tokio::test]
+async fn an_interrupted_chat_answer_still_counts_toward_the_day() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    *catalog::TEST_BASE_URL.lock().unwrap() = Some(unending_upstream().await);
+    let (token, _) = agent_on_route(&state, "gw-stopped", true);
+
+    let body = json!({ "model": "x", "stream": true, "messages": [{ "role": "user", "content": "a question ".repeat(100) }] });
+    let req = Request::builder().method(Method::POST).uri("/api/v1/model/openrouter/v1/chat/completions").header("authorization", format!("Bearer {token}"));
+    let resp = build_router(state.clone()).oneshot(req.body(Body::from(body.to_string())).unwrap()).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mut stream = resp.into_body().into_data_stream();
+    let mut read = 0;
+    while read < 5 {
+        let chunk = futures_util::StreamExt::next(&mut stream).await.unwrap().unwrap();
+        read += String::from_utf8_lossy(&chunk).matches("data:").count();
+    }
+    drop(stream);
+
+    let used = spend::today("gw-stopped", agentmux_common::time::now_ms());
+    assert_eq!(used.requests, 1, "{used:?}");
+    assert!(used.cost_usd > 0.0, "{used:?}");
+    assert!(used.tokens.input >= 200 && used.tokens.output >= 20, "estimated from the request and the text read: {used:?}");
+}

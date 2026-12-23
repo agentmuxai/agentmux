@@ -130,8 +130,9 @@ pub(super) async fn forward(state: &AppState, grant: &token::Grant, route_id: &s
     if let Some(key) = &resolved.x_api_key {
         request = request.header("x-api-key", sensitive(key));
     }
+    let sent = bytes.len();
     match request.body(bytes).send().await {
-        Ok(response) => relay(response, grant, &own_endpoint::MODEL, 1.0),
+        Ok(response) => relay(response, grant, &own_endpoint::MODEL, 1.0, sent),
         Err(e) => {
             tracing::warn!(agent = %grant.agent, error = %e.without_url(), "model gateway: an agent's own server could not be reached");
             refuse(StatusCode::BAD_GATEWAY, "api_error", "the agent's own server could not be reached")

@@ -191,15 +191,16 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
     };
     let request = gateway_client().request(parts.method, gw::upstream_url(route, &region, &tail, parts.uri.query())).headers(gw::with_api_version(gw::forwarded_headers(&parts.headers), &tail));
     let request = if route.key_in_x_api_key() { request.header("x-api-key", sensitive(&key)) } else { request.bearer_auth(key.as_str()) };
+    let sent = bytes.len();
     let upstream = request.body(bytes).send().await;
     let price_factor = if route.id == bedrock::ROUTE_ID { profile.price_factor() } else { 1.0 };
     match upstream {
         Ok(response) if key_route => match super::model_gateway_key::named_error(response, &account_name).await {
-            Ok(response) => relay(response, &grant, model, price_factor),
+            Ok(response) => relay(response, &grant, model, price_factor, sent),
             Err(answer) => answer,
         },
         Ok(response) if route.id == bedrock::ROUTE_ID => match bedrock_chat::named_error(response, model, profile, &region).await {
-            Ok(response) => relay(response, &grant, model, price_factor),
+            Ok(response) => relay(response, &grant, model, price_factor, sent),
             Err(answer) => answer,
         },
         // A free model that has used its requests: one sentence that names the limit, not the provider's bare 429.
@@ -209,7 +210,7 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
             tracing::info!(agent = %grant.agent, model = model.id, "model gateway: a free model's request limit is reached");
             refuse(StatusCode::TOO_MANY_REQUESTS, said.kind, &said.message)
         }
-        Ok(response) => relay(response, &grant, model, price_factor),
+        Ok(response) => relay(response, &grant, model, price_factor, sent),
         Err(e) => {
             tracing::warn!(agent = %grant.agent, route = route.id, error = %e.without_url(), "model gateway: upstream unreachable");
             refuse(StatusCode::BAD_GATEWAY, "api_error", &format!("{} could not be reached", route.label))
@@ -219,7 +220,7 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
 
 /// The upstream's answer, streamed through a meter that reads its usage. `price_factor` is what the route's listed prices are
 /// multiplied by when the response has no charge of its own to count (Bedrock's `us` profile costs more).
-pub(super) fn relay(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64) -> Response {
+pub(super) fn relay(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64, sent: usize) -> Response {
     let status = response.status();
     let mut headers = HeaderMap::new();
     for (name, value) in response.headers() {
@@ -233,7 +234,7 @@ pub(super) fn relay(response: reqwest::Response, grant: &token::Grant, model: &'
     } else {
         Box::pin(response.bytes_stream())
     };
-    relay_body(status, headers, body, streaming, grant, model, price_factor)
+    relay_body(status, headers, body, streaming, grant, model, price_factor, sent)
 }
 
 /// An OpenRouter stream with the `null` token counts of its `usage` taken out, which Grok refuses (`null_counts`).
@@ -271,6 +272,8 @@ impl Stream for WithoutNullCounts {
 }
 
 /// A body (the upstream's, or one made here from it) sent on through the meter. `streaming`: it is `text/event-stream`.
+/// `sent`: the size of the request, which an answer that never gave its count is estimated from.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn relay_body(
     status: StatusCode,
     headers: HeaderMap,
@@ -279,8 +282,9 @@ pub(super) fn relay_body(
     grant: &token::Grant,
     model: &'static catalog::Model,
     price_factor: f64,
+    sent: usize,
 ) -> Response {
-    let metered = Metered { inner, tap: Some(UsageTap::new(streaming)), grant: grant.clone(), model, price_factor };
+    let metered = Metered { inner, tap: Some(UsageTap::new(streaming)), grant: grant.clone(), model, price_factor, sent, answered_ok: status.is_success() };
     let mut out = Response::new(Body::from_stream(metered));
     *out.status_mut() = status;
     *out.headers_mut() = headers;
@@ -296,12 +300,34 @@ struct Metered {
     grant: token::Grant,
     model: &'static catalog::Model,
     price_factor: f64,
+    sent: usize,
+    answered_ok: bool,
 }
+
+/// The bytes of a request or an answer counted as one token where the provider gave no count: an estimate.
+const BYTES_PER_TOKEN: usize = 4;
 
 impl Metered {
     fn settle(&mut self) {
         let Some(tap) = self.tap.take() else { return };
-        let (tokens, answered, actual) = used(&self.grant.route, self.model, self.price_factor, tap);
+        // An answer stopped before its count (the person stopped it, or the connection dropped) was still charged by the
+        // provider. What it is counted at is estimated from the size of the request and the text read; how much each
+        // provider really bills for such an answer is not known.
+        let unfinished = self.answered_ok && tap.unfinished();
+        let read = tap.read_bytes();
+        let (mut tokens, answered, mut actual) = used(&self.grant.route, self.model, self.price_factor, tap);
+        if unfinished {
+            if tokens.input + tokens.cache_read + tokens.cache_creation == 0 {
+                tokens.input = (self.sent / BYTES_PER_TOKEN) as u64;
+            }
+            tokens.output = tokens.output.max((read / BYTES_PER_TOKEN) as u64);
+            let estimate = if catalog::counts_like_key_route(&self.grant.route) {
+                catalog::key_route_cost(self.model, &tokens, None)
+            } else {
+                spend::cost(self.model, &tokens)
+            };
+            actual = Some(estimate * self.price_factor);
+        }
         if tokens.input + tokens.output + tokens.cache_read + tokens.cache_creation == 0 {
             return;
         }
@@ -319,7 +345,7 @@ impl Metered {
         }
         tracing::info!(
             agent = %self.grant.agent, model = self.model.id, answered = answered.as_deref().unwrap_or(""),
-            input = tokens.input, output = tokens.output, cache_read = tokens.cache_read, cost_usd = cost,
+            input = tokens.input, output = tokens.output, cache_read = tokens.cache_read, cost_usd = cost, estimated = unfinished,
             "model gateway: response"
         );
     }
