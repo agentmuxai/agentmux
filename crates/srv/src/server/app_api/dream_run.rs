@@ -337,6 +337,20 @@ where
     run_next_with(state, settings, now_ms, account, call, None::<Second<NoSecond>>).await
 }
 
+/// Hold a queued automatic dream whose agent the person has since marked never to dream, or taken out of the groups.
+/// A dream the person asked for is theirs, and an agent that cannot be read is left to the run.
+fn held_out_of_scope(state: &AppState, d: &Dream, now_ms: i64) -> bool {
+    if d.trigger_kind == trigger::PERSON {
+        return false;
+    }
+    let Ok(Some(agent)) = state.mstore.agent_def_get(&d.agent_id) else { return false };
+    let Some(why) = super::dream_scope::refusal(state, &agent) else { return false };
+    if let Err(e) = state.id_store.dream_move(&d.id, dstate::QUEUED, dstate::HELD, &why, "", now_ms) {
+        tracing::warn!(dream = %d.id, "dream.run: the dream could not be held: {e}");
+    }
+    true
+}
+
 /// `run_next`, with the second check when `second` is given: the pass is checked by a model of another maker, and an
 /// autonomous pass that passes is applied here, on its own.
 pub(crate) async fn run_next_with<A, C, Fut, K, KFut>(
@@ -357,7 +371,8 @@ where
     const L: &str = "dream.run";
     // The newest `RECENT_DREAMS`: a night's sweep queues a dream per agent, more than fifty on a large fleet.
     let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, RECENT_DREAMS).map_err(|e| format!("{L}: store: {e}"))?;
-    let queued: Vec<&Dream> = all.iter().filter(|d| d.state == dstate::QUEUED).collect();
+    // The scope was read when a dream was queued; the person may have changed it since.
+    let queued: Vec<&Dream> = all.iter().filter(|d| d.state == dstate::QUEUED && !held_out_of_scope(state, d, now_ms)).collect();
     if queued.is_empty() {
         return Ok(None);
     }
