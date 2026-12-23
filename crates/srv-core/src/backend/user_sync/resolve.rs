@@ -41,9 +41,9 @@ pub struct Verdict {
     /// The hashes of the held entries that do not count.
     pub void: BTreeSet<String>,
     pub questions: Vec<Question>,
-    /// Machines a standing removal, or this machine's answer, put out that the chain still lists: each needs a removal
-    /// signed again.
-    pub owed: BTreeSet<String>,
+    /// Machines a standing removal, or this machine's answer, put out that the chain still lists, each with the
+    /// machines whose removals those are. One of them signs it again, or any member removes it in the ordinary way.
+    pub owed: BTreeMap<String, BTreeSet<String>>,
     /// Other machines' answers that differ from this machine's on the same question.
     pub differing: Vec<Entry>,
     /// The hashes of entries that need not be kept: struck by this machine's answer, with nothing else built on them.
@@ -53,9 +53,15 @@ pub struct Verdict {
 }
 
 impl Verdict {
-    /// Whether nothing is to be sent or applied until a person has acted.
+    /// Whether only a person can go on: a question is open, or more is held than is kept. An owed removal is not one:
+    /// its signer signs it again without being asked.
+    pub fn asks(&self) -> bool {
+        self.too_many || !self.questions.is_empty()
+    }
+
+    /// Whether nothing is to be sent or applied yet.
     pub fn paused(&self) -> bool {
-        self.too_many || !self.questions.is_empty() || !self.owed.is_empty()
+        self.asks() || !self.owed.is_empty()
     }
 }
 
@@ -65,6 +71,11 @@ fn admitted(entry: &Entry) -> Option<&str> {
         Change::Found { member, .. } | Change::Add { member } if member.kind == Kind::Machine => Some(member.id.as_str()),
         _ => None,
     }
+}
+
+/// Whether an entry lets `id` in, whatever kind of member it is.
+fn lets_in(entry: &Entry, id: &str) -> bool {
+    matches!(&entry.change, Change::Found { member, .. } | Change::Add { member } if member.id == id)
 }
 
 /// What the arrows among the live removals reach from `from`.
@@ -259,16 +270,31 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// The machines a standing removal, or this machine's answer, put out that the chain still lists, not having let them
-    /// in again on top of it.
-    fn owed(&self, by: &BTreeSet<usize>, chain: &[usize], state: &State) -> BTreeSet<String> {
-        let lets_in = |i: usize, x: &str| matches!(&self.entries[i].change, Change::Found { member, .. } | Change::Add { member } if member.id == x);
-        let mut owed = BTreeSet::new();
+    /// Whether `x`, which `chain` lists, left it by an entry that `r` does not stand on, and so was let in again later.
+    fn came_back(&self, chain: &[usize], x: &str, r: usize) -> bool {
+        let mut inside = false;
+        for &i in chain {
+            if lets_in(self.entries[i], x) {
+                inside = true;
+            } else if inside && self.entries[i].change.puts_out().contains(&x) {
+                if i != r && !self.above[r].contains(&i) {
+                    return true;
+                }
+                inside = false;
+            }
+        }
+        false
+    }
+
+    /// The machines the removals of `by` put out that the chain still lists, neither having let them in again on top of
+    /// such a removal nor after another one of them. Each with the signers of those removals.
+    fn owed(&self, by: &BTreeSet<usize>, chain: &[usize], state: &State) -> BTreeMap<String, BTreeSet<String>> {
+        let mut owed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for &r in by {
             for x in self.entries[r].change.puts_out() {
-                let let_in = chain.iter().rev().copied().find(|&i| lets_in(i, x));
-                if state.members.contains_key(x) && let_in.is_some_and(|i| !self.above[i].contains(&r)) {
-                    owed.insert(x.to_string());
+                let let_in = chain.iter().rev().copied().find(|&i| lets_in(self.entries[i], x));
+                if state.members.contains_key(x) && let_in.is_some_and(|i| !self.above[i].contains(&r)) && !self.came_back(chain, x, r) {
+                    owed.entry(x.to_string()).or_default().insert(self.entries[r].signer.clone());
                 }
             }
         }

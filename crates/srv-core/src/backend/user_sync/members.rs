@@ -449,16 +449,15 @@ impl Chain {
         !self.contested.is_empty() && (self.contested.iter().any(removes) || self.entries.last().is_some_and(removes))
     }
 
-    /// Of the machines the rule says are still owed a removal ([`Verdict::owed`]), those `signer` took out itself, by an
-    /// entry that is no longer in the chain. These it signs again.
+    /// The machines `signer` removed by an entry that is no longer in the chain (another, made apart, took its place), that are
+    /// members still and did not leave and come back since: those `signer` is owed by in the verdict.
     pub fn displaced_removals(&self, collection: &str, signer: &str) -> Vec<String> {
-        // Most chains hold no such entry, and the rule is not worked out for those.
-        let mine = |e: &&Entry| e.signer == signer && !e.change.puts_out().is_empty();
-        if !self.side().any(|e| mine(&e)) || !self.state(collection).is_ok_and(|s| s.members.contains_key(signer)) {
+        let Ok(state) = self.state(collection) else { return Vec::new() };
+        if !state.members.contains_key(signer) {
             return Vec::new();
         }
         let owed = self.verdict(collection, signer).owed;
-        owed.into_iter().filter(|id| self.side().filter(mine).any(|e| e.change.puts_out().contains(&id.as_str()))).collect()
+        owed.into_iter().filter(|(_, by)| by.contains(signer)).map(|(id, _)| id).collect()
     }
 
     /// The names `e`, an entry held, took out where it stands: a name that was no member there was out already. Every

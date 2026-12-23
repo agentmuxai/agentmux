@@ -26,7 +26,7 @@ use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{put_out_at, Chain, Change, Entry, Kind, MemberError, Policy, State, Subject, Taken, RULES};
 use super::record::{FloorProof, Record, MAX_RECORD_BYTES};
 use super::reseal::Lost;
-use super::resolve::{chain_without, Verdict, MAX_HELD};
+use super::resolve::{chain_without, MAX_HELD};
 use super::seal::{self, KeyRing};
 
 /// Most collections one `hello` may ask about, and most origins one vector may name.
@@ -274,11 +274,6 @@ pub fn paused(ctx: &Ctx, collection: &str) -> bool {
     ctx.chains.get(collection).is_some_and(|c| c.verdict(collection, ctx.me.id).paused())
 }
 
-/// Whether what the rule asks a person, or the number of entries held, stops this machine: nothing it can sign ends that.
-fn asks(verdict: &Verdict) -> bool {
-    verdict.too_many || !verdict.questions.is_empty()
-}
-
 /// Whether this machine has a removal of its own to sign again ([`redo_removals`]).
 pub fn owed(ctx: &Ctx, collection: &str) -> bool {
     ctx.chains.get(collection).is_some_and(|c| !c.displaced_removals(collection, ctx.me.id).is_empty())
@@ -288,7 +283,7 @@ pub fn owed(ctx: &Ctx, collection: &str) -> bool {
 /// this machine is taking back what it wrote: it is signed only once that is done.
 pub(super) fn round_waits(ctx: &Ctx, collection: &str) -> bool {
     let Some(verdict) = ctx.chains.get(collection).map(|c| c.verdict(collection, ctx.me.id)) else { return false };
-    asks(&verdict) || (!verdict.owed.is_empty() && !log::is_held(ctx.conn, collection).unwrap_or(false))
+    verdict.asks() || (!verdict.owed.is_empty() && !log::is_held(ctx.conn, collection).unwrap_or(false))
 }
 
 fn not_paused(ctx: &Ctx, collection: &str) -> Result<(), OpError> {
@@ -566,7 +561,7 @@ pub(super) fn store_taken(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, co
         let ring = keys.ring(collection);
         store_chain(c, collection, chain)?;
         // While a question is open nothing is lost for good: what a removal started is kept until the answer.
-        let waits = asks(&chain.verdict(collection, me.id));
+        let waits = chain.verdict(collection, me.id).asks();
         let (now, deferred) = if waits {
             super::reseal::defer(c, collection, lost)?;
             (&[][..], Vec::new())
@@ -894,7 +889,7 @@ fn sign_answer(ctx: &Ctx, collection: &str, chain: &Chain, asked: &BTreeSet<Stri
 pub fn redo_removals(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> {
     gate(ctx)?;
     let Some(chain) = ctx.chains.get(collection) else { return Ok(0) };
-    if asks(&chain.verdict(collection, ctx.me.id)) {
+    if chain.verdict(collection, ctx.me.id).asks() {
         return Ok(0);
     }
     let targets = chain.displaced_removals(collection, ctx.me.id);
