@@ -21,6 +21,7 @@ vi.mock("@/app/view/audit/open-audit", () => ({ openAuditAtMessage: openAudit })
 import type { DocumentNode, JektMessageNode } from "@/app/agent-model/node-types";
 import { messagesUnreadFor, resetMessagesUnread } from "@/app/store/messages-unread";
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
+import { setKeepAliveBlockDormant } from "@/app/store/block-component-registry";
 import {
     DEFAULT_MESSAGES_STATE,
     messagesHeaderButtons,
@@ -403,6 +404,18 @@ describe("MessagesPanel", () => {
         focus.mockReturnValue(true);
         window.dispatchEvent(new Event("focus"));
         vi.advanceTimersByTime(SEEN_AFTER_MS + 10);
+        expect(controls.state().seen).toBeGreaterThan(0);
+    });
+
+    it("counts nothing as seen while the pane is not on screen, and counts it once the pane is shown", () => {
+        vi.useFakeTimers();
+        vi.spyOn(document, "hasFocus").mockReturnValue(true);
+        setKeepAliveBlockDormant("p1", true);
+        const { controls } = mount([jekt()]);
+        vi.advanceTimersByTime(SEEN_AFTER_MS + 100);
+        expect(controls.state().seen).toBe(0);
+        setKeepAliveBlockDormant("p1", false);
+        vi.advanceTimersByTime(SEEN_AFTER_MS + 100);
         expect(controls.state().seen).toBeGreaterThan(0);
     });
 
