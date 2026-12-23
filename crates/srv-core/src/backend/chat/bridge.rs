@@ -87,14 +87,19 @@ pub struct PostRate {
 impl PostRate {
     /// Whether `agent` may post in `conversation` now, and if so counts the post. `Err` is how many seconds until it may.
     pub fn allow(&mut self, agent: &str, conversation: &str, now_ms: i64) -> Result<(), u64> {
+        self.allow_at_most(agent, conversation, AGENT_POSTS_PER_MINUTE, now_ms)
+    }
+
+    /// [`Self::allow`] for another kind of call: `what` names what is counted, and `limit` is its allowance in a minute.
+    pub fn allow_at_most(&mut self, agent: &str, what: &str, limit: usize, now_ms: i64) -> Result<(), u64> {
         if self.posts.len() > 4096 {
             self.posts.retain(|_, q| q.back().is_some_and(|last| now_ms - last < MINUTE_MS));
         }
-        let queue = self.posts.entry((agent.to_string(), conversation.to_string())).or_default();
+        let queue = self.posts.entry((agent.to_string(), what.to_string())).or_default();
         while queue.front().is_some_and(|first| now_ms - first >= MINUTE_MS) {
             queue.pop_front();
         }
-        if queue.len() >= AGENT_POSTS_PER_MINUTE {
+        if queue.len() >= limit {
             let retry_ms = queue.front().map_or(MINUTE_MS, |first| (first + MINUTE_MS - now_ms).max(0));
             return Err((retry_ms as u64).div_ceil(1000).max(1));
         }
