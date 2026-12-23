@@ -6069,6 +6069,7 @@
     "drone.runs.pausedAllBanner": "Every trigger is paused (since {{when}}, by {{by}}).",
     "drone.runs.cloudReporters": "Cloud reporters",
     "drone.runs.nextRuns": "Next runs",
+    "drone.runs.onlyWhileWorkspaceOn": "Scheduled runs happen only while this workspace is on.",
     "drone.runs.olderRuns": "Older runs",
     "drone.runs.none": "No runs yet. Runs appear here when a trigger fires or a drone is run by hand.",
     "drone.runs.loadFailed": "These runs could not be read. Try again in a moment.",

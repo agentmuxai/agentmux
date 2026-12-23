@@ -13,6 +13,7 @@ import { tip } from "@/app/element/tip";
 import { makeIconClass } from "@/util/util";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { serverCapIs } from "@/app/store/server-caps";
 import type { NextRunEntry } from "@/types/rpc/NextRunEntry";
 import type { RunRow } from "@/types/rpc/RunRow";
 import type { DroneViewModel } from "./drone-model";
@@ -311,6 +312,10 @@ function NextStrip(props: { runs: DroneRunsModel; openDrone: (droneId: string) =
         <Show when={runs.nextRuns().length > 0}>
             <section class="drone-runs-next" aria-label={t("drone.runs.nextRuns")}>
                 <h3 class="drone-runs-next-title">{t("drone.runs.nextRuns")}</h3>
+                {/* A cloud workspace that is stopped runs nothing, whatever a countdown says. */}
+                <Show when={serverCapIs("update.who", "cloud")}>
+                    <p class="drone-runs-note">{t("drone.runs.onlyWhileWorkspaceOn")}</p>
+                </Show>
                 <For each={runs.nextRuns()}>
                     {(entry) => (
                         <NextStripRow
