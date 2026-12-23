@@ -208,7 +208,7 @@ struct Ask {
 }
 
 /// Learns the membership entries each side lacks. A removal of this machine ends the round.
-fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, mut peer_n: u64, mut peer_head: Option<String>, out: &mut Round) -> Result<(), Ended> {
+fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, mut peer_n: u64, mut peer_head: Option<String>, mut left_out: bool, out: &mut Round) -> Result<(), Ended> {
     for _ in 0..MAX_MEMBER_ASKS {
         let ask = lent(s, |ctx| {
             let chain = ctx.chains.get(collection).ok_or(Ended::NotHere)?;
@@ -222,10 +222,15 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
             let divergent = !same && peer_head.is_some();
             let start = (len.min(peer_n as usize)).saturating_sub(ops::MAX_ENTRIES / 2);
             let (have, skip) = if divergent { (start, start) } else { (len, peer_n as usize) };
+            // A machine the peer leaves out may hold an entry that lost its place, which nothing after its own length
+            // would join on to: it asks from as far back, and offers nothing.
+            let back = len.saturating_sub(ops::MAX_ENTRIES / 2);
+            let (have, skip, windowed) = if left_out { (back, len, back > 0) } else { (have, skip, divergent && start > 0) };
             let offered = chain.entries.iter().skip(skip).take(ops::MAX_ENTRIES).cloned().collect();
-            Ok::<_, Ended>(Ask { have: have as u64, offered, windowed: divergent && start > 0 })
+            Ok::<_, Ended>(Ask { have: have as u64, offered, windowed })
         })??;
         peer_head = None;
+        left_out = false;
         let windowed = ask.windowed;
         let ans = peer.members(&MembersReq { collection: collection.to_string(), have_n: ask.have, offered: ask.offered }).map_err(stop)?;
         if ans.entries.len() > ops::MAX_ENTRIES {
@@ -568,7 +573,7 @@ pub fn tell_removed<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
     };
     // A peer that does not name the collection to this machine has nothing of it to be told.
     let Some(held) = held.into_iter().find(|h| h.collection == collection) else { return out };
-    match exchange_members(s, peer, collection, held.n, held.head, &mut out) {
+    match exchange_members(s, peer, collection, held.n, held.head, false, &mut out) {
         Ok(()) => out,
         Err(ended) => out.end(ended),
     }
@@ -599,7 +604,7 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
         // The peer leaves this machine out of what it answers, which is also how it answers a machine it removed. A
         // former member may still ask for the membership entries up to its own removal, so ask: that is how a removed
         // machine learns it was, and by whom.
-        return match exchange_members(s, peer, collection, mine, None, &mut out) {
+        return match exchange_members(s, peer, collection, mine, None, true, &mut out) {
             // Only what the peer's refusal says is "not a member there"; any other end is what happened.
             Ok(()) | Err(Ended::NotAMemberThere) => out.end(Ended::NotAMemberThere),
             Err(ended) => out.end(ended),
@@ -616,10 +621,10 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
         Err(ended) => return out.end(ended),
     };
     let steps = (|| {
-        exchange_members(s, peer, collection, held.n, held.head.clone(), &mut out)?;
+        exchange_members(s, peer, collection, held.n, held.head.clone(), false, &mut out)?;
         // A removal this machine signed that lost its place is signed again, and offered to this peer at once.
         if lent(s, |ctx| ops::redo_removals(ctx, collection))?.map_err(|e| Ended::Failed(e.code().to_string()))? > 0 {
-            exchange_members(s, peer, collection, held.n, held.head.clone(), &mut out)?;
+            exchange_members(s, peer, collection, held.n, held.head.clone(), false, &mut out)?;
         }
         take_keys(s, peer, collection, &mut out)?;
         // What was held back for a removal goes out once that stands and its key is here.

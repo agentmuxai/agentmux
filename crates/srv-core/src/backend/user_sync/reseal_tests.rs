@@ -612,7 +612,7 @@ fn a_removal_nobody_can_sign_again_is_the_persons_to_decide() {
     assert_eq!(super::reseal::to_decide(&c.conn, C), vec![a.id.clone()]);
     c.write("task.1", "written on c");
     assert_eq!(super::reseal::held_back(&c.conn, C), Some((1, vec![a.id.clone()])));
-    round(&mut c, &mut a);
+    assert!(round(&mut c, &mut a).unsent > 0, "a row held back counts as not sent");
     assert_eq!(read(&a, "task.1"), None, "nothing goes out before the person says");
     let (aid, bid) = (a.id.clone(), b.id.clone());
     assert_eq!(c.with(|ctx| super::reseal::keep(ctx, C, &bid)), Err(OpError::Bad), "only a machine nobody can remove again");
@@ -621,12 +621,11 @@ fn a_removal_nobody_can_sign_again_is_the_persons_to_decide() {
     assert_eq!(super::reseal::held_back(&c.conn, C), None);
     assert!(!super::reseal::any_waiting(&c.conn, C).unwrap(), "written again");
     assert!(!c.chains[C].epoch_contested(), "no doubt left on c");
-    assert!(round(&mut c, &mut a).unsent > 0, "c's push alone did not bring it");
-    // a's own round brings what c wrote again.
+    // A push states how far back c's own records start, so what c wrote again arrives by c's push alone.
+    assert_eq!(round(&mut c, &mut a).unsent, 0);
+    assert_eq!(read(&a, "task.1").as_deref(), Some("written on c"));
     round(&mut a, &mut c);
     assert!(!a.chains[C].epoch_contested(), "nor on a");
-    assert_eq!(read(&a, "task.1").as_deref(), Some("written on c"));
-    assert_eq!(round(&mut c, &mut a).unsent, 0);
 }
 
 #[test]
