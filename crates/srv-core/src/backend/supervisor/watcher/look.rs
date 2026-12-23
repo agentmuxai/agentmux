@@ -58,7 +58,10 @@ impl Supervisor {
         }
         state.status = SupervisorStatus::Watching;
         state.reason = "It looks again if the agent stays quiet.".to_string();
-        self.arm_look(block_id, generation, state, Due { announced: true, ..*due }, agentmux_common::time::now_ms_u64() + delay);
+        let now_ms = agentmux_common::time::now_ms_u64();
+        // Just after the person wrote to it, it is not judged (`not_now`): the time the pane says is one it can keep.
+        let typing = self.block(block_id).and_then(|b| send_gate::typing_ends_ms(&send_gate::facts_of(&self.mstore, &b, now_ms), now_ms));
+        self.arm_look(block_id, generation, state, Due { announced: true, ..*due }, (now_ms + delay).max(typing.unwrap_or(0)));
         true
     }
 
@@ -158,7 +161,10 @@ impl Supervisor {
         if self.not_now(block_id, generation, block, state, due, facts.now_ms) {
             return;
         }
-        let Some((target, ticket)) = self.admit_judge(block_id, generation, block, state, &facts, notify).await else { return };
+        let Some((target, ticket)) = self.admit_judge(block_id, generation, block, state, &facts, notify).await else {
+            // A pause sends its own notice. A pane that is only not judged sends none, so the turn's still goes out.
+            return self.finish_notice(block_id, trigger, finishes && state.status != SupervisorStatus::Paused);
+        };
         state.status = SupervisorStatus::Judging;
         state.reason.clear();
         self.save(block_id, generation, state);

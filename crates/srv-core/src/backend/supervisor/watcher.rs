@@ -363,6 +363,16 @@ impl Supervisor {
         None
     }
 
+    /// A rule of the person's keeps the judge from this agent. Nothing is wrong with the agent, so the pane only says why:
+    /// it does not ask for the person, and no notice of its own goes out.
+    fn say_not_judged(&self, block_id: &str, generation: u64, state: &mut SupervisorState, facts: &TurnFacts, why: String) {
+        state.status = SupervisorStatus::Watching;
+        state.reason = why.clone();
+        state.judge.clear();
+        state.record(SupervisorDecision { at_ms: facts.now_ms, action: SupervisorAction::Waited, verdict: None, reason: why });
+        self.save(block_id, generation, state);
+    }
+
     /// Pause the pane with the reason a judge call was refused (no judge, or a cap), and tell the person once. A budget
     /// refusal is tried again when the budget has room.
     fn pause_for_refusal(
@@ -374,6 +384,9 @@ impl Supervisor {
         (why, group): (String, NoticeGroup),
         notify: bool,
     ) {
+        if why.starts_with(super::runner::NOT_JUDGED) {
+            return self.say_not_judged(block_id, generation, state, facts, why);
+        }
         let repeat = state.status == SupervisorStatus::Paused && state.reason == why;
         policy::apply_pause(state, &why, facts);
         state.judge.clear();
@@ -383,7 +396,7 @@ impl Supervisor {
             let wait = self.budget.lock().unwrap_or_else(|e| e.into_inner()).wait_for_room(facts.now_ms, hourly);
             self.retry_when_budget_frees(block_id, generation, wait);
         }
-        if notify && !repeat && !why.starts_with(super::runner::NOT_JUDGED) && self.first_today(block_id, &why, facts.now_ms) {
+        if notify && !repeat && self.first_today(block_id, &why, facts.now_ms) {
             self.notify_group(block_id, group, format!("Supervisor paused: {why}"));
         }
     }

@@ -14,7 +14,7 @@ use crate::backend::obj::Block;
 use crate::backend::storage::filestore::{FileMeta, FileOpts};
 use crate::backend::storage::store::Store;
 use crate::backend::supervisor::settings::{self, SupervisorSettings};
-use crate::backend::supervisor::{runner, SupervisorState, SupervisorStatus, META_MODE};
+use crate::backend::supervisor::{runner, SupervisorAction, SupervisorState, SupervisorStatus, META_MODE};
 
 use super::super::{for_test, Supervisor};
 
@@ -41,6 +41,14 @@ fn state(store: &Store, pane: &str) -> SupervisorState {
 
 async fn turn_ends(sup: &Arc<Supervisor>, pane: &str) {
     sup.evaluate(pane, Some(TriggerKind::Agent), 2, true, false).await;
+}
+
+/// The person types to `agent` now. A draft is kept only for an agent the store knows.
+fn types_to(store: &Store, agent: &str) -> u64 {
+    let at = agentmux_common::time::now_ms_u64();
+    store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES (?1, 'A', 'claude')", [agent]).unwrap();
+    assert!(store.input_draft_set(agent, "wait", at as i64).unwrap(), "the typing is recorded");
+    at
 }
 
 /// The generation the pane's armed look runs at.
@@ -77,14 +85,39 @@ async fn a_quiet_agent_is_judged_at_the_look_and_a_newer_turn_takes_the_look_ove
 async fn a_look_waits_while_the_person_types_to_the_agent() {
     let (store, sup, pane) = answered("agent-look-typed");
     turn_ends(&sup, &pane).await;
-    let typed_at = agentmux_common::time::now_ms_u64();
-    // A draft is kept only for an agent the store knows.
-    store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('agent-look-typed', 'A', 'claude')", []).unwrap();
-    assert!(store.input_draft_set("agent-look-typed", "wait", typed_at as i64).unwrap(), "the typing is recorded");
+    let typed_at = types_to(&store, "agent-look-typed");
     sup.look_now(&pane, generation(&sup, &pane)).await;
     let state = state(&store, &pane);
     assert!(state.history.is_empty(), "no judge was asked");
     assert_eq!(state.look_at_ms, typed_at + crate::backend::supervisor::send_gate::TYPING_QUIET_MS);
+}
+
+#[tokio::test]
+async fn the_time_a_pane_says_is_one_it_can_keep_after_the_person_wrote() {
+    let (store, sup, pane) = answered("agent-look-just-written");
+    settings::set_settings_for_test(SupervisorSettings { quiet_minutes: 1, cooldown_secs: 0, hourly: 0, ..SupervisorSettings::default() });
+    let wrote_at = types_to(&store, "agent-look-just-written");
+    turn_ends(&sup, &pane).await;
+    assert_eq!(state(&store, &pane).look_at_ms, wrote_at + crate::backend::supervisor::send_gate::TYPING_QUIET_MS);
+}
+
+#[tokio::test]
+async fn a_rule_that_keeps_the_judge_away_is_said_and_does_not_ask_for_the_person() {
+    let (store, sup, pane) = answered("agent-look-own-server");
+    settings::set_settings_for_test(SupervisorSettings { quiet_minutes: 0, cooldown_secs: 0, hourly: 0, ..SupervisorSettings::default() });
+    store
+        .with_tx(|tx| {
+            let mut block = tx.must_get::<Block>(&pane)?;
+            block.meta.insert("cmd:env".into(), json!({ "ANTHROPIC_BASE_URL": "http://127.0.0.1:9" }));
+            tx.update(&mut block)?;
+            Ok(())
+        })
+        .unwrap();
+    turn_ends(&sup, &pane).await;
+    let state = state(&store, &pane);
+    assert_eq!(state.status, SupervisorStatus::Watching);
+    assert!(state.reason.starts_with(runner::NOT_JUDGED), "{}", state.reason);
+    assert_eq!(state.history.iter().map(|d| d.action).collect::<Vec<_>>(), vec![SupervisorAction::Waited]);
 }
 
 #[tokio::test]

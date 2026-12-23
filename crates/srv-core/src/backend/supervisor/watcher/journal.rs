@@ -101,7 +101,14 @@ impl Supervisor {
         let judged = d.verdict.is_some() || d.action == SupervisorAction::NoVerdict;
         // A continue that left the pane waiting was held back at the tripwire.
         let held = d.verdict == Some(Verdict::Continue) && d.action == SupervisorAction::Waited;
-        let row = self.row(block_id, block, state, d, judged, if held { "held" } else { outcome_of(d.action) });
+        let outcome = if held {
+            "held"
+        } else if d.reason.starts_with(super::super::runner::NOT_JUDGED) {
+            "not_judged"
+        } else {
+            outcome_of(d.action)
+        };
+        let row = self.row(block_id, block, state, d, judged, outcome);
         self.write_row(block_id, row, judged);
     }
 
