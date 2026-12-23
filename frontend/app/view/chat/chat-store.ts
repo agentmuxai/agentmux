@@ -44,6 +44,8 @@ export function conversationById(id: string | null | undefined): ChatConversatio
 let holders = 0;
 /** Conversations cached when the last pane closed: nothing was heard of them since, so they are read again. */
 const stale = new Set<string>();
+/** How often the last pane has closed: a read that was under way through one is stale too. */
+let closes = 0;
 let stop: (() => void) | null = null;
 let stopWatch: (() => void) | null = null;
 let generation = 0;
@@ -205,6 +207,11 @@ export function retainChat(): () => void {
             stopWatch?.();
             stopWatch = null;
             for (const conversation of Object.keys(messages())) stale.add(conversation);
+            closes += 1;
+            // The list's counts go out of date too. A pane opened later waits for the list as it is then: a timeline
+            // reads its unread count as it opens, and an old count of none would open it at the end and mark all read.
+            generation += 1;
+            setConversations([]);
         }
     };
 }
@@ -223,6 +230,7 @@ function freshened(cached: ChatMessage[], page: ChatMessage[]): ChatMessage[] {
 export async function loadMessages(conversation: string): Promise<void> {
     const c = client();
     if (!c || (messages()[conversation] && !stale.has(conversation))) return;
+    const closed = closes;
     const page = await c.read({ conversation, limit: CHAT_PAGE });
     const again = stale.delete(conversation);
     batch(() => {
@@ -232,6 +240,7 @@ export async function loadMessages(conversation: string): Promise<void> {
         });
         setMore((m) => ({ ...m, [conversation]: page.length >= CHAT_PAGE }));
     });
+    if (closed !== closes) stale.add(conversation);
 }
 
 /** Reads the page before the oldest one shown. */
