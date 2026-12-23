@@ -150,6 +150,38 @@ export interface TaskInfo {
     updatedAt: number;
 }
 
+/** A scheduled job or a drone, as `jobs:read` shows it: not its brief, nor what a run answered. */
+export interface JobInfo {
+    id: string;
+    name: string;
+    /** `cloud`: an approved job that runs elsewhere and reports in. */
+    source: "cron" | "drone" | "cloud";
+    /** What a run does: messages an agent, files a task, starts a worker, runs a drone. */
+    action: "message" | "task" | "spawn" | "drone" | "cloud";
+    /** The agent that made it; `null` when it is the user's. */
+    owner: string | null;
+    /** The agent it messages. */
+    agent: string | null;
+    trigger: { kind: "cron" | "every" | "once" | "manual"; cron: string | null; timezone: string | null; everySecs: number | null; onceAt: number | null };
+    /** `paused_all`: the user paused every job. `ended`: it reached its own limit. */
+    state: "active" | "paused" | "paused_all" | "ended";
+    nextRunAt: number | null;
+    /** `null` when it never ran. */
+    lastRun: {
+        state: "scheduled" | "skipped" | "pending" | "running" | "finished" | "missed" | "lost";
+        failed: boolean;
+        startedAt: number;
+        endedAt: number | null;
+    } | null;
+    /** Its last run that says either way failed. */
+    failing: boolean;
+    missed: number;
+    /** `null` when no run reported a cost: unknown, not zero. */
+    cost: { todayUsd: number; weekUsd: number } | null;
+    /** `over`: it is over one of its caps today. `enforced`: false when its agent's provider reports no cost, so a cap can't stop it. */
+    caps: { runUsd: number | null; dayUsd: number | null; over: boolean; enforced: boolean };
+}
+
 export interface EventMap {
     visibility: { state: Visibility };
     focus: { focused: boolean };
@@ -231,6 +263,10 @@ export interface AgentMux {
         list(): Promise<AgentInfo[]>;
         /** Needs `agents:send`. Returns the message id. */
         send(agent: string, text: string): Promise<string>;
+    };
+    jobs: {
+        /** Needs `jobs:read`. */
+        list(): Promise<{ jobs: JobInfo[]; allPaused: boolean }>;
     };
     tasks: {
         /** Needs `tasks:read`. The Kanban's unfinished tasks and those finished in the last 7 days. */

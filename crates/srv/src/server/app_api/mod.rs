@@ -241,6 +241,7 @@ pub(crate) mod factory_waiting;
 pub(crate) mod factory_staff;
 mod jobs;
 mod jobs_edit;
+pub(in crate::server) mod jobs_widget;
 pub(crate) mod runs;
 pub(crate) mod connectivity;
 pub(crate) mod layout_intent;

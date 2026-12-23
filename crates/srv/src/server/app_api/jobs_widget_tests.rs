@@ -1,0 +1,81 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::backend::cron::test_job;
+use crate::backend::jobs::RunLedger;
+use crate::backend::storage::job_runs::{infra, state as run_state, JobRun};
+
+/// A state whose cron store and run ledger are its test store.
+fn state() -> AppState {
+    let mut state = crate::server::tests::test_state();
+    crate::server::cron::use_test_store_for_jobs(&mut state);
+    let ledger = RunLedger::new(state.identity_store.clone(), None, state.broker.clone());
+    state.cron_scheduler.install_runs(ledger);
+    state
+}
+
+fn job(state: &AppState, id: &str, name: &str) {
+    let mut job = test_job(id, "PRIVATE brief: write to the client", "helper", "uid-PRIVATE-target", "uid-PRIVATE-owner");
+    job.name = name.to_string();
+    job.created_at = agentmux_common::time::now_ms() / 1000;
+    state.mstore.cron_create(&job).unwrap();
+}
+
+fn finished(state: &AppState, job_id: &str, how: &str, cost: Option<f64>) {
+    let mut run = JobRun::new(&uuid::Uuid::new_v4().to_string(), job_id, "cron", "n", "schedule", run_state::FINISHED, agentmux_common::time::now_ms() - 1_000);
+    run.infra = how.to_string();
+    run.summary = "PRIVATE answer".to_string();
+    run.reason = "PRIVATE reason".to_string();
+    run.block_id = "PRIVATE-block".to_string();
+    run.account_id = "PRIVATE-account".to_string();
+    run.cost_usd = cost.unwrap_or_default();
+    run.cost_known = cost.is_some();
+    state.cron_scheduler.runs().unwrap().store().job_run_insert(&run).unwrap();
+}
+
+fn of<'a>(list: &'a Value, id: &str) -> &'a Value {
+    list["jobs"].as_array().unwrap().iter().find(|j| j["id"] == id).unwrap_or_else(|| panic!("{id} in {list}"))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_shows_when_it_runs_how_the_last_run_went_and_what_it_cost() {
+    let state = state();
+    job(&state, "morning", "Morning round");
+    finished(&state, "morning", infra::ERROR, Some(0.5));
+    let list = list_for_widget(&state).await.unwrap();
+    let j = of(&list, "morning");
+    assert_eq!((j["name"].as_str(), j["state"].as_str(), j["source"].as_str(), j["action"].as_str()), (Some("Morning round"), Some("active"), Some("cron"), Some("message")));
+    assert!(j["nextRunAt"].as_i64().is_some_and(|n| n > agentmux_common::time::now_ms()), "{j}");
+    assert_eq!((j["lastRun"]["state"].as_str(), j["lastRun"]["failed"].as_bool(), j["failing"].as_bool()), (Some(run_state::FINISHED), Some(true), Some(true)));
+    assert_eq!(j["cost"]["weekUsd"], 0.5);
+    assert!(j["caps"]["dayUsd"].as_f64().is_some_and(|c| c > 0.0) && j["caps"]["over"] == false, "{j}");
+    assert_eq!(list["allPaused"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_never_carries_its_brief_a_runs_answer_or_an_internal_id() {
+    let state = state();
+    job(&state, "j", "Weekly review");
+    finished(&state, "j", infra::OK, None);
+    let list = list_for_widget(&state).await.unwrap();
+    let text = list.to_string();
+    for hidden in ["PRIVATE brief", "PRIVATE answer", "PRIVATE reason", "PRIVATE-block", "PRIVATE-account"] {
+        assert!(!text.contains(hidden), "{hidden} in {text}");
+    }
+    let mut keys: Vec<&str> = of(&list, "j").as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["action", "agent", "caps", "cost", "failing", "id", "lastRun", "missed", "name", "nextRunAt", "owner", "source", "state", "trigger"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cost_no_run_reported_and_a_run_that_never_was_are_null() {
+    let state = state();
+    job(&state, "new", "Never ran");
+    job(&state, "quiet", "Ran, said no cost");
+    finished(&state, "quiet", infra::OK, None);
+    let list = list_for_widget(&state).await.unwrap();
+    assert_eq!((&of(&list, "new")["lastRun"], &of(&list, "new")["cost"]), (&Value::Null, &Value::Null));
+    assert_eq!(of(&list, "quiet")["cost"], Value::Null);
+    assert_eq!(of(&list, "quiet")["lastRun"]["failed"], false);
+}

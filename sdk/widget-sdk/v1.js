@@ -253,6 +253,9 @@ export async function connect(options = {}) {
         tasks: {
             list: async () => (await call("tasks.list")).tasks,
         },
+        jobs: {
+            list: () => call("jobs.list"),
+        },
     };
 }
 

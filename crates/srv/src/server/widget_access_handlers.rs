@@ -20,6 +20,7 @@ use crate::backend::widget::access::{self, AccessError, STORAGE_MAX_BYTES, STORA
 use crate::backend::widget::packages::{self, WidgetPackageInfo};
 use crate::backend::widget::net;
 
+use super::app_api::jobs_widget;
 use super::AppState;
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
@@ -149,6 +150,10 @@ async fn call(st: &AppState, packages: &[WidgetPackageInfo], req: WidgetCallReq)
             .map_err(|e| AccessError::internal(e.to_string()))?
             .map_err(store_err)?;
             Ok(json!({ "tasks": tasks.iter().map(task_row).collect::<Vec<_>>() }))
+        }
+        "jobs.list" => {
+            access::require(&pkg, jobs_widget::JOBS)?;
+            jobs_widget::list_for_widget(st).await.map_err(AccessError::internal)
         }
         "agents.send" => {
             access::require(&pkg, "agents:send")?;
@@ -367,6 +372,7 @@ mod tests {
             ("agents.list", json!({}), "agents:read"),
             ("agents.send", json!({ "agent": "a", "text": "t" }), "agents:send"),
             ("tasks.list", json!({}), "tasks:read"),
+            ("jobs.list", json!({}), "jobs:read"),
             ("net.fetch", json!({ "url": "https://api.github.com/user" }), "net:https://api.github.com"),
         ];
         for (method, params, permission) in cases {

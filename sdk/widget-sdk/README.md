@@ -47,8 +47,11 @@ That bundles a copy into your widget, which works with any AgentMux that speaks 
 | `am.clipboard.writeText()` | `clipboard:write`. |
 | `am.agents.list()`, `am.agents.send()` | `agents:read`, `agents:send`. |
 | `am.tasks.list()` | The Kanban's tasks: number, title, state, agent, repository, PR, checklist progress (`tasks:read`). |
+| `am.jobs.list()` | The user's scheduled jobs and drones: trigger, state, next run, last run, cost and caps, never what a job says to its agent (`jobs:read`). |
 | `useVisibility(am, { onActive, onDormant })` | Pause work while the pane is hidden. |
 | `AgentMuxError` | `code`, `name` (`permission_denied`, …), `message`, `data`. |
+
+`jobs:read` is new: an AgentMux older than this change refuses a manifest that lists it.
 
 `links:open` is new: an AgentMux older than this change refuses a manifest that lists it, and one that has it refuses `am.ui.openUrl` to a widget that doesn't list it. A method a widget wasn't granted rejects with `AgentMuxError` named `permission_denied`; `err.data.permission` names what it needs.
 
