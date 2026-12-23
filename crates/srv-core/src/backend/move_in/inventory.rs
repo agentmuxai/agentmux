@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use super::parsers;
 use super::plan::{self, Consent};
 use super::session::Session;
-use super::stores::{self, Home, Tool};
+use super::never_read;
+use super::stores::{self, Home, Os, Tool};
 
 /// The most a source file may be for a dry run to read it (the import's own cap, §13). A file over it is
 /// listed, not sampled: a sample could not be proven lossless.
@@ -192,7 +193,7 @@ pub fn source_stamp(request: &Request) -> String {
             _ => store.map(|s| parsers::session_files(tool, &s.paths)).unwrap_or_default(),
         };
         for source in sources {
-            if excluded(&source, &request.exclusions) {
+            if never_read::excluded(&source, &request.exclusions, request.home.os != Os::Linux) {
                 continue;
             }
             parts.push(file_stamp(&source).unwrap_or_else(|| format!("{}:0:0", source.to_string_lossy())));
@@ -242,7 +243,7 @@ fn scan_tool(tool: Tool, store: Option<&stores::Store>, request: &Request, seen:
         _ => store.map(|s| parsers::session_files(tool, &s.paths)).unwrap_or_default(),
     };
     for source in sources {
-        if excluded(&source, &request.exclusions) {
+        if never_read::excluded(&source, &request.exclusions, request.home.os != Os::Linux) {
             continue;
         }
         let bytes = size_of(&source);
@@ -486,16 +487,6 @@ fn walk_size(dir: &Path, depth: usize) -> u64 {
                 .sum()
         })
         .unwrap_or(0)
-}
-
-/// Whether a source is inside a folder the person excluded. Compared as path prefixes, with `\` and `/`
-/// read alike so a path works whichever system wrote it.
-fn excluded(path: &Path, exclusions: &[String]) -> bool {
-    let p = path.to_string_lossy().replace('\\', "/");
-    exclusions.iter().any(|e| {
-        let e = e.trim_end_matches(['/', '\\']).replace('\\', "/");
-        !e.is_empty() && (p == e || p.starts_with(&format!("{e}/")))
-    })
 }
 
 /// A parsed session as the canonical form, exposed for the importer and the tests.

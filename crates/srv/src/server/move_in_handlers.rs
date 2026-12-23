@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 use crate::backend::base::get_mux_data_dir;
 use crate::backend::move_in::{
-    create, domains, dream, environment, ingest, inventory, manifest, plan, stores, team, vault_store,
+    create, domains, dream, environment, ingest, inventory, manifest, never_read, plan, stores, team, vault_store,
 };
 use crate::backend::storage::dreams::{state as dstate, verdict, Dream};
 use crate::server::app_api::dream_run;
@@ -226,6 +226,9 @@ pub(crate) async fn handle_inventory(_state: State<AppState>, Json(body): Json<D
             return fail(StatusCode::BAD_REQUEST, &format!("the folder does not exist: {folder}"));
         }
         extra_folders.push(path);
+    }
+    if let Some(entry) = never_read::unreadable(&body.exclusions) {
+        return fail(StatusCode::BAD_REQUEST, &format!("never read: {entry:?} can't be read as a pattern; use a path, or *, ** and ?"));
     }
     let request = inventory::Request {
         home: stores::Home::current(),
