@@ -747,3 +747,69 @@ describe("appends during the open leave no gap and no duplicate", () => {
         expect(cursor.position()).toEqual({ stream: "b:blk-1", gen: "g1", next: 103 });
     });
 });
+
+describe("the person's own scroll up", () => {
+    const TOTAL = 20_003;
+    const reply = `{"type":"assistant","message":{"content":[{"type":"text","text":"more"}]}}`;
+    // A turn starts every 700 lines, from line 700.
+    const lineAt = (i: number) => (i > 0 && i % 700 === 0 ? user(`turn${i}`) : reply);
+    const serve = () =>
+        vi.mocked(RpcApi.BlockfileReadRangeCommand).mockImplementation(async (_client: any, req: any) => ({
+            lines: Array.from({ length: req.limit }, (_, i) => lineAt(req.offset + i)),
+            offset: req.offset,
+            total: TOTAL,
+            stream: "b:blk-1",
+            gen: "g1",
+        }));
+
+    it("starts each page at a turn's start, with its tool results kept", async () => {
+        openTail.mockResolvedValue(tailOf(3, TOTAL));
+        serve();
+        const { docEvents, hook } = mount({ restoreBytes: () => 1_000_000 });
+        await flush();
+        for (const pages of [1, 2]) {
+            await hook().loadOlder();
+            expect(docEvents).toHaveLength(1 + pages);
+            expect(hook().historyOffset() % 700).toBe(0);
+            expect(docEvents[pages]).toMatchObject({ type: "HistoryLoaded", unloadResults: false });
+        }
+    });
+
+    it("takes the lines before the first turn with the page that reaches the top", async () => {
+        openTail.mockResolvedValue(tailOf(3, 1_503));
+        serve();
+        const { hook } = mount({ restoreBytes: () => 1_000_000 });
+        await flush();
+        await hook().loadOlder();
+        expect(hook().historyOffset()).toBe(0);
+    });
+
+    it("looks no further back than a restore window for a turn's start", async () => {
+        openTail.mockResolvedValue(tailOf(3, TOTAL));
+        serve();
+        vi.mocked(RpcApi.BlockfileReadRangeCommand).mockImplementation(async (_client: any, req: any) => ({
+            lines: Array.from({ length: req.limit }, () => reply),
+            offset: req.offset,
+            total: TOTAL,
+            stream: "b:blk-1",
+            gen: "g1",
+        }));
+        const { hook } = mount({ restoreBytes: () => 1_000_000 });
+        await flush();
+        await hook().loadOlder();
+        expect(RpcApi.BlockfileReadRangeCommand).toHaveBeenCalledTimes(RESTORE_WINDOW_LINES / OLDER_PAGE_LINES);
+        expect(hook().historyOffset()).toBe(TOTAL - 3 - RESTORE_WINDOW_LINES);
+    });
+
+    it("reads one plain page for a format whose turn starts it can't tell", async () => {
+        openTail.mockResolvedValue(tailOf(3, TOTAL));
+        serve();
+        let format = "claude-stream-json";
+        const { hook } = mount({ restoreBytes: () => 1_000_000, outputFormat: () => format });
+        await flush();
+        format = "codex-json";
+        await hook().loadOlder();
+        expect(RpcApi.BlockfileReadRangeCommand).toHaveBeenCalledTimes(1);
+        expect(hook().historyOffset()).toBe(TOTAL - 3 - OLDER_PAGE_LINES);
+    });
+});
