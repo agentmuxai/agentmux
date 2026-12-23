@@ -34,7 +34,7 @@ fn pane(oid: &str, identity: Option<&str>, host: &str) -> Block {
 }
 
 /// Whether any file under `dir` holds `word`: the database, its write-ahead log and any log beside it.
-fn on_disk(dir: &Path, word: &str) -> bool {
+pub(super) fn on_disk(dir: &Path, word: &str) -> bool {
     std::fs::read_dir(dir).unwrap().any(|f| {
         let bytes = std::fs::read(f.unwrap().path()).unwrap();
         bytes.windows(word.len()).any(|w| w == word.as_bytes())
@@ -92,7 +92,7 @@ fn a_key_nobody_listed_is_held_back() {
 }
 
 /// Writes a row as an earlier build did, whole.
-fn old_row(store: &Store, table: &str, oid: &str, data: &Value) {
+pub(super) fn old_row(store: &Store, table: &str, oid: &str, data: &Value) {
     let conn = store.conn.lock().unwrap();
     conn.execute(&format!("INSERT INTO {table} (oid, version, data) VALUES (?1, 1, ?2)"), params![oid, serde_json::to_vec(data).unwrap()]).unwrap();
 }
@@ -122,6 +122,21 @@ fn the_start_up_scrub_takes_out_only_incognito_values_removes_no_row_and_can_run
     assert!(!private.meta.contains_key("url"));
     let kept = store.user_workspace_get("w").unwrap().unwrap().record.unwrap();
     assert!(kept.contains("plain-site.example") && kept.contains(JAR), "{kept}");
+}
+
+#[test]
+fn what_an_earlier_build_removed_does_not_stay_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("objects.db")).unwrap();
+    let private = serde_json::to_value(pane("closed", Some(JAR), "hidden-site.example")).unwrap();
+    // A pane an earlier build saved whole and then removed: no row is left to rewrite.
+    old_row(&store, "db_block", "closed", &private);
+    store.conn.lock().unwrap().execute("DELETE FROM db_block WHERE oid = 'closed'", []).unwrap();
+    store.checkpoint().unwrap();
+    assert!(on_disk(dir.path(), "hidden-site"), "the row is gone and its text is still in the file");
+
+    assert_eq!(store.scrub_incognito_saves().unwrap(), 0);
+    assert!(!on_disk(dir.path(), "hidden-site"));
 }
 
 /// The start-up scrub on a copy of a real database: point `SCRUB_COPY_OF` at a COPY of an `objects.db` (it is changed) and
