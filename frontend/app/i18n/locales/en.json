@@ -2093,6 +2093,7 @@
     "agentmuxConnect.title": "Connect AgentMux",
     "agentmuxConnect.close": "Close",
     "agentmuxConnect.notConfigured": "ⓘ AgentMux Cloud sign-in isn’t configured in this build (client ID missing). Contact the AgentMux team.",
+    "historyStorage.retry": "Retry",
     "historyStorage.total.suffix": "of conversation history on this machine",
     "historyStorage.table.madeOf": "Made of (about)",
     "historyStorage.table.size": "Size",
