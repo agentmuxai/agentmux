@@ -384,6 +384,8 @@ impl RunLedger {
         }
         let now = now_ms();
         let mut out = Vec::new();
+        // How many of each job's fires this pass has started: none is counted on the job until it has.
+        let mut picked: std::collections::HashMap<String, i64> = Default::default();
         for run in self.store.job_runs_waiting().unwrap_or_default() {
             // The ledger is shared by every instance, the jobs store is not: a
             // run another instance recorded is its to start or end.
@@ -409,6 +411,15 @@ impl RunLedger {
             if run.reason == reason::DELAY_WAIT && run.links["due_at_ms"].as_i64().unwrap_or(0) > now {
                 continue;
             }
+            // Events that came in before the first of them ran all wait: only as many start as the maximum allows. A
+            // Run now and a retry aren't fires.
+            let is_fire = run.trigger != super::TRIGGER_MANUAL && run.trigger != TRIGGER_RETRY;
+            let started = picked.get(&job.id).copied().unwrap_or(0);
+            if is_fire && job.max_fires.is_some_and(|max| job.fire_count + started >= max) {
+                let _ = self.store.job_run_skip(&run.id, reason::MAX_FIRES, 1, now);
+                self.changed(&job.id);
+                continue;
+            }
             let decision = self.decide(&job, true);
             self.ask_remote_stops(&job, decision);
             match decision {
@@ -419,6 +430,9 @@ impl RunLedger {
                     } else if self.store.job_run_admit(&run.id, &run.reason, now).unwrap_or(false) {
                         self.note_account(&run.id, &gate.account);
                         self.cancel_started(&job);
+                        if is_fire {
+                            *picked.entry(job.id.clone()).or_default() += 1;
+                        }
                         out.push((run, job));
                     }
                 }

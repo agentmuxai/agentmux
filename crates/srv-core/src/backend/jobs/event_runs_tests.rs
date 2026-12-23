@@ -202,6 +202,35 @@ async fn a_delay_holds_the_decision_until_due_and_a_job_paused_meanwhile_skips_i
     assert_eq!(skipped, [(state::SKIPPED.to_string(), reason::PAUSED.to_string(), 2)], "both are skipped, counted in one row");
 }
 
+/// Maximum runs holds for events: at the limit the next one starts nothing, even through a copy of the job read before
+/// it ran, and events that were all waiting out a delay start no more than the limit allows.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_job_starts_no_more_than_its_maximum() {
+    let rig = rig();
+    let job = event_job(&rig, "j-max", |j| j.max_fires = Some(1));
+    let started = drone_runner(&rig);
+    let first = rig.sched.fire_event(&job, event("e1", json!({}))).await.run_id.unwrap();
+    rig.ledger.drone_finished(&first, true, &Default::default(), "");
+    // `job` is the copy from before that run, as a source may still hold it.
+    rig.sched.fire_event(&job, event("e2", json!({}))).await;
+    assert_eq!(started.lock().unwrap().len(), 1, "at the maximum");
+
+    let delayed = event_job(&rig, "j-max-delay", |j| {
+        j.max_fires = Some(1);
+        j.trigger_event = json!({ "source": "app_event", "filter": {}, "delay": 5 });
+    });
+    for id in ["e3", "e4", "e5"] {
+        let run = rig.sched.fire_event(&delayed, event(id, json!({}))).await.run_id.unwrap();
+        rig.store.job_run_add_links(&run, &json!({ "due_at_ms": 1 })).unwrap();
+    }
+    assert_eq!(rig.sched.run_policy_pass().await, 1);
+    let ran = started.lock().unwrap().last().cloned().unwrap();
+    rig.ledger.drone_finished(&ran, true, &Default::default(), "");
+    assert_eq!(rig.sched.run_policy_pass().await, 0, "the others never start");
+    let skipped: Vec<_> = rig.runs("j-max-delay").into_iter().filter(|r| r.state == state::SKIPPED).map(|r| (r.reason, r.skip_count)).collect();
+    assert_eq!(skipped, [(reason::MAX_FIRES.to_string(), 2)]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_event_id_older_than_the_retention_is_forgotten_when_the_next_event_is_heard() {
     let rig = rig();

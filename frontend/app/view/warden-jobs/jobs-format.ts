@@ -119,6 +119,7 @@ const REASON_KEYS: Record<string, string> = {
     overlap: "jobsFormat.reason.overlap",
     group_busy: "jobsFormat.reason.groupBusy",
     delay_wait: "jobsFormat.reason.delayWait",
+    max_fires: "jobsFormat.reason.maxRuns",
     rate: "jobsFormat.reason.rate",
     job_cap: "jobsFormat.reason.jobCap",
     account_cap: "jobsFormat.reason.accountCap",

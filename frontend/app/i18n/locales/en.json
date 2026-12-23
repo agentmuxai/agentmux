@@ -7057,6 +7057,7 @@
     "jobsFormat.reason.overlap": "previous run still going",
     "jobsFormat.reason.groupBusy": "waiting for its group",
     "jobsFormat.reason.delayWait": "waiting out its delay",
+    "jobsFormat.reason.maxRuns": "maximum runs reached",
     "jobsFormat.reason.rate": "too many events this hour",
     "jobsFormat.reason.jobCap": "trigger's daily cap reached",
     "jobsFormat.reason.accountCap": "account's daily cap reached",

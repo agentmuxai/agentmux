@@ -498,7 +498,8 @@ impl CronScheduler {
     /// ignores it. An event that policy, a cap or Pause all refuses is a `skipped` row, not an error: nobody asked.
     pub async fn fire_event(&self, job: &CronJob, event: JobEvent) -> Fired {
         let none = Fired { run_id: None, outcome: None, waiting: None };
-        if !job.enabled || job.trigger_kind != crate::backend::jobs::definition::trigger_kind::EVENT {
+        // The count is read again: a source may hold a copy of the job from before its last run.
+        if !job.enabled || job.trigger_kind != crate::backend::jobs::definition::trigger_kind::EVENT || self.at_max_fires(&job.id) {
             return none;
         }
         let Some(runs) = self.runs().cloned() else { return none };
@@ -683,15 +684,20 @@ impl CronScheduler {
     /// that loop if the fire reached `max_fires`; `cron_record_fire` has
     /// already disabled the job in the DB.
     fn stop_at_max_fires(&self, id: &str) {
-        let at_max = self
-            .jobs_store
+        if self.at_max_fires(id) {
+            // Stop its loop, then turn it off as that loop would: the drone's stored trigger too, or the drone's next
+            // save turns it back on.
+            self.cancel_job(id);
+            self.disable_job(id, "max_fires reached");
+        }
+    }
+
+    /// Whether the job, as stored now, has started as many runs as its maximum allows.
+    fn at_max_fires(&self, id: &str) -> bool {
+        self.jobs_store
             .as_ref()
             .and_then(|s| s.cron_get(id).ok().flatten())
-            .is_some_and(|j| j.max_fires.is_some_and(|max| j.fire_count >= max));
-        if at_max {
-            tracing::info!(id, "cron: a pending fire reached max_fires; stopping the job");
-            self.cancel_job(id);
-        }
+            .is_some_and(|j| j.max_fires.is_some_and(|max| j.fire_count >= max))
     }
 
     /// Record a scheduled fire on the job: a delivered one counts

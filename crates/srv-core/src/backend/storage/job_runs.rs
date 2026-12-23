@@ -142,6 +142,8 @@ pub mod reason {
     pub const RETRY_WAIT: &str = "retry_wait";
     /// An event's run, waiting out the trigger's `delay` (`links.due_at_ms` is when it may start).
     pub const DELAY_WAIT: &str = "delay_wait";
+    /// The job had already started as many runs as its maximum allows.
+    pub const MAX_FIRES: &str = "max_fires";
     /// The run was stopped at the job's `timeout_minutes`.
     pub const TIMEOUT: &str = "timeout";
     /// The job's spend today, with the run's own cap, would pass its daily
