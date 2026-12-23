@@ -106,6 +106,9 @@ export function AtlasTop(props: AtlasTopProps): JSX.Element {
     const regions = () => props.data.graph().regions;
     const wrong = () => regions().some((r) => r.note || r.stale);
     const hostCount = () => distinctHosts(props.hosts).length;
+    const hostsName = () => t(wrong() ? "atlas.legend.openWrong" : "atlas.legend.open", { n: String(hostCount()) });
+    /** Where there is no room for the words: the number, or the warning by itself. The button's name and tip say all of it. */
+    const hostsText = () => (!fold.tight() ? t("atlas.legend.open", { n: String(hostCount()) }) : wrong() ? undefined : String(hostCount()));
     let bar!: HTMLDivElement;
     let hostsButton: HTMLSpanElement | undefined;
     // The pane grew while the hosts' button had the focus: it goes to the control before it, not to nothing.
@@ -114,7 +117,7 @@ export function AtlasTop(props: AtlasTopProps): JSX.Element {
     }));
     return (
         <>
-            <div class="atlas-bar" ref={bar} classList={{ "atlas-bar--folded": fold.folded() }}>
+            <div class="atlas-bar" ref={bar} classList={{ "atlas-bar--folded": fold.folded(), "atlas-bar--tight": fold.tight() }}>
                 <AtlasSearch filter={props.data.swarm.filter} fold={fold} />
                 <SegmentedControl<AtlasLayoutMode>
                     density="compact"
@@ -130,12 +133,13 @@ export function AtlasTop(props: AtlasTopProps): JSX.Element {
                             density="compact"
                             // Folded, the key can't say that a machine's report is old: the button does.
                             icon={wrong() ? "triangle-exclamation" : undefined}
-                            aria-label={wrong() ? t("atlas.legend.openWrong", { n: String(hostCount()) }) : undefined}
+                            aria-label={wrong() || fold.tight() ? hostsName() : undefined}
+                            data-hover-tip={fold.tight() ? hostsName() : undefined}
                             aria-expanded={fold.keys()}
                             aria-controls={keysId}
                             onClick={() => fold.setKeys(!fold.keys())}
                         >
-                            {t("atlas.legend.open", { n: String(hostCount()) })}
+                            {hostsText()}
                         </Button>
                     </span>
                 </Show>

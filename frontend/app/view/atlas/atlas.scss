@@ -144,6 +144,10 @@
     }
 }
 
+.atlas-bar--tight {
+    gap: 0;
+}
+
 .atlas-viewport {
     position: relative;
     flex: 1 1 auto;
@@ -233,7 +237,9 @@
     will-change: transform;
 }
 
-// Agents came or went: the cards, the lines and the map move to their new places. Never while the person moves the map.
+// Agents came or went: the cards, the lines and the map move to their new places. Never while a hand is on
+// the map: a drag must be under the pointer, not on its way there. In a view the person has set, the map and its cards take
+// the same time and curve, so the card that stays where it is does not stir on the way.
 .atlas-world--calm {
     transition: transform var(--duration-slow) var(--ease-out);
 

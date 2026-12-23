@@ -356,7 +356,7 @@ Decision 4's second half and the cloud tier, on the data three srv builds added:
    motion). A change of state or of a line moves nothing.
 6. **A hand on the map comes first.** While the person drags, wheels or draws a selection, nothing moves: agents that came
    meanwhile are placed when the hand rests. In a view the person has panned or zoomed, the card nearest the pane's middle
-   stays where it is when others come or go. Refit or a change of layout takes the fitted view back.
+   stays where it is when others come or go, and the others glide to their places as in the fitted view. Refit or a change of layout takes the fitted view back.
    A drag writes one style of one element, at most once a frame, and makes no card, line or layout work anything out again.
    While it lasts the map is a graphics layer of its own, so a step moves its picture instead of painting every card.
 7. **The first paint is already fitted.** The pane is measured before the first draw and the layout is made for it. The
@@ -368,7 +368,9 @@ Decision 4's second half and the cloud tier, on the data three srv builds added:
 **A small pane.** Under 420 px of width or 360 of height the rows over the map give way first (`atlas-fold.ts`): the bar is
 one short row, the search is a magnifier that opens it, By machine and By seat are two icons, and the key to the hosts is
 behind a button that says how many there are, and whether one of them needs a look. The two rows took 124 px of a narrow
-pane; the folded one takes about 30. The controls are the same elements folded or not, so the one with the focus keeps it
+pane; the folded one takes about 30. A small pane that is also zoomed has fewer pixels still: under 236 the bar's gaps close
+and the hosts' button says only the number (or shows only its warning), so it stays one row down to 173 px, a 260 px pane at
+150%. The button's name and tip say the rest. The controls are the same elements folded or not, so the one with the focus keeps it
 and each keeps its name for a screen reader. A search that has text, or the focus, is never folded away.
 
 **What it does not do.** With very many agents in a very small pane the names are no longer readable: the map is still

@@ -662,7 +662,7 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
                         tasks={nodeTaskLists()}
                         lines={lines() && !compact()}
                         compact={compact()}
-                        calm={calm() && !zoom.touched()}
+                        calm={calm() && !zoom.moving()}
                         onSelect={(key, e) => sel.toggleFor(key, e) || setSelected(key)}
                     />
                 </Show>

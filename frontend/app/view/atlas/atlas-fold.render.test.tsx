@@ -199,6 +199,26 @@ describe("the hosts in a folded bar", () => {
         expect(a.hosts()!.querySelector(".fa-triangle-exclamation")).not.toBeNull();
     });
 
+    it("say only their number where not even that short row fits, and keep the rest in the button's name", () => {
+        const a = open({ w: 208, h: 320 });
+        const tight = () => a.container.querySelector(".atlas-bar")!.classList.contains("atlas-bar--tight");
+        expect(tight()).toBe(true);
+        expect(a.hosts()!.textContent).toBe("2");
+        expect(a.getByRole("button", { name: "2 hosts" })).toBe(a.hosts());
+        expect(a.hosts()!.getAttribute("data-hover-tip")).toBe("2 hosts");
+        resize({ w: 260, h: 400 });
+        expect(tight()).toBe(false);
+        expect(a.hosts()!.textContent).toBe("2 hosts");
+        expect(a.hosts()!.hasAttribute("data-hover-tip")).toBe(false);
+    });
+
+    it("show only the warning there when one of them needs a look", () => {
+        const a = open({ w: 173, h: 266 }, [machine("desk"), machine("lab", "its container runtime is not running")]);
+        expect(a.hosts()!.textContent).toBe("");
+        expect(a.hosts()!.querySelector(".fa-triangle-exclamation")).not.toBeNull();
+        expect(a.hosts()!.getAttribute("data-hover-tip")).toBe("2 hosts, one or more needs a look");
+    });
+
     it("have no button with one host: there is nothing to tell apart", () => {
         const a = open(SMALL, [machine("desk")]);
         expect(a.hosts()).toBeNull();

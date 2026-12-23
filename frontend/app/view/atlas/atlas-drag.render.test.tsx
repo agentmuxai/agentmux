@@ -55,18 +55,19 @@ afterEach(() => {
 
 function open() {
     const [selected] = createSignal(new Set<string>());
+    const [live, setLive] = createSignal(agents);
     const nop = () => {};
     const data = {
-        graph: () => buildAtlasGraph([machine], agents),
+        graph: () => buildAtlasGraph([machine], live()),
         model: { selectedBlockIdsAtom: selected, otherInstancesAtom: () => null, fleetActionInFlightAtom: () => false, lastFleetResultAtom: () => null, fleetTargets: () => new Map(), setManySelected: nop, toggleSelected: nop, selectAll: nop, clearSelection: nop },
         swarm: { tree: () => [], shownSelectableKeys: () => [], filter: { text: () => "", setText: nop, clear: nop, query: () => ({ words: [], scope: "both" }), shown: () => null, stopped: () => [], counts: () => ({ shown: 0, total: 0 }) } },
-        agents: () => new Map(agents.map((a) => [a.key, a])),
+        agents: () => new Map(live().map((a) => [a.key, a])),
         machines: () => new Map([[machine.key, machine]]),
         flows: () => [],
         cloudUnavailable: () => false,
     } as unknown as AtlasData;
     const ctx = { meta: () => ({}), setMeta: async () => {} } as unknown as PaneTabHostContext;
-    const { container, getByTestId } = render(() => <AtlasView data={data} ctx={ctx} />);
+    const { container, getByTestId, getByRole } = render(() => <AtlasView data={data} ctx={ctx} />);
     const viewport = getByTestId("atlas-viewport");
     const world = container.querySelector<HTMLElement>(".atlas-world")!;
     const at = (x: number, y: number) => ({ button: 0, buttons: 1, pointerId: 1, clientX: x, clientY: y });
@@ -77,6 +78,10 @@ function open() {
         move: (x: number, y: number) => fireEvent.pointerMove(viewport, at(x, y)),
         release: (x: number, y: number) => fireEvent.pointerUp(viewport, at(x, y)),
         root: container,
+        leave: () => setLive((all) => all.slice(1)),
+        zoomIn: () => fireEvent.click(getByRole("button", { name: "Zoom in" })),
+        places: () => [...container.querySelectorAll<HTMLElement>(".atlas-node")].map((n) => `${n.style.left} ${n.style.top}`),
+        gliding: () => world.classList.contains("atlas-world--calm"),
     };
 }
 
@@ -147,5 +152,38 @@ describe("a drag of the map", () => {
         expect(layered()).toBe(false);
         const scss = readFileSync(join(__dirname, "atlas.scss"), "utf8");
         expect(/\.atlas-world--panning \{\s*will-change: transform;/.test(scss)).toBe(true);
+    });
+});
+
+describe("agents that come or go in a view the person has set", () => {
+    beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] }));
+    afterEach(() => void vi.useRealTimers());
+
+    it("move the cards to their new places, and do not make them jump", () => {
+        const map = open();
+        vi.advanceTimersByTime(600);
+        map.zoomIn();
+        expect(map.gliding()).toBe(false);
+        map.leave();
+        expect(map.gliding()).toBe(true);
+        vi.advanceTimersByTime(500);
+        expect(map.gliding()).toBe(false);
+    });
+
+    it("move no other card under a hand, and glide when it lets go; the next drag is under the pointer at once", () => {
+        const map = open();
+        vi.advanceTimersByTime(600);
+        map.press();
+        map.move(160, 140);
+        frame();
+        const before = map.places().slice(1);
+        map.leave();
+        expect(map.places()).toEqual(before);
+        expect(map.gliding()).toBe(false);
+        map.release(160, 140);
+        expect(map.places()).not.toEqual(before);
+        expect(map.gliding()).toBe(true);
+        map.press();
+        expect(map.gliding()).toBe(false);
     });
 });
