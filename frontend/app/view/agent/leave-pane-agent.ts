@@ -56,6 +56,12 @@ export const LEFT_AGENT_META: Record<string, null> = {
     "agent:prep": null,
     "agent:account_move": null,
     "agent:context": null,
+    // the Supervisor's hold on it (srv `supervisor`): left behind, the next agent would be kept working, or left off
+    "supervisor:mode": null,
+    "supervisor:state": null,
+    "supervisor:setby": null,
+    "supervisor:mute": null,
+    "supervisor:limits": null,
 };
 
 /**
