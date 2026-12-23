@@ -644,6 +644,13 @@ unsafe fn ensure_macos_native_window_buttons(nsview: *mut std::ffi::c_void) {
 // CefApp + BrowserProcessHandler
 // ---------------------------------------------------------------------------
 
+/// Chromium features AgentMux turns off, as one `--disable-features` value. Why each is off is
+/// explained where `on_before_command_line_processing` appends the switch.
+const DISABLED_FEATURES: &str = "CalculateNativeWinOcclusion,MediaRouter,PreconnectToSearch,\
+    AutofillServerCommunication,MachPortRendezvousValidatePeerRequirements,\
+    MachPortRendezvousEnforcePeerRequirements,MacAppCodeSignClone,\
+    WebRtcHideLocalIpsWithMdns,MacActivateWidgetOnFocusRequest";
+
 wrap_app! {
     pub struct AgentMuxApp {
         state: Arc<AppState>,
@@ -803,12 +810,7 @@ wrap_app! {
                 //     a local single-user workbench; AgentMux's own UI uses no
                 //     WebRTC, and voice input (getUserMedia audio) is
                 //     unaffected. See feedback_no_os_notices_at_launch.
-                let val = CefString::from(
-                    "CalculateNativeWinOcclusion,MediaRouter,PreconnectToSearch,\
-                     AutofillServerCommunication,MachPortRendezvousValidatePeerRequirements,\
-                     MachPortRendezvousEnforcePeerRequirements,MacAppCodeSignClone,\
-                     WebRtcHideLocalIpsWithMdns,MacActivateWidgetOnFocusRequest",
-                );
+                let val = CefString::from(DISABLED_FEATURES);
                 cmd.append_switch_with_value(Some(&key), Some(&val));
                 #[cfg(target_os = "windows")]
                 crate::pane_backend::append_surface_deadline(cmd);
