@@ -172,11 +172,15 @@ fn decode(path: &Path, left: &mut u64) -> std::io::Result<Option<Vec<u8>>> {
     *left -= bytes.len() as u64;
     read?;
     if bytes.len() as u64 == limit {
-        // What is cut off is the newest calls.
-        tracing::warn!(path = %path.display(), "a session log is larger than is read, so its newest calls are not counted");
         if limit < MAX_LOG {
+            // Said once a read, by the log that used up the total: those after it have nothing left.
+            if limit > 0 {
+                tracing::warn!(path = %path.display(), "one read of the session logs reached its limit, so this log and any new ones after it are not counted yet");
+            }
             return Ok(None);
         }
+        // What is cut off is the newest calls.
+        tracing::warn!(path = %path.display(), "a session log is larger than is read, so its newest calls are not counted");
     }
     Ok(Some(bytes))
 }

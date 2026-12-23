@@ -149,7 +149,8 @@ fn a_log_that_cannot_be_read_today_does_not_give_back_yesterdays_day() {
     seen().lock().unwrap().insert(path.clone(), (meta.modified().unwrap() - std::time::Duration::from_secs(1), 0, yesterday.div_euclid(DAY_MS), Some("/w/mine".into()), Spend { requests: 9, ..Default::default() }, Arc::new(Vec::new())));
     std::fs::write(&path, b"being written").unwrap();
     let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
-    assert!(read_one(&path, modified, 13, now).is_none(), "the cached day is yesterday's");
+    let mut left = MAX_READ;
+    assert!(read_one(&path, modified, 13, now, &mut left).is_none(), "the cached day is yesterday's");
 }
 
 #[test]
