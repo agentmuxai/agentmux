@@ -63,9 +63,16 @@ pub fn container_route_refusal(harness: &str, in_container: bool, on_route: bool
     (harness == "codex" && in_container && on_route).then_some(CODEX_CONTAINER_ROUTE)
 }
 
-/// The route and model the agent has left but may still be running a turn on, if any.
-pub fn leaving(mstore: &Store, def_id: &str) -> Option<Choice> {
-    serde_json::from_str(&mstore.agent_content_get(def_id, LEAVING_TYPE).ok()??.content).ok()
+/// The routes (each with the model it was on) the agent has left but may still be running a turn on, oldest first.
+/// More than one when it changed route twice before its harness was relaunched.
+pub fn leaving(mstore: &Store, def_id: &str) -> Vec<Choice> {
+    let Some(content) = mstore.agent_content_get(def_id, LEAVING_TYPE).ok().flatten() else {
+        return Vec::new();
+    };
+    // A mark written by an earlier version holds one choice, not a list.
+    serde_json::from_str::<Vec<Choice>>(&content.content)
+        .or_else(|_| serde_json::from_str::<Choice>(&content.content).map(|one| vec![one]))
+        .unwrap_or_default()
 }
 
 /// The model the gateway sends the agent's requests for `route` to: its chosen one, or, on a route it has just left, the
@@ -73,7 +80,7 @@ pub fn leaving(mstore: &Store, def_id: &str) -> Option<Choice> {
 pub fn model_on_route(mstore: &Store, def_id: &str, route: &'static Route) -> Option<&'static Model> {
     let chosen = choice_of(mstore, def_id).filter(|c| c.route == route.id).and_then(|c| route.model(&c.model));
     // The model it was running, so what the rest of the turn costs is counted at that model's prices.
-    chosen.or_else(|| leaving(mstore, def_id).filter(|c| c.route == route.id).and_then(|c| route.model(&c.model)))
+    chosen.or_else(|| leaving(mstore, def_id).into_iter().find(|c| c.route == route.id).and_then(|c| route.model(&c.model)))
 }
 
 /// Saves the agent's route and model after the shared validation, with the model made explicit.
