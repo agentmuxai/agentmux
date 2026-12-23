@@ -204,3 +204,47 @@ async fn an_error_passed_on_from_below_keeps_the_status_its_words_give() {
     assert_eq!(status, StatusCode::NOT_FOUND, "{words}");
     assert!(words.starts_with("memory.list: ") && words.contains("not found"), "{words}");
 }
+
+/// An agent with no working directory of its own and no spawn on record, as a container agent has: launched in `cwd`,
+/// in a pane of `pane_of`.
+fn launched_in(state: &AppState, agent: &str, pane_of: &str, cwd: &std::path::Path) {
+    let block_id = format!("block-of-{agent}");
+    let mut pane = crate::backend::obj::Block { oid: block_id.clone(), ..Default::default() };
+    pane.meta.insert("agentId".into(), serde_json::json!(pane_of));
+    pane.meta.insert("cmd:cwd".into(), serde_json::json!(cwd.to_string_lossy()));
+    state.mstore.insert(&mut pane).unwrap();
+    assert!(state.mstore.instance_record_launch(agent, &block_id, 1_000).unwrap());
+}
+
+/// `agent` with the account folder `config` and a blank working directory.
+fn state_with_blank_folder(agent: &str, config: &std::path::Path) -> AppState {
+    let state = state_with_agents(&[(agent, config)]);
+    let mut def = state.mstore.agent_def_get(agent).unwrap().unwrap();
+    def.working_directory = String::new();
+    state.mstore.agent_def_update(&mut def).unwrap();
+    state
+}
+
+#[tokio::test]
+async fn a_running_agent_whose_spawn_is_not_on_record_writes_its_memory() {
+    let (config, cwd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let state = state_with_blank_folder("agent-mek-7", config.path());
+    launched_in(&state, "agent-mek-7", "agent-mek-7", cwd.path());
+
+    memory_write_impl(&state, "agent-mek-7", "MEMORY.md", "a rule", None).unwrap();
+    let dir = crate::backend::memory::native_files::memory_dir_for_cwd(&config.path().to_string_lossy(), &cwd.path().to_string_lossy());
+    assert_eq!(std::fs::read_to_string(dir.join("MEMORY.md")).unwrap(), "a rule");
+}
+
+#[tokio::test]
+async fn a_memory_write_with_no_known_folder_is_a_conflict_that_says_what_to_do() {
+    let (config, cwd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let state = state_with_blank_folder("agent-mek-8", config.path());
+    let (status, words) = answer(memory_write_impl(&state, "agent-mek-8", "MEMORY.md", "a rule", None));
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(words.contains("no verified memory directory") && words.contains("start it"), "{words}");
+
+    // A pane that is another agent's now says nothing about this one.
+    launched_in(&state, "agent-mek-8", "agent-other", cwd.path());
+    assert_eq!(answer(memory_write_impl(&state, "agent-mek-8", "MEMORY.md", "a rule", None)).0, StatusCode::CONFLICT);
+}

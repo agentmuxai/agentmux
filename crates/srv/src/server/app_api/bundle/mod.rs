@@ -746,8 +746,9 @@ impl<'a> SelfOwner<'a> {
     pub(super) fn dir_for_write(self, mstore: &crate::backend::storage::store::Store) -> Result<std::path::PathBuf, ApiError> {
         let id = self.owner_id(mstore).map_err(|e| e.under("memory"))?;
         match mstore.agent_def_get(&id).map_err(|e| format!("memory: store: {e}"))? {
-            Some(agent) => Ok(crate::server::native_memory_handlers::memory_dir_for_write_by_id(mstore, &agent)
-                .map_err(|e| format!("memory: {e}"))?),
+            // The agent's state, not a fault of the server: it says what makes the folder known.
+            Some(agent) => crate::server::native_memory_handlers::memory_dir_for_write_by_id(mstore, &agent)
+                .map_err(|e| ApiError::conflict(format!("memory: {e}"))),
             // No local row (a slug caller naming a registry-only agent): its
             // own spawn record still proves its directory.
             None => crate::server::native_memory_handlers::memory_dir_from_spawn(&id).ok_or_else(|| {
