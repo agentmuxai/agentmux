@@ -14,6 +14,15 @@ pub struct TierDecision {
     pub requires_stop: bool,
 }
 
+/// Why a message is refused before its target is looked up: too many at once, or a contact request, which is for the person
+/// and never for an agent, however it was carried (`backend::contact_requests`).
+pub(super) fn refused_outright(limiter: &mut super::rate_limiter::RateLimiter, message: &str) -> Option<String> {
+    if !limiter.check() {
+        return Some("rate limit exceeded".to_string());
+    }
+    crate::backend::contact_requests::is_contact_request(message).then(|| jekt_core::Refusal::UnknownRecipient.code().to_string())
+}
+
 /// A refusal made before the tier is known: no tier fields on the response.
 pub(super) fn early_refusal(request_id: String, block_id: Option<String>, error: String, now: u64) -> InjectionResponse {
     InjectionResponse {

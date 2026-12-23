@@ -7,8 +7,9 @@ use jekt_core::contact::{self, Contact, ContactType, RECIPIENT};
 use jekt_core::envelope::{self, Envelope, Kind, Recipient, Sender};
 use jekt_core::{keys, Refusal};
 
-use super::{receive, Lobby};
-use crate::backend::jekt_v2::{self, Expect, Inbound, PREFIX};
+use super::{is_contact_request, receive, Lobby};
+use crate::backend::jekt_v2::{self, Expect, Inbound, Outgoing, SealTo, Terms, PREFIX};
+use crate::backend::reactive::{Handler, InjectionRequest};
 use crate::backend::storage::contact_lobby::{Acceptance, Filing, NewInvitation, KEEP_SECS, MAX_NEW_SENDERS_PER_HOUR, MAX_WAITING};
 use crate::backend::storage::Store;
 use crate::backend::vault::seal;
@@ -375,4 +376,57 @@ fn a_contact_needs_a_name_an_agent_and_a_ceiling_of_info_or_coord() {
         assert!(store.contact_accept(&choice, NOW).is_err());
     }
     assert_eq!(store.contact_requests(NOW).unwrap().len(), 1);
+}
+
+/// The ways a request could be put to delivery: as it travels, the version 1 way (no mark), and with words around it.
+fn carried(request: &str) -> [String; 4] {
+    let bare = request.strip_prefix(PREFIX).unwrap();
+    [request.to_string(), bare.to_string(), format!("  {bare}"), format!("{request} please read")]
+}
+
+#[tokio::test]
+async fn delivery_refuses_a_contact_request_however_it_is_carried() {
+    let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Vec<u8>>::new()));
+    let seen = sent.clone();
+    let mut handler = Handler::new();
+    handler.set_input_sender(std::sync::Arc::new(move |_block: &str, data: &[u8]| {
+        seen.lock().unwrap().push(data.to_vec());
+        Ok(())
+    }));
+    handler.register_agent_with_nonce("claude", "block1", None, 0, Some("front")).unwrap();
+    let request = Stranger::new(1).request("req-0000001", NOW, With::default());
+    for message in carried(&request) {
+        assert!(is_contact_request(&message), "{message}");
+        let answer = handler.inject_message(InjectionRequest { target_agent: "front".to_string(), message, ..Default::default() });
+        assert!(!answer.success);
+        assert_eq!(answer.error.as_deref(), Some("unknown_recipient"));
+    }
+    assert!(sent.lock().unwrap().is_empty(), "nothing was written to the agent");
+    // An ordinary message to the same agent is delivered, so the refusals above are about what they carried.
+    let answer = handler.inject_message(InjectionRequest { target_agent: "front".to_string(), message: "hello".to_string(), ..Default::default() });
+    assert!(answer.success, "{:?}", answer.error);
+}
+
+#[test]
+fn an_ordinary_message_is_not_taken_for_a_request() {
+    for text in ["hello", "{\"a\":1}", "amx-jekt-v2:{}", "the field is \"contact\"", "{\"envelope\":{\"body\":{\"text\":\"contact\"}}}", "{ not json"] {
+        assert!(!is_contact_request(text), "{text}");
+    }
+}
+
+#[test]
+fn a_request_sealed_inside_an_ordinary_message_is_refused_when_it_is_opened() {
+    let request = Stranger::new(1).request("req-0000001", NOW, With::default());
+    let sender = [7u8; 32];
+    let recipient = [11u8; 32];
+    let public = |seed: &[u8; 32]| SigningKey::from_bytes(seed).verifying_key().to_bytes();
+    let out = Outgoing { msgid: "1796000000000-42-0", source: "beeb", target: "front", instance_id: HERE, created: NOW, text: &request, priority: None, terms: Terms::default(), in_reply_to: None };
+    let wire = jekt_v2::wrap_sealed(&out, &sender, Some(&SealTo { instance: HERE.to_string(), public: public(&recipient) })).unwrap();
+    assert!(jekt_v2::is_sealed(&wire));
+    let secret = jekt_v2::seal_secret_of(&recipient);
+    let sender_public = public(&sender);
+    for key in [Some(&sender_public[..]), None] {
+        let expect = Expect { msgid: "1796000000000-42-0", source: "beeb", target: "front", key, now: NOW + 5, window_secs: 600, quote_tie: None, seal_secret: Some(&secret) };
+        assert_eq!(jekt_v2::open(&wire, &expect), Inbound::Refused(Refusal::UnknownRecipient));
+    }
 }

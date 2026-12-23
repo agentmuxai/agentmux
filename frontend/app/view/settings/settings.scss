@@ -899,6 +899,13 @@
     border-left: 2px solid var(--border-color);
     white-space: pre-wrap;
     unicode-bidi: plaintext;
+    max-height: 8lh;
+    overflow-y: auto;
+}
+
+.setting-lobby-key {
+    font-weight: 400;
+    color: var(--secondary-text-color);
 }
 
 .setting-lobby-choice {

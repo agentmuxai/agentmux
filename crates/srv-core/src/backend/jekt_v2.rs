@@ -449,6 +449,14 @@ pub fn open(message: &str, expect: &Expect<'_>) -> Inbound {
 
 /// [`open`] with the registry that says which services are accepted (draft part 4).
 pub fn open_with(message: &str, expect: &Expect<'_>, registry: &dyn super::jekt_services::Registry) -> Inbound {
+    // What an envelope carried is looked at too: a request sealed inside an ordinary message is still a request.
+    match open_carried(message, expect, registry) {
+        Inbound::V2 { text, .. } | Inbound::Unsigned(text) if super::contact_requests::is_contact_request(&text) => Inbound::Refused(Refusal::UnknownRecipient),
+        opened => opened,
+    }
+}
+
+fn open_carried(message: &str, expect: &Expect<'_>, registry: &dyn super::jekt_services::Registry) -> Inbound {
     let Some(rest) = message.strip_prefix(PREFIX) else { return Inbound::Plain };
     let wire = match envelope::parse_wire(rest.as_bytes()) {
         Ok(wire) => wire,

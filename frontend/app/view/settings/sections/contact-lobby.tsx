@@ -132,17 +132,18 @@ function RequestCard(props: {
     return (
         <li class="setting-pin">
             <div class="setting-pin-name">
-                <bdi>{props.request.name}</bdi>
+                <bdi>{props.request.name}</bdi> <code class="setting-lobby-key">{props.request.fingerprint}</code>
                 <Show when={props.request.invited}>
                     {" "}
                     <span class="setting-devices-muted">{t("settings.lobby.invited")}</span>
                 </Show>
             </div>
             <div class="setting-devices-muted">
-                {t("settings.lobby.from", { fp: props.request.fingerprint, ago: ago(props.request.received_at, props.now) })}
+                {t("settings.lobby.received", { ago: ago(props.request.received_at, props.now) })}
                 <Show when={props.request.from_sender > 1}> {t("settings.lobby.fromSender", { count: props.request.from_sender })}</Show>
             </div>
-            <blockquote class="setting-lobby-intro" dir="auto">{props.request.intro}</blockquote>
+            {/* A stranger's words: plain text, never links, in a box of a few lines that scrolls. Runs of blank lines are closed up, so they can't push the words out of sight. */}
+            <blockquote class="setting-lobby-intro" dir="auto">{props.request.intro.replace(/\n\s*\n(\s*\n)+/g, "\n\n")}</blockquote>
             <Show when={props.request.name_in_use}>
                 <div class="setting-pin-refused" role="status">{t("settings.lobby.nameInUse")}</div>
             </Show>
@@ -184,7 +185,6 @@ function RequestCard(props: {
 function contactLine(contact: ContactInfo): string {
     return t(contact.ceiling === "coord" ? "settings.lobby.reachesCoord" : "settings.lobby.reachesInfo", {
         agents: contact.agents.join(", "),
-        fp: contact.fingerprint,
     });
 }
 
@@ -239,7 +239,7 @@ export function ContactLobby(): JSX.Element {
                                 <For each={all().contacts}>
                                     {(contact) => (
                                         <li class="setting-pin">
-                                            <div class="setting-pin-name"><bdi>{contact.name}</bdi></div>
+                                            <div class="setting-pin-name"><bdi>{contact.name}</bdi> <code class="setting-lobby-key">{contact.fingerprint}</code></div>
                                             <div class="setting-devices-muted">{contactLine(contact)}</div>
                                             <span class="setting-pins-actions">
                                                 <Button

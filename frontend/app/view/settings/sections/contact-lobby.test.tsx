@@ -68,6 +68,15 @@ describe("ContactLobby", () => {
         expect(section.hasAttribute("data-agent-hidden")).toBe(true);
     });
 
+    it("makes no link of an address, closes up blank lines and keeps the key beside the name", async () => {
+        view.mockResolvedValue({ ...one, requests: [{ ...one.requests[0], intro: `see https://example.com${"\n".repeat(400)}and www.example.com` }] });
+        const { container } = render(() => <ContactLobby />);
+        await screen.findByText("Dana");
+        await waitFor(() => expect(container.querySelector("blockquote")!.textContent).toBe("see https://example.com\n\nand www.example.com"));
+        expect(container.querySelector("a")).toBeNull();
+        expect(screen.getByText("Dana").closest(".setting-pin-name")!.textContent).toContain("aaaaaaaaaa");
+    });
+
     it("accepts only with an agent the person chose", async () => {
         render(() => <ContactLobby />);
         fireEvent.click(await screen.findByRole("button", { name: "Accept" }));

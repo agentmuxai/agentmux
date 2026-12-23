@@ -16,6 +16,18 @@ use crate::backend::storage::contact_lobby::{Filing, Received};
 use crate::backend::storage::{Store, StoreError};
 use crate::backend::vault::seal;
 
+/// Whether `text` is a contact request however it was carried: as it travels, with the version 2 mark or without it, with
+/// anything after it. Every delivery asks, so that a request reaches no agent as the words of an ordinary message.
+pub fn is_contact_request(text: &str) -> bool {
+    let rest = text.trim_start();
+    let rest = rest.strip_prefix(PREFIX).unwrap_or(rest).trim_start();
+    rest.starts_with('{')
+        && serde_json::Deserializer::from_str(rest)
+            .into_iter::<serde_json::Value>()
+            .next()
+            .is_some_and(|wire| wire.is_ok_and(|w| w.get("envelope").is_some_and(|e| e.get("contact").is_some())))
+}
+
 /// The lobby as it stands when a request arrives.
 pub struct Lobby<'a> {
     /// Whether the person takes requests at all. Off unless they turned it on.
