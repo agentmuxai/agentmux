@@ -10,6 +10,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
 use agentmux_common::ipc::Event;
+use agentmux_common::log_address::{trim_address, trim_addresses};
 use rusqlite::params;
 use serde_json::{Map, Value};
 
@@ -64,6 +65,20 @@ fn cut_all(value: &mut Value) -> bool {
         Value::Object(map) => map.values_mut().fold(false, |cut, v| cut_all(v) | cut),
         Value::Array(list) => list.iter_mut().fold(false, |cut, v| cut_all(v) | cut),
         _ => false,
+    }
+}
+
+/// Cuts user info, query and fragment from every address anywhere in `value`.
+fn trim_all(value: &mut Value) {
+    match value {
+        Value::Object(map) => map.iter_mut().for_each(|(key, v)| match v {
+            // A pane's own address can be written without a scheme.
+            Value::String(address) if key == "url" => *address = trim_address(address),
+            other => trim_all(other),
+        }),
+        Value::Array(list) => list.iter_mut().for_each(trim_all),
+        Value::String(text) if text.contains("://") => *text = trim_addresses(text),
+        _ => {}
     }
 }
 
@@ -173,11 +188,13 @@ impl Store {
         done
     }
 
-    /// `event` as the event log may hold it.
+    /// `event` as the event log may hold it: nothing of an Incognito pane that [`Store`] would not write, and of any
+    /// pane's addresses no user info, query or fragment.
     pub fn without_private(&self, mut event: Event) -> Event {
         match &mut event {
             Event::BlockCreated { meta, .. } => {
                 cut_all(meta);
+                trim_all(meta);
             }
             // A patch doesn't say whose pane it is, and one the store can't find counts as Incognito.
             Event::BlockMetaUpdated { block_id, meta_patch, .. } => {
@@ -185,6 +202,7 @@ impl Store {
                 if let Some(patch) = meta_patch.as_object_mut().filter(|_| !personal) {
                     take_private(patch);
                 }
+                trim_all(meta_patch);
             }
             _ => {}
         }

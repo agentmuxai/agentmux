@@ -68,6 +68,14 @@ pub(crate) fn origin_of(url: &str) -> String {
     origin.chars().take(MAX_ORIGIN).collect()
 }
 
+/// The origin the log gives a browser of the pane `block` ("" for none) showing `url`.
+fn shown_origin(block: &str, url: &str) -> String {
+    if crate::browser_pane::identity::is_incognito_block(block) {
+        return "incognito".to_string();
+    }
+    origin_of(url)
+}
+
 /// What the processes in `entries` are, largest first. `origins` is each browser's page origin by
 /// label; a process the OS could not measure is listed without a size.
 fn describe(entries: &[RendererEntry], procs: &[ProcInfo], origins: &HashMap<String, String>) -> Vec<Line> {
@@ -128,14 +136,18 @@ fn summary(lines: &[Line]) -> String {
 
 /// Each browser's page origin, by label.
 #[cfg(not(target_os = "linux"))]
-fn origins_by_label(state: &AppState) -> HashMap<String, String> {
+fn origins_by_label(state: &AppState, entries: &[RendererEntry]) -> HashMap<String, String> {
     use cef::*;
+    // A popup window is its opener pane's; a pane's own label names its block.
+    let mut blocks: HashMap<String, String> = state.popup_openers.lock().clone();
+    blocks.extend(entries.iter().filter_map(|e| Some((e.label.clone(), e.block_id.clone()?))));
     state
         .list_browsers()
         .into_iter()
         .filter_map(|(label, browser)| {
             let url = CefString::from(&browser.main_frame()?.url()).to_string();
-            Some((label, origin_of(&url)))
+            let origin = shown_origin(blocks.get(&label).map_or("", String::as_str), &url);
+            Some((label, origin))
         })
         .collect()
 }
@@ -148,7 +160,7 @@ fn log(state: &AppState) {
         return;
     }
     let Ok(procs) = agentmux_procstats::snapshot() else { return };
-    let lines = describe(&entries, &procs, &origins_by_label(state));
+    let lines = describe(&entries, &procs, &origins_by_label(state, &entries));
     for l in &lines {
         tracing::info!(
             target: "renderer_mem",
