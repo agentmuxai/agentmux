@@ -809,15 +809,16 @@ wrap_life_span_handler! {
             _target_frame_name: Option<&CefString>,
             target_disposition: WindowOpenDisposition,
             user_gesture: ::std::os::raw::c_int,
-            _popup_features: Option<&PopupFeatures>,
-            _window_info: Option<&mut WindowInfo>,
+            popup_features: Option<&PopupFeatures>,
+            window_info: Option<&mut WindowInfo>,
             _client: Option<&mut Option<Client>>,
             _settings: Option<&mut BrowserSettings>,
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
             let mut inner = self.inner.lock();
-            if inner.on_before_popup(browser, frame, target_url, target_disposition, user_gesture != 0) {
+            let window = super::popup_size::NewWindow { features: popup_features, info: window_info };
+            if inner.on_before_popup(browser, frame, target_url, target_disposition, user_gesture != 0, window) {
                 1
             } else {
                 0

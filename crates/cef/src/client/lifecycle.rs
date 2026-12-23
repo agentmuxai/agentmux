@@ -740,6 +740,7 @@ impl AgentMuxHandler {
         target_url: Option<&CefString>,
         target_disposition: WindowOpenDisposition,
         user_gesture: bool,
+        window: super::popup_size::NewWindow<'_>,
     ) -> bool {
         let url = target_url.map(|s| s.to_string()).unwrap_or_default();
         if url.is_empty() {
@@ -824,11 +825,7 @@ impl AgentMuxHandler {
                 match decided {
                     Route::NativeWindow => {
                         if sign_in {
-                            tracing::info!(
-                                target: "oauth-popup",
-                                url = %address_for_log(opener.as_deref().unwrap_or(""), &url),
-                                "[oauth-popup] step 1/4: on_before_popup — trusted-IdP OAuth URL, allowing native CEF child popup (returning false)",
-                            );
+                            window.place_sign_in(browser.as_deref(), &address_for_log(opener.as_deref().unwrap_or(""), &url));
                         }
                         // Count the popup about to be created and remember who
                         // opened it; the matching on_after_created on this
@@ -1130,11 +1127,7 @@ impl AgentMuxHandler {
                         true,
                     );
                     if is_redirect != 0 {
-                        crate::browser_pane::callbacks::update_pane_load_watchdog_url(
-                            &self.state,
-                            &block_id,
-                            url,
-                        );
+                        crate::browser_pane::callbacks::update_pane_load_watchdog_url(&self.state, &block_id, url);
                     } else {
                         crate::browser_pane::callbacks::arm_pane_load_watchdog(
                             &self.state,
