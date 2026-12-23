@@ -296,7 +296,7 @@ purpose line of each template of §4. Two links: "What's a factory?" (opens the 
 **Rules:**
 
 - **A click looks, it does not choose.** A click on a template shows it in the same panel: what making it does, and
-  its name. Nothing is sent or made. "Make the factory" in that view makes the board, its stages and its checkpoints,
+  its name. Nothing is sent or made. "Create this factory" in that view makes the board, its stages and its checkpoints,
   with no agent, and starts nothing. A Drone is made from a template the same way.
 - **Work starts at Run.** A made factory does nothing by itself. Its "▶ Run" opens a panel that names the agent to be
   asked (the person's lead when it is free, otherwise their pick; never one in the middle of a turn), what it is asked

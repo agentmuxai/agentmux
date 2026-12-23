@@ -154,31 +154,31 @@ export function FactoryTemplateLook(props: { template: FactoryTemplateOption; on
                 </Show>
             </h4>
             <p class="factory-look__text">{props.template.purpose}</p>
-            <FactoryExplanation id={props.template.id} />
             <FactoryTemplateFlow id={props.template.id} stages={props.template.stages} />
+            <FactoryExplanation id={props.template.id} />
             <p class="factory-look__makes">{t("factory.look.makes", { count: props.template.stages.length })}</p>
             <div class="factory-look__ask">
-            <p class="factory-look__question">{t("factory.look.question", { name: props.template.name })}</p>
-            <TextInput
-                density="compact"
-                placeholder={t("factory.factoryName")}
-                aria-label={t("factory.factoryName")}
-                value={name()}
-                onInput={(e) => setName(e.currentTarget.value)}
-            />
-            <div class="factory-look__actions">
-                <Button tone="accent" density="compact" busy={busy()} disabled={busy()} onClick={make}>
-                    {busy() ? t("factory.creating") : t("factory.look.make")}
-                </Button>
-                <Button tone="quiet" density="compact" disabled={busy()} onClick={() => props.onBack()}>
-                    {t("factory.look.back")}
-                </Button>
-            </div>
-            <Show when={error()}>
-                <p class="factory-look__error" role="alert">
-                    {t("factory.createFailed", { error: error() ?? "" })}
-                </p>
-            </Show>
+                <p class="factory-look__question">{t("factory.look.question", { name: props.template.name })}</p>
+                <TextInput
+                    density="compact"
+                    placeholder={t("factory.factoryName")}
+                    aria-label={t("factory.factoryName")}
+                    value={name()}
+                    onInput={(e) => setName(e.currentTarget.value)}
+                />
+                <div class="factory-look__actions">
+                    <Button tone="accent" density="compact" busy={busy()} disabled={busy()} onClick={make}>
+                        {busy() ? t("factory.creating") : t("factory.look.make")}
+                    </Button>
+                    <Button tone="quiet" density="compact" disabled={busy()} onClick={() => props.onBack()}>
+                        {t("factory.look.back")}
+                    </Button>
+                </div>
+                <Show when={error()}>
+                    <p class="factory-look__error" role="alert">
+                        {t("factory.createFailed", { error: error() ?? "" })}
+                    </p>
+                </Show>
             </div>
         </section>
     );

@@ -3,7 +3,7 @@
 //
 // The first-run factory card and the always-reachable type list
 // (SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §5).
-// The card is inline. It is never a dialog. A click on a type shows it; only "Make the factory" in that view makes anything.
+// The card is inline. It is never a dialog. A click on a type shows it; only "Create this factory" in that view makes anything.
 
 import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 
