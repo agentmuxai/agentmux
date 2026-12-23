@@ -224,6 +224,27 @@ async fn revert_restores_live_content_and_appends_a_new_version() {
 // SPEC_ARMORY_REACTIVE_UPDATES_2026_09_02.md — same rationale as
 // write_publishes_agent_memory_changed_scoped_to_the_canonical_id above.
 #[tokio::test]
+async fn revert_keeps_an_edit_of_the_live_file_that_no_version_recorded() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = state_with_agent("agent-app-keep", tmp.path());
+    memory_write_impl(&state, "agent-app-keep", "MEMORY.md", "first", None).unwrap();
+    let ids = |state: &AppState| -> Vec<String> {
+        let history = memory_history_impl(state, "agent-app-keep", "MEMORY.md").unwrap();
+        history["versions"].as_array().unwrap().iter().map(|v| v["id"].as_str().unwrap().to_string()).collect()
+    };
+    let first = ids(&state)[0].clone();
+    let dir = SelfOwner::Uid("agent-app-keep").dir_for_write(&state.mstore).unwrap();
+    std::fs::write(dir.join("MEMORY.md"), "edited outside AgentMux").unwrap();
+
+    memory_revert_impl(&state, "agent-app-keep", "MEMORY.md", &first).unwrap();
+
+    let kept = ids(&state)
+        .iter()
+        .any(|id| state.id_store.agent_native_memory_version_get(id).unwrap().unwrap().content == "edited outside AgentMux");
+    assert!(kept, "the edit that was written over is still a version to go back to");
+}
+
+#[tokio::test]
 async fn revert_publishes_agent_memory_changed_scoped_to_the_canonical_id() {
     let tmp = tempfile::tempdir().unwrap();
     let mut state = state_with_agent("agent-app-revpub", tmp.path());
