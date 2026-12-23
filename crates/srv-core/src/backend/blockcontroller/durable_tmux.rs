@@ -25,7 +25,7 @@ use tokio::sync::{mpsc, watch};
 
 use super::durable_mode::Backend;
 use super::durable_ssh::{
-    append_checked, backoff, login_refused, note_backend, Done, Leave, EXIT_SSH_FAILED,
+    append_checked, backoff, login_refused, note_backend, note_let_go, Done, Leave, EXIT_SSH_FAILED,
 };
 use crate::backend::eventbus::EventBus;
 use crate::backend::mps;
@@ -84,7 +84,7 @@ impl TmuxClient {
             let how = *leave_rx.borrow();
             if how != Leave::Stay {
                 if how == Leave::End {
-                    self.kill_session(&path, &name).await;
+                    self.end_detached(&path, &name).await;
                 }
                 return None;
             }
@@ -329,6 +329,7 @@ impl TmuxClient {
     /// one out, and it is not this pane's to end any more.
     async fn let_go(&mut self, leave_rx: &mut watch::Receiver<Leave>, stopped: Stopped) -> Option<Done> {
         let line = super::durable_ssh::let_go_note(&self.conn);
+        note_let_go(&self.mstore, &self.event_bus, &self.block_id, true);
         self.wait_for_user(&line, leave_rx, stopped, None).await
     }
 
@@ -359,7 +360,7 @@ impl TmuxClient {
                 Leave::Detach => return None,
                 Leave::End => {
                     if let Some((path, name)) = ends {
-                        self.kill_session(path, name).await;
+                        self.end_detached(path, name).await;
                     }
                     return None;
                 }
@@ -570,6 +571,7 @@ impl TmuxClient {
     /// Remotes), and a pane that said it lost it says it has it again.
     async fn note_attached(&self, reconnecting: bool) {
         crate::backend::remote::link::pane_started(&self.conn, true);
+        note_let_go(&self.mstore, &self.event_bus, &self.block_id, false);
         if reconnecting {
             self.note(&format!("Reconnected to {}.", self.conn)).await;
         }
@@ -665,8 +667,17 @@ impl TmuxClient {
     /// End the pane's tmux session on the host (§4.4): `kill-session` over one short ssh. Best
     /// effort and bounded; a session already gone is not an error.
     async fn kill_session(&self, program: &str, name: &SessionName) {
+        self.tell_tmux(program, tmux::kill_session_argv(name)).await;
+    }
+
+    /// End the session a pane that is not attached leaves on the host, unless somebody opened it somewhere else meanwhile.
+    async fn end_detached(&self, program: &str, name: &SessionName) {
+        self.tell_tmux(program, tmux::end_detached_argv(name)).await;
+    }
+
+    async fn tell_tmux(&self, program: &str, argv: Vec<String>) {
         let mut words = tmux::Socket::agentmux().options();
-        words.extend(tmux::kill_session_argv(name));
+        words.extend(argv);
         let Some(remote) = crate::backend::remote::ssh::remote_command(program, &words, "") else {
             return;
         };

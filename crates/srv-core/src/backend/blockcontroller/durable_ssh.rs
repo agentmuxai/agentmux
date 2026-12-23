@@ -56,6 +56,9 @@ use super::durable_mode::{mode, tmux_fallback_on, wants, Backend, Mode};
 pub const META_KEY_DURABLE: &str = "term:durable";
 /// Block meta: the session this pane attaches to (the helper's, or the tmux session's, §4.3).
 pub const META_KEY_SESSION_ID: &str = "remote:session_id";
+/// Block meta: true while this pane's session is open somewhere else ([`let_go_note`]). It is not the pane's to end then,
+/// also when its window was closed and kept and nothing runs in the pane any more.
+pub const META_KEY_LET_GO: &str = "remote:let_go";
 /// Block meta: which backend holds this pane's session (§4.5): `helper`, `tmux` or `plain`.
 pub const META_KEY_BACKEND: &str = "remote:backend";
 /// `term` file meta: the next offset of the remote session's output.
@@ -68,6 +71,11 @@ static APP_EXITING: AtomicBool = AtomicBool::new(false);
 /// AgentMux is quitting (`sagas::agent_teardown::app_exit`).
 pub fn note_app_exiting() {
     APP_EXITING.store(true, Ordering::SeqCst);
+}
+
+/// Whether AgentMux is quitting: nothing ends a session then.
+pub fn app_exiting() -> bool {
+    APP_EXITING.load(Ordering::SeqCst)
 }
 
 /// The pane's size from its runtime options, as `(cols, rows)`; 80 x 24 when
@@ -328,24 +336,7 @@ impl DurableSshController {
 
     fn write_block_meta(&self, key: &str, value: serde_json::Value) {
         let Some(store) = &self.mstore else { return };
-        let oref = format!("block:{}", self.block_id);
-        let mut m = MetaMapType::new();
-        m.insert(key.to_string(), value);
-        if crate::backend::wcore::object_meta::update_object_meta(store, &oref, &m).is_err() {
-            return;
-        }
-        if let (Some(bus), Ok(block)) = (
-            &self.event_bus,
-            store.must_get::<obj::Block>(&self.block_id),
-        ) {
-            let update = obj::MuxObjUpdate {
-                updatetype: "update".into(),
-                otype: "block".into(),
-                oid: self.block_id.clone(),
-                obj: Some(obj::mux_obj_to_value(&block)),
-            };
-            bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::MuxObjUpdated>(&update, oref.clone()));
-        }
+        note_meta(store, self.event_bus.as_deref(), &self.block_id, &MetaMapType::from([(key.to_string(), value)]));
     }
 
     fn leave(&self, how: Leave) {
@@ -407,13 +398,14 @@ impl Controller for DurableSshController {
         &self,
         block_meta: MetaMapType,
         rt_opts: Option<serde_json::Value>,
-        _force: bool,
+        force: bool,
     ) -> Result<(), String> {
+        let waits = !force && block_meta.contains_key(META_KEY_LET_GO);
         let conn = obj::meta_get_string(&block_meta, super::META_KEY_CONNECTION, "");
         let mut host = HostSsh::for_connection(&conn)?;
         {
             let inner = self.inner.lock().unwrap();
-            if inner.status == STATUS_RUNNING {
+            if inner.status == STATUS_RUNNING || (waits && inner.status == STATUS_DONE) {
                 return Ok(());
             }
         }
@@ -466,6 +458,7 @@ impl Controller for DurableSshController {
             tmux_path,
             mstore: self.mstore.clone(),
             event_bus: self.event_bus.clone(),
+            waits,
         };
         let plain = run.plain.clone();
         let fallback = self.fallback.clone();
@@ -473,7 +466,7 @@ impl Controller for DurableSshController {
         let shown = this.clone();
         tokio::spawn(async move {
             let ended = run
-                .run(
+                .begin(
                     input_rx,
                     leave_rx,
                     Box::new(move |done| show_done(shown.as_ref(), done)),
@@ -684,6 +677,8 @@ struct Run {
     /// For recording `remote:backend` in the block's meta (§4.5).
     mstore: Option<Arc<Store>>,
     event_bus: Option<Arc<EventBus>>,
+    /// The pane let its session go and nobody has pressed to open it here again: its window or AgentMux itself only came back.
+    waits: bool,
 }
 
 /// How one `ssh` ended.
@@ -706,6 +701,19 @@ enum Ended {
 }
 
 impl Run {
+    /// [`Self::run`], unless the session is open somewhere else: taking it from there is the person's to decide.
+    async fn begin(
+        mut self,
+        input_rx: mpsc::UnboundedReceiver<Frame>,
+        mut leave_rx: watch::Receiver<Leave>,
+        stopped: Box<dyn FnOnce(Done) + Send>,
+    ) -> Option<Done> {
+        if self.waits {
+            return self.let_go(&mut leave_rx, stopped).await;
+        }
+        self.run(input_rx, leave_rx, stopped).await
+    }
+
     /// Connect, and reconnect for as long as the pane wants the session.
     /// `Some` when the session (or the attempt to reach it) is over and the
     /// pane should show it done; `None` when the pane left. A refused login
@@ -967,7 +975,14 @@ impl Run {
     /// decides, and closing this pane doesn't end what is open there.
     async fn let_go(&mut self, leave_rx: &mut watch::Receiver<Leave>, stopped: Box<dyn FnOnce(Done) + Send>) -> Option<Done> {
         let line = let_go_note(&self.conn);
+        note_let_go(&self.mstore, &self.event_bus, &self.block_id, true);
         self.wait_for_user(&line, leave_rx, stopped, false).await
+    }
+
+    /// The helper answered: it holds this pane's session, and the pane has it.
+    fn note_attached(&self) {
+        note_backend(&self.mstore, &self.event_bus, &self.block_id, Backend::Helper);
+        note_let_go(&self.mstore, &self.event_bus, &self.block_id, false);
     }
 
     /// Say `line`, show the pane done without ending the session (a restart
@@ -1079,7 +1094,7 @@ impl Run {
                             Frame::Hello { created, .. } => {
                                 attached = true;
                                 // The helper answered: a live login (§4.5 records it).
-                                note_backend(&self.mstore, &self.event_bus, &self.block_id, Backend::Helper);
+                                self.note_attached();
                                 link::pane_started(&self.conn, true);
                                 // New panes on this host are durable by default.
                                 crate::backend::remote::helper_hosts::remember(&self.conn);
@@ -1229,10 +1244,11 @@ impl Run {
     }
 
     /// End the session on the host with one short `ssh` (`agentmux-remote
-    /// end`): a pane closed while disconnected must not leave its shell
-    /// running there with nothing able to reach it. Best effort, bounded.
+    /// end-detached`): a pane closed while disconnected must not leave its shell
+    /// running there with nothing able to reach it, unless somebody opened it
+    /// somewhere else meanwhile. Best effort, bounded.
     async fn end_remote(&self) {
-        let remote = format!("{} end --session {}", helper_path(), self.session);
+        let remote = format!("{} end-detached --session {}", helper_path(), self.session);
         let mut cmd = self.ssh_command(&remote);
         cmd.stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -1421,19 +1437,32 @@ pub(super) fn note_backend(
     block_id: &str,
     backend: Backend,
 ) {
-    let (Some(store), Some(bus)) = (mstore, event_bus) else {
-        return;
-    };
-    let oref = format!("block:{block_id}");
+    let Some(store) = mstore else { return };
     let mut meta = MetaMapType::new();
     meta.insert(
         META_KEY_BACKEND.to_string(),
         serde_json::json!(backend.as_str()),
     );
-    if crate::backend::wcore::object_meta::update_object_meta(store, &oref, &meta).is_err() {
+    note_meta(store, event_bus.as_deref(), block_id, &meta);
+}
+
+/// Record that the pane let its session go to someone else (`remote:let_go`), or, once it has attached, holds it again.
+pub(super) fn note_let_go(mstore: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>, block_id: &str, let_go: bool) {
+    let Some(store) = mstore else { return };
+    let marked = store.get::<obj::Block>(block_id).ok().flatten().is_some_and(|b| b.meta.contains_key(META_KEY_LET_GO));
+    if marked != let_go {
+        let value = if let_go { serde_json::json!(true) } else { serde_json::Value::Null };
+        note_meta(store, event_bus.as_deref(), block_id, &MetaMapType::from([(META_KEY_LET_GO.to_string(), value)]));
+    }
+}
+
+/// Write `meta` into the pane's block and tell the windows.
+fn note_meta(store: &Store, bus: Option<&EventBus>, block_id: &str, meta: &MetaMapType) {
+    let oref = format!("block:{block_id}");
+    if crate::backend::wcore::object_meta::update_object_meta(store, &oref, meta).is_err() {
         return;
     }
-    if let Ok(block) = store.must_get::<obj::Block>(block_id) {
+    if let (Some(bus), Ok(block)) = (bus, store.must_get::<obj::Block>(block_id)) {
         let update = obj::MuxObjUpdate {
             updatetype: "update".into(),
             otype: "block".into(),
@@ -1450,4 +1479,4 @@ pub(super) fn note_backend(
 
 #[cfg(test)]
 #[path = "durable_ssh_tests.rs"]
-mod tests;
+pub(super) mod tests;

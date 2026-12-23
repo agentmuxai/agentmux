@@ -167,6 +167,20 @@ pub fn kill_session_argv(name: &SessionName) -> Vec<String> {
     args
 }
 
+/// What [`end_detached_argv`] prints when it left the session alone.
+pub const STILL_ATTACHED: &str = "attached";
+
+/// Ends the session unless a client is attached to it, in one step on the server; then it prints [`STILL_ATTACHED`]. The name
+/// is letters, digits, `-` and `_` only ([`SessionName`]), so it is safe inside tmux's own command strings.
+pub fn end_detached_argv(name: &SessionName) -> Vec<String> {
+    let name = name.as_str();
+    // `has-session` first: for a session that is gone, tmux works the format out on another one.
+    let keep = format!("has-session -t {name} ; display-message -p {STILL_ATTACHED}");
+    let mut args = words(&["if-shell", "-F", "-t"]);
+    args.extend(words(&[&format!("{name}:"), "#{session_attached}", &keep, &format!("kill-session -t {name}")]));
+    args
+}
+
 /// The words with each one passed through [`super::quote_argv`]: tmux's argument vector has one
 /// special word, a trailing `;`, and this is the function that neutralises it.
 fn words(values: &[&str]) -> Vec<String> {

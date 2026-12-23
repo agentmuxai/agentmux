@@ -202,6 +202,7 @@ fn handle(stream: UnixStream, sessions: &Sessions, sock: &Path) -> io::Result<()
                 let found = end_session(sessions, id, None);
                 out.write_all(if found { b"ok\n" } else { b"none\n" })
             }
+            ["END-DETACHED", id] => out.write_all(end_detached(sessions, id)),
             ["PID", id] => {
                 // An exited session stays listed for a while, but its shell
                 // is gone and its PID may already be another process's.
@@ -297,6 +298,15 @@ fn end_session(sessions: &Sessions, id: &str, only: Option<&Arc<Session>>) -> bo
         let _ = c.shutdown(std::net::Shutdown::Both);
     }
     true
+}
+
+/// End the session `id` unless a client is attached to it: whoever asks is not that client, so somebody is using the session.
+fn end_detached(sessions: &Sessions, id: &str) -> &'static [u8] {
+    let Some(session) = sessions.lock().unwrap().get(id).cloned() else { return b"none\n" };
+    if session.inner.lock().unwrap().client.is_some() {
+        return b"attached\n";
+    }
+    if end_session(sessions, id, Some(&session)) { b"ok\n" } else { b"none\n" }
 }
 
 /// End the client another one has replaced, and say why, so it doesn't take the session straight back.
