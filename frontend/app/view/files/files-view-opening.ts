@@ -12,6 +12,7 @@ import { askedFirstAgent, asksToRun } from "@/app/util/open-asks-first";
 import { openFolderInNewTab, openInEditor, openInPane, openTargetOf, openWithOs, runsWhenOpenedByOs } from "./files-open";
 import type { FilesLocal } from "./files-view-state";
 import { t } from "@/app/i18n/i18n";
+import { hostLacks } from "@/util/host-caps";
 
 export type FilesOpening = ReturnType<typeof useFilesOpening>;
 
@@ -23,6 +24,8 @@ export function useFilesOpening(fv: FilesLocal) {
      *  so). Each yes is sent with the open. Both are panels in this pane. */
     const openWithDefaultApp = (entry: FsEntry, mustAsk: boolean = runsWhenOpenedByOs(entry.name)): void => {
         if (model.refuseInRoot(t("filesWhat.openingOther"))) return;
+        // AgentMux Web: the app would start on srv's machine.
+        if (hostLacks("nativeDialogs")) return model.setStatus({ text: t("filesModel.needsDesktop"), tone: "error" });
         const path = model.pathOf(entry.name);
         const fail = (err: unknown) => model.setStatus({ text: t("filesModel.openFailed", { name: entry.name, error: errorText(err) }), tone: "error" });
         const askToRun = (confirmed: boolean): void =>

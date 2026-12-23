@@ -227,10 +227,11 @@ async fn view(cdp: &mut CdpSession) -> Result<((f64, f64), (f64, f64)), String> 
 async fn mouse(cdp: &mut CdpSession, kind: &str, at: (f64, f64), down: bool) -> Result<(), String> {
     let (x, y) = super::zoom::scale_point(cdp.label(), at.0, at.1);
     let (button, buttons) = if down || kind == "mouseReleased" { ("left", if down { 1 } else { 0 }) } else { ("none", 0) };
-    cdp.call("Input.dispatchMouseEvent", json!({ "type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": if kind == "mouseMoved" { 0 } else { 1 } }))
+    let sent = cdp
+        .call("Input.dispatchMouseEvent", json!({ "type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": if kind == "mouseMoved" { 0 } else { 1 } }))
         .await
-        .map(|_| ())
-        .map_err(|e| format!("CDP Input.dispatchMouseEvent: {e}"))
+        .map_err(|e| format!("CDP Input.dispatchMouseEvent: {e}"));
+    click_delivery::button_reply(kind, sent)
 }
 
 /// Press at `from`, move to `to` in steps with the button down and let go there. The button is always let go.
@@ -342,7 +343,9 @@ async fn make(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn:
     let at = aimed(cdp, backend, name, g, drawn).await?;
     let watching = click_delivery::begin(cdp, &canvas, true).await?;
     if let Err(e) = send(cdp, g, &at).await {
-        click_delivery::stop(cdp, &canvas).await;
+        if click_delivery::page_still_answers(&e) {
+            click_delivery::stop(cdp, &canvas).await;
+        }
         return Err(e);
     }
     match click_delivery::delivered(cdp, &canvas, watching, None).await {
