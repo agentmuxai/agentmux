@@ -196,20 +196,39 @@ fn a_merged_pr_accepts_its_task_once_and_only_from_review() {
     let pr = PrRef { repo: "o/r".into(), number: 12 };
     let f = ClaimFilter { kind: None, agent_id: "Loap-3".into(), agent_uid: String::new(), groups: vec![] };
     let c = s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
-    assert!(!close_merged(&s, "t", &pr, 3000), "still in progress: not closed");
+    assert!(!close_merged(&s, "t", &pr, 3000, 3000), "still in progress: not closed");
 
     assert!(link(&s, "t", &pr, PrSource::Holder, 3000));
     assert!(!link(&s, "t", &PrRef { repo: "o/r".into(), number: 13 }, PrSource::Holder, 3100), "an existing link is kept");
     assert_eq!(s.work_board_get("t").unwrap().unwrap().card.pr_url, "https://github.com/o/r/pull/12");
 
     s.work_submit("t", "Loap-3", "", c.attempts, "PR #12", 4000).unwrap().unwrap();
-    assert!(close_merged(&s, "t", &pr, 5000));
+    assert!(close_merged(&s, "t", &pr, 4500, 5000));
     assert_eq!(s.work_queue_get("t").unwrap().unwrap().state, work_state::DONE);
-    assert!(!close_merged(&s, "t", &pr, 6000), "another srv got there first: nothing twice");
+    assert!(!close_merged(&s, "t", &pr, 4500, 6000), "another srv got there first: nothing twice");
     let events = s.work_events("t", 50).unwrap();
     let accepted: Vec<_> = events.iter().filter(|e| e.kind == "accepted").collect();
     assert_eq!(accepted.len(), 1);
     assert_eq!((accepted[0].actor.as_str(), accepted[0].body.as_str()), ("GitHub", "PR #12 merged"));
+}
+
+#[test]
+fn a_merge_does_not_accept_a_task_brought_back_after_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    s.work_queue_enqueue(&item("t")).unwrap();
+    s.work_card_ensure("t", 1000).unwrap();
+    let pr = PrRef { repo: "o/r".into(), number: 12 };
+    let f = ClaimFilter { kind: None, agent_id: "Loap-3".into(), agent_uid: String::new(), groups: vec![] };
+    let c = s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
+    s.work_submit("t", "Loap-3", "", c.attempts, "PR #12", 3000).unwrap().unwrap();
+    assert!(close_merged(&s, "t", &pr, 4000, 4000));
+    s.work_reopen("t", 5000).unwrap().unwrap();
+    history(&s, "t", "reopened", "done", "review", "", 5000);
+    assert!(!close_merged(&s, "t", &pr, 4000, 6000), "the old merge says nothing about the reopened task");
+    assert_eq!(s.work_queue_get("t").unwrap().unwrap().state, work_state::REVIEW);
+    // A merge after that does close it.
+    assert!(close_merged(&s, "t", &pr, 7000, 7000));
 }
 
 #[test]

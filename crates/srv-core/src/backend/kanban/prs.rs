@@ -310,9 +310,16 @@ pub fn link(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, now_m
     true
 }
 
-/// A task's PR merged: accept it, if it is still in Review. Returns whether
-/// it moved (another srv on this computer may have got there first).
-pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, now_ms: i64) -> bool {
+/// A task's PR merged at `merged_ms`: accept it, if it is still in Review and nobody has brought it back since that
+/// merge. Returns whether it moved (another srv on this computer may have got there first).
+pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64, now_ms: i64) -> bool {
+    // Reopened or sent back after the merge: that is newer word on the task than the merge is.
+    let brought_back = identity
+        .work_events(work_id, 200)
+        .is_ok_and(|all| all.iter().any(|e| matches!(e.kind.as_str(), "reopened" | "sent_back") && e.at >= merged_ms));
+    if brought_back {
+        return false;
+    }
     match identity.work_accept(work_id, now_ms) {
         Ok(Some(m)) => {
             history(identity, work_id, "accepted", &m.from, &m.to, &format!("PR #{} merged", pr.number), now_ms);
@@ -461,12 +468,17 @@ pub async fn run_merge_loop() {
                         .unwrap_or(false);
                     }
                     if state == Some(PrState::Merged) {
-                        let identity = ctx.identity.clone();
+                        let (identity, mstore) = (ctx.identity.clone(), ctx.mstore.clone());
                         let (id, pr) = (id.clone(), pr.clone());
                         let when = merged_at(&v).unwrap_or(now);
                         changed |= tokio::task::spawn_blocking(move || {
                             let noted = identity.work_pr_merged(&id, when, now).unwrap_or(false);
-                            (close_on_merge && close_merged(&identity, &id, &pr, now)) || noted
+                            let closed = close_on_merge && close_merged(&identity, &id, &pr, when, now);
+                            if closed {
+                                // A spec closed this way frees its build like one accepted by hand.
+                                crate::backend::kanban::notify_unlocked(&identity, &mstore, &id);
+                            }
+                            closed || noted
                         })
                         .await
                         .unwrap_or(false);
