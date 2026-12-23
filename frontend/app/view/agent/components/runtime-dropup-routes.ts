@@ -215,7 +215,9 @@ export function backRow(panel: AgentModelPanel): OptionRow | null {
 }
 
 /** What the Model section says when srv's routes could not be read, so the harness's own models alone are not taken for "no routes". */
-export const readFailureNote = (reason: string) => t("agentModelPanel.readFailed", { reason });
+export const readFailureNote = (reason: string) =>
+    // srv's words for an agent that isn't running name the pane by an internal id.
+    reason.includes("no agent runs in block ") ? t("agentModelPanel.noAgentYet") : t("agentModelPanel.readFailed", { reason });
 
 function reasonOf(e: unknown): string {
     const text = (e instanceof Error ? e.message : String(e)).replace(/^FORBIDDEN:\s*/, "").trim();
