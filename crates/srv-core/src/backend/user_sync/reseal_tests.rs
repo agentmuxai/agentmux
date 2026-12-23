@@ -618,9 +618,14 @@ fn members_that_remove_each_other_apart_wait_for_a_persons_answer() {
     let out = std::collections::BTreeSet::from([b.id.clone()]);
     c.with(|ctx| ops::answer(ctx, C, &asked, &out)).unwrap();
     assert!(!c.with(|ctx| ops::paused(ctx, C)));
+    // c's answer ends the quarrel of two. a is still asked about what b did to it.
+    ask(&mut c, &mut a);
+    let asked = std::collections::BTreeSet::from([b.id.clone()]);
+    assert_eq!(a.with(|ctx| ctx.chains[C].verdict(C, ctx.me.id).questions[0].asked.clone()), asked);
+    a.with(|ctx| ops::answer(ctx, C, &asked, &asked)).unwrap();
+    assert!(!a.with(|ctx| ops::paused(ctx, C)));
     round(&mut c, &mut a);
     round(&mut c, &mut a);
-    assert!(!a.with(|ctx| ops::paused(ctx, C)), "c's answer removes b, and a's own removal stands");
     assert_eq!(read(&a, "task.1").as_deref(), Some("written on c"));
 }
 

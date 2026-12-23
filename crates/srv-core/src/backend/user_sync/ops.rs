@@ -286,8 +286,13 @@ pub(super) fn round_waits(ctx: &Ctx, collection: &str) -> bool {
     verdict.asks() || (!verdict.owed.is_empty() && !log::is_held(ctx.conn, collection).unwrap_or(false))
 }
 
-fn not_paused(ctx: &Ctx, collection: &str) -> Result<(), OpError> {
-    if paused(ctx, collection) {
+/// Refuses `caller` while the collection is paused. A machine whose removals alone are waited for is served all the same:
+/// it may have records of its own to take back before it can sign.
+fn not_paused(ctx: &Ctx, collection: &str, caller: &str) -> Result<(), OpError> {
+    let Some(chain) = ctx.chains.get(collection) else { return Ok(()) };
+    let verdict = chain.verdict(collection, ctx.me.id);
+    let waited_for = !verdict.asks() && verdict.owed.values().all(|by| by.contains(caller) && !by.contains(ctx.me.id));
+    if verdict.paused() && !waited_for {
         return Err(OpError::Paused);
     }
     Ok(())
@@ -378,7 +383,7 @@ pub struct PullAns {
 /// `sync.pull`: the records the caller lacks, capped in count and bytes.
 pub fn pull(ctx: &Ctx, caller: &str, req: &PullReq) -> Result<PullAns, OpError> {
     let state = member(ctx, &req.collection, caller)?;
-    not_paused(ctx, &req.collection)?;
+    not_paused(ctx, &req.collection, caller)?;
     if req.vector.len() > MAX_NAMES {
         return Err(OpError::TooBig);
     }
@@ -456,7 +461,7 @@ pub struct PushAns {
 /// anything is applied; each record is checked and applied on its own.
 pub fn push(ctx: &mut Ctx, caller: &str, req: &PushReq, adapter: &dyn Adapter) -> Result<PushAns, OpError> {
     let state = member(ctx, &req.collection, caller)?;
-    not_paused(ctx, &req.collection)?;
+    not_paused(ctx, &req.collection, caller)?;
     if !within_caps(&req.records) || req.floors.len() > MAX_NAMES {
         return Err(OpError::TooBig);
     }
@@ -725,7 +730,7 @@ pub struct KeysAns {
 /// machine that is not a current member is given none, and never a key of an epoch the chain has not reached.
 pub fn keys(ctx: &Ctx, caller: &str, req: &KeysReq) -> Result<KeysAns, OpError> {
     let state = member(ctx, &req.collection, caller)?;
-    not_paused(ctx, &req.collection)?;
+    not_paused(ctx, &req.collection, caller)?;
     if req.have.len() > MAX_NAMES {
         return Err(OpError::TooBig);
     }
@@ -1064,7 +1069,7 @@ pub fn join(ctx: &mut Ctx, caller: &str, req: &JoinReq) -> Result<Joined, OpErro
         return wait_for_person(ctx, &req.collection, &req.subject);
     }
     // Joining gives keys.
-    not_paused(ctx, &req.collection)?;
+    not_paused(ctx, &req.collection, caller)?;
     let keys = keys_or_refuse(ctx, &req.collection, &req.subject)?;
     if !already {
         room_for_one_more(ctx, &req.collection)?;

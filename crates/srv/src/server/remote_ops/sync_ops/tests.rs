@@ -83,7 +83,7 @@ fn collection_in(store: &Store, state: &AppState, kind: &str, peer: &Peer) {
     ops::found(&conn, &mut chains, &keys, C, kind, &mine, &inst.private_key, Policy::Approve, agentmux_common::time::now_ms()).unwrap();
     let chain = chains.get_mut(C).unwrap();
     let add = chain.next(&inst.private_key, C, &inst.instance_id, Change::Add { member: peer.subject.clone() }).unwrap();
-    chain.take(C, add).unwrap();
+    chain.take(C, &inst.instance_id, add).unwrap();
     chain_store::save(&conn, C, chain).unwrap();
 }
 
