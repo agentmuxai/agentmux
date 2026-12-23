@@ -10,7 +10,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::local_server::{self as local, Listed, Server, DEFAULT_CONTEXT, MAX_MODELS};
+use super::catalog::Protocol;
+use super::local_server::{self as local, Listed, Read, Server, DEFAULT_CONTEXT, MAX_MODELS};
+use super::request::{CHAT_PATH, RESPONSES_PATH};
 use super::own_endpoint;
 use crate::backend::local_models;
 
@@ -54,6 +56,24 @@ async fn get_body(base: &str, path: &str, cap: usize) -> Result<String, String> 
     local_models::read_capped(response, cap).await.ok_or_else(|| "the server's answer was too large".to_string())
 }
 
+/// Whether a server that answered a POST with `status` serves that path. 404, 405 and 501 say it does not; any other answer,
+/// a complaint about the body included, says it does.
+pub fn served_status(status: u16) -> bool {
+    !matches!(status, 404 | 405 | 501)
+}
+
+/// The protocols the server answers: an empty body is posted to each path, which no server runs a model on, and the status
+/// says whether the path exists. The paths of every protocol an agent's harness speaks are asked at once.
+async fn answered(base: &str) -> Vec<Protocol> {
+    let paths = [(Protocol::Messages, "v1/messages"), (Protocol::ChatCompletions, CHAT_PATH), (Protocol::Responses, RESPONSES_PATH)];
+    let asked = futures_util::future::join_all(paths.iter().map(|(_, path)| async move {
+        let sent = local::client().post(format!("{base}/{path}")).timeout(CALL_TIMEOUT).json(&serde_json::json!({})).send().await;
+        sent.is_ok_and(|r| served_status(r.status().as_u16()))
+    }))
+    .await;
+    paths.iter().zip(asked).filter(|(_, served)| *served).map(|((protocol, _), _)| *protocol).collect()
+}
+
 async fn show(base: &str, model: &str) -> Shown {
     let sent = local::client().post(format!("{base}/api/show")).timeout(CALL_TIMEOUT).json(&serde_json::json!({ "model": model })).send().await;
     let Ok(response) = sent else { return Shown::default() };
@@ -66,7 +86,7 @@ async fn show(base: &str, model: &str) -> Shown {
 
 /// What the server at `server` lists now. `own` are srv's own addresses. Refused before any call when the address may not be
 /// called; the error says why, or that the server did not answer or listed nothing.
-pub async fn read(server: &Server, own: &[String]) -> Result<Vec<Listed>, String> {
+pub async fn read(server: &Server, own: &[String]) -> Result<Read, String> {
     if let Some(why) = local::address_problem(&server.url, own) {
         return Err(format!("AgentMux will not call this server: {why}"));
     }
@@ -78,7 +98,10 @@ pub async fn read(server: &Server, own: &[String]) -> Result<Vec<Listed>, String
     if ids.is_empty() {
         return Err("the server lists no models".to_string());
     }
-    let (running, shown) = tokio::join!(get_body(base, "/api/ps", LIST_BYTES), futures_util::future::join_all(ids.iter().map(|id| show(base, id))));
+    let (running, shown, protocols) = tokio::join!(get_body(base, "/api/ps", LIST_BYTES), futures_util::future::join_all(ids.iter().map(|id| show(base, id))), answered(base));
+    if protocols.is_empty() {
+        return Err("the server answers none of the model paths an agent's harness speaks".to_string());
+    }
     let running = running.ok();
     let listed: Vec<Listed> = ids
         .iter()
@@ -89,7 +112,7 @@ pub async fn read(server: &Server, own: &[String]) -> Result<Vec<Listed>, String
     if listed.is_empty() {
         return Err("none of the server's models can use tools".to_string());
     }
-    Ok(listed)
+    Ok(Read { models: listed, protocols })
 }
 
 /// Reads `server` and keeps the answer.
@@ -98,7 +121,7 @@ pub async fn refresh(server: &Server) {
     if let Err(why) = &result {
         tracing::info!(server = %server.name, "model gateway: a local server was not read: {why}");
     }
-    local::record_read(&server.name, result);
+    local::record(&server.name, result);
 }
 
 /// Reads every server not read within [`REFRESH_AFTER`].
@@ -128,6 +151,16 @@ mod tests {
         assert_eq!(listed_from("m", &shown, Some(32_768)).unwrap().context, 32_768);
         assert_eq!(listed_from("m", &shown, None).unwrap().context, 4096);
         assert_eq!(listed_from("m", &Shown { context: Some(u64::MAX), capabilities: None }, None).unwrap().context, DEFAULT_CONTEXT, "a window that does not fit is not believed");
+    }
+
+    #[test]
+    fn a_path_the_server_does_not_have_is_told_from_one_that_complained_about_the_body() {
+        for gone in [404, 405, 501] {
+            assert!(!served_status(gone), "{gone}");
+        }
+        for there in [200, 400, 401, 415, 422, 500] {
+            assert!(served_status(there), "{there}");
+        }
     }
 
     #[test]

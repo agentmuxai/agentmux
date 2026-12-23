@@ -8,13 +8,14 @@
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use axum::routing::post;
+use axum::routing::{get, post};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 use super::model_gateway_tests::{agent_on_route, call, SSE};
 use crate::backend::model_gateway::local_server::{self, Listed, Server};
-use crate::backend::model_gateway::{launch, token};
+use crate::backend::model_gateway::catalog::{self, Protocol};
+use crate::backend::model_gateway::{launch, local_server_read, token};
 use crate::backend::storage::agents::test_agent_def;
 use crate::server::tests::test_state;
 use crate::server::AppState;
@@ -177,4 +178,47 @@ async fn a_server_that_is_gone_ends_the_agents_requests_with_nothing_sent() {
     let (status, _) = call(&state, Some(&token), "/api/v1/model/local-lg-gone/v1/messages", body()).await;
     assert!(status == StatusCode::NOT_FOUND || status == StatusCode::FORBIDDEN, "{status}");
     assert_eq!(seen.lock().unwrap().calls, 0);
+}
+
+async fn serve(app: axum::Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    url
+}
+
+#[tokio::test]
+async fn a_server_is_offered_only_to_the_harnesses_whose_paths_it_answers() {
+    let _held = SERVERS_IN_USE.lock().await;
+    let complaint = || async { (StatusCode::BAD_REQUEST, "model is required") };
+    let app = axum::Router::new()
+        .route("/v1/models", get(|| async { axum::Json(json!({ "data": [{ "id": "qwen3:14b" }] })) }))
+        .route("/v1/messages", post(complaint))
+        .route("/v1/chat/completions", post(complaint));
+    let url = serve(app).await;
+    let server = Server { name: "lg-proto".to_string(), url };
+    let read = local_server_read::read(&server, &[]).await.unwrap();
+    assert_eq!(read.protocols, vec![Protocol::Messages, Protocol::ChatCompletions], "the path it lacks is not offered");
+    assert_eq!(read.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["qwen3:14b"]);
+    local_server::set_servers(vec![server]);
+    local_server::record("lg-proto", Ok(read));
+    assert!(catalog::validate("claude", "local-lg-proto", "").is_ok());
+    assert!(catalog::validate("hermes", "local-lg-proto", "").is_ok());
+    assert!(catalog::validate("codex", "local-lg-proto", "").unwrap_err().contains("does not serve codex"));
+    local_server::set_servers(Vec::new());
+}
+
+#[tokio::test]
+async fn a_server_that_answers_no_model_path_or_lists_nothing_is_not_a_route() {
+    let _held = SERVERS_IN_USE.lock().await;
+    let only_models = axum::Router::new().route("/v1/models", get(|| async { axum::Json(json!({ "data": [{ "id": "m" }] })) }));
+    let url = serve(only_models).await;
+    let err = local_server_read::read(&Server { name: "lg-none".to_string(), url }, &[]).await.unwrap_err();
+    assert!(err.contains("none of the model paths"), "{err}");
+    let empty = axum::Router::new().route("/v1/models", get(|| async { axum::Json(json!({ "data": [] })) }));
+    let url = serve(empty).await;
+    let err = local_server_read::read(&Server { name: "lg-empty".to_string(), url }, &[]).await.unwrap_err();
+    assert!(err.contains("lists no models"), "{err}");
+    let err = local_server_read::read(&Server { name: "lg-bad".to_string(), url: "http://169.254.169.254".to_string() }, &[]).await.unwrap_err();
+    assert!(err.contains("will not call"), "{err}");
 }

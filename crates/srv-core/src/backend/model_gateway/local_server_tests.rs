@@ -219,3 +219,19 @@ fn an_agent_may_be_started_on_a_server_of_the_persons_with_no_key_and_is_told_no
     assert_eq!((&local["paid"], &local["key_label"]), (&json!(false), &json!("")));
     set_servers(Vec::new());
 }
+
+#[test]
+fn a_route_is_offered_to_the_harnesses_that_speak_a_protocol_the_server_answers() {
+    let _held = REGISTRY_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    set_servers(vec![server("lt-proto", "http://127.0.0.1:11434")]);
+    record("lt-proto", Ok(Read { models: vec![listed("m")], protocols: vec![Protocol::ChatCompletions] }));
+    let route = catalog::route("local-lt-proto").unwrap();
+    assert_eq!(route.protocols, &[Protocol::ChatCompletions]);
+    assert!(catalog::validate("hermes", "local-lt-proto", "").is_ok());
+    for harness in ["claude", "codex", "grok", "opencode", "pi"] {
+        assert!(catalog::validate(harness, "local-lt-proto", "").is_err(), "{harness}");
+    }
+    record("lt-proto", Ok(Read { models: vec![listed("m")], protocols: ALL_PROTOCOLS.to_vec() }));
+    assert!(catalog::validate("claude", "local-lt-proto", "").is_ok(), "a later read that finds more offers more");
+    set_servers(Vec::new());
+}
