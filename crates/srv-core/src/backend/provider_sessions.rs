@@ -376,7 +376,7 @@ fn conversation_zones(fs: &FileStore, def: &str) -> Vec<String> {
 
 /// Where what the store lacks is imported: a zone of the agent's own, not its transcript zone, so a new conversation
 /// (which clears that) never erases it.
-fn provider_zone(uid: &str) -> Option<String> {
+pub(crate) fn provider_zone(uid: &str) -> Option<String> {
     crate::backend::agent_session::is_valid_definition_id(uid).then(|| format!("agent-uid:{uid}:provider"))
 }
 
