@@ -787,6 +787,8 @@ impl RunLedger {
         for run in stale {
             if self.store.job_run_finish(&run.id, infra::INTERRUPTED, None, "AgentMux restarted during this run", now).unwrap_or(false) {
                 closed += 1;
+                // A crash is the infrastructure's failure, which is what a job's retries are for.
+                self.maybe_retry(&run.id);
                 jobs.insert(run.job_id);
             }
         }

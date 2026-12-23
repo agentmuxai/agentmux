@@ -734,6 +734,48 @@ async fn startup_case(policy: &str, never_fired: bool, fires: usize) -> (Vec<Job
     (runs, delivered)
 }
 
+/// A one-time job that came due while AgentMux was off runs late even though the job skips missed fires: it has no
+/// later slot.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_one_time_job_due_while_off_runs_late() {
+    let rig = rig();
+    let now_dt = chrono::Utc::now();
+    let mut job = test_job("j-once", "p", "AgentY", "uid-y", "c");
+    job.trigger_kind = "once".into();
+    job.expression = String::new();
+    job.once_at_ms = Some(now_dt.timestamp_millis() - HOUR);
+    job.created_at = now_dt.timestamp() - 2 * 3600;
+    rig.store.cron_create(&job).unwrap();
+    rig.sched.start_at(now_dt).await;
+    for _ in 0..1_000 {
+        if !rig.seen.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    rig.sched.cancel_job(&job.id);
+    let seen = rig.seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1, "one fire");
+    assert!(seen[0].message.contains("(late)"), "{}", seen[0].message);
+    assert!(rig.runs("j-once").iter().all(|r| r.state != state::SKIPPED));
+}
+
+/// A run cut by a restart is an infrastructure failure: the job's retries are used.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_cut_by_a_restart_is_retried() {
+    let rig = rig();
+    let mut job = test_job("j-crash", "p", "AgentY", "uid-y", "c");
+    job.expression = "0 * * * *".into();
+    job.policy.retries = 1;
+    rig.store.cron_create(&job).unwrap();
+    let run = rig.sched.fire(&job, Slot::Scheduled(1_800_000_000_000)).await.run_id.unwrap();
+    assert_eq!(rig.ledger.recover_after_restart_except(&Default::default()), 1);
+    let runs = rig.runs("j-crash");
+    assert_eq!(runs.len(), 2, "the next attempt is filed");
+    let next = runs.iter().find(|r| r.id != run).unwrap();
+    assert_eq!((next.trigger.as_str(), next.attempt), (TRIGGER_RETRY, 2));
+}
+
 /// Startup: a job that missed slots while AgentMux was off gets one
 /// collapsed `app_not_running` skip; `latest` also fires once for the newest
 /// slot, `skip` doesn't. A job that never fired counts from its creation, so

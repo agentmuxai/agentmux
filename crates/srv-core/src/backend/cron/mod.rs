@@ -52,6 +52,9 @@ type HandleMap = Mutex<HashMap<String, tokio::task::AbortHandle>>;
 /// Missed slots counted at startup, at most (`jobs::missed_slots`).
 const MISSED_SLOTS_CAP: usize = 100_000;
 
+/// How late a one-time job still runs.
+const ONCE_LATE_LIMIT_MS: i64 = 24 * 60 * 60 * 1000;
+
 /// How often pending fires are checked when no agent registers meanwhile.
 const PENDING_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -329,7 +332,10 @@ impl CronScheduler {
     async fn catch_up(self: &Arc<Self>, job: &CronJob, m: Missed) -> bool {
         // `latest` catches up the newest missed slot; `skip` leaves
         // every missed slot in the collapsed skip row.
-        let latest = job.catch_up == jobs::CATCH_UP_LATEST;
+        // A one-time job has no later slot to make up for a missed one: it runs late, if it was due within the last day.
+        let once_late = job.trigger_kind == crate::backend::jobs::definition::trigger_kind::ONCE
+            && agentmux_common::time::now_ms() - m.newest_ms <= ONCE_LATE_LIMIT_MS;
+        let latest = job.catch_up == jobs::CATCH_UP_LATEST || once_late;
         let skipped = match (latest, m.earlier) {
             (true, earlier) => earlier,
             (false, Some((first, n))) => Some((first, n + 1)),
@@ -754,6 +760,10 @@ impl CronScheduler {
         for run in waiting {
             let job = self.jobs_store.as_ref().and_then(|s| s.cron_get(&run.job_id).ok().flatten());
             let expired = match (&job, run.scheduled_for_ms) {
+                // No later slot ends a one-time job's fire, and being switched off once fired isn't a pause: a day does.
+                (Some(job), Some(slot)) if job.trigger_kind == crate::backend::jobs::definition::trigger_kind::ONCE => {
+                    now - slot > ONCE_LATE_LIMIT_MS
+                }
                 (Some(job), Some(slot)) => {
                     // A pause ends it at once; an age bound only once passed;
                     // max_fires reached means it may not fire at all.
