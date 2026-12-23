@@ -18,7 +18,7 @@ import type { ChatPrincipal } from "../chat/chat-model";
 import { create } from "./people-instance";
 import { registerChatSlots } from "../chat/chat-slots";
 import { resetChatStore } from "../chat/chat-store";
-import { conversationInViewAndFocused, resetChatViews } from "@/app/chat/chat-visibility";
+import { askChatPane, conversationInViewAndFocused, resetChatViews } from "@/app/chat/chat-visibility";
 import { registerPeopleSection, registerPersonPage } from "./people-sections";
 
 const ann: ChatPrincipal = { kind: "person", id: "ann", name: "Ann" };
@@ -105,6 +105,52 @@ describe("the People pane", () => {
         mount();
         await screen.findByText("fresh");
         expect(screen.getByRole("separator", { name: "New messages" })).toBeTruthy();
+    });
+
+    it("opens a conversation read before every pane closed at its first unread message, and does not mark the rest read", async () => {
+        // jsdom lays nothing out: 5000 px of content in a 500 px window, so the newest message is not on screen at the top.
+        const at = { top: 0 };
+        Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => 5000 });
+        Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 500 });
+        Object.defineProperty(HTMLElement.prototype, "scrollTop", { configurable: true, get: () => at.top, set: (v: number) => void (at.top = v) });
+        try {
+            fake.arrive({ conversation: "gen", author: ann, body: "seen" });
+            fake.conversations[0].unread = 0;
+            setBlockMeta({ "chat:conversation": "gen" });
+            let close!: () => void;
+            const instance = createRoot((dispose) => {
+                close = dispose;
+                return create(host());
+            });
+            const first = render(() => <instance.component ctx={host()} />);
+            await screen.findByText("seen");
+            first.unmount();
+            close();
+            for (let i = 1; i <= 40; i++) fake.arrive({ conversation: "gen", author: ann, body: `line ${i}` });
+            at.top = 0;
+
+            mount();
+            await screen.findByText("line 40");
+            await new Promise((r) => setTimeout(r, 0));
+            const divider = screen.getByRole("separator", { name: "New messages" });
+            expect(divider.compareDocumentPosition(screen.getByText("line 1")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+            expect(divider.compareDocumentPosition(screen.getByText("seen")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+            expect(fake.readUpTo.has("gen")).toBe(false);
+        } finally {
+            for (const key of ["scrollHeight", "clientHeight", "scrollTop"]) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
+        }
+    });
+
+    it("leaves a narrow pane's list when asked for the conversation it already had", async () => {
+        Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, value: 300 });
+        setBlockMeta({ "chat:conversation": "gen" });
+        mount();
+        fireEvent.click(await screen.findByRole("button", { name: "Conversations" }));
+        expect(screen.queryByRole("log")).toBeNull();
+        askChatPane("another-pane");
+        expect(screen.queryByRole("log")).toBeNull();
+        askChatPane("chat-block");
+        expect(await screen.findByRole("log")).toBeTruthy();
     });
 
     it("picks a conversation from the rail and keeps it in the pane's meta", async () => {

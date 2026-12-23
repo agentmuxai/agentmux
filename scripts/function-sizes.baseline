@@ -28,7 +28,6 @@
 264 crates/cef/src/client/crash_recovery.rs::AgentMuxHandler::on_render_process_terminated
 137 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
 562 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_after_created
-104 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_browse
 569 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close
 165 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_popup
 199 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_end
@@ -62,7 +61,7 @@
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 128 crates/cef/src/floating_pane.rs::create_popup
 142 crates/cef/src/floating_pane.rs::floating_pane_wndproc
-919 crates/cef/src/ipc.rs::route_command
+893 crates/cef/src/ipc.rs::route_command
 130 crates/cef/src/launcher_ipc/mod.rs::apply_event_to_shadow
 1121 crates/cef/src/lib.rs::run
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor
@@ -155,7 +154,6 @@
 195 crates/srv-core/src/backend/history/claude_adapter.rs::ClaudeHistoryAdapter::extract_meta
 112 crates/srv-core/src/backend/history/index.rs::SessionIndex::refresh_holding
 115 crates/srv-core/src/backend/history/index.rs::search_candidates
-103 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::agent_names_refresh_loop
 201 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::handle_event
 177 crates/srv-core/src/backend/lan/discovery.rs::LanDiscovery::start
 141 crates/srv-core/src/backend/layout/mod.rs::validate_layout_invariants
@@ -198,7 +196,6 @@
 105 crates/srv-core/src/migrations/m0025_agents_launch_state_backfill.rs::backfill_launch_state
 146 crates/srv-core/src/migrations/m0031_carry_skills_and_mcp_servers_to_identity_store.rs::carry_mcp_servers
 198 crates/srv-core/src/migrations/m0031_carry_skills_and_mcp_servers_to_identity_store.rs::carry_skills
-228 crates/srv-core/src/muxbus/cloud_subscriber.rs::connect_and_run
 277 crates/srv-core/src/muxbus/cloud_subscriber.rs::run_loop
 113 crates/srv-core/src/muxbus/cloud_subscriber.rs::sync_agent_reactive
 103 crates/srv-core/src/muxbus/cloud_subscriber.rs::sync_agents_batched
@@ -216,7 +213,7 @@
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
 104 crates/srv/src/server/agent_handlers/container_turn.rs::ContainerStartup::run_reporting
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
-198 frontend/app-init.ts::initAppInner
+197 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
 207 frontend/app-init.ts::initMux
 346 frontend/app/block/block.tsx::Block
@@ -235,7 +232,7 @@
 160 frontend/app/element/install/install-session.ts::createInstallSession
 118 frontend/app/element/markdown-incremental.ts::findSafeSplitPoint
 113 frontend/app/element/markdown-util.ts::transformBlocks
-225 frontend/app/element/modal.tsx::Modal
+214 frontend/app/element/modal.tsx::Modal
 109 frontend/app/element/ui/CardGrid.tsx::CardGrid
 116 frontend/app/hook/useVoiceInput.ts::createWebSpeechVoiceSession
 109 frontend/app/hook/useWindowDrag.win32.ts::installJsDragListener
@@ -281,8 +278,8 @@
 171 frontend/app/view/agent/flows/run-provider-login.ts::runProviderLogin
 136 frontend/app/view/agent/history/HistoryNavigator.tsx::HistoryNavigator
 106 frontend/app/view/agent/hooks/useAgentDecisions.ts::useAgentDecisions
-137 frontend/app/view/agent/hooks/useAgentQuestions.ts::handleAnswer
-271 frontend/app/view/agent/hooks/useAgentQuestions.ts::useAgentQuestions
+134 frontend/app/view/agent/hooks/useAgentQuestions.ts::handleAnswer
+270 frontend/app/view/agent/hooks/useAgentQuestions.ts::useAgentQuestions
 266 frontend/app/view/agent/hooks/useLiveFeedRollOff.ts::useLiveFeedRollOff
 172 frontend/app/view/agent/hooks/usePaneReveal.ts::usePaneReveal
 118 frontend/app/view/agent/hooks/usePtyWidth.ts::usePtyWidth
@@ -300,10 +297,9 @@
 102 frontend/app/view/agent/virtualization/held-release.ts::useScrolledOffRelease
 115 frontend/app/view/audit/audit-manager.tsx::AuditManager
 101 frontend/app/view/browser/browser-profile-menu.tsx::BrowserProfileButton
-139 frontend/app/view/browser/use-browser-auth.ts::useBrowserAuth
 367 frontend/app/view/browser/use-pane-rect-sync.ts::usePaneRectSync
 108 frontend/app/view/bundle/components/BundleImportConfirmModal.tsx::BundleImportConfirmModalPanel
-281 frontend/app/view/editor/editor-model.ts::EditorViewModel::constructor
+266 frontend/app/view/editor/editor-model.ts::EditorViewModel::constructor
 111 frontend/app/view/global-bundle/GlobalMemoryFullView.tsx::EntryView
 143 frontend/app/view/memory-editor/MemoryHistory.tsx::MemoryHistory
 122 frontend/app/view/native-memory/MemoryAdoptionPanel.tsx::MemoryAdoptionPanel

@@ -178,6 +178,7 @@ pub(crate) fn test_state() -> AppState {
         config_watcher,
         messagebus: Arc::new(crate::backend::messagebus::MessageBus::new()),
         http_client: reqwest::Client::new(),
+        local_http_client: crate::http_client::local_client_with(|b| b),
         host_ipc: Arc::new(tokio::sync::Mutex::new(None)),
         host_reg_secret: Some("test-host-reg-secret".to_string()),
         local_web_url: String::new(),

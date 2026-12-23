@@ -222,11 +222,14 @@ impl SubprocessController {
         self.publish_status();
         self.unlock_run();
         let next = self.inner.lock().unwrap().pending_messages.pop_front();
-        if let Some(config) = next {
-            if let Err(e) = self.spawn_turn(config) {
+        self.start_queued(
+            next,
+            |config| self.spawn_turn(config),
+            |e| {
                 tracing::warn!(block_id = %self.block_id, error = %e, "failed to spawn the turn queued behind a compact");
-            }
-        }
+                Self::publish_queued_spawn_error(&self.block_id, e, &self.broker, &self.filestore, &self.mstore);
+            },
+        );
     }
 }
 

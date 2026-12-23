@@ -67,6 +67,11 @@ mod chat_block_tests;
 mod chat_lan_tests;
 pub mod coord_posts;
 pub mod user_workspaces;
+pub mod private_meta;
+#[cfg(test)]
+mod private_meta_tests;
+#[cfg(test)]
+mod private_meta_trial_tests;
 pub mod container_limits;
 pub mod spend_day;
 pub mod conversation_trust_grants;
@@ -100,6 +105,7 @@ pub mod agent_intro;
 pub mod supervisor_log;
 pub mod jekt_dedup;
 pub mod jekt_outbox;
+pub mod person_kept;
 pub mod relay_watch;
 pub mod jekt_seq;
 pub mod jekt_seen;

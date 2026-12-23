@@ -379,7 +379,14 @@ impl AgentMuxHandler {
             request_id.clone(),
             block_id.clone(),
             cb.clone(),
-            super::agent_notice::on_auth_expired(&self.state, &block_id, &host_str),
+            {
+                let told = super::agent_notice::on_auth_expired(&self.state, &block_id, &host_str);
+                let (state, expired) = (self.state.clone(), request_id.clone());
+                Box::new(move || {
+                    crate::credential_broker::boxes_settled(&state, &[expired]);
+                    told();
+                })
+            },
         );
 
         // A subresource is classified here, while the browser is still valid.

@@ -26,6 +26,7 @@ pub mod parts;
 pub mod reclaim;
 pub mod repair;
 pub mod replace;
+pub mod scan;
 pub mod scrub;
 pub mod swap;
 pub mod trim;

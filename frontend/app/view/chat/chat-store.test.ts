@@ -78,6 +78,63 @@ describe("the chat store", () => {
         expect(messagesOf("gen")[0].body).toBe("m0");
     });
 
+    it("reads a conversation again after every pane closed, for what arrived meanwhile", async () => {
+        fake.arrive({ conversation: "gen", author: ann, body: "before" });
+        await loadMessages("gen");
+        release();
+        fake.arrive({ conversation: "gen", author: ann, body: "while closed" });
+        release = retainChat();
+        expect(messagesOf("gen").map((m) => m.body)).toEqual(["before"]);
+        await loadMessages("gen");
+        expect(messagesOf("gen").map((m) => m.body)).toEqual(["before", "while closed"]);
+    });
+
+    it("keeps a message that failed to send when it reads the conversation again", async () => {
+        await loadMessages("gen");
+        fake.post = async () => {
+            throw new Error("offline");
+        };
+        await sendMessage("gen", "unsent");
+        release();
+        fake.arrive({ conversation: "gen", author: ann, body: "while closed" });
+        release = retainChat();
+        await loadMessages("gen");
+        expect(messagesOf("gen").map((m) => [m.body, m.state])).toEqual([
+            ["while closed", "delivered"],
+            ["unsent", "failed"],
+        ]);
+    });
+
+    it("forgets the list when every pane closes, so a later one is never shown old counts", async () => {
+        release();
+        fake.arrive({ conversation: "gen", author: ann, body: "while closed" });
+        release = retainChat();
+        expect(chatConversations()).toEqual([]);
+        await settle();
+        expect(chatConversations().find((c) => c.id === "gen")?.unread).toBe(1);
+    });
+
+    it("reads again a conversation whose first read was under way when the last pane closed", async () => {
+        fake.arrive({ conversation: "gen", author: ann, body: "before" });
+        const real = fake.read;
+        let answer!: () => void;
+        const held = new Promise<void>((r) => (answer = r));
+        fake.read = async (q) => {
+            const page = await real(q);
+            await held;
+            return page;
+        };
+        const loading = loadMessages("gen");
+        release();
+        fake.arrive({ conversation: "gen", author: ann, body: "while closed" });
+        answer();
+        await loading;
+        fake.read = real;
+        release = retainChat();
+        await loadMessages("gen");
+        expect(messagesOf("gen").map((m) => m.body)).toEqual(["before", "while closed"]);
+    });
+
     it("takes a pushed message into a conversation that was read, with its counts", async () => {
         await loadMessages("gen");
         fake.arrive({ conversation: "gen", author: ann, body: "hello" });

@@ -20,7 +20,7 @@ import type { ChatConversation } from "../chat/chat-model";
 import { ChatRail } from "../chat/chat-rail";
 import { ChatSearch } from "../chat/chat-search";
 import { ChatTimeline } from "../chat/chat-timeline";
-import { reportChatView } from "@/app/chat/chat-visibility";
+import { chatPaneAsked, reportChatView } from "@/app/chat/chat-visibility";
 import { chatConversations, chatStatus, conversationById, reloadChat, retainChat } from "../chat/chat-store";
 import { registeredPeopleSections, registeredPersonPage, type PeopleSection, type PeopleSectionHost } from "./people-sections";
 import "../chat/chat.scss";
@@ -90,6 +90,31 @@ function createPaneWidth() {
         onCleanup(() => observer.disconnect());
     };
     return { narrow: () => width() < NARROW_PANE_PX, observe };
+}
+
+/** Which screen a narrow pane is on, and whether a new conversation is being started. */
+function createScreens(blockId: string, shownId: Accessor<string | null>, personId: Accessor<string | null>) {
+    // The narrow pane's screen: the rail until something is picked, and again on Back.
+    const [onRail, setOnRail] = createSignal(shownId() === null && personId() === null);
+    // A pane opened with something already chosen starts on it.
+    createEffect(on([shownId, personId], ([c, p]) => (c !== null || p !== null) && setOnRail(false), { defer: true }));
+    // Starting a conversation takes the place of the conversation until it is made or cancelled.
+    const [creating, setCreating] = createSignal(false);
+    // Picking a conversation or a person ends it.
+    createEffect(on([shownId, personId], () => setCreating(false), { defer: true }));
+    // So does being asked for the conversation from outside (a toast's Open), even the one it already had.
+    createEffect(
+        on(
+            chatPaneAsked,
+            (ask) => {
+                if (ask?.paneId !== blockId) return;
+                setCreating(false);
+                setOnRail(false);
+            },
+            { defer: true },
+        ),
+    );
+    return { onRail, setOnRail, creating, setCreating };
 }
 
 /** The rail: the registered sections and Conversations, in order, each under its heading. */
@@ -253,10 +278,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const current = createMemo(() => conversationById(shownId()));
     const { narrow, observe } = createPaneWidth();
     const { drafts, onDraft } = createDrafts(ctx);
-    // The narrow pane's screen: the rail until something is picked, and again on Back.
-    const [onRail, setOnRail] = createSignal(shownId() === null && personId() === null);
-    // A pane opened with something already chosen starts on it.
-    createEffect(on([shownId, personId], ([c, p]) => (c !== null || p !== null) && setOnRail(false), { defer: true }));
+    const { onRail, setOnRail, creating, setCreating } = createScreens(ctx.blockId, shownId, personId);
 
     const host: PeopleSectionHost = {
         selectedPerson: personId,
@@ -274,8 +296,6 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         },
     };
     const otherUnread = createMemo(() => chatConversations().reduce((n, c) => (c.id === shownId() || c.muted ? n : n + c.unread), 0));
-    // Starting a conversation takes the place of the conversation until it is made or cancelled.
-    const [creating, setCreating] = createSignal(false);
     const startNew = () => {
         setCreating(true);
         setOnRail(false);
@@ -284,8 +304,6 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         setCreating(false);
         host.selectConversation(id);
     };
-    // Picking a conversation or a person ends it.
-    createEffect(on([shownId, personId], () => setCreating(false), { defer: true }));
     const showRail = () => (narrow() ? onRail() : railOpen());
     const showMain = () => !narrow() || !onRail();
     reportShownConversation(ctx, () => {
