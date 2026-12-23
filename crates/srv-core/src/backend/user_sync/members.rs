@@ -253,7 +253,7 @@ pub struct State {
 }
 
 impl State {
-    fn empty(collection: &str) -> State {
+    pub(super) fn empty(collection: &str) -> State {
         State { collection: collection.to_string(), members: BTreeMap::new(), epoch: 0, policy: Policy::Approve, n: 0, head: None, joined: BTreeMap::new() }
     }
 
@@ -291,7 +291,7 @@ impl State {
     }
 
     /// Checks `entry` against this state and, if it holds, takes it in.
-    fn apply(&mut self, entry: &Entry) -> Result<(), MemberError> {
+    pub(super) fn apply(&mut self, entry: &Entry) -> Result<(), MemberError> {
         if entry.collection != self.collection || entry.n != self.n + 1 || entry.prev != self.head {
             return Err(MemberError::DoesNotExtend);
         }

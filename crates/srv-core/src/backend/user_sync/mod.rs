@@ -22,6 +22,7 @@ pub mod members;
 pub mod ops;
 pub mod record;
 pub mod reseal;
+pub mod resolve;
 pub mod rewind;
 pub mod round;
 pub mod seal;
@@ -41,6 +42,8 @@ mod members_tests;
 mod ops_tests;
 #[cfg(test)]
 mod reseal_tests;
+#[cfg(test)]
+mod resolve_tests;
 #[cfg(test)]
 mod rewind_tests;
 #[cfg(test)]
