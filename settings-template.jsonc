@@ -1375,9 +1375,9 @@
     // Warns when a disk has less than this percentage free.
     // "buildcache:warn_free_pct": 10,
 
-    // Removes the version folders an upgrade leaves behind, once a day. Off: it only writes
-    // what it would remove to the log. A hosted workspace removes by default.
-    // "oldversions:clean": false,
+    // Removes the version folders an upgrade leaves behind, once a day. Set it to false to keep
+    // them: what would be removed is then only written to the log.
+    // "oldversions:clean": true,
 
     // How many of the newest older versions are kept as the way back. A smaller value is read
     // as 1.

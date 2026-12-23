@@ -2200,8 +2200,8 @@
         },
         "oldversions:clean": {
           "type": "boolean",
-          "default": false,
-          "description": "Removes the version folders an upgrade leaves behind, once a day. Off: it only writes what it would remove to the log. A hosted workspace removes by default.",
+          "default": true,
+          "description": "Removes the version folders an upgrade leaves behind, once a day. Set it to false to keep them: what would be removed is then only written to the log.",
           "x-section": "Disk cleanup"
         },
         "oldversions:keep_previous": {
