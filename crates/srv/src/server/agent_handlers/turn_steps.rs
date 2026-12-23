@@ -625,7 +625,7 @@ pub(crate) fn register_turn_agent(block: &Block, block_id: &str, local_web_url: 
                 ctrl.set_agent_id(Some(agent_name.clone()));
             }
             // The relay subscription and the file registries, without which it is unreachable from another
-            // instance or channel (reagent P1, third round on PR #2350).
+            // instance or channel (#2350).
             crate::backend::blockcontroller::turn_registration::announce(block_id, &agent_name, local_web_url);
         }
     }
