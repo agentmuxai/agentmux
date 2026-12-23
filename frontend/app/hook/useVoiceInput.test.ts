@@ -30,6 +30,13 @@ vi.mock("@/app/store/global", () => ({
     },
 }));
 
+// The blocks the window holds: a pane that is closed leaves it.
+let blocks: ReturnType<typeof createSignal<Record<string, object | null>>>;
+vi.mock("@/app/store/mos", () => ({
+    makeORef: (type: string, id: string) => `${type}:${id}`,
+    getMuxObjectAtom: (oref: string) => () => blocks[0]()[oref.slice("block:".length)] ?? null,
+}));
+
 let nextMockSessionId = 0;
 vi.mock("./whisperVoiceEngine", () => ({
     createWhisperVoiceSession: vi.fn(() => {
@@ -55,6 +62,7 @@ describe("getVoiceSession — cached facade observes a live engine switch", () =
         vi.resetModules();
         engineSignal = createRoot(() => createSignal<string | null>("groq"));
         enabledSignal = createRoot(() => createSignal<boolean | undefined>(undefined));
+        blocks = createRoot(() => createSignal<Record<string, object | null>>({}));
     });
     afterEach(() => vi.clearAllMocks());
 
@@ -184,5 +192,31 @@ describe("voice input switched off (voice:enabled: false) is off for every way o
         toggleVoiceFor("pane-a", handle);
         voice.toggleListening();
         expect(voice.isListening()).toBe(false);
+    });
+});
+
+describe("closing the pane voice input goes into", () => {
+    const handle = { appendFinal: () => {}, setInterim: () => {} };
+    beforeEach(() => {
+        vi.resetModules();
+        engineSignal = createRoot(() => createSignal<string | null>("groq"));
+        enabledSignal = createRoot(() => createSignal<boolean | undefined>(undefined));
+        blocks = createRoot(() => createSignal<Record<string, object | null>>({ "pane-a": {}, "pane-b": {} }));
+    });
+
+    it("turns the microphone off", async () => {
+        const { toggleVoiceFor, getVoiceSession } = await import("./useVoiceInput");
+        toggleVoiceFor("pane-a", handle);
+        expect(getVoiceSession().isListening()).toBe(true);
+        blocks[1]({ "pane-b": {} });
+        expect(getVoiceSession().isListening()).toBe(false);
+    });
+
+    it("leaves it on when another pane closes, or when it has moved to a pane that stays", async () => {
+        const { toggleVoiceFor, getVoiceSession } = await import("./useVoiceInput");
+        toggleVoiceFor("pane-a", handle);
+        toggleVoiceFor("pane-b", handle);
+        blocks[1]({ "pane-b": {} });
+        expect(getVoiceSession().isListening()).toBe(true);
     });
 });
