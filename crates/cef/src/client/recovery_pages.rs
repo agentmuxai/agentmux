@@ -270,37 +270,6 @@ pub(crate) fn crash_recovery_page(reason: &str, error_code: i32, detail: &str, a
     )
 }
 
-/// The page a browser pane or popup shows after its renderer died. `address` is where the page was, which Reload opens
-/// again; empty when it had none yet. It speaks of the page only: AgentMux's own windows and pages don't come into it.
-pub(crate) fn web_page_crash_page(reason: &str, error_code: i32, address: &str) -> String {
-    use crate::client::helpers::{html_escape, js_string_literal};
-    let reload = if address.is_empty() {
-        String::new()
-    } else {
-        format!(
-            r#"<div class="actions"><button class="primary" id="reload-btn">Reload page</button></div>
-<script>document.getElementById('reload-btn').addEventListener('click', function () {{ location.href = {}; }});</script>"#,
-            js_string_literal(address)
-        )
-    };
-    format!(
-        r#"<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>This page stopped working</title>
-<style>
-{style}</style></head>
-<body><div class="recovery" role="alertdialog" aria-labelledby="title">
-<div class="icon">⚠</div>
-<h1 id="title">This page stopped working</h1>
-<p class="reason">Reason: {reason_safe}</p>
-{reload}
-<div class="footer">error_code={error_code}</div>
-</div>
-</body></html>"#,
-        style = card_style(&CRASH_RECOVERY_STYLE),
-        reason_safe = html_escape(reason),
-    )
-}
-
 #[cfg(test)]
 mod gated_recovery_tests {
     use super::{crash_loop_terminal_page, crash_recovery_page, memory_paused_page, record_memory_pause, url_on_origin};
@@ -407,24 +376,6 @@ mod gated_recovery_tests {
         let prod = "http://127.0.0.1:8080";
         assert!(url_on_origin("http://127.0.0.1:8080/?ipc_port=8080", prod));
         assert!(!url_on_origin("http://127.0.0.1:80801/", prod));
-    }
-
-    // A browser pane can't open AgentMux's own pages, so its crash page goes back to the site, and says nothing of
-    // windows or sessions.
-    #[test]
-    fn a_crashed_web_page_reloads_the_address_it_was_on() {
-        let html = super::web_page_crash_page("out of <memory>", 7, "https://example.com/x?a=1&b='</script>");
-        assert!(html.contains(r#"location.href = "https://example.com/x?a=1\u0026b='\u003c/script\u003e";"#));
-        assert!(html.contains("Reload page"));
-        assert!(html.contains("out of &lt;memory&gt;"));
-        assert!(!html.contains("AgentMux") && !html.contains("ipc_port") && !html.contains("window.close()"));
-    }
-
-    // Renderer gone before it had an address: nothing to reload, so no button that would only reload this page.
-    #[test]
-    fn a_web_page_that_had_no_address_offers_no_reload() {
-        let html = super::web_page_crash_page("renderer process crashed", 7, "");
-        assert!(!html.contains("reload-btn") && !html.contains("location.href"));
     }
 
     #[test]
