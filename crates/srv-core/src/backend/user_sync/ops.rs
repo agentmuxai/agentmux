@@ -385,7 +385,7 @@ pub fn cap_bytes(records: &mut Vec<Record>) -> bool {
 
 /// The asker's side of the cap: an answer over what was asked, or over the byte cap, is refused whole.
 pub fn check_pull_answer(ans: &PullAns, asked: usize) -> Result<(), OpError> {
-    if ans.records.len() > asked.clamp(1, MAX_BATCH_RECORDS) || !within_caps(&ans.records) {
+    if ans.records.len() > asked.clamp(1, MAX_BATCH_RECORDS) || !within_caps(&ans.records) || ans.floors.len() > MAX_NAMES {
         return Err(OpError::TooBig);
     }
     Ok(())
