@@ -87,30 +87,29 @@ pub(super) async fn resync_from_reducer(state: &Arc<Mutex<State>>, mstore: &Stor
 /// Name, ordered `tabids`, `activetabid`, and the pins. Tabs the reducer lists are
 /// drained from the legacy `pinnedtabids`, as `TabsReorderedBulk` does.
 fn resync_workspace(mstore: &Store, rec: &WorkspaceRecord) -> ResyncResult {
-    let Some(mut ws) = mstore.get::<Workspace>(&rec.workspace_id)? else {
-        return Ok(());
-    };
-    let pinned: Vec<String> = ws
-        .pinnedtabids
-        .iter()
-        .filter(|id| !rec.tab_ids.contains(id))
-        .cloned()
-        .collect();
-    let active = rec.active_tab_id.clone().unwrap_or_default();
-    if ws.name == rec.name
-        && ws.tabids == rec.tab_ids
-        && ws.pinnedtabids == pinned
-        && ws.activetabid == active
-        && ws.pins == rec.pins
-    {
-        return Ok(());
-    }
-    ws.pins = rec.pins.clone();
-    ws.name = rec.name.clone();
-    ws.tabids = rec.tab_ids.clone();
-    ws.pinnedtabids = pinned;
-    ws.activetabid = active;
-    mstore.update(&mut ws)?;
+    super::patch_obj::<Workspace>(mstore, &rec.workspace_id, |ws| {
+        let pinned: Vec<String> = ws
+            .pinnedtabids
+            .iter()
+            .filter(|id| !rec.tab_ids.contains(id))
+            .cloned()
+            .collect();
+        let active = rec.active_tab_id.clone().unwrap_or_default();
+        if ws.name == rec.name
+            && ws.tabids == rec.tab_ids
+            && ws.pinnedtabids == pinned
+            && ws.activetabid == active
+            && ws.pins == rec.pins
+        {
+            return false;
+        }
+        ws.pins = rec.pins.clone();
+        ws.name = rec.name.clone();
+        ws.tabids = rec.tab_ids.clone();
+        ws.pinnedtabids = pinned;
+        ws.activetabid = active;
+        true
+    })?;
     Ok(())
 }
 
@@ -118,9 +117,6 @@ fn resync_workspace(mstore: &Store, rec: &WorkspaceRecord) -> ResyncResult {
 /// `blockids`, and its layout row's tree, focus and magnify.
 fn resync_tab(mstore: &Store, rec: &TabRecord) -> ResyncResult {
     super::apply_tab_created(mstore, &rec.workspace_id, &rec.tab_id, &rec.name)?;
-    let Some(mut tab) = mstore.get::<Tab>(&rec.tab_id)? else {
-        return Ok(());
-    };
     // A block row the store never got can't be linked: its meta is unknown.
     let mut block_ids = Vec::with_capacity(rec.block_ids.len());
     for id in &rec.block_ids {
@@ -128,40 +124,42 @@ fn resync_tab(mstore: &Store, rec: &TabRecord) -> ResyncResult {
             block_ids.push(id.clone());
         }
     }
-    if tab.name != rec.name || tab.blockids != block_ids {
+    super::patch_obj::<Tab>(mstore, &rec.tab_id, |tab| {
+        if tab.name == rec.name && tab.blockids == block_ids {
+            return false;
+        }
         tab.name = rec.name.clone();
         tab.blockids = block_ids;
-        mstore.update(&mut tab)?;
-    }
-    if tab.layoutstate.is_empty() {
-        return Ok(());
-    }
-    let Some(mut layout) = mstore.get::<PersistedLayoutState>(&tab.layoutstate)? else {
+        true
+    })?;
+    let Some(layout_id) = super::layout_of(mstore, &rec.tab_id)? else {
         return Ok(());
     };
-    if layout.rootnode == rec.rootnode
-        && layout.focusednodeid == rec.focused_node_id
-        && layout.magnifiednodeid == rec.magnified_node_id
-    {
-        return Ok(());
-    }
-    layout.rootnode = rec.rootnode.clone();
-    layout.focusednodeid = rec.focused_node_id.clone();
-    layout.magnifiednodeid = rec.magnified_node_id.clone();
-    mstore.update(&mut layout)?;
+    super::patch_obj::<PersistedLayoutState>(mstore, &layout_id, |layout| {
+        if layout.rootnode == rec.rootnode
+            && layout.focusednodeid == rec.focused_node_id
+            && layout.magnifiednodeid == rec.magnified_node_id
+        {
+            return false;
+        }
+        layout.rootnode = rec.rootnode.clone();
+        layout.focusednodeid = rec.focused_node_id.clone();
+        layout.magnifiednodeid = rec.magnified_node_id.clone();
+        true
+    })?;
     Ok(())
 }
 
 /// A block row's parent, after a dropped `BlockMoved`.
 fn resync_block_parent(mstore: &Store, rec: &BlockRecord) -> ResyncResult {
-    let Some(mut block) = mstore.get::<Block>(&rec.block_id)? else {
-        return Ok(());
-    };
     // A parked block is in no tab: no parent, and the mark boot reads.
     let parked = rec.tab_id.is_empty();
     let parent = if parked { String::new() } else { format!("tab:{}", rec.tab_id) };
-    let marked = block.meta.contains_key(super::parked::PARKED_META_KEY);
-    if block.parentoref != parent || marked != parked {
+    super::patch_obj::<Block>(mstore, &rec.block_id, |block| {
+        let marked = block.meta.contains_key(super::parked::PARKED_META_KEY);
+        if block.parentoref == parent && marked == parked {
+            return false;
+        }
         block.parentoref = parent;
         if parked {
             block.meta.insert(super::parked::PARKED_META_KEY.to_string(), serde_json::json!(true));
@@ -169,8 +167,8 @@ fn resync_block_parent(mstore: &Store, rec: &BlockRecord) -> ResyncResult {
             block.meta.remove(super::parked::PARKED_META_KEY);
             block.meta.remove(super::parked::PARKED_FROM_TAB_META_KEY);
         }
-        mstore.update(&mut block)?;
-    }
+        true
+    })?;
     Ok(())
 }
 
