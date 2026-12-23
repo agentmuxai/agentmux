@@ -24,19 +24,17 @@ pub(super) struct FakeBrowser {
     calls: Arc<Mutex<Vec<Call>>>,
     addresses: Arc<Mutex<HashMap<String, (String, String)>>>,
     refused: Arc<Mutex<Vec<(String, String)>>>,
-    out: Arc<tokio::sync::Mutex<tokio::io::DuplexStream>>,
 }
 
 impl FakeBrowser {
     pub fn start() -> FakeBrowser {
         let (to_peer_w, mut to_peer_r) = duplex(1 << 20);
-        let (from_peer_w, from_peer_r) = duplex(1 << 20);
-        let out = Arc::new(tokio::sync::Mutex::new(from_peer_w));
+        let (mut from_peer_w, from_peer_r) = duplex(1 << 20);
         let cdp = Cdp::over(from_peer_r, to_peer_w);
         let calls = Arc::new(Mutex::new(Vec::<Call>::new()));
         let addresses = Arc::new(Mutex::new(HashMap::<String, (String, String)>::new()));
         let refused = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
-        let (log, at, no, answering) = (calls.clone(), addresses.clone(), refused.clone(), out.clone());
+        let (log, at, no) = (calls.clone(), addresses.clone(), refused.clone());
         tokio::spawn(async move {
             let mut made = 0u32;
             let mut buffer = Vec::new();
@@ -76,13 +74,13 @@ impl FakeBrowser {
                         Ok(result) => json!({ "id": call["id"], "result": result }),
                         Err(message) => json!({ "id": call["id"], "error": { "code": -32000, "message": message } }),
                     };
-                    if answering.lock().await.write_all(&encode(&answer)).await.is_err() {
+                    if from_peer_w.write_all(&encode(&answer)).await.is_err() {
                         return;
                     }
                 }
             }
         });
-        FakeBrowser { cdp, calls, addresses, refused, out }
+        FakeBrowser { cdp, calls, addresses, refused }
     }
 
     /// What the page on `session` reads back as its address and title.
@@ -93,12 +91,6 @@ impl FakeBrowser {
     /// `method` on `target` is refused by the browser.
     pub fn refuse(&self, method: &str, target: &str) {
         self.refused.lock().unwrap().push((method.to_string(), target.to_string()));
-    }
-
-    /// An event of the browser's own on `session`.
-    pub async fn says(&self, session: &str, method: &str, params: Value) {
-        let event = json!({ "sessionId": session, "method": method, "params": params });
-        let _ = self.out.lock().await.write_all(&encode(&event)).await;
     }
 
     pub fn calls(&self) -> Vec<Call> {

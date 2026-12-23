@@ -78,19 +78,10 @@ pub(super) struct Pane {
     limiter: NoticeLimiter,
     /// Keys are dropped until then: the shown window just changed and the person did not choose it (`windows::KEY_GAP`).
     keys_held_until: Option<Instant>,
-    /// The moves the bar asked for, so a page's "Leave site?" about one is answered Leave.
-    leaving: Arc<nav::Leaving>,
 }
 
-fn listen(cdp: &Arc<Cdp>, session: &str, id: WindowId, tx: UnboundedSender<(WindowId, Event)>, leaving: Arc<nav::Leaving>) {
-    let (browser, own) = (Arc::downgrade(cdp), session.to_string());
+fn listen(cdp: &Cdp, session: &str, id: WindowId, tx: UnboundedSender<(WindowId, Event)>) {
     cdp.subscribe_with(session, move |event| {
-        if leaving.answers(&own, &event, Instant::now()) {
-            if let Some(cdp) = browser.upgrade() {
-                cdp.send("Page.handleJavaScriptDialog", json!({ "accept": true }), Some(&own));
-            }
-            return;
-        }
         let _ = tx.send((id, event));
     });
 }
@@ -131,11 +122,10 @@ impl Pane {
         };
         let (tx, events) = mpsc::unbounded_channel();
         let weak = tx.downgrade();
-        let leaving = Arc::new(nav::Leaving::default());
-        listen(cdp, &session, FIRST, tx, leaving.clone());
+        listen(cdp, &session, FIRST, tx);
         let mut state = HashMap::new();
         state.insert(FIRST, PageState { loading: false, resized_at: None });
-        let pane = Pane { cdp: cdp.clone(), windows: Windows::starting(target, session), state, size: (start.w, start.h), events: weak, targets, claims, limiter: NoticeLimiter::default(), keys_held_until: None, leaving };
+        let pane = Pane { cdp: cdp.clone(), windows: Windows::starting(target, session), state, size: (start.w, start.h), events: weak, targets, claims, limiter: NoticeLimiter::default(), keys_held_until: None };
         match pane.prepare(FIRST, Some(&start.url)).await {
             Ok(()) => Ok((pane, events, told)),
             Err(e) => {
@@ -318,7 +308,7 @@ impl Pane {
             self.close_target(target).await;
             return;
         };
-        listen(&self.cdp, &session, id, tx, self.leaving.clone());
+        listen(&self.cdp, &session, id, tx);
         self.claims.claim(target, self.targets.clone());
         self.state.insert(id, PageState { loading: false, resized_at: None });
         if let Err(e) = self.prepare(id, None).await {
@@ -356,7 +346,6 @@ impl Pane {
             }
             "Page.frameNavigated" if event.params.pointer("/frame/parentId").is_none() => self.nav_update(id, out, true).await,
             // A dialog the page raised is dismissed (the pane has nowhere to show it), and the person is told which site raised it.
-            // A "Leave site?" about a move the bar asked for never gets here (`listen`).
             "Page.javascriptDialogOpening" => {
                 if let Some(session) = self.session_of(id) {
                     self.cdp.send("Page.handleJavaScriptDialog", json!({ "accept": false }), Some(&session));
@@ -456,7 +445,6 @@ impl Pane {
             },
             ClientMsg::Nav { go, url } => {
                 if let Some(session) = self.active_session() {
-                    self.leaving.asked(&session, go, now);
                     if let Err(e) = nav::go(&self.cdp, &session, go, &url).await {
                         out.push(Out::Text(json!({ "t": "error", "message": e })));
                     }
@@ -708,31 +696,6 @@ mod tests {
         assert_eq!((dismissal.params["accept"].as_bool(), dismissal.session.as_deref()), (Some(false), Some("S-T1")));
         let line = of_kind(&out, "notice")[0]["message"].as_str().unwrap().to_string();
         assert_eq!(line, "ads.example opened a confirmation question (“Leave this page?”). It was dismissed.");
-        pane.finish().await;
-    }
-
-    // "Leave site?" after a move the bar asked for is answered Leave, once; any other time it is dismissed as before.
-    #[tokio::test]
-    async fn a_page_that_asks_leave_site_is_left_when_the_bar_asked_for_the_move() {
-        let _serial = serial().await;
-        let (mut pane, mut events, _told, fake) = pane().await;
-        let dialog = json!({ "url": "https://app.example/", "type": "beforeunload", "message": "" });
-        let answers = || -> Vec<bool> {
-            fake.calls().iter().filter(|c| c.method == "Page.handleJavaScriptDialog").filter_map(|c| c.params["accept"].as_bool()).collect()
-        };
-        assert!(pane.on_client(r#"{"t":"nav","go":"url","url":"https://next.example/"}"#, &mut Vec::new()).await);
-        fake.says("S-T1", "Page.javascriptDialogOpening", dialog.clone()).await;
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        assert_eq!(answers(), vec![true]);
-        assert!(events.try_recv().is_err(), "the pane is not told of a question the move already answered");
-        // The same question with no move behind it reaches the pane, which dismisses it and says so.
-        fake.says("S-T1", "Page.javascriptDialogOpening", dialog).await;
-        let (id, event) = events.recv().await.unwrap();
-        let mut out = Vec::new();
-        assert!(pane.on_event(id, event, &mut out).await);
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        assert_eq!(answers(), vec![true, false]);
-        assert_eq!(of_kind(&out, "notice").len(), 1);
         pane.finish().await;
     }
 
