@@ -453,7 +453,8 @@ impl Chain {
     /// members still and were not added again from that place on.
     pub fn displaced_removals(&self, collection: &str, signer: &str) -> Vec<String> {
         let Ok(state) = self.state(collection) else { return Vec::new() };
-        if !state.members.contains_key(signer) {
+        // Most chains hold no such entry, and the rule is not worked out for those.
+        if !state.members.contains_key(signer) || !self.side().any(|e| e.signer == signer && !e.change.puts_out().is_empty()) {
             return Vec::new();
         }
         let added_since = |id: &str, n: u64| self.entries.iter().any(|e| e.n >= n && matches!(&e.change, Change::Add { member } if member.id == id));
@@ -477,7 +478,7 @@ impl Chain {
         let void = self.verdict(collection, me).void;
         let mut out = Vec::new();
         for e in self.side() {
-            let targets = e.change.puts_out();
+            let targets = self.put_out_by(collection, &[], e);
             if targets.is_empty() || !state.members.contains_key(&e.signer) || void.contains(&e.hash()) {
                 continue;
             }
@@ -485,15 +486,15 @@ impl Chain {
             while let Some(parent) = first.prev.as_ref().and_then(|p| beside.get(p).copied()) {
                 first = parent;
             }
-            for id in targets {
-                let is_member = state.members.contains_key(id);
+            for id in &targets {
+                let is_member = state.members.contains_key(id.as_str());
                 // One that is no member holds no key made since, whichever removal made it.
                 let settled = self.entries.iter().filter(|x| x.n >= first.n).any(|x| match &x.change {
-                    Change::Add { member } => member.id == id,
-                    other => other.ends_epoch().is_some() && (!is_member || other.puts_out().contains(&id)),
+                    Change::Add { member } => member.id == *id,
+                    other => other.ends_epoch().is_some() && (!is_member || other.puts_out().contains(&id.as_str())),
                 });
                 if !settled {
-                    out.push((id.to_string(), e.signer.clone(), first.n));
+                    out.push((id.clone(), e.signer.clone(), first.n));
                 }
             }
         }
@@ -540,6 +541,15 @@ impl Chain {
     pub fn next(&self, private: &[u8; 32], collection: &str, signer: &str, change: Change) -> Option<Entry> {
         let prev = self.entries.last().map(Entry::hash);
         Entry::sign(private, collection, self.entries.len() as u64 + 1, prev, change, signer)
+    }
+
+    /// The machines `entry` puts out that were members where it was signed. An answer also names machines that were out
+    /// already: nothing waits for those and no key is lost with them. Every entry `entry` follows is held or in `also`.
+    pub(super) fn put_out_by(&self, collection: &str, also: &[Entry], entry: &Entry) -> Vec<String> {
+        let held: Vec<&Entry> = self.entries.iter().chain(self.side()).chain(also).collect();
+        let before = Chain::before(collection, &held, entry);
+        let named = entry.change.puts_out().into_iter();
+        named.filter(|id| !matches!(&before, Ok(state) if !state.members.contains_key(*id))).map(str::to_string).collect()
     }
 
     /// The state the entry applies on: the state after the entries it follows, found by the hashes each names among `held`.

@@ -273,8 +273,20 @@ pub fn paused(ctx: &Ctx, collection: &str) -> bool {
     ctx.chains.get(collection).is_some_and(|c| c.verdict(collection, ctx.me.id).paused())
 }
 
+/// Whether a removal or an answer this machine signed is not carried by its chain, and one it put out is listed there:
+/// nothing is sent, applied or given until it is signed again ([`redo_removals`]).
+pub fn owed(ctx: &Ctx, collection: &str) -> bool {
+    ctx.chains.get(collection).is_some_and(|c| !c.displaced_removals(collection, ctx.me.id).is_empty())
+}
+
+/// Whether a round of this machine's goes no further than the member list. A removal still owed does not stop one while
+/// this machine is taking back what it wrote: it is signed only once that is done.
+pub(super) fn round_waits(ctx: &Ctx, collection: &str) -> bool {
+    paused(ctx, collection) || (owed(ctx, collection) && !log::is_held(ctx.conn, collection).unwrap_or(false))
+}
+
 fn not_paused(ctx: &Ctx, collection: &str) -> Result<(), OpError> {
-    if paused(ctx, collection) {
+    if paused(ctx, collection) || owed(ctx, collection) {
         return Err(OpError::Paused);
     }
     Ok(())
@@ -609,7 +621,7 @@ pub(super) fn removals_before(chain: &Chain) -> Vec<u32> {
 /// when it is offered. A branch that lost may hold several removals, each at the epoch the entries before it on that branch
 /// made. `before` is [`removals_before`] of the chain as it was just before this entry was taken, so the epoch the displaced
 /// branch started at is the one that chain had there, whatever later entries of the same batch replace.
-pub(super) fn lost_removals(before: &[u32], taken: &Result<Taken, MemberError>) -> Vec<Lost> {
+pub(super) fn lost_removals(chain: &Chain, before: &[u32], taken: &Result<Taken, MemberError>) -> Vec<Lost> {
     let Ok(Taken::Replaced(lost)) = taken else {
         return Vec::new();
     };
@@ -620,8 +632,8 @@ pub(super) fn lost_removals(before: &[u32], taken: &Result<Taken, MemberError>) 
     let mut out = Vec::new();
     for e in lost {
         epoch += u32::from(e.change.ends_epoch().is_some());
-        for id in e.change.puts_out() {
-            out.push(Lost { epoch, target: id.to_string(), signer: e.signer.clone(), at: fork, entry: e.hash() });
+        for target in chain.put_out_by(&e.collection, lost, e) {
+            out.push(Lost { epoch, target, signer: e.signer.clone(), at: fork, entry: e.hash() });
         }
     }
     out
@@ -656,14 +668,15 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
             .map(|e| {
                 let epochs = removals_before(chain);
                 let t = chain.take(&req.collection, ctx.me.id, e.clone());
-                lost.extend(lost_removals(&epochs, &t));
+                lost.extend(lost_removals(chain, &epochs, &t));
                 t
             })
             .collect();
         // What the caller holds beside its chain is taken where it can be; what cannot is not held.
         for e in &req.beside {
             let epochs = removals_before(chain);
-            lost.extend(lost_removals(&epochs, &chain.take(&req.collection, ctx.me.id, e.clone())));
+            let t = chain.take(&req.collection, ctx.me.id, e.clone());
+            lost.extend(lost_removals(chain, &epochs, &t));
         }
         if let Err(e) = store_taken(ctx.conn, ctx.keys, &ctx.me, &req.collection, chain, &lost) {
             // Not stored: the chain held here stays what the store says.
@@ -672,7 +685,7 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
         }
         // What this machine holds back for a removal of its own that lost goes out as soon as that is signed again: now,
         // if it can be. If not, it stays held.
-        if super::reseal::waiting(ctx.conn, &req.collection)? {
+        if super::reseal::waiting(ctx.conn, &req.collection)? || owed(ctx, &req.collection) {
             if let Err(e) = redo_removals(ctx, &req.collection).and_then(|_| super::reseal::settle(ctx, &req.collection)) {
                 tracing::warn!(error = ?e, "sync: a change held back for a removal stays held");
             }
@@ -822,7 +835,7 @@ pub fn answer(ctx: &mut Ctx, collection: &str, asked: &BTreeSet<String>, out: &B
     if !chain.entries.contains(&entry) {
         return Err(OpError::Bad);
     }
-    let lost = lost_removals(&epochs, &taken);
+    let lost = lost_removals(&chain, &epochs, &taken);
     let state = chain.state(collection).map_err(|_| OpError::Bad)?;
     let (conn, keys) = (ctx.conn, ctx.keys);
     atomically(conn, |c| {
@@ -852,7 +865,11 @@ fn sign_answer(ctx: &Ctx, collection: &str, chain: &Chain, asked: &BTreeSet<Stri
     let held: Vec<Entry> = chain.entries.iter().chain(chain.side()).cloned().collect();
     let base = chain_without(collection, &held, me, out);
     let state = Chain::from_entries(collection, base.clone()).and_then(|c| c.state(collection)).map_err(|_| OpError::Bad)?;
-    let replaces = |e: &&Entry| e.signer == me && matches!(&e.change, Change::Settle { asked: earlier, .. } if earlier.iter().any(|x| asked.contains(x)));
+    // An earlier answer is named, and so replaced, only by one to the same question that puts out everyone it did.
+    let replaces = |e: &&Entry| {
+        let Change::Settle { asked: earlier, out: put, .. } = &e.change else { return false };
+        e.signer == me && earlier.iter().any(|x| asked.contains(x)) && put.iter().all(|m| out.contains(m))
+    };
     let over = held.iter().filter(replaces).map(Entry::hash).collect();
     let mut ended = BTreeMap::new();
     if out.iter().any(|m| state.members.contains_key(m)) {

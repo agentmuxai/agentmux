@@ -945,3 +945,70 @@ fn a_pull_that_had_a_record_refused_does_not_move_the_askers_own_sequence_on() {
         assert_eq!(log::have(&h.conn, C, &h.id).unwrap(), moved_on, "stray: {stray}");
     }
 }
+
+/// b changes the policy; a and c remove each other on top of that, and a's person answers. e, not having heard, removes b
+/// beside the change: everything built on it is off the chain, a's own removal and answer with it.
+#[test]
+fn a_removal_of_this_machines_own_that_fell_off_the_chain_is_signed_again() {
+    let (mut a, mut b, mut c) = three();
+    let mut e = n(4);
+    join(&mut a, &mut e, "kanban");
+    catch_up(&mut b, &mut a);
+    catch_up(&mut c, &mut a);
+    changes_apart(&mut b);
+    catch_up(&mut a, &mut b);
+    catch_up(&mut c, &mut b);
+    let (aid, cid, eid) = (a.id.clone(), c.id.clone(), e.id.clone());
+    let seen = ended(&[(&a, 0), (&b, 0), (&e, 0)]);
+    remove(&mut a, &cid, seen);
+    let seen = ended(&[(&b, 0), (&c, 0), (&e, 0)]);
+    remove(&mut c, &aid, seen);
+    offered(&mut a, &aid, &c, 1);
+    let asked = a.with(|ctx| ctx.chains[C].verdict(C, ctx.me.id).questions[0].asked.clone());
+    a.with(|ctx| ops::answer(ctx, C, &asked, &std::collections::BTreeSet::from([cid.clone()]))).unwrap();
+
+    let seen = ended(&[(&a, 0), (&c, 0), (&e, 0)]);
+    remove(&mut e, &b.id, seen);
+    offered(&mut a, &eid, &e, 1);
+    assert!(!a.chains[C].state(C).unwrap().members.contains_key(&cid), "c is not back in");
+    assert!(!a.with(|ctx| ops::owed(ctx, C) || ops::paused(ctx, C)));
+
+    // e did not answer: it is asked, or c is out there too.
+    let mut link = Link { asker: eid, host: &mut a };
+    let _ = sync_collection(&mut Mine(&mut e), &mut link, C, &NewestWins);
+    assert!(e.with(|ctx| ops::paused(ctx, C) || !ctx.chains[C].state(C).unwrap().members.contains_key(&cid)));
+}
+
+#[test]
+fn an_answer_to_another_question_leaves_the_first_one_counting() {
+    let (mut a, mut b, mut c) = three();
+    let mut d = n(4);
+    join(&mut a, &mut d, "kanban");
+    catch_up(&mut b, &mut a);
+    catch_up(&mut c, &mut a);
+    let (aid, bid, cid, did) = (a.id.clone(), b.id.clone(), c.id.clone(), d.id.clone());
+    let answer_out = |a: &mut N, gone: &str| {
+        let asked = a.with(|ctx| ctx.chains[C].verdict(C, ctx.me.id).questions[0].asked.clone());
+        a.with(|ctx| ops::answer(ctx, C, &asked, &std::collections::BTreeSet::from([gone.to_string()]))).unwrap();
+    };
+    let seen = ended(&[(&a, 0), (&b, 0), (&d, 0)]);
+    remove(&mut b, &cid, seen);
+    let seen = ended(&[(&a, 0), (&c, 0), (&d, 0)]);
+    remove(&mut c, &bid, seen);
+    offered(&mut a, &aid, &b, 1);
+    offered(&mut a, &aid, &c, 1);
+    answer_out(&mut a, &cid);
+    catch_up(&mut b, &mut a);
+    catch_up(&mut d, &mut a);
+    let seen = ended(&[(&a, 0), (&b, 0)]);
+    remove(&mut b, &did, seen);
+    let seen = ended(&[(&a, 0), (&d, 0)]);
+    remove(&mut d, &bid, seen);
+    offered(&mut a, &aid, &b, 1);
+    offered(&mut a, &aid, &d, 1);
+    answer_out(&mut a, &did);
+
+    assert!(!a.with(|ctx| ops::paused(ctx, C)));
+    let members = a.chains[C].state(C).unwrap().members;
+    assert_eq!((members.contains_key(&bid), members.contains_key(&cid), members.contains_key(&did)), (true, false, false));
+}
