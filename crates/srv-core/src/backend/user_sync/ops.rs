@@ -404,6 +404,9 @@ pub struct PushReq {
     /// More follows these.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub more: bool,
+    /// Something sent earlier in this push was refused and stays so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused_before: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -439,8 +442,9 @@ pub fn push(ctx: &mut Ctx, caller: &str, req: &PushReq, adapter: &dyn Adapter) -
             Err(SyncError::Seal(e)) => return Err(OpError::Db(e)),
         }
     }
-    // This machine goes on from what the pusher held of it once every record of the last batch is taken.
-    if let (false, Some(own)) = (req.more, claims.own) {
+    // This machine goes on from what the pusher held of it once every record of the push is taken. A later batch may not
+    // carry a record refused earlier (a floor can put it past), so the pusher says that one was.
+    if let (false, false, Some(own)) = (req.more, req.refused_before, claims.own) {
         if results.iter().all(Result::is_ok) {
             floor::raise_floor(ctx.conn, &req.collection, ctx.me.id, own)?;
         }

@@ -453,7 +453,7 @@ fn next_push(ctx: &mut Ctx, collection: &str, theirs: &log::Vector, to: &str) ->
     } else {
         floor::floors_for(ctx.conn, collection, &records[..records.len() - usize::from(proof)], to).map_err(db)?
     };
-    Ok((PushReq { collection: collection.to_string(), records, floors, floor_proof, more }, proof))
+    Ok((PushReq { collection: collection.to_string(), records, floors, floor_proof, more, refused_before: false }, proof))
 }
 
 /// Writes again what the peer refused as dated ahead, where this machine's clock says so too (`aside::restamp`): the peer
@@ -481,8 +481,10 @@ fn write_again<S: Session>(s: &mut S, collection: &str, peer_has: u64, out: &mut
 fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, to: &str, mut theirs: log::Vector, out: &mut Round) -> Result<log::Vector, Ended> {
     let me = lent(s, |ctx| ctx.me.id.to_string())?;
     let mut written_again = false;
+    let mut refused_before = false;
     for _ in 0..MAX_BATCHES {
-        let (req, proof) = lent(s, |ctx| next_push(ctx, collection, &theirs, to))??;
+        let (mut req, proof) = lent(s, |ctx| next_push(ctx, collection, &theirs, to))??;
+        req.refused_before = refused_before;
         if req.records.is_empty() {
             break;
         }
@@ -492,6 +494,8 @@ fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
             return Err(Ended::Distrusted("a push answer that does not match the request".into()));
         }
         let mut refusals = Vec::new();
+        // Whether one of them is not made good by writing this machine's own records again.
+        let mut stays_refused = false;
         // The proof's own answer (the last) says nothing: it is out of sequence on purpose.
         for (rec, result) in records.iter().zip(&ans.results).take(records.len() - usize::from(proof)) {
             match result {
@@ -501,6 +505,7 @@ fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
                     if matches!(why, Refused::Skew(_)) {
                         out.dated_ahead(&rec.header.origin);
                     }
+                    stays_refused |= !(matches!(why, Refused::Skew(_)) && rec.header.origin == me);
                     refusals.push(why);
                 }
             }
@@ -510,10 +515,12 @@ fn push_all<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str,
             let peer_has = ans.vector.get(&me).copied().unwrap_or(0);
             written_again = write_again(s, collection, peer_has, out)?;
             if written_again {
+                refused_before |= stays_refused;
                 theirs = ans.vector;
                 continue;
             }
         }
+        refused_before |= !refusals.is_empty();
         for why in refusals {
             out.refuse(why);
         }
