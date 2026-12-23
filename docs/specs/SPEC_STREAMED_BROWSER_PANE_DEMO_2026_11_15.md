@@ -75,7 +75,7 @@ The spike's resize cells failed with no first-frame time; the likely cause is th
 
 - No secret in a URL. The browser never holds the key; the session pair is the one S1 gives it.
 - The streamed Chromium has no extensions, no sign-ins of ours, and a profile that is deleted with the data directory. Cookies the person creates in it stay in that profile.
-- A page can open dialogs, new windows and downloads; in the demo srv denies them (`Browser.setDownloadBehavior: deny`, new targets closed as they appear, JavaScript dialogs dismissed) and says so in the pane. Handling them properly is a later PR.
+- A page can open dialogs, new windows and downloads; in the demo srv denies them (`Browser.setDownloadBehavior: deny`, new targets closed as they appear, JavaScript dialogs dismissed, except a "Leave site?" about a move the address bar just asked for, which is answered Leave) and says so in the pane. Handling them properly is a later PR.
 - A page's file chooser is intercepted and never answered: a click on a file input offers nothing on the server's disks and reads nothing (the probe checks it).
 - `--no-sandbox` appears only with the explicit variable and is logged by srv at start with a warning line.
 - The pages for the demo are ones we choose (a local test page set and a short list of public pages). Nothing that holds a real account sign-in.

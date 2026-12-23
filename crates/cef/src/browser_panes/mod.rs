@@ -54,6 +54,8 @@ pub(crate) mod placed;
 mod clip;
 mod find;
 mod close;
+#[cfg(target_os = "windows")]
+pub(crate) use close::destroy_window_of;
 pub(crate) mod discard;
 pub(crate) mod media_grants;
 pub(crate) mod media_prompt;
@@ -78,9 +80,9 @@ pub(crate) use clip::{apply_overlay_clip_on_ui_thread, apply_published_overlays,
 /// unified `BrowserPaneCefBridge` once the shape is stable.
 #[cfg(any(target_os = "windows", test))]
 pub trait BrowserPaneCloseOps {
-    /// Remove the Browser for this label from the registry. Return its
-    /// outer HWND as a pointer-sized value, or `None` if there is no
-    /// Browser or no HWND. Dropping the Browser Arc is the implementation's
+    /// Remove the Browser for this label from the registry, if it has
+    /// registered yet. Return the pane's window as a pointer-sized value,
+    /// or `None` if none was made or it was already taken. Dropping the Browser Arc is the implementation's
     /// responsibility — production drops before returning so Chromium's
     /// refcount isn't held by our scope.
     fn take_browser_hwnd(&self, label: &str) -> Option<usize>;
@@ -122,11 +124,10 @@ impl<'a> BrowserPaneCloseOps for AppStateCloseOps<'a> {
                 label: label.to_string(),
             },
         );
-        let browser = out.removed_browser?;
-
         // Drop our Arc before returning so Chromium's refcount doesn't wait
-        // for the caller's scope to unwind.
-        drop(browser);
+        // for the caller's scope to unwind. There is none yet when the pane
+        // closes before its browser registers; its window is taken anyway.
+        drop(out.removed_browser);
 
         crate::browser_pane::wrapper::take_wrapper_hwnd(label).map(|h| h as usize)
     }
