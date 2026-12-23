@@ -647,10 +647,7 @@ impl Supervisor {
         if self.muted(block_id, generation, &block, mode, now_ms) {
             return self.finish_notice(block_id, trigger, notify);
         }
-        // The user's Stop ended this turn: their override wins, and their own
-        // action needs no notice (the router doesn't send one either).
-        if super::stopped_by_user(block_id) {
-            self.stand_down_for_stop(block_id, generation, &block, mode, now_ms);
+        if self.stopped(block_id, generation, &block, mode, now_ms) {
             return;
         }
         // No readable conversation (none yet, or a hidden memory reinjection):
@@ -1007,6 +1004,24 @@ impl Supervisor {
         }
     }
 
+    /// Whether a stop ended this turn: then it is not one to judge, and the pane says so.
+    fn stopped(&self, block_id: &str, generation: u64, block: &Block, mode: SupervisorMode, now_ms: u64) -> bool {
+        // The user's Stop: their override wins, and their own action needs no notice (the router doesn't send one either).
+        if super::stopped_by_user(block_id) {
+            self.stand_down_for_stop(block_id, generation, block, mode, now_ms);
+            return true;
+        }
+        // Stopped by its lead, or by AgentMux: a judgement would only be refused at the send (`send_gate::blocker`).
+        if !crate::backend::agent_state::wanted_stopped(block) {
+            return false;
+        }
+        let mut state = self.state_for(block_id, block, mode, now_ms);
+        state.status = SupervisorStatus::Watching;
+        state.reason = format!("Not continued: {}.", super::send_gate::STOPPED);
+        self.save(block_id, generation, &state);
+        true
+    }
+
     /// Record that the user's Stop ended the turn: nothing is judged, sent or
     /// announced, and the run waits for the user's next message.
     fn stand_down_for_stop(&self, block_id: &str, generation: u64, block: &Block, mode: SupervisorMode, now_ms: u64) {
@@ -1037,7 +1052,10 @@ impl Supervisor {
         if !settings::enabled() || !self.is_current(block_id, generation) {
             return false;
         }
-        self.block(block_id).is_none_or(|b| task_facts::mode_in_force(&self.mstore, &b).0 != SupervisorMode::Off)
+        self.block(block_id).is_none_or(|b| {
+            // A stop that landed while the turn was being prepared counts too.
+            task_facts::mode_in_force(&self.mstore, &b).0 != SupervisorMode::Off && !crate::backend::agent_state::wanted_stopped(&b)
+        })
     }
 
     /// A continuation that was dropped before it reached the agent: when nothing newer owns the pane (the Supervisor was
@@ -1047,7 +1065,7 @@ impl Supervisor {
             return;
         }
         state.status = SupervisorStatus::Watching;
-        state.reason = "Not continued: it was turned off before the message reached the agent.".to_string();
+        state.reason = "Not continued: it was turned off or stopped before the message reached the agent.".to_string();
         self.save(block_id, generation, state);
     }
 

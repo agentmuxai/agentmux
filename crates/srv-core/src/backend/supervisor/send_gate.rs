@@ -23,6 +23,8 @@ pub const TYPING_QUIET_MS: u64 = 2 * 60 * 1000;
 /// What is true of an agent around the moment a continuation would go.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SendFacts {
+    /// Somebody stopped the agent (its lead, or the person from outside the window) and nothing has started it since.
+    pub stopped: bool,
     /// A permission, question or decision waits for the person's answer.
     pub waiting_on_person: bool,
     /// Messages queued to reach the agent.
@@ -31,8 +33,14 @@ pub struct SendFacts {
     pub person_active_ms: Option<u64>,
 }
 
+/// What the pane says of an agent that was stopped: a stop is undone by a start or a message, never by the Supervisor.
+pub const STOPPED: &str = "it was stopped, and waits to be started or for a message";
+
 /// Why a continuation is not sent now, in a sentence the pane shows after "Not continued:"; `None` when it may go.
 pub fn blocker(facts: &SendFacts, now_ms: u64) -> Option<String> {
+    if facts.stopped {
+        return Some(STOPPED.to_string());
+    }
     if facts.waiting_on_person {
         return Some("it is waiting on your answer, which the Supervisor never gives".to_string());
     }
@@ -56,7 +64,8 @@ pub fn facts_of(mstore: &Store, block: &Block, now_ms: u64) -> SendFacts {
     let waiting_state = agent_state::current_state_at(mstore, &block.oid, now_ms) == Some(AgentState::Waiting);
     let agent_id = obj::meta_get_string(&block.meta, "agentId", "");
     let person_active_ms = if agent_id.is_empty() { None } else { mstore.input_last_activity_ms(&agent_id).ok().flatten().map(|ms| ms.max(0) as u64) };
-    SendFacts { waiting_on_person: waiting_state || pending.open.is_some(), queued: pending.queued.max(subprocess_queue), person_active_ms }
+    let stopped = agent_state::wanted_stopped(block);
+    SendFacts { stopped, waiting_on_person: waiting_state || pending.open.is_some(), queued: pending.queued.max(subprocess_queue), person_active_ms }
 }
 
 /// How a controller's routing answer leads to the continuation going.
@@ -129,8 +138,19 @@ mod tests {
 
     #[test]
     fn a_question_the_agent_waits_on_outranks_everything_else() {
-        let facts = SendFacts { waiting_on_person: true, queued: 2, person_active_ms: Some(NOW) };
+        let facts = SendFacts { stopped: false, waiting_on_person: true, queued: 2, person_active_ms: Some(NOW) };
         assert!(blocker(&facts, NOW).unwrap().contains("waiting on your answer"));
+    }
+
+    /// A lead's stop is no turn of the window, so only the pane's own record says it (#51418).
+    #[test]
+    fn a_stopped_agent_is_sent_nothing_until_it_is_started() {
+        let store = Store::open_in_memory().unwrap();
+        let mut pane = Block { oid: "stopped-pane".into(), ..Default::default() };
+        pane.meta.insert(agent_state::META_DESIRED.into(), serde_json::json!(agent_state::DESIRED_STOPPED));
+        assert_eq!(blocker(&facts_of(&store, &pane, NOW), NOW).as_deref(), Some(STOPPED));
+        pane.meta.insert(agent_state::META_DESIRED.into(), serde_json::json!("running"));
+        assert_eq!(blocker(&facts_of(&store, &pane, NOW), NOW), None);
     }
 
     #[test]

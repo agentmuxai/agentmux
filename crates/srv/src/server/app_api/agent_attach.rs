@@ -12,11 +12,8 @@ use super::*;
 use crate::server::AppState;
 use agentmux_common::ipc::{Command, Event};
 
-/// Block meta: whether the agent should be running, `running` or `stopped`. Open, start and a
-/// message that starts it set `running`; an explicit stop sets `stopped`.
-pub(crate) const META_DESIRED: &str = "agent:desired";
+pub(crate) use crate::backend::agent_state::{DESIRED_STOPPED, META_DESIRED};
 pub(crate) const DESIRED_RUNNING: &str = "running";
-pub(crate) const DESIRED_STOPPED: &str = "stopped";
 /// Block meta beside a `stopped` that AgentMux decided by itself (idle with no view, to make room, a
 /// duplicate pane), saying why. Every other write of the desired state removes it.
 const META_STOPPED_BY_AGENTMUX: &str = "agent:stopped_by_agentmux";
