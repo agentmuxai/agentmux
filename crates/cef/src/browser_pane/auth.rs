@@ -46,8 +46,9 @@ struct Entry<C> {
     shown: Option<Space>,
 }
 
-/// The parked challenges by request id. Generic over the callback so that what it does can be tested.
-struct Parked<C>(HashMap<String, Entry<C>>);
+/// The parked challenges by request id, and when each pane's last one ended. Generic over the callback so that
+/// what it does can be tested.
+struct Parked<C>(HashMap<String, Entry<C>>, HashMap<String, Instant>);
 
 impl<C> Parked<C> {
     /// `false` when a challenge already held this id (it is replaced).
@@ -55,8 +56,11 @@ impl<C> Parked<C> {
         self.0.insert(request_id, Entry { block_id, callback, epoch, shown: None }).is_none()
     }
 
+    /// Every way a challenge ends goes through here.
     fn take(&mut self, request_id: &str) -> Option<C> {
-        self.0.remove(request_id).map(|e| e.callback)
+        let entry = self.0.remove(request_id)?;
+        self.1.insert(entry.block_id, Instant::now());
+        Some(entry.callback)
     }
 
     fn take_epoch(&mut self, request_id: &str, epoch: u64) -> Option<C> {
@@ -72,8 +76,8 @@ impl<C> Parked<C> {
     }
 
     /// Whether a challenge of `block_id` waits for its answer, and when the last one that ended did.
-    fn waiting(&self, _block_id: &str) -> (bool, Option<Instant>) {
-        (false, None)
+    fn waiting(&self, block_id: &str) -> (bool, Option<Instant>) {
+        (self.0.values().any(|e| e.block_id == block_id), self.1.get(block_id).copied())
     }
 
     /// The box shows `request_id` now. `false` when the challenge is gone: there is nothing to show.
@@ -100,7 +104,7 @@ impl<C> Parked<C> {
 /// HashMap::new is not const-fn so the static needs lazy init.
 fn pending() -> &'static Mutex<Parked<AuthCallback>> {
     static CELL: OnceLock<Mutex<Parked<AuthCallback>>> = OnceLock::new();
-    CELL.get_or_init(|| Mutex::new(Parked(HashMap::new())))
+    CELL.get_or_init(|| Mutex::new(Parked(HashMap::new(), HashMap::new())))
 }
 
 static NEXT_EPOCH: std::sync::atomic::AtomicU64 =
@@ -210,6 +214,11 @@ pub fn boxes(blocks: &[&str], space: &Space) -> Vec<(String, String)> {
     pending().lock().boxes(blocks, space)
 }
 
+/// [`Parked::waiting`] of the parked challenges, for the pane load watchdog.
+pub(crate) fn waiting(block_id: &str) -> (bool, Option<Instant>) {
+    pending().lock().waiting(block_id)
+}
+
 /// Cancel every callback parked for `block_id` — called when the pane
 /// closes or goes on to another page, so a prompt left behind doesn't
 /// leak CEF refcounts. Returns the ids cancelled.
@@ -240,7 +249,7 @@ mod tests {
     }
 
     fn parked() -> Parked<u32> {
-        let mut p = Parked(HashMap::new());
+        let mut p = Parked(HashMap::new(), HashMap::new());
         assert!(p.insert("r1".into(), "block-1".into(), 1, 1));
         assert!(p.insert("r2".into(), "block-1".into(), 2, 2));
         assert!(p.insert("r3".into(), "block-2".into(), 3, 3));
