@@ -111,7 +111,34 @@ async fn run_global_memory_write(arguments: &Value, cx: &ToolCtx<'_>) -> Result<
     }
     let result = cx.post_json("/api/v1/agent/globalmemory/write", &body, "globalmemory/write").await?;
     let id = result.get("id").and_then(|v| v.as_str()).unwrap_or("?");
-    Ok(format!("Wrote Global Memory entry \"{name}\" (id: {id})"))
+    // An entry kept to this machine goes to no other, so there is nothing to say of them.
+    let note = if body["reach"] == "machine" { String::new() } else { not_in_step_note(&result) };
+    Ok(format!("Wrote Global Memory entry \"{name}\" (id: {id}){note}"))
+}
+
+/// What srv said of the machines the last sync did not bring up to date (`peers_not_in_step`), as
+/// lines for the writer, so it does not report the entry as shared with every machine. Empty when
+/// srv named none.
+fn not_in_step_note(result: &Value) -> String {
+    let Some(peers) = result.get("peers_not_in_step").and_then(|v| v.as_object()).filter(|p| !p.is_empty()) else {
+        return String::new();
+    };
+    let mut note = "\nThese machines were not in step at the last sync, so they may not get this entry:".to_string();
+    for (host, peer) in peers {
+        let why = match peer.get("error").and_then(|v| v.as_str()) {
+            Some(error) => error.to_string(),
+            None => {
+                let kept = peer.get("not_applied").and_then(|v| v.as_object());
+                let mut reasons: Vec<&str> = kept.into_iter().flatten().filter_map(|(_, why)| why.as_str()).collect();
+                reasons.sort_unstable();
+                reasons.dedup();
+                let n = kept.map_or(0, |k| k.len());
+                format!("kept {n} {} back ({})", if n == 1 { "entry" } else { "entries" }, reasons.join(", "))
+            }
+        };
+        note.push_str(&format!("\n- {host}: {why}"));
+    }
+    note
 }
 
 async fn run_global_memory_reach(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
