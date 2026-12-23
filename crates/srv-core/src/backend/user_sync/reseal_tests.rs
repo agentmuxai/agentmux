@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use super::adapter::NewestWins;
 use super::floor;
 use super::keys_tests::{catch_up, ended, join, n, C, N};
-use super::log;
+use super::log::{self, Refused};
 use super::members::{Change, Policy};
 use super::ops::{self, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
 use super::round::{sync_collection, CallError, Ended, PeerCalls, Round, Session};
@@ -809,4 +809,66 @@ fn a_peer_that_only_hosts_is_given_its_own_rows_back_past_a_hole_by_push() {
     assert_eq!(read(&h, "task.1").as_deref(), Some("second"));
     assert_eq!(read(&h, "task.2").as_deref(), Some("two"));
     assert_eq!(log::have(&h.conn, C, &h.id).unwrap(), 3, "it goes on from what the others held of it");
+}
+
+/// Answers the first push with its first record refused, as a peer that could not take it would.
+struct FirstRefused<'a> {
+    inner: Link<'a>,
+    /// What each push said of the ones before it.
+    said: Vec<bool>,
+    refuse: bool,
+}
+
+impl PeerCalls for FirstRefused<'_> {
+    fn hello(&mut self, collections: &[String]) -> Result<Vec<Held>, CallError> {
+        self.inner.hello(collections)
+    }
+    fn members(&mut self, req: &MembersReq) -> Result<MembersAns, CallError> {
+        self.inner.members(req)
+    }
+    fn keys(&mut self, req: &KeysReq) -> Result<KeysAns, CallError> {
+        self.inner.keys(req)
+    }
+    fn pull(&mut self, req: &PullReq) -> Result<PullAns, CallError> {
+        self.inner.pull(req)
+    }
+    fn push(&mut self, req: &PushReq) -> Result<PushAns, CallError> {
+        let mut ans = self.inner.push(req)?;
+        if self.refuse && self.said.is_empty() {
+            ans.results[0] = Err(Refused::Capped { origin: self.inner.host.id.clone() });
+        }
+        self.said.push(req.refused_before);
+        Ok(ans)
+    }
+}
+
+#[test]
+fn a_push_that_had_a_record_refused_does_not_move_the_receivers_own_sequence_on() {
+    for refuse in [false, true] {
+        let (mut a, mut h) = (n(1), n(2));
+        a.found("kanban", Policy::AutoProven);
+        join(&mut a, &mut h, "kanban");
+        // More than one batch of h's own, and a last one of h's that a writes over and lets go of.
+        let filled = ops::MAX_BATCH_RECORDS as u64;
+        for i in 0..filled {
+            h.write(&format!("task.{i}"), "x");
+        }
+        h.write("task.last", "from h");
+        round(&mut a, &mut h);
+        a.write("task.last", "from a");
+        floor::let_go(&a.conn, C, &[(h.id.clone(), filled + 1)]).unwrap();
+        // h is put back to before it wrote any of them.
+        for table in ["db_sync_log", "db_sync_state"] {
+            h.conn.execute(&format!("DELETE FROM {table} WHERE collection = ?1"), [C]).unwrap();
+        }
+        let asker = a.id.clone();
+        let mut peer = FirstRefused { inner: Link { asker, host: &mut h }, said: Vec::new(), refuse };
+        let r = sync_collection(&mut Mine(&mut a), &mut peer, C, &NewestWins);
+        assert_eq!(r.ended, Ended::Synced, "{r:?}");
+        let said = peer.said;
+        assert!(said.len() > 1, "{said:?}");
+        assert_eq!(said, (0..said.len()).map(|i| refuse && i > 0).collect::<Vec<_>>());
+        let moved_on = if refuse { filled } else { filled + 1 };
+        assert_eq!(log::have(&h.conn, C, &h.id).unwrap(), moved_on, "refuse: {refuse}");
+    }
 }
