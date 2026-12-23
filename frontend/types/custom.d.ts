@@ -751,7 +751,7 @@ declare global {
             sourceWindow: string,
             sourceWorkspaceId: string,
             sourceTabId: string,
-            payload: { blockId?: string; tabId?: string }
+            payload: { blockId?: string; tabId?: string; members?: string[] }
         ) => Promise<string>;
         updateCrossDrag: (dragId: string, screenX: number, screenY: number) => Promise<string | null>;
         completeCrossDrag: (

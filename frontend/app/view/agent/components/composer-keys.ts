@@ -212,9 +212,9 @@ function keyEscape(c: ComposerCtx, e: KeyboardEvent): boolean {
         c.hist.draft = "";
         // Kick the RAF-debounced typing scroll so the footer's auto-grow collapses and the document stays anchored.
         c.props.onTyping?.();
-    } else {
+    } else if (c.props.onStopAgent?.() !== false) {
+        // `false`: nothing to stop, so the key goes on (it restores a maximized pane).
         e.preventDefault();
-        c.props.onStopAgent?.();
     }
     return true;
 }

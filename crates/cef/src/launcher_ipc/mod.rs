@@ -563,20 +563,8 @@ fn apply_event_to_shadow(state: &std::sync::Arc<crate::state::AppState>, event: 
                     .collect::<Vec<_>>(),
                 "[reproject] launcher snapshot received"
             );
-            // This event can arrive (and this arm can run) before CEF's
-            // UI-thread message loop has started pumping — the launcher-ipc
-            // reader task runs on its own tokio runtime, independent of
-            // `run_message_loop()`. Posting `CreateWindowTask` via
-            // `post_task(ThreadId::UI, ...)` before that point is a silent
-            // no-op — verified live: the task's `execute()` never runs and
-            // the window is never created, even though every reducer-side
-            // bookkeeping call still succeeds. Stash and let `"main"`'s own
-            // registration (proof the UI thread is alive) drain and replay.
-            //
-            // The decision and the stash happen under ONE lock acquisition
-            // (`ui_thread_gate`), not a load-then-separate-lock pair — see
-            // `UiThreadGate::on_snapshot`'s doc comment for the TOCTOU this
-            // closes, and for what each outcome means.
+            // Kept until "main" has registered the saved window it holds (`UiThreadGate`). The decision and the
+            // stash happen under ONE lock acquisition, so "main" can't register between them.
             let action = {
                 let mut gate = state.ui_thread_gate.lock();
                 let action = gate.on_snapshot();
@@ -586,32 +574,7 @@ fn apply_event_to_shadow(state: &std::sync::Arc<crate::state::AppState>, event: 
                 }
                 action
             };
-            match action {
-                crate::state::SnapshotAction::Stash => {
-                    tracing::info!(
-                        target: "reproject",
-                        "[reproject] UI thread not ready yet — stashing snapshot for replay after \"main\" registers"
-                    );
-                }
-                crate::state::SnapshotAction::RunFastPath => {
-                    tracing::info!(
-                        target: "reproject",
-                        window_count = windows.len(),
-                        "[reproject] fast-path snapshot arrived while slow path was pending — using it instead"
-                    );
-                    crate::commands::window::reproject_from_snapshot_and_stage_closures(
-                        state,
-                        windows,
-                        backend_window_ids,
-                    );
-                }
-                crate::state::SnapshotAction::Skip => {
-                    tracing::info!(
-                        target: "reproject",
-                        "[reproject] snapshot arrived after reproject already ran — skipping"
-                    );
-                }
-            }
+            tracing::info!(target: "reproject", ?action, "[reproject] launcher snapshot");
             return;
         }
         _ => {}
