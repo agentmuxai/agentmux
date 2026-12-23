@@ -34,7 +34,7 @@ const MAX_ANSWER_BYTES: usize = 2 * 1024 * 1024;
 
 /// The sign-in a call is made with.
 pub struct SignIn {
-    pub id_token: Zeroizing<String>,
+    pub access_token: Zeroizing<String>,
     /// The account the token names.
     pub sub: String,
 }
@@ -134,8 +134,8 @@ impl Client {
         crate::muxbus::cloud_subscriber::load_valid_token(store, &scheduler).await?;
         let store = store.clone();
         let creds = tokio::task::spawn_blocking(move || store.muxbus_load()).await.ok()?.ok()??;
-        let sub = crate::muxbus::pkce::token_sub(&creds.id_token);
-        (creds.is_valid() && !sub.is_empty()).then(|| SignIn { id_token: Zeroizing::new(creds.id_token), sub })
+        let sub = crate::muxbus::pkce::token_sub(&creds.access_token);
+        (creds.is_valid() && !sub.is_empty()).then(|| SignIn { access_token: Zeroizing::new(creds.access_token), sub })
     }
 
     /// Tells the service this machine's key. Safe to repeat.
@@ -167,7 +167,7 @@ impl Client {
     /// One signed request. `route` is what follows the base, with its query if it has one; what is signed is the path,
     /// the query and the body as they are sent.
     async fn call(&self, sign_in: &SignIn, method: Method, route: &str, body: Vec<u8>) -> Result<Vec<u8>, Failed> {
-        if issuer_in(&sign_in.id_token).as_deref() != Some(self.issuer.as_str()) {
+        if issuer_in(&sign_in.access_token).as_deref() != Some(self.issuer.as_str()) {
             return Err(Failed::OtherSignIn);
         }
         let url = url::Url::parse(&format!("{}{route}", self.base)).map_err(|_| Failed::Away)?;
@@ -181,7 +181,7 @@ impl Client {
         let mut nonce = [0u8; 16];
         SystemRandom::new().fill(&mut nonce).map_err(|_| Failed::Away)?;
         let signed = request::headers(&self.seed, &ask, agentmux_common::time::now_secs_u64(), &nonce).ok_or(Failed::Away)?;
-        let mut send = self.http.request(method, url.clone()).bearer_auth(sign_in.id_token.as_str());
+        let mut send = self.http.request(method, url.clone()).bearer_auth(sign_in.access_token.as_str());
         for (name, value) in signed {
             send = send.header(name, value);
         }

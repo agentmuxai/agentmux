@@ -18,7 +18,7 @@ const ISSUER: &str = "https://issuer.example.test/pool";
 /// A sign-in whose token names `issuer`.
 fn sign_in_from(issuer: &str) -> SignIn {
     let token = format!("e30.{}.sig", canon::b64u(json!({ "iss": issuer }).to_string().as_bytes()));
-    SignIn { id_token: Zeroizing::new(token), sub: "11111111-2222-3333-4444-555555555555".into() }
+    SignIn { access_token: Zeroizing::new(token), sub: "11111111-2222-3333-4444-555555555555".into() }
 }
 
 fn sign_in() -> SignIn {
@@ -100,7 +100,7 @@ async fn a_call_is_signed_over_what_is_sent() {
     client(&base).register(&sign_in()).await.unwrap();
     let sent = seen.lock().unwrap()[0].clone();
     assert!(sent.starts_with("POST /vault-sync/machines HTTP/1.1\r\n"), "{sent}");
-    assert_eq!(header(&sent, "authorization"), format!("Bearer {}", sign_in().id_token.as_str()));
+    assert_eq!(header(&sent, "authorization"), format!("Bearer {}", sign_in().access_token.as_str()));
     let body = sent.split_once("\r\n\r\n").unwrap().1;
     let asked: Value = serde_json::from_str(body).unwrap();
     assert_eq!(asked, json!({ "public_key": canon::b64u(&canon::public_of(&SEED)), "kind": "desktop" }));
@@ -151,7 +151,7 @@ async fn a_redirect_is_not_followed() {
 #[tokio::test]
 async fn a_sign_in_staging_did_not_issue_is_not_sent() {
     let (base, seen) = stand_in("200 OK", String::new(), "{}").await;
-    let not_a_token = SignIn { id_token: Zeroizing::new("made-up".into()), sub: sign_in().sub };
+    let not_a_token = SignIn { access_token: Zeroizing::new("made-up".into()), sub: sign_in().sub };
     for other in [sign_in_from("https://issuer.example.test/another-pool"), sign_in_from(""), not_a_token] {
         assert_eq!(client(&base).register(&other).await, Err(Failed::OtherSignIn));
     }
