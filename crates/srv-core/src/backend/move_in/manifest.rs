@@ -117,8 +117,7 @@ pub fn build(data_dir: &std::path::Path, plan_id: &str, now_ms: i64) -> Manifest
     let previous = read(data_dir, plan_id).ok().flatten();
     let checkpoint = ingest::read_checkpoint(data_dir, plan_id).unwrap_or_default();
     let imported = checkpoint
-        .entries
-        .iter()
+        .stored()
         .map(|entry| ManifestImport {
             tool: entry.tool.clone(),
             session_id: if entry.source_session_id.is_empty() { entry.session_id.clone() } else { entry.source_session_id.clone() },
@@ -251,6 +250,7 @@ mod tests {
                 bytes: 10,
                 source_session_id: "s1".into(),
             }],
+            replaced: Vec::new(),
         };
         std::fs::create_dir_all(plan::plan_dir(data, "p1")).unwrap();
         std::fs::write(plan::plan_dir(data, "p1").join(ingest::CHECKPOINT), serde_json::to_vec(&book).unwrap()).unwrap();

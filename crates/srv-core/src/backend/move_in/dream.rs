@@ -511,6 +511,7 @@ mod tests {
                 bytes: 1,
                 source_session_id: source.into(),
             }],
+            replaced: Vec::new(),
         }
     }
 

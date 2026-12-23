@@ -373,8 +373,8 @@ fn other_plan_imports(data_dir: &Path, plan_id: &str) -> HashSet<(String, String
             continue;
         }
         let Ok(book) = crate::backend::move_in::ingest::read_checkpoint(data_dir, &other) else { continue };
-        for item in book.entries {
-            referenced.insert((item.zone, item.name));
+        for item in book.stored() {
+            referenced.insert((item.zone.clone(), item.name.clone()));
         }
     }
     referenced
@@ -383,6 +383,7 @@ fn other_plan_imports(data_dir: &Path, plan_id: &str) -> HashSet<(String, String
 fn ingest_checkpoint_reset(data_dir: &Path, plan_id: &str) -> Result<(), String> {
     let mut book = crate::backend::move_in::ingest::read_checkpoint(data_dir, plan_id)?;
     book.entries.clear();
+    book.replaced.clear();
     crate::backend::move_in::ingest::write_checkpoint(data_dir, &book)
 }
 

@@ -118,11 +118,15 @@ pub struct CheckpointBook {
     pub version: u32,
     pub plan_id: String,
     pub entries: Vec<Entry>,
+    /// Earlier copies of sessions that changed in place. They stay in the store, since a tool can shorten its
+    /// own history, and undo takes them back with the current ones.
+    #[serde(default)]
+    pub replaced: Vec<Entry>,
 }
 
 impl Default for CheckpointBook {
     fn default() -> Self {
-        CheckpointBook { version: 1, plan_id: String::new(), entries: Vec::new() }
+        CheckpointBook { version: 1, plan_id: String::new(), entries: Vec::new(), replaced: Vec::new() }
     }
 }
 
@@ -140,8 +144,19 @@ impl CheckpointBook {
     }
 
     fn record(&mut self, entry: Entry) {
-        self.entries.retain(|e| !(e.tool == entry.tool && e.session_id == entry.session_id));
+        let (old, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.entries)
+            .into_iter()
+            .partition(|e| e.tool == entry.tool && e.session_id == entry.session_id);
+        self.entries = kept;
+        self.replaced.extend(old);
+        // A session that went back to an earlier version is that copy again, not a replaced one.
+        self.replaced.retain(|e| !(e.zone == entry.zone && e.name == entry.name));
         self.entries.push(entry);
+    }
+
+    /// Every copy this plan wrote: each session's current one and the ones it replaced.
+    pub fn stored(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().chain(&self.replaced)
     }
 
     fn grew(&mut self, tool: &str, session_id: &str, hash: &str, bytes: u64) {
@@ -561,6 +576,32 @@ mod tests {
         assert_eq!((again.imported, again.skipped, again.appended), (0, 1, 0));
         let (_, second) = stored(&fs, &plan::plan_dir(&data, &inv.plan_id));
         assert_eq!(first, second, "the stored file is unchanged");
+    }
+
+    #[test]
+    fn a_session_that_changed_in_place_keeps_both_copies_on_record_for_undo() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        let data = data_dir(home.path());
+        run(&fs, &inv, &data).unwrap();
+        let (first, _) = stored(&fs, &plan::plan_dir(&data, &inv.plan_id));
+        let source = home.path().join(".claude").join("projects").join("-work-site").join("s1.jsonl");
+        std::fs::write(&source, CLAUDE.replace("why is it slow?", "why is it so slow?")).unwrap();
+        run(&fs, &inv, &data).unwrap();
+
+        let manifest = super::super::manifest::build(&data, &inv.plan_id, 1);
+        let names: Vec<&str> = manifest.imported.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names.contains(&first.as_str()), "undo names the older copy too: {names:?}");
+
+        // Back to what it was: the older copy is the current one again, and is named once.
+        std::fs::write(&source, CLAUDE).unwrap();
+        run(&fs, &inv, &data).unwrap();
+        let book = read_checkpoint(&data, &inv.plan_id).unwrap();
+        assert_eq!(book.entries.len(), 1);
+        assert_eq!(book.entries[0].name, first);
+        assert_eq!(book.stored().count(), 2);
     }
 
     #[test]
