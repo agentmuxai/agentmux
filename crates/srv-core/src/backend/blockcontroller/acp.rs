@@ -1159,6 +1159,8 @@ impl Controller for AcpController {
             inner.stdin_tx = None;
             inner.pending_model_choice = None;
             inner.agy_vertex = None;
+            // A change still waiting for the harness's answer ends now: dropping it tells its caller the agent stopped.
+            inner.option_switches.clear();
             let usage = inner.vertex_last_usage.take();
             (inner.kill_tx.take(), inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>(), usage)
         };

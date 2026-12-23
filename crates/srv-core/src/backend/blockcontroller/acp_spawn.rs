@@ -341,6 +341,7 @@ impl AcpController {
                     }
                     inner.stdin_tx = None;
                     inner.current_pid = None;
+                    inner.option_switches.clear();
                     if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
                         inner.agy_vertex = None;
                     }
@@ -371,6 +372,7 @@ impl AcpController {
                     }
                     inner.proc_exit_code = exit_code;
                     inner.stdin_tx = None;
+                    inner.option_switches.clear();
                     // The Vertex token endpoint serves only while the harness lives.
                     if inner.agy_vertex.as_ref().map(|r| r.id()) == vertex_run {
                         inner.agy_vertex = None;

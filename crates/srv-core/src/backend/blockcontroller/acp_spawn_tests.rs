@@ -145,6 +145,20 @@ async fn a_slow_harness_still_answers_the_switch() {
     assert!(c.inner.lock().unwrap().option_switches.is_empty(), "nothing is left waiting");
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_switch_ends_when_the_agent_is_stopped_before_the_harness_answers() {
+    use crate::backend::blockcontroller::{Controller as _, STATUS_DONE};
+    let (c, _r, mut rx) = grok_session();
+    let switch = c.switch_harness_option("model", "grok-4.6");
+    let stop = async {
+        rx.recv().await.unwrap();
+        c.stop(true, STATUS_DONE).unwrap();
+    };
+    let both = async { tokio::join!(switch, stop) };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(600), both).await.expect("the switch is still waiting");
+    assert_eq!(result.unwrap_err(), "the agent stopped before it answered");
+}
+
 #[tokio::test]
 async fn the_harness_refusing_a_switch_gives_its_reason() {
     let (c, r, mut rx) = grok_session();
