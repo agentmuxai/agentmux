@@ -287,10 +287,8 @@ pub(crate) async fn run_unix(
         Err(e) => {
             log(&format!("FATAL: srv spawn failed: {}", e));
             eprintln!("Failed to start backend: {}", e);
-            // On Unix `show_fatal_dialog` is itself an eprintln (no native dialog yet — see
-            // main.rs), so today this repeats the line above. Kept so both supervisors call the same
-            // helper with the same words: when a native macOS/Linux dialog lands in
-            // show_fatal_dialog, this path gets it for free.
+            // Let go of the single-instance socket first: a launch made while the box is up must not be handed to this one.
+            let _ = std::fs::remove_file(&socket_path);
             srv_spawner::show_spawn_failure(&e, &paths.data_dir);
             // A new version from a package upgrade that can't start: offer the one before it.
             offer_go_back(version, launcher_exe_dir, &paths.data_dir, "couldn't start its backend");

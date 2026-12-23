@@ -95,6 +95,16 @@ pub(crate) fn repair_message(missing: &Path, installer: Option<&Path>) -> String
     body
 }
 
+/// A start that failed, said where a desktop launch can see it. The macOS and Linux start window is taken down first, or
+/// it covers the box (the Windows box takes its own down).
+pub(crate) fn show_start_failure(title: &str, body: &str) {
+    #[cfg(not(target_os = "windows"))]
+    if let Some(ready) = std::env::var_os("AGENTMUX_SPLASH_READY_FILE") {
+        let _ = std::fs::write(ready, b"");
+    }
+    show_repair_notice(title, body);
+}
+
 /// Show the repair notice where a desktop launch can see it: a native dialog (Windows MessageBoxW, macOS
 /// osascript alert, Linux zenity/kdialog or a notification), falling back to standard error when none is available.
 fn show_repair_notice(title: &str, body: &str) {

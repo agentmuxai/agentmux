@@ -812,28 +812,24 @@ async fn closed_before_ready(
 /// a migration that could not run, or another server already holding this channel's data folder. Other
 /// errors are the caller's to log, as before. Kept here so Windows and Unix say the same words.
 pub fn show_spawn_failure(e: &SrvSpawnError, data_dir: &std::path::Path) {
-    match e {
-        SrvSpawnError::MigrationFailed(reason) => {
-            // On Windows the launcher has no console in release, so the dialog is the only thing the
-            // person sees; on Unix `show_fatal_dialog` prints today. Same helper either way.
-            crate::show_fatal_dialog(MIGRATION_FAILED_DIALOG_TITLE, &migration_failed_dialog_body(reason));
-        }
-        SrvSpawnError::DataDirHeld => {
-            // Another server (a headless one, or another launch) holds this channel's data folder:
-            // say so plainly rather than let the splash end on a failed start (task #49109).
-            crate::show_fatal_dialog(DATA_DIR_HELD_DIALOG_TITLE, &data_dir_held_dialog_body(data_dir));
-        }
-        SrvSpawnError::SharedFolderHeld(owner) => {
-            // Another version uses the shared folder and this one has to update it first: say who, and to close
-            // it, instead of a splash that ends on "interrupted".
-            crate::show_fatal_dialog(SHARED_FOLDER_HELD_DIALOG_TITLE, &shared_folder_held_dialog_body(owner));
-        }
-        SrvSpawnError::HeadlessRunning { url, .. } => {
-            // One AgentMux per computer: an AgentMux Headless runs, so this desktop does not start a second one. Say where to use it.
-            crate::show_fatal_dialog(HEADLESS_RUNNING_DIALOG_TITLE, &headless_running_dialog_body(url));
-        }
-        _ => {}
+    if let Some((title, body)) = spawn_failure_words(e, data_dir) {
+        crate::install_gate::show_start_failure(title, &body);
     }
+}
+
+/// What to say about a server that did not start, for the failures there are words for.
+fn spawn_failure_words(e: &SrvSpawnError, data_dir: &std::path::Path) -> Option<(&'static str, String)> {
+    Some(match e {
+        SrvSpawnError::MigrationFailed(reason) => (MIGRATION_FAILED_DIALOG_TITLE, migration_failed_dialog_body(reason)),
+        // Another server (a headless one, or another launch) holds this channel's data folder: say so plainly rather
+        // than let the splash end on a failed start.
+        SrvSpawnError::DataDirHeld => (DATA_DIR_HELD_DIALOG_TITLE, data_dir_held_dialog_body(data_dir)),
+        // Another version uses the shared folder and this one has to update it first: say who, and to close it.
+        SrvSpawnError::SharedFolderHeld(owner) => (SHARED_FOLDER_HELD_DIALOG_TITLE, shared_folder_held_dialog_body(owner)),
+        // One AgentMux per computer: an AgentMux Headless runs, so this desktop does not start a second one.
+        SrvSpawnError::HeadlessRunning { url, .. } => (HEADLESS_RUNNING_DIALOG_TITLE, headless_running_dialog_body(url)),
+        _ => return None,
+    })
 }
 
 /// Resolve the agentmux-srv binary path from the LAUNCHER's vantage
@@ -908,6 +904,35 @@ pub fn assign_pid_to_job(
 #[cfg(test)]
 mod migration_failed_tests {
     use super::*;
+
+    /// A data update that failed is shown by the desktop's own box, with the start window taken down first.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failed_start_is_shown_by_a_native_box() {
+        use std::os::unix::fs::PermissionsExt;
+        // The box is another program and the start window a variable of the environment: run in a process of its own.
+        if std::env::var_os("AGENTMUX_TEST_SHOW_FAILURE").is_some() {
+            show_spawn_failure(&SrvSpawnError::MigrationFailed("disk full".into()), std::path::Path::new("data"));
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let zenity = dir.path().join("zenity");
+        std::fs::write(&zenity, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/shown\"\n").unwrap();
+        std::fs::set_permissions(&zenity, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ready = dir.path().join("ready");
+        let tests = module_path!().split_once("::").unwrap().1;
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([format!("{tests}::a_failed_start_is_shown_by_a_native_box").as_str(), "--exact"])
+            .env("AGENTMUX_TEST_SHOW_FAILURE", "1")
+            .env("AGENTMUX_SPLASH_READY_FILE", &ready)
+            .env("PATH", format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap_or_default()))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(ready.exists(), "the start window is taken down");
+        let shown = std::fs::read_to_string(dir.path().join("shown")).expect("a box");
+        assert!(shown.contains("disk full"), "{shown}");
+    }
 
     #[test]
     fn display_names_the_migration_and_carries_srv_reason() {
