@@ -866,9 +866,10 @@ fn should_catchup(job: &CronJob, now_dt: DateTime<Utc>) -> bool {
 }
 
 /// Where missed slots are counted from: the last fire, or, for a job that
-/// never fired, its creation.
+/// never fired, its creation. A job that was paused since counts from when it
+/// was resumed: a slot that passed while it was paused was not missed.
 fn catch_up_base_secs(job: &CronJob) -> i64 {
-    job.last_fired.unwrap_or(job.created_at)
+    job.last_fired.unwrap_or(job.created_at).max(job.enabled_at.unwrap_or(i64::MIN))
 }
 
 /// True when a job's hard age-expiry bound (`max_age_secs`, seconds since

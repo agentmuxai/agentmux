@@ -716,6 +716,39 @@ async fn startup_records_slots_missed_while_off_by_catch_up_policy() {
     }
 }
 
+/// A slot that passed while the job was paused, with AgentMux closed so nothing recorded it, was not missed: resumed by
+/// either way in, the job doesn't catch it up at the next start (#51436).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slot_that_passed_while_the_job_was_paused_is_not_caught_up() {
+    for by_edit in [false, true] {
+        let rig = rig();
+        let now_dt = chrono::Utc::now();
+        let mut job = test_job("j-resumed", "p", "AgentY", "uid-y", "c");
+        job.expression = "0 * * * *".into();
+        job.catch_up = CATCH_UP_LATEST.into();
+        job.created_at = now_dt.timestamp() - 86_400;
+        job.last_fired = Some(now_dt.timestamp() - 3 * 3_600);
+        job.enabled = false;
+        rig.store.cron_create(&job).unwrap();
+        if by_edit {
+            job.enabled = true;
+            rig.store.cron_update_definition(&job).unwrap();
+        } else {
+            rig.store.cron_set_enabled(&job.id, true).unwrap();
+        }
+        let resumed = rig.store.cron_get(&job.id).unwrap().unwrap().enabled_at.expect("the resume is recorded");
+        // Switched on again while it is on: still resumed when it was.
+        rig.store.cron_set_enabled(&job.id, true).unwrap();
+        assert_eq!(rig.store.cron_get(&job.id).unwrap().unwrap().enabled_at, Some(resumed));
+
+        rig.sched.start_at(now_dt).await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        rig.sched.cancel_job(&job.id);
+        assert!(rig.runs(&job.id).is_empty(), "by_edit={by_edit}: {:?}", rig.runs(&job.id));
+        assert!(rig.seen.lock().unwrap().is_empty());
+    }
+}
+
 /// Pausing or editing a job while its fire is being delivered ends its timer, not the delivery: the run is closed as
 /// any other, and takes no place afterwards.
 #[tokio::test(flavor = "multi_thread")]
