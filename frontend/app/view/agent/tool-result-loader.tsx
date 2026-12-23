@@ -14,12 +14,18 @@ import { createContext, useContext, type JSX } from "solid-js";
 import { parseHistoryLines } from "./parseHistoryLines";
 import type { ToolNode, ToolResult } from "../../agent-model/types";
 
-/** Reads one transcript line of a block's output: `null` lines on failure. */
-type ReadLine = (offset: number) => Promise<{ lines?: string[] | null; stream?: string; gen?: string }>;
+/**
+ * Reads one transcript line of a block's output, of generation `expectGen` only: `null` lines on failure. A rewritten
+ * file answers `gen_mismatch`, with `offset` where the line after the one asked for now is, when srv can tell.
+ */
+type ReadLine = (
+    offset: number,
+    expectGen: string,
+) => Promise<{ lines?: string[] | null; stream?: string; gen?: string; gen_mismatch?: boolean; offset?: number }>;
 
 /**
  * The node's result, read back from its recorded line, or null when it's
- * gone: the stream or generation moved on (replaced, truncated), the line is
+ * gone: the file is another one (replaced, truncated), the line is
  * missing, or the line no longer holds this tool's result.
  */
 export async function readToolResult(node: ToolNode, outputFormat: string, readLine: ReadLine): Promise<ToolResult | null> {
@@ -33,12 +39,17 @@ export async function readToolResult(node: ToolNode, outputFormat: string, readL
     if (!src) return miss("no transcript line recorded");
     let resp: Awaited<ReturnType<ReadLine>>;
     try {
-        resp = await readLine(src.line);
+        resp = await readLine(src.line, src.gen);
+        // A history clean-up joins lines and gives the file a new generation; the line has only moved.
+        if (resp.gen_mismatch && resp.stream === src.stream && resp.gen && resp.offset) {
+            const gen = resp.gen;
+            resp = await readLine(resp.offset - 1, gen);
+            if (resp.gen !== gen) return miss("the transcript was rewritten again");
+        } else if (resp.stream !== src.stream || resp.gen !== src.gen) {
+            return miss(`transcript moved on: ${src.stream}@${src.gen} → ${resp.stream}@${resp.gen}`);
+        }
     } catch (e) {
         return miss(`read failed: ${e instanceof Error ? e.message : String(e)}`);
-    }
-    if (resp.stream !== src.stream || resp.gen !== src.gen) {
-        return miss(`transcript moved on: ${src.stream}@${src.gen} → ${resp.stream}@${resp.gen}`);
     }
     const line = resp.lines?.[0];
     if (!line) return miss(`line ${src.line} missing`);

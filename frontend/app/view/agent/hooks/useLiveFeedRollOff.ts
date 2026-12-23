@@ -279,8 +279,8 @@ export function useLiveFeedRollOff(opts: {
 
     /** Reads an unloaded tool result back from its transcript line (§3.4). */
     const loadToolResult: ToolResultLoader = async (node) => {
-        const result = await readToolResult(node, outputFormat(), (offset) =>
-            RpcApi.BlockfileReadRangeCommand(TabRpcClient, { block_id: opts.blockId, filename: "output", offset, limit: 1 }, { timeout: 15_000 }),
+        const result = await readToolResult(node, outputFormat(), (offset, expectGen) =>
+            RpcApi.BlockfileReadRangeCommand(TabRpcClient, { block_id: opts.blockId, filename: "output", offset, limit: 1, expect_gen: expectGen }, { timeout: 15_000 }),
         );
         if (!result) return false;
         paneModel.dispatchDoc({ type: "ResultLoaded", nodeId: node.id, result });
