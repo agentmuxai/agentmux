@@ -293,6 +293,24 @@ impl Store {
         let Some(quote_at) = m.quote_at.filter(|_| !m.quote_text.trim().is_empty()) else { return Ok(None) };
         let (person, text) = (clip(&m.quote_person, 80), quote_key(&m.quote_text));
         let conn = self.conn().lock().unwrap();
+        let first_use = |key: &str| {
+            conn.query_row(
+                "SELECT board, gate, work_id, head_key, at, spent FROM db_factory_quote_uses
+                  WHERE quote_person = ?1 AND quote_at = ?2 AND quote_text = ?3",
+                params![person, quote_at, key],
+                |r| {
+                    Ok(QuoteUse { board: r.get(0)?, gate: r.get(1)?, work_id: r.get(2)?, head_key: r.get(3)?, at: r.get(4)?, spent: r.get::<_, i64>(5)? != 0 })
+                },
+            )
+            .optional()
+        };
+        // 0.60.93 and earlier recorded a long message by its first words alone: a row of that shape is this quote too.
+        let first_words = clip(&m.quote_text, MAX_QUOTE_CHARS);
+        if first_words != text {
+            if let Some(first) = first_use(&first_words)? {
+                return Ok(Some(first));
+            }
+        }
         let fresh = conn.execute(
             "INSERT OR IGNORE INTO db_factory_quote_uses (quote_person, quote_at, quote_text, board, gate, work_id, at, head_key)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -301,15 +319,7 @@ impl Store {
         if fresh > 0 {
             return Ok(None);
         }
-        let first = conn.query_row(
-            "SELECT board, gate, work_id, head_key, at, spent FROM db_factory_quote_uses
-              WHERE quote_person = ?1 AND quote_at = ?2 AND quote_text = ?3",
-            params![person, quote_at, text],
-            |r| {
-                Ok(QuoteUse { board: r.get(0)?, gate: r.get(1)?, work_id: r.get(2)?, head_key: r.get(3)?, at: r.get(4)?, spent: r.get::<_, i64>(5)? != 0 })
-            },
-        )?;
-        Ok(Some(first))
+        Ok(first_use(&text)?)
     }
 
     /// Return a task's gate to `waiting`. Whether there was a mark to clear.
