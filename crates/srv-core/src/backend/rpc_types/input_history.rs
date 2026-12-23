@@ -209,6 +209,10 @@ pub struct HeldMessageEntry {
     /// A Retry of a message the conversation already holds.
     #[serde(default)]
     pub resend: bool,
+    /// In an answer only: srv has it queued behind the pane's running turn, with this many messages ahead of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting_ahead: Option<u32>,
 }
 
 /// `agent.held-messages`: keep `add`, forget `remove` (a message id), and answer with what is kept for the agent.
@@ -222,6 +226,10 @@ pub struct CommandHeldMessagesData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub remove: Option<String>,
+    /// The pane asking, so the answer can say which messages wait behind its running turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blockid: Option<String>,
 }
 
 /// The agent's kept messages, oldest first.

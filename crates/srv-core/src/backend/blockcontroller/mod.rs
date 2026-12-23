@@ -1177,6 +1177,13 @@ pub(crate) fn publish_message_queued(broker: &super::mps::Broker, block_id: &str
     broker.publish_event::<super::mps_events::AgentMessageQueued>(&payload, vec![format!("block:{}", block_id)], 0);
 }
 
+/// How many messages are ahead of the person's `message_id` while it waits behind `block_id`'s running process; `None`
+/// once it has gone to the agent, or for an agent with no such queue.
+pub fn queued_ahead(block_id: &str, message_id: &str) -> Option<usize> {
+    get_controller(block_id)
+        .and_then(|ctrl| ctrl.as_any().downcast_ref::<subprocess::SubprocessController>().and_then(|c| c.queued_ahead(message_id)))
+}
+
 /// Take back the message the person typed as `message_id` if it still waits in the queue behind `block_id`'s running
 /// process (`agentwithdraw`). `false` is "too late": it is already being delivered, it is not the person's, or this agent
 /// has no such queue (an agent whose process takes a message at once has nothing to take back from).

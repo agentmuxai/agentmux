@@ -8,4 +8,8 @@ export type HeldMessageEntry = { message_id: string, text: string, attachments: 
 /**
  * A Retry of a message the conversation already holds.
  */
-resend: boolean, };
+resend: boolean, 
+/**
+ * In an answer only: srv has it queued behind the pane's running turn, with this many messages ahead of it.
+ */
+waiting_ahead?: number, };

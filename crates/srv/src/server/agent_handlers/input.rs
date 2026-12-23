@@ -451,7 +451,7 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
         )
     {
         if let Some(claim) = claim {
-            claim.delivered(&deps.mstore);
+            claim.delivered(&deps.mstore, &block_id);
         }
         return Ok(());
     }
@@ -468,7 +468,7 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
     )
     .await?;
     if let Some(claim) = claim {
-        claim.delivered(&deps.mstore);
+        claim.delivered(&deps.mstore, &block_id);
     }
     // Right after the hidden message's own transcript line: replay
     // shows this card in its place (parseHistoryLines.ts).

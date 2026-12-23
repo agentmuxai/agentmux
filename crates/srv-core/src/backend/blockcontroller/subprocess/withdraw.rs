@@ -35,9 +35,70 @@ impl SubprocessController {
         let gone = take(&mut inner.pending_messages, message_id)
             || take(&mut inner.held_after_stop, message_id)
             || take(&mut inner.queued_for_replacement, message_id);
+        drop(inner);
         if gone {
             tracing::info!(block_id = %self.block_id, "a queued message was taken back by the person");
+            self.forget_kept(message_id);
         }
         gone
+    }
+
+    /// How many messages are ahead of the person's `message_id` in the queue it waits in; `None` once it has left.
+    pub fn queued_ahead(&self, message_id: &str) -> Option<usize> {
+        let inner = self.inner.lock().unwrap();
+        let ahead = [&inner.held_after_stop, &inner.pending_messages, &inner.queued_for_replacement]
+            .into_iter()
+            .find_map(|queue| queue.iter().position(|c| typed_as(c, message_id)));
+        ahead
+    }
+
+    /// The message left the queue (delivered, taken back or given up): the copy kept for a reload goes with it
+    /// (`agent.held-messages`).
+    pub(super) fn forget_kept(&self, message_id: &str) {
+        let Some(store) = self.mstore.as_ref() else { return };
+        if let Err(e) = store.held_message_remove(message_id) {
+            tracing::warn!(block_id = %self.block_id, error = %e, "couldn't forget a kept message");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::storage::agent_held_messages::HeldMessage;
+    use crate::backend::storage::store::Store;
+
+    fn typed(id: &str) -> SubprocessSpawnConfig {
+        SubprocessSpawnConfig { message_id: Some(id.into()), record: Some(RecordOrigin::new(MessageOrigin::user())), ..Default::default() }
+    }
+
+    #[test]
+    fn a_waiting_messages_kept_copy_stays_until_it_is_delivered_or_taken_back() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        store
+            .conn()
+            .lock()
+            .unwrap()
+            .execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'codex')", [])
+            .unwrap();
+        for id in ["m-1", "m-2"] {
+            let message = HeldMessage { message_id: id.into(), text: id.into(), attachments: "[]".into(), resend: false };
+            store.held_message_add("a", &message, 1).unwrap();
+        }
+        let ctrl = SubprocessController::new("tab".into(), "block".into(), None, None, Some(store.clone()), None, None, Arc::from("boot"));
+        ctrl.inner.lock().unwrap().pending_messages.extend([typed("m-1"), typed("m-2")]);
+
+        assert_eq!(ctrl.queued_ahead("m-2"), Some(1));
+        assert_eq!(store.held_messages("a").unwrap().len(), 2, "waiting is not delivered: both are kept");
+
+        assert!(ctrl.withdraw_queued("m-1"));
+        let next = ctrl.inner.lock().unwrap().pending_messages.pop_front().unwrap();
+        ctrl.emit_message_accepted(&next);
+
+        assert_eq!(ctrl.queued_ahead("m-2"), None);
+        assert!(store.held_messages("a").unwrap().is_empty(), "taken back and delivered are both forgotten");
     }
 }

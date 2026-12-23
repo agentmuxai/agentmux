@@ -10,12 +10,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot } from "solid-js";
 
-type Kept = { message_id: string; text: string; attachments?: unknown[]; resend?: boolean };
+type Kept = { message_id: string; text: string; attachments?: unknown[]; resend?: boolean; waiting_ahead?: number };
 
 const hub = vi.hoisted(() => ({
     kept: new Map<string, Kept[]>(),
     agentInput: vi.fn(),
     status: vi.fn(),
+    withdraw: vi.fn(),
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -28,6 +29,7 @@ vi.mock("@/app/store/rpc-api", () => ({
             hub.kept.set(cmd.agent_id, rows);
             return { messages: rows };
         },
+        AgentWithdrawCommand: (...args: unknown[]) => hub.withdraw(...args),
         SetMetaCommand: vi.fn().mockResolvedValue(undefined),
     },
 }));
@@ -46,6 +48,7 @@ beforeEach(() => {
     hub.kept.clear();
     hub.agentInput.mockReset().mockResolvedValue(undefined);
     hub.status.mockReset().mockResolvedValue({ turn_active: true });
+    hub.withdraw.mockReset().mockResolvedValue({ withdrawn: true });
 });
 afterEach(() => {
     for (const id of blocks.splice(0)) unregisterPane(id);
@@ -136,6 +139,29 @@ describe("a message held in the pane survives a reload", () => {
         await typedThenReloaded(async ({ commands }) => {
             await commands.restoreHeldMessages();
             expect(sent()).toMatchObject([{ message: "after this step" }]);
+        });
+    });
+
+    it("shows one srv already holds behind the running turn as waiting, to take back, and does not send it again", async () => {
+        // An agent that runs one process per turn: srv queues the message, keeps it and says where it is in the queue.
+        await createRoot(async (dispose) => {
+            const { commands } = pane("block-before");
+            await commands.sendMessage("when this turn ends", true, null, [IMAGE]);
+            await commands.flushHeldMessages();
+            dispose();
+        });
+        hub.kept.set("agent-1", [{ message_id: "user_waiting", text: "when this turn ends", attachments: [IMAGE], waiting_ahead: 0 }]);
+        hub.agentInput.mockClear();
+        await createRoot(async (dispose) => {
+            const { commands, pending } = pane("block-after");
+            await commands.restoreHeldMessages();
+
+            expect(pending()).toMatchObject([{ id: "user_waiting", flushing: true, waiting: { ahead: 0 } }]);
+            expect(commands.hasHeldMessages()).toBe(false);
+            expect(await commands.recallLatestQueued()).toEqual({ text: "when this turn ends", attachments: [IMAGE] });
+            expect(hub.withdraw).toHaveBeenCalledWith({}, { blockid: "block-after", message_id: "user_waiting" });
+            expect(sent()).toEqual([]);
+            dispose();
         });
     });
 

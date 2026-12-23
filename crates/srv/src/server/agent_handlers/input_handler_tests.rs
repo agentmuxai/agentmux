@@ -32,7 +32,7 @@ async fn a_message_id_srv_already_took_is_not_delivered_again() {
     let state = test_state();
     let deps = AgentTurnDeps::from_state(&state);
     let again = || CommandAgentInputData { message_id: Some("user_taken_once".into()), ..input("blk-gone") };
-    crate::server::app_api::held_messages::claim("user_taken_once").unwrap().delivered(&deps.mstore);
+    crate::server::app_api::held_messages::claim("user_taken_once").unwrap().delivered(&deps.mstore, "blk-gone");
     // With no controller a delivery would fail: this one is not tried.
     agent_input(&deps, &RpcContext::operator_for_tests(), again()).await.unwrap();
 }

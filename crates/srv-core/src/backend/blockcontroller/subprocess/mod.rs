@@ -400,6 +400,7 @@ impl SubprocessController {
     /// has no id, or the broker isn't configured.
     fn emit_message_accepted(&self, config: &SubprocessSpawnConfig) {
         let Some(id) = config.message_id.as_deref() else { return };
+        self.forget_kept(id);
         let Some(ref broker) = self.broker else { return };
         super::publish_message_accepted(broker, &self.block_id, id);
         tracing::info!(
@@ -440,6 +441,10 @@ impl SubprocessController {
             if last_failure.as_ref() == Some(&failure) {
                 self.inner.lock().unwrap().pending_messages.push_front(again);
                 return;
+            }
+            // Reported to the person and dropped, so it is not brought back by a later reload either.
+            if let Some(id) = again.message_id.as_deref() {
+                self.forget_kept(id);
             }
             failed(&error);
             last_failure = Some(failure);

@@ -37,9 +37,13 @@ pub(crate) fn claim(message_id: &str) -> Option<Claim> {
 }
 
 impl Claim {
-    /// srv has the message: it is not kept any longer.
-    pub(crate) fn delivered(mut self, mstore: &Store) {
+    /// srv has the message. One still waiting behind `block_id`'s running turn is only in memory there, so its row
+    /// stays until the controller delivers it or it is taken back; any other is not kept any longer.
+    pub(crate) fn delivered(mut self, mstore: &Store, block_id: &str) {
         let Some(id) = self.0.take() else { return };
+        if blockcontroller::queued_ahead(block_id, &id).is_some() {
+            return;
+        }
         if let Err(e) = mstore.held_message_remove(&id) {
             tracing::warn!(error = %e, "held messages: couldn't forget a delivered one");
         }
@@ -88,6 +92,11 @@ pub(crate) fn held_messages(s: &AppState, cmd: CommandHeldMessagesData) -> Resul
         .into_iter()
         .map(|m| HeldMessageEntry {
             attachments: serde_json::from_str(&m.attachments).unwrap_or_default(),
+            waiting_ahead: cmd
+                .blockid
+                .as_deref()
+                .and_then(|block| blockcontroller::queued_ahead(block, &m.message_id))
+                .map(|ahead| ahead as u32),
             message_id: m.message_id,
             text: m.text,
             resend: m.resend,
@@ -103,7 +112,7 @@ mod tests {
     #[test]
     fn a_message_id_is_delivered_once() {
         let store = Store::open_in_memory().unwrap();
-        claim("held-test-once").unwrap().delivered(&store);
+        claim("held-test-once").unwrap().delivered(&store, "no-such-block");
         assert!(claim("held-test-once").is_none());
     }
 

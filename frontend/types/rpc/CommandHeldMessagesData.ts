@@ -4,4 +4,8 @@ import type { HeldMessageEntry } from "./HeldMessageEntry";
 /**
  * `agent.held-messages`: keep `add`, forget `remove` (a message id), and answer with what is kept for the agent.
  */
-export type CommandHeldMessagesData = { agent_id: string, add?: HeldMessageEntry, remove?: string, };
+export type CommandHeldMessagesData = { agent_id: string, add?: HeldMessageEntry, remove?: string, 
+/**
+ * The pane asking, so the answer can say which messages wait behind its running turn.
+ */
+blockid?: string, };

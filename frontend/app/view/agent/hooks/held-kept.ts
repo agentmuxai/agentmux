@@ -79,10 +79,10 @@ export async function dropHeld(agentId: string, messageId: string): Promise<void
     }
 }
 
-/** The agent's held messages, oldest first. */
-async function keptHeld(agentId: string): Promise<HeldMessageEntry[]> {
+/** The agent's held messages, oldest first, each saying whether srv has it queued behind `blockId`'s running turn. */
+async function keptHeld(agentId: string, blockId: string): Promise<HeldMessageEntry[]> {
     try {
-        return (await RpcApi.AgentHeldMessagesCommand(TabRpcClient, { agent_id: agentId })).messages;
+        return (await RpcApi.AgentHeldMessagesCommand(TabRpcClient, { agent_id: agentId, blockid: blockId })).messages;
     } catch {
         return [];
     }
@@ -97,12 +97,13 @@ export function hold(pane: HeldPane, s: HeldState, item: HeldMessage): void {
     void keepHeld(agentId, { message_id: item.id, text: item.text, attachments, resend: s.resendMessages.has(item.id) });
 }
 
-/** Bring back what srv kept of the pane's agent: queued as before, or sent at once (`flush`) when no turn is running. */
+/** Bring back what srv kept of the pane's agent: queued as before, or sent at once (`flush`) when no turn is running.
+ *  One srv already holds behind the running turn comes back as waiting: srv delivers it, ArrowUp takes it back. */
 export async function restoreHeld(pane: HeldPane, s: HeldState, flush: () => Promise<void>): Promise<void> {
     const agentId = agentOf(pane);
     if (!agentId || s.restoredFor === agentId) return;
     s.restoredFor = agentId;
-    const kept = await keptHeld(agentId);
+    const kept = await keptHeld(agentId, pane.blockId);
     if (s.isDisposed || agentOf(pane) !== agentId) return;
     const here = new Set([...s.heldQueue, ...(paneSnapshot(pane.blockId)?.pending ?? [])].map((m) => m.id));
     const back = kept.filter((k) => !here.has(k.message_id));
@@ -123,10 +124,15 @@ export async function restoreHeld(pane: HeldPane, s: HeldState, flush: () => Pro
             },
             "system",
         );
+        if (k.waiting_ahead !== undefined) {
+            pane.model.dispatchPane({ type: "PendingMessageFlushStarted", id: k.message_id }, "system");
+            pane.model.dispatchPane({ type: "PendingMessageWaiting", id: k.message_id, ahead: k.waiting_ahead }, "system");
+        }
     }
+    const held = back.filter((k) => k.waiting_ahead === undefined);
     // Ahead of anything typed since the reload: these are older.
     s.heldQueue.unshift(
-        ...back.map((k) => ({
+        ...held.map((k) => ({
             id: k.message_id,
             text: k.text,
             authWasKnownBadAtQueueTime: false,
@@ -135,6 +141,7 @@ export async function restoreHeld(pane: HeldPane, s: HeldState, flush: () => Pro
             keptFor: agentId,
         })),
     );
+    if (held.length === 0) return;
     // Mid-turn they wait for the next tool call, as before. With no turn running nothing else would send them.
     const status = await BlockService.GetControllerStatus(pane.blockId).catch(() => null);
     if (status && !status.turn_active && !pane.canRetry() && !pane.loginWaiting()) await flush();
