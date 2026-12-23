@@ -11,6 +11,16 @@ const h = vi.hoisted(() => ({
     writes: [] as { path: string; content: string }[],
     readGate: null as Promise<void> | null,
     writeGate: null as Promise<void> | null,
+    /** What runs when the app has reconnected, and the files asked to be watched. */
+    reconnect: [] as (() => void)[],
+    watched: [] as string[],
+}));
+vi.mock("@/app/store/domain-store", async (orig) => ({
+    ...(await orig<typeof import("@/app/store/domain-store")>()),
+    onReconnectRefresh: (fn: () => void) => {
+        h.reconnect.push(fn);
+        return () => void h.reconnect.splice(h.reconnect.indexOf(fn), 1);
+    },
 }));
 
 vi.mock("@/app/store/global", async (orig) => ({
@@ -25,7 +35,7 @@ vi.mock("@/app/store/rpc-api", () => {
             // What srv read, taken before a test lets the answer come back.
             const content = h.files.get(req.path);
             await h.readGate;
-            if (content === undefined) throw new Error("No such file");
+            if (content === undefined) throw new Error("readeditorfile: No such file or directory (os error 2)");
             return { content };
         },
         WriteEditorFileCommand: async (_c, req) => {
@@ -38,6 +48,7 @@ vi.mock("@/app/store/rpc-api", () => {
             h.files.set(req.destination_path, h.files.get("/tmp/scratch-1.md") ?? "");
             return { file_path: req.destination_path };
         },
+        WatchEditorFileCommand: async (_c, req) => void h.watched.push(req.path),
         CreateScratchFileCommand: async () => ({ file_path: "/tmp/scratch-1.md", scratch_id: "scratch-1", display_name: "Untitled-1" }),
     };
     return { RpcApi: new Proxy(specific, { get: (t, k: string) => (k in t ? t[k] : async () => ({})) }) };
@@ -151,6 +162,46 @@ describe("an open file deleted on disk", () => {
         expect(model.diskConflicts.isGone(id)).toBe(false);
         expect(model.diskConflicts.has(id)).toBe(true);
         expect(buffer(model)).toBe("one and typed");
+    });
+});
+
+describe("open files after the app reconnects", () => {
+    const reconnect = async () => {
+        for (const fn of h.reconnect) fn();
+        await flush();
+    };
+
+    it("are watched again, and read: a clean tab reloads, an edited one asks, a deleted one is marked", async () => {
+        h.files.set("/home/u/b.txt", "two");
+        h.files.set("/home/u/c.txt", "three");
+        const model = modelOf();
+        const ids: string[] = [];
+        for (const path of ["/home/u/a.txt", "/home/u/b.txt", "/home/u/c.txt"]) {
+            await model.openFile(path);
+            await flush();
+            ids.push(tabOf(model).id);
+        }
+        model.onContentChange("three and typed");
+        h.files.set("/home/u/a.txt", "one, later");
+        h.files.delete("/home/u/b.txt");
+        h.files.set("/home/u/c.txt", "someone else's");
+        h.watched.length = 0;
+
+        await reconnect();
+
+        expect(h.watched.sort()).toEqual(["/home/u/a.txt", "/home/u/b.txt", "/home/u/c.txt"]);
+        expect((model as any)._contentByTab.get(ids[0])).toBe("one, later");
+        expect(model.diskConflicts.isGone(ids[1])).toBe(true);
+        expect((model as any)._contentByTab.get(ids[1])).toBe("two");
+        expect(model.diskConflicts.has(ids[2])).toBe(true);
+        expect((model as any)._contentByTab.get(ids[2])).toBe("three and typed");
+    });
+
+    it("are left alone once the pane is closed", async () => {
+        const model = modelOf();
+        await model.openFile("/home/u/a.txt");
+        model.dispose();
+        expect(h.reconnect).toEqual([]);
     });
 });
 

@@ -73,6 +73,8 @@ import { openRemoteFile } from "./open-from-remote";
 import { revealInFileManagerLabel } from "@/app/util/file-manager-label";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { DiskConflicts } from "./editor-disk-conflict";
+import { recheckWatchedFiles, type ReconnectHost } from "./editor-reconnect";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { saveScratchAs, saveTab, type SaveHost } from "./editor-save";
 import { editorText, sha256Hex } from "./editor-hash";
 import { t } from "@/app/i18n/i18n";
@@ -259,6 +261,7 @@ export class EditorViewModel {
     // the same path from this same pane is idempotent.
     private _watchedPathByTab = new Map<string, string>();
     private _unsubFileChanged: () => void = () => {};
+    private _unsubReconnect = onReconnectRefresh(() => void recheckWatchedFiles(this._reconnectHost()));
     /** A rename by any pane or window: this pane's tabs on that file follow. */
     private _unsubRenamed = onMuxEvent(WpsEvent.FileRenamed, (data) => followRename(this, data));
     private _disposePendingOpenFilesEffect: () => void = () => {};
@@ -891,6 +894,14 @@ export class EditorViewModel {
         }
     }
 
+    private _reconnectHost(): ReconnectHost {
+        return {
+            blockId: this.blockId,
+            watched: () => [...this._watchedPathByTab.values()],
+            changed: (path, gone) => this._handleExternalFileChanged(path, gone),
+        };
+    }
+
     /** Sync the backend watch registration for `tabId` to `canonicalPath`.
      *  No-op if already watching that exact path (covers repeat loads of an
      *  unchanged tab). Unwatches the previous path first when it differs
@@ -1426,6 +1437,7 @@ export class EditorViewModel {
         this._disposeUnsaved();
         this._unsavedText.dispose();
         this._unsubFileChanged();
+        this._unsubReconnect();
         this._unsubRenamed();
         this._disposePendingOpenFilesEffect();
         for (const tabId of [...this._watchedPathByTab.keys()]) this._unwatchTab(tabId);
