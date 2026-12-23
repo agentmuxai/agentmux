@@ -536,7 +536,7 @@ fn an_answer_that_lost_its_place_loses_its_epoch_for_each_it_put_out() {
     let lost = answer(&chain, &ka, &a, &[&b, &c], ended(&[(&a, 1)]));
     let mut p = chain.clone();
     assert_eq!(p.take(C, NOBODY, lost.clone()), Ok(Taken::Extended));
-    let got: Vec<(u32, String)> = lost_removals(&p, &removals_before(&p), &Ok(Taken::Replaced(vec![lost]))).into_iter().map(|l| (l.epoch, l.target)).collect();
+    let got: Vec<(u32, String)> = lost_removals(&p, C, &removals_before(&p), &Ok(Taken::Replaced(vec![lost]))).into_iter().map(|l| (l.epoch, l.target)).collect();
     assert_eq!(got, vec![(1, b.id), (1, c.id)]);
 }
 
@@ -547,7 +547,7 @@ fn an_answer_that_names_a_machine_already_out_loses_nothing_for_it() {
     assert_eq!(chain.take(C, NOBODY, gone), Ok(Taken::Extended));
     let kept = answer(&chain, &ka, &a, &[&b], BTreeMap::new());
     assert_eq!(chain.take(C, NOBODY, kept.clone()), Ok(Taken::Extended));
-    assert!(lost_removals(&chain, &removals_before(&chain), &Ok(Taken::Replaced(vec![kept]))).is_empty());
+    assert!(lost_removals(&chain, C, &removals_before(&chain), &Ok(Taken::Replaced(vec![kept]))).is_empty());
 }
 
 #[test]
