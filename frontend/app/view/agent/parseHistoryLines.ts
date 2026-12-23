@@ -13,6 +13,7 @@ import { contextCompactedNodeId } from "./compact-boundary";
 import { CompactionSummaryTracker } from "./context-delivery";
 import { interceptFrame, type FrameSink } from "./frame-intercepts";
 import { createTranslator } from "./providers/translator-factory";
+import { translateFrame } from "./providers/translate-frame";
 import { writtenInContainer } from "./providers/translator";
 import { sessionOutcomeNodeId } from "@/app/store/agent-document/session-outcome";
 import { buildMemoryInjectedNode, supersededCard } from "./memory-injected";
@@ -121,7 +122,7 @@ interface HistoryParserOptions {
 /** `translator`'s events for `rawEvent`, with `parser` told whether a container agent wrote the record (`writtenInContainer`). */
 function translateAs(parser: ClaudeCodeStreamParser, translator: ReturnType<typeof createTranslator>, rawEvent: unknown) {
     parser.setFromContainer(writtenInContainer(rawEvent));
-    return translator.translate(rawEvent);
+    return translateFrame(translator, rawEvent);
 }
 
 /**

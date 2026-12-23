@@ -12,6 +12,7 @@ import { getObjectValue, makeORef } from "@/app/store/mos";
 import { noteToolCall, noteToolResult } from "@/app/store/touched-files";
 import { blockRoleColor, isLightThemeActive } from "@/app/block/pane-identity";
 import { createTranslator } from "./providers/translator-factory";
+import { translateFrame } from "./providers/translate-frame";
 import { writtenInContainer } from "./providers/translator";
 import { modelTurnCommand } from "./model-turn-signal";
 import {
@@ -488,7 +489,7 @@ function processFrame(p: StreamPipeline, rawEvent: any): void {
     // What this record's nodes say about who wrote them; cleared when it is done.
     st.parser.setFromContainer(writtenInContainer(rawEvent));
     try {
-        for (const event of st.translator.translate(rawEvent)) {
+        for (const event of translateFrame(st.translator, rawEvent)) {
             handleStreamEvent(p, event, rawEvent);
         }
     } finally {
