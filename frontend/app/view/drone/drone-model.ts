@@ -13,6 +13,7 @@
 // What stays as view-model state (pure UI editing, no event-folded):
 //   - draft graph, selection, running button-flag, runs list, errors
 
+import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { BlockNodeModel } from "@/app/block/blocktypes";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -105,6 +106,10 @@ const BLANK_DRONE = (): DroneDefinition => ({
     created_at: 0,
     updated_at: 0,
 });
+
+/** A pane's draft lives only in the page, so the idle reload waits for one with unsaved edits. */
+const live = new Set<{ hasUnsavedEdits(): boolean }>();
+registerRecycleBlocker(() => ([...live].some((m) => m.hasUnsavedEdits()) ? "a drone has unsaved changes" : null));
 
 export class DroneViewModel {
     viewType = "drone";
@@ -497,6 +502,7 @@ export class DroneViewModel {
     // A native pane tab (Pane Tab contract Phase 2c): built by `create(ctx)`
     // (drone.tsx); its own block's meta comes from the host context.
     constructor(ctx: PaneTabHostContext) {
+        live.add(this);
         this.blockId = ctx.blockId;
         this.meta = ctx.meta;
         this.setMeta = (patch) => {
@@ -626,6 +632,14 @@ export class DroneViewModel {
         } catch {
             // The drone may be gone, or srv busy: the canvas stays as it is.
         }
+    }
+
+    /** Would a reload of the page lose something typed here? A drone never saved is compared with a blank one. */
+    hasUnsavedEdits(): boolean {
+        if (this.openFormEdited?.()) return true;
+        const draft = this.draftAtom();
+        const saved = this.base?.content ?? (draft.id ? null : droneContent(BLANK_DRONE()));
+        return saved !== null && droneContent(draft) !== saved;
     }
 
     /** Take their version in place of the unsaved edits. */
@@ -1258,6 +1272,7 @@ export class DroneViewModel {
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
+        live.delete(this);
         this.dronesChangedUnsub?.();
         this.dronesChangedUnsub = null;
         this.reconnectUnsub?.();
