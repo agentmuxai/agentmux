@@ -38,6 +38,7 @@ vi.mock("@/store/global", () => ({
         toggleDevtools: () => log("toggleDevtools"),
         openExternal: (url: string) => log(`openExternal ${url}`),
     }),
+    settingsAtom: () => ({}),
 }));
 vi.mock("@/store/tab-actions", () => ({ createTab: () => log("createTab") }));
 // The snapshots are of a window whose page carries the opacity; the Opacity note for the other kind is in logo-menu.test.tsx.

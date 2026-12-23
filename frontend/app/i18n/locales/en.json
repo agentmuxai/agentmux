@@ -7105,6 +7105,7 @@
     "logoMenu.deleteWorkspace": "Delete workspace…",
     "logoMenu.docs": "Online Docs",
     "logoMenu.exit": "Exit",
+    "logoMenu.closeWindow": "Close Window",
     "windowControls.restore": "Restore",
     "restoreBuild.closedToday": "closed {{time}} today",
     "restoreBuild.lastUsedToday": "last used {{time}} today",
