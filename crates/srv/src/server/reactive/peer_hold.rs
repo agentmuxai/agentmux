@@ -213,9 +213,22 @@ async fn being_sent_again(state: &AppState, req: &InjectionRequest, resp: &Injec
             return None;
         }
     }
+    Some(sent_again_answer(req, resp, host, expires))
+}
+
+/// The answer for a message nothing took when the relay was asked (`row` is its outbox row): while the outbox is still sending it,
+/// it is on its way, not "agent not found". `None` for a message the outbox is not sending.
+pub(super) fn still_being_sent(row: Option<crate::backend::jekt_outbox::Row>, req: &InjectionRequest, resp: &InjectionResponse) -> Option<serde_json::Value> {
+    let row = row.filter(|row| row.state.max_attempts > 1)?;
+    let name = crate::backend::reactive::sanitize::route_name(&req.target_agent)?.to_lowercase();
+    let host = seen_agents::lookup(&name).map_or_else(|| "its machine".to_string(), |seen| seen.hostname);
+    Some(sent_again_answer(req, resp, &host, row.state.expires))
+}
+
+fn sent_again_answer(req: &InjectionRequest, resp: &InjectionResponse, host: &str, expires: i64) -> serde_json::Value {
     let target = &req.target_agent;
     let left = time_left(expires, agentmux_common::time::now_secs());
-    Some(serde_json::json!({
+    serde_json::json!({
         "success": false,
         "held": true,
         "held_reason": HoldReason::PeerOffline.as_str(),
@@ -223,7 +236,7 @@ async fn being_sent_again(state: &AppState, req: &InjectionRequest, resp: &Injec
         "held_host": host,
         "request_id": resp.request_id,
         "error": format!("agent {target} is on {host}, which did not answer — it is being sent again for up to {left}, so don't send it again"),
-    }))
+    })
 }
 
 /// What one held message came to on a replay pass.

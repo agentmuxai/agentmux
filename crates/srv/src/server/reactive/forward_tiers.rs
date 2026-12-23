@@ -556,7 +556,8 @@ impl<'a> Tiers<'a> {
                 return Some(held);
             }
         }
-        limited.map(|plain| refused_answer(req, plain))
+        let row = req.request_id.as_deref().and_then(crate::backend::jekt_outbox::row_of);
+        peer_hold::still_being_sent(row, req, resp).or_else(|| limited.map(|plain| refused_answer(req, plain)))
     }
 }
 

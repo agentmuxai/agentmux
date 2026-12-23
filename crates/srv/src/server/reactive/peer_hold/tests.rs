@@ -365,3 +365,17 @@ async fn a_message_still_being_sent_again_says_so_when_no_relay_can_take_it() {
     assert_eq!(answer["request_id"].as_str(), Some("req-resent-1"));
     assert!(state.mstore.jekt_held_for_target("peer:pholdresent", 10).unwrap().is_empty(), "the outbox has it: no second copy");
 }
+
+#[test]
+fn a_message_still_being_sent_is_not_agent_not_found_when_nothing_else_took_it() {
+    use crate::backend::jekt_receipts;
+    let msg = "req-resent-nothing-took";
+    jekt_receipts::record(msg, "hash-1", "tester", "otherbox", None, 1_790_000_000);
+    jekt_receipts::put_in_outbox(msg, agentmux_common::time::now_secs() + 300, true, 0);
+    let state = jekt_receipts::to_keep(msg).unwrap();
+    let row = crate::backend::jekt_outbox::Row { state, request: String::new(), caller_uid: String::new(), pin_expires: None, pin_reply_by: None, pin_quote: None, pin_seq: None, pin_chain: None, pin_action: None, told: false, tell: None };
+    let (req, resp) = request("Pholdnothingtook", msg);
+    let answer = still_being_sent(Some(row), &req, &resp).expect("on its way");
+    assert_eq!((answer["held"].as_bool(), answer["held_reason"].as_str(), answer["request_id"].as_str()), (Some(true), Some("peer_offline"), Some(msg)));
+    assert!(still_being_sent(None, &req, &resp).is_none(), "a message the outbox is not sending");
+}
