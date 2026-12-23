@@ -827,8 +827,9 @@ fn seated(state: &AppState, undo: &Undo) -> Result<AgentRegistration, String> {
         if undo.uid.is_empty() { r.agent_id == undo.agent } else { r.uid.as_deref() == Some(undo.uid.as_str()) }
     });
     let Some(reg) = reg else { return Err(format!("{} is not here", undo.agent)) };
-    let idle = crate::backend::agent_state::current_state(&state.mstore, &reg.block_id).map(|s| s.as_str());
-    if reaches(super::kanban::alive(&reg), idle) { Ok(reg) } else { Err(format!("{} isn't running", reg.agent_id)) }
+    // An agent with no process between turns is reached when it reads as idle, by the rule `assign_next` picks by.
+    let ready = readiness(&state.mstore, &reg.block_id, &crate::connectivity::status(), now_ms());
+    if reaches(super::kanban::alive(&reg), Some(&ready)) { Ok(reg) } else { Err(format!("{} isn't running", reg.agent_id)) }
 }
 
 /// Whether a note reaches the agent: its process runs, or it is one that starts a process for each turn and is

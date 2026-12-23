@@ -757,9 +757,10 @@ fn two_moves_at_once_cannot_both_take_the_last_place() {
         let ids = [format!("a{round}"), format!("b{round}")];
         ids.iter().for_each(|id| add(&s, id, "build"));
         let moved = std::thread::scope(|scope| {
+            let s = &s;
             let runs: Vec<_> = ids
                 .iter()
-                .map(|id| scope.spawn(|| run(&s, "advance", me(), &json!({ "task": id }), &[], &[], NOW).is_ok()))
+                .map(|id| scope.spawn(move || run(s, "advance", me(), &json!({ "task": id }), &[], &[], NOW).is_ok()))
                 .collect();
             runs.into_iter().filter_map(|r| r.join().ok()).filter(|ok| *ok).count()
         });
