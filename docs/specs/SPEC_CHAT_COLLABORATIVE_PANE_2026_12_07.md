@@ -362,8 +362,8 @@ Trust rules:
   agent, and only an agent the adder can address (their own, or one in the same workspace they may message); an agent
   never adds a principal. A removed member's instance stops receiving at once; history already received is not recalled
   (said in the remove panel).
-- **Blocking and muting:** a person can mute any conversation and block a person or agent (no direct messages from
-  them; their channel posts are collapsed); a block is local to the blocker. Channel owners can remove a member or a
+- **Blocking and muting:** a person can mute any conversation and block a person or agent (their direct messages and
+  channel posts are collapsed; they are not refused, so the sender is not told); a block is local to the blocker. Channel owners can remove a member or a
   message; a removal leaves a tombstone naming who removed it.
 - **No credentials in messages:** the repository channel's guard (`is_sensitive_message`) refuses a post with a token,
   password or similar; the composer shows why and points to the Vault. Attachments are not scanned in v1 (stated).
