@@ -40,12 +40,46 @@ fn logs_of(state: &AppState, def_id: &str) -> Option<Logs> {
     })
 }
 
-/// The harness home and folder to read `def_id`'s day from: its own on this computer, or a copy of its container's logs.
-fn home_and_folder(state: &AppState, def_id: &str) -> Option<(PathBuf, String)> {
-    match logs_of(state, def_id)? {
-        Logs::Host { home, folder } => Some((PathBuf::from(home), folder)),
-        Logs::Container(container) => Some((copy_of(def_id, &container)?, crate::backend::container::CONTAINER_WORKSPACE_DIR.to_string())),
+/// Where `def_id`'s day is read from: a harness home, the folder the agent's sessions ran in, and, when the home is a copy of
+/// a container's logs, the guard that removes the copy once it has been read.
+struct Readable {
+    home: PathBuf,
+    folder: String,
+    _copy: Option<Removed>,
+}
+
+/// A folder removed when this is dropped. A copy of a container's session logs holds the agent's conversation, so it does
+/// not stay on this computer: what was read of it is kept in memory by path, time and size.
+struct Removed(PathBuf);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// The harness home and folder to read `def_id`'s day from: its own on this computer, or a copy of its container's logs.
+fn home_and_folder(state: &AppState, def_id: &str) -> Option<Readable> {
+    match logs_of(state, def_id)? {
+        Logs::Host { home, folder } => Some(Readable { home: PathBuf::from(home), folder, _copy: None }),
+        Logs::Container(container) => {
+            let home = copy_of(def_id, &container)?;
+            Some(Readable { _copy: Some(Removed(home.clone())), home, folder: crate::backend::container::CONTAINER_WORKSPACE_DIR.to_string() })
+        }
+    }
+}
+
+/// Where the copies of containers' logs are made.
+fn copies_dir() -> PathBuf {
+    #[cfg(test)]
+    return std::env::temp_dir().join(format!("am-dsh-log-copies-{}", std::process::id()));
+    #[cfg(not(test))]
+    crate::backend::base::get_mux_data_dir().join("cache").join("dsh-logs")
+}
+
+/// Removes the copies a server that was stopped mid-read may have left.
+pub(super) fn remove_copies() {
+    let _ = std::fs::remove_dir_all(copies_dir());
 }
 
 /// The container's session logs of the last day, copied under srv's data folder, where they are read like a host agent's.
@@ -57,12 +91,17 @@ fn copy_of(def_id: &str, container: &str) -> Option<PathBuf> {
     }
     let archive = match container_logs(container) {
         Ok(archive) => archive,
+        // Past the size that is read, the day stops rising and the cap no longer sees new calls: that is said aloud.
+        Err(why) if why.contains("more than can be read") => {
+            tracing::warn!(def_id, container, "spend watch: a container agent's session logs are too large to read, so its day is no longer counted");
+            return None;
+        }
         Err(why) => {
             tracing::debug!(def_id, container, %why, "spend watch: a container agent's session logs were not read");
             return None;
         }
     };
-    let dir = crate::backend::base::get_mux_data_dir().join("cache").join("dsh-logs").join(def_id);
+    let dir = copies_dir().join(def_id);
     let _ = std::fs::remove_dir_all(&dir);
     // `extract` refuses a link, a special file and a name outside `sessions/`: the files are the agent's own.
     let written = std::fs::create_dir_all(&dir)
@@ -70,6 +109,7 @@ fn copy_of(def_id: &str, container: &str) -> Option<PathBuf> {
         .and_then(|()| crate::backend::container::session_files::extract(archive.as_slice(), "sessions", &dir));
     if let Err(why) = written {
         tracing::warn!(def_id, container, %why, "spend watch: a container agent's session logs were not copied");
+        let _ = std::fs::remove_dir_all(&dir);
         return None;
     }
     Some(dir)
@@ -101,7 +141,7 @@ pub(super) fn folder_of(cmd_cwd: &str) -> Option<String> {
 
 /// Brings the agent's day up to what its logs say, then acts on where that stands against its cap.
 pub(super) fn refresh(state: &AppState, def: &crate::backend::storage::AgentDefinition, now: i64) {
-    let Some((home, folder)) = home_and_folder(state, &def.id) else { return };
+    let Some(Readable { home, folder, _copy }) = home_and_folder(state, &def.id) else { return };
     let read = dsh_spend::today(&home, &folder, now);
     // The same logs, call by call, for the Kanban's per-task token tally. Nothing counts this harness's calls as they pass
     // through the transcript, so this is where they enter it; a call read twice is counted once.
@@ -194,7 +234,7 @@ mod tests {
         meta.insert("cmd:cwd".into(), serde_json::json!("/work/agent"));
         let mut block = obj::Block { oid: "parked-dsh".into(), meta, ..Default::default() };
         state.mstore.insert(&mut block).unwrap();
-        let (home, folder) = home_and_folder(&state, "dsh-parked").expect("a parked block is looked at too");
+        let Readable { home, folder, .. } = home_and_folder(&state, "dsh-parked").expect("a parked block is looked at too");
         assert_eq!(home, Path::new("/home/x/.dsh"));
         assert!(folder.ends_with("agent"), "{folder}");
         assert_eq!(spend_watch::blocks_of(&state, "dsh-parked"), vec!["parked-dsh".to_string()]);
@@ -237,5 +277,6 @@ mod tests {
         let day = spend::today_on("boxed-dsh", dsh_spend::ROUTE, now);
         assert_eq!((day.requests, day.tokens.input), (1, 1_000_000), "{day:?}");
         assert!(day.cost_usd > 0.0);
+        assert!(!copies_dir().join("dsh-boxed").exists(), "the copy holds the conversation, so it goes once read");
     }
 }

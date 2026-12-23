@@ -161,6 +161,10 @@ const MAX_LOG: u64 = 256 << 20;
 fn decode(path: &Path) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut std::io::Read::take(zstd::Decoder::new(std::fs::File::open(path)?)?, MAX_LOG), &mut bytes)?;
+    if bytes.len() as u64 == MAX_LOG {
+        // What is cut off is the newest calls.
+        tracing::warn!(path = %path.display(), "a session log is larger than is read, so its newest calls are not counted");
+    }
     Ok(bytes)
 }
 
