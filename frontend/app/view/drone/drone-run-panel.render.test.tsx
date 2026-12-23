@@ -3,7 +3,7 @@
 //
 // The open drone's runs, at the foot of the canvas. Real DroneViewModel and DroneView; only RPC is mocked.
 
-import { cleanup, render } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 let runs: unknown[] = [];
@@ -71,5 +71,28 @@ describe("the open drone's runs", () => {
         listRuns.mockClear();
         await vi.advanceTimersByTimeAsync(60_000);
         expect(listRuns).not.toHaveBeenCalled();
+    });
+});
+
+describe("a run that stopped mid-step, in the open drone", () => {
+    const answers = () => document.querySelector(".drone-runpanel .drone-run-answer");
+
+    it("is answered in its own row", async () => {
+        await openWith("needs_attention");
+        expect(answers()?.textContent).toContain("Run the step again");
+    });
+
+    it("keeps what is being typed while the runs are read again", async () => {
+        await openWith("needs_attention");
+        fireEvent.click([...answers()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Skip the step")!);
+        fireEvent.input(answers()!.querySelector("textarea")!, { target: { value: "already sent" } });
+        runs = [run("needs_attention")];
+        await vi.advanceTimersByTimeAsync(11_000);
+        expect(answers()!.querySelector("textarea")!.value).toBe("already sent");
+    });
+
+    it.each(["waiting", "running", "done"])("is the only kind with answers, not one that is %s", async (status) => {
+        await openWith(status);
+        expect(answers()).toBeNull();
     });
 });

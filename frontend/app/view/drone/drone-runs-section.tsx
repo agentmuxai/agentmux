@@ -18,6 +18,7 @@ import type { NextRunEntry } from "@/types/rpc/NextRunEntry";
 import type { RunRow } from "@/types/rpc/RunRow";
 import type { DroneViewModel } from "./drone-model";
 import { DroneRunsModel } from "./drone-runs-model";
+import { DroneRunAnswer } from "./drone-run-answer";
 import { openLink } from "@/app/store/global";
 import { revealBlock } from "@/app/util/reveal-block";
 import { openDestination } from "@/app/deeplinks/open";
@@ -192,6 +193,11 @@ function waitsForAnswer(row: RunRow): boolean {
     return row.ended_at_ms == null && !!(row.links as { needs_answer?: unknown } | undefined)?.needs_answer;
 }
 
+/** The drone run the person can answer: one that stopped mid-step and has not ended; else null. */
+function answerable(row: RunRow): string | null {
+    return row.result === "needs_attention" && row.ended_at_ms == null ? row.drone_run_id : null;
+}
+
 /** What is known about the run, and what to do when it waits for an answer. */
 function RunFields(props: { row: RunRow }): JSX.Element {
     const row = () => props.row;
@@ -243,6 +249,9 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
                 </Button>
             </div>
             <RunFields row={row()} />
+            <Show keyed when={answerable(row())}>
+                {(runId) => <DroneRunAnswer runId={runId} onAnswered={() => void props.runs.refresh()} />}
+            </Show>
             <Show when={row().source === "cloud"}>
                 <p class="drone-runs-note">
                     <Show when={cloudLink()} fallback={row().cloud_run_now_ask_owner ? `${t("drone.runs.askOwner")} ${row().cloud_run_now_ask_owner}` : null}>

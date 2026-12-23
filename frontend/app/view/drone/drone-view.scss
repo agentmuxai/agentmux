@@ -1150,6 +1150,29 @@ div.drone-trigger-tile {
     &--err .drone-runpanel-status { color: var(--error-text-color); }
 }
 
+.drone-runpanel .drone-run-answer {
+    padding: 6px 12px 8px;
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 50%, transparent);
+}
+
+.drone-run-answer {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: var(--text-xs);
+}
+
+.drone-run-answer-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.drone-run-answer-error {
+    margin: 0;
+    color: var(--error-text-color);
+}
+
 .drone-runpanel-status {
     @include mixins.label-caps;
     font-size: var(--text-2xs);

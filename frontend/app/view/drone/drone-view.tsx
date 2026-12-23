@@ -41,6 +41,8 @@ import { DroneLanding } from "./drone-landing";
 import { DroneTemplatePicker } from "./drone-template-picker";
 import { WhenToRunCard } from "./drone-trigger-card";
 import { DroneApprovals } from "./drone-approval-cards";
+import { DroneRunAnswer } from "./drone-run-answer";
+import type { DroneRun } from "@/types/rpc/DroneRun";
 import { ApprovalFields } from "./drone-approval-fields";
 import type { BlockKind, FlowEdge, FlowNode } from "./drone-types";
 import "./drone-view.scss";
@@ -1428,6 +1430,7 @@ const RunPanel = (p: { model: DroneViewModel }): JSX.Element => {
     // a reopen, is read again until it has ended. A memo, so reading the list again does not restart the poll.
     const unended = createMemo(() => m.shown() && m.runsAtom().some((r) => !ENDED_RUN.has(r.status)));
     pollWhileVisible(() => void m.refreshRuns(untrack(() => m.draftAtom().id)), unended);
+    const runIds = createMemo(() => m.runsAtom().map((r) => r.id));
     // Bottom overlay drawer — only present when there's something to
     // show, so the empty canvas stays clean.
     return (
@@ -1446,23 +1449,32 @@ const RunPanel = (p: { model: DroneViewModel }): JSX.Element => {
                         when={m.runsAtom().length > 0}
                         fallback={<div class="drone-runpanel-empty">{t("drone.view.noRuns")}</div>}
                     >
-                        <For each={m.runsAtom()}>
-                            {(r) => (
-                                <div
-                                    class="drone-runpanel-row"
-                                    classList={{
-                                        "drone-runpanel-row--ok": r.status === "done",
-                                        "drone-runpanel-row--err": r.status === "failed",
-                                    }}
-                                    onContextMenu={(e) => showCopyContextMenu(runCopyEntries(r), e)}
-                                >
-                                    <span class="drone-runpanel-status">{r.status}</span>
-                                    <span class="drone-runpanel-id">{r.id.slice(0, 8)}</span>
-                                    <span class="drone-runpanel-output">
-                                        {r.error ? r.error : r.output}
-                                    </span>
-                                </div>
-                            )}
+                        {/* By id, so a row (and an answer half given in it) stays while the runs are read again. */}
+                        <For each={runIds()}>
+                            {(id) => {
+                                const r = createMemo((last: DroneRun) => m.runsAtom().find((run) => run.id === id) ?? last, m.runsAtom().find((run) => run.id === id)!);
+                                return (
+                                    <>
+                                        <div
+                                            class="drone-runpanel-row"
+                                            classList={{
+                                                "drone-runpanel-row--ok": r().status === "done",
+                                                "drone-runpanel-row--err": r().status === "failed",
+                                            }}
+                                            onContextMenu={(e) => showCopyContextMenu(runCopyEntries(r()), e)}
+                                        >
+                                            <span class="drone-runpanel-status">{r().status}</span>
+                                            <span class="drone-runpanel-id">{id.slice(0, 8)}</span>
+                                            <span class="drone-runpanel-output">
+                                                {r().error ? r().error : r().output}
+                                            </span>
+                                        </div>
+                                        <Show when={r().status === "needs_attention"}>
+                                            <DroneRunAnswer runId={id} onAnswered={() => void m.refreshRuns(m.draftAtom().id)} />
+                                        </Show>
+                                    </>
+                                );
+                            }}
                         </For>
                     </Show>
                 </div>
