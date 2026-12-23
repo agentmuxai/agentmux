@@ -91,7 +91,8 @@ export type SlashAvailability =
 
 /** Outcome of dispatching a command. */
 export type SlashResult =
-    | { kind: "ok"; message?: string }
+    /** `show`: the message is the answer the person asked for, so it is also said in a notice. */
+    | { kind: "ok"; message?: string; show?: boolean }
     | { kind: "error"; message: string }
     /**
      * The dispatcher should fall through to AgentInputCommand — i.e. treat

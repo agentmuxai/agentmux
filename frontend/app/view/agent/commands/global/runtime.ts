@@ -146,7 +146,7 @@ const effortCommand: SlashCommand = {
         );
         if (notUsed !== null) {
             const message = t("slashCmd.effort.noEffect", { effort: result.updated.effort, reason: notUsed });
-            return { kind: "ok", message };
+            return { kind: "ok", message, show: true };
         }
         return { kind: "ok", message: t("slashCmd.effort.set", { effort: result.updated.effort }) };
     },
@@ -278,7 +278,7 @@ const runtimeCommand: SlashCommand = {
     handler: async (ctx): Promise<SlashResult> => {
         const r = shownRuntime(ctx);
         const message = t("slashCmd.runtime.summary", { permission: r.permissionMode, model: r.model, effort: r.effort });
-        return { kind: "ok", message };
+        return { kind: "ok", message, show: true };
     },
 };
 

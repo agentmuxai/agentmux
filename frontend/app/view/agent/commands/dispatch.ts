@@ -19,8 +19,9 @@
  *      - Enum value mismatch → error listing allowed values.
  *   4. Invokes the handler with the validated arg.
  *   5. Formats the result:
- *      - "ok" → log the success message (if any) at info level
- *      - "error" → log at warn level
+ *      - "ok" → log the success message (if any) at info level; one with
+ *        `show` is also said in a notice
+ *      - "error" → log at warn level and say it in a notice
  *      - "passthrough" → caller falls through
  *
  * Handlers are pure async functions — they return a SlashResult and the
@@ -30,6 +31,7 @@
  */
 
 import { t } from "@/app/i18n/i18n";
+import { pushNotification } from "@/app/store/flash-notifications";
 import { parseSlashCommand } from "./parse";
 import type { SlashChoice, SlashCommand, SlashCommandContext, SlashResult } from "./types";
 import type { SlashCommandRegistry } from "./registry";
@@ -155,11 +157,13 @@ function formatResult(
     if (result.kind === "ok") {
         if (result.message) {
             ctx.log("system", result.message);
+            if (result.show) notice(cmd, result.message, "info");
         }
         return;
     }
     if (result.kind === "error") {
         ctx.log("system", result.message, "warn");
+        notice(cmd, result.message, "warning");
         return;
     }
     // passthrough from a handler is a noop here — the dispatcher returns
@@ -167,4 +171,17 @@ function formatResult(
     // Handlers returning passthrough is an escape hatch; at present no
     // registered command does.
     ctx.log("system", t("slashDispatch.passthrough", { name: cmd.name }), "warn");
+}
+
+/** The log is in the shell drawer, which is closed by default: what the person has to read is also said in a notice. */
+function notice(cmd: SlashCommand, message: string, type: "info" | "warning"): void {
+    pushNotification({
+        icon: type === "warning" ? "fa-triangle-exclamation" : "fa-circle-info",
+        title: `/${cmd.name}`,
+        message,
+        timestamp: new Date().toISOString(),
+        type,
+        expiration: Date.now() + 8000,
+        history: false,
+    });
 }

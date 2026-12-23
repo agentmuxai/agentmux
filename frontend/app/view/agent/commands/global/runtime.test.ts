@@ -39,6 +39,7 @@ describe("/effort", () => {
             const r = (await effort.handler(ctx("claude"), "max")) as { message: string };
             expect(r.message, model).toMatch(/recorded as max, but it has no effect now/);
             expect(r.message, model).toMatch(/Haiku/);
+            expect(r, model).toMatchObject({ show: true });
         }
     });
 
@@ -76,6 +77,7 @@ describe("/runtime and the choice lists show what the agent really runs", () => 
         expect(r.message).toContain("model: opus");
         expect(r.message).toContain("effort: max");
         expect(r.message).not.toContain("model: sonnet");
+        expect(r).toMatchObject({ show: true });
     });
 
     it("/model marks the model that runs as the current one", () => {
