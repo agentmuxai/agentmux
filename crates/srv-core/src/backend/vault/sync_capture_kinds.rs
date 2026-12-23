@@ -107,7 +107,27 @@ pub(super) fn waiting_for(store: &Store, vault: &str, links: &[String]) -> Resul
 /// What a capture reads from the store before it takes the connection.
 pub(super) struct Reads {
     lines: Vec<VaultActivityRow>,
-    grants: Vec<(String, String, i64)>,
+    grants: Vec<Grant>,
+}
+
+/// A grant as the store holds it, with when its entry was made: the grant is that entry's, and not one made later under the
+/// same id.
+struct Grant {
+    entry_id: String,
+    origin: String,
+    granted_at: i64,
+    entry_created_at: i64,
+}
+
+/// Every grant with its entry, read in one step, so that an entry deleted and made again while a capture reads is never
+/// given the grant of the one before it.
+fn grants(store: &Store) -> Result<Vec<Grant>, String> {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    let mut stmt = conn
+        .prepare("SELECT g.entry_id, g.origin, g.granted_at, e.created_at FROM db_vault_grants g JOIN db_vault_entries e ON e.id = g.entry_id ORDER BY g.entry_id, g.origin")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt.query_map([], |r| Ok(Grant { entry_id: r.get(0)?, origin: r.get(1)?, granted_at: r.get(2)?, entry_created_at: r.get(3)? })).map_err(|e| e.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
 }
 
 /// What [`write`] did.
@@ -124,7 +144,7 @@ pub(super) fn read(store: &Store, vault_id: &str) -> Result<Reads, String> {
         let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
         conn.query_row("SELECT seq FROM db_sync_vault_lines_sent WHERE vault = ?1", params![vault_id], |r| r.get::<_, i64>(0)).unwrap_or(0)
     };
-    Ok(Reads { lines: store.vault_activity_after(sent).map_err(|e| e.to_string())?, grants: store.vault_grant_rows().map_err(|e| e.to_string())? })
+    Ok(Reads { lines: store.vault_activity_after(sent).map_err(|e| e.to_string())?, grants: grants(store)? })
 }
 
 /// Writes the lines and grants of `vault_id`. `rows` are its entries that are captured, and `records` the record each is
@@ -214,9 +234,9 @@ fn write_grants(conn: &Connection, signer: &mut Signer, vault_id: &str, ring: &K
     let seen = seen_grants(conn, vault_id)?;
     let (mut written, mut ended) = (0, 0);
     let mut current = HashSet::new();
-    for (entry_id, origin, granted_at) in &reads.grants {
+    for Grant { entry_id, origin, granted_at, entry_created_at } in &reads.grants {
         let (Some(&created_at), Some(entry_record)) = (captured.get(entry_id.as_str()), records.get(entry_id)) else { continue };
-        if !is_site(origin) {
+        if !is_site(origin) || *entry_created_at != created_at {
             continue;
         }
         let body = GrantBody::new(entry_record, origin, *granted_at, created_at);
