@@ -11,7 +11,7 @@ use cef::{Browser, Frame, ImplFrame};
 
 use crate::state::AppState;
 
-use super::{approval, close_surface};
+use super::{approval, clear_in};
 
 /// These prompts are over: a box still showing one of them comes down.
 pub(crate) fn boxes_settled(state: &Arc<AppState>, request_ids: &[String]) {
@@ -24,8 +24,8 @@ pub(crate) fn boxes_settled(state: &Arc<AppState>, request_ids: &[String]) {
 /// Pane `block_id` went on to another page, or its load was stopped: what the last one asked has no one to answer.
 pub(crate) fn page_moved_on(state: &Arc<AppState>, block_id: &str) {
     let cancelled = crate::browser_pane::auth::cancel_for_block(block_id);
-    for window_id in approval::cancel_for_block(block_id) {
-        close_surface(state, &window_id);
+    for left in approval::leave_all(block_id) {
+        clear_in(state, &left.approval_id, block_id);
     }
     boxes_settled(state, &cancelled);
 }
@@ -64,21 +64,19 @@ pub(crate) fn submit_from_box(state: &Arc<AppState>, args: &serde_json::Value) -
     true
 }
 
-/// A sign-in was typed into the box of `block_id` for `space`: a saved-sign-in question for the same site and realm
-/// has its answer, so its requests get what was typed and the question comes down.
+/// A sign-in was typed into the box of `block_id` for `space`: that pane's requests on a saved-sign-in question for the
+/// same site and realm get what was typed, and the question comes down there. Another pane riding it keeps its own.
 fn answer_the_question(state: &Arc<AppState>, block_id: &str, space: &crate::browser_pane::auth::Space, username: &cef::CefString, password: &cef::CefString) {
     use cef::ImplAuthCallback;
-    for asked in approval::take_for(block_id, &space.origin, &space.realm, space.is_proxy) {
+    for left in approval::leave_for(block_id, &space.origin, &space.realm, space.is_proxy) {
         let mut answered = Vec::new();
-        for parked in &asked.auth_requests {
-            if let Some(cb) = crate::browser_pane::auth::take(&parked.request_id) {
+        for request_id in left.request_ids {
+            if let Some(cb) = crate::browser_pane::auth::take(&request_id) {
                 cb.cont(Some(username), Some(password));
-                answered.push(parked.request_id.clone());
+                answered.push(request_id);
             }
         }
-        if let Some(window_id) = asked.window_id.as_deref() {
-            close_surface(state, window_id);
-        }
+        clear_in(state, &left.approval_id, block_id);
         boxes_settled(state, &answered);
     }
 }

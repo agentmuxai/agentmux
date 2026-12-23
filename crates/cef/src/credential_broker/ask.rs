@@ -154,6 +154,12 @@ fn panel_json(block_id: &str, panel: &Panel) -> serde_json::Value {
     })
 }
 
+/// Take one pane off a question: it removes its card, and any other pane on the question keeps drawing it.
+pub(crate) fn clear_in(state: &Arc<AppState>, approval_id: &str, block_id: &str) {
+    let payload = serde_json::json!({ "approval_id": approval_id, "block_id": block_id });
+    crate::events::emit_event_to_top_level_windows(state, CLEAR_EVENT, &payload);
+}
+
 /// Take down the question that asked: clearing a pane panel tells the pane to remove it.
 pub fn close_surface(state: &Arc<AppState>, window_id: &str) {
     if let Some(approval_id) = window_id.strip_prefix(PANEL_PREFIX) {

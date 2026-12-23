@@ -21,7 +21,7 @@ mod ask;
 mod remembered;
 mod settle;
 
-pub(crate) use ask::{close_surface, decide, pending};
+pub(crate) use ask::{clear_in, close_surface, decide, pending};
 pub(crate) use settle::{boxes_settled, on_navigation, page_moved_on, submit_from_box};
 pub(crate) use remembered::from_ipc as remembered_from_ipc;
 
