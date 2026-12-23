@@ -256,8 +256,9 @@ export function createRoutePanel(props: AgentRuntimeDropupProps) {
         return result;
     };
 
-    /** Whether srv has the agent on a route: the saved choice, which a running pane only adopts at its next launch. */
-    const onSavedRoute = () => panel()?.routes.some((r) => r.models.some((m) => m.current)) ?? false;
+    /** Whether srv has the agent on a route: the saved choice, which a running pane only adopts at its next launch. Asked of the
+     *  choice itself: one whose model is no longer offered is in no route's list, and picking a harness model must still leave it. */
+    const onSavedRoute = () => !!panel()?.current?.route;
 
     // Which routes' lists are open. Every route starts closed each time the panel opens: the route's row says
     // where the agent is, and the Model and Effort rows above keep their place.

@@ -338,7 +338,18 @@ describe("the model panel's routes", () => {
 
     it("leaves the route a first pick saved even while the running pane has not adopted it yet", async () => {
         // srv has the choice (current), but the pane's meta is still the old launch's: no route model on it.
-        panelCommand.mockResolvedValue(panelOf({}, [model(FLASH, "DeepSeek V4.1 Flash"), model(PRO, "DeepSeek V4 Pro", { current: true })]));
+        panelCommand.mockResolvedValue(panelOf({ current: { route: "openrouter", model: PRO, label: "DeepSeek V4 Pro" } }, [model(FLASH, "DeepSeek V4.1 Flash"), model(PRO, "DeepSeek V4 Pro", { current: true })]));
+        mount(plain);
+        await openPanel();
+        fireEvent.click(option(/Opus/));
+        await flush();
+        expect(switchCommand).toHaveBeenCalledWith({}, { blockid: "block-1", route: "", model: "", restart: false, fresh: false, handoff: null }, { timeout: 120000 });
+        expect(patchRuntime.mock.calls[0][2]).toEqual({ model: "opus" });
+    });
+
+    it("leaves a saved route whose model is no longer offered, though no listed model is the current one", async () => {
+        // The launch refused it, so the pane's meta has no route model and no row of any route is current.
+        panelCommand.mockResolvedValue(panelOf({ current: { route: "openrouter", model: "gone/model", label: "gone/model" } }));
         mount(plain);
         await openPanel();
         fireEvent.click(option(/Opus/));
