@@ -48,7 +48,11 @@ fn restore(mstore: &Store, id_store: &Store, identity_store: &Store, meta: &Meta
         },
     };
     let settings_missing = own.as_deref().is_some_and(|own| !host_agent_files::settings_path(own).is_file());
-    if config.is_file() && !settings_missing {
+    // The Claude settings (AgentMux's hooks among them) kept outside a user's project, which a host agent's turn is
+    // given with `--settings`. An agent with a folder of its own has them there.
+    let settings = mcp_config_file::relocated_settings_path(&folder, &agent)
+        .filter(|path| on_host && own.is_none() && !path.is_file() && !project_has_our_hooks(&folder));
+    if config.is_file() && !settings_missing && settings.is_none() {
         return Ok(false);
     }
     let name = meta_get_string(meta, "agentName", "");
@@ -57,10 +61,25 @@ fn restore(mstore: &Store, id_store: &Store, identity_store: &Store, meta: &Meta
     if own.is_some() {
         return host_agent_files::write(&folder, &agent, files.iter().map(|f| (f.path.as_str(), f.content.as_str())));
     }
-    let Some(file) = files.iter().find(|f| f.path == mcp_config_file::MCP_JSON) else { return Ok(false) };
-    let content = if on_host { mcp_config_file::host_content(&folder, file.content.clone()) } else { file.content.clone() };
-    mcp_config_file::write_relocated(&config, &content).map_err(|e| format!("failed to write the agent's MCP config: {e}"))?;
-    Ok(true)
+    let rendered = |path: &str| files.iter().find(|f| f.path == path);
+    let mut written = false;
+    if let Some(file) = rendered(mcp_config_file::MCP_JSON).filter(|_| !config.is_file()) {
+        let content = if on_host { mcp_config_file::host_content(&folder, file.content.clone()) } else { file.content.clone() };
+        mcp_config_file::write_relocated(&config, &content).map_err(|e| format!("failed to write the agent's MCP config: {e}"))?;
+        written = true;
+    }
+    if let Some((path, file)) = settings.zip(rendered(".claude/settings.json")) {
+        mcp_config_file::write_relocated(&path, &file.content).map_err(|e| format!("failed to write the agent's Claude settings: {e}"))?;
+        written = true;
+    }
+    Ok(written)
+}
+
+/// Whether the project's own Claude settings still hold the hooks an earlier AgentMux wrote there (an agent last
+/// launched before they moved out). Its settings are not written beside then: the hooks would run twice.
+fn project_has_our_hooks(folder: &str) -> bool {
+    std::fs::read_to_string(std::path::Path::new(folder).join(".claude").join("settings.json"))
+        .is_ok_and(|text| crate::backend::claude_project_settings::without_our_hooks(&text).is_some())
 }
 
 #[cfg(test)]
@@ -90,11 +109,24 @@ mod tests {
             assert_eq!(restore(&store, &store, &store, &meta), Ok(true));
             let config = mcp_config_file::relocated_path(&dir, "of-1").unwrap();
             assert!(std::fs::read_to_string(&config).unwrap().contains("agentmux"));
+            let settings = mcp_config_file::relocated_settings_path(&dir, "of-1").unwrap();
+            let hooks = std::fs::read_to_string(&settings).unwrap();
+            assert!(hooks.contains("agentmux-bashwrap hook"), "{hooks}");
             assert_eq!(std::fs::read_dir(project.path()).unwrap().count(), 0, "nothing is written into the project");
+            // The settings alone gone: written again, and the config left as it is.
+            std::fs::remove_file(&settings).unwrap();
+            assert_eq!(restore(&store, &store, &store, &meta), Ok(true));
+            assert!(settings.is_file());
             // What is there is left alone.
             std::fs::write(&config, "as the start left it").unwrap();
             assert_eq!(restore(&store, &store, &store, &meta), Ok(false));
             assert_eq!(std::fs::read_to_string(&config).unwrap(), "as the start left it");
+            // A project that still holds the earlier hooks runs them itself: none are added beside.
+            std::fs::create_dir_all(project.path().join(".claude")).unwrap();
+            std::fs::write(project.path().join(".claude").join("settings.json"), &hooks).unwrap();
+            std::fs::remove_file(&settings).unwrap();
+            assert_eq!(restore(&store, &store, &store, &meta), Ok(false));
+            assert!(!settings.is_file());
         });
     }
 
