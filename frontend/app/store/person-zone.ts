@@ -3,8 +3,9 @@
 //
 // Tells srv which time zone the person is in, where srv can't know it from its own computer (the server capability `time.zone`
 // is `page`): quiet hours, the day a daily limit counts and a schedule that names no zone go by it
-// (crates/srv-core/src/backend/person_zone.rs). Said on every connect, and again when the computer's zone changed while the page
-// was open (a laptop that travelled), which is noticed when the person comes back to the page.
+// (crates/srv-core/src/backend/person_zone.rs). Said on every connect, and again each time the person comes back to the page: the
+// computer's zone may have changed (a laptop that travelled), or the server may have kept another open page's zone, and nothing
+// tells this page when that one has gone.
 
 import { serverCapIs } from "@/app/store/server-caps";
 import { freshSrvInfo } from "@/app/store/srv-info";
@@ -41,7 +42,9 @@ let stop: (() => void) | null = null;
 export function startPersonZone(): () => void {
     if (stop) return stop;
     const onVisible = () => {
-        if (document.visibilityState === "visible") sayZone();
+        if (document.visibilityState !== "visible") return;
+        told = undefined;
+        sayZone();
     };
     document.addEventListener("visibilitychange", onVisible);
     const dispose = createRoot((disposeRoot) => {

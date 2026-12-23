@@ -54,14 +54,13 @@ describe("the page says the person's time zone", () => {
         expect(zones()).toEqual([]);
     });
 
-    it("again when it changed while the page was open, and only then", () => {
+    it("again on every return to the page: the server may have kept another page's zone, and that page may be gone", () => {
         connect({ "time.zone": "page" });
         comeBack();
-        expect(zones()).toEqual(["America/Los_Angeles"]);
+        expect(zones()).toEqual(["America/Los_Angeles", "America/Los_Angeles"]);
         zone = "Europe/Berlin";
         comeBack();
-        comeBack();
-        expect(zones()).toEqual(["America/Los_Angeles", "Europe/Berlin"]);
+        expect(zones()).toEqual(["America/Los_Angeles", "America/Los_Angeles", "Europe/Berlin"]);
     });
 
     it("again after a refusal, on the next return to the page", async () => {
