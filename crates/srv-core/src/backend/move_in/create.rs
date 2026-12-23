@@ -212,6 +212,34 @@ pub fn created(proposed: &ProposedAgent, prepared: &Prepared, result: AgentDefin
     }
 }
 
+/// Gives each agent made from this plan the new sessions of its own project (a folder one of its sessions is already
+/// from), so that a memory pass reads what "keep importing" brings in. How many were added.
+pub fn take_new_sessions(ready: &mut ReadyState, found: &[super::inventory::SessionRow]) -> usize {
+    if ready.undone_ms.is_some() {
+        return 0;
+    }
+    let mut added = 0;
+    for row in found {
+        let Some(cwd) = row.cwd.as_deref() else { continue };
+        let holds = |s: &super::domains::SessionRef| s.tool == row.tool && s.session_id == row.session_id;
+        if ready.agents.iter().any(|a| a.sessions.iter().any(holds)) {
+            continue;
+        }
+        let Some(agent) = ready.agents.iter_mut().find(|a| a.sessions.iter().any(|s| s.cwd.as_deref() == Some(cwd))) else { continue };
+        agent.sessions.push(super::domains::SessionRef {
+            tool: row.tool.clone(),
+            session_id: row.session_id.clone(),
+            path: row.path.clone(),
+            cwd: row.cwd.clone(),
+            started_ms: row.started_ms,
+            ended_ms: row.ended_ms,
+            messages: row.messages,
+        });
+        added += 1;
+    }
+    added
+}
+
 /// The name an agent is made with: trimmed, one line, and short enough for the host's own rule.
 fn checked_name(name: &str) -> Result<String, String> {
     let name = name.trim();

@@ -309,6 +309,12 @@ fn poll_after_scan(
     };
     found.sessions.retain(|row| still.tools.contains(&row.tool));
     let report = ingest::run(fs, &found, data_dir)?;
+    // What is new reaches the agent made for its project, not only the store.
+    if let Some(mut ready) = plan::read_ready(data_dir, &state.plan_id)? {
+        if super::create::take_new_sessions(&mut ready, &found.sessions) > 0 {
+            plan::write_ready(data_dir, &ready).map_err(|e| format!("the agents could not be given the new sessions: {e}"))?;
+        }
+    }
     let _ = super::manifest::refresh(data_dir, &state.plan_id, now_ms);
     let imported = report.imported + report.appended;
     let failed = report.failed.len();
@@ -443,6 +449,34 @@ mod tests {
 
         assert!(!out.checked);
         assert!(ingest::read_checkpoint(&data, &inv.plan_id).unwrap().entries.is_empty());
+    }
+
+    #[test]
+    fn a_new_session_of_an_agents_project_is_given_to_that_agent() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let data = data_dir(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        plan::write(&data, &inv).unwrap();
+        start(&data, &inv.plan_id, 1_000, vec!["claude_code".into()]).unwrap();
+        let ready: super::super::create::ReadyState = serde_json::from_value(serde_json::json!({
+            "version": 1, "planId": inv.plan_id, "createdMs": 1, "undoneMs": null,
+            "agents": [{
+                "proposedId": "a-1", "domainId": "d-1", "domainName": "Site", "definitionId": "def-1", "slug": "webby",
+                "name": "Webby", "provider": "claude", "workspace": "/work/site", "workspaceCreated": false,
+                "instanceStubId": null, "createdMs": 1,
+                "sessions": [{ "tool": "claude_code", "sessionId": "s1", "path": "/p", "cwd": "/work/site", "startedMs": 1, "endedMs": 2, "messages": 1 }],
+            }],
+        }))
+        .unwrap();
+        plan::write_ready(&data, &ready).unwrap();
+        let second = home.path().join(".claude/projects/-work-site/s2.jsonl");
+        std::fs::write(&second, CLAUDE_ONE.replace("\"s1\"", "\"s2\"").replace("why is it slow?", "and this one?")).unwrap();
+
+        poll(&fs, &data, Home::for_os(Os::Linux, home.path()), 2_000).unwrap();
+
+        let held = plan::read_ready(&data, &inv.plan_id).unwrap().unwrap().agents[0].sessions.clone();
+        assert_eq!(held.iter().map(|s| s.session_id.as_str()).collect::<Vec<_>>(), ["s1", "s2"]);
     }
 
     #[test]
