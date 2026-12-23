@@ -186,7 +186,7 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
         "signed": signed,
         "key_shapes_withheld": scrub_shape,
         "warnings": report.warnings,
-        "not_in_it": "Vault values and grants, API keys and account sign-ins, the agent's keys, its browser sign-ins, Global Memory, other agents, its working folder's files and the provider's own session file. The history is carried as it is: a secret someone pasted into the conversation that is not a value AgentMux holds is in the file.",
+        "not_in_it": "Vault values and grants, API keys and account sign-ins, skills and picked instruction sets, the agent's keys, its browser sign-ins, Global Memory, other agents, its working folder's files and the provider's own session file. The history is carried as it is: a secret someone pasted into the conversation that is not a value AgentMux holds is in the file.",
     }))
 }
 

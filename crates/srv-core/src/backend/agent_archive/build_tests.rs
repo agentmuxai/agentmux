@@ -261,3 +261,22 @@ fn only_a_hand_over_writes_the_mark_and_the_signature_covers_it() {
     without.parts.retain(|p| p.path != "handover.json");
     assert_ne!(without.signed_bytes(), handed.manifest().signed_bytes());
 }
+
+#[test]
+fn an_agents_own_instructions_travel_and_what_does_not_is_named() {
+    let w = world();
+    let id = w.def.id.clone();
+    w.mstore
+        .agent_content_set(&crate::backend::storage::store::AgentContent { agent_id: id.clone(), content_type: "agentmd".into(), content: "always use pnpm".into(), updated_at: 1 })
+        .unwrap();
+    w.mstore.agent_bundles_set(&id, &["b1".to_string()]).unwrap();
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: None };
+
+    let (report, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &opts(false, false), Limits::default(), None).unwrap();
+
+    let (mut r, _) = read_all(out.into_inner());
+    let parsed = PortableDefinition::parse(&r.read_part_bytes("agent.json", 1 << 20).unwrap()).unwrap();
+    assert_eq!(parsed.definition.agentmd.as_deref(), Some("always use pnpm"));
+    assert!(parsed.dropped.is_empty(), "{:?}", parsed.dropped);
+    assert!(report.warnings.iter().any(|w| w.contains("1 picked instruction set")), "{:?}", report.warnings);
+}

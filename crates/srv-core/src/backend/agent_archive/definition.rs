@@ -50,6 +50,11 @@ pub struct PortableDefinition {
     /// destination decides whether it can honour it (`Agents import`, `Agents move`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_source: Option<String>,
+    /// The agent's own instructions, both kinds. An older build drops the keys and says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soul: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agentmd: Option<String>,
     /// The kind of computer it was exported from (`windows`, `linux`, `macos`), for the arrival note: the paths in the
     /// conversation refer to it.
     pub source_os: String,
@@ -73,6 +78,8 @@ pub const ALLOWED_KEYS: &[&str] = &[
     "route",
     "seat",
     "cli_source",
+    "soul",
+    "agentmd",
     "source_os",
 ];
 
@@ -124,6 +131,9 @@ impl PortableDefinition {
             seat: def.seat.clone(),
             // Read from the side table by the builder, which has the store: a definition row does not carry it.
             cli_source: None,
+            // Read and cleaned by the builder too.
+            soul: None,
+            agentmd: None,
             source_os: std::env::consts::OS.to_string(),
         }
     }

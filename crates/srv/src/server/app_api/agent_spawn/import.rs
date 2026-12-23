@@ -525,6 +525,13 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
             Err(e) => extra.warnings.push(format!("its route {}/{} was not set: {e}", r.route, r.model)),
         }
     }
+    for (content_type, text) in [("soul", &plan.definition.soul), ("agentmd", &plan.definition.agentmd)] {
+        let Some(content) = text.clone() else { continue };
+        let row = crate::backend::storage::store::AgentContent { agent_id: plan.uid.clone(), content_type: content_type.to_string(), content, updated_at: agentmux_common::time::now_ms() };
+        if let Err(e) = state.mstore.agent_content_set(&row) {
+            extra.warnings.push(format!("its {content_type} instructions could not be kept: {e}"));
+        }
+    }
     extra.seat = set_seat(state, &plan, &mut extra.warnings);
     Ok((Loaded { manifest: loaded.manifest.clone(), signature: loaded.signature.clone(), parsed: loaded.parsed.clone() }, plan, extra))
 }

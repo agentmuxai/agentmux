@@ -281,6 +281,8 @@ fn definition() -> PortableDefinition {
         route: Some(RouteChoice { route: "anthropic".into(), model: "sonnet".into() }),
         seat: None,
         cli_source: None,
+        soul: None,
+        agentmd: None,
         source_os: "windows".into(),
     }
 }
