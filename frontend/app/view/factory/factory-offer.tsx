@@ -46,7 +46,7 @@ export function FactoryOfferCard(props: {
     mode: "card" | "reach";
     templates: FactoryTemplateOption[];
     failed: boolean;
-    onMade: (slug: string, summary: string) => void;
+    onMade: (slug: string, summary: string) => unknown;
     onDismiss: () => void;
     onDocs: () => void;
 }) {
@@ -142,8 +142,9 @@ export function FactoryOfferLive(props: { mode: "card" | "reach"; onMade?: (slug
     const { templates, failed } = useFactoryTemplates();
     const made = (slug: string, summary: string) => {
         if (props.onMade) return props.onMade(slug, summary);
-        // From the card on the Kanban or a new tab: the new factory is shown in its pane.
-        void openFactoryPane(slug);
+        // From the card on the Kanban or a new tab: the new factory is shown in its pane. A pane that will not open leaves
+        // the factory made, so it is logged rather than said to have failed.
+        return openFactoryPane(slug).catch((err: unknown) => console.error("factory: its pane did not open", err));
     };
     return (
         <FactoryOfferCard
@@ -172,7 +173,7 @@ export function FactoryOfferReach(props: {
     ledger: { factory?: unknown } | null;
     creating: boolean;
     forced: boolean;
-    onMade: (slug: string, summary: string) => void;
+    onMade: (slug: string, summary: string) => unknown;
 }) {
     return (
         <Show when={factoryOfferReachVisible(props)}>

@@ -68,6 +68,21 @@ export async function persistFactoryOfferDismiss(): Promise<void> {
     setSettingPref("factory:offer", factoryOfferDismissRecord(release));
 }
 
+let beingMade = 0;
+
+/** True from "Create this factory" until the factory is shown: the card goes before the pane is there, so the focus is on neither. */
+export function factoryBeingMade(): boolean {
+    return beingMade > 0;
+}
+
+/** Counts `work`, which makes a factory and opens its pane, for `factoryBeingMade`. */
+export function whileFactoryIsMade<T>(work: Promise<T>): Promise<T> {
+    beingMade += 1;
+    return work.finally(() => {
+        beingMade -= 1;
+    });
+}
+
 /** Shows the factory on board `slug` in a Factory pane, through the existing new-pane flow. */
 export function openFactoryPane(slug: string): Promise<unknown> {
     return import("@/app/store/palette-open-pane").then(({ openPane }) => openPane({ meta: { view: "factory", "factory:board": slug } }, true));
