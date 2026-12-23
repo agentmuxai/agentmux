@@ -387,6 +387,7 @@ const CommandPaletteModal = (props: CommandPaletteProps): JSX.Element => {
             onClose={close}
             placement="dropdown"
             backdrop="none"
+            pinsStayAbove
             paintFirst
             lockPage={false}
             panelClass="command-palette-panel"

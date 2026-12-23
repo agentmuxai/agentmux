@@ -155,10 +155,11 @@ const ModalRootBindings: Component<{
     mount: HTMLElement;
     paintFirst?: boolean;
     scope: ModalScope;
+    pinsStayAbove?: boolean;
 }> = (p) => {
     usePaneOverlay(p.getClipEl, p.paintFirst ? { firstReadAfterLayout: true } : undefined);
     // A floater set to stay on top would cover a tab or window modal (it is its own OS window): it steps under for now.
-    if (p.scope !== "pane") onCleanup(holdFloatersBelowModal());
+    if (p.scope !== "pane" && !p.pinsStayAbove) onCleanup(holdFloatersBelowModal());
     onMount(() => {
         const el = p.getEl();
         const stop = el ? carryPaneScope(el, p.mount) : undefined;
@@ -210,6 +211,9 @@ export interface ModalProps {
      *  only the panel's own rectangle out of native browser panes. A click on the empty region still closes the
      *  modal and does nothing else. The command palette hangs from the top bar this way. */
     backdrop?: "dim" | "none";
+    /** Floating panes set to stay on top stay there while this is open: for a light panel that a press closes (the command
+     *  palette). Any other tab or window modal takes them under its window, so none of them covers it. */
+    pinsStayAbove?: boolean;
     /** The modal answers a press before anything else: its clip rectangle is read after the frame's layout, and on close
      *  the page's lock and the caret's return follow the frame that removed it, not the key's task. For a surface the person opens and closes by keystroke (the command palette). */
     paintFirst?: boolean;
@@ -492,7 +496,7 @@ export const Modal: Component<ModalProps> = (props) => {
                             tabIndex={-1}
                             onKeyDown={handleKeyDown}
                         >
-                            <Show when={mounted()}><ModalRootBindings getEl={() => rootRef} getClipEl={clipEl} mount={mount()} paintFirst={props.paintFirst} scope={resolvedScope()} /></Show>
+                            <Show when={mounted()}><ModalRootBindings getEl={() => rootRef} getClipEl={clipEl} mount={mount()} paintFirst={props.paintFirst} scope={resolvedScope()} pinsStayAbove={props.pinsStayAbove} /></Show>
                             <div class="modal-backdrop" onPointerDown={backdrop.press} onClick={backdrop.click} />
                             <FocusSentinel off={props.coversPart} onFocus={onSentinelStartFocus} />
                             <div
