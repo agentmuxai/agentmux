@@ -39,7 +39,7 @@ retry() {
 rw_attached() {
     case "${RWDEV:-}" in
         "") return 1 ;;
-        /dev/*) hdiutil info 2>/dev/null | grep -q "^${RWDEV}[[:space:]]" ;;
+        /dev/*) grep -q "^${RWDEV}[[:space:]]" <<< "$(hdiutil info 2>/dev/null)" ;;
         *) return 0 ;; # no device was read from the attach: the mount point stands for it, and it counts as attached
     esac
 }

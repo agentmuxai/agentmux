@@ -1,0 +1,83 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/** Each window says on its own window record how many Editor files it holds unsaved. */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({ writes: [] as [string, unknown][], failNext: false }));
+
+vi.mock("@/app/store/services", () => ({
+    ObjectService: {
+        UpdateObjectMeta: async (oref: string, meta: Record<string, unknown>) => {
+            if (h.failNext) {
+                h.failNext = false;
+                throw new Error("srv is not answering");
+            }
+            h.writes.push([oref, meta["window:unsavedfiles"]]);
+        },
+    },
+}));
+vi.mock("@/app/store/mos", () => ({ makeORef: (t: string, id: string) => `${t}:${id}` }));
+
+import { dispatch, registerEditorPane, resetAllSlots, snapshot, unregisterEditorPane } from "@/app/store/editor-pane-state-store";
+import { publishUnsavedFiles } from "./editor-unsaved-publish";
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const counts = () => h.writes.map(([, count]) => count);
+
+/** An Editor pane with one file open; returns the file's tab id. */
+function openFile(blockId: string, path: string): string {
+    registerEditorPane(blockId);
+    dispatch(blockId, { type: "OpenFile", path });
+    return snapshot(blockId)!.activeTabId!;
+}
+
+describe("publishUnsavedFiles", () => {
+    let stop: (() => void) | undefined;
+
+    beforeEach(() => {
+        h.writes = [];
+        h.failNext = false;
+        resetAllSlots();
+    });
+    afterEach(() => {
+        stop?.();
+        vi.useRealTimers();
+    });
+
+    it("says none at the start, on the window's own record", async () => {
+        stop = publishUnsavedFiles("win-1");
+        await settle();
+        expect(h.writes).toEqual([["window:win-1", 0]]);
+    });
+
+    it("follows the count of files with unsaved text, and writes only when it changes", async () => {
+        stop = publishUnsavedFiles("win-1");
+        await settle();
+        const a = openFile("ed-1", "/tmp/a.txt");
+        const b = openFile("ed-2", "/tmp/b.txt");
+        dispatch("ed-1", { type: "MarkDirty", tabId: a });
+        await settle();
+        dispatch("ed-2", { type: "MarkDirty", tabId: b });
+        await settle();
+        dispatch("ed-1", { type: "ClearDirty", tabId: a });
+        await settle();
+        expect(counts()).toEqual([0, 1, 2, 1]);
+        // The pane goes, and its unsaved text with it.
+        unregisterEditorPane("ed-2");
+        await settle();
+        expect(counts()).toEqual([0, 1, 2, 1, 0]);
+    });
+
+    it("tries again when the write fails, rather than leave an old count", async () => {
+        vi.useFakeTimers();
+        stop = publishUnsavedFiles("win-1");
+        await vi.advanceTimersByTimeAsync(0);
+        const a = openFile("ed-1", "/tmp/a.txt");
+        h.failNext = true;
+        dispatch("ed-1", { type: "MarkDirty", tabId: a });
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(counts()).toEqual([0, 1]);
+    });
+});
