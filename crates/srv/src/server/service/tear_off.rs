@@ -243,7 +243,9 @@ pub(crate) async fn handle_redock_floating_pane(state: &AppState, call: &WebCall
         direction = ?a.direction,
         "[dnd:svc] RedockFloatingPane via saga"
     );
-    if let Err(e) = crate::server::tmux_mirrors::refuse_moved_pane(state, &a.target_tab_id, &a.block_id) {
+    // Every tab of the pane is asked about, not only the first: the rest follow it into the target tab.
+    let mut moving = std::iter::once(&a.block_id).chain(&a.members);
+    if let Some(e) = moving.find_map(|block| crate::server::tmux_mirrors::refuse_moved_pane(state, &a.target_tab_id, block).err()) {
         return WebReturnType::error(e);
     }
     let saga_result = crate::sagas::redock_floating_pane::run(
@@ -751,6 +753,48 @@ mod tests {
         let s = state.srv_state.lock().await;
         assert_eq!(s.blocks[&b].tab_id, floater_tab, "the pane stays where it was");
         assert!(!s.tabs[&tab_id].block_ids.contains(&b));
+    }
+
+    #[tokio::test]
+    async fn an_agent_tab_behind_a_terminal_is_not_redocked_into_a_mirrored_tab() {
+        let state = test_state();
+        let (ws_id, tab_id, a, b, _c) = two_tab_pane_and_a_neighbour(&state).await;
+        let new_ws = tear_off_pane(&state, &b, &[a.clone(), b.clone()], &tab_id, &ws_id).await;
+        let floater_tab = state.srv_state.lock().await.workspaces[&new_ws].tab_ids[0].clone();
+        let mut block = state.mstore.must_get::<Block>(&b).unwrap();
+        block.meta.insert("view".to_string(), "agent".into());
+        state.mstore.update(&mut block).unwrap();
+        let mut tab = state.mstore.must_get::<Tab>(&tab_id).unwrap();
+        tab.meta.insert("tmux:session".to_string(), "main".into());
+        state.mstore.update(&mut tab).unwrap();
+
+        // The floating pane's stack goes back: its first tab is not an agent, its second is.
+        let ret = handle_redock_floating_pane(
+            &state,
+            &call(
+                "RedockFloatingPane",
+                vec![
+                    a.clone().into(),
+                    floater_tab.clone().into(),
+                    new_ws.into(),
+                    tab_id.clone().into(),
+                    ws_id.into(),
+                    serde_json::Value::Null,
+                    serde_json::Value::Null,
+                    false.into(),
+                    serde_json::json!([a.clone(), b.clone()]),
+                    b.clone().into(),
+                ],
+            ),
+        )
+        .await;
+        assert!(ret.error.is_some_and(|e| e.contains("tmux session")), "refused, with the reason");
+
+        let s = state.srv_state.lock().await;
+        for block in [&a, &b] {
+            assert_eq!(s.blocks[block].tab_id, floater_tab, "the whole pane stays where it was");
+            assert!(!s.tabs[&tab_id].block_ids.contains(block));
+        }
     }
 
     #[tokio::test]
