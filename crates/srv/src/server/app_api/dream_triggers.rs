@@ -6,7 +6,9 @@
 //!
 //! Neither trigger queues a pass over a memory nothing has changed since its last pass: there is nothing for the pass to read,
 //! and a queued dream that cannot run would also stand in the way of the agent's next one. "Changed" means a version written
-//! by someone other than a pass or its undo (`memory_changed`), so a pass is never queued over its own output.
+//! by someone other than a pass or its undo (`memory_changed`), so a pass is never queued over its own output. A note file
+//! taken away leaves no version, so it is found by comparing the files the last pass read with the folder, less the ones a
+//! pass removed itself. The pass read the memory when it started, so that is the time a change is counted from.
 //!
 //! The nightly sweep is queued only in the person's local night (`NIGHT_HOURS`), once per local day per agent. A machine that
 //! is off through the night skips that day; the next night finds the memory still changed.
@@ -21,14 +23,12 @@ use super::{AppState, SelfOwner};
 use super::dream_global_run::{queue_global, GLOBAL_ID};
 use super::dream_target::GLOBAL_WRITER;
 use crate::backend::memory::dream_schedule::nightly_due;
+use crate::backend::memory::dream_proposal::label;
 use crate::backend::memory::global_dream;
 use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
 
 /// The local hours (`1:00` up to, not including, `6:00`) in which the nightly sweep is queued.
 pub(crate) const NIGHT_HOURS: Range<u32> = 1..6;
-
-/// The version label a pass (and the undo of one) writes under: a change under any other label is the memory's own.
-const PASS_SOURCE: &str = "dream";
 
 /// The person's local day and hour of a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,15 +60,49 @@ fn read_the_memory(d: &Dream) -> bool {
     )
 }
 
+const READ_STATES: [&str; 6] = [dstate::READY, dstate::APPLIED, dstate::PARTLY, dstate::REFUSED, dstate::REJECTED, dstate::REVERTED];
+
 /// Whether the agent's memory changed since its last pass read it. An agent with no memory has not changed; one never
-/// dreamed has changed as soon as it has any.
+/// dreamed has changed as soon as it has any. A pass read the memory when it started, so a note written while it ran is a
+/// change; a note file taken away since (not by a pass) is one too, though it leaves no version.
 pub(crate) fn memory_changed(state: &AppState, agent_id: &str) -> Result<bool, String> {
     let owner_id = SelfOwner::Uid(agent_id).owner_id(&state.mstore).map_err(|e| e.to_string())?;
-    let changed = state.id_store.agent_native_memory_last_change_ms(&owner_id, PASS_SOURCE).map_err(|e| e.to_string())?;
+    let changed = state.id_store.agent_native_memory_last_change_ms(&owner_id).map_err(|e| e.to_string())?;
     let Some(changed) = changed else { return Ok(false) };
-    let dreams = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(agent_id), None, 50).map_err(|e| e.to_string())?;
-    let last_read = dreams.iter().filter(|d| read_the_memory(d)).filter_map(|d| d.ended_at_ms).max();
-    Ok(last_read.is_none_or(|read| changed > read))
+    let last = state.id_store.dream_last_read(memory_kind::PERSONAL, agent_id, &READ_STATES).map_err(|e| e.to_string())?;
+    let Some(pass) = last else { return Ok(true) };
+    let read_at = pass.started_at_ms.or(pass.ended_at_ms).unwrap_or(pass.created_at_ms);
+    Ok(changed > read_at || note_taken_away(state, agent_id, &pass, read_at)?)
+}
+
+/// Whether a note the last pass read is gone from the memory folder, and no pass of the agent took it away. A folder that
+/// is not there at all is not a deletion (the agent moved, or never wrote).
+fn note_taken_away(state: &AppState, agent_id: &str, pass: &Dream, read_at: i64) -> Result<bool, String> {
+    let read: Vec<serde_json::Value> = serde_json::from_str(&pass.read_set).unwrap_or_default();
+    let read: Vec<&str> = read
+        .iter()
+        .filter(|r| r["kind"] == label::MEMORY)
+        .filter_map(|r| r["name"].as_str())
+        .collect();
+    if read.is_empty() {
+        return Ok(false);
+    }
+    let dir = SelfOwner::Uid(agent_id).dir_for_write(&state.mstore).map_err(|e| e.to_string())?;
+    if !dir.is_dir() {
+        return Ok(false);
+    }
+    let mut ours: Vec<String> = Vec::new();
+    for op in state.id_store.dream_applied_deletions(memory_kind::PERSONAL, agent_id, read_at).map_err(|e| e.to_string())? {
+        ours.push(op.filename.clone());
+        let merged: Vec<serde_json::Value> = serde_json::from_str(&op.merged_bases).unwrap_or_default();
+        ours.extend(merged.iter().filter_map(|b| b["file"].as_str()).map(str::to_string));
+    }
+    Ok(read.iter().any(|name| !dir.join(name).is_file() && !ours.iter().any(|o| o == name)))
+}
+
+/// Whether a pass over this memory waits for the person: it is theirs to decide first, and another would stack behind it.
+fn waiting_for_person(dreams: &[Dream]) -> bool {
+    dreams.iter().any(|d| d.state == dstate::READY)
 }
 
 /// Queue the nightly sweep of every agent whose memory changed and has not been swept today, when `now` is in the night.
@@ -98,9 +132,7 @@ pub(crate) fn queue_nightly_at(state: &AppState, now_ms: i64, today: LocalTime) 
             }
         };
         let last_sweep = dreams.iter().find(|d| d.trigger_kind == trigger::NIGHTLY).map(|d| local_time(d.created_at_ms).day);
-        // A pass that waits for the person is theirs to decide first; another over the same memory would stack behind it.
-        let waiting_for_person = dreams.iter().any(|d| d.state == dstate::READY);
-        if !nightly_due(last_sweep, today.day) || waiting_for_person {
+        if !nightly_due(last_sweep, today.day) || waiting_for_person(&dreams) {
             continue;
         }
         match memory_changed(state, &agent.id) {
@@ -177,12 +209,17 @@ pub(crate) fn queue_nightly_global(state: &AppState, now_ms: i64, today: LocalTi
     }
 }
 
-/// An agent's session was just compacted: queue its dream (T1), unless dreams are off or its memory is unchanged.
+/// An agent's session was just compacted: queue its dream (T1), unless dreams are off, its memory is unchanged, or a pass over
+/// it already waits for the person.
 pub(crate) fn on_compaction(state: &AppState, agent_id: &str, now_ms: i64) {
     if !settings(state).enabled {
         return;
     }
-    match memory_changed(state, agent_id) {
+    let due = || -> Result<bool, String> {
+        let dreams = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(agent_id), None, 50).map_err(|e| e.to_string())?;
+        Ok(!waiting_for_person(&dreams) && memory_changed(state, agent_id)?)
+    };
+    match due() {
         Ok(true) => {}
         Ok(false) => return,
         Err(e) => {

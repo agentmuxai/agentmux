@@ -121,10 +121,16 @@ pub(super) fn bring_back(state: &AppState, actor: &Actor, req: &HandoverRequest)
 
 fn move_status(state: &AppState, actor: &Actor, req: &HandoverRequest) -> Result<Value, Refusal> {
     let target = target_for(state, actor, req.agent.as_deref(), "move_status")?;
-    Ok(match mark_of(state, &target)? {
+    let mut status = match mark_of(state, &target)? {
         Some(mark) => json!({ "agent": target.name, "agent_id": target.id, "handed_over": true, "mark": describe(&mark) }),
         None => json!({ "agent": target.name, "agent_id": target.id, "handed_over": false, "note": "it is here, not handed over" }),
-    })
+    };
+    // A move that is running now: how far it is, and why it waits when it does.
+    if let Some(moving) = super::agent_move::move_progress(&target.id) {
+        status["note"] = moving["note"].clone();
+        status["moving"] = moving;
+    }
+    Ok(status)
 }
 
 /// Marks `target` as moved to `to`: the destination answered that it is registered there. Final: the agent starts nowhere here
@@ -170,6 +176,8 @@ async fn run(state: AppState, caller: Option<Caller>, action: &'static str, req:
         .await
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents {action}: {e}")))?;
     match outcome {
+        // A window that watches a move it started asks every few seconds: the move has its own rows.
+        Ok(body) if actor.is_person() && body.get("moving").is_some() => Ok(body),
         Ok(body) => {
             audit(&state, &actor, audit_action, &named, true, None, body["note"].as_str().unwrap_or(action));
             Ok(body)

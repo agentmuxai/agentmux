@@ -53,6 +53,8 @@ const row = (over: Partial<AssistantRow> = {}): AssistantRow => ({
     wanted: [],
     public_only: false,
     public: false,
+    answers: "here",
+    answers_on: "",
     ...over,
 });
 const answer = (rows: AssistantRow[], brief: AssistantList["brief"] = { changed_at: null, served: true, why_not: null }): AssistantList => ({ mcp_url: "https://cloud.example.test/api/assistant/mcp", assistants: rows, brief });
@@ -777,5 +779,45 @@ describe("the assistant brief", () => {
         expect(await screen.findByText("Claude", { selector: ".assistants-name" })).toBeTruthy();
         expect(screen.queryByText(/The brief changed/)).toBeNull();
         expect(screen.queryByText("The workspace was offline.")).toBeNull();
+    });
+});
+
+describe("which computer answers", () => {
+    const button = () => screen.queryByRole("button", { name: "Answer on this computer" });
+
+    it("says this computer does, and offers nothing to change", async () => {
+        render(() => <AssistantsSection visible={() => true} />);
+        await waitFor(() => expect(screen.getByText("Answers on this computer.")).toBeTruthy());
+        expect(button()).toBeNull();
+    });
+
+    it("names another computer, and the person can move the answering here", async () => {
+        list.mockResolvedValue(answer([row({ answers: "elsewhere", answers_on: "desk" })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        await waitFor(() => expect(screen.getByText("Answers on desk.")).toBeTruthy());
+        fireEvent.click(button()!);
+        await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "answer_here" }));
+    });
+
+    it("says so when it is another AgentMux here, one with no name, or none yet", async () => {
+        for (const [over, line] of [
+            [{ answers: "this_computer" }, "Answers in another AgentMux on this computer."],
+            [{ answers: "elsewhere" }, "Answers on another computer."],
+            [{ answers: "none" }, "No computer answers it yet: the first one a call reaches will."],
+        ] as const) {
+            list.mockResolvedValue(answer([row(over)]));
+            render(() => <AssistantsSection visible={() => true} />);
+            await waitFor(() => expect(screen.getByText(line)).toBeTruthy());
+            expect(button()).toBeTruthy();
+            cleanup();
+        }
+    });
+
+    it("shows no line and no button when AgentMux Cloud says nothing about it", async () => {
+        list.mockResolvedValue(answer([row({ answers: "" })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        await waitFor(() => expect(screen.getByText(/^Works from the board/)).toBeTruthy());
+        expect(document.querySelector("[data-answers]")).toBeNull();
+        expect(button()).toBeNull();
     });
 });
