@@ -82,6 +82,8 @@ fn a_key_nobody_listed_is_held_back() {
     let private = meta(json!({ "view": "browser", "browser:identity": JAR, "browser:owner_agent": "naki", "something:new": "hidden-site" }));
     let kept = saved(&private);
     assert!(!kept.contains_key("something:new"));
+    // No agent comes back after a restart driving a tab whose limit to sites was not kept.
+    assert!(!kept.contains_key("browser:owner_agent"));
     assert_eq!(kept["view"], json!("browser"));
     assert_eq!(kept["browser:identity"], json!(JAR));
     assert!(kept.keys().all(|k| SAVED_KEYS.contains(&k.as_str())));

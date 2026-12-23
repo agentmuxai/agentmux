@@ -48,6 +48,13 @@ async fn no_path_writes_an_incognito_panes_address() {
     // The open tab still has all of it.
     assert_eq!(store.must_get::<Block>(&pane).unwrap().meta["url"], json!("https://hidden-site.example/c"));
 
+    // The file that keeps an agent's panes, and the sites they are limited to, across an srv restart.
+    crate::server::browser_owner::record(&pane, "lark");
+    crate::server::browser_allowlist::set(&pane, vec!["https://hidden-site.example".to_string()]);
+    let kept_over_restart = serde_json::to_string(&crate::server::browser_pane_records::to_write(&state)).unwrap();
+    crate::server::browser_allowlist::drop_pane(&pane);
+    crate::server::browser_owner::forget(&pane);
+
     // The records that copy panes: the last session, closed windows (the same snapshot), a saved workspace and a layout file.
     let snapshot = snapshot_workspace(&store, &ws).unwrap();
     assert!(save_last_session_snapshot(&store, snapshot.clone()));
@@ -59,7 +66,7 @@ async fn no_path_writes_an_incognito_panes_address() {
     store.vacuum_into(&dir.path().join("objects.db")).unwrap();
     let database = String::from_utf8_lossy(&std::fs::read(dir.path().join("objects.db")).unwrap()).into_owned();
     let logged: String = events.into_iter().map(|e| serde_json::to_string(&store.without_private(e)).unwrap()).collect();
-    let written = [("database", database), ("layout file", serde_json::to_string(&layout.doc).unwrap()), ("event log", logged)];
+    let written = [("database", database), ("layout file", serde_json::to_string(&layout.doc).unwrap()), ("event log", logged), ("pane records", kept_over_restart)];
     for (what, text) in &written {
         assert!(!text.contains("hidden-site"), "{what}");
     }

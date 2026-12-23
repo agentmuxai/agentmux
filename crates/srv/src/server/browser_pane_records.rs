@@ -156,6 +156,21 @@ mod tests {
     }
 
     #[test]
+    fn an_incognito_pane_and_its_sites_are_not_written() {
+        let held = Records {
+            owners: [pair("private", "lark"), pair("plain", "lark")].into(),
+            members: [pair("private", "r1"), pair("plain", "r2")].into(),
+            lists: [("r1".to_string(), vec!["https://hidden-site.example".to_string()]), ("r2".to_string(), vec!["https://plain-site.example".to_string()])].into(),
+            opened: [("r1".to_string(), vec!["https://hidden-site.example".to_string()]), ("r2".to_string(), vec![])].into(),
+        };
+        let written = for_disk(held, |pane| pane == "private");
+        assert_eq!(written.owners, [pair("plain", "lark")].into());
+        assert_eq!(written.members, [pair("plain", "r2")].into());
+        assert_eq!(written.lists.keys().collect::<Vec<_>>(), vec!["r2"]);
+        assert_eq!(written.opened.keys().collect::<Vec<_>>(), vec!["r2"]);
+    }
+
+    #[test]
     fn a_copy_of_a_pane_has_its_meta_but_no_record() {
         let saved = Records { owners: [pair("original", "lark")].into(), ..Default::default() };
         // The copy carries the same meta under a new id; only the original has a record.
