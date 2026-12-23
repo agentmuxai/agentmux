@@ -14,7 +14,7 @@
 //! still on disk and stamped, so it is cleaned up later once its dir goes away.
 //! One that matches nothing is left alone: its dir may live anywhere.
 
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::shellintegration::instance_key;
@@ -47,9 +47,9 @@ fn definitely_gone(path: &Path) -> bool {
     matches!(std::fs::metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
-/// Puts the zsh history a stale folder holds at the end of `history`, the person's own file, so that removing the
-/// folder loses nothing: before the integration script moved it, macOS kept it in the folder's `zsh`. The old file is
-/// removed once it is in, so it is never added twice. `Ok` when there is none.
+/// Puts the zsh history a stale folder holds in front of what `history`, the person's own file, holds, so that
+/// removing the folder loses nothing: before the integration script moved it, macOS kept it in the folder's `zsh`. The
+/// old file is removed once it is in, so it is never added twice. `Ok` when there is none.
 fn keep_zsh_history(folder: &Path, history: &Path) -> std::io::Result<()> {
     let old = folder.join("zsh").join(".zsh_history");
     let mut lines = match std::fs::read(&old) {
@@ -58,29 +58,65 @@ fn keep_zsh_history(folder: &Path, history: &Path) -> std::io::Result<()> {
         Err(e) => return Err(e),
     };
     if !lines.is_empty() {
+        // A last line with no newline would run into the person's first one.
         if !lines.ends_with(b"\n") {
             lines.push(b'\n');
         }
-        let mut options = std::fs::OpenOptions::new();
-        options.read(true).append(true).create(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(history)?;
-        // A last line with no newline would run into the first one added.
-        if file.metadata()?.len() > 0 {
-            let mut last = [0u8];
-            file.seek(SeekFrom::End(-1))?;
-            file.read_exact(&mut last)?;
-            if last != *b"\n" {
-                file.write_all(b"\n")?;
-            }
-        }
-        file.write_all(&lines)?;
+        put_in_front(history, lines)?;
     }
     std::fs::remove_file(old)
+}
+
+/// Rewrites `history` as `older` followed by what it holds, through a new file renamed over it. In front, because zsh
+/// takes the end of the file as the newest and keeps only that when it trims the file to `SAVEHIST` lines.
+fn put_in_front(history: &Path, mut older: Vec<u8>) -> std::io::Result<()> {
+    // A linked history (a dotfile set-up) stays a link: the file it points at is the one rewritten.
+    let target = match std::fs::canonicalize(history) {
+        Ok(target) => target,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !history.is_symlink() => history.to_path_buf(),
+        Err(e) => return Err(e),
+    };
+    let (kept, permissions) = match std::fs::read(&target) {
+        Ok(own) => {
+            older.extend_from_slice(&own);
+            (own.len() as u64, Some(std::fs::metadata(&target)?.permissions()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (0, None),
+        Err(e) => return Err(e),
+    };
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".agentmux-{}", std::process::id()));
+    let beside = target.with_file_name(name);
+    let written = write_beside(&beside, &older, permissions).and_then(|()| {
+        // A shell added a line while this was written: leave it, and try again at the next start.
+        if std::fs::metadata(&target).map_or(0, |m| m.len()) != kept {
+            return Err(std::io::Error::other("the history changed while it was being rewritten"));
+        }
+        std::fs::rename(&beside, &target)
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    written
+}
+
+/// A new file at `path`, the person's to read and write and nobody else's unless `permissions` says otherwise.
+fn write_beside(path: &Path, bytes: &[u8], permissions: Option<std::fs::Permissions>) -> std::io::Result<()> {
+    // One left by a start that stopped here. Never written through: it may be a link by now.
+    let _ = std::fs::remove_file(path);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    if let Some(permissions) = permissions {
+        file.set_permissions(permissions)?;
+    }
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 /// Sweeps `shell_root`, keeping `current_base` and every folder whose instance
@@ -213,8 +249,8 @@ mod tests {
     #[test]
     fn a_removed_folders_zsh_history_goes_to_the_persons_file() {
         for (own, expected) in [
-            (Some("own\n"), "own\nold one\nold two\n"),
-            (Some("own"), "own\nold one\nold two\n"),
+            (Some("own\n"), "old one\nold two\nown\n"),
+            (Some("own"), "old one\nold two\nown"),
             (None, "old one\nold two\n"),
         ] {
             let tmp = tempfile::tempdir().unwrap();
@@ -224,6 +260,32 @@ mod tests {
             assert!(!dead.exists());
             assert_eq!(std::fs::read_to_string(&history).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn a_trim_after_the_move_drops_old_lines_before_the_persons_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old: String = (0..1000).map(|n| format!("old-{n}\n")).collect();
+        let own: String = (0..1000).map(|n| format!("own-{n}\n")).collect();
+        let (root, _, history) = stale_with_history(tmp.path(), &old, Some(&own));
+        prune_stale_integration_dirs(&root, &root.join("cccccccccccccccc"), &[], &history);
+        let after = std::fs::read_to_string(&history).unwrap();
+        assert_eq!(after.lines().count(), 2000);
+        // What zsh keeps at the default `SAVEHIST` of macOS: the last 1000 lines.
+        assert!(after.lines().rev().take(1000).all(|line| line.starts_with("own-")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_history_stays_a_link_and_the_file_it_points_at_is_rewritten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, _, history) = stale_with_history(tmp.path(), "old\n", None);
+        let real = tmp.path().join("dotfiles-history");
+        std::fs::write(&real, "own\n").unwrap();
+        std::os::unix::fs::symlink(&real, &history).unwrap();
+        prune_stale_integration_dirs(&root, &root.join("cccccccccccccccc"), &[], &history);
+        assert!(history.is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "old\nown\n");
     }
 
     #[test]
