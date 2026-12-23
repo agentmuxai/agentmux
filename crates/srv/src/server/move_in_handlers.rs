@@ -1071,11 +1071,14 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
         let vault_requests = super::move_in_vault::requests_for(&data_dir, &inventory.plan_id);
         let ongoing = super::move_in_ongoing::status_json(&data_dir);
         let earlier = plan::plans_with_agents(&data_dir, &inventory.plan_id);
-        Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing, earlier)))
+        // An undone plan says how many imported sessions it still holds (kept with their agents).
+        let undone = manifest::read(&data_dir, &inventory.plan_id).ok().flatten().and_then(|m| m.undone_ms);
+        let import_undone = undone.map(|_| json!({ "kept": ingest::written(&data_dir, &inventory.plan_id).len() }));
+        Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment, vault_requests, ongoing, earlier, import_undone)))
     })
     .await;
     match joined {
-        Ok(Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing, earlier)))) => {
+        Ok(Ok(Some((inventory, report, domains, team, ready, dreaming, approvals, environment_now, vault_requests, ongoing, earlier, import_undone)))) => {
             let dreaming_json = dreaming.map(|data| {
                 let settings = dream_run::settings(&state);
                 let priced = dream_run::price_for(&settings).is_some();
@@ -1094,6 +1097,7 @@ pub(crate) async fn handle_status(state: State<AppState>, Json(body): Json<Statu
                 "vaultRequests": vault_requests,
                 "ongoing": ongoing,
                 "earlier": earlier,
+                "importUndone": import_undone,
             }))
             .into_response()
         }

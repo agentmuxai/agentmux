@@ -37,6 +37,18 @@ pub(crate) async fn undo_plan(
         manifest::merge_missing(&mut manifest, old);
     }
     let already = manifest.undone_ms.is_some() || ready.as_ref().is_some_and(|r| r.undone_ms.is_some());
+    // An earlier undo kept the agents, and their imported sessions with them: those can still be taken out.
+    if already && !keep_agents && !crate::backend::move_in::ingest::written(data_dir, plan_id).is_empty() {
+        let (count, notes, failed) = remove_imports(state, data_dir, plan_id, &manifest).await;
+        if !failed && !keep_record {
+            remove_plan_record(data_dir, plan_id);
+        }
+        return Ok(json!({
+            "ok": true, "planId": plan_id, "ready": ready, "removed": [], "workspaces": [],
+            "tabs": [], "imported": count, "boardTasks": 0, "vaultRequests": 0,
+            "notes": notes, "undone": !failed,
+        }));
+    }
     let has_dreams = plan::read_dreaming(data_dir, plan_id)
         .ok()
         .flatten()
@@ -100,12 +112,15 @@ pub(crate) async fn undo_plan(
         "notes": notes,
         "undone": false,
     });
-    let sealed = seal_undo(data_dir, plan_id, &mut manifest, &undone_ready, keep_record, failed, now)?;
+    // Imports kept with their agents stay named in the plan's record, or nothing could remove them later.
+    let imports_kept = if keep_agents { manifest.imported.len() } else { 0 };
+    let sealed = seal_undo(data_dir, plan_id, &mut manifest, &undone_ready, keep_record || imports_kept > 0, failed, now)?;
     if !sealed {
         return Ok(answer);
     }
     answer["ready"] = json!(undone_ready);
     answer["undone"] = json!(true);
+    answer["importsKept"] = json!(imports_kept);
     Ok(answer)
 }
 
@@ -635,6 +650,33 @@ mod tests {
 
     fn pass_state(state: &AppState, id: &str) -> String {
         state.id_store.dream_get(id).unwrap().unwrap().state
+    }
+
+    // #51609: "keep the agents" keeps their imported sessions, which must still be removable afterwards.
+    #[tokio::test]
+    async fn sessions_kept_with_the_agents_can_be_removed_afterwards() {
+        use crate::backend::move_in::ingest::{self, CheckpointBook, Entry};
+        use crate::backend::storage::filestore::{FileMeta, FileOpts};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let state = undo_state(tmp.path());
+        let (zone, name) = ("move-in:claude_code", "import/s1/abcd1234/transcript.jsonl");
+        let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
+        fs.make_file(zone, name, FileMeta::default(), FileOpts::default()).unwrap();
+        let entry: Entry = serde_json::from_value(json!({
+            "tool": "claude_code", "sessionId": "s1", "contentHash": "abcd1234", "zone": zone, "name": name, "bytes": 0,
+        }))
+        .unwrap();
+        let book = CheckpointBook { plan_id: UNDO_PLAN.to_string(), entries: vec![entry], ..Default::default() };
+        ingest::write_checkpoint(tmp.path(), &book).unwrap();
+
+        let kept = undo_plan(&state, tmp.path(), UNDO_PLAN, true, false).await.unwrap();
+        assert_eq!((kept["undone"].clone(), kept["importsKept"].clone()), (json!(true), json!(1)), "{kept}");
+        assert_eq!(ingest::written(tmp.path(), UNDO_PLAN).len(), 1, "the record stays while it names sessions");
+
+        let removed = undo_plan(&state, tmp.path(), UNDO_PLAN, false, false).await.unwrap();
+        assert_eq!(removed["imported"], json!(1), "{removed}");
+        assert!(fs.stat(zone, name).unwrap().is_none());
     }
 
     // #50157: a job can run a second pass after the first was applied. Undo must revert both, newest first —

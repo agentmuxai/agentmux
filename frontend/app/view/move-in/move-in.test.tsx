@@ -1095,6 +1095,43 @@ describe("MoveInView dry run", () => {
         expect(getByRole("button", { name: "Run the dry run" })).toBeTruthy();
     });
 
+    it("says the sessions are still there after an undo that kept the agents, and can remove them", async () => {
+        const created = { ok: true, planId: "1-2", ready: READY, created: [READY_AGENT], failed: [] };
+        const undone = { ok: true, planId: "1-2", ready: { ...READY, undoneMs: 9 }, removed: [], workspaces: [], imported: 0, importsKept: 3, notes: [], undone: true };
+        const sent: boolean[] = [];
+        vi.stubGlobal("fetch", (url: string, init?: { body?: string }) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/team")
+                    ? TEAM
+                    : u.endsWith("/api/v1/move-in/create")
+                      ? created
+                      : u.endsWith("/api/v1/move-in/undo")
+                        ? (sent.push(JSON.parse(init?.body ?? "{}").keepAgents), undone)
+                        : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByTestId, getByText, queryByText } = render(() => <MoveInView ctx={ctx()} />);
+        for (const name of ["Run the dry run", "Propose my team", "Create 1 agent", "Undo this move-in", "Undo but keep the agents"]) {
+            await settle();
+            await settle();
+            fireEvent.click(getByRole("button", { name }));
+        }
+        await settle();
+        await settle();
+        expect(getByText(/kept, stopped, with 3 imported sessions/)).toBeTruthy();
+        expect(queryByText(/and imported sessions\./)).toBeNull();
+        fireEvent.click(getByTestId("move-in-remove-kept"));
+        await settle();
+        fireEvent.click(getByRole("button", { name: "Remove the imported sessions" }));
+        await settle();
+        await settle();
+        expect(sent).toEqual([true, false]);
+    });
+
     it("registers as a native pane tab with its label and icon", () => {
         expect(moveInPaneTab.view).toBe("move-in");
         expect(moveInPaneTab.label).toBe("Bring your history in");

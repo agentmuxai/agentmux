@@ -13,7 +13,7 @@ import { WorkspaceService } from "@/app/store/services";
 import { t } from "@/app/i18n/i18n";
 import { Button, Tag, TextInput } from "@/app/element/ui";
 import { formatBytes } from "@/util/format-bytes";
-import { EarlierPlans, ReadyUndo, RunAgain, UndoNote, type EarlierPlan } from "./move-in-again";
+import { EarlierPlans, ReadyUndo, RemoveKept, RunAgain, UndoNote, type EarlierPlan } from "./move-in-again";
 import { post } from "./move-in-http";
 import { ConsentPanel, ImportPanel, ProblemsList } from "./move-in-consent";
 import { choicesFromConsent, type RunConsent } from "./move-in-choices";
@@ -145,6 +145,8 @@ type UndoResult = {
     workspaces: string[];
     tabs?: string[];
     imported?: number;
+    /** Imported sessions an undo that kept the agents left with them. */
+    importsKept?: number;
     boardTasks?: number;
     vaultRequests?: number;
     notes: string[];
@@ -312,6 +314,7 @@ async function restoreLast(
     setVaultRequests: (value: VaultRequestRecord[]) => void,
     setOngoing: (value: SummaryOngoing | null) => void,
     setEarlier: (value: EarlierPlan[]) => void,
+    setKeptImports: (value: number) => void,
     planId = "",
 ): Promise<void> {
     try {
@@ -327,6 +330,7 @@ async function restoreLast(
             vaultRequests?: VaultRequestRecord[];
             ongoing?: SummaryOngoing | null;
             earlier?: EarlierPlan[];
+            importUndone?: { kept: number } | null;
         }>("/api/v1/move-in/status", planId ? { planId } : {});
         if (last.inventory) setInventory(last.inventory);
         if (last.ingest) setReport(last.ingest);
@@ -338,6 +342,7 @@ async function restoreLast(
         if (last.vaultRequests) setVaultRequests(last.vaultRequests);
         if (last.ongoing !== undefined) setOngoing(last.ongoing);
         if (last.earlier) setEarlier(last.earlier);
+        if (last.importUndone !== undefined) setKeptImports(last.importUndone?.kept ?? 0);
     } catch {
         // No last run is not an error.
     }
@@ -566,7 +571,9 @@ function useReady(planId: () => string, setError: (value: string | null) => void
     const [failed, setFailed] = createSignal<CreateFailure[]>([]);
     const [confirming, setConfirming] = createSignal(false);
     // `planGone`: the undo was clean and kept no record, so there is no plan to show any more.
-    const [undoResult, setUndoResult] = createSignal<(UndoResult & { planGone?: boolean }) | null>(null);
+    const [undoResult, setUndoResult] = createSignal<(UndoResult & { planGone?: boolean; keptAgents?: boolean }) | null>(null);
+    // The imported sessions an undo left with the agents it kept: they can still be removed.
+    const [keptImports, setKeptImports] = createSignal(0);
     const make = async () => {
         const answer = await settling(setBusy, setError, () => createAgents(planId(), workspace()?.oid));
         if (!answer) return;
@@ -580,13 +587,14 @@ function useReady(planId: () => string, setError: (value: string | null) => void
         const answer = await settling(setBusy, setError, () => undoMoveIn(planId(), keepAgents, keepRecord));
         if (!answer) return;
         setState(answer.ready);
-        setUndoResult({ ...answer, planGone: answer.undone && !keepRecord });
+        if (answer.undone) setKeptImports(answer.importsKept ?? 0);
+        setUndoResult({ ...answer, keptAgents: keepAgents, planGone: answer.undone && !keepRecord && !answer.importsKept });
     };
     const open = async (agent: CreatedAgent) => {
         const reason = await openAgentInNewTab({ agent_id: agent.definitionId, name: agent.name });
         if (reason) setError(t("moveIn.ready.openFailed", { name: agent.name, reason }));
     };
-    return { state, setState, busy, failed, confirming, setConfirming, undoResult, setUndoResult, make, undo, open };
+    return { state, setState, busy, failed, confirming, setConfirming, undoResult, setUndoResult, keptImports, setKeptImports, make, undo, open };
 }
 
 /** The dreaming step's state and its calls: estimate, start a pass, apply or undo it, and keep polling while one
@@ -710,7 +718,7 @@ function usePanelState() {
 function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelState>) {
     const { setStores, setChosen, setError, setInventory, setReport, setBusy, setLoaded, setIngesting, setEarlier, summary, domains, team, ready, dreaming } = s;
     const restore = (planId?: string) =>
-        restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState, dreaming.setState, summary.setEnvironment, summary.setVaultRequests, summary.setOngoing, setEarlier, planId);
+        restoreLast(setInventory, setReport, domains.setState, team.setState, ready.setState, dreaming.setState, summary.setEnvironment, summary.setVaultRequests, summary.setOngoing, setEarlier, ready.setKeptImports, planId);
     const loadPanel = async () => {
         await loadStores(setStores, setChosen, setError);
         // A panel opened after a dry run shows that run rather than an empty form.
@@ -752,6 +760,7 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         team.reset();
         ready.setState(null);
         ready.setUndoResult(null);
+        ready.setKeptImports(0);
         dreaming.reset();
         summary.clear();
         // The plan just left may have made agents: it is offered again under the new one.
@@ -776,6 +785,7 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
         domains.reset();
         team.reset();
         ready.setState(null);
+        ready.setKeptImports(0);
         dreaming.reset();
         summary.clear();
     };
@@ -940,6 +950,9 @@ function ReadyPanel(props: {
         <div class="move-in-ready" data-testid="move-in-ready" data-undone={undone() ? "true" : "false"}>
             <h2>{t("moveIn.ready.title")}</h2>
             <Show when={props.ready.undoResult()}>{(result) => <UndoNote result={result()} />}</Show>
+            <Show when={undone() && props.ready.keptImports() > 0}>
+                <RemoveKept busy={props.ready.busy()} onRemove={() => props.ready.undo(false, false)} />
+            </Show>
             <Show when={!undone()} fallback={<p class="move-in-muted">{t("moveIn.ready.undone")}</p>}>
                 <p class="move-in-muted">{t("moveIn.ready.hint")}</p>
                 <div class="move-in-actions">
