@@ -224,8 +224,8 @@ async fn a_member_is_given_the_collections_keys_sealed_to_it_and_nobody_else_is(
     let given = super::keys(&state, &who, json!({ "collection": C, "have": [] })).await.unwrap();
     let sealed = given["keys"][0][1].as_str().unwrap();
     assert_eq!(given["keys"][0][0], 0);
-    assert!(keys::open_sealed(sealed, &public, &p.private, C, 0).is_some(), "the member opens it");
-    assert!(keys::open_sealed(sealed, &public, &[3u8; 32], C, 0).is_none(), "another seed does not");
+    assert!(keys::open_sealed(sealed, &public, &p.private, C, 0, "").is_some(), "the member opens it");
+    assert!(keys::open_sealed(sealed, &public, &[3u8; 32], C, 0, "").is_none(), "another seed does not");
     assert_eq!(code(super::keys(&state, &caller("stranger"), json!({ "collection": C, "have": [] })).await), "not_member");
     let again = super::keys(&state, &who, json!({ "collection": C, "have": [0] })).await.unwrap();
     assert_eq!(again["keys"], json!([]), "only what the member lacks");

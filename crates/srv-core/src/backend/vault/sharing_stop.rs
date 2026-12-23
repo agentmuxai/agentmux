@@ -7,8 +7,8 @@
 //!
 //! - A Vault that arrived from another machine (a replica) loses its copy here: its entries and the Vault go. An entry no other
 //!   machine now in the Vault is known to have as it is here is not a copy: it stays, and so does one with a later record in the
-//!   log that has not reached the Vault here, one with a value a conflict kept that the person has not settled, and one added or
-//!   changed while syncing stops. The Vault then stays on this computer
+//!   log that has not reached the Vault here, one with a value beside it that is only here (kept by a conflict, or waiting from a
+//!   rotation or a password change), and one added or changed while syncing stops. The Vault then stays on this computer
 //!   with what it kept, not shared and with the same agents as before. Nothing is moved, so nothing kept reaches another machine
 //!   or more agents. A machine back after being away longer than removals are kept for does not know what the others still
 //!   have: nothing of that Vault is taken to be theirs, and neither is an entry still waiting for the person's answer.
@@ -51,6 +51,7 @@ fn forget_vault_sync(conn: &Connection, collection: &str) -> rusqlite::Result<()
         ("db_sync_vault_seen", "vault"),
         ("db_sync_vault_retake", "vault"),
         ("db_sync_vault_retries", "vault"),
+        ("db_sync_vault_unreadable", "vault"),
         ("db_vault_sync_clock", "collection"),
         ("db_sync_vault_ended", "vault"),
         ("db_sync_vault_arrived", "collection"),
@@ -60,6 +61,7 @@ fn forget_vault_sync(conn: &Connection, collection: &str) -> rusqlite::Result<()
         ("db_sync_vault_grants_waiting", "vault"),
         ("db_vault_sync_members", "collection"),
         ("db_vault_rejoin", "collection"),
+        ("db_vault_rejoin_short", "collection"),
         ("db_vault_sync_kept", "collection"),
     ] {
         conn.execute(&format!("DELETE FROM {table} WHERE {column} = ?1"), params![collection])?;
@@ -130,15 +132,15 @@ fn entries_of(store: &Store, vault_id: &str) -> Result<Vec<String>, ShareError> 
     Ok(ids)
 }
 
-/// Each of `ids` with the hash of what it holds now. None for one that cannot be opened, and for one with a value a conflict
-/// kept, which the hash does not cover and which may be nowhere else: both count as only here, and are kept.
+/// Each of `ids` with the hash of what it holds now. None for one that cannot be opened, and for one with a value beside it
+/// that is only here (`versions::holds_value_only_here`), which the hash does not cover: both count as only here, and are kept.
 pub(super) fn held_now(store: &Store, ids: Vec<String>, key: &Key, profiles: &dyn Profiles) -> Result<Vec<(String, Option<String>)>, ShareError> {
     let fail = |e: crate::backend::storage::error::StoreError| ShareError::Layer(e.to_string());
     let mut out = Vec::with_capacity(ids.len());
     for id in ids {
         let row = store.vault_get_any(&id).map_err(fail)?;
         let hash = match row {
-            Some(r) if !super::versions::holds_kept_value(store, &r).map_err(ShareError::Layer)? => super::sync_capture::seen_hash(store, &r, key, profiles).ok(),
+            Some(r) if !super::versions::holds_value_only_here(store, &r).map_err(ShareError::Layer)? => super::sync_capture::seen_hash(store, &r, key, profiles).ok(),
             _ => None,
         };
         out.push((id, hash));

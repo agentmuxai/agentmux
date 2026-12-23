@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::members::{Chain, Entry, MemberError};
+use super::members::{Chain, Change, Entry, MemberError};
 use super::ops::PendingJoin;
 
 pub(crate) const SCHEMA: &str = "
@@ -32,6 +32,13 @@ pub(crate) const SCHEMA: &str = "
         collection TEXT PRIMARY KEY,
         n          INTEGER NOT NULL,
         head       TEXT NOT NULL
+    );
+    -- The removal that starts each key epoch in the chain stored (see `keys`).
+    CREATE TABLE IF NOT EXISTS db_sync_epochs (
+        collection TEXT NOT NULL,
+        epoch      INTEGER NOT NULL,
+        entry      TEXT NOT NULL,
+        PRIMARY KEY (collection, epoch)
     );";
 
 /// Why a stored chain was not given back.
@@ -66,6 +73,11 @@ pub(super) fn save_in(tx: &Connection, collection: &str, chain: &Chain) -> rusql
     tx.execute("DELETE FROM db_sync_chain_head WHERE collection = ?1", params![collection])?;
     if let Some(last) = chain.entries.last() {
         tx.execute("INSERT INTO db_sync_chain_head (collection, n, head) VALUES (?1, ?2, ?3)", params![collection, chain.entries.len() as i64, last.hash()])?;
+    }
+    tx.execute("DELETE FROM db_sync_epochs WHERE collection = ?1", params![collection])?;
+    let removals = chain.entries.iter().filter(|e| matches!(e.change, Change::Remove { .. }));
+    for (epoch, e) in (1u32..).zip(removals) {
+        tx.execute("INSERT INTO db_sync_epochs (collection, epoch, entry) VALUES (?1, ?2, ?3)", params![collection, epoch, e.hash()])?;
     }
     for (slot, entries) in [("chain", chain.entries.iter().collect::<Vec<_>>()), ("fork", chain.side().collect::<Vec<_>>())] {
         for (i, e) in entries.into_iter().enumerate() {

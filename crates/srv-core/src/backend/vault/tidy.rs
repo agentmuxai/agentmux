@@ -165,6 +165,17 @@ pub(super) fn is_set_aside(store: &Store, id: &str) -> Result<bool, String> {
     Ok(store.vault_archived_info(id).map_err(|e| e.to_string())?.is_some_and(|a| a.by_actor == expiry::ACTOR))
 }
 
+/// Whether `id` is an entry [`set_aside`] archived that still has a value that waits.
+fn waits_set_aside(store: &Store, id: &str) -> Result<bool, String> {
+    if !is_set_aside(store, id)? {
+        return Ok(false);
+    }
+    match store.vault_get_any(id).map_err(|e| e.to_string())? {
+        Some(row) => super::versions::holds_unsettled_value(store, &row),
+        None => Ok(false),
+    }
+}
+
 /// Puts back an entry [`set_aside`] archived; any other is left alone.
 pub(super) fn bring_back(store: &Store, id: &str) -> Result<(), String> {
     if !is_set_aside(store, id)? {
@@ -410,9 +421,9 @@ pub fn restore(store: &Store, id: &str) -> Result<String, String> {
 }
 
 /// Deletes from this machine the entries archived more than 30 days ago, each with a line saying so. Other machines that
-/// share the Vault keep them.
+/// share the Vault keep them. One sync set aside stays while it has a value that waits on the person or the site.
 pub fn purge(store: &Store) {
-    let gone = store.vault_purge_archived(now_ms() - KEEP_MS).unwrap_or_default();
+    let gone = store.vault_purge_archived(now_ms() - KEEP_MS, |id| waits_set_aside(store, id).unwrap_or(true)).unwrap_or_default();
     for (id, label) in gone {
         record(store, &id, &label, expiry::ACTOR, REMOVED, "", "done");
     }

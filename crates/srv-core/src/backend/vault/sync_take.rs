@@ -611,10 +611,11 @@ impl Taker<'_> {
         if !settled {
             return Ok(Effect::Deferred("deleted in this Vault: it waits one round, in case the entry moved to another Vault whose record has not come yet".to_string()));
         }
-        // A value changed apart from the delete is not destroyed with the entry: the entry is set aside instead, where nothing
-        // reads it and the person can restore it. The log lets the other side of a conflict go, so here is where it lasts.
-        if lost.is_some() || super::versions::holds_kept_value(self.store, &row)? {
-            super::tidy::set_aside(self.store, &row, &format!("deleted on {}; a value changed apart from that is still in it", h.version.machine))?;
+        // A value changed apart from the delete, or one that is only here, is not destroyed with the entry: the entry is set
+        // aside instead, where nothing reads it and the person can restore it. The log lets the other side of a conflict go,
+        // so here is where it lasts.
+        if lost.is_some() || super::versions::holds_value_only_here(self.store, &row)? {
+            super::tidy::set_aside(self.store, &row, &format!("deleted on {}; a value only this computer has is still in it", h.version.machine))?;
         } else {
             self.store.vault_delete(&id).map_err(|e| e.to_string())?;
         }

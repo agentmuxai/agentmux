@@ -241,6 +241,11 @@ fn a_pull_answer_is_capped_in_records_and_in_bytes_and_the_asker_refuses_one_ove
     assert_eq!((small.records.len(), small.more), (5, true));
     assert_eq!(ops::check_pull_answer(&first, 10_000), Ok(()));
     assert_eq!(ops::check_pull_answer(&first, 5), Err(OpError::TooBig), "more than was asked for");
+    let mut floored = first.clone();
+    floored.floors = (0..ops::MAX_NAMES).map(|i| (format!("machine-{i}"), 1)).collect();
+    assert_eq!(ops::check_pull_answer(&floored, 10_000), Ok(()), "as many floors as a push may state");
+    floored.floors.insert("one-more".into(), 1);
+    assert_eq!(ops::check_pull_answer(&floored, 10_000), Err(OpError::TooBig));
 
     let (mut a, b, _) = three("kanban");
     for i in 0..3 {
