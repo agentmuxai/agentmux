@@ -839,11 +839,13 @@ impl Run {
                     // durable was the default. A host the helper ran on
                     // keeps trying: its session may be there.
                     ever_attached |= attached;
+                    // So does one ssh reached where the helper never answered for a pane with no session (a
+                    // shell that prints first, a home it can't run from or lock in), known host or not.
                     if self.by_default
                         && !ever_attached
-                        && code == Some(EXIT_SSH_FAILED)
                         && attempt + 1 >= FIRST_REACH_TRIES
-                        && !crate::backend::remote::helper_hosts::known(&self.conn)
+                        && self.read_offset() == 0
+                        && (code != Some(EXIT_SSH_FAILED) || !crate::backend::remote::helper_hosts::known(&self.conn))
                     {
                         let why = stderr.lines().last().unwrap_or("").trim();
                         self.note(&format!(
@@ -1051,6 +1053,8 @@ impl Run {
         let mut buf = vec![0u8; 64 * 1024];
         let mut attached = false;
         let mut ended_here = false;
+        // The first line of what was not the helper's protocol, to show as the reason.
+        let mut unreadable: Option<String> = None;
         let mut output_ended = false;
         let mut last_heard = tokio::time::Instant::now();
         let mut ping = tokio::time::interval(PING_EVERY);
@@ -1066,7 +1070,16 @@ impl Run {
                         Ok(n) => n,
                     };
                     last_heard = tokio::time::Instant::now();
-                    let Ok(frames) = decoder.push(&buf[..n]) else { break None };
+                    let Ok(frames) = decoder.push(&buf[..n]) else {
+                        if !attached {
+                            unreadable = String::from_utf8_lossy(&buf[..n])
+                                .lines()
+                                .map(str::trim)
+                                .find(|l| !l.is_empty())
+                                .map(|l| l.chars().take(200).collect());
+                        }
+                        break None;
+                    };
                     let mut exited: Option<i32> = None;
                     let mut store_failed = false;
                     for frame in frames {
@@ -1214,7 +1227,10 @@ impl Run {
             }
         };
         let code = status.and_then(|s| s.code());
-        let stderr = stderr_task.await.unwrap_or_default();
+        let mut stderr = stderr_task.await.unwrap_or_default();
+        if let Some(line) = unreadable {
+            stderr = format!("{}\nthe host printed {line:?} instead of the helper answering", stderr.trim_end());
+        }
         Ended::Dropped {
             code,
             attached,

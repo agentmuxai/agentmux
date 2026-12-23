@@ -989,3 +989,42 @@ async fn a_pane_with_a_session_keeps_it_when_the_install_fails() {
         assert!(note.contains("The session there is kept"), "{note:?}");
     }
 }
+
+/// A host whose shell prints before every command, or that fails with its own code: the helper never answers.
+const FAKE_SSH_CHATTY: &str = r#"
+import sys
+sys.stdout.write('Welcome to the box\n')
+sys.stdout.flush()
+sys.exit(1)
+"#;
+const FAKE_SSH_CSH: &str = r#"
+import sys
+sys.stderr.write('agentmux-remote: Command not found.\n')
+sys.exit(1)
+"#;
+
+#[tokio::test]
+async fn a_new_pane_the_helper_never_answers_becomes_a_plain_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = crate::test_support::core_parts();
+    for (block, conn, script, reason) in [
+        ("chatty-block", "chattyhost", FAKE_SSH_CHATTY, "Welcome to the box"),
+        ("csh-block", "cshhost", FAKE_SSH_CSH, "Command not found."),
+    ] {
+        let Some(ssh_path) = fake_ssh(dir.path(), block, script) else {
+            eprintln!("skipped: no python to stand in for ssh");
+            return;
+        };
+        let mut run = test_run(&state, block, conn, "amx-never", ssh_path);
+        run.by_default = true;
+        let plain = run.plain.clone();
+        let (_input_tx, input_rx) = mpsc::unbounded_channel();
+        let (_leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let ended = tokio::time::timeout(Duration::from_secs(60), run.run(input_rx, leave_rx, Box::new(|_| {})))
+            .await
+            .expect("the run ends");
+        assert_eq!((ended, plain.load(Ordering::SeqCst)), (None, true), "{conn}");
+        let note = String::from_utf8_lossy(&state.filestore.read_file(block, "term").unwrap().unwrap()).into_owned();
+        assert!(note.contains("plain SSH terminal") && note.contains(reason), "{note:?}");
+    }
+}

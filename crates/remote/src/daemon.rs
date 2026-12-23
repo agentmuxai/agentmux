@@ -122,7 +122,12 @@ pub fn run(base: &Path) -> io::Result<()> {
         )
     } != 0
     {
-        return Ok(()); // another daemon is running or starting
+        let e = io::Error::last_os_error();
+        if e.kind() == io::ErrorKind::WouldBlock {
+            return Ok(()); // another daemon is running or starting
+        }
+        // A home whose filesystem takes no locks: say so instead of passing for a running daemon.
+        return Err(e);
     }
     let _lock = lock;
     let _ = std::fs::remove_file(&sock);
