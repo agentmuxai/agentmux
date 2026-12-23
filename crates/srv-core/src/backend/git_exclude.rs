@@ -11,13 +11,17 @@
 //! file. A file the project already tracks stays tracked, as an exclude entry does not apply to it.
 //!
 //! The check is made at every write, so a folder that becomes a repository after the file was first written is
-//! covered by the next launch. It looks for the repository from the folder upward, as git does, and understands a
-//! linked worktree or a submodule (`.git` a file that points to the real git folder). It is best effort: a folder
-//! that is no repository is left alone, and a failure to write the exclude is logged and never stops a launch.
+//! covered by the next launch. It looks for the repository from the folder upward, as git does, and writes only inside
+//! that repository: a `.git` file is followed for a linked worktree its repository points back to and for a submodule of
+//! a repository above it, when no container agent can write the folder holding it. It is best effort: any other folder
+//! is left alone, and a failure to write the exclude is logged and never stops a launch.
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+use crate::backend::claude_layout::{linked_worktree_git_dir, pointed_git_dir, real_path};
+use crate::backend::fs_ops::container_folders::written_by_a_container_agent;
 
 /// How far above the folder the repository is looked for.
 const MOST_PARENTS: usize = 64;
@@ -61,8 +65,7 @@ fn entries_for(work_dir: &Path, names: &[&str]) -> Option<(PathBuf, Vec<String>)
 }
 
 fn remove_patterns(exclude: &Path, patterns: &[String]) -> std::io::Result<()> {
-    // Never through a link: the file is the repository's own.
-    if !fs::symlink_metadata(exclude).is_ok_and(|m| m.is_file()) {
+    if !is_ordinary(exclude) || !exclude.is_file() {
         return Ok(());
     }
     let existing = fs::read_to_string(exclude)?;
@@ -90,35 +93,41 @@ fn find_exclude(work_dir: &Path) -> Option<(PathBuf, PathBuf)> {
         let git_dir = if meta.is_dir() {
             dot_git
         } else if meta.is_file() {
-            git_dir_from_file(dir, &dot_git)?
+            git_dir_of_pointer(dir)?
         } else {
             return None;
         };
-        return Some((
-            dir.to_path_buf(),
-            common_dir(&git_dir).join("info").join("exclude"),
-        ));
+        return Some((dir.to_path_buf(), git_dir.join("info").join("exclude")));
     }
     None
 }
 
-/// The git folder a `.git` file (a linked worktree, a submodule) names with `gitdir: <path>`; a relative path is
-/// relative to the folder that holds the file.
-fn git_dir_from_file(dir: &Path, dot_git: &Path) -> Option<PathBuf> {
-    let text = fs::read_to_string(dot_git).ok()?;
-    let target = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
-    if target.is_empty() {
+/// The git folder whose exclude list git reads for `dir`, which holds a `.git` file: the repository of a linked worktree,
+/// or a submodule's folder inside a repository above it. `None` for any other pointer.
+fn git_dir_of_pointer(dir: &Path) -> Option<PathBuf> {
+    if written_by_a_container_agent(dir) {
         return None;
     }
-    Some(dir.join(target))
+    if let Some(common) = linked_worktree_git_dir(dir, &written_by_a_container_agent) {
+        return Some(common);
+    }
+    let git_dir = pointed_git_dir(dir)?;
+    let in_a_repository_above = dir.ancestors().skip(1).take(MOST_PARENTS).any(|above| {
+        let dot_git = above.join(".git");
+        fs::symlink_metadata(&dot_git).is_ok_and(|m| m.is_dir()) && git_dir.starts_with(real_path(&dot_git).join("modules"))
+    });
+    // It has to be there: only a path that resolved says where it really is.
+    (in_a_repository_above && git_dir.is_dir() && !written_by_a_container_agent(&git_dir)).then_some(git_dir)
 }
 
-/// A linked worktree's git folder points to the main one with `commondir`, and `info/exclude` is read from there.
-fn common_dir(git_dir: &Path) -> PathBuf {
-    match fs::read_to_string(git_dir.join("commondir")) {
-        Ok(text) if !text.trim().is_empty() => git_dir.join(text.trim()),
-        _ => git_dir.to_path_buf(),
-    }
+/// Whether the list at `exclude` is where it says: its folder a folder (or not there yet) and itself a plain file (or not
+/// there yet), so nothing is written through a link.
+fn is_ordinary(exclude: &Path) -> bool {
+    let is = |path: &Path, kind: fn(&fs::Metadata) -> bool| match fs::symlink_metadata(path) {
+        Ok(m) => kind(&m),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
+    exclude.parent().is_some_and(|info| is(info, fs::Metadata::is_dir)) && is(exclude, fs::Metadata::is_file)
 }
 
 /// The exclude line for `name` in the folder `under_root` (the folder's path below the repository root): anchored at the
@@ -151,11 +160,8 @@ fn escape(path: &str) -> String {
 }
 
 fn add_patterns(exclude: &Path, patterns: &[String]) -> std::io::Result<()> {
-    // Never through a link: the file is the repository's own.
-    if let Ok(m) = fs::symlink_metadata(exclude) {
-        if !m.is_file() {
-            return Ok(());
-        }
+    if !is_ordinary(exclude) {
+        return Ok(());
     }
     let existing = fs::read_to_string(exclude).unwrap_or_default();
     let missing: Vec<&String> = patterns

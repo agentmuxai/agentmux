@@ -129,6 +129,7 @@ fn a_linked_worktree_writes_to_the_main_repositorys_exclude() {
     fs::create_dir_all(&git_dir).unwrap();
     fs::create_dir_all(&work).unwrap();
     fs::write(git_dir.join("commondir"), "../..\n").unwrap();
+    fs::write(git_dir.join("gitdir"), format!("{}\n", work.join(".git").display())).unwrap();
     fs::write(
         work.join(".git"),
         format!("gitdir: {}\n", git_dir.display()),
@@ -363,4 +364,66 @@ fn another_harnesss_file_edited_with_no_copy_to_compare_is_left_and_shown_to_git
     write_startup_instructions_respecting_existing(dir.path(), "AGENTS.md", "second rules").unwrap();
     assert_eq!(read(dir.path(), "AGENTS.md"), edited);
     assert!(lines(&exclude_of(dir.path())).is_empty());
+}
+
+/// A folder whose `.git` file names `git_dir`.
+fn pointing_at(git_dir: &Path) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(".git"), format!("gitdir: {}\n", git_dir.display())).unwrap();
+    dir
+}
+
+#[test]
+fn a_git_file_naming_a_folder_outside_the_repository_is_not_followed() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let bare = elsewhere.path().join("bare");
+    fs::create_dir_all(&bare).unwrap();
+    let work = pointing_at(&bare);
+    keep_out_of_git(work.path(), &["CLAUDE.md"]);
+    // Nor when that folder names a further one.
+    fs::write(bare.join("commondir"), "..\n").unwrap();
+    keep_out_of_git(work.path(), &["CLAUDE.md"]);
+    assert!(!bare.join("info").exists() && !elsewhere.path().join("info").exists());
+}
+
+#[test]
+fn a_linked_worktree_is_followed_only_when_its_repository_points_back_to_it() {
+    let base = tempfile::tempdir().unwrap();
+    let (repo, wt) = crate::backend::claude_layout::tests::repo_with_worktree(base.path());
+    keep_out_of_git(&wt, &["CLAUDE.md"]);
+    assert!(exclude_of(&repo).lines().any(|l| l == "/CLAUDE.md"), "{}", exclude_of(&repo));
+    // Another folder naming the same worktree folder is not that worktree.
+    let other = pointing_at(&repo.join(".git").join("worktrees").join("wt"));
+    keep_out_of_git(other.path(), &["GEMINI.md"]);
+    assert!(!exclude_of(&repo).contains("GEMINI.md"), "{}", exclude_of(&repo));
+}
+
+#[test]
+fn a_git_file_in_a_container_agents_folder_is_not_followed() {
+    let base = tempfile::tempdir().unwrap();
+    let (repo, wt) = crate::backend::claude_layout::tests::repo_with_worktree(base.path());
+    crate::backend::fs_ops::container_folders::add_for_test(&wt, "agentmux-exclude-test", "/workspace");
+    keep_out_of_git(&wt, &["CLAUDE.md"]);
+    assert!(!exclude_of(&repo).contains("CLAUDE.md"), "{}", exclude_of(&repo));
+}
+
+#[test]
+fn a_repository_folder_that_names_another_keeps_its_own_exclude() {
+    let dir = repo();
+    let elsewhere = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(".git/commondir"), format!("{}\n", elsewhere.path().display())).unwrap();
+    keep_out_of_git(dir.path(), &["CLAUDE.md"]);
+    assert_eq!(lines(&exclude_of(dir.path())), ["/CLAUDE.md"]);
+    assert!(!elsewhere.path().join("info").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_info_folder_that_is_a_link_is_not_written_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".git")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), dir.path().join(".git/info")).unwrap();
+    keep_out_of_git(dir.path(), &["CLAUDE.md"]);
+    assert!(!elsewhere.path().join("exclude").exists());
 }
