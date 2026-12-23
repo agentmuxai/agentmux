@@ -948,18 +948,17 @@ pub fn reveal_in_file_explorer(args: &serde_json::Value) -> Result<serde_json::V
         // Convert forward slashes (from JS normalisation) back to backslashes.
         let native = file_path.replace('/', "\\");
         let is_dir = std::path::Path::new(&native).is_dir();
-        let arg = if is_dir {
+        use std::os::windows::process::CommandExt;
+        let mut explorer = std::process::Command::new("explorer.exe");
+        if is_dir {
             // Open the directory itself.
-            native.clone()
+            explorer.arg(&native);
         } else {
-            // /select,<path> must be a single argument — the comma delimits the
-            // switch from the path. Reveals the file in its parent directory.
-            format!("/select,{}", native)
-        };
-        let _ = std::process::Command::new("explorer.exe")
-            .arg(arg)
-            .spawn()
-            .map_err(|e| format!("Failed to open in Explorer: {}", e))?;
+            // Reveals the file in its parent directory. Raw: quoting the whole argument (what `arg` does for a path
+            // with a space) makes Explorer open its default folder instead.
+            explorer.raw_arg(select_argument(&native));
+        }
+        let _ = explorer.spawn().map_err(|e| format!("Failed to open in Explorer: {}", e))?;
     }
     #[cfg(target_os = "macos")]
     {
@@ -991,6 +990,12 @@ pub fn reveal_in_file_explorer(args: &serde_json::Value) -> Result<serde_json::V
     }
 
     Ok(serde_json::Value::Null)
+}
+
+/// Explorer's `/select,"<path>"`: only the path is quoted, and a Windows path holds no quote.
+#[cfg(any(windows, test))]
+fn select_argument(path: &str) -> String {
+    format!("/select,\"{path}\"")
 }
 
 /// Hold for the lifetime of a native file dialog: on Windows it steps
@@ -1292,5 +1297,15 @@ mod file_manager_tests {
         );
         assert_eq!(link_for_log("https://docs.agentmux.ai/a/b"), "https://docs.agentmux.ai");
         assert_eq!(link_for_log("https://x.test/?only=query"), "https://x.test");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::select_argument;
+
+    #[test]
+    fn explorer_is_given_the_path_quoted_and_the_switch_not() {
+        assert_eq!(select_argument(r"C:\a b\c d.pdf"), r#"/select,"C:\a b\c d.pdf""#);
     }
 }
