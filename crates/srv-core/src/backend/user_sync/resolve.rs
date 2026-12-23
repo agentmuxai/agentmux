@@ -35,11 +35,15 @@ pub struct Question {
 /// What the entries held come to on this machine.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Verdict {
-    /// The entries that make the member list, the founding one first.
-    pub chain: Vec<Entry>,
+    /// The entries that make the member list, the founding one first. None when more is held than is kept: whoever
+    /// holds a chain keeps it as it is.
+    pub chain: Option<Vec<Entry>>,
     /// The hashes of the held entries that do not count.
     pub void: BTreeSet<String>,
     pub questions: Vec<Question>,
+    /// Machines a standing removal, or this machine's answer, put out that the chain still lists: each needs a removal
+    /// signed again.
+    pub owed: BTreeSet<String>,
     /// Other machines' answers that differ from this machine's on the same question.
     pub differing: Vec<Entry>,
     /// The hashes of entries that need not be kept: struck by this machine's answer, with nothing else built on them.
@@ -51,7 +55,7 @@ pub struct Verdict {
 impl Verdict {
     /// Whether nothing is to be sent or applied until a person has acted.
     pub fn paused(&self) -> bool {
-        self.too_many || !self.questions.is_empty()
+        self.too_many || !self.questions.is_empty() || !self.owed.is_empty()
     }
 }
 
@@ -255,21 +259,25 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// The machines this machine's answers have already spoken about.
-    fn answered(&self, answers: &BTreeSet<usize>) -> BTreeSet<&str> {
-        let mut named = BTreeSet::new();
-        for &i in answers {
-            if let Change::Settle { asked, out, .. } = &self.entries[i].change {
-                named.extend(asked.iter().chain(out).map(String::as_str));
+    /// The machines a standing removal, or this machine's answer, put out that the chain still lists, not having let them
+    /// in again on top of it.
+    fn owed(&self, by: &BTreeSet<usize>, chain: &[usize], state: &State) -> BTreeSet<String> {
+        let lets_in = |i: usize, x: &str| matches!(&self.entries[i].change, Change::Found { member, .. } | Change::Add { member } if member.id == x);
+        let mut owed = BTreeSet::new();
+        for &r in by {
+            for x in self.entries[r].change.puts_out() {
+                let let_in = chain.iter().rev().copied().find(|&i| lets_in(i, x));
+                if state.members.contains_key(x) && let_in.is_some_and(|i| !self.above[i].contains(&r)) {
+                    owed.insert(x.to_string());
+                }
             }
         }
-        named
+        owed
     }
 
     /// Each disputed group is asked about. So is a void removal of a machine that is still a member, once for the one
-    /// that signed it.
-    fn questions(&self, removals: &BTreeSet<usize>, void: &BTreeSet<usize>, disputed: &[BTreeSet<usize>], answers: &BTreeSet<usize>, state: &State) -> Vec<Question> {
-        let answered = self.answered(answers);
+    /// that signed it. What this machine's answer struck is not among `removals`.
+    fn questions(&self, removals: &BTreeSet<usize>, void: &BTreeSet<usize>, disputed: &[BTreeSet<usize>], state: &State) -> Vec<Question> {
         let put_out = |r: usize| self.entries[r].change.puts_out().into_iter().map(str::to_string);
         let mut questions = Vec::new();
         for group in disputed {
@@ -279,7 +287,7 @@ impl<'a> Graph<'a> {
         }
         for &r in removals {
             let signer = &self.entries[r].signer;
-            if !void.contains(&r) || disputed.iter().any(|g| g.contains(&r)) || answered.contains(signer.as_str()) {
+            if !void.contains(&r) || disputed.iter().any(|g| g.contains(&r)) {
                 continue;
             }
             let about: BTreeSet<String> = put_out(r).filter(|x| state.members.contains_key(x)).collect();
@@ -320,15 +328,17 @@ pub fn resolve(collection: &str, entries: &[Entry], me: &str) -> Verdict {
     let mut void = graph.struck_by(&strikers);
     void.extend(&ruled);
     let (chain, state) = graph.walk(collection, &void, &answers);
-    let questions = graph.questions(&removals, &void, &disputed, &answers, &state);
+    let questions = graph.questions(&removals, &void, &disputed, &state);
+    let owed = graph.owed(&standing.union(&answers).copied().collect(), &chain, &state);
     // What the answer struck is not needed, unless something that is kept is built on it. An answer is always kept.
     let unwanted: BTreeSet<usize> = ruled.iter().copied().filter(|&i| !matches!(graph.entries[i].change, Change::Settle { .. })).collect();
     let needed: BTreeSet<usize> = (0..graph.entries.len()).filter(|i| !unwanted.contains(i)).flat_map(|i| graph.above[i].iter().copied()).collect();
     let refused: BTreeSet<String> = unwanted.difference(&needed).map(|&i| graph.hashes[i].clone()).collect();
     Verdict {
         refused,
+        owed,
         differing: graph.differing(me, &answers),
-        chain: chain.into_iter().map(|i| graph.entries[i].clone()).collect(),
+        chain: Some(chain.into_iter().map(|i| graph.entries[i].clone()).collect()),
         void: void.into_iter().map(|i| graph.hashes[i].clone()).collect(),
         questions,
         too_many: false,

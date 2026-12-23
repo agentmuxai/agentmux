@@ -117,7 +117,16 @@ impl Tree {
 
     /// The members the verdict's chain leaves.
     fn listed(&self, verdict: &Verdict) -> BTreeSet<usize> {
-        verdict.chain.last().map(|e| self.members_at(self.index(e))).unwrap_or_default()
+        verdict.chain.as_ref().and_then(|c| c.last()).map(|e| self.members_at(self.index(e))).unwrap_or_default()
+    }
+
+    /// The machines the verdict's chain lets in, members still or not.
+    fn let_in(&self, verdict: &Verdict) -> BTreeSet<usize> {
+        let lets_in = |m: usize| {
+            let id = self.id(m);
+            verdict.chain.iter().flatten().any(|e| matches!(&e.change, Change::Found { member, .. } | Change::Add { member } if member.id == id))
+        };
+        (0..MACHINES).filter(|&m| lets_in(m)).collect()
     }
 
     /// Who a verdict asks about: the ones whose removals raised a question, and both sides of a mutual one.
@@ -268,6 +277,122 @@ fn a_removed_machines_removal_can_be_carried_out_too() {
     assert_eq!(t.listed(&v), set(&[0]));
 }
 
+/// Machine 0 removes machine 1; machine 2, not having heard, removes machine 0.
+fn a_remover_removed_in_turn() -> Tree {
+    let (mut t, b) = three();
+    t.remove(b, 0, 1);
+    t.remove(b, 2, 0);
+    t
+}
+
+#[test]
+fn removing_the_remover_asks_before_the_machine_it_removed_is_back() {
+    let mut t = a_remover_removed_in_turn();
+    let v = t.verdict(2);
+    assert!(v.paused());
+    assert!(!v.questions[0].mutual);
+    assert_eq!((&v.questions[0].asked, &v.questions[0].about), (&t.ids(&set(&[0])), &t.ids(&set(&[1]))));
+
+    t.answer(2, &[0], &[0, 1]);
+    let v = t.verdict(2);
+    assert!(!v.paused());
+    assert_eq!(t.listed(&v), set(&[2]));
+}
+
+#[test]
+fn a_machine_let_in_again_after_an_answer_stays_in() {
+    let mut t = a_remover_removed_in_turn();
+    let answer = t.answer(2, &[0], &[0]);
+    let v = t.verdict(2);
+    assert_eq!(t.listed(&v), set(&[1, 2]));
+
+    let back = t.add(answer, 2, 0);
+    let written = t.sign(back, 0, Change::SetPolicy { policy: Policy::AutoProven }).unwrap();
+    let v = t.verdict(2);
+    assert!(!v.paused());
+    assert_eq!(t.listed(&v), set(&[0, 1, 2]));
+    assert!(!v.void.contains(&t.entries[written].hash()));
+}
+
+/// Machine 0 and the four it lets in, and the entry that completes them.
+fn five() -> (Tree, usize) {
+    let (mut t, b) = three();
+    let c = t.add(b, 0, 3);
+    let d = t.add(c, 0, 4);
+    (t, d)
+}
+
+/// Machines 1 and 2 remove each other and the person on 0 keeps 1: the tree, and the answer.
+fn kept_one_of_two() -> (Tree, usize) {
+    let (mut t, b) = five();
+    t.remove(b, 1, 2);
+    t.remove(b, 2, 1);
+    let answer = t.answer(0, &[1, 2], &[2]);
+    (t, answer)
+}
+
+#[test]
+fn a_kept_machines_later_removal_is_asked_about_when_it_is_void() {
+    let (mut t, answer) = kept_one_of_two();
+    t.remove(answer, 1, 4);
+    t.remove(answer, 3, 1);
+    let v = t.verdict(0);
+    assert_eq!(v.questions.len(), 1);
+    assert_eq!((&v.questions[0].asked, &v.questions[0].about), (&t.ids(&set(&[1])), &t.ids(&set(&[4]))));
+}
+
+#[test]
+fn so_is_one_from_a_machine_let_in_again_after_the_answer() {
+    let (mut t, answer) = kept_one_of_two();
+    let back = t.add(answer, 0, 2);
+    t.remove(back, 2, 4);
+    t.remove(back, 3, 2);
+    let v = t.verdict(0);
+    assert_eq!(v.questions.len(), 1);
+    assert_eq!((&v.questions[0].asked, &v.questions[0].about), (&t.ids(&set(&[2])), &t.ids(&set(&[4]))));
+}
+
+#[test]
+fn an_answer_that_leaves_the_chain_is_owed_until_a_removal_is_signed_again() {
+    let (mut t, b) = five();
+    let under = t.sign(b, 1, Change::SetPolicy { policy: Policy::Approve }).unwrap();
+    t.remove(under, 2, 0);
+    t.remove(under, 0, 2);
+    t.answer(0, &[0, 2], &[2]);
+    assert!(!t.verdict(0).paused());
+
+    // Machine 3, not having heard, removes the one whose entry the answer stands on.
+    t.remove(b, 3, 1);
+    let v = t.verdict(0);
+    assert!(v.questions.is_empty());
+    assert_eq!(v.owed, t.ids(&set(&[2])));
+    assert!(v.paused());
+    assert!(t.verdict(4).paused());
+
+    let at = t.index(v.chain.as_ref().and_then(|c| c.last()).unwrap());
+    t.remove(at, 0, 2);
+    let v = t.verdict(0);
+    assert!(v.owed.is_empty());
+    assert_eq!(t.listed(&v), set(&[0, 3, 4]));
+}
+
+#[test]
+fn an_answer_to_another_question_leaves_the_first_standing() {
+    let (mut t, b) = five();
+    let one = t.remove(b, 0, 1);
+    t.remove(one, 0, 3);
+    t.remove(b, 1, 2);
+    t.answer(0, &[1], &[1]);
+    t.remove(b, 3, 4);
+    let v = t.verdict(0);
+    assert_eq!(v.questions.len(), 1);
+    assert_eq!(v.questions[0].asked, t.ids(&set(&[3])));
+    t.answer(0, &[3], &[3]);
+    let v = t.verdict(0);
+    assert!(!v.paused());
+    assert_eq!(t.listed(&v), set(&[0, 2, 4]));
+}
+
 #[test]
 fn past_the_total_it_waits_for_a_person() {
     let mut t = Tree::new();
@@ -278,6 +403,7 @@ fn past_the_total_it_waits_for_a_person() {
     let v = t.verdict(0);
     assert!(v.too_many);
     assert!(v.paused());
+    assert!(v.chain.is_none());
 }
 
 /// A seeded xorshift, so a failing list is found again by its seed.
@@ -446,6 +572,87 @@ fn a_persons_answer_stays_answered_whatever_is_added_after_it() {
         let held: Vec<Entry> = t.entries.iter().filter(|e| !v.refused.contains(&e.hash())).cloned().collect();
         let fewer = resolve(C, &held, &t.id(me));
         assert_eq!((&fewer.chain, &fewer.questions), (&v.chain, &v.questions), "seed {seed}");
+    }
+    assert!(answered > 50, "the lists asked too little to test an answer: {answered}");
+}
+
+/// One to three entries by computers that have not heard: on the entries of `places` and on one another. The machines
+/// they remove, which are removed honestly.
+fn side(t: &mut Tree, rng: &mut Rng, mut places: Vec<usize>) -> BTreeSet<usize> {
+    let mut removed = BTreeSet::new();
+    for _ in 0..1 + rng.below(3) {
+        let at = places[rng.below(places.len())];
+        let members = t.members_at(at);
+        let writers: BTreeSet<usize> = members.intersection(&set(&HONEST)).copied().collect();
+        if writers.is_empty() {
+            continue;
+        }
+        let by = rng.pick(&writers);
+        let out: BTreeSet<usize> = set(&HONEST).difference(&members).copied().collect();
+        let others: BTreeSet<usize> = writers.iter().copied().filter(|&m| m != by).collect();
+        let made = match rng.below(4) {
+            0 if !out.is_empty() => {
+                let who = rng.pick(&out);
+                Some(t.add(at, by, who))
+            }
+            2 | 3 if !others.is_empty() => {
+                let who = rng.pick(&others);
+                removed.insert(who);
+                Some(t.remove(at, by, who))
+            }
+            _ => t.sign(at, by, Change::SetPolicy { policy: Policy::Approve }),
+        };
+        places.extend(made);
+    }
+    removed
+}
+
+/// Fails when a removed machine is in, or a member whose admission still stands is out, and nothing says so.
+fn never_unnoticed(t: &Tree, v: &Verdict, stay: &BTreeSet<usize>, theirs: &BTreeSet<usize>, seed: u64) {
+    let listed = t.listed(v);
+    let back = listed.intersection(theirs).next().is_some();
+    let dropped = stay.difference(&listed).any(|m| t.let_in(v).contains(m));
+    let noticed = !v.questions.is_empty() || !v.owed.is_empty();
+    assert!(noticed || !(back || dropped), "seed {seed}: {listed:?}, kept {stay:?}, and nothing asked or owed");
+}
+
+#[test]
+fn computers_writing_side_by_side_never_change_who_is_in_unnoticed() {
+    let mut answered = 0;
+    for seed in 0..300 {
+        let mut rng = Rng::new(seed);
+        let (mut t, removal) = honest_list(&mut rng);
+        let honest: Vec<usize> = (0..t.entries.len()).collect();
+        let clean = t.listed(&t.verdict(2));
+        let mut theirs = set(&[1]);
+        attack(&mut t, &mut rng, removal, &mut theirs, 4, None);
+        let mut removed = side(&mut t, &mut rng, honest.clone());
+        let v = t.verdict(2);
+        let stay: BTreeSet<usize> = clean.difference(&removed).copied().collect();
+        never_unnoticed(&t, &v, &stay, &theirs, seed);
+
+        let asked = t.asked_of(&v);
+        if asked.is_empty() {
+            continue;
+        }
+        let mut out: BTreeSet<usize> = asked.intersection(&theirs).copied().collect();
+        out.insert(1);
+        let out: Vec<usize> = out.into_iter().collect();
+        let named: Vec<usize> = asked.union(&set(&[1])).copied().collect();
+        let at = t.tip(2, &out);
+        let kept: BTreeSet<usize> = t.members_at(at).into_iter().filter(|m| HONEST.contains(m) && !out.contains(m)).collect();
+        if kept.is_empty() {
+            continue;
+        }
+        let me = rng.pick(&kept);
+        let at = t.tip(me, &out);
+        let answer = t.settle(at, me, &named, &out).expect("an answer");
+        answered += 1;
+        never_unnoticed(&t, &t.verdict(me), &BTreeSet::new(), &theirs, seed);
+        attack(&mut t, &mut rng, removal, &mut theirs, 4, Some(answer));
+        removed.extend(side(&mut t, &mut rng, honest.iter().copied().chain([answer]).collect()));
+        let stay: BTreeSet<usize> = clean.difference(&removed).copied().collect();
+        never_unnoticed(&t, &t.verdict(me), &stay, &theirs, seed);
     }
     assert!(answered > 50, "the lists asked too little to test an answer: {answered}");
 }

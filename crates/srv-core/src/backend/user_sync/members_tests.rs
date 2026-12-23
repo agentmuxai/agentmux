@@ -536,7 +536,7 @@ fn an_answer_that_lost_its_place_loses_its_epoch_for_each_it_put_out() {
     let lost = answer(&chain, &ka, &a, &[&b, &c], ended(&[(&a, 1)]));
     let mut p = chain.clone();
     assert_eq!(p.take(C, NOBODY, lost.clone()), Ok(Taken::Extended));
-    let got: Vec<(u32, String)> = lost_removals(&p, &removals_before(&p), &Ok(Taken::Replaced(vec![lost]))).into_iter().map(|l| (l.epoch, l.target)).collect();
+    let got: Vec<(u32, String)> = lost_removals(&p, C, &removals_before(&p), &Ok(Taken::Replaced(vec![lost]))).into_iter().map(|l| (l.epoch, l.target)).collect();
     assert_eq!(got, vec![(1, b.id), (1, c.id)]);
 }
 
@@ -547,7 +547,7 @@ fn an_answer_that_names_a_machine_already_out_loses_nothing_for_it() {
     assert_eq!(chain.take(C, NOBODY, gone), Ok(Taken::Extended));
     let kept = answer(&chain, &ka, &a, &[&b], BTreeMap::new());
     assert_eq!(chain.take(C, NOBODY, kept.clone()), Ok(Taken::Extended));
-    assert!(lost_removals(&chain, &removals_before(&chain), &Ok(Taken::Replaced(vec![kept]))).is_empty());
+    assert!(lost_removals(&chain, C, &removals_before(&chain), &Ok(Taken::Replaced(vec![kept]))).is_empty());
 }
 
 #[test]
@@ -561,4 +561,17 @@ fn a_machine_an_answer_named_before_it_was_let_in_is_put_out_by_what_came_after(
     let gone = chain.next(&ka, C, &a.id, Change::Remove { id: late.id.clone(), ended: ended(&[(&a, 1), (&b, 1), (&c, 1)]) }).unwrap();
     assert_eq!(chain.take(C, NOBODY, gone), Ok(Taken::Extended));
     assert_eq!(put_out_at(&chain.entries, &late.id), Some(chain.entries.len() - 1));
+}
+
+#[test]
+fn keeping_a_machine_that_is_out_already_waits_for_nothing_when_it_loses_its_place() {
+    let (mut chain, [ka, _, kc], [a, b, c]) = three();
+    let removal = chain.next(&ka, C, &a.id, Change::Remove { id: b.id.clone(), ended: ended(&[(&a, 1), (&c, 1)]) }).unwrap();
+    assert_eq!(chain.take(C, NOBODY, removal), Ok(Taken::Extended));
+    let keep = answer(&chain, &kc, &c, &[&b], BTreeMap::new());
+    let (_, d) = machine(4);
+    let later = chain.next(&ka, C, &a.id, Change::Add { member: d }).unwrap();
+    assert_eq!(chain.take(C, NOBODY, keep.clone()), Ok(Taken::Extended));
+    assert_eq!(chain.take(C, NOBODY, later), Ok(Taken::Replaced(vec![keep])));
+    assert!(chain.removals_beside(C, NOBODY).is_empty());
 }

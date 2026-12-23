@@ -297,7 +297,7 @@ pub fn held_back(conn: &Connection, collection: &str) -> Option<(usize, Vec<Stri
 /// written. Not while this machine is taking back what it wrote (its next sequence is not known), while the epoch is
 /// contested, or before the key of the epoch is here.
 pub(super) fn settle(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> {
-    if !ctx.active || !waiting(ctx.conn, collection)? || log::is_held(ctx.conn, collection)? || ops::paused(ctx, collection) || ops::owed(ctx, collection) {
+    if !ctx.active || !waiting(ctx.conn, collection)? || log::is_held(ctx.conn, collection)? || ops::paused(ctx, collection) {
         return Ok(0);
     }
     let Some(chain) = ctx.chains.get(collection) else { return Ok(0) };

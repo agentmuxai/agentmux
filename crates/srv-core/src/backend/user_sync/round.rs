@@ -260,7 +260,7 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
                 let epochs = ops::removals_before(chain);
                 match chain.take(collection, ctx.me.id, entry) {
                     Ok(t) => {
-                        lost.extend(ops::lost_removals(chain, &epochs, &Ok(t.clone())));
+                        lost.extend(ops::lost_removals(chain, collection, &epochs, &Ok(t.clone())));
                         taken.push(Ok(t));
                     }
                     // An entry on a branch that loses is a result, as `ops::members` records it. So is one that follows no entry
@@ -277,7 +277,7 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
             for entry in ans.beside.iter().cloned() {
                 let epochs = ops::removals_before(chain);
                 let t = chain.take(collection, ctx.me.id, entry);
-                lost.extend(ops::lost_removals(chain, &epochs, &t));
+                lost.extend(ops::lost_removals(chain, collection, &epochs, &t));
             }
             // What was taken before an entry that does not verify is stored as it is for any other.
             ops::store_taken(ctx.conn, ctx.keys, &ctx.me, collection, chain, &lost).map_err(|e| Ended::Failed(format!("{e:?}")))?;

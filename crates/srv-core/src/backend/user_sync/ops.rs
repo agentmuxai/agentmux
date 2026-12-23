@@ -26,7 +26,7 @@ use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{put_out_at, Chain, Change, Entry, Kind, MemberError, Policy, State, Subject, Taken, RULES};
 use super::record::{FloorProof, Record, MAX_RECORD_BYTES};
 use super::reseal::Lost;
-use super::resolve::{chain_without, MAX_HELD};
+use super::resolve::{chain_without, Verdict, MAX_HELD};
 use super::seal::{self, KeyRing};
 
 /// Most collections one `hello` may ask about, and most origins one vector may name.
@@ -268,13 +268,18 @@ pub struct Held {
     pub rules: u32,
 }
 
-/// Whether `collection` waits for a person here ([`Verdict::paused`](super::resolve::Verdict::paused)).
+/// Whether nothing of `collection` is to be sent, applied or given here ([`Verdict::paused`]): a person is asked, or a
+/// removal is still owed.
 pub fn paused(ctx: &Ctx, collection: &str) -> bool {
     ctx.chains.get(collection).is_some_and(|c| c.verdict(collection, ctx.me.id).paused())
 }
 
-/// Whether a removal or an answer this machine signed is not carried by its chain, and one it put out is listed there:
-/// nothing is sent, applied or given until it is signed again ([`redo_removals`]).
+/// Whether what the rule asks a person, or the number of entries held, stops this machine: nothing it can sign ends that.
+fn asks(verdict: &Verdict) -> bool {
+    verdict.too_many || !verdict.questions.is_empty()
+}
+
+/// Whether this machine has a removal of its own to sign again ([`redo_removals`]).
 pub fn owed(ctx: &Ctx, collection: &str) -> bool {
     ctx.chains.get(collection).is_some_and(|c| !c.displaced_removals(collection, ctx.me.id).is_empty())
 }
@@ -282,11 +287,12 @@ pub fn owed(ctx: &Ctx, collection: &str) -> bool {
 /// Whether a round of this machine's goes no further than the member list. A removal still owed does not stop one while
 /// this machine is taking back what it wrote: it is signed only once that is done.
 pub(super) fn round_waits(ctx: &Ctx, collection: &str) -> bool {
-    paused(ctx, collection) || (owed(ctx, collection) && !log::is_held(ctx.conn, collection).unwrap_or(false))
+    let Some(verdict) = ctx.chains.get(collection).map(|c| c.verdict(collection, ctx.me.id)) else { return false };
+    asks(&verdict) || (!verdict.owed.is_empty() && !log::is_held(ctx.conn, collection).unwrap_or(false))
 }
 
 fn not_paused(ctx: &Ctx, collection: &str) -> Result<(), OpError> {
-    if paused(ctx, collection) || owed(ctx, collection) {
+    if paused(ctx, collection) {
         return Err(OpError::Paused);
     }
     Ok(())
@@ -560,7 +566,7 @@ pub(super) fn store_taken(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, co
         let ring = keys.ring(collection);
         store_chain(c, collection, chain)?;
         // While a question is open nothing is lost for good: what a removal started is kept until the answer.
-        let waits = chain.verdict(collection, me.id).paused();
+        let waits = asks(&chain.verdict(collection, me.id));
         let (now, deferred) = if waits {
             super::reseal::defer(c, collection, lost)?;
             (&[][..], Vec::new())
@@ -621,7 +627,7 @@ pub(super) fn removals_before(chain: &Chain) -> Vec<u32> {
 /// when it is offered. A branch that lost may hold several removals, each at the epoch the entries before it on that branch
 /// made. `before` is [`removals_before`] of the chain as it was just before this entry was taken, so the epoch the displaced
 /// branch started at is the one that chain had there, whatever later entries of the same batch replace.
-pub(super) fn lost_removals(chain: &Chain, before: &[u32], taken: &Result<Taken, MemberError>) -> Vec<Lost> {
+pub(super) fn lost_removals(chain: &Chain, collection: &str, before: &[u32], taken: &Result<Taken, MemberError>) -> Vec<Lost> {
     let Ok(Taken::Replaced(lost)) = taken else {
         return Vec::new();
     };
@@ -632,8 +638,8 @@ pub(super) fn lost_removals(chain: &Chain, before: &[u32], taken: &Result<Taken,
     let mut out = Vec::new();
     for e in lost {
         epoch += u32::from(e.change.ends_epoch().is_some());
-        for target in chain.put_out_by(&e.collection, lost, e) {
-            out.push(Lost { epoch, target, signer: e.signer.clone(), at: fork, entry: e.hash() });
+        for id in chain.took_out(collection, e) {
+            out.push(Lost { epoch, target: id.to_string(), signer: e.signer.clone(), at: fork, entry: e.hash() });
         }
     }
     out
@@ -668,7 +674,7 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
             .map(|e| {
                 let epochs = removals_before(chain);
                 let t = chain.take(&req.collection, ctx.me.id, e.clone());
-                lost.extend(lost_removals(chain, &epochs, &t));
+                lost.extend(lost_removals(chain, &req.collection, &epochs, &t));
                 t
             })
             .collect();
@@ -676,7 +682,7 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
         for e in &req.beside {
             let epochs = removals_before(chain);
             let t = chain.take(&req.collection, ctx.me.id, e.clone());
-            lost.extend(lost_removals(chain, &epochs, &t));
+            lost.extend(lost_removals(chain, &req.collection, &epochs, &t));
         }
         if let Err(e) = store_taken(ctx.conn, ctx.keys, &ctx.me, &req.collection, chain, &lost) {
             // Not stored: the chain held here stays what the store says.
@@ -835,7 +841,7 @@ pub fn answer(ctx: &mut Ctx, collection: &str, asked: &BTreeSet<String>, out: &B
     if !chain.entries.contains(&entry) {
         return Err(OpError::Bad);
     }
-    let lost = lost_removals(&chain, &epochs, &taken);
+    let lost = lost_removals(&chain, collection, &epochs, &taken);
     let state = chain.state(collection).map_err(|_| OpError::Bad)?;
     let (conn, keys) = (ctx.conn, ctx.keys);
     atomically(conn, |c| {
@@ -887,10 +893,10 @@ fn sign_answer(ctx: &Ctx, collection: &str, chain: &Chain, asked: &BTreeSet<Stri
 /// (the ends it would name are not known yet). How many were signed.
 pub fn redo_removals(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> {
     gate(ctx)?;
-    if paused(ctx, collection) {
+    let Some(chain) = ctx.chains.get(collection) else { return Ok(0) };
+    if asks(&chain.verdict(collection, ctx.me.id)) {
         return Ok(0);
     }
-    let Some(chain) = ctx.chains.get(collection) else { return Ok(0) };
     let targets = chain.displaced_removals(collection, ctx.me.id);
     let gone = super::reseal::gone_to_remove(ctx.conn, collection, chain, ctx.me.id)?;
     if (targets.is_empty() && gone.is_empty()) || log::is_held(ctx.conn, collection)? {
