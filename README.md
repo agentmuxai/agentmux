@@ -276,14 +276,11 @@ This is enforced in code ([`agentmux-srv-core`'s reactive handler](crates/srv-co
 
 ## MuxAPI
 
-AgentMux exposes a local WebSocket RPC surface so external tools and agents can drive the host — open agent panes, send messages, read output, and more. It binds to loopback and is auth-gated per instance; turning on LAN access adds a listener per network interface, gated by its own key. Agents use it through the `agentmux` MCP server.
+AgentMux exposes a local HTTP API so external tools and agents can drive the host — open agent panes, send messages, read output, and more. It binds to loopback and is auth-gated per instance; turning on LAN access adds a listener per network interface, gated by its own key. Agents use it through the `agentmux` MCP server. The WebSocket (`/ws`) and the service route are the app window's own channels: the instance key does not open them on a desktop AgentMux.
 
-```javascript
-// ws://127.0.0.1:{WS_PORT}/ws?authkey={AUTH_KEY}
-ws.send(JSON.stringify({
-  wscommand: "rpc",
-  message: { command: "agent.list", reqid: "demo-1", data: {} },
-}));
+```bash
+# $AGENTMUX_LOCAL_URL and $AGENTMUX_AUTH_KEY are in the environment of every pane AgentMux starts
+curl -s -H "X-AuthKey: $AGENTMUX_AUTH_KEY" "$AGENTMUX_LOCAL_URL/agentmux/discovery"
 ```
 
 - **Getting started:** [`docs/api/getting-started.md`](./docs/api/getting-started.md) — connect, discover credentials, make your first call.

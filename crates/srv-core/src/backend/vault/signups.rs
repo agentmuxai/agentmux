@@ -9,12 +9,55 @@
 
 use std::collections::BTreeMap;
 
+use super::setting_key::AGENTMUX;
 use super::signins::{self, Space};
 use super::{insert_in, record, seal, EntryChange, NewEntry, Parts, PERSON};
 use crate::backend::storage::store::Store;
 
 /// On a sign-in made on a sign-up form that hasn't been sent with it yet.
 pub const UNCONFIRMED: &str = "unconfirmed: made on sign-up, not yet sent";
+/// The same once a form was sent with it: nothing said the site took it, and it may well have. The person's own lists
+/// offer it, marked; nothing fills it on its own and no agent is given it.
+pub const SENT: &str = "unconfirmed: sent on sign-up, not confirmed";
+
+/// Whether `tags` mark a password made on a sign-up that no site is known to have taken.
+pub fn unconfirmed(tags: &[String]) -> bool {
+    tags.iter().any(|t| t == UNCONFIRMED || t == SENT)
+}
+
+/// Whether `tags` mark one that was sent: [`SENT`].
+pub(super) fn sent_unconfirmed(tags: &[String]) -> bool {
+    tags.iter().any(|t| t == SENT)
+}
+
+/// A form was sent with `password`, made for entry `id` and not confirmed, as `username`: the entry is marked sent and
+/// records the name. False for any other password, or an entry confirmed or gone.
+pub fn mark_sent(store: &Store, id: &str, username: &str, password: &str) -> Result<bool, String> {
+    let Some(row) = store.vault_get(id).map_err(|e| e.to_string())? else { return Ok(false) };
+    let mut tags = signins::tags_of(&row);
+    if row.kind != "login" || !unconfirmed(&tags) || seal::open(&seal::key(false)?, &row.id, &row.sealed)?.get("password") != Some(password) {
+        return Ok(false);
+    }
+    tags.retain(|t| t != UNCONFIRMED && t != SENT);
+    tags.push(SENT.to_string());
+    let mut fields = signins::fields_of(&row);
+    if !username.is_empty() {
+        fields.insert(signins::USERNAME.to_string(), username.to_string());
+    }
+    super::update_as(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields, tags, parts: Parts::default(), clear: Vec::new() }, AGENTMUX, "", None)?;
+    Ok(true)
+}
+
+/// The sent, unconfirmed entry of `s` that holds exactly `username` and `password`: what a sign-in with them confirms.
+pub fn sent_as(store: &Store, s: &Space, username: &str, password: &str) -> Result<Option<String>, String> {
+    for row in signins::held(store, s)? {
+        let named = signins::fields_of(&row).get(signins::USERNAME).map(String::as_str).unwrap_or("") == username;
+        if named && sent_unconfirmed(&signins::tags_of(&row)) && seal::open(&seal::key(false)?, &row.id, &row.sealed)?.get("password") == Some(password) {
+            return Ok(Some(row.id));
+        }
+    }
+    Ok(None)
+}
 
 /// On a password an agent made in an Incognito tab, which keeps no sign-ins: it
 /// is kept in Personal, since the account it opened is real (spec §9.2).
@@ -46,10 +89,13 @@ pub fn create_tagged(store: &Store, s: &Space, username: &str, password: &str, e
 /// the caller makes a new entry.
 pub fn replace(store: &Store, id: &str, password: &str) -> Result<Option<String>, String> {
     let Some(row) = store.vault_get(id).map_err(|e| e.to_string())? else { return Ok(None) };
-    let tags = signins::tags_of(&row);
-    if !tags.iter().any(|t| t == UNCONFIRMED) {
+    let mut tags = signins::tags_of(&row);
+    if !unconfirmed(&tags) {
         return Ok(None);
     }
+    // The new password has not been sent.
+    tags.retain(|t| t != SENT && t != UNCONFIRMED);
+    tags.insert(0, UNCONFIRMED.to_string());
     let mut parts = Parts::default();
     parts.0.insert("password".to_string(), password.to_string());
     super::update(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields: signins::fields_of(&row), tags, parts, clear: Vec::new() })?;
@@ -63,14 +109,14 @@ pub fn replace(store: &Store, id: &str, password: &str) -> Result<Option<String>
 pub fn confirm(store: &Store, id: &str, username: &str, password: &str) -> Result<bool, String> {
     let Some(row) = store.vault_get(id).map_err(|e| e.to_string())? else { return Ok(false) };
     let mut tags = signins::tags_of(&row);
-    if row.kind != "login" || !tags.iter().any(|t| t == UNCONFIRMED) {
+    if row.kind != "login" || !unconfirmed(&tags) {
         return Ok(false);
     }
     let parts = seal::open(&seal::key(false)?, &row.id, &row.sealed)?;
     if parts.get("password") != Some(password) {
         return Ok(false);
     }
-    tags.retain(|t| t != UNCONFIRMED);
+    tags.retain(|t| t != UNCONFIRMED && t != SENT);
     let mut fields = signins::fields_of(&row);
     let site = fields.get(signins::SITE).cloned().unwrap_or_default();
     if !username.is_empty() {
@@ -81,19 +127,37 @@ pub fn confirm(store: &Store, id: &str, username: &str, password: &str) -> Resul
     Ok(true)
 }
 
-/// A sign-up form of `s` was sent with `password` as `username`: confirm the
-/// unconfirmed entry made for `s` with exactly that password, if there is one.
+/// The form came back after [`confirm`], a sign-up's or a sign-in's: entry `id` is sent and unconfirmed again, so that another password
+/// asked for replaces this one. False when the entry no longer holds `password`, or is unconfirmed already.
+pub fn unconfirm(store: &Store, id: &str, password: &str) -> Result<bool, String> {
+    let Some(row) = store.vault_get(id).map_err(|e| e.to_string())? else { return Ok(false) };
+    let mut tags = signins::tags_of(&row);
+    if row.kind != "login" || unconfirmed(&tags) {
+        return Ok(false);
+    }
+    if seal::open(&seal::key(false)?, &row.id, &row.sealed)?.get("password") != Some(password) {
+        return Ok(false);
+    }
+    tags.push(SENT.to_string());
+    let fields = signins::fields_of(&row);
+    let site = fields.get(signins::SITE).cloned().unwrap_or_default();
+    super::update_as(store, EntryChange { id: row.id.clone(), label: row.label.clone(), fields, tags, parts: Parts::default(), clear: Vec::new() }, AGENTMUX, "", None)?;
+    record(store, &row.id, &row.label, AGENTMUX, "sign-up not taken", &site, "done");
+    Ok(true)
+}
+
+/// The unconfirmed entry made for `s` with exactly `password`, if there is one.
 /// Found in the Vault, not in memory, so a form sent after an srv restart, or
-/// long after the password was made, still confirms it. Returns its id.
-pub fn confirm_sent(store: &Store, s: &Space, username: &str, password: &str) -> Result<Option<String>, String> {
+/// long after the password was made, is still known. Changes nothing.
+pub fn made_with(store: &Store, s: &Space, password: &str) -> Result<Option<String>, String> {
     let key = seal::key(false)?;
     for row in store.vault_list().map_err(|e| e.to_string())? {
         let fields = signins::fields_of(&row);
         let get = |k: &str| fields.get(k).map(String::as_str).unwrap_or("");
-        if row.kind != "login" || get(signins::PROFILE) != s.profile || !signins::same_site(get(signins::SITE), &s.origin) || !signins::tags_of(&row).iter().any(|t| t == UNCONFIRMED) {
+        if row.kind != "login" || get(signins::PROFILE) != s.profile || !signins::same_site(get(signins::SITE), &s.origin) || !unconfirmed(&signins::tags_of(&row)) {
             continue;
         }
-        if seal::open(&key, &row.id, &row.sealed)?.get("password") == Some(password) && confirm(store, &row.id, username, password)? {
+        if seal::open(&key, &row.id, &row.sealed)?.get("password") == Some(password) {
             return Ok(Some(row.id));
         }
     }
