@@ -91,6 +91,25 @@ describe("a drone being edited and the idle reload", () => {
         expect(recycleBlockers()).not.toContain(WHY);
     });
 
+    it("holds it for an edit typed before srv has said which save the drone was opened at", async () => {
+        rpc.state.mockImplementation(() => new Promise(() => {}));
+        void model.openDrone("d1");
+        await flush();
+        expect(recycleBlockers()).not.toContain(WHY);
+        model.setName("Mine, renamed at once");
+        expect(recycleBlockers()).toContain(WHY);
+    });
+
+    it("holds it for an edit when srv could not say which save the drone was opened at", async () => {
+        rpc.state.mockImplementation(async () => {
+            throw new Error("busy");
+        });
+        await model.openDrone("d1");
+        await flush();
+        model.setName("Mine, renamed");
+        expect(recycleBlockers()).toContain(WHY);
+    });
+
     it("counts a new drone once something is put in it, not while it is blank", () => {
         model.newDrone();
         expect(recycleBlockers()).not.toContain(WHY);

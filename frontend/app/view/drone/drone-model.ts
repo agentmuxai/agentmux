@@ -590,10 +590,13 @@ export class DroneViewModel {
 
     /** Remember what the open drone is now, as srv has it, so a later change by someone else can be told from the person's own edits. */
     private async markBase(stored: DroneDefinition): Promise<void> {
-        this.base = null;
+        // What was stored is known now, so an edit counts as unsaved from the first keystroke; which save it was
+        // comes from srv, and until then a change by someone else is not looked for.
+        const base = { content: droneContent(stored), revision: "" };
+        this.base = base;
         try {
             const st = await RpcApi.GetDroneStateCommand(TabRpcClient, { id: stored.id });
-            if (this.draftAtom().id === stored.id) this.base = { content: droneContent(stored), revision: st.revision };
+            if (this.base === base) this.base = { ...base, revision: st.revision };
         } catch {
             // Without it a change by someone else is not noticed; saving still works.
         }
@@ -614,7 +617,7 @@ export class DroneViewModel {
     private async checkOpenDrone(): Promise<void> {
         const id = this.draftAtom().id;
         const base = this.base;
-        if (!id || !base || this.saving || this.disposed) return;
+        if (!id || !base?.revision || this.saving || this.disposed) return;
         try {
             const st = await RpcApi.GetDroneStateCommand(TabRpcClient, { id });
             if (st.revision === base.revision) return;
