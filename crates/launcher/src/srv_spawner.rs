@@ -828,9 +828,14 @@ fn spawn_failure_words(e: &SrvSpawnError, data_dir: &std::path::Path) -> Option<
         SrvSpawnError::SharedFolderHeld(owner) => (SHARED_FOLDER_HELD_DIALOG_TITLE, shared_folder_held_dialog_body(owner)),
         // One AgentMux per computer: an AgentMux Headless runs, so this desktop does not start a second one.
         SrvSpawnError::HeadlessRunning { url, .. } => (HEADLESS_RUNNING_DIALOG_TITLE, headless_running_dialog_body(url)),
+        SrvSpawnError::EstartTimeout => (SLOW_START_DIALOG_TITLE, SLOW_START_DIALOG_BODY.to_string()),
         _ => return None,
     })
 }
+
+const SLOW_START_DIALOG_TITLE: &str = "AgentMux took too long to start";
+const SLOW_START_DIALOG_BODY: &str = "AgentMux's background service did not answer in time, so AgentMux did not start. \
+This can happen on a busy or slow computer: start AgentMux again.";
 
 /// Resolve the agentmux-srv binary path from the LAUNCHER's vantage
 /// point.
@@ -938,6 +943,12 @@ mod migration_failed_tests {
     fn display_names_the_migration_and_carries_srv_reason() {
         let e = SrvSpawnError::MigrationFailed("migration 0007 failed: disk I/O error".into());
         assert_eq!(e.to_string(), "database migration failed: migration 0007 failed: disk I/O error");
+    }
+
+    #[test]
+    fn a_server_too_slow_to_start_is_said_on_screen() {
+        let (_, body) = spawn_failure_words(&SrvSpawnError::EstartTimeout, std::path::Path::new("data")).expect("a box");
+        assert!(body.contains("start AgentMux again"), "{body}");
     }
 
     #[test]
