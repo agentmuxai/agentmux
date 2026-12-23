@@ -214,6 +214,14 @@ mod tests {
     }
 
     #[test]
+    fn an_incognito_pane_is_not_named() {
+        crate::browser_pane::identity::set_for_block("rm-private", Some("incognito:0f0e2d1c-aaaa-bbbb-cccc-0123456789ab"));
+        assert_eq!(shown_origin("rm-private", "https://hidden-site.example:8443/a"), "incognito");
+        assert_eq!(shown_origin("rm-plain", "https://example.com/a?b"), "https://example.com");
+        assert_eq!(shown_origin("", "about:blank"), "about:");
+    }
+
+    #[test]
     fn every_renderer_is_a_line_largest_first_with_its_role_and_origin() {
         let entries = [
             entry(10, "main", None, true, false),

@@ -158,6 +158,21 @@ fn the_event_log_gets_no_address_of_an_incognito_pane() {
     assert!(!logged(patch("private", "hidden-site.example")).contains("hidden-site"));
     assert!(!logged(patch("gone", "hidden-site.example")).contains("hidden-site"), "a pane that can't be found counts as Incognito");
     assert!(logged(patch("plain", "plain-site.example")).contains("plain-site.example"));
+
+    // A pane that isn't Incognito keeps its address and path, and no user info, query or fragment.
+    let whole = "https://someone:s3cret@plain-site.example/a?code=s3cret#s3cret";
+    let lines = [
+        logged(Event::BlockCreated {
+            tab_id: "t".into(),
+            block_id: "new".into(),
+            meta: json!({ "view": "browser", "url": whole, "browser:popup_windows": [{ "url": whole }] }),
+            version: 1,
+        }),
+        logged(Event::BlockMetaUpdated { block_id: "plain".into(), meta_patch: json!({ "url": whole }), version: 2 }),
+    ];
+    for line in lines {
+        assert!(line.contains("https://plain-site.example/a") && !line.contains("s3cret"), "{line}");
+    }
 }
 
 #[test]
