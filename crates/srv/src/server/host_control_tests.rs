@@ -9,6 +9,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
 
 use super::*;
+use crate::backend::background_set;
 use crate::backend::shutdown_events::WorkspaceStopView;
 use crate::server::external_host::Host;
 
@@ -22,6 +23,7 @@ fn seen(turn_active: bool, minutes_ago: Option<i64>) -> Seen {
         last_output_ms: minutes_ago.map(|m| NOW - m * MIN),
         turn_started_ms: None,
         command_started_ms: None,
+        background_started_ms: None,
     }
 }
 
@@ -31,6 +33,7 @@ fn silent_turn(minutes_ago: i64) -> Seen {
         last_output_ms: None,
         turn_started_ms: Some(NOW - minutes_ago * MIN),
         command_started_ms: None,
+        background_started_ms: None,
     }
 }
 
@@ -40,6 +43,7 @@ fn command(started_minutes_ago: i64, output_minutes_ago: Option<i64>) -> Seen {
         last_output_ms: output_minutes_ago.map(|m| NOW - m * MIN),
         turn_started_ms: None,
         command_started_ms: Some(NOW - started_minutes_ago * MIN),
+        background_started_ms: None,
     }
 }
 
@@ -72,6 +76,29 @@ fn a_pane_process_that_wrote_output_recently_is_busy_with_no_agent_working() {
     assert!(!summarize(&[seen(false, Some(40))], NOW).busy);
 }
 
+/// A pane whose turn ended and whose agent left something running, started `started_minutes_ago`.
+fn left_running(started_minutes_ago: i64) -> Seen {
+    Seen { background_started_ms: Some(NOW - started_minutes_ago * MIN), ..seen(false, Some(11)) }
+}
+
+#[test]
+fn background_work_keeps_a_quiet_pane_busy_until_the_four_hour_ceiling() {
+    let a = summarize(&[left_running(120)], NOW);
+    assert!(a.busy, "the turn ended and the last output is 11 minutes old, but its job still runs");
+    assert_eq!(a.held_by, vec!["background work"]);
+    assert_eq!(a.agents_working, 0, "no agent is in a turn");
+    assert!(summarize(&[left_running(240)], NOW).busy);
+    assert!(!summarize(&[left_running(241)], NOW).busy);
+}
+
+#[test]
+fn the_newest_background_item_sets_the_ceiling_and_one_with_no_known_start_holds_nothing() {
+    let item = |started_at_ms: u64| background_set::Item { kind: background_set::Kind::Process, label: "job".into(), started_at_ms };
+    assert_eq!(newest_start(&[item(5), item(9), item(0)]), Some(9));
+    assert_eq!(newest_start(&[item(0)]), None);
+    assert_eq!(newest_start(&[]), None);
+}
+
 #[test]
 fn no_panes_is_idle_with_no_last_output() {
     assert_eq!(summarize(&[], NOW), Activity { busy: false, agents_working: 0, last_output_at: None, held_by: vec![] });
@@ -101,6 +128,7 @@ fn a_new_turn_is_held_even_when_the_pane_has_stale_output_from_an_earlier_turn()
         last_output_ms: Some(NOW - 30 * MIN),
         turn_started_ms: Some(NOW - MIN),
         command_started_ms: None,
+        background_started_ms: None,
     };
     assert!(summarize(&[new_turn], NOW).busy);
     let hung_turn = Seen {
@@ -108,6 +136,7 @@ fn a_new_turn_is_held_even_when_the_pane_has_stale_output_from_an_earlier_turn()
         last_output_ms: Some(NOW - 11 * MIN),
         turn_started_ms: Some(NOW - 30 * MIN),
         command_started_ms: None,
+        background_started_ms: None,
     };
     assert!(!summarize(&[hung_turn], NOW).busy);
     assert!(!summarize(&[silent_turn(241)], NOW).busy);

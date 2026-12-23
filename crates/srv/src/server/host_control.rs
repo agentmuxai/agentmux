@@ -13,8 +13,8 @@
 //!
 //! - `POST /api/v1/host/activity`: `{ busy, agentsWorking, lastOutputAt, holdCeilingMs, heldBy, keepRunning }`;
 //!   `keepRunning` is the last thing an agent asked for (`app_api::workspace_stop`), for the host to honour or not.
-//!   Recent output, an in-flight turn, and a running command count as busy; silent work is bounded by the
-//!   four-hour ceiling so a stuck pane cannot keep a workspace up for ever.
+//!   Recent output, an in-flight turn, a running command, and what an agent left running in the background count
+//!   as busy; silent work is bounded by the four-hour ceiling so a stuck pane cannot keep a workspace up for ever.
 //! - `POST /api/v1/host/shutdown`: srv's own graceful teardown (the one SIGTERM runs: interrupt turns, save
 //!   final state) and the answer when it is done, within the deadline given.
 //! - `POST /api/v1/host/notice`: the stop time and why, as the fixed reason ids `person`, `timer`, `credit`
@@ -33,6 +33,7 @@ use serde_json::json;
 
 use super::external_host::{host, Refusal};
 use super::AppState;
+use crate::backend::background_set;
 use crate::backend::blockcontroller::{get_all_controllers, shell::ShellController, STATUS_RUNNING};
 use crate::backend::shutdown_events::WorkspaceStopView;
 
@@ -66,6 +67,14 @@ pub(crate) struct Seen {
     pub last_output_ms: Option<i64>,
     pub turn_started_ms: Option<i64>,
     pub command_started_ms: Option<i64>,
+    /// When the newest thing the pane's agent left running in the background started (`newest_start`).
+    pub background_started_ms: Option<i64>,
+}
+
+/// When the newest of a pane's background work started. One with no known start holds nothing: the ceiling could
+/// never end it.
+pub(crate) fn newest_start(items: &[background_set::Item]) -> Option<i64> {
+    items.iter().filter(|i| i.started_at_ms > 0).map(|i| i.started_at_ms as i64).max()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +88,7 @@ pub(crate) struct Activity {
 /// The workspace's activity from its running panes. Recent output keeps a pane busy for `ACTIVE_WINDOW_MS`.
 /// An in-flight turn with no output yet and a running command are held for `HOLD_CEILING_MS`, measured from
 /// the later of their start and last output. An in-flight turn whose output went stale still observes the
-/// existing ten-minute stuck-turn guard.
+/// existing ten-minute stuck-turn guard. Background work is held for `HOLD_CEILING_MS` from the newest start.
 pub(crate) fn summarize(running: &[Seen], now_ms: i64) -> Activity {
     let recent = |s: &Seen| s.last_output_ms.is_some_and(|t| now_ms - t <= ACTIVE_WINDOW_MS);
     let within_ceiling = |started: Option<i64>, last_output: Option<i64>| {
@@ -101,6 +110,7 @@ pub(crate) fn summarize(running: &[Seen], now_ms: i64) -> Activity {
         s.command_started_ms.is_some()
             && within_ceiling(s.command_started_ms, s.last_output_ms)
     };
+    let background_counts = |s: &Seen| s.background_started_ms.is_some_and(|t| now_ms.saturating_sub(t) <= HOLD_CEILING_MS);
     let agents_working = running.iter().filter(|s| turn_counts(s)).count();
     let mut held_by = Vec::new();
     if running.iter().any(turn_counts) {
@@ -108,6 +118,9 @@ pub(crate) fn summarize(running: &[Seen], now_ms: i64) -> Activity {
     }
     if running.iter().any(command_counts) {
         held_by.push("command");
+    }
+    if running.iter().any(background_counts) {
+        held_by.push("background work");
     }
     if running.iter().any(recent) {
         held_by.push("recent output");
@@ -122,11 +135,19 @@ pub(crate) fn summarize(running: &[Seen], now_ms: i64) -> Activity {
 
 fn running_panes(now_ms: i64) -> Vec<Seen> {
     get_all_controllers()
-        .values()
-        .filter_map(|ctrl| {
+        .iter()
+        .filter_map(|(block_id, ctrl)| {
+            let background_started_ms = newest_start(&background_set::for_block(block_id, now_ms as u64));
             let status = ctrl.get_runtime_status();
             if status.shellprocstatus != STATUS_RUNNING {
-                return None;
+                // Nothing of the pane's own runs, but what its agent left in the background may.
+                return background_started_ms.map(|started| Seen {
+                    turn_active: false,
+                    last_output_ms: None,
+                    turn_started_ms: None,
+                    command_started_ms: None,
+                    background_started_ms: Some(started),
+                });
             }
             let last_output_ms = match ctrl.as_any().downcast_ref::<ShellController>() {
                 Some(shell) => shell.last_output_secs_ago().map(|secs| now_ms - secs as i64 * 1000),
@@ -138,7 +159,7 @@ fn running_panes(now_ms: i64) -> Vec<Seen> {
             let command_started_ms = (ctrl.controller_type() == crate::backend::blockcontroller::BLOCK_CONTROLLER_CMD)
                 .then_some(status.spawn_ts_ms)
                 .flatten();
-            Some(Seen { turn_active: status.turn_active, last_output_ms, turn_started_ms, command_started_ms })
+            Some(Seen { turn_active: status.turn_active, last_output_ms, turn_started_ms, command_started_ms, background_started_ms })
         })
         .collect()
 }
@@ -162,7 +183,12 @@ pub(crate) async fn handle_activity(Json(req): Json<ActivityRequest>) -> Respons
         return refused(r);
     }
     let now = current_ms() as i64;
-    let a = summarize(&running_panes(now), now);
+    // Off the async thread: each pane's background work is read from its process tracker and the store.
+    let Ok(panes) = tokio::task::spawn_blocking(move || running_panes(now)).await else {
+        // No answer is better than "idle": the host keeps what it last heard.
+        return refused((StatusCode::INTERNAL_SERVER_ERROR, "the activity could not be read"));
+    };
+    let a = summarize(&panes, now);
     let keep = current().1.map(|k| json!({ "minutes": k.minutes, "by": k.by, "atMs": k.at_ms }));
     Json(json!({
         "ok": true,
