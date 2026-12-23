@@ -7,7 +7,7 @@ import { createMemo, createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { compactNameSize, useAtlasFittedMap, useStandingGraph, type AtlasFittedMap } from "./atlas-fitted-map";
 import { buildAtlasGraph, type AtlasAgent, type AtlasGraph, type AtlasMachine } from "./atlas-graph";
-import { COMPACT_H, NODE_H, NODE_W, type NodeHeights, type PaneShape } from "./atlas-layout";
+import { COMPACT_H, NODE_H, NODE_W, type NodeHeights, type PaneShape, MIN_READABLE_K } from "./atlas-layout";
 import type { AtlasLayoutMode } from "./atlas-layout-mode";
 import { useAtlasPanZoom, type AtlasPanZoom } from "./atlas-pan-zoom";
 
@@ -269,5 +269,27 @@ describe("a pane too small for whole cards", () => {
             expect(r.map.compact()).toBe(false);
             expect([...r.map.layout().nodes.values()].every((p) => p.h === undefined)).toBe(true);
         });
+    });
+
+    it("moves the same cards when it is dragged, also where whole cards could be read: only a zoom in brings those back", () => {
+        // A pane where the short cards fit at a scale that whole cards, which are taller, would be readable at.
+        const heights = Array.from({ length: 40 }, (_, i) => 240 + i * 8);
+        let found = 0;
+        for (const h of heights) {
+            rig({ w: 1400, h }, (r) => {
+                if (!r.map.compact() || r.zoom.scale() < MIN_READABLE_K) return;
+                found++;
+                const layout = r.map.layout();
+                r.drag(40, 20)();
+                expect(r.zoom.touched()).toBe(true);
+                expect(r.map.compact()).toBe(true);
+                expect(r.map.layout()).toBe(layout);
+                r.zoom.zoomBy(1.25);
+                expect(r.map.compact()).toBe(false);
+                r.zoom.zoomBy(1 / 1.25 / 1.25);
+                expect(r.map.compact()).toBe(true);
+            });
+        }
+        expect(found).toBeGreaterThan(0);
     });
 });

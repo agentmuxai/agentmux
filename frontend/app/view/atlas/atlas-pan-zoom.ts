@@ -46,6 +46,8 @@ export interface AtlasPanZoom {
     spread: Accessor<number>;
     /** The person has panned or zoomed: the view is no longer the fitted one. */
     touched: Accessor<boolean>;
+    /** They have zoomed in past the fitted view: the cards may say more. A drag alone never makes it so. */
+    closer: Accessor<boolean>;
     /** A hand is on the map: a drag that has not ended, or a wheel that has only just stopped. */
     moving: Accessor<boolean>;
     /** The map is being dragged: from the first step to the release. */
@@ -128,6 +130,8 @@ function useFittedView(size: Accessor<MapSize>, mode: Accessor<string>, paneSize
     // The fitted view always has the full gaps, so the size it is fitted to does not depend on its own scale.
     const spread = createMemo(() => (touched() ? gapSpread(fitK(), scale()) : 1));
 
+    const closer = createMemo(() => touched() && scale() > fitK() * 1.001);
+
     const fitNow = () => {
         const fitted = fitView(size().width, size().height, paneSize().w, paneSize().h);
         setFitK(fitted.k);
@@ -147,7 +151,7 @@ function useFittedView(size: Accessor<MapSize>, mode: Accessor<string>, paneSize
             setTouched(false);
         }
     });
-    return { view, scale, setView, touched, setTouched, spread, fit };
+    return { view, scale, setView, touched, setTouched, closer, spread, fit };
 }
 
 /**
@@ -247,7 +251,7 @@ export function useAtlasPanZoom(
 ): AtlasPanZoom {
     let viewport: HTMLDivElement | undefined;
     const { paneSize, shape, pixels, look, measure } = usePaneMeasure(() => viewport, keepFree, around);
-    const { view, scale, setView, touched, setTouched, spread, fit } = useFittedView(size, mode, paneSize);
+    const { view, scale, setView, touched, setTouched, closer, spread, fit } = useFittedView(size, mode, paneSize);
 
     /** A zoom is changing the layout itself and keeps its own place. */
     let zooming = false;
@@ -289,6 +293,7 @@ export function useAtlasPanZoom(
         shape,
         spread,
         touched,
+        closer,
         moving,
         panning,
         measure,

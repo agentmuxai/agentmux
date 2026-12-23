@@ -362,6 +362,8 @@ Decision 4's second half and the cloud tier, on the data three srv builds added:
    The letters are the same before, during and after it, for two reasons. The map stands on whole pixels of the screen at all
    times (`onWholePixels`), and the layer (`.atlas-pan`) carries only where the map is: its scale is on the element inside
    (`.atlas-world`), so the browser draws the layer at the size it is shown.
+   Nor does a drag change what the cards say: whole cards and task lines come back when the person zooms in past the fitted
+   map, not when they only move it.
 7. **The first paint is already fitted.** The pane is measured before the first draw and the layout is made for it. The
    size it is formed for is rounded to 16 px, and a resize is debounced (150 ms). The notes at the map's bottom keep a
    strip of their own, so none lies on a card.

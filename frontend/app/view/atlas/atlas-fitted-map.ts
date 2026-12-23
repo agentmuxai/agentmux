@@ -78,7 +78,7 @@ export function useAtlasFittedMap(opts: {
         held = found.form;
         return { ...found, ...of };
     });
-    const compact = createMemo(() => fitted().form.compact && !(zoom.touched() && zoom.scale() >= MIN_READABLE_K));
+    const compact = createMemo(() => fitted().form.compact && !(zoom.closer() && zoom.scale() >= MIN_READABLE_K));
     const layout = createMemo<AtlasLayout>(() => {
         const { form, layout: whole, mode: shown, ...of } = fitted();
         if (!zoom.touched()) return whole;

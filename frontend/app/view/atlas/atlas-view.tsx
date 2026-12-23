@@ -630,7 +630,7 @@ export function AtlasView(props: { data: AtlasData; ctx: PaneTabHostContext }): 
     const linesFit = createMemo(
         () => lineHeights().size > 0 && wholeCardsFit(graph(), mode(), zoom.shape(), lineHeights(), TASK_LINES_MIN_K)
     );
-    const lines = createMemo(() => lineHeights().size > 0 && showTaskLines(linesFit(), zoom.touched(), zoom.scale()));
+    const lines = createMemo(() => lineHeights().size > 0 && showTaskLines(linesFit(), zoom.closer(), zoom.scale()));
     const heights = createMemo(() => (lines() ? lineHeights() : NO_NODE_HEIGHTS));
     const { layout, compact, calm, refit } = useAtlasFittedMap({ graph, mode, heights, zoom });
     const sel = useAtlasSelection(data, zoom, layout);
