@@ -289,6 +289,13 @@ describe("looking at a template", () => {
         expect(h.set).toHaveBeenCalledWith("factory:offer", "chosen");
     });
 
+    it("says what Create also does above the chart, where it is read before the button is pressed", async () => {
+        const view = await offer("card");
+        press(rows(view.container)[0]);
+        const purpose = view.container.querySelector(".factory-look__text");
+        expect(purpose?.nextElementSibling?.classList.contains("factory-look__makes")).toBe(true);
+    });
+
     it("leaves nothing behind on Escape", async () => {
         const view = await offer("card");
         press(rows(view.container)[0]);

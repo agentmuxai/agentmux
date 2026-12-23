@@ -157,9 +157,9 @@ export function FactoryTemplateLook(props: { template: FactoryTemplateOption; on
                 </Show>
             </h4>
             <p class="factory-look__text">{props.template.purpose}</p>
+            <p class="factory-look__makes">{t("factory.look.makes", { count: props.template.stages.length })}</p>
             <FactoryTemplateFlow id={props.template.id} stages={props.template.stages} />
             <FactoryExplanation id={props.template.id} />
-            <p class="factory-look__makes">{t("factory.look.makes", { count: props.template.stages.length })}</p>
             <div class="factory-look__ask">
                 <p class="factory-look__question">{t("factory.look.question", { name: props.template.name })}</p>
                 <TextInput
