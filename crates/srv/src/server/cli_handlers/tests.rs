@@ -749,3 +749,18 @@ async fn a_sealed_codex_sign_in_reads_as_signed_in_before_its_file_is_materializ
     assert!(signed_in, "a sealed sign-in is signed in");
     assert_eq!(method.as_deref(), Some("sealed sign-in"));
 }
+
+/// A CLI download outlasts the time limit of the `resolvecli` that started it.
+#[tokio::test]
+async fn work_its_caller_gives_up_on_still_finishes() {
+    let (done, finished) = tokio::sync::oneshot::channel();
+    let work = async move {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let _ = done.send(());
+        Ok::<(), String>(())
+    };
+    let waited = tokio::time::timeout(std::time::Duration::from_millis(10), outliving_the_caller(work)).await;
+    assert!(waited.is_err(), "the caller gives up first");
+    let finished = tokio::time::timeout(std::time::Duration::from_secs(10), finished).await.unwrap();
+    finished.expect("the work was cut off with its caller");
+}
