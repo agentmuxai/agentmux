@@ -236,7 +236,7 @@ fn a_record_for_another_collection_is_refused_alone_and_the_one_beside_it_is_tak
     let rec = o.write("board.other", "task.9", "y");
     // A record for another collection in a push to a: refused on its own, and the valid one beside it is taken.
     let valid = b.write(C, "task.2", "z");
-    let ans = ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: vec![rec, valid] }, &NewestWins).unwrap();
+    let ans = ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: vec![rec, valid], ..Default::default() }, &NewestWins).unwrap();
     assert_eq!(ans.results[0], Err(Refused::UnknownCollection));
     assert!(ans.results[1].is_ok());
 }

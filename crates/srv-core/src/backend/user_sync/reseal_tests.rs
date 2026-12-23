@@ -770,3 +770,43 @@ fn a_chain_with_no_room_to_remove_it_again_holds_the_writes_and_syncs_the_rest()
     round(&mut a, &mut b);
     assert_eq!(read(&a, "task.b"), None, "it stays here");
 }
+
+#[test]
+fn a_peer_that_only_hosts_gets_rows_past_a_hole_by_push_alone() {
+    let (mut a, mut b) = (n(1), n(2));
+    a.found("kanban", Policy::AutoProven);
+    join(&mut a, &mut b, "kanban");
+    a.write("task.1", "first");
+    a.write("task.1", "second");
+    a.write("task.2", "two");
+    a.write("task.3", "three");
+    // The rewritten row is let go of: b has nothing of a's, so what a sends starts past a hole.
+    floor::let_go(&a.conn, C, &[(a.id.clone(), 1)]).unwrap();
+    let r = round(&mut a, &mut b);
+    assert!(r.refused.is_empty(), "{r:?}");
+    assert_eq!(r.pushed, 3, "{r:?}");
+    for (record, body) in [("task.1", "second"), ("task.2", "two"), ("task.3", "three")] {
+        assert_eq!(read(&b, record).as_deref(), Some(body), "{record}");
+    }
+}
+
+#[test]
+fn a_peer_that_only_hosts_is_given_its_own_rows_back_past_a_hole_by_push() {
+    let (mut a, mut h) = (n(1), n(2));
+    a.found("kanban", Policy::AutoProven);
+    join(&mut a, &mut h, "kanban");
+    h.write("task.1", "first");
+    h.write("task.1", "second");
+    h.write("task.2", "two");
+    round(&mut a, &mut h);
+    floor::let_go(&a.conn, C, &[(h.id.clone(), 1)]).unwrap();
+    // h is put back to before it wrote any of them.
+    for table in ["db_sync_log", "db_sync_state"] {
+        h.conn.execute(&format!("DELETE FROM {table} WHERE collection = ?1"), [C]).unwrap();
+    }
+    let r = round(&mut a, &mut h);
+    assert!(r.refused.is_empty(), "{r:?}");
+    assert_eq!(read(&h, "task.1").as_deref(), Some("second"));
+    assert_eq!(read(&h, "task.2").as_deref(), Some("two"));
+    assert_eq!(log::have(&h.conn, C, &h.id).unwrap(), 3, "it goes on from what the others held of it");
+}

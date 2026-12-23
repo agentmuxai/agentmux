@@ -168,7 +168,7 @@ pub(super) fn sync_records(to: &mut Node, from: &mut Node, collection: &str) {
     loop {
         let req = to.pull_req(collection, 1000);
         let ans = ops::pull(&from.ctx(), &to.id, &req).unwrap();
-        let push = PushReq { collection: collection.to_string(), records: ans.records.clone() };
+        let push = PushReq { collection: collection.to_string(), records: ans.records.clone(), ..Default::default() };
         let done = ops::push(&mut to.ctx(), &from.id, &push, &NewestWins).unwrap();
         assert!(done.results.iter().all(|r| r.is_ok()), "{:?}", done.results);
         if !ans.more {
@@ -197,7 +197,7 @@ fn an_install_without_the_lock_answers_nothing() {
     let req = b.pull_req(C, 10);
     assert_eq!(ops::hello(&a.ctx(), &b.id, &[C.to_string()]), Err(OpError::NotActive));
     assert_eq!(ops::pull(&a.ctx(), &b.id, &req), Err(OpError::NotActive));
-    assert_eq!(ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: vec![] }, &NewestWins), Err(OpError::NotActive));
+    assert_eq!(ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: vec![], ..Default::default() }, &NewestWins), Err(OpError::NotActive));
     assert_eq!(ops::members(&mut a.ctx(), &b.id, &MembersReq { collection: C.into(), have_n: 0, offered: vec![] }), Err(OpError::NotActive));
     let join = JoinReq { collection: C.into(), subject: b.subject.clone() };
     assert_eq!(ops::join(&mut a.ctx(), &b.id, &join), Err(OpError::NotActive));
@@ -211,7 +211,7 @@ fn a_caller_that_is_not_a_member_gets_the_same_answer_as_for_a_collection_that_d
     let req = |c: &str| PullReq { collection: c.into(), vector: log::Vector::new(), limit: 10, compare: false };
     assert_eq!(ops::pull(&a.ctx(), &stranger.id, &req(C)), Err(OpError::NotMember));
     assert_eq!(ops::pull(&a.ctx(), &stranger.id, &req("board.nothing")), Err(OpError::NotMember));
-    let push = PushReq { collection: C.into(), records: vec![] };
+    let push = PushReq { collection: C.into(), records: vec![], ..Default::default() };
     assert_eq!(ops::push(&mut a.ctx(), &stranger.id, &push, &NewestWins), Err(OpError::NotMember));
     let members = MembersReq { collection: C.into(), have_n: 0, offered: vec![] };
     assert_eq!(ops::members(&mut a.ctx(), &stranger.id, &members), Err(OpError::NotMember));
@@ -262,13 +262,13 @@ fn a_push_applies_each_record_and_one_over_the_caps_is_refused_before_anything_i
     let r1 = b.write(C, "r1", "one");
     let mut other = b.write(C, "r2", "two");
     other.header.collection = "board.2".into();
-    let ans = ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: vec![r1, other] }, &NewestWins).unwrap();
+    let ans = ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: vec![r1, other], ..Default::default() }, &NewestWins).unwrap();
     assert_eq!(ans.results, vec![Ok(Outcome::Applied), Err(Refused::UnknownCollection)], "a record for another collection is not applied");
     assert_eq!(ans.vector.get(&b.id), Some(&1));
 
     let many: Vec<Record> = (0..=ops::MAX_BATCH_RECORDS).map(|i| b.write(C, &format!("m{i}"), "x")).collect();
     let before = a.vector(C);
-    assert_eq!(ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: many }, &NewestWins), Err(OpError::TooBig));
+    assert_eq!(ops::push(&mut a.ctx(), &b.id, &PushReq { collection: C.into(), records: many, ..Default::default() }, &NewestWins), Err(OpError::TooBig));
     assert_eq!(a.vector(C), before);
 }
 
@@ -406,14 +406,14 @@ fn a_write_cut_off_by_a_removal_is_written_again_at_the_new_epoch_and_reaches_th
     assert_eq!(ops::reissue(&a.conn, &mut signer, &a.ring, C, NOW).unwrap(), 1);
     let sent = log::since(&a.conn, C, &b.vector(C), 100).unwrap();
     assert_eq!(sent.iter().map(|r| (r.header.seq, r.header.epoch)).collect::<Vec<_>>(), vec![(2, 0), (3, 1)], "the cut-off write goes too, as a void one");
-    let ans = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: sent }, &NewestWins).unwrap();
+    let ans = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: sent, ..Default::default() }, &NewestWins).unwrap();
     assert_eq!(ans.results, vec![Ok(Outcome::Void), Ok(Outcome::Applied)], "the cut-off write changes nothing; the re-issued one is applied");
     let held = log::current(&b.conn, C, "card").unwrap().unwrap();
     let plain = super::seal::open(&b.ring, &held.header, &held.body).unwrap();
     assert_eq!(&plain[..], b"second");
     // The removed machine's old-epoch write is refused: it is no member.
     let stale = c.write(C, "card", "from the removed one");
-    let refused = ops::push(&mut b.ctx(), &c.id, &PushReq { collection: C.into(), records: vec![stale] }, &NewestWins);
+    let refused = ops::push(&mut b.ctx(), &c.id, &PushReq { collection: C.into(), records: vec![stale], ..Default::default() }, &NewestWins);
     assert_eq!(refused, Err(OpError::NotMember));
 }
 
@@ -429,7 +429,7 @@ fn a_write_at_the_new_epoch_is_a_gap_until_what_the_cut_owes_is_held() {
     let mut signer = Signer { machine: &a.id, private: &a.private, clock: &mut a.clock };
     let later = log::append_local_with(&a.conn, &mut signer, C, "y", false, NOW, super::seal::sealer(&a.ring, b"3")).unwrap();
     assert_eq!(later.header.epoch, 1);
-    let ans = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: vec![later.clone()] }, &NewestWins).unwrap();
+    let ans = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: vec![later.clone()], ..Default::default() }, &NewestWins).unwrap();
     assert_eq!(ans.results, vec![Err(Refused::Gap { have: 0 })]);
     sync_records(&mut b, &mut a, C);
     assert_eq!(b.vector(C).get(&a.id), Some(&3));
@@ -552,7 +552,7 @@ fn a_removal_that_loses_a_fork_leaves_neither_its_epoch_nor_its_ends_behind() {
     assert!(matches!(ans.taken[0], Ok(Taken::Replaced(_))));
     assert_eq!(log::collection_epoch(&b.conn, C).unwrap(), Some(0));
     let pushed = log::since(&a.conn, C, &log::Vector::new(), 10).unwrap();
-    let ans = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: pushed }, &NewestWins).unwrap();
+    let ans = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: pushed, ..Default::default() }, &NewestWins).unwrap();
     assert_eq!(ans.results, vec![Ok(Outcome::Applied)], "A's write past the lost removal's end is taken");
 }
 
@@ -571,10 +571,10 @@ fn a_later_sequence_after_a_cut_is_never_taken_before_the_ones_before_it() {
     let all = log::since(&a.conn, C, &b.vector(C), 100).unwrap();
     assert_eq!(all.iter().map(|r| r.header.seq).collect::<Vec<_>>(), vec![2, 3, 4]);
     // The last arrives first: 2 (void) and 3 are still owed, so it is a gap and the vector does not move past them.
-    let early = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: vec![all[2].clone()] }, &NewestWins).unwrap();
+    let early = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: vec![all[2].clone()], ..Default::default() }, &NewestWins).unwrap();
     assert_eq!(early.results, vec![Err(Refused::Gap { have: 1 })]);
     assert_eq!(b.vector(C).get(&a.id), Some(&1));
-    let in_order = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: all }, &NewestWins).unwrap();
+    let in_order = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: all, ..Default::default() }, &NewestWins).unwrap();
     assert_eq!(in_order.results, vec![Ok(Outcome::Void), Ok(Outcome::Applied), Ok(Outcome::Applied)]);
     assert_eq!(b.vector(C).get(&a.id), Some(&4));
 }
@@ -717,7 +717,7 @@ fn every_request_and_answer_survives_json_and_a_record_still_verifies_after_it()
     }
     let req = b.pull_req(C, 10);
     assert_eq!(through_json(&req), req);
-    let push = PushReq { collection: C.into(), records: pull.records.clone() };
+    let push = PushReq { collection: C.into(), records: pull.records.clone(), ..Default::default() };
     assert_eq!(through_json(&push), push);
     let pushed = ops::push(&mut b.ctx(), &a.id, &push, &NewestWins).unwrap();
     assert_eq!(through_json(&pushed), pushed);
