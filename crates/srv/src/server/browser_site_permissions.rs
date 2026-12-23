@@ -128,7 +128,7 @@ pub(crate) fn upsert(state: &AppState, agent: &str, site: &str, kinds: &[String]
         }
         Ok(row)
     })?;
-    tracing::info!(agent = %row.agent, site = %row.site, kinds = ?row.kinds, "[browser-site-permissions] a site permission was set");
+    tracing::info!(agent = %row.agent, site = %agentmux_common::log_address::log_address(&row.site, false), kinds = ?row.kinds, "[browser-site-permissions] a site permission was set");
     state.broker.publish_event::<crate::backend::mps_events::BrowserGrantsChanged>(&(), vec![], 0);
     Ok(row)
 }

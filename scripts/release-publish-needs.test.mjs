@@ -13,7 +13,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const source = readFileSync(join(ROOT, ".github/workflows/release-core.yml"), "utf8").replace(/\r\n/g, "\n");
 
 // The jobs that build or package something the release ships. A new one is added here, and the test then requires it.
-const PACKAGE_JOBS = ["build-windows", "build-linux", "build-macos", "build-server-package"];
+// build-demo succeeds even when the demo does not build (it is for the website, not the app), so it never holds a release back.
+const PACKAGE_JOBS = ["build-windows", "build-linux", "build-macos", "build-server-package", "build-demo"];
 // The checks that every Windows and macOS program is signed (scripts/workflow-release-signed-checks.test.mjs): a release that is not signed is not published.
 const CHECK_JOBS = ["check-signed-windows", "check-signed-macos"];
 
@@ -243,5 +244,16 @@ describe("headless-upgrade-check.yml: the pull-request rehearsal never runs unde
         expect(block).toMatch(/^    permissions:\n {6}contents: read\n/m);
         expect(block).not.toContain("id-token");
         expect(block).not.toContain("secrets.");
+    });
+});
+
+describe("the landing demo builds leave the Rust crate list out", () => {
+    const ci = readFileSync(join(ROOT, ".github/workflows/ci-pr.yml"), "utf8").replace(/\r\n/g, "\n");
+    // The step that builds the bundle, up to the command it runs.
+    const env = (yaml, command) => yaml.slice(yaml.lastIndexOf("- name:", yaml.indexOf(command)), yaml.indexOf(command));
+
+    it("in the release job and in the pull-request job, neither of which has the toolchain or the crates", () => {
+        expect(env(jobBlock("build-demo"), "run: node scripts/package-demo.mjs")).toContain('AGENTMUX_NOTICES_SKIP_RUST: "1"');
+        expect(env(ci, "run: node scripts/build-demo.mjs")).toContain('AGENTMUX_NOTICES_SKIP_RUST: "1"');
     });
 });

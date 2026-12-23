@@ -144,7 +144,7 @@ async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: Stri
         Ended::Always => {
             // Kept only for this agent on this site, and listed in Settings, where the person revokes it.
             if let Err(e) = super::browser_site_permissions::add_kind(state, agent, origin, super::browser_site_permissions::ACCOUNTS) {
-                tracing::warn!(agent = %agent, origin = %origin, error = %e, "[account] the person's Always could not be kept; this account goes ahead and the next one asks");
+                tracing::warn!(agent = %agent, origin = %crate::server::browser_identity::address_for_log(state, block_id, origin), error = %e, "[account] the person's Always could not be kept; this account goes ahead and the next one asks");
             }
             Ok(false)
         }
@@ -229,7 +229,7 @@ pub(crate) async fn handle_generate_password(
     if let Err(e) = super::browser_signup::new_password(&found.field) {
         return refuse(e);
     }
-    tracing::info!(agent = %agent, block_id = %block_id, origin = %origin, "[account] an agent asked for a password for a new account");
+    tracing::info!(agent = %agent, block_id = %block_id, origin = %crate::server::browser_identity::address_for_log(&state, &block_id, &origin), "[account] an agent asked for a password for a new account");
     let agent_pane = super::vault_ask::agent_pane(&state, caller.as_deref(), &req.auth);
     let went_ahead = match approve(&state, &block_id, &agent, agent_pane, &origin, &reason, incognito).await {
         Ok(w) => w,

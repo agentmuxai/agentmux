@@ -317,6 +317,8 @@ pub(crate) mod vault_tidy;
 pub(crate) mod vault_person_key;
 pub(crate) mod prompt_realm;
 pub(crate) mod vault_place_hold;
+/// An agent's change of the cloud address, held for review.
+pub(crate) mod gateway_change;
 pub(crate) mod vault_prompt_share;
 pub(crate) mod vault_rotate;
 mod vault_routes;

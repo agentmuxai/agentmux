@@ -240,6 +240,22 @@ fn browser_attention_body(args: &serde_json::Value) -> serde_json::Value {
     body
 }
 
+/// The body `widget_approval_decide` relays to srv as the host: the user's Install/Cancel on a widget's install prompt. No
+/// agent can approve a widget itself (SPEC_USER_WIDGETS_AND_WIDGET_API_2026_10_09.md §8.3).
+fn widget_approval_body(args: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "id": args.get("id").and_then(|v| v.as_str()).unwrap_or(""),
+        "hash": args.get("hash").and_then(|v| v.as_str()).unwrap_or(""),
+        "decision": args.get("decision").and_then(|v| v.as_str()).unwrap_or(""),
+        // The signing key's fingerprint the prompt showed ("" for unsigned): srv approves only if it still signs
+        // the package.
+        "signer": args.get("signer").and_then(|v| v.as_str()).unwrap_or(""),
+        // The kind and permissions the prompt showed: srv refuses a version that asks for something else.
+        "kind": args.get("kind"),
+        "permissions": args.get("permissions"),
+    })
+}
+
 /// Route a command to the appropriate handler.
 ///
 /// Command names use snake_case to match the Tauri command names.
@@ -827,17 +843,7 @@ async fn route_command(
             .map_err(|e| format!("browser_pause_set: {e}"))?
         }
         "widget_approval_decide" => {
-            // The user's Install/Cancel on a widget's install prompt, relayed
-            // to srv as the host: no agent can approve a widget itself
-            // (SPEC_USER_WIDGETS_AND_WIDGET_API_2026_10_09.md §8.3).
-            let body = serde_json::json!({
-                "id": args.get("id").and_then(|v| v.as_str()).unwrap_or(""),
-                "hash": args.get("hash").and_then(|v| v.as_str()).unwrap_or(""),
-                "decision": args.get("decision").and_then(|v| v.as_str()).unwrap_or(""),
-                // The signing key's fingerprint the prompt showed ("" for
-                // unsigned): srv approves only if it still signs the package.
-                "signer": args.get("signer").and_then(|v| v.as_str()).unwrap_or(""),
-            });
+            let body = widget_approval_body(&args);
             let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
             let auth_key = state.auth_key.lock().clone();
             let ipc_token = state.ipc_token.clone();

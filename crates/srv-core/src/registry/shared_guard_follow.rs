@@ -6,8 +6,10 @@
 //! The desktop's version moves on its own (the installer, the store), and a Headless install keeps the version it was
 //! on until someone updates it. The shared-folder guard then has two versions at once, and the one that started second
 //! ran without the person's accounts. So the second one asks the Headless to update, the way `agentmux update --yes` does:
-//! it proves the key to that server and the server decides (a run outside every agent's tree is the person's own), downloads,
-//! verifies and switches. Nothing here changes who may upgrade what.
+//! it proves the key to that server, and the server decides whether the run is the person's own (`confirm_peer` in
+//! `agentmux-srv`), downloads, verifies and switches. Nothing here changes who may upgrade what. On Linux a run that another
+//! server started is not shown to be the person's: the Headless starts nothing, the update ends at once, and the person is told
+//! to run `agentmux update` for it.
 //!
 //! The answer to "who is the owner, and where is its server" comes from the owner's own record, `server.json` in its channel's
 //! folder (`agentmux`'s `state.rs` writes it). It is a hint: the pid and the version must still match the guard's file.

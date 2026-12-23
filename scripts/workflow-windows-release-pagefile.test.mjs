@@ -3,7 +3,8 @@
 //
 // The Windows build of a release links the server with full LTO on a 16 GB runner, and ran out of memory there
 // (`rustc-LLVM ERROR: out of memory`). The job enlarges the page file before it builds and prints the peak after;
-// this keeps both from being dropped or moved, and keeps the step from ever being what fails a release.
+// this keeps both from being dropped or moved, and keeps the step from failing a release for any reason but a runner
+// with no room for the page file.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,11 +52,17 @@ describe("the Windows release build's page file", () => {
         expect(report.text).toMatch(/if: \$\{\{ !cancelled\(\) \}\}\n/);
     });
 
-    it("can't fail the job", () => {
-        expect(enlarge.text).toMatch(/continue-on-error: true\n/);
+    it("fails the job before the build when no drive has the room, and for nothing else", () => {
+        expect(enlarge.text).not.toMatch(/continue-on-error/);
         expect(report.text).toMatch(/continue-on-error: true\n/);
+        expect(script.match(/exit [1-9]/g)).toEqual(["exit 1"]);
+        expect(script).toMatch(/if \(\$add -lt \$MinimumGB\) \{\n\s+Write-Host \("::error::page file: /);
         expect(script.trimEnd().endsWith("exit 0")).toBe(true);
-        expect(script).not.toMatch(/exit [1-9]/);
+    });
+
+    it("asks for 32 GB and takes no less than 16", () => {
+        expect(script).toMatch(/\[int\]\$AddGB = 32,/);
+        expect(script).toMatch(/\[int\]\$MinimumGB = 16,/);
     });
 
     it("leaves the build disk room and skips a subst drive", () => {
