@@ -126,11 +126,6 @@
 }
 
 .factory-gate__diamond {
-        color: var(--warning-text-color);
-    }
-}
-
-.factory-gate__diamond {
     color: var(--secondary-text-color);
     flex: 0 0 auto;
 }
@@ -224,10 +219,22 @@
     background: var(--main-bg-color);
 }
 
-.factory-created-note p {
-    margin: 0;
+.factory-created-note__body {
     flex: 1;
     min-width: 0;
+}
+
+.factory-created-note p {
+    margin: 0;
+}
+
+// A long board name wraps in a narrow pane, over the button's own single line.
+.factory .factory-board-link {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
 }
 
 // The board's factory ledger (§3.4): a section beside the graph and its detail, never a modal.

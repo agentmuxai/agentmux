@@ -139,8 +139,11 @@ edges: [{from, to, kind}], gates: [{id, label, who, rule, tracked}] }`.
 ## 4. Where it lives: the Factory pane
 
 > **Changed 2026-12-23.** The pane shows the factory's flow and nothing about Kanban tasks: no stage strip, no task counts,
-> ages or token figures, no gate counts or marks, and no way into the Kanban. A tile says its stage's name, a gate its name
+> ages or token figures, no gate counts or marks. A tile says its stage's name, a gate its name
 > and rule, and a stage that a Drone automates still opens it. The Kanban keeps its own stage strip.
+>
+> Every factory has a Kanban board of its own, an ordinary board. The pane links to it by name, and so does the note after
+> a factory is made. A board that was archived or deleted is said to be, and no other board is opened in its place.
 >
 > The pane shows factories only: a board with no factory record is not offered in its picker or drawn. With none saved it
 > opens on the first factory, and with no factory at all it shows only what a factory is and the templates. Where this
