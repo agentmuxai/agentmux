@@ -11,7 +11,7 @@
 //! machine does not hold, get the same refusal). Both answers are capped: at the handler on the way out, and by
 //! [`check_pull_answer`] on the way in.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,7 @@ use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{put_out_at, Chain, Change, Entry, Kind, MemberError, Policy, State, Subject, Taken, RULES};
 use super::record::{FloorProof, Record, MAX_RECORD_BYTES};
 use super::reseal::Lost;
+use super::resolve::chain_without;
 use super::seal::{self, KeyRing};
 
 /// Most collections one `hello` may ask about, and most origins one vector may name.
@@ -72,6 +73,8 @@ pub enum OpError {
     Bad,
     /// A member was added but no key could be sealed to it: nothing was done.
     NoKey,
+    /// A question about the members waits for a person here: no record moves and no key is given until it is answered.
+    Paused,
     Db(String),
 }
 
@@ -85,6 +88,7 @@ impl OpError {
             OpError::TooBig => "too_big",
             OpError::Bad => "bad_request",
             OpError::NoKey => "no_key",
+            OpError::Paused => "paused",
             OpError::Db(_) => "failed",
         }
     }
@@ -264,6 +268,18 @@ pub struct Held {
     pub rules: u32,
 }
 
+/// Whether `collection` waits for a person here ([`Verdict::paused`](super::resolve::Verdict::paused)).
+pub fn paused(ctx: &Ctx, collection: &str) -> bool {
+    ctx.chains.get(collection).is_some_and(|c| c.verdict(collection, ctx.me.id).paused())
+}
+
+fn not_paused(ctx: &Ctx, collection: &str) -> Result<(), OpError> {
+    if paused(ctx, collection) {
+        return Err(OpError::Paused);
+    }
+    Ok(())
+}
+
 /// `sync.hello`: for each named collection the caller is a member of, the chain position, the key epoch and what this
 /// machine holds. A collection the caller is not a member of is left out, as if it did not exist.
 pub fn hello(ctx: &Ctx, caller: &str, collections: &[String]) -> Result<Vec<Held>, OpError> {
@@ -349,6 +365,7 @@ pub struct PullAns {
 /// `sync.pull`: the records the caller lacks, capped in count and bytes.
 pub fn pull(ctx: &Ctx, caller: &str, req: &PullReq) -> Result<PullAns, OpError> {
     let state = member(ctx, &req.collection, caller)?;
+    not_paused(ctx, &req.collection)?;
     if req.vector.len() > MAX_NAMES {
         return Err(OpError::TooBig);
     }
@@ -426,6 +443,7 @@ pub struct PushAns {
 /// anything is applied; each record is checked and applied on its own.
 pub fn push(ctx: &mut Ctx, caller: &str, req: &PushReq, adapter: &dyn Adapter) -> Result<PushAns, OpError> {
     let state = member(ctx, &req.collection, caller)?;
+    not_paused(ctx, &req.collection)?;
     if !within_caps(&req.records) || req.floors.len() > MAX_NAMES {
         return Err(OpError::TooBig);
     }
@@ -546,7 +564,7 @@ pub fn take_again(ctx: &mut Ctx, collection: &str, sent: &Chain) -> Result<bool,
         return Ok(false);
     }
     for e in &sent.entries[held..] {
-        let _ = chain.take(collection, e.clone());
+        let _ = chain.take(collection, ctx.me.id, e.clone());
     }
     if chain.entries != sent.entries {
         return Ok(false);
@@ -618,7 +636,7 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
             .iter()
             .map(|e| {
                 let epochs = removals_before(chain);
-                let t = chain.take(&req.collection, e.clone());
+                let t = chain.take(&req.collection, ctx.me.id, e.clone());
                 lost.extend(lost_removals(&epochs, &t));
                 t
             })
@@ -668,6 +686,7 @@ pub struct KeysAns {
 /// machine that is not a current member is given none, and never a key of an epoch the chain has not reached.
 pub fn keys(ctx: &Ctx, caller: &str, req: &KeysReq) -> Result<KeysAns, OpError> {
     let state = member(ctx, &req.collection, caller)?;
+    not_paused(ctx, &req.collection)?;
     if req.have.len() > MAX_NAMES {
         return Err(OpError::TooBig);
     }
@@ -759,12 +778,76 @@ pub fn removal(ctx: &Ctx, collection: &str, target: &str) -> Result<Change, OpEr
     Ok(Change::Remove { id: target.to_string(), ended })
 }
 
+/// A person's answer to a question about the members ([`Question`](super::resolve::Question)): the machines of `out`
+/// leave. `asked` names the question. Signed with this machine's key it decides here, and reaches the others as this
+/// machine's removal. The entry, the key it starts and the end of the pause are one change to the store.
+pub fn answer(ctx: &mut Ctx, collection: &str, asked: &BTreeSet<String>, out: &BTreeSet<String>) -> Result<Entry, OpError> {
+    gate(ctx)?;
+    let me = ctx.me.id;
+    let mut chain = ctx.chains.get(collection).ok_or(OpError::NotMember)?.clone();
+    let verdict = chain.verdict(collection, me);
+    let question = verdict.questions.iter().find(|q| q.asked == *asked).ok_or(OpError::Bad)?;
+    // Whoever was put out and had removed a member stays out whichever way it is answered, or it is asked again.
+    if !question.mutual && !question.asked.is_subset(out) {
+        return Err(OpError::Bad);
+    }
+    let entry = sign_answer(ctx, collection, &chain, asked, out)?;
+    let epochs = removals_before(&chain);
+    let taken = chain.take(collection, me, entry.clone());
+    if !chain.entries.contains(&entry) {
+        return Err(OpError::Bad);
+    }
+    let lost = lost_removals(&epochs, &taken);
+    let state = chain.state(collection).map_err(|_| OpError::Bad)?;
+    let (conn, keys) = (ctx.conn, ctx.keys);
+    atomically(conn, |c| {
+        store_taken(c, keys, &ctx.me, collection, &chain, &lost)?;
+        if entry.change.ends_epoch().is_some() {
+            keys.discard(collection, state.epoch);
+            if !keys.mint(collection, state.epoch) {
+                return Err(OpError::NoKey);
+            }
+        }
+        // Who the answer keeps is waited for no longer.
+        for member in state.members.keys() {
+            c.execute("DELETE FROM db_sync_waiting_for WHERE collection = ?1 AND target = ?2", rusqlite::params![collection, member])?;
+        }
+        Ok(())
+    })?;
+    ctx.chains.insert(collection.to_string(), chain);
+    if let Err(e) = super::reseal::settle(ctx, collection) {
+        tracing::warn!(error = ?e, "sync: a change held back for a removal stays held");
+    }
+    Ok(entry)
+}
+
+/// The entry of an answer: signed where the chain would be with `out` gone, naming the answers it replaces.
+fn sign_answer(ctx: &Ctx, collection: &str, chain: &Chain, asked: &BTreeSet<String>, out: &BTreeSet<String>) -> Result<Entry, OpError> {
+    let me = ctx.me.id;
+    let held: Vec<Entry> = chain.entries.iter().chain(chain.side()).cloned().collect();
+    let base = chain_without(collection, &held, me, out);
+    let state = Chain::from_entries(collection, base.clone()).and_then(|c| c.state(collection)).map_err(|_| OpError::Bad)?;
+    let replaces = |e: &&Entry| e.signer == me && matches!(&e.change, Change::Settle { asked: earlier, .. } if earlier.iter().any(|x| asked.contains(x)));
+    let over = held.iter().filter(replaces).map(Entry::hash).collect();
+    let mut ended = BTreeMap::new();
+    if out.iter().any(|m| state.members.contains_key(m)) {
+        let written = log::vector(ctx.conn, collection)?;
+        let machines = state.members.values().filter(|m| m.kind == Kind::Machine);
+        ended = machines.map(|m| (m.id.clone(), written.get(&m.id).copied().unwrap_or(0))).collect();
+    }
+    let change = Change::Settle { asked: asked.iter().cloned().collect(), out: out.iter().cloned().collect(), over, ended };
+    Entry::sign(ctx.me.private, collection, base.len() as u64 + 1, base.last().map(Entry::hash), change, me).ok_or(OpError::Bad)
+}
+
 /// Signs again each removal this machine signed that lost its place in the chain to another entry: two changes made apart hold
 /// one place and only one stands, so without this a removed machine would be a member again. Where the machine taken out is no
 /// member at all any more, it is taken out again ([`remove_again`]). Not while this machine is taking back what it wrote
 /// (the ends it would name are not known yet). How many were signed.
 pub fn redo_removals(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> {
     gate(ctx)?;
+    if paused(ctx, collection) {
+        return Ok(0);
+    }
     let Some(chain) = ctx.chains.get(collection) else { return Ok(0) };
     let targets = chain.displaced_removals(collection, ctx.me.id);
     let gone = super::reseal::gone_to_remove(ctx.conn, collection, chain, ctx.me.id)?;
@@ -865,7 +948,7 @@ fn sign_and_take(ctx: &mut Ctx, collection: &str, change: Change) -> Result<Entr
     let chain = ctx.chains.get_mut(collection).ok_or(OpError::NotMember)?;
     let entry = chain.next(ctx.me.private, collection, ctx.me.id, change).ok_or(OpError::Bad)?;
     let before = chain.clone();
-    chain.take(collection, entry.clone()).map_err(|_| OpError::Bad)?;
+    chain.take(collection, ctx.me.id, entry.clone()).map_err(|_| OpError::Bad)?;
     if let Err(e) = store_chain(ctx.conn, collection, chain) {
         *chain = before;
         return Err(e);
@@ -937,6 +1020,8 @@ pub fn join(ctx: &mut Ctx, caller: &str, req: &JoinReq) -> Result<Joined, OpErro
         }
         return wait_for_person(ctx, &req.collection, &req.subject);
     }
+    // Joining gives keys.
+    not_paused(ctx, &req.collection)?;
     let keys = keys_or_refuse(ctx, &req.collection, &req.subject)?;
     if !already {
         room_for_one_more(ctx, &req.collection)?;

@@ -69,6 +69,8 @@ pub enum Ended {
     NotAMemberThere,
     /// This machine learned it was removed from the collection, and by whom. Nothing after that was asked.
     Removed { by: String },
+    /// A question about the members waits for a person here: membership entries were exchanged, nothing else.
+    Paused,
     /// The peer sent something this machine will not take (an answer over a cap, an unsound chain).
     Distrusted(String),
     /// A local store error: the round stopped.
@@ -152,7 +154,7 @@ impl Round {
 pub(super) fn stop(e: CallError) -> Ended {
     match e {
         CallError::Unreachable(why) => Ended::Unreachable(why),
-        CallError::Refused(code) if code == OpError::NotActive.code() || code == OpError::Locked.code() => Ended::PeerIdle,
+        CallError::Refused(code) if [OpError::NotActive.code(), OpError::Locked.code(), OpError::Paused.code()].contains(&code.as_str()) => Ended::PeerIdle,
         CallError::Refused(code) if code == OpError::NotMember.code() => Ended::NotAMemberThere,
         // The peer's door did not let this machine's agent in yet (it has not heard of the agent, or has not judged its install): asked again
         // later, as a peer that is not ready, and not read as something the peer sent.
@@ -253,7 +255,7 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
             let mut lost = Vec::new();
             for entry in ans.entries.iter().cloned() {
                 let epochs = ops::removals_before(chain);
-                match chain.take(collection, entry) {
+                match chain.take(collection, ctx.me.id, entry) {
                     Ok(t) => {
                         lost.extend(ops::lost_removals(&epochs, &Ok(t.clone())));
                         taken.push(Ok(t));
@@ -634,6 +636,9 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
         // A removal this machine signed that lost its place is signed again, and offered to this peer at once.
         if lent(s, |ctx| ops::redo_removals(ctx, collection))?.map_err(|e| Ended::Failed(e.code().to_string()))? > 0 {
             exchange_members(s, peer, collection, held.n, held.head.clone(), false, &mut out)?;
+        }
+        if lent(s, |ctx| ops::paused(ctx, collection))? {
+            return Err(Ended::Paused);
         }
         take_keys(s, peer, collection, &mut out)?;
         // What was held back for a removal goes out once that stands and its key is here.

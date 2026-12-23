@@ -99,7 +99,7 @@ pub(super) fn carry_over(conn: &Connection, ring: &KeyRing, me: &Me, collection:
 /// waits for them as it does on a machine that had them. Such a record counts only while its signer is a member
 /// ([`still_in`]).
 pub(super) fn note_beside(conn: &Connection, me: &Me, collection: &str, chain: &Chain) -> rusqlite::Result<()> {
-    for (target, signer, at) in chain.removals_beside(collection).into_iter().filter(|(target, ..)| target != me.id) {
+    for (target, signer, at) in chain.removals_beside(collection, me.id).into_iter().filter(|(target, ..)| target != me.id) {
         conn.execute(
             "INSERT INTO db_sync_waiting_for (collection, target, signer, at, beside) VALUES (?1, ?2, ?3, ?4, 1)
              ON CONFLICT (collection, target, signer) DO UPDATE SET at = MAX(at, excluded.at)",
@@ -274,7 +274,7 @@ pub fn held_back(conn: &Connection, collection: &str) -> Option<(usize, Vec<Stri
 /// written. Not while this machine is taking back what it wrote (its next sequence is not known), while the epoch is
 /// contested, or before the key of the epoch is here.
 pub(super) fn settle(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> {
-    if !ctx.active || !waiting(ctx.conn, collection)? || log::is_held(ctx.conn, collection)? {
+    if !ctx.active || !waiting(ctx.conn, collection)? || log::is_held(ctx.conn, collection)? || ops::paused(ctx, collection) {
         return Ok(0);
     }
     let Some(chain) = ctx.chains.get(collection) else { return Ok(0) };

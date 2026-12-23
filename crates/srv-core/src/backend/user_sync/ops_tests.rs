@@ -158,7 +158,7 @@ pub(super) fn catch_up(to: &mut Node, from: &mut Node, collection: &str) {
     let ans = ops::members(&mut from.ctx(), &to.id, &MembersReq { collection: collection.to_string(), have_n: have, offered: vec![] }).unwrap();
     let chain = to.chains.get_mut(collection).unwrap();
     for e in ans.entries {
-        chain.take(collection, e).unwrap();
+        chain.take(collection, "", e).unwrap();
     }
     ops::sync_epoch(&to.conn, collection, chain).unwrap();
 }
@@ -531,7 +531,7 @@ fn a_member_whose_removal_is_among_the_entries_it_offers_sees_nothing_after_it()
     let remove = ops::change(&mut b.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
     // The entries a member of another copy of the chain signed on top of it, handed over by the machine they remove.
     let mut other = a.chains[C].clone();
-    other.take(C, remove.clone()).unwrap();
+    other.take(C, "", remove.clone()).unwrap();
     let d = node(4);
     let add = other.next(&a.private, C, &a.id, Change::Add { member: d.subject.clone() }).unwrap();
     let ans = ops::members(&mut a.ctx(), &c.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove.clone(), add] }).unwrap();

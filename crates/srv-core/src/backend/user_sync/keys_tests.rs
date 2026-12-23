@@ -253,7 +253,7 @@ pub(super) fn catch_up(to: &mut N, from: &mut N) {
     let ans = from.with(|ctx| ops::members(ctx, &id, &MembersReq { collection: C.into(), have_n: have, offered: vec![] })).unwrap();
     let chain = to.chains.get_mut(C).unwrap();
     for e in ans.entries {
-        chain.take(C, e).unwrap();
+        chain.take(C, "", e).unwrap();
     }
     ops::sync_epoch(&to.conn, C, chain).unwrap();
     chain_store::save(&to.conn, C, chain).unwrap();
@@ -405,7 +405,7 @@ fn two_removals_that_lose_in_one_batch_each_leave_no_key_whichever_is_replaced_f
     let first_removal = b.chains[C].entries[4].clone();
     let mut other = a.chains[C].clone();
     let late = {
-        other.take(C, first_removal).unwrap();
+        other.take(C, "", first_removal).unwrap();
         other.next(&a.seed, C, &aid, policy.clone()).unwrap()
     };
     let early = a.chains[C].next(&a.seed, C, &aid, policy).unwrap();

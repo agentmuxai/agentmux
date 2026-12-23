@@ -343,7 +343,7 @@ fn a_machine_whose_chain_is_shorter_settles_a_fork_with_the_longer_chain_that_wo
     // Which of the two entries at the fourth place wins is the same everywhere: the machine that wrote it goes on from
     // there, and the other is left holding a chain one entry shorter than the winner's.
     let mut probe = a.chains[C].clone();
-    let b_wins = matches!(probe.take(C, remove), Ok(super::members::Taken::Replaced(_)));
+    let b_wins = matches!(probe.take(C, "", remove), Ok(super::members::Taken::Replaced(_)));
     let (mut winner, mut loser, next) = if b_wins { (b, a, Policy::Approve) } else { (a, b, Policy::AutoProven) };
     ops::change(&mut winner.ctx(), C, Change::SetPolicy { policy: next }).unwrap();
     assert_eq!(winner.chains[C].entries.len(), loser.chains[C].entries.len() + 1);
