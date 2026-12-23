@@ -109,3 +109,11 @@ describe("what an answer says", () => {
         expect(bringBackKind("handed_over")).toBe("handed_over");
     });
 });
+
+describe("movedLine with warnings", () => {
+    it("says what did not arrive as it was", () => {
+        const cut = "memory file notes.md could not be read and was left out";
+        expect(movedLine({ status: "moved", warnings: [cut] }, "charlie")).toContain(cut);
+        expect(movedLine({ status: "moved", warnings: [] }, "charlie")).toBe("Moved to charlie.");
+    });
+});

@@ -365,6 +365,7 @@
     "agentMove.sending": "Sending to {{computer}}: {{percent}}% done. {{name}} stays stopped until all of it is there, which for a very large history can take most of an hour.",
     "agentMove.sendingWaits": "Nothing is sent for a moment, so that {{computer}} can keep up. It goes on by itself.",
     "agentMove.moved": "Moved to {{computer}}.",
+    "agentMove.movedWarnings": "Not all of it arrived as it was: {{list}}.",
     "agentMove.failed": "Moving {{name}} failed",
     "agentMove.close": "Close",
     "agentMove.movedNote": "{{name}} moved to {{computer}} and lives there now. It does not start here.",
