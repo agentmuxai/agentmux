@@ -33,16 +33,21 @@ type Asking = "share" | "stopOwn" | "stop" | null;
 /** The Vault `id` as the list has it now (the form holds the Vault it was opened on, which a change leaves behind). */
 const live = (id: string): VaultInfo | undefined => vaultList().find((v) => v.id === id);
 
+/** A Vault also in AgentMux Cloud is only no longer synced over the network: nothing of it is deleted, and it is said so. */
+const stopButtonText = (v: VaultInfo): string => t(v.sharing?.cloud ? "vault.sharing.stopCloudButton" : "vault.sharing.stopButton");
+
 /** The question for the one thing the person is doing to a Vault's sharing, with the answer's effect in its body. */
 function SharingQuestion(props: { vault: VaultInfo; asking: Exclude<Asking, null>; onDone: () => void }): JSX.Element {
     const { error, run } = createAsyncAction({ keepError: true });
     const name = () => props.vault.name;
+    const cloudStop = () => props.asking !== "share" && !!props.vault.sharing?.cloud;
     // Asked when the question opens. One that can't be answered leaves the question without the count.
     const [preview] = createResource(
-        () => (props.asking === "stop" ? props.vault.id : undefined),
+        () => (props.asking === "stop" && !cloudStop() ? props.vault.id : undefined),
         (id) => stopPreview(id).catch(() => undefined),
     );
     const text = () => {
+        if (cloudStop()) return { title: t("vault.sharing.stopCloudTitle", { name: name() }), body: t("vault.sharing.stopCloudBody", { name: name() }), confirm: t("vault.sharing.stopConfirm") };
         switch (props.asking) {
             case "share":
                 return { title: t("vault.sharing.turnOnTitle", { name: name() }), body: t("vault.sharing.turnOnBody", { name: name() }), confirm: t("vault.sharing.turnOnConfirm") };
@@ -61,7 +66,7 @@ function SharingQuestion(props: { vault: VaultInfo; asking: Exclude<Asking, null
     };
     return (
         <>
-            <ConfirmPanel operatorOnly title={text().title} confirmLabel={text().confirm} cancelLabel={t("vault.sharing.cancel")} destructive={props.asking === "stop"} onConfirm={confirm} onCancel={props.onDone}>
+            <ConfirmPanel operatorOnly title={text().title} confirmLabel={text().confirm} cancelLabel={t("vault.sharing.cancel")} destructive={props.asking === "stop" && !cloudStop()} onConfirm={confirm} onCancel={props.onDone}>
                 <p>{text().body}</p>
                 <Show when={preview()}>{(p) => <p>{t("vault.sharing.stopStays", { stay: String(p().stay), count: p().entries })}</p>}</Show>
                 <Show when={props.asking !== "share"}>
@@ -480,7 +485,7 @@ export function VaultSharingSection(props: { vaultId: string }): JSX.Element {
                         <p class="warden-manager-dim">{t("vault.sharing.from", { machine: vault().sharing?.from ?? "" })}</p>
                         <p class="warden-manager-dim">{t("vault.sharing.fromAbout")}</p>
                         <Button density="compact" onClick={() => setAsking("stop")}>
-                            {t("vault.sharing.stopButton")}
+                            {stopButtonText(vault())}
                         </Button>
                     </Show>
                     <VaultMachines vault={vault()} />
@@ -508,7 +513,7 @@ function ArrivalCard(props: { vault: VaultInfo }): JSX.Element {
                                 {t("vault.sharing.allow")}
                             </Button>
                             <Button density="compact" disabled={busy()} onClick={() => setStopping(true)}>
-                                {t("vault.sharing.stopButton")}
+                                {stopButtonText(props.vault)}
                             </Button>
                         </>
                     }
