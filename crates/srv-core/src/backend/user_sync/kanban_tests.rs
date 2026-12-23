@@ -1,37 +1,32 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Kanban's records: what a capture writes from the Kanban's own tables (and nothing twice), what it ends,
-// and the merge rule per record between machines.
+// The Kanban's records: what a capture writes from a shared board (and nothing twice, and nothing of a board that is
+// not shared), what it ends, the merge rule per record, and what one machine takes of another's.
 
 use agentmux_common::jekt_sign::generate_lan_keypair;
 use rusqlite::Connection;
-use serde_json::Value;
+use serde_json::{json, Value};
+use zeroize::Zeroizing;
 
 use super::hlc::Clock;
-use super::kanban::{self, collection_id, Captured, KanbanAdapter};
+use super::kanban::{self, write_if_changed, Captured, Capturing, KanbanAdapter};
+use super::kanban_share::{self, Shared};
+use super::kanban_take::{self, Taking};
 use super::log::{self, Outcome, Pins, Signer, Vector};
+use super::seal::KeyRing;
+use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::{CardUpdate, NewCard, WorkEvent};
 use crate::backend::storage::work_queue::{ClaimFilter, WorkItem};
-use crate::backend::storage::store::Store;
 
 const NOW: i64 = 1_800_000_000_000;
+const BOARD: &str = "board-work";
+const COLL: &str = "kanban.c1";
 
-struct Local {
-    store: Store,
-    _dir: tempfile::TempDir,
-    board: String,
-    private: [u8; 32],
-    clock: Clock,
-}
-
-fn local() -> Local {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
-    kanban::init(&store.conn().lock().unwrap()).unwrap();
-    let board = store.work_board_default().unwrap().id;
-    let (_, private) = generate_lan_keypair([7; 32]);
-    Local { store, _dir: dir, board, private, clock: Clock::new("m1") }
+fn ring() -> KeyRing {
+    let mut ring = KeyRing::new();
+    ring.insert(0, Zeroizing::new([9; 32]));
+    ring
 }
 
 fn item(id: &str) -> WorkItem {
@@ -59,106 +54,188 @@ fn item(id: &str) -> WorkItem {
     }
 }
 
-impl Local {
-    fn file(&self, id: &str) {
+/// One machine: its own store, key and clock.
+struct Machine {
+    id: &'static str,
+    store: Store,
+    _dir: tempfile::TempDir,
+    public: [u8; 32],
+    private: [u8; 32],
+    clock: Clock,
+}
+
+fn machine(id: &'static str, seed: u8) -> Machine {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    kanban::init(&store.conn().lock().unwrap()).unwrap();
+    let (public, private) = generate_lan_keypair([seed; 32]);
+    Machine { id, store, _dir: dir, public, private, clock: Clock::new(id) }
+}
+
+/// A machine that made the board "Work" and shares it.
+fn founder() -> Machine {
+    let m = machine("a", 1);
+    m.sql("INSERT INTO db_boards (id, slug, name, created_at, updated_at) VALUES ('board-work', 'work', 'Work', 0, 0)");
+    m.share("a");
+    m
+}
+
+impl Machine {
+    fn share(&self, founder: &str) {
+        let conn = self.store.conn().lock().unwrap();
+        log::ensure_collection(&conn, COLL, kanban::KIND, NOW).unwrap();
+        kanban_share::share(&conn, BOARD, COLL, founder).unwrap();
+    }
+
+    fn file(&self, id: &str) -> i64 {
         self.store.work_queue_enqueue(&item(id)).unwrap();
-        self.store.work_card_create(id, &NewCard { filed_by: "Loap-3".into(), ..Default::default() }, NOW).unwrap();
+        self.store.work_card_create(id, &NewCard { board: BOARD.into(), filed_by: "Loap-3".into(), ..Default::default() }, NOW).unwrap()
     }
 
     fn capture(&mut self, at: i64) -> Captured {
         let conn = self.store.conn().lock().unwrap();
-        let mut signer = Signer { machine: "m1", private: &self.private, clock: &mut self.clock };
-        kanban::capture(&conn, &mut signer, &self.board, at).unwrap()
+        let mut signer = Signer { machine: self.id, private: &self.private, clock: &mut self.clock };
+        let ring_of = |_: &str| ring();
+        let with = Capturing { ring_of: &ring_of, label: self.id, default_board: "main", now_ms: at };
+        kanban::capture(&conn, &mut signer, &with).unwrap()
     }
 
-    /// A record's current value in this board's log, as JSON (None for a tombstone or no record).
-    fn value(&self, board: &str, record: &str) -> Option<Value> {
+    fn give_blocks(&mut self, members: &[&str], at: i64) -> usize {
         let conn = self.store.conn().lock().unwrap();
-        let rec = log::current(&conn, &collection_id(board), record).unwrap()?;
-        (!rec.header.tombstone).then(|| serde_json::from_slice(&rec.body).unwrap())
+        let mut signer = Signer { machine: self.id, private: &self.private, clock: &mut self.clock };
+        let board = Shared { board_id: BOARD.into(), collection: COLL.into(), founder: self.id.into() };
+        let members: Vec<String> = members.iter().map(|m| m.to_string()).collect();
+        kanban_share::give_blocks(&conn, &mut signer, &ring(), &board, &members, at).unwrap()
+    }
+
+    fn take(&self, at: i64) -> usize {
+        let conn = self.store.conn().lock().unwrap();
+        let ring_of = |_: &str| ring();
+        kanban_take::take(&conn, &Taking { ring_of: &ring_of, me: self.id, now_ms: at }).unwrap().changed
+    }
+
+    /// Writes a record as this machine would for a card that is not its own.
+    fn write(&mut self, record: &str, value: Value, at: i64) {
+        let conn = self.store.conn().lock().unwrap();
+        let mut signer = Signer { machine: self.id, private: &self.private, clock: &mut self.clock };
+        write_if_changed(&conn, &mut signer, &ring(), COLL, record, &value, at).unwrap();
+    }
+
+    fn value(&self, record: &str) -> Option<Value> {
+        kanban_share::value_of(&self.store.conn().lock().unwrap(), &ring(), COLL, record).unwrap()
     }
 
     fn sql(&self, sql: &str) {
         self.store.conn().lock().unwrap().execute(sql, []).unwrap();
     }
+
+    fn one<T: rusqlite::types::FromSql>(&self, sql: &str) -> T {
+        self.store.conn().lock().unwrap().query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    /// The fields this machine holds of another machine's card.
+    fn card_of_theirs(&self, id: &str) -> Value {
+        let fields: String = self.one(&format!("SELECT fields FROM db_sync_kanban_remote WHERE work_id = '{id}'"));
+        serde_json::from_str(&fields).unwrap()
+    }
+
+    fn dropped(&self) -> i64 {
+        kanban_share::dropped(&self.store.conn().lock().unwrap(), COLL).unwrap()
+    }
+}
+
+/// What `to` receives from `from`.
+fn send(from: &Machine, to: &mut Machine, at: i64) {
+    let pins: Pins = [(from.id.to_string(), from.public), (to.id.to_string(), to.public)].into();
+    let theirs = from.store.conn().lock().unwrap();
+    let mine = to.store.conn().lock().unwrap();
+    let held = log::vector(&mine, COLL).unwrap();
+    for r in log::since(&theirs, COLL, &held, 1000).unwrap() {
+        log::apply_remote(&mine, &r, &pins, &mut to.clock, at, &KanbanAdapter { conn: &mine }).unwrap();
+    }
+}
+
+/// Two machines sharing "Work": `a` founded it and has one card, `b` has joined and taken it.
+fn two() -> (Machine, Machine) {
+    let mut a = founder();
+    a.file("t1");
+    a.capture(NOW + 1);
+    assert_eq!(a.give_blocks(&["a", "b"], NOW + 2), 1);
+    let mut b = machine("b", 2);
+    b.share("a");
+    send(&a, &mut b, NOW + 3);
+    b.take(NOW + 4);
+    (a, b)
+}
+
+#[test]
+fn a_board_that_is_not_shared_is_written_nowhere() {
+    let mut m = machine("a", 1);
+    m.store.work_queue_enqueue(&item("t1")).unwrap();
+    m.store.work_card_create("t1", &NewCard::default(), NOW).unwrap();
+    assert_eq!(m.capture(NOW + 1), Captured::default());
+    assert_eq!(m.one::<i64>("SELECT COUNT(*) FROM db_sync_log"), 0);
 }
 
 #[test]
 fn a_task_is_written_once_and_an_edit_writes_only_what_it_changed() {
-    let mut k = local();
-    k.file("a");
-    let first = k.capture(NOW + 1);
-    assert!(first.written > 15, "every field of a new task: {first:?}");
-    assert_eq!(first.tombstoned, 0);
-    assert_eq!(k.capture(NOW + 2), Captured::default(), "nothing changed, nothing written");
-    let b = k.board.clone();
-    assert_eq!(k.value(&b, "a.title"), Some(Value::String("task a".into())));
-    assert_eq!(k.value(&b, "a.filed_by"), Some(Value::String("Loap-3".into())));
+    let mut m = founder();
+    m.file("t1");
+    let first = m.capture(NOW + 1);
+    assert!(first.written > 12, "every field of a new task: {first:?}");
+    assert_eq!(m.capture(NOW + 2), Captured::default(), "nothing changed, nothing written");
+    assert_eq!(m.value("t1.title"), Some(json!("task t1")));
+    assert_eq!(m.value("t1.home").unwrap()["filed_by"], "Loap-3");
+    assert_eq!(m.value("t1.home").unwrap()["num"], 1);
 
-    k.store.work_card_update("a", &CardUpdate { note: Some("hello".into()), ..Default::default() }, NOW + 3).unwrap();
-    assert_eq!(k.capture(NOW + 4), Captured { written: 1, tombstoned: 0 }, "one field changed");
-    assert_eq!(k.value(&b, "a.note"), Some(Value::String("hello".into())));
+    m.store.work_card_update("t1", &CardUpdate { note: Some("hello".into()), ..Default::default() }, NOW + 3).unwrap();
+    assert_eq!(m.capture(NOW + 4), Captured { written: 1, tombstoned: 0 }, "one field changed");
+    assert_eq!(m.value("t1.note"), Some(json!("hello")));
 }
 
 #[test]
 fn the_lifecycle_is_one_record_and_a_lease_is_not_recorded() {
-    let mut k = local();
-    k.file("a");
-    k.capture(NOW + 1);
-    let b = k.board.clone();
-    assert_eq!(k.value(&b, "a.life").unwrap()["state"], "open");
-    let f = ClaimFilter { kind: None, agent_id: "naki-2".into(), agent_uid: String::new(), groups: vec![] };
-    k.store.work_queue_claim(&f, NOW + 5, 60_000).unwrap().unwrap();
-    assert_eq!(k.capture(NOW + 6), Captured { written: 1, tombstoned: 0 }, "state, holder and attempts move together");
-    let life = k.value(&b, "a.life").unwrap();
+    let mut m = founder();
+    m.file("t1");
+    m.capture(NOW + 1);
+    let who = ClaimFilter { kind: None, agent_id: "naki-2".into(), agent_uid: String::new(), groups: vec![] };
+    m.store.work_queue_claim(&who, NOW + 5, 60_000).unwrap().unwrap();
+    assert_eq!(m.capture(NOW + 6), Captured { written: 1, tombstoned: 0 }, "state, holder and attempts move together");
+    let life = m.value("t1.life").unwrap();
     assert_eq!((life["state"].clone(), life["claimed_by"].clone(), life["attempts"].clone()), ("claimed".into(), "naki-2".into(), 1.into()));
     assert!(life.get("claim_expires").is_none());
-    // A heartbeat only moves the lease.
-    k.sql("UPDATE db_work_queue SET claim_expires = claim_expires + 60000, updated_at = updated_at + 1");
-    assert_eq!(k.capture(NOW + 7), Captured::default());
+    m.sql("UPDATE db_work_queue SET claim_expires = claim_expires + 60000, updated_at = updated_at + 1");
+    assert_eq!(m.capture(NOW + 7), Captured::default(), "a heartbeat only moves the lease");
 }
 
 #[test]
-fn a_dependency_taken_off_and_a_task_that_is_gone_end_their_records() {
-    let mut k = local();
-    k.file("a");
-    k.file("b");
-    assert_eq!(k.store.work_deps_set("b", &["a".to_string()]).unwrap(), None);
-    k.capture(NOW + 1);
-    let b = k.board.clone();
-    assert_eq!(k.value(&b, "b.after.a"), Some(Value::Bool(true)));
-    assert_eq!(k.store.work_deps_set("b", &[]).unwrap(), None);
-    assert_eq!(k.capture(NOW + 2), Captured { written: 0, tombstoned: 1 });
-    assert_eq!(k.value(&b, "b.after.a"), None);
-    k.sql("DELETE FROM db_work_queue WHERE id = 'a'");
-    k.sql("DELETE FROM db_work_cards WHERE work_id = 'a'");
-    let gone = k.capture(NOW + 3);
-    assert!(gone.tombstoned > 15 && gone.written == 0, "{gone:?}");
-    assert_eq!(k.value(&b, "a.title"), None);
-    assert_eq!(k.value(&b, "b.title"), Some(Value::String("task b".into())), "the other task is untouched");
-    assert_eq!(k.capture(NOW + 4), Captured::default());
-}
-
-#[test]
-fn a_task_moved_to_another_board_is_ended_on_the_old_one_and_written_on_the_new() {
-    let mut k = local();
-    k.file("a");
-    k.capture(NOW + 1);
-    let old = k.board.clone();
-    k.sql("UPDATE db_work_cards SET board_id = 'other' WHERE work_id = 'a'");
-    let moved = k.capture(NOW + 2);
-    assert!(moved.written > 15 && moved.tombstoned > 15, "{moved:?}");
-    assert_eq!(k.value(&old, "a.title"), None);
-    assert_eq!(k.value("other", "a.title"), Some(Value::String("task a".into())));
+fn a_dependency_taken_off_a_task_gone_and_a_task_moved_off_the_board_end_their_records() {
+    let mut m = founder();
+    m.file("t1");
+    m.file("t2");
+    assert_eq!(m.store.work_deps_set("t2", &["t1".to_string()]).unwrap(), None);
+    m.capture(NOW + 1);
+    assert_eq!(m.value("t2.after.t1"), Some(json!(true)));
+    assert_eq!(m.store.work_deps_set("t2", &[]).unwrap(), None);
+    assert_eq!(m.capture(NOW + 2), Captured { written: 0, tombstoned: 1 });
+    m.sql("DELETE FROM db_work_queue WHERE id = 't1'");
+    m.sql("DELETE FROM db_work_cards WHERE work_id = 't1'");
+    let gone = m.capture(NOW + 3);
+    assert!(gone.tombstoned > 12 && gone.written == 0, "{gone:?}");
+    assert_eq!((m.value("t1.title"), m.value("t1.home")), (None, None));
+    m.sql("UPDATE db_work_cards SET board_id = 'elsewhere' WHERE work_id = 't2'");
+    assert!(m.capture(NOW + 4).tombstoned > 12);
+    assert_eq!(m.value("t2.title"), None);
+    assert_eq!(m.capture(NOW + 5), Captured::default());
 }
 
 #[test]
 fn history_lines_are_written_once_each_under_the_machine_that_made_them() {
-    let mut k = local();
-    k.file("a");
-    let ev = |kind: &str| WorkEvent {
+    let mut m = founder();
+    m.file("t1");
+    let line = |kind: &str| WorkEvent {
         id: 0,
-        work_id: "a".into(),
+        work_id: "t1".into(),
         at: NOW,
         actor: "Loap-3".into(),
         actor_kind: "agent".into(),
@@ -167,15 +244,93 @@ fn history_lines_are_written_once_each_under_the_machine_that_made_them() {
         to_state: "open".into(),
         body: String::new(),
     };
-    k.store.work_event_add(&ev("created")).unwrap();
-    let first = k.capture(NOW + 1);
-    let b = k.board.clone();
-    let id: i64 = k.store.conn().lock().unwrap().query_row("SELECT MIN(id) FROM db_work_events", [], |r| r.get(0)).unwrap();
-    assert_eq!(k.value(&b, &format!("a.event.m1.{id}")).unwrap()["kind"], "created");
-    assert!(first.written > 15);
-    k.store.work_event_add(&ev("claimed")).unwrap();
-    assert_eq!(k.capture(NOW + 2), Captured { written: 1, tombstoned: 0 }, "only the new line");
-    assert_eq!(k.capture(NOW + 3), Captured::default());
+    m.store.work_event_add(&line("created")).unwrap();
+    m.capture(NOW + 1);
+    let id: i64 = m.one("SELECT MIN(id) FROM db_work_events");
+    assert_eq!(m.value(&format!("t1.event.a.{id}")).unwrap()["kind"], "created");
+    m.store.work_event_add(&line("claimed")).unwrap();
+    assert_eq!(m.capture(NOW + 2), Captured { written: 1, tombstoned: 0 }, "only the new line");
+    assert_eq!(m.capture(NOW + 3), Captured::default());
+}
+
+#[test]
+fn a_card_filed_on_one_machine_appears_on_the_other_and_each_numbers_from_its_own_block() {
+    let (mut a, mut b) = two();
+    assert_eq!(b.one::<String>("SELECT name FROM db_boards WHERE id = 'board-work'"), "Work");
+    let theirs = b.card_of_theirs("t1");
+    assert_eq!((theirs["title"].clone(), theirs["num"].clone(), theirs["state"].clone(), theirs["label"].clone()), ("task t1".into(), 1.into(), "open".into(), "a".into()));
+    assert_eq!(b.one::<i64>("SELECT COUNT(*) FROM db_work_queue"), 0, "never in the queue: nothing here can claim it");
+
+    assert_eq!(b.file("t2"), 2, "the first number of its block");
+    b.capture(NOW + 10);
+    send(&b, &mut a, NOW + 11);
+    a.take(NOW + 12);
+    assert_eq!(a.card_of_theirs("t2")["num"], 2);
+    assert_eq!(a.file("t3"), 52, "past the block it gave away");
+    assert_eq!(a.give_blocks(&["a", "b"], NOW + 13), 0, "b has numbers left");
+
+    // Claimed on its home: the other machine sees it.
+    let who = ClaimFilter { kind: None, agent_id: "naki-2".into(), agent_uid: String::new(), groups: vec![] };
+    let claimed = a.store.work_queue_claim(&who, NOW + 14, 60_000).unwrap().unwrap();
+    a.capture(NOW + 15);
+    send(&a, &mut b, NOW + 16);
+    b.take(NOW + 17);
+    assert_eq!(b.card_of_theirs(&claimed.id)["claimed_by"], "naki-2");
+}
+
+#[test]
+fn edits_made_apart_are_both_kept_and_named_as_the_other_machines() {
+    let (mut a, mut b) = two();
+    b.capture(NOW + 19);
+    a.sql("UPDATE db_work_queue SET priority = 5 WHERE id = 't1'");
+    a.capture(NOW + 20);
+    b.write("t1.title", json!("retitled on b"), NOW + 21);
+    b.write("t1.note", json!("a note from b"), NOW + 22);
+    send(&a, &mut b, NOW + 30);
+    send(&b, &mut a, NOW + 31);
+    a.take(NOW + 32);
+    b.take(NOW + 33);
+    assert_eq!(a.one::<String>("SELECT title FROM db_work_queue WHERE id = 't1'"), "retitled on b");
+    assert_eq!(a.one::<String>("SELECT note FROM db_work_cards WHERE work_id = 't1'"), "a note from b");
+    assert_eq!(b.card_of_theirs("t1")["priority"], 5);
+    assert_eq!(b.card_of_theirs("t1")["title"], "retitled on b", "its own edit of the other's card shows");
+    assert_eq!(a.one::<String>("SELECT filed_by FROM db_work_cards WHERE work_id = 't1'"), "computer b", "a start quotes these words as b's");
+    let kinds: String = a.one("SELECT group_concat(DISTINCT actor_kind) FROM db_work_events WHERE work_id = 't1'");
+    assert_eq!(kinds, "computer");
+    assert_eq!(a.capture(NOW + 40), Captured::default(), "what was taken is not written back");
+}
+
+#[test]
+fn only_a_cards_home_may_say_where_it_stands() {
+    let (mut a, mut b) = two();
+    b.write("t1.life", json!({ "state": "done", "result": "not true" }), NOW + 20);
+    send(&b, &mut a, NOW + 21);
+    a.take(NOW + 22);
+    assert_eq!(a.one::<String>("SELECT state FROM db_work_queue WHERE id = 't1'"), "open");
+    assert_eq!(a.value("t1.life").unwrap()["state"], "open", "not current either");
+    assert_eq!(a.dropped(), 1);
+    b.take(NOW + 22);
+    assert_eq!(b.card_of_theirs("t1")["state"], "open", "not even where it was written");
+
+    // Nor the brief, once the card has been taken.
+    let who = ClaimFilter { kind: None, agent_id: "naki-2".into(), agent_uid: String::new(), groups: vec![] };
+    a.store.work_queue_claim(&who, NOW + 23, 60_000).unwrap().unwrap();
+    a.capture(NOW + 24);
+    b.write("t1.payload", json!("do something else"), NOW + 25);
+    send(&b, &mut a, NOW + 26);
+    a.take(NOW + 27);
+    assert_eq!(a.one::<String>("SELECT payload FROM db_work_queue WHERE id = 't1'"), "do it");
+}
+
+#[test]
+fn a_switched_off_board_keeps_its_cards_and_writes_nothing_more() {
+    let (mut a, b) = two();
+    kanban_share::stop(&a.store.conn().lock().unwrap(), BOARD).unwrap();
+    a.file("t9");
+    assert_eq!(a.capture(NOW + 20), Captured::default());
+    assert_eq!(a.value("t9.title"), None);
+    assert_eq!(b.card_of_theirs("t1")["title"], "task t1");
+    assert_eq!(a.one::<i64>("SELECT COUNT(*) FROM db_work_queue"), 2);
 }
 
 struct Peer {
@@ -189,33 +344,33 @@ struct Peer {
 fn peer(name: &str, seed: u8) -> Peer {
     let (public, private) = generate_lan_keypair([seed; 32]);
     let conn = Connection::open_in_memory().unwrap();
-    log::init(&conn).unwrap();
-    log::ensure_collection(&conn, "kanban.main", "kanban", NOW).unwrap();
+    kanban::init(&conn).unwrap();
+    log::ensure_collection(&conn, COLL, kanban::KIND, NOW).unwrap();
     Peer { id: name.into(), conn, public, private, clock: Clock::new(name) }
 }
 
 impl Peer {
     fn write(&mut self, record: &str, body: &str, at: i64) {
         let mut signer = Signer { machine: &self.id, private: &self.private, clock: &mut self.clock };
-        log::append_local(&self.conn, &mut signer, "kanban.main", record, body.as_bytes().to_vec(), false, at).unwrap();
+        log::append_local(&self.conn, &mut signer, COLL, record, body.as_bytes().to_vec(), false, at).unwrap();
     }
 
     fn delete(&mut self, record: &str, at: i64) {
         let mut signer = Signer { machine: &self.id, private: &self.private, clock: &mut self.clock };
-        log::append_local(&self.conn, &mut signer, "kanban.main", record, Vec::new(), true, at).unwrap();
+        log::append_local(&self.conn, &mut signer, COLL, record, Vec::new(), true, at).unwrap();
     }
 
     fn state(&self, record: &str) -> Option<String> {
-        let r = log::current(&self.conn, "kanban.main", record).unwrap()?;
+        let r = log::current(&self.conn, COLL, record).unwrap()?;
         (!r.header.tombstone).then(|| String::from_utf8(r.body).unwrap())
     }
 }
 
 /// What `to` takes from `from`.
 fn take(from: &Peer, to: &mut Peer, all: &Pins, at: i64) {
-    let mine = log::vector(&to.conn, "kanban.main").unwrap();
-    for r in log::since(&from.conn, "kanban.main", &mine, 1000).unwrap() {
-        let outcome = log::apply_remote(&to.conn, &r, all, &mut to.clock, at, &KanbanAdapter).unwrap();
+    let mine = log::vector(&to.conn, COLL).unwrap();
+    for r in log::since(&from.conn, COLL, &mine, 1000).unwrap() {
+        let outcome = log::apply_remote(&to.conn, &r, all, &mut to.clock, at, &KanbanAdapter { conn: &to.conn }).unwrap();
         assert_ne!(outcome, Outcome::Conflict);
     }
 }
@@ -263,15 +418,22 @@ fn a_deletion_wins_over_an_older_edit_and_loses_to_a_newer_one() {
 }
 
 #[test]
-fn a_history_line_is_written_once_and_the_first_one_held_stays() {
+fn a_history_line_is_only_its_own_machines_and_the_first_one_held_stays() {
     let mut a = peer("a", 1);
     let mut b = peer("b", 2);
     a.write("t.event.a.1", "{\"kind\":\"created\"}", NOW);
     b.write("t.event.a.1", "{\"kind\":\"other\"}", NOW + 5);
-    // B holds its own copy first; A's arrives later and does not replace it.
+    // B holds a line already; A's arrives later and does not replace it.
     let all: Pins = [("a".to_string(), a.public), ("b".to_string(), b.public)].into();
-    for r in log::since(&a.conn, "kanban.main", &Vector::new(), 10).unwrap() {
-        assert_eq!(log::apply_remote(&b.conn, &r, &all, &mut b.clock, NOW + 6, &KanbanAdapter).unwrap(), Outcome::KeptLocal);
+    for r in log::since(&a.conn, COLL, &Vector::new(), 10).unwrap() {
+        assert_eq!(log::apply_remote(&b.conn, &r, &all, &mut b.clock, NOW + 6, &KanbanAdapter { conn: &b.conn }).unwrap(), Outcome::KeptLocal);
     }
     assert_eq!(b.state("t.event.a.1").as_deref(), Some("{\"kind\":\"other\"}"));
+    // A line under another machine's name is not taken at all.
+    for r in log::since(&b.conn, COLL, &Vector::new(), 10).unwrap() {
+        if r.header.origin == "b" {
+            assert_eq!(log::apply_remote(&a.conn, &r, &all, &mut a.clock, NOW + 7, &KanbanAdapter { conn: &a.conn }).unwrap(), Outcome::KeptLocal);
+        }
+    }
+    assert_eq!(kanban_share::dropped(&a.conn, COLL).unwrap(), 1);
 }

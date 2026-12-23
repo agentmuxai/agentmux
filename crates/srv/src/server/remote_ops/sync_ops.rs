@@ -20,7 +20,7 @@ use super::{AppState, RemoteCaller, RemoteRefusal, RemoteResult};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::user_sync::adapter::AdapterSource;
-use crate::backend::user_sync::kanban::KanbanAdapter;
+use crate::backend::user_sync::kanban::KanbanSource;
 use crate::backend::vault::seal;
 use crate::backend::vault::sharing::{self, Offer};
 use crate::backend::vault::sync_adapter::VaultSource;
@@ -194,7 +194,7 @@ where
 /// store a step holds, so it is built by the step (`AdapterSource`), not here.
 pub(super) fn source_for(kind: &str) -> Option<Box<dyn AdapterSource>> {
     match kind {
-        "kanban" => Some(Box::new(KanbanAdapter)),
+        "kanban" => Some(Box::new(KanbanSource)),
         sync_capture::KIND => Some(Box::new(VaultSource)),
         _ => None,
     }

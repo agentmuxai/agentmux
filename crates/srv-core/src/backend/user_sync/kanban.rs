@@ -1,48 +1,71 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-//! The Kanban's side of the sync layer (SPEC_SHARED_KANBAN_ACROSS_MACHINES §3.3, build step K1): what a board's
-//! tasks look like as records in the change log, and the merge rule for each kind of record.
+//! The Kanban's side of the sync layer (SPEC_SHARED_KANBAN_ACROSS_MACHINES §3.3): what a shared board's tasks look
+//! like as records in the change log, and the merge rule for each kind of record.
 //!
 //! [`capture`] reads the Kanban's tables and writes whatever changed since the last capture into the log of the
-//! task's board, one record per field (so two machines editing different fields of a card both keep their edit),
-//! one for the task's lifecycle (state, holder, attempts, result: these move together), one per dependency and
-//! one per history line. It sends nothing and changes no Kanban table: taking a record from another machine into
-//! the tables comes with the numbering of the next step. A lease's expiry is not recorded (every heartbeat would
-//! write a row); the number a card has on a machine is not either (numbers are per board, see the spec §3.2).
+//! task's board, for the boards this machine shares ([`super::kanban_share`]) and no other: with sharing off a board
+//! has no record anywhere. Records are sealed under the collection's key. Taking another machine's records into what
+//! is shown here is [`super::kanban_take`].
 //!
-//! Records of a board are in the collection [`collection_id`] names; a record id is `<task>.<field>`,
-//! `<task>.life`, `<task>.after.<other task>` or `<task>.event.<machine>.<line>`.
+//! A task has a **home**: the machine that filed it. A record id is one of
+//! - `<task>.home`: written once by the home: its number, who filed it and what the home calls itself;
+//! - `<task>.life`: state, holder, attempts, result and who it is for, which move together and are the home's alone;
+//! - `<task>.<field>`: what any member may edit, one record per field, so two machines editing different fields of a
+//!   card both keep their edit;
+//! - `<task>.after.<other task>`, and `<task>.event.<machine>.<line>` for a history line, written by that machine;
+//! - `board`, `block.<machine>` (numbers, given by the founder) and `member.<machine>` (what a machine calls itself).
+//!
+//! A lease's expiry is not recorded: every heartbeat would write a row.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use rusqlite::types::ValueRef;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
-use super::adapter::{Adapter, Merge, NewestWins};
+use super::adapter::{Adapter, AdapterSource, Merge, NewestWins};
+use super::kanban_share::{self, Shared};
 use super::log::{self, Signer, SyncError};
 use super::record::Header;
+use super::seal::{self, KeyRing};
 
 /// The kind of a Kanban board's collection.
 pub const KIND: &str = "kanban";
 
-/// The collection a board's records are in.
-pub fn collection_id(board_id: &str) -> String {
-    format!("kanban.{board_id}")
-}
+/// The lifecycle fields: one record, because they only make sense together, and only the task's home writes it.
+pub(super) const LIFE_FIELDS: [&str; 9] =
+    ["state", "claimed_by", "claimed_by_uid", "attempts", "result", "target_agent", "target_agent_uid", "target_group", "max_attempts"];
 
-/// The lifecycle fields: written as one record, because they only make sense together.
-const LIFE_FIELDS: [&str; 5] = ["state", "claimed_by", "claimed_by_uid", "attempts", "result"];
+/// Where a task came from: part of its home record, so no other machine can say who filed it or who asked.
+pub(super) const ORIGIN_FIELDS: [&str; 8] =
+    ["num", "created_at", "created_by", "created_by_uid", "filed_by", "requested_by", "requested_by_kind", "request_text"];
 
-/// What a capture reads: the task's own columns and its card's. The first two columns name the task and its board;
-/// every other one is a field (or a lifecycle field).
+/// What any member may edit, and the table that holds it.
+pub(super) const CONTENT_FIELDS: [(&str, &str); 13] = [
+    ("title", "db_work_queue"),
+    ("payload", "db_work_queue"),
+    ("kind", "db_work_queue"),
+    ("priority", "db_work_queue"),
+    ("not_before", "db_work_queue"),
+    ("repo", "db_work_cards"),
+    ("branch", "db_work_cards"),
+    ("pr_url", "db_work_cards"),
+    ("rank", "db_work_cards"),
+    ("review_required", "db_work_cards"),
+    ("checklist", "db_work_cards"),
+    ("question", "db_work_cards"),
+    ("note", "db_work_cards"),
+];
+
+/// What a capture reads: the task's own columns and its card's. The first two columns name the task and its board.
 const TASK_SQL: &str = "SELECT q.id AS id, c.board_id AS board_id,
     q.title, q.payload, q.kind, q.target_agent, q.target_agent_uid, q.target_group, q.priority, q.max_attempts,
-    q.created_by, q.created_by_uid, q.not_before,
+    q.created_by, q.created_by_uid, q.not_before, q.created_at,
     q.state, q.claimed_by, q.claimed_by_uid, q.attempts, q.result,
-    c.repo, c.branch, c.pr_url, c.rank, c.review_required, c.checklist, c.question, c.note,
+    c.board_num AS num, c.repo, c.branch, c.pr_url, c.rank, c.review_required, c.checklist, c.question, c.note,
     c.requested_by, c.requested_by_kind, c.request_text, c.filed_by
   FROM db_work_queue q LEFT JOIN db_work_cards c ON c.work_id = q.id";
 
@@ -60,10 +83,12 @@ const SCHEMA: &str = "
         value INTEGER NOT NULL
     );";
 
-/// Creates the log's tables and this module's.
+/// Creates the log's tables and the Kanban's. All `IF NOT EXISTS`, with no schema version: an older AgentMux never
+/// reads them.
 pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     log::init(conn)?;
-    conn.execute_batch(SCHEMA)
+    conn.execute_batch(SCHEMA)?;
+    conn.execute_batch(kanban_share::SCHEMA)
 }
 
 /// What a capture did.
@@ -75,10 +100,28 @@ pub struct Captured {
     pub tombstoned: usize,
 }
 
-/// A task as it is now: its board and every record it should have.
+/// What a capture is run with.
+pub struct Capturing<'a> {
+    /// The keys of a collection, to seal what is written.
+    pub ring_of: &'a dyn Fn(&str) -> KeyRing,
+    /// What this machine calls itself.
+    pub label: &'a str,
+    /// The board a task with no board of its own is on.
+    pub default_board: &'a str,
+    pub now_ms: i64,
+}
+
+/// A task as it is now: its board, its records, and what its home record says if it has none yet.
 struct Task {
     board: String,
     records: BTreeMap<String, Value>,
+    home: Value,
+}
+
+/// A shared board being written to.
+struct Target {
+    collection: String,
+    ring: KeyRing,
 }
 
 fn json_of(v: ValueRef<'_>) -> Value {
@@ -90,26 +133,30 @@ fn json_of(v: ValueRef<'_>) -> Value {
     }
 }
 
-fn read_tasks(conn: &Connection, default_board: &str) -> rusqlite::Result<BTreeMap<String, Task>> {
+fn read_tasks(conn: &Connection, with: &Capturing) -> rusqlite::Result<BTreeMap<String, Task>> {
     let mut stmt = conn.prepare(TASK_SQL)?;
     let names: Vec<String> = stmt.column_names().into_iter().map(|s| s.to_string()).collect();
     let mut rows = stmt.query([])?;
     let mut tasks = BTreeMap::new();
     while let Some(r) = rows.next()? {
         let work_id: String = r.get(0)?;
-        let board = r.get::<_, Option<String>>(1)?.filter(|b| !b.is_empty()).unwrap_or_else(|| default_board.to_string());
+        let board = r.get::<_, Option<String>>(1)?.filter(|b| !b.is_empty()).unwrap_or_else(|| with.default_board.to_string());
         let mut records = BTreeMap::new();
         let mut life = Map::new();
+        let mut home = Map::new();
+        home.insert("label".into(), Value::String(with.label.to_string()));
         for (i, name) in names.iter().enumerate().skip(2) {
             let v = json_of(r.get_ref(i)?);
             if LIFE_FIELDS.contains(&name.as_str()) {
                 life.insert(name.clone(), v);
+            } else if ORIGIN_FIELDS.contains(&name.as_str()) {
+                home.insert(name.clone(), v);
             } else {
                 records.insert(format!("{work_id}.{name}"), v);
             }
         }
         records.insert(format!("{work_id}.life"), Value::Object(life));
-        tasks.insert(work_id, Task { board, records });
+        tasks.insert(work_id, Task { board, records, home: Value::Object(home) });
     }
     let mut deps = conn.prepare("SELECT work_id, after_id FROM db_work_deps")?;
     let pairs = deps.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
@@ -151,21 +198,23 @@ fn save_seen(conn: &Connection, work_id: &str, task: &Task, hash: &str) -> rusql
     Ok(())
 }
 
-/// Writes a record unless the log's current state already holds exactly this value.
-fn write_if_changed(
+/// Writes a record, sealed, unless its current state already opens to exactly this value. True when it was written.
+pub(super) fn write_if_changed(
     conn: &Connection,
     signer: &mut Signer,
+    ring: &KeyRing,
     collection: &str,
     record: &str,
-    body: Vec<u8>,
+    value: &Value,
     now_ms: i64,
 ) -> Result<bool, SyncError> {
+    let body = serde_json::to_vec(value).unwrap_or_default();
     if let Some(cur) = log::current(conn, collection, record)? {
-        if !cur.header.tombstone && cur.body == body {
+        if !cur.header.tombstone && seal::open(ring, &cur.header, &cur.body).is_ok_and(|plain| *plain == body) {
             return Ok(false);
         }
     }
-    log::append_local(conn, signer, collection, record, body, false, now_ms)?;
+    log::append_local_with(conn, signer, collection, record, false, now_ms, seal::sealer(ring, &body))?;
     Ok(true)
 }
 
@@ -180,46 +229,83 @@ fn tombstone(conn: &Connection, signer: &mut Signer, collection: &str, record: &
     }
 }
 
-fn capture_task(conn: &Connection, signer: &mut Signer, work_id: &str, task: &Task, now_ms: i64, out: &mut Captured) -> Result<(), SyncError> {
+/// Ends on a board's collection every record a task no longer has there.
+fn end_old(conn: &Connection, signer: &mut Signer, to: &Target, records: &[&String], now_ms: i64, out: &mut Captured) -> Result<(), SyncError> {
+    for record in records {
+        if tombstone(conn, signer, &to.collection, record, now_ms)? {
+            out.tombstoned += 1;
+        }
+    }
+    Ok(())
+}
+
+fn capture_task(
+    conn: &Connection,
+    signer: &mut Signer,
+    targets: &HashMap<String, Target>,
+    work_id: &str,
+    task: &Task,
+    now_ms: i64,
+    out: &mut Captured,
+) -> Result<(), SyncError> {
     let hash = digest(&task.records);
     let seen = seen_of(conn, work_id)?;
     if seen.as_ref().is_some_and(|s| s.board == task.board && s.hash == hash) {
         return Ok(());
     }
-    let collection = collection_id(&task.board);
-    log::ensure_collection(conn, &collection, KIND, now_ms)?;
-    for (record, value) in &task.records {
-        let body = serde_json::to_vec(value).unwrap_or_default();
-        if write_if_changed(conn, signer, &collection, record, body, now_ms)? {
+    if let Some(to) = targets.get(&task.board) {
+        // The home record first, so it is there before anything only a home may say.
+        let home = format!("{work_id}.home");
+        if log::current(conn, &to.collection, &home)?.is_none_or(|cur| cur.header.tombstone)
+            && write_if_changed(conn, signer, &to.ring, &to.collection, &home, &task.home, now_ms)?
+        {
             out.written += 1;
         }
-    }
-    // What the task had before and no longer has: a dependency taken off, or everything when it changed board.
-    if let Some(old) = seen {
-        let old_collection = collection_id(&old.board);
-        for record in old.records.iter().filter(|r| old.board != task.board || !task.records.contains_key(*r)) {
-            if tombstone(conn, signer, &old_collection, record, now_ms)? {
-                out.tombstoned += 1;
+        for (record, value) in &task.records {
+            if write_if_changed(conn, signer, &to.ring, &to.collection, record, value, now_ms)? {
+                out.written += 1;
             }
         }
     }
-    save_seen(conn, work_id, task, &hash)?;
+    // What the task had before and no longer has: a dependency taken off, or everything when it changed board.
+    if let Some(old) = &seen {
+        if let Some(was) = targets.get(&old.board) {
+            let moved = old.board != task.board;
+            let mut gone: Vec<&String> = old.records.iter().filter(|r| moved || !task.records.contains_key(*r)).collect();
+            let home = format!("{work_id}.home");
+            if moved {
+                gone.push(&home);
+            }
+            end_old(conn, signer, was, &gone, now_ms, out)?;
+        }
+    }
+    if targets.contains_key(&task.board) {
+        save_seen(conn, work_id, task, &hash)?;
+    } else if seen.as_ref().is_some_and(|s| targets.contains_key(&s.board)) {
+        conn.execute("DELETE FROM db_sync_kanban_seen WHERE work_id = ?1", params![work_id])?;
+    }
     Ok(())
 }
 
-/// Ends the records of tasks that are no longer in the Kanban.
-fn capture_gone(conn: &Connection, signer: &mut Signer, tasks: &BTreeMap<String, Task>, now_ms: i64, out: &mut Captured) -> Result<(), SyncError> {
+/// Ends the records of tasks that are no longer in the Kanban, on the boards still shared.
+fn capture_gone(
+    conn: &Connection,
+    signer: &mut Signer,
+    targets: &HashMap<String, Target>,
+    tasks: &BTreeMap<String, Task>,
+    now_ms: i64,
+    out: &mut Captured,
+) -> Result<(), SyncError> {
     let mut stmt = conn.prepare("SELECT work_id, board, records FROM db_sync_kanban_seen")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?;
     let gone: Vec<(String, String, String)> = rows.collect::<Result<_, _>>()?;
     for (work_id, board, records) in gone.into_iter().filter(|(w, _, _)| !tasks.contains_key(w)) {
+        // A board that is not shared now keeps what was noted, and is brought up to date when it is shared again.
+        let Some(was) = targets.get(&board) else { continue };
         let ids: Vec<String> = serde_json::from_str(&records).unwrap_or_default();
-        let collection = collection_id(&board);
-        for record in ids {
-            if tombstone(conn, signer, &collection, &record, now_ms)? {
-                out.tombstoned += 1;
-            }
-        }
+        let home = format!("{work_id}.home");
+        let all: Vec<&String> = ids.iter().chain(std::iter::once(&home)).collect();
+        end_old(conn, signer, was, &all, now_ms, out)?;
         conn.execute("DELETE FROM db_sync_kanban_seen WHERE work_id = ?1", params![work_id])?;
     }
     Ok(())
@@ -232,14 +318,21 @@ fn event_mark(conn: &Connection) -> rusqlite::Result<i64> {
     Ok(v.unwrap_or(0))
 }
 
-/// History lines are written once each, after the id of the last one read. A line of a task that is not in the
-/// Kanban any more is skipped.
-fn capture_events(conn: &Connection, signer: &mut Signer, tasks: &BTreeMap<String, Task>, now_ms: i64, out: &mut Captured) -> Result<(), SyncError> {
+/// History lines are written once each, after the id of the last one read. A line of a task that is not on a shared
+/// board is passed over, and so is a line that was copied here from another machine.
+fn capture_events(
+    conn: &Connection,
+    signer: &mut Signer,
+    targets: &HashMap<String, Target>,
+    tasks: &BTreeMap<String, Task>,
+    now_ms: i64,
+    out: &mut Captured,
+) -> Result<(), SyncError> {
     loop {
         let after = event_mark(conn)?;
         let mut stmt = conn.prepare(
             "SELECT id, work_id, at, actor, actor_kind, kind, from_state, to_state, body FROM db_work_events
-             WHERE id > ?1 ORDER BY id LIMIT ?2",
+             WHERE id > ?1 AND id NOT IN (SELECT id FROM db_sync_kanban_event) ORDER BY id LIMIT ?2",
         )?;
         let lines = stmt
             .query_map(params![after, EVENT_BATCH], |r| {
@@ -253,11 +346,9 @@ fn capture_events(conn: &Connection, signer: &mut Signer, tasks: &BTreeMap<Strin
             .collect::<Result<Vec<_>, _>>()?;
         let Some(last) = lines.last().map(|l| l.0) else { return Ok(()) };
         for (id, work_id, body) in &lines {
-            let Some(task) = tasks.get(work_id) else { continue };
-            let collection = collection_id(&task.board);
-            log::ensure_collection(conn, &collection, KIND, now_ms)?;
+            let Some(to) = tasks.get(work_id).and_then(|task| targets.get(&task.board)) else { continue };
             let record = format!("{work_id}.event.{}.{id}", signer.machine);
-            if write_if_changed(conn, signer, &collection, &record, serde_json::to_vec(body).unwrap_or_default(), now_ms)? {
+            if write_if_changed(conn, signer, &to.ring, &to.collection, &record, body, now_ms)? {
                 out.written += 1;
             }
         }
@@ -268,31 +359,97 @@ fn capture_events(conn: &Connection, signer: &mut Signer, tasks: &BTreeMap<Strin
     }
 }
 
-/// Writes into the log whatever changed in the Kanban since the last capture. `default_board` is the board a
-/// task with no board of its own is on. Safe to run again at any time: a record is written only when its value
-/// differs from what the log holds, so a run that stopped half way is finished by the next.
-pub fn capture(conn: &Connection, signer: &mut Signer, default_board: &str, now_ms: i64) -> Result<Captured, SyncError> {
-    let tasks = read_tasks(conn, default_board)?;
-    let mut out = Captured::default();
-    for (work_id, task) in &tasks {
-        capture_task(conn, signer, work_id, task, now_ms, &mut out)?;
+/// Writes into the log whatever changed on the shared boards since the last capture. Safe to run again at any time: a
+/// record is written only when its value differs from what the log holds, so a run that stopped half way is finished
+/// by the next.
+pub fn capture(conn: &Connection, signer: &mut Signer, with: &Capturing) -> Result<Captured, SyncError> {
+    let mut targets = HashMap::new();
+    for Shared { board_id, collection, .. } in kanban_share::shared(conn)? {
+        log::ensure_collection(conn, &collection, KIND, with.now_ms)?;
+        let ring = (with.ring_of)(&collection);
+        targets.insert(board_id, Target { collection, ring });
     }
-    capture_gone(conn, signer, &tasks, now_ms, &mut out)?;
-    capture_events(conn, signer, &tasks, now_ms, &mut out)?;
+    let mut out = Captured::default();
+    if targets.is_empty() {
+        return Ok(out);
+    }
+    for to in targets.values() {
+        let record = format!("member.{}", signer.machine);
+        if write_if_changed(conn, signer, &to.ring, &to.collection, &record, &json!({ "label": with.label }), with.now_ms)? {
+            out.written += 1;
+        }
+    }
+    let tasks = read_tasks(conn, with)?;
+    for (work_id, task) in &tasks {
+        capture_task(conn, signer, &targets, work_id, task, with.now_ms, &mut out)?;
+    }
+    capture_gone(conn, signer, &targets, &tasks, with.now_ms, &mut out)?;
+    capture_events(conn, signer, &targets, &tasks, with.now_ms, &mut out)?;
     Ok(out)
 }
 
-/// The Kanban's merge rule: a field, the lifecycle, a dependency: the newest version is current (a deletion is
-/// the newest version of its record, so it wins over an older edit and loses to a newer one); a history line is
-/// written once, and the first one held stays. Which machine may write a task's lifecycle (its home) comes with
-/// the home field of the numbering step.
-pub struct KanbanAdapter;
+/// The machine whose home record for `task` is current in `collection`.
+pub(super) fn home_of(conn: &Connection, collection: &str, task: &str) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT origin FROM db_sync_state WHERE collection = ?1 AND record = ?2",
+        params![collection, format!("{task}.home")],
+        |r| r.get(0),
+    )
+    .optional()
+}
 
-impl Adapter for KanbanAdapter {
+/// The Kanban's merge rule. The newest version of a record is current, within who may write it: a history line
+/// belongs to the machine it names and is written once; a member's name to that member; the board and the number
+/// blocks to the founder; a task's home record, its lifecycle and its deletion to its home. A dependency is any
+/// member's. A record from a machine that may not write it stays in the log, changes nothing and is counted.
+pub struct KanbanAdapter<'a> {
+    pub conn: &'a Connection,
+}
+
+impl KanbanAdapter<'_> {
+    fn may_write(&self, local: Option<&Header>, incoming: &Header) -> rusqlite::Result<bool> {
+        let (record, origin) = (incoming.record.as_str(), incoming.origin.as_str());
+        if let Some((_, line)) = record.split_once(".event.") {
+            return Ok(line.rsplit_once('.').is_some_and(|(machine, _)| machine == origin));
+        }
+        if record == "board" || record.starts_with("block.") {
+            return Ok(kanban_share::founder_of(self.conn, &incoming.collection)?.as_deref() == Some(origin));
+        }
+        if let Some(machine) = record.strip_prefix("member.") {
+            return Ok(machine == origin);
+        }
+        let Some((task, field)) = record.split_once('.') else { return Ok(false) };
+        if field.starts_with("after.") {
+            return Ok(true);
+        }
+        if field == "home" {
+            return Ok(local.is_none_or(|l| l.origin == origin));
+        }
+        if field == "life" || incoming.tombstone {
+            return Ok(home_of(self.conn, &incoming.collection, task)?.as_deref() == Some(origin));
+        }
+        Ok(true)
+    }
+}
+
+impl Adapter for KanbanAdapter<'_> {
     fn merge(&self, local: Option<&Header>, incoming: &Header) -> Merge {
+        if !self.may_write(local, incoming).unwrap_or(false) {
+            kanban_share::count_dropped(self.conn, &incoming.collection);
+            return Merge::KeptLocal;
+        }
         match local {
             Some(_) if incoming.record.contains(".event.") => Merge::KeptLocal,
             _ => NewestWins.merge(local, incoming),
         }
+    }
+}
+
+/// Where a round gets the Kanban's adapter: built over the connection each step holds.
+pub struct KanbanSource;
+
+impl AdapterSource for KanbanSource {
+    fn with(&self, conn: &Connection, f: &mut dyn FnMut(&dyn Adapter)) {
+        f(&KanbanAdapter { conn })
     }
 }

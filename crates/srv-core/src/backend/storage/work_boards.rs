@@ -207,7 +207,7 @@ pub fn valid_slug(slug: &str) -> bool {
 }
 
 /// A slug from a name: `Client X` is `client-x`.
-fn slug_of(name: &str) -> String {
+pub(crate) fn slug_of(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars().flat_map(char::to_lowercase) {
         if c.is_ascii_alphanumeric() {
