@@ -962,7 +962,7 @@ export function snapshot(blockId: string): EditorPaneState | null {
     return slots.get(blockId)?.state ?? null;
 }
 
-// Unsaved text lives only in this page: a reload would lose it.
+// A reload keeps unsaved text (editor-unsaved-text.ts) but not its undo history, so none is started over it.
 registerRecycleBlocker(() => {
     for (const slot of slots.values()) {
         if (slot.state.tabs.some((tab) => tab.dirty)) return "an editor has unsaved changes";

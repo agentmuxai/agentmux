@@ -11,6 +11,7 @@
 import { Show, type JSX } from "solid-js";
 import { Button, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { serverCapIs } from "@/app/store/server-caps";
 import { openSettingsAt } from "@/app/view/settings/open-settings";
 import { useHostFacts } from "./host-facts";
 import { resolveLanIndicator, type LanIndicatorState } from "./lan-indicator";
@@ -73,10 +74,19 @@ export function ThisComputerRows(props: Props): JSX.Element {
                     </div>
                 )}
             </Show>
-            <div class="status-bar-popover-row" data-testid="lan-state">
-                <span class="status-bar-popover-label">{t("statusBar.hostPanel.lan")}</span>
-                <span style={{ "text-align": "right" }}>{lanStateLine(p)}</span>
-            </div>
+            <Show
+                when={!serverCapIs("lan.discovery", "never")}
+                fallback={
+                    <div class="status-bar-popover-row" data-testid="workspace-unreachable">
+                        {t("settings.devices.workspaceUnreachable")}
+                    </div>
+                }
+            >
+                <div class="status-bar-popover-row" data-testid="lan-state">
+                    <span class="status-bar-popover-label">{t("statusBar.hostPanel.lan")}</span>
+                    <span style={{ "text-align": "right" }}>{lanStateLine(p)}</span>
+                </div>
+            </Show>
         </>
     );
 }

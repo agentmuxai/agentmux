@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { isWindows } from "@/util/platformutil";
+import { srvOnWindows } from "@/app/store/srv-info";
 import { parseProviderFlags } from "./launch-args";
 import { getProvider } from "./providers";
 import type { PermissionMode } from "../../agent-model/types";
@@ -96,7 +96,7 @@ export function effortNotUsedReason(providerId: string | undefined, model: strin
  * writing modes are Read only, and the menu says so rather than offering a
  * Workspace write that doesn't write.
  */
-export function codexSandbox(mode: PermissionMode, onWindows: boolean = isWindows()): "workspace-write" | "read-only" | null {
+export function codexSandbox(mode: PermissionMode, onWindows: boolean = srvOnWindows()): "workspace-write" | "read-only" | null {
     switch (mode) {
         case "bypass":
             return null;
@@ -136,12 +136,12 @@ const CODEX_READ_ONLY: CodexMode = {
 };
 
 /** The modes a Codex pane offers, as Codex names them: no Workspace write on Windows (codexSandbox). */
-export function codexModes(onWindows: boolean = isWindows()): readonly CodexMode[] {
+export function codexModes(onWindows: boolean = srvOnWindows()): readonly CodexMode[] {
     return onWindows ? [CODEX_FULL_ACCESS, CODEX_READ_ONLY] : [CODEX_FULL_ACCESS, CODEX_WORKSPACE_WRITE, CODEX_READ_ONLY];
 }
 
 /** The Codex mode a stored permission mode runs as. */
-export function codexModeFor(mode: PermissionMode, onWindows: boolean = isWindows()): CodexMode {
+export function codexModeFor(mode: PermissionMode, onWindows: boolean = srvOnWindows()): CodexMode {
     const sandbox = codexSandbox(mode, onWindows);
     return codexModes(onWindows).find((m) => codexSandbox(m.value, onWindows) === sandbox) ?? CODEX_FULL_ACCESS;
 }

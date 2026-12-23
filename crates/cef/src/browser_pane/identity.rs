@@ -133,11 +133,15 @@ pub fn set_for_block(block: &str, identity: Option<&str>) {
     }
 }
 
+/// Whether the pane of `block` has browsed in an Incognito jar, so a log names nothing of where it is.
+pub fn is_incognito_block(block: &str) -> bool {
+    registry().incognito_blocks.contains(block)
+}
+
 /// What a log may hold of an address the pane of `block` is at, or asks for: scheme and host, and for an Incognito pane
 /// nothing of it. `block` is empty for an address no pane is known for.
 pub fn address_for_log(block: &str, url: &str) -> String {
-    let incognito = registry().incognito_blocks.contains(block);
-    agentmux_common::log_address::log_address(url, incognito)
+    agentmux_common::log_address::log_address(url, is_incognito_block(block))
 }
 
 /// Drop the jars no tab uses any more, by srv's last list, past their grace.
