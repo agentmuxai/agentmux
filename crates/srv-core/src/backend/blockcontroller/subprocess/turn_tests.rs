@@ -264,3 +264,36 @@ async fn each_host_turn_costs_the_rise_of_its_sessions_total() {
     assert_eq!(costs, [0.25, 0.5, 0.0, 0.75]);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The pipe holds about 64 KB and the CLI may read it late: the rest was dropped, and the CLI ran the part it got.
+#[tokio::test]
+async fn a_prompt_larger_than_the_pipe_arrives_whole() {
+    let dir = scratch("big");
+    let script = dir.join("late.sh");
+    std::fs::write(&script, format!("sleep 1\nwc -c > '{}'\n", dir.join("log").display())).unwrap();
+    let ctrl = controller("turn-big");
+    ctrl.spawn_turn(config(&script, &"x".repeat(300_000))).unwrap();
+    assert_eq!(wait_done(&ctrl).await.1, 0);
+    assert_eq!(log_lines(&dir).first().map(|l| l.trim()), Some("300001"), "the message and its newline");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A CLI that stops reading and still exits 0 answered a part of the message: the person has to see that.
+#[tokio::test]
+async fn a_prompt_the_cli_did_not_take_whole_is_a_failure_the_pane_shows() {
+    let dir = scratch("cut");
+    let script = dir.join("deaf.sh");
+    std::fs::write(&script, "exec 0<&-\nsleep 1\nexit 0\n").unwrap();
+    let state = crate::test_support::core_parts();
+    // A failure is saved by the pane's object reference, which takes a UUID only.
+    let pane = uuid::Uuid::new_v4().to_string();
+    let mut block = crate::backend::obj::Block { oid: pane.clone(), ..Default::default() };
+    state.mstore.insert(&mut block).unwrap();
+    let ctrl = SubprocessController::new("tab-1".into(), pane.clone(), None, None, Some(state.mstore.clone()), None, None, Arc::from("test-boot"));
+    ctrl.spawn_turn(config(&script, &"x".repeat(300_000))).unwrap();
+    wait_done(&ctrl).await;
+    let stored = state.mstore.must_get::<crate::backend::obj::Block>(&pane).unwrap();
+    let failure = stored.meta.get(crate::backend::blockcontroller::core::META_LAST_FAILURE).expect("the pane shows a failure");
+    assert_eq!(failure["title"], "The agent didn't get the whole message", "{failure}");
+    let _ = std::fs::remove_dir_all(dir);
+}

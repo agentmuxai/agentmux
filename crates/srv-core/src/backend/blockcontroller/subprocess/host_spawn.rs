@@ -239,9 +239,8 @@ impl SubprocessController {
         let stderr = child.stderr.take()
             .ok_or_else(|| format!("[subprocess] stderr not captured for block {}", self.block_id))?;
 
-        let message = config.message;
         let user_record = self.user_record_sink(config.message_id.is_some(), config.record.clone());
-        self.write_prompt_and_close_stdin(stdin, message, prompt_in_argv, user_record);
+        let prompt_error = self.write_prompt_and_close_stdin(stdin, config.message, prompt_in_argv, user_record);
 
         // Retain the terminal `result` frame so a failure reported on STDOUT
         // (auth / rate-limit / usage — the common case; claude may even exit 0)
@@ -278,6 +277,7 @@ impl SubprocessController {
             stderr_tail,
             last_result_frame,
             last_inband_error,
+            prompt_error,
             claimed_lease,
             codex_home,
         });
@@ -324,63 +324,31 @@ impl SubprocessController {
     /// CRITICAL: this must complete BEFORE the child's stdin timeout (Claude CLI: 3s). It uses a real OS
     /// thread and a synchronous write to bypass the Tokio task scheduler: a `tokio::spawn`'d task may not
     /// run for seconds on a busy runtime, and the child would time out with "no stdin data received in 3s".
+    /// Returns where the thread says why the CLI didn't get the whole message, when it didn't: the turn then
+    /// ends as a failure.
     fn write_prompt_and_close_stdin(
         &self,
         stdin: tokio::process::ChildStdin,
         message: String,
         prompt_in_argv: bool,
         user_record: super::UserRecordSink,
-    ) {
+    ) -> Arc<Mutex<Option<String>>> {
+        let prompt_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let failed = Arc::clone(&prompt_error);
         let block_id_stdin = self.block_id.clone();
-        {
-            // Convert Tokio's async ChildStdin to a raw OS handle, then
-            // wrap in a std::fs::File for synchronous write. The pipe
-            // buffer (4-64KB on Windows) easily fits our message, so
-            // write_all returns instantly without blocking.
-            #[cfg(unix)]
-            let raw_handle = {
-                use std::os::unix::io::{AsRawFd, FromRawFd};
-                let fd = stdin.as_raw_fd();
-                unsafe { std::fs::File::from_raw_fd(fd) }
-            };
-            #[cfg(windows)]
-            let raw_handle = {
-                use std::os::windows::io::{AsRawHandle, FromRawHandle};
-                let handle = stdin.as_raw_handle();
-                unsafe { std::fs::File::from_raw_handle(handle) }
-            };
-
-            // Spawn a real OS thread (not a Tokio task) for the write.
-            // This ensures it runs immediately regardless of runtime load.
-            // The raw handle is valid as long as `stdin` lives — we move
-            // `stdin` into the thread via a guard to keep it alive.
-            std::thread::spawn(move || {
-                use std::io::Write;
-                let _keep_alive = stdin; // prevent Tokio ChildStdin drop
-                let mut pipe = raw_handle;
-                if prompt_in_argv {
-                    // The prompt went on the command line; stdin just closes.
-                    std::mem::forget(pipe);
-                    user_record.write(&message);
-                    return;
-                }
-                let payload = format!("{}\n", message);
-                if let Err(e) = pipe.write_all(payload.as_bytes()) {
-                    tracing::warn!(block_id = %block_id_stdin, "subprocess stdin write error: {}", e);
-                    std::mem::forget(pipe); // don't close the handle — _keep_alive owns it
-                    return;
-                }
-                if let Err(e) = pipe.flush() {
-                    tracing::warn!(block_id = %block_id_stdin, "subprocess stdin flush error: {}", e);
-                    std::mem::forget(pipe);
-                    return;
-                }
-                std::mem::forget(pipe); // don't double-close — _keep_alive owns the handle
-                // Delivered: now the transcript may say so (Codex review).
-                user_record.write(&message);
-                // _keep_alive (Tokio ChildStdin) drops here → EOF to the subprocess
-            });
-        }
+        // A real OS thread (not a Tokio task) for the write, so it runs at once whatever the runtime's load.
+        std::thread::spawn(move || {
+            // With the prompt on the command line, stdin just closes.
+            let payload = if prompt_in_argv { String::new() } else { format!("{message}\n") };
+            if let Err(e) = write_and_close(stdin, payload.as_bytes()) {
+                tracing::warn!(block_id = %block_id_stdin, "subprocess stdin write error: {}", e);
+                *failed.lock().unwrap() = Some(e.to_string());
+                return;
+            }
+            // Delivered: now the transcript may say so (Codex review).
+            user_record.write(&message);
+        });
+        prompt_error
     }
 
     /// Reads the turn's stdout: counts each line, retains the `result` frame and any in-band API error for
@@ -566,6 +534,7 @@ impl SubprocessController {
             stderr_tail,
             last_result_frame,
             last_inband_error,
+            prompt_error,
             claimed_lease,
             codex_home,
         } = wait;
@@ -590,7 +559,7 @@ impl SubprocessController {
                         exit_code,
                         exit_signal,
                         (stdout_reader_handle, stderr_reader_handle),
-                        &TurnFrames { stderr_tail, last_result_frame, last_inband_error },
+                        &TurnFrames { stderr_tail, last_result_frame, last_inband_error, prompt_error },
                         codex_home,
                     )
                     .await
@@ -610,11 +579,31 @@ impl SubprocessController {
     }
 }
 
-/// What a turn's stdout and stderr readers retained for classifying its failure.
+/// Write `payload` to the child's stdin and close it, blocking until the child has taken it all: the pipe holds about 64 KB,
+/// and a child may read it late.
+#[cfg(unix)]
+fn write_and_close(stdin: tokio::process::ChildStdin, payload: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    // Tokio keeps its end of the pipe non-blocking, where a full pipe is an error and the rest is lost; this makes it blocking.
+    std::fs::File::from(stdin.into_owned_fd()?).write_all(payload)
+}
+
+/// The Windows form: the pipe is a blocking one already. The handle stays Tokio's, which closes it when `stdin` drops.
+#[cfg(windows)]
+fn write_and_close(stdin: tokio::process::ChildStdin, payload: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    let mut pipe = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_handle(stdin.as_raw_handle()) });
+    pipe.write_all(payload)?;
+    pipe.flush()
+}
+
+/// What a turn's stdout and stderr readers, and the writer of its prompt, retained for classifying its failure.
 struct TurnFrames {
     stderr_tail: Arc<Mutex<Vec<String>>>,
     last_result_frame: FrameSlot,
     last_inband_error: FrameSlot,
+    prompt_error: Arc<Mutex<Option<String>>>,
 }
 
 /// The handles a turn's process waiter closes the turn with (clones of the controller's own).
@@ -735,7 +724,7 @@ impl TurnEnd {
         codex_home: Option<CodexTurn>,
     ) -> Option<crate::agents::failure::AgentFailure> {
         let (stdout_reader_handle, stderr_reader_handle) = readers;
-        let TurnFrames { stderr_tail, last_result_frame, last_inband_error } = frames;
+        let TurnFrames { stderr_tail, last_result_frame, last_inband_error, prompt_error } = frames;
         let mut run_failure: Option<crate::agents::failure::AgentFailure> = None;
         let drain = std::time::Duration::from_secs(2);
         let _ = tokio::time::timeout(drain, stdout_reader_handle).await;
@@ -767,6 +756,12 @@ impl TurnEnd {
                 &combined_tail,
                 result_frame.as_ref(),
             ));
+        } else if let Some(why) = prompt_error.lock().unwrap().take() {
+            run_failure = Some(crate::agents::failure::AgentFailure {
+                title: "The agent didn't get the whole message".to_string(),
+                detail: "It stopped reading before the end, so an answer may be to a part of the message only. Send it again.".to_string(),
+                ..crate::agents::failure::classify(Some(exit_code), exit_signal, &why, None)
+            });
         }
         self.publish_codex_context(codex_home).await;
         run_failure
@@ -949,6 +944,7 @@ struct TurnWait {
     stderr_tail: Arc<Mutex<Vec<String>>>,
     last_result_frame: FrameSlot,
     last_inband_error: FrameSlot,
+    prompt_error: Arc<Mutex<Option<String>>>,
     claimed_lease: Option<crate::registry::Lease>,
     /// A Codex turn's `CODEX_HOME`: its context is read from its session file once it exits
     /// (`codex_context.rs`), since `codex exec` reports only the thread's totals.
