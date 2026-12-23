@@ -946,6 +946,52 @@ async fn a_one_time_job_fires_once_and_is_then_disabled() {
     assert_eq!(rig.fire_count("j-once"), 1);
 }
 
+/// Another AgentMux sharing the store deletes or pauses a job: this one's sleeping timer hears of neither, and must not fire.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_deleted_or_paused_behind_the_timer_does_not_fire() {
+    let rig = rig();
+    let at = agentmux_common::time::now_ms() + 300;
+    for id in ["j-gone", "j-off"] {
+        let job = make(&rig, id, |j| {
+            j.expression = String::new();
+            j.trigger_kind = "once".into();
+            j.once_at_ms = Some(at);
+        });
+        rig.sched.schedule_job(&job);
+    }
+    rig.store.cron_delete("j-gone").unwrap();
+    rig.store.cron_set_enabled("j-off", false).unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+    assert!(rig.runs("j-gone").is_empty(), "a deleted job fired");
+    assert!(rig.runs("j-off").is_empty(), "a paused job fired");
+}
+
+/// The same for a change of time: the timer takes the new one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_moved_behind_the_timer_fires_at_its_new_time() {
+    let rig = rig();
+    let at = agentmux_common::time::now_ms() + 300;
+    let job = make(&rig, "j-moved", |j| {
+        j.expression = String::new();
+        j.trigger_kind = "once".into();
+        j.once_at_ms = Some(at);
+    });
+    rig.sched.schedule_job(&job);
+    let mut moved = job.clone();
+    moved.once_at_ms = Some(at + 600);
+    rig.store.cron_delete("j-moved").unwrap();
+    rig.store.cron_create(&moved).unwrap();
+    for _ in 0..200 {
+        if !rig.runs("j-moved").is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let runs = rig.runs("j-moved");
+    assert_eq!(runs.len(), 1, "fired once");
+    assert_eq!(runs[0].scheduled_for_ms, Some(at + 600), "at the new time");
+}
+
 /// A run that asks again after a restart keeps the time it first asked, and a job's run says what it holds up.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_that_asks_again_keeps_when_it_first_asked_until_it_is_answered() {

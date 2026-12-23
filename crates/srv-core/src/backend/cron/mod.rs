@@ -325,10 +325,29 @@ impl CronScheduler {
         self.schedule_job_inner(job, None);
     }
 
+    /// Settle the slots missed while AgentMux was off. True when the catch-up was delivered.
+    async fn catch_up(self: &Arc<Self>, job: &CronJob, m: Missed) -> bool {
+        // `latest` catches up the newest missed slot; `skip` leaves
+        // every missed slot in the collapsed skip row.
+        let latest = job.catch_up == jobs::CATCH_UP_LATEST;
+        let skipped = match (latest, m.earlier) {
+            (true, earlier) => earlier,
+            (false, Some((first, n))) => Some((first, n + 1)),
+            (false, None) => Some((m.newest_ms, 1)),
+        };
+        if let (Some(runs), Some((first, n))) = (self.runs(), skipped) {
+            let (runs, job) = (runs.clone(), job.clone());
+            let _ = tokio::task::spawn_blocking(move || runs.record_missed_while_off(&job, first, n)).await;
+        }
+        // FIRE_ONCE_NOW, before the first sleep, so the catch-up
+        // counts toward max_fires only when it was delivered.
+        latest && self.fire(job, Slot::CatchUp(m.newest_ms)).await.outcome.is_some_and(|o| o.delivered())
+    }
+
     fn schedule_job_inner(self: &Arc<Self>, job: &CronJob, missed: Option<Missed>) {
         self.cancel_job(&job.id);
 
-        let schedule = match schedule::JobSchedule::of(job) {
+        let mut schedule = match schedule::JobSchedule::of(job) {
             Ok(schedule::JobSchedule::Manual) => return,
             Ok(s) => s,
             Err(e) => {
@@ -336,11 +355,10 @@ impl CronScheduler {
                 return;
             }
         };
-        // A one-time job fires at its time; the offset spreads recurring ones.
-        let jitter = if matches!(schedule, schedule::JobSchedule::Once { .. }) { 0 } else { schedule::jitter_ms(&job.id) };
+        let mut jitter = jitter_of(&schedule, &job.id);
 
         let sched = self.clone();
-        let job = job.clone();
+        let mut job = job.clone();
         let job_id = job.id.clone();
 
         let handle = tokio::spawn(async move {
@@ -352,21 +370,7 @@ impl CronScheduler {
             // skips a slot.
             let mut last_slot: Option<i64> = None;
             if let Some(m) = missed {
-                // `latest` catches up the newest missed slot; `skip` leaves
-                // every missed slot in the collapsed skip row.
-                let latest = job.catch_up == jobs::CATCH_UP_LATEST;
-                let skipped = match (latest, m.earlier) {
-                    (true, earlier) => earlier,
-                    (false, Some((first, n))) => Some((first, n + 1)),
-                    (false, None) => Some((m.newest_ms, 1)),
-                };
-                if let (Some(runs), Some((first, n))) = (sched.runs(), skipped) {
-                    let (runs, job) = (runs.clone(), job.clone());
-                    let _ = tokio::task::spawn_blocking(move || runs.record_missed_while_off(&job, first, n)).await;
-                }
-                // FIRE_ONCE_NOW, before the first sleep, so the catch-up
-                // counts toward max_fires only when it was delivered.
-                if latest && sched.fire(&job, Slot::CatchUp(m.newest_ms)).await.outcome.is_some_and(|o| o.delivered()) {
+                if sched.catch_up(&job, m).await {
                     fires += 1;
                 }
             }
@@ -413,6 +417,15 @@ impl CronScheduler {
                 }
                 let due = next_ms + jitter - agentmux_common::time::now_ms();
                 tokio::time::sleep(std::time::Duration::from_millis(due.max(0) as u64)).await;
+                match read_again(sched.jobs_store.as_deref(), &mut job, &mut schedule) {
+                    Woken::Fire => {}
+                    Woken::Moved => {
+                        jitter = jitter_of(&schedule, &job.id);
+                        last_slot = None;
+                        continue;
+                    }
+                    Woken::Gone => break,
+                }
                 last_slot = Some(next_ms);
                 // A pending fire may have been delivered meanwhile: count from
                 // the DB, so max_fires holds across both.
@@ -827,6 +840,53 @@ fn scheduler_fire_of(job: &CronJob) -> Option<SchedulerFire> {
         FireProof::Operator => SchedulerFire { job_id: job.id.clone(), job: name.to_string(), proof_uid: String::new(), runs_for: WRITER_OPERATOR.to_string() },
         FireProof::Agent(uid) => SchedulerFire { job_id: job.id.clone(), job: name.to_string(), proof_uid: uid, runs_for: String::new() },
     })
+}
+
+/// What the stored row says about a job whose timer just ran out.
+enum Woken {
+    /// Fire it, as now read.
+    Fire,
+    /// Its times changed: wait for the new ones.
+    Moved,
+    /// Deleted, paused, or no longer timed: stop the timer.
+    Gone,
+}
+
+/// Another AgentMux sharing this store may have changed or deleted a job while its timer slept, and is not heard of
+/// here otherwise: the row says whether, when and what to fire.
+fn read_again(store: Option<&Store>, job: &mut CronJob, schedule: &mut schedule::JobSchedule) -> Woken {
+    let Some(store) = store else { return Woken::Fire };
+    let row = match store.cron_get(&job.id) {
+        Ok(Some(row)) if row.enabled => row,
+        Ok(_) => return Woken::Gone,
+        // Unreadable now: go on with the job as last read.
+        Err(e) => {
+            tracing::warn!(id = %job.id, error = %e, "cron: could not read the job before firing");
+            return Woken::Fire;
+        }
+    };
+    let moved = !same_trigger(job, &row);
+    *job = row;
+    if !moved {
+        return Woken::Fire;
+    }
+    match schedule::JobSchedule::of(job) {
+        Ok(schedule::JobSchedule::Manual) | Err(_) => Woken::Gone,
+        Ok(new) => {
+            *schedule = new;
+            Woken::Moved
+        }
+    }
+}
+
+/// A one-time job fires at its time; the offset spreads recurring ones.
+fn jitter_of(schedule: &schedule::JobSchedule, job_id: &str) -> i64 {
+    if matches!(schedule, schedule::JobSchedule::Once { .. }) { 0 } else { schedule::jitter_ms(job_id) }
+}
+
+/// Whether two reads of a job put its slots at the same times.
+fn same_trigger(a: &CronJob, b: &CronJob) -> bool {
+    (&a.trigger_kind, &a.expression, &a.tz, a.every_secs, a.once_at_ms) == (&b.trigger_kind, &b.expression, &b.tz, b.every_secs, b.once_at_ms)
 }
 
 /// Determine if a job needs a catch-up fire on startup.
