@@ -374,6 +374,34 @@ pub(super) fn extend_live_leases(state: &AppState, now: i64) {
     }
 }
 
+/// How often each srv renews the leases of the holders it runs. Other instances on the computer can share the store;
+/// they know nothing of these holders, and whichever of them claims next reaps a lease that has run out.
+const RENEW_EVERY: std::time::Duration = std::time::Duration::from_secs(40);
+/// How long every claim is kept when srv starts, while its agents are still being resumed one after another.
+const START_GRACE_MS: i64 = 10 * 60 * 1000;
+
+/// Keep claims alive on a timer, not only when a claim is about to reap. Called once, when srv starts.
+pub(crate) fn keep_leases(state: &AppState) {
+    hold_claims_over_a_start(state, now_ms());
+    let state = state.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(RENEW_EVERY);
+        loop {
+            every.tick().await;
+            let state = state.clone();
+            let _ = tokio::task::spawn_blocking(move || extend_live_leases(&state, now_ms())).await;
+        }
+    });
+}
+
+/// Every claim, also one that ran out while nothing was running: its holder is not back yet.
+fn hold_claims_over_a_start(state: &AppState, now: i64) {
+    let Ok(claimed) = state.work_store.work_claimed_all() else { return };
+    for item in claimed {
+        let _ = state.work_store.work_extend_lease(&item.id, item.attempts, now, START_GRACE_MS);
+    }
+}
+
 /// The claims about to be reaped: record them as expired after the reap.
 pub(super) fn expiring(state: &AppState, now: i64) -> Vec<WorkItem> {
     state

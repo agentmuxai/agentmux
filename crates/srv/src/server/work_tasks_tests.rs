@@ -203,6 +203,20 @@ async fn a_claim_recovers_a_task_whose_lease_ran_out_and_the_history_says_so() {
     assert!(rows.iter().any(|(k, _, why)| k == "expired" && why == "lease expired"), "{rows:?}");
 }
 
+#[tokio::test]
+async fn claims_are_kept_over_a_start_while_their_holders_are_resumed() {
+    let (app, state) = app_and_state();
+    let (_, v) = post(&app, "/agentmux/work", json!({"title": "t", "payload": "p"})).await;
+    let num = v["num"].as_i64().unwrap();
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a1", "lease_ms": 1})).await;
+    assert_eq!(c["num"].as_i64(), Some(num));
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+
+    super::hold_claims_over_a_start(&state, agentmux_common::time::now_ms());
+    let (_, c) = post(&app, "/agentmux/work/claim", json!({"agent_id": "a2"})).await;
+    assert_eq!(c["claimed"].as_bool(), Some(false), "a1 is not back yet, and keeps its task: {c}");
+}
+
 /// Reap the expired claims without taking the task itself: a claim for a kind nothing matches.
 async fn reap_expired(app: &Api) {
     let (s, v) = post(app, "/agentmux/work/claim", json!({"agent_id": "reaper", "kind": "no-such-kind"})).await;

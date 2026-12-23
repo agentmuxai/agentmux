@@ -337,6 +337,8 @@ pub fn spawn_state_services(state: &AppState) {
         state.http_client.clone(),
     );
     tokio::spawn(backend::kanban::run_reminder_loop());
+    // A claim whose holder runs here is renewed, so no other instance sharing the queue takes the task.
+    crate::server::work_tasks::keep_leases(state);
     // A Vault entry's expiry date is reminded of, and its rotation filed as a task
     // (SPEC_VAULT_GENERATE_CAPTURE_AND_BROWSER_SIGNINS_2026_10_28.md §15.2).
     tokio::spawn(backend::vault::expiry::run(
