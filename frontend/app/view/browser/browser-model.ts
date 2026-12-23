@@ -654,9 +654,8 @@ export class BrowserViewModel {
         // must not clear the tab's address and title or be saved as the pane's.
         const hasUrl = payload.url !== "";
         if (hasUrl) this._dispatch({ type: "UrlConfirmed", url: payload.url }, "nav-state");
-        // `url_only` events come from `on_load_end_browser_pane`, before the navigation
-        // controller has committed, so their can_go_back / can_go_forward are stale: the
-        // authoritative values come from `on_loading_state_change_browser_pane`.
+        // `url_only` events carry the address alone (as a page is shown, and at load end): the authoritative
+        // can_go_back / can_go_forward come from `on_loading_state_change_browser_pane`.
         if (
             !payload.url_only &&
             (payload.can_go_back !== undefined ||
