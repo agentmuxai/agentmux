@@ -262,7 +262,7 @@ async fn an_offer_asks_the_person_in_the_words_of_the_signed_summary_and_the_cou
     assert_eq!(request.facts["carries"], "memory: 1 file");
     assert_eq!(request.facts["size"], "257 KB");
     assert_eq!(request.facts["asked_by"], "rop-ask (agent)", "who asked, as the source signed it");
-    assert_eq!(request.facts["move"], "01234567 attempt 1");
+    assert_eq!(request.facts["move"], format!("{} attempt 1", &sent.move_id[..8]));
     let banner = crate::backend::sensitive_ops::spec("agent_move_in").unwrap().summary(&request.facts);
     assert!(banner.contains("history carried as it is") && banner.contains("Asked-mover"), "{banner}");
 
@@ -350,7 +350,9 @@ async fn a_higher_attempt_is_a_request_of_its_own_and_does_not_inherit_the_count
     let mut asked: Vec<_> = crate::backend::sensitive_requests::registry().list(&owner, false).into_iter().filter(|r| r.facts.get("agent").is_some_and(|a| a == "Attempts-mover")).collect();
     asked.sort_by(|a, b| a.facts["move"].cmp(&b.facts["move"]));
     assert_eq!(asked.len(), 2, "one request per attempt: {asked:?}");
-    assert_eq!((asked[0].facts["move"].as_str(), asked[1].facts["move"].as_str()), ("01234567 attempt 1", "01234567 attempt 2"));
+    for (request, attempt) in asked.iter().zip(1..) {
+        assert_eq!(request.facts["move"], format!("{} attempt {attempt}", &sent.move_id[..8]));
+    }
     // The countdown of attempt 1 allows attempt 1 only: the staged move (attempt 1) is allowed, attempt 2 is a request still open.
     super::super::move_consent::run_after_countdown(state.clone(), asked[0].clone()).await.unwrap();
     assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["consent"], json!("granted"));
