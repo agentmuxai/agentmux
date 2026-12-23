@@ -29,6 +29,7 @@ vi.mock("@/app/store/mps", () => ({
     },
 }));
 
+import { onSrvInfo } from "@/app/store/srv-info";
 import { setPlatform } from "@/util/platformutil";
 import { LspClient, NOT_A_FILE_ERROR, NOT_ON_HOST_ERROR, NOT_ON_HOST_NOTICE } from "./lsp-client";
 
@@ -150,7 +151,12 @@ describe("a file's address as the server is given it", () => {
         send.mockClear();
         setPlatform("linux");
         expect(await opened("//proj/src/a.ts")).toBe("file:////proj/src/a.ts");
+        // A page on a Mac whose server is on Windows: the file is the server's.
+        send.mockClear();
         setPlatform("darwin");
+        onSrvInfo({ version: "0.0.1", platform: "win32" });
+        expect(await opened("//fileserver/share/src/a b.ts")).toBe("file://fileserver/share/src/a%20b.ts");
+        onSrvInfo({ version: "0.0.1", platform: "" });
     });
 });
 

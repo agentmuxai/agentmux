@@ -10,6 +10,7 @@ import { createSignal } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { MOVE_TIMEOUT_MS, movedLine, type ComputerChoice } from "@/app/view/agent/components/my-agents-move";
+import { watchMove } from "@/app/view/agent/components/my-agents-move-watch";
 import { runMoves, waitingRows, type MoveProgress, type MoveTarget } from "./swarm-move";
 
 /** The run in view: where the agents go, where each stands, and whether a move is still out. */
@@ -17,6 +18,8 @@ interface MoveRun {
     computer: string;
     rows: MoveProgress[];
     busy: boolean;
+    /** Where the move that is out stands. */
+    stands: string;
 }
 
 const [run, setRun] = createSignal<MoveRun | null>(null);
@@ -26,13 +29,14 @@ export const moveRun = run;
 /** Asks for each agent in turn; the person at `to` is asked for every one. Does nothing while a run is out. */
 export async function startMoveRun(targets: readonly MoveTarget[], to: ComputerChoice): Promise<void> {
     if (run()?.busy || targets.length === 0) return;
-    setRun({ computer: to.label, rows: waitingRows(targets), busy: true });
+    setRun({ computer: to.label, rows: waitingRows(targets), busy: true, stands: "" });
     const move = async (target: MoveTarget): Promise<string> => {
-        const r = await RpcApi.AgentMoveToComputerCommand(TabRpcClient, { agent: target.agentId, host: to.host }, { timeout: MOVE_TIMEOUT_MS });
+        const unwatch = watchMove(target.agentId, target.name, to.label, (stands) => setRun((r) => (r ? { ...r, stands } : r)));
+        const r = await RpcApi.AgentMoveToComputerCommand(TabRpcClient, { agent: target.agentId, host: to.host }, { timeout: MOVE_TIMEOUT_MS }).finally(unwatch);
         return movedLine(r.answer, to.label);
     };
     try {
-        await runMoves(targets, move, (rows) => setRun({ computer: to.label, rows, busy: true }));
+        await runMoves(targets, move, (rows) => setRun((r) => (r ? { ...r, rows } : r)));
     } finally {
         setRun((r) => (r ? { ...r, busy: false } : r));
     }
