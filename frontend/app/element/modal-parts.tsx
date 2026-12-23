@@ -55,3 +55,12 @@ export const ModalBody: Component<{ children: JSX.Element; class?: string }> = (
 export const ModalFooter: Component<{ children: JSX.Element; class?: string }> = (props) => (
     <footer class={`modal-panel-footer ${props.class ?? ""}`}>{props.children}</footer>
 );
+
+/** One end of the dialog's focus trap: focusing it sends focus to the panel's other end. Off, it isn't there. */
+export function FocusSentinel(props: { off?: boolean; onFocus: () => void }): JSX.Element {
+    return (
+        <Show when={!props.off}>
+            <span class="modal-focus-sentinel" tabindex="0" aria-hidden="true" onFocus={props.onFocus} />
+        </Show>
+    );
+}

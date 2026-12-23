@@ -12,6 +12,9 @@
 //! commands, which resolve the callback here and complete the CEF
 //! flow.
 //!
+//! An entry whose box is on screen also says which site and realm it asks
+//! for ([`Space`]), so that an answer given elsewhere settles it too.
+//!
 //! Phase α of SPEC_BROWSER_PANE_HTTP_BASIC_AUTH_2026_05_18.md.
 
 use cef::{AuthCallback, ImplAuthCallback};
@@ -21,22 +24,78 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::runtime::Handle;
 
+/// The site and realm a sign-in box on screen asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Space {
+    pub origin: String,
+    pub realm: String,
+    pub is_proxy: bool,
+}
+
 /// One parked auth challenge — the CEF callback plus the block_id
 /// owning it (so pane-close can clean up just its entries) and a
 /// monotonically-increasing arming epoch (so a delayed timeout task
 /// can detect "this request was already resolved + re-registered
 /// under the same id" and bail). The epoch is a defensive guard;
 /// uuid request_ids shouldn't collide.
-struct Entry {
+struct Entry<C> {
     block_id: String,
-    callback: AuthCallback,
+    callback: C,
     epoch: u64,
+    /// Set once the person's box shows this challenge.
+    shown: Option<Space>,
+}
+
+/// The parked challenges by request id. Generic over the callback so that what it does can be tested.
+struct Parked<C>(HashMap<String, Entry<C>>);
+
+impl<C> Parked<C> {
+    /// `false` when a challenge already held this id (it is replaced).
+    fn insert(&mut self, request_id: String, block_id: String, callback: C, epoch: u64) -> bool {
+        self.0.insert(request_id, Entry { block_id, callback, epoch, shown: None }).is_none()
+    }
+
+    fn take(&mut self, request_id: &str) -> Option<C> {
+        self.0.remove(request_id).map(|e| e.callback)
+    }
+
+    fn take_epoch(&mut self, request_id: &str, epoch: u64) -> Option<C> {
+        match self.0.get(request_id) {
+            Some(entry) if entry.epoch == epoch => self.take(request_id),
+            _ => None,
+        }
+    }
+
+    fn take_block(&mut self, block_id: &str) -> Vec<(String, C)> {
+        let ids: Vec<String> = self.0.iter().filter(|(_, e)| e.block_id == block_id).map(|(k, _)| k.clone()).collect();
+        ids.into_iter().filter_map(|id| self.take(&id).map(|callback| (id, callback))).collect()
+    }
+
+    /// The box shows `request_id` now. `false` when the challenge is gone: there is nothing to show.
+    fn show(&mut self, request_id: &str, space: Space) -> bool {
+        let Some(entry) = self.0.get_mut(request_id) else { return false };
+        entry.shown = Some(space);
+        true
+    }
+
+    fn shown(&self, request_id: &str) -> Option<(String, Space)> {
+        self.0.get(request_id).and_then(|e| e.shown.clone().map(|space| (e.block_id.clone(), space)))
+    }
+
+    /// `(request_id, block_id)` of every box in one of `blocks` that asks for `space`.
+    fn boxes(&self, blocks: &[&str], space: &Space) -> Vec<(String, String)> {
+        self.0
+            .iter()
+            .filter(|(_, e)| e.shown.as_ref() == Some(space) && blocks.contains(&e.block_id.as_str()))
+            .map(|(id, e)| (id.clone(), e.block_id.clone()))
+            .collect()
+    }
 }
 
 /// HashMap::new is not const-fn so the static needs lazy init.
-fn pending() -> &'static Mutex<HashMap<String, Entry>> {
-    static CELL: OnceLock<Mutex<HashMap<String, Entry>>> = OnceLock::new();
-    CELL.get_or_init(|| Mutex::new(HashMap::new()))
+fn pending() -> &'static Mutex<Parked<AuthCallback>> {
+    static CELL: OnceLock<Mutex<Parked<AuthCallback>>> = OnceLock::new();
+    CELL.get_or_init(|| Mutex::new(Parked(HashMap::new())))
 }
 
 static NEXT_EPOCH: std::sync::atomic::AtomicU64 =
@@ -79,17 +138,11 @@ const PARKED_TTL: Duration = Duration::from_secs(5 * 60);
 pub fn register(request_id: String, block_id: String, cb: AuthCallback, on_expired: Box<dyn FnOnce() + Send>) {
     use std::sync::atomic::Ordering;
     let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
-    {
-        let mut g = pending().lock();
-        if g.insert(
-            request_id.clone(),
-            Entry { block_id, callback: cb, epoch },
-        ).is_some() {
-            tracing::warn!(
-                "[browser-pane-auth] duplicate request_id {} — overwriting",
-                request_id
-            );
-        }
+    if !pending().lock().insert(request_id.clone(), block_id, cb, epoch) {
+        tracing::warn!(
+            "[browser-pane-auth] duplicate request_id {} — overwriting",
+            request_id
+        );
     }
     // Arm the TTL. A delayed task that runs `cancel + remove` if the
     // entry's epoch still matches when the timeout fires. If the
@@ -105,13 +158,7 @@ pub fn register(request_id: String, block_id: String, cb: AuthCallback, on_expir
         Some(handle) => {
             handle.spawn(async move {
                 tokio::time::sleep(PARKED_TTL).await;
-                let to_cancel: Option<AuthCallback> = {
-                    let mut g = pending().lock();
-                    match g.get(&rid) {
-                        Some(entry) if entry.epoch == epoch => g.remove(&rid).map(|e| e.callback),
-                        _ => None,
-                    }
-                };
+                let to_cancel = pending().lock().take_epoch(&rid, epoch);
                 if let Some(cb) = to_cancel {
                     tracing::warn!(
                         "[browser-pane-auth] request_id {} timed out after {:?} — auto-cancel",
@@ -135,28 +182,39 @@ pub fn register(request_id: String, block_id: String, cb: AuthCallback, on_expir
 /// Pop the callback for `request_id`. Returns None if it was already
 /// resolved (e.g. submit + cancel race) or never existed.
 pub fn take(request_id: &str) -> Option<AuthCallback> {
-    pending().lock().remove(request_id).map(|e| e.callback)
+    pending().lock().take(request_id)
 }
 
-/// Cancel every callback parked for `block_id` — called from
-/// `browser_pane_close` so closing a pane mid-prompt doesn't leak
-/// CEF refcounts. Returns the number cancelled.
-pub fn cancel_for_block(block_id: &str) -> usize {
-    let to_cancel: Vec<AuthCallback> = {
-        let mut g = pending().lock();
-        let ids: Vec<String> = g
-            .iter()
-            .filter(|(_, e)| e.block_id == block_id)
-            .map(|(k, _)| k.clone())
-            .collect();
-        ids.into_iter()
-            .filter_map(|id| g.remove(&id))
-            .map(|e| e.callback)
-            .collect()
-    };
+/// Whether the challenge `request_id` still waits for an answer.
+pub fn is_parked(request_id: &str) -> bool {
+    pending().lock().0.contains_key(request_id)
+}
+
+/// The box shows `request_id` now. `false` when the challenge is gone.
+pub fn show(request_id: &str, space: Space) -> bool {
+    pending().lock().show(request_id, space)
+}
+
+/// The pane and site of the box showing `request_id`.
+pub fn shown(request_id: &str) -> Option<(String, Space)> {
+    pending().lock().shown(request_id)
+}
+
+/// `(request_id, block_id)` of every box in one of `blocks` that asks for `space`.
+pub fn boxes(blocks: &[&str], space: &Space) -> Vec<(String, String)> {
+    pending().lock().boxes(blocks, space)
+}
+
+/// Cancel every callback parked for `block_id` — called when the pane
+/// closes or goes on to another page, so a prompt left behind doesn't
+/// leak CEF refcounts. Returns the ids cancelled.
+pub fn cancel_for_block(block_id: &str) -> Vec<String> {
+    let to_cancel = pending().lock().take_block(block_id);
     let n = to_cancel.len();
-    for cb in to_cancel {
+    let mut ids = Vec::with_capacity(n);
+    for (id, cb) in to_cancel {
         cb.cancel();
+        ids.push(id);
     }
     if n > 0 {
         tracing::info!(
@@ -165,5 +223,54 @@ pub fn cancel_for_block(block_id: &str) -> usize {
             block_id.chars().take(7).collect::<String>(),
         );
     }
-    n
+    ids
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn space(origin: &str) -> Space {
+        Space { origin: origin.to_string(), realm: "staging".to_string(), is_proxy: false }
+    }
+
+    fn parked() -> Parked<u32> {
+        let mut p = Parked(HashMap::new());
+        assert!(p.insert("r1".into(), "block-1".into(), 1, 1));
+        assert!(p.insert("r2".into(), "block-1".into(), 2, 2));
+        assert!(p.insert("r3".into(), "block-2".into(), 3, 3));
+        p
+    }
+
+    #[test]
+    fn only_a_box_on_screen_for_the_same_site_in_the_same_pane_matches() {
+        let mut p = parked();
+        assert!(p.boxes(&["block-1", "block-2"], &space("https://a.example")).is_empty(), "nothing is shown yet");
+        assert!(p.show("r1", space("https://a.example")));
+        assert!(p.show("r3", space("https://a.example")));
+        assert_eq!(p.boxes(&["block-1"], &space("https://a.example")), [("r1".to_string(), "block-1".to_string())]);
+        assert!(p.boxes(&["block-1"], &space("https://b.example")).is_empty());
+        assert!(p.boxes(&["block-1"], &Space { realm: "other".to_string(), ..space("https://a.example") }).is_empty());
+        assert!(p.boxes(&["block-1"], &Space { is_proxy: true, ..space("https://a.example") }).is_empty());
+        assert_eq!(p.shown("r3"), Some(("block-2".to_string(), space("https://a.example"))));
+        assert_eq!(p.shown("r2"), None);
+    }
+
+    #[test]
+    fn a_pane_moving_on_takes_its_own_prompts_and_no_others() {
+        let mut p = parked();
+        let mut taken = p.take_block("block-1");
+        taken.sort();
+        assert_eq!(taken, [("r1".to_string(), 1), ("r2".to_string(), 2)]);
+        assert_eq!(p.take("r3"), Some(3));
+        assert!(!p.show("r1", space("https://a.example")), "a challenge that is gone is not shown");
+    }
+
+    #[test]
+    fn a_timeout_takes_only_the_challenge_it_was_armed_for() {
+        let mut p = parked();
+        assert_eq!(p.take_epoch("r1", 2), None);
+        assert_eq!(p.take_epoch("r1", 1), Some(1));
+        assert!(!p.insert("r2".into(), "block-1".into(), 4, 4), "the id was held");
+    }
 }

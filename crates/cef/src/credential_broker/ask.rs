@@ -89,6 +89,10 @@ fn ask_person(
     realm: &str,
     is_proxy: bool,
 ) {
+    // The page moved on while the Vault was asked: there is no question.
+    if !crate::browser_pane::auth::is_parked(request_id) {
+        return;
+    }
     crate::client::agent_notice::auth_notice(state, block_id, "auth_waiting_approval", origin, host, port, realm, is_proxy);
     let masked = lookup.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let first = is_first_use(lookup);

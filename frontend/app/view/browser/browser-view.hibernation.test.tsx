@@ -62,7 +62,7 @@ vi.mock("./use-drag-snapshot", () => ({
         return { take: async () => (globalThis as any).__dragSnapshot() };
     },
 }));
-vi.mock("./use-browser-auth", () => ({ useBrowserAuth: () => {} }));
+vi.mock("./browser-signin-area", () => ({ BrowserSignInArea: (p: { children: unknown }) => p.children }));
 vi.mock("./browser-nav-bar", () => ({
     BrowserNavBar: (p: { windowLabel: string }) => <div class="stub-nav" data-window-label={p.windowLabel} />,
 }));

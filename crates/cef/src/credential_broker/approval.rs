@@ -262,6 +262,18 @@ pub fn panels_for_block(block_id: &str) -> Vec<Panel> {
     g.iter().filter(|(_, e)| e.ask_ready && e.auth_requests.iter().any(|r| r.block_id == block_id)).map(|(id, e)| panel_of(id, e)).collect()
 }
 
+/// Take every pending approval `block_id` is riding for this site and realm: the person answered the site's own box for
+/// it, so there is nothing left to ask.
+pub fn take_for(block_id: &str, origin: &str, realm: &str, is_proxy: bool) -> Vec<ResolvedApproval> {
+    let ids: Vec<String> = pending()
+        .lock()
+        .iter()
+        .filter(|(_, e)| e.origin == origin && e.realm == realm && e.is_proxy == is_proxy && e.auth_requests.iter().any(|r| r.block_id == block_id))
+        .map(|(id, _)| id.clone())
+        .collect();
+    ids.iter().filter_map(|id| take(id)).collect()
+}
+
 /// Abandon a `New` reservation whose window creation failed — removes the
 /// entry outright (there's no window to ever finalize) and returns **every**
 /// parked request so the caller can fall each through to the normal prompt.
@@ -640,6 +652,20 @@ mod tests {
         };
         assert!(finalize_window(&approval_id, "win-1".into()));
         assert_eq!(take(&approval_id).and_then(|r| r.window_id).as_deref(), Some("win-1"));
+        drain();
+    }
+
+    #[test]
+    fn an_answer_in_the_box_takes_the_question_for_that_pane_and_site_only() {
+        let _guard = TEST_LOCK.lock();
+        drain();
+        reserve_or_join("id-a", "https://a", "host-a", 443, "realm", false, "req-1".into(), "block-1".into());
+        assert!(take_for("block-2", "https://a", "realm", false).is_empty());
+        assert!(take_for("block-1", "https://b", "realm", false).is_empty());
+        assert!(take_for("block-1", "https://a", "other", false).is_empty());
+        assert!(take_for("block-1", "https://a", "realm", true).is_empty());
+        assert_eq!(take_for("block-1", "https://a", "realm", false).len(), 1);
+        assert!(take_for("block-1", "https://a", "realm", false).is_empty(), "taken once");
         drain();
     }
 
