@@ -239,3 +239,20 @@ describe("PendingMessagesPanel — image attachments", () => {
         expect(container.querySelectorAll(".agent-pending-item-flushing .agent-attachment-tile").length).toBe(2);
     });
 });
+
+describe("PendingMessagesPanel — a message kept from long ago", () => {
+    it("is listed apart with Send and Remove, and is not counted as queued", () => {
+        const onSendOld = vi.fn();
+        const onRemoveOld = vi.fn();
+        const [pending] = createSignal<PendingMessage[]>([msg({ old: true, text: "last week's words" })]);
+        const { container } = render(() => (
+            <PendingMessagesPanel pendingMessages={pending} onSendOld={onSendOld} onRemoveOld={onRemoveOld} />
+        ));
+        expect(container.querySelectorAll(".agent-pending-zone")).toHaveLength(1);
+        expect(container.textContent).not.toContain("Queued");
+        (container.querySelector("button.agent-pending-send-old") as HTMLButtonElement).click();
+        (container.querySelector("button.agent-pending-remove-old") as HTMLButtonElement).click();
+        expect(onSendOld).toHaveBeenCalledWith("m1");
+        expect(onRemoveOld).toHaveBeenCalledWith("m1");
+    });
+});

@@ -392,6 +392,8 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
                 workingRowVisible={sending.workingRowVisible}
                 workingRowLoading={paneBusy}
                 onStop={commands.stopAgent}
+                onSendOld={commands.sendOldHeld}
+                onRemoveOld={commands.removeOldHeld}
                 offline={failure.offline}
             />
 

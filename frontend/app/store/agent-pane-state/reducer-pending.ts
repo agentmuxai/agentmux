@@ -72,6 +72,7 @@ export function onPendingMessageQueued(state: AgentPaneState, command: Extract<A
                     enqueuedWhileBusy: command.enqueuedWhileBusy,
                     ...(command.attachments?.length ? { attachments: command.attachments } : {}), ...(command.system ? { system: true } : {}),
                     ...(command.resend ? { resend: true } : {}),
+                    ...(command.old ? { old: true } : {}),
                 },
             ],
         },

@@ -13,15 +13,26 @@ use std::sync::Mutex;
 use super::*;
 use crate::backend::storage::agent_held_messages::HeldMessage;
 
-/// The ids `agentinput` has claimed or the person took back (`true`), newest last. A page reloads within moments of its
-/// send, so a short memory is enough.
-static TAKEN: Mutex<VecDeque<(String, bool)>> = Mutex::new(VecDeque::new());
+/// What has become of a message id in this srv.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    /// `agentinput` is delivering it.
+    Claimed,
+    /// srv has it.
+    Delivered,
+    /// The person took it back.
+    Back,
+}
+
+/// The ids `agentinput` has claimed or the person took back, newest last. A page reloads within moments of its send,
+/// so a short memory is enough. Keeping a message and claiming it both happen under this lock.
+static TAKEN: Mutex<VecDeque<(String, Taken)>> = Mutex::new(VecDeque::new());
 const TAKEN_MAX: usize = 1024;
 
 /// What `agentinput` answers for a message that was taken back; the pane drops its row on it.
 pub(crate) const TAKEN_BACK: &str = "message taken back: not sent";
 
-fn taken() -> std::sync::MutexGuard<'static, VecDeque<(String, bool)>> {
+fn taken() -> std::sync::MutexGuard<'static, VecDeque<(String, Taken)>> {
     TAKEN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -48,8 +59,8 @@ impl Claimed {
     }
 }
 
-fn remember(ids: &mut VecDeque<(String, bool)>, message_id: &str, taken_back: bool) {
-    ids.push_back((message_id.to_string(), taken_back));
+fn remember(ids: &mut VecDeque<(String, Taken)>, message_id: &str, state: Taken) {
+    ids.push_back((message_id.to_string(), state));
     while ids.len() > TAKEN_MAX {
         ids.pop_front();
     }
@@ -58,10 +69,10 @@ fn remember(ids: &mut VecDeque<(String, bool)>, message_id: &str, taken_back: bo
 pub(crate) fn claim(message_id: &str) -> Claimed {
     let mut ids = taken();
     match ids.iter().find(|(id, _)| id == message_id) {
-        Some((_, true)) => Claimed::TakenBack,
-        Some((_, false)) => Claimed::Already,
+        Some((_, Taken::Back)) => Claimed::TakenBack,
+        Some(_) => Claimed::Already,
         None => {
-            remember(&mut ids, message_id, false);
+            remember(&mut ids, message_id, Taken::Claimed);
             Claimed::New(Claim(Some(message_id.to_string())))
         }
     }
@@ -71,8 +82,31 @@ pub(crate) fn claim(message_id: &str) -> Claimed {
 pub(crate) fn taken_back(message_id: &str) {
     let mut ids = taken();
     match ids.iter_mut().find(|(id, _)| id == message_id) {
-        Some(entry) => entry.1 = true,
-        None => remember(&mut ids, message_id, true),
+        Some(entry) => entry.1 = Taken::Back,
+        None => remember(&mut ids, message_id, Taken::Back),
+    }
+}
+
+/// Run `keep` unless `agentinput` has the id already. The lock is held across both: a claim can't come between the
+/// check and the insert and leave a row that would send the message again after a restart.
+fn keep_unless_claimed<T>(message_id: &str, keep: impl FnOnce() -> T) -> Option<T> {
+    let ids = taken();
+    if ids.iter().any(|(id, _)| id == message_id) {
+        return None;
+    }
+    Some(keep())
+}
+
+/// `agentinput` was sent an id it already has: a row still kept for a delivered one, not queued any more, goes.
+pub(crate) fn forget_delivered(mstore: &Store, block_id: &str, message_id: &str) {
+    if blockcontroller::queued_ahead(block_id, message_id).is_some() {
+        return;
+    }
+    let ids = taken();
+    if ids.iter().any(|(id, state)| id == message_id && *state == Taken::Delivered) {
+        if let Err(e) = mstore.held_message_remove(message_id) {
+            tracing::warn!(error = %e, "held messages: couldn't forget a delivered one");
+        }
     }
 }
 
@@ -81,7 +115,12 @@ impl Claim {
     /// stays until the controller delivers it or it is taken back; any other is not kept any longer.
     pub(crate) fn delivered(mut self, mstore: &Store, block_id: &str) {
         let Some(id) = self.0.take() else { return };
-        if blockcontroller::queued_ahead(block_id, &id).is_some() {
+        let queued = blockcontroller::queued_ahead(block_id, &id).is_some();
+        let mut ids = taken();
+        if let Some(entry) = ids.iter_mut().find(|(t, state)| *t == id && *state == Taken::Claimed) {
+            entry.1 = Taken::Delivered;
+        }
+        if queued {
             return;
         }
         if let Err(e) = mstore.held_message_remove(&id) {
@@ -94,7 +133,7 @@ impl Drop for Claim {
     fn drop(&mut self) {
         if let Some(id) = self.0.take() {
             // Taken back meanwhile stays taken back.
-            taken().retain(|(t, back)| *back || *t != id);
+            taken().retain(|(t, state)| *state == Taken::Back || *t != id);
         }
     }
 }
@@ -114,14 +153,19 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
 pub(crate) fn held_messages(s: &AppState, cmd: CommandHeldMessagesData) -> Result<HeldMessagesResult, String> {
     let failed = |e: crate::backend::storage::error::StoreError| format!("agent.held-messages: {e}");
     // A message already claimed by `agentinput` is on its way: keeping it now would send it again after a reload.
-    if let Some(add) = cmd.add.filter(|a| !taken().iter().any(|(id, _)| *id == a.message_id)) {
+    if let Some(add) = cmd.add {
         let message = HeldMessage {
             attachments: serde_json::to_string(&add.attachments).map_err(|e| format!("agent.held-messages: {e}"))?,
             message_id: add.message_id,
             text: add.text,
             resend: add.resend,
+            queued_at_ms: 0,
         };
-        s.mstore.held_message_add(&cmd.agent_id, &message, agentmux_common::time::now_ms()).map_err(failed)?;
+        keep_unless_claimed(&message.message_id, || {
+            s.mstore.held_message_add(&cmd.agent_id, &message, agentmux_common::time::now_ms())
+        })
+        .transpose()
+        .map_err(failed)?;
     }
     if let Some(id) = &cmd.remove {
         taken_back(id);
@@ -142,6 +186,7 @@ pub(crate) fn held_messages(s: &AppState, cmd: CommandHeldMessagesData) -> Resul
             message_id: m.message_id,
             text: m.text,
             resend: m.resend,
+            queued_at_ms: Some(m.queued_at_ms),
         })
         .collect();
     Ok(HeldMessagesResult { messages })
@@ -156,6 +201,40 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         claim("held-test-once").new_claim().unwrap().delivered(&store, "no-such-block");
         assert!(matches!(claim("held-test-once"), Claimed::Already));
+    }
+
+    #[test]
+    fn a_message_is_kept_with_the_claim_lock_held_and_not_once_claimed() {
+        assert!(keep_unless_claimed("held-test-lock", || TAKEN.try_lock().is_err()).unwrap());
+        let _claim = claim("held-test-lock").new_claim().unwrap();
+        assert!(keep_unless_claimed("held-test-lock", || ()).is_none());
+    }
+
+    #[test]
+    fn a_row_left_behind_by_a_delivered_message_goes_when_its_id_is_sent_again() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .conn()
+            .lock()
+            .unwrap()
+            .execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'claude')", [])
+            .unwrap();
+        let row = HeldMessage {
+            message_id: "held-test-left".into(),
+            text: "hi".into(),
+            attachments: "[]".into(),
+            resend: false,
+            queued_at_ms: 0,
+        };
+        let claimed = claim("held-test-left").new_claim().unwrap();
+        store.held_message_add("a", &row, 1).unwrap();
+        // Still being delivered: the row stays, so a failed send is not lost.
+        forget_delivered(&store, "no-such-block", "held-test-left");
+        assert_eq!(store.held_messages("a").unwrap().len(), 1);
+        claimed.delivered(&store, "no-such-block");
+        store.held_message_add("a", &row, 2).unwrap();
+        forget_delivered(&store, "no-such-block", "held-test-left");
+        assert!(store.held_messages("a").unwrap().is_empty());
     }
 
     #[test]

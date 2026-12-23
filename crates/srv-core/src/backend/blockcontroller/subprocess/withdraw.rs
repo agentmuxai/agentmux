@@ -85,7 +85,7 @@ mod tests {
             .execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'codex')", [])
             .unwrap();
         for id in ["m-1", "m-2"] {
-            let message = HeldMessage { message_id: id.into(), text: id.into(), attachments: "[]".into(), resend: false };
+            let message = HeldMessage { message_id: id.into(), text: id.into(), attachments: "[]".into(), resend: false, queued_at_ms: 0 };
             store.held_message_add("a", &message, 1).unwrap();
         }
         let ctrl = SubprocessController::new("tab".into(), "block".into(), None, None, Some(store.clone()), None, None, Arc::from("boot"));

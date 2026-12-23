@@ -21,7 +21,7 @@
       <span data-cb=onCancel>
         "onCancel"
     <div data-stand=PaneRequestDock data-props={"blockId":"\"blk-1\""}>
-  <div data-stand=PendingMessagesPanel data-props={"onStop":"<fn>","pendingMessages":"[]"}>
+  <div data-stand=PendingMessagesPanel data-props={"onRemoveOld":"undefined","onSendOld":"undefined","onStop":"<fn>","pendingMessages":"[]"}>
   <div data-stand=ShutdownPendingBanner data-props={"agentId":"\"agent-7\"","agentName":"\"Seven\"","blockId":"\"blk-1\""}>
   <div data-stand=SensitiveBanner data-props={}>
   <div data-stand=AgentDisconnectedBanner data-props={"onReconnect":"<fn>","phase":"{\"kind\":\"Idle\"}"}>
@@ -61,7 +61,7 @@ readSwarmSummary({"model":"sonnet","summary":"Fixing the build"})
       <span data-cb=onCancel>
         "onCancel"
     <div data-stand=PaneRequestDock data-props={"blockId":"\"blk-1\""}>
-  <div data-stand=PendingMessagesPanel data-props={"onStop":"<fn>","pendingMessages":"[]"}>
+  <div data-stand=PendingMessagesPanel data-props={"onRemoveOld":"undefined","onSendOld":"undefined","onStop":"<fn>","pendingMessages":"[]"}>
   <div data-stand=ShutdownPendingBanner data-props={"agentId":"\"agent-7\"","agentName":"\"Seven\"","blockId":"\"blk-1\""}>
   <div data-stand=SensitiveBanner data-props={}>
   <div data-stand=AgentDisconnectedBanner data-props={"onReconnect":"<fn>","phase":"{\"kind\":\"Idle\"}"}>
@@ -103,7 +103,7 @@ readSwarmSummary({"model":"sonnet","summary":"Fixing the build"})
       <span data-cb=onCancel>
         "onCancel"
     <div data-stand=PaneRequestDock data-props={"blockId":"\"blk-1\""}>
-  <div data-stand=PendingMessagesPanel data-props={"onStop":"<fn>","pendingMessages":"[]"}>
+  <div data-stand=PendingMessagesPanel data-props={"onRemoveOld":"undefined","onSendOld":"undefined","onStop":"<fn>","pendingMessages":"[]"}>
   <div data-stand=ShutdownPendingBanner data-props={"agentId":"\"agent-7\"","agentName":"\"Seven\"","blockId":"\"blk-1\""}>
   <div data-stand=SensitiveBanner data-props={}>
   <div data-stand=AgentDisconnectedBanner data-props={"onReconnect":"<fn>","phase":"{\"kind\":\"Idle\"}"}>
@@ -144,7 +144,7 @@ readSwarmSummary({"model":"sonnet","summary":"Fixing the build"})
       <span data-cb=onCancel>
         "onCancel"
     <div data-stand=PaneRequestDock data-props={"blockId":"\"blk-1\""}>
-  <div data-stand=PendingMessagesPanel data-props={"onStop":"<fn>","pendingMessages":"[]"}>
+  <div data-stand=PendingMessagesPanel data-props={"onRemoveOld":"undefined","onSendOld":"undefined","onStop":"<fn>","pendingMessages":"[]"}>
   <div data-stand=ShutdownPendingBanner data-props={"agentId":"\"agent-7\"","agentName":"\"Seven\"","blockId":"\"blk-1\""}>
   <div data-stand=SensitiveBanner data-props={}>
   <div data-stand=AgentDisconnectedBanner data-props={"onReconnect":"<fn>","phase":"{\"kind\":\"Idle\"}"}>

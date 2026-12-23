@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot } from "solid-js";
 
-type Kept = { message_id: string; text: string; attachments?: unknown[]; resend?: boolean; waiting_ahead?: number };
+type Kept = { message_id: string; text: string; attachments?: unknown[]; resend?: boolean; waiting_ahead?: number; queued_at_ms?: number };
 
 const hub = vi.hoisted(() => ({
     kept: new Map<string, Kept[]>(),
@@ -18,6 +18,14 @@ const hub = vi.hoisted(() => ({
     status: vi.fn(),
     withdraw: vi.fn(),
     takenBack: new Set<string>(),
+    /** What srv keeps as the agent's composer draft. */
+    agentDraft: "",
+    trayEmpty: true,
+    restoreRefs: vi.fn(async () => {}),
+}));
+
+vi.mock("../attachments/attachment-draft", () => ({
+    getAttachmentDraft: () => ({ isEmpty: () => hub.trayEmpty, restoreRefs: hub.restoreRefs }),
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -34,6 +42,7 @@ vi.mock("@/app/store/rpc-api", () => ({
             return { messages: rows };
         },
         AgentWithdrawCommand: (...args: unknown[]) => hub.withdraw(...args),
+        AgentInputDraftCommand: async (_c: unknown, cmd: { text?: string }) => (cmd.text === undefined ? { text: hub.agentDraft } : {}),
         SetMetaCommand: vi.fn().mockResolvedValue(undefined),
     },
 }));
@@ -42,6 +51,7 @@ vi.mock("@/app/store/services", () => ({ BlockService: { GetControllerStatus: (i
 
 import { useAgentCommands } from "./useAgentCommands";
 import { refusedSendOf } from "../failure/refused-send";
+import { registerComposerRestore } from "../composer-restore";
 import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { snapshot as paneSnapshot, __resetAllSlots as resetPaneStateSlots } from "@/app/store/agent-pane-state-store";
 import { __resetAllSlots as resetDocSlots } from "@/app/store/agent-document-store";
@@ -58,6 +68,9 @@ beforeEach(() => {
     });
     hub.status.mockReset().mockResolvedValue({ turn_active: true });
     hub.withdraw.mockReset().mockResolvedValue({ withdrawn: true });
+    hub.agentDraft = "";
+    hub.trayEmpty = true;
+    hub.restoreRefs.mockClear();
 });
 afterEach(() => {
     for (const id of blocks.splice(0)) unregisterPane(id);
@@ -224,6 +237,86 @@ describe("a message held in the pane survives a reload", () => {
             await pane("block-before").commands.sendMessage("# Session Context", true, null, [], /* system */ true);
             expect(hub.kept.get("agent-1") ?? []).toEqual([]);
             dispose();
+        });
+    });
+});
+
+const HOUR = 60 * 60 * 1000;
+const keptFor = (age: number, id: string, text: string): Kept => ({
+    message_id: id,
+    text,
+    attachments: [IMAGE],
+    queued_at_ms: Date.now() - age,
+});
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+/** A pane opened, with no turn running, on an agent whose messages were kept long ago. */
+async function openedOn(rows: Kept[], run: (p: ReturnType<typeof pane>, written: string[]) => Promise<void>) {
+    hub.kept.set("agent-1", rows);
+    hub.status.mockResolvedValue({ turn_active: false });
+    const written: string[] = [];
+    await createRoot(async (dispose) => {
+        const p = pane("block-later");
+        const unregister = registerComposerRestore("block-later", (text) => written.push(text));
+        await p.commands.restoreHeldMessages();
+        await settle();
+        await run(p, written);
+        unregister();
+        dispose();
+    });
+}
+
+describe("a message kept for more than an hour", () => {
+    const rows = () => [keptFor(3 * HOUR, "old-1", "first"), keptFor(2 * HOUR, "old-2", "second")];
+
+    it("does not send itself: it goes back into an empty composer, in order, with its attachments", async () => {
+        await openedOn(rows(), async (p, written) => {
+            expect(sent()).toEqual([]);
+            expect(written).toEqual(["first\n\nsecond"]);
+            expect(hub.restoreRefs).toHaveBeenCalledWith([IMAGE, IMAGE]);
+            expect(p.pending()).toEqual([]);
+            expect(hub.kept.get("agent-1")).toEqual([]);
+        });
+    });
+
+    it("waits as a row of its own when the composer holds something, and does not go out with what is sent next", async () => {
+        for (const busy of [() => (hub.agentDraft = "half typed"), () => (hub.trayEmpty = false)]) {
+            hub.agentDraft = "";
+            hub.trayEmpty = true;
+            busy();
+            hub.agentInput.mockClear();
+            await openedOn(rows(), async (p, written) => {
+                expect(written).toEqual([]);
+                expect(p.pending().map((m) => [m.id, m.old])).toEqual([["old-1", true], ["old-2", true]]);
+                await p.commands.flushHeldMessages();
+                await p.commands.sendMessage("new words", true, null);
+                await p.commands.flushHeldMessages();
+                expect(sent().map((m) => m.message)).toEqual(["new words"]);
+                expect(hub.kept.get("agent-1")?.map((r) => r.message_id)).toContain("old-1");
+            });
+            unregisterPane(blocks.pop()!);
+        }
+    });
+
+    it("is sent when the person sends it, and forgotten when they remove it", async () => {
+        hub.agentDraft = "half typed";
+        await openedOn(rows(), async (p) => {
+            await p.commands.sendOldHeld("old-2");
+            await settle();
+            expect(sent().map((m) => m.message_id)).toEqual(["old-2"]);
+            expect(sent()[0].attachments).toEqual([IMAGE]);
+            await p.commands.removeOldHeld("old-1");
+            expect(p.pending().map((m) => m.id)).not.toContain("old-1");
+            expect(hub.takenBack.has("old-1")).toBe(true);
+            await p.commands.sendOldHeld("old-1");
+            expect(sent()).toHaveLength(1);
+        });
+    });
+
+    it("under an hour old is sent at once, as before", async () => {
+        await openedOn([keptFor(HOUR / 6, "new-1", "a moment ago")], async (p, written) => {
+            expect(sent().map((m) => m.message_id)).toEqual(["new-1"]);
+            expect(written).toEqual([]);
         });
     });
 });

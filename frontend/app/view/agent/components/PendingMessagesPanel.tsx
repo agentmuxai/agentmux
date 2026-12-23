@@ -19,6 +19,8 @@
  * would flash between Streaming promotion and agent-message-accepted.
  * See ANALYSIS_IDLE_SEND_RACE_2026_06_11 (never committed to this repo).
  *
+ * A message kept from more than an hour ago (`old`) is not queued: it is listed apart, with Send and Remove.
+ *
  * No "Send now" button — Esc on an empty composer delivers the queue to the
  * live agent immediately instead (mirrors Claude Code CLI's "stop and
  * consider this now" gesture). See
@@ -38,6 +40,9 @@ interface PendingMessagesPanelProps {
     pendingMessages: Accessor<PendingMessage[]>;
     /** Stops the agent's turn. Offered while a message waits behind the agent's own running command, which only a stop ends. */
     onStop?: () => void;
+    /** Send, or remove, a message kept from long ago. */
+    onSendOld?: (id: string) => void;
+    onRemoveOld?: (id: string) => void;
 }
 
 // One clock for the whole queue, however many messages stack: how long the oldest one has waited. It starts
@@ -53,13 +58,47 @@ const PendingTimer = (props: { since: Accessor<number> }): JSX.Element => {
     );
 };
 
+/** Messages kept from long ago: none of them goes unless the person sends it. */
+const OldMessages = (props: {
+    messages: Accessor<PendingMessage[]>;
+    onSend?: (id: string) => void;
+    onRemove?: (id: string) => void;
+}): JSX.Element => (
+    <Show when={props.messages().length > 0}>
+        <div class="agent-pending-zone">
+            <div class="agent-pending-header agent-pending-header-wraps">
+                <span class="agent-pending-header-text">{t("pendingPanel.old", { count: props.messages().length })}</span>
+            </div>
+            <For each={props.messages()}>
+                {(msg) => (
+                    <div class="agent-pending-item" data-message-id={msg.id}>
+                        <Show when={msg.attachments?.length}>
+                            <AttachmentStrip attachments={msg.attachments!} />
+                        </Show>
+                        <Show when={msg.text}>
+                            <pre>{msg.text}</pre>
+                        </Show>
+                        <Button variant="link" class="agent-pending-send-old" onClick={() => props.onSend?.(msg.id)}>
+                            {t("pendingPanel.oldSend")}
+                        </Button>
+                        <Button variant="link" class="agent-pending-remove-old" onClick={() => props.onRemove?.(msg.id)}>
+                            {t("pendingPanel.oldRemove")}
+                        </Button>
+                    </div>
+                )}
+            </For>
+        </div>
+    </Show>
+);
+
 export const PendingMessagesPanel = (props: PendingMessagesPanelProps): JSX.Element => {
     // Only surface messages that were genuinely queued behind a running turn.
     // Idle-send messages (enqueuedWhileBusy: false) are transparent — they
     // initiated the current turn and should never appear in this zone.
     const queuedMessages = createMemo(() =>
-        props.pendingMessages().filter((m) => m.enqueuedWhileBusy),
+        props.pendingMessages().filter((m) => m.enqueuedWhileBusy && !m.old),
     );
+    const oldMessages = createMemo(() => props.pendingMessages().filter((m) => m.old));
     // SPEC_AGENT_WORKING_STATE_UNIFICATION_2026_09_04.md Phase 1: once
     // flushHeldMessages has actually started delivering an entry
     // (`PendingMessageFlushStarted`, dispatched right before its
@@ -78,6 +117,8 @@ export const PendingMessagesPanel = (props: PendingMessagesPanelProps): JSX.Elem
     // Offered only while every message waits behind the process: one still queued in the pane goes with Esc.
     const stop = createMemo(() => (waiting() && stillQueuedCount() === 0 ? props.onStop : undefined));
     return (
+        <>
+        <OldMessages messages={oldMessages} onSend={props.onSendOld} onRemove={props.onRemoveOld} />
         <Show when={queuedMessages().length > 0}>
             <div class="agent-pending-zone">
                 {/* With the button, the sentence says what the button stops: it wraps instead of being cut. */}
@@ -137,6 +178,7 @@ export const PendingMessagesPanel = (props: PendingMessagesPanelProps): JSX.Elem
                 </For>
             </div>
         </Show>
+        </>
     );
 };
 

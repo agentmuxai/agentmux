@@ -38,7 +38,7 @@ import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
 import { recallLatestWaiting, type Recalled, type WaitingRecall } from "./recall-waiting";
-import { dropHeld, hold, isTakenBackError, restoreHeld, type HeldMessage, type HeldState } from "./held-kept";
+import { dropHeld, hold, isTakenBackError, removeOld, restoreHeld, sendOld, type HeldMessage, type HeldState } from "./held-kept";
 
 /**
  * How long a pending message can sit unacknowledged before the reducer
@@ -234,6 +234,9 @@ export interface UseAgentCommands {
     /** Bring back what srv kept of this agent's held messages (a reload, an update, a restart): queued as before,
      *  or sent at once when no turn is running. Does nothing the second time for the same agent. */
     restoreHeldMessages: () => Promise<void>;
+    /** Send, or remove, a message kept from long ago: it waits for the person (`PendingMessage.old`). */
+    sendOldHeld: (id: string) => Promise<void>;
+    removeOldHeld: (id: string) => Promise<void>;
     /** Return to the agent picker by clearing the agent-identity meta keys. */
     back: () => Promise<void>;
     /**
@@ -316,6 +319,8 @@ export function useAgentCommands(opts: UseAgentCommandsOptions): UseAgentCommand
         recallLatestQueued: () => recallLatestHeld(opts, s) ?? recallLatestWaiting(waitingRecall(opts, s)),
         hasHeldMessages: () => s.heldQueue.length > 0,
         restoreHeldMessages: () => restoreHeld(opts, s, () => flushHeldMessages(opts, s)),
+        sendOldHeld: (id) => sendOld(opts, s, id, () => flushHeldMessages(opts, s)),
+        removeOldHeld: (id) => removeOld(opts, s, id),
         back: () => back(opts),
         stopAgent: () => stopAgent(opts),
         pickerSpec: picker.pickerSpec,
@@ -398,6 +403,7 @@ function createCommandsState(opts: UseAgentCommandsOptions): CommandsState {
         systemMessages,
         resendMessages: new Set<string>(),
         heldQueue,
+        oldHeld: new Map<string, HeldMessage>(),
         inFlightHeldFlush: null,
         controllerRefreshPendingUntilIdle: false,
         inFlightControllerRefresh: null,

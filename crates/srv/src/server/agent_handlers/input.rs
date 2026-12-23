@@ -415,7 +415,10 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
     // A reloaded page sends a kept message again when it didn't see the first send land: by its id, it goes once.
     use crate::server::app_api::held_messages::{self, Claimed};
     let claim = match cmd.message_id.as_deref().map(held_messages::claim) {
-        Some(Claimed::Already) => return Ok(()),
+        Some(Claimed::Already) => {
+            held_messages::forget_delivered(&deps.mstore, &cmd.blockid, cmd.message_id.as_deref().unwrap_or_default());
+            return Ok(());
+        }
         Some(Claimed::TakenBack) => return Err(held_messages::TAKEN_BACK.to_string()),
         Some(Claimed::New(claim)) => Some(claim),
         None => None,

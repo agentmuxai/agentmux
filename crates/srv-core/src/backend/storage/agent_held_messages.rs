@@ -32,10 +32,13 @@ pub struct HeldMessage {
     pub attachments: String,
     /// A Retry: the conversation already holds it, so its delivery records no second copy.
     pub resend: bool,
+    /// When it was last kept, in ms since 1970. Read only: `held_message_add` takes the time itself.
+    pub queued_at_ms: i64,
 }
 
 impl Store {
-    /// Keep a held message; one already kept stays as it is. `false` when there is no such agent.
+    /// Keep a held message. One already kept stays as it is but for its time: the person sent it again. `false`
+    /// when there is no such agent.
     pub fn held_message_add(&self, agent_id: &str, message: &HeldMessage, now_ms: i64) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         let known: Option<i64> =
@@ -44,8 +47,8 @@ impl Store {
             return Ok(false);
         }
         conn.execute(
-            "INSERT OR IGNORE INTO db_agent_held_messages (message_id, agent_id, text, attachments, resend, queued_at_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO db_agent_held_messages (message_id, agent_id, text, attachments, resend, queued_at_ms) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(message_id) DO UPDATE SET queued_at_ms = excluded.queued_at_ms",
             params![message.message_id, agent_id, message.text, message.attachments, message.resend, now_ms],
         )?;
         Ok(true)
@@ -55,10 +58,10 @@ impl Store {
     pub fn held_messages(&self, agent_id: &str) -> Result<Vec<HeldMessage>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT message_id, text, attachments, resend FROM db_agent_held_messages WHERE agent_id = ?1 ORDER BY queued_at_ms, rowid",
+            "SELECT message_id, text, attachments, resend, queued_at_ms FROM db_agent_held_messages WHERE agent_id = ?1 ORDER BY queued_at_ms, rowid",
         )?;
         let rows = stmt.query_map(params![agent_id], |r| {
-            Ok(HeldMessage { message_id: r.get(0)?, text: r.get(1)?, attachments: r.get(2)?, resend: r.get(3)? })
+            Ok(HeldMessage { message_id: r.get(0)?, text: r.get(1)?, attachments: r.get(2)?, resend: r.get(3)?, queued_at_ms: r.get(4)? })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
@@ -89,7 +92,7 @@ mod tests {
     }
 
     fn message(id: &str, text: &str) -> HeldMessage {
-        HeldMessage { message_id: id.into(), text: text.into(), attachments: "[]".into(), resend: false }
+        HeldMessage { message_id: id.into(), text: text.into(), attachments: "[]".into(), resend: false, queued_at_ms: 0 }
     }
 
     #[test]
@@ -98,7 +101,7 @@ mod tests {
         assert!(store.held_message_add("a", &message("m1", "first"), 1).unwrap());
         assert!(store.held_message_add("a", &message("m2", "second"), 2).unwrap());
         assert!(store.held_message_add("b", &message("m3", "other"), 3).unwrap());
-        // The same id again changes nothing; the same text under another id is its own message.
+        // The same id again keeps its text; the same text under another id is its own message.
         store.held_message_add("a", &message("m1", "changed"), 4).unwrap();
         store.held_message_add("a", &message("m4", "first"), 5).unwrap();
         let texts: Vec<String> = store.held_messages("a").unwrap().into_iter().map(|m| m.text).collect();
@@ -107,6 +110,15 @@ mod tests {
         store.held_message_remove("unknown").unwrap();
         assert_eq!(store.held_messages("a").unwrap().len(), 2);
         assert_eq!(store.held_messages("b").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_kept_message_says_when_it_was_last_queued() {
+        let store = store_with(&["a"]);
+        store.held_message_add("a", &message("m1", "first"), 1_000).unwrap();
+        assert_eq!(store.held_messages("a").unwrap()[0].queued_at_ms, 1_000);
+        store.held_message_add("a", &message("m1", "first"), 9_000).unwrap();
+        assert_eq!(store.held_messages("a").unwrap()[0].queued_at_ms, 9_000);
     }
 
     #[test]

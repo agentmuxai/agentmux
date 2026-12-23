@@ -6,6 +6,9 @@
  * the window, an update or a restart doesn't lose them. srv drops a message's row when it takes the message
  * (`agentinput` with its id); the pane drops it when the message leaves the queue another way (ArrowUp, a rejection).
  * Every call is best effort: a message srv can't keep is still held in the pane as before.
+ *
+ * A message kept for more than an hour doesn't send itself: it goes back into an empty composer, or waits as a row
+ * the person sends or removes, outside the held queue.
  */
 
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
@@ -16,6 +19,10 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { BlockService } from "@/app/store/services";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import type { HeldMessageEntry } from "@/types/rpc/HeldMessageEntry";
+import { agentDraft, saveAgentDraft } from "../agent-input-history";
+import { getAttachmentDraft } from "../attachments/attachment-draft";
+import { restoreToComposer } from "../composer-restore";
+import { getComposerDraft } from "../reload-persistence";
 
 /** A message typed while the agent was busy (or an idle send waiting on a deferred refresh), until it is delivered. */
 export interface HeldMessage {
@@ -48,6 +55,8 @@ export interface HeldState {
     attachmentsByMessage: Map<string, AttachmentRef[]>;
     systemMessages: Set<string>;
     resendMessages: Set<string>;
+    /** Messages kept from long ago, shown for the person to send or remove: never in `heldQueue`. */
+    oldHeld: Map<string, HeldMessage>;
     isDisposed: boolean;
     /** The agent whose kept messages this pane has brought back. */
     restoredFor?: string;
@@ -109,24 +118,23 @@ export async function restoreHeld(pane: HeldPane, s: HeldState, flush: () => Pro
     const kept = await keptHeld(agentId, pane.blockId);
     if (s.isDisposed || agentOf(pane) !== agentId) return;
     const here = new Set([...s.heldQueue, ...(paneSnapshot(pane.blockId)?.pending ?? [])].map((m) => m.id));
-    const back = kept.filter((k) => !here.has(k.message_id));
+    let back = kept.filter((k) => !here.has(k.message_id));
+    // One srv holds behind a running turn is delivered by srv, however long it has waited.
+    const old = back.filter((k) => k.waiting_ahead === undefined && Date.now() - (k.queued_at_ms ?? Date.now()) > OLD_AFTER_MS);
+    if (old.length > 0) {
+        back = back.filter((k) => !old.includes(k));
+        const inComposer = await intoEmptyComposer(pane, agentId, old);
+        if (s.isDisposed || agentOf(pane) !== agentId) return;
+        if (!inComposer) {
+            for (const k of old) {
+                showKept(pane, s, k, true);
+                s.oldHeld.set(k.message_id, heldFrom(k, agentId));
+            }
+        }
+    }
     if (back.length === 0) return;
     for (const k of back) {
-        const attachments = k.attachments ?? [];
-        if (attachments.length > 0) s.attachmentsByMessage.set(k.message_id, attachments);
-        if (k.resend) s.resendMessages.add(k.message_id);
-        pane.model.dispatchPane(
-            {
-                type: "PendingMessageQueued",
-                id: k.message_id,
-                text: k.text,
-                at: Date.now(),
-                enqueuedWhileBusy: true,
-                ...(attachments.length > 0 ? { attachments } : {}),
-                ...(k.resend ? { resend: true } : {}),
-            },
-            "system",
-        );
+        showKept(pane, s, k, false);
         if (k.waiting_ahead !== undefined) {
             pane.model.dispatchPane({ type: "PendingMessageFlushStarted", id: k.message_id }, "system");
             pane.model.dispatchPane({ type: "PendingMessageWaiting", id: k.message_id, ahead: k.waiting_ahead }, "system");
@@ -134,18 +142,87 @@ export async function restoreHeld(pane: HeldPane, s: HeldState, flush: () => Pro
     }
     const held = back.filter((k) => k.waiting_ahead === undefined);
     // Ahead of anything typed since the reload: these are older.
-    s.heldQueue.unshift(
-        ...held.map((k) => ({
+    s.heldQueue.unshift(...held.map((k) => heldFrom(k, agentId)));
+    if (held.length === 0) return;
+    await flushIfIdle(pane, flush);
+}
+
+/** How long a kept message may still send itself. */
+const OLD_AFTER_MS = 60 * 60 * 1000;
+
+const heldFrom = (k: HeldMessageEntry, agentId: string): HeldMessage => ({
+    id: k.message_id,
+    text: k.text,
+    authWasKnownBadAtQueueTime: false,
+    authFailureToPreserve: null,
+    initiatedTurnOptimistically: false,
+    keptFor: agentId,
+});
+
+/** A kept message's row in the pane. */
+function showKept(pane: HeldPane, s: HeldState, k: HeldMessageEntry, old: boolean): void {
+    const attachments = k.attachments ?? [];
+    if (attachments.length > 0) s.attachmentsByMessage.set(k.message_id, attachments);
+    if (k.resend) s.resendMessages.add(k.message_id);
+    pane.model.dispatchPane(
+        {
+            type: "PendingMessageQueued",
             id: k.message_id,
             text: k.text,
-            authWasKnownBadAtQueueTime: false,
-            authFailureToPreserve: null,
-            initiatedTurnOptimistically: false,
-            keptFor: agentId,
-        })),
+            at: Date.now(),
+            enqueuedWhileBusy: true,
+            ...(attachments.length > 0 ? { attachments } : {}),
+            ...(k.resend ? { resend: true } : {}),
+            ...(old ? { old: true } : {}),
+        },
+        "system",
     );
-    if (held.length === 0) return;
-    // Mid-turn they wait for the next tool call, as before. With no turn running nothing else would send them.
+}
+
+/** Puts old messages back into the composer, in order, when nothing is in it: nothing typed, saved or attached.
+ *  False when something is. */
+async function intoEmptyComposer(pane: HeldPane, agentId: string, old: HeldMessageEntry[]): Promise<boolean> {
+    const tray = getAttachmentDraft(pane.blockId);
+    const busy = () => !!getComposerDraft(pane.blockId)?.trim() || !tray.isEmpty();
+    // The agent's saved draft reaches the composer a moment after the pane opens: it counts as something in it.
+    if (busy() || (await agentDraft(agentId))?.trim() || busy()) return false;
+    const text = old.map((k) => k.text).filter(Boolean).join("\n\n");
+    restoreToComposer(pane.blockId, text);
+    if (text) saveAgentDraft(agentId, text);
+    const attachments = old.flatMap((k) => k.attachments ?? []);
+    if (attachments.length > 0) void tray.restoreRefs(attachments);
+    await Promise.all(old.map((k) => dropHeld(agentId, k.message_id)));
+    return true;
+}
+
+/** Mid-turn held messages wait for the next tool call. With no turn running nothing else would send them. */
+async function flushIfIdle(pane: HeldPane, flush: () => Promise<void>): Promise<void> {
     const status = await BlockService.GetControllerStatus(pane.blockId).catch(() => null);
     if (status && !status.turn_active && !pane.canRetry() && !pane.loginWaiting()) await flush();
+}
+
+/** The person's Send on an old row: it joins the held queue like a message typed now. */
+export async function sendOld(pane: HeldPane, s: HeldState, id: string, flush: () => Promise<void>): Promise<void> {
+    const item = s.oldHeld.get(id);
+    if (!item) return;
+    s.oldHeld.delete(id);
+    const attachments = s.attachmentsByMessage.get(id) ?? [];
+    const resend = s.resendMessages.has(id);
+    pane.model.dispatchPane({ type: "PendingMessageRejected", id }, "system");
+    showKept(pane, s, { message_id: id, text: item.text, attachments, resend }, false);
+    s.heldQueue.push(item);
+    // Sent now: a reload before it is delivered brings it back as a recent one.
+    if (item.keptFor) void keepHeld(item.keptFor, { message_id: id, text: item.text, attachments, resend });
+    await flushIfIdle(pane, flush);
+}
+
+/** The person's Remove on an old row. */
+export async function removeOld(pane: HeldPane, s: HeldState, id: string): Promise<void> {
+    const item = s.oldHeld.get(id);
+    if (!item) return;
+    s.oldHeld.delete(id);
+    s.attachmentsByMessage.delete(id);
+    s.resendMessages.delete(id);
+    pane.model.dispatchPane({ type: "PendingMessageRejected", id }, "system");
+    if (item.keptFor) await dropHeld(item.keptFor, id);
 }

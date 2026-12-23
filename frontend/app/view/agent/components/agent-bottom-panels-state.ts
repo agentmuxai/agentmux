@@ -53,6 +53,9 @@ export interface AgentBottomPanelsProps {
     workingRowLoading: Accessor<boolean>;
     /** Stops the running turn (the composer's Esc). */
     onStop: () => void;
+    /** Send, or remove, a message kept from long ago (PendingMessagesPanel). */
+    onSendOld: (id: string) => void;
+    onRemoveOld: (id: string) => void;
     /** The API retry, input held while the API is unreachable, and what
      *  the pane did once it was back (offline/useOfflineInput.ts). */
     offline: ReturnType<typeof useOfflineInput>;

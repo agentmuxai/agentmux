@@ -416,6 +416,9 @@ export class AttachmentDraft {
         if (Array.isArray(mine)) void this.restoreRefs(mine);
     }
 
+    /** Nothing in the tray, and nothing on its way back into it. */
+    isEmpty = (): boolean => this.items().length === 0 && this.restoring.length === 0;
+
     /** Put a recalled (un-queued) message's attachments back in the tray. */
     async restoreRefs(refs: AttachmentRef[]): Promise<void> {
         if (refs.length === 0) return;
