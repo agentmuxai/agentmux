@@ -41,13 +41,21 @@ pub(crate) fn on_navigation(state: &Arc<AppState>, browser: Option<&Browser>, fr
     }
 }
 
+/// The user name and password of a submit from the box, as sent (either may be empty). A call that lacks one answers
+/// no challenge.
+fn typed(args: &serde_json::Value) -> Option<(&str, &str)> {
+    Some((args.get("username")?.as_str()?, args.get("password")?.as_str()?))
+}
+
 /// The `browser_pane_auth_submit` command: what the person typed into the box goes to the challenge it shows. `false`
-/// when that challenge is already over.
+/// when that challenge is already over, or the call lacks a field.
 pub(crate) fn submit_from_box(state: &Arc<AppState>, args: &serde_json::Value) -> bool {
     use cef::ImplAuthCallback;
     let request_id = args.get("request_id").and_then(|v| v.as_str()).unwrap_or("");
-    let username = args.get("username").and_then(|v| v.as_str()).unwrap_or("");
-    let password = args.get("password").and_then(|v| v.as_str()).unwrap_or("");
+    let Some((username, password)) = typed(args) else {
+        tracing::warn!("[browser-pane-auth] submit for request_id {request_id} lacks a field");
+        return false;
+    };
     // Don't log username/password length — host logs are retained and the length is sensitive metadata that could
     // narrow a brute-force window. request_id alone is enough to trace flow.
     tracing::info!("[browser-pane-auth] submit request_id={request_id}");
@@ -78,5 +86,16 @@ fn answer_the_question(state: &Arc<AppState>, block_id: &str, space: &crate::bro
         }
         clear_in(state, &left.approval_id, block_id);
         boxes_settled(state, &answered);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::typed;
+
+    #[test]
+    fn a_submit_that_lacks_a_field_answers_nothing() {
+        assert!(typed(&serde_json::json!({ "request_id": "r1" })).is_none());
+        assert!(typed(&serde_json::json!({ "request_id": "r1", "username": "ada" })).is_none());
     }
 }
