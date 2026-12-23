@@ -669,7 +669,7 @@ fn quit_self(
     }
     let provenance = crate::backend::blockcontroller::get_controller(block_id).and_then(|c| c.turn_provenance());
     if let Err(refusal) = self_quit::gate(provenance.as_ref(), user_instruction) {
-        // Not the user's own ask: the user decides, within 15 s (§6.5). Audited
+        // Not the user's own ask: the user decides, within 10 s (§6.5). Audited
         // with why the gate didn't pass (§4.4); the outcome is audited too.
         let pending = crate::sagas::pending_shutdown::request(
             state,
@@ -1083,7 +1083,7 @@ mod close_pane_tests {
         assert_eq!(resp.status(), axum::http::StatusCode::ACCEPTED);
         let body = body_json(resp).await;
         assert_eq!(body["status"], "pending_user_override");
-        assert!((29_000..=30_000).contains(&body["wait_at_least_ms"].as_u64().unwrap()), "{body}");
+        assert!((9_000..=10_000).contains(&body["wait_at_least_ms"].as_u64().unwrap()), "{body}");
         let request_id = body["request_id"].as_str().unwrap().to_string();
 
         assert_eq!(crate::sagas::pending_shutdown::keep(&state, &target_block, &request_id), "kept_by_user");
