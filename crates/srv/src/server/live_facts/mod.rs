@@ -422,6 +422,11 @@ fn account_of(ctx: &Ctx, block: Option<&Block>) -> Option<(AccountFacts, Option<
     Some((facts, Some(AccountUsage::of(&acct.provider, id, ctx.now_ms))))
 }
 
+/// The account `block`'s run launched on, for a reader that asks for no other fact.
+pub fn account_facts(ctx: &Ctx, block: &Block) -> Option<AccountFacts> {
+    account_of(ctx, Some(block)).map(|(account, _)| account)
+}
+
 /// The account's name for a reader of the fleet: its display name or its name, never an email (a name can be one, and the
 /// account's own label falls back to the email) and never read from its context.
 fn safe_label(a: &IdentityAccount) -> String {

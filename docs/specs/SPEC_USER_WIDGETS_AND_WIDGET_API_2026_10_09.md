@@ -193,6 +193,7 @@ Methods marked "—" in the permission column need none.
 | `files.save` | `{ name: string, type?: string, dataBase64: string }` | `{ saved: boolean }` | `files` |
 | `clipboard.writeText` | `{ text: string }` | `{}` | `clipboard:write` |
 | `agents.list` | `{}` | `{ agents: { id, name, state: "working"\|"idle"\|"stopped" }[] }` (the agents running on this machine) | `agents:read` |
+| `agents.details` | `{}` | `{ agents: AgentDetails[] }` (every agent on this machine, running or not, the connected assistants, and the agents the user's other computers already list here) | `agents:details`; an account's name also needs `agents:accounts` |
 | `agents.send` | `{ agent: string, text: string }` | `{ id: string }` | `agents:send` |
 
 Details:
@@ -201,6 +202,7 @@ Details:
 - **`storage`** is per package, not per pane: srv keeps it in its database, at most 5 MB per package, values up to 1 MB each. Uninstalling deletes it after the user confirms.
 - **`net.fetch`** is made by srv, not the iframe: no cookies, no credentials of the user's browser profile, no `Origin` header of AgentMux. The request URL's origin must match one of the package's `net:` permissions exactly (`net:https://api.github.com` allows that origin and nothing else; `net:https://*.example.com` allows its subdomains, never the bare wildcard). Redirects are followed only to allowed origins, at most 5, and `Authorization` and `Cookie` don't follow a redirect to another origin. srv resolves the host once and connects to the addresses it checked, so a name can't resolve one way for the check and another for the request. Loopback, private, link-local and other local addresses are refused unless the permission names that address itself, port included: an IP address (`net:http://127.0.0.1:8188`, or another machine on the user's network by its address), or `localhost` for loopback. A public name that resolves to a private address is refused, and so is any wildcard. A widget can't set the connection's own headers (`Host`, `Content-Length`, `Connection`, `Transfer-Encoding`, `Proxy-*` and the like). Request and response bodies up to 10 MB; default timeout 30 s, at most 120 s.
 - **`files.pick`** opens the host's file dialog; the widget gets the chosen files' contents (up to 25 MB in all), never a path. A cancelled dialog is error `1006`. A dialog opens only on a user's click (a click in the widget's frame, or on one of its header actions); called otherwise, it's error `1005`. `files.save` opens a save dialog (or, where the host has none, downloads the file), also only on a click; `saved: false` if cancelled. Both run in the app's own document, so they work in a browser as in the desktop app.
+- **`agents.details`** (added 2026-12-23) answers `{ id, name, kind, computer, state, seat, line, tasks, spend, plan }` for each agent. srv builds each field by name, so a fact added to its own agent list later doesn't reach a widget by itself. `line` is the status line the agent set for itself, or the title of the task it claimed, with when it was set; a title a model wrote from the conversation is never sent. A fact nobody has is `null`, never zero: an agent on another computer has only its name, state and seat. `plan.account` is a number that says which agents share an account. Never in the answer: message text, prompts, folders, pane ids, addresses, account ids or emails.
 - **`agents.send`** delivers `text` to one of the user's own agents running on this machine (error `1003` if none has that name), as a message marked as sent by the widget (`FROM=widget:<id>`, `DELIVERY=host`, `TRUST=self-declared`), which the agent treats like any unverified message; the usual keyword escalation applies. At most 10 messages a minute per package, 8 KB each.
 - **`ui.setHeaderActions` / `ui.setContextMenu`** are drawn by AgentMux, in its own style; a click comes back as the `action` event.
 
@@ -217,6 +219,8 @@ Details:
 | `links:open` | "Open web pages in a browser pane next to it" |
 | `panes` | "Open other kinds of panes" |
 | `agents:read` | "See your agents' names and whether they're working" |
+| `agents:details` | "See what your agents are doing and what they cost: seats and leads, status lines, tasks, today's spend and plan use. For agents on your other computers, only names, states and seats." |
+| `agents:accounts` | "See the names you gave the accounts your agents run on, never an email" |
 | `agents:send` | "**Send messages to your agents.** An agent acts on what it's told, so only allow this for a widget you trust." |
 
 A trusted package's prompt has one line instead: "**This widget runs as part of AgentMux, with full access to everything AgentMux can do.** Only install it if you trust its author."

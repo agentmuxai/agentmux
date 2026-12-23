@@ -160,6 +160,7 @@ export function permissionFor(method: string, params: Record<string, unknown>, p
     if (method === "clipboard.writeText") return "clipboard:write";
     if (method === "ui.openUrl") return "links:open";
     if (method === "agents.list") return "agents:read";
+    if (method === "agents.details") return "agents:details";
     if (method === "agents.send") return "agents:send";
     if (method === "tasks.list") return "tasks:read";
     if (method === "panes.open") {
@@ -372,6 +373,7 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
         case "storage.delete":
         case "storage.list":
         case "agents.list":
+        case "agents.details":
         case "agents.send":
         case "tasks.list":
         case "net.fetch": {

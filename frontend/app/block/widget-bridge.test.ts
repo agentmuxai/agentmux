@@ -381,6 +381,7 @@ describe("permissions", () => {
             ["clipboard.writeText", "clipboard:write"],
             ["ui.openUrl", "links:open"],
             ["agents.list", "agents:read"],
+            ["agents.details", "agents:details"],
             ["agents.send", "agents:send"],
             ["tasks.list", "tasks:read"],
         ];

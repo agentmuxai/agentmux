@@ -20,7 +20,7 @@ use crate::backend::widget::access::{self, AccessError, STORAGE_MAX_BYTES, STORA
 use crate::backend::widget::packages::{self, WidgetPackageInfo};
 use crate::backend::widget::net;
 
-use super::AppState;
+use super::{widget_agent_details, AppState};
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -137,6 +137,11 @@ async fn call(st: &AppState, packages: &[WidgetPackageInfo], req: WidgetCallReq)
         "agents.list" => {
             access::require(&pkg, "agents:read")?;
             Ok(json!({ "agents": agent_rows(st) }))
+        }
+        "agents.details" => {
+            access::require(&pkg, widget_agent_details::DETAILS)?;
+            let show_accounts = access::require(&pkg, widget_agent_details::ACCOUNTS).is_ok();
+            widget_agent_details::details(st, show_accounts).await.map_err(AccessError::internal)
         }
         "tasks.list" => {
             access::require(&pkg, "tasks:read")?;
@@ -365,6 +370,7 @@ mod tests {
             ("storage.delete", json!({ "key": "k" }), "storage"),
             ("storage.list", json!({}), "storage"),
             ("agents.list", json!({}), "agents:read"),
+            ("agents.details", json!({}), "agents:details"),
             ("agents.send", json!({ "agent": "a", "text": "t" }), "agents:send"),
             ("tasks.list", json!({}), "tasks:read"),
             ("net.fetch", json!({ "url": "https://api.github.com/user" }), "net:https://api.github.com"),
@@ -374,6 +380,13 @@ mod tests {
             assert_eq!(e.code, 1001, "{method}");
             assert_eq!(e.data, Some(json!({ "permission": permission })), "{method}");
         }
+
+        // Neither the short list nor the accounts' names open the details.
+        let near = vec![pkg(&["agents:read", "agents:accounts"])];
+        let e = run(&st, &near, &token, "agents.details", json!({})).await.unwrap_err();
+        assert_eq!((e.code, e.data), (1001, Some(json!({ "permission": "agents:details" }))));
+        let granted = vec![pkg(&["agents:details"])];
+        assert!(run(&st, &granted, &token, "agents.details", json!({})).await.unwrap()["agents"].is_array());
 
         // Granted: storage works, within the package, and its panes hear of it.
         let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));

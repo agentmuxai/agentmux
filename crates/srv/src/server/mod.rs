@@ -301,6 +301,7 @@ mod debug_attach_processes;
 pub(crate) mod agent_notify;
 pub(crate) mod zoom_browser;
 pub(crate) mod widget_access_handlers;
+mod widget_agent_details;
 pub(crate) mod widget_agent_handlers;
 pub(crate) mod vault_ask;
 pub(crate) mod vault_agent_grant;
