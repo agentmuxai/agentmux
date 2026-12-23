@@ -7,6 +7,7 @@ use serde_json::json;
 
 use super::*;
 use crate::drone::checkpoint::sample;
+use crate::drone::types::DroneGraph;
 
 fn fork(real: bool) -> Fork {
     Fork { run_id: "run-1".into(), step: 3, real }
@@ -81,4 +82,35 @@ fn the_time_a_loop_had_taken_is_not_charged_to_the_new_run() {
     at.position.loop_elapsed_ms.insert("guard".into(), 59_000);
     let c = fork_checkpoint(&at, "run-2", fork(false));
     assert!(c.position.loop_elapsed_ms.is_empty(), "a guard's max_minutes is the whole budget again");
+}
+
+#[test]
+fn approvals_with_blocks_still_to_run_behind_them_are_asked_again_first() {
+    let node = |id: &str, kind: &str| json!({ "id": id, "position": { "x": 0, "y": 0 }, "data": { "kind": kind } });
+    let edge = |id: &str, source: &str, target: &str| json!({ "id": id, "source": source, "target": target });
+    let graph: DroneGraph = serde_json::from_value(json!({
+        "nodes": [node("z1", "approval"), node("a2", "approval"), node("s", "variables"), node("b", "variables")],
+        "edges": [edge("e1", "z1", "a2"), edge("e2", "a2", "s"), edge("e3", "s", "b")],
+    }))
+    .unwrap();
+    let mut at = sample(4);
+    at.position.finished = vec!["z1".into(), "a2".into(), "s".into()];
+    at.outputs.insert("z1".into(), json!({ "approved": true, "by": "operator" }));
+    at.outputs.insert("a2".into(), json!({ "approved": true, "by": "operator" }));
+    at.frontier.ready = vec!["b".into()];
+    at.frontier.forced = vec![];
+
+    let mut c = at.clone();
+    ask_approvals_again(&mut c, &graph);
+    assert_eq!(c.frontier.ready, ["z1", "a2", "b"], "the earliest first, before what was ready");
+    assert_eq!(c.frontier.forced, ["z1", "a2"]);
+    assert_eq!(c.position.finished, ["s"]);
+    assert_eq!((&c.outputs["z1"], &c.outputs["a2"]), (&asked_again(), &asked_again()));
+
+    // Nothing left behind them: nothing to ask.
+    at.position.finished.push("b".into());
+    at.frontier.ready.clear();
+    let mut c = at.clone();
+    ask_approvals_again(&mut c, &graph);
+    assert_eq!(c, at);
 }

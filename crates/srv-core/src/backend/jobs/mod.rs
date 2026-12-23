@@ -14,6 +14,7 @@
 //! §5.2), which the scheduler delivers when the agent is back.
 
 pub mod admission;
+pub mod agent_capacity;
 mod answer;
 pub mod app_events;
 pub mod cap_alert;
@@ -180,8 +181,6 @@ pub struct RunLedger {
     incidents: std::sync::OnceLock<Arc<incidents::Incidents>>,
     /// Where jobs are, for policy (`admission.rs`).
     jobs: std::sync::OnceLock<Arc<Store>>,
-    /// Held while a run's place is decided and its row written.
-    admission: std::sync::Mutex<()>,
     /// Pending fires that were told to start and are being delivered: run id to
     /// job id. A pending row doesn't occupy a place in the ledger, so until the
     /// delivery lands these count as running.
@@ -193,6 +192,9 @@ pub struct RunLedger {
     /// Spending caps: Settings' figures and where a run would go
     /// (`reservation.rs`).
     caps: std::sync::OnceLock<reservation::CapSources>,
+    /// Agent slots held by Drone runs' Agent and Spawn blocks, shared across
+    /// runs so the fleet limit counts other jobs and these together (`agent_capacity.rs`).
+    agent_capacity: Arc<agent_capacity::AgentCapacity>,
     /// Tests: the start of the day, as a fixed clock gives it.
     #[cfg(any(test, feature = "test-support"))]
     day_start: std::sync::Mutex<Option<Arc<dyn Fn(i64) -> i64 + Send + Sync>>>,
@@ -217,32 +219,45 @@ impl RunLedger {
         if let Err(e) = store.job_runs_ensure_schema() {
             tracing::warn!(error = %e, "jobs: couldn't create the run ledger table");
         }
-        Arc::new_cyclic(|weak: &std::sync::Weak<RunLedger>| RunLedger {
-            store: store.clone(),
-            mstore,
-            channel: channel.to_string(),
-            recorded_by: format!("{channel}@{}", env!("CARGO_PKG_VERSION")),
-            follower: follower::Follower::start(weak.clone(), broker.clone()),
-            broker,
-            incidents: std::sync::OnceLock::new(),
-            jobs: std::sync::OnceLock::new(),
-            admission: std::sync::Mutex::new(()),
-            pending_claims: std::sync::Mutex::default(),
-            interrupt: std::sync::OnceLock::new(),
-            worker_stop: std::sync::OnceLock::new(),
-            remote_stop: std::sync::OnceLock::new(),
-            caps: std::sync::OnceLock::new(),
-            #[cfg(any(test, feature = "test-support"))]
-            day_start: std::sync::Mutex::new(None),
-            #[cfg(any(test, feature = "test-support"))]
-            cap_alerts: std::sync::Mutex::new(Vec::new()),
-            #[cfg(any(test, feature = "test-support"))]
-            asked: std::sync::Mutex::new(Vec::new()),
+        Arc::new_cyclic(|weak: &std::sync::Weak<RunLedger>| {
+            let weak_for_capacity = weak.clone();
+            let occupied: agent_capacity::Occupied = Arc::new(move |held| {
+                weak_for_capacity
+                    .upgrade()
+                    .map_or(0, |ledger| ledger.agents_running_given(held))
+            });
+            RunLedger {
+                store: store.clone(),
+                mstore,
+                channel: channel.to_string(),
+                recorded_by: format!("{channel}@{}", env!("CARGO_PKG_VERSION")),
+                follower: follower::Follower::start(weak.clone(), broker.clone()),
+                broker,
+                incidents: std::sync::OnceLock::new(),
+                jobs: std::sync::OnceLock::new(),
+                pending_claims: std::sync::Mutex::default(),
+                interrupt: std::sync::OnceLock::new(),
+                worker_stop: std::sync::OnceLock::new(),
+                remote_stop: std::sync::OnceLock::new(),
+                caps: std::sync::OnceLock::new(),
+                agent_capacity: agent_capacity::AgentCapacity::new(policy::GLOBAL_LIMIT, occupied),
+                #[cfg(any(test, feature = "test-support"))]
+                day_start: std::sync::Mutex::new(None),
+                #[cfg(any(test, feature = "test-support"))]
+                cap_alerts: std::sync::Mutex::new(Vec::new()),
+                #[cfg(any(test, feature = "test-support"))]
+                asked: std::sync::Mutex::new(Vec::new()),
+            }
         })
     }
 
     pub fn store(&self) -> &Arc<Store> {
         &self.store
+    }
+
+    /// The shared agent capacity Drone runs reserve from, counting this ledger's other jobs.
+    pub fn agent_capacity(&self) -> Arc<agent_capacity::AgentCapacity> {
+        self.agent_capacity.clone()
     }
 
     /// Open an incident when a job fails, from now on (§3.4). `jobs` is
@@ -261,6 +276,8 @@ impl RunLedger {
     /// for a change to every job. A job's change is also looked at for an
     /// incident.
     pub fn changed(&self, job_id: &str) {
+        // A Drone run waiting for an agent slot may now get one (a run started or ended).
+        self.agent_capacity.wake();
         let event = crate::backend::mps_events::JobsChangedEvent { job_id: job_id.to_string() };
         self.broker.publish_event::<crate::backend::mps_events::JobsChanged>(&event, vec![], 0);
         if !job_id.is_empty() {
@@ -551,11 +568,19 @@ impl RunLedger {
                     }
                 }
             }
-            Ok(false) => {}
+            // Closed already (a stop): the money was spent all the same, and the daily caps count it.
+            Ok(false) => self.late_cost(run_id, cost),
             Err(e) => tracing::warn!(run_id, error = %e, "jobs: couldn't close a run"),
         }
         self.run_changed(run_id);
         pending_wake().notify_one();
+    }
+
+    fn late_cost(&self, run_id: &str, cost: Option<RunCost>) {
+        let Some(cost) = cost else { return };
+        if let Err(e) = self.store.job_run_late_cost(run_id, cost) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't record a stopped run's cost");
+        }
     }
 
     pub(crate) fn turn_bound(&self, run_id: &str, turn_id: i64, partial: bool) {
@@ -804,16 +829,29 @@ fn add_trigger_digest(links: &mut Value, trigger: &Value) {
 /// at least one block reported a cost.
 pub fn drone_cost(block_states: &std::collections::HashMap<String, crate::backend::storage::drone_types::BlockState>) -> RunCost {
     let mut cost = RunCost::default();
+    let mut unknown = false;
     for b in block_states.values() {
         let Some(out) = &b.output else { continue };
-        if let Some(c) = out.get("cost_usd").and_then(|v| v.as_f64()) {
-            cost.cost_usd += c;
+        match out.get("cost_usd") {
+            Some(said) if said.is_null() => unknown = true,
+            Some(said) => {
+                if let Some(usd) = said.as_f64() {
+                    cost.cost_usd += usd;
+                    cost.cost_known = true;
+                }
+            }
+            None => {}
+        }
+        // What the block's earlier runs in this run cost (a loop, a for-each): its state holds the last one.
+        if let Some(usd) = out.get("earlier_cost_usd").and_then(|v| v.as_f64()) {
+            cost.cost_usd += usd;
             cost.cost_known = true;
         }
         if let Some(t) = out.pointer("/tokens/output").and_then(|v| v.as_i64()) {
             cost.output_tokens += t;
         }
     }
+    cost.cost_known &= !unknown;
     cost
 }
 

@@ -301,13 +301,14 @@ pub(super) fn timeout_seconds(node: &FlowNode) -> Result<Option<u64>, String> {
     }
 }
 
-/// Each block's own `timeout_seconds` and `retry` are well formed.
+/// Each block's own `timeout_seconds` and `retry` are well formed, and its kind's own settings can be run.
 fn check_block_limits(sorted: &[&FlowNode], issues: &mut Vec<Issue>) {
     for node in sorted {
         let wait = (kind_of(node) == "wait").then(|| super::blocks::wait::check(node).err()).flatten();
         let call = (kind_of(node) == "drone").then(|| super::blocks::call::parse(node).err()).flatten();
         let run = (kind_of(node) == "run").then(|| super::blocks::run::check(node).err()).flatten();
-        let bad = timeout_seconds(node).err().into_iter().chain(super::retry::retry_of(node).err()).chain(wait).chain(call).chain(run);
+        let agent = (kind_of(node) == "agent").then(|| super::blocks::agent::check(node).err()).flatten();
+        let bad = timeout_seconds(node).err().into_iter().chain(super::retry::retry_of(node).err()).chain(wait).chain(call).chain(run).chain(agent);
         issues.extend(bad.map(|message| Issue { node: Some(node.id.clone()), message }));
     }
 }

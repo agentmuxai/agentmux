@@ -153,7 +153,7 @@ impl SubprocessController {
         // "finished" (subprocess agents otherwise never showed a true→false).
         self.health_monitor.set_active_turn(true);
         // Each turn runs its own process: the watchdog's runtime counts from here.
-        self.health_monitor.note_spawned();
+        self.note_turn_spawned(session_id_hint.as_deref());
         self.publish_status();
 
         let mut cmd = crate::backend::pane_env::make_cli_cmd(&cli_command);
@@ -581,6 +581,7 @@ impl SubprocessController {
             lease_store: self.lease_store.clone(),
             self_ref: self.self_ref.lock().unwrap().clone().unwrap_or_default(),
         };
+        let result_slot = Arc::clone(&last_result_frame);
         tokio::spawn(async move {
             let clean_exit = end.wait_for_exit(&mut child, kill_rx).await;
             let run_failure = match clean_exit {
@@ -601,7 +602,8 @@ impl SubprocessController {
                     None
                 }
             };
-            end.report_end(clean_exit.is_some(), run_failure.as_ref());
+            let result = result_slot.lock().unwrap().clone();
+            end.report_end(clean_exit.is_some(), run_failure.as_ref(), result.as_ref());
             end.release_turn(&turn_done, &claimed_lease);
             end.drain_next_queued();
         });
@@ -798,11 +800,11 @@ impl TurnEnd {
 
     /// Record the exit for the health monitor, publish the done status, persist or clear the failure,
     /// and tell the pane about it.
-    fn report_end(&self, exited_on_its_own: bool, run_failure: Option<&crate::agents::failure::AgentFailure>) {
+    fn report_end(&self, exited_on_its_own: bool, run_failure: Option<&crate::agents::failure::AgentFailure>, result: Option<&serde_json::Value>) {
         // Update health monitor with exit status
         {
             let inner = self.inner.lock().unwrap();
-            self.health.set_turn_exited(inner.proc_exit_code, inner.proc_exit_code == 0 && run_failure.is_none());
+            self.health.set_turn_exited_with(inner.proc_exit_code, inner.proc_exit_code == 0 && run_failure.is_none(), result);
         }
 
         // Publish done status

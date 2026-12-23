@@ -182,8 +182,8 @@ const VARIABLES: &[Param] = &[
 ];
 const AGENT: &[Param] = &[
     p("task", Ty::Text, "Task", "The prompt the agent gets. {{references}} are filled in; text from outside is put in as quoted data.").req().default(r#""""#),
-    p("agent_ref", Ty::Object, "Agent", "Which agent: { identityId, memoryId, instanceName, workingDirectory }. Empty strings mean the plain CLI with no account and no memory.")
-        .default(r#"{"identityId":"","memoryId":"","instanceName":"","workingDirectory":""}"#),
+    p("agent_ref", Ty::Object, "Folder", "{ workingDirectory }: the folder the step runs in. The step runs a plain Claude CLI, not a chosen agent: identityId, memoryId and instanceName are not used, and a drone that sets one is refused.")
+        .default(r#"{"workingDirectory":""}"#),
     p("output_schema", Ty::Object, "Answer shape", "A schema the agent's answer must fit (types string, number, boolean, enum, max); the answer is read as {{this.output}} and its fields."),
     p("max_turns", Ty::Int, "Turn limit", "At most this many turns.").range(1.0, 1000.0),
     p("allow_commands", Ty::Any, "Allowed commands", "true, or a list of command lines the agent may run. Any value here makes the node write outside AgentMux for the Rule of Two.").as_written(),

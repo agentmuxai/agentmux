@@ -26,6 +26,7 @@ use tokio::sync::mpsc;
 
 use super::blocks;
 use super::engine::{mark_state, Cancel, RunEnd, RunEvent};
+use crate::backend::jobs::agent_capacity::{AgentCapacity, AgentSlot};
 use super::retry;
 use super::schedule::{self, Guard, OnCap, Plan};
 use crate::drone::checkpoint::{Checkpoint, GraphRef};
@@ -75,6 +76,10 @@ pub(super) struct Limits {
     pub(super) lookup: Option<Arc<dyn DroneLookup>>,
     /// Set on a run that replays an earlier one: what its blocks with effects say instead of doing them.
     pub(super) replay: Option<Arc<Replay>>,
+    /// Shared agent slots the Agent and Spawn blocks reserve (`agent_capacity.rs`).
+    pub(super) capacity: Option<Arc<AgentCapacity>>,
+    /// The run id the reservations belong to: the root run when one drone calls another.
+    pub(super) capacity_owner: Option<String>,
 }
 
 /// How long a block may run when its graph does not say (`timeout_seconds`): an
@@ -117,6 +122,11 @@ pub(super) fn over_run_cap(spent: f64, cap: Option<f64>) -> Option<String> {
 fn kind_of(node: &FlowNode) -> Result<BlockKind, String> {
     let kind = node.data.get("kind").and_then(|v| v.as_str()).ok_or_else(|| format!("node {} has no `kind` field", node.id))?;
     BlockKind::parse(kind).ok_or_else(|| format!("unknown block kind: {kind}"))
+}
+
+/// Whether a block starts an agent (an Agent block runs one; a Spawn block opens a worker).
+pub(super) fn starts_an_agent(kind: BlockKind) -> bool {
+    matches!(kind, BlockKind::Agent | BlockKind::Spawn)
 }
 
 /// Whether `edge` carries the run on once its source has run: a Condition's
@@ -190,6 +200,9 @@ struct Scheduler<'a> {
     /// What callees spent that nobody was waiting for any more, by child run: counted at the next block.
     late_spend: Arc<call::LateSpend>,
     replay: Option<Arc<Replay>>,
+    /// Shared agent slots the Agent and Spawn blocks reserve, and the run id they belong to.
+    capacity: Arc<AgentCapacity>,
+    capacity_owner: String,
     /// Writes the run's checkpoints, with the graph version they say the run is on.
     recorder: Option<(Recorder, GraphRef)>,
     started: Instant,
@@ -281,6 +294,7 @@ async fn finish(s: &mut Scheduler<'_>, started: Result<(), String>) -> Result<Va
     };
     // However it ended (a stop included), what callees it stopped were spending is its own.
     s.settle_late_spend().await;
+    s.count_earlier_runs().await;
     match ran {
         Ok(()) => Ok(s.response.take().unwrap_or(Value::Null)),
         Err(_) if s.cancelled => Err(RunEnd::Cancelled(s.cancel.reason())),
@@ -300,6 +314,8 @@ impl<'a> Scheduler<'a> {
     ) -> Self {
         let mut scope = scope;
         scope.run_id = run_id.to_string();
+        let capacity = limits.capacity.clone().unwrap_or_else(AgentCapacity::isolated);
+        let capacity_owner = limits.capacity_owner.clone().unwrap_or_else(|| run_id.to_string());
         let mut incoming: HashMap<&str, Vec<&FlowEdge>> = HashMap::new();
         let mut outgoing: HashMap<&str, Vec<&FlowEdge>> = HashMap::new();
         for e in &graph.edges {
@@ -340,6 +356,8 @@ impl<'a> Scheduler<'a> {
             lookup: limits.lookup,
             late_spend: Arc::default(),
             replay: limits.replay,
+            capacity,
+            capacity_owner,
             recorder: limits.persist.map(|p| (Recorder::new(p.sink, run_id), p.graph)),
             started: Instant::now(),
             elapsed_before_ms: 0,
@@ -589,13 +607,36 @@ impl<'a> Scheduler<'a> {
         // A replay does not repeat the world: a block with effects says what it said before.
         let (stubbed, result) = match self.stub_of(node, kind) {
             Some(said) => (true, said),
-            None => (false, self.guarded(node, kind).await),
+            None => {
+                let (slot, result) = match self.acquire_agent_slot(kind).await {
+                    Ok(slot) => (slot, self.guarded(node, kind).await),
+                    Err(e) => {
+                        self.cancelled = true;
+                        (None, Err(e))
+                    }
+                };
+                drop(slot);
+                (false, result)
+            }
         };
         let ended = self.end_block(node, kind, result, (started_at, spent_before)).await;
         if stubbed && ended.is_ok() {
             self.keep_stub_bits(&node.id);
         }
         ended
+    }
+
+    /// Take a shared agent slot for `kind` when it starts an agent; stopped with the run when
+    /// cancellation arrives while waiting for one.
+    async fn acquire_agent_slot(&self, kind: BlockKind) -> Result<Option<AgentSlot>, String> {
+        if !starts_an_agent(kind) {
+            return Ok(None);
+        }
+        self.capacity
+            .acquire(&self.capacity_owner, &self.cancel)
+            .await
+            .map(Some)
+            .ok_or_else(|| format!("stopped: {}", self.cancel.reason()))
     }
 
     /// A block starts: its event and its running state. Gives when it started, which the
@@ -622,12 +663,25 @@ impl<'a> Scheduler<'a> {
         };
         // What a block spent and then failed (a callee that ran, then failed) was still spent: it
         // is on the block's state, which is what the ledger sums.
-        // Only a Drone block: a for-each's body has put its own spend on its own state.
-        let failed_cost = (matches!(kind, BlockKind::Drone) && self.spent > spent_before).then(|| json!({ "cost_usd": self.spent - spent_before }));
+        // A callee's spend is in the run's total by now; a for-each's body has put its own on its own state.
+        // An Agent block's runs that failed (a retried one that then answered too) left theirs on the scope.
+        let lost = self.scope.failed_spend.remove(id);
+        let lost_usd = lost.flatten().unwrap_or(0.0);
+        let failed_cost = match (kind, lost) {
+            (BlockKind::Drone, _) => (self.spent > spent_before).then(|| json!({ "cost_usd": self.spent - spent_before })),
+            (_, lost) => lost.map(|usd| json!({ "cost_usd": usd })),
+        };
+        if result.is_err() {
+            self.spent += lost_usd;
+            *self.spent_by.entry(id).or_default() += lost_usd;
+        }
         match result {
             Ok(mut output) => {
+                if let (true, Some(said)) = (lost_usd > 0.0, output.get("cost_usd").and_then(Value::as_f64)) {
+                    output["cost_usd"] = json!(said + lost_usd);
+                }
                 self.keep_history(id, &mut output);
-                let cost = output.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0);
+                let cost = output.get("cost_usd").and_then(Value::as_f64).unwrap_or(lost_usd);
                 self.spent += cost;
                 *self.spent_by.entry(id).or_default() += cost;
                 self.scope.outputs.insert(id.to_string(), output.clone());
@@ -649,6 +703,29 @@ impl<'a> Scheduler<'a> {
                 mark_state(self.states, id, state("error", failed_cost, Some(e.clone()), true)).await;
                 let _ = self.tx.send(RunEvent::BlockError { run_id: self.run_id.to_string(), block_id: id.to_string(), error: e.clone() });
                 Err(format!("block {id} failed: {e}"))
+            }
+        }
+    }
+
+    /// The run's cost row sums the block states, and a state holds a block's last run only: what a loop's or a
+    /// for-each's earlier runs of it cost goes on it too. Not on a for-each itself, whose body has its own.
+    async fn count_earlier_runs(&self) {
+        let mut states = self.states.lock().await;
+        for (id, total) in &self.spent_by {
+            if self.node_of.get(id).is_some_and(|n| kind_of(n).is_ok_and(|k| k == BlockKind::ForEach)) {
+                continue;
+            }
+            let Some(state) = states.get_mut(*id) else { continue };
+            let shown = state.output.as_ref().and_then(|o| o.get("cost_usd")).and_then(Value::as_f64).unwrap_or(0.0);
+            let earlier = total - shown;
+            if earlier <= 1e-9 {
+                continue;
+            }
+            match state.output.as_mut().and_then(Value::as_object_mut) {
+                Some(out) => {
+                    out.insert("earlier_cost_usd".to_string(), json!(earlier));
+                }
+                None => state.output = Some(json!({ "earlier_cost_usd": earlier })),
             }
         }
     }

@@ -34,6 +34,7 @@ pub mod dream_snapshots;
 pub mod history_layer;
 pub mod pollination_offers;
 pub mod notice_state;
+mod person_zone;
 pub mod notification_history;
 pub mod dream_runs;
 pub mod dream_trust_rows;

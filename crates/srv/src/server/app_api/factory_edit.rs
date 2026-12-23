@@ -21,6 +21,7 @@ use crate::backend::factory::plan::{self, Plan};
 use crate::backend::storage::work_board_stages as stages;
 use crate::backend::storage::work_boards::{Board, BoardEdit, BoardEvent};
 use crate::backend::storage::work_factory::{FactoryChange, FactoryRecord, LEDGER_LIMIT};
+use crate::backend::storage::work_factory_stages::StageRules;
 use crate::backend::storage::store::Store;
 
 use super::factory_setup::{actor_kind, board_of, Refused};
@@ -117,6 +118,84 @@ fn refused_plan(what: &str, reasons: Vec<String>) -> Refused {
     Refused { message: format!("the {what} is refused and nothing was written"), reasons }
 }
 
+/// The stages whose enforced seat or limits a change sets: each with what it has now and what it gets. Only what the
+/// patch names, or changes in the plan, is written, so a `wip` call's values stay otherwise.
+fn rule_changes(store: &Store, board_id: &str, patch: &Value, old: &Plan, new: &Plan) -> Result<Vec<(String, StageRules, StageRules)>, Refused> {
+    let of = |plan: &Plan, id: &str| {
+        plan.stages.iter().find(|s| s.id == id).map_or_else(StageRules::default, |s| StageRules {
+            seat: s.seat.clone().unwrap_or_default(),
+            wip: s.wip,
+            age_limit_s: s.age_limit_s,
+            enforce: s.enforce,
+        })
+    };
+    let mut ids: Vec<&str> = old.stages.iter().chain(&new.stages).map(|s| s.id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut out = Vec::new();
+    for id in ids {
+        let (was, is) = (of(old, id), of(new, id));
+        let live = store.factory_stage_get(board_id, id).map_err(|e| Refused::new(e.to_string()))?.map(|o| o.rules()).unwrap_or_default();
+        let named = |key: &str| patch["limits"][id].get(key).is_some();
+        let next = StageRules {
+            seat: if named("seat") || was.seat != is.seat { is.seat.clone() } else { live.seat.clone() },
+            wip: if named("wip") || was.wip != is.wip { is.wip } else { live.wip },
+            age_limit_s: if named("age_limit_s") || was.age_limit_s != is.age_limit_s { is.age_limit_s } else { live.age_limit_s },
+            enforce: if named("enforce") || was.enforce != is.enforce { is.enforce } else { live.enforce },
+        };
+        if next != live {
+            out.push((id.to_string(), live, next));
+        }
+    }
+    Ok(out)
+}
+
+fn rules_json(r: &StageRules) -> Value {
+    json!({ "seat": r.seat, "wip": r.wip, "age_limit_s": r.age_limit_s, "enforce": r.enforce })
+}
+
+fn rules_of_json(v: &Value) -> StageRules {
+    StageRules {
+        seat: v["seat"].as_str().unwrap_or_default().to_string(),
+        wip: v["wip"].as_i64(),
+        age_limit_s: v["age_limit_s"].as_i64(),
+        enforce: v["enforce"].as_bool().unwrap_or(false),
+    }
+}
+
+/// What each stage's seat and limits become when a change set is undone. Only what that change set itself changed goes
+/// back; one of those edited since refuses the undo, so the later edit isn't lost.
+fn rules_to_put_back(store: &Store, board_id: &str, c: &FactoryChange) -> Result<Vec<(String, StageRules)>, Refused> {
+    let mut out = Vec::new();
+    let mut edited = Vec::new();
+    for entry in c.previous["stage_rules"].as_array().into_iter().flatten() {
+        let id = entry["id"].as_str().unwrap_or_default();
+        let (was, wrote) = (rules_of_json(&entry["was"]), rules_of_json(&entry["wrote"]));
+        let live = store.factory_stage_get(board_id, id).map_err(|e| Refused::new(e.to_string()))?.map(|o| o.rules()).unwrap_or_default();
+        let mut next = live.clone();
+        macro_rules! put_back {
+            ($field:ident) => {
+                if was.$field != wrote.$field {
+                    if live.$field != wrote.$field && live.$field != was.$field {
+                        edited.push(format!("stage {id}: its {} was changed", stringify!($field)));
+                    }
+                    next.$field.clone_from(&was.$field);
+                }
+            };
+        }
+        put_back!(seat);
+        put_back!(wip);
+        put_back!(age_limit_s);
+        put_back!(enforce);
+        out.push((id.to_string(), next));
+    }
+    if !edited.is_empty() {
+        edited.push("set them back as this change left them, then undo again".to_string());
+        return Err(Refused { message: "undo refused: stage limits changed since this change was made, and putting them back would lose those edits".to_string(), reasons: edited });
+    }
+    Ok(out)
+}
+
 /// Apply a patch of the plan as one change set.
 pub(crate) fn change(state: &AppState, actor: &Actor, req: ChangeRequest) -> Result<Value, Refused> {
     let (board, rec) = factory_of(state, actor, &req.board)?;
@@ -151,6 +230,9 @@ pub(crate) fn change(state: &AppState, actor: &Actor, req: ChangeRequest) -> Res
         board_now = store.work_board_edit(&board.id, &edit, now).map_err(|e| Refused::new(e.to_string()))?;
     }
 
+    // Read before the record is written: a stage with no row of its own has the record's values.
+    let rules = rule_changes(store, &board.id, &req.patch, &old_plan, &new_plan)?;
+
     let next = FactoryRecord { record: new_plan.record_json_over(&rec.record), rev: rec.rev + 1, updated_at: now, ..rec.clone() };
     if let Err(e) = store.factory_record_put(&next) {
         if stages_changed {
@@ -160,7 +242,8 @@ pub(crate) fn change(state: &AppState, actor: &Actor, req: ChangeRequest) -> Res
     }
     let parts: Vec<&str> = req.patch.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
     let summary = format!("Changed by {}: {}", actor.name, parts.join(", "));
-    let previous = json!({ "stages": old_set_json, "record": rec.record, "rev": rec.rev, "name": board.name, "stages_changed": stages_changed, "renamed": renamed, "stages_written": serde_json::to_value(&new_set).unwrap_or(Value::Null) });
+    let stage_rules: Vec<Value> = rules.iter().map(|(id, was, wrote)| json!({ "id": id, "was": rules_json(was), "wrote": rules_json(wrote) })).collect();
+    let previous = json!({ "stages": old_set_json, "record": rec.record, "rev": rec.rev, "name": board.name, "stages_changed": stages_changed, "renamed": renamed, "stages_written": serde_json::to_value(&new_set).unwrap_or(Value::Null), "stage_rules": stage_rules });
     let change_id = match record_change(state, actor, &board_now, ("change", summary.clone()), req.patch.clone(), previous, now) {
         Ok(id) => id,
         Err(e) => {
@@ -175,6 +258,9 @@ pub(crate) fn change(state: &AppState, actor: &Actor, req: ChangeRequest) -> Res
             return Err(e);
         }
     };
+    for (id, _, rules) in &rules {
+        store.factory_stage_set_rules(&board.id, id, rules, &actor.name, now).map_err(|e| Refused::new(e.to_string()))?;
+    }
     crate::server::work_queue::publish_changed(state);
     Ok(json!({
         "ok": true,
@@ -344,6 +430,8 @@ fn reverse_one(state: &AppState, actor: &Actor, board: &Board, rec: &FactoryReco
             let prev_record = c.previous.get("record").cloned().ok_or_else(kept)?;
             // Only what the change set touched goes back: a limits-only change must not roll back stage edits made after it.
             let touched = |key: &str| c.previous.get(key).and_then(Value::as_bool).unwrap_or(true);
+            // Checked before anything is written.
+            let rules = rules_to_put_back(store, &board.id, c)?;
             if touched("stages_changed") {
                 // A stage-changing change goes back only over the set it wrote: columns edited through the
                 // board since then are the person's, and overwriting them would silently lose that work.
@@ -361,6 +449,9 @@ fn reverse_one(state: &AppState, actor: &Actor, board: &Board, rec: &FactoryReco
             let current = store.factory_record_get(&board.id).map_err(|e| Refused::new(e.to_string()))?.unwrap_or_else(|| rec.clone());
             let back = FactoryRecord { record: prev_record, rev: current.rev + 1, updated_at: now, ..current };
             store.factory_record_put(&back).map_err(|e| Refused::new(e.to_string()))?;
+            for (id, rules) in &rules {
+                store.factory_stage_set_rules(&board.id, id, rules, &actor.name, now).map_err(|e| Refused::new(e.to_string()))?;
+            }
             if let Some(name) = c.previous.get("name").and_then(Value::as_str).filter(|_| touched("renamed")) {
                 let edit = BoardEdit { name: Some(name.to_string()), ..Default::default() };
                 store.work_board_edit(&board.id, &edit, now).map_err(|e| Refused::new(e.to_string()))?;

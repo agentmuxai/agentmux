@@ -1,12 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createEffect, createMemo, createResource, createSignal, For, Index, onCleanup, onMount, Show, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type Accessor, type JSX, type Setter } from "solid-js";
 import { beginDrag, endDrag, session, type DragEndReason } from "@/app/drag/drag-session";
 
-import { RpcApi } from "@/app/store/rpc-api";
 import { NodeStatusBadge } from "./drone-node-status";
-import { TabRpcClient } from "@/app/store/rpc-util";
 import { showCopyContextMenu, showTextInputContextMenu } from "@/app/store/contextmenu";
 import { t } from "@/app/i18n/i18n";
 import { BLOCK_KINDS, blockMeta } from "./block-registry";
@@ -14,7 +12,7 @@ import { DRONE_SECTIONS, type DroneSection } from "./drone-sections";
 import { DroneRunsSection } from "./drone-runs-section";
 import { MoreFields } from "./drone-more-fields";
 import { AgentPicker } from "./drone-agent-picker";
-import { nodeLabel, nodeSummary, readAgentRef, truncate, type AgentRefShape } from "./drone-node-summary";
+import { nodeLabel, nodeSummary, readAgentRef, truncate } from "./drone-node-summary";
 import { EDITOR_W, editorDocksAtBottom, editorOverlayStyle } from "./drone-node-editor-placement";
 import { clampZoom, fitView, setupAutoLayoutEffects } from "./drone-auto-layout-effects";
 
@@ -45,7 +43,6 @@ import { DroneApprovals } from "./drone-approval-cards";
 import { ApprovalFields } from "./drone-approval-fields";
 import type { BlockKind, FlowEdge, FlowNode } from "./drone-types";
 import "./drone-view.scss";
-import type { Bundle } from "@/app/store/rpc-api";
 import { Button, CloseButton, Field, TabbedPane, TextArea, TextInput, useField } from "@/app/element/ui";
 import { focusWhenRendered } from "@/util/focusutil";
 import { isModKey } from "@/util/platformutil";
@@ -1315,18 +1312,6 @@ const VariablesEditor = (p: {
     );
 };
 
-// ── AgentRef editor ───────────────────────────────────────────────────
-//
-// PR 3 of Phase 1.5 (closes #835). Replaces the prior single
-// `forge_agent_id` text field with Memory / instance-name pickers backed
-// by the launch-modal RPCs. The Identity picker that originally shipped
-// here was removed in Phase 4b of SPEC_PRESET_TO_BUNDLE_REFACTOR_2026_07_02.md
-// — the drone runner never read `agent_ref.identityId` for credential
-// injection, so the control was already inert; `identityId` is still
-// carried in `AgentRefShape`/`readAgentRef` below but has no picker UI.
-
-
-
 /**
  * The Agent block's reply fields (`output_schema`): the few short fields the reply must carry, so the next node reads
  * `{{<id>.output.<field>}}`. Typed as JSON; it is kept on the node only while it parses to an object, and left empty it
@@ -1375,42 +1360,22 @@ const AgentOutputField = (p: { node: FlowNode; update: (patch: Record<string, un
     );
 };
 
+// A step runs a plain CLI: it cannot be given an agent or an instruction set yet, and a drone saved with one is refused
+// when it runs. The person is told on the step, and can clear it there.
 const AgentRefEditor = (p: {
     node: FlowNode;
     update: (patch: Record<string, unknown>) => void;
 }): JSX.Element => {
-    const [bundles] = createResource(() =>
-        RpcApi.ListBundlesCommand(TabRpcClient, {}).catch(() => [] as Bundle[]),
-    );
     const ref = () => readAgentRef(p.node);
-    const setRef = (patch: Partial<AgentRefShape>) =>
-        p.update({ agent_ref: { ...ref(), ...patch } });
+    const named = () => [ref().instanceName, ref().memoryId, ref().identityId].some((v) => v.trim() !== "");
 
     return (
-        <>
-            <NodeField label={t("drone.field.bundle")}>
-                <NodeSelect
-                    
-                    value={ref().memoryId}
-                    onChange={(e) => setRef({ memoryId: e.currentTarget.value })}
-                >
-                    <option value="">{t("drone.field.blank")}</option>
-                    {/* is_system entries are AgentMux-controlled workspace policy,
-                        not a selectable per-agent bundle (reagent P1, PR #2782). */}
-                    <For each={(bundles() ?? []).filter((m) => !m.is_blank && !m.is_system)}>
-                        {(memory) => <option value={memory.id}>{memory.name}</option>}
-                    </For>
-                </NodeSelect>
-            </NodeField>
-            <NodeField label={t("drone.field.instance")} description={t("drone.field.instanceHint")}>
-                <AgentPicker
-                    value={ref().instanceName}
-                    onChange={(v) => setRef({ instanceName: v })}
-                    writes="name"
-                    onContextMenu={showTextInputContextMenu}
-                />
-            </NodeField>
-        </>
+        <Show when={named()}>
+            <span class="drone-node-field-note">{t("drone.field.unusedAgent")}</span>
+            <Button class="drone-btn nodrag" onClick={() => p.update({ agent_ref: { workingDirectory: ref().workingDirectory } })}>
+                {t("drone.field.unusedAgentClear")}
+            </Button>
+        </Show>
     );
 };
 

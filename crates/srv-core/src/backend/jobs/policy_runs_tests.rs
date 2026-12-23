@@ -476,6 +476,81 @@ async fn at_most_three_unattended_agent_runs_at_once() {
     assert_eq!(started.state, state::RUNNING);
 }
 
+/// A drone job's run counts as one agent until it reserves its agents: each reservation then counts
+/// against the fleet limit with the other unattended jobs, and a released slot lets another job start.
+#[tokio::test(flavor = "multi_thread")]
+async fn drone_agents_reserve_shared_capacity_counting_other_unattended_jobs() {
+    let rig = rig();
+    let other = make(&rig, "j-other", |_| {});
+    let other_run = rig.sched.fire(&other, slot(0)).await.run_id.unwrap();
+    let drone = make(&rig, "j-drone", |j| j.action_kind = "drone".into());
+    let drone_run = match rig.ledger.begin_cron(&drone, TRIGGER_MANUAL, None, BY_OPERATOR) {
+        crate::backend::jobs::Begin::Run(id) => id,
+        _ => panic!("a drone row"),
+    };
+    rig.ledger.drone_attached(&drone_run, "drone-1", &Value::Null, agentmux_common::time::now_ms());
+
+    let capacity = rig.ledger.agent_capacity();
+    let cancel = crate::backend::drone_cancel::Cancel::default();
+    let a1 = capacity.acquire("drone-1", &cancel).await.expect("first slot");
+    let a2 = capacity.acquire("drone-1", &cancel).await.expect("second slot");
+    assert!(capacity.try_acquire("drone-1").is_none(), "the other unattended job fills the third place");
+
+    let third = make(&rig, "j-third", |_| {});
+    let blocked = rig.sched.fire(&third, slot(0)).await;
+    assert_eq!(blocked.waiting, Some(reason::GLOBAL_LIMIT));
+    let blocked_id = blocked.run_id.expect("the waiting run's id");
+
+    drop(a1);
+    drop(a2);
+    assert_eq!(capacity.held().get("drone-1"), None, "all released");
+    assert_eq!(rig.sched.run_policy_pass().await, 1, "a released reservation lets the waiting job start");
+    assert_eq!(rig.store.job_run_get(&blocked_id).unwrap().unwrap().state, state::RUNNING);
+    end(&rig, &other_run);
+}
+
+/// Two drone runs at once share the fleet's three agent slots: their reservations together stay at
+/// the limit, and a run waiting for a slot gets it when another releases one.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_drone_runs_at_once_share_the_fleet_agent_slots() {
+    let rig = rig();
+    for (job_id, drone_run) in [("j-da", "drone-a"), ("j-db", "drone-b")] {
+        let job = make(&rig, job_id, |j| j.action_kind = "drone".into());
+        let run = match rig.ledger.begin_cron(&job, TRIGGER_MANUAL, None, BY_OPERATOR) {
+            crate::backend::jobs::Begin::Run(id) => id,
+            _ => panic!("a drone row"),
+        };
+        rig.ledger.drone_attached(&run, drone_run, &Value::Null, agentmux_common::time::now_ms());
+    }
+    let capacity = rig.ledger.agent_capacity();
+    let cancel = crate::backend::drone_cancel::Cancel::default();
+    let a1 = capacity.acquire("drone-a", &cancel).await.expect("a's first");
+    let b1 = capacity.acquire("drone-b", &cancel).await.expect("b's first");
+    let a2 = capacity.acquire("drone-a", &cancel).await.expect("a's second");
+
+    let waiting = {
+        let capacity = capacity.clone();
+        let cancel = cancel.clone();
+        tokio::spawn(async move { capacity.acquire("drone-b", &cancel).await })
+    };
+    tokio::task::yield_now().await;
+    assert!(!waiting.is_finished(), "the fleet's three slots are taken");
+    // Three reservations across the two runs, so another unattended job waits.
+    let extra = make(&rig, "j-extra", |_| {});
+    assert_eq!(rig.sched.fire(&extra, slot(0)).await.waiting, Some(reason::GLOBAL_LIMIT));
+
+    drop(a2);
+    let b2 = tokio::time::timeout(std::time::Duration::from_secs(2), waiting)
+        .await
+        .expect("b is woken by the released slot")
+        .expect("task")
+        .expect("b's second");
+    assert_eq!(capacity.held().get("drone-a"), Some(&1));
+    assert_eq!(capacity.held().get("drone-b"), Some(&2));
+    drop((a1, b1, b2));
+    assert!(capacity.held().is_empty(), "all released on every path");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_waiting_run_of_a_paused_job_ends_as_paused() {
     let rig = rig();
