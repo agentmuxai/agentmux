@@ -333,6 +333,12 @@ describe("the machines in a shared Vault", () => {
         render(() => <VaultSharingSection vaultId="vault-r" />);
         expect(screen.queryByRole("button", { name: "Ask to join again" })).toBeNull();
         expect(screen.getByText(/Asked to join Work again. Someone has to allow it on one of your other computers that is in it/)).toBeTruthy();
+        expect(screen.queryByRole("alert")).toBeNull();
+        cleanup();
+        const sync = { state: "rejoin_short", behind: 0, at: 0, stuck_gone: false };
+        setVaults([{ ...removed, sharing: { ...removed.sharing!, rejoining: true, sync } }]);
+        render(() => <VaultSharingSection vaultId="vault-r" />);
+        expect(screen.getByRole("alert").textContent).toMatch(/list of computers is missing changes this one has, so nothing was taken/);
     });
 
     it("offers no ask to join again to a machine that is in the Vault", () => {
@@ -390,6 +396,9 @@ describe("how this computer stands with the others", () => {
             [{ state: "no_key", behind: 0, at }, /This computer cannot share yet: its Vault key could not be read/],
             [{ state: "clock", behind: 0, at }, /^Not in sync: some changes are dated in the future\. Check the date and time on your computers\.$/],
             [{ state: "refused", behind: 0, at }, /^Not in sync: some changes were refused, and are tried again$/],
+            [{ state: "unreadable", behind: 1, at }, /^Not in sync: 1 entry on this computer can't be read, so it isn't shared$/],
+            [{ state: "unreadable", behind: 2, at }, /^Not in sync: 2 entries on this computer can't be read, so they aren't shared$/],
+            [{ state: "stalled", behind: 0, at }, /^Not in sync: syncing didn't finish on this computer\. It tries again\.$/],
             [{ state: "waiting", behind: 1, at }, /^1 change could not be applied here yet$/],
             [{ state: "waiting", behind: 3, at }, /^3 changes could not be applied here yet$/],
             [{ state: "peer_review", behind: 0, at, machine: "maple-laptop" }, /^Not in sync: maple-laptop holds entries back until something is settled there\.$/],

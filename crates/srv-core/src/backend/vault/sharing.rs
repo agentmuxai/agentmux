@@ -82,6 +82,10 @@ pub(super) const SCHEMA: &str = "
         collection TEXT PRIMARY KEY,
         asked_at   INTEGER NOT NULL
     );
+    -- An ask whose answer was not taken, its list not holding all this machine holds.
+    CREATE TABLE IF NOT EXISTS db_vault_rejoin_short (
+        collection TEXT PRIMARY KEY
+    );
     -- A stop that has not finished: the entries of the Vault judged to be on the other machines, each with what it held then.
     CREATE TABLE IF NOT EXISTS db_vault_stopping (
         vault_id TEXT PRIMARY KEY,
@@ -511,9 +515,6 @@ pub fn arrive(ctx: &mut Ctx, from: &str, from_label: &str, offer: &Offer, entrie
     if !ops::join_keys_signed(&chain, &offer.collection, from, ctx.me.id, &keys, &sigs) {
         return Err(ShareError::Unsigned);
     }
-    if ctx.keys.take(&offer.collection, &keys) == 0 {
-        return Err(ShareError::NoKey);
-    }
     let conn = ctx.conn;
     sync_capture::init(conn).map_err(db)?;
     init(conn).map_err(db)?;
@@ -521,8 +522,14 @@ pub fn arrive(ctx: &mut Ctx, from: &str, from_label: &str, offer: &Offer, entrie
     let named = clean_text(&offer.name, MAX_NAME);
     let called = if named.is_empty() { "Vault".to_string() } else { named };
     let tx = conn.unchecked_transaction().map_err(db)?;
+    let delivery = ctx.keys;
     let chains: &mut BTreeMap<_, _> = ctx.chains;
     let done = ops::adopt(conn, chains, &offer.collection, sync_capture::KIND, chain, ctx.now_ms).map_err(layer).and_then(|()| {
+        // After the chain, since a key is kept as the entry's that starts its epoch; inside the change, so a join that
+        // fails keeps none.
+        if delivery.take(&offer.collection, &keys) == 0 {
+            return Err(ShareError::NoKey);
+        }
         let name = free_name(conn, &format!("{called} (from {label})")).map_err(db)?;
         let vault_id = format!("{VAULT_PREFIX}{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
         // The same row `Store::vault_add` writes, with no agent allowed.

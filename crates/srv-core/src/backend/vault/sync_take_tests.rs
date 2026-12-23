@@ -268,6 +268,23 @@ fn a_delete_removes_the_entry_with_its_versions_and_a_second_delete_changes_noth
 }
 
 #[test]
+fn a_delete_sets_aside_an_entry_that_has_a_value_only_this_machine_holds() {
+    let states = [versions::SENT.to_string(), versions::INTERRUPTED.to_string(), versions::OVERTAKEN.to_string(), versions::failed_at(2), format!("{KEPT_PREFIX}changed on a")];
+    for state in states {
+        let (mut a, mut b, p, _, on_b) = both_hold_one();
+        let row = b.store.vault_get(&on_b).unwrap().unwrap();
+        let beside = VaultVersionRow { seq: 0, entry_id: on_b.clone(), entry_created_at: row.created_at, sealed: row.sealed.clone(), replaced_at: NOW + 50, replaced_by: "you".into(), how: "password change".into(), state: state.clone() };
+        b.store.vault_version_add(&beside).unwrap();
+        a.store.vault_delete("entry-a").unwrap();
+        a.capture(VAULT, NOW + 100);
+        ship(&a, &mut b, &p, NOW + 110);
+        assert!(matches!(&settle(&b, NOW + 200)[..], [(_, Ok(Effect::Deleted { .. }))]), "{state}");
+        assert!(crate::backend::vault::tidy::is_set_aside(&b.store, &on_b).unwrap(), "{state}");
+        assert_eq!(b.store.vault_versions(&on_b, row.created_at).unwrap().len(), 1, "{state}");
+    }
+}
+
+#[test]
 fn a_change_made_after_a_delete_brings_the_entry_back_and_keeps_the_delete() {
     let (mut a, mut b, p, _, on_b) = both_hold_one();
     let link = a.link("entry-a");
@@ -335,6 +352,48 @@ fn a_delete_does_not_take_an_entry_that_moved_to_another_vault() {
     let row = b.store.vault_get(&on_b).unwrap().expect("the entry is still on b");
     assert_eq!(row.vault_id, "vault-b");
     assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_0001"));
+}
+
+/// `from`'s records reach `to`'s log, as a round brings them, and are not taken yet.
+fn arrive(from: &Machine, to: &mut Machine, pins: &Pins, at: i64) {
+    let vector = log::vector(&to.store.conn().lock().unwrap(), VAULT).unwrap();
+    let records = log::since(&from.store.conn().lock().unwrap(), VAULT, &vector, 100).unwrap();
+    let conn = to.store.conn().lock().unwrap();
+    VaultSource.with(&conn, &mut |adapter| {
+        for r in &records {
+            log::apply_remote(&conn, r, pins, &mut to.clock, at, adapter).unwrap();
+        }
+    });
+}
+
+#[test]
+fn a_move_to_a_vault_that_is_not_shared_leaves_a_change_that_was_not_taken_yet() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\"]", NOW + 100);
+    b.capture(VAULT, NOW + 100);
+    arrive(&b, &mut a, &p, NOW + 150);
+    assert!(a.store.vault_move_entry("entry-a", "vault-b").unwrap());
+    sync_capture::moved_to(&a.store, "entry-a", "vault-b", true).unwrap();
+    assert_eq!(a.capture(VAULT, NOW + 200).tombstoned, 1);
+    ship(&a, &mut b, &p, NOW + 300);
+    settle(&b, NOW + 310);
+    assert_eq!(b.value(&on_b).as_deref(), Some("sk_test_invented_from_b"), "the change stays where it was made");
+}
+
+#[test]
+fn a_move_to_a_shared_vault_does_not_end_the_old_record_over_a_change_not_taken_yet() {
+    let (mut a, mut b, p, _, on_b) = both_hold_one();
+    let link = a.link("entry-a");
+    b.edit(&on_b, "sk_test_invented_from_b", "[\"prod\"]", NOW + 100);
+    b.capture(VAULT, NOW + 100);
+    arrive(&b, &mut a, &p, NOW + 150);
+    let current = |m: &Machine| log::current(&m.store.conn().lock().unwrap(), VAULT, &link).unwrap().unwrap().header;
+    let change = current(&a).version;
+    assert!(a.store.vault_move_entry("entry-a", "vault-b").unwrap());
+    assert_eq!(a.capture("vault-b", NOW + 200).tombstoned, 1);
+    let end = current(&a);
+    assert!(end.tombstone);
+    assert_ne!(end.base, Some(change), "the end does not say it replaced the change");
 }
 
 #[test]

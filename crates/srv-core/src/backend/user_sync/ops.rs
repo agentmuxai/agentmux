@@ -385,7 +385,7 @@ pub fn cap_bytes(records: &mut Vec<Record>) -> bool {
 
 /// The asker's side of the cap: an answer over what was asked, or over the byte cap, is refused whole.
 pub fn check_pull_answer(ans: &PullAns, asked: usize) -> Result<(), OpError> {
-    if ans.records.len() > asked.clamp(1, MAX_BATCH_RECORDS) || !within_caps(&ans.records) {
+    if ans.records.len() > asked.clamp(1, MAX_BATCH_RECORDS) || !within_caps(&ans.records) || ans.floors.len() > MAX_NAMES {
         return Err(OpError::TooBig);
     }
     Ok(())
@@ -510,24 +510,47 @@ fn epoch_to_chain(conn: &Connection, collection: &str, chain: &Chain) -> Result<
 }
 
 /// Stores a chain that has just taken entries from another machine. What was sealed under an epoch that lost its place
-/// (`lost`, from [`lost_removals`]) is dealt with in the same change (`reseal`), and those keys are forgotten only once
-/// that is stored: nothing is discarded for a chain the store does not hold. A key that still opens something held back
-/// is moved out of its epoch's place first, so it is neither discarded nor taken for the epoch's key.
+/// (`lost`, from [`lost_removals`]) is dealt with, and those keys are forgotten, in the same change: the store never holds
+/// the new chain beside a key of an epoch that lost, and nothing is forgotten for a chain it does not hold. A key that
+/// still opens something held back is moved out of its epoch's place first, so it is neither forgotten nor taken for the
+/// epoch's key.
 pub(super) fn store_taken(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, collection: &str, chain: &Chain, lost: &[Lost]) -> Result<(), OpError> {
     atomically(conn, |c| {
+        // The keys as the chain stored until now names them: what a branch that lost sealed with is read before it goes.
+        let ring = keys.ring(collection);
         store_chain(c, collection, chain)?;
-        for epoch in super::reseal::carry_over(c, keys, me, collection, lost)? {
+        for epoch in super::reseal::carry_over(c, &ring, me, collection, lost)? {
             if !keys.park(collection, epoch) {
                 return Err(OpError::NoKey);
             }
         }
         super::reseal::note_beside(c, me, collection, chain)?;
+        // Last, so nothing after it can undo the change with a key already gone.
+        for l in lost {
+            keys.discard(collection, l.epoch);
+        }
         Ok(())
-    })?;
-    for l in lost {
-        keys.discard(collection, l.epoch);
+    })
+}
+
+/// Takes the chain `sent` by the machine that let this one in again: only one that begins with every entry held here, this
+/// machine's removal included, and goes on from there. Entries held beside the chain stay beside it. False if it is not
+/// taken, and nothing is stored then.
+pub fn take_again(ctx: &mut Ctx, collection: &str, sent: &Chain) -> Result<bool, OpError> {
+    let mut chain = ctx.chains.get(collection).ok_or(OpError::NotMember)?.clone();
+    let held = chain.entries.len();
+    if sent.entries.len() <= held || !sent.entries.starts_with(&chain.entries) {
+        return Ok(false);
     }
-    Ok(())
+    for e in &sent.entries[held..] {
+        let _ = chain.take(collection, e.clone());
+    }
+    if chain.entries != sent.entries {
+        return Ok(false);
+    }
+    store_taken(ctx.conn, ctx.keys, &ctx.me, collection, &chain, &[])?;
+    ctx.chains.insert(collection.to_string(), chain);
+    Ok(true)
 }
 
 /// How many removals each prefix of the chain holds: `[k]` is the epoch a branch that starts at entry `k + 1` begins at.
@@ -658,7 +681,8 @@ pub fn keys(ctx: &Ctx, caller: &str, req: &KeysReq) -> Result<KeysAns, OpError> 
 /// does not is not the epoch's key. With nothing held at the epoch there is nothing to prove it with, and the signature stands alone.
 fn opens_what_is_held(ctx: &Ctx, collection: &str, epoch: u32, sealed: &str) -> bool {
     let public = ed25519_dalek::SigningKey::from_bytes(ctx.me.private).verifying_key().to_bytes();
-    let Some(key) = super::keys::open_sealed(sealed, &public, ctx.me.private, collection, epoch) else { return false };
+    let entry = super::keys::entry_of(ctx.conn, collection, epoch);
+    let Some(key) = super::keys::open_sealed(sealed, &public, ctx.me.private, collection, epoch, &entry) else { return false };
     match log::held_at(ctx.conn, collection, epoch) {
         Ok(None) => true,
         Ok(Some(rec)) => {
@@ -800,19 +824,25 @@ pub fn remove_again(ctx: &mut Ctx, collection: &str, machine: &str) -> Result<()
 /// the entry to hand to the other members. Nothing is signed unless this install holds the lock.
 pub fn change(ctx: &mut Ctx, collection: &str, change: Change) -> Result<Entry, OpError> {
     gate(ctx)?;
-    // A removal starts the next key epoch: its key is made first, fresh (one left by an earlier attempt is never
-    // reused), so no member is removed that cannot be given one. If the removal is not then signed and taken, the key
-    // is forgotten again, so no key exists for an epoch that has not started.
+    // A removal starts the next key epoch, with a key made fresh (one left by an earlier attempt is never reused). The
+    // entry and the key are one change to the store: no member is removed that cannot be given one, and no key is kept for
+    // an epoch that has not started, whatever stops the write part-way.
     let starts = if matches!(change, Change::Remove { .. }) { Some(chain_epoch(ctx, collection)? + 1) } else { None };
-    if let Some(next) = starts {
-        ctx.keys.discard(collection, next);
-        if !ctx.keys.mint(collection, next) {
-            return Err(OpError::NoKey);
+    let conn = ctx.conn;
+    let before = ctx.chains.get(collection).cloned();
+    let done = atomically(conn, |_| {
+        let entry = sign_and_take(ctx, collection, change)?;
+        // The key after the entry that starts its epoch, so it is kept as that entry's. Without it the entry is undone.
+        if let Some(next) = starts {
+            ctx.keys.discard(collection, next);
+            if !ctx.keys.mint(collection, next) {
+                return Err(OpError::NoKey);
+            }
         }
-    }
-    let done = sign_and_take(ctx, collection, change);
-    if let (Err(_), Some(next)) = (&done, starts) {
-        ctx.keys.discard(collection, next);
+        Ok(entry)
+    });
+    if let (Err(_), Some(before)) = (&done, before) {
+        ctx.chains.insert(collection.to_string(), before);
     }
     // A removal signed here may be the one something held back waits for.
     if done.is_ok() {

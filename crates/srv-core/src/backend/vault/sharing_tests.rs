@@ -194,6 +194,9 @@ fn shared_work_on_a(a: &Machine) -> String {
     a.share(WORK, "maple-laptop")
 }
 
+#[path = "sharing_rejoin_tests.rs"]
+mod rejoin;
+
 #[test]
 fn a_vault_turned_on_for_the_lan_appears_on_the_other_machine_with_no_agent_allowed_and_its_records_follow() {
     let (a, b) = (machine(1), machine(2));
@@ -486,6 +489,74 @@ fn stopping_syncing_keeps_an_entry_that_holds_a_value_a_conflict_kept() {
     let stopped = stop(&b, &on_b, NOW + 5).unwrap();
     assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(0), 1));
     assert_eq!(kept(&id).len(), 1, "neither the entry nor the kept value is gone");
+}
+
+#[test]
+fn stopping_syncing_keeps_an_entry_that_has_a_value_only_this_machine_holds() {
+    use crate::backend::vault::versions;
+    let states = [versions::PENDING.to_string(), versions::SENT.to_string(), versions::INTERRUPTED.to_string(), versions::OVERTAKEN.to_string(), versions::failed_at(3), versions::PREVIOUS.to_string()];
+    for state in states {
+        let (a, b) = (machine(1), machine(2));
+        let collection = shared_work_on_a(&a);
+        a.pass(NOW);
+        let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+        assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+        assert_eq!(b.pass(NOW + 1).taken, 1);
+        let (id, _) = held(&b, &on_b, "Invoice provider key").unwrap();
+        let row = b.store.vault_get(&id).unwrap().unwrap();
+        let beside = VaultVersionRow { seq: 0, entry_id: row.id.clone(), entry_created_at: row.created_at, sealed: row.sealed.clone(), replaced_at: NOW, replaced_by: "you".into(), how: "password change".into(), state: state.clone() };
+        b.store.vault_version_add(&beside).unwrap();
+
+        let stopped = stop(&b, &on_b, NOW + 5).unwrap();
+        // A plain earlier value goes with the copy.
+        let (deleted, kept) = if state == versions::PREVIOUS { (1, 0) } else { (0, 1) };
+        assert_eq!((stopped.entries_deleted, stopped.entries_kept), (Some(deleted), kept), "{state}");
+        assert_eq!(b.store.vault_get(&id).unwrap().is_some(), kept == 1, "{state}");
+    }
+}
+
+#[test]
+fn an_entry_that_cannot_be_opened_is_left_out_and_the_rest_is_shared() {
+    let (a, b) = (machine(1), machine(2));
+    let collection = shared_work_on_a(&a);
+    a.add_entry("entry-2", "Second key", WORK);
+    a.pass(NOW);
+    let on_b = b_joins(&a, &b, "maple-laptop").vault_id;
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 1);
+    let mut row = a.store.vault_get("entry-1").unwrap().unwrap();
+    row.sealed = vec![0; 16];
+    a.store.vault_update(&row).unwrap();
+    change_value(&a, "entry-2", "changed on a", NOW + 2);
+
+    let pass = a.pass(NOW + 2);
+    assert_eq!((pass.captured.written, pass.captured.tombstoned, pass.unreadable), (1, 0, 1));
+    let line = crate::backend::vault::sharing_history::sync_line(&a.store.conn().lock().unwrap(), &collection, NOW + 2).unwrap();
+    assert_eq!((line.state.as_str(), line.behind), ("unreadable", 1));
+    assert!(matches!(round(&b, &a, &collection).ended, Ended::Synced));
+    b.pass(NOW + 3);
+    b.pass(NOW + 4);
+    assert!(held(&b, &on_b, "Invoice provider key").is_some(), "what cannot be read here is not ended elsewhere");
+    assert_eq!(held(&b, &on_b, "Second key").unwrap().1, "changed on a");
+}
+
+#[test]
+fn two_passes_in_a_row_that_do_not_finish_are_not_in_sync() {
+    let a = machine(1);
+    let collection = shared_work_on_a(&a);
+    a.pass(NOW);
+    // Nothing more can be written into the log.
+    a.store.conn().lock().unwrap().execute_batch("CREATE TRIGGER no_log BEFORE INSERT ON db_sync_log BEGIN SELECT RAISE(ABORT, 'no'); END").unwrap();
+    change_value(&a, "entry-1", "changed", NOW + 1);
+    let run = || sync_pass::run(&a.store, &identity(&a), &seal::test_key(), &Known(&[]), NOW + 1, true, None);
+    let state = || crate::backend::vault::sharing_history::sync_line(&a.store.conn().lock().unwrap(), &collection, NOW + 1).map(|l| l.state);
+    assert!(run().is_err());
+    assert_ne!(state().as_deref(), Some("stalled"), "one alone may pass");
+    assert!(run().is_err());
+    assert_eq!(state().as_deref(), Some("stalled"));
+    a.store.conn().lock().unwrap().execute_batch("DROP TRIGGER no_log").unwrap();
+    run().unwrap();
+    assert_ne!(state().as_deref(), Some("stalled"));
 }
 
 #[test]

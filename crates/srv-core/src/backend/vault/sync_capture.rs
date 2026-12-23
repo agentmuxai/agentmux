@@ -71,6 +71,16 @@ const SCHEMA: &str = "
         vault  TEXT NOT NULL,
         record TEXT NOT NULL,
         PRIMARY KEY (vault, record)
+    );
+    -- Entries the last capture of their Vault could not open, and so left as they are in the log.
+    CREATE TABLE IF NOT EXISTS db_sync_vault_unreadable (
+        entry_id TEXT PRIMARY KEY,
+        vault    TEXT NOT NULL
+    );
+    -- How many passes in a row did not finish.
+    CREATE TABLE IF NOT EXISTS db_sync_vault_pass (
+        id     INTEGER PRIMARY KEY CHECK (id = 1),
+        failed INTEGER NOT NULL
     );";
 
 /// Creates the log's tables and this module's.
@@ -112,8 +122,12 @@ fn digest(key: &Key, body: &[u8]) -> String {
 /// The body a record carries for `row`: the entry as [`EntryBody`] writes it, with its link ids, as the bytes that are
 /// sealed and compared. Wiped when dropped.
 pub(super) fn body_of(store: &Store, row: &VaultRow, key: &Key, profiles: &dyn Profiles) -> Result<Zeroizing<Vec<u8>>, String> {
-    let parts = seal::open(key, &row.id, &row.sealed)?;
-    let body = EntryBody::of_row(row, &parts, profiles).with_link_ids(links_of(store, &row.id)?.ids());
+    body_with(store, row, &seal::open(key, &row.id, &row.sealed)?, profiles)
+}
+
+/// [`body_of`] for a row whose values are already open.
+fn body_with(store: &Store, row: &VaultRow, parts: &seal::Parts, profiles: &dyn Profiles) -> Result<Zeroizing<Vec<u8>>, String> {
+    let body = EntryBody::of_row(row, parts, profiles).with_link_ids(links_of(store, &row.id)?.ids());
     Ok(Zeroizing::new(serde_json::to_vec(&body).map_err(|e| e.to_string())?))
 }
 
@@ -407,6 +421,15 @@ pub struct Prepared {
     rows: Vec<VaultRow>,
     here: std::collections::HashSet<String>,
     pending: Vec<Pending>,
+    /// Entries that cannot be opened, each with the record it goes as.
+    unreadable: Vec<(String, String)>,
+}
+
+impl Prepared {
+    /// How many entries were left out because they cannot be opened.
+    pub fn unreadable(&self) -> usize {
+        self.unreadable.len()
+    }
 }
 
 /// The reading half of [`capture`]: `vault_id`'s entries, with the bodies to be written, read now.
@@ -425,6 +448,8 @@ pub fn prepare(store: &Store, vault_id: &str, key: &Key, profiles: &dyn Profiles
     let link_of = super::link_ids(store, &ids)?;
     let written_as = records_written(store)?;
     let mut pending = Vec::new();
+    // An entry that cannot be opened is left out and the rest goes on: nothing of it is written, and nothing ended.
+    let mut unreadable = Vec::new();
     for row in &rows {
         // The record an entry is written under is the one it was first written (or taken) as, whatever link ids it has
         // learned since: one entry is one record (`identity_of`). Until then, its own link id.
@@ -432,11 +457,15 @@ pub fn prepare(store: &Store, vault_id: &str, key: &Key, profiles: &dyn Profiles
         if !sync_links::is_link_id(record) {
             continue;
         }
-        let body = body_of(store, row, key, profiles)?;
+        let Ok(parts) = seal::open(key, &row.id, &row.sealed) else {
+            unreadable.push((row.id.clone(), record.clone()));
+            continue;
+        };
+        let body = body_with(store, row, &parts, profiles)?;
         let hash = digest(key, &body);
         pending.push(Pending { entry_id: row.id.clone(), record: record.clone(), body, hash });
     }
-    Ok(Prepared { collection, more, rows, here, pending })
+    Ok(Prepared { collection, more, rows, here, pending, unreadable })
 }
 
 /// The version a change made here replaces: the newest one of `record` that the store has held. A record that arrived and is
@@ -466,7 +495,7 @@ fn replaced(conn: &Connection, collection: &str, record: &str) -> Result<Option<
 
 /// The writing half of [`capture`]: what [`prepare`] read, written into the log over `conn`, the log's own connection.
 pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, prepared: &Prepared, now_ms: i64) -> Result<Captured, String> {
-    let Prepared { collection, more, rows, here, pending } = prepared;
+    let Prepared { collection, more, rows, here, pending, unreadable } = prepared;
     let collection: &str = collection.as_str();
     let (more, rows, pending) = (more, rows.as_slice(), pending.as_slice());
     let here: std::collections::HashSet<&str> = here.iter().map(String::as_str).collect();
@@ -474,11 +503,12 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
     let mut out = Captured::default();
     log::ensure_collection(&conn, &collection, KIND, now_ms).map_err(|e| e.to_string())?;
     forget_cleaned_up(conn)?;
+    note_unreadable(conn, collection, unreadable)?;
     // Records that an entry has left for another machine's: ended once.
     let mut ended = conn.prepare("SELECT record FROM db_sync_vault_ended WHERE vault = ?1").map_err(|e| e.to_string())?;
     let ended: Vec<String> = ended.query_map(params![collection], |r| r.get(0)).map_err(|e| e.to_string())?.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
     for record in ended {
-        if tombstone(&conn, signer, &collection, &record, now_ms)? {
+        if end_left(conn, signer, collection, &record, now_ms)? {
             out.tombstoned += 1;
         }
         conn.execute("DELETE FROM db_sync_vault_ended WHERE vault = ?1 AND record = ?2", params![collection, record]).map_err(|e| e.to_string())?;
@@ -493,7 +523,7 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
         out.written += 1;
         // An entry that came from another Vault ends its record there.
         if let Some(old) = seen.filter(|s| s.vault != collection) {
-            if tombstone(&conn, signer, &old.vault, &old.record, now_ms)? {
+            if end_left(conn, signer, &old.vault, &old.record, now_ms)? {
                 out.tombstoned += 1;
             }
         }
@@ -503,7 +533,8 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
         )
         .map_err(|e| e.to_string())?;
     }
-    let records: std::collections::HashMap<String, String> = pending.iter().map(|p| (p.entry_id.clone(), p.record.clone())).collect();
+    // An entry left out keeps its record here, so its grants and lines are not taken for a deleted entry's.
+    let records: std::collections::HashMap<String, String> = pending.iter().map(|p| (p.entry_id.clone(), p.record.clone())).chain(unreadable.iter().cloned()).collect();
     let wrote = kinds::write(&conn, signer, &collection, ring, more, rows, &records, &here, now_ms)?;
     out.lines = wrote.lines;
     out.grants = wrote.grants;
@@ -532,7 +563,7 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
         if ids.iter().any(|id| here.contains(id.as_str())) {
             continue;
         }
-        if tombstone(conn, signer, collection, &record, now_ms)? {
+        if end_left(conn, signer, collection, &record, now_ms)? {
             out.tombstoned += 1;
         }
         away::resolve(conn, collection, &record).map_err(|e| e.to_string())?;
@@ -540,6 +571,49 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
         conn.execute("UPDATE db_sync_vault_seen SET hash = '' WHERE vault = ?1 AND record = ?2", params![collection, record]).map_err(|e| e.to_string())?;
     }
     Ok(out)
+}
+
+fn note_unreadable(conn: &Connection, vault: &str, entries: &[(String, String)]) -> Result<(), String> {
+    conn.execute("DELETE FROM db_sync_vault_unreadable WHERE vault = ?1", params![vault]).map_err(|e| e.to_string())?;
+    for (entry_id, _) in entries {
+        conn.execute("INSERT OR REPLACE INTO db_sync_vault_unreadable (entry_id, vault) VALUES (?1, ?2)", params![entry_id, vault]).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// How many entries of `vault` the last capture could not open.
+pub(super) fn unreadable(conn: &Connection, vault: &str) -> u32 {
+    conn.query_row("SELECT COUNT(*) FROM db_sync_vault_unreadable WHERE vault = ?1", params![vault], |r| r.get(0)).unwrap_or(0)
+}
+
+/// Notes how a pass ended.
+pub(super) fn note_pass(store: &Store, finished: bool) {
+    let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+    if finished {
+        // An install with no failed pass has nothing to reset, and may have no table for it.
+        let _ = conn.execute("UPDATE db_sync_vault_pass SET failed = 0", []);
+        return;
+    }
+    let noted = conn.execute_batch(SCHEMA).and_then(|()| conn.execute("INSERT INTO db_sync_vault_pass (id, failed) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET failed = failed + 1", []).map(drop));
+    if let Err(e) = noted {
+        tracing::warn!(error = %e, "sync: a pass that did not finish could not be noted");
+    }
+}
+
+/// Whether the last two passes, or more, did not finish. One alone may be a busy store.
+pub(super) fn passes_failing(conn: &Connection) -> bool {
+    conn.query_row("SELECT failed >= 2 FROM db_sync_vault_pass WHERE id = 1", [], |r| r.get(0)).unwrap_or(false)
+}
+
+/// [`tombstone`] for a record its entry has left (moved). It is made on what the store had held of the record ([`replaced`]), so a
+/// change that has arrived and is not taken yet counts as made apart from it, and is not ended with it.
+fn end_left(conn: &Connection, signer: &mut Signer, collection: &str, record: &str, now_ms: i64) -> Result<bool, String> {
+    if !log::current(conn, collection, record).map_err(|e| e.to_string())?.is_some_and(|c| !c.header.tombstone) {
+        return Ok(false);
+    }
+    let base = replaced(conn, collection, record)?;
+    log::append_local_after(conn, signer, collection, record, true, now_ms, base, |_| Ok(Vec::new())).map_err(|e| format!("{e:?}"))?;
+    Ok(true)
 }
 
 #[cfg(test)]

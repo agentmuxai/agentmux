@@ -163,6 +163,8 @@ function SyncLine(props: { sharing: VaultSharing }): JSX.Element {
                     <Show when={line().state === "no_key"}>{t("vault.sharing.syncNoKey")}</Show>
                     <Show when={line().state === "clock"}>{t("vault.sharing.syncClock")}</Show>
                     <Show when={line().state === "refused"}>{t("vault.sharing.syncRefused")}</Show>
+                    <Show when={line().state === "unreadable"}>{t("vault.sharing.syncUnreadable", { count: line().behind })}</Show>
+                    <Show when={line().state === "stalled"}>{t("vault.sharing.syncStalled")}</Show>
                     <Show when={line().state === "waiting"}>{t("vault.sharing.syncWaiting", { count: line().behind })}</Show>
                     <Show when={line().state === "review"}>{t("vault.sharing.syncReview", { count: line().behind })}</Show>
                     <Show when={line().state === "peer_review"}>{t("vault.sharing.syncPeerReview", { machine: line().machine || t("vault.sharing.machineUnnamed") })}</Show>
@@ -333,6 +335,11 @@ function RemovedLine(props: { vault: VaultInfo; sharing: VaultSharing }): JSX.El
                 }
             >
                 <p class="warden-manager-dim">{t("vault.sharing.rejoinAsked", { name: arrivedName(props.vault.name) })}</p>
+                <Show when={props.sharing.sync?.state === "rejoin_short"}>
+                    <p class="warden-manager-error" role="alert">
+                        {t("vault.sharing.rejoinShort")}
+                    </p>
+                </Show>
             </Show>
             <Show when={error()}>
                 <div class="warden-manager-error" role="alert">

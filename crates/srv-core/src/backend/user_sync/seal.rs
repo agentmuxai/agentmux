@@ -99,7 +99,11 @@ pub fn open(ring: &KeyRing, header: &Header, sealed: &[u8]) -> Result<Zeroizing<
             break;
         }
     }
-    opened
+    // Only the epoch's own key says a record does not open: with none, its key is still to come.
+    match opened {
+        Err(_) if ring.get(header.epoch).is_none() => Err(OpenError::NoKey),
+        other => other,
+    }
 }
 
 /// For `log::append_local_with`: seals `body` under the ring's key at the epoch the record will carry.
