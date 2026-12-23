@@ -268,6 +268,43 @@ fn a_removed_machines_removal_can_be_carried_out_too() {
     assert_eq!(t.listed(&v), set(&[0]));
 }
 
+/// Machine 0 removes machine 1; machine 2, not having heard, removes machine 0.
+fn a_remover_removed_in_turn() -> Tree {
+    let (mut t, b) = three();
+    t.remove(b, 0, 1);
+    t.remove(b, 2, 0);
+    t
+}
+
+#[test]
+fn removing_the_remover_asks_before_the_machine_it_removed_is_back() {
+    let mut t = a_remover_removed_in_turn();
+    let v = t.verdict(2);
+    assert!(v.paused());
+    assert!(!v.questions[0].mutual);
+    assert_eq!((&v.questions[0].asked, &v.questions[0].about), (&t.ids(&set(&[0])), &t.ids(&set(&[1]))));
+
+    t.answer(2, &[0], &[0, 1]);
+    let v = t.verdict(2);
+    assert!(!v.paused());
+    assert_eq!(t.listed(&v), set(&[2]));
+}
+
+#[test]
+fn a_machine_let_in_again_after_an_answer_stays_in() {
+    let mut t = a_remover_removed_in_turn();
+    let answer = t.answer(2, &[0], &[0]);
+    let v = t.verdict(2);
+    assert_eq!(t.listed(&v), set(&[1, 2]));
+
+    let back = t.add(answer, 2, 0);
+    let written = t.sign(back, 0, Change::SetPolicy { policy: Policy::AutoProven }).unwrap();
+    let v = t.verdict(2);
+    assert!(!v.paused());
+    assert_eq!(t.listed(&v), set(&[0, 1, 2]));
+    assert!(!v.void.contains(&t.entries[written].hash()));
+}
+
 #[test]
 fn past_the_total_it_waits_for_a_person() {
     let mut t = Tree::new();
