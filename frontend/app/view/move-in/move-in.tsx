@@ -569,6 +569,8 @@ function useReady(planId: () => string, setError: (value: string | null) => void
     const [state, setState] = createSignal<ReadyState | null>(null);
     const [busy, setBusy] = createSignal(false);
     const [failed, setFailed] = createSignal<CreateFailure[]>([]);
+    // What the ready step could not do (a tab, the board), in srv's words.
+    const [notes, setNotes] = createSignal<string[]>([]);
     const [confirming, setConfirming] = createSignal(false);
     // `planGone`: the undo was clean and kept no record, so there is no plan to show any more.
     const [undoResult, setUndoResult] = createSignal<(UndoResult & { planGone?: boolean; keptAgents?: boolean }) | null>(null);
@@ -579,6 +581,7 @@ function useReady(planId: () => string, setError: (value: string | null) => void
         if (!answer) return;
         setState(answer.ready);
         setFailed(answer.failed);
+        setNotes(answer.environmentNotes ?? []);
         setUndoResult(null);
         onMade?.(answer);
     };
@@ -594,7 +597,7 @@ function useReady(planId: () => string, setError: (value: string | null) => void
         const reason = await openAgentInNewTab({ agent_id: agent.definitionId, name: agent.name });
         if (reason) setError(t("moveIn.ready.openFailed", { name: agent.name, reason }));
     };
-    return { state, setState, busy, failed, confirming, setConfirming, undoResult, setUndoResult, keptImports, setKeptImports, make, undo, open };
+    return { state, setState, busy, failed, notes, confirming, setConfirming, undoResult, setUndoResult, keptImports, setKeptImports, make, undo, open };
 }
 
 /** The dreaming step's state and its calls: estimate, start a pass, apply or undo it, and keep polling while one
@@ -965,6 +968,11 @@ function ReadyPanel(props: {
                         <For each={props.ready.failed()}>
                             {(failure) => <li>{t("moveIn.ready.failed", { name: failure.name, reason: failure.reason })}</li>}
                         </For>
+                    </ul>
+                </Show>
+                <Show when={props.ready.notes().length > 0}>
+                    <ul class="move-in-failures" data-testid="move-in-ready-notes">
+                        <For each={props.ready.notes()}>{(note) => <li>{note}</li>}</For>
                     </ul>
                 </Show>
                 <Show when={made().length > 0}>

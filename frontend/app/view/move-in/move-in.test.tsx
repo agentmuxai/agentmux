@@ -1132,6 +1132,33 @@ describe("MoveInView dry run", () => {
         expect(sent).toEqual([true, false]);
     });
 
+    it("says why an agent's tab was not opened", async () => {
+        const note = "Webby's tab could not be opened: the window closed";
+        const created = { ok: true, planId: "1-2", ready: READY, created: [READY_AGENT], failed: [], environmentNotes: [note] };
+        vi.stubGlobal("fetch", (url: string) => {
+            const u = String(url);
+            const body = u.endsWith("/api/v1/move-in/stores")
+                ? STORES
+                : u.endsWith("/api/v1/move-in/inventory")
+                  ? DRY_RUN
+                  : u.endsWith("/api/v1/move-in/team")
+                    ? TEAM
+                    : u.endsWith("/api/v1/move-in/create")
+                      ? created
+                      : status;
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+        });
+        const { getByRole, getByText } = render(() => <MoveInView ctx={ctx()} />);
+        for (const name of ["Run the dry run", "Propose my team", "Create 1 agent"]) {
+            await settle();
+            await settle();
+            fireEvent.click(getByRole("button", { name }));
+        }
+        await settle();
+        await settle();
+        expect(getByText(note)).toBeTruthy();
+    });
+
     it("registers as a native pane tab with its label and icon", () => {
         expect(moveInPaneTab.view).toBe("move-in");
         expect(moveInPaneTab.label).toBe("Bring your history in");

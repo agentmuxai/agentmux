@@ -62,6 +62,9 @@ pub(crate) async fn build(state: &AppState, data_dir: &Path, plan_id: &str, read
     if let Err(e) = environment::write(data_dir, &env) {
         notes.push(format!("the ready environment record could not be written: {e}"));
     }
+    for note in &notes {
+        tracing::warn!(note = %note, "move-in: the ready step could not do all of it");
+    }
     (env, notes)
 }
 
