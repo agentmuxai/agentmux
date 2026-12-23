@@ -217,6 +217,25 @@ async fn an_agent_that_holds_a_claimed_task_or_a_held_message_is_not_stopped_to_
     blockcontroller::delete_controller(&busy);
 }
 
+/// An idle agent that waits for a command it left running is not the one to stop, until that command ends (#51413).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_waiting_for_its_background_command_is_kept_until_the_command_ends() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let waits = parked_running(&state, &tabs[0], "ag-bg").await;
+    state.mstore.background_task_observe("toolu-bg", &waits, "task dev", 1, 1).unwrap();
+    set_limits(&state, 1);
+    let live = live_agents(&state).into_iter().find(|l| l.block_id == waits).expect("it runs");
+    assert_eq!(exempt(&state, &live), Some("waits for its background work"));
+    let err = admit_start_with(&state, "ag-bg-new", || None).await.unwrap_err();
+    assert!(err.starts_with("capacity:"), "{err}");
+    assert!(!was_stopped(&state, &waits));
+
+    state.mstore.background_task_end_unchecked_for_block(&waits).unwrap();
+    assert_eq!(exempt(&state, &live), None);
+    blockcontroller::delete_controller(&waits);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_sweep_stops_nothing_with_the_setting_off_and_nothing_that_is_not_yet_idle_long_enough() {
     let state = test_state();

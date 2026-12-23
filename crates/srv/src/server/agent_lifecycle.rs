@@ -182,9 +182,21 @@ pub(crate) fn running_agent_ids(state: &AppState) -> std::collections::HashSet<S
 }
 
 /// Why this agent is not stopped even when idle: it holds a claimed Kanban task, has a message held
-/// for it, or holds the build slot. `None`: nothing keeps it.
+/// for it, holds the build slot, or waits for a command it left running. `None`: nothing keeps it.
 pub(crate) fn exempt(state: &AppState, live: &Live) -> Option<&'static str> {
-    exempt_agent(state, &live.agent_id, &live.uid)
+    // Of this process, so not part of [`exempt_agent`]: a restart ended whatever ran before it.
+    exempt_agent(state, &live.agent_id, &live.uid).or_else(|| background_work_of(state, &live.block_id))
+}
+
+/// Whether a command the agent left running in the background keeps it: a stop would end that command, and the turn its
+/// end was to start would never come.
+fn background_work_of(state: &AppState, block_id: &str) -> Option<&'static str> {
+    use crate::backend::storage::background_tasks::BackgroundTaskStatus::Running;
+    match state.mstore.background_task_list_for_block(block_id) {
+        Ok(tasks) if !tasks.iter().any(|t| t.status == Running) => None,
+        Ok(_) => Some("waits for its background work"),
+        Err(_) => Some("its background work could not be read"),
+    }
 }
 
 /// [`exempt`] for the agent `uid`, whose slug (else its id) is `agent_id`: what a Kanban claim and
