@@ -35,10 +35,12 @@ function readAsk(value: unknown): Ask | null {
     };
 }
 
-function approvalIdOf(value: unknown): string {
+/** The question a clear takes off `blockId`: one naming another pane is not about this one. */
+function clearedIn(value: unknown, blockId: string): string {
     if (!value || typeof value !== "object") return "";
-    const id = (value as { approval_id?: unknown }).approval_id;
-    return typeof id === "string" ? id : "";
+    const v = value as { approval_id?: unknown; block_id?: unknown };
+    if (typeof v.block_id === "string" && v.block_id !== blockId) return "";
+    return typeof v.approval_id === "string" ? v.approval_id : "";
 }
 
 function watchAsks(blockId: string, add: (raw: unknown) => void, drop: (id: string) => void): void {
@@ -60,7 +62,7 @@ function watchAsks(blockId: string, add: (raw: unknown) => void, drop: (id: stri
             .catch(() => {});
     }
     arm(getApi().listen("browser-pane-credential-approval", add));
-    arm(getApi().listen("browser-pane-credential-approval-clear", (payload) => drop(approvalIdOf(payload))));
+    arm(getApi().listen("browser-pane-credential-approval-clear", (payload) => drop(clearedIn(payload, blockId))));
 }
 
 /** Saved-sign-in approval inside the pane that asked. Nothing, until one is open. */
