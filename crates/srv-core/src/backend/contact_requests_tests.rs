@@ -10,7 +10,7 @@ use jekt_core::envelope::{self, Envelope, Kind, Recipient, Sender};
 use jekt_core::seal::{seal_key_of, secret_of};
 use jekt_core::{keys, Refusal};
 
-use super::{is_contact_request, receive, Lobby};
+use super::{is_contact_request, is_relay_address, receive, Lobby};
 use crate::backend::jekt_v2::{self, Expect, Inbound, Outgoing, SealTo, Terms, PREFIX};
 use crate::backend::reactive::{Handler, InjectionRequest};
 use crate::backend::storage::contact_lobby::{Acceptance, Filing, NewInvitation, KEEP_SECS, MAX_NEW_SENDERS_PER_HOUR, MAX_WAITING};
@@ -446,6 +446,14 @@ async fn delivery_refuses_a_contact_request_however_it_is_carried() {
     // An ordinary message to the same agent is delivered, so the refusals above are about what they carried.
     let answer = handler.inject_message(InjectionRequest { target_agent: "front".to_string(), message: "hello".to_string(), ..Default::default() });
     assert!(answer.success, "{:?}", answer.error);
+}
+
+#[test]
+fn only_the_relay_s_own_addresses_are_sent_to() {
+    assert!(is_relay_address(&keys::b64url(&[7; 16])));
+    for other in ["", "http://127.0.0.1/", "127.0.0.1:8080", "https://x.example/", "file:///etc/passwd", r"\\.\pipe\x", "/tmp/x", "aaaaaaaaaaaaaaaaaaaaa.", "aaaaaaaaaaaaaaaaaaaaaaa"] {
+        assert!(!is_relay_address(other), "{other}");
+    }
 }
 
 #[test]

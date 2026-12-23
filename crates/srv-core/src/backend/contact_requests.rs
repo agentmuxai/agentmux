@@ -28,6 +28,12 @@ pub fn is_contact_request(text: &str) -> bool {
             .is_some_and(|wire| wire.is_ok_and(|w| w.get("envelope").is_some_and(|e| e.get("contact").is_some())))
 }
 
+/// The one form of address this computer sends to a contact at: what the relay makes, 22 characters of base64url. An
+/// address is the other side's text, so a URL, a host, a path or a pipe is not one.
+pub fn is_relay_address(address: &str) -> bool {
+    address.len() == 22 && address.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 /// The lobby as it stands when a request arrives.
 pub struct Lobby<'a> {
     /// Whether the person takes requests at all. Off unless they turned it on.
