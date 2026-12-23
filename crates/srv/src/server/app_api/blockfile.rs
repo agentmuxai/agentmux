@@ -296,7 +296,7 @@ async fn read_range_once(
             let lap = std::time::Instant::now();
             let gen_after = if transcript { db_generation(&filestore, &read_block).await } else { None };
             clock.gen_after_ms = ms_since(lap);
-            let result = range.finish(result, gen_after);
+            let result = range.finish(result, read_steps::LinesFrom::File, gen_after);
             clock.log_done(&cmd.block_id, offset, limit, "index", started, &result);
             return Ok(result);
         }
@@ -307,9 +307,9 @@ async fn read_range_once(
     //
     // If FileStore has the file and it is non-empty, read from disk.
     // Otherwise fall back to ring buffer for backward compatibility.
-    let all_lines = match read_steps::whole_file_lines(&filestore, &read_block, &cmd, started)? {
-        Some(lines) => lines,
-        None => read_steps::ring_buffer_lines(&broker, &cmd),
+    let (all_lines, from) = match read_steps::whole_file_lines(&filestore, &read_block, &cmd, started)? {
+        Some(lines) => (lines, read_steps::LinesFrom::File),
+        None => (read_steps::ring_buffer_lines(&broker, &cmd), read_steps::LinesFrom::Events),
     };
 
     let total = all_lines.len() as u64;
@@ -324,7 +324,7 @@ async fn read_range_once(
     let lap = std::time::Instant::now();
     let gen_after = if transcript { db_generation(&filestore, &read_block).await } else { None };
     clock.gen_after_ms = ms_since(lap);
-    let result = range.finish(BlockfileReadRangeResult { lines, total, ..Default::default() }, gen_after);
+    let result = range.finish(BlockfileReadRangeResult { lines, total, ..Default::default() }, from, gen_after);
     clock.log_done(&cmd.block_id, offset, limit, "whole_file", started, &result);
     Ok(result)
 }

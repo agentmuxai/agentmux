@@ -670,13 +670,14 @@ impl FeedSource {
         (result.gen_mismatch != Some(true)).then_some(result)
     }
 
-    /// `lines` of this feed's transcript as a device may be shown them: an
-    /// `amx` only as srv signed it (`origin_sig`), nothing srv holds secret
-    /// (`transcript::withhold`), and none of what `viewer::filter` keeps from a
-    /// device (a memory re-delivery, a host path, inline bytes, a token).
-    fn vet(&self, lines: &mut [String]) {
+    /// `lines` the hub handed this feed, as a device may be shown them: the
+    /// `amx` was checked when they were published (`transcript::append`) and is
+    /// only added to here; nothing srv holds secret (`transcript::withhold`),
+    /// and none of what `viewer::filter` keeps from a device (a memory
+    /// re-delivery, a host path, inline bytes, a token).
+    fn prepare_published(&self, lines: &mut [String]) {
         let owner = crate::backend::transcript::origin_sig::owner_for_block(&self.mstore, &self.block_id);
-        crate::backend::transcript::attribution::vet_for_viewer(&self.mstore, &self.filestore, &owner, lines);
+        crate::backend::transcript::attribution::attribute_published(&self.mstore, &self.filestore, &owner, lines);
         crate::backend::transcript::withhold::in_place(lines);
         crate::backend::viewer::filter::for_viewer(lines);
     }
@@ -942,7 +943,7 @@ fn append_turn(step: AppendStep, placed: bool, current: &Cursor, source: &FeedSo
             if (probe.hidden)(&source.block_id) {
                 return Turn::end_with("hidden");
             }
-            source.vet(&mut lines);
+            source.prepare_published(&mut lines);
             Turn::events(vec![append_event(current, line, lines)])
         }
         AppendStep::Skip => {
