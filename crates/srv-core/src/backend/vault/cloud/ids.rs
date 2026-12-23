@@ -73,12 +73,13 @@ fn take(rest: &[u8]) -> Option<(&[u8], &[u8])> {
     after.split_at_checked(u32::from_be_bytes(length.try_into().ok()?) as usize)
 }
 
-/// The id and body inside a record that goes by `outer`. Refused when the bytes are not exactly as [`inside`] writes them.
+/// The id and body inside a record that goes by `outer`. Refused when the bytes are not exactly as [`inside`] writes them,
+/// or the id inside does not make `outer`: a record is not taken in another's place.
 pub fn open_inside<'a>(secret: &IdSecret, outer: &str, plain: &'a [u8]) -> Result<(&'a str, &'a [u8]), Refused> {
     let (id, rest) = take(plain).ok_or(Refused::Contents)?;
     let (body, padding) = take(rest).ok_or(Refused::Contents)?;
     let id = std::str::from_utf8(id).map_err(|_| Refused::Contents)?;
-    if plain.len() != padded(id.len(), body.len()) || padding.iter().any(|b| *b != 0) {
+    if plain.len() != padded(id.len(), body.len()) || padding.iter().any(|b| *b != 0) || secret.outer(id) != outer {
         return Err(Refused::Contents);
     }
     Ok((id, body))
