@@ -4,6 +4,7 @@
 //! Saves an Incognito browser pane by every path srv has, then searches what would be on disk for its address.
 
 use agentmux_common::ipc::{Command, Event};
+use agentmux_common::{LayoutNode, LayoutNodeData};
 use serde_json::{json, Value};
 
 use crate::backend::layout_file::{export_workspace, ExportContext, WorkspaceWindow};
@@ -32,7 +33,12 @@ async fn no_path_writes_an_incognito_panes_address() {
     .await;
     let pane = events.iter().find_map(|e| match e { Event::BlockCreated { block_id, .. } => Some(block_id.clone()), _ => None }).unwrap();
     events.extend(dispatch_apply(&state, Command::UpdateBlockMeta { block_id: pane.clone(), meta_patch: json!({ "url": "https://hidden-site.example/b" }) }).await);
-    dispatch_apply(&state, Command::CreateBlock { tab_id: tab, meta: json!({ "view": "browser", "url": "https://plain-site.example/" }) }).await;
+    let plain_events = dispatch_apply(&state, Command::CreateBlock { tab_id: tab.clone(), meta: json!({ "view": "browser", "url": "https://plain-site.example/" }) }).await;
+    let plain = plain_events.iter().find_map(|e| match e { Event::BlockCreated { block_id, .. } => Some(block_id.clone()), _ => None }).unwrap();
+    // Both panes placed in the tab: a layout file holds only what the tab's layout shows.
+    let leaf = |block_id: &str| LayoutNode { id: format!("leaf-{block_id}"), size: 1.0, data: Some(LayoutNodeData { block_id: block_id.into(), ..Default::default() }), ..Default::default() };
+    let tree = LayoutNode { id: "root".into(), children: vec![leaf(&pane), leaf(&plain)], ..Default::default() };
+    events.extend(dispatch_apply(&state, Command::LayoutSetTree { tab_id: tab, new_tree: Some(tree), correlation_id: String::new(), slices: None }).await);
 
     // What the pane's view saves as the person browses.
     let mut patch = MetaMapType::new();
@@ -44,6 +50,8 @@ async fn no_path_writes_an_incognito_panes_address() {
         patch.insert(key.into(), json!(["https://hidden-site.example"]));
     }
     crate::server::http_shell::broadcast_meta_update(&state, &pane, &patch).unwrap();
+
+    assert!(!events.iter().any(|e| matches!(e, Event::Error { .. })), "every command was taken: {events:?}");
 
     // The open tab still has all of it.
     assert_eq!(store.must_get::<Block>(&pane).unwrap().meta["url"], json!("https://hidden-site.example/c"));
