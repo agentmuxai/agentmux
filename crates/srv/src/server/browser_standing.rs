@@ -216,7 +216,7 @@ pub(crate) fn upsert(state: &AppState, agent: &str, sites: &[String], powers: &[
     if existed {
         bypass::end_standing(state, &row.id, "you changed what it may do");
     }
-    tracing::info!(agent = %row.agent, origins = ?row.origins, powers = ?row.powers, "[browser-standing] a standing grant was set");
+    tracing::info!(agent = %row.agent, sites = row.origins.len(), powers = ?row.powers, "[browser-standing] a standing grant was set");
     state.broker.publish_event::<crate::backend::mps_events::BrowserGrantsChanged>(&(), vec![], 0);
     Ok(row)
 }

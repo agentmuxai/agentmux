@@ -209,7 +209,7 @@ fn two_changes_made_apart_keep_both_values_and_every_machine_ends_on_the_same_on
     assert_eq!(a.capture(VAULT, NOW + 400), sync_capture::Captured::default());
     assert_eq!(b.capture(VAULT, NOW + 400), sync_capture::Captured::default());
     // A month later the value that lost is still there, and the person can put it back.
-    b.store.vault_versions_prune(NOW + 30 * DAY, KEPT_PREFIX).unwrap();
+    b.store.vault_versions_prune(NOW + 30 * DAY, KEPT_PREFIX, versions::SENT).unwrap();
     assert_eq!(b.versions(&on_b).len(), 1);
     let seq = b.store.vault_versions(&on_b, 1).unwrap()[0].seq;
     versions::restore(&b.store, &on_b, seq).unwrap();

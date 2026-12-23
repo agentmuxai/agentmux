@@ -124,7 +124,7 @@ fn push_if_fits(out: &mut Vec<(bool, i64, Match)>, row: &VaultRow, vault: &str, 
     let have = signins::fields_of(row);
     let tags = signins::tags_of(row);
     // A link-only entry holds no value an agent could use: it is not an answer, and the person can be asked.
-    if tags.iter().any(|t| t == signins::REFUSED || t == signups::UNCONFIRMED) || linked::no_value(row).is_some() {
+    if tags.iter().any(|t| t == signins::REFUSED) || signups::unconfirmed(tags.as_slice()) || linked::no_value(row).is_some() {
         return;
     }
     let fits = if by_site {

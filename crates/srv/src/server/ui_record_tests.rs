@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::io::Cursor;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -174,4 +175,49 @@ fn a_whole_viewport_capture_the_host_could_not_scale_is_not_a_frame() {
     assert!(frame_of_response(&resp).is_err());
     let no_width = host_response(&white, json!({ "crop": [10.0, 10.0, 30.0, 20.0] }));
     assert!(frame_of_response(&no_width).unwrap_err().contains("width is unknown"));
+}
+
+/// A browser pane `agent` drives.
+fn owned_pane(state: &AppState, agent: &str) -> String {
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    block.meta.insert("view".into(), json!("browser"));
+    block.meta.insert(crate::server::browser_owner::OWNER_META_KEY.into(), json!(agent));
+    state.mstore.insert(&mut block).unwrap();
+    crate::server::browser_owner::record(&block.oid, agent);
+    block.oid
+}
+
+/// A host that answers each capture with a small frame and counts them. The person takes `pane` over while capture
+/// number `taken_at` is under way.
+async fn fake_host(pane: String, taken_at: u32) -> (crate::server::HostIpc, Arc<AtomicU32>) {
+    let captures = Arc::new(AtomicU32::new(0));
+    let seen = captures.clone();
+    let answer = host_response(&encoded(&solid(40, 30, [9, 9, 9]), ImageFormat::Png), json!({}));
+    let capture = move || {
+        if seen.fetch_add(1, Ordering::SeqCst) + 1 == taken_at {
+            crate::server::browser_owner::forget_because(&pane, crate::server::browser_owner::Lost::TookOver);
+        }
+        let answer = answer.clone();
+        async move { axum::Json(answer) }
+    };
+    let app = axum::Router::new().route("/agentmux/browser/screenshot", axum::routing::post(capture));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (crate::server::HostIpc { port, token: "t".to_string() }, captures)
+}
+
+#[tokio::test]
+async fn a_recording_ends_when_the_person_takes_the_pane_over() {
+    let _lock = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _data = crate::data_env_tests::DataEnv::new();
+    let state = crate::server::tests::test_state();
+    let pane = owned_pane(&state, "agent-rec");
+    let (host, captures) = fake_host(pane.clone(), 2).await;
+    let filmed = Filmed { block_id: pane.clone(), agent_id: "agent-rec".to_string(), pane: Some(pane) };
+    let (_stop, stopped) = oneshot::channel();
+    let done = run(state, host, filmed, MAX_FPS, 5, stopped, solid(40, 30, [0, 0, 0]), Instant::now()).await.unwrap();
+    assert_eq!(done.ended, "pane held");
+    // The first frame and one capture are kept; the capture under way at the Take over is dropped, and none follows.
+    assert_eq!((done.frames, captures.load(Ordering::SeqCst)), (2, 2));
 }

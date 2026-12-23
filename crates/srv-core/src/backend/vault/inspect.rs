@@ -224,7 +224,8 @@ pub(super) fn agent_origin(site: &str) -> Result<String, String> {
 /// refused it, or it was made on a sign-up and not yet sent) and marks the sign-in box the person said yes to, and the person says which logins are test accounts, which a
 /// lease is given on at once, which are master, which are never leased, and which are person-only, which always ask the
 /// person before an agent uses them. An agent can neither add nor clear them.
-const RESERVED_TAGS: [&str; 6] = [signins::REFUSED, signups::UNCONFIRMED, signins::APPROVED_USE, super::login_tags::TEST_TAG, super::login_tags::MASTER_TAG, super::no_card::PERSON_ONLY_TAG];
+const RESERVED_TAGS: [&str; 7] =
+    [signins::REFUSED, signups::UNCONFIRMED, signups::SENT, signins::APPROVED_USE, super::login_tags::TEST_TAG, super::login_tags::MASTER_TAG, super::no_card::PERSON_ONLY_TAG];
 
 /// Whether `tag` is one of [`RESERVED_TAGS`], however it is written (a lease reads its tags without regard to case).
 fn reserved(tag: &str) -> bool {
