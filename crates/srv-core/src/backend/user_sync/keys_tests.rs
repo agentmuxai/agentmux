@@ -210,6 +210,29 @@ fn a_key_kept_for_another_removal_is_neither_sealed_with_nor_given_and_makes_way
     assert_eq!(delivery.held(C), [0, 1]);
 }
 
+#[test]
+fn a_key_is_taken_only_where_that_epoch_starts_with_the_same_removal() {
+    let (mut a, mut b, mut c, mut d) = (n(1), n(2), n(3), n(4));
+    a.found("kanban", Policy::AutoProven);
+    join(&mut a, &mut b, "kanban");
+    join(&mut a, &mut c, "kanban");
+    join(&mut a, &mut d, "kanban");
+    catch_up(&mut b, &mut a);
+    // a and b each remove c, apart from each other: two entries that start epoch 1, each with its own key.
+    let (by_a, by_b, cid, did) = (ended(&[(&a, 0), (&b, 0), (&d, 0)]), ended(&[(&a, 0), (&b, 0), (&d, 0)]), c.id.clone(), d.id.clone());
+    a.with(|ctx| ops::change(ctx, C, Change::Remove { id: cid.clone(), ended: by_a })).unwrap();
+    b.with(|ctx| ops::change(ctx, C, Change::Remove { id: cid, ended: by_b })).unwrap();
+    // d has b's entry: a's key of that epoch is not its key.
+    catch_up(&mut d, &mut b);
+    let ask = KeysReq { collection: C.into(), have: vec![0] };
+    let from_a = a.with(|ctx| ops::keys(ctx, &did, &ask)).unwrap();
+    assert_eq!(d.with(|ctx| ctx.keys.take(C, &from_a.keys)), 0);
+    assert_eq!(d.epochs(), vec![0]);
+    let from_b = b.with(|ctx| ops::keys(ctx, &did, &ask)).unwrap();
+    assert_eq!(d.with(|ctx| ctx.keys.take(C, &from_b.keys)), 1);
+    assert_eq!(d.epochs(), vec![0, 1]);
+}
+
 /// `joiner` joins `host`'s collection, takes the chain and the keys it is given.
 pub(super) fn join(host: &mut N, joiner: &mut N, kind: &str) -> Vec<(u32, String)> {
     let req = JoinReq { collection: C.into(), subject: joiner.subject.clone() };
