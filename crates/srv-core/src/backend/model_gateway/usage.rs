@@ -48,9 +48,10 @@ impl UsageTap {
         self.read
     }
 
-    /// The closing event of a stream, or the chunk that carries its count.
+    /// The closing event of a stream, or the chunk that carries its count. A count of nothing but zeros is none: a stream
+    /// translated from one that ended without a count closes with that.
     fn closing(&mut self, usage: Option<&Value>) {
-        self.counted |= usage.is_some_and(Value::is_object);
+        self.counted |= usage.and_then(Value::as_object).is_some_and(|u| u.values().any(|v| v.as_u64().is_some_and(|n| n > 0)));
         self.usage(usage);
     }
 
@@ -188,6 +189,17 @@ impl UsageTap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stream_that_closes_with_a_count_of_zeros_has_given_none() {
+        let mut tap = UsageTap::new(true);
+        tap.push(b"data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"half an ans\"}}\n");
+        tap.push(b"data: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}\n");
+        assert!(tap.unfinished());
+        assert_eq!(tap.read_bytes(), 11);
+        tap.push(b"data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":3}}\n");
+        assert!(!tap.unfinished());
+    }
 
     const STREAM: &str = concat!(
         "event: message_start\n",

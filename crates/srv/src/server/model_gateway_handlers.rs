@@ -318,7 +318,8 @@ impl Metered {
         let (mut tokens, answered, mut actual) = used(&self.grant.route, self.model, self.price_factor, tap);
         if unfinished {
             if tokens.input + tokens.cache_read + tokens.cache_creation == 0 {
-                tokens.input = (self.sent / BYTES_PER_TOKEN) as u64;
+                // A request can carry far more bytes (images) than the model can take as tokens.
+                tokens.input = ((self.sent / BYTES_PER_TOKEN) as u64).min(u64::from(self.model.context));
             }
             tokens.output = tokens.output.max((read / BYTES_PER_TOKEN) as u64);
             let estimate = if catalog::counts_like_key_route(&self.grant.route) {
