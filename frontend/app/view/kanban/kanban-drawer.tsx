@@ -123,6 +123,22 @@ function showLinkedTask(panel: HTMLElement, taskId: string, focus: boolean): voi
     if (heading) holdPlace(heading, { focus });
 }
 
+/** What a cancel takes with a spec: what waits on it, and what waits on those, open or on hold, as srv walks it. */
+function waitingChain(of: KanbanTask, tasks: KanbanTask[]): KanbanAfter[] {
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    const found = new Map<string, KanbanAfter>();
+    const walk = [of];
+    for (const task of walk) {
+        for (const f of task.card.followers ?? []) {
+            if ((f.state !== "open" && f.state !== "held") || found.has(f.id)) continue;
+            found.set(f.id, f);
+            const whole = byId.get(f.id);
+            if (whole) walk.push(whole);
+        }
+    }
+    return [...found.values()];
+}
+
 /** What the drawer's parts share: its signals, what it reads off the task, and the two moves it makes. */
 interface DrawerState {
     props: DrawerProps;
@@ -202,10 +218,7 @@ function createDrawerState(props: DrawerProps): DrawerState {
     const [giveTo, setGiveTo] = createSignal("");
     // Cancelling a spec: its build is cancelled too, unless unticked (then held).
     const [cancelBuild, setCancelBuild] = createSignal(true);
-    const openFollowers = () =>
-        isResearchKind(t().kind)
-            ? (t().card.followers ?? []).filter((f) => f.state === "open" || f.state === "held")
-            : [];
+    const openFollowers = () => (isResearchKind(t().kind) ? waitingChain(t(), props.model.board()?.tasks ?? []) : []);
     // The document a task wrote, or, for a build, the one its spec wrote.
     const docs = () => {
         const own = t().card.doc ? [{ label: "", path: t().card.doc as string }] : [];

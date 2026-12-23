@@ -299,8 +299,9 @@ impl Act<'_> {
         // claim can slip in between.
         let research = crate::backend::kanban::is_research_kind(&t.item.kind);
         let why = format!("its {} {} was cancelled", t.item.kind.trim().to_ascii_lowercase(), t.card.name());
-        let mut held: Vec<String> = Vec::new();
-        let mut were_held: Vec<String> = Vec::new();
+        // Each with the number the caller is told.
+        let mut held: Vec<(String, String)> = Vec::new();
+        let mut were_held: Vec<(String, String)> = Vec::new();
         let cascade = req.followers.as_deref() != Some("hold");
         // What waits on a task cancelled with it goes too, so those are walked as well, all held before any is cancelled.
         let mut walk = if research { vec![t.item.id.clone()] } else { Vec::new() };
@@ -318,32 +319,37 @@ impl Act<'_> {
                 if cascade {
                     walk.push(f.id.clone());
                 }
-                to.push(f.id);
+                let label = f.label();
+                to.push((f.id, label));
             }
         }
         if !store.work_queue_cancel(&t.item.id, text, now).map_err(|e| e.to_string())? {
             // Nothing to cancel: let the builds go as they were.
-            for id in &held {
+            for (id, _) in &held {
                 let _ = store.work_unhold(id, now);
             }
             return Err("it is already finished".into());
         }
         record(state, &t.item.id, &actor.name, actor.kind(), "cancelled", &t.item.state, work_state::CANCELLED, text);
-        let mut followers = 0;
+        let mut taken: Vec<String> = Vec::new();
         if !cascade {
-            for id in &held {
-                record(state, id, &actor.name, actor.kind(), "held", work_state::OPEN, work_state::HELD, &why);
-                followers += 1;
+            for (id, label) in held {
+                record(state, &id, &actor.name, actor.kind(), "held", work_state::OPEN, work_state::HELD, &why);
+                taken.push(label);
             }
         } else {
-            for id in held.iter().chain(were_held.iter()) {
-                if store.work_queue_cancel(id, &why, now).map_err(|e| e.to_string())? {
-                    record(state, id, &actor.name, actor.kind(), "cancelled", "", work_state::CANCELLED, &why);
-                    followers += 1;
+            for (id, label) in held.into_iter().chain(were_held) {
+                if store.work_queue_cancel(&id, &why, now).map_err(|e| e.to_string())? {
+                    record(state, &id, &actor.name, actor.kind(), "cancelled", "", work_state::CANCELLED, &why);
+                    taken.push(label);
                 }
             }
         }
-        Ok(json!({ "ok": true, "followers": followers }))
+        let mut out = json!({ "ok": true, "followers": taken.len() });
+        if !taken.is_empty() {
+            out[if cascade { "cancelled" } else { "held" }] = json!(taken);
+        }
+        Ok(out)
     }
 
     pub(super) fn retry(&self) -> Result<Value, String> {

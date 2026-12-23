@@ -411,6 +411,12 @@ async fn cancelling_a_spec_cancels_the_whole_chain_that_waits_on_it() {
     let note = act(&state, then("Release note", &docs)).await.unwrap()["id"].as_str().unwrap().to_string();
     let res = act(&state, json!({"action": "cancel", "id": spec})).await.unwrap();
     assert_eq!(res["followers"], 3);
+    // The answer names each task it took.
+    let mut named: Vec<&str> = res["cancelled"].as_array().expect("their numbers").iter().filter_map(|v| v.as_str()).collect();
+    let mut took: Vec<String> = [&build, &docs, &note].iter().map(|id| format!("#{}", board_task(&state, id).card.num)).collect();
+    named.sort();
+    took.sort();
+    assert_eq!(named, took);
     for id in [&build, &docs, &note] {
         assert_eq!(board_task(&state, id).item.state, work_state::CANCELLED);
     }

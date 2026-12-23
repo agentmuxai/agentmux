@@ -575,3 +575,10 @@ fn a_board_names_where_the_id_is_for_every_move_and_is_not_refused() {
     assert!(refuse_unused_fields("WorkEdit", &json!({ "id": "12", "title": "T" })).is_ok());
     assert!(refuse_unused_fields("WorkEdit", &json!({ "id": "12", "hold": null })).is_ok(), "a null field is no field");
 }
+
+#[test]
+fn a_cancel_says_every_task_it_took_with_it() {
+    assert_eq!(taken_with(&json!({ "ok": true, "followers": 2, "cancelled": ["#13", "#14"] })), " Cancelled with it: #13, #14.");
+    assert_eq!(taken_with(&json!({ "ok": true, "followers": 1, "held": ["#13"] })), " Put on hold: #13.");
+    assert_eq!(taken_with(&json!({ "ok": true, "followers": 0 })), "");
+}

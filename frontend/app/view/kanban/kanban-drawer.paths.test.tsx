@@ -138,6 +138,8 @@ interface Opts {
     answers?: (KanbanActResult | null)[];
     agents?: KanbanAgent[];
     detail?: Partial<KanbanTaskDetail> | Promise<KanbanTaskDetail>;
+    /** The other tasks on the board. */
+    others?: KanbanTask[];
 }
 
 function mount(t: KanbanTask, opts: Opts = {}) {
@@ -147,7 +149,8 @@ function mount(t: KanbanTask, opts: Opts = {}) {
     const detail = vi.fn<(id: string) => Promise<KanbanTaskDetail>>(() =>
         opts.detail instanceof Promise ? opts.detail : Promise.resolve({ task: t, events: [], ...opts.detail })
     );
-    const model = { act, detail, board: () => null } as unknown as KanbanModel;
+    const board = opts.others ? { tasks: [t, ...opts.others] } : null;
+    const model = { act, detail, board: () => board } as unknown as KanbanModel;
     const onClose = vi.fn();
     const onOpenAgent = vi.fn();
     const onOpenTask = vi.fn();
@@ -1064,6 +1067,18 @@ describe("KanbanDrawer: cancelling", () => {
         fireEvent.click(button("Cancel task"));
         await waitFor(() => expect(act).toHaveBeenCalledTimes(1));
         expect(act.mock.calls[0][0]).toEqual({ id: "w1", action: "cancel", text: "", followers: "cancel" });
+    });
+
+    it("names every task the cancel takes, also what waits on the ones that wait", () => {
+        const chain = [
+            task({ id: "a8", state: "held" }, { num: 8, followers: [after(9), after(11, { state: "claimed" })] }),
+            task({ id: "a9" }, { num: 9, followers: [after(10), after(8)] }),
+            task({ id: "a11", state: "claimed" }, { num: 11, followers: [after(12)] }),
+        ];
+        mount(task({ kind: "spec" }, { followers: [after(8, { state: "held" })] }), { others: chain });
+        const box = screen.getByRole("checkbox", { name: /Cancelling also cancels/ });
+        // #11 is claimed, so srv leaves it and what waits on it.
+        expect(box.closest("label")?.textContent).toContain("Cancelling also cancels #8, #9, #10 (else");
     });
 
     it("holds the builds when the tick is taken off", async () => {
