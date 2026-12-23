@@ -31,6 +31,8 @@ use crate::state::AppState;
 pub(crate) mod gl_probe;
 mod gpu;
 mod monitor;
+#[cfg(target_os = "linux")]
+mod ozone;
 pub(crate) mod window_settings;
 
 #[cfg(target_os = "linux")]
@@ -815,21 +817,10 @@ wrap_app! {
                 #[cfg(target_os = "windows")]
                 crate::pane_backend::append_surface_deadline(cmd);
 
-                // ── Linux: prefer native Wayland when the session offers it ──
-                // History: CEF 146/Chromium 146 had broken native-Wayland Ozone
-                // (`WaylandZwpLinuxDmabuf::OnTrancheFlags Not implemented` →
-                // cc::Scheduler `DidNotProduceFrame` on ~89% of Mutter's
-                // `BeginFrame` → rAF stalls past 600 ms, typing visibly hangs),
-                // so we pinned `--ozone-platform=x11` (XWayland) as a workaround.
-                //
-                // CEF 148 fixed it. Verified on GNOME/Mutter (CEF 148): native-
-                // Wayland init is clean — no `Not implemented` callbacks, no
-                // `DidNotProduceFrame`/GPU fallback, and typing is smooth. So we
-                // no longer force XWayland. When the session exposes
-                // WAYLAND_DISPLAY we select native Wayland; otherwise we append
-                // nothing and let Chromium use its X11 default. An explicit
-                // `AGENTMUX_OZONE_PLATFORM=<wayland|x11>` still pins a specific
-                // backend (regression testing / per-machine override).
+                // ── Linux: which display backend ──
+                // A Wayland session runs under XWayland for now, and on native
+                // Wayland where no X server answers (`ozone::choose`).
+                // `AGENTMUX_OZONE_PLATFORM=<wayland|x11>` pins a backend.
                 #[cfg(target_os = "linux")]
                 {
                     // Only the browser process decides. A child inherits the
@@ -850,22 +841,10 @@ wrap_app! {
                             std::env::var(OZONE_CHOICE_ENV).ok().filter(|s| !s.is_empty())
                         }
                     } else {
-                        forced.or_else(|| {
-                            let on_wayland = std::env::var("WAYLAND_DISPLAY")
-                                .map(|s| !s.is_empty())
-                                .unwrap_or(false);
-                            if !on_wayland {
-                                return None;
-                            }
-                            // Native Wayland, transparency included: every
-                            // window gets an alpha-capable surface (see
-                            // `alpha_capable` below) and the page's CSS
-                            // background carries the opacity, so toggling
-                            // transparency and moving the slider apply live
-                            // (#4011). An explicit AGENTMUX_OZONE_PLATFORM
-                            // still wins above.
-                            Some("wayland".to_string())
-                        })
+                        let on_wayland = std::env::var("WAYLAND_DISPLAY")
+                            .map(|s| !s.is_empty())
+                            .unwrap_or(false);
+                        ozone::choose(forced, on_wayland, ozone::x_server_answers)
                     };
                     if let Some(platform) = ozone {
                         if !is_child {
