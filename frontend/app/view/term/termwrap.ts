@@ -100,6 +100,8 @@ export class TermWrap {
     streamEnd = 0;
     /** Set while missing output is being fetched: what arrives meanwhile is held. */
     private catchingUp = false;
+    /** Set from a parser recovery until the stored output has been read back: the saved screen is not overwritten. */
+    private cacheStale = false;
     hasResized: boolean;
     // Live-resize state (handleResizeLive, term-resize-policy.ts): the column
     // refit throttle for a long buffer, the pending PTY size message, and the
@@ -1112,9 +1114,10 @@ export class TermWrap {
      * (docs/retro/retro-xterm-requestmode-minify-freeze-2026-09-17.md). That one
      * is fixed; this covers the class.
      *
-     * `terminal.reset()` clears the parser's half-finished state, and the resync
-     * re-reads from the backend, so the scrollback comes back rather than being
-     * lost. Logged loudly: a pane that silently recovers still hides a bug.
+     * `terminal.reset()` clears the parser's half-finished state, the resync sees
+     * that the process still runs, and the stored output is read again, so the
+     * scrollback comes back. Logged loudly: a pane that silently recovers still
+     * hides a bug.
      */
     private checkParserWedge() {
         const now = Date.now();
@@ -1133,6 +1136,31 @@ export class TermWrap {
         this.resyncController("parser-wedge").catch((e) =>
             console.error("[term] resync during wedge recovery failed", e)
         );
+        void this.reloadAfterWedge();
+    }
+
+    /**
+     * Reads the stored output into the reset screen. What arrives meanwhile is held. When the reload sticks the parser
+     * too, the next recovery lands here again: it keeps the reset screen and leaves the saved screen as it was.
+     */
+    private async reloadAfterWedge(): Promise<void> {
+        const recovery = this.wedge.lastRecoveryTs;
+        if (!this.cacheStale) {
+            this.cacheStale = true;
+            this.loaded = false;
+            this.ptyOffset = 0;
+            this.streamEnd = 0;
+            try {
+                await this.loadInitialTerminalData();
+                // A reload that was given up on says nothing about the screen now.
+                if (this.wedge.lastRecoveryTs !== recovery) return;
+                this.cacheStale = false;
+            } catch (e) {
+                console.error("[term] reload during wedge recovery failed", this.blockId, e);
+            }
+        }
+        this.loaded = true;
+        this.flushHeldData();
     }
 
     /** Asks srv for this pane's process: one that is not there is started, a running one is left alone. An ended one is
@@ -1193,7 +1221,7 @@ export class TermWrap {
     }
 
     processAndCacheData() {
-        if (this.dataBytesProcessed < MinDataProcessedForCache) {
+        if (this.cacheStale || this.dataBytesProcessed < MinDataProcessedForCache) {
             return;
         }
         const serializedOutput = this.serializeAddon.serialize();

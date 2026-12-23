@@ -8,6 +8,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fetchMuxFile = vi.hoisted(() => vi.fn());
+const save = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/app/store/services", () => ({ BlockService: { SaveTerminalState: save } }));
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { ControllerResyncCommand: vi.fn(async () => {}) } }));
 vi.mock("@/app/store/global", () => ({ fetchMuxFile, MOS: {}, atoms: { staticTabId: () => "t" }, getSettingsKeyAtom: () => () => null, openLink: () => {}, setTermRendererAtom: () => {} }));
 
 import { TermWrap } from "./termwrap";
@@ -90,5 +93,51 @@ describe("output pushed after a gap", () => {
         await settle();
         expect(screen).toBe("later");
         expect(fetchMuxFile).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("a terminal whose parser got stuck", () => {
+    const output = "kept scrollback ";
+    const stuck = (t: any) => (t.wedge = { pending: 1, lastSettleTs: 0, lastRecoveryTs: 0 });
+    const readsBack = () => fetchMuxFile.mockImplementation(async (_z, name, from) => (name === "term" ? stored(output, from ?? 0) : { data: null, fileInfo: null }));
+    const saveNow = (t: any) => {
+        t.dataBytesProcessed = 1e9;
+        t.serializeAddon = { serialize: () => screen };
+        t.processAndCacheData();
+    };
+
+    beforeEach(() => save.mockClear());
+
+    it("reads the stored output back into the reset screen", async () => {
+        const t = term();
+        append(t, output, 0);
+        readsBack();
+        stuck(t);
+        t.checkParserWedge();
+        await settle();
+        expect(screen).toBe(output);
+        expect(t.loaded).toBe(true);
+        saveNow(t);
+        await settle();
+        expect(save).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the reset screen and the saved cache when the reload sticks too", async () => {
+        const t = term();
+        append(t, output, 0);
+        readsBack();
+        t.terminal.write = () => {};
+        stuck(t);
+        t.checkParserWedge();
+        await settle();
+        saveNow(t);
+        t.wedge = { pending: 1, lastSettleTs: 0, lastRecoveryTs: 0 };
+        t.checkParserWedge();
+        await settle();
+        expect(t.loaded).toBe(true);
+        expect(fetchMuxFile.mock.calls.filter((c) => c[1] === "term")).toHaveLength(1);
+        saveNow(t);
+        await settle();
+        expect(save).not.toHaveBeenCalled();
     });
 });
