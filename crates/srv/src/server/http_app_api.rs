@@ -333,7 +333,7 @@ fn open_forwarded_window(state: &AppState, block_id: &str, signal: Option<String
 /// target. See `fleet_bulk_stop_impl`'s doc comment for the caller side. The
 /// request names its asker itself and cannot be checked, so it goes through this
 /// instance's own override window (banner, chime, Keep running) like
-/// `/agentmux/agent/stop-pending`: the stop happens after 30 s unless the user
+/// `/agentmux/agent/stop-pending`: the stop happens after 10 s unless the user
 /// keeps the agent running.
 pub(super) async fn handle_agent_stop_forward(
     State(state): State<AppState>,
