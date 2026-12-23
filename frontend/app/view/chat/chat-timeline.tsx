@@ -127,7 +127,25 @@ function TimelineItemView(props: { item: TimelineItem; conversation: ChatConvers
             </div>
         );
     }
-    return <MessageRun item={item} conversation={props.conversation} />;
+    // Through `props`, not `item`: a run keeps its row while messages join it.
+    return <MessageRun item={props.item as Extract<TimelineItem, { kind: "run" }>} conversation={props.conversation} />;
+}
+
+/**
+ * The rows, matched by key: the timeline is laid out again at every change, and a row drawn anew would lose what is typed
+ * in it, the caret and the selection.
+ */
+function TimelineRows(props: { items: TimelineItem[]; conversation: ChatConversation }): JSX.Element {
+    const byKey = createMemo(() => new Map(props.items.map((i) => [i.key, i])));
+    return (
+        <For each={props.items.map((i) => i.key)}>
+            {(key) => {
+                // The last item seen under this key: a row on its way out is not asked for an item that is gone.
+                const item = createMemo<TimelineItem>((was) => byKey().get(key) ?? was, byKey().get(key)!);
+                return <TimelineItemView item={item()} conversation={props.conversation} />;
+            }}
+        </For>
+    );
 }
 
 interface ChatTimelineProps {
@@ -295,7 +313,7 @@ export function ChatTimeline(props: ChatTimelineProps): JSX.Element {
                         </Button>
                     </div>
                 </Show>
-                <For each={state.ready() ? items() : []}>{(item) => <TimelineItemView item={item} conversation={props.conversation} />}</For>
+                <TimelineRows items={state.ready() ? items() : []} conversation={props.conversation} />
             </div>
             <Show when={state.behind() > 0}>
                 <div class="chat-jump">
