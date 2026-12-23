@@ -5,9 +5,9 @@
 
 import { createEffect, createRoot, on } from "solid-js";
 import type { Summary } from "@/app/statusbar/summary";
-import { goToSummaryRow } from "@/app/statusbar/summary-go";
 import { useSummary } from "@/app/statusbar/use-summary";
 import type { WaitingFeed } from "./widget-bridge";
+import { onlyFromAClick, showWaitingPlace } from "./widget-waiting-open";
 
 /** What a widget can see of the summary changing: which rows there are, and how many things each stands for. */
 const shape = (s: Summary): string => s.parts.map((p) => (p.id === "agents" ? "" : `${p.count}:${p.rows.map((r) => `${r.key}@${r.since}`).join()}`)).join("|");
@@ -17,6 +17,6 @@ export function followWaiting(changed: () => void): WaitingFeed & { dispose(): v
     return createRoot((dispose) => {
         const summary = useSummary({});
         createEffect(on(() => shape(summary()), () => changed(), { defer: true }));
-        return { summary, go: goToSummaryRow, dispose };
+        return { summary, go: (click) => onlyFromAClick("waiting.open moves you", () => showWaitingPlace(click)), dispose };
     });
 }

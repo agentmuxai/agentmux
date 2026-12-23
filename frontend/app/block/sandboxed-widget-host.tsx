@@ -226,7 +226,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         writeClipboard: (text) => writeText(text),
         waiting: async () => {
             const feed = await waiting;
-            return feed && !disposed ? { summary: feed.summary, go: (click) => onlyFromAClick("waiting.open moves you", () => feed.go(click)) } : null;
+            return disposed ? null : feed;
         },
         setStatusItem: (id, look) => setStatusLook(pkg.id, id, ctx.blockId, look),
     };
@@ -377,14 +377,6 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
             iframe?.remove();
         },
     };
-}
-
-/** Runs `act` only while a click of the user counts; a click in the widget's frame counts for the app too. */
-function onlyFromAClick<T>(what: string, act: () => Promise<T>): Promise<T> {
-    if (navigator.userActivation && !navigator.userActivation.isActive) {
-        return Promise.reject(new BridgeError(ERR.UNAVAILABLE, `${what} only from a click`));
-    }
-    return act();
 }
 
 /**
