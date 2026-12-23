@@ -143,7 +143,7 @@ describe("Markdown links into AgentMux", () => {
     });
 
     it("open a task on the board the link names", async () => {
-        const a = link("agentmux://task/45?board=wish")!;
+        const a = link("agentmux://kanban/board/wish/task/45")!;
         fire(a, "click", 0);
         await settle();
         expect(openTaskLink).toHaveBeenCalledWith(45, { floating: false, board: "wish" });

@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { parseLink } from "@/app/deeplinks/parse";
 import { classifyHref } from "@/app/element/link-target";
 import { hrefOf } from "../entity-href";
 import { describe, expect, it } from "vitest";
@@ -68,7 +69,9 @@ describe("tasks and pull requests: the order of §3.1", () => {
     it("writes the board into a task's address, and reads it back", () => {
         const [seg] = linkify("work#12", testContext());
         const dest = (seg as { destination: Parameters<typeof hrefOf>[0] }).destination;
-        expect(hrefOf(dest)).toBe("agentmux://task/12?board=work");
+        expect(hrefOf(dest)).toBe("agentmux://kanban/board/work/task/12");
+        // What the app writes is what a pasted or OS-opened link is read with.
+        expect(parseLink(hrefOf(dest)).ok).toBe(true);
         expect(classifyHref(hrefOf(dest))).toEqual({ kind: "task", num: 12, board: "work" });
         const again = linkify(hrefOf(dest), testContext());
         // The whole address is one link, the board with it.
