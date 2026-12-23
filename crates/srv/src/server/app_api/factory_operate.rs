@@ -145,7 +145,9 @@ fn computed_blocks(task: &BoardTask, id: &str) -> bool {
 
 fn blocking(task: &BoardTask, rules: &[GateRule], marks: &[GateMark]) -> Option<GateBlock> {
     let stage = factory_stage_of(task);
-    rules.iter().filter(|r| r.after == stage).find_map(|rule| one_gate(task, rule, marks))
+    // The spec approval is asked of a spec handed in, which stands in Review, not in the stage its gate follows.
+    let applies = |r: &&GateRule| r.after == stage || (r.id == "spec-approval" && stage == "review");
+    rules.iter().filter(applies).find_map(|rule| one_gate(task, rule, marks))
 }
 
 /// Whether `task`, at the gate's `after` stage, waits at it: what the `gate_waiting_over` watch times.
@@ -469,6 +471,20 @@ fn perform(store: &Store, task: &BoardTask, route: &Route, who: (&str, &str), gr
         }
         "merged" => {
             let moved = store.work_accept(id, now).map_err(store_err)?.ok_or("REFUSED: only a task in review can be accepted")?;
+            // As the Kanban's own Accept writes it: an agent's acceptance is one the person can reopen.
+            let own = task.item.claimed_by == who.1 || (!who.0.is_empty() && task.item.claimed_by_uid == who.0);
+            let line = WorkEvent {
+                work_id: id.to_string(),
+                at: now,
+                actor: who.1.to_string(),
+                actor_kind: "delegate".into(),
+                kind: "accepted".into(),
+                from_state: moved.from.clone(),
+                to_state: moved.to.clone(),
+                body: if own { "its own work".into() } else { String::new() },
+                ..WorkEvent::default()
+            };
+            store.work_event_add(&line).map_err(store_err)?;
             Ok((moved.from, moved.to))
         }
         _ => Err(no_move(task)),

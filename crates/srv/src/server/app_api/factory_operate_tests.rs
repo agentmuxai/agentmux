@@ -173,6 +173,24 @@ fn advance_names_a_failing_gate_and_a_waiting_one_and_does_not_release() {
 }
 
 #[test]
+fn a_spec_in_review_waits_for_its_approval_and_an_advance_to_done_is_recorded_as_an_accept() {
+    let (s, _d) = store();
+    for (id, kind) in [("plan", "spec"), ("job", "build")] {
+        add(&s, id, kind);
+        let (item, _) = s.work_claim_one(id, &filter(), NOW, LEASE_MS).unwrap().unwrap();
+        s.work_submit(id, "agent-a", "uid-a", item.attempts, "done", NOW).unwrap().unwrap();
+    }
+    let err = advance(&s, "plan").unwrap_err();
+    assert!(err.contains("spec-approval"), "{err}");
+    assert_eq!(s.work_queue_get("plan").unwrap().unwrap().state, work_state::REVIEW);
+
+    assert_eq!(advance(&s, "job").unwrap()["to"], "merged");
+    let events = s.work_events("job", 20).unwrap();
+    let accepted = events.iter().find(|e| e.kind == "accepted").expect("an accept line");
+    assert_eq!((accepted.actor_kind.as_str(), accepted.body.as_str()), ("delegate", "its own work"));
+}
+
+#[test]
 fn an_enforced_limit_refuses_and_an_advisory_one_does_not() {
     let (s, _d) = store();
     add(&s, "sitting", "spec");
