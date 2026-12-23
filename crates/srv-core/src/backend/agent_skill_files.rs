@@ -78,8 +78,9 @@ impl SkillFiles {
         !self.theirs.contains(path)
     }
 
-    /// Records what is AgentMux's, for the next launch, and keeps it out of the folder's commits. Call after writing. A file that could not be written is not there and
-    /// not recorded: one a person puts there later is theirs.
+    /// Records what is AgentMux's, for the next launch, and keeps it out of the folder's commits.
+    /// Call after writing. A file that could not be written is not there and not recorded: one a person puts there later is
+    /// theirs.
     pub fn record(&self, base_path: &Path) {
         let there: BTreeSet<String> = self.ours.iter().filter(|p| base_path.join(p).symlink_metadata().is_ok()).cloned().collect();
         write_managed_skill_file_manifest(base_path, &there);
