@@ -22,6 +22,7 @@ use std::time::Duration;
 use agentmux_remote::frame::Frame;
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
 
 use super::durable_mode::Backend;
 use super::durable_ssh::{
@@ -33,6 +34,14 @@ use crate::backend::remote::host::HostSsh;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 use crate::backend::tmux::{self, SessionName, Version};
+
+/// How often a pane asks whether its tmux client still runs. On Windows the console host outlives
+/// ssh, so the pty's end never comes and only the child itself says that the client is gone.
+const CHILD_POLL: Duration = Duration::from_millis(250);
+/// Once the client has ended: how long its pty stays quiet before what it wrote is taken as all of
+/// it, and the longest that is waited for.
+const DRAIN_QUIET: Duration = Duration::from_millis(250);
+const DRAIN_MAX: Duration = Duration::from_secs(2);
 
 /// Shows the pane done. `begin` takes it when a refused login stops the probe.
 type Stopped = Box<dyn FnOnce(Done) + Send>;
@@ -467,8 +476,8 @@ impl TmuxClient {
     }
 
     /// Move the pane's input to the client and its output to the pane until one side stops: the
-    /// pane left (`Some`), or the client's terminal ended (`None`). Returns what was drawn last,
-    /// where ssh's own reason appears.
+    /// pane left (`Some`), or the client or its terminal ended (`None`). Returns what was drawn
+    /// last, where ssh's own reason appears.
     async fn pump(
         &mut self,
         client: &mut Client,
@@ -484,8 +493,18 @@ impl TmuxClient {
         // (as the helper path drops its ssh on a failed append), rather than left running with
         // nobody reading it.
         let mut store_failed = false;
+        let mut poll = tokio::time::interval(CHILD_POLL);
+        // Set once the client has ended: when its output is taken as all here, and the latest that is.
+        let mut drain: Option<(Instant, Instant)> = None;
         loop {
             tokio::select! {
+                _ = poll.tick(), if drain.is_none() => {
+                    if matches!(client.child.try_wait(), Ok(Some(_))) {
+                        let now = Instant::now();
+                        drain = Some((now + DRAIN_QUIET, now + DRAIN_MAX));
+                    }
+                }
+                _ = tokio::time::sleep_until(drain.map_or_else(Instant::now, |d| d.0)), if drain.is_some() => break,
                 chunk = client.rx.recv() => match chunk {
                     Some(bytes) => {
                         if !saw_output {
@@ -507,6 +526,9 @@ impl TmuxClient {
                         if !self.append(bytes).await {
                             store_failed = true;
                             break;
+                        }
+                        if let Some((quiet, latest)) = &mut drain {
+                            *quiet = (Instant::now() + DRAIN_QUIET).min(*latest);
                         }
                     }
                     None => break,
@@ -616,6 +638,9 @@ impl TmuxClient {
             .await
             .ok()
             .and_then(Result::ok);
+        // The pty goes before the wait for its reader: on Windows the console host outlives ssh, and
+        // the read ends only when the pty is closed.
+        drop(master);
         let _ = read_task.await;
         let code = status.map(|s| {
             if s.success() {
@@ -711,3 +736,7 @@ enum Ended {
 #[cfg(all(test, unix))]
 #[path = "durable_tmux_tests.rs"]
 mod tests;
+
+#[cfg(all(test, windows))]
+#[path = "durable_tmux_windows_tests.rs"]
+mod windows_tests;
