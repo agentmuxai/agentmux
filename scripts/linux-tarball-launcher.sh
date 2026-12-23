@@ -18,6 +18,24 @@ link_is_ours() {
     case "$target" in /*) ;; *) target="$(dirname "$link")/$target" ;; esac
     [ "$target" = "$DIR/agentmux.sh" ]
 }
+# An in-app upgrade unpacks the new version beside the folder it came from, which would leave ~/.local/bin/agentmux (and the
+# app-menu entry that goes through it) starting the old one. A link to the agentmux.sh of an older AgentMux folder next to
+# this one is moved here; any other link is left alone.
+follow_upgrade() {
+    [ -n "${HOME:-}" ] || return 0
+    local link="$HOME/.local/bin/agentmux" target old mine theirs
+    [ -L "$link" ] || return 0
+    target="$(readlink "$link")"
+    case "$target" in /*) ;; *) target="$(dirname "$link")/$target" ;; esac
+    [ "${target##*/}" = agentmux.sh ] || return 0
+    old="$(cd -P "$(dirname "$target")" 2> /dev/null && pwd)" || return 0
+    [ "$old" != "$DIR" ] && [ "$(dirname "$old")" = "$(dirname "$DIR")" ] || return 0
+    case "${old##*/}" in AgentMux|AgentMux-*) ;; *) return 0 ;; esac
+    mine="$(cat "$DIR/usr/share/agentmux/VERSION" 2> /dev/null)" || return 0
+    theirs="$(cat "$old/usr/share/agentmux/VERSION" 2> /dev/null)" || return 0
+    [ "$mine" != "$theirs" ] && [ "$(printf '%s\n%s\n' "$theirs" "$mine" | sort -V | tail -n 1)" = "$mine" ] || return 0
+    ln -sfn "$DIR/agentmux.sh" "$link" 2> /dev/null || true
+}
 # The app-menu entry and icons (so the desktop's launcher lists AgentMux, and its dock shows the logo). Written when this
 # version has none yet: a fresh install, a new version, a folder that was unpacked by hand. The command people type is
 # ~/.local/bin/agentmux when it is a link to this script (it keeps working across updates); else this file. The
@@ -64,8 +82,17 @@ agentmux_processes() {
     done
 }
 uninstall_agentmux() {
-    local purge=0 yes=0 dry=0 a execs data="$HOME/.agentmux" standard="$HOME/.local/share/agentmux/AgentMux" link="$HOME/.local/bin/agentmux" ans=""
+    local purge=0 yes=0 dry=0 a f execs folders installed standard=0 data="$HOME/.agentmux" link="$HOME/.local/bin/agentmux" ans=""
     [ -n "${HOME:-}" ] || { echo "agentmux --uninstall: HOME is not set" >&2; return 1; }
+    # What the installer and in-app upgrades made: AgentMux and AgentMux-<version> in the installer's own location.
+    folders=("$DIR")
+    installed="$(cd -P "$HOME/.local/share/agentmux" 2> /dev/null && pwd)" || installed=""
+    case "${DIR##*/}" in AgentMux|AgentMux-*) [ "$(dirname "$DIR")" = "$installed" ] && standard=1 ;; esac
+    if [ "$standard" = 1 ]; then
+        for f in "$installed"/AgentMux "$installed"/AgentMux-*; do
+            [ "$f" != "$DIR" ] && [ ! -L "$f" ] && [ -f "$f/agentmux.sh" ] && folders+=("$f")
+        done
+    fi
     for a in "$@"; do
         case "$a" in
             --purge) purge=1 ;;
@@ -92,11 +119,13 @@ uninstall_agentmux() {
     fi
     # Not while it runs: the folder holds the running program, and a window left open would lose its files.
     if [ "$dry" = 0 ]; then
-        local exe running=0
+        local exe path
         for exe in /proc/[0-9]*/exe; do
-            case "$(readlink "$exe" 2> /dev/null)" in "$DIR"/usr/bin/*) running=1; break ;; esac
+            path="$(readlink "$exe" 2> /dev/null)" || continue
+            for f in "${folders[@]}"; do
+                case "$path" in "$f"/usr/bin/*) echo "AgentMux is running from $f: quit it (every window), then run --uninstall again. Nothing was removed." >&2; return 1 ;; esac
+            done
         done
-        if [ "$running" = 1 ]; then echo "AgentMux is running from $DIR: quit it (every window), then run --uninstall again. Nothing was removed." >&2; return 1; fi
         # --purge deletes ~/.agentmux, which every install, channel and dev build of this user shares: not while any of them runs.
         if [ "$purge" = 1 ]; then
             local others
@@ -108,7 +137,8 @@ uninstall_agentmux() {
             fi
         fi
     fi
-    execs=("$DIR/agentmux.sh")
+    execs=()
+    for f in "${folders[@]}"; do execs+=("$f/agentmux.sh"); done
     link_is_ours && execs+=("$link")
     echo "Uninstalling AgentMux ($DIR)$([ "$dry" = 1 ] && echo ' (dry run: nothing is changed)')"
     if [ -x "$DIR/install-linux-desktop.sh" ]; then
@@ -133,17 +163,20 @@ uninstall_agentmux() {
     else
         echo "Kept: your data in $data (agents, workspaces, settings) and AgentMux's entries in the system keyring. Run with --purge to delete those too."
     fi
-    if [ "$DIR" = "$standard" ]; then
-        if [ "$dry" = 1 ]; then echo "would remove $DIR"
-        elif rm -rf "$DIR"; then rmdir "$(dirname "$DIR")" 2> /dev/null; echo "removed $DIR"
-        else echo "could not remove $DIR: delete it yourself (rm -rf '$DIR')" >&2; fi
+    if [ "$standard" = 1 ]; then
+        for f in "${folders[@]}"; do
+            if [ "$dry" = 1 ]; then echo "would remove $f"
+            elif rm -rf "$f"; then echo "removed $f"
+            else echo "could not remove $f: delete it yourself (rm -rf '$f')" >&2; fi
+        done
+        [ "$dry" = 1 ] || rmdir "$installed" 2> /dev/null
     else
         echo "Kept: the program folder $DIR (it was not put there by the installer). Delete it with:  rm -rf '$DIR'"
     fi
     echo "The PATH lines install.sh added to your shell's startup file (between \"# >>> agentmux PATH >>>\" and \"# <<< agentmux PATH <<<\") are left: delete them if you do not want ~/.local/bin on your PATH."
 }
 case "${1:-}" in --uninstall) shift; uninstall_agentmux "$@"; exit $? ;; esac
-case "${1:-}" in --version|-V) ;; *) register_desktop_entry ;; esac
+case "${1:-}" in --version|-V) ;; *) follow_upgrade; register_desktop_entry ;; esac
 export LD_LIBRARY_PATH="$DIR/usr/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 # A start-at-login entry must run this script, not the raw launcher.
 export AGENTMUX_STABLE_EXE="$DIR/agentmux.sh"
