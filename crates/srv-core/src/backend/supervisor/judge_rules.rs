@@ -29,7 +29,7 @@ use super::settings::JudgeChoice;
 pub struct Judged {
     /// On a local model or a model server of its own.
     pub own_server: bool,
-    /// Its vendor is Anthropic.
+    /// Its vendor is Anthropic. Never on a model server of its own, whatever harness it runs.
     pub anthropic: bool,
     pub level: Privacy,
 }
@@ -85,7 +85,7 @@ pub fn judged_of(mstore: &Store, block: &Block, levels: &HashMap<String, Value>)
         || names_model_server(&env)
         || names_local_model(&block.meta)
         || definition_names_server(mstore, &block.oid);
-    let anthropic = match route {
+    let anthropic = !own_server && match route {
         Some(route) => route == "anthropic",
         // The Claude CLI can be pointed at another company's cloud by a flag, with no route.
         None => provider == "claude" && !["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"].iter().any(|flag| switched_on(&env, flag)),
@@ -128,17 +128,21 @@ fn names_local_model(meta: &MetaMapType) -> bool {
     args.contains(&"--oss") || args.windows(2).any(|w| matches!(w[0], "--model" | "-m") && model_is_local(w[1]))
 }
 
-/// Whether the agent's definition gives its vendor an address of its own.
+/// Whether the agent's definition gives its vendor an address of its own. A store that can't be read answers yes: the
+/// stricter rule then applies.
 fn definition_names_server(mstore: &Store, block_id: &str) -> bool {
-    let definition = mstore
-        .instance_get_active_for_block(block_id)
-        .ok()
-        .flatten()
-        .and_then(|instance| mstore.agent_def_get(&instance.definition_id).ok().flatten());
-    definition.is_some_and(|def| {
-        let url = def.model_vendor_base_url.trim();
-        !url.is_empty() && !is_anthropic_url(url)
-    })
+    let instance = match mstore.instance_get_active_for_block(block_id) {
+        Ok(Some(instance)) => instance,
+        Ok(None) => return false,
+        Err(_) => return true,
+    };
+    match mstore.agent_def_get(&instance.definition_id) {
+        Ok(definition) => definition.is_some_and(|def| {
+            let url = def.model_vendor_base_url.trim();
+            !url.is_empty() && !is_anthropic_url(url)
+        }),
+        Err(_) => true,
+    }
 }
 
 #[cfg(test)]
