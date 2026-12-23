@@ -126,9 +126,14 @@ impl SharedCli {
     }
 
     /// `agentmux-shared-cli-<provider>-<version>-<arch>`: a new pin or another architecture is another volume, and the old
-    /// one is left for the sweep.
+    /// one is left for the sweep. A Python environment's name carries its lock's digest too: a new lock of the same pin is
+    /// installed beside the old one, never over a volume a running container has mounted.
     pub fn volume_name(&self) -> String {
-        format!("{VOLUME_PREFIX}-{}-{}-{}", safe(&self.provider_id), safe(&self.version), self.arch.word())
+        let name = format!("{VOLUME_PREFIX}-{}-{}-{}", safe(&self.provider_id), safe(&self.version), self.arch.word());
+        match &self.route {
+            Route::Cli(_) => name,
+            Route::Python(spec) => format!("{name}-{}", cli_uv::lock_digest(spec)),
+        }
     }
 
     /// The file whose presence says the install is complete (written last).
