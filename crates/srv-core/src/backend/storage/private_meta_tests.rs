@@ -7,6 +7,7 @@ use agentmux_common::ipc::Event;
 use rusqlite::params;
 use serde_json::{json, Value};
 
+use super::error::StoreError;
 use super::private_meta::{saved, SAVED_KEYS};
 use super::store::Store;
 use super::user_workspaces::UserWorkspaceRow;
@@ -121,6 +122,7 @@ fn the_start_up_scrub_takes_out_only_incognito_values_removes_no_row_and_can_run
     let private = store.must_get::<Block>("private").unwrap();
     assert_eq!(private.meta["browser:identity"], json!(JAR));
     assert!(!private.meta.contains_key("url"));
+    assert!(!private.meta.contains_key("browser:popup_from"), "the site a popup was opened from, as an earlier build saved it");
     let kept = store.user_workspace_get("w").unwrap().unwrap().record.unwrap();
     assert!(kept.contains("plain-site.example") && kept.contains(JAR), "{kept}");
 }
@@ -152,6 +154,54 @@ fn the_caller_hears_of_slow_work_only_when_there_is_some() {
     old_row(&store, "db_block", "private", &private);
     assert_eq!((scrub(), told.get()), (1, 2), "a row to rewrite");
     assert_eq!((scrub(), told.get()), (0, 2));
+}
+
+#[test]
+fn a_write_that_fails_or_is_rolled_back_leaves_what_is_held_as_it_was() {
+    let store = Store::open_in_memory().unwrap();
+    store.insert(&mut pane("private", Some(JAR), "hidden-site.example")).unwrap();
+    let url = || store.must_get::<Block>("private").unwrap().meta["url"].clone();
+    let was = json!("https://hidden-site.example/page");
+
+    // The same id again: the row is refused.
+    assert!(store.insert(&mut pane("private", Some(JAR), "other-site.example")).is_err());
+    assert_eq!(url(), was, "after a refused insert");
+
+    let mut next = store.must_get::<Block>("private").unwrap();
+    next.meta.insert("url".into(), json!("https://other-site.example/"));
+    let raw = serde_json::to_value(&next).unwrap();
+    let refuse = "CREATE TEMP TRIGGER no_write BEFORE UPDATE ON db_block BEGIN SELECT RAISE(ABORT, 'refused'); END;";
+    store.conn.lock().unwrap().execute_batch(refuse).unwrap();
+    assert!(store.update(&mut next).is_err());
+    assert_eq!(url(), was, "after a refused update");
+    assert!(store.update_raw("block", "private", &raw).is_err());
+    assert_eq!(url(), was, "after a refused raw update");
+    // A refused write inside a transaction that goes on to commit.
+    store
+        .with_tx(|tx| {
+            assert!(tx.update(&mut next).is_err());
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(url(), was, "after a refused write in a transaction");
+    store.conn.lock().unwrap().execute_batch("DROP TRIGGER no_write").unwrap();
+
+    let rolled_back: Result<(), StoreError> = store.with_tx(|tx| {
+        tx.update(&mut next)?;
+        Err(StoreError::NotFound)
+    });
+    assert!(rolled_back.is_err());
+    assert_eq!(url(), was, "after an update that was rolled back");
+    let rolled_back: Result<(), StoreError> = store.with_tx(|tx| {
+        tx.delete::<Block>("private")?;
+        Err(StoreError::NotFound)
+    });
+    assert!(rolled_back.is_err());
+    assert_eq!(url(), was, "after a delete that was rolled back");
+
+    // What does commit is held.
+    store.with_tx(|tx| tx.update(&mut next)).unwrap();
+    assert_eq!(url(), json!("https://other-site.example/"));
 }
 
 /// The start-up scrub on a copy of a real database: point `SCRUB_COPY_OF` at a COPY of an `objects.db` (it is changed) and
