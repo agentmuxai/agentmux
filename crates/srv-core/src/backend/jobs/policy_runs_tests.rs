@@ -685,6 +685,29 @@ async fn a_run_past_its_timeout_is_interrupted_and_ends_with_infra_timeout() {
     assert!(!super::policy::infra_retryable(&done), "its own timeout isn't retried");
 }
 
+/// A run whose message joined a turn already going is closed at its timeout without stopping that turn: the turn also
+/// holds the other work.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_only_joined_a_turn_is_closed_without_interrupting_it() {
+    let rig = rig();
+    let stopped = interrupts(&rig);
+    let job = make(&rig, "j-joined", |j| j.policy.timeout_minutes = Some(30));
+    let run = rig.sched.fire(&job, slot(0)).await.run_id.unwrap();
+    assert!(rig.store.job_run_bind_turn(&run, 1, true).unwrap());
+    rig.store
+        .conn()
+        .lock()
+        .unwrap()
+        .execute("UPDATE db_job_runs SET started_at_ms = ?2 WHERE id = ?1", rusqlite::params![run, agentmux_common::time::now_ms() - 31 * 60_000])
+        .unwrap();
+
+    assert_eq!(rig.ledger.enforce_timeouts(), 1);
+    let done = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert_eq!((done.state.as_str(), done.infra.as_str()), (state::FINISHED, infra::TIMEOUT));
+    assert!(done.summary.contains("left running"), "{}", done.summary);
+    assert!(stopped.lock().unwrap().is_empty(), "the turn is not interrupted");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_drone_run_past_its_jobs_timeout_is_closed_instead_of_taken_up_after_a_restart() {
     let rig = rig();

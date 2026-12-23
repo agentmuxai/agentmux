@@ -28,6 +28,15 @@ use crate::backend::storage::cron::CronJob;
 use crate::backend::storage::job_runs::{infra, reason, state, JobRun};
 use crate::backend::storage::store::Store;
 
+/// The summary of a stopped run: a joined turn is said to be left running.
+pub(super) fn stop_words(run: &JobRun, summary: &str) -> String {
+    if run.cost_partial {
+        format!("{summary}; its turn also held other work, so it was left running")
+    } else {
+        summary.to_string()
+    }
+}
+
 /// Whether a disabled job is done rather than paused: a one-time job after its
 /// time, or one that reached its fire count or age. Its last run may still be
 /// waiting for a place, and must get one.
@@ -281,9 +290,9 @@ impl RunLedger {
             self.request_remote_stop(run, infra_status, why, summary);
             return false;
         }
-        match self.store.job_run_stop(&run.id, infra_status, why, summary, now_ms()) {
+        match self.store.job_run_stop(&run.id, infra_status, why, &stop_words(run, summary), now_ms()) {
             Ok(true) => {
-                self.interrupt_block(&run.block_id);
+                self.interrupt_run(run);
                 if let Some(drone_run) = run.links["drone_run_id"].as_str() {
                     crate::backend::drone_cancel::cancel_run(drone_run, summary);
                 }
@@ -297,6 +306,14 @@ impl RunLedger {
                 tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't stop a run");
                 false
             }
+        }
+    }
+
+    /// Interrupt `run`'s turn, unless the run only joined it: the turn also holds other work (a person's, say), which a
+    /// job's limit must not stop.
+    pub(super) fn interrupt_run(&self, run: &JobRun) {
+        if !run.cost_partial {
+            self.interrupt_block(&run.block_id);
         }
     }
 
