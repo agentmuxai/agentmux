@@ -529,6 +529,7 @@ impl Controller for ShellController {
             child,
             askpass_guard,
             ssh: ssh_plan.as_ref().map(|(_, dest)| (conn_name.clone(), dest.destination.clone())),
+            wsl: wsl_distro.map(|distro| (distro, std::time::Instant::now())),
             agent_id: agent_id_for_jekt.clone(),
             close_on_exit,
             close_on_exit_delay_ms,

@@ -177,6 +177,25 @@ pub fn parse_list(stdout: &[u8]) -> Vec<String> {
         .collect()
 }
 
+/// The distributions running now. None when there are none (`wsl.exe` then says so and fails),
+/// and when it can't be asked.
+pub async fn list_running() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        use agentmux_common::win32::NoWindow;
+        let mut cmd = tokio::process::Command::new("wsl.exe");
+        cmd.args(["--list", "--running", "--quiet"]).no_window();
+        match tokio::time::timeout(std::time::Duration::from_secs(5), cmd.output()).await {
+            Ok(Ok(out)) if out.status.success() => parse_list(&out.stdout),
+            _ => Vec::new(),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
 /// How long [`list_cached`] keeps an answer.
 const LIST_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
 

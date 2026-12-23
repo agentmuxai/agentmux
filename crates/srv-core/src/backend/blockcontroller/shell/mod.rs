@@ -46,6 +46,7 @@ pub mod start_steps;
 pub mod term_cap;
 pub mod translation;
 pub mod wait_task;
+mod wsl_pane;
 
 // Flat re-exports preserving the pre-split `shell::<item>` call sites used
 // elsewhere in the crate (blockcontroller/mod.rs, acp, persistent, subprocess,

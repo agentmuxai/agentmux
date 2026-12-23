@@ -24,6 +24,7 @@ pub(super) struct ExitWatch {
     pub(super) askpass_guard: Option<crate::backend::remote::askpass::Revoke>,
     /// The SSH connection name and destination, for an SSH pane.
     pub(super) ssh: Option<(String, String)>,
+    pub(super) wsl: Option<(String, std::time::Instant)>,
     pub(super) inner: Arc<Mutex<ShellControllerInner>>,
     pub(super) close_on_exit: bool,
     pub(super) close_on_exit_delay_ms: u64,
@@ -45,6 +46,8 @@ pub(super) struct ExitParts {
     /// The askpass secret lives exactly as long as the shell.
     pub(super) askpass_guard: Option<crate::backend::remote::askpass::Revoke>,
     pub(super) ssh: Option<(String, String)>,
+    /// A WSL pane's distribution and when it started (`wsl_pane`).
+    pub(super) wsl: Option<(String, std::time::Instant)>,
     pub(super) agent_id: Option<String>,
     pub(super) close_on_exit: bool,
     pub(super) close_on_exit_delay_ms: u64,
@@ -59,6 +62,7 @@ impl ShellController {
             child,
             askpass_guard,
             ssh,
+            wsl,
             agent_id,
             close_on_exit,
             close_on_exit_delay_ms,
@@ -69,6 +73,7 @@ impl ShellController {
             child,
             askpass_guard,
             ssh,
+            wsl,
             inner: Arc::clone(&self.inner),
             close_on_exit,
             close_on_exit_delay_ms,
@@ -96,6 +101,7 @@ impl ExitWatch {
             child,
             askpass_guard: askpass_guard_wait,
             ssh: ssh_wait,
+            wsl: wsl_wait,
             inner: inner_wait,
             close_on_exit,
             close_on_exit_delay_ms,
@@ -112,11 +118,18 @@ impl ExitWatch {
         } = self;
         let (exit_code, raw_exit_code) = reap_child(child, block_id_wait.clone()).await;
         drop(askpass_guard_wait);
-        // An SSH pane that lost its connection stays, saying so (ssh_pane).
-        let lost_note = ssh_wait.as_ref().and_then(|(conn, dest)| {
-            let stopped_by_srv = inner_wait.lock().unwrap().proc_status != STATUS_RUNNING;
-            super::ssh_pane::ended(conn, dest, raw_exit_code, stopped_by_srv)
-        });
+        // An SSH pane that lost its connection stays, saying so (ssh_pane), and so does a WSL pane
+        // whose distribution was shut down (wsl_pane).
+        let stopped_by_srv = inner_wait.lock().unwrap().proc_status != STATUS_RUNNING;
+        let lost_note = match (&ssh_wait, &wsl_wait) {
+            (Some((conn, dest)), _) => {
+                super::ssh_pane::ended(conn, dest, raw_exit_code, stopped_by_srv)
+            }
+            (None, Some((distro, started))) if close_on_exit => {
+                super::wsl_pane::ended(distro, raw_exit_code, stopped_by_srv, started.elapsed()).await
+            }
+            _ => None,
+        };
         let close_on_exit = close_on_exit && lost_note.is_none();
 
         tracing::info!(block_id = %block_id_wait, exit_code = exit_code, "process exited");
