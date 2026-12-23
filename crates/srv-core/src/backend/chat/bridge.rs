@@ -101,6 +101,14 @@ impl PostRate {
         queue.push_back(now_ms);
         Ok(())
     }
+
+    /// Uncount the post [`Self::allow`] counted at `now_ms`: it was refused after all, and a refused post uses up nothing.
+    pub fn take_back(&mut self, agent: &str, conversation: &str, now_ms: i64) {
+        let Some(queue) = self.posts.get_mut(&(agent.to_string(), conversation.to_string())) else { return };
+        if let Some(at) = queue.iter().rposition(|t| *t == now_ms) {
+            queue.remove(at);
+        }
+    }
 }
 
 // ---- wakes: one message per burst ----

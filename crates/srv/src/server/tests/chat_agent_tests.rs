@@ -78,6 +78,20 @@ async fn six_posts_a_minute_in_a_conversation_and_the_refusal_says_when_to_try_a
 }
 
 #[tokio::test]
+async fn a_refused_post_uses_up_none_of_the_six_a_minute() {
+    let state = test_state();
+    let jory = agent("toolrefused");
+    let c = dm_with(&state, "toolrefused");
+    for n in 0..8 {
+        let e = call(&state, &jory, "post", json!({ "conversation": c, "body": "my password is hunter2" }), 200_000 + n).unwrap_err();
+        assert!(e.starts_with("INVALID_ARG:"), "{e}");
+    }
+    for n in 0..6 {
+        call(&state, &jory, "post", json!({ "conversation": c, "body": format!("update {n}") }), 201_000 + n).unwrap();
+    }
+}
+
+#[tokio::test]
 async fn a_credential_or_a_body_that_is_empty_or_too_long_is_refused_as_the_window_s_is() {
     let state = test_state();
     let jory = agent("toolguard");

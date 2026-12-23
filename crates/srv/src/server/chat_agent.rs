@@ -191,7 +191,7 @@ fn read(h: &ChatHandle, me: &ChatPrincipal, body: &Value, conversation: String) 
 
 fn post(h: &ChatHandle, me: &ChatPrincipal, body: &Value, conversation: String, now_ms: i64) -> Result<Value, String> {
     let mentions: Vec<String> = body.get("mentions").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-    // The rate limit first: a refused post is the cheap answer.
+    // The rate limit first: a refused post is the cheap answer. A post refused further on is uncounted below.
     if let Err(retry) = RATE.lock().unwrap_or_else(|e| e.into_inner()).allow(&me.id, &conversation, now_ms) {
         return Err(format!(
             "RATE_LIMITED: at most {} posts a minute in one conversation; try again in {retry} s. Post one message with what you have to say rather than several",
@@ -206,7 +206,11 @@ fn post(h: &ChatHandle, me: &ChatPrincipal, body: &Value, conversation: String, 
         mentions,
         attachments: Vec::new(),
     };
-    let message = h.post(me, Sender::Agent(me.id.clone()), cmd, (Vec::new(), Vec::new())).map_err(refused)?;
+    let conversation = cmd.conversation.clone();
+    let message = h.post(me, Sender::Agent(me.id.clone()), cmd, (Vec::new(), Vec::new())).map_err(|e| {
+        RATE.lock().unwrap_or_else(|p| p.into_inner()).take_back(&me.id, &conversation, now_ms);
+        refused(e)
+    })?;
     Ok(json!({ "posted": true, "id": message.id, "conversation": message.conversation, "created_ms": message.created }))
 }
 
