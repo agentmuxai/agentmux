@@ -106,10 +106,12 @@ export function chooseForms(
     rowCount: (widths: Record<string, number>) => number,
     ranked?: RankedSlot
 ): { keys: Set<string>; budget: number | undefined } {
-    const keys = chooseCompactKeys(order, full, compact, rowCount);
-    if (!ranked || !keys.has(ranked.key)) return { keys, budget: undefined };
     const candidates = order.filter((k) => (full[k] ?? 0) > 0 && compact[k] !== undefined && compact[k] < full[k]);
     const target = rowCount({ ...full, ...Object.fromEntries(candidates.map((k) => [k, compact[k]])) });
+    // Once one row cannot hold the strip the jump arrow stays out, so a narrower pane never brings it back.
+    const settle = (picked: Set<string>) => (target > 1 && (full.jump ?? 0) > 0 ? picked.add("jump") : picked);
+    const keys = settle(chooseCompactKeys(order, full, compact, rowCount));
+    if (!ranked || !keys.has(ranked.key)) return { keys, budget: undefined };
     const others = order.filter((k) => k !== ranked.key);
     const everyOther = Object.fromEntries(others.filter((k) => candidates.includes(k)).map((k) => [k, compact[k]]));
     for (const budget of ranked.budgets) {
@@ -119,7 +121,7 @@ export function chooseForms(
         const widths = { ...full, [ranked.key]: width };
         if (rowCount({ ...widths, ...everyOther }) > target + 1e-9) continue;
         const rest = searchKeys(others, widths, compact, rowCount, target);
-        return { keys: new Set([ranked.key, ...rest]), budget };
+        return { keys: settle(new Set([ranked.key, ...rest])), budget };
     }
     return { keys, budget: undefined };
 }

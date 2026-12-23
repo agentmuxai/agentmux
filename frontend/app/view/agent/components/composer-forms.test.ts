@@ -342,3 +342,24 @@ describe("chooseForms: the account never shows a shorter form in a wider strip",
         expect([...chooseForms(order, full, compact, rows, { key: "auth", budgets: ACCOUNT_BUDGETS, middle: {} }).keys]).toEqual(plain);
     });
 });
+
+describe("the jump arrow in a strip that needs two rows", () => {
+    // Every compact form still makes two rows of 411 px, and collapsing the account alone reaches two.
+    const full = { runtime: 230, auth: 160, ctx: 256, hostShell: 150, jump: 80, view: 40 };
+    const compact = { auth: 32, ctx: 112, hostShell: 110, jump: 0, view: 40 };
+    const keysAt = (width: number, widths: Record<string, number> = full) =>
+        chooseForms(COMPACT_ORDER, widths, compact, (w) => rowsAt(width, 6)(foldJumpWidth(w, w.jump ?? 0, 6))).keys;
+
+    it("stays out of the strip", () => {
+        expect(keysAt(411).has("jump")).toBe(true);
+    });
+
+    it("stays while one row holds the strip", () => {
+        expect(keysAt(1000).has("jump")).toBe(false);
+    });
+
+    it("is not named when the strip has no arrow to show", () => {
+        const { jump: _, ...without } = full;
+        expect(keysAt(411, without).has("jump")).toBe(false);
+    });
+});
