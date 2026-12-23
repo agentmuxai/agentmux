@@ -6,6 +6,8 @@
 //! as that agent; these it never changes, because a change would be counted as the person's own choice. Only the
 //! AgentMux window, proven through its host, passes (`RpcContext::operator_only`).
 
+use std::collections::HashMap;
+
 use serde_json::{Map, Value};
 
 use super::rpc_types::RpcContext;
@@ -19,6 +21,7 @@ pub const PERSON_ONLY: &[&str] = &[
     "desktop:allowlist",
     "desktop:blocklist",
     "desktop:grantminutes",
+    "debug:attach:blocked",
     "network:lan_discovery",
     "network:remote_ops",
     "network:vault_sync",
@@ -69,6 +72,21 @@ pub fn refuse_unless_person(ctx: &RpcContext, keys: &Map<String, Value>) -> Resu
         why.push_str(". An agent sets its own environment variables with Agents env_set");
     }
     ctx.operator_only(&why)
+}
+
+/// Debug attach's main switch: anyone turns it off; once it is off, only the person turns it on again.
+const ATTACH_SWITCH: &str = "debug:attach:enabled";
+
+/// `Err` unless the connection is the person's window when the write turns Debug attach on again. `now` is the
+/// settings as they are: only a real `false` is off, so any other value written, a removal included, turns it on.
+pub fn refuse_turning_attach_on(ctx: &RpcContext, keys: &Map<String, Value>, now: &HashMap<String, Value>) -> Result<(), String> {
+    let off = |v: &Value| v.as_bool() == Some(false);
+    let is_off = now.get(ATTACH_SWITCH).is_some_and(off);
+    let turns_on = keys.get(ATTACH_SWITCH).is_some_and(|v| !off(v));
+    if !(is_off && turns_on) {
+        return Ok(());
+    }
+    ctx.operator_only(&format!("Debug attach is switched off ({ATTACH_SWITCH}): only the person switches it on again, in the AgentMux window"))
 }
 
 /// The setting for the environment every command starts with; an agent's own variables go through `Agents env_set`.
@@ -155,6 +173,32 @@ mod tests {
         let agent = RpcContext { agent_id: "korp".into(), ..Default::default() };
         let error = refuse_unless_person(&agent, json!({"cmd:env": {"A": "b"}}).as_object().unwrap()).unwrap_err();
         assert!(error.contains("Agents env_set"), "{error}");
+    }
+
+    #[test]
+    fn who_may_not_attach_is_the_persons_to_change() {
+        let agent = RpcContext { agent_id: "korp".into(), operator_proven: true, ..Default::default() };
+        for value in [json!([]), json!(["other"]), Value::Null] {
+            let write = json!({ "debug:attach:blocked": value });
+            let error = refuse_unless_person(&agent, write.as_object().unwrap()).unwrap_err();
+            assert!(error.contains("debug:attach:blocked"), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_agent_turns_attach_off_but_not_on_again() {
+        let agent = RpcContext { agent_id: "korp".into(), operator_proven: true, ..Default::default() };
+        let off: HashMap<String, Value> = [(ATTACH_SWITCH.to_string(), json!(false))].into();
+        let on = HashMap::new();
+        let write = |value: Value| json!({ ATTACH_SWITCH: value }).as_object().cloned().unwrap();
+        for value in [json!(true), Value::Null, json!("no")] {
+            let error = refuse_turning_attach_on(&agent, &write(value.clone()), &off).unwrap_err();
+            assert!(error.contains("only the person switches it on again"), "{error}");
+            assert!(refuse_turning_attach_on(&agent, &write(value.clone()), &on).is_ok(), "it is on already: {value}");
+            assert!(refuse_turning_attach_on(&RpcContext::operator_for_tests(), &write(value), &off).is_ok());
+        }
+        assert!(refuse_turning_attach_on(&agent, &write(json!(false)), &on).is_ok());
+        assert!(refuse_turning_attach_on(&agent, json!({"term:fontsize": 12}).as_object().unwrap(), &off).is_ok());
     }
 
     #[test]

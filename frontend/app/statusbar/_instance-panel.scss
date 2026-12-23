@@ -81,6 +81,18 @@
     margin-bottom: var(--space-1);
 }
 
+// Delete workspace…, asked under the window list: the list of workspaces, then the confirm.
+.instance-panel-delete-workspace {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+}
+
+.instance-panel-delete-workspace-cancel {
+    align-self: flex-start;
+}
+
 // The open workspace's name heads the window list; double-click or F2 renames it.
 .instance-panel-workspace-title {
     @include mixins.truncate;
@@ -187,6 +199,11 @@
     &:disabled {
         opacity: 0.4;
     }
+}
+
+// A closed window's trash follows its reopen, which is what takes the free space.
+.instance-panel-row-action-next {
+    margin-left: 0;
 }
 
 .instance-panel-window-row-current {

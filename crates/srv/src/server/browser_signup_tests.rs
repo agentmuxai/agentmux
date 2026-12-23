@@ -155,6 +155,8 @@ async fn the_made_password_sent_confirms_its_entry_and_one_typed_by_hand_does_no
     sent(&s, &p, "https://other.example.com", Zeroizing::new("alex".into()), Zeroizing::new(password.clone()));
     assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()], "a form of another site confirms nothing");
     sent(&s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(password.clone()));
+    assert_eq!(kept(&s, &origin)[0].2, [signups::SENT.to_string()], "sending alone confirms nothing");
+    form_gone(&s, &p);
     let (now_id, user, tags, now_password) = kept(&s, &origin)[0].clone();
     assert_eq!((now_id, user.as_str(), tags.len(), now_password), (id, "alex", 0, password));
 }
@@ -169,6 +171,220 @@ async fn a_form_sent_after_the_pane_forgot_the_password_still_confirms_it() {
     // srv restarted, or the 30 minutes passed: nothing in memory names the entry.
     MADE.lock().remove(&p);
     sent(&s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(password));
+    posted(&p);
+    landed(&s, &p, false, true);
     let (now_id, user, tags, _) = kept(&s, &origin)[0].clone();
     assert_eq!((now_id, user.as_str(), tags.len()), (id, "alex", 0));
+}
+
+#[tokio::test]
+async fn a_sign_up_the_site_refuses_on_the_same_page_stays_one_unconfirmed_entry() {
+    let s = state();
+    let (p, origin) = (pane(&s, None), site());
+    // The user name is not typed yet when the password is made.
+    focused(&s, &p, field(&origin));
+    let _ = make(&s, &p).await;
+    let (id, _, _, refused) = kept(&s, &origin)[0].clone();
+    sent(&s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(refused.clone()));
+    // The page shows an error and keeps the form: another password is asked for.
+    focused(&s, &p, Field { username: "alex".into(), ..field(&origin) });
+    let _ = make(&s, &p).await;
+    let again = kept(&s, &origin);
+    assert_eq!(again.len(), 1, "the same account: one entry");
+    assert_eq!(again[0].0, id);
+    assert_ne!(again[0].3, refused);
+    // A form leaving now says nothing about the password just made, which was never sent.
+    form_gone(&s, &p);
+    assert_eq!(kept(&s, &origin)[0].2, [signups::UNCONFIRMED.to_string()]);
+}
+
+#[tokio::test]
+async fn an_answer_that_comes_after_the_person_was_asked_confirms_nothing() {
+    let s = state();
+    let (p, origin) = sent_sign_up(&s).await;
+    give_up(&s, &p);
+    posted(&p);
+    landed(&s, &p, false, true);
+    assert_eq!(kept(&s, &origin)[0].2, [signups::SENT.to_string()]);
+}
+
+/// A sign-up sent with the password made for it, in a pane of its own.
+async fn sent_sign_up(s: &AppState) -> (String, String) {
+    let (p, origin) = (pane(s, None), site());
+    focused(s, &p, field(&origin));
+    let _ = make(s, &p).await;
+    let (_, _, _, password) = kept(s, &origin)[0].clone();
+    sent(s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(password));
+    (p, origin)
+}
+
+#[tokio::test]
+async fn a_sign_up_the_site_answers_with_its_form_or_an_error_stays_unconfirmed() {
+    let s = state();
+    for (is_posted, form, ok) in [(true, true, true), (true, false, false), (false, false, true)] {
+        let (p, origin) = sent_sign_up(&s).await;
+        if is_posted {
+            posted(&p);
+        }
+        landed(&s, &p, form, ok);
+        assert_eq!(kept(&s, &origin)[0].2, [signups::SENT.to_string()], "posted {is_posted}, form {form}, ok {ok}");
+        let asked = question(&s, &p);
+        assert_eq!((asked["unconfirmed"].as_bool(), asked["update"].as_bool()), (Some(true), Some(false)), "{asked}");
+    }
+}
+
+/// The question the pane shows about a sign-in.
+fn question(state: &AppState, block_id: &str) -> Value {
+    state.mstore.get::<Block>(block_id).unwrap().unwrap().meta.get("browser:signin_offer").cloned().unwrap_or(Value::Null)
+}
+
+#[tokio::test]
+async fn a_yes_to_the_question_confirms_the_entry_that_was_made() {
+    use crate::server::browser_signin_offer::{answer, Answer};
+    let s = state();
+    let (p, origin) = sent_sign_up(&s).await;
+    let made = kept(&s, &origin)[0].0.clone();
+    give_up(&s, &p);
+    let id = question(&s, &p)["id"].as_str().unwrap().to_string();
+    answer(&s, &p, &id, Answer::Save).unwrap();
+    let after = kept(&s, &origin);
+    assert_eq!(after.len(), 1, "no second entry");
+    assert_eq!((after[0].0.as_str(), after[0].1.as_str(), after[0].2.len()), (made.as_str(), "alex", 0));
+}
+
+#[tokio::test]
+async fn another_password_made_for_the_form_takes_the_question_down() {
+    let s = state();
+    let (p, origin) = sent_sign_up(&s).await;
+    give_up(&s, &p);
+    assert!(!question(&s, &p).is_null());
+    focused(&s, &p, Field { username: "alex".into(), ..field(&origin) });
+    let _ = make(&s, &p).await;
+    assert!(question(&s, &p).is_null());
+}
+
+#[tokio::test]
+async fn a_posted_sign_up_hidden_while_it_waits_is_not_confirmed_by_that() {
+    let s = state();
+    let (p, origin) = sent_sign_up(&s).await;
+    posted(&p);
+    form_gone(&s, &p);
+    assert_eq!(kept(&s, &origin)[0].2, [signups::SENT.to_string()]);
+}
+
+#[tokio::test]
+async fn a_sign_up_form_that_returns_after_it_was_taken_for_gone_is_unconfirmed_again() {
+    let s = state();
+    let (p, origin) = sent_sign_up(&s).await;
+    form_gone(&s, &p);
+    assert!(kept(&s, &origin)[0].2.is_empty());
+    form_back(&s, &p);
+    assert_eq!(kept(&s, &origin)[0].2, [signups::SENT.to_string()]);
+    assert_eq!(question(&s, &p)["unconfirmed"].as_bool(), Some(true));
+    // The next strong password for the same name replaces it, rather than standing beside it.
+    focused(&s, &p, Field { username: "alex".into(), ..field(&origin) });
+    let _ = make(&s, &p).await;
+    assert_eq!(kept(&s, &origin).len(), 1);
+}
+
+/// A sign-up an agent makes in pane `p`, as `browser_account` does for an Incognito tab. No host in a test: the fill
+/// fails, after the password is kept.
+async fn agent_signs_up(s: &AppState, p: &str, field: Field) {
+    let personal = crate::backend::vault::signins::PERSONAL.to_string();
+    let _ = make_for(s, p, field, personal, "Agent1", "make an account on the test shop", Some(signups::FROM_INCOGNITO), false).await;
+}
+
+#[tokio::test]
+async fn two_sign_ups_in_one_incognito_tab_make_two_entries() {
+    let s = state();
+    let (p, origin) = (pane(&s, Some("incognito:aaaaaaaa-1111")), site());
+    agent_signs_up(&s, &p, field(&origin)).await;
+    let (first, _, _, password) = kept(&s, &origin)[0].clone();
+    sent(&s, &p, &origin, Zeroizing::new("alex".into()), Zeroizing::new(password.clone()));
+    agent_signs_up(&s, &p, field(&origin)).await;
+    let after = kept(&s, &origin);
+    assert_eq!(after.len(), 2, "the second account has its own entry");
+    assert_eq!(after.iter().find(|e| e.0 == first).unwrap().3, password, "the first account's password is untouched");
+}
+
+#[tokio::test]
+async fn a_sign_up_for_another_user_name_never_replaces_the_password_made_before() {
+    let s = state();
+    let (p, origin) = (pane(&s, None), site());
+    let as_user = |name: &str| Field { username: name.into(), ..field(&origin) };
+    agent_signs_up(&s, &p, as_user("alex")).await;
+    let (first, _, _, password) = kept(&s, &origin)[0].clone();
+    // No form is reported sent (a button the listener doesn't know).
+    agent_signs_up(&s, &p, as_user("sam")).await;
+    let after = kept(&s, &origin);
+    assert_eq!(after.len(), 2);
+    assert_eq!(after.iter().find(|e| e.0 == first).unwrap().3, password);
+}
+
+#[tokio::test]
+async fn a_missed_question_leaves_the_sign_in_listed_and_signing_in_with_it_confirms_it() {
+    use crate::backend::vault::signins;
+    use crate::server::browser_signin_offer::{answer, offer, profile_of, settled, Answer};
+    let s = state();
+    let (p, origin) = sent_sign_up(&s).await;
+    let (made, _, _, password) = kept(&s, &origin)[0].clone();
+    give_up(&s, &p);
+    let id = question(&s, &p)["id"].as_str().unwrap().to_string();
+    answer(&s, &p, &id, Answer::NotNow).unwrap();
+
+    let profile = profile_of(&s, &p).unwrap();
+    let origins = [origin.clone()];
+    let listed = signins::offered_to_person(&s.identity_store, &profile, &origins).unwrap();
+    assert_eq!(listed.iter().map(|l| (l.entry.clone(), l.unconfirmed)).collect::<Vec<_>>(), [(made.clone(), true)]);
+    assert!(signins::for_fill(&s.identity_store, &made, &profile, &origins, Some(("korp", None))).is_err(), "no agent is given it");
+    // The pane's own list of the sign-ins its form can take.
+    let in_the_pane = |state: &AppState| state.mstore.get::<Block>(&p).unwrap().unwrap().meta.get("browser:signins").cloned().unwrap_or(Value::Null);
+    crate::server::browser_signin_fill::form(&s, &p, &origin);
+    assert_eq!((in_the_pane(&s)[0]["entry"].as_str(), in_the_pane(&s)[0]["unconfirmed"].as_bool()), (Some(made.as_str()), Some(true)));
+
+    // The person picks it and sends the form; while the page stays, nothing says the site took it.
+    offer(&s, &p, &origin, Zeroizing::new("alex".into()), Some(Zeroizing::new(password)));
+    assert_eq!(kept(&s, &origin)[0].2, [signups::SENT.to_string()]);
+    settled(&s, &p);
+    assert!(kept(&s, &origin)[0].2.is_empty());
+    assert!(question(&s, &p).is_null(), "nothing to ask");
+    assert_eq!((in_the_pane(&s)[0]["entry"].as_str(), in_the_pane(&s)[0]["unconfirmed"].as_bool()), (Some(made.as_str()), None));
+}
+
+/// A sent, unconfirmed entry signed in with from the person's list, and the page that follows: what the pane does on
+/// a navigation, in its order (`credential.Navigated`, then what the new page reports).
+async fn signed_in_with_it(s: &AppState) -> (String, String, String) {
+    use crate::server::browser_signin_offer::{navigated, offer, settled};
+    let (p, origin) = sent_sign_up(s).await;
+    let (made, _, _, password) = kept(s, &origin)[0].clone();
+    give_up(s, &p);
+    offer(s, &p, &origin, Zeroizing::new("alex".into()), Some(Zeroizing::new(password)));
+    settled(s, &p);
+    navigated(&p);
+    crate::server::browser_signin_fill::navigated(s, &p);
+    (p, origin, made)
+}
+
+#[tokio::test]
+async fn a_posted_sign_in_the_site_refuses_leaves_the_entry_sent_and_listed() {
+    use crate::backend::vault::signins;
+    let s = state();
+    let (p, origin, made) = signed_in_with_it(&s).await;
+    crate::server::browser_signin_fill::form(&s, &p, &origin);
+    assert_eq!(kept(&s, &origin)[0].2, [signups::SENT.to_string()]);
+    let profile = crate::server::browser_signin_offer::profile_of(&s, &p).unwrap();
+    let listed = signins::offered_to_person(&s.identity_store, &profile, &[origin.clone()]).unwrap();
+    assert_eq!(listed.iter().map(|l| (l.entry.clone(), l.unconfirmed)).collect::<Vec<_>>(), [(made, true)]);
+    assert!(question(&s, &p).is_null(), "nothing is asked");
+}
+
+#[tokio::test]
+async fn a_posted_sign_in_the_site_takes_stays_confirmed_when_a_later_page_has_a_form() {
+    let s = state();
+    let (p, origin, _) = signed_in_with_it(&s).await;
+    assert!(kept(&s, &origin)[0].2.is_empty(), "the next page has no sign-in form");
+    // Signing out later brings the form back: that says nothing about the sign-in.
+    crate::server::browser_signin_offer::navigated(&p);
+    crate::server::browser_signin_fill::form(&s, &p, &origin);
+    assert!(kept(&s, &origin)[0].2.is_empty());
 }

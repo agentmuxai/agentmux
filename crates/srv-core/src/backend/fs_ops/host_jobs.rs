@@ -19,6 +19,8 @@
 //! - Nothing in a protected place is changed: this computer's rules
 //!   (`ProtectedPaths`), a host's system folders, root and home folder
 //!   (`remote::protected`).
+//! - Two sides that are one folder under two names are found by a marker file
+//!   (`one_place`), never assumed different from their names.
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -31,6 +33,8 @@ use super::platform::{self, display_path};
 use super::ProtectedPaths;
 use crate::backend::remote::files::{RemoteError, RemoteFiles};
 use crate::backend::rpc_types::{FsOpChoice, FsOpKind, FsOpStartResult};
+
+mod one_place;
 
 /// One side of a transfer.
 #[derive(Clone)]
@@ -766,6 +770,12 @@ impl Transfer<'_> {
         let discard = |t: &Transfer<'_>| {
             let _ = t.dest.remove(t.rt, &temp);
         };
+        if let Some(why) = self.onto_itself(src, &temp, replace) {
+            discard(self);
+            job.fail(shown, why);
+            job.advance(1, size);
+            return Outcome::NotDone;
+        }
         // A local source: opened once, checked, then read from that handle.
         let mut local_src = match &self.src {
             End::Local => match open_source(src) {
@@ -839,26 +849,18 @@ impl Transfer<'_> {
         } else {
             self.dest.rename_no_replace(self.rt, &temp, dest)
         };
-        match placed {
-            Ok(()) => {}
-            Err(RenameError::Taken) => {
-                discard(self);
-                job.fail(
-                    shown,
-                    format!(
-                        "Something named “{}” appeared there meanwhile; nothing was replaced.",
-                        self.dest.name(dest)
-                    ),
-                );
-                job.advance(1, 0);
-                return Outcome::NotDone;
-            }
-            Err(RenameError::Other(e)) => {
-                discard(self);
-                job.fail(shown, e);
-                job.advance(1, 0);
-                return Outcome::NotDone;
-            }
+        if let Err(e) = placed {
+            let why = match e {
+                RenameError::Taken => format!(
+                    "Something named “{}” appeared there meanwhile; nothing was replaced.",
+                    self.dest.name(dest)
+                ),
+                RenameError::Other(e) => e,
+            };
+            discard(self);
+            job.fail(shown, why);
+            job.advance(1, 0);
+            return Outcome::NotDone;
         }
         job.advance(1, 0);
         if self.kind == FsOpKind::Move {
@@ -872,91 +874,6 @@ impl Transfer<'_> {
         }
         Outcome::Done
     }
-}
-
-/// One source to transfer, as planned.
-struct Item {
-    src: String,
-    /// Copied into the folder it is already in: kept as `name (n)`.
-    duplicate: bool,
-}
-
-fn under(path: &str, dir: &str) -> bool {
-    path.strip_prefix(dir)
-        .is_some_and(|rest| rest.starts_with('/'))
-        || (dir == "/" && path.starts_with('/') && path != "/")
-}
-
-/// The local plan's rules (`jobs::plan`) where source and destination are
-/// one host's folders: a folder never into itself or a folder of its own; a
-/// move into the folder it is in is nothing to do, a copy there is a
-/// duplicate; and no destination lands on a folder holding another source.
-/// Between two machines none of this can happen.
-/// `sources` are `(as given, resolved)` pairs: the resolved one has its
-/// parent's links resolved (`Realpath`), its own name kept, so a link to an
-/// ancestor isn't taken for the ancestor; `dest_dir` is resolved too.
-fn plan_on_one_host(
-    kind: FsOpKind,
-    src: &End,
-    sources: &[(String, String)],
-    dest: &End,
-    dest_dir: &str,
-) -> Result<Vec<Item>, String> {
-    if !src.same_host(dest) {
-        return Ok(sources
-            .iter()
-            .map(|(s, _)| Item {
-                src: s.clone(),
-                duplicate: false,
-            })
-            .collect());
-    }
-    let verb = if kind == FsOpKind::Move {
-        "move"
-    } else {
-        "copy"
-    };
-    let mut items = Vec::new();
-    let mut keys = Vec::new();
-    for (s, key) in sources {
-        if dest_dir == key || under(dest_dir, key) {
-            return Err(format!("Can't {verb} a folder into itself."));
-        }
-        let in_dest_already = src.parent(key) == dest_dir;
-        if in_dest_already && kind == FsOpKind::Move {
-            continue;
-        }
-        items.push(Item {
-            src: s.clone(),
-            duplicate: in_dest_already,
-        });
-        keys.push(key.clone());
-    }
-    // E.g. copying `/a/d/d` into `/a` would merge into `/a/d`, which holds
-    // the source itself.
-    let landing: std::collections::HashSet<String> = items
-        .iter()
-        .filter(|i| !i.duplicate)
-        .map(|i| src.name(&i.src))
-        .collect();
-    for (item, key) in items.iter().zip(&keys) {
-        let rest = if dest_dir == "/" {
-            key.strip_prefix('/')
-        } else {
-            key.strip_prefix(&format!("{dest_dir}/"))
-        };
-        let Some(rest) = rest else { continue };
-        let mut parts = rest.split('/').filter(|p| !p.is_empty());
-        if let (Some(first), Some(_)) = (parts.next(), parts.next()) {
-            if landing.contains(first) {
-                return Err(format!(
-                    "Can't {verb} there: “{first}” would land on the folder that holds “{}”.",
-                    src.name(&item.src)
-                ));
-            }
-        }
-    }
-    Ok(items)
 }
 
 /// `path`'s entry on `end`, awaited (before the op's thread exists).
@@ -1061,8 +978,8 @@ pub async fn start(
             }
         }
     }
-    let keyed: Vec<(String, String)> = sources.iter().map(|s| (s.clone(), s.clone())).collect();
-    let items = plan_on_one_host(kind, &src, &keyed, &dest, &dest_dir)?;
+    let seen = one_place::look(kind, &src, &sources, &dest, &dest_dir).await?;
+    let items = one_place::plan(kind, &src, &sources, &dest, &dest_dir, &seen)?;
     let shown_dest = dest.show(&dest_dir);
     let requested = sources.len();
     JOBS.start_host(
@@ -1120,7 +1037,7 @@ mod tests {
     use {crate::backend::rpc_types::{FsOpEvent, FsOpEventState}, std::sync::Mutex};
 
     #[cfg(target_os = "linux")]
-    fn events() -> (super::super::jobs::Emit, Arc<Mutex<Vec<FsOpEvent>>>) {
+    pub(super) fn events() -> (super::super::jobs::Emit, Arc<Mutex<Vec<FsOpEvent>>>) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s = seen.clone();
         (
@@ -1130,7 +1047,7 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    async fn finished(seen: &Arc<Mutex<Vec<FsOpEvent>>>) -> FsOpEvent {
+    pub(super) async fn finished(seen: &Arc<Mutex<Vec<FsOpEvent>>>) -> FsOpEvent {
         for _ in 0..500 {
             if let Some(e) = seen
                 .lock()
@@ -1724,13 +1641,6 @@ mod tests {
         // Fine on a Unix machine: a backslash or colon is just a character.
         assert!(name_ok("a\\b.txt", false) && name_ok("a:b", false));
         assert!(name_ok("notes.md", true) && name_ok(".bashrc", true));
-    }
-
-    #[test]
-    fn one_hosts_plan_matches_the_local_rules() {
-        assert!(
-            under("/a/b", "/a") && under("/a", "/") && !under("/ab", "/a") && !under("/a", "/a")
-        );
     }
 
     /// On a host a backslash is part of a name: `a\b.txt` stays itself.

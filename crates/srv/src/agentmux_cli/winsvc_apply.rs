@@ -342,7 +342,8 @@ fn commit(channel: &str, a: &ApplyArgs, layout: &Layout, stage: Option<&Path>, r
             return Err(e);
         }
     };
-    let done = commit_into(channel, layout, stage, readers, &service, report);
+    let port = service_port(a.port, &layout.data_root, channel);
+    let done = commit_into(channel, layout, stage, readers, port, &service, report);
     if done.is_err() {
         if made {
             let _ = service.delete();
@@ -353,7 +354,13 @@ fn commit(channel: &str, a: &ApplyArgs, layout: &Layout, stage: Option<&Path>, r
     done
 }
 
-fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[String], service: &Service, report: &mut Report) -> Result<(), String> {
+/// The web port the service will serve on, resolved as `cmd_run` does: the one it is given, else the one its channel's
+/// settings keep, else the default (settings that do not read stop the server, which says so).
+fn service_port(asked: Option<u16>, data_root: &Path, channel: &str) -> u16 {
+    asked.unwrap_or_else(|| super::settings::read(&data_root.join("channels").join(channel)).map_or(super::settings::DEFAULT_PORT, |s| s.port))
+}
+
+fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[String], port: u16, service: &Service, report: &mut Report) -> Result<(), String> {
     win::finish_definition(service)?;
     let sid = owner_only::account_sid(&winservice::virtual_account(channel))?;
     if !readers.is_empty() {
@@ -370,7 +377,7 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
     if let Err(e) = winevent::register_source() {
         report.say(&format!("Note: {e}"));
     }
-    open_lan_ports(report);
+    open_lan_ports(port, report);
     report.say("Starting the service.");
     let started = win::start(service, WAIT_SECS).map_err(|e| format!("{e}. The service stays installed: `agentmux service status` says how it is, and its log is in {}", layout.data_root.display()));
     // An update is watched until the new version answers, and put back on the version it was on when it does not.
@@ -387,15 +394,16 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
 }
 
 /// The two Windows Firewall rules on AgentMux's ports, which let other computers on a private network reach the service. They name
-/// ports and no program, so every later version, in its new folder, is let in by the same rules and Windows never asks again. This
+/// ports and no program (the range, and the port the service serves on with the websocket port after it), so every later version, in its new folder, is let in by the same rules and Windows never asks again. This
 /// step is an administrator's already, so it adds no prompt; the rules are made only when they are not there. A failure costs the
 /// LAN side and never the service: it is said, with the command that tries again.
-fn open_lan_ports(report: &mut Report) {
+fn open_lan_ports(port: u16, report: &mut Report) {
     use agentmux_lan_firewall::{EXIT_OK, EXIT_UNVERIFIED};
-    match agentmux_lan_firewall::configure() {
+    let ports = [port, port.saturating_add(1)];
+    match agentmux_lan_firewall::configure_for(&ports) {
         EXIT_OK => report.say("Windows Firewall lets other computers on your private networks reach AgentMux (rules on its ports; a new version keeps them)."),
         EXIT_UNVERIFIED => report.say("Note: the Windows Firewall rules for other computers are made, but some of the firewall's other rules could not be read, so it cannot be said that none of them blocks AgentMux. `agentmux doctor` says more."),
-        code => report.say(&format!("Note: the Windows Firewall rules for other computers were not made (code {code}), so the LAN side stays off. `agentmux --configure-lan-firewall` tries again.")),
+        code => report.say(&format!("Note: the Windows Firewall rules for other computers were not made (code {code}), so the LAN side stays off. `agentmux --configure-lan-firewall --lan-tcp-ports {},{}` tries again.", ports[0], ports[1])),
     }
 }
 
@@ -637,6 +645,17 @@ mod tests {
     }
 
     /// Needs an elevated token (the take-over uses the right to take ownership), so it does nothing in a terminal that is not.
+    #[test]
+    fn the_firewall_is_given_the_port_the_service_will_serve_on() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(service_port(None, root.path(), "headless"), 7380);
+        let channel = root.path().join("channels").join("headless");
+        std::fs::create_dir_all(&channel).unwrap();
+        std::fs::write(super::super::settings::settings_path(&channel), r#"{ "port": 7500 }"#).unwrap();
+        assert_eq!(service_port(None, root.path(), "headless"), 7500);
+        assert_eq!(service_port(Some(7600), root.path(), "headless"), 7600, "a port that is given wins");
+    }
+
     #[test]
     fn purge_deletes_a_tree_and_never_follows_a_link_out_of_it() {
         if !owner_only::is_elevated() {

@@ -434,15 +434,8 @@ fn sources_in_extra_folders(tool: Tool, request: &Request) -> Vec<PathBuf> {
                 }
             }
             Tool::Exports => {
-                if let Ok(entries) = std::fs::read_dir(folder) {
-                    for entry in entries.flatten() {
-                        let path = entry.path();
-                        // Only a zip that holds a conversations.json: another zip is not an export.
-                        if parsers::looks_like_export(&path) {
-                            out.push(path);
-                        }
-                    }
-                }
+                // Only a zip that holds a conversations.json: another zip is not an export.
+                out.extend(entries_of(folder).into_iter().filter(|path| parsers::looks_like_export(path)));
             }
             _ => {}
         }
@@ -452,15 +445,14 @@ fn sources_in_extra_folders(tool: Tool, request: &Request) -> Vec<PathBuf> {
 
 /// The folders directly under `dir` (one level: a person's projects folder, not a walk of the home).
 fn one_level_of(dir: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.is_dir())
-                .collect()
-        })
-        .unwrap_or_default()
+    entries_of(dir).into_iter().filter(|p| p.is_dir()).collect()
+}
+
+/// What is directly in `dir`, by name: of two copies of a session the first found is kept, so the order must not be the disk's.
+fn entries_of(dir: &Path) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir).map(|entries| entries.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    paths.sort();
+    paths
 }
 
 /// The size of a file or of every file in a session folder.

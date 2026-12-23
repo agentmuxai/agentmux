@@ -138,6 +138,43 @@ begin
   end;
 end;
 
+// The channels of the AgentMux programs that run from this version's folder, as a person would name them: "the staging
+// channel", "the stable and staging channels". The programs that draw its windows carry their channel's data folder on their
+// command line. "another window or channel" when none says.
+function RunningChannels: String;
+var
+  OutFile, PsDir, Params, Names: String;
+  Lines: TArrayOfString;
+  I, Code, Count: Integer;
+begin
+  Result := 'another window or channel';
+  OutFile := ExpandConstant('{tmp}\agentmux-channels.txt');
+  DeleteFile(OutFile);
+  PsDir := PsQuote(ExpandConstant('{app}') + '\runtime\{#AppVersion}\');
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference = ''Stop''; $d = ''' + PsDir +
+    '''; $c = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { if ([string]$_.CommandLine -match ''[\\/]channels[\\/]([^\\/\x22]+)'') { $Matches[1] } } | Sort-Object -Unique); Set-Content -LiteralPath ''' +
+    PsQuote(OutFile) + ''' -Value $c -Encoding UTF8"';
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    Exit;
+  if (Code <> 0) or (not LoadStringsFromFile(OutFile, Lines)) then
+    Exit;
+  DeleteFile(OutFile);
+  Names := '';
+  Count := 0;
+  for I := 0 to GetArrayLength(Lines) - 1 do
+    if Trim(Lines[I]) <> '' then
+    begin
+      if Count > 0 then
+        Names := Names + ' and ';
+      Names := Names + Trim(Lines[I]);
+      Count := Count + 1;
+    end;
+  if Count = 1 then
+    Result := 'the ' + Names + ' channel'
+  else if Count > 1 then
+    Result := 'the ' + Names + ' channels';
+end;
+
 // Called at the start of ssInstall, before any file is copied. Returns only when nothing from this folder runs; otherwise the
 // person cancels (or the setup is silent) and the setup stops here with the folder untouched.
 procedure StopIfAgentMuxRuns;
@@ -153,10 +190,12 @@ begin
     Running := RunningAfterWaiting(Patience);
     if Running = '' then
       Exit;
-    Said := 'AgentMux is running from the folder setup is installing into: ' + Running + '. It is another AgentMux window or ' +
-      'channel (for example the staging build) that is still using the launcher this setup replaces. Close it, then choose Retry.';
+    // The process ids are for the log. The person, and the updater's notice (it takes the AGENTMUX_RUNNING line), get a name.
+    Log('running programs: ' + Running);
+    Said := 'AgentMux is running from the same install (' + RunningChannels + ')';
     Log('AGENTMUX_RUNNING: ' + Said);
-    if SuppressibleMsgBox(Said, mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+    if SuppressibleMsgBox(Said + '. Quit it (close its window, or Quit from its tray icon), then choose Retry.', mbError,
+      MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
       Abort;
     Patience := 5000;
   end;

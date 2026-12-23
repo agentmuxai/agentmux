@@ -271,8 +271,8 @@ jobs:
                && LIST="$(git diff --name-only --no-renames "$MG_BASE_SHA" "$MG_HEAD_SHA")" \
                && VERDICT="$(printf '%s\n' "$LIST" | node scripts/ci-classify-changes.mjs --queue 2>/tmp/classify.err)"; then
               echo "::notice::$(cat /tmp/classify.err)"
-              if printf '%s\n' "$VERDICT" | grep -qx 'rust=false'; then QUEUE_RUST=false; fi
-              if printf '%s\n' "$VERDICT" | grep -qx 'cef=false'; then QUEUE_CEF=false; fi
+              if grep -qx 'rust=false' <<< "$VERDICT"; then QUEUE_RUST=false; fi
+              if grep -qx 'cef=false' <<< "$VERDICT"; then QUEUE_CEF=false; fi
             else
               echo "::notice::merge queue: no usable file list for this entry, so the Rust and agentmux-cef Windows checks run (R2)"
             fi
@@ -394,12 +394,15 @@ jobs:
     #
     # In the merge queue the Ubuntu leg gets 45 (it had 32; 2026-12-16 a slow runner ran past 32 and the queue took the
     # pull request out, which costs a re-queue of 10 to 35 minutes, more than the 13 extra minutes of waiting). The nextest step below keeps
-    # its own limits, so a stalled test still ends at 28 and the extra time is only for the setup and build of a slow runner.
+    # its own limits, so a stalled test still ends at 41 and the rest is for the setup of a slow runner (median 1 minute, 3 at
+    # most on 147 queue runs of 2026-12-21 and 22).
     # It took 7 to 10 minutes there until the core became its own package and
     # its test harness was built alone, before the server layer's (two builds of about 9 GB at once paged a 16 GB runner,
-    # 2026-11-15), which adds about 4 minutes; the nextest step's two attempts are limited to 18 + 8, and a stalled leg holds every entry behind it until the limit ends it (and only the
-    # limit does: a cancel needs the runner to answer, which a stalled one cannot). 2026-11-13: nine stalls ran to
-    # 50 + 5 minutes, the queue 19 deep behind them.
+    # 2026-11-15), which adds about 4 minutes; the nextest step's two attempts are limited to 25 + 13 (below), and a stalled
+    # leg holds every entry behind it until the limit ends it (and only the limit does: a cancel needs the runner to answer,
+    # which a stalled one cannot). A runner that is gone ignores the step's limit too, and the service ends the job about
+    # 10 minutes after this one (2026-12-21 and 22: four queue runs at 55 minutes), so keep this as low as the step allows.
+    # 2026-11-13: nine stalls ran to 50 + 5 minutes, the queue 19 deep behind them.
     # Windows leg: recent successful PR runs took 6.4-7.6 min (median 7.0), so 15 is about twice 7.0.
     timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 45 || 75) || 15 }}
     steps:
@@ -625,14 +628,18 @@ jobs:
         if: matrix.os != 'windows-latest'
         env:
           IN_QUEUE: ${{ needs.changes.outputs.queue }}
-          # The attempt limits: a PR run takes about 33 minutes (the 2026-11-30 measure, in the job's comment above;
-          # about 11 to 14 in the queue); the first attempt of a PR is ended at 40, about 20% over a healthy run, and
-          # tried once more, which reuses what it built and takes 8 to 13 minutes (15 allowed). The step's limit is the
-          # two together and the job's (above) is over it and the single-process step, so a stall is ended by the
+          # The attempt limits: a PR run takes about 33 minutes (the 2026-11-30 measure, in the job's comment above);
+          # the first attempt of a PR is ended at 40, about 20% over a healthy run, and tried once more, which reuses
+          # what it built and takes 8 to 13 minutes (15 allowed). In the merge queue (147 runs of 2026-12-21 and 22) the
+          # step's median is 14.7 minutes, p95 18.2: about 8.5 for the server layer's harness, 1.3 for the check and 8 for
+          # the core's harness, the tests themselves seconds. The first attempt gets 25, about a quarter over the slowest
+          # healthy runs (18 to 20). A retry compiles the core's harness again from nothing (one crate, one rustc, and no
+          # incremental build in CI, so a killed compile keeps nothing): 7.3 to 7.9 minutes measured, 13 allowed. The
+          # step's limit is over the two together and the job's (above) is over the step's, so a stall is ended by the
           # script and not by the job.
-          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 1080 || 2400 }}
-          CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 480 || 900 }}
-        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 28 || 57 }}
+          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 1500 || 2400 }}
+          CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 780 || 900 }}
+        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 41 || 57 }}
         # The build's warnings go to a file for the ts-rs check below, which used
         # to read them off a separate `cargo check`; pipefail keeps a failing
         # build or test failing the step.
@@ -1488,6 +1495,9 @@ jobs:
       # died at start. The helper builds a client that trusts nothing in that case.
       - name: srv HTTP clients
         run: node scripts/check-srv-http-clients.mjs
+      # `producer | grep -q` under pipefail fails, or passes, by timing (SIGPIPE).
+      - name: No pipeline ends in grep -q under pipefail
+        run: node scripts/check-quiet-grep-pipes.mjs
 
       # What the living docs say about the code is in the code: a cited path, a symbol next to
       # it, no line numbers (the 2026-11-01 architecture audit, finding 6). Today's findings
@@ -1959,6 +1969,62 @@ jobs:
           AGENTMUX_NOTICES_SKIP_RUST: "1"
         run: bash scripts/vite-build.sh --mode production --config vite.config.ts
 
+  demo:
+    name: landing demo tour
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.frontend != 'false' || needs.changes.outputs.rust != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: demo host unit tests
+        run: npx vitest run frontend/demo-host scripts/lib/demo-bundle.test.mjs scripts/demo-tape --maxWorkers=2
+      - name: typecheck
+        run: npx tsc --noEmit -p tsconfig.citypecheck.json
+      - name: privacy scan (story data)
+        run: node scripts/demo-tape/verify.mjs
+      - name: build demo bundle
+        env:
+          AGENTMUX_NOTICES_SKIP_RUST: "1"
+        run: node scripts/build-demo.mjs
+      - name: fixed tour in headless Chromium
+        run: node scripts/demo-spike-run.mjs
+      - name: privacy scan (built bundle)
+        run: node scripts/demo-tape/verify.mjs --bundle dist/demo
+      - name: package release asset smoke test
+        run: node scripts/package-demo.mjs --version 0.0.0 --skip-build --out dist/agentmux-demo-0.0.0.tar.gz
+      - name: upload demo tour report
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: landing-demo-tour-report
+          path: dist/demo/spike-report.json
+          if-no-files-found: ignore
+
   # Single context for branch protection to point at, instead of pinning
   # `rust` and `frontend` individually. #3506: `rust` is a matrix job, and a
   # matrix job skipped by a job-level `if:` reports under its UNEXPANDED name
@@ -2003,7 +2069,7 @@ jobs:
   # evaluateRequiredJobs already treats `failure` as fatal.
   ci-required:
     name: CI required
-    needs: [changes, docs, docs-index, rust, frontend, advisories, cef-windows]
+    needs: [changes, docs, docs-index, rust, frontend, demo, advisories, cef-windows]
     if: always()
     runs-on: ubuntu-latest
     steps:

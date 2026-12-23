@@ -6,11 +6,11 @@
 //! of one account share a refresh token, so using one signs the other out. This module plans the
 //! merge; `server::account_episodes::merge` carries it out.
 //!
-//! Logins are one account when the provider says so: the same provider account and organisation
-//! ([`identity_key_from_oauth_dir`]). A login whose config dir doesn't say (no `.claude.json`
-//! yet) joins the one account of its email, when there is exactly one. One email in two
-//! organisations (a personal and a Team one) is two real accounts with separate quotas and is
-//! never merged.
+//! Logins are one account only when the provider says so: each records a provider account key
+//! ([`merge_key_from_oauth_dir`]: Claude's account and organisation, Codex's workspace) and the
+//! keys match. A login that doesn't say whose it is, and a provider that keeps no such id, is never
+//! merged: removing a login deletes its credentials, and one email can be several accounts with
+//! separate quotas (a personal and a Team one).
 
 use std::collections::HashMap;
 
@@ -36,7 +36,7 @@ fn provider_of(a: &IdentityAccount) -> String {
 }
 
 /// The logins to merge. `key_of` is the provider's own id of the account and organisation a login
-/// is signed in as (`None`: its config dir doesn't say), `is_valid` whether it holds a working
+/// is signed in as (`None`: its config dir doesn't say, so it is left alone), `is_valid` whether it holds a working
 /// sign-in. Only OAuth logins in a config dir are looked at.
 ///
 /// The one kept holds a valid sign-in, the newest if several do, so a valid credential is never
@@ -52,23 +52,13 @@ pub fn plan(accounts: &[IdentityAccount], key_of: impl Fn(&IdentityAccount) -> O
     let mut merges = Vec::new();
     for (_, logins) in by_email.into_iter().filter(|(_, v)| v.len() >= 2) {
         let mut accounts_of: HashMap<String, Vec<&IdentityAccount>> = HashMap::new();
-        let mut unsaid: Vec<&IdentityAccount> = Vec::new();
         for a in logins {
-            match key_of(a) {
-                Some(key) => accounts_of.entry(key).or_default().push(a),
-                None => unsaid.push(a),
+            // A login that doesn't say whose it is stays as it is.
+            if let Some(key) = key_of(a) {
+                accounts_of.entry(key).or_default().push(a);
             }
         }
-        // A login that doesn't say whose it is joins the email's one account, or stays with the
-        // other such logins when no account of this email is known.
-        match accounts_of.len() {
-            0 => {}
-            1 => accounts_of.values_mut().for_each(|v| v.append(&mut unsaid)),
-            _ => unsaid.clear(),
-        }
-        let mut groups: Vec<Vec<&IdentityAccount>> = accounts_of.into_values().collect();
-        groups.push(unsaid);
-        for group in groups.into_iter().filter(|g| g.len() >= 2) {
+        for group in accounts_of.into_values().filter(|g| g.len() >= 2) {
             let keep = group.iter().copied().max_by(|a, b| (is_valid(a), a.created_at, &b.id).cmp(&(is_valid(b), b.created_at, &a.id))).map(|a| a.id.clone());
             if let Some(keep) = keep {
                 let mut drop: Vec<String> = group.iter().filter(|a| a.id != keep).map(|a| a.id.clone()).collect();
@@ -143,10 +133,9 @@ mod tests {
     }
 
     #[test]
-    fn a_login_that_does_not_say_whose_it_is_joins_the_emails_one_account() {
+    fn a_login_that_does_not_say_whose_it_is_is_left_beside_the_emails_one_account() {
         let all = [login("known", "me@x.com", 1), login("bare", "me@x.com", 2)];
-        let got = plan(&all, keys(&[("known", "k")]), valid_unless(&[]));
-        assert_eq!(got, vec![Merge { keep: "bare".into(), drop: vec!["known".into()] }]);
+        assert!(plan(&all, keys(&[("known", "k")]), valid_unless(&[])).is_empty());
     }
 
     #[test]
@@ -156,10 +145,14 @@ mod tests {
     }
 
     #[test]
-    fn logins_that_say_nothing_and_share_an_email_are_one_account() {
-        let all = [login("a", "me@x.com", 1), login("b", "me@x.com", 2)];
-        let got = plan(&all, keys(&[]), valid_unless(&[]));
-        assert_eq!(got, vec![Merge { keep: "b".into(), drop: vec!["a".into()] }]);
+    fn logins_that_say_nothing_and_share_an_email_are_never_merged() {
+        for provider in ["claude", "codex", "grok", "copilot", "muse"] {
+            let mut all = [login("a", "me@x.com", 1), login("b", "me@x.com", 2)];
+            for a in &mut all {
+                a.provider = provider.into();
+            }
+            assert!(plan(&all, keys(&[]), valid_unless(&[])).is_empty(), "{provider}");
+        }
     }
 
     #[test]
