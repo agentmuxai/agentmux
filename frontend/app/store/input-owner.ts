@@ -13,6 +13,7 @@
  * doesn't track it (macOS and Linux until Phase 4) it is `document.hasFocus()`.
  */
 
+import { onKeyOverlayPlaced, overlayCoversPane } from "@/app/platform/pane-overlay";
 import { getApi } from "@/app/store/global";
 import { createSignal } from "solid-js";
 
@@ -56,9 +57,43 @@ function apply(next: InputOwnerReport | null): void {
     for (const listener of listeners) listener();
 }
 
+/** A menu that gets its place this soon after a press is the one the press opened. */
+const MENU_PRESS_MS = 1000;
+
+/**
+ * A menu or popover opened over the page that has the keyboard takes it: Escape closes it and the arrows move in it,
+ * and it hears them only while the app has the keyboard. Opening one does not always move it there: a right click in
+ * the page doesn't, nor, on Windows, does a click on the title bar. The page gets it back when the menu closes
+ * (`onPaneOverlayReleased`, focusManager.ts).
+ *
+ * Only for a press: some menus also open when the pointer rests on their button, and what the person is typing in the
+ * page then stays there.
+ */
+function giveKeysToMenusOverPages(windowLabel: string): void {
+    let pressedAt = Number.NEGATIVE_INFINITY;
+    const take = (): void => {
+        const page = report()?.block_id;
+        if (page == null || !paneHasTheKeys() || !overlayCoversPane(page)) return;
+        getApi().reclaimWindowFocus(windowLabel).catch(() => {});
+    };
+    // The menu may be open already (by the pointer), or be opened by this press, now or a few frames later.
+    const pressed = (): void => {
+        pressedAt = performance.now();
+        setTimeout(take, 0);
+    };
+    // Not the press that repeats a click in a page in this document (browser-pane-outside-click-bridge.ts).
+    document.addEventListener("pointerdown", (e) => e.isTrusted && pressed(), true);
+    // A right click in a page reaches the app as this event, never as a press.
+    void getApi().listen("browser-pane-context-menu", pressed);
+    onKeyOverlayPlaced(() => {
+        if (performance.now() - pressedAt < MENU_PRESS_MS) take();
+    });
+}
+
 /** Follow the host's reports for this window, starting from its current state. */
 export function registerInputOwnerTracking(): void {
     const label = new URLSearchParams(window.location.search).get("windowLabel") ?? "main";
+    giveKeysToMenusOverPages(label);
     void getApi().listen<InputOwnerReport>("input-owner-changed", (payload) => apply(payload ?? null));
     getApi()
         .inputOwnerState(label)
