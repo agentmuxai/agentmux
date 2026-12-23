@@ -14,7 +14,19 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
     }
 }
 
+/// A loop is a timer in this process: where the process ends with the turn, it would fire only until then.
+fn refuse_in_one_turn(one_turn: bool) -> Result<()> {
+    if one_turn {
+        anyhow::bail!(
+            "`every` doesn't work for this agent: its tool process ends with each turn, so the loop would end with this \
+             one. Use `cron` instead, which AgentMux keeps (at most every 15 minutes for an agent's trigger)."
+        );
+    }
+    Ok(())
+}
+
 async fn run_loop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+    refuse_in_one_turn(crate::self_keys::one_turn_process())?;
     let ToolCtx { local_url, auth_key, client, loops, loop_counter, .. } = *cx;
     let prompt = arguments
         .get("prompt")
@@ -190,6 +202,18 @@ async fn run_loop_list(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         ));
     }
     Ok(lines.join("\n"))
+}
+
+#[cfg(test)]
+mod one_turn_tests {
+    use super::*;
+
+    #[test]
+    fn a_loop_is_refused_where_the_process_ends_with_the_turn() {
+        let said = refuse_in_one_turn(true).unwrap_err().to_string();
+        assert!(said.contains("cron") && said.contains("15 minutes"), "{said}");
+        assert!(refuse_in_one_turn(false).is_ok());
+    }
 }
 
 #[cfg(test)]

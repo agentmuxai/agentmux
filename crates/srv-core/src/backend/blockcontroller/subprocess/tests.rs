@@ -677,3 +677,9 @@ async fn a_stop_during_container_startup_cancels_it_and_ends_the_turn() {
     assert_eq!(container_turn_status(&ctrl).await.0, STATUS_DONE, "the stop ended the turn during start-up");
     assert!(cancelled.load(std::sync::atomic::Ordering::SeqCst), "the start-up was dropped, which cancels the download");
 }
+
+#[test]
+fn a_turn_says_it_is_its_own_process() {
+    let config = one_turn(SubprocessSpawnConfig::default());
+    assert_eq!(config.env_vars.get(PER_TURN_VAR).map(String::as_str), Some("1"));
+}

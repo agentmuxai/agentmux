@@ -110,6 +110,13 @@ fn is_container_hint(value: Option<&str>) -> bool {
     value == Some("1")
 }
 
+/// Whether this process lasts for one turn only: srv says so of a turn it runs as its own process (Codex exec, Gemini,
+/// a container agent).
+pub(crate) fn one_turn_process() -> bool {
+    // Off under test: a test run started by such an agent would otherwise refuse its own loops.
+    !cfg!(test) && std::env::var("AGENTMUX_PER_TURN").as_deref() == Ok("1")
+}
+
 /// Fetch the keys if there is no copy yet, or it is older than five minutes (a key replaced while this process ran is picked up then; srv serves the same one until it is replaced). Errors
 /// leave the old copy (or none) in place: signing then falls back to the env
 /// keys, exactly as before M4d-3.
