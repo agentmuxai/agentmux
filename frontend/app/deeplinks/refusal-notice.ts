@@ -7,7 +7,7 @@
  * click opens nothing, and the person learns which computer it is on and the link to open there.
  */
 
-import { pushNotification } from "@/app/store/global";
+import { getApi, pushNotification } from "@/app/store/global";
 import type { OpenOutcome } from "./open-types";
 import { t } from "@/app/i18n/i18n";
 
@@ -24,5 +24,23 @@ export function showRefusal(out: OpenOutcome, label: string): void {
         timestamp: new Date().toISOString(),
         type: "info",
         expiration: Date.now() + NOTICE_MS,
+    });
+}
+
+/** Why srv refused a link another program handed over, as the host passes it on after bringing this window forward. */
+export interface HostRefusal {
+    reason?: string | null;
+    remedy?: string | null;
+}
+
+/**
+ * Shows the host's word that a link from another program was refused. Call it before the window tells srv who it is:
+ * the host hands a link to a window that is starting only after that, and a refusal is not held for a later listener.
+ * The link itself is not named: it can hold a private place.
+ */
+export function listenForRefusedLinks(): void {
+    void getApi().listen<HostRefusal>("deeplink-refused", (why) => {
+        if (!why.reason) return;
+        showRefusal({ outcome: "refused", label: "", reason: { code: "not_allowed", text: why.reason }, ...(why.remedy ? { remedy: { text: why.remedy } } : {}) }, "");
     });
 }
