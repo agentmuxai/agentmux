@@ -67,6 +67,30 @@ fn rect() -> Placed {
 }
 
 #[tokio::test]
+async fn a_floating_open_the_window_refuses_says_so_and_leaves_nothing() {
+    let state = test_state();
+    let tab = tab_in_a_window(&state).await;
+    state.broker.add_observer(Arc::new(|ev: &crate::backend::mps::MuxEvent| {
+        let data = ev.data.clone().unwrap_or_default();
+        if let Some(id) = data["place"]["request_id"].as_str().filter(|_| ev.event == "openfloatingpane") {
+            crate::server::app_api::floater_place::answered(id, Err("a pane is closing".to_string()));
+        }
+    }));
+    let agent = an_agent();
+    let (blocks, workspaces) = {
+        let s = state.srv_state.lock().await;
+        (s.blocks.len(), s.workspaces.len())
+    };
+
+    let err = open_pane(&state, floating(&tab, Some(&agent))).await.expect_err("the window refused");
+
+    assert!(err.contains("a pane is closing"), "{err}");
+    let s = state.srv_state.lock().await;
+    assert_eq!((s.blocks.len(), s.workspaces.len()), (blocks, workspaces));
+    assert!(crate::server::pane_openers::floaters_of(&agent).is_empty());
+}
+
+#[tokio::test]
 async fn an_agents_floating_open_carries_what_it_asked_for_and_answers_where_it_went() {
     let state = test_state();
     let tab = tab_in_a_window(&state).await;
