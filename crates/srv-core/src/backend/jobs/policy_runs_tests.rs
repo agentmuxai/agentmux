@@ -491,6 +491,35 @@ async fn a_waiting_run_of_a_paused_job_ends_as_paused() {
 
 // ── timeout ─────────────────────────────────────────────────────────────
 
+/// A job without a timeout: its run waits for an answer, and after a day without one it ends, so the job's later slots run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_nobody_answers_for_a_day_ends_as_failed_and_lets_the_job_run_again() {
+    let rig = rig();
+    let now = agentmux_common::time::now_ms();
+    let hour = 60 * 60_000;
+    let asks = |id: &str, since: i64, asked: i64| {
+        rig.store.job_run_add_links(id, &json!({ "needs_answer": { "since": now - since, "asked": now - asked } })).unwrap();
+    };
+    let stuck = make(&rig, "j-stuck", |_| {});
+    let overdue = rig.sched.fire(&stuck, slot(0)).await.run_id.unwrap();
+    asks(&overdue, 25 * hour, 24 * hour);
+    let young = rig.sched.fire(&make(&rig, "j-young", |_| {}), slot(0)).await.run_id.unwrap();
+    asks(&young, 23 * hour, 23 * hour);
+    // Off for two days: it asked again a moment ago, so the person has a chance to see it.
+    let back = rig.sched.fire(&make(&rig, "j-back", |_| {}), slot(0)).await.run_id.unwrap();
+    asks(&back, 48 * hour, 60_000);
+
+    assert!(rig.sched.fire(&stuck, slot(1)).await.run_id.is_none(), "its next slot is skipped while it waits");
+    assert_eq!(rig.ledger.enforce_timeouts(), 1);
+    let done = rig.store.job_run_get(&overdue).unwrap().unwrap();
+    assert_eq!((done.state.as_str(), done.infra.as_str(), done.reason.as_str()), (state::FINISHED, infra::TIMEOUT, reason::TIMEOUT));
+    assert!(done.summary.contains("nobody answered"), "{}", done.summary);
+    for id in [&young, &back] {
+        assert_eq!(rig.store.job_run_get(id).unwrap().unwrap().state, state::RUNNING);
+    }
+    assert!(rig.sched.fire(&stuck, slot(2)).await.run_id.is_some(), "and the job runs again");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_past_its_timeout_is_interrupted_and_ends_with_infra_timeout() {
     let rig = rig();
@@ -781,4 +810,22 @@ async fn a_one_time_job_fires_once_and_is_then_disabled() {
     assert_eq!(rig.runs("j-once").len(), 1, "fired once");
     assert_eq!(rig.runs("j-once")[0].scheduled_for_ms, Some(at));
     assert_eq!(rig.fire_count("j-once"), 1);
+}
+
+/// A run that asks again after a restart keeps the time it first asked, and a job's run says what it holds up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_that_asks_again_keeps_when_it_first_asked_until_it_is_answered() {
+    let rig = rig();
+    let run = rig.sched.fire(&make(&rig, "j-asks", |_| {}), slot(0)).await.run_id.unwrap();
+    let wait = |id: &str| rig.store.job_run_get(id).unwrap().unwrap().links["needs_answer"].clone();
+    rig.ledger.run_asks(&run, "Morning\nreport", 1_000);
+    rig.ledger.run_asks(&run, "Morning\nreport", 5_000);
+    assert_eq!(wait(&run), json!({ "since": 1_000, "asked": 5_000 }));
+    let asked = rig.ledger.asked();
+    assert_eq!(asked.len(), 2, "each time it asks");
+    assert!(asked[0].1.starts_with("\u{201c}Morning report\u{201d}") && asked[0].1.contains("next runs are skipped"), "{asked:?}");
+    rig.ledger.run_answered(&run);
+    assert!(wait(&run).is_null());
+    rig.ledger.run_asks(&run, "Morning report", 9_000);
+    assert_eq!(wait(&run)["since"], 9_000, "a new question is a new wait");
 }

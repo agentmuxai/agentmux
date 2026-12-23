@@ -384,6 +384,20 @@ async fn note_attention(
     }
 }
 
+/// The ledger's row of a run follows its question: the operator is told when it asks, and the row says that it waits until
+/// it is answered.
+fn note_question(state: &AppState, ledger_run: &Option<(Arc<crate::backend::jobs::RunLedger>, String)>, drone_id: &str, ev: &RunEvent) {
+    let Some((ledger, ledger_id)) = ledger_run else { return };
+    match ev {
+        RunEvent::NeedsAttention { .. } => {
+            let name = state.id_store.drone_get(drone_id).ok().flatten().map(|d| d.name).unwrap_or_default();
+            ledger.run_asks(ledger_id, &name, now_ms());
+        }
+        RunEvent::AttentionAnswered { .. } => ledger.run_answered(ledger_id),
+        _ => {}
+    }
+}
+
 /// Close the job ledger row of a Drone run: a one-step Message drone hands completion to the receiver's turn; a
 /// one-step Spawn drone records its worker and follows the worker's turn before closing, so closing the run reaps it
 /// only then, unless it is kept.
@@ -539,6 +553,7 @@ pub(crate) fn spawn_run_drain(
             }
             // A run that needs attention shows it in its row, and shows it is going again when answered.
             note_attention(&mstore_for_drain, (&run_id_for_drain, &drone_id_for_drain, started_at), &ev, &handle.final_states, &mut on_row).await;
+            note_question(&state_for_chat, &ledger_run, &drone_id_for_drain, &ev);
             broker_for_drain.publish_event_for::<crate::backend::mps_events::DroneRun>(&run_id_for_drain, &ev, vec![], 0);
         }
     });
