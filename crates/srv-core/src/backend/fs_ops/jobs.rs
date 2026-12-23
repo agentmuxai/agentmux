@@ -248,6 +248,12 @@ impl Jobs {
         Ok(())
     }
 
+    /// `fs.op.running`: those of `op_ids` that are queued or running.
+    pub fn running(&self, op_ids: &[String]) -> Vec<String> {
+        let ops = lock(&self.ops);
+        op_ids.iter().filter(|id| ops.contains_key(*id)).cloned().collect()
+    }
+
     /// `fs.op.cancel`. Wakes the op whether it is copying, waiting on a
     /// conflict or queued for a slot. Unknown or finished ops are ignored.
     pub fn cancel(&self, op_id: &str) {

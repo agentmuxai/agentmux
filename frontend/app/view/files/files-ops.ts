@@ -8,6 +8,7 @@
  * end. docs/specs/SPEC_FILE_BROWSER_PANE_2026_10_01.md §7.1, §7.2.
  */
 
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { makeORef } from "@/app/store/mos";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
@@ -49,6 +50,8 @@ export function sameVolume(sources: readonly string[], dest: string): boolean {
 // ── Jobs ────────────────────────────────────────────────────────────────
 
 export type OpView = FsOpEvent & {
+    /** It ended while the app was disconnected: how it ended is not known. */
+    unseen?: boolean;
     /** A short name for the status line: the one source, or "3 items". */
     label: string;
     /** What the caller handed to `start` for this op, kept until it ends (the model's undo for a move). */
@@ -67,6 +70,7 @@ export class FilesOps {
     private pendingStarts = 0;
     private readonly early = new Map<string, FsOpEvent>();
     private unsubscribe: (() => void) | null;
+    private readonly unsubscribeReconnect = onReconnectRefresh(() => void this.dropEnded());
     /** Called when an op ends, with what to tell the user. */
     onFinished: ((op: OpView) => void) | null = null;
 
@@ -88,7 +92,18 @@ export class FilesOps {
         this.apply(data);
     }
 
-    private apply(data: FsOpEvent): void {
+    /** After a reconnect: an op that ended meanwhile sent its last event to nobody, so srv is asked which still run. */
+    private async dropEnded(): Promise<void> {
+        const asked = this.ops().map((o) => o.op_id);
+        if (asked.length === 0) return;
+        const running = await RpcApi.FsOpRunningCommand(TabRpcClient, { op_ids: asked }).then((r) => r.running, () => null);
+        if (!running) return;
+        for (const op of this.ops()) {
+            if (asked.includes(op.op_id) && !running.includes(op.op_id)) this.apply({ ...op, state: "failed", unseen: true });
+        }
+    }
+
+    private apply(data: FsOpEvent & { unseen?: boolean }): void {
         const view: OpView = { ...data, label: this.labels.get(data.op_id) ?? "items", tag: this.tags.get(data.op_id) };
         const finished = isFinal(data.state);
         this.setOps((list) => {
@@ -185,6 +200,7 @@ export class FilesOps {
     dispose(): void {
         this.unsubscribe?.();
         this.unsubscribe = null;
+        this.unsubscribeReconnect();
     }
 }
 
@@ -201,6 +217,7 @@ export function opProgressParts(op: OpView): { head: string; tail: string } {
 
 /** What the status line says when an op ends. */
 export function opFinishedText(op: OpView): { text: string; tone: "info" | "error" } {
+    if (op.unseen) return { text: `The ${op.kind} of ${op.label} ended while the app was reconnecting: check the folder`, tone: "info" };
     const verb = op.kind === "move" ? "Moved" : "Copied";
     // srv gives a reason when it stopped the op itself (a conflict nobody
     // answered for an hour): say that, not just "canceled" (ReAgent on #4221).

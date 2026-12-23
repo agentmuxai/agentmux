@@ -492,6 +492,7 @@ pub const READ_ONLY: &[&str] = &[
     "fs.git_status",
     "fs.link_file_check",
     "fs.list",
+    "fs.op.running",
     "fs.places",
     "getagentbundles",
     "getagentcontent",

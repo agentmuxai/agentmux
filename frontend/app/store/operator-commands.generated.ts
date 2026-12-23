@@ -264,6 +264,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "fs.list",
     "fs.op.cancel",
     "fs.op.resolve",
+    "fs.op.running",
     "fs.op.start",
     "fs.open",
     "fs.places",

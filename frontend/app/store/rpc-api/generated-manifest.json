@@ -753,6 +753,10 @@
             "method": "FsOpResolveCommand"
         },
         {
+            "command": "fs.op.running",
+            "method": "FsOpRunningCommand"
+        },
+        {
             "command": "fs.op.start",
             "method": "FsOpStartCommand"
         },

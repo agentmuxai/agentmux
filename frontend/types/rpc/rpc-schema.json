@@ -4923,6 +4923,25 @@
     }
   },
   {
+    "command": "fs.op.running",
+    "request": "agentmux_srv_core::backend::rpc_types::fs::FsOpRunningReq",
+    "requestName": "FsOpRunningReq",
+    "requestTs": {
+      "imports": [
+        "FsOpRunningReq"
+      ],
+      "name": "FsOpRunningReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::fs::FsOpRunningResult",
+    "responseName": "FsOpRunningResult",
+    "responseTs": {
+      "imports": [
+        "FsOpRunningResult"
+      ],
+      "name": "FsOpRunningResult"
+    }
+  },
+  {
     "command": "fs.op.start",
     "request": "agentmux_srv_core::backend::rpc_types::fs::FsOpStartReq",
     "requestName": "FsOpStartReq",

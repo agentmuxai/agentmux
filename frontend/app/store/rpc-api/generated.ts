@@ -460,6 +460,8 @@ import type { FsListResult } from "@/types/rpc/FsListResult";
 import type { FsOpCancelReq } from "@/types/rpc/FsOpCancelReq";
 import type { FsOpResolveReq } from "@/types/rpc/FsOpResolveReq";
 import type { FsOpResults } from "@/types/rpc/FsOpResults";
+import type { FsOpRunningReq } from "@/types/rpc/FsOpRunningReq";
+import type { FsOpRunningResult } from "@/types/rpc/FsOpRunningResult";
 import type { FsOpStartReq } from "@/types/rpc/FsOpStartReq";
 import type { FsOpStartResult } from "@/types/rpc/FsOpStartResult";
 import type { FsPathReq } from "@/types/rpc/FsPathReq";
@@ -1839,6 +1841,10 @@ export const GeneratedApi = {
   // command "fs.op.resolve"
   FsOpResolveCommand(client: RpcClient, data: FsOpResolveReq, opts?: RpcOpts): Promise<FsEmptyResult> {
     return client.rpcCall("fs.op.resolve", data, opts);
+  },
+  // command "fs.op.running"
+  FsOpRunningCommand(client: RpcClient, data: FsOpRunningReq, opts?: RpcOpts): Promise<FsOpRunningResult> {
+    return client.rpcCall("fs.op.running", data, opts);
   },
   // command "fs.op.start"
   FsOpStartCommand(client: RpcClient, data: FsOpStartReq, opts?: RpcOpts): Promise<FsOpStartResult> {

@@ -458,6 +458,20 @@ pub struct FsOpCancelReq {
     pub op_id: String,
 }
 
+/// Request for `fs.op.running`: ops a window shows, to ask which still run.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct FsOpRunningReq {
+    pub op_ids: Vec<String>,
+}
+
+/// Those of the asked ops that are queued or running. One that is not has ended, and its last event was sent.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct FsOpRunningResult {
+    pub running: Vec<String>,
+}
+
 /// Where an op is. `done`, `failed` and `canceled` are final: no event
 /// follows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
