@@ -66,11 +66,20 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// Forget a kept message: srv took it, or it left the pane's queue. Nothing happens for an unknown id.
-    pub fn held_message_remove(&self, message_id: &str) -> Result<(), StoreError> {
+    /// Forget a kept message: srv took it, or it left the pane's queue. `false` when none was kept under the id.
+    pub fn held_message_remove(&self, message_id: &str) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute("DELETE FROM db_agent_held_messages WHERE message_id = ?1", params![message_id])?;
-        Ok(())
+        let removed = conn.execute("DELETE FROM db_agent_held_messages WHERE message_id = ?1", params![message_id])?;
+        Ok(removed > 0)
+    }
+
+    /// Whether a message is still kept under the id: then it has not gone to the agent.
+    pub fn held_message_kept(&self, message_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let found: Option<i64> = conn
+            .query_row("SELECT 1 FROM db_agent_held_messages WHERE message_id = ?1", params![message_id], |r| r.get(0))
+            .optional()?;
+        Ok(found.is_some())
     }
 }
 

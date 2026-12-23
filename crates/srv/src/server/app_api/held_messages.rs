@@ -97,6 +97,16 @@ fn keep_unless_claimed<T>(message_id: &str, keep: impl FnOnce() -> T) -> Option<
     Some(keep())
 }
 
+/// A delivered id whose row is still kept, and that no queue holds, never reached the agent: it left with its
+/// controller (a quit that stopped the agent, a torn-down pane). The id is free again, so the send delivers it.
+pub(crate) fn release_abandoned(mstore: &Store, message_id: &str) {
+    let mut ids = taken();
+    let delivered = ids.iter().any(|(id, state)| id == message_id && *state == Taken::Delivered);
+    if delivered && mstore.held_message_kept(message_id).unwrap_or(false) && !blockcontroller::is_queued_anywhere(message_id) {
+        ids.retain(|(id, _)| id != message_id);
+    }
+}
+
 /// `agentinput` was sent an id it already has: a row still kept for a delivered one, not queued any more, goes.
 pub(crate) fn forget_delivered(mstore: &Store, block_id: &str, message_id: &str) {
     if blockcontroller::queued_ahead(block_id, message_id).is_some() {
@@ -167,9 +177,10 @@ pub(crate) fn held_messages(s: &AppState, cmd: CommandHeldMessagesData) -> Resul
         .transpose()
         .map_err(failed)?;
     }
+    let mut removed = false;
     if let Some(id) = &cmd.remove {
         taken_back(id);
-        s.mstore.held_message_remove(id).map_err(failed)?;
+        removed = s.mstore.held_message_remove(id).map_err(failed)?;
     }
     let messages = s
         .mstore
@@ -189,7 +200,7 @@ pub(crate) fn held_messages(s: &AppState, cmd: CommandHeldMessagesData) -> Resul
             queued_at_ms: Some(m.queued_at_ms),
         })
         .collect();
-    Ok(HeldMessagesResult { messages })
+    Ok(HeldMessagesResult { messages, removed })
 }
 
 #[cfg(test)]
@@ -235,6 +246,32 @@ mod tests {
         store.held_message_add("a", &row, 2).unwrap();
         forget_delivered(&store, "no-such-block", "held-test-left");
         assert!(store.held_messages("a").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_delivered_message_that_no_queue_holds_and_is_still_kept_can_be_sent_again() {
+        let store = Store::open_in_memory().unwrap();
+        store
+            .conn()
+            .lock()
+            .unwrap()
+            .execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'claude')", [])
+            .unwrap();
+        let row = HeldMessage {
+            message_id: "held-test-dropped".into(),
+            text: "hi".into(),
+            attachments: "[]".into(),
+            resend: false,
+            queued_at_ms: 0,
+        };
+        // Delivered with no row kept: the agent has it, so the id stays taken.
+        claim("held-test-dropped").new_claim().unwrap().delivered(&store, "no-such-block");
+        release_abandoned(&store, "held-test-dropped");
+        assert!(matches!(claim("held-test-dropped"), Claimed::Already));
+        // Still kept, and no queue has it: it was dropped with its controller.
+        store.held_message_add("a", &row, 1).unwrap();
+        release_abandoned(&store, "held-test-dropped");
+        assert!(claim("held-test-dropped").new_claim().is_some());
     }
 
     #[test]

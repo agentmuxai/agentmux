@@ -1184,6 +1184,14 @@ pub fn queued_ahead(block_id: &str, message_id: &str) -> Option<usize> {
         .and_then(|ctrl| ctrl.as_any().downcast_ref::<subprocess::SubprocessController>().and_then(|c| c.queued_ahead(message_id)))
 }
 
+/// Whether any agent's queue, or what a replaced controller left for its replacement, still holds the person's
+/// `message_id`. `false` for one that left its queue, and for one whose controller was torn down with it.
+pub fn is_queued_anywhere(message_id: &str) -> bool {
+    get_all_controllers().values().any(|ctrl| {
+        ctrl.as_any().downcast_ref::<subprocess::SubprocessController>().is_some_and(|c| c.queued_ahead(message_id).is_some())
+    }) || subprocess::left_for_replacement_holds(message_id)
+}
+
 /// Take back the message the person typed as `message_id` if it still waits in the queue behind `block_id`'s running
 /// process (`agentwithdraw`). `false` is "too late": it is already being delivered, it is not the person's, or this agent
 /// has no such queue (an agent whose process takes a message at once has nothing to take back from).

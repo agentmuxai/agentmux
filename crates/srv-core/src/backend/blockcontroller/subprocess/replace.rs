@@ -70,6 +70,16 @@ pub(super) fn take_left_for_replacement(block_id: &str) -> Option<LeftForReplace
     map.remove(block_id)
 }
 
+/// Whether a replaced controller left the person's `message_id` for its replacement to run.
+pub fn left_for_replacement_holds(message_id: &str) -> bool {
+    let guard = LEFT_FOR_REPLACEMENT.lock().unwrap();
+    let held = guard
+        .iter()
+        .flat_map(|map| map.values())
+        .any(|left| left.held.iter().chain(&left.queued).any(|c| super::withdraw::typed_as(c, message_id)));
+    held
+}
+
 /// Drop what a replaced controller left for `block_id`: the block is gone, so nothing will take it.
 pub fn forget_left_for_replacement(block_id: &str) {
     if let Some(map) = LEFT_FOR_REPLACEMENT.lock().unwrap().as_mut() {

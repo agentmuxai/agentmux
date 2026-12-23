@@ -36,6 +36,9 @@ vi.mock("@/app/store/agent-pane-state-store", () => ({
     snapshot: (_blockId: string) => ({ turnPhase: hub.turnPhase }),
 }));
 vi.mock("@/log/render-trail", () => ({ trail: vi.fn() }));
+// What srv says it still keeps of the pane's message: null, a pane with no agent to ask about.
+const srv = vi.hoisted(() => ({ askKept: vi.fn<(blockId: string, messageId: string) => Promise<unknown> | null>(() => null) }));
+vi.mock("./held-kept", () => ({ askKept: srv.askKept }));
 
 import { SETTLE_WITHOUT_EVENT_MS, usePendingMessageAcceptance } from "./usePendingMessageAcceptance";
 import type { PendingMessage } from "../../../agent-model/state";
@@ -246,6 +249,27 @@ describe("usePendingMessageAcceptance — a delivered message whose acceptance e
         expect(dispatched.map((c) => c.id)).toEqual(["a"]);
         vi.advanceTimersByTime(10_000);
         expect(dispatched.map((c) => c.id)).toEqual(["a", "b"]);
+        dispose();
+    });
+
+    it("draws nothing as sent that srv still keeps: the message is waiting, at its place in the queue", async () => {
+        srv.askKept.mockReturnValueOnce(Promise.resolve({ message_id: "m1", waiting_ahead: 1 }));
+        const pending = [{ id: "m1", text: "hello", delivered: Date.now(), flushing: true } as PendingMessage];
+        const { dispatched, pushedNodes, dispose } = setupLive(pending);
+        await vi.advanceTimersByTimeAsync(SETTLE_WITHOUT_EVENT_MS);
+        expect(srv.askKept).toHaveBeenLastCalledWith(BLOCK_ID, "m1");
+        expect(dispatched).toEqual([{ type: "PendingMessageWaiting", id: "m1", ahead: 1 }]);
+        expect(pushedNodes).toEqual([]);
+        dispose();
+    });
+
+    it("settles it when srv keeps it no longer", async () => {
+        srv.askKept.mockReturnValueOnce(Promise.resolve(undefined));
+        const pending = [{ id: "m1", text: "hello", delivered: Date.now() } as PendingMessage];
+        const { dispatched, pushedNodes, dispose } = setupLive(pending);
+        await vi.advanceTimersByTimeAsync(SETTLE_WITHOUT_EVENT_MS);
+        expect(dispatched.map((c) => c.type)).toEqual(["PendingMessageAccepted"]);
+        expect(pushedNodes).toHaveLength(1);
         dispose();
     });
 

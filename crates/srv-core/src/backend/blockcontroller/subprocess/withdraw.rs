@@ -16,7 +16,7 @@ use crate::backend::blockcontroller::health::TriggerKind;
 
 /// Whether `config` is the message the pane sent as `message_id`, typed by the person: not a jekt, a broadcast, a
 /// schedule or one of AgentMux's own messages, whatever id it carries.
-fn typed_as(config: &SubprocessSpawnConfig, message_id: &str) -> bool {
+pub(super) fn typed_as(config: &SubprocessSpawnConfig, message_id: &str) -> bool {
     config.message_id.as_deref() == Some(message_id) && config.record.as_ref().is_some_and(|r| r.origin.kind == TriggerKind::User)
 }
 

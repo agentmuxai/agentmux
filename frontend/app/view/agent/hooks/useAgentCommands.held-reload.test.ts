@@ -34,12 +34,13 @@ vi.mock("@/app/store/rpc-api", () => ({
         AgentHeldMessagesCommand: async (_c: unknown, cmd: { agent_id: string; add?: Kept; remove?: string }) => {
             let rows = hub.kept.get(cmd.agent_id) ?? [];
             if (cmd.add) rows = [...rows, cmd.add];
+            const removed = !!cmd.remove && rows.some((r) => r.message_id === cmd.remove);
             if (cmd.remove) {
                 rows = rows.filter((r) => r.message_id !== cmd.remove);
                 hub.takenBack.add(cmd.remove);
             }
             hub.kept.set(cmd.agent_id, rows);
-            return { messages: rows };
+            return { messages: rows, removed };
         },
         AgentWithdrawCommand: (...args: unknown[]) => hub.withdraw(...args),
         AgentInputDraftCommand: async (_c: unknown, cmd: { text?: string }) => (cmd.text === undefined ? { text: hub.agentDraft } : {}),
@@ -276,6 +277,23 @@ describe("a message kept for more than an hour", () => {
             expect(hub.restoreRefs).toHaveBeenCalledWith([IMAGE, IMAGE]);
             expect(p.pending()).toEqual([]);
             expect(hub.kept.get("agent-1")).toEqual([]);
+        });
+    });
+
+    it("goes into one composer only when two windows open on the agent at once", async () => {
+        hub.kept.set("agent-1", rows());
+        hub.status.mockResolvedValue({ turn_active: false });
+        const written: string[] = [];
+        await createRoot(async (dispose) => {
+            const windows = ["block-one", "block-two"].map((id) => ({ ...pane(id), stop: registerComposerRestore(id, (text) => written.push(text)) }));
+            await Promise.all(windows.map((w) => w.commands.restoreHeldMessages()));
+            await settle();
+            expect(written).toEqual(["first\n\nsecond"]);
+            expect(hub.restoreRefs).toHaveBeenCalledTimes(1);
+            expect(windows.flatMap((w) => w.pending())).toEqual([]);
+            expect(sent()).toEqual([]);
+            for (const w of windows) w.stop();
+            dispose();
         });
     });
 

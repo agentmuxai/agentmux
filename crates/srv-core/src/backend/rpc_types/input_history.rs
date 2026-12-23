@@ -241,4 +241,6 @@ pub struct CommandHeldMessagesData {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct HeldMessagesResult {
     pub messages: Vec<HeldMessageEntry>,
+    /// This call's `remove` took a kept message: `false` when it was gone already, or nothing was to be removed.
+    pub removed: bool,
 }

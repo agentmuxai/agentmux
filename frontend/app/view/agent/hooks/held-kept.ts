@@ -12,6 +12,7 @@
  */
 
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
+import { getBlockMetaKeyAtom } from "@/app/store/block-atom-cache";
 import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import type { PaneFailure } from "@/app/store/agent-pane-state/types";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -89,6 +90,24 @@ export async function dropHeld(agentId: string, messageId: string): Promise<void
     } catch {
         // srv drops it itself when it takes the message.
     }
+}
+
+/** Removes a message's kept copy for this window to use: false when another had it already, so it is not this one's. */
+async function takeHeld(agentId: string, messageId: string): Promise<boolean> {
+    try {
+        return (await RpcApi.AgentHeldMessagesCommand(TabRpcClient, { agent_id: agentId, remove: messageId })).removed;
+    } catch {
+        // srv didn't answer: the copy may still be there, so the text is shown rather than lost.
+        return true;
+    }
+}
+
+/** What srv still keeps under the pane's message `messageId`, which means the agent hasn't got it: undefined when
+ *  nothing. Null, with nothing asked, when the pane has no agent. */
+export function askKept(blockId: string, messageId: string): Promise<HeldMessageEntry | undefined> | null {
+    const agentId = getBlockMetaKeyAtom(blockId, "agentId")() as string | undefined;
+    if (!agentId) return null;
+    return keptHeld(agentId, blockId).then((kept) => kept.find((k) => k.message_id === messageId));
 }
 
 /** The agent's held messages, oldest first, each saying whether srv has it queued behind `blockId`'s running turn. */
@@ -180,18 +199,22 @@ function showKept(pane: HeldPane, s: HeldState, k: HeldMessageEntry, old: boolea
 }
 
 /** Puts old messages back into the composer, in order, when nothing is in it: nothing typed, saved or attached.
- *  False when something is. */
+ *  False when something is. Another window showing this agent may be doing the same: each message goes to the one
+ *  whose removal took it. */
 async function intoEmptyComposer(pane: HeldPane, agentId: string, old: HeldMessageEntry[]): Promise<boolean> {
     const tray = getAttachmentDraft(pane.blockId);
     const busy = () => !!getComposerDraft(pane.blockId)?.trim() || !tray.isEmpty();
     // The agent's saved draft reaches the composer a moment after the pane opens: it counts as something in it.
     if (busy() || (await agentDraft(agentId))?.trim() || busy()) return false;
-    const text = old.map((k) => k.text).filter(Boolean).join("\n\n");
+    const taken = await Promise.all(old.map((k) => takeHeld(agentId, k.message_id)));
+    const mine = old.filter((_, i) => taken[i]);
+    const text = mine.map((k) => k.text).filter(Boolean).join("\n\n");
+    // Typed while the copies were removed: the restored text is added below it, and the composer saves the whole.
+    const empty = !busy();
     restoreToComposer(pane.blockId, text);
-    if (text) saveAgentDraft(agentId, text);
-    const attachments = old.flatMap((k) => k.attachments ?? []);
+    if (text && empty) saveAgentDraft(agentId, text);
+    const attachments = mine.flatMap((k) => k.attachments ?? []);
     if (attachments.length > 0) void tray.restoreRefs(attachments);
-    await Promise.all(old.map((k) => dropHeld(agentId, k.message_id)));
     return true;
 }
 

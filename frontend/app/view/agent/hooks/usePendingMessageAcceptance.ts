@@ -27,6 +27,7 @@ import type { PendingMessage } from "../../../agent-model/state";
 import type { UserMessageNode } from "../../../agent-model/types";
 import { STARTUP_HEADING_RE } from "../stream-parser";
 import type { StreamFlushQueue } from "../stream-flush-queue";
+import { askKept } from "./held-kept";
 
 /** How long a delivered held message may wait for its acceptance event before the pane settles it itself. */
 export const SETTLE_WITHOUT_EVENT_MS = 15_000;
@@ -158,7 +159,7 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
     );
     onCleanup(() => acceptedUnsub());
 
-    settleDeliveredWithoutEvent(opts.blockId, getPending, accept);
+    settleDeliveredWithoutEvent(opts.blockId, getPending, accept, opts.model);
 
     // srv holds a message while the agent's process is alive (a turn running, or only a command the model sent to
     // the background): it says so, and how many messages are ahead, so the panel doesn't promise "any moment".
@@ -173,12 +174,16 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
  * A held message is sent with no expiry, so if its acceptance event never reaches the pane (the srv log shows it
  * published) the "Sending" row would stay for good. srv publishes the acceptance before it answers the send, so a
  * delivered entry still here, and not waiting behind the agent's process, is settled the way the event would have.
+ * Unless srv still keeps the message: then the agent hasn't got it (a second send of an id srv holds is also answered
+ * ok), and it is shown waiting, never as sent.
  */
 function settleDeliveredWithoutEvent(
     blockId: string,
     getPending: Accessor<PendingMessage[]>,
     accept: (messageId: string, startTurn: boolean) => void,
+    model: AgentPaneModel,
 ): void {
+    const stillWaiting = (id: string, ahead: number) => model.dispatchPane({ type: "PendingMessageWaiting", id, ahead });
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     createEffect(() => {
         const live = new Set<string>();
@@ -198,7 +203,9 @@ function settleDeliveredWithoutEvent(
                     console.warn(
                         `[pending] pane=${blockId.slice(0, 7)} message=${m.id} settled ${Date.now() - (m.delivered ?? 0)}ms after srv answered: the acceptance event never reached the pane`,
                     );
-                    accept(m.id, false);
+                    const asked = askKept(blockId, m.id);
+                    if (!asked) return accept(m.id, false);
+                    void asked.then((kept) => (kept ? stillWaiting(m.id, kept.waiting_ahead ?? 0) : accept(m.id, false)));
                 }, wait),
             );
         }
