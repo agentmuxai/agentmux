@@ -537,8 +537,8 @@ impl ShellNodeRunner {
 
         let tx_out = tx.clone();
         let t_stdout = tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let (mut reader, mut buf) = (BufReader::new(stdout), Vec::new());
+            while let Some(line) = next_line(&mut reader, &mut buf).await {
                 let ts = now_ms();
                 let _ = tx_out.send(("stdout", line, ts));
             }
@@ -546,8 +546,8 @@ impl ShellNodeRunner {
 
         let tx_err = tx.clone();
         let t_stderr = tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let (mut reader, mut buf) = (BufReader::new(stderr), Vec::new());
+            while let Some(line) = next_line(&mut reader, &mut buf).await {
                 let ts = now_ms();
                 let _ = tx_err.send(("stderr", line, ts));
             }
@@ -754,6 +754,24 @@ fn publish_chunk(broker: &Broker, _block_id: &str, shell_id: &str, kind: &str, c
     broker.publish_event::<crate::backend::mps_events::ShellChunk>(&event, shell_scopes(shell_id), 1024);
 }
 
+/// The next line of a command's output, decoded with replacement: a byte that isn't UTF-8 (a file name in a Windows
+/// code page) must not end the stream and close the pipe. `None` at the end.
+async fn next_line<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R, buf: &mut Vec<u8>) -> Option<String> {
+    buf.clear();
+    match reader.read_until(b'\n', buf).await {
+        Ok(0) | Err(_) => None,
+        Ok(_) => {
+            if buf.last() == Some(&b'\n') {
+                buf.pop();
+                if buf.last() == Some(&b'\r') {
+                    buf.pop();
+                }
+            }
+            Some(String::from_utf8_lossy(buf).into_owned())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     // A real process, so ignored like the other real-process tests in this crate:
@@ -870,6 +888,35 @@ mod tests {
             return format!("(no output; {}; stderr: {})", out.status, String::from_utf8_lossy(&out.stderr).trim());
         }
         text
+    }
+
+    #[tokio::test]
+    async fn a_line_that_is_not_utf8_does_not_end_the_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("latin1.txt");
+        std::fs::write(&file, b"first\ncaf\xe9\nlast\n").unwrap();
+        let broker = Arc::new(Broker::new());
+        let runner = ShellNodeRunner {
+            shell_id: "latin-1".into(),
+            block_id: "block-1".into(),
+            cmd: format!("{} \"{}\"", if cfg!(windows) { "type" } else { "cat" }, file.display()),
+            title: "t".into(),
+            cwd: None,
+            launch: None,
+            askpass_secret: None,
+            extra_env: HashMap::new(),
+            broker: Arc::clone(&broker),
+            registry: ShellSessionRegistry::new(),
+            capture_stdin: false,
+            scrubber: None,
+            stdin_once: None,
+            secret_dir: None,
+            capture: None,
+        };
+        runner.run().await;
+        let events = broker.read_event_history(crate::backend::mps::EVENT_SHELL_CHUNK, "shell:latin-1", 20);
+        let text = events.iter().map(|e| e.data.clone().unwrap_or_default().to_string()).collect::<Vec<_>>().join("\n");
+        assert!(text.contains("first") && text.contains("caf\u{fffd}") && text.contains("last"), "{text}");
     }
 
     #[tokio::test]
