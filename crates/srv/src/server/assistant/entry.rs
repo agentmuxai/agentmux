@@ -47,7 +47,7 @@ pub(crate) fn vendor_display_name(vendor: &str) -> &'static str {
         "chatgpt" => "ChatGPT",
         "gemini" => "Gemini",
         "grok" => "Grok",
-        "muse" => "Meta Muse",
+        "muse" | "meta-muse" => "Meta Muse",
         _ => "Assistant",
     }
 }

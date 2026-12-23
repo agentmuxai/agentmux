@@ -627,3 +627,56 @@ fn the_fragments_kept_as_unproven_are_counted_by_why() {
     assert_eq!(plan.stats.unproven_by_cause.get("message_of_another_role"), Some(&1));
     assert_eq!(plan.stats.unproven_by_cause.get("unknown_delta_kind"), Some(&3));
 }
+
+#[test]
+fn a_reply_whose_withheld_value_arrived_in_pieces_is_stored_once() {
+    let value = "s3cret-split-across-deltas-84f1";
+    crate::backend::transcript::withhold::hold("compact-split-test", value, None);
+    let said = format!("the key is {value}, keep it");
+    let input = json!({ "command": value }); // split by `tool_reply` inside the value
+    // Stored as append stores it: each line masked on its own, so the pieces stay and the complete line does not.
+    let mut old = vec![user("go")];
+    old.extend(text_reply("m1", &said));
+    old.extend(tool_reply("m2", "toolu_1", &input));
+    old.extend(msg_end());
+    old.push(result());
+    let old: Vec<String> = old.iter().map(|l| crate::backend::transcript::withhold::text(l).into_owned()).collect();
+    let (new, plan) = check(&old, WindowEnd::Open);
+    crate::backend::transcript::withhold::release("compact-split-test");
+    assert_eq!(kinds(&new), vec!["user", "assistant", "assistant", "result"]);
+    assert_eq!(plan.stats.interrupted_lines, 0);
+}
+
+#[test]
+fn a_reply_holding_a_whole_key_of_several_lines_is_stored_once() {
+    // The last line is too short to be masked on its own.
+    let body = ["MIIEvQIBADANBgkqhkiG9w0BAQEFAASC0001", "q8Yt3mZr0VbXc5Lp2nAa9Ds7Fg4Hj6Kk0002", "Zx9Cv7Bn5Mm3As1Df2Gh4Jk6Lz8Qw0Er0003", "Qx9="];
+    let key = format!("-----BEGIN TEST KEY-----\n{}\n-----END TEST KEY-----", body.join("\n"));
+    crate::backend::transcript::withhold::hold("compact-key-test", &key, None);
+    let said = format!("here it is:\n{key}\ndone");
+    let input = json!({ "command": format!("echo '{key}'") });
+    // Stored as append stores it: a piece that holds a whole line of the key has that line masked, and the complete
+    // line has one mark for the whole key.
+    let mut old = vec![user("go")];
+    old.extend(text_reply("m1", &said));
+    old.extend(tool_reply("m2", "toolu_1", &input));
+    old.extend(msg_end());
+    old.push(result());
+    let old: Vec<String> = old.iter().map(|l| crate::backend::transcript::withhold::text(l).into_owned()).collect();
+    let (new, plan) = check(&old, WindowEnd::Open);
+    crate::backend::transcript::withhold::release("compact-key-test");
+    assert_eq!(kinds(&new), vec!["user", "assistant", "assistant", "result"]);
+    assert_eq!(plan.stats.interrupted_lines, 0);
+}
+
+#[test]
+fn what_stands_under_a_mark_may_only_be_what_masking_in_pieces_leaves() {
+    let kept = "a sentence the person would want to keep";
+    assert!(!stored_as("[withheld]", &format!("{kept} [withheld]")));
+    assert!(!stored_as("[withheld]", &format!("[withheld] {kept}")));
+    assert!(!stored_as("[withheld]", &format!("[withheld]\n{kept}\n[withheld]")));
+    assert!(!stored_as("[withheld]", "-----BEGIN TEST KEY-----\nno mark in it"));
+    assert!(stored_as("key: [withheld] end", "key: -----BEGIN TEST KEY-----\n[withheld]\nQx9=\n-----END TEST KEY----- end"));
+    // As a JSON input holds its line breaks.
+    assert!(stored_as(r#"{"a":"[withheld]"}"#, r#"{"a":"[withheld]\n[withheld]\r\nQx9="}"#));
+}

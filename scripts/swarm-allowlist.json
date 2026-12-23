@@ -1,0 +1,4 @@
+[
+    { "pattern": "docs/specs/SPEC_SWARM_[A-Z0-9_]+\\.md", "reason": "A dated record, cited by its file name." },
+    { "pattern": "swarm:[a-z]+", "reason": "A stored setting key, until the stored names change." }
+]

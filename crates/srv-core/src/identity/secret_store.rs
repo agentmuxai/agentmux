@@ -572,6 +572,14 @@ fn probe_now() -> KeychainProbe {
     }
 }
 
+/// Where this process keeps `account_id`, in words that tell one secret store from another: never the secret.
+pub(crate) fn place_of(account_id: &str) -> String {
+    match FILE_STORE.get() {
+        Some(dir) => format!("the secret files in {}", dir.display()),
+        None => format!("the system keychain (item {})", super::keychain_names::keychain_account(account_id)),
+    }
+}
+
 /// Which backend this process uses, for logs: `"keychain"` or `"file"`.
 pub fn backend_name() -> &'static str {
     if FILE_STORE.get().is_some() {

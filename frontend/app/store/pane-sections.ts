@@ -121,13 +121,30 @@ export function movedSection(view: string | null | undefined, section: string): 
     return MOVED_SECTIONS.find((m) => m.from.view === view && m.from.section === section)?.to ?? null;
 }
 
+/** `meta` in today's names when it uses the ones the Swarm pane is being renamed to (`view: fleet`,
+ *  `fleet:section`): docs/specs/SPEC_SWARM_PANE_RENAMED_FLEET_2026_12_21.md. srv does the same
+ *  (`current_view_name`). Any other meta comes back as it is. */
+export function currentViewNames(meta: Record<string, unknown>): Record<string, unknown> {
+    if (meta.view !== "fleet" && meta.view !== "swarm") return meta;
+    const newer = Object.keys(meta).filter((k) => k.startsWith("fleet:"));
+    if (meta.view === "swarm" && newer.length === 0) return meta;
+    const out: Record<string, unknown> = { ...meta, view: "swarm" };
+    for (const key of newer) {
+        const current = `swarm:${key.slice("fleet:".length)}`;
+        out[current] ??= out[key];
+        delete out[key];
+    }
+    return out;
+}
+
 /** `meta` as the pane that holds a moved section reads it: a blockdef or `panes.open` meta naming
  *  the old pair (`view: swarm`, `swarm:section: kanban`) comes back naming the new one. Any other
  *  meta comes back as it is. */
 export function movedMeta(meta: Record<string, unknown>): Record<string, unknown>;
 export function movedMeta(meta: Record<string, unknown> | undefined): Record<string, unknown> | undefined;
-export function movedMeta(meta: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
-    if (!meta) return meta;
+export function movedMeta(given: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+    if (!given) return given;
+    const meta = currentViewNames(given);
     const whole = typeof meta.view === "string" ? movedView(meta.view) : null;
     if (whole) {
         const { [sectionKeyOf(String(meta.view))]: _old, ...rest } = meta;

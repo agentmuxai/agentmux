@@ -438,6 +438,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "people.revoke",
     "people.shared",
     "people.split",
+    "person.timezone",
     "pins.adopt",
     "pins.forget",
     "pins.list",

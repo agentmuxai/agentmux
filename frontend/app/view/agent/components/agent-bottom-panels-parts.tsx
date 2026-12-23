@@ -150,7 +150,7 @@ export function RecoveryBanners(part: Part): JSX.Element {
     return (
         <>
             {/* Something other than the user asked to shut this agent down:
-                30 s to keep it (SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5). */}
+                10 s to keep it (SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5). */}
             <ShutdownPendingBanner blockId={p.blockId} agentId={p.agentId} agentName={p.agentName} />
             {/* A sensitive operation the super agent approved: the person can veto it. */}
             <SensitiveBanner />

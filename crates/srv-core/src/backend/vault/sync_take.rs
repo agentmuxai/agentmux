@@ -15,6 +15,8 @@
 //!   is waiting to be confirmed (then the delete is the kept side of a conflict, and the entry stays).
 //! - A change to an entry this machine deleted brings the entry back when it is the later of the two, under the id the record
 //!   names, and the delete is kept as a version that holds no value.
+//! - So does a change that arrived and had not been taken when the entry was deleted here: the delete was made without seeing
+//!   it. The entry comes back with none of the grants or shares it had.
 //!
 //! A record names an entry by one of its link ids (`sync_links`), and never makes a second entry for an id that one entry
 //! has. A new entry is made with the ids the record carries, the record's own first, in the same transaction as its row, so a
@@ -253,6 +255,10 @@ impl Taker<'_> {
             let won = if a.how == "won" { a.kept.clone() } else { None };
             let result = match a.how.as_str() {
                 "lost" => self.keep_incoming(&rec, a.kept.as_deref().unwrap_or_default(), now_ms),
+                _ if self.written_over_here(&rec)? => {
+                    let apart = Kept::SameTime { machine: rec.header.version.machine.clone() };
+                    self.keep_incoming(&rec, &apart.label(), now_ms)
+                }
                 _ => self.current(&rec, won.as_deref(), false, now_ms),
             };
             self.note_for_retake(&rec.header, matches!(&result, Err(_) | Ok(Effect::Deferred(_))), won.as_deref())?;
@@ -260,6 +266,21 @@ impl Taker<'_> {
             out.push((rec.header.record.clone(), result));
         }
         Ok(out)
+    }
+
+    /// Whether this machine wrote a change of `rec`'s entry into the log after `rec` arrived and before the store took it:
+    /// that change was made to a value that had never seen `rec`'s, so `rec` is the other side of a conflict, not the
+    /// entry's value. The log alone says it follows on. A record of this machine's own that is itself waiting to be
+    /// taken is not one written here: it came back from another machine (a restore from a backup).
+    fn written_over_here(&self, rec: &Record) -> Result<bool, String> {
+        let h = &rec.header;
+        if self.store.vault_entry_of_link(&h.record).map_err(|e| e.to_string())?.is_none() {
+            return Ok(false);
+        }
+        let current = log::current(&self.store.conn().lock().unwrap_or_else(|e| e.into_inner()), &h.collection, &h.record).map_err(|e| e.to_string())?;
+        let Some(current) = current.filter(|c| c.header.version != h.version && c.header.version.machine == self.machine) else { return Ok(false) };
+        let waiting = sync_capture::arrived_pending(self.store, &h.collection)?;
+        Ok(!waiting.iter().any(|a| a.origin == current.header.origin && a.seq == current.header.seq))
     }
 
     /// Takes again the records of `vault` that the log holds and the store did not take (an error, a key not here yet, a kind
@@ -427,8 +448,13 @@ impl Taker<'_> {
         // This machine's own larger record is left for the smaller: if what the entry holds here is not what that record
         // says, this machine's value is kept beside it as a version of its own, as for a change made at the same time.
         let adopt_label = Kept::SameTime { machine: self.machine.to_string() }.label();
-        let lost = match (&adopting, &existing) {
-            (Some(_), Some(old)) if lost.is_none() && self.differs(old, &row, body) => Some(adopt_label.as_str()),
+        // A delete made here that had not seen this record gives way to it: the entry comes back, and says it was deleted.
+        let deleted_here = existing.is_none() && sync_capture::deleted_here(store, &h.collection, &h.record)?;
+        let undone = Kept::Deleted { machine: self.machine.to_string() }.label();
+        let lost = if deleted_here { Some(undone.as_str()) } else { lost };
+        // So is a change made here that is in no log yet: the record was not made with it in view.
+        let lost = match &existing {
+            Some(old) if lost.is_none() && self.differs(old, &row, body) && (adopting.is_some() || self.unsent(old)?) => Some(adopt_label.as_str()),
             _ => lost,
         };
         let mut kept = Vec::new();
@@ -459,6 +485,9 @@ impl Taker<'_> {
         };
         if !store.vault_take_write(&write).map_err(|e| e.to_string())? {
             return Ok(None);
+        }
+        if deleted_here {
+            sync_capture::forget_gone(store, &h.collection, &h.record)?;
         }
         // What was written is what is marked as seen, not what the store holds by now: a change made here after the write is
         // not in the log, and the next capture has to send it.
@@ -517,6 +546,11 @@ impl Taker<'_> {
         if moved {
             return Ok(Effect::None);
         }
+        // A change made here that is in no log yet: the delete was made without it, and a removal never beats a later
+        // edit. The next capture writes the entry again.
+        if self.unsent(&row)? {
+            return Ok(Effect::KeptInLog(format!("deleted on {} while it was changed here", h.version.machine)));
+        }
         // A rotation may have started since the tombstone came (a rotation holds a pending value beside the entry, and is not a
         // change to it): the delete does not take the pending value with it, and is kept beside the entry, as a delete that
         // came while the entry was being rotated is.
@@ -532,6 +566,10 @@ impl Taker<'_> {
             Some(why) => Effect::KeptInLog(why.to_string()),
             None => Effect::Deleted { entry: id },
         })
+    }
+
+    fn unsent(&self, row: &VaultRow) -> Result<bool, String> {
+        sync_capture::changed_since_seen(self.store, row, self.key, self.profiles)
     }
 
     /// Whether `old`, the entry as it is stored, differs from `new`, the row `body` makes of it.
@@ -567,10 +605,14 @@ impl Taker<'_> {
         let links = links_of(self.store, &id)?;
         let kept = [version(&id, row.created_at, sealed, state, machine, now_ms)];
         let write = TakeWrite { row: &next, was: Some(&row), primary: links.primary.as_deref(), aliases: &links.aliases, revive: None, kept: &kept };
+        // Asked before the write: a change made here that is in no log yet stays unseen, so the next capture sends it.
+        let unsent = self.unsent(&row)?;
         if !self.store.vault_take_write(&write).map_err(|e| e.to_string())? {
             return Err("the entry was changed here while its record was taken, so nothing was overwritten".to_string());
         }
-        sync_capture::mark_seen(self.store, &next, &h.record, self.key, self.profiles)?;
+        if !unsent {
+            sync_capture::mark_seen(self.store, &next, &h.record, self.key, self.profiles)?;
+        }
         Ok(Effect::Wrote { entry: id })
     }
 }

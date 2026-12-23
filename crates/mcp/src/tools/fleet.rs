@@ -471,7 +471,7 @@ async fn run_fleet_bulk_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
     }
     let mut result = cx.post_json("/api/v1/fleet/bulk-stop", &body, "fleet bulk-stop").await?;
     if result["status"] == "pending_user_override" {
-        // The user's 30 s window runs in srv, which tells this agent by note if it is kept or fails:
+        // The user's 10 s window runs in srv, which tells this agent by note if it is kept or fails:
         // answer now with what was opened. Several targets share one window.
         let pending = result["pending"].as_array().cloned().unwrap_or_default();
         let windows = pending_windows(&pending, result["deadline_ms"].as_i64(), agentmux_common::time::now_ms());

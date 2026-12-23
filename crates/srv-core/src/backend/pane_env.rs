@@ -444,8 +444,14 @@ fn apply_edits_pty(c: &mut portable_pty::CommandBuilder, edits: Vec<(String, Opt
 pub fn make_cli_cmd(cli_path: &str) -> tokio::process::Command {
     let mut cmd = agentmux_common::make_cli_cmd(cli_path);
     sanitize_process_command(&mut cmd);
+    cmd.env(CONTINUE_OTHER_ACCOUNT.0, CONTINUE_OTHER_ACCOUNT.1);
     cmd
 }
+
+/// Claude Code 2.1.341 and later stops a headless run before it continues a session another account or API key
+/// started, unless this is set. An agent moved to another account resumes exactly such a session, and nothing is at a
+/// terminal to answer. Older CLIs, and other providers' CLIs, do not read it.
+pub const CONTINUE_OTHER_ACCOUNT: (&str, &str) = ("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", "1");
 
 /// [`make_cli_cmd`] for a program that is third-party to us (a provider's sign-in, an MCP server's command): the strict
 /// policy, which drops the in-pane helpers' keep-set too. Same shim resolution and `CREATE_NO_WINDOW`.
@@ -1216,6 +1222,13 @@ mod tests {
         std::env::set_var("AGENTMUX_TEST_ONLY_LEAK", "1");
         assert!(keys_to_strip().iter().any(|k| k == "AGENTMUX_TEST_ONLY_LEAK"));
         std::env::remove_var("AGENTMUX_TEST_ONLY_LEAK");
+    }
+
+    #[test]
+    fn a_cli_from_the_factory_continues_a_session_another_account_started() {
+        let cmd = make_cli_cmd("claude");
+        let set = cmd.as_std().get_envs().find(|(k, _)| *k == std::ffi::OsStr::new("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"));
+        assert_eq!(set.and_then(|(_, v)| v), Some(std::ffi::OsStr::new("1")));
     }
 }
 

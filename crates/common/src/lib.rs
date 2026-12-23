@@ -100,6 +100,7 @@ pub mod slug;
 pub mod srv_binary;
 pub mod srv_estart_wait;
 pub mod srv_stderr;
+pub mod stop_window;
 pub mod time;
 #[cfg(feature = "tls-provider")]
 pub mod tls_provider;

@@ -5,7 +5,7 @@
 // may use it, and choose the Vault each browser profile keeps its sign-ins in
 // (docs/specs/SPEC_VAULT_SHARED_ACROSS_MACHINES_LAN_AND_CLOUD_2026_11_01.md §5.2, §5.3, §5.5).
 
-import { createSignal, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, Show, type JSX } from "solid-js";
 
 import { Button, Field, SegmentedControl, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -34,13 +34,16 @@ const modes = () =>
         { value: "none", label: t("vault.manage.modeNone") },
     ] satisfies { value: Mode; label: string }[];
 
-/** A Vault's name and its agents; `vault` is the one being changed, none for a new Vault. */
-function VaultEditor(props: { vault: VaultInfo | null; onDone: (created?: string) => void }): JSX.Element {
+/** A Vault's name and its agents; `vault` is the one being changed, none for a new Vault. `onDirty` says whether
+ *  what is typed differs from what the form opened with. */
+function VaultEditor(props: { vault: VaultInfo | null; onDone: (created?: string) => void; onDirty?: (dirty: boolean) => void }): JSX.Element {
     const now = props.vault?.agents;
-    const [name, setName] = createSignal(props.vault?.name ?? "");
-    const [mode, setMode] = createSignal<Mode>(now?.mode ?? "all");
-    const [ids, setIds] = createSignal(now?.mode === "named" ? now.agents.join(", ") : "");
+    const opened = { name: props.vault?.name ?? "", mode: now?.mode ?? "all", ids: now?.mode === "named" ? now.agents.join(", ") : "" };
+    const [name, setName] = createSignal(opened.name);
+    const [mode, setMode] = createSignal<Mode>(opened.mode);
+    const [ids, setIds] = createSignal(opened.ids);
     const { busy, error, run } = createAsyncAction({ keepError: true });
+    createEffect(() => props.onDirty?.(name() !== opened.name || mode() !== opened.mode || (mode() === "named" && ids() !== opened.ids)));
 
     const agents = (): VaultAgents => {
         const m = mode();
@@ -93,13 +96,13 @@ function VaultEditor(props: { vault: VaultInfo | null; onDone: (created?: string
 
 /** In the pane, under the Vaults row: a new Vault's form (`vault` null), or the chosen Vault's, and with it the
  *  Vault each browser profile keeps its sign-ins in. `onDone` gets a new Vault's id. */
-export function VaultManagePanel(props: { vault: VaultInfo | null; onDone: (created?: string) => void }): JSX.Element {
+export function VaultManagePanel(props: { vault: VaultInfo | null; onDone: (created?: string) => void; onDirty?: (dirty: boolean) => void }): JSX.Element {
     const title = () => (props.vault ? t("vault.vaults.change", { name: props.vault.name }) : t("vault.vaults.new"));
     return (
         <section class="vault-manage" aria-label={title()}>
             <h4 class="vault-manage-title">{title()}</h4>
             <p class="warden-manager-dim">{t("vault.vaults.about")}</p>
-            <VaultEditor vault={props.vault} onDone={props.onDone} />
+            <VaultEditor vault={props.vault} onDone={props.onDone} onDirty={props.onDirty} />
             <Show when={props.vault}>
                 <VaultSharingSection vaultId={props.vault?.id ?? ""} />
                 <VaultSigninVaults />
