@@ -294,6 +294,38 @@ describe("a paired machine", () => {
     });
 });
 
+describe("a list that is read again", () => {
+    /** A panel whose every read answers new objects, as srv's does. */
+    function live(refuse?: string) {
+        const list: PairingList = { me: ME, sessions: [], pairings: [pairing()], refusals: [], legacy: [] };
+        const act = vi.fn(async (args: PairingAction) => {
+            if (args.action === "list") return structuredClone(list);
+            if (args.action === refuse) throw new Error("not now");
+            return {};
+        });
+        const state = createPairingState(act, false);
+        render(() => <LanPairingPanel state={state} peers={() => []} agentNames={() => []} />);
+        return { list, state };
+    }
+
+    it("keeps an open panel and what is typed in it", async () => {
+        const { list, state } = live();
+        fireEvent.click(await screen.findByRole("button", { name: "Name" }));
+        fireEvent.input(screen.getByLabelText("Your name for this computer"), { target: { value: "pat-2" } });
+        list.pairings = [pairing({ last_seen_at: Math.floor(Date.now() / 1000), host: "pats-new-laptop" })];
+        await state.refresh();
+        expect((screen.getByLabelText("Your name for this computer") as HTMLInputElement).value).toBe("pat-2");
+        expect(screen.getByTestId("lan-pair-row").textContent).toContain("pats-new-laptop");
+    });
+
+    it("says why an unpair was refused, in the row that asked", async () => {
+        live("unpair");
+        fireEvent.click(await screen.findByRole("button", { name: "Unpair" }));
+        fireEvent.click(screen.getAllByRole("button", { name: "Unpair" }).pop()!);
+        await waitFor(() => expect(screen.getByRole("group", { name: "Unpair Pat?" }).textContent).toContain("not now"));
+    });
+});
+
 describe("the first-start panel", () => {
     it("lists a machine trusted before pairing with its agents and the day its grace ends, and takes the person's word", async () => {
         const { calls } = machine({ legacy: [legacy()] });
