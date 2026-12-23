@@ -1,9 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Factory pane (SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §4.2, §4.4): toolbar, the counted strip
-// as header, the stage graph as a horizontal chain (a vertical pipeline in a narrow pane), and the
-// detail panel beside it. Gates are drawn as diamonds after the node they gate.
+// The Factory pane (SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md §4.2, §4.4): toolbar, the flow chart
+// (factory-flow.scss) and the detail panel beside it, below it in a narrow pane.
 
 .factory {
     display: flex;
@@ -34,13 +33,6 @@
     text-overflow: ellipsis;
 }
 
-.factory-zoom {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    margin-inline-start: auto;
-}
-
 .factory-main {
     display: flex;
     flex-wrap: wrap;
@@ -55,101 +47,7 @@
     flex: 1 1 0;
     min-width: 0;
     overflow: auto;
-}
-
-.factory-graph__canvas {
     padding: var(--space-2);
-}
-
-// The laid-out drawing: tiles absolutely placed by the layout engine inside a stage sized to them.
-.factory-graph__stage {
-    position: relative;
-}
-
-.factory-graph__edges {
-    position: absolute;
-    inset: 0;
-    overflow: visible;
-    pointer-events: none;
-}
-
-.factory-edge {
-    stroke: var(--secondary-text-color);
-    stroke-width: 2;
-    fill: none;
-}
-
-// Mirrors FACTORY_TILE in factory-graph.ts (the fixed tile the layout engine places).
-.factory-graph__tile {
-    position: absolute;
-    width: 176px;
-    height: 56px;
-}
-
-.factory-graph__tile > * {
-    width: 100%;
-    height: 100%;
-}
-
-.factory-node {
-    display: inline-flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-1);
-    min-width: 0;
-    padding: var(--space-2);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm);
-    background: var(--main-bg-color);
-    color: inherit;
-    font: inherit;
-    text-align: center;
-}
-
-.factory-node--opens {
-    cursor: pointer;
-}
-
-.factory-node__name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 100%;
-}
-
-.factory-gate {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    padding: var(--space-1) var(--space-2);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm);
-    background: var(--main-bg-color);
-    color: inherit;
-    cursor: pointer;
-    font: inherit;
-    min-width: 0;
-}
-
-.factory-gate__diamond {
-    color: var(--secondary-text-color);
-    flex: 0 0 auto;
-}
-
-// The label yields first when a very narrow pane (e.g. 200% zoom) cannot fit the whole chip:
-// the diamond stays, the label ellipsizes instead of pushing the chip out.
-.factory-gate__label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-}
-
-.factory-needs {
-    display: inline-flex;
-    flex-basis: 100%;
-    margin-top: var(--space-2);
 }
 
 .factory-detail {
