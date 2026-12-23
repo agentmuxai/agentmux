@@ -35,6 +35,9 @@ pub mod watcher;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod followup_tests;
+
 use serde::{Deserialize, Serialize};
 
 use crate::backend::obj::{self, MetaMapType};

@@ -7,25 +7,27 @@
 //! When a block has several successors they are ready together, and the ones that only
 //! read the run and give an output (an Agent, an API call, a Message, a Task, a Notify, an
 //! App query, a Spawn, a Transform, a Condition) run together as a *batch*: up to
-//! [`PARALLELISM`] blocks, of which at most [`MAX_AGENTS`] start an agent. The fleet's limit of
-//! three unattended agent runs counts a drone run as one run, so a run starts one agent at a
-//! time, as before, until a run can reserve shared agent capacity; the other blocks of a batch
-//! only read, call or send. Each block of a batch reads the run as it
-//! was when the batch began; their outputs are taken up one by one in the order they were
-//! readied, so what the run does next does not depend on which finished first. A block that
-//! writes the run (Variables, Response), waits, calls or loops is not batched: it runs by
-//! itself, as before.
+//! [`PARALLELISM`] blocks, of which at most [`MAX_AGENTS`] start an agent. Each block that
+//! starts an agent reserves a shared agent slot before it starts and releases it when it ends
+//! (`backend::jobs::agent_capacity`), so the fleet's limit of three unattended agent runs
+//! counts the other jobs and the agents of this run together; the other blocks of a batch only
+//! read, call or send. Each block of a batch reads the run as it was when the batch began;
+//! their outputs are taken up one by one in the order they were readied, so what the run does
+//! next does not depend on which finished first. A block that writes the run (Variables,
+//! Response), waits, calls or loops is not batched: it runs by itself, as before.
 //!
 //! The run keeps a checkpoint that lists every block of the batch that has effects as
 //! running before any of them starts, so a restart asks about each of them in turn.
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::{dispatch_scoped, over_run_cap, within, Scheduler};
+use super::{dispatch_scoped, over_run_cap, starts_an_agent, within, Scheduler};
+use crate::backend::jobs::agent_capacity::AgentCapacity;
 use crate::drone::executor::engine::Cancel;
 use crate::drone::executor::{retry, schedule};
 use crate::drone::data_flow::ExecutionScope;
@@ -34,9 +36,9 @@ use crate::drone::types::{BlockKind, FlowNode};
 /// The most blocks that run at once.
 pub(super) const PARALLELISM: usize = 4;
 
-/// The most blocks that start an agent at once in one run. The fleet's limit of unattended agent
-/// runs counts each drone run as one, so a run that started more would exceed it with the others.
-pub(super) const MAX_AGENTS: usize = 1;
+/// The most blocks that start an agent at once in one run: a batch's own parallelism. The
+/// shared agent capacity (`backend::jobs::agent_capacity`) holds the fleet's limit across runs.
+pub(super) const MAX_AGENTS: usize = PARALLELISM;
 
 /// The kinds that only read the run and give an output.
 fn is_pure(kind: BlockKind) -> bool {
@@ -56,7 +58,7 @@ impl<'a> Scheduler<'a> {
             let kind = super::kind_of(self.node_of[id]).ok().filter(|k| is_pure(*k));
             let in_loop = self.plan.cycle_of.values().any(|group| group.contains(id));
             let Some(kind) = kind.filter(|_| !in_loop && self.will_run(id, forced)) else { break };
-            let starts_agent = matches!(kind, BlockKind::Agent | BlockKind::Spawn);
+            let starts_agent = starts_an_agent(kind);
             if batch.len() >= PARALLELISM || (starts_agent && agents >= MAX_AGENTS) {
                 break;
             }
@@ -92,12 +94,14 @@ impl<'a> Scheduler<'a> {
             began.push((node, kind, self.begin_block(node).await));
         }
         let spent_before = self.spent;
+        let capacity = Arc::clone(&self.capacity);
+        let owner = self.capacity_owner.clone();
         let runs: Vec<Pin<Box<dyn Future<Output = Pure> + Send + '_>>> = began
             .iter()
             .map(|(node, kind, _)| match self.stub_of(node, *kind) {
                 // A replay does not repeat the world: the block says what it said before.
-                Some(said) => Box::pin(async move { Pure { result: said, cancelled: false, bits: None } }) as Pin<Box<dyn Future<Output = Pure> + Send + '_>>,
-                None => Box::pin(run_pure(node, *kind, self.scope.clone(), self.cancel.clone())),
+                Some(said) => Box::pin(async move { Pure { result: said, cancelled: false, bits: None, failed_spend: None } }) as Pin<Box<dyn Future<Output = Pure> + Send + '_>>,
+                None => Box::pin(run_pure(node, *kind, self.scope.clone(), self.cancel.clone(), capacity.clone(), owner.clone())),
             })
             .collect();
         let results = futures_util::future::join_all(runs).await;
@@ -106,6 +110,9 @@ impl<'a> Scheduler<'a> {
             self.cancelled |= pure.cancelled;
             if let Some(bits) = pure.bits {
                 self.scope.bits.insert(node.id.clone(), bits);
+            }
+            if let Some(spent) = pure.failed_spend {
+                self.scope.failed_spend.insert(node.id.clone(), spent);
             }
             let stubbed = self.stub_of(node, kind).is_some();
             let ran = self.end_block(node, kind, pure.result, (started_at, spent_before)).await;
@@ -127,12 +134,14 @@ pub(super) struct Pure {
     pub(super) cancelled: bool,
     /// The bits the block set on its own output, as a Transform does.
     pub(super) bits: Option<(bool, bool)>,
+    /// What its agent runs that failed had spent ([`ExecutionScope::failed_spend`]).
+    pub(super) failed_spend: Option<Option<f64>>,
 }
 
 /// A block's code on its own copy of the run's scope: the same limit of time, the same
 /// retries and the same stop as [`Scheduler::guarded`] gives a block that runs by itself.
-pub(super) async fn run_pure(node: &FlowNode, kind: BlockKind, mut scope: ExecutionScope, cancel: Cancel) -> Pure {
-    let done = |result: Result<Value, String>, cancelled: bool, scope: &ExecutionScope| Pure { result, cancelled, bits: scope.bits.get(&node.id).copied() };
+pub(super) async fn run_pure(node: &FlowNode, kind: BlockKind, mut scope: ExecutionScope, cancel: Cancel, capacity: Arc<AgentCapacity>, owner: String) -> Pure {
+    let done = |result: Result<Value, String>, cancelled: bool, scope: &ExecutionScope| Pure { result, cancelled, bits: scope.bits.get(&node.id).copied(), failed_spend: scope.failed_spend.get(&node.id).copied() };
     let retry = match retry::retry_of(node) {
         Ok(retry) => retry,
         Err(e) => return done(Err(e), false, &scope),
@@ -142,9 +151,19 @@ pub(super) async fn run_pure(node: &FlowNode, kind: BlockKind, mut scope: Execut
         Ok(None) => super::default_timeout(kind),
         Err(e) => return done(Err(e), false, &scope),
     };
+    // Reserve shared agent capacity before the block starts an agent; the slot is released
+    // when this block's future ends (done, failed, or dropped when the run is stopped).
+    let stopped = || Err(format!("stopped: {}", cancel.reason()));
+    let _slot = if starts_an_agent(kind) {
+        match capacity.acquire(&owner, &cancel).await {
+            Some(slot) => Some(slot),
+            None => return done(stopped(), true, &scope),
+        }
+    } else {
+        None
+    };
     let mut ran = 0;
     loop {
-        let stopped = || Err(format!("stopped: {}", cancel.reason()));
         let result = tokio::select! {
             biased;
             () = cancel.cancelled() => return done(stopped(), true, &scope),

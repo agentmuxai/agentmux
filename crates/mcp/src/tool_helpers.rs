@@ -228,8 +228,8 @@ pub(crate) fn pending_windows(pending: &[Value], fallback_deadline_ms: Option<i6
 /// outlive it.
 pub(crate) fn close_pane_pending(block: &str, body: &Value, now_ms: i64) -> String {
     let entry = json!({ "block_id": block, "request_id": body["request_id"], "deadline_ms": body["deadline_ms"] });
-    // A browser pane's window is shorter than the 30 s of the rest: say what srv set.
-    let secs = body["deadline_ms"].as_i64().map_or(30, |d| ((d - now_ms).max(0) as u64).div_ceil(1000));
+    // Say what srv set.
+    let secs = body["deadline_ms"].as_i64().map_or(agentmux_common::stop_window::STOP_OVERRIDE_SECS, |d| ((d - now_ms).max(0) as u64).div_ceil(1000));
     let mut note = pending_note(secs);
     note.push_str(pane_goes_note(body["pane_closes"].as_bool()));
     if let Some(via) = body["via"].as_str().filter(|v| !matches!(*v, "ClosePane" | "Browser close")).map(public_stop) {

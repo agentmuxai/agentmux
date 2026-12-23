@@ -43,10 +43,10 @@ const MS_PER_DAY: i64 = 86_400_000;
 const DAYS_TO_EPOCH: i64 = 719_163;
 
 pub(crate) fn local_time(ms: i64) -> LocalTime {
-    use chrono::{Datelike, TimeZone, Timelike};
-    match chrono::Local.timestamp_millis_opt(ms).single() {
-        Some(t) => LocalTime { day: i64::from(t.date_naive().num_days_from_ce()), hour: t.hour() },
-        // A time that does not exist in the local zone (a clock change): the UTC day and hour stand in for it.
+    use chrono::{Datelike, Timelike};
+    match crate::backend::person_zone::zone().wall_clock(ms) {
+        Some(t) => LocalTime { day: i64::from(t.date().num_days_from_ce()), hour: t.hour() },
+        // A time out of the calendar's range: the UTC day and hour stand in for it.
         None => LocalTime { day: ms.div_euclid(MS_PER_DAY) + DAYS_TO_EPOCH, hour: (ms.rem_euclid(MS_PER_DAY) / 3_600_000) as u32 },
     }
 }

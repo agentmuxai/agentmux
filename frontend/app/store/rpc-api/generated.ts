@@ -333,6 +333,7 @@ import type { CommandPeoplePersonData } from "@/types/rpc/CommandPeoplePersonDat
 import type { CommandPeopleRenameData } from "@/types/rpc/CommandPeopleRenameData";
 import type { CommandPeopleShareData } from "@/types/rpc/CommandPeopleShareData";
 import type { CommandPeopleSharedData } from "@/types/rpc/CommandPeopleSharedData";
+import type { CommandPersonTimeZoneData } from "@/types/rpc/CommandPersonTimeZoneData";
 import type { CommandPinsChangeData } from "@/types/rpc/CommandPinsChangeData";
 import type { CommandPinsListData } from "@/types/rpc/CommandPinsListData";
 import type { CommandPollinationData } from "@/types/rpc/CommandPollinationData";
@@ -2940,6 +2941,10 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<CaptureMaskReportResult> {
     return client.rpcCall("capture.mask.report", data, opts);
+  },
+  // command "person.timezone"
+  PersonTimeZoneCommand(client: RpcClient, data: CommandPersonTimeZoneData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("person.timezone", data, opts);
   },
   // command "pane.open"
   PaneOpenCommand(client: RpcClient, data: CommandPaneOpenData, opts?: RpcOpts): Promise<PaneOpenResult> {
