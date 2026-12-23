@@ -516,6 +516,23 @@ async fn a_release_that_got_no_answer_is_sent_again_at_the_next_pull_and_then_fo
     assert_eq!(releases[0], releases[1]);
 }
 
+#[tokio::test]
+async fn a_kept_release_the_relay_does_not_allow_holds_up_no_other() {
+    let agent = agent_name();
+    let (handler, _) = live_pane(&agent);
+    let (base, asked) = relay(vec![("POST /reactive/release".into(), 403, serde_json::json!({})), released()]).await;
+    let mstore = Arc::new(Store::open_in_memory().unwrap());
+    let now = agentmux_common::time::now_ms();
+    mstore.relay_release_keep(&agent, "inj-1", STAMP, now - 1).unwrap();
+    mstore.relay_release_keep(&agent, "inj-2", STAMP, now).unwrap();
+
+    claim_and_deliver(&base, &agent, "shared-token", &reqwest::Client::new(), &mstore, handler, rows(serde_json::json!([])), "agent-token".into(), true).await;
+
+    assert_eq!(body_of(&asked, "POST /reactive/release").len(), 2, "both were sent");
+    let kept = mstore.relay_releases_for(&agent).unwrap();
+    assert_eq!(kept.iter().map(|k| k.injection_id.as_str()).collect::<Vec<_>>(), ["inj-1"]);
+}
+
 #[test]
 fn only_a_busy_receiver_or_an_uncertified_sender_key_is_a_transient_envelope_refusal() {
     use super::transient_refusal;
