@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::backend::vault::{activity, create, delete, list_for_pane, reveal_confirmed as reveal, update, EntryChange, NewEntry};
+use crate::backend::vault::{activity, create, delete, list_for_pane, reveal_confirmed as reveal, update, update_from_form, EntryChange, NewEntry};
 
 fn store() -> Store {
     seal::use_test_key();
@@ -316,4 +316,21 @@ fn a_conflict_is_settled_by_keeping_the_value_the_entry_has_or_the_one_that_was_
     let lines: Vec<String> = activity(&s, 20).unwrap().into_iter().filter(|l| l.action == "conflict resolved").map(|l| l.target).collect();
     assert_eq!(lines, ["kept the other machine's value", "kept this value"]);
     assert!(!serde_json::to_string(&activity(&s, 20).unwrap()).unwrap().contains("first_value"));
+}
+
+#[test]
+fn an_edit_form_opened_before_a_change_saves_nothing_over_it() {
+    let s = store();
+    let id = create(&s, key("sk_live_first_value")).unwrap();
+    let row = || s.vault_get(&id).unwrap().unwrap();
+    let opened = row().updated_at;
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    set(&s, &id, Some("sk_live_changed_elsewhere"), "changed elsewhere");
+    let form = |label: &str| EntryChange { id: id.clone(), label: label.into(), fields: Default::default(), tags: vec![], parts: Default::default(), clear: vec![] };
+    let err = update_from_form(&s, form("Stripe test"), Some(opened)).unwrap_err();
+    assert!(err.contains("changed while you were editing it"), "{err}");
+    assert_eq!(row().label, "Stripe");
+    assert!(row().fields.contains("changed elsewhere"));
+    update_from_form(&s, form("Stripe test"), Some(row().updated_at)).unwrap();
+    assert_eq!(row().label, "Stripe test");
 }

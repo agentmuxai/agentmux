@@ -221,6 +221,12 @@
 
 .setting-text {
     width: 200px;
+
+    // A web address (a model server's: http://127.0.0.1:11434) shown whole, not cut at its port.
+    &--address {
+        width: 280px;
+        max-width: 100%;
+    }
 }
 
 // Terminal → Default shell (sections/default-shell.tsx).

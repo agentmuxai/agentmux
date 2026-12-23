@@ -148,7 +148,7 @@ describe("SummaryStatus", () => {
         expect(within(list).getByText("Korp")).toBeTruthy();
         expect(within(list).getByText("has 3 messages waiting: it is not running")).toBeTruthy();
         expect(within(list).queryByText("Clare")).toBeNull();
-        fireEvent.click(within(list).getByRole("button", { name: "Open Korp in the Swarm" }));
+        fireEvent.click(within(list).getByRole("button", { name: "Open Korp in Fleet" }));
         expect(open).toHaveBeenCalledWith("swarm");
     });
 
@@ -196,7 +196,7 @@ describe("SummaryStatus", () => {
         fireEvent.click(part(container, "agents")!);
         const list = screen.getByRole("dialog", { name: "Agents" });
         expect(open).not.toHaveBeenCalled();
-        fireEvent.click(within(list).getByRole("button", { name: "Open the Swarm" }));
+        fireEvent.click(within(list).getByRole("button", { name: "Open Fleet" }));
         expect(open).toHaveBeenCalledWith("swarm");
         expect(screen.queryByRole("dialog")).toBeNull();
     });
@@ -278,7 +278,7 @@ describe("SummaryStatus", () => {
             expect(within(asks).getByText("asks to approve a Bash call")).toBeTruthy();
             expect(within(asks).getByText("asks you a question (in another window)")).toBeTruthy();
             expect(within(asks).queryByText("Clare")).toBeNull();
-            expect(within(asks).queryByRole("button", { name: "Open the Swarm" })).toBeNull();
+            expect(within(asks).queryByRole("button", { name: "Open Fleet" })).toBeNull();
             expect(within(asks).getAllByText(/1? ?min/).length).toBeGreaterThan(0);
             fireEvent.click(part(container, "asks")!);
             fireEvent.click(part(container, "vault")!);
@@ -350,7 +350,7 @@ describe("SummaryStatus", () => {
             const { container } = render(() => <SummaryStatus {...base} />);
             fireEvent.click(part(container, "agents")!);
             expect(screen.getByText("There are no agents.")).toBeTruthy();
-            fireEvent.click(screen.getByRole("button", { name: "Open the Swarm" }));
+            fireEvent.click(screen.getByRole("button", { name: "Open Fleet" }));
             expect(open).toHaveBeenCalledWith("swarm");
             expect(screen.queryByRole("dialog")).toBeNull();
         });
@@ -461,7 +461,7 @@ describe("SummaryStatus", () => {
             expect(within(list).getByText("answered after 1:12")).toBeTruthy();
             expect(within(list).getByText("closed unanswered after 0:08")).toBeTruthy();
             expect(within(list).getByText("Clare")).toBeTruthy();
-            expect(within(list).queryByRole("button", { name: "Open the Swarm" })).toBeNull();
+            expect(within(list).queryByRole("button", { name: "Open Fleet" })).toBeNull();
             expect(within(list).queryAllByRole("button")).toHaveLength(0);
         });
 

@@ -332,6 +332,16 @@ describe("the section", () => {
         await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "leader", leader: "agenty" }));
     });
 
+    it("shows a recorded leader that lost the leader seat, and lets the person pick the one that holds it", async () => {
+        list.mockResolvedValue(answer([row({ leader: "agentx", leaders: ["agenty"] })]));
+        render(() => <AssistantsSection visible={() => true} />);
+        const select = (await screen.findByRole("combobox", { name: "Leader" })) as HTMLSelectElement;
+        expect(select.value).toBe("agentx");
+        expect(select.selectedOptions[0].textContent).toBe("agentx (no longer a leader)");
+        fireEvent.change(select, { target: { value: "agenty" } });
+        await waitFor(() => expect(act).toHaveBeenCalledWith({}, { id: "conn_AbCdEf123456", action: "leader", leader: "agenty" }));
+    });
+
     it("only names the leader when there is one to choose", async () => {
         list.mockResolvedValue(answer([row({ leader: "agenty", leaders: ["agenty"] })]));
         render(() => <AssistantsSection visible={() => true} />);

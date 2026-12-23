@@ -143,6 +143,10 @@ First build (about 1100 lines with tests; two or three PRs: mark and MuxAPI gate
 
 **Rollout.** The first build ships in shadow mode: a setting (`turn_gate`: `off`, `shadow`, `enforce`; default `shadow`) under which the gate only logs what it would have refused, as a counted `[gate]` line carrying the tool, the action and the source of the mark, and never the arguments. It refuses nothing and raises no panel until `enforce`. A few days of the counts show the false-positive rate; changing the default to `enforce` is a separate decision for the operator.
 
+**The count of the agents' own tools** starts with the release that carries the fix of the hook's start (`agentmux-bashwrap gate`, 2026-12-21). Counts gathered before it do not include those calls and are no basis for switching to `enforce`: the shadow period starts again with that release.
+
+**A change of the setting and running agents.** srv answers each call by the setting as it is then, so a change applies to a running agent from its next call. The hook's `--enforcing` flag is written when an agent starts: after switching to `enforce`, restart the running agents.
+
 Later, each its own PR: rows for the remaining actions, and each other provider's harness once its hook has been checked as section 4A says.
 
 ## 10. Decisions

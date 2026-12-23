@@ -519,8 +519,8 @@ export function isRegisteredPaneOverlay(el: Element): boolean {
  * overlays registered with `{ keys: true }` (`usePaneOverlay` /
  * `registerPaneOverlay`) intersects the pane. The keyboard belongs to that
  * overlay (Escape to close it, arrows to move in it), not to the page under
- * it. Not the others, which only clip: a tooltip, the drag hole, a pane's own
- * loading cover (a `data-pane-overlay` element, Windows only). False
+ * it. Not the others, which only clip: a tooltip, the drag hole, a browser pane's
+ * own loading cover and sleep card. False
  * for a pane with no registered rect (not a native browser pane, or not placed
  * yet). `onPaneOverlayReleased` says when one of these goes away.
  */
