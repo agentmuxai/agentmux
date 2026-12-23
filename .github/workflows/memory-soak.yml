@@ -11,8 +11,8 @@ name: Memory soak (nightly, Windows)
 # workflow_run trigger (which has not fired reliably in this repo, see
 # nightly-release.yml).
 
-# No schedule: the nightly check is perf-regression.yml, which runs the same lab on the latest build and the one
-# before it. This stays as a manual run of a single build, with the report-only gate.
+# No schedule: a manual run of a single build, with the report-only gate. perf-regression.yml, also started by hand,
+# runs the same lab on the latest build and the one before it.
 on:
   workflow_dispatch:
     inputs:

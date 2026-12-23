@@ -275,7 +275,7 @@ nightly history keeps them as `open_first_screen_ms`, `open_heavy_first_screen_m
 
 ## The nightly check
 
-`.github/workflows/perf-regression.yml` runs every day after the nightly artifacts build. It takes the latest build
+`.github/workflows/perf-regression.yml` is started by hand (it no longer runs every night). It takes the latest build
 that still has its Windows portable (B) and the newest older one with a different commit (A), runs the lab on them
 interleaved (A B A B ..., 4 runs a side, 12 agents, 10 rounds) with `ab.mjs`, and prints the comparison (medians, ranges
 and the figures that moved by more than their margin in `budget.json`) with the list of what was merged between the two
