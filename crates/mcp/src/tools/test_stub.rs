@@ -79,6 +79,27 @@ pub(super) fn stub_srv_after(wait: std::time::Duration, status: &'static str, an
     StubSrv { url, seen, heads }
 }
 
+/// A srv that answers each path with its own body (status 200), and `{}` for a path not listed.
+pub(super) fn stub_srv_by_path(routes: &[(&'static str, Value)]) -> StubSrv {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let heads = Arc::new(Mutex::new(Vec::new()));
+    let (log, head_log) = (seen.clone(), heads.clone());
+    let routes: Vec<(&'static str, String)> = routes.iter().map(|(p, v)| (*p, v.to_string())).collect();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let mut conn = conn.unwrap();
+            let (path, body, head) = read_request(&mut conn);
+            let answer = routes.iter().find(|(p, _)| *p == path).map_or_else(|| "{}".to_string(), |(_, a)| a.clone());
+            log.lock().unwrap().push((path, body));
+            head_log.lock().unwrap().push(head);
+            let _ = write!(conn, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}", answer.len());
+        }
+    });
+    StubSrv { url, seen, heads }
+}
+
 /// A srv nobody answers at: the address of a listener that has closed.
 pub(super) fn no_srv() -> StubSrv {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

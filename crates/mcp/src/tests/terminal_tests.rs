@@ -700,3 +700,27 @@ async fn a_background_capture_run_over_ssh_names_the_remote_shell() {
     assert!(!note.contains("environment variables"), "{note}");
     assert!(srv.seen.lock().unwrap()[0].1.get("secrets").is_none_or(|s| s.is_null()), "{said}");
 }
+
+#[tokio::test]
+async fn a_background_job_from_an_earlier_turn_is_still_a_background_job() {
+    use super::super::test_stub::{stub_srv_by_path, Fixture};
+    // The job runs; this process never saw its id. The PTY side knows nothing of it.
+    let srv = stub_srv_by_path(&[
+        ("/api/v1/shell/status", json!({ "running": true, "line_count": 3 })),
+        ("/api/v1/ptyshell/status", json!({ "running": false })),
+        ("/api/v1/shell/stop", json!({ "stopped": true })),
+    ]);
+    let fx = Fixture::new(&srv);
+    let waited: Value = serde_json::from_str(
+        &call_terminal(&json!({ "action": "wait", "terminal": "sh-earlier-turn", "until": "exit", "timeout_ms": 1500 }), &fx.cx())
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_ne!(waited["how"].as_str(), Some("exited"), "{waited}");
+    assert_eq!(known("sh-earlier-turn").kind, Kind::Background);
+    let _ = call_terminal(&json!({ "action": "close", "terminal": "sh-earlier-turn" }), &fx.cx()).await;
+    let seen: Vec<String> = srv.seen.lock().unwrap().iter().map(|(p, _)| p.clone()).collect();
+    assert!(seen.iter().any(|p| p == "/api/v1/shell/stop"), "{seen:?}");
+    assert!(!seen.iter().any(|p| p.starts_with("/api/v1/ptyshell/")), "{seen:?}");
+}

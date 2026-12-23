@@ -312,6 +312,7 @@ async fn probe_family(cx: &ToolCtx<'_>, id: &str) -> Result<ShellFamily> {
 /// agent's drawer, opened if this process hasn't opened it yet.
 async fn resolve(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     if let Some(id) = arg_str(arguments, "terminal").or_else(|| arg_str(arguments, "shell_id")) {
+        recall(cx, id).await;
         return Ok(id.to_string());
     }
     if let Some(id) = STATE.lock().unwrap().drawer.clone() {
@@ -319,6 +320,22 @@ async fn resolve(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     }
     let opened = open(arguments, cx).await?;
     Ok(opened["terminal"].as_str().unwrap_or_default().to_string())
+}
+
+/// An id this process doesn't remember (some CLIs start a new one each turn, and so does a reconnect) may be a
+/// background job's. Taken for a PTY it reads as exited while it still runs, and close releases nothing. srv is asked:
+/// a job that runs, has ended or has printed is a background one. A refusal or an error leaves the id as it was.
+async fn recall(cx: &ToolCtx<'_>, id: &str) {
+    if STATE.lock().unwrap().known.contains_key(id) || require_agent_env(cx.local_url, cx.auth_key, cx.block_id).is_err() {
+        return;
+    }
+    let Ok(body) = serde_json::to_value(ShellStatusRequest { shell_id: id.to_string() }) else { return };
+    let url = format!("{}/api/v1/shell/status", cx.local_url.trim_end_matches('/'));
+    let Ok(v) = srv_post_json(cx.client, &url, cx.auth_key, &body, "Terminal status").await else { return };
+    let Ok(job) = serde_json::from_value::<ShellStatusResponse>(v) else { return };
+    if job.running || job.exit_code.is_some() || job.line_count > 0 {
+        remember(id, Kind::Background, None);
+    }
 }
 
 // ── open / close ─────────────────────────────────────────────────────────
