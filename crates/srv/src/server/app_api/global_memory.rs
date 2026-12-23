@@ -5,6 +5,7 @@
 //! (SPEC_LARGE_FILE_MODULE_ANALYSIS_2026_09_30.md item 9).
 
 use super::*;
+use crate::backend::memory::fleet::local_stamp;
 use crate::server::api_error::ApiError;
 use crate::backend::storage::bundle_scope::{SCOPE_FLEET, SCOPE_MACHINE};
 
@@ -146,7 +147,7 @@ fn edited_entry(state: &AppState, existing_id: &str, name: &str, content: &str, 
     existing.name = name.to_string();
     existing.instructions = content.to_string();
     existing.is_global = true;
-    existing.updated_at = now;
+    existing.updated_at = local_stamp(existing.updated_at, now);
     Ok(existing)
 }
 
@@ -446,7 +447,7 @@ pub(crate) fn global_memory_remove_impl(
         return Err(ApiError::not_found(format!("globalmemory.remove: id={id} is not a Global Memory entry")));
     }
     bundle.is_global = false;
-    bundle.updated_at = agentmux_common::time::now_ms();
+    bundle.updated_at = local_stamp(bundle.updated_at, agentmux_common::time::now_ms());
     let tombstone = state.id_store
         .bundle_upsert_with_version(&bundle, agent_id, written_by_uid, crate::backend::storage::bundles::REMOVE_SOURCE, "{}")
         .map_err(|e| format!("globalmemory.remove: {e}"))?
@@ -595,7 +596,7 @@ pub(crate) fn global_memory_revert_impl(
     bundle.is_global = true;
     bundle.name = target.name.clone();
     bundle.instructions = target.instructions.clone();
-    bundle.updated_at = agentmux_common::time::now_ms();
+    bundle.updated_at = local_stamp(bundle.updated_at, agentmux_common::time::now_ms());
 
     let detail = json!({ "reverted_to": version_id }).to_string();
     let new_version = state.id_store
