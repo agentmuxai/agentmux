@@ -10,7 +10,8 @@
 //! failures, `account_blocks_at`), waited for the reset days away. So when a turn ends clean on an
 //! account, every other pane of that account whose usage limit was stored before that turn began
 //! has its failure cleared at once, the held-message replay wakes, and each of those agents is told
-//! once to continue, staggered as the reset wake is.
+//! once to continue, staggered as the reset wake is. A limit on one model alone is left: the clean turn may
+//! have run another model.
 //!
 //! The scan is a map lookup unless some account has a stored limit: [`note_limited_blocks`] records
 //! the accounts when a limit is stored and at start.
@@ -40,6 +41,12 @@ fn account_of(block: &Block) -> Option<String> {
 /// route out of credits (its own episode ends it, `route_credits`).
 fn holds_plan_limit(block: &Block) -> bool {
     failure_of_block(block).is_some_and(|f| f.code == FailureClass::UsageLimit && f.title != ROUTE_CREDITS_TITLE)
+}
+
+/// Whether a limit's window (`seven_day_opus`) covers one model alone, which a clean turn says nothing about: it may have
+/// run another model.
+fn limit_is_on_one_model(window: &str) -> bool {
+    window.strip_prefix("seven_day_").is_some_and(|model| model != "overage_included")
 }
 
 /// Records the accounts of the panes in `blocks` that hold a usage limit.
@@ -88,9 +95,11 @@ pub(crate) fn plan(blocks: &[Block], account: &str, clean_block: &str, now_ms: u
         if account_of(block).as_deref() != Some(account) {
             continue;
         }
-        let stored_at = failure_of_block(block).and_then(|f| f.at_ms);
+        let Some(failure) = failure_of_block(block) else { continue };
+        let stored_at = failure.at_ms;
+        let one_model = failure.limit_window.as_deref().is_some_and(limit_is_on_one_model);
         // One stored before the field existed has no time: it is old.
-        if stored_at.is_none_or(|at| at.saturating_add(GRACE_MS) <= now_ms) {
+        if !one_model && stored_at.is_none_or(|at| at.saturating_add(GRACE_MS) <= now_ms) {
             plan.clear.push(block.oid.clone());
         } else {
             plan.still_limited = true;
@@ -177,6 +186,20 @@ mod tests {
         let ran = pane(&store, Some("acct-a"), None);
         let fresh = pane(&store, Some("acct-a"), Some(limit(Some(NOW - GRACE_MS + 1), Some(NOW + 60_000))));
         assert_eq!(plan(&[ran.clone(), fresh], "acct-a", &ran.oid, NOW), Plan { clear: vec![], still_limited: true });
+    }
+
+    #[test]
+    fn a_limit_on_one_model_is_not_cleared_by_a_clean_turn() {
+        let store = Store::open_in_memory().unwrap();
+        let ran = pane(&store, Some("acct-a"), None);
+        let windowed = |window: &str| {
+            let mut f = limit(Some(NOW - 600_000), Some(NOW + 86_400_000));
+            f["limitWindow"] = serde_json::json!(window);
+            pane(&store, Some("acct-a"), Some(f))
+        };
+        let (opus, week, extra, session) = (windowed("seven_day_opus"), windowed("seven_day"), windowed("seven_day_overage_included"), windowed("five_hour"));
+        let got = plan(&[ran.clone(), opus, week.clone(), extra.clone(), session.clone()], "acct-a", &ran.oid, NOW);
+        assert_eq!(got, Plan { clear: vec![week.oid, extra.oid, session.oid], still_limited: true });
     }
 
     #[test]
