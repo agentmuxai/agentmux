@@ -255,6 +255,20 @@ describe("the People pane", () => {
         expect(await screen.findByLabelText("Write a message")).toBeTruthy();
     });
 
+    it("offers no files in a repository's channel, which takes words only", async () => {
+        fake.conversations.find((c) => c.id === "repo")!.system_ref = "repo:acme/shop";
+        const onFiles = vi.fn(() => true);
+        const off = registerChatSlots({ composerExtras: () => <button type="button">Attach</button>, onFiles });
+        setBlockMeta({ "chat:conversation": "repo" });
+        mount();
+        const box = await screen.findByLabelText("Write a message");
+        expect(screen.queryByRole("button", { name: "Attach" })).toBeNull();
+        fireEvent.paste(box, { clipboardData: { files: [new File(["x"], "a.png")] } });
+        fireEvent.drop(box, { dataTransfer: { files: [new File(["x"], "a.png")], types: ["Files"] } });
+        expect(onFiles).not.toHaveBeenCalled();
+        off();
+    });
+
     it("has no composer in the read-only system feed", async () => {
         fake.conversations.find((c) => c.id === "repo")!.system_ref = "feed:system";
         setBlockMeta({ "chat:conversation": "repo" });
