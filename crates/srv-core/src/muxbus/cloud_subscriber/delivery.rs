@@ -306,8 +306,8 @@ async fn prepare(
     if steps::take_receipt(inj, &checked) {
         return None;
     }
-    let opened = match steps::open_envelope(inj, target, &checked) {
-        Ok(opened) => opened,
+    let mut req = match steps::opened_request(inj, agent_id, target, &checked, mstore) {
+        Ok(req) => req,
         Err(why) => {
             let code = why.code();
             tracing::warn!(injection_id = %inj.id, source = ?inj.source_agent, code, "cloud_subscriber: a Jekt v2 envelope did not check out; not delivered");
@@ -323,7 +323,6 @@ async fn prepare(
             return None;
         }
     };
-    let mut req = steps::request(inj, target, &checked, mstore, opened.as_ref());
     steps::attach_files(base, http, agent_token, agent_id, inj, &mut req, delivered_at, mstore).await.ok()?;
     Some((checked, req))
 }

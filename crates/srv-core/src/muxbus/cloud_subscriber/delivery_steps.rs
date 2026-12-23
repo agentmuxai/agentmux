@@ -518,6 +518,13 @@ pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -
     }
 }
 
+/// The request a claimed message is delivered as. Its envelope is checked against `polled`, the name the message was pulled
+/// for and so the one it was addressed to; it goes to `target`, the name the pane has now.
+pub(super) fn opened_request(inj: &PendingInj, polled: &str, target: &str, checked: &Checked, mstore: &Arc<Store>) -> Result<InjectionRequest, jekt_core::Refusal> {
+    let opened = open_envelope(inj, polled, checked)?;
+    Ok(request(inj, target, checked, mstore, opened.as_ref()))
+}
+
 /// Put an opened envelope's words and values on the request: what the message says, its priority, and the marker's `V=2` fields.
 fn apply_opened(req: &mut InjectionRequest, opened: Option<&Opened>) {
     let Some((text, delivery)) = opened else { return };
@@ -866,6 +873,18 @@ mod tests {
             let (text, delivery) = open_envelope(&inj, "lazo", &checked).unwrap().unwrap();
             assert_eq!((text.as_str(), delivery), ("hello", None));
         }
+    }
+
+    #[test]
+    fn an_envelope_to_a_former_name_is_delivered_to_the_name_the_pane_has_now() {
+        let inj = enveloped("sent to the old name");
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        let checked = proved(Some(true), Some(sender_key()));
+        let req = opened_request(&inj, "lazo", "lazo-renamed", &checked, &mstore).unwrap();
+        assert_eq!((req.target_agent.as_str(), req.message.as_str()), ("lazo-renamed", "sent to the old name"));
+        assert!(req.v2.is_some());
+        // Addressed to another name than the one it was pulled for: refused as before.
+        assert_eq!(opened_request(&inj, "someone", "lazo", &checked, &mstore).unwrap_err(), jekt_core::Refusal::Malformed);
     }
 
     #[test]
