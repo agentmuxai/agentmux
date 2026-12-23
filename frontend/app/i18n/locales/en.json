@@ -5730,6 +5730,8 @@
     "moveIn.notFound": "not found on this computer",
     "moveIn.notFoundShort": "not found",
     "moveIn.repoLevel": "read from folders you add",
+    "moveIn.excluded": "Never read",
+    "moveIn.excludedHint": "Paths the last run was told never to read. They stay excluded when you run again; remove one to let a run read it.",
     "moveIn.extra": "Folders to look in too",
     "moveIn.extraHint": "A folder of repositories (for Aider transcripts) or a folder holding a ChatGPT or Claude export zip.",
     "moveIn.extraPlaceholder": "A folder path",
