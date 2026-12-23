@@ -166,6 +166,8 @@ fn scrub_rows(conn: &rusqlite::Connection) -> Result<usize, StoreError> {
                 conn.execute(&update, params![serde_json::to_vec(&value)?, key])?;
             }
             rewritten += 1;
+            #[cfg(test)]
+            super::private_meta_trial_tests::stop_here(rewritten);
         }
     }
     Ok(rewritten)
