@@ -137,7 +137,7 @@ mod tests {
     }
 
     fn conn(id: &str, status: &str) -> Entry {
-        Entry { id: id.into(), name: "Claude".into(), vendor: "claude".into(), scopes: vec![], status: status.into(), created_at: 0, last_used_at: Some(5), paused_for: None, paused_until: None }
+        Entry { id: id.into(), name: "Claude".into(), vendor: "claude".into(), scopes: vec![], status: status.into(), created_at: 0, last_used_at: Some(5), paused_for: None, paused_until: None, home: None }
     }
 
     #[test]

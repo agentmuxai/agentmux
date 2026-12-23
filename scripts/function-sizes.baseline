@@ -18,17 +18,16 @@
 107 crates/cef/src/browser_api/act.rs::snapshot_route
 153 crates/cef/src/browser_api/routes.rs::dispatch_key
 126 crates/cef/src/browser_api/routes.rs::screenshot
-197 crates/cef/src/browser_pane/creation.rs::CreateBrowserPaneTask::Task::execute
+193 crates/cef/src/browser_pane/creation.rs::CreateBrowserPaneTask::Task::execute
 394 crates/cef/src/browser_pane/creation_views.rs::create_browser_pane_view
 119 crates/cef/src/browser_pane/creation_views.rs::resize_browser_pane_view_inner
 240 crates/cef/src/browser_pane/hwnd.rs::install_browser_pane_subclass
 168 crates/cef/src/browser_pane/hwnd.rs::install_browser_pane_subclass::wndproc_hook
 267 crates/cef/src/browser_panes/clip.rs::BrowserPaneManager::clip_hwnd_panes
 143 crates/cef/src/browser_panes/mod.rs::BrowserPaneManager::create
-264 crates/cef/src/client/crash_recovery.rs::AgentMuxHandler::on_render_process_terminated
+261 crates/cef/src/client/crash_recovery.rs::AgentMuxHandler::on_render_process_terminated
 137 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
 562 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_after_created
-104 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_browse
 569 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close
 165 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_popup
 199 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_end
@@ -214,7 +213,7 @@
 102 crates/srv/src/sagas/redock_floating_pane.rs::run
 104 crates/srv/src/server/agent_handlers/container_turn.rs::ContainerStartup::run_reporting
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
-198 frontend/app-init.ts::initAppInner
+197 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
 207 frontend/app-init.ts::initMux
 346 frontend/app/block/block.tsx::Block
@@ -300,7 +299,7 @@
 101 frontend/app/view/browser/browser-profile-menu.tsx::BrowserProfileButton
 367 frontend/app/view/browser/use-pane-rect-sync.ts::usePaneRectSync
 108 frontend/app/view/bundle/components/BundleImportConfirmModal.tsx::BundleImportConfirmModalPanel
-281 frontend/app/view/editor/editor-model.ts::EditorViewModel::constructor
+266 frontend/app/view/editor/editor-model.ts::EditorViewModel::constructor
 111 frontend/app/view/global-bundle/GlobalMemoryFullView.tsx::EntryView
 143 frontend/app/view/memory-editor/MemoryHistory.tsx::MemoryHistory
 122 frontend/app/view/native-memory/MemoryAdoptionPanel.tsx::MemoryAdoptionPanel

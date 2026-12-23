@@ -23,7 +23,7 @@ vi.mock("@/app/store/mos", () => ({
 }));
 vi.mock("@/app/util/reveal-block", () => ({ findTabHolding: vi.fn() }));
 vi.mock("@/layout/lib/layoutModelHooks", () => ({ getLayoutModelForTabById: vi.fn() }));
-vi.mock("../close-agent-tab", () => ({ closeAgentTab: vi.fn() }));
+vi.mock("@/layout/lib/layoutStack", () => ({ closeBlockInStack: vi.fn() }));
 
 import { OPEN_HERE_MARK_MS } from "./open-here";
 import { markOpenHerePane, unmarkOpenHerePane } from "./open-here-mark";

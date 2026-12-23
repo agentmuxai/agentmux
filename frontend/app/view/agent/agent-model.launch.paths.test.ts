@@ -45,7 +45,7 @@ vi.mock("@/app/store/rpc-api", () => ({
     ),
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/store/srv-info", () => ({ srvInfo: () => ({ homeDir: "/srv/home" }) }));
+vi.mock("@/app/store/srv-info", () => ({ srvInfo: () => ({ homeDir: "/srv/home" }), srvOnWindows: () => false }));
 vi.mock("@/app/store/global", () => ({
     atoms: { staticTabId: () => "tab-static" },
     getApi: () => ({}),

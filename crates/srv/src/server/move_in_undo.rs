@@ -206,6 +206,13 @@ fn undo_dreams(state: &AppState, data_dir: &Path, plan_id: &str) -> (Vec<String>
                     failed |= !undone;
                     notes.push(note);
                 }
+                // A pass whose apply stopped part way has changed memory: it is undone, not rejected.
+                dstate::READY if super::app_api::dream_exec::stopped_part_way(&dream, &state.id_store.dream_ops(id).unwrap_or_default()) => {
+                    let ran = super::app_api::dream_exec::dream_revert_impl(state, id, "person", now);
+                    let (note, undone) = revert_outcome(&job.agent_name, ran);
+                    failed |= !undone;
+                    notes.push(note);
+                }
                 dstate::READY => {
                     let _ = super::app_api::dream_exec::dream_reject_impl(state, id, "person", now);
                 }
@@ -600,5 +607,23 @@ mod tests {
         assert_eq!(a_text(&state).as_deref(), Some("A"), "the applied earlier pass is still reverted");
         assert_eq!(pass_state(&state, "d1"), dstate::REVERTED);
         assert_eq!(pass_state(&state, "d2"), dstate::REJECTED);
+    }
+
+    #[tokio::test]
+    async fn undo_takes_back_a_pass_whose_apply_stopped_part_way() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = undo_state(tmp.path());
+        memory_write_impl(&state, UNDO_AGENT, "a.md", "A", None).unwrap();
+        ready_pass(&state, "d1", "A", "A2");
+        // The apply wrote its file and stopped before noting it.
+        assert!(state.id_store.dream_mark_applying("d1").unwrap());
+        memory_write_impl(&state, UNDO_AGENT, "a.md", "A2", None).unwrap();
+        write_dreaming_with_passes(tmp.path(), &["d1"]);
+
+        let (notes, failed) = undo_dreams(&state, tmp.path(), UNDO_PLAN);
+
+        assert!(!failed, "notes: {notes:?}");
+        assert_eq!(a_text(&state).as_deref(), Some("A"));
+        assert_eq!(pass_state(&state, "d1"), dstate::REVERTED);
     }
 }

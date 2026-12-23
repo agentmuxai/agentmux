@@ -783,6 +783,21 @@
                 "Open Storage"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
           "How much disk the recorded conversations, what you typed and the event history use, where they are kept and for how long. Opens Mind's Conversation history tab"
+    <div class="setting-row" id="setting-advanced.sent_files">
+      <div class="ui-field ui-field--compact">
+        <div class="ui-field-compact-anchor">
+          <div class="ui-field-compact-row">
+            <div class="ui-field-heading">
+              <label id="ui-field-label-cl-N" class="ui-field-label">
+                "Files sent to"
+                <span class="ui-field-label-tail">
+                  "agents"
+                  <button type="button" class="ui-field-info" aria-hidden="true">
+            <div class="ui-field-control">
+              <button type="button" class="ui-button ui-tone-neutral">
+                "See how much they take"
+        <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
+          "AgentMux keeps every file you send an agent for as long as a conversation shows it, and gives the agent a second copy of a file that is not an image. See how much disk they take, and remove what nothing needs any more"
     <div class="setting-row" id="setting-advanced.move_in">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

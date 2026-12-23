@@ -803,12 +803,12 @@ async fn move_action(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
         }
     }
     let url = format!("{}/api/v1/agent/move", cx.local_url.trim_end_matches('/'));
-    // The destination's person decides while this waits: longer than a short request.
+    // The destination's person decides while this waits, and a very large history takes most of an hour to send.
     let resp = cx
         .client
         .post(&url)
         .header(AUTH_KEY_HEADER, cx.auth_key)
-        .timeout(std::time::Duration::from_secs(60 * 30))
+        .timeout(std::time::Duration::from_secs(60 * 90))
         .json(&Value::Object(body))
         .send()
         .await
