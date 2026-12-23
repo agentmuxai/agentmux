@@ -19,12 +19,14 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
-let hear: ((envelope: unknown) => void) | null = null;
+// Every client that listens hears a message, as every pane of the page does.
+const listeners = new Set<(envelope: unknown) => void>();
+const hear = (envelope: unknown) => listeners.forEach((f) => f(envelope));
 vi.mock("@/app/store/mps", () => ({
     onMuxEvent: (_: string, f: (envelope: unknown) => void) => {
-        hear = f;
+        listeners.add(f);
         return () => {
-            hear = null;
+            listeners.delete(f);
         };
     },
 }));
@@ -34,7 +36,10 @@ import { setPlatform } from "@/util/platformutil";
 import { LspClient, resetOpenDocumentsForTests, NOT_A_FILE_ERROR, NOT_ON_HOST_ERROR, NOT_ON_HOST_NOTICE, SERVER_EXITED_NOTICE } from "./lsp-client";
 
 // Every test's server is "srv-1": what one test left open is not the next one's.
-beforeEach(() => resetOpenDocumentsForTests());
+beforeEach(() => {
+    resetOpenDocumentsForTests();
+    listeners.clear();
+});
 
 type Sent = { method?: string; id?: number; params?: { textDocument?: { uri?: string } } };
 
@@ -46,7 +51,7 @@ function aServer(refuse: (message: Sent) => string | null = () => null) {
         const why = refuse(req.message);
         if (why) throw new Error(why);
         if (req.message.method === "initialize") {
-            queueMicrotask(() => hear?.({ server_id: "srv-1", message: { id: req.message.id, result: { capabilities: {} } } }));
+            queueMicrotask(() => hear({ server_id: "srv-1", message: { id: req.message.id, result: { capabilities: {} } } }));
         }
     });
 }
@@ -65,7 +70,6 @@ describe("a running language server that may no longer serve a file", () => {
         start.mockReset();
         send.mockReset();
         stop.mockReset();
-        hear = null;
     });
 
     it("keeps serving a plain file of the project", async () => {
@@ -96,9 +100,9 @@ describe("a running language server that may no longer serve a file", () => {
         aServer();
         const client = await aReadyClient();
         const notice = { jsonrpc: "2.0", method: NOT_ON_HOST_NOTICE, params: {} };
-        hear?.({ server_id: "srv-other", message: notice });
+        hear({ server_id: "srv-other", message: notice });
         expect(client.getState().kind).toBe("ready");
-        hear?.({ server_id: "srv-1", message: notice });
+        hear({ server_id: "srv-1", message: notice });
         expect(client.getState()).toEqual({ kind: "notOnHost" });
     });
 
@@ -118,7 +122,7 @@ describe("a running language server that may no longer serve a file", () => {
     it("sends nothing more to a server srv stopped", async () => {
         aServer();
         const client = await aReadyClient();
-        hear?.({ server_id: "srv-1", message: { jsonrpc: "2.0", method: NOT_ON_HOST_NOTICE, params: {} } });
+        hear({ server_id: "srv-1", message: { jsonrpc: "2.0", method: NOT_ON_HOST_NOTICE, params: {} } });
         const calls = send.mock.calls.length;
         await client.didOpen("/proj/src/b.ts", "", "typescript");
         await client.didChange("/proj/src/b.ts", "x");
@@ -179,13 +183,12 @@ describe("a running language server that exits by itself", () => {
         start.mockReset();
         send.mockReset();
         stop.mockReset();
-        hear = null;
     });
 
     it("shows crashed when srv sends the serverExited notice", async () => {
         aServer();
         const client = await aReadyClient();
-        hear?.({
+        hear({
             server_id: "srv-1",
             message: { jsonrpc: "2.0", method: SERVER_EXITED_NOTICE, params: {} },
         });
@@ -198,7 +201,6 @@ describe("a client disposed while start waits for srv", () => {
         start.mockReset();
         send.mockReset();
         stop.mockReset();
-        hear = null;
     });
 
     it("sends one stop when the start answer arrives, and does not subscribe or initialize", async () => {
@@ -207,7 +209,7 @@ describe("a client disposed while start waits for srv", () => {
         stop.mockResolvedValue(undefined);
         send.mockImplementation(async (_client: unknown, req: { message: Sent }) => {
             if (req.message.method === "initialize") {
-                queueMicrotask(() => hear?.({ server_id: "srv-1", message: { id: req.message.id, result: { capabilities: {} } } }));
+                queueMicrotask(() => hear({ server_id: "srv-1", message: { id: req.message.id, result: { capabilities: {} } } }));
             }
         });
         const client = new LspClient("typescript", "/proj/src/a.ts");
@@ -230,7 +232,6 @@ describe("diagnostics for a Windows file", () => {
         start.mockReset();
         send.mockReset();
         stop.mockReset();
-        hear = null;
     });
 
     it("takes diagnostics when the server writes the drive letter small and the colon encoded", async () => {
@@ -239,7 +240,7 @@ describe("diagnostics for a Windows file", () => {
         await client.didOpen("C:\\foo\\a.ts", "", "typescript");
         const seen: unknown[] = [];
         client.onDiagnostics((params) => seen.push(params));
-        hear?.({
+        hear({
             server_id: "srv-1",
             message: {
                 jsonrpc: "2.0",
@@ -259,7 +260,6 @@ describe("one file open in two panes of one server", () => {
         start.mockReset();
         send.mockReset();
         stop.mockReset();
-        hear = null;
     });
 
     const methods = () =>
@@ -280,5 +280,20 @@ describe("one file open in two panes of one server", () => {
         expect(methods()).toEqual(["didOpen 1", "didChange 2", "didChange 3"]);
         await first.didClose("/proj/src/shared.ts");
         expect(methods().at(-1)).toBe("didClose");
+    });
+
+    it.each([SERVER_EXITED_NOTICE, NOT_ON_HOST_NOTICE])("opens the document anew on the server that follows one gone with %s", async (method) => {
+        aServer();
+        const first = await aReadyClient();
+        const second = await aReadyClient();
+        await first.didOpen("/proj/src/shared.ts", "a", "typescript");
+        await second.didOpen("/proj/src/shared.ts", "a", "typescript");
+        hear({ server_id: "srv-1", message: { jsonrpc: "2.0", method, params: {} } });
+        // One pane starts over, on a server under the same id, while the other still shows the old one's end.
+        await first.dispose();
+        const again = await aReadyClient();
+        send.mockClear();
+        await again.didOpen("/proj/src/shared.ts", "a", "typescript");
+        expect(methods()).toEqual(["didOpen 1"]);
     });
 });

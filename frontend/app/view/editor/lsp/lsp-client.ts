@@ -259,6 +259,8 @@ export class LspClient {
 
     private setState(state: LspState): void {
         this.state = state;
+        // A server that is gone or refused has no document of ours: the next one under the same id opens it anew.
+        if (state.kind === "crashed" || state.kind === "notOnHost") this.release();
         for (const h of this.stateChangeHandlers) h(state);
     }
 
