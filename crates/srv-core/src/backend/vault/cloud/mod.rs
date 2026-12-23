@@ -6,9 +6,12 @@
 //! that opens a record.
 
 pub mod canon;
+pub mod chain;
 pub mod part;
 pub mod request;
 pub mod wire;
 
+#[cfg(test)]
+mod chain_tests;
 #[cfg(test)]
 mod tests;
