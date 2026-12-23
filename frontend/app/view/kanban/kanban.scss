@@ -797,6 +797,26 @@ $kanban-narrow: 760px;
     overflow-wrap: anywhere;
 }
 
+.kanban-gate-marks {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+
+    li {
+        display: flex;
+        flex-direction: column;
+    }
+}
+
+.kanban-gate-marks__failed {
+    color: var(--error-text-color);
+}
+
 .kanban-drawer__doc {
     font-family: monospace;
     font-size: var(--text-xs);

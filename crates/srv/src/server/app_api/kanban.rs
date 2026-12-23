@@ -499,6 +499,10 @@ async fn task(state: &AppState, data: &Value) -> Result<Value, String> {
     let accepts = state.work_store.work_delegate_accepts(now_ms() - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
     let names = names_of(&state.mstore, [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()].into_iter());
     let mut out = json!({ "task": task_json(&t, None, None, &accepts, &names), "events": events, "media": media_json(&t.item.id, &state.work_store) });
+    let gate_marks = super::factory_gates::marks_of_task(&state.work_store, &t, now_ms());
+    if !gate_marks.is_empty() {
+        out["gate_marks"] = Value::Array(gate_marks);
+    }
     // Where the task's tokens went (the card's `tokens` stays the figure): the drawer's tabs and "worth a look" list.
     if let Ok(Some(detail)) = state.work_store.work_tokens_detail(&t.item.id) {
         out["tokens_detail"] = detail.for_card();

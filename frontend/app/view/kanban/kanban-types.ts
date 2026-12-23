@@ -390,6 +390,14 @@ export interface KanbanTaskDetail {
     media?: KanbanMediaItem[];
     /** Where the task's tokens went (absent from an older srv, or for a task with no spend counted). */
     tokens_detail?: KanbanTokensDetail;
+    /** The task's current gate marks, newest first (absent with none, or from an older srv). */
+    gate_marks?: KanbanTaskGateMark[];
+}
+
+/** One of a task's gate marks, with its gate's id and name (`kanban.task`). */
+export interface KanbanTaskGateMark extends KanbanGateMark {
+    gate: string;
+    label: string;
 }
 
 /** A set of task totals as a median and a 90th percentile (`kanban.tokens`). */

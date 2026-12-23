@@ -4,12 +4,14 @@
 // A task opened on the Kanban: its prompt, the operator's own words, the checklist, links, its history,
 // and the moves its column allows (SPEC_WARDEN_KANBAN_2026_10_20.md §6.4, §6.7).
 
-import { createEffect, createMemo, createSignal, For, on, Show, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type Accessor, type JSX, type Setter } from "solid-js";
 
 import { Button, IconButton, MenuTrigger, Select, SidePanel, TextArea } from "@/app/element/ui";
 import { t as tr } from "@/app/i18n/i18n";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { openLink } from "@/app/store/misc-utils";
+import { onMuxEvent } from "@/app/store/mps";
+import { WpsEvent } from "@/app/store/mps-events";
 import { formatAge } from "@/app/view/warden-shared/warden-shared";
 
 import { writeText } from "@/util/clipboard";
@@ -17,6 +19,7 @@ import { writeText } from "@/util/clipboard";
 import { KanbanAfterSection } from "./kanban-after";
 import { moveEntries } from "./kanban-board-picker";
 import { refOf } from "./kanban-boards";
+import { DrawerGateMarks } from "./kanban-gate-marks";
 import { DrawerMedia } from "./kanban-media";
 import { DrawerPrs } from "./kanban-prs";
 import { stagesOfBoard, type KanbanStage } from "./kanban-stages";
@@ -165,7 +168,8 @@ function stagesOfTaskBoard(task: KanbanTask, boards: KanbanBoardInfo[] | undefin
     return stagesOfBoard(boards?.find((b) => b.slug === board || b.id === boardId));
 }
 
-function createDrawerState(props: DrawerProps): DrawerState {
+/** The shown task with its history, marks and media, read again whenever it changes. */
+function createTaskDetail(props: DrawerProps): Accessor<KanbanTaskDetail | null> {
     const t = () => props.task;
     // Re-read the history whenever the task changes on the board. A signal filled by the fetch, never a
     // `createResource`: a pending resource read suspends the nearest `<Suspense>`, which is the pane's, and
@@ -173,8 +177,15 @@ function createDrawerState(props: DrawerProps): DrawerState {
     // A string, so an equal task after a refresh is the same source and isn't fetched again.
     const [fetched, setFetched] = createSignal<KanbanTaskDetail | null>(null);
     let asked = 0;
+    // A gate mark or a clear changes nothing on the task itself: the event names the task to read again.
+    const [marked, setMarked] = createSignal(0);
+    onCleanup(
+        onMuxEvent(WpsEvent.FactoryGate, (e) => {
+            if (e.task === t().card.task_ref) setMarked((n) => n + 1);
+        })
+    );
     // The token counts move without the task changing, so they are part of the key: the breakdown follows them.
-    const key = createMemo(() => `${t().id}|${t().updated_at}|${t().card.updated_at}|${t().card.tokens?.calls ?? 0}`);
+    const key = createMemo(() => `${t().id}|${t().updated_at}|${t().card.updated_at}|${t().card.tokens?.calls ?? 0}|${marked()}`);
     createEffect(
         on(
             key,
@@ -192,6 +203,12 @@ function createDrawerState(props: DrawerProps): DrawerState {
         const d = fetched();
         return d && d.task.id === t().id ? d : null;
     };
+    return detail;
+}
+
+function createDrawerState(props: DrawerProps): DrawerState {
+    const t = () => props.task;
+    const detail = createTaskDetail(props);
     const whole = () => detail()?.task ?? t();
     const stages = () => stagesOfTaskBoard(t(), props.boards);
     const [text, setText] = createSignal("");
@@ -706,6 +723,7 @@ export function KanbanDrawer(props: DrawerProps): JSX.Element {
             <DrawerMedia task={m.t()} items={m.detail()?.media ?? []} now={props.now} busy={m.busy()} onAct={m.act} />
             <DrawerDocs m={m} />
             <DrawerResult m={m} />
+            <DrawerGateMarks marks={m.detail()?.gate_marks ?? []} now={props.now} />
             <DrawerActions m={m} />
             <DrawerHistory m={m} />
         </SidePanel>

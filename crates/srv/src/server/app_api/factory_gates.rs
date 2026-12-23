@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 //! Gates as data (the Factory MuxAPI spec §1.4, §2): the `gate_mark`,
-//! `gate_clear`, `watch` and `unwatch` actions of the `Factory` tool, and what the Factory pane's counts take from
-//! the marks.
+//! `gate_clear`, `watch` and `unwatch` actions of the `Factory` tool, what the stage counts take from the marks,
+//! and one task's marks for the Kanban's task drawer.
 //!
 //! A gate in the graph declares who may mark it (`who`: `computed`, `agent` or `person`), whether a new pull request
 //! head undoes a mark (`resets_on`) and whether the gate needs a `passed` mark at all (`needs`). An agent marks any
@@ -148,6 +148,28 @@ fn mark_json(m: &GateMark, effect: Effect, task_ref: &str) -> Value {
         v["quote"] = json!({ "person": m.quote_person, "text": m.quote_text, "at": m.quote_at });
     }
     v
+}
+
+/// One task's current marks, newest first, each with its gate's name: what the Kanban's task drawer shows. A mark of a gate
+/// the board's graph no longer has is left out.
+pub(super) fn marks_of_task(store: &Store, t: &BoardTask, now: i64) -> Vec<Value> {
+    let Ok(board) = store.work_board_resolve(Some(t.card.board_id.as_str()), now) else { return Vec::new() };
+    let marks = store.factory_gate_marks(Some(&board.id), None).unwrap_or_default();
+    let own: Vec<&GateMark> = marks.iter().filter(|m| m.work_id == t.item.id).collect();
+    if own.is_empty() {
+        return Vec::new();
+    }
+    let graph = super::kanban_counts::graph_of(store, &board);
+    let rules = rules_of(&graph);
+    own.into_iter()
+        .filter_map(|m| {
+            let rule = rules.iter().find(|r| r.id == m.gate)?;
+            let mut v = mark_json(m, effective(m, rule, &head_key_since(t, Some(m.at))), &t.card.task_ref);
+            v["gate"] = json!(rule.id);
+            v["label"] = json!(gate_label(&graph, &rule.id));
+            Some(v)
+        })
+        .collect()
 }
 
 // ---- marking ----
