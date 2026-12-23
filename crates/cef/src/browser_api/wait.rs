@@ -49,7 +49,8 @@ pub struct WaitForData {
     /// in the top frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<String>,
-    /// Set when an `idle` wait stopped counting a progress bar or spinner that stayed on the page for [`BUSY_CAP`].
+    /// Set when an `idle` wait stopped counting a progress bar or spinner that stayed on the page for [`BUSY_CAP`], or
+    /// when the text was found only in the page's navigation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
@@ -59,10 +60,15 @@ pub struct WaitForData {
 /// (`scripts/has_text.js`).
 const HAS_TEXT: &str = include_str!("scripts/has_text.js");
 
-/// The expression to evaluate: the script called with `text`.
-fn has_text_expression(text: &str) -> String {
-    format!("({HAS_TEXT})({})", serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into()))
+/// The expression to evaluate: `script` called with `text`.
+fn asking(script: &str, text: &str) -> String {
+    format!("({script})({})", serde_json::to_string(text).unwrap_or_else(|_| "\"\"".into()))
 }
+
+/// Asked once `HAS_TEXT` found the text: is it only in a menu or the page's header, which are there before the page's
+/// content is? (`scripts/only_in_nav.js`)
+const ONLY_IN_NAV: &str = include_str!("scripts/only_in_nav.js");
+const ONLY_IN_NAV_NOTE: &str = "The text was found only in the page's navigation (its menu or header), so the page's own content may not be there yet: wait for words from the content, or for `idle`.";
 
 /// What a wait for the page to settle looks at: the document's state, the
 /// address, a size that changes whenever elements or text come or go, and
@@ -148,12 +154,12 @@ fn gave_up_note(cap: std::time::Duration) -> String {
 /// not one per look.
 type Worlds = HashMap<(Option<String>, String), i64>;
 
-/// Does `frame`'s visible text contain `text`? A world that went away with a
-/// navigation is made again, once.
-async fn frame_has_text(root: &CdpSession, frame: &RawFrame, text: &str, worlds: &mut Worlds) -> bool {
+/// What `script` (`HAS_TEXT`, `ONLY_IN_NAV`) says of `text` in `frame`; no when it can't be asked. A world that went
+/// away with a navigation is made again, once.
+async fn ask_frame(root: &CdpSession, frame: &RawFrame, script: &str, text: &str, worlds: &mut Worlds) -> bool {
     let key = (frame.session.clone(), frame.id.clone());
     let mut on = root.in_session(frame.session.as_deref());
-    let expression = has_text_expression(text);
+    let expression = asking(script, text);
     for _ in 0..2 {
         let ctx = match worlds.get(&key) {
             Some(c) => *c,
@@ -177,16 +183,21 @@ async fn frame_has_text(root: &CdpSession, frame: &RawFrame, text: &str, worlds:
     false
 }
 
-/// The frame showing `text`, if any: `Some(None)` for the top frame,
-/// `Some(Some(url))` for an iframe.
-async fn find_text(root: &mut CdpSession, text: &str, worlds: &mut Worlds) -> Option<Option<String>> {
+/// The frame showing `text`, if any: `None` for the top frame, `Some(url)` for an iframe; and whether the text is only
+/// in the navigation there. A frame that shows it elsewhere is the better answer.
+async fn find_text(root: &mut CdpSession, text: &str, worlds: &mut Worlds) -> Option<(Option<String>, bool)> {
     let (all, _) = frames::current_frames(root).await;
+    let mut in_nav = None;
     for (i, f) in all.iter().enumerate() {
-        if frame_has_text(root, f, text, worlds).await {
-            return Some((i > 0).then(|| f.url.clone()));
+        if ask_frame(root, f, HAS_TEXT, text, worlds).await {
+            let frame = (i > 0).then(|| f.url.clone());
+            if !ask_frame(root, f, ONLY_IN_NAV, text, worlds).await {
+                return Some((frame, false));
+            }
+            in_nav.get_or_insert((frame, true));
         }
     }
-    None
+    in_nav
 }
 
 /// What a wait that ran out of time says. A page still on its way is named as such, so the agent does not
@@ -241,6 +252,7 @@ pub async fn wait_for_route(
     let mut worlds = Worlds::new();
     let (mut last, mut quiet_looks) = (None::<Probe>, 0u32);
     let (mut busy_since, mut gave_up_on_busy) = (None::<std::time::Instant>, false);
+    let mut only_in_nav = false;
     loop {
         let url = page_url(&mut cdp).await;
         let (met, frame) = if let Some(s) = settle {
@@ -268,7 +280,10 @@ pub async fn wait_for_route(
             (met, None)
         } else if let Some(t) = &req.text {
             match find_text(&mut cdp, t, &mut worlds).await {
-                Some(frame) => (true, frame),
+                Some((frame, nav)) => {
+                    only_in_nav = nav;
+                    (true, frame)
+                }
                 None => (false, None),
             }
         } else if let Some(u) = &req.url_contains {
@@ -282,7 +297,8 @@ pub async fn wait_for_route(
         };
         let waited_ms = started.elapsed().as_millis() as u64;
         if met {
-            return (StatusCode::OK, Json(ApiResponse::ok(WaitForData { waited_ms, url, frame, note: gave_up_on_busy.then(|| gave_up_note(BUSY_CAP)) })));
+            let note = gave_up_on_busy.then(|| gave_up_note(BUSY_CAP)).or_else(|| only_in_nav.then(|| ONLY_IN_NAV_NOTE.to_string()));
+            return (StatusCode::OK, Json(ApiResponse::ok(WaitForData { waited_ms, url, frame, note })));
         }
         if started.elapsed() >= timeout {
             return fail(still_waiting(timeout.as_secs_f64(), &url, crate::browser_pane::open_timing::in_flight(&req.block_id)));
@@ -329,16 +345,20 @@ mod tests {
     #[test]
     fn the_text_is_passed_as_a_string_not_spliced_into_the_script() {
         let text = "Step 2\" ); alert(1); (\"";
-        let expression = has_text_expression(text);
+        let expression = asking(HAS_TEXT, text);
         assert!(expression.ends_with(r#"("Step 2\" ); alert(1); (\"")"#), "{expression}");
     }
 
     #[test]
     fn the_has_text_script_is_spliced_in_whole() {
         // The behaviour is tested in scripts/has_text.test.mjs, on this same text.
-        let expression = has_text_expression("x");
+        let expression = asking(HAS_TEXT, "x");
         assert!(expression.starts_with("(// Copyright") && expression.contains("getClientRects"), "{expression}");
         assert_eq!(HAS_TEXT.trim_end().matches("((t) =>").count(), 1);
+        // The same for what is asked once it is found (scripts/only_in_nav.test.mjs).
+        let expression = asking(ONLY_IN_NAV, "x");
+        assert!(expression.contains("role=navigation") && expression.trim_end().ends_with(")(\"x\")"), "{expression}");
+        assert_eq!(ONLY_IN_NAV.matches("((t) =>").count(), 1);
     }
 
     #[test]
