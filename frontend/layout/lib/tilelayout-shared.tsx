@@ -43,7 +43,7 @@ import { dropHeldIn } from "./heldDrop";
 import { PaneLanding } from "./PaneLanding";
 import { pillDragIn } from "./pillDragState";
 import { nearestPane } from "./dropOptions";
-import { clearPlacement, leavePlacement, previewPlacement, showStay, ZONE_EXIT_MS, type PlacementInput } from "./placementPreview";
+import { clearPlacement, leavePlacement, previewPlacement, showStay, wideDropOverOwnPane, ZONE_EXIT_MS, type PlacementInput } from "./placementPreview";
 import { commitTearOff, leaveOwnPane, restOverOwnPane } from "./tearOffPreview";
 import {
     clampCrossTabDirection,
@@ -93,6 +93,13 @@ function samplePlacement(model: LayoutModel, draggedId: string, target: Pick<Pla
     } else {
         noteCrossTabDrop(null);
     }
+}
+
+/** A layout-wide guide's spot can lie inside the dragged pane (two stacked panes): picked there too. True when it was. */
+function sampleWideDropOverOwnPane(model: LayoutModel, dragNodeId: string, offset: { x: number; y: number }): boolean {
+    const wide = wideDropOverOwnPane(model, dragNodeId, offset);
+    if (wide) samplePlacement(model, dragNodeId, { targetId: wide.targetId, rect: wide.rect, offset });
+    return !!wide;
 }
 
 /**
@@ -296,6 +303,9 @@ function releaseOverOwnPane(model: LayoutModel, nodeId: unknown, innermost: bool
     const container = model.displayContainerRef?.current;
     if (!container || typeof nodeId !== "string" || model.ownPlaceDrops()) return false;
     const box = containerRectOf(model, container);
+    // On a layout-wide guide's spot inside the dragged pane, with that drop shown: the release commits it.
+    const at = { x: input.clientX - box.x, y: input.clientY - box.y };
+    if (model.pendingTreeAction.currentValueAtom() && wideDropOverOwnPane(model, nodeId, at)) return false;
     const marked = selfReleasePayload({
         payload: getCurrentDragPayload(),
         nodeId,
@@ -411,8 +421,8 @@ export const OverlayNodeWrapper = (props: OverlayNodeWrapperProps) => {
         // payload (app/drag/pane-self-release.ts).
         const originRect = props.layoutModel.getNodeRectById(dragNodeId);
         if (pointerOverOwnPane(originRect, offset.x, offset.y)) {
-            // Once the drag has gone on to something else, the pane's own place is a drop like any other.
-            if (props.layoutModel.ownPlaceDrops()) {
+            if (sampleWideDropOverOwnPane(props.layoutModel, dragNodeId, offset)) return;
+            if (props.layoutModel.ownPlaceDrops()) { // once the drag has gone elsewhere, its own place is a drop
                 showStay(props.layoutModel, dragNodeId);
                 return;
             }

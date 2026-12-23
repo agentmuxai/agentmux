@@ -359,6 +359,44 @@ pub fn update_verdict(installed: Option<&str>, this: &str) -> Result<Option<Stri
     }
 }
 
+/// What `service uninstall` has to do, from what is there.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Removal {
+    /// The service is there: remove it, and its data too when asked.
+    Service,
+    /// The service is gone and its data is not: an earlier uninstall kept it, or could not delete all of it.
+    DataOnly,
+    NotInstalled,
+    /// The data was to be deleted and there is none: nothing left to do.
+    NothingLeft,
+}
+
+pub fn removal(installed: bool, purge: bool, data: bool) -> Removal {
+    match (installed, purge, data) {
+        (true, _, _) => Removal::Service,
+        (false, true, true) => Removal::DataOnly,
+        (false, true, false) => Removal::NothingLeft,
+        (false, false, _) => Removal::NotInstalled,
+    }
+}
+
+/// The entries a failed purge names; a folder a running program holds can have thousands.
+const LEFT_SHOWN: usize = 10;
+
+/// What a purge that could not delete everything says: what is left, and how to go on.
+pub fn purge_left(data_root: &Path, left: &[String]) -> String {
+    let mut said = format!("cannot delete all of {}. Left:", data_root.display());
+    for entry in left.iter().take(LEFT_SHOWN) {
+        said.push_str("\n  ");
+        said.push_str(entry);
+    }
+    if left.len() > LEFT_SHOWN {
+        said.push_str(&format!("\n  and {} more", left.len() - LEFT_SHOWN));
+    }
+    said.push_str("\nClose what holds them, then run `agentmux service uninstall --purge` for this channel again.");
+    said
+}
+
 /// What `agentmux uninstall` says when a Windows service of the channel is installed: it removes an install's own files, never a service.
 pub fn uninstall_refusal(service: &str) -> String {
     format!("the Windows service {service} is installed. `agentmux uninstall` does not remove a service: run `agentmux service uninstall` first (add --purge to delete its data too), then this again")
@@ -390,6 +428,24 @@ mod tests {
         let back = update_verdict(Some("0.61.0"), "0.60.47").unwrap_err();
         assert!(back.contains("0.61.0") && back.contains("newer"), "{back}");
         assert_eq!(update_verdict(Some("0.60.47"), "0.60.47-rc.1"), Ok(None), "a different spelling is a different version");
+    }
+
+    #[test]
+    fn a_purge_goes_on_when_the_service_is_gone_and_its_data_is_not() {
+        assert_eq!(removal(false, true, true), Removal::DataOnly);
+        assert_eq!(removal(false, true, false), Removal::NothingLeft);
+        assert_eq!(removal(false, false, true), Removal::NotInstalled, "data is deleted only when asked");
+        assert_eq!(removal(true, false, true), Removal::Service);
+        assert_eq!(removal(true, true, false), Removal::Service);
+    }
+
+    #[test]
+    fn a_failed_purge_names_what_is_left() {
+        let left: Vec<String> = (0..12).map(|i| format!("C:\\d\\f{i}: in use")).collect();
+        let said = purge_left(Path::new("C:\\d"), &left);
+        assert!(said.contains("C:\\d\\f0: in use") && said.contains("C:\\d\\f9: in use") && said.contains("and 2 more"), "{said}");
+        assert!(!said.contains("C:\\d\\f10"), "{said}");
+        assert!(said.contains("service uninstall --purge"), "{said}");
     }
 
     #[test]

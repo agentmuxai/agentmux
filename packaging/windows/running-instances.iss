@@ -182,7 +182,7 @@ begin
     Result := 'the ' + Names + ' channels';
 end;
 
-// Called at the start of ssInstall, before any file is copied. Returns only when nothing from this folder runs; otherwise the
+// Called at the start of ssInstall, before any file is copied. Returns only when nothing that counts runs; otherwise the
 // person cancels (or the setup is silent) and the setup stops here with the folder untouched.
 procedure StopIfAgentMuxRuns;
 var

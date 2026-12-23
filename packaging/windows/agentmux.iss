@@ -125,6 +125,8 @@ var
   AlreadyWhole: Boolean;
   { True when the launcher cannot be moved aside, so a running one is in this setup's way. }
   LauncherStays: Boolean;
+  { runtime\<this version>\ was there before this setup: it is a repair or an install over one. }
+  HadVersionFolder: Boolean;
 
 #include "installed-whole.iss"
 #include "running-instances.iss"
@@ -279,8 +281,10 @@ begin
   begin
     // Before any file is copied: can the running launcher be moved aside (it cannot be overwritten, only renamed)? If a program
     // holds it (the rename is refused) or runs from this version's own folder (the same version installed again while it runs),
-    // say which one and stop with nothing changed (running-instances.iss). None of that when this very version is already here
+    // say which one and stop with nothing changed (running-instances.iss). The launcher is moved and put straight back, so
+    // shortcuts go on working while setup waits and after it refuses. None of that when this very version is already here
     // whole: nothing is replaced, so a running AgentMux is in nobody's way (installed-whole.iss).
+    HadVersionFolder := DirExists(RuntimeDir + '\{#AppVersion}');
     AlreadyWhole := InstalledWhole;
     if not AlreadyWhole then
     begin
@@ -293,5 +297,16 @@ begin
     PlaceTransitionLink;
     PruneOldVersions(RuntimeDir, '{#AppVersion}');
     RemoveOldLaunchers;
+    // The mark of a complete install: the server reads its time to end the notice of an update that was refused before this
+    // (crates/srv-core/src/backend/update/desktop_notice.rs). A setup that stops halfway never gets here. Where the version's
+    // folder was already there (a repair), the files are checked first, so one finished with a file skipped writes nothing; a
+    // new folder is not read again: that is seconds of downtime on every upgrade.
+    if AlreadyWhole or (not HadVersionFolder) or ListedFilesMatch then
+    begin
+      if not SaveStringToFile(RuntimeDir + '\{#AppVersion}\setup-done.txt', '{#AppVersion}', False) then
+        Log('could not write setup-done.txt');
+    end
+    else
+      Log('setup-done.txt not written: the installed files do not match the list');
   end;
 end;

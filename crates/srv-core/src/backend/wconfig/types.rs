@@ -823,6 +823,27 @@ const MOVED_SECTIONS: &[(&str, &str, &str)] = &[
     ("warden", "host", "swarm"),
 ];
 
+/// The Swarm pane is being renamed Fleet (docs/specs/SPEC_SWARM_PANE_RENAMED_FLEET_2026_12_21.md).
+/// Until the stored names change, a saved pane, widget entry or layout file that already uses the new
+/// name is read as today's. The frontend does the same (`currentViewNames` in
+/// `frontend/app/store/pane-sections.ts`).
+pub fn current_view_name(view: &str) -> &str {
+    if view == "fleet" {
+        "swarm"
+    } else {
+        view
+    }
+}
+
+/// A setting's name as this build writes it, for one written under its Fleet name.
+pub fn current_setting_name(key: &str) -> &str {
+    match key {
+        "fleet:sharesummaries" => "swarm:sharesummaries",
+        "fleet:retiredrows" => "swarm:retiredrows",
+        _ => key,
+    }
+}
+
 /// Panes that became a section of another pane, as `(old view, new view, section)`. An entry that names
 /// the old view opens the new one on that section. The frontend has the same table (`MOVED_VIEWS` in
 /// `frontend/app/store/pane-sections.ts`).
@@ -833,6 +854,24 @@ const MOVED_VIEWS: &[(&str, &str, &str)] = &[("history", "audit", "conversations
 const RETIRED_SECTIONS: &[(&str, &str)] = &[("warden", "lan"), ("warden", "internet"), ("warden", "ambient")];
 
 impl WidgetConfigType {
+    /// A blockdef written with the Swarm pane's Fleet names gets today's (`current_view_name`).
+    fn use_current_view_names(&mut self) {
+        let meta = &mut self.block_def.meta;
+        let Some(view) = meta.get("view").and_then(|v| v.as_str()) else {
+            return;
+        };
+        if current_view_name(view) != "swarm" {
+            return;
+        }
+        meta.insert("view".to_owned(), Value::String("swarm".to_owned()));
+        let newer: Vec<String> = meta.keys().filter(|k| k.starts_with("fleet:")).cloned().collect();
+        for key in newer {
+            if let Some(value) = meta.remove(&key) {
+                meta.entry(key.replacen("fleet:", "swarm:", 1)).or_insert(value);
+            }
+        }
+    }
+
     /// A blockdef that names a view that is a section of another pane now (`MOVED_VIEWS`) names that
     /// pane and its section instead; a section already in the meta is kept.
     fn follow_moved_view(&mut self) {
@@ -855,6 +894,7 @@ impl WidgetConfigType {
     /// A section that moved panes (`MOVED_SECTIONS`) is written for the pane it lives in now,
     /// and the blockdef's `view` follows it. A retired one (`RETIRED_SECTIONS`) leaves no section.
     pub fn resolve_section(&mut self) {
+        self.use_current_view_names();
         self.follow_moved_view();
         if self.section.is_empty() {
             return;
@@ -1232,6 +1272,16 @@ mod moved_view_tests {
             w.block_def.meta.get("view").and_then(|v| v.as_str()),
             w.block_def.meta.get("audit:section").and_then(|v| v.as_str()),
         )
+    }
+
+    #[test]
+    fn an_entry_using_the_fleet_names_opens_the_swarm_pane() {
+        let w = resolved(r#"{ "section": "broadcast", "blockdef": { "meta": { "view": "fleet", "fleet:filter": "x" } } }"#);
+        let meta = &w.block_def.meta;
+        for (key, value) in [("view", "swarm"), ("swarm:filter", "x"), ("swarm:section", "broadcast")] {
+            assert_eq!(meta.get(key).and_then(|v| v.as_str()), Some(value), "{key}");
+        }
+        assert!(meta.keys().all(|k| !k.starts_with("fleet:")), "{meta:?}");
     }
 
     #[test]

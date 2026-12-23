@@ -97,8 +97,16 @@ fn run_inner(channel: &str, a: &ApplyArgs, report: &mut Report) -> Result<(), St
         Action::Update => update(channel, a, report),
         other => {
             only_the_installed_copy(&layout)?;
-            let service = win::open(&winservice::service_name(channel), ServiceAccess::ALL_ACCESS).map_err(|_| "the service is not installed".to_string())?;
-            manage(channel, other, a, &service, &layout, report)
+            let name = winservice::service_name(channel);
+            match win::open(&name, ServiceAccess::ALL_ACCESS) {
+                Ok(service) => manage(channel, other, a, &service, &layout, report),
+                // The service is gone and its data may not be: `uninstall --purge` still deletes it.
+                Err(_) if other == Action::Uninstall && a.purge && win::is_absent(&name)? => {
+                    check_above(&layout.data_root)?;
+                    purge_data(&layout.data_root, report)
+                }
+                Err(_) => Err("the service is not installed".to_string()),
+            }
         }
     }
 }
@@ -115,42 +123,88 @@ fn manage(channel: &str, action: Action, a: &ApplyArgs, service: &Service, layou
             if !win::other_services_of_ours(&winservice::service_name(channel)) {
                 winevent::unregister_source();
             }
-            report.say("The service is removed. Its program folder and its data are kept.");
             if a.purge {
-                if std::fs::symlink_metadata(&layout.data_root).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-                    report.say(&format!("{} is already gone: nothing to delete.", layout.data_root.display()));
-                    return Ok(());
-                }
-                purge(&layout.data_root).map_err(|e| format!("cannot remove {}: {e}", layout.data_root.display()))?;
-                report.say(&format!("{} is deleted: the service's data, its keys and the access it gave your browsers are gone.", layout.data_root.display()));
+                report.say("The service is removed. Its program folder is kept.");
+                return purge_data(&layout.data_root, report);
             }
+            report.say("The service is removed. Its program folder and its data are kept.");
             Ok(())
         }
         Action::Install | Action::Update => unreachable!("handled by the caller"),
     }
 }
 
+/// Delete the service's data, or say what could not be deleted. Running it again deletes what is left.
+fn purge_data(data_root: &Path, report: &mut Report) -> Result<(), String> {
+    if std::fs::symlink_metadata(data_root).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        report.say(&format!("{} is already gone: nothing to delete.", data_root.display()));
+        return Ok(());
+    }
+    purge(data_root).map_err(|left| plan::purge_left(data_root, &left))?;
+    report.say(&format!("{} is deleted: the service's data, its keys and the access it gave your browsers are gone.", data_root.display()));
+    Ok(())
+}
+
 /// Delete a folder and everything in it, including what the service made for its own account alone: each folder and file is first
 /// taken over by the administrators (the step runs elevated), and a link is removed as a link, never followed. The take-over is
 /// made through a handle on the entry itself, which says whether it is a link, so an entry the service's account swapped for a link
 /// is never followed; once a folder is taken over that account cannot change it, so what is read from it next is what was taken.
-fn purge(path: &Path) -> Result<(), String> {
-    let taken = owner_only::take_over(path)?;
-    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+/// An entry that cannot be deleted (a program holds it) does not stop the others; the error names each one.
+fn purge(path: &Path) -> Result<(), Vec<String>> {
+    let mut left = Vec::new();
+    purge_entry(path, &mut left);
+    if left.is_empty() {
+        Ok(())
+    } else {
+        Err(left)
+    }
+}
+
+fn purge_entry(path: &Path, left: &mut Vec<String>) {
+    let failed = |e: String| format!("{}: {e}", path.display());
+    // Nothing is looked into or removed without the take-over, which is also what says the entry is not a link.
+    let taken = match owner_only::take_over(path) {
+        Ok(taken) => taken,
+        Err(e) => return left.push(failed(e)),
+    };
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) => return left.push(failed(e.to_string())),
+    };
     let is_link = !taken || meta.file_type().is_symlink() || std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0;
     if is_link {
-        return std::fs::remove_dir(path).or_else(|_| std::fs::remove_file(path)).map_err(|e| e.to_string());
+        if let Err(e) = std::fs::remove_dir(path).or_else(|_| std::fs::remove_file(path)) {
+            left.push(failed(e.to_string()));
+        }
+        return;
     }
     if meta.is_dir() {
-        for item in std::fs::read_dir(path).map_err(|e| e.to_string())? {
-            purge(&item.map_err(|e| e.to_string())?.path())?;
+        let before = left.len();
+        match std::fs::read_dir(path) {
+            Ok(items) => {
+                for item in items {
+                    match item {
+                        Ok(item) => purge_entry(&item.path(), left),
+                        Err(e) => left.push(failed(e.to_string())),
+                    }
+                }
+            }
+            Err(e) => return left.push(failed(e.to_string())),
         }
-        return std::fs::remove_dir(path).map_err(|e| e.to_string());
+        if let Err(e) = std::fs::remove_dir(path) {
+            // A folder that is not empty because of what is already named is not named again.
+            if left.len() == before {
+                left.push(failed(e.to_string()));
+            }
+        }
+        return;
     }
     let mut readonly = meta.permissions();
     readonly.set_readonly(false);
     let _ = std::fs::set_permissions(path, readonly);
-    std::fs::remove_file(path).map_err(|e| e.to_string())
+    if let Err(e) = std::fs::remove_file(path) {
+        left.push(failed(e.to_string()));
+    }
 }
 
 /// An administrator step other than the install runs only the copy in the program folder, which only administrators write:
@@ -727,5 +781,30 @@ mod tests {
         assert!(!root.exists(), "the data root is gone");
         assert_eq!(std::fs::read_to_string(outside.path().join("keep.txt")).unwrap(), "kept", "what the link pointed to is untouched");
         assert!(owner_only::take_over(&root).is_err(), "a missing entry is an error, not a success");
+    }
+
+    /// With no service: the data that is there goes, what a program holds is named, and a second run finishes the job. Needs an
+    /// elevated token, as above.
+    #[test]
+    fn a_purge_names_what_is_held_and_finishes_when_run_again() {
+        use std::os::windows::fs::OpenOptionsExt;
+        if !owner_only::is_elevated() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("data");
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::write(root.join("a/held"), "h").unwrap();
+        std::fs::write(root.join("free"), "f").unwrap();
+        // No sharing at all: nobody else can delete it while this is open.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(root.join("a/held")).unwrap();
+        let mut report = Report { file: None };
+        let said = purge_data(&root, &mut report).unwrap_err();
+        assert!(said.contains("held") && !said.contains("free"), "{said}");
+        assert!(!root.join("free").exists(), "what is not held is deleted");
+        drop(held);
+        purge_data(&root, &mut report).unwrap();
+        assert!(!root.exists());
+        purge_data(&root, &mut report).unwrap();
     }
 }
