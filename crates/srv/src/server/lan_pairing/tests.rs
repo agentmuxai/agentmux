@@ -577,3 +577,24 @@ fn a_present_or_absent_credential_keeps_its_meaning() {
     assert_eq!(super::person_sub_from_load(Ok(Some(creds))).unwrap(), Some("sub-1".to_string()));
     assert_eq!(super::person_sub_from_load(Ok(None)).unwrap(), None);
 }
+
+/// The AgentMux that runs on this machine holds its sign-in lock while it waits for a locked keyring. That is no concern of a test,
+/// which reads the sign-in of its own store.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_test_reads_its_sign_in_while_the_machines_own_lock_is_held() {
+    let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let locks = home.path().join(".agentmux/shared/muxbus-locks");
+    std::fs::create_dir_all(&locks).unwrap();
+    let held = std::fs::File::create(locks.join("muxbus_global.lock")).unwrap();
+    held.lock().unwrap();
+    let real = std::env::var_os("HOME");
+    std::env::set_var("HOME", home.path());
+    let loaded = test_state().mstore.muxbus_load();
+    match real {
+        Some(dir) => std::env::set_var("HOME", dir),
+        None => std::env::remove_var("HOME"),
+    }
+    assert!(loaded.expect("the lock of the machine's own AgentMux is not waited for").is_none());
+}

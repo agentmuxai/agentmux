@@ -148,6 +148,9 @@ fn spawn_backend_with_data_dir(data_dir: &std::path::Path) -> (SrvGuard, String,
         .env("AGENTMUX_DEV_OPEN_RPC", "1")
         // Shared data stays with the data folder, never in the real home (srv refuses to start otherwise).
         .env("AGENTMUX_SHARED_DIR", data_dir.join("shared"))
+        // And so do the shell files and the build lock, which go to the home.
+        .env("AGENTMUX_HOME_OVERRIDE", data_dir)
+        .env_remove("AGENTMUX_DATA_HOME")
         .env("AGENTMUX_DISABLE_CLOUD_SUBSCRIBER", "1")
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())

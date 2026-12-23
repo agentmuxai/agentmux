@@ -556,9 +556,18 @@ mod tests {
         let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        // When env var is not set, should be ~/.agentmux
+        // With neither set (this test program names a folder of its own at its start), it is ~/.agentmux.
+        let vars = ["AGENTMUX_HOME_OVERRIDE", MUX_DATA_HOME_ENV];
+        let saved = vars.map(|var| (var, env::var_os(var)));
+        vars.iter().for_each(|var| env::remove_var(var));
         let dir = get_mux_data_dir();
-        assert!(dir.to_string_lossy().contains(".agentmux") || dir.to_string_lossy().contains("AGENTMUX"));
+        for (var, value) in saved {
+            match value {
+                Some(v) => env::set_var(var, v),
+                None => env::remove_var(var),
+            }
+        }
+        assert_eq!(dir, get_home_dir().join(".agentmux"));
     }
 
     /// An isolated srv's `~/.agentmux/...` paths (agent workspaces) follow

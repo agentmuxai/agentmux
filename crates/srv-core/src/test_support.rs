@@ -17,6 +17,31 @@
 
 pub static ISOLATED_AUTH_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+static OWN_FOLDER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// Gives this test program an AgentMux folder of its own, so that a test that names none never gets the machine's: an AgentMux
+/// that runs there holds its locks and changes its files, and a test would write into the person's settings. Each test crate calls
+/// it before its tests start (`own_folder_test_init.rs`). A folder named from outside stays. The folder is made by the first test
+/// that writes to it, and removed when the program ends.
+pub fn use_an_own_agentmux_folder() {
+    let named = |var: &str| std::env::var_os(var).is_some_and(|v| !v.is_empty());
+    if named("AGENTMUX_HOME_OVERRIDE") || named("AGENTMUX_DATA_HOME") {
+        return;
+    }
+    let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let folder = OWN_FOLDER.get_or_init(|| std::env::temp_dir().join(format!("agentmux-test-{}-{started}", std::process::id())));
+    std::env::set_var("AGENTMUX_DATA_HOME", folder);
+    extern "C" {
+        fn atexit(at_exit: extern "C" fn()) -> std::ffi::c_int;
+    }
+    extern "C" fn remove() {
+        if let Some(folder) = OWN_FOLDER.get() {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+    unsafe { atexit(remove) };
+}
+
 /// A `WpsClient` that records every event it's sent, for tests asserting a
 /// `Broker::publish` call actually fired (and with what event name/scopes) —
 /// e.g. the `agent:memory:changed:{agent_id}` events

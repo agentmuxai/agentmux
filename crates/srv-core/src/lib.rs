@@ -38,3 +38,6 @@ pub mod test_support;
 
 #[cfg(any(test, feature = "test-support"))]
 mod tls_test_init;
+
+#[cfg(test)]
+mod own_folder_test_init;

@@ -43,6 +43,8 @@ mod data_env_tests;
 #[path = "agentmux_cli/reach.rs"]
 mod reach_cli;
 #[cfg(test)]
+mod own_folder_test_init;
+#[cfg(test)]
 mod reach_rule_tests;
 #[cfg(test)]
 mod tls_test_init;
