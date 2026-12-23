@@ -168,6 +168,7 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
     };
     state.broker.publish_event::<crate::backend::mps_events::SensitivePending>(&view, vec![], REPLAY_EVENTS);
     raise_toast(state, &view);
+    let asking = announce(state, &request);
     tracing::info!(request_id, op = %view.op, requester = %view.requester, "sensitive request: the person has {} s to veto it", window.as_secs());
 
     let wake = entries().get(request_id).map(|e| e.wake.clone());
@@ -179,6 +180,8 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
                 _ = wake.notified() => {}
             }
         }
+        // The countdown is over, however it ended.
+        drop(asking);
         // Exactly one of the window running out and a veto wins.
         if !begin(&v.request_id) {
             return;
@@ -210,6 +213,17 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
         audit(&state, &v, "sensitive.run", error.is_none(), error.as_deref(), status, Some(&request.facts));
     });
     Ok(view)
+}
+
+/// A drone's countdown is also announced as the asking agent waiting for the person, in its pane. The banner shows in agent
+/// panes only; this is what says it is counting when another tab is in front: the tone, the status bar's waiting light and
+/// the notice in the app that takes the person there.
+fn announce(state: &AppState, request: &Request) -> Option<crate::backend::user_attention::Asking> {
+    (request.op == "drone_fire").then(|| {
+        let block = state.reactive_handler.block_for_uid(&request.requester_uid).unwrap_or_default();
+        let text = format!("{} asked to run or change a drone. It goes ahead unless you stop it.", request.requester_slug);
+        crate::backend::user_attention::Asking::start(&state.broker, &state.mstore, &block, "countdown", &text)
+    })
 }
 
 /// `pending` → `proceeding`, atomically.

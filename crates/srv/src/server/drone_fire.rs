@@ -106,8 +106,8 @@ fn may_ask(uid: &str, drone: &str, graph: &str, now_ms: i64) -> Result<(), Strin
 struct Held {
     drone_id: String,
     graph_hash: String,
-    /// Each step on this computer with the digest of its files, as the person was shown them.
-    host: Vec<(String, String)>,
+    /// Each step on this computer with its files, as they were when the person was asked.
+    host: Vec<crate::server::drone_host_run::StepFiles>,
     input: Value,
     /// For a change: what to do, and the revision the agent saw (the change is not made over another one).
     change: Option<(Change, String)>,
@@ -164,8 +164,13 @@ pub(crate) async fn ask(state: &AppState, who: (&str, &str), drone: &DroneDefini
     let commands = crate::server::drone_host_run::notice(drone)?;
     let host = crate::server::drone_host_run::files_now(drone).map_err(|e| format!("INVALID_ARG: {e}"))?;
     let reaches = commands.unwrap_or_else(|| reaches_of(drone));
+    // A graph let run before is asked about again when a file of it differs: the card says which.
+    let changed = match what {
+        What::FirstRun => crate::server::drone_host_run::changed_since_let_run(state, drone),
+        _ => Vec::new(),
+    };
     let held = Held { drone_id: drone.id.clone(), graph_hash: hash.clone(), host, input: input.clone(), change: None, at: std::time::Instant::now() };
-    file(state, who, drone, (what, can_do, payload_fact(&input), graph_fact(&hash), reaches), held).await
+    file(state, who, drone, (what, can_do, payload_fact(&input), graph_fact(&hash), reaches), &changed, held).await
 }
 
 /// Whether running `drone` reaches outside AgentMux, and why, as the notice says it.
@@ -208,15 +213,20 @@ pub(crate) async fn ask_change(
         Change::Update(next) => reaches_of(next),
         Change::Delete => "only inside AgentMux".to_string(),
     };
-    file(state, who, drone, (What::ChangeNotYours, can_do, "none".to_string(), graph, reaches), held).await
+    file(state, who, drone, (What::ChangeNotYours, can_do, "none".to_string(), graph, reaches), &[], held).await
 }
 
 /// The request itself: the facts, the held entry, the limits.
-async fn file(state: &AppState, (uid, slug): (&str, &str), drone: &DroneDefinition, (what, can_do, payload, graph, reaches): (What, String, String, String, String), entry: Held) -> Result<Value, String> {
+async fn file(state: &AppState, (uid, slug): (&str, &str), drone: &DroneDefinition, (what, can_do, payload, graph, reaches): (What, String, String, String, String), changed: &[String], entry: Held) -> Result<Value, String> {
     let drone_text = drone_fact(drone);
     may_ask(uid, &drone_text, &graph, agentmux_common::time::now_ms())?;
+    let why_asked = if changed.is_empty() {
+        what.fact().to_string()
+    } else {
+        fit(&format!("run again, because a file changed since it was last let run: {}", changed.join(", ")))
+    };
     let facts = BTreeMap::from([
-        ("what".to_string(), what.fact().to_string()),
+        ("what".to_string(), why_asked),
         ("drone".to_string(), drone_text),
         ("can_do".to_string(), can_do),
         ("reaches".to_string(), reaches),
@@ -231,6 +241,7 @@ async fn file(state: &AppState, (uid, slug): (&str, &str), drone: &DroneDefiniti
         return Err("LIMIT: too many drone requests are waiting for an answer; try again when one has been decided".to_string());
     }
     let why = match what {
+        What::FirstRun if !changed.is_empty() => "A file a step runs changed since the person last let it run, so the person is asked again",
         What::FirstRun => "This is the first run of this graph, and it reaches outside AgentMux, so the person is asked first",
         What::FireNotYours => "You don't own this drone and weren't given it, so the person is asked first",
         What::ChangeNotYours => "You don't own this drone and weren't given it, so the person is asked before your change is saved",

@@ -20,6 +20,8 @@ const GRANTED: &str = "granted";
 const APPROVED: &str = "approved:";
 /// A command the person let run on this computer: the kind is `hostrun:<graph hash>:<node>:<files digest>`.
 const HOST_RUN: &str = "hostrun:";
+/// What a step's files were when it was last let run, for naming the one that differs.
+const HOST_SEEN: &str = "hostseen:";
 
 /// What an agent may do with a drone, as far as firing goes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
@@ -61,6 +63,10 @@ pub trait DroneAccessStore {
     fn host_allow_set(&self, drone_id: &str, agent_uid: &str, key: &str, now_ms: i64) -> Result<(), StoreError>;
     /// Whether that command was let run, whoever asked.
     fn host_allow_has(&self, drone_id: &str, key: &str) -> Result<bool, StoreError>;
+    /// Keep `record`, what `step`'s files were when it was last let run, over any earlier one.
+    fn host_seen_set(&self, drone_id: &str, agent_uid: &str, step: &str, record: &str, now_ms: i64) -> Result<(), StoreError>;
+    /// The `record` last kept for `step`.
+    fn host_seen_get(&self, drone_id: &str, step: &str) -> Result<Option<String>, StoreError>;
 }
 
 impl DroneAccessStore for Store {
@@ -162,6 +168,34 @@ impl DroneAccessStore for Store {
         )?;
         Ok(n > 0)
     }
+
+    fn host_seen_set(&self, drone_id: &str, agent_uid: &str, step: &str, record: &str, now_ms: i64) -> Result<(), StoreError> {
+        let agent = agent_uid.trim();
+        if agent.is_empty() || step.is_empty() {
+            return Ok(());
+        }
+        let prefix = format!("{HOST_SEEN}{step}\n");
+        let mut conn = self.conn().lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM db_drone_access WHERE drone_id = ?1 AND substr(kind, 1, length(?2)) = ?2", params![drone_id, prefix])?;
+        tx.execute(
+            "INSERT OR REPLACE INTO db_drone_access (drone_id, agent, kind, set_at, set_by) VALUES (?1, ?2, ?3, ?4, 'person: countdown')",
+            params![drone_id, agent, format!("{prefix}{record}"), now_ms],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn host_seen_get(&self, drone_id: &str, step: &str) -> Result<Option<String>, StoreError> {
+        let prefix = format!("{HOST_SEEN}{step}\n");
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare("SELECT kind FROM db_drone_access WHERE drone_id = ?1 AND substr(kind, 1, length(?2)) = ?2")?;
+        let mut rows = stmt.query(params![drone_id, prefix])?;
+        match rows.next()? {
+            Some(row) => Ok(row.get::<_, String>(0)?.strip_prefix(&prefix).map(str::to_string)),
+            None => Ok(None),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -187,6 +221,18 @@ mod tests {
         assert_eq!(store.access_get("d-appr").unwrap(), DroneAccess::default(), "an approval is not ownership or a grant");
         store.access_delete_for("d-appr").unwrap();
         assert!(!store.approval_has("d-appr", "uid-opaz-1", "h1").unwrap(), "deleting the drone forgets it");
+    }
+
+    #[tokio::test]
+    async fn the_record_of_a_steps_files_is_the_latest_one_for_that_step() {
+        let store = store();
+        store.host_seen_set("d-seen", "uid-opaz-1", "g:r", "0=a", 1).unwrap();
+        store.host_seen_set("d-seen", "uid-loap-1", "g:r", "0=b", 2).unwrap();
+        assert_eq!(store.host_seen_get("d-seen", "g:r").unwrap().as_deref(), Some("0=b"));
+        assert_eq!(store.host_seen_get("d-seen", "g:r2").unwrap(), None, "another step");
+        assert_eq!(store.access_get("d-seen").unwrap(), DroneAccess::default(), "a record is not ownership or a grant");
+        store.access_delete_for("d-seen").unwrap();
+        assert_eq!(store.host_seen_get("d-seen", "g:r").unwrap(), None);
     }
 
     /// An approval row shares the table with owners and grants and is neither: setting the grants never reads one as a grant, never

@@ -103,6 +103,15 @@ describe("waiting for you", () => {
         expect(isWaitingForYou("b4")).toBe(false);
     });
 
+    it("says of a countdown that it goes ahead unless stopped, and that it has an OS notification of its own", () => {
+        const a: UserAttention = { key: "c9", block_id: "b9", kind: "countdown", text: "x", window_ids: [], since_ms: 0, active: true };
+        applyUserAttention(a, "w1");
+        expect(events[0][1]).toMatchObject({ type: "waiting-for-input", ownNotice: true });
+        expect(waitingPanes()).toMatchObject([{ blockId: "b9", what: "will go ahead unless you stop it", kinds: ["countdown"] }]);
+        applyUserAttention({ ...a, active: false }, "w1");
+        expect(isWaitingForYou("b9")).toBe(false);
+    });
+
     it("counts a Vault ask as the agent's own wait, for its tab's and the Swarm's Waiting for you", async () => {
         syncAwaitingUser.mockClear();
         const a: UserAttention = { key: "v1", block_id: "b7", kind: "vault", text: "Builder wants to run a command", window_ids: ["w1"], since_ms: 0, active: true };

@@ -67,7 +67,7 @@ export function paneEventToNotify(
         case "turn-ended":
             return ev.outcome === "stopped" || ev.outcome === "interrupted" ? { event: "turn_stopped" } : null;
         case "waiting-for-input":
-            return { event: "input_waiting", question: ev.question, question_count: ev.questionCount };
+            return ev.ownNotice ? null : { event: "input_waiting", question: ev.question, question_count: ev.questionCount };
         case "waiting-ended":
             return ev.reason === "submitted" ? { event: "input_resolved" } : null;
         default:

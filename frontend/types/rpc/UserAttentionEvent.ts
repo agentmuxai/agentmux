@@ -11,7 +11,7 @@ export type UserAttentionEvent = { key: string,
 block_id: string, 
 /**
  * One of [`KINDS`]: `browser`, `consent`, `confirm` (a pane asks the person about their own click), `vault`,
- * `widget`, `upgrade` or `desktop`.
+ * `widget`, `upgrade`, `desktop` or `countdown` (something goes ahead unless the person stops it).
  */
 kind: string, text: string, 
 /**

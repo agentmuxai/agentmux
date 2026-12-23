@@ -215,16 +215,28 @@ pub(crate) fn refuse_container_writable(state: &AppState, spec: &HostSpec) -> Re
     Ok(())
 }
 
-/// One digest of the working folder's real path, the program and every argument that names a file, as they are on the
-/// disk now.
-pub(crate) fn files_digest(spec: &HostSpec) -> Result<String, String> {
+/// One thing on the disk that a step's say-so covers: the working folder, or a file the command names.
+pub(crate) struct FilePart {
+    /// `cwd`, or the argument's place in `command`.
+    slot: String,
+    /// What the person is told it is.
+    name: String,
+    /// What it adds to [`files_digest`].
+    line: String,
+}
+
+fn hex_of(bytes: impl AsRef<[u8]>) -> String {
+    Sha256::digest(bytes.as_ref()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The working folder's real path, the program and every argument that names a file, as they are on the disk now.
+pub(crate) fn file_parts(spec: &HostSpec) -> Result<Vec<FilePart>, String> {
     let cwd = PathBuf::from(&spec.cwd);
     if !cwd.is_dir() {
         return Err(format!("run block: `cwd` {} is not a folder", spec.cwd));
     }
-    let mut all = Sha256::new();
     let real_cwd = std::fs::canonicalize(&cwd).map_err(|e| format!("run block: `cwd` {}: {e}", spec.cwd))?;
-    all.update(format!("cwd\0{}\n", real_cwd.display()).as_bytes());
+    let mut parts = vec![FilePart { slot: "cwd".to_string(), name: folder_name(spec), line: format!("cwd\0{}\n", real_cwd.display()) }];
     for (i, item) in spec.command.iter().enumerate() {
         // `join` keeps an absolute argument as it is.
         let path = cwd.join(item);
@@ -235,9 +247,40 @@ pub(crate) fn files_digest(spec: &HostSpec) -> Result<String, String> {
             continue;
         }
         let real = std::fs::canonicalize(&path).map_err(|e| format!("run block: {item}: {e}"))?;
-        all.update(format!("{i}\0{}\0{}\n", real.display(), hash_file(&real)?).as_bytes());
+        let line = format!("{i}\0{}\0{}\n", real.display(), hash_file(&real)?);
+        parts.push(FilePart { slot: i.to_string(), name: path.display().to_string(), line });
     }
-    Ok(all.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(parts)
+}
+
+fn folder_name(spec: &HostSpec) -> String {
+    format!("the folder {}", spec.cwd)
+}
+
+/// One digest of all of `parts`.
+pub(crate) fn digest_of(parts: &[FilePart]) -> String {
+    hex_of(parts.iter().map(|p| p.line.as_str()).collect::<String>())
+}
+
+/// [`digest_of`] the step's [`file_parts`].
+pub(crate) fn files_digest(spec: &HostSpec) -> Result<String, String> {
+    file_parts(spec).map(|parts| digest_of(&parts))
+}
+
+/// `parts` as they are kept with a say-so, each on its own, so a later difference can be named.
+pub(crate) fn record_of(parts: &[FilePart]) -> String {
+    parts.iter().map(|p| format!("{}={}", p.slot, hex_of(&p.line))).collect::<Vec<_>>().join(";")
+}
+
+/// What differs between `before`, a [`record_of`] the same step, and `parts`: a changed or new file, and one that is gone.
+pub(crate) fn changed_since(before: &str, spec: &HostSpec, parts: &[FilePart]) -> Vec<String> {
+    let before: std::collections::HashMap<&str, &str> = before.split(';').filter_map(|p| p.split_once('=')).collect();
+    let changed = parts.iter().filter(|p| before.get(p.slot.as_str()) != Some(&hex_of(&p.line).as_str())).map(|p| p.name.clone());
+    let gone = (0..spec.command.len())
+        .map(|i| (i.to_string(), i))
+        .filter(|(slot, _)| before.contains_key(slot.as_str()) && !parts.iter().any(|p| &p.slot == slot))
+        .map(|(_, i)| PathBuf::from(&spec.cwd).join(&spec.command[i]).display().to_string());
+    changed.chain(gone).collect()
 }
 
 /// What the person's say-so is kept under: the graph, the step and its files.

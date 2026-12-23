@@ -93,27 +93,67 @@ pub(crate) fn refusal_for_save(state: &AppState, agent: &str, graph: &DroneGraph
     Some(format!("node(s) {}: {why}", nodes.join(", ")))
 }
 
-/// Each step on this computer with the digest of its program and files as they are now.
-pub(crate) fn files_now(drone: &DroneDefinition) -> Result<Vec<(String, String)>, String> {
+/// A step on this computer with its program and files as they are at one moment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StepFiles {
+    node: String,
+    /// What the say-so is kept under.
+    digest: String,
+    /// Each file on its own (`run_host::record_of`).
+    record: String,
+}
+
+/// Each step on this computer with its program and files as they are now.
+pub(crate) fn files_now(drone: &DroneDefinition) -> Result<Vec<StepFiles>, String> {
     run_host::host_steps(&drone.graph)
-        .map(|n| run_host::parse(n).and_then(|spec| run_host::files_digest(&spec)).map(|files| (n.id.clone(), files)))
+        .map(|n| {
+            let parts = run_host::parse(n).and_then(|spec| run_host::file_parts(&spec))?;
+            Ok(StepFiles { node: n.id.clone(), digest: run_host::digest_of(&parts), record: run_host::record_of(&parts) })
+        })
         .collect()
+}
+
+fn step_of(graph: &str, node: &str) -> String {
+    format!("{graph}:{node}")
+}
+
+/// The files that differ from when this graph was last let run, by name; none when it never was, or nothing differs.
+pub(crate) fn changed_since_let_run(state: &AppState, drone: &DroneDefinition) -> Vec<String> {
+    let graph = graph_hash(&drone.graph);
+    let mut changed = Vec::new();
+    for node in run_host::host_steps(&drone.graph) {
+        let Ok(spec) = run_host::parse(node) else { continue };
+        let Ok(parts) = run_host::file_parts(&spec) else { continue };
+        let key = run_host::allowance_key(&graph, &node.id, &run_host::digest_of(&parts));
+        if state.id_store.host_allow_has(&drone.id, &key).unwrap_or(false) {
+            continue;
+        }
+        if let Ok(Some(before)) = state.id_store.host_seen_get(&drone.id, &step_of(&graph, &node.id)) {
+            for name in run_host::changed_since(&before, &spec, &parts) {
+                if !changed.contains(&name) {
+                    changed.push(name);
+                }
+            }
+        }
+    }
+    changed
 }
 
 /// Whether every step on this computer has been let run as it and its files are now.
 pub(crate) fn all_let_run(state: &AppState, drone: &DroneDefinition) -> bool {
     let graph = graph_hash(&drone.graph);
     files_now(drone).is_ok_and(|steps| {
-        steps.iter().all(|(node, files)| state.id_store.host_allow_has(&drone.id, &run_host::allowance_key(&graph, node, files)).unwrap_or(false))
+        steps.iter().all(|s| state.id_store.host_allow_has(&drone.id, &run_host::allowance_key(&graph, &s.node, &s.digest)).unwrap_or(false))
     })
 }
 
 /// Keep the person's say-so for `steps` of the graph `graph`, given to the agent with uid `uid`.
-pub(crate) fn let_run(state: &AppState, drone_id: &str, uid: &str, graph: &str, steps: &[(String, String)], now_ms: i64) -> Result<(), String> {
-    for (node, files) in steps {
+pub(crate) fn let_run(state: &AppState, drone_id: &str, uid: &str, graph: &str, steps: &[StepFiles], now_ms: i64) -> Result<(), String> {
+    for s in steps {
         state
             .id_store
-            .host_allow_set(drone_id, uid, &run_host::allowance_key(graph, node, files), now_ms)
+            .host_allow_set(drone_id, uid, &run_host::allowance_key(graph, &s.node, &s.digest), now_ms)
+            .and_then(|()| state.id_store.host_seen_set(drone_id, uid, &step_of(graph, &s.node), &s.record, now_ms))
             .map_err(|e| format!("drone: {e}"))?;
     }
     Ok(())
@@ -128,7 +168,8 @@ pub(crate) fn notice(drone: &DroneDefinition) -> Result<Option<String>, String> 
     if commands.is_empty() {
         return Ok(None);
     }
-    let text = format!("runs on this computer: {}", commands.join("; "));
+    // The card puts "reaches" before this. A value that starts with "outside" also gets the longer countdown.
+    let text = format!("outside AgentMux: this computer runs {}", commands.join("; "));
     if text.chars().count() > VALUE_MAX {
         return Err(format!(
             "INVALID_ARG: the command(s) on this computer are too long to be shown to the person whole (at most {VALUE_MAX} characters); put the work in a script and name it"

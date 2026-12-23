@@ -75,6 +75,21 @@ fn the_digest_follows_the_files_the_command_names() {
 }
 
 #[test]
+fn a_file_that_differs_from_the_one_on_record_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let (changes, goes) = (dir.path().join("verify.txt"), dir.path().join("list.txt"));
+    std::fs::write(&changes, "one").unwrap();
+    std::fs::write(&goes, "one").unwrap();
+    let spec = parse(&node(step(dir.path(), &["verify.txt", "list.txt"]))).unwrap();
+    let before = record_of(&file_parts(&spec).unwrap());
+    assert!(changed_since(&before, &spec, &file_parts(&spec).unwrap()).is_empty());
+    std::fs::write(&changes, "two").unwrap();
+    assert_eq!(changed_since(&before, &spec, &file_parts(&spec).unwrap()), vec![changes.display().to_string()]);
+    std::fs::remove_file(&goes).unwrap();
+    assert_eq!(changed_since(&before, &spec, &file_parts(&spec).unwrap()), vec![changes.display().to_string(), goes.display().to_string()]);
+}
+
+#[test]
 fn a_character_that_cannot_be_seen_is_not_written_into_a_command() {
     let dir = tempfile::tempdir().unwrap();
     // A direction mark, a zero-width space, a line break.

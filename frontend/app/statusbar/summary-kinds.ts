@@ -29,4 +29,5 @@ export const KIND_PLACES: Record<string, KindPlace> = {
     widget: { part: "asks", answer: "widgets" },
     upgrade: { part: "asks", answer: "upgrade" },
     desktop: { part: "asks", answer: "desktop" },
+    countdown: { part: "asks", answer: "pane" },
 };

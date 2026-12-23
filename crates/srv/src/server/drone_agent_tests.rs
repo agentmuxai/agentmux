@@ -539,7 +539,9 @@ async fn a_step_on_this_computer_runs_only_after_the_person_was_shown_the_comman
     let first = fire_as(&state, me, &d).await.unwrap();
     assert_eq!(first["asked"], true, "{first}");
     let shown = open_request(&first).facts["reaches"].clone();
-    assert!(shown.starts_with("runs on this computer: [") && shown.contains("a.txt"), "{shown}");
+    assert!(shown.starts_with("outside AgentMux: this computer runs [") && shown.contains("a.txt"), "{shown}");
+    let spec = crate::backend::sensitive_ops::spec("drone_fire").expect("the operation exists");
+    assert_eq!(spec.window_secs_for(&open_request(&first).facts), 60, "a command gets the longer countdown");
     assert_eq!(runs(&state, &d), 0);
     assert!(gate_of(&state, &d).is_err(), "asking is not being let");
     crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&first)).await.unwrap();
@@ -598,7 +600,11 @@ async fn a_changed_command_is_not_the_one_that_was_let_run() {
     // The script it names changes: the step refuses, and the next fire asks again.
     std::fs::write(dir.path().join("d.txt"), "two").unwrap();
     assert!(gate_of(&state, &d).unwrap_err().contains("has not been let run"));
-    assert_eq!(fire_as(&state, me, &d).await.unwrap()["asked"], true);
+    let again = fire_as(&state, me, &d).await.unwrap();
+    assert_eq!(again["asked"], true);
+    let what = open_request(&again).facts["what"].clone();
+    assert!(what.starts_with("run again, because a file changed") && what.contains("d.txt") && !what.contains("program"), "{what}");
+    assert!(again["note"].as_str().unwrap().starts_with("A file a step runs changed"), "{again}");
     std::fs::write(dir.path().join("d.txt"), "one").unwrap();
     gate_of(&state, &d).unwrap();
 
@@ -607,6 +613,31 @@ async fn a_changed_command_is_not_the_one_that_was_let_run() {
     edited.graph.nodes[0].data["command"].as_array_mut().unwrap().push(json!("--more"));
     upsert_drone(&state, edited).unwrap();
     assert!(gate_of(&state, &d).unwrap_err().contains("has not been let run"));
+}
+
+/// The banner shows in agent panes only, so a countdown is also announced as the asking agent waiting for the person.
+#[tokio::test]
+async fn a_counting_down_drone_run_is_announced_in_the_asking_agents_pane_until_it_ends() {
+    let me = korp("uid-host-counting");
+    let state = crate::server::tests::test_state();
+    two_agents(&state);
+    let dir = tempfile::tempdir().unwrap();
+    let d = on_this_computer(&state, "korp", dir.path(), "i.txt");
+    state.reactive_handler.register_agent_full("counting-korp", "blk-counting", None, 1, Some("counting-korp"), Some(me.0), "test.countdown").unwrap();
+    let id = fire_as(&state, me, &d).await.unwrap()["request_id"].as_str().unwrap().to_string();
+    let announced = || crate::backend::user_attention::open_requests().iter().any(|a| a.block_id == "blk-counting" && a.kind == "countdown");
+    assert!(!announced(), "the super agent's review is not the person's to answer");
+    crate::backend::sensitive_requests::registry().approve(&id, "boss", agentmux_common::time::now_ms()).unwrap();
+    crate::sagas::sensitive_window::open(&state, &id, std::time::Duration::from_secs(60)).unwrap();
+    assert!(announced());
+    assert_eq!(crate::sagas::sensitive_window::veto(&state, &id), "vetoed");
+    for _ in 0..200 {
+        if !announced() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(!announced(), "it ends with the countdown");
 }
 
 #[tokio::test]

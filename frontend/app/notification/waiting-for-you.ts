@@ -108,7 +108,15 @@ export function startWaitingForYou(blockId: string, source: string, text?: strin
     bump();
     console.info(`[waiting] start window=${windowId()} key=${blockId} source=${source} kind=${opts.kind || OWN_WAIT} first=${first}`);
     if (opts.stillWaiting) watch(blockId, source, opts.stillWaiting);
-    if (first) firePaneEvent(blockId, { type: "waiting-for-input", question: text, questionCount: opts.questionCount });
+    if (first) {
+        firePaneEvent(blockId, {
+            type: "waiting-for-input",
+            question: text,
+            questionCount: opts.questionCount,
+            // A countdown raises its own OS notification, with its buttons: a second one would say it has a question.
+            ...(opts.kind === "countdown" ? { ownNotice: true } : {}),
+        });
+    }
 }
 
 function watch(blockId: string, source: string, stillWaiting: () => boolean): void {
@@ -264,6 +272,8 @@ function whatForKind(kind: string): string {
             return "asks to upgrade AgentMux";
         case "desktop":
             return "asks to use your desktop";
+        case "countdown":
+            return "will go ahead unless you stop it";
         default:
             return "needs you";
     }
