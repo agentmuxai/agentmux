@@ -88,6 +88,29 @@ fn the_agent_is_told_what_the_quit_stopped() {
 }
 
 #[test]
+fn the_agent_is_told_a_window_close_stopped_it_not_a_quit() {
+    let w = Work { window_closed: true, ..trees("Korp", "uid-korp", &dev_instance()).remove(0) };
+    let text = note_text(std::slice::from_ref(&w), 0);
+    assert!(text.starts_with("[AgentMux] When your window was closed"), "{text}");
+    assert!(!text.contains("quit"), "{text}");
+    let both = note_text(&[w.clone(), Work { window_closed: false, label: "node server.js".into(), ..w.clone() }], 0);
+    assert!(both.starts_with("[AgentMux] When your window was closed or AgentMux quit"), "{both}");
+    // It is still a window close after a restart.
+    let dir = tempfile::tempdir().unwrap();
+    keep(dir.path(), &[w], 7);
+    assert!(pending(dir.path(), 7)[0].window_closed);
+}
+
+#[test]
+fn an_agent_told_before_is_told_of_what_a_later_window_close_stopped() {
+    let state = State { dir: PathBuf::new(), items: Default::default(), telling: Mutex::new(HashSet::from(["uid-korp".to_string()])) };
+    let w = trees("Korp", "uid-korp", &dev_instance()).remove(0);
+    remember(&state, &[w.clone(), w]);
+    assert_eq!(state.items.lock().unwrap().len(), 1, "the same work once");
+    assert!(state.telling.lock().unwrap().is_empty());
+}
+
+#[test]
 fn the_record_round_trips_and_an_empty_one_is_removed() {
     let dir = tempfile::tempdir().unwrap();
     let record = Record { at_ms: 7, items: trees("Korp", "uid-korp", &dev_instance()) };

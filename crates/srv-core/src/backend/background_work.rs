@@ -25,6 +25,8 @@
 //!   close deletes the window's workspace, and stopped as it is, its windows
 //!   all come back on its next start. Elsewhere it is stopped with its pane
 //!   as before, which keeps its windows the same way.
+//! - **At a window close** ([`record_closing`]): a close that stops a window's
+//!   panes ends what ran in them too, so it is recorded the same way.
 //! - **After:** each agent that resumes is told what of its own was stopped
 //!   ([`on_registered`]), once, with its next turn, so it can start it again.
 
@@ -77,6 +79,9 @@ pub struct Work {
     /// record from an older build, where the record's own time stands.
     #[serde(default)]
     pub stopped_at_ms: i64,
+    /// Stopped because its window closed, not by a quit: the note says which.
+    #[serde(default)]
+    pub window_closed: bool,
 }
 
 /// Lowercased executable name without directory or `.exe`.
@@ -143,6 +148,7 @@ pub fn trees(agent: &str, key: &str, members: &[TrackedProcess]) -> Vec<Work> {
                     .map(|(p, _)| p.pid)
                     .collect(),
                 stopped_at_ms: 0,
+                window_closed: false,
             }
         })
         .collect();
@@ -152,10 +158,15 @@ pub fn trees(agent: &str, key: &str, members: &[TrackedProcess]) -> Vec<Work> {
 
 /// What every running agent left running now, by agent.
 pub fn running() -> Vec<Work> {
+    running_in(|_| true)
+}
+
+/// [`running`], of the agents in the panes `wanted` names.
+fn running_in(wanted: impl Fn(&str) -> bool) -> Vec<Work> {
     let Some(registry) = crate::backend::process_tracker::registry::global() else { return Vec::new() };
     let handler = crate::backend::reactive::get_global_handler();
     let mut out = Vec::new();
-    for r in handler.list_agents() {
+    for r in handler.list_agents().into_iter().filter(|r| wanted(&r.block_id)) {
         let members = registry.list_block(&r.block_id);
         if members.is_empty() {
             continue;
@@ -329,6 +340,36 @@ pub async fn record_stopping() -> Vec<Work> {
     work
 }
 
+/// A window is closing and the panes `block_ids` are about to be stopped: record what their agents left running, so
+/// each is told when it is next opened, in this run of srv or a later one.
+pub async fn record_closing(block_ids: &[String]) {
+    let closing: HashSet<String> = block_ids.iter().cloned().collect();
+    let found = tokio::task::spawn_blocking(move || running_in(|b| closing.contains(b))).await.unwrap_or_default();
+    if found.is_empty() {
+        return;
+    }
+    let now = agentmux_common::time::now_ms();
+    let work: Vec<Work> = found.into_iter().map(|w| Work { window_closed: true, stopped_at_ms: now, ..w }).collect();
+    tracing::info!(stopping = ?work.iter().map(|w| describe(w, now as u64)).collect::<Vec<_>>(), "background work: a window close stops what agents left running");
+    if let Some(dir) = channel_dir() {
+        keep(&dir, &work, now);
+    }
+    if let Some(Some(state)) = STATE.get() {
+        remember(state, &work);
+    }
+}
+
+/// Add `work` to what this run has to tell, also to an agent it has told before.
+fn remember(state: &State, work: &[Work]) {
+    let mut items = state.items.lock().unwrap_or_else(|e| e.into_inner());
+    let mut telling = state.telling.lock().unwrap_or_else(|e| e.into_inner());
+    for w in work {
+        items.retain(|old| !same(old, w));
+        items.push(w.clone());
+        telling.remove(&w.key);
+    }
+}
+
 /// A quit is about to close every pane (`SaveSessionSnapshot` with
 /// `for_quit`): [`record_stopping`], and on Windows tell another AgentMux
 /// among it that the session is ending, so it saves its windows before its
@@ -404,16 +445,16 @@ struct State {
 
 static STATE: OnceLock<Option<State>> = OnceLock::new();
 
-/// At srv start: what was stopped, if recently enough to still be told.
+/// At srv start: what was stopped, if recently enough to still be told. A window close adds to it while srv runs.
 pub fn init() {
-    let state = channel_dir().and_then(|dir| {
+    let state = channel_dir().map(|dir| {
         let items = pending(&dir, agentmux_common::time::now_ms());
         if items.is_empty() {
             let _ = std::fs::remove_file(record_path(&dir));
-            return None;
+        } else {
+            tracing::info!(items = items.len(), "background work: agents will be told what was stopped");
         }
-        tracing::info!(items = items.len(), "background work: agents will be told what was stopped");
-        Some(State { dir, items: Mutex::new(items), telling: Mutex::new(HashSet::new()) })
+        State { dir, items: Mutex::new(items), telling: Mutex::new(HashSet::new()) }
     });
     let _ = STATE.set(state);
 }
@@ -425,7 +466,7 @@ fn day_and_time(ms: i64, now_ms: i64) -> Option<(bool, String)> {
     Some((today, format(ms, if today { "%H:%M" } else { "%-d %b at %H:%M" })?))
 }
 
-/// The note for `items`, all of one agent's, stopped by the quit at `at_ms`.
+/// The note for `items`, all of one agent's, stopped by a quit or a window close, the last at `at_ms`.
 pub fn note_text(items: &[Work], at_ms: i64) -> String {
     let now = agentmux_common::time::now_ms();
     let at = day_and_time(at_ms, now)
@@ -445,8 +486,13 @@ pub fn note_text(items: &[Work], at_ms: i64) -> String {
             }
         })
         .collect();
+    let (when, who) = match items.iter().filter(|w| w.window_closed).count() {
+        0 => ("When AgentMux quit", "it"),
+        n if n == items.len() => ("When your window was closed", "AgentMux"),
+        _ => ("When your window was closed or AgentMux quit", "AgentMux"),
+    };
     format!(
-        "[AgentMux] When AgentMux quit{at}, it stopped what you had running in the background: {}. Start it again if you still need it.",
+        "[AgentMux] {when}{at}, {who} stopped what you had running in the background: {}. Start it again if you still need it.",
         list.join("; ")
     )
 }
