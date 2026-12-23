@@ -219,7 +219,7 @@ fi
 # A piece is built by itself (--only), packed as a tar of repo-relative paths, and taken back by the assembling run.
 if out="$(bash "$SCRIPT" --only bogus "$TMP/x" 2>&1)"; then
     bad "--only refuses a piece it does not know" "it ran"
-elif printf '%s' "$out" | grep -q -- '--only takes srv, host or helpers'; then
+elif grep -q -- '--only takes srv, host or helpers' <<< "$out"; then
     ok "--only refuses a piece it does not know"
 else
     bad "--only refuses a piece it does not know" "$out"
@@ -252,7 +252,7 @@ else
 fi
 
 # Remote helpers taken from another job are checked where they are put in the app, as the building script checks its own.
-if awk '/PREBUILT_HELPERS:-/ {f=1} f && /check-remote-helpers.sh dist\/remote/ {print "y"; exit} /^else$/ && f {exit}' "$SCRIPT" | grep -q y; then
+if grep -q y <<< "$(awk '/PREBUILT_HELPERS:-/ {f=1} f && /check-remote-helpers.sh dist\/remote/ {print "y"; exit} /^else$/ && f {exit}' "$SCRIPT")"; then
     ok "prebuilt remote helpers are checked (versions, formats, Rosetta run) before they are packaged"
 else
     bad "prebuilt remote helpers are checked (versions, formats, Rosetta run) before they are packaged" "no check-remote-helpers.sh call after the unpack"
@@ -263,7 +263,7 @@ job_of() { # <entry> -> the job whose steps ask for it
     awk -v e="entry: $1" '/^  [a-z]+:$/ {job=$1} index($0, e) {print job}' "$WORKFLOW" | tr -d ':' | tr '\n' ' ' | sed 's/ *$//'
 }
 # The Google secret: the srv job, or the build job when the ref predates the pieces (then the srv job is skipped): never both.
-if [ "$(job_of ci-google-macos)" = "srv build" ] && [ "$(job_of ci-cef-macos)" = "build" ]     && [ "$(grep -c "^    if: needs.gate.outputs.pieces == 'true'$" "$WORKFLOW")" = 3 ]     && awk '/^  build:/ {f=1} f && /entry: ci-google-macos/ {print p} {p=$0}' "$WORKFLOW" | head -1 | grep -q .     && [ "$(awk '/^  build:/ {f=1} f && /Ask the actions broker for the Google client secret/ {g=1} g && /if: needs.gate.outputs.pieces != .true./ {print "y"; exit}' "$WORKFLOW")" = y ]; then
+if [ "$(job_of ci-google-macos)" = "srv build" ] && [ "$(job_of ci-cef-macos)" = "build" ]     && [ "$(grep -c "^    if: needs.gate.outputs.pieces == 'true'$" "$WORKFLOW")" = 3 ]     && [ -n "$(awk '/^  build:/ {f=1} f && /entry: ci-google-macos/ {print p; exit} {p=$0}' "$WORKFLOW")" ]     && [ "$(awk '/^  build:/ {f=1} f && /Ask the actions broker for the Google client secret/ {g=1} g && /if: needs.gate.outputs.pieces != .true./ {print "y"; exit}' "$WORKFLOW")" = y ]; then
     ok "the Google secret is asked for by one of the srv and build jobs (never both) and the CEF token by the build job alone"
 else
     bad "the Google secret is asked for by one of the srv and build jobs (never both) and the CEF token by the build job alone" "google: '$(job_of ci-google-macos)', cef: '$(job_of ci-cef-macos)'"

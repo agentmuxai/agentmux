@@ -206,6 +206,8 @@ pub(crate) mod client_terms;
 pub(crate) mod folder_overlap;
 pub(crate) mod folder_overlap_ask;
 pub(crate) mod pin_ask;
+pub(crate) mod pin_checks;
+pub(crate) mod pin_review;
 pub(crate) mod service_ask;
 pub(crate) mod service_notice;
 pub(crate) mod message_receipt;

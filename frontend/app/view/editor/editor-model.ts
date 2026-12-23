@@ -28,7 +28,6 @@ import {
     canonicalizePath,
     deserializeEditorBuffer,
     dispatch,
-    registerEditorPane,
     serializeEditorBuffer,
     setEventSink,
     snapshot,
@@ -49,6 +48,7 @@ import { FileTreeModel } from "./file-tree-model";
 import { registerFileDropTarget } from "@/app/drag/file-drop";
 import { notifyDrop } from "@/app/drag/file-drop-actions";
 import { createEditorDropHook, openEmptyScratch } from "./editor-drop";
+import { registerPaneSlot, UnsavedQuestion } from "./editor-unsaved";
 import { openPendingFiles, pendingEntryKey } from "./pending-open-files";
 import { detectLanguage } from "./editor-language";
 import { refuseContent } from "./editor-refusal";
@@ -235,6 +235,9 @@ export class EditorViewModel {
     private _loadingPaths = new Set<string>();
     readonly gate = new ProtectedFolderGate(() => this._ensureActiveLoaded());
     private _disposeFileDrop: () => void = () => {};
+    private _disposeUnsaved: () => void = () => {};
+    /** Asked before a close that would lose this pane's unsaved text (editor-unsaved.ts). */
+    readonly unsavedQuestion = new UnsavedQuestion();
 
     /** Slice event subscribers wired from the view (for snapshot/restore of
      *  CodeMirror state, dirty-confirm modal, LSP didOpen/didClose). */
@@ -287,8 +290,7 @@ export class EditorViewModel {
 
         this.meta = ctx.meta;
 
-        // Register this pane's slot in the slice.
-        registerEditorPane(blockId);
+        this._disposeUnsaved = registerPaneSlot(blockId, this.unsavedQuestion); // the slice, and what a close asks
 
         // Install the module-level event-sink fan-out the first time any
         // editor pane is constructed; subsequent panes share it.
@@ -1413,6 +1415,7 @@ export class EditorViewModel {
         // Tabs changed in the last moments are still written.
         this._docTabsSaver.flush();
         this._disposeFileDrop();
+        this._disposeUnsaved();
         this._unsubFileChanged();
         this._unsubRenamed();
         this._disposePendingOpenFilesEffect();

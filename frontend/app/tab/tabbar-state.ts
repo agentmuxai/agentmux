@@ -11,6 +11,7 @@
 import { revealInStrip } from "@/app/element/strip-reveal";
 import { deleteLayoutModelForTab } from "@/layout/index";
 import { settingsAtom } from "@/store/config-signals";
+import { getObjectValue, makeORef } from "@/app/store/mos";
 import { atoms } from "@/store/global";
 import { RpcApi } from "@/store/rpc-api";
 import { TabRpcClient } from "@/store/rpc-util";
@@ -22,6 +23,8 @@ import { driveTabSelection, resolveDisplayActiveTabId } from "./active-tab-displ
 import { asksBeforeClosingTab, DONT_ASK_AGAIN } from "./tab-close-confirm";
 import { registerTabCloseRequestHandler } from "./tab-close-request";
 import { registerTabStrip } from "./tab-strip-bridge";
+import { confirmClosingUnsaved, unsavedBlocks } from "@/app/view/editor/editor-unsaved";
+import { revealForQuestion } from "@/app/view/editor/editor-unsaved-reveal";
 import { tabWrapperRefs } from "./tabbar-dnd";
 import { tmuxWindowOf } from "./tmux-close-panel";
 
@@ -255,6 +258,20 @@ export function useTabClose(props: WorkspaceProps, lists: TabLists, selection: T
     const [pendingCloseTabId, setPendingCloseTabId] = createSignal<string | null>(null);
     const [pendingTmuxCloseTabId, setPendingTmuxCloseTabId] = createSignal<string | null>(null);
 
+    // Window tabs whose unsaved Editor text the person has said to discard, for the one close that follows.
+    const discarded = new Set<string>();
+    /** True when the tab's Editors hold unsaved text: they are asked, and the close starts over once each says discard. */
+    const asksAboutUnsaved = (tabId: string): boolean => {
+        const blocks = getObjectValue<Tab>(makeORef("tab", tabId))?.blockids ?? [];
+        if (discarded.delete(tabId) || unsavedBlocks(blocks).length === 0) return false;
+        fireAndForget(async () => {
+            if (!(await confirmClosingUnsaved(blocks, revealForQuestion))) return;
+            discarded.add(tabId);
+            requestClose(tabId);
+        });
+        return true;
+    };
+
     const requestClose = (tabId: string) => {
         // Guard on the VISIBLE count here (unlike handleClose's raw-list
         // guard): with N closes already pending, the raw list still counts
@@ -265,6 +282,7 @@ export function useTabClose(props: WorkspaceProps, lists: TabLists, selection: T
         if (lists.tabIds().length <= 1) return;
         if (pendingCloseTabId() === tabId) return; // modal already open for this tab
         if (lists.pendingHiddenTabIds().has(tabId)) return; // already confirmed, RPC pending
+        if (asksAboutUnsaved(tabId)) return;
         // A tab mirrored from tmux is a window that lives in tmux: closing it asks Hide or Kill, whatever the
         // setting says about asking (the panel under the tab, tmux-close-panel.tsx).
         if (tmuxWindowOf(tabId)) {

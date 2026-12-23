@@ -59,6 +59,8 @@ struct ExitRecord {
     is_current_generation: bool,
     effects: Vec<persistent_resume::ResumeEffect>,
     respawn_after_restart: bool,
+    /// The process left a turn unfinished, and nobody asked it to stop.
+    turn_cut_off: bool,
 }
 
 impl PersistentSubprocessController {
@@ -123,7 +125,7 @@ impl ProcessWaiter {
         stderr_reader_handle: Option<tokio::task::JoinHandle<()>>,
         stdout_reader_handle: tokio::task::JoinHandle<()>,
     ) {
-        let exit_code = status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
+        let (exit_code, signal) = status.map(|s| (s.code().unwrap_or(-1), core::exit_signal(&s))).unwrap_or((-1, None));
         super::segments::record_segment_end(
             &self.segment,
             crate::backend::continuity_segments::exit_reason(exit_code),
@@ -132,6 +134,7 @@ impl ProcessWaiter {
         tracing::info!(
             block_id = %self.block_id,
             exit_code = exit_code,
+            signal = signal,
             "persistent process exited"
         );
 
@@ -140,6 +143,9 @@ impl ProcessWaiter {
 
         let record = self.record_exit(exit_code);
         self.publish_process_gone(record.is_current_generation);
+
+        // Before the turn's end is published: whoever reacts to that end reads the block's failure.
+        self.surface_cut_off_turn(&record, exit_code, signal);
 
         if record.is_current_generation {
             // The process is gone — nothing is waiting on the user
@@ -159,6 +165,21 @@ impl ProcessWaiter {
         self.apply_exit_effects(exit_code, record.effects);
 
         self.respawn_if_due(record.respawn_after_restart);
+    }
+
+    /// The failure of a turn its process left unfinished. An error line this exit still flushes says more, when it is one that is
+    /// surfaced; a prompt that is sent again (`FireRetry`) has not failed.
+    fn surface_cut_off_turn(&self, record: &ExitRecord, exit_code: i32, signal: Option<i32>) {
+        use persistent_resume::ResumeEffect::{FireRetry, FlushErrorLine, PersistImmediately};
+        let spoken_for = record.effects.iter().any(|effect| match effect {
+            FireRetry { .. } => true,
+            FlushErrorLine(line) | PersistImmediately(line) => classify_exit_line(Some(exit_code), line).is_some(),
+            _ => false,
+        });
+        if record.turn_cut_off && !spoken_for {
+            let failure = crate::agents::failure::classify(Some(exit_code), signal, "", None);
+            surface_failure(&self.block_id, &failure, self.broker.as_deref(), &self.mstore, &self.event_bus);
+        }
     }
 
     /// Give the stderr and stdout readers their bounded chance to finish after the process exited.
@@ -292,6 +313,7 @@ impl ProcessWaiter {
         // muxbus/registry/session-recovery registration while
         // it kept running.
         let is_current_generation = inner.spawn_generation == self.generation;
+        let turn_cut_off = is_current_generation && !inner.stop_pending && self.health.is_active_turn();
         if is_current_generation {
             self.release_process(&mut inner, exit_code);
         }
@@ -318,7 +340,7 @@ impl ProcessWaiter {
         // `on_kill`; a stale-resume retry spawning first supersedes it.
         let respawn_after_restart = PersistentSubprocessController::config_restart_due_locked(&inner, self.generation);
         drop(inner);
-        ExitRecord { is_current_generation, effects, respawn_after_restart }
+        ExitRecord { is_current_generation, effects, respawn_after_restart, turn_cut_off }
     }
 
     /// This generation's process is gone: drop the handles and the lease the exit or the kill made
@@ -798,7 +820,7 @@ impl ProcessWaiter {
         // before then still wins.
         let respawn_after_restart = PersistentSubprocessController::config_restart_due_locked(&inner, self.generation);
         drop(inner);
-        ExitRecord { is_current_generation, effects, respawn_after_restart }
+        ExitRecord { is_current_generation, effects, respawn_after_restart, turn_cut_off: false }
     }
 
     fn flush_stop_effects(&self, effects: Vec<persistent_resume::ResumeEffect>) {

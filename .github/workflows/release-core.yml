@@ -1357,7 +1357,7 @@ jobs:
           # The release list shows drafts too (a lookup by tag does not); one line per release of this tag: draft or published.
           state="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"${TAG}\") | if .draft then \"draft\" else \"published\" end")"
           publish=yes
-          if echo "$state" | grep -qx published; then
+          if grep -qx published <<< "$state"; then
             # Every file of this run, the signed manifest included, must be a published asset of the same name with the same digest.
             same=yes
             if [ -z "$(ls -A release-manifest 2> /dev/null)" ]; then
@@ -1366,7 +1366,7 @@ jobs:
             fi
             assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.assets[] | "\(.name) \(.digest)"')"
             for f in dist-flat/*; do
-              if ! echo "$assets" | grep -qxF "$(basename "$f") sha256:$(sha256sum < "$f" | cut -d' ' -f1)"; then
+              if ! grep -qxF "$(basename "$f") sha256:$(sha256sum < "$f" | cut -d' ' -f1)" <<< "$assets"; then
                 echo "Not the same as the published file: $(basename "$f")"
                 same=no
               fi
@@ -1377,7 +1377,7 @@ jobs:
             fi
             echo "Release ${TAG} was already published by an earlier attempt: nothing to upload"
             publish=no
-          elif echo "$state" | grep -qx draft; then
+          elif grep -qx draft <<< "$state"; then
             echo "Release ${TAG} exists as a draft -- uploading/overwriting artifacts, then publishing"
             gh release upload "$TAG" dist-flat/* --clobber --repo "$GITHUB_REPOSITORY"
           else
@@ -1780,7 +1780,7 @@ jobs:
         run: |
           set -euo pipefail
           dir=packaging/store-listing
-          if ! find "$dir" -name '*.png' 2> /dev/null | grep -q .; then
+          if [ -z "$(find "$dir" -name '*.png' 2> /dev/null)" ]; then
             echo "No images in $dir: the Store listing stays as it is."
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0

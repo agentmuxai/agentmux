@@ -10,6 +10,8 @@ use cef::{Browser, Frame, ImplBrowser};
 
 mod drag;
 mod window_meta;
+mod login_attempt;
+pub use login_attempt::LoginAttempt;
 mod browser_pane;
 mod browser_handle;
 mod pool;
@@ -265,14 +267,8 @@ pub struct AppState {
     /// pasted token. See `commands::cli_login::CliLoginStdin`.
     pub cli_login_stdin: Mutex<Option<crate::commands::cli_login::CliLoginStdin>>,
 
-    /// Monotonic login-attempt counter. `run_cli_login` bumps it on every
-    /// attempt. A login's reaper task captures the value at spawn and only
-    /// clears the shared `cli_login_*` slots if it still matches — so a
-    /// SUPERSEDED login (whose child is killed by the next attempt) cannot
-    /// null out the slots the new attempt just repopulated. Clearing the new
-    /// login's stdin handle out from under it is exactly the "stuck login"
-    /// bug, where the pasted code has nowhere to be delivered.
-    pub cli_login_generation: std::sync::atomic::AtomicU64,
+    /// Which sign-in holds the one login slot.
+    pub cli_login: LoginAttempt,
 
     /// True while a CLI login child (either transport) is alive. Set by
     /// `run_cli_login`/`run_cli_login_pty` right after spawn, cleared by
@@ -738,7 +734,7 @@ impl Default for AppState {
             cli_login_cancel: Mutex::new(None),
             cli_login_pty_pid: Mutex::new(None),
             cli_login_stdin: Mutex::new(None),
-            cli_login_generation: std::sync::atomic::AtomicU64::new(0),
+            cli_login: LoginAttempt::default(),
             cli_login_active: std::sync::atomic::AtomicBool::new(false),
             cli_login_cred_baseline: Mutex::new(None),
             ipc_port: Mutex::new(0),

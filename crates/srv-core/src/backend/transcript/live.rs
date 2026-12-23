@@ -34,8 +34,10 @@ const RECOVERY_TAIL_BYTES: i64 = 4 << 20;
 #[derive(Default)]
 struct State {
     reply: LiveReply,
-    /// The live file has been looked at since this process started.
+    /// The live file has been looked at since this process started, or since the block went to another conversation.
     looked: bool,
+    /// The shared store and zone the block last wrote to: all that is here belongs to the conversation in it.
+    at: Option<(Arc<FileStore>, String)>,
     /// The shared zone that `unshared` and `held_live` were kept for, and the store it is in.
     held_zone: String,
     held_shared: Option<Arc<FileStore>>,
@@ -52,6 +54,28 @@ struct State {
 /// The most lines (or fragments) held back this way for one block. Past it the shared transcript is not caught up from
 /// memory: the block's own copy has them all, and the copies pass reconciles it later.
 const UNSHARED_CAP: usize = 16 << 20;
+
+/// The block's next lines belong to the conversation in the shared zone `global`. When that is another one than it last
+/// wrote to (the pane went from one agent to another), the reply in progress and the lines held back are the other one's
+/// and are dropped, with the block's own live file that kept its fragments: nothing of one conversation is ever written
+/// into another. The zone left keeps its live file, for its own recovery. A write that names no shared zone changes
+/// nothing: it says nothing about whose it is.
+pub(crate) fn enter(block_id: &str, filestore: Option<&Arc<FileStore>>, global: Option<(&Arc<FileStore>, &str)>) {
+    let Some((fs, zone)) = global else { return };
+    let left = {
+        let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+        let st = states.entry(block_id.to_string()).or_default();
+        let left = st.at.as_ref().is_some_and(|(was_fs, was)| was != zone || !Arc::ptr_eq(was_fs, fs));
+        if left {
+            *st = State::default();
+        }
+        st.at = Some((fs.clone(), zone.to_string()));
+        left
+    };
+    if let Some(own) = filestore.filter(|_| left) {
+        let _ = own.delete_file(block_id, LIVE_FILE);
+    }
+}
 
 /// Take the lines the shared transcript lacks, in order; empty when it has everything.
 pub(crate) fn take_unshared(block_id: &str) -> Vec<u8> {
@@ -136,6 +160,11 @@ pub(crate) fn clear_held_live(block_id: &str) {
 fn release_held(fs: &FileStore, zone: &str) -> Vec<u8> {
     let drained: Vec<(Vec<u8>, Vec<u8>, Option<(Arc<FileStore>, String)>)> = {
         let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+        // The reply in progress belongs to the conversation that is leaving: the live file gives it to the archive, and
+        // what is in memory must not be written again into the next conversation.
+        for st in states.values_mut().filter(|st| st.at.as_ref().is_some_and(|(at_fs, at)| at == zone && std::ptr::eq(Arc::as_ptr(at_fs), fs))) {
+            st.reply.reset();
+        }
         states
             .values_mut()
             .filter(|st| st.held_zone == zone && st.held_shared.as_ref().is_some_and(|held_in| std::ptr::eq(Arc::as_ptr(held_in), fs)))

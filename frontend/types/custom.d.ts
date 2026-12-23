@@ -731,9 +731,12 @@ declare global {
             loginArgs: string[],
             authEnv: Record<string, string>,
             requiresTty?: boolean,
-            authConfigDirEnvVar?: string
+            authConfigDirEnvVar?: string,
+            /** This sign-in's id, which a cancel names (login-owner.ts). */
+            loginId?: string
         ) => Promise<string | null>;
-        cancelCliLogin: () => Promise<void>;
+        /** Ends the sign-in `loginId` names, if it is the one running; without a name, whatever runs. */
+        cancelCliLogin: (loginId?: string) => Promise<void>;
         getCliLoginStatus: () => Promise<{ active: boolean; credential_changed: boolean; generation: number }>;
         listen: <T = any>(event: string, callback: (payload: T) => void) => Promise<() => void>;
         startCrossDrag: (

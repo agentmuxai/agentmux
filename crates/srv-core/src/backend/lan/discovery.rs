@@ -1815,7 +1815,7 @@ impl LanDiscoveryController {
                     d.shutdown();
                 }
                 *slot = None;
-                tracing::info!("LAN discovery disabled via setting");
+                tracing::info!("LAN discovery stopped: the setting is off, or there is no LAN address to serve");
                 self.event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LanInstances>(&LanInstanceList(Vec::new()), String::new()));
             }
             _ => {}
