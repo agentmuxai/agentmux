@@ -165,3 +165,35 @@ async fn an_agents_message_never_gets_the_persons_mark() {
     let sent = rx.try_recv().unwrap();
     assert!(!sent.contains("[USER:"), "{sent}");
 }
+
+/// Every message no pane typed that reaches a running agent, shown live and read back: who it is from is what srv signed.
+#[tokio::test]
+async fn a_message_to_a_running_agent_says_who_it_is_from_live_and_after_a_reload() {
+    use crate::backend::transcript::append::live_origin_tests::Live;
+    let block_id = "block-origin-signed";
+    let (c, mut rx, fs) = controller_with_store(block_id);
+    let live = Live::watch(c.broker.as_deref().unwrap(), block_id);
+    let jekt = "[JEKT:FROM=agent1 TO=me TRUST=host-verified]\nhello\n[/JEKT]";
+    for (text, from) in [
+        ("words only", MessageOrigin::chat_user("conv-1")),
+        ("[BROADCAST:FROM=user VIA=swarm TO=me RECIPIENTS=2 MSGID=b1 TS=1]\nall of you", MessageOrigin::broadcast()),
+        (jekt, jekt_from("agent1").origin),
+    ] {
+        let sent = from.as_model_text(text).into_owned();
+        c.send_user_message_with_images_from(sent, None, Vec::new(), RecordOrigin::new(from), None, Vec::new()).unwrap();
+        rx.try_recv().unwrap();
+    }
+
+    let bytes = fs.read_file(block_id, PERSISTENT_OUTPUT_SUBJECT).unwrap().unwrap();
+    let reloaded: Vec<serde_json::Value> = String::from_utf8(bytes)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_slice(&crate::backend::transcript::origin_sig::vet_line(block_id, l.as_bytes())).unwrap())
+        .collect();
+    assert_eq!(live.lines(), reloaded);
+    let amx: Vec<_> = reloaded.iter().map(|r| (r["amx"]["verified"].clone(), r["amx"]["origin"]["kind"].clone())).collect();
+    assert_eq!(amx, [("user"), ("broadcast"), ("agent")].map(|k| (serde_json::json!(true), serde_json::json!(k))));
+    assert_eq!(reloaded[0]["amx"]["origin"]["chat"], "conv-1");
+    assert_eq!(reloaded[0]["message"]["content"], "words only");
+    assert_eq!(reloaded[2]["message"]["content"], jekt, "a jekt keeps its marker");
+}

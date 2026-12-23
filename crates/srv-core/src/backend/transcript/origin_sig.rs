@@ -353,11 +353,47 @@ fn rewrite(line: &[u8], f: impl FnOnce(&mut Value) -> Option<()>) -> Vec<u8> {
     out
 }
 
-/// Whether a line could carry an `amx` key at all: it names it, or it has a
-/// JSON escape that could spell it (`"amx"`). Everything else passes
-/// through [`vet_line`] untouched, which keeps a large read cheap.
+/// Whether a line could carry an `amx` key at all: it names it, or it has the
+/// JSON escape of one of its letters (hex 61, 6d or 78), without which the key
+/// has no other spelling. Everything else passes through [`vet_line`]
+/// untouched, which keeps a large read cheap and a line with half an emoji in
+/// it readable.
 fn may_carry_amx(line: &[u8]) -> bool {
-    line.windows(3).any(|w| w == b"amx") || line.windows(2).any(|w| w == b"\\u" || w == b"\\U")
+    line.windows(3).any(|w| w == b"amx")
+        || line.windows(6).any(|w| w.starts_with(b"\\u00") && matches!(&w[4..], b"61" | b"6d" | b"6D" | b"78"))
+}
+
+/// A user record srv is about to stamp, without any `amx` it came with, except the one bit srv's own writers put
+/// there first (`via: "inject"`: no pane typed it).
+pub(crate) fn without_brought_amx(line: &[u8]) -> Cow<'_, [u8]> {
+    if !may_carry_amx(line) {
+        return Cow::Borrowed(line);
+    }
+    Cow::Owned(rewrite(line, |record| {
+        let brought = record.as_object_mut()?.remove("amx")?;
+        if brought.get("via").and_then(Value::as_str) == Some("inject") {
+            record["amx"] = serde_json::json!({ "via": "inject" });
+        }
+        Some(())
+    }))
+}
+
+/// Whole lines about to be shown to an open pane, each as [`vet_line`] gives it to a reader. A line that can't be
+/// checked is sent as `{}`, not blank: the pane counts the lines it is sent.
+pub(crate) fn vet_live<'a>(owner: &str, lines: &'a [u8]) -> Cow<'a, [u8]> {
+    if !may_carry_amx(lines) {
+        return Cow::Borrowed(lines);
+    }
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines.split_inclusive(|b| *b == b'\n') {
+        let shown = vet_line(owner, line);
+        if shown.trim_ascii().is_empty() && !line.trim_ascii().is_empty() {
+            out.extend_from_slice(b"{}\n");
+        } else {
+            out.extend_from_slice(&shown);
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// What a viewer may be shown for stored `line` of `owner`: the line with its

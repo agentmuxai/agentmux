@@ -87,7 +87,8 @@ fn persist_user_line_as(
     }
     // What srv holds secret is never stored, and the record is signed over what is stored (below).
     let data = withhold::lines(data);
-    let data: &[u8] = &data;
+    // Only what is known here of the sender is signed below, never something the line brought along.
+    let data: &[u8] = &origin_sig::without_brought_amx(&data);
     let global = global_output_zone.and_then(|zone| {
         crate::backend::agent_session::global_transcript_store().map(|gfs| (gfs, zone))
     });
@@ -108,7 +109,7 @@ fn persist_user_line_as(
     let owner = origin_sig::owner_of_zone(global_output_zone.unwrap_or(block_id));
     let signed = origin_sig::sign_line(owner, data, agentmux_common::time::now_ms());
     let data = signed.as_slice();
-    append_transcript(broker, block_id, data, filestore, global, global_output_zone.is_some(), echo);
+    append_transcript(broker, block_id, data, filestore, global, global_output_zone, echo);
 }
 
 /// `line` stored as the record of a prompt srv delivered, when it is the provider echoing one: with
@@ -301,9 +302,10 @@ fn append_transcript_with(
 /// leave in line order. Only transcripts come here: publishing after a
 /// database write would add that write to every terminal keystroke echo.
 ///
-/// `stamp_tsidx` is whether this is an agent stream (it has a global zone,
-/// even if no global store is installed) — as before, only those get the
-/// receive-time sidecar.
+/// `zone` is the agent's zone, given even if no global store is installed: it
+/// makes this an agent stream (only those get the receive-time sidecar), and it
+/// names the agent whose signature counts for what the open pane is shown
+/// (`origin_sig::vet_live`: the same check a reader's lines go through).
 ///
 /// A defined agent's line goes to the global zone only. The block's own copy is
 /// still written when there is no global write to rely on: a fenced writer (it
@@ -315,14 +317,15 @@ pub(crate) fn append_transcript(
     data: &[u8],
     filestore: Option<&Arc<FileStore>>,
     global: Option<(&Arc<FileStore>, &str)>,
-    stamp_tsidx: bool,
+    zone: Option<&str>,
     echo: Option<&str>,
 ) {
+    let stamp_tsidx = zone.is_some();
+    let owner = origin_sig::owner_of_zone(zone.unwrap_or(block_id));
     // The records exactly as they are written (`append_lines` normalizes to
-    // complete, non-blank lines): the event carries these bytes, and its
-    // `offset` is where they landed, so a consumer can match the event to a
-    // byte range read back from the file (review of #3635). Nothing to write,
-    // nothing to announce.
+    // complete, non-blank lines): the event carries the same lines as a read
+    // gives them, and its `offset` is where they landed in the file (review of
+    // #3635). Nothing to write, nothing to announce.
     // The last guard, for a writer that did not go through the ones above: a line already withheld has nothing to change,
     // so a signed record stays as it was signed.
     let data = withhold::lines(data);
@@ -333,7 +336,7 @@ pub(crate) fn append_transcript(
     let _order = transcript_order_lock(block_id);
     live::enter(block_id, filestore, global);
     if !stamp_tsidx {
-        append_lines_run(broker, block_id, &records, filestore, global, stamp_tsidx, echo);
+        append_lines_run(broker, block_id, owner, &records, filestore, global, stamp_tsidx, echo);
         return;
     }
     // An agent stream: the fragments of a reply in progress are held in `output.live`, not in `output`.
@@ -341,15 +344,15 @@ pub(crate) fn append_transcript(
     let targets = live::targets(block_id, filestore, global);
     if let Some(left) = live::recover_once(block_id, &targets, global_only) {
         if !left.is_empty() {
-            append_lines_run(broker, block_id, &left, filestore, global, stamp_tsidx, None);
+            append_lines_run(broker, block_id, owner, &left, filestore, global, stamp_tsidx, None);
         }
     }
     for run in live::plan(block_id, &records) {
         match run {
-            live::Run::Lines(lines) => append_lines_run(broker, block_id, &lines, filestore, global, stamp_tsidx, echo),
+            live::Run::Lines(lines) => append_lines_run(broker, block_id, owner, &lines, filestore, global, stamp_tsidx, echo),
             live::Run::Fragments(lines) => {
                 live::append_fragments(block_id, &targets, &lines, global_only);
-                publish_fragments(broker, block_id, &lines);
+                publish_fragments(broker, block_id, owner, &lines);
             }
             live::Run::ClearLive => {
                 live::clear(&targets);
@@ -361,13 +364,13 @@ pub(crate) fn append_transcript(
 
 /// Tell the block's panes of fragment lines held in the live file. The event names no position: the
 /// pane's cursor takes an event it cannot place as it did before positions, so the feed is as it was.
-fn publish_fragments(broker: Option<&mps::Broker>, block_id: &str, records: &[u8]) {
+fn publish_fragments(broker: Option<&mps::Broker>, block_id: &str, owner: &str, records: &[u8]) {
     let Some(broker) = broker else { return };
     let event_data = mps::WSFileEventData {
         zoneid: block_id.to_string(),
         filename: crate::backend::agent_session::OUTPUT_FILE.to_string(),
         fileop: mps::FILE_OP_APPEND.to_string(),
-        data64: base64::engine::general_purpose::STANDARD.encode(records),
+        data64: base64::engine::general_purpose::STANDARD.encode(origin_sig::vet_live(owner, records)),
         offset: None,
         pos: Vec::new(),
         echo: None,
@@ -381,6 +384,7 @@ fn publish_fragments(broker: Option<&mps::Broker>, block_id: &str, records: &[u8
 fn append_lines_run(
     broker: Option<&mps::Broker>,
     block_id: &str,
+    owner: &str,
     records: &[u8],
     filestore: Option<&Arc<FileStore>>,
     global: Option<(&Arc<FileStore>, &str)>,
@@ -453,7 +457,7 @@ fn append_lines_run(
         zoneid: block_id.to_string(),
         filename: OUTPUT_FILE.to_string(),
         fileop: mps::FILE_OP_APPEND.to_string(),
-        data64: base64::engine::general_purpose::STANDARD.encode(&records),
+        data64: base64::engine::general_purpose::STANDARD.encode(origin_sig::vet_live(owner, records)),
         offset,
         pos,
         echo: echo.map(str::to_string),
@@ -653,7 +657,7 @@ mod damage_tests {
             test_support::corrupt(&gfs);
             let (block, zone) = (format!("blk-damage-append-{n}"), format!("agent:damage-append-{n}:current"));
             assert!(!damage::is_damaged(&zone));
-            append_transcript(None, &block, LINE, Some(&own), Some((&gfs, zone.as_str())), true, None);
+            append_transcript(None, &block, LINE, Some(&own), Some((&gfs, zone.as_str())), Some(&zone), None);
             assert!(damage::is_damaged(&zone), "attempt {n}: the first corrupt error marks the zone");
             assert_eq!(own_copy(&own, &block), LINE, "attempt {n}: the block's copy has the line, so nothing is lost");
         }
@@ -669,8 +673,8 @@ mod damage_tests {
             None,
         )));
         use crate::backend::storage::error::StoreError;
-        append_transcript(None, block, LINE, Some(&own), Some((&gfs, zone)), true, None);
-        append_transcript(None, block, LINE, Some(&own), Some((&gfs, zone)), true, None);
+        append_transcript(None, block, LINE, Some(&own), Some((&gfs, zone)), Some(zone), None);
+        append_transcript(None, block, LINE, Some(&own), Some((&gfs, zone)), Some(zone), None);
         assert!(gfs.stat(zone, "output").unwrap().is_none(), "nothing was sent to the shared store");
         assert_eq!(own_copy(&own, block), [LINE, LINE].concat());
         assert!(mirror_append_to_global(&gfs, zone, LINE).is_none());
@@ -681,11 +685,15 @@ mod damage_tests {
         let (own, gfs) = (Arc::new(FileStore::open_in_memory().unwrap()), Arc::new(FileStore::open_in_memory().unwrap()));
         let (block, zone) = ("blk-damage-append-4", "agent:damage-append-4:current");
         gfs.make_file(zone, "output", FileMeta::default(), FileOpts::default()).unwrap();
-        append_transcript(None, block, LINE, Some(&own), Some((&gfs, zone)), true, None);
+        append_transcript(None, block, LINE, Some(&own), Some((&gfs, zone)), Some(zone), None);
         assert_eq!(gfs.read_file(zone, "output").unwrap().unwrap(), LINE);
         assert!(!damage::is_damaged(zone));
     }
 }
+
+#[cfg(test)]
+#[path = "live_origin_tests.rs"]
+pub(crate) mod live_origin_tests;
 
 /// The canary: a value srv holds secret is seeded, written every way srv writes a transcript line, and read back.
 #[cfg(test)]
@@ -732,7 +740,7 @@ mod withhold_tests {
         persist_user_line(None, block, &user_line(&format!("use {KEY}")), Some(&own), Some(zone), Some(&origin));
         persist_injected_user_line(None, block, &user_line(&format!("note {TOKEN}")), Some(&own), Some(zone), Some(&origin));
         // A writer that goes straight to the append, and the agent's zone.
-        append_transcript(None, block, &user_line(&format!("raw {VAULT}")), Some(&own), Some((&gfs, zone)), true, None);
+        append_transcript(None, block, &user_line(&format!("raw {VAULT}")), Some(&own), Some((&gfs, zone)), Some(zone), None);
 
         for (what, text) in [("the block's copy", stored(&own, block)), ("the agent's zone", stored(&gfs, zone))] {
             for canary in [KEY, TOKEN, VAULT] {
@@ -763,7 +771,7 @@ mod withhold_tests {
         let (own, gfs) = (Arc::new(FileStore::open_in_memory().unwrap()), Arc::new(FileStore::open_in_memory().unwrap()));
         let (block, zone) = ("blk-withhold-none", "agent:withhold-none:current");
         let line = b"{\"type\":\"assistant\",\"message\":{\"content\":\"nothing secret\"}}\n";
-        append_transcript(None, block, line, Some(&own), Some((&gfs, zone)), true, None);
+        append_transcript(None, block, line, Some(&own), Some((&gfs, zone)), Some(zone), None);
         assert_eq!(stored(&own, block), "", "a defined agent's line is not also written to the block");
         assert_eq!(stored(&gfs, zone).as_bytes(), line);
     }

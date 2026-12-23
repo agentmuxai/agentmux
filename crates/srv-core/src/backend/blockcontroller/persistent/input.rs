@@ -646,18 +646,15 @@ impl PersistentSubprocessController {
         let json_str = &*crate::backend::attachments::prompt::persisted_line(json_str);
         let global_zone =
             crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
-        // A paired device's message is stored with who sent it
-        // (`viewer::origin`); the agent's stdin got it without.
-        let stamped = crate::backend::viewer::origin::stamp(&self.block_id, json_str.as_bytes())
-            .and_then(|l| String::from_utf8(l).ok());
-        // Then where it came from and the notes that went with it.
-        let stored = crate::backend::message_origin::stamp_line(stamped.as_deref().unwrap_or(json_str), record);
-        crate::backend::transcript::append::append_output_line(
-            broker,
+        // Stored and signed as every message srv delivers is: who sent it (a paired device too), where it came from and
+        // the notes that went with it. The agent's stdin got it without.
+        crate::backend::transcript::append::persist_injected_user_line(
+            Some(broker),
             &self.block_id,
-            &stored,
+            format!("{json_str}\n").as_bytes(),
             self.filestore.as_ref(),
             global_zone.as_deref(),
+            Some(record),
         );
     }
 

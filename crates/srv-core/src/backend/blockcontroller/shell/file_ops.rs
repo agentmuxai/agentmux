@@ -84,7 +84,7 @@ pub fn handle_append_block_file(
         let global = global_output_zone.and_then(|zone| {
             crate::backend::agent_session::global_transcript_store().map(|gfs| (gfs, zone))
         });
-        append_transcript(Some(broker), block_id, data, filestore, global, global_output_zone.is_some(), None);
+        append_transcript(Some(broker), block_id, data, filestore, global, global_output_zone, None);
         return;
     }
 
