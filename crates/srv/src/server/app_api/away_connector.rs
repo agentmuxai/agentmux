@@ -252,7 +252,9 @@ mod tests {
     #[tokio::test]
     async fn a_quiet_connection_is_pinged() {
         let (_from_cloud, read, write, mut to_cloud) = connection();
-        let task = tokio::spawn(bridge(read, write, Duration::from_millis(30), SEND_WITHIN, |mut link: AwayLink| async move {
+        let task = tokio::spawn(bridge(read, write, Duration::from_millis(30), SEND_WITHIN, |link: AwayLink| async move {
+            // The whole link is held: with only its receiving half taken, the other is dropped and the connection closes.
+            let mut link = link;
             let _ = link.incoming.recv().await;
         }));
         assert_eq!(next(&mut to_cloud).await.as_deref(), Some(HERE));
