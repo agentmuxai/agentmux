@@ -630,13 +630,18 @@ pub(super) fn signs_in_at_home(mstore: &Store, instance: &AgentInstance, def_pro
 }
 
 /// Whether the agent runs on a model route (`model_gateway`): it is billed to the route's key and signs in nowhere, so the
-/// account gate does not apply to it. A saved route that no longer validates refuses the spawn here: the launch would go on
-/// without it, on an account the person did not choose for this agent.
+/// account gate does not apply to it. A saved route that no longer validates, or that can't be read or checked, refuses the
+/// spawn here: the launch would go on without it, on an account the person did not choose for this agent.
 pub(super) fn on_model_route(mstore: &Store, instance: &AgentInstance) -> Result<bool, SpawnGateError> {
     use crate::backend::model_gateway::{catalog, launch};
-    let Some(choice) = launch::choice_of(mstore, &instance.definition_id) else { return Ok(false) };
+    let unreadable = |why: String| {
+        tracing::warn!(target: "identity", def_id = %instance.definition_id, %why, "identity.spawn.blocked: the saved model route can't be read or checked");
+        SpawnGateError::ModelRouteUnreadable
+    };
+    let Some(choice) = launch::saved_choice(mstore, &instance.definition_id).map_err(unreadable)? else { return Ok(false) };
     // Checked as `launch::carry_for_block` checks it, on the definition's own harness.
-    let Some(def) = mstore.agent_def_get(&instance.definition_id).ok().flatten() else { return Ok(false) };
+    let def = mstore.agent_def_get(&instance.definition_id).map_err(|e| unreadable(e.to_string()))?;
+    let Some(def) = def else { return Err(unreadable("its definition is not there".to_string())) };
     match catalog::validate(&def.provider, &choice.route, &choice.model) {
         Ok(_) => Ok(true),
         Err(why) => {
@@ -680,6 +685,29 @@ mod tests {
         store.agent_identity_unlink("def-route", "claude").unwrap();
         save("deepseek/deepseek-v4-pro-0813");
         assert_eq!(gate(), Ok(()), "a model still offered starts with no account");
+    }
+
+    /// A saved route that can't be read refuses the start too: it is not taken for no route, and the linked account is not used.
+    #[test]
+    fn a_saved_route_that_cannot_be_read_refuses_the_start() {
+        use crate::backend::storage::content::AgentContent;
+        let store = std::sync::Arc::new(Store::open_in_memory().unwrap());
+        unbound_claude_agent(&store, "block-unreadable");
+        let account = crate::backend::storage::store::IdentityAccount {
+            id: "acct-own".into(), name: "Own".into(), provider: "claude".into(), kind: "pat".into(), display_name: String::new(),
+            secret_ref: crate::backend::storage::store::SecretRef::Env { env_var: "PATH".into() },
+            context: serde_json::json!({}), status: "unknown".into(), created_at: 0, updated_at: 0,
+        };
+        store.identity_upsert(&account).unwrap();
+        store.agent_identity_link("def-route", "acct-own", "claude").unwrap();
+        store.agent_content_set(&AgentContent { agent_id: "def-route".into(), content_type: crate::backend::model_gateway::launch::CONTENT_TYPE.into(), content: "{not json".into(), updated_at: 1 }).unwrap();
+
+        let mut env = HashMap::new();
+        let gated = super::super::inject_identity_env(store.clone(), store.clone(), store.clone(), "block-unreadable", &mut env);
+        assert_eq!(gated, Err(SpawnGateError::ModelRouteUnreadable));
+        assert!(env.is_empty(), "nothing of the account is put in: {env:?}");
+        let told = SpawnGateError::ModelRouteUnreadable.turn_error();
+        assert!(told.contains(super::super::MODEL_ROUTE_UNUSABLE_MARK) && !crate::backend::reactive::is_spawn_gate_refusal(&told), "{told}");
     }
 
     /// A Claude agent in a pane, with an instance and no account bound.

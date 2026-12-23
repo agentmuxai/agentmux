@@ -48,8 +48,14 @@ pub struct Choice {
 
 /// The route and model of the agent definition `def_id`, if it has chosen one.
 pub fn choice_of(mstore: &Store, def_id: &str) -> Option<Choice> {
-    let content = mstore.agent_content_get(def_id, CONTENT_TYPE).ok()??;
-    serde_json::from_str(&content.content).ok()
+    saved_choice(mstore, def_id).ok().flatten()
+}
+
+/// [`choice_of`], telling a choice that is saved and can't be read (`Err`, saying why) from none (`Ok(None)`): a start
+/// refuses the first, as it must not go on without a route the person chose.
+pub fn saved_choice(mstore: &Store, def_id: &str) -> Result<Option<Choice>, String> {
+    let Some(content) = mstore.agent_content_get(def_id, CONTENT_TYPE).map_err(|e| e.to_string())? else { return Ok(None) };
+    serde_json::from_str(&content.content).map(Some).map_err(|e| e.to_string())
 }
 
 /// What a Codex agent that runs in a container is told when it is on a model route: its `-c` options carry the route's
@@ -267,11 +273,13 @@ pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<St
     let Ok(Some(def)) = mstore.agent_def_get(&instance.definition_id) else { return };
     // A relaunch is the end of a turn on a route the agent has left: its token stops working now.
     super::switch::finish_leaving_after_relaunch(mstore, &def.id, block_id, |b| super::switch::pane_in_a_turn(mstore, b));
-    let choice = choice_of(mstore, &def.id);
+    let saved = saved_choice(mstore, &def.id);
+    let none_saved = matches!(saved, Ok(None));
+    let choice = saved.ok().flatten();
     let validated = choice.as_ref().and_then(|c| catalog::validate(&def.provider, &c.route, &c.model).ok());
     publish_to_block(mstore, block_id, validated);
     let Some((route, model)) = validated else {
-        if choice.is_none() {
+        if none_saved {
             // Taken off its route (the own sign-in picked after a refusal, say): the route's refusal goes with it.
             clear_failure(mstore, block_id, &[crate::agents::failure::FailureClass::RouteRefused]);
         }

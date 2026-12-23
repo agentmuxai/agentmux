@@ -65,6 +65,8 @@ pub enum SpawnGateError {
     /// The agent's saved model route no longer validates (an update or a rollback dropped the model, or the harness changed).
     /// Refused: the only other place to start it is the person's own account, which they did not choose for it.
     ModelRouteUnusable { route: String, model: String },
+    /// The agent has a saved model route that can't be read or checked.
+    ModelRouteUnreadable,
 }
 
 impl std::fmt::Display for SpawnGateError {
@@ -122,6 +124,11 @@ impl std::fmt::Display for SpawnGateError {
                 "this agent's model route can't be used: its saved model {model} on the {route} route is not offered for \
                  it any more. Pick another model for the agent; it is not started on your own account instead.",
             ),
+            SpawnGateError::ModelRouteUnreadable => write!(
+                f,
+                "this agent's model route can't be used: its saved route can't be read. Pick a model for the agent again; \
+                 it is not started on your own account instead.",
+            ),
             SpawnGateError::ClaudeMdSeedFailed { provider, dir, error } => write!(
                 f,
                 "could not isolate this agent's {provider} config directory ({dir}): \
@@ -143,7 +150,7 @@ impl SpawnGateError {
     /// sign-in clears a route whose model is gone, so that one is told as it is.
     pub fn turn_error(&self) -> String {
         match self {
-            SpawnGateError::ModelRouteUnusable { .. } => self.to_string(),
+            SpawnGateError::ModelRouteUnusable { .. } | SpawnGateError::ModelRouteUnreadable => self.to_string(),
             other => format!("identity spawn gate: {other}"),
         }
     }
