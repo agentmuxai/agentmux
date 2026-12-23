@@ -115,9 +115,8 @@ pub fn read(data_dir: &std::path::Path, plan_id: &str) -> Result<Option<Manifest
 /// Build the manifest from the plan's own records, keeping an existing `undone_ms`.
 pub fn build(data_dir: &std::path::Path, plan_id: &str, now_ms: i64) -> Manifest {
     let previous = read(data_dir, plan_id).ok().flatten();
-    let checkpoint = ingest::read_checkpoint(data_dir, plan_id).unwrap_or_default();
-    let imported = checkpoint
-        .stored()
+    let imported = ingest::written(data_dir, plan_id)
+        .iter()
         .map(|entry| ManifestImport {
             tool: entry.tool.clone(),
             session_id: if entry.source_session_id.is_empty() { entry.session_id.clone() } else { entry.source_session_id.clone() },

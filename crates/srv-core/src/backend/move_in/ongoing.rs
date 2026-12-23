@@ -261,6 +261,17 @@ fn record_progress(
 /// Run one poll from the plan's saved consent. Only sessions not already in the plan's checkpoint are handed
 /// to the importer; the sources are read only.
 pub fn poll(fs: &FileStore, data_dir: &Path, home: Home, now_ms: i64) -> Result<PollOutcome, String> {
+    poll_after_scan(fs, data_dir, home, now_ms, || {})
+}
+
+/// [`poll`], with `scanned` run between reading the sources and importing from them: where a test turns it off.
+fn poll_after_scan(
+    fs: &FileStore,
+    data_dir: &Path,
+    home: Home,
+    now_ms: i64,
+    scanned: impl FnOnce(),
+) -> Result<PollOutcome, String> {
     let state = read(data_dir)?.ok_or("ongoing mode is off")?;
     if !effective(&state, now_ms) {
         return Err(if state.enabled {
@@ -291,6 +302,12 @@ pub fn poll(fs: &FileStore, data_dir: &Path, home: Home, now_ms: i64) -> Result<
     });
     // The scan makes its own plan id; what it imports belongs to the ongoing plan's folder, checkpoint and undo.
     found.plan_id = state.plan_id.clone();
+    scanned();
+    // Reading the sources takes a while: the person may have turned it, or a tool, off since.
+    let Some(still) = read(data_dir)?.filter(|s| effective(s, now_ms)) else {
+        return Ok(PollOutcome::default());
+    };
+    found.sessions.retain(|row| still.tools.contains(&row.tool));
     let report = ingest::run(fs, &found, data_dir)?;
     let _ = super::manifest::refresh(data_dir, &state.plan_id, now_ms);
     let imported = report.imported + report.appended;
@@ -424,6 +441,29 @@ mod tests {
         let out = poll(&fs, &data, home_of(), 3_000).unwrap();
         assert_eq!((out.imported, out.failed), (1, 0));
         assert_eq!(ingest::PARSED_SOURCES.with(|n| n.get()) - read_before, 1, "the unchanged session was not read again");
+    }
+
+    #[test]
+    fn turning_it_off_while_a_check_reads_the_sources_imports_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let data = data_dir(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        plan::write(&data, &inv).unwrap();
+        let mut state = start(&data, &inv.plan_id, 1_000, vec!["claude_code".into()]).unwrap();
+        state.last_check_ms = None;
+        write(&data, &state).unwrap();
+
+        let out = poll_after_scan(&fs, &data, Home::for_os(Os::Linux, home.path()), 2_000, || {
+            let _held = lock_state();
+            let mut off = read(&data).unwrap().unwrap();
+            stop_polling(&mut off);
+            write(&data, &off).unwrap();
+        })
+        .unwrap();
+
+        assert!(!out.checked);
+        assert!(ingest::read_checkpoint(&data, &inv.plan_id).unwrap().entries.is_empty());
     }
 
     #[test]

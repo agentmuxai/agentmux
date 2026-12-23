@@ -31,6 +31,11 @@ function installAction(item: AppSkillCatalogItem): { label: string; note?: strin
                 label: t("toolchain.update.updateTo", { version: item.entry.version }),
                 note: t("skillBrowse.installedHere", { version: String(item.installed_version) }),
             };
+        case "update_edited":
+            return {
+                label: t("skillBrowse.replace"),
+                note: t("skillBrowse.editedHere", { version: String(item.installed_version) }),
+            };
         case "changed":
             return {
                 label: t("skillBrowse.replace"),

@@ -39,7 +39,7 @@ export function FilesFooter(props: { model: FilesModel; summary: () => string })
                 )}
             </For>
             <Show when={model.ops.ops().find((o) => o.state === "conflict" && o.conflict)}>
-                {(op) => <ConflictDialog op={op()} onResolve={(choice, all) => void model.ops.resolve(op().op_id, choice, all)} onCancel={() => void model.ops.cancel(op().op_id)} />}
+                {(op) => <ConflictDialog op={op()} onResolve={(question, choice, all) => model.ops.resolve(op().op_id, question, choice, all)} onCancel={() => void model.ops.cancel(op().op_id)} />}
             </Show>
             <div class="files-status" role="status">
                 <Show
@@ -83,11 +83,19 @@ function conflictText(destIsDir: boolean, sourceIsDir: boolean, moving: boolean)
 /** A copy or move found something already at the destination (§7.2). */
 function ConflictDialog(props: {
     op: import("./files-ops").OpView;
-    onResolve: (choice: "replace" | "skip" | "keep_both", applyToAll: boolean) => void;
+    onResolve: (question: number, choice: "replace" | "skip" | "keep_both", applyToAll: boolean) => Promise<void>;
     onCancel: () => void;
 }): JSX.Element {
     const [all, setAll] = createSignal(false);
     const c = () => props.op.conflict!;
+    // One answer per question: a second click would otherwise answer the next clash.
+    const [answered, setAnswered] = createSignal<number | null>(null);
+    const sent = () => answered() === c().question;
+    const answer = (choice: "replace" | "skip" | "keep_both") => {
+        if (sent()) return;
+        setAnswered(c().question);
+        props.onResolve(c().question, choice, all()).catch(() => setAnswered(null));
+    };
     const name = () => c().dest.split(/[\\/]/).pop() ?? c().dest;
     const side = (size?: number, mtime?: number) =>
         [size != null ? formatBytes(size) : null, mtime != null ? new Date(mtime).toLocaleString() : null].filter(Boolean).join(", ");
@@ -112,13 +120,13 @@ function ConflictDialog(props: {
                 </div>
             </ModalBody>
             <ModalFooter>
-                <Button ref={first} class="files-button" onClick={() => props.onResolve("keep_both", all())}>
+                <Button ref={first} class="files-button" disabled={sent()} onClick={() => answer("keep_both")}>
                     {t("filesFooter.keepBoth")}
                 </Button>
-                <Button class="files-button" onClick={() => props.onResolve("skip", all())}>
+                <Button class="files-button" disabled={sent()} onClick={() => answer("skip")}>
                     {t("filesFooter.skip")}
                 </Button>
-                <Button tone="danger" class="files-button files-button-danger" onClick={() => props.onResolve("replace", all())}>
+                <Button tone="danger" class="files-button files-button-danger" disabled={sent()} onClick={() => answer("replace")}>
                     {t("filesFooter.replace")}
                 </Button>
                 <Button class="files-button" data-modal-dismiss onClick={props.onCancel}>

@@ -13,6 +13,11 @@ use agentmux_common::ipc::{ClientKind, ErrorCode, Event};
 use crate::reducer::Ctx;
 use crate::state::{LifecyclePhase, ProcessRecord, ProcessState, State};
 
+/// The kind the caller registered as, if it has.
+pub(super) fn registered_kind(state: &State, ctx: &Ctx) -> Option<ClientKind> {
+    ctx.registered_pid.and_then(|pid| state.processes.get(&pid).map(|r| r.kind))
+}
+
 /// Phase B.4 — gate window-mirror reports to Host clients only. The
 /// host is the only source of truth about its own window lifecycle;
 /// allowing Renderer/Srv/Tool clients to mutate the mirror would let
@@ -25,9 +30,7 @@ use crate::state::{LifecyclePhase, ProcessRecord, ProcessState, State};
 /// is already the canonical source — single source of truth, no
 /// extra plumbing.
 pub(super) fn enforce_host_only(state: &mut State, ctx: &Ctx, op: &'static str) -> Option<Event> {
-    let kind = ctx
-        .registered_pid
-        .and_then(|pid| state.processes.get(&pid).map(|r| r.kind));
+    let kind = registered_kind(state, ctx);
     if kind == Some(ClientKind::Host) {
         return None;
     }
@@ -68,7 +71,7 @@ pub(super) fn host_is_running(state: &State) -> bool {
 ///    operator output, easier test assertions).
 /// 2. Wire compatibility with `Vec<(K, V)>` decoders that don't
 ///    require canonical-string-keyed JSON objects.
-pub(super) fn handle_get_snapshot(state: &mut State) -> Vec<Event> {
+pub(super) fn handle_get_snapshot(state: &mut State, ctx: &Ctx) -> Vec<Event> {
     let v = state.bump_version();
 
     let mut windows: Vec<agentmux_common::ipc::WindowSnapshot> = state
@@ -101,7 +104,7 @@ pub(super) fn handle_get_snapshot(state: &mut State) -> Vec<Event> {
         .collect();
     backend_window_ids.sort_by(|a, b| a.0.cmp(&b.0));
 
-    vec![Event::Snapshot {
+    let events = vec![Event::Snapshot {
         version: v,
         lifecycle: state.lifecycle,
         windows,
@@ -109,7 +112,12 @@ pub(super) fn handle_get_snapshot(state: &mut State) -> Vec<Event> {
         instance_registry,
         backend_window_ids,
         monitors: state.monitors.clone(),
-    }]
+    }];
+    // A new host has now seen what the one before it had open (it opens those again).
+    if registered_kind(state, ctx) == Some(ClientKind::Host) {
+        super::window::drop_dead_host_windows(state);
+    }
+    events
 }
 
 pub(super) fn handle_register(
@@ -146,6 +154,10 @@ pub(super) fn handle_register(
         }
         // Else: fall through. The insert below replaces the Exited
         // record with the new live one — same entry, fresh state.
+    }
+
+    if kind == ClientKind::Host {
+        super::window::mark_dead_host_windows(state);
     }
 
     let record = ProcessRecord {

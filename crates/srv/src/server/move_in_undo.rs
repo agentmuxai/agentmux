@@ -299,15 +299,24 @@ async fn close_tabs(state: &AppState, manifest: &manifest::Manifest, skip: &BTre
         if skip.contains(&tab.proposed_id) {
             continue;
         }
-        if state.mstore.get::<crate::backend::obj::Tab>(&tab.tab_id).ok().flatten().is_none() {
+        let Some(found) = state.mstore.get::<crate::backend::obj::Tab>(&tab.tab_id).ok().flatten() else {
             continue;
-        }
-        match crate::sagas::delete_tab::run(state, tab.workspace_id.clone(), tab.tab_id.clone()).await {
-            Ok(_) => closed.push(tab.tab_id.clone()),
-            Err(e) => {
-                failed = true;
-                notes.push(format!("the tab {} was left: {e}", tab.tab_id));
+        };
+        // Only what Move in opened is closed: a pane the person added stays, and its tab with it.
+        let done = if found.blockids.iter().all(|id| *id == tab.block_id) {
+            crate::sagas::delete_tab::run(state, tab.workspace_id.clone(), tab.tab_id.clone())
+                .await
+                .map(|_| closed.push(tab.tab_id.clone()))
+        } else {
+            notes.push(format!("the tab {} was kept: it holds panes Move in did not open", tab.tab_id));
+            if !found.blockids.contains(&tab.block_id) {
+                continue;
             }
+            crate::sagas::delete_block::run(state, tab.tab_id.clone(), tab.block_id.clone()).await.map(|_| ())
+        };
+        if let Err(e) = done {
+            failed = true;
+            notes.push(format!("the tab {} was left: {e}", tab.tab_id));
         }
     }
     (closed, notes, failed)
@@ -378,9 +387,8 @@ fn other_plan_imports(data_dir: &Path, plan_id: &str) -> HashSet<(String, String
         if other == plan_id || !plan::valid_plan_id(&other) {
             continue;
         }
-        let Ok(book) = crate::backend::move_in::ingest::read_checkpoint(data_dir, &other) else { continue };
-        for item in book.stored() {
-            referenced.insert((item.zone.clone(), item.name.clone()));
+        for item in crate::backend::move_in::ingest::written(data_dir, &other) {
+            referenced.insert((item.zone, item.name));
         }
     }
     referenced
@@ -464,6 +472,69 @@ mod tests {
     use super::*;
 
     use crate::server::app_api::dream_exec::Ran;
+
+    /// A workspace with two tabs, and the manifest of the one Move in opened: its pane, plus `added` of the person's.
+    async fn a_move_in_tab(state: &AppState, added: usize) -> (manifest::Manifest, String, Vec<String>) {
+        use crate::server::tests::{dispatch_apply, seed_block, seed_tab};
+        use agentmux_common::ipc::{Command, Event};
+        let events = dispatch_apply(state, Command::CreateWorkspace { name: "w".into() }).await;
+        let workspace_id = events
+            .iter()
+            .find_map(|e| match e {
+                Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
+                _ => None,
+            })
+            .unwrap();
+        seed_tab(state, &workspace_id, "the person's").await;
+        let tab_id = seed_tab(state, &workspace_id, "move in").await;
+        let made = seed_block(state, &tab_id, json!({ "view": "term" })).await;
+        let mut theirs = Vec::new();
+        for _ in 0..added {
+            theirs.push(seed_block(state, &tab_id, json!({ "view": "editor" })).await);
+        }
+        let manifest = manifest::Manifest {
+            version: 1,
+            plan_id: UNDO_PLAN.to_string(),
+            updated_ms: UNDO_NOW,
+            undone_ms: None,
+            imported: Vec::new(),
+            agents: Vec::new(),
+            tabs: vec![manifest::ManifestTab {
+                proposed_id: "p1".to_string(),
+                workspace_id,
+                tab_id: tab_id.clone(),
+                block_id: made,
+            }],
+            board: None,
+            vault_requests: Vec::new(),
+        };
+        (manifest, tab_id, theirs)
+    }
+
+    #[tokio::test]
+    async fn undo_closes_its_own_pane_and_keeps_the_ones_the_person_added() {
+        let state = crate::server::tests::test_state();
+        let (manifest, tab_id, theirs) = a_move_in_tab(&state, 2).await;
+
+        let (closed, _notes, failed) = close_tabs(&state, &manifest, &BTreeSet::new()).await;
+
+        assert!(!failed);
+        assert!(closed.is_empty(), "the tab holds the person's panes");
+        let tab = state.mstore.get::<crate::backend::obj::Tab>(&tab_id).unwrap().unwrap();
+        assert_eq!(tab.blockids, theirs);
+    }
+
+    #[tokio::test]
+    async fn undo_closes_a_tab_that_holds_only_what_move_in_opened() {
+        let state = crate::server::tests::test_state();
+        let (manifest, tab_id, _) = a_move_in_tab(&state, 0).await;
+
+        let (closed, _notes, failed) = close_tabs(&state, &manifest, &BTreeSet::new()).await;
+
+        assert!(!failed);
+        assert_eq!(closed, [tab_id.clone()]);
+        assert!(state.mstore.get::<crate::backend::obj::Tab>(&tab_id).unwrap().is_none());
+    }
 
     #[test]
     fn a_done_revert_is_undone() {

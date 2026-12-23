@@ -54,6 +54,22 @@ describe("PrivacyGroup", () => {
         expect(h.writes).toEqual(['provider:privacy:dsh="trusted"', "provider:privacy:dsh=null"]);
     });
 
+    it("stores Limited for a harness that takes its route's level when unset, so the choice holds on a route", () => {
+        render(() => <PrivacyGroup />);
+        for (const id of ["pi", "opencode", "hermes"]) {
+            fireEvent.click(choice(id, "Trusted"));
+            fireEvent.click(choice(id, "Limited"));
+        }
+        expect(h.writes).toEqual([
+            'provider:privacy:pi="trusted"',
+            'provider:privacy:pi="limited"',
+            'provider:privacy:opencode="trusted"',
+            'provider:privacy:opencode="limited"',
+            'provider:privacy:hermes="trusted"',
+            'provider:privacy:hermes="limited"',
+        ]);
+    });
+
     it("keeps routes and harnesses under their own keys", () => {
         render(() => <PrivacyGroup />);
         fireEvent.click(choice("openrouter", "Private"));
