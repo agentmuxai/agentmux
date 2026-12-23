@@ -84,3 +84,19 @@ fn an_urgent_note_after_a_window_closed_goes_at_once_again() {
     o.take_due(WINDOW_MS);
     assert!(o.push("leader", urgent("b", "B failed."), WINDOW_MS + 1).is_some());
 }
+
+#[test]
+fn a_note_that_could_not_be_delivered_is_tried_again_and_then_let_go() {
+    let outbox = parking_lot::Mutex::new(Outbox::default());
+    let out = outbox.lock().push("leader", urgent("a", "Your worker A stopped: its process exited."), 1_000).expect("sent now");
+
+    Outbox::hand_over(&outbox, vec![out.clone()], 1_000, |_| false);
+    assert!(!outbox.lock().is_empty());
+    let again = outbox.lock().take_due(6_000);
+    assert_eq!(again, vec![out.clone()]);
+    Outbox::hand_over(&outbox, again, 6_000, |_| true);
+    assert!(outbox.lock().is_empty(), "taken, so not kept");
+
+    Outbox::hand_over(&outbox, vec![out], 1_000 + UNDELIVERED_MS, |_| false);
+    assert!(outbox.lock().is_empty(), "too old to try again");
+}
