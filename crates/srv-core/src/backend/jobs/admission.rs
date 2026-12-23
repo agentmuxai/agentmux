@@ -414,6 +414,14 @@ impl RunLedger {
                 self.run_changed(&run.id);
                 continue;
             };
+            // Events that came in before the first of them ran all wait: only as many start as the maximum allows. A
+            // Run now and a retry aren't fires. Reaching the maximum also switches the job off, so this is asked first.
+            let is_fire = run.trigger != super::TRIGGER_MANUAL && run.trigger != TRIGGER_RETRY;
+            if is_fire && job.max_fires.is_some_and(|max| job.fire_count >= max) {
+                let _ = self.store.job_run_skip(&run.id, reason::MAX_FIRES, 1, now);
+                self.changed(&job.id);
+                continue;
+            }
             // A paused job's scheduled runs end; a Run now, asked for by a person, and
             // the last run of a job whose schedule is done still get their place.
             if !job.enabled && run.trigger != super::TRIGGER_MANUAL && !schedule_finished(&job, now) {
@@ -428,13 +436,9 @@ impl RunLedger {
             if run.reason == reason::DELAY_WAIT && run.links["due_at_ms"].as_i64().unwrap_or(0) > now {
                 continue;
             }
-            // Events that came in before the first of them ran all wait: only as many start as the maximum allows. A
-            // Run now and a retry aren't fires.
-            let is_fire = run.trigger != super::TRIGGER_MANUAL && run.trigger != TRIGGER_RETRY;
+            // The runs this pass started aren't counted on the job until they have: one more waits to see whether they do.
             let started = picked.get(&job.id).copied().unwrap_or(0);
             if is_fire && job.max_fires.is_some_and(|max| job.fire_count + started >= max) {
-                let _ = self.store.job_run_skip(&run.id, reason::MAX_FIRES, 1, now);
-                self.changed(&job.id);
                 continue;
             }
             let decision = self.decide(&job, true);

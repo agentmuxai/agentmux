@@ -224,6 +224,7 @@ async fn an_event_job_starts_no_more_than_its_maximum() {
         rig.store.job_run_add_links(&run, &json!({ "due_at_ms": 1 })).unwrap();
     }
     assert_eq!(rig.sched.run_policy_pass().await, 1);
+    assert!(rig.runs("j-max-delay").iter().all(|r| r.state != state::SKIPPED), "the others wait to see whether the first counts");
     let ran = started.lock().unwrap().last().cloned().unwrap();
     rig.ledger.drone_finished(&ran, true, &Default::default(), "");
     assert_eq!(rig.sched.run_policy_pass().await, 0, "the others never start");
