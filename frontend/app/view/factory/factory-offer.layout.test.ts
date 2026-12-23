@@ -34,7 +34,7 @@ const TOKENS = `:root{
 .ui-button--link{min-height:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;
   line-height:var(--leading-tight);text-decoration:underline dotted;text-underline-offset:2px;cursor:pointer;white-space:nowrap}
 .ui-button{display:inline-flex;align-items:center}
-.factory-template-option{display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-1);
+.factory-template-option{display:flex;flex-direction:row;align-items:center;gap:var(--space-2);
   width:100%;height:auto;padding:var(--space-2);border:1px solid var(--border-color);border-radius:var(--radius-sm);
   background:var(--main-bg-color);color:inherit;font:inherit;text-align:start;white-space:normal;cursor:pointer}
 .factory-template-option__name{display:flex;align-self:stretch;flex-wrap:wrap;align-items:center;gap:var(--space-2);
@@ -45,7 +45,7 @@ const TOKENS = `:root{
 function typesMarkup(): string {
     return Array.from({ length: 6 }, (_, i) => {
         const name = i === 0 ? "Research-and-Documentation-Workflow" : ["Software", "Research", "Docs", "Support", "Personal", "Blank"][i];
-        return `<button class="factory-template-option" aria-label="${name}"><span class="factory-template-option__name">${name}</span><span class="factory-template-option__purpose">A purpose that wraps cleanly in a narrow card and stays readable.</span><span class="factory-template-option__meta">Idea → Done · 2 gates</span></button>`;
+        return `<button class="factory-template-option" aria-label="${name}"><span class="template-art"><svg viewBox="0 0 200 180" width="200" height="180"></svg></span><span class="factory-template-option__text"><span class="factory-template-option__name">${name}</span><span class="factory-template-option__purpose">A purpose that wraps cleanly in a narrow card and stays readable.</span><span class="factory-template-option__meta">Idea → Done · 2 gates</span></span></button>`;
     }).join("");
 }
 

@@ -14,8 +14,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
 import type { KanbanStage } from "../kanban/kanban-stages";
-import type { KanbanFactoryGraph } from "../kanban/kanban-types";
-import { DEFAULT_FACTORY_GRAPH, factoryFlowItems, factoryModel } from "./factory-graph";
+import { factoryFlowItems, factoryModel, factoryPlanGraph, type FactoryPlanGate } from "./factory-graph";
 
 /** One thing on the line: a stage, or a point where work stops until a person or a check lets it go on. */
 export interface FactoryPreviewStep {
@@ -30,18 +29,15 @@ export interface FactoryPreview {
     aside: string | null;
 }
 
-type PlanGate = Omit<KanbanFactoryGraph["gates"][number], "tracked">;
-
 /** Spec approval is counted by the app, and what it counts is the person's word. */
-const isPersonStop = (gate: PlanGate) => gate.who === "person" || gate.id === "spec-approval";
+const isPersonStop = (gate: FactoryPlanGate) => gate.who === "person" || gate.id === "spec-approval";
 
 /** The preview of a whole plan (`factory.template`), or null when it has no stages to draw. */
 export function factoryPreview(plan: Record<string, unknown> | null | undefined): FactoryPreview | null {
     const stages = (Array.isArray(plan?.stages) ? plan.stages : []) as KanbanStage[];
     if (stages.length === 0) return null;
-    const gates = (Array.isArray(plan?.gates) ? plan.gates : []) as PlanGate[];
-    const graph: KanbanFactoryGraph = { ...DEFAULT_FACTORY_GRAPH, gates: gates.map((g) => ({ ...g, tracked: false })) };
-    const model = factoryModel(graph, null, stages);
+    const gates = (Array.isArray(plan?.gates) ? plan.gates : []) as FactoryPlanGate[];
+    const model = factoryModel(factoryPlanGraph(gates), stages);
     const needs = model.nodes.find((n) => n.sources.length === 1 && n.sources[0] === "needs") ?? null;
     const chain = model.nodes.filter((n) => n !== needs);
     const steps = factoryFlowItems(chain, model.gates).map((item): FactoryPreviewStep => {

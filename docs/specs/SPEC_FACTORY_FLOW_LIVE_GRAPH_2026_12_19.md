@@ -138,6 +138,14 @@ edges: [{from, to, kind}], gates: [{id, label, who, rule, tracked}] }`.
 
 ## 4. Where it lives: the Factory pane
 
+> **Changed 2026-12-23.** The pane shows the factory's flow and nothing about Kanban tasks: no stage strip, no task counts,
+> ages or token figures, no gate counts or marks, and no way into the Kanban. A tile says its stage's name, a gate its name
+> and rule, and a stage that a Drone automates still opens it. The Kanban keeps its own stage strip.
+>
+> The pane shows factories only: a board with no factory record is not offered in its picker or drawn. With none saved it
+> opens on the first factory, and with no factory at all it shows only what a factory is and the templates. Where this
+> section says otherwise, this note is the rule.
+
 **Placement (decided): a new pane named "Factory" is the home of the live graph** — the place to see the whole
 factory. Step 2 ships it; step 1 (below) is a counted strip that needs no new pane yet. Step 3 adds per-node
 status to the existing Drone canvas and links to it from here; it does not move the graph there.
