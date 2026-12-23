@@ -280,6 +280,64 @@ describe("the address bar and the page's URL", () => {
         await expect(out()).toMatchFileSnapshot(snap("sync"));
     });
 
+    it("follows the page after Enter, though the bar still has focus", () => {
+        const rig = mount();
+        focus(rig.input);
+        type(rig.input, "example.org");
+        key(rig.input, "Enter");
+        rig.setUrl("https://accounts.example/sign-in");
+        expect(rig.input.value).toBe("https://accounts.example/sign-in");
+    });
+
+    it("keeps the whole address selected when the page moves, so typing still replaces it", () => {
+        const rig = mount();
+        focus(rig.input);
+        rig.input.select();
+        rig.setUrl("https://example.com/redirected/further");
+        expect(rig.input.value).toBe("https://example.com/redirected/further");
+        expect([rig.input.selectionStart, rig.input.selectionEnd]).toEqual([0, rig.input.value.length]);
+    });
+
+    it("selects nothing when the page moves and only the caret was placed in the address", () => {
+        const rig = mount();
+        focus(rig.input);
+        rig.input.setSelectionRange(3, 3);
+        rig.setUrl("https://example.com/redirected/further");
+        expect(rig.input.value).toBe("https://example.com/redirected/further");
+        expect(rig.input.selectionStart).toBe(rig.input.selectionEnd);
+    });
+
+    it("keeps what is being typed while the page moves, and shows the page's address once the field is left", () => {
+        const rig = mount();
+        focus(rig.input);
+        type(rig.input, "half typ");
+        rig.setUrl("https://example.com/moved");
+        expect(rig.input.value).toBe("half typ");
+        rig.input.blur();
+        expect(rig.input.value).toBe("https://example.com/moved");
+    });
+
+    it("shows the page's address once the field is left, though the page moved and came back while typing", () => {
+        const rig = mount();
+        const start = rig.input.value;
+        focus(rig.input);
+        type(rig.input, "half typ");
+        rig.setUrl("https://example.com/moved");
+        rig.setUrl(start);
+        rig.input.blur();
+        expect(rig.input.value).toBe(start);
+    });
+
+    it("keeps an unsent edit after the field is left while the page stays, and replaces it when the page moves", () => {
+        const rig = mount();
+        focus(rig.input);
+        type(rig.input, "half typ");
+        rig.input.blur();
+        expect(rig.input.value).toBe("half typ");
+        rig.setUrl("https://example.com/moved");
+        expect(rig.input.value).toBe("https://example.com/moved");
+    });
+
     it("hides the whole bar when the pane shows no controls, and brings it back", () => {
         const rig = mount();
         rig.setControls(false);
