@@ -589,6 +589,13 @@ impl Chain {
         self.older = older;
     }
 
+    /// The entries beside the chain as they are sent: each after the one it follows.
+    pub fn beside(&self) -> Vec<Entry> {
+        let mut beside: Vec<Entry> = self.side().cloned().collect();
+        beside.sort_by_key(|e| e.n);
+        beside
+    }
+
     /// Every entry held, the chain's first.
     fn held(&self) -> Vec<Entry> {
         self.entries.iter().chain(self.side()).cloned().collect()

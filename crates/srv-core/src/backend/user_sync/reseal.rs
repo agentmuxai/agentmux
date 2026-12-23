@@ -42,6 +42,29 @@ pub(super) struct Lost {
     pub target: String,
     pub signer: String,
     pub at: u64,
+    /// The hash of the removal's entry.
+    pub entry: String,
+}
+
+/// Records the removals a chain lost while a question is open: what they started stays until the answer says.
+pub(super) fn defer(conn: &Connection, collection: &str, lost: &[Lost]) -> rusqlite::Result<()> {
+    for l in lost {
+        conn.execute(
+            "INSERT OR IGNORE INTO db_sync_lost_held (collection, entry, target, signer, epoch, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![collection, l.entry, l.target, l.signer, l.epoch, l.at as i64],
+        )?;
+    }
+    Ok(())
+}
+
+/// The removals [`defer`] recorded that `chain` has not brought back. The record is forgotten.
+pub(super) fn take_deferred(conn: &Connection, collection: &str, chain: &Chain) -> rusqlite::Result<Vec<Lost>> {
+    let mut stmt = conn.prepare("SELECT epoch, target, signer, at, entry FROM db_sync_lost_held WHERE collection = ?1")?;
+    let held: Vec<Lost> = stmt
+        .query_map(params![collection], |r| Ok(Lost { epoch: r.get(0)?, target: r.get(1)?, signer: r.get(2)?, at: r.get::<_, i64>(3)? as u64, entry: r.get(4)? }))?
+        .collect::<Result<_, _>>()?;
+    conn.execute("DELETE FROM db_sync_lost_held WHERE collection = ?1", params![collection])?;
+    Ok(held.into_iter().filter(|l| !chain.entries.iter().any(|e| e.hash() == l.entry)).collect())
 }
 
 /// Holds back what this machine wrote under the `lost` epochs and lets go of what others did. The epochs whose keys are

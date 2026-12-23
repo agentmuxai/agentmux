@@ -154,7 +154,7 @@ fn the_key_of_a_lost_epoch_is_forgotten_in_the_change_that_stores_the_chain() {
     assert!(keys::mint(&SqlKeys(&a.conn), C, 1));
     let store = SqlKeys(&a.conn);
     let watching = Watching { conn: &a.conn, inner: StoreKeys { store: &store, wan_public: a.public, wan_seed: a.seed }, forgotten: Default::default(), made: Default::default() };
-    let lost = [super::reseal::Lost { epoch: 1, target: "gone".into(), signer: a.id.clone(), at: 2 }];
+    let lost = [super::reseal::Lost { epoch: 1, target: "gone".into(), signer: a.id.clone(), at: 2, entry: String::new() }];
     ops::store_taken(&a.conn, &watching, &Me { id: &a.id, private: &a.seed }, C, &a.chains[C], &lost).unwrap();
     assert_eq!(*watching.forgotten.borrow(), [(1, true)]);
     assert_eq!(a.epochs(), [0]);
@@ -250,7 +250,7 @@ pub(super) fn join(host: &mut N, joiner: &mut N, kind: &str) -> Vec<(u32, String
 pub(super) fn catch_up(to: &mut N, from: &mut N) {
     let have = to.chains[C].entries.len() as u64;
     let id = to.id.clone();
-    let ans = from.with(|ctx| ops::members(ctx, &id, &MembersReq { collection: C.into(), have_n: have, offered: vec![] })).unwrap();
+    let ans = from.with(|ctx| ops::members(ctx, &id, &MembersReq { collection: C.into(), have_n: have, offered: vec![], beside: Vec::new() })).unwrap();
     let chain = to.chains.get_mut(C).unwrap();
     for e in ans.entries {
         chain.take(C, "", e).unwrap();
@@ -335,7 +335,7 @@ fn a_removal_that_loses_a_fork_leaves_no_key_behind_and_one_that_cannot_be_given
     assert_eq!(b.epochs(), vec![0, 1]);
     let lost = *SqlKeys(&b.conn).get(C, 1).unwrap();
     // The earlier member's entry wins at B: the removal is gone with the key B made for it, and B signs it again.
-    let offer = MembersReq { collection: C.into(), have_n: 3, offered: vec![policy] };
+    let offer = MembersReq { collection: C.into(), have_n: 3, offered: vec![policy], beside: Vec::new() };
     let ans = b.with(|ctx| ops::members(ctx, &aid, &offer)).unwrap();
     assert!(matches!(ans.taken[0], Ok(super::members::Taken::Replaced(_))));
     assert!(!b.chains[C].state(C).unwrap().members.contains_key(&c.id), "removed again");
@@ -379,7 +379,7 @@ fn a_removal_another_machine_made_and_gave_its_key_for_leaves_no_key_when_it_los
     assert_eq!(c.with(|ctx| ctx.keys.take(C, &given.keys)), 1);
     assert_eq!(c.epochs(), vec![0, 1]);
     // A's earlier entry wins at C: the removal is gone, and with it the key B made, which C did not sign.
-    let offer = MembersReq { collection: C.into(), have_n: 4, offered: vec![policy] };
+    let offer = MembersReq { collection: C.into(), have_n: 4, offered: vec![policy], beside: Vec::new() };
     let ans = c.with(|ctx| ops::members(ctx, &aid, &offer)).unwrap();
     assert!(matches!(ans.taken[0], Ok(super::members::Taken::Replaced(_))));
     assert_eq!(c.epochs(), vec![0], "the key of the lost removal is forgotten here too, so the winner's key can be taken");
@@ -411,7 +411,7 @@ fn two_removals_that_lose_in_one_batch_each_leave_no_key_whichever_is_replaced_f
     let early = a.chains[C].next(&a.seed, C, &aid, policy).unwrap();
     // The one at the later place is offered first, so by the time the earlier one replaces the first removal the chain
     // no longer holds the entries that lost with it.
-    let offer = MembersReq { collection: C.into(), have_n: 4, offered: vec![late, early] };
+    let offer = MembersReq { collection: C.into(), have_n: 4, offered: vec![late, early], beside: Vec::new() };
     let ans = b.with(|ctx| ops::members(ctx, &aid, &offer)).unwrap();
     assert!(ans.taken.iter().all(|t| matches!(t, Ok(super::members::Taken::Replaced(_)))), "{:?}", ans.taken);
     assert_eq!(b.epochs(), vec![0, 1, 2], "both removals are signed again");

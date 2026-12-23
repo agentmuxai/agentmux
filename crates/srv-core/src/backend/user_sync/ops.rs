@@ -26,7 +26,7 @@ use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{put_out_at, Chain, Change, Entry, Kind, MemberError, Policy, State, Subject, Taken, RULES};
 use super::record::{FloorProof, Record, MAX_RECORD_BYTES};
 use super::reseal::Lost;
-use super::resolve::chain_without;
+use super::resolve::{chain_without, MAX_HELD};
 use super::seal::{self, KeyRing};
 
 /// Most collections one `hello` may ask about, and most origins one vector may name.
@@ -480,6 +480,10 @@ pub struct MembersReq {
     pub have_n: u64,
     /// Entries the caller offers (a member only).
     pub offered: Vec<Entry>,
+    /// The entries the caller holds beside its chain (`Chain::beside`). A dispute is only seen by a machine that has
+    /// both sides, and neither side is in a chain.
+    #[serde(default)]
+    pub beside: Vec<Entry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -488,6 +492,9 @@ pub struct MembersAns {
     pub n: u64,
     /// One result per offered entry, in order.
     pub taken: Vec<Result<Taken, MemberError>>,
+    /// The entries held beside this machine's chain.
+    #[serde(default)]
+    pub beside: Vec<Entry>,
 }
 
 /// Puts the log's key epoch, and the end each remaining member had at each epoch left, exactly where the chain says
@@ -540,14 +547,26 @@ pub(super) fn store_taken(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, co
         // The keys as the chain stored until now names them: what a branch that lost sealed with is read before it goes.
         let ring = keys.ring(collection);
         store_chain(c, collection, chain)?;
-        for epoch in super::reseal::carry_over(c, &ring, me, collection, lost)? {
+        // While a question is open nothing is lost for good: what a removal started is kept until the answer.
+        let waits = chain.verdict(collection, me.id).paused();
+        let (now, deferred) = if waits {
+            super::reseal::defer(c, collection, lost)?;
+            (&[][..], Vec::new())
+        } else {
+            (lost, super::reseal::take_deferred(c, collection, chain)?)
+        };
+        let gone: Vec<Lost> = now.iter().chain(&deferred).cloned().collect();
+        for epoch in super::reseal::carry_over(c, &ring, me, collection, &gone)? {
             if !keys.park(collection, epoch) {
                 return Err(OpError::NoKey);
             }
         }
         super::reseal::note_beside(c, me, collection, chain)?;
-        // Last, so nothing after it can undo the change with a key already gone.
-        for l in lost {
+        // Last, so nothing after it can undo the change with a key already gone. A key kept through a wait goes unless the
+        // chain has since started its epoch with another and that one's key is here.
+        let named = keys.held(collection);
+        let stale = deferred.iter().filter(|l| !named.contains(&l.epoch));
+        for l in now.iter().chain(stale) {
             keys.discard(collection, l.epoch);
         }
         Ok(())
@@ -602,7 +621,7 @@ pub(super) fn lost_removals(before: &[u32], taken: &Result<Taken, MemberError>) 
     for e in lost {
         epoch += u32::from(e.change.ends_epoch().is_some());
         for id in e.change.puts_out() {
-            out.push(Lost { epoch, target: id.to_string(), signer: e.signer.clone(), at: fork });
+            out.push(Lost { epoch, target: id.to_string(), signer: e.signer.clone(), at: fork, entry: e.hash() });
         }
     }
     out
@@ -618,7 +637,7 @@ fn visible_to_former(entries: &[Entry], caller: &str) -> usize {
 /// too, and learns up to its own removal.
 pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersAns, OpError> {
     gate(ctx)?;
-    if req.offered.len() > MAX_ENTRIES {
+    if req.offered.len() > MAX_ENTRIES || req.beside.len() > MAX_HELD + 1 {
         return Err(OpError::TooBig);
     }
     let was_current = match standing(ctx, &req.collection, caller) {
@@ -641,6 +660,11 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
                 t
             })
             .collect();
+        // What the caller holds beside its chain is taken where it can be; what cannot is not held.
+        for e in &req.beside {
+            let epochs = removals_before(chain);
+            lost.extend(lost_removals(&epochs, &chain.take(&req.collection, ctx.me.id, e.clone())));
+        }
         if let Err(e) = store_taken(ctx.conn, ctx.keys, &ctx.me, &req.collection, chain, &lost) {
             // Not stored: the chain held here stays what the store says.
             *chain = before;
@@ -660,7 +684,8 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
     let upto = if still_current { chain.entries.len() } else { visible_to_former(&chain.entries, caller) };
     let from = (req.have_n as usize).min(upto);
     let entries: Vec<Entry> = chain.entries[from..upto].iter().take(MAX_ENTRIES).cloned().collect();
-    Ok(MembersAns { entries, n: chain.entries.len() as u64, taken })
+    let beside = if still_current { chain.beside() } else { Vec::new() };
+    Ok(MembersAns { entries, n: chain.entries.len() as u64, taken, beside })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

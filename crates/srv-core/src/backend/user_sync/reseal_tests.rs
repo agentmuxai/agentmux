@@ -635,7 +635,7 @@ fn a_removal_whose_signer_is_still_a_member_is_not_the_persons_to_keep() {
 /// `to` is offered, by `from`, the last `n` entries of the chain `of` holds, and nothing else passes between them.
 fn offered(to: &mut N, from: &str, of: &N, n: usize) {
     let entries = &of.chains[C].entries;
-    let req = MembersReq { collection: C.into(), have_n: to.chains[C].entries.len() as u64, offered: entries[entries.len() - n..].to_vec() };
+    let req = MembersReq { collection: C.into(), have_n: to.chains[C].entries.len() as u64, offered: entries[entries.len() - n..].to_vec(), beside: Vec::new() };
     to.with(|ctx| ops::members(ctx, from, &req)).unwrap();
 }
 

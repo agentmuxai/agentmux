@@ -206,7 +206,7 @@ fn a_removed_machine_hears_it_from_a_member_that_is_not_the_remover() {
     let (mut a, mut b, mut c) = three("kanban");
     let gone = ended(&[(&a, 0), (&b, 0)]);
     let remove = ops::change(&mut a.ctx(), C, Change::Remove { id: c.id.clone(), ended: gone }).unwrap();
-    let ans = ops::members(&mut b.ctx(), &a.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove] }).unwrap();
+    let ans = ops::members(&mut b.ctx(), &a.id, &MembersReq { collection: C.into(), have_n: 3, offered: vec![remove], beside: Vec::new() }).unwrap();
     assert_eq!(ans.taken.len(), 1);
     let r = round(&mut c, &mut b);
     assert_eq!(r.ended, Ended::Removed { by: a.id.clone() });
@@ -273,7 +273,7 @@ impl PeerCalls for Answering<'_> {
         self.inner.hello(collections)
     }
     fn members(&mut self, _: &MembersReq) -> Result<MembersAns, CallError> {
-        Ok(MembersAns { entries: self.entries.clone(), n: 4, taken: vec![] })
+        Ok(MembersAns { entries: self.entries.clone(), n: 4, taken: vec![], beside: vec![] })
     }
     fn keys(&mut self, req: &KeysReq) -> Result<KeysAns, CallError> {
         self.inner.keys(req)

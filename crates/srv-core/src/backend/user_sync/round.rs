@@ -20,6 +20,7 @@ use super::away;
 use super::floor;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{put_out_at, Entry, Kind, MemberError, Taken, RULES};
+use super::resolve::MAX_HELD;
 use super::ops::{self, Ctx, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
 
 /// The most batches one round pulls or pushes: a peer with more waits for the next round.
@@ -214,6 +215,7 @@ fn taken_count(taken: &[Result<Taken, MemberError>]) -> usize {
 struct Ask {
     have: u64,
     offered: Vec<Entry>,
+    beside: Vec<Entry>,
     /// Only the end of a long chain was asked for, so an entry may follow one that is not held.
     windowed: bool,
 }
@@ -237,14 +239,15 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
             // would join on to: it asks from as far back, and offers nothing.
             let back = len.saturating_sub(ops::MAX_ENTRIES / 2);
             let (have, skip, windowed) = if left_out { (back, len, back > 0) } else { (have, skip, divergent && start > 0) };
+            let beside = if left_out { Vec::new() } else { chain.beside() };
             let offered = chain.entries.iter().skip(skip).take(ops::MAX_ENTRIES).cloned().collect();
-            Ok::<_, Ended>(Ask { have: have as u64, offered, windowed })
+            Ok::<_, Ended>(Ask { have: have as u64, offered, beside, windowed })
         })??;
         peer_head = None;
         left_out = false;
         let windowed = ask.windowed;
-        let ans = peer.members(&MembersReq { collection: collection.to_string(), have_n: ask.have, offered: ask.offered }).map_err(stop)?;
-        if ans.entries.len() > ops::MAX_ENTRIES {
+        let ans = peer.members(&MembersReq { collection: collection.to_string(), have_n: ask.have, offered: ask.offered, beside: ask.beside }).map_err(stop)?;
+        if ans.entries.len() > ops::MAX_ENTRIES || ans.beside.len() > MAX_HELD + 1 {
             return Err(Ended::Distrusted("a membership answer over the cap".into()));
         }
         out.entries_given += taken_count(&ans.taken);
@@ -269,6 +272,11 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
                         break;
                     }
                 }
+            }
+            // What the peer holds beside its chain is taken where it can be.
+            for entry in ans.beside.iter().cloned() {
+                let epochs = ops::removals_before(chain);
+                lost.extend(ops::lost_removals(&epochs, &chain.take(collection, ctx.me.id, entry)));
             }
             // What was taken before an entry that does not verify is stored as it is for any other.
             ops::store_taken(ctx.conn, ctx.keys, &ctx.me, collection, chain, &lost).map_err(|e| Ended::Failed(format!("{e:?}")))?;
