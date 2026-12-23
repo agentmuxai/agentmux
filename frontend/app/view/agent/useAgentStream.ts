@@ -273,10 +273,16 @@ export function useAgentStream({
 
     // A deferred reinjection or catch-up fires when the pane goes quiet, by whatever route: a turn
     // the controller dropped (an account switch) ends with no session_end, and nothing else would drain it.
-    createEffect(() => {
-        if (!enabled || !blockId) return;
-        if (!workingFromPhase(turnPhase())) memoryReinjectionController.maybeFireDeferred();
-    });
+    // A turn that stopped working without one (Stop's fallback, a stall) also has to stop the hiding.
+    createEffect<boolean>((wasWorking) => {
+        if (!enabled || !blockId) return false;
+        const working = workingFromPhase(turnPhase());
+        if (!working) {
+            if (wasWorking) memoryReinjectionController.turnAbandoned();
+            memoryReinjectionController.maybeFireDeferred();
+        }
+        return working;
+    }, false);
 
     // The user resumed this conversation (catch-up-request.ts): the agent says where it is picking
     // up. The request is cleared whether or not it is acted on, so it cannot fire again.

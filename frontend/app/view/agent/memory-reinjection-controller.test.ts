@@ -166,6 +166,16 @@ describe("createMemoryReinjectionController — idle pane (fires immediately)", 
         expect(controller.onSessionEnd()).toBeNull();
     });
 
+    it("stops hiding when the turn is settled without its session_end (a Stop, a stall), so the next reply shows", async () => {
+        const { controller } = makeController();
+        await controller.trigger("2026-09-22T10:00:00.000Z", "compaction");
+
+        controller.turnAbandoned();
+
+        expect(controller.isHiding()).toBe(false);
+        expect(controller.onSessionEnd()).toBeNull();
+    });
+
     it("builds the node's sizeBand from Personal entries only, threading contextWindow through from the controller's own opts", async () => {
         // "x".repeat(3800) -> estimateTokenCount = 950 -> critical against a
         // 10_000-token window at the default 0.10 fraction (threshold 1000).
