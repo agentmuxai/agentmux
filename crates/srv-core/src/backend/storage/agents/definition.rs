@@ -775,6 +775,9 @@ impl Store {
         if rows > 0 {
             // Mirror the updated definition into the global store. (P0.2b.)
             self.registry_def_upsert(&agent.id);
+            if let Some(inst) = self.instance_get(&agent.id)? {
+                self.registry_note_folder(&inst);
+            }
         }
         // Cross-channel edit: an agent surfaced only via the global overlay has
         // no local SQLite row, so the UPDATE affected 0 rows. Apply the edit to

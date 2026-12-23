@@ -157,44 +157,9 @@ impl Store {
         if inst.instance_name.is_empty() || !inst.parent_instance_id.is_empty() {
             return;
         }
-        let Some(reg) = self.shared_agent_registry() else {
+        let Some((reg, rec)) = self.registry_record_of(inst, wrote_session) else {
             return;
         };
-        // Anchor the relative working_directory on the CURRENT channel's
-        // agents dir, not the registry's own parent — once P0.3 re-roots the
-        // registry under ~/.agentmux/shared/, its parent no longer coincides
-        // with channels/<ch>/agents/. `registry_agents_base()` returns the
-        // explicit channel dir (AGENTMUX_AGENTS_DIR) and falls back to the
-        // registry parent for tests / pre-re-root layouts.
-        let Some(agents_root) = self.registry_agents_base() else {
-            tracing::warn!("registry: no agents base — skipping mirror");
-            return;
-        };
-        // Agent workspaces are GLOBAL (`<home>/agents/<name>`). Derive `<home>`
-        // from the registry root exactly as main.rs does for the one-shot
-        // migration (registry = `<home>/shared/agents/registry` → `nth(3)` strips
-        // registry→agents→shared = `<home>`), so the live mirror and the migration
-        // anchor identically. `None` in shallow test/pre-re-root layouts → the
-        // mirror falls back to the per-channel base.
-        let global_agents_root = reg.root().ancestors().nth(3).map(|h| h.join("agents"));
-        let mut rec = match agent_instance_to_record(inst, global_agents_root.as_deref(), &agents_root) {
-            Ok(rec) => rec,
-            Err(e) => {
-                tracing::warn!(
-                    instance_id = %inst.id,
-                    error = %e,
-                    "registry: instance not representable as record, skipping mirror"
-                );
-                return;
-            }
-        };
-
-        // A session this write cleared on purpose is stored as "", not as no id:
-        // the startup backfill fills only records that never had one.
-        if wrote_session && inst.session_id.is_empty() {
-            rec.data.session_id = Some(String::new());
-            rec.schema_version = rec.data.min_schema_version();
-        }
 
         // If the row was previously hidden, the file lives in
         // `retired/`. Move it back to active before upserting so
@@ -233,6 +198,80 @@ impl Store {
                     "registry: failed to retire hidden row post-upsert"
                 );
             }
+        }
+    }
+
+    /// The shared registry and the record `inst` is written to it as. `None` when there is no registry, or the row
+    /// can't be a record (logged).
+    fn registry_record_of(&self, inst: &AgentInstance, wrote_session: bool) -> Option<(std::sync::Arc<crate::registry::Registry>, crate::registry::NamedAgentRecord)> {
+        let Some(reg) = self.shared_agent_registry() else {
+            return None;
+        };
+        // Anchor the relative working_directory on the CURRENT channel's
+        // agents dir, not the registry's own parent — once P0.3 re-roots the
+        // registry under ~/.agentmux/shared/, its parent no longer coincides
+        // with channels/<ch>/agents/. `registry_agents_base()` returns the
+        // explicit channel dir (AGENTMUX_AGENTS_DIR) and falls back to the
+        // registry parent for tests / pre-re-root layouts.
+        let Some(agents_root) = self.registry_agents_base() else {
+            tracing::warn!("registry: no agents base — skipping mirror");
+            return None;
+        };
+        // Agent workspaces are GLOBAL (`<home>/agents/<name>`). Derive `<home>`
+        // from the registry root exactly as main.rs does for the one-shot
+        // migration (registry = `<home>/shared/agents/registry` → `nth(3)` strips
+        // registry→agents→shared = `<home>`), so the live mirror and the migration
+        // anchor identically. `None` in shallow test/pre-re-root layouts → the
+        // mirror falls back to the per-channel base.
+        let global_agents_root = reg.root().ancestors().nth(3).map(|h| h.join("agents"));
+        let mut rec = match agent_instance_to_record(inst, global_agents_root.as_deref(), &agents_root) {
+            Ok(rec) => rec,
+            Err(e) => {
+                tracing::warn!(
+                    instance_id = %inst.id,
+                    error = %e,
+                    "registry: instance not representable as record, skipping mirror"
+                );
+                return None;
+            }
+        };
+
+        // A session this write cleared on purpose is stored as "", not as no id:
+        // the startup backfill fills only records that never had one.
+        if wrote_session && inst.session_id.is_empty() {
+            rec.data.session_id = Some(String::new());
+            rec.schema_version = rec.data.min_schema_version();
+        }
+        Some((reg, rec))
+    }
+
+    /// Mirror a launch or a status write: only the launch fields of the shared record move. This channel's row can
+    /// hold a name, an account or a folder another channel has changed since, and may not know the agent was retired
+    /// there (#51513). An agent with no shared record yet gets a whole one.
+    pub(super) fn registry_note_launch(&self, inst: &AgentInstance, wrote_session: bool) {
+        if inst.instance_name.is_empty() || !inst.parent_instance_id.is_empty() {
+            return;
+        }
+        let Some((reg, rec)) = self.registry_record_of(inst, wrote_session) else {
+            return;
+        };
+        match reg.note_launch(&rec, wrote_session) {
+            Ok(true) => {}
+            Ok(false) => self.registry_upsert_if_named(inst, wrote_session),
+            Err(e) => tracing::warn!(instance_id = %inst.id, error = %e, "registry: failed to mirror a launch"),
+        }
+    }
+
+    /// Mirror an edit of the agent's folder, which launches no longer carry along.
+    pub(super) fn registry_note_folder(&self, inst: &AgentInstance) {
+        if inst.instance_name.is_empty() || !inst.parent_instance_id.is_empty() {
+            return;
+        }
+        let Some((reg, rec)) = self.registry_record_of(inst, false) else {
+            return;
+        };
+        if let Err(e) = reg.note_folder(&rec) {
+            tracing::warn!(instance_id = %inst.id, error = %e, "registry: failed to mirror the agent's folder");
         }
     }
 

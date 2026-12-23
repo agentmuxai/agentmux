@@ -2935,6 +2935,63 @@
         assert!(reg.root().join("retired").join("inst-resurrect.json").exists());
     }
 
+    /// Two channels on one shared registry, both holding the agent `inst-two`.
+    fn two_channels() -> (tempfile::TempDir, Store, Store, Arc<crate::registry::Registry>) {
+        let (tmp, a, reg) = store_with_registry();
+        let b = Store::open_in_memory().unwrap();
+        b.set_registry(reg.clone());
+        let mut template = sample_agent("def-mirror", "mirror");
+        template.is_seeded = 1;
+        b.agent_def_insert(&mut template).unwrap();
+        let inst = make_named_inst("inst-two", "OldName", &tmp.path().join("agents"));
+        a.instance_create(&inst).unwrap();
+        b.instance_create(&inst).unwrap();
+        (tmp, a, b, reg)
+    }
+
+    fn stopped() -> crate::backend::storage::InstanceUpdate {
+        crate::backend::storage::InstanceUpdate { status: Some("stopped".into()), ended_at: Some(9_999), ..Default::default() }
+    }
+
+    #[test]
+    fn a_status_write_in_one_channel_keeps_the_name_another_gave() {
+        let (_tmp, a, b, reg) = two_channels();
+        a.instance_rename("inst-two", "NewName").unwrap();
+        b.instance_update_partial("inst-two", &stopped()).unwrap();
+        assert_eq!(reg.get("inst-two").unwrap().unwrap().data.instance_name, "NewName");
+        b.instance_record_launch("inst-two", "block-b", 5_000).unwrap();
+        let data = reg.get("inst-two").unwrap().unwrap().data;
+        assert_eq!((data.instance_name.as_str(), data.last_launched_at_ms), ("NewName", 5_000));
+    }
+
+    #[test]
+    fn a_status_write_in_one_channel_leaves_an_agent_another_retired_retired() {
+        let (_tmp, a, b, reg) = two_channels();
+        a.instance_set_hidden("inst-two", true).unwrap();
+        b.instance_update_partial("inst-two", &stopped()).unwrap();
+        b.instance_record_launch("inst-two", "block-b", 5_000).unwrap();
+        assert!(reg.list_active().unwrap().is_empty(), "a pane close must not list a retired agent again");
+        assert!(reg.root().join("retired").join("inst-two.json").exists());
+    }
+
+    #[test]
+    fn a_close_in_one_channel_does_not_move_the_last_launch_back() {
+        let (_tmp, a, b, reg) = two_channels();
+        a.instance_record_launch("inst-two", "block-a", 8_000).unwrap();
+        b.instance_update_partial("inst-two", &stopped()).unwrap();
+        assert_eq!(reg.get("inst-two").unwrap().unwrap().data.last_launched_at_ms, 8_000);
+    }
+
+    #[test]
+    fn an_agents_new_folder_reaches_the_shared_record() {
+        let (tmp, a, _b, reg) = two_channels();
+        let mut agent = a.agent_def_get("inst-two").unwrap().unwrap();
+        agent.working_directory = tmp.path().join("agents").join("moved").to_string_lossy().to_string();
+        a.agent_def_update(&mut agent).unwrap();
+        let data = reg.get("inst-two").unwrap().unwrap().data;
+        assert_eq!((data.working_dir.as_str(), data.instance_name.as_str()), ("moved", "OldName"));
+    }
+
     #[test]
     fn instance_create_with_display_hidden_writes_retired() {
         let (tmp, store, reg) = store_with_registry();
