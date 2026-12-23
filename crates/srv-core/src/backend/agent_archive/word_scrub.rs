@@ -233,19 +233,19 @@ mod tests {
 
     #[test]
     fn ordinary_things_come_through_byte_for_byte() {
-        kept("see C:/Users/someone/work/agentmux/crates/srv/src/server/app_api/agent_export.rs now");
-        kept("see /home/agent/work/wt-dreams/crates/srv-core/src/backend/agent_archive/word_scrub.rs");
+        kept("see C:/Users/someone/work/project/src/server/example_export.rs now");
+        kept("see /home/someone/work/sample-tree/src/backend/example_archive/word_list.rs");
         kept("at 2026-12-21T10:00:00.000Z and 2026-12-21T10:00:00+02:00 and 2026-12-21");
         kept("on branch someone/sample-groups-panel-2-with-a-long-name for review");
-        kept("read SPEC_DREAMS_ANY_RUNNER_HARNESS_MODEL_CREDENTIAL_2026_12_20.md first");
-        kept("tool_use_id toolu_01A2b3C4d5E6f7G8h9J0k1 and req_011CSHoEeqs5C35K2UUqR7Fy and msg_01XFDUDYJgAACzvnptvVoYEL");
+        kept("read SPEC_AN_EXAMPLE_FEATURE_WITH_A_LONG_NAME_2026_12_20.md first");
+        kept("tool_use_id toolu_01ExampleToolUseId000000 and req_01ExampleRequestId000000 and msg_01ExampleMessageId000000");
         kept("run 3f2504e0-4f89-41d3-9a0c-0305e82c3301 and {3F2504E0-4F89-41D3-9A0C-0305E82C3301}");
-        kept("[the spec](https://docs.agentmux.ai/internals/jekt-protocol/) and https://github.com/agentmuxai/agentmux/pull/11175/files");
+        kept("[the spec](https://example.com/internals/a-sample-protocol/) and https://example.com/someone/project/pull/123/files");
     }
 
     #[test]
     fn a_realistic_history_line_comes_through_unchanged() {
-        let line = "Pushed someone/move-carries-unchanged (654a321df1) at 2026-12-22T05:10:00.000Z; see [PR 11175](https://github.com/agentmuxai/agentmux/pull/11175) and crates/srv/src/server/app_api/agent_export.rs, request req_011CSHoEeqs5C35K2UUqR7Fy.\nNext:\n- tool_use_id toolu_01A2b3C4d5E6f7G8h9J0k1";
+        let line = "Pushed someone/move-carries-unchanged (123a456bc7) at 2026-12-22T05:10:00.000Z; see [PR 123](https://example.com/someone/project/pull/123) and src/server/app_api/example_export.rs, request req_01ExampleRequestId000000.\nNext:\n- tool_use_id toolu_01ExampleToolUseId000000";
         kept(line);
     }
 
