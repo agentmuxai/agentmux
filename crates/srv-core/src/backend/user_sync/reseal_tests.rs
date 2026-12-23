@@ -600,32 +600,28 @@ fn compaction_keeps_a_delete_that_waits() {
 }
 
 #[test]
-fn a_removal_nobody_can_sign_again_is_the_persons_to_decide() {
+fn members_that_remove_each_other_apart_wait_for_a_persons_answer() {
     let (mut a, mut b, mut c) = three();
-    // a and b remove each other apart; c takes b's first, which then loses to a's.
+    // a and b remove each other apart; c takes b's first, then learns of a's.
     let seen = ended(&[(&b, 0), (&c, 0)]);
     remove(&mut b, &a.id, seen);
     round(&mut c, &mut b);
     let seen = ended(&[(&a, 0), (&c, 0)]);
     remove(&mut a, &b.id, seen);
     round(&mut c, &mut a);
-    assert_eq!(super::reseal::to_decide(&c.conn, C), vec![a.id.clone()]);
+    assert!(c.with(|ctx| ops::paused(ctx, C)));
+    assert!(a.with(|ctx| ops::paused(ctx, C)), "it was offered b's removal of it");
     c.write("task.1", "written on c");
-    assert_eq!(super::reseal::held_back(&c.conn, C), Some((1, vec![a.id.clone()])));
-    assert!(round(&mut c, &mut a).unsent > 0, "a row held back counts as not sent");
+    assert_eq!(round(&mut c, &mut a).ended, super::round::Ended::Paused);
     assert_eq!(read(&a, "task.1"), None, "nothing goes out before the person says");
-    let (aid, bid) = (a.id.clone(), b.id.clone());
-    assert_eq!(c.with(|ctx| super::reseal::keep(ctx, C, &bid)), Err(OpError::Bad), "only a machine nobody can remove again");
-    c.with(|ctx| super::reseal::keep(ctx, C, &aid)).unwrap();
-    assert!(super::reseal::to_decide(&c.conn, C).is_empty());
-    assert_eq!(super::reseal::held_back(&c.conn, C), None);
-    assert!(!super::reseal::any_waiting(&c.conn, C).unwrap(), "written again");
-    assert!(!c.chains[C].epoch_contested(), "no doubt left on c");
-    // A push states how far back c's own records start, so what c wrote again arrives by c's push alone.
-    assert_eq!(round(&mut c, &mut a).unsent, 0);
+    let asked = c.with(|ctx| ctx.chains[C].verdict(C, ctx.me.id).questions[0].asked.clone());
+    let out = std::collections::BTreeSet::from([b.id.clone()]);
+    c.with(|ctx| ops::answer(ctx, C, &asked, &out)).unwrap();
+    assert!(!c.with(|ctx| ops::paused(ctx, C)));
+    round(&mut c, &mut a);
+    round(&mut c, &mut a);
+    assert!(!a.with(|ctx| ops::paused(ctx, C)), "c's answer removes b, and a's own removal stands");
     assert_eq!(read(&a, "task.1").as_deref(), Some("written on c"));
-    round(&mut a, &mut c);
-    assert!(!a.chains[C].epoch_contested(), "nor on a");
 }
 
 #[test]
@@ -639,7 +635,7 @@ fn a_removal_whose_signer_is_still_a_member_is_not_the_persons_to_keep() {
 /// `to` is offered, by `from`, the last `n` entries of the chain `of` holds, and nothing else passes between them.
 fn offered(to: &mut N, from: &str, of: &N, n: usize) {
     let entries = &of.chains[C].entries;
-    let req = MembersReq { collection: C.into(), have_n: to.chains[C].entries.len() as u64, offered: entries[entries.len() - n..].to_vec() };
+    let req = MembersReq { collection: C.into(), have_n: to.chains[C].entries.len() as u64, offered: entries[entries.len() - n..].to_vec(), beside: Vec::new() };
     to.with(|ctx| ops::members(ctx, from, &req)).unwrap();
 }
 
@@ -693,6 +689,16 @@ fn removing_the_machine_ends_a_wait_that_came_from_beside_the_chain() {
     assert_eq!(read(&a, "task.1").as_deref(), Some("written on e"));
 }
 
+/// On `e`: the person keeps what `gone`, which is out, had removed, and what waited reaches `a`.
+fn keep_and_send(e: &mut N, a: &mut N, gone: &str) {
+    assert!(e.with(|ctx| ops::paused(ctx, C)), "the person is asked about what it had removed");
+    let asked = std::collections::BTreeSet::from([gone.to_string()]);
+    e.with(|ctx| ops::answer(ctx, C, &asked, &asked)).unwrap();
+    round(e, a);
+    assert_eq!(super::reseal::held_back(&e.conn, C), None);
+    assert_eq!(read(a, "task.1").as_deref(), Some("written on e"));
+}
+
 #[test]
 fn a_removal_beside_the_chain_stops_counting_once_its_signer_is_out() {
     let (mut a, b, c, mut e) = held_only_beside();
@@ -702,12 +708,11 @@ fn a_removal_beside_the_chain_stops_counting_once_its_signer_is_out() {
     round(&mut e, &mut a);
     assert_eq!(super::reseal::held_back(&e.conn, C), None);
     assert!(super::reseal::to_decide(&e.conn, C).is_empty());
-    round(&mut a, &mut e);
-    assert_eq!(read(&a, "task.1").as_deref(), Some("written on e"));
+    keep_and_send(&mut e, &mut a, &b.id);
 }
 
 #[test]
-fn a_removal_beside_the_chain_by_a_machine_that_is_out_freezes_nobody() {
+fn a_removal_beside_the_chain_by_a_machine_that_is_out_is_asked_about_and_holds_nothing_back() {
     let (mut a, mut b, mut c) = three();
     let mut e = n(4);
     join(&mut a, &mut e, "kanban");
@@ -723,7 +728,8 @@ fn a_removal_beside_the_chain_by_a_machine_that_is_out_freezes_nobody() {
     e.write("task.1", "written on e");
     assert_eq!(super::reseal::held_back(&e.conn, C), None);
     round(&mut a, &mut e);
-    assert_eq!(read(&a, "task.1").as_deref(), Some("written on e"));
+    assert_eq!(read(&a, "task.1"), None, "nothing goes out before the person says");
+    keep_and_send(&mut e, &mut a, &b.id);
 }
 
 #[test]
@@ -938,4 +944,71 @@ fn a_pull_that_had_a_record_refused_does_not_move_the_askers_own_sequence_on() {
         let moved_on = if stray { filled } else { filled + 1 };
         assert_eq!(log::have(&h.conn, C, &h.id).unwrap(), moved_on, "stray: {stray}");
     }
+}
+
+/// b changes the policy; a and c remove each other on top of that, and a's person answers. e, not having heard, removes b
+/// beside the change: everything built on it is off the chain, a's own removal and answer with it.
+#[test]
+fn a_removal_of_this_machines_own_that_fell_off_the_chain_is_signed_again() {
+    let (mut a, mut b, mut c) = three();
+    let mut e = n(4);
+    join(&mut a, &mut e, "kanban");
+    catch_up(&mut b, &mut a);
+    catch_up(&mut c, &mut a);
+    changes_apart(&mut b);
+    catch_up(&mut a, &mut b);
+    catch_up(&mut c, &mut b);
+    let (aid, cid, eid) = (a.id.clone(), c.id.clone(), e.id.clone());
+    let seen = ended(&[(&a, 0), (&b, 0), (&e, 0)]);
+    remove(&mut a, &cid, seen);
+    let seen = ended(&[(&b, 0), (&c, 0), (&e, 0)]);
+    remove(&mut c, &aid, seen);
+    offered(&mut a, &aid, &c, 1);
+    let asked = a.with(|ctx| ctx.chains[C].verdict(C, ctx.me.id).questions[0].asked.clone());
+    a.with(|ctx| ops::answer(ctx, C, &asked, &std::collections::BTreeSet::from([cid.clone()]))).unwrap();
+
+    let seen = ended(&[(&a, 0), (&c, 0), (&e, 0)]);
+    remove(&mut e, &b.id, seen);
+    offered(&mut a, &eid, &e, 1);
+    assert!(!a.chains[C].state(C).unwrap().members.contains_key(&cid), "c is not back in");
+    assert!(!a.with(|ctx| ops::owed(ctx, C) || ops::paused(ctx, C)));
+
+    // e did not answer: it is asked, or c is out there too.
+    let mut link = Link { asker: eid, host: &mut a };
+    let _ = sync_collection(&mut Mine(&mut e), &mut link, C, &NewestWins);
+    assert!(e.with(|ctx| ops::paused(ctx, C) || !ctx.chains[C].state(C).unwrap().members.contains_key(&cid)));
+}
+
+#[test]
+fn an_answer_to_another_question_leaves_the_first_one_counting() {
+    let (mut a, mut b, mut c) = three();
+    let mut d = n(4);
+    join(&mut a, &mut d, "kanban");
+    catch_up(&mut b, &mut a);
+    catch_up(&mut c, &mut a);
+    let (aid, bid, cid, did) = (a.id.clone(), b.id.clone(), c.id.clone(), d.id.clone());
+    let answer_out = |a: &mut N, gone: &str| {
+        let asked = a.with(|ctx| ctx.chains[C].verdict(C, ctx.me.id).questions[0].asked.clone());
+        a.with(|ctx| ops::answer(ctx, C, &asked, &std::collections::BTreeSet::from([gone.to_string()]))).unwrap();
+    };
+    let seen = ended(&[(&a, 0), (&b, 0), (&d, 0)]);
+    remove(&mut b, &cid, seen);
+    let seen = ended(&[(&a, 0), (&c, 0), (&d, 0)]);
+    remove(&mut c, &bid, seen);
+    offered(&mut a, &aid, &b, 1);
+    offered(&mut a, &aid, &c, 1);
+    answer_out(&mut a, &cid);
+    catch_up(&mut b, &mut a);
+    catch_up(&mut d, &mut a);
+    let seen = ended(&[(&a, 0), (&b, 0)]);
+    remove(&mut b, &did, seen);
+    let seen = ended(&[(&a, 0), (&d, 0)]);
+    remove(&mut d, &bid, seen);
+    offered(&mut a, &aid, &b, 1);
+    offered(&mut a, &aid, &d, 1);
+    answer_out(&mut a, &did);
+
+    assert!(!a.with(|ctx| ops::paused(ctx, C)));
+    let members = a.chains[C].state(C).unwrap().members;
+    assert_eq!((members.contains_key(&bid), members.contains_key(&cid), members.contains_key(&did)), (true, false, false));
 }

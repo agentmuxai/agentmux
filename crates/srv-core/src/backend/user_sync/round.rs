@@ -20,6 +20,7 @@ use super::away;
 use super::floor;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
 use super::members::{put_out_at, Entry, Kind, MemberError, Taken, RULES};
+use super::resolve::MAX_HELD;
 use super::ops::{self, Ctx, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
 
 /// The most batches one round pulls or pushes: a peer with more waits for the next round.
@@ -69,6 +70,8 @@ pub enum Ended {
     NotAMemberThere,
     /// This machine learned it was removed from the collection, and by whom. Nothing after that was asked.
     Removed { by: String },
+    /// A question about the members waits for a person here: membership entries were exchanged, nothing else.
+    Paused,
     /// The peer sent something this machine will not take (an answer over a cap, an unsound chain).
     Distrusted(String),
     /// A local store error: the round stopped.
@@ -152,7 +155,7 @@ impl Round {
 pub(super) fn stop(e: CallError) -> Ended {
     match e {
         CallError::Unreachable(why) => Ended::Unreachable(why),
-        CallError::Refused(code) if code == OpError::NotActive.code() || code == OpError::Locked.code() => Ended::PeerIdle,
+        CallError::Refused(code) if [OpError::NotActive.code(), OpError::Locked.code(), OpError::Paused.code()].contains(&code.as_str()) => Ended::PeerIdle,
         CallError::Refused(code) if code == OpError::NotMember.code() => Ended::NotAMemberThere,
         // The peer's door did not let this machine's agent in yet (it has not heard of the agent, or has not judged its install): asked again
         // later, as a peer that is not ready, and not read as something the peer sent.
@@ -212,6 +215,7 @@ fn taken_count(taken: &[Result<Taken, MemberError>]) -> usize {
 struct Ask {
     have: u64,
     offered: Vec<Entry>,
+    beside: Vec<Entry>,
     /// Only the end of a long chain was asked for, so an entry may follow one that is not held.
     windowed: bool,
 }
@@ -235,14 +239,15 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
             // would join on to: it asks from as far back, and offers nothing.
             let back = len.saturating_sub(ops::MAX_ENTRIES / 2);
             let (have, skip, windowed) = if left_out { (back, len, back > 0) } else { (have, skip, divergent && start > 0) };
+            let beside = if left_out { Vec::new() } else { chain.beside() };
             let offered = chain.entries.iter().skip(skip).take(ops::MAX_ENTRIES).cloned().collect();
-            Ok::<_, Ended>(Ask { have: have as u64, offered, windowed })
+            Ok::<_, Ended>(Ask { have: have as u64, offered, beside, windowed })
         })??;
         peer_head = None;
         left_out = false;
         let windowed = ask.windowed;
-        let ans = peer.members(&MembersReq { collection: collection.to_string(), have_n: ask.have, offered: ask.offered }).map_err(stop)?;
-        if ans.entries.len() > ops::MAX_ENTRIES {
+        let ans = peer.members(&MembersReq { collection: collection.to_string(), have_n: ask.have, offered: ask.offered, beside: ask.beside }).map_err(stop)?;
+        if ans.entries.len() > ops::MAX_ENTRIES || ans.beside.len() > MAX_HELD + 1 {
             return Err(Ended::Distrusted("a membership answer over the cap".into()));
         }
         out.entries_given += taken_count(&ans.taken);
@@ -253,9 +258,9 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
             let mut lost = Vec::new();
             for entry in ans.entries.iter().cloned() {
                 let epochs = ops::removals_before(chain);
-                match chain.take(collection, entry) {
+                match chain.take(collection, ctx.me.id, entry) {
                     Ok(t) => {
-                        lost.extend(ops::lost_removals(chain, collection, &epochs, &Ok(t.clone())));
+                        lost.extend(ops::lost_removals(chain, &epochs, &Ok(t.clone())));
                         taken.push(Ok(t));
                     }
                     // An entry on a branch that loses is a result, as `ops::members` records it. So is one that follows no entry
@@ -267,6 +272,12 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
                         break;
                     }
                 }
+            }
+            // What the peer holds beside its chain is taken where it can be.
+            for entry in ans.beside.iter().cloned() {
+                let epochs = ops::removals_before(chain);
+                let t = chain.take(collection, ctx.me.id, entry);
+                lost.extend(ops::lost_removals(chain, &epochs, &t));
             }
             // What was taken before an entry that does not verify is stored as it is for any other.
             ops::store_taken(ctx.conn, ctx.keys, &ctx.me, collection, chain, &lost).map_err(|e| Ended::Failed(format!("{e:?}")))?;
@@ -634,6 +645,9 @@ pub fn sync_collection<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collec
         // A removal this machine signed that lost its place is signed again, and offered to this peer at once.
         if lent(s, |ctx| ops::redo_removals(ctx, collection))?.map_err(|e| Ended::Failed(e.code().to_string()))? > 0 {
             exchange_members(s, peer, collection, held.n, held.head.clone(), false, &mut out)?;
+        }
+        if lent(s, |ctx| ops::round_waits(ctx, collection))? {
+            return Err(Ended::Paused);
         }
         take_keys(s, peer, collection, &mut out)?;
         // What was held back for a removal goes out once that stands and its key is here.

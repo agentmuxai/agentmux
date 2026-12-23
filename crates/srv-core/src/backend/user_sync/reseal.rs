@@ -42,6 +42,29 @@ pub(super) struct Lost {
     pub target: String,
     pub signer: String,
     pub at: u64,
+    /// The hash of the removal's entry.
+    pub entry: String,
+}
+
+/// Records the removals a chain lost while a question is open: what they started stays until the answer says.
+pub(super) fn defer(conn: &Connection, collection: &str, lost: &[Lost]) -> rusqlite::Result<()> {
+    for l in lost {
+        conn.execute(
+            "INSERT OR IGNORE INTO db_sync_lost_held (collection, entry, target, signer, epoch, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![collection, l.entry, l.target, l.signer, l.epoch, l.at as i64],
+        )?;
+    }
+    Ok(())
+}
+
+/// The removals [`defer`] recorded that `chain` has not brought back. The record is forgotten.
+pub(super) fn take_deferred(conn: &Connection, collection: &str, chain: &Chain) -> rusqlite::Result<Vec<Lost>> {
+    let mut stmt = conn.prepare("SELECT epoch, target, signer, at, entry FROM db_sync_lost_held WHERE collection = ?1")?;
+    let held: Vec<Lost> = stmt
+        .query_map(params![collection], |r| Ok(Lost { epoch: r.get(0)?, target: r.get(1)?, signer: r.get(2)?, at: r.get::<_, i64>(3)? as u64, entry: r.get(4)? }))?
+        .collect::<Result<_, _>>()?;
+    conn.execute("DELETE FROM db_sync_lost_held WHERE collection = ?1", params![collection])?;
+    Ok(held.into_iter().filter(|l| !chain.entries.iter().any(|e| e.hash() == l.entry)).collect())
 }
 
 /// Holds back what this machine wrote under the `lost` epochs and lets go of what others did. The epochs whose keys are
@@ -99,7 +122,7 @@ pub(super) fn carry_over(conn: &Connection, ring: &KeyRing, me: &Me, collection:
 /// waits for them as it does on a machine that had them. Such a record counts only while its signer is a member
 /// ([`still_in`]).
 pub(super) fn note_beside(conn: &Connection, me: &Me, collection: &str, chain: &Chain) -> rusqlite::Result<()> {
-    for (target, signer, at) in chain.removals_beside(collection).into_iter().filter(|(target, ..)| target != me.id) {
+    for (target, signer, at) in chain.removals_beside(collection, me.id).into_iter().filter(|(target, ..)| target != me.id) {
         conn.execute(
             "INSERT INTO db_sync_waiting_for (collection, target, signer, at, beside) VALUES (?1, ?2, ?3, ?4, 1)
              ON CONFLICT (collection, target, signer) DO UPDATE SET at = MAX(at, excluded.at)",
@@ -274,7 +297,7 @@ pub fn held_back(conn: &Connection, collection: &str) -> Option<(usize, Vec<Stri
 /// written. Not while this machine is taking back what it wrote (its next sequence is not known), while the epoch is
 /// contested, or before the key of the epoch is here.
 pub(super) fn settle(ctx: &mut Ctx, collection: &str) -> Result<usize, OpError> {
-    if !ctx.active || !waiting(ctx.conn, collection)? || log::is_held(ctx.conn, collection)? {
+    if !ctx.active || !waiting(ctx.conn, collection)? || log::is_held(ctx.conn, collection)? || ops::paused(ctx, collection) || ops::owed(ctx, collection) {
         return Ok(0);
     }
     let Some(chain) = ctx.chains.get(collection) else { return Ok(0) };

@@ -105,6 +105,7 @@ fn refusal(e: OpError) -> RemoteRefusal {
         OpError::TooBig => "over the size a sync op takes or gives".to_string(),
         OpError::Bad => "not a request this machine can take".to_string(),
         OpError::NoKey => "no key to give".to_string(),
+        OpError::Paused => "paused until this machine's person answers a question about the members".to_string(),
         OpError::Db(m) => m.clone(),
     };
     RemoteRefusal::new(e.code(), message)

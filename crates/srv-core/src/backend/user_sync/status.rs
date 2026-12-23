@@ -54,7 +54,7 @@ fn seen() -> MutexGuard<'static, BTreeMap<(String, String), Seen>> {
 /// machines' reach (this install does not hold the lock, the collection is not here, the machine was removed, a store error) is not noted.
 pub fn note(collection: &str, peer: &str, at_ms: i64, ended: &Ended, behind: u64) {
     let reached = match ended {
-        Ended::Synced | Ended::Distrusted(_) => true,
+        Ended::Synced | Ended::Paused | Ended::Distrusted(_) => true,
         Ended::Unreachable(_) | Ended::PeerIdle => false,
         _ => return,
     };

@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::log::Pins;
+use super::resolve::{resolve, Verdict, MAX_HELD};
 
 const DOMAIN: &str = "agentmux-sync-member-v1";
 const BOX_DOMAIN: &str = "agentmux-sync-member-box-v1";
@@ -233,8 +234,8 @@ pub enum MemberError {
     /// A removal of someone who is not a member, or of the last machine, or an `ended` naming a non-member; an answer
     /// that lists a name twice or badly, or puts its own signer out.
     BadRemoval,
-    /// An entry on a branch that settled against the chain (beside the head, or beside an earlier entry the chain has gone
-    /// on from), or a second founding entry.
+    /// An entry that is held beside the chain, or not held at all (it does not count, or it is past the total a
+    /// collection keeps), or a second founding entry.
     ForkLost,
 }
 
@@ -247,8 +248,8 @@ pub struct State {
     pub policy: Policy,
     pub n: u64,
     pub head: Option<String>,
-    /// For each member, the position of the entry that made it one: the founder is 1, so an earlier member ranks
-    /// before a later one (this is what settles two members removing each other at once).
+    /// For each member, the position of the entry that made it one: the founder is 1, so an earlier member's entry is
+    /// taken before a later one's where two members wrote apart and neither takes the other out.
     pub joined: BTreeMap<String, u64>,
 }
 
@@ -364,18 +365,14 @@ pub enum Taken {
     Extended,
     /// Already held.
     Duplicate,
-    /// It was on a branch that settled in its favour, at the head or at an earlier place the chain had gone on from: the
-    /// entries it displaced, from the first of them to the old head, are returned. The chain may now be shorter or longer.
+    /// The chain lost entries by it: they are returned, from the first of them to the old head. The chain may now be
+    /// shorter or longer.
     Replaced(Vec<Entry>),
 }
 
-/// The most entries kept that are not in the chain (branches that lost), so a member's flood of them has a limit. The oldest
-/// positions are dropped first.
-pub const MAX_SIDE: usize = 64;
-
 /// The entries a machine holds for one collection: the chain, and the other entries it has seen that are valid on their own
-/// branch (a fork, at the head or further back, and what was signed on top of the branch that lost), so the winner at every
-/// position is a function of everything seen and not of the order it arrived in.
+/// branch (a fork, at the head or further back, and what was signed on top of it). Which of them make the chain is a
+/// function of everything held and of which machine this is ([`resolve`]), not of the order they arrived in.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Chain {
     pub entries: Vec<Entry>,
@@ -383,17 +380,6 @@ pub struct Chain {
     contested: Vec<Entry>,
     /// The other entries off the chain, by position then hash.
     older: Vec<Entry>,
-}
-
-/// Which of the entries at one position wins. An entry signed by a member another entry removes loses to it, so a
-/// member cannot undo its own removal by racing it; if every entry is removed by another, they all stand. Among
-/// those that stand the earliest member wins (a member cannot change when it joined), then the lower hash.
-fn settle(base: &State, set: &[Entry]) -> Entry {
-    let removed_by_other = |e: &Entry| set.iter().any(|o| o != e && o.change.puts_out().contains(&e.signer.as_str()));
-    let standing: Vec<&Entry> = set.iter().filter(|e| !removed_by_other(e)).collect();
-    let pool: Vec<&Entry> = if standing.is_empty() { set.iter().collect() } else { standing };
-    let rank = |e: &&Entry| (base.joined.get(&e.signer).copied().unwrap_or(u64::MAX), e.hash());
-    pool.into_iter().min_by_key(rank).cloned().unwrap_or_else(|| set[0].clone())
 }
 
 /// Where `entries` put `id` out after letting it in. An answer may name a machine that is not a member yet, which is
@@ -467,46 +453,40 @@ impl Chain {
     /// members still and did not leave and come back since: those `signer` is owed by in the verdict.
     pub fn displaced_removals(&self, collection: &str, signer: &str) -> Vec<String> {
         let Ok(state) = self.state(collection) else { return Vec::new() };
-        if !state.members.contains_key(signer) {
+        // Most chains hold no such entry, and the rule is not worked out for those.
+        if !state.members.contains_key(signer) || !self.side().any(|e| e.signer == signer && !e.change.puts_out().is_empty()) {
             return Vec::new();
         }
         let owed = self.verdict(collection, signer).owed;
         owed.into_iter().filter(|(_, by)| by.contains(signer)).map(|(id, _)| id).collect()
     }
 
-    /// The names `e`, an entry held, took out where it stands: a name that was no member there was out already. Every
-    /// name counts when the entries `e` follows are not all held.
-    pub(super) fn took_out<'e>(&self, collection: &str, e: &'e Entry) -> Vec<&'e str> {
-        let held: Vec<&Entry> = self.entries.iter().chain(self.side()).collect();
-        let before = Chain::before(collection, &held, e).ok();
-        e.change.puts_out().into_iter().filter(|id| before.as_ref().is_none_or(|s| s.members.contains_key(*id))).collect()
-    }
-
     /// The removals held beside the chain that count for a machine that never had them in it: signed by a member, of a
     /// machine that has been neither added nor shut out since its branch left the chain. Each as (machine taken out,
     /// signer, the position where the branch left).
-    pub fn removals_beside(&self, collection: &str) -> Vec<(String, String, u64)> {
+    pub fn removals_beside(&self, collection: &str, me: &str) -> Vec<(String, String, u64)> {
         let Ok(state) = self.state(collection) else { return Vec::new() };
         let beside: BTreeMap<String, &Entry> = self.side().map(|e| (e.hash(), e)).collect();
+        let void = self.verdict(collection, me).void;
         let mut out = Vec::new();
         for e in self.side() {
-            let targets = self.took_out(collection, e);
-            if targets.is_empty() || !state.members.contains_key(&e.signer) {
+            let targets = self.put_out_by(collection, &[], e);
+            if targets.is_empty() || !state.members.contains_key(&e.signer) || void.contains(&e.hash()) {
                 continue;
             }
             let mut first = e;
             while let Some(parent) = first.prev.as_ref().and_then(|p| beside.get(p).copied()) {
                 first = parent;
             }
-            for id in targets {
-                let is_member = state.members.contains_key(id);
+            for id in &targets {
+                let is_member = state.members.contains_key(id.as_str());
                 // One that is no member holds no key made since, whichever removal made it.
                 let settled = self.entries.iter().filter(|x| x.n >= first.n).any(|x| match &x.change {
-                    Change::Add { member } => member.id == id,
-                    other => other.ends_epoch().is_some() && (!is_member || other.puts_out().contains(&id)),
+                    Change::Add { member } => member.id == *id,
+                    other => other.ends_epoch().is_some() && (!is_member || other.puts_out().contains(&id.as_str())),
                 });
                 if !settled {
-                    out.push((id.to_string(), e.signer.clone(), first.n));
+                    out.push((id.clone(), e.signer.clone(), first.n));
                 }
             }
         }
@@ -555,6 +535,15 @@ impl Chain {
         Entry::sign(private, collection, self.entries.len() as u64 + 1, prev, change, signer)
     }
 
+    /// The machines `entry` puts out that were members where it was signed. An answer also names machines that were out
+    /// already: nothing waits for those and no key is lost with them. Every entry `entry` follows is held or in `also`.
+    pub(super) fn put_out_by(&self, collection: &str, also: &[Entry], entry: &Entry) -> Vec<String> {
+        let held: Vec<&Entry> = self.entries.iter().chain(self.side()).chain(also).collect();
+        let before = Chain::before(collection, &held, entry);
+        let named = entry.change.puts_out().into_iter();
+        named.filter(|id| !matches!(&before, Ok(state) if !state.members.contains_key(*id))).map(str::to_string).collect()
+    }
+
     /// The state the entry applies on: the state after the entries it follows, found by the hashes each names among `held`.
     /// It does not extend anything held when a link is missing.
     fn before(collection: &str, held: &[&Entry], entry: &Entry) -> Result<State, MemberError> {
@@ -577,36 +566,8 @@ impl Chain {
         Ok(state)
     }
 
-    /// The chain every machine that holds all of `seen` agrees on: from the founding entry, at each position the entries
-    /// that name the head and are valid on it are [`settle`]d. The founding entry already held is never replaced.
-    fn walk(collection: &str, seen: &[Entry], founder: Option<&Entry>) -> Vec<Entry> {
-        let mut state = State::empty(collection);
-        let mut chain: Vec<Entry> = Vec::new();
-        loop {
-            let at = state.clone();
-            // The entries that name the head and are valid on it, each with the state it leaves.
-            let next: Vec<(Entry, State)> = seen
-                .iter()
-                .filter(|e| e.n == at.n + 1 && e.prev == at.head)
-                .filter_map(|e| {
-                    let mut after = at.clone();
-                    after.apply(e).ok().map(|_| (e.clone(), after))
-                })
-                .collect();
-            let entries: Vec<Entry> = next.iter().map(|(e, _)| e.clone()).collect();
-            let winner = match founder {
-                Some(f) if at.n == 0 && entries.contains(f) => f.clone(),
-                _ if entries.is_empty() => return chain,
-                _ => settle(&at, &entries),
-            };
-            let Some((_, after)) = next.into_iter().find(|(e, _)| *e == winner) else { return chain };
-            state = after;
-            chain.push(winner);
-        }
-    }
-
-    /// Keeps the entries that are not in the chain: those beside the head apart, the older ones by position, no more than
-    /// [`MAX_SIDE`] and only those still joined to the chain through entries kept.
+    /// Keeps the entries that are not in the chain: those beside the head apart, the older ones by position, and only
+    /// those still joined to the chain through entries kept.
     fn keep(&mut self, mut rest: Vec<Entry>) {
         rest.sort_by_key(|e| (e.n, e.hash()));
         rest.dedup();
@@ -621,12 +582,7 @@ impl Chain {
             }
             kept
         };
-        let mut kept = joined(&self.entries, rest);
-        if kept.len() > MAX_SIDE {
-            kept.drain(..kept.len() - MAX_SIDE);
-            // What followed an entry dropped no longer joins the chain.
-            kept = joined(&self.entries, kept);
-        }
+        let kept = joined(&self.entries, rest);
         let place = self.entries.len() as u64;
         let before = self.entries.len().checked_sub(2).and_then(|i| self.entries.get(i)).map(Entry::hash);
         let (mut beside, older): (Vec<Entry>, Vec<Entry>) = kept.into_iter().partition(|e| place > 1 && e.n == place && e.prev == before);
@@ -635,14 +591,30 @@ impl Chain {
         self.older = older;
     }
 
-    /// Takes in an entry from anywhere. It must verify on the entries it follows, which must be held. One that extends the
-    /// head extends the chain. One that follows an earlier entry (a fork at the head, or further back where the chain has
-    /// gone on) is held beside it, and the chain is settled again over everything held: the same on every machine that
-    /// sees it all. When the entry's branch wins, the entries of the branch it displaces are returned; what was signed on
-    /// top of the branch that lost stays off the chain, hash-linked to an entry no longer in it, until its branch wins.
-    /// The founding entry is never replaced: a second one is a different collection, and who founded this one is anchored
-    /// by the joiner's own trust (`State::anchored`).
-    pub fn take(&mut self, collection: &str, entry: Entry) -> Result<Taken, MemberError> {
+    /// The entries beside the chain as they are sent: each after the one it follows.
+    pub fn beside(&self) -> Vec<Entry> {
+        let mut beside: Vec<Entry> = self.side().cloned().collect();
+        beside.sort_by_key(|e| e.n);
+        beside
+    }
+
+    /// Every entry held, the chain's first.
+    fn held(&self) -> Vec<Entry> {
+        self.entries.iter().chain(self.side()).cloned().collect()
+    }
+
+    /// What the entries held come to on the machine `me`: the chain, what does not count, and what its person is asked.
+    pub fn verdict(&self, collection: &str, me: &str) -> Verdict {
+        resolve(collection, &self.held(), me)
+    }
+
+    /// Takes in an entry from anywhere, on the machine `me`. It must verify on the entries it follows, which must be
+    /// held. The chain is then worked out again over everything held ([`resolve`]), and what is not in it is held beside
+    /// it. When the chain loses entries, they are returned. An entry that neither extends the chain nor takes anything
+    /// out of it is [`MemberError::ForkLost`], and so is one past the total a collection keeps. The founding entry is
+    /// never replaced: a second one is a different collection, and who founded this one is anchored by the joiner's own
+    /// trust (`State::anchored`).
+    pub fn take(&mut self, collection: &str, me: &str, entry: Entry) -> Result<Taken, MemberError> {
         if self.entries.contains(&entry) || self.contested.contains(&entry) || self.older.contains(&entry) {
             return Ok(Taken::Duplicate);
         }
@@ -657,24 +629,23 @@ impl Chain {
             self.entries.push(entry);
             return Ok(Taken::Extended);
         }
-        let mut seen: Vec<Entry> = self.entries.iter().chain(self.side()).cloned().collect();
+        let mut seen = self.held();
+        // One more than is kept is what says there are too many; nothing is added to that.
+        if seen.len() > MAX_HELD {
+            return Err(MemberError::ForkLost);
+        }
         {
             let held: Vec<&Entry> = seen.iter().collect();
             Chain::before(collection, &held, &entry)?.apply(&entry)?;
         }
-        if self.entries.last().map(Entry::hash) == entry.prev && entry.n == self.entries.len() as u64 + 1 {
-            // The usual case: it goes on from the head, and nothing held can change what stands before it.
-            let rest: Vec<Entry> = self.side().cloned().collect();
-            self.entries.push(entry);
-            self.keep(rest);
-            return Ok(Taken::Extended);
-        }
         seen.push(entry);
-        let now = Chain::walk(collection, &seen, self.entries.first());
+        let verdict = resolve(collection, &seen, me);
+        // Past the total nothing is worked out: the chain stays as it is, and the entry is held beside it.
+        let now = if verdict.too_many { self.entries.clone() } else { verdict.chain };
         let common = self.entries.iter().zip(&now).take_while(|(a, b)| a == b).count();
         let displaced: Vec<Entry> = self.entries[common..].to_vec();
         let extended = displaced.is_empty() && now.len() > self.entries.len();
-        let rest: Vec<Entry> = seen.into_iter().filter(|e| !now.contains(e)).collect();
+        let rest: Vec<Entry> = seen.into_iter().filter(|e| !now.contains(e) && !verdict.refused.contains(&e.hash())).collect();
         self.entries = now;
         self.keep(rest);
         if extended {

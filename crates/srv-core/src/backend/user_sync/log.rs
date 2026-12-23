@@ -81,6 +81,15 @@ pub(crate) const SCHEMA: &str = "
         beside     INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (collection, target, signer)
     );
+    CREATE TABLE IF NOT EXISTS db_sync_lost_held (
+        collection TEXT NOT NULL,
+        entry      TEXT NOT NULL,
+        target     TEXT NOT NULL,
+        signer     TEXT NOT NULL,
+        epoch      INTEGER NOT NULL,
+        at         INTEGER NOT NULL,
+        PRIMARY KEY (collection, entry, target)
+    );
     CREATE TABLE IF NOT EXISTS db_sync_aside (
         collection TEXT NOT NULL,
         origin     TEXT NOT NULL,

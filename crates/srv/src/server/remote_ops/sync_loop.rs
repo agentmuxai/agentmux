@@ -546,6 +546,7 @@ fn ended_label(ended: &Ended) -> &'static str {
         Ended::NotHere => "this machine does not hold the collection",
         Ended::NotAMemberThere => "the peer does not list this machine",
         Ended::Removed { .. } => "this machine was removed",
+        Ended::Paused => "paused until a person answers a question about the members",
         Ended::Distrusted(_) => "the peer sent something this machine will not take",
         Ended::Failed(_) => "a store error stopped the round",
     }
