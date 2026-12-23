@@ -225,3 +225,59 @@ describe("Notifications & Tray — a host without a tray or login entries", () =
         expect(screen.getByText("System tray")).toBeTruthy();
     });
 });
+
+describe("Notifications in AgentMux Web", () => {
+    type State = "unsupported" | "default" | "granted" | "denied";
+    const request = vi.fn();
+    function useBrowser(state: State, answer: State = "granted") {
+        let now = state;
+        request.mockReset().mockImplementation(async () => (now = answer));
+        window.api = makeTestHostApi({ systemNotifications: { state: () => now, request: () => request(), show: () => {}, close: () => {} } });
+    }
+    const labels = () => [...document.querySelectorAll(".ui-field-label")].map((l) => l.textContent!.replace(/\s+/g, " ").trim());
+    beforeEach(() => {
+        notifyTest.mockReset().mockResolvedValue({ ok: true });
+        settings = {};
+    });
+    afterEach(() => cleanup());
+
+    it("says when this browser can't show them, instead of offering switches and a test that do nothing", () => {
+        useBrowser("unsupported");
+        render(() => <NotificationsSection />);
+        expect(screen.getByText("This browser can't show notifications.")).toBeTruthy();
+        expect(labels()).not.toContain("Desktop notifications");
+        expect(labels()).not.toContain("Send test notification");
+    });
+
+    it("asks the browser only when the person says Allow", async () => {
+        useBrowser("default");
+        render(() => <NotificationsSection />);
+        expect(request).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: "Allow…" }));
+        await waitFor(() => expect(screen.getByText("Allowed")).toBeTruthy());
+    });
+
+    it("asks before the first test notification, then sends it", async () => {
+        useBrowser("default");
+        render(() => <NotificationsSection />);
+        fireEvent.click(screen.getByRole("button", { name: "Send" }));
+        await waitFor(() => expect(notifyTest).toHaveBeenCalledTimes(1));
+        expect(request).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends no test into a browser that blocks them, and says where to change that", async () => {
+        useBrowser("default", "denied");
+        render(() => <NotificationsSection />);
+        fireEvent.click(screen.getByRole("button", { name: "Send" }));
+        await waitFor(() => expect(screen.getAllByText("Blocked for this site in your browser's settings.").length).toBeGreaterThan(0));
+        expect(notifyTest).not.toHaveBeenCalled();
+        expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    });
+
+    it("has no taskbar badge row: a tab has no taskbar button", () => {
+        useBrowser("granted");
+        render(() => <NotificationsSection />);
+        expect(labels()).toContain("Desktop notifications");
+        expect(labels()).not.toContain("Badge the taskbar button");
+    });
+});

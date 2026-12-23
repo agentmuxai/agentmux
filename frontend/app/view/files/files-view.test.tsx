@@ -138,6 +138,7 @@ import { getPaneTab } from "@/app/store/pane-tab-registry";
 import { runCommand } from "@/app/keybindings/app-api";
 import { onSrvInfo } from "@/app/store/srv-info";
 import { setPlatform } from "@/util/platformutil";
+import { NO_HOST_CAPS } from "@/util/host-caps";
 import { FilesModel } from "./files-model";
 import { openTargetOf, runsWhenOpenedByOs } from "./files-open";
 import { clipboard, setClipboard } from "./files-ops";
@@ -2502,5 +2503,25 @@ describe("the Files pane: a link's folder and entry (deep-link focus step 8, F9)
         (document.activeElement as HTMLElement).blur();
         v.model.focusList!();
         expect(document.activeElement).toBe(v.list());
+    });
+});
+
+describe("the Files pane in AgentMux Web", () => {
+    afterEach(() => delete (window as unknown as { api?: unknown }).api);
+    const labels = (items: { type?: string; label?: string }[]) => items.map((i) => i.label ?? "");
+
+    it("offers nothing that would act on srv's machine, and says so when a file only an app could open is opened", async () => {
+        (window as unknown as { api: unknown }).api = { getHostCaps: () => NO_HOST_CAPS };
+        h.state.dirs.set(HOME, [f("setup.exe")]);
+        const v = mount();
+        await waitFor(() => expect(v.names()).toContain("setup.exe"));
+        const entry = v.model.entries().find((e) => e.name === "setup.exe")!;
+        const menu = labels(buildRowMenu(v.model, entry, { openEntry: () => {}, openWithDefaultApp: () => {}, openInNewTab: () => {}, copyPaths: () => {}, askDeletePermanently: () => {} }));
+        expect(menu).not.toContain("Open with default app");
+        expect(menu.some((l) => /^(Reveal in|Open Containing Folder)/.test(l))).toBe(false);
+        // Deleting is srv's own and stays.
+        expect(menu.some((l) => /Trash|Recycle/.test(l))).toBe(true);
+        fireEvent.dblClick(v.row("setup.exe"));
+        await waitFor(() => expect(v.container.textContent).toContain("Opening a file with its app needs the AgentMux desktop app."));
     });
 });

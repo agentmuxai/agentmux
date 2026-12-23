@@ -30,6 +30,7 @@ import { isRestorePreview } from "./layoutRestorePreview";
 import { containerRectOf } from "./containerRect";
 import { computeMoveNode } from "./layoutTree";
 import { useNodeModel } from "./layoutModelHooks";
+import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import { activeKeyFor } from "./layoutNodeModels";
 import {
     DropDirection,
@@ -233,9 +234,11 @@ export const MagnifiedPaneOverlay = (props: { layoutModel: LayoutModel }) => {
         return props.layoutModel.leafs().find((leaf) => leaf.id === nodeId) ?? null;
     });
 
-    // Escape key handler to unmagnify
+    // Escape key handler to unmagnify. Every window tab's layout stays mounted and listens, so only the showing one
+    // acts, and not on a key something else used (a picker closing).
+    const displayed = useWindowTabDisplayed();
     const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape" && magnifiedNodeId()) {
+        if (e.key === "Escape" && !e.defaultPrevented && displayed() && magnifiedNodeId()) {
             props.layoutModel.magnifyNodeToggle(magnifiedNodeId());
         }
     };

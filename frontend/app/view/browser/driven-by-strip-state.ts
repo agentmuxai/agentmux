@@ -7,8 +7,8 @@
  */
 
 import { browserPauseAll, setAgentBrowsingPaused } from "@/app/store/browser-pause-all";
-import { createSignal, onCleanup } from "solid-js";
-import type { BrowserViewModel } from "./browser-model";
+import { createEffect, createSignal, onCleanup } from "solid-js";
+import type { BrowserViewModel, BypassShown } from "./browser-model";
 import { plainError } from "./plain-error";
 
 export interface DrivenByProps {
@@ -18,20 +18,35 @@ export interface DrivenByProps {
 
 /** Auto-approve: the confirmation, the duration picked, the grant, and stopping it. */
 function createBypassControl(model: BrowserViewModel) {
-    const [confirming, setConfirming] = createSignal(false);
+    // What the open confirmation shows: taken when it opens, so Turn on grants what the person read.
+    const [shown, setShown] = createSignal<BypassShown | undefined>();
+    const confirming = () => shown() !== undefined;
+    const setConfirming = (open: boolean) =>
+        setShown(open ? { agent: model.driverAgentAtom(), origins: model.bypassOriginsPreview() } : undefined);
     const [minutes, setMinutes] = createSignal(60);
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal<string | undefined>();
-    const sites = () => model.bypassOriginsPreview();
+    const sites = () => shown()?.origins ?? model.bypassOriginsPreview();
+    // The page goes to another site, or another agent takes the pane, while the confirmation is open: what it says is
+    // no longer what Turn on would grant, so it closes; opened again, it names the new sites and agent.
+    createEffect(() => {
+        const was = shown();
+        if (!was) return;
+        const now = model.bypassOriginsPreview();
+        const same = model.driverAgentAtom() === was.agent && now.length === was.origins.length && now.every((o, i) => o === was.origins[i]);
+        if (!same) setShown(undefined);
+    });
 
     const turnOn = (e: MouseEvent) => {
         // Only a pointer click grants it: a key press on the focused button
         // (detail 0) doesn't, so no synthesized key can (spec §3.2).
         if (e.detail === 0 || busy()) return;
+        const grant = shown();
+        if (!grant) return;
         setBusy(true);
         setError(undefined);
         model
-            .setBypass(true, minutes())
+            .setBypass(true, minutes(), grant)
             .then(() => setConfirming(false))
             .catch((err) => setError(plainError(err, "turn on auto-approve")))
             .finally(() => setBusy(false));
@@ -45,7 +60,7 @@ function createBypassControl(model: BrowserViewModel) {
     return { confirming, setConfirming, minutes, setMinutes, busy, error, setError, sites, turnOn, end };
 }
 
-/** Pause and Resume, which also resume every pane when "Pause all agent browsing" is what holds this one. */
+/** Pause and Resume, which also resume every pane when "Pause all agent browsing" is what holds this one; and Take over. */
 function createPauseControl(model: BrowserViewModel) {
     const [pauseError, setPauseError] = createSignal<string | undefined>();
     // Pause is the person's brake, so any press works; Resume lets the agent
@@ -62,7 +77,12 @@ function createPauseControl(model: BrowserViewModel) {
                 setPauseError(plainError(err, what, (m) => `Couldn't ${paused ? "resume" : "pause"}: ${m}`));
             });
     };
-    return { pauseError, everyPane, togglePause };
+    // Take over: a refusal leaves the agent driving, so the strip says so on the same line.
+    const takeOver = () => {
+        setPauseError(undefined);
+        model.takeOver().catch((err) => setPauseError(plainError(err, "take over", (m) => `Couldn't take over: ${m}`)));
+    };
+    return { pauseError, everyPane, togglePause, takeOver };
 }
 
 /** Under this strip width (CSS px) its buttons shrink to icons, Stop to one word; the sentence never grows with it. */

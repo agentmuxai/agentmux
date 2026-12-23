@@ -6,6 +6,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChosenImport } from "@/app/window/workspaces";
+import { CEF_HOST_CAPS, NO_HOST_CAPS } from "@/util/host-caps";
 
 const h = vi.hoisted(() => ({
     exportWorkspace: vi.fn(),
@@ -36,7 +37,11 @@ const chosen = (over: Partial<ChosenImport["preview"]> = {}): ChosenImport => ({
     },
 });
 
+/** The host this renders under: the desktop's, or a browser tab's (AgentMux Web), which has no file dialogs. */
+const host = (caps: Readonly<HostCaps>) => ((window as unknown as { api: unknown }).api = { getHostCaps: () => caps });
+
 beforeEach(() => {
+    host(CEF_HOST_CAPS);
     h.exportWorkspace.mockReset().mockResolvedValue(undefined);
     h.chooseWorkspaceImport.mockReset();
     h.importChosenWorkspace.mockReset().mockResolvedValue(undefined);
@@ -149,5 +154,16 @@ describe("Import… in Settings", () => {
         await waitFor(() => expect(h.chooseWorkspaceImport).toHaveBeenCalledTimes(1));
         await Promise.resolve();
         expect(container.querySelector(".ui-confirm-panel")).toBeNull();
+    });
+});
+
+describe("the Workspaces rows in AgentMux Web", () => {
+    it("say they need the desktop app, with no button that would do nothing", () => {
+        host(NO_HOST_CAPS);
+        const { container } = render(() => <WorkspaceTransferRows />);
+        expect(screen.queryByRole("button", { name: "Export…" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Import…" })).toBeNull();
+        expect(screen.getAllByText("Needs the AgentMux desktop app.")).toHaveLength(2);
+        expect(container.querySelectorAll(".ui-field-label")).toHaveLength(2);
     });
 });
