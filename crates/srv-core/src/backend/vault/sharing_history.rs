@@ -149,9 +149,9 @@ pub fn lines(conn: &Connection, collection: &str, me: Option<&str>) -> Vec<Histo
 }
 
 /// What the last rounds said of the Vault `collection`, if there has been one lately.
-pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<SyncLine> {
+pub fn sync_line(conn: &Connection, collection: &str, removed: bool, now_ms: i64) -> Option<SyncLine> {
     // A machine that was removed and asked to join again is told when the answer could not be taken.
-    if super::sharing_rejoin::was_short(conn, collection) {
+    if removed && super::sharing_rejoin::was_short(conn, collection) {
         return Some(SyncLine { state: "rejoin_short".into(), behind: 0, at: now_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false });
     }
     // Entries only this machine has wait for an answer, and until then nothing is sent (`away`): that is what to say. Counted
@@ -224,7 +224,7 @@ pub fn sync_line(conn: &Connection, collection: &str, now_ms: i64) -> Option<Syn
 /// left out because they cannot be opened.
 fn unfinished_here(conn: &Connection, collection: &str, now_ms: i64) -> Option<SyncLine> {
     let line = |state: &str, behind: u32| SyncLine { state: state.into(), behind, at: now_ms, machine: None, stuck_id: None, stuck_name: None, stuck_gone: false };
-    if sync_capture::passes_failing(conn) {
+    if sync_capture::passes_failing(conn) || sync_capture::waits_for_key(conn, collection) {
         return Some(line("stalled", 0));
     }
     let unreadable = sync_capture::unreadable(conn, collection);

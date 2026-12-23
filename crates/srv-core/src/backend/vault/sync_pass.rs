@@ -59,6 +59,8 @@ struct Member {
     ring: KeyRing,
     /// This machine holds its own writes to the collection (a peer holds more of them than it does).
     held: bool,
+    /// The key of the epoch the member list is at has not come here yet.
+    keyless: bool,
 }
 
 fn has_table(conn: &Connection, name: &str) -> bool {
@@ -90,7 +92,8 @@ fn members(store: &Store, me: &Identity, key: &Key, now_ms: i64) -> Result<Vec<M
                 sharing::note_members(ctx.conn, &s.collection, &others, now_ms).map_err(|e| e.to_string())?;
                 let ring = ctx.keys.ring(&s.collection);
                 let held = log::is_held(ctx.conn, &s.collection).map_err(|e| e.to_string())?;
-                out.push(Member { sharing: s, ring, held });
+                let keyless = ring.get(st.epoch).is_none();
+                out.push(Member { sharing: s, ring, held, keyless });
             }
         }
         Ok(out)
@@ -133,11 +136,18 @@ fn over(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now_ms
         let mut out = Vec::new();
         for (p, m) in prepared.iter().zip(&writing) {
             let mut signer = Signer { machine: ctx.me.id, private: ctx.me.private, clock: ctx.clock };
-            out.push(sync_capture::write_prepared(ctx.conn, &mut signer, &m.ring, p, ctx.now_ms)?);
+            let wrote = match sync_capture::write_prepared(ctx.conn, &mut signer, &m.ring, p, ctx.now_ms) {
+                Ok(captured) => Some(captured),
+                // A change that cannot be sealed yet: this Vault waits for its key, and the others go on.
+                Err(_) if m.keyless => None,
+                Err(e) => return Err(e),
+            };
+            sync_capture::note_no_key(ctx.conn, &m.sharing.collection, wrote.is_none())?;
+            out.push(wrote);
         }
         Ok::<_, String>(out)
     })??;
-    for c in written {
+    for c in written.iter().flatten() {
         pass.captured.written += c.written;
         pass.captured.tombstoned += c.tombstoned;
         pass.captured.lines += c.lines;
@@ -146,7 +156,7 @@ fn over(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now_ms
     // Then what the rounds brought: the records that arrived, and the ones the store could not take yet.
     // Only into the Vaults whose changes are in the log: what changed here in a held or not yet verified one is not, and a
     // record taken into it could replace or delete that change before it is ever sent.
-    for &m in &writing {
+    for (&m, _) in writing.iter().zip(&written).filter(|(_, wrote)| wrote.is_some()) {
         let taker = Taker { machine: me.instance_id, store, ring: &m.ring, key, profiles };
         let collection = &m.sharing.collection;
         // The ones waiting from an earlier pass first: a record this pass defers waits for the next.

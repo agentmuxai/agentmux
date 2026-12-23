@@ -77,6 +77,10 @@ const SCHEMA: &str = "
         entry_id TEXT PRIMARY KEY,
         vault    TEXT NOT NULL
     );
+    -- Vaults with a change that waits for a key that has not come yet.
+    CREATE TABLE IF NOT EXISTS db_sync_vault_no_key (
+        vault TEXT PRIMARY KEY
+    );
     -- How many passes in a row did not finish.
     CREATE TABLE IF NOT EXISTS db_sync_vault_pass (
         id     INTEGER PRIMARY KEY CHECK (id = 1),
@@ -586,12 +590,23 @@ pub(super) fn unreadable(conn: &Connection, vault: &str) -> u32 {
     conn.query_row("SELECT COUNT(*) FROM db_sync_vault_unreadable WHERE vault = ?1", params![vault], |r| r.get(0)).unwrap_or(0)
 }
 
+/// Notes whether a change of `vault` waits to be written for want of the key its member list is at.
+pub(super) fn note_no_key(conn: &Connection, vault: &str, waits: bool) -> Result<(), String> {
+    let sql = if waits { "INSERT OR IGNORE INTO db_sync_vault_no_key (vault) VALUES (?1)" } else { "DELETE FROM db_sync_vault_no_key WHERE vault = ?1" };
+    conn.execute(sql, params![vault]).map(drop).map_err(|e| e.to_string())
+}
+
+/// Whether the last capture of `vault` could not write for want of a key.
+pub(super) fn waits_for_key(conn: &Connection, vault: &str) -> bool {
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM db_sync_vault_no_key WHERE vault = ?1)", params![vault], |r| r.get(0)).unwrap_or(false)
+}
+
 /// Notes how a pass ended.
 pub(super) fn note_pass(store: &Store, finished: bool) {
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
     if finished {
         // An install with no failed pass has nothing to reset, and may have no table for it.
-        let _ = conn.execute("UPDATE db_sync_vault_pass SET failed = 0", []);
+        let _ = conn.execute("UPDATE db_sync_vault_pass SET failed = 0 WHERE failed <> 0", []);
         return;
     }
     let noted = conn.execute_batch(SCHEMA).and_then(|()| conn.execute("INSERT INTO db_sync_vault_pass (id, failed) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET failed = failed + 1", []).map(drop));

@@ -68,6 +68,25 @@ pub fn to_ask(ctx: &Ctx, collection: &str) -> Vec<String> {
     state.members.values().filter(|m| m.kind == Kind::Machine && m.id != ctx.me.id).map(|m| m.id.clone()).collect()
 }
 
+/// Whether the list held here has this machine in it. An ask to join again is over then, however it was let in.
+fn in_again(ctx: &Ctx, collection: &str) -> bool {
+    ctx.chains.get(collection).and_then(|c| c.state(collection).ok()).is_some_and(|s| s.members.contains_key(ctx.me.id))
+}
+
+/// The collections this machine still asks to join again. One whose list has it already (a member's round brought the
+/// entry that let it in) is asked no more.
+pub fn still_asking(ctx: &Ctx) -> Vec<String> {
+    let mut out = Vec::new();
+    for collection in asking(ctx.conn).unwrap_or_default() {
+        if !in_again(ctx, &collection) {
+            out.push(collection);
+        } else if let Err(e) = forget_ask(ctx.conn, &collection) {
+            tracing::warn!(collection = %collection, error = %e, "sync: an ask to join again that is over could not be cleared");
+        }
+    }
+    out
+}
+
 /// Whether the last answer that let this machine in was not taken, because its list did not begin with all this one holds.
 pub fn was_short(conn: &Connection, collection: &str) -> bool {
     sharing::init(conn).is_ok() && conn.query_row("SELECT EXISTS (SELECT 1 FROM db_vault_rejoin_short WHERE collection = ?1)", params![collection], |r| r.get(0)).unwrap_or(false)
@@ -78,6 +97,10 @@ pub fn was_short(conn: &Connection, collection: &str) -> bool {
 pub fn rejoined(ctx: &mut Ctx, from: &str, collection: &str, entries: Vec<Entry>, keys: Vec<(u32, String)>, sigs: Vec<String>) -> Result<(), ShareError> {
     if !is_asking(ctx.conn, collection) {
         return Err(ShareError::NotWanted);
+    }
+    // A member's round may have brought the entry first: there is nothing left to take.
+    if in_again(ctx, collection) {
+        return forget_ask(ctx.conn, collection).map_err(db);
     }
     let chain = ops::take_join(collection, ctx.me.id, entries, &|m| m == from).map_err(|e| ShareError::Layer(format!("{e:?}")))?;
     if !ops::join_keys_signed(&chain, collection, from, ctx.me.id, &keys, &sigs) {
