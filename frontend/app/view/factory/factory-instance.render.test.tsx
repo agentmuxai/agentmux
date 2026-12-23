@@ -200,3 +200,29 @@ describe("the narrow-width observer", () => {
         }
     });
 });
+
+describe("a step pressed in a narrow pane", () => {
+    it("is scrolled clear of the rule when pressed or reached by keyboard", () => {
+        const scrolled = vi.fn();
+        Element.prototype.scrollIntoView = scrolled;
+        const view = render(() => (
+            <div class="factory--narrow">
+                <FactoryGraph chain={[node()]} gates={[gate("checks", { afterNodeId: "waiting" })]} needs={null} selected={null} onPickNode={() => undefined} onPickGate={() => undefined} />
+                <aside class="factory-detail" />
+            </div>
+        ));
+        const step = view.container.querySelector<HTMLButtonElement>("[data-factory-gate]")!;
+        fireEvent.click(step);
+        expect(scrolled).toHaveBeenCalledTimes(1);
+        // A mouse press's focus is left alone: moving the step before the release would lose the click.
+        const visible = vi.spyOn(step, "matches").mockReturnValue(false);
+        step.focus();
+        expect(scrolled).toHaveBeenCalledTimes(1);
+        step.blur();
+        visible.mockReturnValue(true);
+        step.focus();
+        expect(scrolled).toHaveBeenCalledTimes(2);
+        expect(step.style.scrollMarginBottom).toBe("4px");
+        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    });
+});

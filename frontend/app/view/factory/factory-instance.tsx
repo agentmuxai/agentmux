@@ -35,6 +35,7 @@ import {
 } from "./factory-graph";
 import { FactoryBoardLink } from "./factory-board-link";
 import { FactoryFlowLine, factoryGateName, factoryStepWords, factorySteps, type FactoryFlowStep } from "./factory-flow";
+import { clearOfRule } from "./factory-rule-clear";
 import { FactoryLedgerList, FactoryNewPanel, type FactoryLedgerData } from "./factory-templates";
 import { useFactories, type Factories } from "./factory-list";
 import { FactoryRunSlot, useFactoryRun } from "./factory-run";
@@ -148,8 +149,13 @@ export function FactoryGraph(props: {
         ) : (
             <FactoryGateButton gate={gateById().get(step.id)!} words={factoryStepWords(step)} selected={picked("gate", step.id)} onPick={props.onPickGate} />
         );
+    // Not on a mouse press's focus: a step that moved between press and release would lose the click.
+    const onFocusIn = (e: FocusEvent) => {
+        const at = e.target as HTMLElement;
+        if (at.matches(":focus-visible")) clearOfRule(at);
+    };
     return (
-        <div class="factory-graph factory-flow">
+        <div class="factory-graph factory-flow" onClick={(e) => clearOfRule((e.target as HTMLElement).closest("button"))} onFocusIn={onFocusIn}>
             <FactoryFlowLine steps={steps()} draw={draw} />
             <Show when={props.needs}>
                 {(node) => (
