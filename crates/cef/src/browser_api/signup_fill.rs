@@ -122,7 +122,8 @@ fn find_new_password(token: &str) -> String {
 /// current password and never a PIN or a code, and that is any of: the other of exactly two (whichever of the
 /// two was offered), marked `new-password`, named like a confirmation, or (inside a form) after `this`. So the
 /// new password and its confirmation always get the same value, whatever the form calls them and however many
-/// there are. Each is filled only if it is [`VISIBLE`] too (`type_into` checks). `__SHOWN__` and `__INDEX__` are put in.
+/// there are. With no form the fields are the whole page's, so a current password told only by its place is no ground to
+/// take the two others as a pair. Each is filled only if it is [`VISIBLE`] too (`type_into` checks). `__SHOWN__` and `__INDEX__` are put in.
 pub(super) const CONFIRM_FIELDS: &str = r#"function () {
   const shown = __SHOWN__;
   const index = __INDEX__;
@@ -135,7 +136,8 @@ pub(super) const CONFIRM_FIELDS: &str = r#"function () {
   const passwords = [...(form || document).querySelectorAll("input[type=password]")].filter(shown);
   const current = (__CURRENT_OF__)(passwords);
   const settable = passwords.filter((p) => p !== current && !ac(p).includes("current-password"));
-  const pair = settable.length === 2 && settable.includes(this);
+  const guessed = !!current && !ac(current).includes("current-password");
+  const pair = settable.length === 2 && settable.includes(this) && (!!form || !guessed);
   const after = (p) => !!(this.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING);
   const wanted = settable.filter((p) => p !== this && !notAPassword.test(described(p)) && !shortNumber(p) && (pair || ac(p).includes("new-password") || confirmWords.test(described(p)) || (!!form && after(p))));
   return wanted[index] || null;

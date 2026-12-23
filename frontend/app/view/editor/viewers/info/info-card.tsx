@@ -67,7 +67,11 @@ export function InfoCard(props: InfoCardProps): JSX.Element {
     const askThenOpen = (open: OpenWithSystem | undefined) => {
         if (!open) return;
         const run = () => void open(true);
-        if (isProgramPath(props.path)) setConfirmRun(() => run);
+        // A program is asked about before anything is called, so the opener is told which file that is.
+        if (isProgramPath(props.path)) {
+            open.asking?.();
+            setConfirmRun(() => run);
+        }
         else void Promise.resolve(open()).then((runs) => runs === true && setConfirmRun(() => run));
     };
     const barOpen = () => props.bar.onOpenWithSystem;

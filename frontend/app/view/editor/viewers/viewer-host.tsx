@@ -24,6 +24,7 @@ import { HexViewer } from "./hex/hex-viewer";
 import { InfoCard } from "./info/info-card";
 import { LargeTextViewer } from "./large/large-text-viewer";
 import { PdfViewer } from "./pdf/pdf-viewer";
+import { systemOpener } from "./system-opener";
 import { TableViewer } from "./table/table-viewer";
 import { ViewerBar, type ViewerBarProps } from "./viewer-bar";
 import { isProgramPath, TEXT_MAX_BYTES, textNeedsSwitch, type ViewerId } from "./viewer-choice";
@@ -104,13 +105,7 @@ function ViewerFor(props: { model: EditorViewModel; tabId: string; viewer: Viewe
     const file = () => (dropped() ? droppedFileOf(path()) : undefined);
     const probe = () => model.viewerTabs.probe(props.tabId);
     const revision = () => model.viewerTabs.revision(props.tabId);
-    // The yes to "Run this file?" is for the file that was asked about: after stepping to another, nothing runs.
-    let askedAbout = "";
-    const openWithSystem = (runConfirmed?: boolean) => {
-        if (runConfirmed === true && path() !== askedAbout) return;
-        askedAbout = path();
-        return openWithTheSystemsApp(askedAbout, runConfirmed === true);
-    };
+    const openWithSystem = systemOpener(path, openWithTheSystemsApp);
     const follows = () => !!tab()?.followFolder;
     const canFollow = () => !dropped() && (props.viewer === "image" || props.viewer === "media");
 

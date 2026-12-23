@@ -33,7 +33,7 @@ export interface ViewerBarProps {
 
 /** Opens the file with the system's app. Resolves `true` when nothing was opened because that would run the file and
  *  the person has not said yes to it (`runConfirmed`). */
-export type OpenWithSystem = (runConfirmed?: boolean) => unknown;
+export type OpenWithSystem = ((runConfirmed?: boolean) => unknown) & { asking?: () => void };
 
 export function ViewerBar(props: ViewerBarProps): JSX.Element {
     // "Run this file?", for a file srv says the system would run.
