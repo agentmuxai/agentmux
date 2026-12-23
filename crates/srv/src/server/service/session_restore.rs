@@ -169,29 +169,25 @@ fn placeholderize(node: &mut LayoutNode, idx_by_block_id: &HashMap<String, usize
     }
 }
 
-/// Replace every leaf's positional placeholder with the corresponding freshly
-/// created block id, in place. A placeholder with no matching entry (should
-/// not happen — `new_ids` is built 1:1 from the same snapshot's `blocks`
-/// array — but tolerated defensively) is left as-is; such a leaf simply won't
-/// resolve to a real block and the frontend already handles unknown block ids
-/// in a layout leaf as an empty pane, matching how a manually-crafted or
-/// corrupted layout degrades today.
-fn resolve_placeholders(node: &mut LayoutNode, new_ids: &[String]) {
+/// Replace every leaf's positional placeholder with the freshly created block id of that position, in place.
+/// `new_ids` has one slot per saved block; a placeholder whose slot is `None` (that pane did not come back) is left,
+/// for [`drop_unrestored`] to take out.
+fn resolve_placeholders(node: &mut LayoutNode, new_ids: &[Option<String>]) {
     if let Some(data) = node.data.as_mut() {
         if let Some(idx) = placeholder_idx(&data.block_id) {
-            if let Some(real) = new_ids.get(idx) {
+            if let Some(real) = new_ids.get(idx).and_then(Option::as_ref) {
                 data.block_id = real.clone();
             }
         }
         for id in data.block_stack.iter_mut() {
             if let Some(idx) = placeholder_idx(id) {
-                if let Some(real) = new_ids.get(idx) {
+                if let Some(real) = new_ids.get(idx).and_then(Option::as_ref) {
                     *id = real.clone();
                 }
             }
         }
         if let Some(idx) = placeholder_idx(&data.active_block_id) {
-            if let Some(real) = new_ids.get(idx) {
+            if let Some(real) = new_ids.get(idx).and_then(Option::as_ref) {
                 data.active_block_id = real.clone();
             }
         }
@@ -199,6 +195,45 @@ fn resolve_placeholders(node: &mut LayoutNode, new_ids: &[String]) {
     for child in node.children.iter_mut() {
         resolve_placeholders(child, new_ids);
     }
+}
+
+/// Take the panes that did not come back (the placeholders [`resolve_placeholders`] left) out of `node`: a pane tab
+/// leaves its stack, and a leaf with none left leaves the tree. `false` when nothing of `node` is left.
+fn drop_unrestored(node: &mut LayoutNode) -> bool {
+    let Some(data) = node.data.as_mut() else {
+        node.children.retain_mut(drop_unrestored);
+        return !node.children.is_empty();
+    };
+    data.block_stack.retain(|id| placeholder_idx(id).is_none());
+    if placeholder_idx(&data.block_id).is_some() {
+        let Some(next) = data.block_stack.first() else { return false };
+        data.block_id = next.clone();
+        data.active_block_id = next.clone();
+    }
+    true
+}
+
+/// `tab`'s tree with the panes that came back in their places, and its focused and magnified leaf. `None` when the
+/// tab has no tree, or nothing of it can be kept.
+fn placed_layout(tab: &ReplayTab, slots: &[Option<String>]) -> Option<(LayoutNode, String, String)> {
+    let mut tree = tab.rootnode.clone()?;
+    resolve_placeholders(&mut tree, slots);
+    let whole = slots.iter().all(Option::is_some);
+    if !whole {
+        if !drop_unrestored(&mut tree) {
+            return None;
+        }
+        if let Err(e) = crate::backend::layout::balance_node(&mut tree) {
+            tracing::warn!(error = %e, "restore: the layout without a missing pane is not valid");
+            return None;
+        }
+    }
+    let kept = |id: &str| {
+        let there = whole || crate::backend::layout::find_node_by_id(&tree, id).is_some();
+        if there { id.to_string() } else { String::new() }
+    };
+    let (focused, magnified) = (kept(&tab.focused), kept(&tab.magnified));
+    Some((tree, focused, magnified))
 }
 
 
@@ -465,7 +500,9 @@ pub(crate) async fn replay_tabs(
         all_events.extend(tab_events);
 
         let mut new_block_ids: Vec<String> = Vec::new();
-        for meta in &tab.blocks {
+        // By saved position: a pane that does not come back leaves a gap, so the rest keep their own places.
+        let mut slots: Vec<Option<String>> = vec![None; tab.blocks.len()];
+        for (at, meta) in tab.blocks.iter().enumerate() {
             // A replayed pane is a new pane: not an agent's, not a popup of
             // a pane that no longer has this id, no banner from before. A
             // worker stays its leader's (SPEC_AGENT_WORKERS_2026_10_15.md
@@ -500,6 +537,7 @@ pub(crate) async fn replay_tabs(
                 Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
                 _ => None,
             }) {
+                slots[at] = Some(block_id.clone());
                 new_block_ids.push(block_id);
             }
             all_events.extend(blk_events);
@@ -510,12 +548,8 @@ pub(crate) async fn replay_tabs(
             continue;
         }
 
-        if let Some(mut tree) = tab.rootnode.clone() {
-            resolve_placeholders(&mut tree, &new_block_ids);
-            if let Err(e) =
-                seed_layout_via_reducer(state, &tab_id, tree, tab.focused.clone(), tab.magnified.clone())
-                    .await
-            {
+        if let Some((tree, focused, magnified)) = placed_layout(tab, &slots) {
+            if let Err(e) = seed_layout_via_reducer(state, &tab_id, tree, focused, magnified).await {
                 tracing::warn!(tab_id = %tab_id, error = %e, "{log_ctx}: layout write failed — tab restored blank");
             }
         }
@@ -1278,5 +1312,52 @@ mod tests {
         // Sanity: prove the two windows really do disagree, so a bug that
         // silently ignored windowids order couldn't pass by accident.
         assert_ne!(live_window_id, dead_window.oid);
+    }
+
+    /// A pane that can't be recreated (a browser profile that is gone) leaves the layout: the panes saved after it
+    /// keep their own places, and a magnify that named it is dropped.
+    #[tokio::test]
+    async fn a_pane_that_cannot_come_back_does_not_shift_the_panes_after_it() {
+        let state = test_state();
+        let ws_id = seed_workspace(&state, "w").await;
+        let leaf = |id: &str, at: usize| LayoutNode {
+            id: id.into(),
+            size: 10.0,
+            data: Some(agentmux_common::LayoutNodeData { block_id: placeholder(at), ..Default::default() }),
+            ..Default::default()
+        };
+        let tab = ReplayTab {
+            name: "t".into(),
+            blocks: vec![
+                json!({"view": "term"}),
+                json!({"view": "browser", "browser:identity": "profile:no-such-profile"}),
+                json!({"view": "sysinfo"}),
+            ],
+            rootnode: Some(LayoutNode {
+                id: "root".into(),
+                flex_direction: agentmux_common::FlexDirection::Row,
+                size: 10.0,
+                children: vec![leaf("a", 0), leaf("b", 1), leaf("c", 2)],
+                ..Default::default()
+            }),
+            focused: "c".into(),
+            magnified: "b".into(),
+        };
+
+        let (_events, replayed) = replay_tabs(&state, &ws_id, &[tab], "test").await;
+
+        let came_back = replayed[0].as_ref().expect("the tab comes back");
+        assert_eq!(came_back.block_ids.len(), 2, "precondition: one pane was left out");
+        let tab = state.mstore.get::<Tab>(&came_back.tab_id).unwrap().unwrap();
+        let layout = state.mstore.get::<LayoutState>(&tab.layoutstate).unwrap().unwrap();
+        let root = layout.rootnode.expect("the layout is written");
+        let leaves: Vec<(String, String)> = root
+            .children
+            .iter()
+            .map(|c| (c.id.clone(), c.data.as_ref().map(|d| d.block_id.clone()).unwrap_or_default()))
+            .collect();
+        let expected = vec![("a".to_string(), came_back.block_ids[0].clone()), ("c".to_string(), came_back.block_ids[1].clone())];
+        assert_eq!(leaves, expected, "the third pane holds the third pane's new block");
+        assert_eq!((layout.focusednodeid.as_str(), layout.magnifiednodeid.as_str()), ("c", ""));
     }
 }
