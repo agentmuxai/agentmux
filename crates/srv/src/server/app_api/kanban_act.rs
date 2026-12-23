@@ -292,17 +292,24 @@ impl Act<'_> {
         let why = format!("its {} {} was cancelled", t.item.kind.trim().to_ascii_lowercase(), t.card.name());
         let mut held: Vec<String> = Vec::new();
         let mut were_held: Vec<String> = Vec::new();
-        if research {
-            for f in store.work_followers_of(&t.item.id).map_err(|e| e.to_string())? {
-                match f.state.as_str() {
-                    work_state::OPEN => {
-                        if store.work_hold(&f.id, now).map_err(|e| e.to_string())?.is_some() {
-                            held.push(f.id);
-                        }
-                    }
-                    work_state::HELD => were_held.push(f.id),
-                    _ => {}
+        let cascade = req.followers.as_deref() != Some("hold");
+        // What waits on a task cancelled with it goes too, so those are walked as well, all held before any is cancelled.
+        let mut walk = if research { vec![t.item.id.clone()] } else { Vec::new() };
+        let mut seen = std::collections::HashSet::new();
+        while let Some(of) = walk.pop() {
+            for f in store.work_followers_of(&of).map_err(|e| e.to_string())? {
+                if !seen.insert(f.id.clone()) {
+                    continue;
                 }
+                let to = match f.state.as_str() {
+                    work_state::OPEN if store.work_hold(&f.id, now).map_err(|e| e.to_string())?.is_some() => &mut held,
+                    work_state::HELD => &mut were_held,
+                    _ => continue,
+                };
+                if cascade {
+                    walk.push(f.id.clone());
+                }
+                to.push(f.id);
             }
         }
         if !store.work_queue_cancel(&t.item.id, text, now).map_err(|e| e.to_string())? {
@@ -314,7 +321,7 @@ impl Act<'_> {
         }
         record(state, &t.item.id, &actor.name, actor.kind(), "cancelled", &t.item.state, work_state::CANCELLED, text);
         let mut followers = 0;
-        if req.followers.as_deref() == Some("hold") {
+        if !cascade {
             for id in &held {
                 record(state, id, &actor.name, actor.kind(), "held", work_state::OPEN, work_state::HELD, &why);
                 followers += 1;

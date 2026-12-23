@@ -379,6 +379,21 @@ async fn cancelling_a_spec_whose_build_is_already_on_hold_cancels_it_with_the_sp
     assert_eq!(why.body, format!("its spec #{} was cancelled", board_task(&state, &spec).card.num));
 }
 
+#[tokio::test]
+async fn cancelling_a_spec_cancels_the_whole_chain_that_waits_on_it() {
+    let state = test_state();
+    let v = act(&state, json!({"action": "create", "title": "Feature", "first": "spec"})).await.unwrap();
+    let (spec, build) = (v["id"].as_str().unwrap().to_string(), v["build_id"].as_str().unwrap().to_string());
+    let then = |title: &str, after: &str| json!({"action": "create", "title": title, "payload": "do it", "after": [after]});
+    let docs = act(&state, then("Docs", &build)).await.unwrap()["id"].as_str().unwrap().to_string();
+    let note = act(&state, then("Release note", &docs)).await.unwrap()["id"].as_str().unwrap().to_string();
+    let res = act(&state, json!({"action": "cancel", "id": spec})).await.unwrap();
+    assert_eq!(res["followers"], 3);
+    for id in [&build, &docs, &note] {
+        assert_eq!(board_task(&state, id).item.state, work_state::CANCELLED);
+    }
+}
+
 // ---- track ----
 
 #[tokio::test]
