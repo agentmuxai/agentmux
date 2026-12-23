@@ -87,16 +87,21 @@ pub fn within_pixels(width: f64, height: f64, scale: f64) -> Result<(), String> 
 }
 
 /// The scale of a canvas capture, and whether it is below the one the canvas was drawn at: the scale asked for, else the
-/// one at which the image is as large as the canvas was drawn (smaller when its longer side would pass [`MAX_SIDE`] or the
-/// scale a capture takes).
+/// one at which the image is at least as large as the canvas was drawn both ways (smaller when its longer side would pass
+/// [`MAX_SIDE`] or the scale a capture takes).
 pub fn canvas_scale(drawn: (f64, f64), shown: (f64, f64), asked: Option<f64>) -> Result<(f64, bool), String> {
     if let Some(s) = asked {
         return Ok((checked_scale(s)?, false));
     }
-    let natural = drawn.0 / shown.0;
+    let natural = (drawn.0 / shown.0).max(drawn.1 / shown.1);
     // At most what a capture takes (4), and no image longer than MAX_SIDE; at least a quarter.
     let scale = natural.min(MAX_SIDE / shown.0.max(shown.1)).min(4.0).max(0.25);
     Ok((scale, scale < natural))
+}
+
+/// Is the canvas shown in other proportions than it was drawn in, by more than a pixel of rounding?
+fn is_stretched(drawn: (f64, f64), shown: (f64, f64)) -> bool {
+    (drawn.1 / drawn.0 * shown.0 - shown.1).abs() > 1.0
 }
 
 /// What to tell the agent about a canvas image: how the canvas was drawn and shown, and how large the image is (`image` is
@@ -111,9 +116,13 @@ pub fn canvas_note(drawn: (f64, f64), shown: (f64, f64), image: (f64, f64), scal
     note.push_str(&match (asked, scaled_down, partial) {
         (true, _, _) => format!(" (scale {scale})."),
         (false, true, _) => format!(", scaled down from the drawn size (a capture takes up to {MAX_SIDE} pixels along the longer side and a scale of 4)."),
+        (false, false, _) if is_stretched(drawn, shown) => format!(" (scale {scale}, no drawn pixel left out)."),
         (false, false, false) => " (the size it was drawn at).".to_string(),
         (false, false, true) => format!(" (scale {scale}, the canvas's drawn size)."),
     });
+    if is_stretched(drawn, shown) {
+        note.push_str(" The page shows it in other proportions than it was drawn in, and so does the image: it is not the canvas's own bitmap.");
+    }
     note
 }
 
@@ -256,6 +265,21 @@ mod tests {
         let note = canvas_note((2000.0, 1000.0), (500.0, 250.0), (500.0, 250.0), scale, false, down);
         assert!(note.contains("drawn 2000 x 1000") && note.contains("shown 500 x 250") && note.contains("2000 x 1000 px"), "{note}");
         assert!(note.ends_with("(the size it was drawn at)."), "{note}");
+    }
+
+    #[test]
+    fn a_canvas_shown_in_other_proportions_keeps_every_drawn_pixel_and_is_not_called_its_drawn_size() {
+        // Squeezed in height: at the width's scale half the drawn lines would be lost.
+        let (scale, down) = canvas_scale((1000.0, 2000.0), (500.0, 500.0), None).unwrap();
+        assert_eq!((scale, down), (4.0, false));
+        // Squeezed in width: as before, and the note says what the image is.
+        let (scale, down) = canvas_scale((2000.0, 1000.0), (500.0, 500.0), None).unwrap();
+        assert_eq!((scale, down), (4.0, false));
+        let note = canvas_note((2000.0, 1000.0), (500.0, 500.0), (500.0, 500.0), scale, false, down);
+        assert!(note.contains("2000 x 2000 px") && note.contains("not the canvas's own bitmap"), "{note}");
+        assert!(!note.contains("the size it was drawn at"), "{note}");
+        // A pixel of rounding is not another shape.
+        assert!(!is_stretched((2000.0, 1000.0), (333.0, 167.0)));
     }
 
     #[test]
