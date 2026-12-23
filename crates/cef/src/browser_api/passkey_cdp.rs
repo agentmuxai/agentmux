@@ -5,7 +5,8 @@
 //!
 //! A virtual authenticator lives only while the DevTools session that made it stays attached, and it is made for one step: set
 //! up on the pane's page and on every frame that runs in its own process, loaded with the credentials the step is handed,
-//! and removed when the step ends. Nothing is put in the page, and between steps there is nothing for a page to find.
+//! and removed when the step ends. Between steps there is nothing for a page to find. The one thing put in the page is for
+//! a registration, while its step runs: its `create` asks for ES256 only (`scripts/es256_only.js`).
 //!
 //! A credential is a private key: no call here logs its parameters or the events that carry it, and an error says what the
 //! browser answered, never what was sent.
@@ -13,6 +14,8 @@
 use serde_json::{json, Value};
 
 use super::cdp::CdpSession;
+
+const ES256_ONLY: &str = include_str!("scripts/es256_only.js");
 
 /// What the authenticator is to a site: a platform authenticator that verifies the user, keeps resident keys, answers a
 /// presence check by itself (the step is the person's decision), and says it is backed up, which a Vault passkey is.
@@ -88,6 +91,27 @@ async fn add_one(on: &mut CdpSession, credentials: &[Value]) -> Result<String, S
         }
     }
     Ok(id)
+}
+
+/// Keeps the page's registrations to ES256, or gives it its own `create` back. The browser's authenticator makes a key of the
+/// first kind a site lists that it can make, so a kind the Vault can't keep is left out before the page asks. Run again for a
+/// document that loaded since. An error is the page itself not taking it; a frame that doesn't is left.
+pub(super) async fn keep_to_es256(cdp: &mut CdpSession, armed: &Armed, keep: bool) -> Result<(), String> {
+    let expression = format!("({ES256_ONLY}\n)({keep})");
+    let mut page = Ok(());
+    for (i, (session, _)) in armed.parts.iter().enumerate() {
+        let mut on = cdp.in_session(session.as_deref());
+        let answer = on.call("Runtime.evaluate", json!({ "expression": expression, "returnByValue": true })).await;
+        let why = match answer {
+            Ok(v) if v.get("exceptionDetails").is_none() => continue,
+            Ok(_) => "the page raised an error".to_string(),
+            Err(e) => e,
+        };
+        if i == 0 {
+            page = Err(format!("the page could not be asked for an ES256 passkey ({why})"));
+        }
+    }
+    page
 }
 
 /// Removes every authenticator the step made, and the credentials with them, and switches the domain off where it was on.

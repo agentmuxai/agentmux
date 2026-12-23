@@ -95,6 +95,7 @@ mod capability_tests {
 pub mod relay;
 pub mod relay_watch;
 pub mod server_hooks;
+pub mod sign_out;
 pub mod wan_presence;
 pub mod wan_publish;
 pub mod wan_key_revocation;

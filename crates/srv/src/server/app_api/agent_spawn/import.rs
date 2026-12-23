@@ -228,6 +228,15 @@ fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&
     make_plan_on(state, loaded, mode, asked_name, at, crate::backend::omarchy::Roots::here().is_omarchy())
 }
 
+/// Why a move, which keeps the agent's ids, can't arrive under them: the uid is taken here, or the slug reads as the person
+/// or as AgentMux.
+fn kept_id_blockers(state: &AppState, uid: &str, slug: &str) -> Vec<String> {
+    let taken = state.mstore.agent_def_get(uid).ok().flatten().is_some();
+    let taken = taken.then(|| format!("{uid} is already an agent here, so this one cannot arrive under its id; import it as a copy (mode copy) to make a new agent of it"));
+    let reserved = crate::backend::reserved_names::check_all(&[slug]).err().map(|e| format!("{e}; import it as a copy (mode copy) to give it a new id"));
+    taken.into_iter().chain(reserved).collect()
+}
+
 /// [`make_plan`] for a computer that is, or is not, Omarchy.
 fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&str>, at: &Where, omarchy_here: bool) -> Result<Plan, SpawnError> {
     let definition = loaded.parsed.definition.clone();
@@ -251,8 +260,8 @@ fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Optio
     } else if !crate::server::agent_handlers::name_available(&state.mstore, &name) {
         blockers.push(format!("an agent here already goes by {name:?}; give the agent another name with name"));
     }
-    if mode == Mode::Move && state.mstore.agent_def_get(&uid).ok().flatten().is_some() {
-        blockers.push(format!("{uid} is already an agent here, so this one cannot arrive under its id; import it as a copy (mode copy) to make a new agent of it"));
+    if mode == Mode::Move {
+        blockers.extend(kept_id_blockers(state, &uid, &definition.slug));
     }
     blockers.extend(at.blockers(&definition.harness));
     let was_container = crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&definition.agent_type).is_container();
@@ -633,3 +642,6 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
 #[cfg(test)]
 #[path = "import/cli_source_tests.rs"]
 mod cli_source_tests;
+#[cfg(test)]
+#[path = "import/reserved_id_tests.rs"]
+mod reserved_id_tests;

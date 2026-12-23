@@ -77,6 +77,22 @@ impl Actor {
         self.person
     }
 
+    /// Who the Audit names as the source of this actor's act: a person's own act is theirs ("you"), not that of the
+    /// agent it goes through. AgentMux's own ([`Self::system`]) is under its own name.
+    pub(super) fn audit_source(&self) -> &str {
+        if self.is_the_person() { "you" } else { &self.slug }
+    }
+
+    /// The note of that Audit line: who acted, with the agent a person acted through named as such.
+    pub(super) fn audit_note(&self, note: &str) -> String {
+        let through = if self.is_the_person() { "the person, through " } else { "" };
+        format!("{through}{} (uid {}): {note}", self.slug, self.uid)
+    }
+
+    fn is_the_person(&self) -> bool {
+        self.person && !self.uid.starts_with("system:")
+    }
+
     /// AgentMux itself acting on a person's behalf under a rule they can see and stop (a retirement whose countdown ran out):
     /// not an agent, so the agent-only refusals and the other-agent stop window do not apply.
     pub(super) fn system(label: &str) -> Self {

@@ -1745,6 +1745,25 @@ async fn a_daemon_silent_for_the_whole_limit_lets_the_session_go() {
     wait_for("the queue to run after the limit", || fake.execs(Kind::Turn).len() == 2).await;
 }
 
+#[tokio::test]
+async fn a_resume_the_container_does_not_have_starts_over_and_the_message_still_arrives() {
+    const GONE: &str = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: parent-sid"]}"#;
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[GONE], 1), Turn::says(&[INIT, ANSWER, RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    let mut fork = config("hello");
+    fork.session_id = Some("parent-sid".into());
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), fork).unwrap();
+
+    assert_eq!(wait_done(&ctrl).await, (STATUS_DONE.to_string(), 0));
+    let turns = fake.execs(Kind::Turn);
+    assert_eq!(turns.len(), 2);
+    assert_eq!(&turns[0].0[5..], ["claude", "-p", "--resume", "parent-sid"]);
+    assert_eq!(&turns[1].0[5..], ["claude", "-p"], "no resume the second time");
+    assert_eq!(fake.uploads().last().unwrap().3, "hello");
+    assert_eq!(ctrl.session_id().as_deref(), Some("sid-one"), "the new session is the one kept");
+}
+
 /// Runs one turn whose CLI answers as the session `session`, with the running total `total` when it has one; what the
 /// turn ledger says the turn cost.
 async fn turn_cost(ctrl: &Arc<SubprocessController>, fake: &FakeDocker, name: &str, config: SubprocessSpawnConfig, session: &str, total: Option<f64>) -> f64 {

@@ -24,7 +24,7 @@ fn agent_in(state: &AppState, id: &str, name: &str, source: AgentCliSource) -> A
 }
 
 /// The archive `Agents export` and `Agents move` write for `def`, signed by [`SEED`]: its path and its manifest's hash.
-fn archive_of(state: &AppState, def: &AgentDefinition, dir: &Path) -> (PathBuf, String) {
+pub(super) fn archive_of(state: &AppState, def: &AgentDefinition, dir: &Path) -> (PathBuf, String) {
     let path = dir.join(format!("{}.abf", def.id));
     let handle = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).unwrap();
     let inputs = Inputs { mstore: &state.mstore, id_store: &state.id_store, transcripts: None };

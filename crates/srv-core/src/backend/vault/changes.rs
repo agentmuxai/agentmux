@@ -64,6 +64,12 @@ pub fn abandon(store: &Store, change: &Rotation) -> Result<(), String> {
     versions::abandon_rotation(store, change)
 }
 
+/// The page was given `change`'s password, or may have been: the site can take it whether or not a sent form is
+/// ever seen, so it is kept like one that was sent, until another change is taken or the person settles it.
+pub fn typed(store: &Store, change: &Rotation) -> Result<(), String> {
+    versions::mark_sent(store, change)
+}
+
 /// A pending change a form was just sent with, waiting for the site to take it. Holds no password.
 pub struct Sent {
     entry: String,
