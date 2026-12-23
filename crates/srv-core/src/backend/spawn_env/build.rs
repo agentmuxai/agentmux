@@ -169,6 +169,9 @@ fn apply_cli_switches(env_vars: &mut std::collections::HashMap<String, String>, 
     crate::backend::host_agent_files::apply_for_spawn(env_vars, block_meta);
     // Its git runs nothing the folder's own configuration names.
     crate::backend::git_program_settings::apply_for_spawn(env_vars, block_meta);
+    // A resume after an account change goes on without a question nobody can answer.
+    let (name, value) = crate::backend::pane_env::CONTINUE_OTHER_ACCOUNT;
+    env_vars.insert(name.to_string(), value.to_string());
 }
 
 /// The models an agent runs on: an agent on a model route is pointed at the gateway, then the sub-agent model
