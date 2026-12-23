@@ -353,6 +353,20 @@ async fn an_agent_talking_about_the_gateway_is_not_a_failure() {
     assert_eq!(p.failure(), None);
 }
 
+/// A short answer that explains the refusal is still the agent talking.
+#[tokio::test]
+async fn a_short_reply_that_quotes_the_refusal_is_not_a_failure() {
+    let mut p = pane("hermes");
+    for said in [
+        "That error, \"this gateway token is not current\", means AgentMux started again. Relaunch the agent.",
+        "If you see 'Bedrock refused the request', change the model.",
+        "Here is what it says: the model gateway needs the agent's gateway token.",
+    ] {
+        p.say_then_end(said);
+        assert_eq!(p.failure(), None, "{said}");
+    }
+}
+
 /// The words of one turn do not carry into the next.
 #[tokio::test]
 async fn the_reply_of_one_turn_is_not_the_next_ones() {

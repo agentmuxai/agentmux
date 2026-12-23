@@ -134,6 +134,19 @@ const ROUTE_REFUSAL_MARKS: [&str; 6] = [
     "this gateway token is not current",
 ];
 
+/// Whether `text` is a route's refusal and not words about one: a mark leads it, or follows only the error form a harness
+/// puts in front (`HTTP 401: `, `API call failed after 3 retries: HTTP 401: `, `API Error: 403 {...`).
+pub(crate) fn leads_with_route_refusal(text: &str) -> bool {
+    const FORMS: [&str; 5] = ["http ", "api call failed", "api error", "error:", "{"];
+    /// The longest such form.
+    const LONGEST: usize = 120;
+    let text = text.trim_start().to_lowercase();
+    ROUTE_REFUSAL_MARKS.iter().filter_map(|mark| text.find(mark)).any(|at| {
+        let before = &text[..at];
+        before.is_empty() || (before.len() <= LONGEST && FORMS.iter().any(|form| before.starts_with(form)))
+    })
+}
+
 /// How long a route that answered 402 is held before a message may probe it again.
 pub(crate) const ROUTE_CREDITS_RETRY_MS: u64 = 10 * 60 * 1000;
 
