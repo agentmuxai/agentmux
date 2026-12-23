@@ -422,3 +422,24 @@ async fn a_sign_in_that_confirmed_a_sign_up_is_dropped_when_it_can_no_longer_be_
     tokio::time::sleep(Duration::from_secs(61)).await;
     assert!(!holds_confirmed(&p), "with nothing else happening in any pane");
 }
+
+/// Who History says marked `entry` as taken, newest last.
+fn confirmed_by(s: &AppState, entry: &str) -> Vec<String> {
+    let lines = s.identity_store.vault_activity_all().unwrap();
+    lines.into_iter().filter(|l| l.entry_id == entry && l.action == "sent on sign-up").map(|l| l.actor).collect()
+}
+
+#[tokio::test]
+async fn a_sign_up_the_app_sees_taken_is_recorded_as_agentmux_and_one_the_person_saves_as_theirs() {
+    use crate::server::browser_signin_offer::{answer, Answer};
+    let s = state();
+    let (p, origin) = sent_sign_up(&s).await;
+    form_gone(&s, &p);
+    assert_eq!(confirmed_by(&s, &kept(&s, &origin)[0].0), ["AgentMux"]);
+
+    let (p, origin) = sent_sign_up(&s).await;
+    give_up(&s, &p);
+    let id = question(&s, &p)["id"].as_str().unwrap().to_string();
+    answer(&s, &p, &id, Answer::Save).unwrap();
+    assert_eq!(confirmed_by(&s, &kept(&s, &origin)[0].0), ["you"]);
+}

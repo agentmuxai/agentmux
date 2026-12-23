@@ -170,6 +170,7 @@ pub(crate) async fn handle(state: &AppState, a: Asked<'_>) -> Response {
         Ok(()) => {
             note(a.block_id, a.agent, Kind::Fill).detail(DETAIL).how(How::Allowed).record(state);
             let out = json!({
+                "change": true,
                 "entry": saved.id,
                 "site": origin,
                 "profile": a.profile,

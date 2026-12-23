@@ -233,6 +233,7 @@ async fn sent_change(s: &Setup) -> (String, String) {
     let (status, body) = generate(s).await;
     ask.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["change"], true, "{body}");
     let new = asked_of(s, "signup_fill")[0]["password"].as_str().unwrap().to_string();
     send_change(s, &new);
     (saved, new)
@@ -302,6 +303,9 @@ async fn a_form_that_returns_after_it_was_taken_for_gone_takes_the_change_back_a
     assert_eq!(password_of(&s, &saved), new);
     change::form_back(&s.state, &s.block);
     assert_asked(&s, &saved);
+    let lines = s.state.identity_store.vault_activity_all().unwrap();
+    let took_back: Vec<String> = lines.into_iter().filter(|l| l.entry_id == saved && l.action == "took back a changed password").map(|l| l.actor).collect();
+    assert_eq!(took_back, ["AgentMux"], "the app took it back, not the agent");
 }
 
 #[tokio::test]
