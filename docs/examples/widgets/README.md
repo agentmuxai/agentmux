@@ -58,7 +58,7 @@ await am.meta.set({ filter: "open" }); // this pane's own state
 | `panes` | Open other kinds of panes |
 | `agents:read` | See your agents' names and whether they're working |
 | `tasks:read` | See the Kanban's tasks: their titles, who is on them and where they stand |
-| `jobs:read` | See your scheduled jobs and drones: their names, when they run next, how the last run went and what they cost. Never what a job says to its agent. |
+| `jobs:read` | See your scheduled jobs and drones: their names, which agents they use, when they run, how the last run went and what they cost. Never what a job says to its agent. |
 | `agents:send` | Send messages to your agents |
 
 A **trusted** widget (`"kind": "trusted"`) is a Solid ES module that runs as part of AgentMux, with full access. Use one only when a sandboxed widget can't do what you need, and only install trusted widgets from authors you trust.

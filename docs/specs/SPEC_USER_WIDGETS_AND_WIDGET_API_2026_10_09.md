@@ -219,7 +219,7 @@ Details:
 | `links:open` | "Open web pages in a browser pane next to it" |
 | `panes` | "Open other kinds of panes" |
 | `agents:read` | "See your agents' names and whether they're working" |
-| `jobs:read` | "See your scheduled jobs and drones: their names, when they run next, how the last run went and what they cost. Never what a job says to its agent." |
+| `jobs:read` | "See your scheduled jobs and drones: their names, which agents they use, when they run, how the last run went and what they cost. Never what a job says to its agent." |
 | `agents:send` | "**Send messages to your agents.** An agent acts on what it's told, so only allow this for a widget you trust." |
 
 A trusted package's prompt has one line instead: "**This widget runs as part of AgentMux, with full access to everything AgentMux can do.** Only install it if you trust its author."

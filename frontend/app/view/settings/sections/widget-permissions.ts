@@ -32,7 +32,7 @@ export function describePermission(permission: string): PermissionText {
             return { text: "See the Kanban's tasks: their titles, who is on them and where they stand" };
         case "jobs:read":
             return {
-                text: "See your scheduled jobs and drones: their names, when they run next, how the last run went and what they cost. Never what a job says to its agent.",
+                text: "See your scheduled jobs and drones: their names, which agents they use, when they run, how the last run went and what they cost. Never what a job says to its agent.",
             };
         case "agents:send":
             return {
