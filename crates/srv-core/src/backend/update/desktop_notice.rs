@@ -214,6 +214,23 @@ mod tests {
         assert_eq!(found(&Record { outcome: Outcome::Ok, ..record(Starting::Old) }, "0.60.88"), Found::Drop);
     }
 
+    // Another channel installed the version and runs it, one of its files is damaged, and setup refuses this channel's update:
+    // the shared launcher then starts the version that was asked for, so "it runs" must not read as "the upgrade worked".
+    #[test]
+    fn a_refused_setup_is_still_said_when_the_running_version_is_the_one_asked_for() {
+        for starting in [Starting::Old, Starting::Nothing] {
+            let r = Record { reason: "AgentMux is running from the same install (the stable channel)".into(), ..record(starting) };
+            let n = say(found(&r, "0.60.89"));
+            assert_eq!(n.kind, "not_updated");
+            assert_eq!(
+                n.line,
+                "AgentMux v0.60.89 is running, but a file of it is missing or differs and setup could not repair it. AgentMux is running from the same install (the stable channel). To repair it, close every AgentMux, then run setup again."
+            );
+            // A newer version runs: the record is over.
+            assert_eq!(found(&r, "0.60.90"), Found::Drop);
+        }
+    }
+
     #[test]
     fn what_to_close_is_named_when_another_agentmux_is_running_from_the_folder() {
         let r = Record { reason: "AgentMux is running from the folder: agentmux-0.60.88.exe (process 4242)".into(), ..record(Starting::Nothing) };
