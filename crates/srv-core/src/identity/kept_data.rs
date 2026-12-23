@@ -152,28 +152,69 @@ pub(super) fn remove_keeping(dir: &Path, kept: Option<&Kept>) -> std::io::Result
     }
 }
 
-/// `text` with every key written into an `api_key` blanked (a `${NAME}` reference stays), and whether any was. `None` when
-/// one is written in a way a line can't be edited for (a map, a block, an anchor), so the file must go.
+/// What follows each `api_key` in `text`, past a closing quote and blanks: a `:` there makes it a key.
+fn after_api_key(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices("api_key").map(move |(at, name)| text[at + name.len()..].trim_start_matches(['"', '\'']).trim_start())
+}
+
+/// The column a line's text starts in.
+fn column(line: &str) -> usize {
+    line.len() - line.trim_start().len()
+}
+
+/// `text` with every key written into an `api_key` blanked and every commented-out one dropped (a `${NAME}` reference
+/// stays), and whether anything changed. `None` when one is written in a way a line can't be edited for (a map, a block,
+/// an anchor, a quoted name, a value on the lines below), so the file must go.
 fn without_written_keys(text: &str) -> Option<(String, bool)> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let mut out = String::with_capacity(text.len());
     let mut changed = false;
-    for line in text.split_inclusive('\n') {
+    for (i, line) in lines.iter().enumerate() {
         let body = line.trim_end_matches(['\r', '\n']);
         let entry = body.trim_start();
         let entry = entry.strip_prefix("- ").unwrap_or(entry).trim_start();
+        let comment = entry.starts_with('#');
         // The key `api_key` itself, bare or quoted: `api_key_env` names a variable and holds no key.
-        if entry.starts_with('#') || !["api_key:", "api_key\":", "api_key':"].iter().any(|k| entry.contains(k)) {
+        let Some(rest) = after_api_key(entry).find(|rest| rest.starts_with(':')) else {
+            // The name with nothing after it: its value may be written elsewhere.
+            if !comment && after_api_key(entry).any(|rest| rest.is_empty()) {
+                return None;
+            }
             out.push_str(line);
             continue;
-        }
-        let value = entry.strip_prefix("api_key:")?.trim();
+        };
+        let value = rest[1..].trim();
         let bare = value.trim_start_matches(['"', '\'']);
-        if bare.is_empty() || bare.starts_with('$') || value.starts_with('#') {
+        let unset = matches!(value, "" | "\"\"" | "''");
+        let mut below = lines[i + 1..].iter().map(|l| l.trim_end_matches(['\r', '\n'])).filter(|l| !l.trim().is_empty());
+        if comment {
+            // A commented key with its value on a commented line below can't be told from any other comment.
+            if unset && below.next().is_some_and(|l| l.trim_start().starts_with('#')) {
+                return None;
+            }
+            if unset || bare.starts_with('$') {
+                out.push_str(line);
+            } else {
+                changed = true;
+            }
+            continue;
+        }
+        // Only a bare `api_key` at the start of its line is edited.
+        if !entry.strip_prefix("api_key").is_some_and(|after| after.trim_start().starts_with(':')) {
+            return None;
+        }
+        // A value that starts, or goes on, on the lines below.
+        let key_column = body.len() - entry.len();
+        let next = below.find(|l| !l.trim_start().starts_with('#'));
+        if next.is_some_and(|l| column(l) > key_column || (column(l) == key_column && l.trim_start().starts_with("- "))) {
+            return None;
+        }
+        if unset || bare.starts_with('$') {
             out.push_str(line);
-        } else if value.starts_with(['|', '>', '{', '[', '&', '*']) {
+        } else if bare.is_empty() || value.starts_with(['|', '>', '{', '[', '&', '*']) {
             return None;
         } else {
-            let key_end = body.find("api_key:")? + "api_key:".len();
+            let key_end = key_column + entry.find(':')? + 1;
             out.push_str(&body[..key_end]);
             out.push_str(" \"\"");
             out.push_str(&line[body.len()..]);

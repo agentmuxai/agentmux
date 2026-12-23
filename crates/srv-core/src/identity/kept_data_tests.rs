@@ -83,10 +83,35 @@ fn a_second_removal_deletes_nothing() {
 
 #[test]
 fn a_key_written_into_a_settings_copy_is_blanked_and_a_reference_to_one_stays() {
-    let text = "model:\n  api_key: sk-written\n  base_url: x\nother:\n  - api_key: \"sk-two\"\n  api_key: \"${OPENAI_API_KEY}\"\n# api_key: note\n";
-    let want = "model:\n  api_key: \"\"\n  base_url: x\nother:\n  - api_key: \"\"\n  api_key: \"${OPENAI_API_KEY}\"\n# api_key: note\n";
+    let text = "model:\n  api_key: sk-written\n  base_url: x\nother:\n  - api_key: \"sk-two\"\n  api_key: \"${OPENAI_API_KEY}\"\n";
+    let want = "model:\n  api_key: \"\"\n  base_url: x\nother:\n  - api_key: \"\"\n  api_key: \"${OPENAI_API_KEY}\"\n";
     assert_eq!(without_written_keys(text), Some((want.to_string(), true)));
     assert_eq!(without_written_keys("model:\n  api_key_env: MY_KEY\n"), Some(("model:\n  api_key_env: MY_KEY\n".to_string(), false)));
     assert_eq!(without_written_keys("model: {api_key: sk-written}\n"), None);
     assert_eq!(without_written_keys("model:\n  api_key: |\n    sk-written\n"), None);
+}
+
+#[test]
+fn a_key_with_blanks_before_its_colon_is_blanked_too() {
+    let want = "model:\n  api_key : \"\"\n";
+    assert_eq!(without_written_keys("model:\n  api_key : sk-written\n"), Some((want.to_string(), true)));
+    assert_eq!(without_written_keys("model:\n  \"api_key\" : sk-written\n"), None);
+}
+
+#[test]
+fn a_key_written_on_the_lines_below_takes_the_file_with_it() {
+    assert_eq!(without_written_keys("model:\n  api_key:\n    sk-written\n"), None);
+    assert_eq!(without_written_keys("model:\n  api_key:\n\n    \"sk-written\"\n  base_url: x\n"), None);
+    assert_eq!(without_written_keys("model:\n  api_key: sk-writ\n    ten\n"), None);
+    let empty = "model:\n  api_key:\n  base_url: x\n";
+    assert_eq!(without_written_keys(empty), Some((empty.to_string(), false)));
+}
+
+#[test]
+fn a_commented_out_key_is_dropped_and_a_commented_reference_stays() {
+    let want = "model:\n  base_url: x\n";
+    assert_eq!(without_written_keys("model:\n  # api_key: sk-old\n  base_url: x\n"), Some((want.to_string(), true)));
+    assert_eq!(without_written_keys("# api_key:\n#   sk-old\n"), None);
+    let kept = "# api_key: ${OPENAI_API_KEY}\napi_key_env: MY_KEY\n";
+    assert_eq!(without_written_keys(kept), Some((kept.to_string(), false)));
 }
