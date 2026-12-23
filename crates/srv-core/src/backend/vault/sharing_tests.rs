@@ -1028,9 +1028,10 @@ fn a_delete_made_while_the_vault_is_not_yet_writing_keeps_an_arrived_edit_too() 
 #[test]
 fn an_arrived_edit_that_cannot_be_opened_brings_nothing_back_and_holds_up_nothing_else() {
     let (a, b) = (machine(1), machine(2));
-    a.add_vault(WORK, "Work");
+    // Added before the set-up shares the Vault, which the set-up makes.
     a.add_entry("entry-3", "Third key", WORK);
     let (_, on_b) = edits_arrived_and_not_taken(&a, &b);
+    assert!(held(&b, &on_b, "Third key").is_some(), "the other machine has it before it is deleted here");
     let record = crate::backend::vault::link_ids(&a.store, &["entry-1"]).unwrap()["entry-1"].clone();
     let damaged = a.store.conn().lock().unwrap().execute("UPDATE db_sync_log SET body = X'00' WHERE record = ?1 AND machine = ?2", [&record, &b.id]).unwrap();
     assert_eq!(damaged, 1);
