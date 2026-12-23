@@ -672,7 +672,8 @@ impl Store {
     }
 
     /// The id of the task `agent` held at `at_ms`: the latest one it took by then that nothing had ended (completed,
-    /// submitted, released, expired, cancelled, given to another agent or taken back) before `at_ms`. An agent took a
+    /// submitted and not sent back to it, released, handed back, paused, expired, cancelled, given to another agent or
+    /// taken back) before `at_ms`. An agent took a
     /// task when it claimed it (the agent is the line's actor), or when the board started it on the agent or began
     /// tracking its work (the operator is the actor, and the line's text names the agent). What the Audit links a row
     /// to. The history is kept 30 days after a task finishes, so an older row has none.
@@ -698,8 +699,13 @@ impl Store {
                  SELECT t.work_id FROM took t
                   WHERE NOT EXISTS (SELECT 1 FROM db_work_events x
                                      WHERE x.work_id = t.work_id AND x.at > t.at AND x.at <= ?2
-                                       AND x.kind IN ('completed', 'submitted', 'released', 'expired', 'cancelled',
-                                                      'assigned', 'reassigned', 'taken_back'))
+                                       AND (x.kind IN ('completed', 'released', 'handed_back', 'expired', 'cancelled',
+                                                       'assigned', 'reassigned', 'taken_back')
+                                            OR (x.kind = 'held' AND x.from_state = 'claimed')
+                                            OR (x.kind = 'submitted' AND NOT EXISTS (
+                                                    SELECT 1 FROM db_work_events b
+                                                     WHERE b.work_id = t.work_id AND b.kind = 'sent_back' AND b.to_state = 'claimed'
+                                                       AND b.at >= x.at AND b.at <= ?2))))
                   ORDER BY t.at DESC, t.id DESC",
         )?;
         let rows = stmt.query_map(params![agent, at_ms], |r| r.get::<_, String>(0))?;

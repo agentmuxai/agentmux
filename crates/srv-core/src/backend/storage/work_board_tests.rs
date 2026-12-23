@@ -663,8 +663,30 @@ fn a_quit_holder_s_claims_follow_the_rules_of_a_run_out_lease() {
     assert_eq!((kept.state.as_str(), kept.claimed_by.as_str()), (work_state::REVIEW, "mirin"));
     let held = s.work_queue_get("noted").unwrap().unwrap();
     assert_eq!((held.state.as_str(), held.result.as_str()), (work_state::HELD, "quit"));
+    let history = s.work_events("noted", 10).unwrap();
+    assert!(history.iter().any(|e| e.kind == "released" && e.actor == "agentmux" && e.body == "quit"), "{history:?}");
     // Another agent's claim stays, though its lease has run out too.
     assert_eq!(s.work_queue_get("theirs").unwrap().unwrap().state, work_state::CLAIMED);
+}
+
+#[test]
+fn a_hold_comes_back_with_a_send_back_and_ends_on_a_hand_back_or_a_pause() {
+    let (s, _d) = store();
+    let line = |id: &str, at: i64, kind: &str, from: &str, to: &str| {
+        let ev = WorkEvent { work_id: id.into(), at, actor: "mirin".into(), kind: kind.into(), from_state: from.into(), to_state: to.into(), ..Default::default() };
+        s.work_event_add(&ev).unwrap();
+    };
+    for id in ["sent", "given", "paused"] {
+        line(id, 1000, "claimed", "open", "claimed");
+    }
+    line("sent", 2000, "submitted", "claimed", "review");
+    line("sent", 3000, "sent_back", "review", "claimed");
+    line("given", 3000, "handed_back", "claimed", "open");
+    line("paused", 3000, "held", "claimed", "held");
+
+    assert_eq!(s.work_holds_at("mirin", 3500).unwrap(), vec!["sent".to_string()]);
+    // While it waited in Review it was not held.
+    assert!(!s.work_holds_at("mirin", 2500).unwrap().contains(&"sent".to_string()));
 }
 
 #[test]

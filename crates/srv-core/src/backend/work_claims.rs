@@ -6,6 +6,7 @@
 //! `server::agent_resources` and the teardown re-export them under their old paths.
 
 use crate::backend::storage::store::Store;
+use crate::backend::storage::work_board::WorkEvent;
 use crate::backend::storage::work_queue::{work_state, WorkItem};
 
 /// Same holder rule as the store's release (`HOLDER_BY_UID`): by UID when
@@ -37,7 +38,23 @@ pub fn release_claims(work_store: &Store, mstore: &Store, a: &str, u: Option<&st
             continue;
         }
         released += 1;
-        if work_store.work_queue_get(&w.id).ok().flatten().is_some_and(|i| i.state == work_state::REVIEW) {
+        let to = work_store.work_queue_get(&w.id).ok().flatten().map(|i| i.state).unwrap_or_default();
+        // The line ends the holder's hold. Not under its name: that would read as the agent turning the task down.
+        let line = WorkEvent {
+            work_id: w.id.clone(),
+            at: now,
+            actor: "agentmux".into(),
+            actor_kind: "system".into(),
+            kind: "released".into(),
+            from_state: work_state::CLAIMED.into(),
+            to_state: to.clone(),
+            body: reason.to_string(),
+            ..Default::default()
+        };
+        if let Err(e) = work_store.work_event_add(&line) {
+            tracing::warn!(target: "workqueue", task = %w.id, error = %e, "the release was not written in the task's history");
+        }
+        if to == work_state::REVIEW {
             tell_leader_pr_open(mstore, work_store, w);
         }
     }
