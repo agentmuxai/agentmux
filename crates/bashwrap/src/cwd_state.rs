@@ -76,8 +76,9 @@ impl CwdState {
 
     /// `agent`: the subagent that made the call, if any. A subagent keeps
     /// its own state file next to the instance's: it starts where it last
-    /// left off, or, on its first call, where the main agent is; and its
-    /// `cd` is written only to its own file. Before this, the main agent and
+    /// left off, or, on its first call, where the main agent is (unless the
+    /// CLI gave it a folder of its own, such as a worktree: then there); and
+    /// its `cd` is written only to its own file. Before this, the main agent and
     /// every subagent shared the instance's file, so a subagent's `cd` moved
     /// the main agent's next command into the subagent's checkout, where a
     /// `git commit` committed the subagent's work
@@ -106,11 +107,16 @@ impl CwdState {
         }
         let agent = agent.map(str::trim).filter(|a| !a.is_empty());
         let own = path.as_deref().zip(agent).map(|(p, a)| agent_state_path(p, a));
+        let given = std::env::current_dir().ok();
+        let main_file = path.as_deref().filter(|p| agent.is_none() || started_where_the_main_agent_did(p, given.as_deref()));
         let start_dir = own
             .as_deref()
             .and_then(restore_cwd)
-            .or_else(|| path.as_deref().and_then(restore_cwd))
-            .or_else(|| std::env::current_dir().ok());
+            .or_else(|| main_file.and_then(restore_cwd))
+            .or_else(|| given.clone());
+        if let (None, Some(p), Some(given)) = (agent, path.as_deref(), given.as_deref()) {
+            let _ = std::fs::write(main_start_path(p), given.to_string_lossy().as_bytes());
+        }
         // Subagents come and go; the main agent's calls clear out the files of
         // ones long gone.
         if agent.is_none() {
@@ -119,6 +125,20 @@ impl CwdState {
             }
         }
         Self { path: own.or(path), start_dir }
+    }
+}
+
+/// Beside the instance's state file: the folder the CLI starts the main agent's shells in.
+fn main_start_path(instance_file: &Path) -> PathBuf {
+    instance_file.with_extension("start")
+}
+
+/// Whether the CLI started this call's shell in the folder it starts the main agent's in. A subagent given another one
+/// (a worktree) must not be moved back to the main agent's checkout. Unknown (nothing recorded yet) counts as the same.
+fn started_where_the_main_agent_did(instance_file: &Path, given: Option<&Path>) -> bool {
+    match (std::fs::read_to_string(main_start_path(instance_file)), given) {
+        (Ok(recorded), Some(given)) => Path::new(recorded.trim()) == given,
+        _ => true,
     }
 }
 
@@ -310,6 +330,29 @@ mod tests {
         assert_eq!(CwdState::load(Some("sub-2")).start_dir.as_deref(), Some(main_dir.as_path()));
         // An empty agent id is the main agent.
         assert_eq!(CwdState::load(Some("  ")).path.as_deref(), Some(main_file.as_path()));
+        drop(_override);
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// A subagent the CLI started in a folder of its own (a worktree) starts there, not where the main agent is.
+    #[test]
+    fn a_subagent_given_its_own_folder_starts_there() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let scratch = unique_temp_dir("worktree-agent-cwd");
+        let (main_at, main_start) = (scratch.join("main-at"), scratch.join("main-start"));
+        std::fs::create_dir_all(&main_at).unwrap();
+        let main_file = scratch.join("inst.cwd");
+        std::fs::write(&main_file, main_at.to_string_lossy().as_bytes()).unwrap();
+        let _override = EnvVarGuard::set(CWD_STATE_FILE_OVERRIDE_ENV, main_file.to_str().unwrap());
+        let here = std::env::current_dir().unwrap();
+
+        // The CLI starts the main agent's shells elsewhere, so this process's folder is the subagent's own.
+        std::fs::write(main_start_path(&main_file), main_start.to_string_lossy().as_bytes()).unwrap();
+        assert_eq!(CwdState::load(Some("sub-1")).start_dir.as_deref(), Some(here.as_path()));
+
+        // Once the main agent's own call records this folder, a new subagent started in it follows the main agent.
+        CwdState::load(None);
+        assert_eq!(CwdState::load(Some("sub-2")).start_dir.as_deref(), Some(main_at.as_path()));
         drop(_override);
         let _ = std::fs::remove_dir_all(&scratch);
     }
