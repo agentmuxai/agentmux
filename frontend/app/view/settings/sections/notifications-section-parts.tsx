@@ -40,7 +40,7 @@ function BrowserPermissionRow({ browser }: { browser: NonNullable<HostNotificati
             control={
                 <Switch>
                     <Match when={browser.state() === "default"}>
-                        <Button onClick={() => void browser.request()}>{t("settings.notifications.browser.allow")}</Button>
+                        <Button onClick={() => browser.request()}>{t("settings.notifications.browser.allow")}</Button>
                     </Match>
                     <Match when={browser.state() === "granted"}>
                         <span class="setting-devices-muted">{t("settings.notifications.browser.allowed")}</span>
@@ -183,7 +183,7 @@ export function TestNotificationRow({ browser }: { browser: HostNotifications })
                 description={NOTIFICATIONS_SETTINGS.osTest.description}
                 control={
                     <Show when={browser?.state() !== "denied"} fallback={blockedText()}>
-                        <Button onClick={() => void send().catch(() => {})}>{t("settings.notifications.test.send")}</Button>
+                        <Button onClick={() => send().catch(() => {})}>{t("settings.notifications.test.send")}</Button>
                     </Show>
                 }
             />
