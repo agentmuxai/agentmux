@@ -495,7 +495,12 @@ fn two_agents(state: &AppState) {
     }
 }
 
-const KORP: (&str, &str) = ("uid-korp", "korp");
+/// `korp`, under an id of its own in each test: the limit on requests waiting for the person is counted by id, in a
+/// registry that every test in the process shares.
+fn korp(uid: &'static str) -> (&'static str, &'static str) {
+    (uid, "korp")
+}
+
 const BOXED: (&str, &str) = ("uid-boxed", "boxed");
 
 /// A drone of `owner`'s with one step on this computer, run in `dir`: this test binary, with `script` as its argument.
@@ -523,12 +528,13 @@ async fn fire_as(state: &AppState, who: (&str, &str), drone: &DroneDefinition) -
 
 #[tokio::test]
 async fn a_step_on_this_computer_runs_only_after_the_person_was_shown_the_command() {
+    let me = korp("uid-host-shown");
     let state = crate::server::tests::test_state();
     two_agents(&state);
     let dir = tempfile::tempdir().unwrap();
     let d = on_this_computer(&state, "korp", dir.path(), "a.txt");
     assert!(gate_of(&state, &d).unwrap_err().contains("has not been let run"), "nothing was asked yet");
-    let first = fire_as(&state, KORP, &d).await.unwrap();
+    let first = fire_as(&state, me, &d).await.unwrap();
     assert_eq!(first["asked"], true, "{first}");
     let shown = open_request(&first).facts["reaches"].clone();
     assert!(shown.starts_with("runs on this computer: [") && shown.contains("a.txt"), "{shown}");
@@ -558,6 +564,7 @@ async fn a_container_agent_neither_makes_nor_starts_a_step_on_this_computer() {
 
 #[tokio::test]
 async fn a_drone_started_from_outside_has_no_step_on_this_computer() {
+    let me = korp("uid-host-outside");
     let state = crate::server::tests::test_state();
     two_agents(&state);
     let dir = tempfile::tempdir().unwrap();
@@ -566,29 +573,30 @@ async fn a_drone_started_from_outside_has_no_step_on_this_computer() {
     let err = fire_as(&state, remote, &d).await.unwrap_err();
     assert!(err.starts_with("FORBIDDEN") && err.contains("another computer"), "{err}");
     // Let run first, then given an event trigger: neither an agent nor the step itself goes on.
-    let first = fire_as(&state, KORP, &d).await.unwrap();
+    let first = fire_as(&state, me, &d).await.unwrap();
     crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&first)).await.unwrap();
     let mut outside = state.id_store.drone_get(&d.id).unwrap().unwrap();
     outside.triggers = Some(vec![serde_json::from_value(json!({ "id": "t-out", "kind": "event" })).unwrap()]);
     state.id_store.drone_upsert(&outside).unwrap();
-    let err = fire_as(&state, KORP, &d).await.unwrap_err();
+    let err = fire_as(&state, me, &d).await.unwrap_err();
     assert!(err.contains("outside event"), "{err}");
     assert!(gate_of(&state, &d).unwrap_err().contains("outside event"));
 }
 
 #[tokio::test]
 async fn a_changed_command_is_not_the_one_that_was_let_run() {
+    let me = korp("uid-host-changed");
     let state = crate::server::tests::test_state();
     two_agents(&state);
     let dir = tempfile::tempdir().unwrap();
     let d = on_this_computer(&state, "korp", dir.path(), "d.txt");
-    let first = fire_as(&state, KORP, &d).await.unwrap();
+    let first = fire_as(&state, me, &d).await.unwrap();
     crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&first)).await.unwrap();
 
     // The script it names changes: the step refuses, and the next fire asks again.
     std::fs::write(dir.path().join("d.txt"), "two").unwrap();
     assert!(gate_of(&state, &d).unwrap_err().contains("has not been let run"));
-    assert_eq!(fire_as(&state, KORP, &d).await.unwrap()["asked"], true);
+    assert_eq!(fire_as(&state, me, &d).await.unwrap()["asked"], true);
     std::fs::write(dir.path().join("d.txt"), "one").unwrap();
     gate_of(&state, &d).unwrap();
 
@@ -601,11 +609,12 @@ async fn a_changed_command_is_not_the_one_that_was_let_run() {
 
 #[tokio::test]
 async fn what_changed_while_the_person_was_asked_does_not_run() {
+    let me = korp("uid-host-asked");
     let state = crate::server::tests::test_state();
     two_agents(&state);
     let dir = tempfile::tempdir().unwrap();
     let d = on_this_computer(&state, "korp", dir.path(), "e.txt");
-    let asked = fire_as(&state, KORP, &d).await.unwrap();
+    let asked = fire_as(&state, me, &d).await.unwrap();
     std::fs::write(dir.path().join("e.txt"), "swapped").unwrap();
     let err = crate::server::drone_fire::run_after_countdown(state.clone(), open_request(&asked)).await.unwrap_err();
     assert!(err.contains("changed while the request waited"), "{err}");
@@ -615,6 +624,7 @@ async fn what_changed_while_the_person_was_asked_does_not_run() {
 
 #[tokio::test]
 async fn a_command_too_long_to_be_shown_whole_is_not_asked_for() {
+    let me = korp("uid-host-long");
     let state = crate::server::tests::test_state();
     two_agents(&state);
     let dir = tempfile::tempdir().unwrap();
@@ -622,19 +632,20 @@ async fn a_command_too_long_to_be_shown_whole_is_not_asked_for() {
     let mut long = state.id_store.drone_get(&d.id).unwrap().unwrap();
     long.graph.nodes[0].data["command"].as_array_mut().unwrap().push(json!("x".repeat(500)));
     upsert_drone(&state, long).unwrap();
-    let err = fire_as(&state, KORP, &d).await.unwrap_err();
+    let err = fire_as(&state, me, &d).await.unwrap_err();
     assert!(err.starts_with("INVALID_ARG") && err.contains("too long"), "{err}");
 }
 
 #[tokio::test]
 async fn a_drone_that_calls_one_with_a_step_on_this_computer_is_not_started_by_an_agent() {
+    let me = korp("uid-host-calls");
     let state = crate::server::tests::test_state();
     two_agents(&state);
     let dir = tempfile::tempdir().unwrap();
     let callee = on_this_computer(&state, "korp", dir.path(), "g.txt");
     let caller = saved(&state, "calls it", json!([calls(&callee.id)]));
     state.id_store.access_set_owner(&caller.id, "korp", 1).unwrap();
-    let err = fire_as(&state, KORP, &caller).await.unwrap_err();
+    let err = fire_as(&state, me, &caller).await.unwrap_err();
     assert!(err.contains("calls a drone with a step on this computer"), "{err}");
 }
 
