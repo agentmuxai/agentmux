@@ -31,7 +31,7 @@ use crate::backend::user_sync::members::Kind;
 use crate::backend::user_sync::rewind::Marks;
 use crate::backend::user_sync::ops::{self, Ctx, Held, JoinReq, Joined, KeysAns, KeysReq, MembersAns, MembersReq, PullAns, PullReq, PushAns, PushReq};
 use crate::backend::user_sync::round::{self, CallError, Ended, PeerCalls, Round, Session};
-use crate::backend::user_sync::{chain_store, log, status};
+use crate::backend::user_sync::{chain_store, kanban, kanban_share, log, status};
 use crate::backend::vault::seal;
 use crate::backend::vault::sharing::{self, Offer};
 use crate::backend::vault::sync_capture;
@@ -154,6 +154,7 @@ pub(crate) fn install(state: AppState) {
                     WAKE.notify_one();
                     crate::server::vault_handlers::publish_event(&state.broker);
                 }
+                board_pass(&state).await;
                 for (store, last) in stores.iter().zip(last.iter_mut()) {
                     // A store that holds no collection is left alone: the shared store is always looked at, as before.
                     if Arc::ptr_eq(store, &state.id_store) || sync_ops::has_sync_tables(store) {
@@ -165,14 +166,23 @@ pub(crate) fn install(state: AppState) {
                     WAKE.notify_one();
                     crate::server::vault_handlers::publish_event(&state.broker);
                 }
+                board_pass(&state).await;
+                take_offers(&state, &mut asked, vaults).await;
                 if vaults {
-                    take_offers(&state, &mut asked).await;
                     sync_rejoin::tell_removed(&state, &mut removals).await;
                     sync_rejoin::ask_rejoins(&state, &mut removals).await;
                 }
             }
         }
     });
+}
+
+/// Writes what changed on the shared boards and takes what arrived; the pane reads again when something did.
+async fn board_pass(state: &AppState) {
+    let taking = state.clone();
+    if tokio::task::spawn_blocking(move || super::board_share::pass(&taking)).await.unwrap_or(false) {
+        crate::server::work_queue::publish_changed(state);
+    }
 }
 
 /// The collections to sync, read from this machine's state under the lock: none unless this install holds it.
@@ -194,6 +204,10 @@ fn plans(store: &Store, wan: &WanIdentityStore) -> Result<Vec<Plan>, String> {
         let mut out = Vec::new();
         for (collection, chain) in ctx.chains.iter() {
             let Ok(state) = chain.state(collection) else { continue };
+            // A board whose sharing was switched off is not synced.
+            if kanban_share::switched_off(ctx.conn, collection) {
+                continue;
+            }
             if !state.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine) {
                 continue;
             }
@@ -399,7 +413,7 @@ pub(crate) async fn knock_peers(state: &AppState) {
 
 /// Asks each machine on the LAN that is proven to be the person's own which Vaults it offers (`sync.offers`), and joins the
 /// ones this machine takes. A machine that is only on the same network is never asked: it proves nothing.
-async fn take_offers(state: &AppState, asked: &mut HashMap<String, Instant>) {
+async fn take_offers(state: &AppState, asked: &mut HashMap<String, Instant>, vaults: bool) {
     let Some(slug) = signer_or_say(state) else { return };
     let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return };
     let store = state.identity_store.clone();
@@ -419,7 +433,11 @@ async fn take_offers(state: &AppState, asked: &mut HashMap<String, Instant>) {
         }
         let Ok(OffersAns { offers }) = answer_of::<OffersAns>(send::call(state, &slug, &peer.host, "sync.offers", json!({}), REASON).await) else { continue };
         for offer in offers {
-            join_offered(state, &store, &wan, &slug, &peer, offer).await;
+            if offer.kind == kanban::KIND {
+                super::board_share::join(state, &slug, &peer, offer).await;
+            } else if vaults {
+                join_offered(state, &store, &wan, &slug, &peer, offer).await;
+            }
         }
     }
 }

@@ -46,6 +46,7 @@ use agentmux_common::time::now_ms;
 
 pub(crate) fn publish_changed(state: &AppState) {
     state.broker.publish_event::<crate::backend::mps_events::WorkQueueChanged>(&(), vec![], 0);
+    crate::server::remote_ops::board_share::kanban_changed();
 }
 
 fn err(code: StatusCode, msg: impl Into<String>) -> (StatusCode, Json<Value>) {

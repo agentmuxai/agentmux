@@ -21,6 +21,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
 use crate::backend::user_sync::adapter::AdapterSource;
 use crate::backend::user_sync::kanban::KanbanSource;
+use crate::backend::user_sync::kanban_share;
 use crate::backend::vault::seal;
 use crate::backend::vault::sharing::{self, Offer};
 use crate::backend::vault::sync_adapter::VaultSource;
@@ -80,6 +81,10 @@ pub(super) fn vault_gate(state: &AppState) -> VaultGate {
 /// machine does not hold; with the Vault key not read yet it is told "locked", which asks it to come back later and says nothing about
 /// whether it is a member.
 fn closed_to_vaults(ctx: &Ctx, gate: VaultGate, collection: &str) -> Result<(), OpError> {
+    // A board whose sharing was switched off here is served to nobody.
+    if kanban_share::switched_off(ctx.conn, collection) {
+        return Err(OpError::NotMember);
+    }
     if gate.on && gate.unlocked {
         return Ok(());
     }
@@ -130,13 +135,15 @@ fn exec<Req, Ans>(
     with_ctx(store, wan, proven, |ctx| run(ctx, machine, req).map_err(refusal))?
 }
 
-/// The stores a collection can live in: the shared store, which holds the Kanban's, and the identity store, which holds the
-/// Vault (and its sync log, because a Vault's merge reads the log over the Vault's own connection). One entry when they are the
-/// same store.
+/// The stores a collection can live in: the shared store; the identity store, which holds the Vault (and its sync log,
+/// because a Vault's merge reads the log over the Vault's own connection); and the Kanban's, which holds the boards'
+/// logs beside their tables. Each store once.
 pub(super) fn stores(state: &AppState) -> Vec<Arc<Store>> {
     let mut out = vec![state.id_store.clone()];
-    if !Arc::ptr_eq(&state.id_store, &state.identity_store) {
-        out.push(state.identity_store.clone());
+    for store in [&state.identity_store, &state.work_store] {
+        if !out.iter().any(|held| Arc::ptr_eq(held, store)) {
+            out.push(store.clone());
+        }
     }
     out
 }
@@ -216,9 +223,7 @@ pub(super) async fn hello(state: &AppState, caller: &RemoteCaller, params: Value
                 let mut held = ops::hello(ctx, who, &req.collections)?;
                 // While Vault sync is off here, a Vault's collection is not named to anyone. (Locked is not off: what a machine holds is
                 // still told, and what needs the Vault key is what is refused.)
-                if !gate.on {
-                    held.retain(|h| closed_to_vaults(ctx, gate, &h.collection).is_ok());
-                }
+                held.retain(|h| !kanban_share::switched_off(ctx.conn, &h.collection) && (gate.on || closed_to_vaults(ctx, gate, &h.collection).is_ok()));
                 Ok(held)
             })?);
         }
@@ -241,26 +246,30 @@ pub(super) struct OffersAns {
     pub(super) offers: Vec<Offer>,
 }
 
-/// `sync.offers`: the Vaults this machine would take the caller into at once, named, from every store that can hold one. The
-/// caller is answered only if it is proven to be the person's own machine; to any other the list is empty.
+/// `sync.offers`: the Vaults and shared boards this machine would take the caller into at once, named, from every store
+/// that can hold one. The caller is answered only if it is proven to be the person's own machine; to any other the list
+/// is empty.
 pub(super) async fn offers(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
     let (req, wan, proven, machine) = prelude::<OffersReq>(state, caller, "sync.offers", params).await?;
-    // While Vault sync is off here, nothing is offered and a knock is not looked at.
-    if !vault_sync_on(state) {
-        return serde_json::to_value(OffersAns { offers: Vec::new() }).map_err(failed);
-    }
-    // A machine that knocks has a Vault to offer: this one asks it for the list at once, if it is proven to be the person's own.
+    // While Vault sync is off here, no Vault is offered. Boards have their own switch, one for each board.
+    let vaults = vault_sync_on(state);
+    // A machine that knocks has something to offer: this one asks it for the list at once, if it is proven to be the person's own.
     if req.knock && proven.proves() {
         super::sync_loop::knock(&machine);
     }
     let stores = stores(state);
     let answer = tokio::task::spawn_blocking(move || -> Result<OffersAns, RemoteRefusal> {
         let mut offers = Vec::new();
-        for (at, store) in stores.iter().enumerate() {
-            if at > 0 && !has_sync_tables(store) {
+        for store in &stores {
+            // A store that never held a collection has nothing to offer, and asking makes no table in it.
+            if !has_sync_tables(store) {
                 continue;
             }
-            offers.extend(exec(store, &wan, &machine, proven, (), |ctx, who, ()| sharing::offers(ctx, who))?);
+            offers.extend(exec(store, &wan, &machine, proven, (), |ctx, who, ()| {
+                let mut found = if vaults { sharing::offers(ctx, who)? } else { Vec::new() };
+                found.extend(kanban_share::offers(ctx, who)?);
+                Ok(found)
+            })?);
         }
         Ok(OffersAns { offers })
     })

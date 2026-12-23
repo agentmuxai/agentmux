@@ -15,6 +15,7 @@
 pub(crate) mod agent_ops;
 pub(crate) mod app_ops;
 pub(crate) mod audit_ops;
+pub(crate) mod board_share;
 mod disk_ops;
 mod drone_ops;
 pub(crate) mod fleet_sync;

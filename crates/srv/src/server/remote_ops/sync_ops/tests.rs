@@ -389,7 +389,7 @@ async fn while_vault_sync_is_off_nothing_of_a_vault_is_answered_and_the_kanban_s
 }
 
 #[tokio::test]
-async fn while_vault_sync_is_off_a_machine_is_offered_nothing_and_a_knock_is_not_taken() {
+async fn while_vault_sync_is_off_a_machine_is_offered_no_vault() {
     let state = with_two_stores();
     let p = peer();
     collection_in(&state.identity_store, &state, "vault", &p);
