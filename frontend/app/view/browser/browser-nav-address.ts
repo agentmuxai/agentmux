@@ -14,6 +14,7 @@ import { settingsAtom } from "@/store/config-signals";
 import type { BrowserViewModel } from "./browser-model";
 import { createAddressAutocomplete, inlineCompletion, type AddressAutocomplete } from "./address-autocomplete";
 import { createFirstClickSelectAll } from "./address-select-all";
+import { logAddress } from "@/util/log-address";
 
 export interface BrowserNavBarProps {
     model: BrowserViewModel;
@@ -119,7 +120,7 @@ export function useAddressBarState(props: BrowserNavBarProps): AddressBarState {
         const modelUrl = model.urlAtom();
         const focused = document.activeElement === addressInputRef;
         const willUpdate = !focused && modelUrl !== addressBar();
-        diag(`sync urlAtom=${JSON.stringify(modelUrl)} addressBar=${JSON.stringify(addressBar())} focused=${focused} willUpdate=${willUpdate}`);
+        diag(`sync urlAtom=${logAddress(modelUrl, model.identityAtom?.())} addressBar=${logAddress(addressBar(), model.identityAtom?.())} focused=${focused} willUpdate=${willUpdate}`);
         if (focused) return;
         if (modelUrl !== addressBar()) setAddressBar(modelUrl);
     });
@@ -188,7 +189,7 @@ export function useAddressNavigation(props: BrowserNavBarProps, address: Address
 
     const handleNavigate = () => {
         const url = address.addressBar().trim();
-        diag(`input-submit value=${JSON.stringify(url)}`);
+        diag(`input-submit value=${logAddress(url, model.identityAtom?.())}`);
         if (!url) return;
 
         // The suggestion Enter picks: the highlighted one, else the engine's
@@ -197,7 +198,7 @@ export function useAddressNavigation(props: BrowserNavBarProps, address: Address
         const chosen = autocomplete.chosen(typed());
         autocomplete.close();
         if (chosen?.url) {
-            diag(`input-submit chosen=${chosen.type} url=${JSON.stringify(chosen.url)}`);
+            diag(`input-submit chosen=${chosen.type} url=${logAddress(chosen.url, model.identityAtom?.())}`);
             navigateTo(chosen.url);
             return;
         }

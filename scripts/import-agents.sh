@@ -242,17 +242,17 @@ import_into() {
             "SELECT group_concat(name) FROM pragma_table_info('db_agent_definitions');" \
             2>/dev/null || echo "")
         local _col_updated_at _col_user_hidden _col_slug
-        if echo "$_src_cols" | grep -qw "updated_at"; then
+        if grep -qw "updated_at" <<< "$_src_cols"; then
             _col_updated_at="updated_at"
         else
             _col_updated_at="created_at"
         fi
-        if echo "$_src_cols" | grep -qw "user_hidden"; then
+        if grep -qw "user_hidden" <<< "$_src_cols"; then
             _col_user_hidden="user_hidden"
         else
             _col_user_hidden="0"
         fi
-        if echo "$_src_cols" | grep -qw "slug"; then
+        if grep -qw "slug" <<< "$_src_cols"; then
             _col_slug="slug"
         else
             _col_slug="''"

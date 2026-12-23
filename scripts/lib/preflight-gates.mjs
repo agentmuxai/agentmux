@@ -42,6 +42,7 @@ export const GATES = [
     { id: "import-ratchets", name: "import ratchets", cmd: ["node", "scripts/check-import-ratchets.mjs"] },
     { id: "function-sizes", name: "function size ratchet", cmd: ["node", "scripts/check-function-sizes.mjs"] },
     { id: "srv-http-clients", name: "srv HTTP clients", cmd: ["node", "scripts/check-srv-http-clients.mjs"] },
+    { id: "quiet-grep-pipes", name: "no pipeline ends in grep -q", cmd: ["node", "scripts/check-quiet-grep-pipes.mjs"] },
     {
         id: "doc-references",
         name: "docs reference check",
