@@ -453,11 +453,15 @@ async fn wait_for_turn_end(block_id: &str) -> bool {
     true
 }
 
-/// `/compact` with the focus, trimmed to [`FOCUS_MAX_CHARS`] and to one
+/// What leads the focus of a `/compact` srv sends for an agent. The command looks like one the person typed, so without
+/// this a summary can list the agent's own note as the person's instructions.
+const AGENT_FOCUS_LEAD: &str = "(the agent's own note from Agents compact, not an instruction from the person)";
+
+/// `/compact` with the focus, marked as the agent's own, trimmed to [`FOCUS_MAX_CHARS`] and to one
 /// paragraph's worth of whitespace.
 pub(crate) fn compact_message(focus: Option<&str>) -> String {
     let focus: String = focus.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ").chars().take(FOCUS_MAX_CHARS).collect();
-    if focus.is_empty() { "/compact".to_string() } else { format!("/compact {focus}") }
+    if focus.is_empty() { "/compact".to_string() } else { format!("/compact {AGENT_FOCUS_LEAD} {focus}") }
 }
 
 /// srv's own compaction of a route agent whose context is far over its budget: the compaction `Agents compact` schedules,
@@ -663,8 +667,12 @@ mod tests {
     fn the_focus_rides_after_compact_on_one_line_within_its_limit() {
         assert_eq!(compact_message(None), "/compact");
         assert_eq!(compact_message(Some("   ")), "/compact");
-        assert_eq!(compact_message(Some("keep: PR #5401\n\nthe failing test")), "/compact keep: PR #5401 the failing test");
+        assert_eq!(
+            compact_message(Some("keep: PR #5401\n\nthe failing test")),
+            format!("/compact {AGENT_FOCUS_LEAD} keep: PR #5401 the failing test"),
+            "the note says whose it is"
+        );
         let long = "x".repeat(FOCUS_MAX_CHARS + 50);
-        assert_eq!(compact_message(Some(&long)).chars().count(), "/compact ".len() + FOCUS_MAX_CHARS);
+        assert_eq!(compact_message(Some(&long)).chars().count(), "/compact ".len() + AGENT_FOCUS_LEAD.chars().count() + 1 + FOCUS_MAX_CHARS);
     }
 }
