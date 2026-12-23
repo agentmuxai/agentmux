@@ -29,6 +29,12 @@ use super::{ContainerManager, ContainerMountSpec, CLAUDE_CREDENTIALS_FILE};
 pub(crate) const STAGING_ROOT: &str = "container-credentials";
 const META_FILE: &str = "meta.json";
 
+/// The AgentMux root that every version shares, for what a container mounts. A version's own data folder would move the
+/// mount source at each upgrade, and the container would be removed and made again.
+pub(crate) fn mounted_root() -> Result<PathBuf, String> {
+    crate::srv_info::agentmux_root().ok_or_else(|| "AgentMux's folder isn't available".to_string())
+}
+
 /// Where an account's own login lives on the host, as far as this module needs it: the macOS Keychain, or the
 /// account's `.credentials.json`. One entry is addressed by its service name.
 pub(crate) trait Keychain {
@@ -817,7 +823,7 @@ impl ContainerManager {
     /// give or the mount would expose the copies. The container never gets the account's own file: it holds a copy of
     /// its own.
     pub async fn stage_login(&self, container_name: &str, config_dir: &str, spec: &ContainerMountSpec) -> Result<String, StageRefusal> {
-        let root = agentmux_common::data_paths::agentmux_root().map_err(|e| StageRefusal::Exposed(format!("AgentMux's data folder isn't available: {e}")))?;
+        let root = mounted_root().map_err(StageRefusal::Exposed)?;
         if staging_is_exposed(&root, &spec.bound_host_dirs()) {
             return Err(StageRefusal::Exposed("the folder that holds the container's copy of the login would be visible inside a container".to_string()));
         }
@@ -846,7 +852,7 @@ impl ContainerManager {
         let mut seen = std::collections::HashMap::new();
         let mut retry_at: std::collections::HashMap<String, std::time::Instant> = std::collections::HashMap::new();
         // What the start just synced is the baseline: a refresh in the first moments is a change from it.
-        if let Ok(root) = agentmux_common::data_paths::agentmux_root() {
+        if let Ok(root) = mounted_root() {
             for config_dir in staged_config_dirs(&root, container_name) {
                 let file = staging_dir(&root, container_name, &config_dir).join(CLAUDE_CREDENTIALS_FILE);
                 changed_since_last_look(&mut seen, &config_dir, modified(&file));
@@ -854,7 +860,7 @@ impl ContainerManager {
         }
         loop {
             tokio::time::sleep(WATCH_EVERY).await;
-            let Ok(root) = agentmux_common::data_paths::agentmux_root() else { return };
+            let Ok(root) = mounted_root() else { return };
             let dirs = staged_config_dirs(&root, container_name);
             if dirs.is_empty() {
                 return;
@@ -892,7 +898,7 @@ impl ContainerManager {
     /// copies, while the container is still there to ask which account it is signed in as. Best effort; it never
     /// fails the removal.
     pub(crate) async fn write_back_login(&self, container_name: &str) {
-        if let Ok(root) = agentmux_common::data_paths::agentmux_root() {
+        if let Ok(root) = mounted_root() {
             for config_dir in staged_config_dirs(&root, container_name) {
                 let _ = self.sync_login(container_name, &config_dir, false).await;
             }
@@ -902,7 +908,7 @@ impl ContainerManager {
     /// After a container is removed: deletes its staged logins, except one that holds a refresh that did not reach
     /// the account (it stays until a later sync can write it back).
     pub(crate) async fn drop_staged_login(&self, container_name: &str) {
-        let Ok(root) = agentmux_common::data_paths::agentmux_root() else {
+        let Ok(root) = mounted_root() else {
             return;
         };
         for config_dir in staged_config_dirs(&root, container_name) {
@@ -945,7 +951,7 @@ impl ContainerManager {
     }
 
     async fn sync_login(&self, container_name: &str, config_dir: &str, rebind_cleanup: bool) -> Result<PathBuf, String> {
-        let root = agentmux_common::data_paths::agentmux_root().map_err(|e| format!("AgentMux's data folder isn't available: {e}"))?;
+        let root = mounted_root()?;
         let file_id = self.container_account(container_name).await;
         let account = Self::settled_container_account(config_dir, file_id.as_deref());
         // No answer from the provider about the copy, so no proof to hold the sync to.

@@ -137,7 +137,7 @@ async fn run(pool: Arc<FsWatchPool>, tree: PathBuf) {
 
 /// Starts following the staged sign-in copies under the AgentMux root. Needs a running tokio runtime.
 pub fn start(pool: Arc<FsWatchPool>) {
-    let Ok(root) = agentmux_common::data_paths::agentmux_root() else { return };
+    let Ok(root) = crate::backend::container::keychain_credentials::mounted_root() else { return };
     start_at(pool, root.join(STAGING_ROOT));
 }
 
