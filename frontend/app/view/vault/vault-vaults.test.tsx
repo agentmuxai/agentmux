@@ -22,8 +22,10 @@ const createVault = vi.fn<(name: string, agents: unknown) => Promise<unknown>>()
 const updateVault = vi.fn<(id: string, name: string, agents: unknown) => Promise<unknown>>();
 const deleteVault = vi.fn<(id: string) => Promise<unknown>>();
 const setSigninVault = vi.fn<(profile: string, vaultId: string) => Promise<unknown>>();
+// The list as the pane has it, so a test can take a Vault away from under an open form.
+const [listed, setListed] = createSignal<VaultInfo[]>(vaults);
 vi.mock("./vault-store", () => ({
-    vaultList: () => vaults,
+    vaultList: () => listed(),
     signinVaultOf: () => ({ "profile:p-1": "vault-w" }),
     moveEntry: (id: string, v: string) => moveEntry(id, v),
     createVault: (n: string, a: unknown) => createVault(n, a),
@@ -61,6 +63,7 @@ const entry: VaultEntryInfo = {
 };
 
 beforeEach(() => {
+    setListed(vaults);
     for (const f of [moveEntry, createVault, updateVault, deleteVault, setSigninVault]) f.mockReset().mockResolvedValue({});
 });
 afterEach(cleanup);
@@ -250,5 +253,68 @@ describe("a Vault's form", () => {
         expect(screen.getByRole("alert").textContent).toBe("a Vault of that name exists");
         answer();
         await waitFor(() => expect(screen.queryByRole("region", { name: "Change Work" })).toBeNull());
+    });
+});
+
+describe("an open Vault form and the Vault picked", () => {
+    const select = () => screen.getByRole("combobox", { name: "Vault" }) as HTMLSelectElement;
+    const pick = (value: string) => fireEvent.change(select(), { target: { value } });
+    const form = (name: string) => screen.queryByRole("region", { name: `Change ${name}` });
+
+    /** The pane on Work, with its form open. */
+    function openWork() {
+        const [value, setValue] = createSignal("vault-w");
+        const onChange = vi.fn(setValue);
+        render(() => <VaultPicker value={value()} onChange={onChange} />);
+        fireEvent.click(screen.getByRole("button", { name: "Change Work" }));
+        return { onChange };
+    }
+    const nameBox = () => document.querySelector<HTMLInputElement>(".vault-editor input")!;
+    const rename = (name: string) => fireEvent.input(nameBox(), { target: { value: name } });
+
+    it("follows the picked Vault when nothing in it was changed, and closes on All Vaults", () => {
+        openWork();
+        pick("vault-n");
+        expect(form("Work")).toBeNull();
+        expect(form("Mine only")).toBeTruthy();
+        expect(nameBox().value).toBe("Mine only");
+        pick("");
+        expect(screen.queryByRole("region", { name: /^Change / })).toBeNull();
+    });
+
+    it("asks before leaving unsaved changes, and keeps them on Keep editing", () => {
+        const { onChange } = openWork();
+        rename("Work, renamed");
+        pick("vault-n");
+        expect(onChange).not.toHaveBeenCalled();
+        expect(screen.getByRole("group", { name: "Discard the changes to Work?" })).toBeTruthy();
+        expect(form("Work")).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+        expect(screen.queryByRole("group", { name: "Discard the changes to Work?" })).toBeNull();
+        expect(select().value).toBe("vault-w");
+        expect(nameBox().value).toBe("Work, renamed");
+        expect(updateVault).not.toHaveBeenCalled();
+    });
+
+    it("goes to the picked Vault on Discard changes, saving nothing", () => {
+        const { onChange } = openWork();
+        rename("Work, renamed");
+        pick("vault-n");
+        fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+        expect(onChange).toHaveBeenCalledWith("vault-n");
+        expect(select().value).toBe("vault-n");
+        expect(form("Work")).toBeNull();
+        expect(nameBox().value).toBe("Mine only");
+        expect(updateVault).not.toHaveBeenCalled();
+    });
+
+    it("closes, with its Save and any question, when its Vault is gone", () => {
+        openWork();
+        rename("Work, renamed");
+        pick("vault-n");
+        setListed(vaults.filter((v) => v.id !== "vault-w"));
+        expect(form("Work")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+        expect(screen.queryByRole("group", { name: "Discard the changes to Work?" })).toBeNull();
     });
 });
