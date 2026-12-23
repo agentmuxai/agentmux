@@ -35,8 +35,9 @@ pub(crate) fn dream_undo_op_impl(state: &AppState, dream_id: &str, op_id: &str, 
     let lock = decision_lock(dream_id);
     let _one = guard(&lock);
     let ran = undo_op_locked(state, dream_id, op_id, restore, by, now_ms)?;
-    // A person undoing one operation of a pass tells the same of its proposer as reverting the whole pass (a restore does not).
-    if !restore && by == trigger::PERSON && matches!(ran, Ran::Done { .. }) {
+    // A person undoing one operation of a pass tells the same of its proposer as reverting the whole pass (a restore does
+    // not). So does an undo stopped because the file changed since: the person wanted the change gone either way.
+    if !restore && by == trigger::PERSON {
         super::dream_trust_wire::record_revert(state, dream_id, now_ms);
     }
     Ok(ran)
