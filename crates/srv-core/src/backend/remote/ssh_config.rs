@@ -36,9 +36,12 @@ fn read(path: &Path, ssh_dir: &Path, depth: usize, found: &mut BTreeSet<String>)
     if depth > MAX_INCLUDE_DEPTH {
         return;
     }
-    let Ok(text) = std::fs::read_to_string(path) else {
+    // Bytes, decoded with replacement: a config saved in an old code page (an accent in a path or a comment) still
+    // names its hosts.
+    let Ok(bytes) = std::fs::read(path) else {
         return;
     };
+    let text = String::from_utf8_lossy(&bytes);
     for line in text.lines() {
         let Some((keyword, args)) = split_line(line) else {
             continue;
@@ -154,6 +157,15 @@ mod tests {
         }
         std::fs::write(&p, text).unwrap();
         p
+    }
+
+    #[test]
+    fn a_byte_that_is_not_utf8_hides_no_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        std::fs::write(&config, b"# caf\xe9\nHost nas\nInclude other\n").unwrap();
+        std::fs::write(dir.path().join("other"), b"Host box\n  # Jos\xe9\n").unwrap();
+        assert_eq!(hosts_in(&config, dir.path()), ["box", "nas"]);
     }
 
     #[test]
