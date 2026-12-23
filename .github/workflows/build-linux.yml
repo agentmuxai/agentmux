@@ -274,6 +274,8 @@ jobs:
             scripts/ci-install-go-task.sh
             scripts/ci-require-tools.sh
             scripts/go-task.pins
+            scripts/ci-install-linux-packagers.sh
+            scripts/linux-packagers.pins
           sparse-checkout-cone-mode: false
         id: fetch_the_ci_helpers_from_the_workflow_revision
         continue-on-error: true
@@ -291,6 +293,8 @@ jobs:
             scripts/ci-install-go-task.sh
             scripts/ci-require-tools.sh
             scripts/go-task.pins
+            scripts/ci-install-linux-packagers.sh
+            scripts/linux-packagers.pins
           sparse-checkout-cone-mode: false
         id: retry_fetch_the_ci_helpers_from_the_workflow_revision
         if: steps.fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
@@ -309,6 +313,8 @@ jobs:
             scripts/ci-install-go-task.sh
             scripts/ci-require-tools.sh
             scripts/go-task.pins
+            scripts/ci-install-linux-packagers.sh
+            scripts/linux-packagers.pins
           sparse-checkout-cone-mode: false
         if: steps.retry_fetch_the_ci_helpers_from_the_workflow_revision.outcome == 'failure'
 
@@ -395,40 +401,13 @@ jobs:
       - name: Set AGENTMUX_CEF_RUNTIME_DIR
         run: echo "AGENTMUX_CEF_RUNTIME_DIR=$CEF_RUNTIME_DIR" >> "$GITHUB_ENV"
 
-      # ── appimagetool ──────────────────────────────────────────────────────
-      # appimagetool is itself distributed as an AppImage. GitHub runners don't
-      # have FUSE devices, so we set APPIMAGE_EXTRACT_AND_RUN=1 to let it
-      # extract itself to a tmp dir and run without mounting.
-      - name: Install appimagetool
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL -o "$HOME/.local/bin/appimagetool" \
-            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
-          chmod +x "$HOME/.local/bin/appimagetool"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
-
-      # ── fpm (packages .deb/.rpm from the same staged tree — see
-      #    docs/specs/SPEC_LINUX_DISTRO_TARGETS_AND_DOWNLOADS_PAGE_2026_09_15.md
-      #    §2.1). The ubuntu-22.04 runner ships Ruby; fpm's `-t deb` backend
-      #    is pure-Ruby, but `-t rpm` shells out to `rpmbuild` (NOT pure Ruby),
-      #    hence the separate `rpm` apt package below (Debian/Ubuntu's cross-
-      #    packaging path — see build-rpm-linux.sh's header comment).
-      #
-      #    `sudo` (2026-09-16): this job hadn't run since 2026-07-19 — the
-      #    next run (PR #3283's release build) failed with
-      #    Gem::FilePermissionError, "You don't have write permissions for
-      #    the /var/lib/gems/3.0.0 directory." Unqualified `gem install`
-      #    writes into the runner's SYSTEM Ruby's gem directory, owned by
-      #    root; whatever let the unqualified form work as of the last
-      #    success two months ago no longer holds (most likely a
-      #    ubuntu-22.04 runner-image update to how the bundled Ruby's gem
-      #    dir is owned — nothing in this repo changed between those two
-      #    runs). `sudo` installs into the same system location `fpm`
-      #    already resolves on PATH afterward, so no other step needs to
-      #    change. ──
-      - name: Install fpm
-        run: sudo gem install --no-document fpm
+      # ── appimagetool, the AppImage runtime, fpm ───────────────────────────
+      # Fixed versions from scripts/linux-packagers.pins, the downloads
+      # hash-checked. fpm packs the .deb and .rpm from the same staged tree
+      # (docs/specs/SPEC_LINUX_DISTRO_TARGETS_AND_DOWNLOADS_PAGE_2026_09_15.md
+      # §2.1); its `-t rpm` also needs `rpmbuild`, from the step below.
+      - name: Install the packaging tools
+        run: bash .ci-helper/scripts/ci-install-linux-packagers.sh
 
       - name: Install rpmbuild
         timeout-minutes: 20

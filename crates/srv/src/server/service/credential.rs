@@ -66,6 +66,7 @@
 use serde::Deserialize;
 
 use crate::backend::service::{get_arg, WebCallType, WebReturnType};
+use crate::backend::vault::no_card;
 use crate::backend::vault::signins::{self, Space};
 
 use super::super::AppState;
@@ -209,10 +210,12 @@ fn handle_lookup(state: &AppState, call: &WebCallType) -> WebReturnType {
     // The site asked again for a prompt it was just answered: whatever the answer was, nothing is recorded for it.
     crate::server::prompt_realm::cancel(&space);
     match signins::find(&state.identity_store, &space) {
+        Ok(Some((row, _))) if crate::server::vault_prompt_share::turned_off(state, &space, &row.id) => WebReturnType::success(serde_json::json!({ "found": false })),
         Ok(Some((row, username))) => WebReturnType::success(serde_json::json!({
             "found": true,
             "username": mask_username(&username),
-            "approval": if signins::approved_use(&row) { "granted" } else { "ask" },
+            // A login the person keeps behind a card asks every time, whatever was remembered.
+            "approval": if signins::approved_use(&row) && !no_card::holds_back_row(&row) { "granted" } else { "ask" },
         })),
         Ok(None) => lookup_shared(state, &space),
         Err(e) => {
@@ -608,6 +611,9 @@ fn handle_fill(state: &AppState, call: &WebCallType) -> WebReturnType {
         Err(e) => return WebReturnType::error(format!("credential.Fill: {e}")),
     };
     let Some(space) = args.space() else { return WebReturnType::error("no stored credential for this pane") };
+    if matches!(signins::find(&state.identity_store, &space), Ok(Some((row, _))) if crate::server::vault_prompt_share::turned_off(state, &space, &row.id)) {
+        return WebReturnType::error("no stored credential for this pane");
+    }
     // The profile's own sign-in first; in an agent's own profile that holds none, the one shared with the agent.
     let filled = match signins::fill(&state.identity_store, &space) {
         Ok(None) => match crate::server::vault_prompt_share::fill(state, &space) {

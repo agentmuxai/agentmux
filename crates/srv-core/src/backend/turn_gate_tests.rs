@@ -130,6 +130,25 @@ fn the_marks_survive_a_restart_through_their_file() {
 }
 
 #[test]
+fn a_mark_is_still_there_after_an_upgrade() {
+    let root = tempfile::tempdir().unwrap();
+    let versions = root.path().join("channels/stable/versions");
+    let old_data = versions.join("0.59.26").join("data");
+    std::fs::create_dir_all(old_data.join("db")).unwrap();
+    rusqlite::Connection::open(old_data.join("db").join("objects.db")).unwrap().execute_batch("CREATE TABLE t (v TEXT)").unwrap();
+    let mut before = Marks::default();
+    before.open(old_data.join("turn_gate_marks.json"));
+    before.set("b1", Mark { from: "x".into(), trust: "self-declared".into(), msg_id: "m".into(), at_ms: 5, root: String::new() }).unwrap().write();
+
+    let new_data = versions.join("0.59.27").join("data");
+    assert!(crate::migrations::carry_forward::from_previous_version(&new_data.join("db"), "0.59.27").is_some());
+
+    let mut after = Marks::default();
+    after.open(new_data.join("turn_gate_marks.json"));
+    assert_eq!(after.held.get("b1").map(|mark| mark.from.as_str()), Some("x"));
+}
+
+#[test]
 fn a_file_that_cannot_be_read_leaves_no_marks_and_no_failure() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("turn_gate_marks.json");

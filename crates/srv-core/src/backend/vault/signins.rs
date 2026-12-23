@@ -577,6 +577,31 @@ fn refused_row(store: &Store, row: &VaultRow, origin: &str) -> Result<(), String
     Ok(())
 }
 
+/// Entry `id`'s value was written over the sealed one `was` (a rotation, a restore, a capture, an import). A login
+/// with another password than before is no longer one its site refused, so it is offered again. A failure is logged,
+/// not raised: the new value is already in.
+pub(super) fn offer_again(store: &Store, id: &str, was: &[u8]) {
+    if let Err(e) = clear_refusal_of_replaced(store, id, was) {
+        tracing::warn!(entry = %id, error = %e, "vault: a replaced password is still marked as refused");
+    }
+}
+
+fn clear_refusal_of_replaced(store: &Store, id: &str, was: &[u8]) -> Result<(), String> {
+    let Some(row) = store.vault_get(id).map_err(|e| e.to_string())? else { return Ok(()) };
+    let mut tags = tags_of(&row);
+    if row.kind != "login" || !tags.iter().any(|t| t == REFUSED) {
+        return Ok(());
+    }
+    let key = seal::key(false)?;
+    if seal::open(&key, &row.id, was)?.get("password") == seal::open(&key, &row.id, &row.sealed)?.get("password") {
+        return Ok(());
+    }
+    tags.retain(|t| t != REFUSED);
+    let changed = VaultRow { tags: serde_json::to_string(&tags).map_err(|e| e.to_string())?, updated_at: now_ms(), ..row.clone() };
+    store.vault_update_kept(&changed, &row.sealed, &row.fields, None).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Whether the person already approved this sign-in for its box.
 pub fn approved_use(row: &VaultRow) -> bool {
     tags_of(row).iter().any(|t| t == APPROVED_USE)
@@ -664,6 +689,17 @@ pub fn forget_use(store: &Store, s: &Space) -> Result<(), String> {
     let rows = store.vault_list().map_err(|e| e.to_string())?;
     for row in rows {
         if holds(&row, s) && approved_use(&row) {
+            set_approved(store, &row, false)?;
+        }
+    }
+    Ok(())
+}
+
+/// Forget the remembered yes of each sign-in saved in browser profile `profile` (`entry_id` empty: every one), for the
+/// person turning off the agent whose profile it is.
+pub fn forget_profile_uses(store: &Store, profile: &str, entry_id: &str) -> Result<(), String> {
+    for row in store.vault_list().map_err(|e| e.to_string())? {
+        if (entry_id.is_empty() || row.id == entry_id) && approved_use(&row) && fields_of(&row).get(PROFILE).is_some_and(|p| p == profile) {
             set_approved(store, &row, false)?;
         }
     }

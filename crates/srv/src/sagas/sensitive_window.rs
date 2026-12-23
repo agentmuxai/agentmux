@@ -298,6 +298,9 @@ pub fn veto(state: &AppState, request_id: &str) -> &'static str {
         crate::server::drone_fire::note_stopped(r);
     }
     if let Some(r) = &request {
+        crate::server::app_api::pin_review::note_vetoed(r);
+    }
+    if let Some(r) = &request {
         if !crate::server::app_api::desktop::settled(r, crate::server::app_api::desktop_group::Settled::Vetoed) {
             tell_askers(r, &vetoed_note(r));
         }
