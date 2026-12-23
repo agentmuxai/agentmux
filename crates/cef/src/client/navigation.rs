@@ -771,7 +771,7 @@ impl AgentMuxHandler {
         &mut self,
         browser: Option<&mut Browser>,
         frame: Option<&mut Frame>,
-        _http_status_code: i32,
+        http_status_code: i32,
     ) {
         // Inject the IPC port into the page after it finishes loading.
         // Only inject into the main frame (not iframes).
@@ -834,7 +834,7 @@ impl AgentMuxHandler {
         }
         if is_pane_path {
             if let Some(b) = browser.as_deref() {
-                crate::browser_pane::callbacks::on_load_end_browser_pane(&self.state, b);
+                crate::browser_pane::callbacks::on_load_end_browser_pane(&self.state, b, http_status_code);
             }
             if !reveals_after_pane_path(resolved_kind.as_ref()) {
                 return;

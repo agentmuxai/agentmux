@@ -257,7 +257,7 @@ enum Cmd {
 fn main() {
     // The Windows Firewall helper (`agentmux --configure-lan-firewall`, `--remove-lan-firewall`): the install and the uninstall
     // run it, and `agentmux doctor` names it. Answered before the command line is read, which has no such command.
-    let args: Vec<String> = std::env::args().collect();
+    let args = with_server_ports(std::env::args().collect());
     if let Some(code) = agentmux_lan_firewall::run_if_requested(&args) {
         std::process::exit(code);
     }
@@ -479,6 +479,29 @@ fn find_web_in(bin_dir: &Path, flag: Option<&Path>) -> Result<PathBuf, String> {
 /// The running server of this channel, by its record and its process.
 fn running(paths: &DataPaths) -> Option<ServerState> {
     state::read(&paths.instance_dir).filter(|s| process::is_server(s.pid))
+}
+
+/// `agentmux --configure-lan-firewall` typed with no ports: the ones this person's server serves on are added, so that the rules
+/// open them (the running server's, else the one `setup` kept). The elevated copy is given its ports and reads none, since it may
+/// run as another account.
+fn with_server_ports(mut args: Vec<String>) -> Vec<String> {
+    use agentmux_lan_firewall::{CONFIGURE_FLAG, ELEVATED_FLAG, TCP_PORTS_FLAG};
+    let has = |f: &str| args.iter().any(|a| a == f);
+    if !has(CONFIGURE_FLAG) || has(TCP_PORTS_FLAG) || has(ELEVATED_FLAG) {
+        return args;
+    }
+    let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+    let channel = value("--channel").unwrap_or_else(|| DEFAULT_CHANNEL.to_string());
+    let Ok(paths) = context(&channel, value("--home").map(PathBuf::from).as_deref()) else { return args };
+    let (web, ws) = running(&paths).map_or_else(
+        || {
+            let port = settings::read(&paths.instance_dir).map_or(settings::DEFAULT_PORT, |s| s.port);
+            (port, port.saturating_add(1))
+        },
+        |s| (s.web_port, s.ws_port),
+    );
+    args.extend([TCP_PORTS_FLAG.to_string(), format!("{web},{ws}")]);
+    args
 }
 
 /// The commit this build was made from (the release workflow sets AGENTMUX_COMMIT); `None` for a build that was not given one.
@@ -843,7 +866,7 @@ fn facts(paths: &DataPaths, port: u16, srv_flag: Option<&Path>, web_dir_flag: Op
         service_names_exe: service_text.zip(exe).map(|(text, exe)| service::file_names_exe(&text, &exe)),
         windows_service: winsvc_cli::doctor_facts(&paths.channel),
         install_folders: doctor::install_folders(exe_dir().ok().map(|d| d.join("agentmux")).as_deref(), &paths.instance_dir, VERSION),
-        lan_firewall: cfg!(windows).then(agentmux_lan_firewall::status),
+        lan_firewall: cfg!(windows).then(|| agentmux_lan_firewall::status_for(&[port, port.saturating_add(1)])),
     }
 }
 
