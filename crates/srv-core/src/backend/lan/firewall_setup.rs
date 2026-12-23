@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use agentmux_common::lan_firewall_rules::{CONFIGURE_FLAG, EXIT_CANCELLED, EXIT_MANAGED, EXIT_OK, EXIT_UNVERIFIED, TCP_PORTS_FLAG};
 
+use super::firewall::{read_snapshot, Snapshot};
 use crate::backend::rpc_types::{LanFirewallSetupResult, SetupOutcome};
 
 /// How long the helper may take: Windows' own prompt waits for the person, and a prompt left alone is not waited on forever.
@@ -86,6 +87,24 @@ pub fn result_for(code: Option<i32>, reason: &str) -> LanFirewallSetupResult {
     LanFirewallSetupResult { outcome, message }
 }
 
+/// The helper exits 0 once the rules are right, but "Block all incoming connections" overrides every one of them
+/// (`firewall::coverage_with`) and is the person's to clear. So a `done` is checked against the firewall as it reads
+/// after the run, and promises nothing when that read fails.
+fn after_the_run(mut result: LanFirewallSetupResult, read: Result<Snapshot, String>) -> LanFirewallSetupResult {
+    if result.outcome != SetupOutcome::Done {
+        return result;
+    }
+    let message = match read {
+        Ok(snapshot) if snapshot.profiles.private.enabled && snapshot.profiles.private.block_all_inbound => {
+            "The firewall rules are in place, but Windows still blocks all incoming connections on private networks. Turn off \"Block all incoming connections\" in Windows Security to let other computers in."
+        }
+        Ok(_) => return result,
+        Err(_) => "The firewall rules are in place.",
+    };
+    result.message = message.to_string();
+    result
+}
+
 /// Said when this copy has no helper to run.
 fn unavailable(why: &str) -> LanFirewallSetupResult {
     LanFirewallSetupResult { outcome: SetupOutcome::Unavailable, message: why.to_string() }
@@ -101,7 +120,7 @@ pub fn run_blocking() -> LanFirewallSetupResult {
             "This copy of AgentMux has no setup program next to it. Run \"Allow LAN access\" from the installer, or `agentmux.exe --configure-lan-firewall` from an installed copy, once.",
         );
     };
-    run_helper(&helper)
+    after_the_run(run_helper(&helper), read_snapshot())
 }
 
 fn run_helper(helper: &Path) -> LanFirewallSetupResult {
@@ -162,6 +181,21 @@ mod tests {
         assert_eq!(result_for(None, "").outcome, SetupOutcome::Failed, "ended by something else");
         let all: std::collections::HashSet<String> = [EXIT_OK, EXIT_CANCELLED, EXIT_MANAGED, EXIT_UNVERIFIED].iter().map(|c| words(*c).message).collect();
         assert_eq!(all.len(), 4, "each outcome says its own thing");
+    }
+
+    #[test]
+    fn done_promises_no_way_in_that_block_all_incoming_still_closes() {
+        let done = result_for(Some(EXIT_OK), "");
+        let mut snapshot = Snapshot::default();
+        assert_eq!(after_the_run(done.clone(), Ok(snapshot.clone())), done);
+        snapshot.profiles.private.block_all_inbound = true;
+        let said = after_the_run(done.clone(), Ok(snapshot.clone())).message;
+        assert!(said.contains("Block all incoming connections") && !said.contains("now lets"), "{said}");
+        snapshot.profiles.private.enabled = false;
+        assert_eq!(after_the_run(done.clone(), Ok(snapshot)), done, "a firewall that is off blocks nothing");
+        assert!(!after_the_run(done, Err("no read".into())).message.contains("now lets"));
+        let cancelled = result_for(Some(EXIT_CANCELLED), "");
+        assert_eq!(after_the_run(cancelled.clone(), Err("no read".into())), cancelled);
     }
 
     #[test]
