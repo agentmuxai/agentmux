@@ -20,7 +20,7 @@ import { hasSettingMarkup, plainSettingText, SettingText } from "./settings-mark
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 /** Write several settings in one command; the result goes to settings-saved.ts for each row that names one of them. */
-export function setMany(values: Record<string, unknown>): void {
+export function setMany(values: Record<string, unknown>): Promise<boolean> {
     let write: Promise<unknown>;
     try {
         write = Promise.resolve(RpcApi.SetConfigCommand(TabRpcClient, values as any));
@@ -28,11 +28,15 @@ export function setMany(values: Record<string, unknown>): void {
         write = Promise.reject(err);
     }
     trackSave(Object.keys(values), write);
+    return write.then(
+        () => true,
+        () => false,
+    );
 }
 
 /** Write one setting. The result goes to settings-saved.ts, which the rows that name their setting show. */
-export function set(key: string, value: unknown): void {
-    setMany({ [key]: value });
+export function set(key: string, value: unknown): Promise<boolean> {
+    return setMany({ [key]: value });
 }
 
 /** "Saved", on a row's label line, for the moment after its setting was written; announced politely, then gone. */
@@ -290,23 +294,102 @@ export function MaskedKeyField(p: {
     );
 }
 
-export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v: Record<string, string>) => void }): JSX.Element {
-    const keys = () => Object.keys(p.value ?? {});
+function sameEnvMap(a: Record<string, string>, b: Record<string, string>): boolean {
+    const keys = Object.keys(a);
+    if (keys.length !== Object.keys(b).length) return false;
+    return keys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && a[key] === b[key]);
+}
+
+/** A failed write (false or rejected) clears `sent` only when no newer write has been sent since. */
+function watchEnvWrite(write: unknown, seq: { current: number }, writeId: number, failed: () => void): void {
+    if (typeof (write as Promise<unknown> | undefined)?.then !== "function") return;
+    Promise.resolve(write).then(
+        (ok) => {
+            if (ok === false && seq.current === writeId) failed();
+        },
+        () => {
+            if (seq.current === writeId) failed();
+        },
+    );
+}
+
+function withoutDraft(drafts: Record<string, string>, key: string): Record<string, string> {
+    if (!(key in drafts)) return drafts;
+    const next = { ...drafts };
+    delete next[key];
+    return next;
+}
+
+/** Match a server map against writes still in flight; an older echo drops only itself and older maps. */
+function syncEnvServer(
+    server: Record<string, string>,
+    mine: Record<string, string>[],
+    lastServer: Record<string, string>,
+): { mine: Record<string, string>[]; lastServer: Record<string, string>; forget: boolean } {
+    for (let i = mine.length - 1; i >= 0; i--) {
+        if (!sameEnvMap(mine[i], server)) continue;
+        const latest = i === mine.length - 1;
+        return { mine: latest ? [] : mine.slice(i + 1), lastServer: { ...server }, forget: latest };
+    }
+    if (sameEnvMap(lastServer, server)) return { mine, lastServer, forget: false };
+    return { mine: [], lastServer: { ...server }, forget: true };
+}
+
+export function KeyValueEditor(p: {
+    value: Record<string, string>;
+    onChange: (v: Record<string, string>) => void | Promise<unknown>;
+}): JSX.Element {
+    const [sent, setSent] = createSignal<Record<string, string> | null>(null);
+    const [drafts, setDrafts] = createSignal<Record<string, string>>({});
     const [newKey, setNewKey] = createSignal("");
     const [newVal, setNewVal] = createSignal("");
+    const seq = { current: 0 };
+    let mine: Record<string, string>[] = [];
+    let lastServer: Record<string, string> = { ...(p.value ?? {}) };
+    const forget = () => {
+        mine = [];
+        setSent(null);
+    };
 
-    const updateEntry = (key: string, val: string) => p.onChange({ ...p.value, [key]: val });
+    createEffect(
+        on(
+            () => p.value,
+            (nextValue) => {
+                const synced = syncEnvServer(nextValue ?? {}, mine, lastServer);
+                mine = synced.mine;
+                lastServer = synced.lastServer;
+                if (synced.forget) forget();
+            },
+            { defer: true },
+        ),
+    );
+
+    const base = () => sent() ?? p.value ?? {};
+    const keys = () => Object.keys(base());
+    const clearDraft = (key: string) => setDrafts((prev) => withoutDraft(prev, key));
+    const send = (next: Record<string, string>) => {
+        mine.push(next);
+        setSent(next);
+        const writeId = ++seq.current;
+        watchEnvWrite(p.onChange(next), seq, writeId, forget);
+    };
+    const finishEdit = (key: string, val: string) => {
+        clearDraft(key);
+        send({ ...base(), [key]: val });
+    };
     const removeEntry = (key: string) => {
-        const next = { ...p.value };
+        clearDraft(key);
+        const next = { ...base() };
         delete next[key];
-        p.onChange(next);
+        send(next);
     };
     const addEntry = () => {
         const k = newKey().trim();
         if (!k) return;
-        p.onChange({ ...p.value, [k]: newVal() });
+        const next = { ...base(), [k]: newVal() };
         setNewKey("");
         setNewVal("");
+        send(next);
     };
 
     return (
@@ -319,8 +402,9 @@ export function KeyValueEditor(p: { value: Record<string, string>; onChange: (v:
                             detached
                             class="setting-kv-val"
                             aria-label={t("settingsControls.envValueOf", { name: k })}
-                            value={p.value[k] ?? ""}
-                            onBlur={(e) => updateEntry(k, e.currentTarget.value)}
+                            value={drafts()[k] ?? base()[k] ?? ""}
+                            onInput={(e) => setDrafts((prev) => ({ ...prev, [k]: e.currentTarget.value }))}
+                            onBlur={(e) => finishEdit(k, e.currentTarget.value)}
                         />
                         <CloseButton label={t("settingsControls.envRemove", { name: k })} tooltip={false} onClick={() => removeEntry(k)} />
                     </div>
