@@ -366,7 +366,7 @@ impl CronScheduler {
                 }
                 // FIRE_ONCE_NOW, before the first sleep, so the catch-up
                 // counts toward max_fires only when it was delivered.
-                if latest && sched.fire(&job, Slot::CatchUp(m.newest_ms)).await.outcome.is_some_and(|o| o.delivered()) {
+                if latest && sched.fire_whole(&job, Slot::CatchUp(m.newest_ms)).await.outcome.is_some_and(|o| o.delivered()) {
                     fires += 1;
                 }
             }
@@ -423,7 +423,7 @@ impl CronScheduler {
                     sched.disable_job(&job.id, "max_fires reached");
                     break;
                 }
-                if sched.fire(&job, Slot::Scheduled(next_ms)).await.outcome.is_some_and(|o| o.delivered()) {
+                if sched.fire_whole(&job, Slot::Scheduled(next_ms)).await.outcome.is_some_and(|o| o.delivered()) {
                     fires += 1;
                 }
                 // Post-fire check: enforce max_fires. The top-of-loop guard
@@ -439,6 +439,15 @@ impl CronScheduler {
         });
 
         self.handles.lock().unwrap().insert(job_id, handle.abort_handle());
+    }
+
+    /// [`Self::fire`] for the timer of a job, in a task of its own: pausing or editing the job aborts its timer
+    /// ([`Self::cancel_job`]), and a delivery cut off with it left its run admitted for good, which every later slot
+    /// overlapped (#51433). The timer waits for it; without the timer it still ends.
+    async fn fire_whole(self: &Arc<Self>, job: &CronJob, slot: Slot) -> Fired {
+        let (sched, job) = (self.clone(), job.clone());
+        let fire = tokio::spawn(async move { sched.fire(&job, slot).await });
+        fire.await.unwrap_or(Fired { run_id: None, outcome: None, waiting: None })
     }
 
     /// Whether a job has a live scheduled task.

@@ -716,6 +716,37 @@ async fn startup_records_slots_missed_while_off_by_catch_up_policy() {
     }
 }
 
+/// Pausing or editing a job while its fire is being delivered ends its timer, not the delivery: the run is closed as
+/// any other, and takes no place afterwards.
+#[tokio::test(flavor = "multi_thread")]
+async fn pausing_a_job_while_it_fires_leaves_no_open_run() {
+    let rig = rig();
+    let mut job = rig.job("j-paused-mid-fire", CATCH_UP_SKIP);
+    // Due at once, so the timer itself fires.
+    job.trigger_kind = "once".to_string();
+    job.once_at_ms = Some(agentmux_common::time::now_ms() + 50);
+    let slow = CronScheduler::new(Some(rig.store.clone()), reqwest::Client::new(), String::new(), String::new(), rig.broker.clone());
+    slow.install_runs(rig.ledger.clone());
+    let (go, wait) = tokio::sync::watch::channel(false);
+    let (reached, mut at_delivery) = tokio::sync::mpsc::unbounded_channel();
+    slow.install_delivery(Arc::new(move |_, _| {
+        let (mut wait, reached) = (wait.clone(), reached.clone());
+        Box::pin(async move {
+            let _ = reached.send(());
+            let _ = wait.wait_for(|go| *go).await;
+            serde_json::from_str(DELIVERED).unwrap()
+        })
+    }));
+    slow.schedule_job(&job);
+    tokio::time::timeout(std::time::Duration::from_secs(10), at_delivery.recv()).await.expect("it fires").unwrap();
+    assert_eq!(rig.store.job_runs_occupying().unwrap().len(), 1);
+
+    slow.cancel_job(&job.id);
+    go.send(true).unwrap();
+    let run_id = rig.runs(&job.id)[0].id.clone();
+    rig.wait_for(&run_id, |r| r.state != state::SCHEDULED).await;
+}
+
 /// Two schedulers sharing the identity store account for the same startup
 /// interval: the downtime is counted once, whether its skip starts a row or
 /// folds into an earlier one.
