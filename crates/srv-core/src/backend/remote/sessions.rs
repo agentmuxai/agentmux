@@ -171,6 +171,48 @@ async fn helper_sessions<F: std::future::Future<Output = Result<HostOutput, Stri
     Ok(sessions)
 }
 
+/// What "Remove helper" says ends with it, for `running` helper sessions (`None`: they can't be counted).
+fn ends_line(running: Option<usize>) -> String {
+    match running {
+        None => "Its sessions could not be counted: any running there end, with everything running in them.".to_string(),
+        Some(0) => "No sessions are running there.".to_string(),
+        Some(1) => "The 1 session running there ends, with everything running in it.".to_string(),
+        Some(n) => format!("The {n} sessions running there end, with everything running in them."),
+    }
+}
+
+/// Ask to remove a helper until the person's yes covers what runs there now: the sessions are counted
+/// again after the answer, and it asks again when there are more than it named. `ask` shows the line
+/// about what ends and answers yes or no. The answer is the count the person agreed to.
+pub async fn confirm_removal<C, A>(
+    mut count: impl FnMut() -> C,
+    mut ask: impl FnMut(String) -> A,
+) -> Result<Option<usize>, String>
+where
+    C: std::future::Future<Output = Result<Option<usize>, String>>,
+    A: std::future::Future<Output = Result<bool, String>>,
+{
+    let mut told = count().await?;
+    let mut since = "";
+    loop {
+        if !ask(format!("{since}{}", ends_line(told))).await? {
+            return Err("kept: the user chose not to remove it".to_string());
+        }
+        let now = count().await?;
+        // Told that they can't be counted, the person agreed to whatever runs there.
+        let grew = match (told, now) {
+            (None, _) => false,
+            (Some(_), None) => true,
+            (Some(told), Some(now)) => now > told,
+        };
+        if !grew {
+            return Ok(told);
+        }
+        told = now;
+        since = "More sessions started since you were asked. ";
+    }
+}
+
 /// The sessions on `conn`'s host, each with its pane: the helper's and tmux's, marked by
 /// `backend`.
 pub async fn list(
@@ -262,6 +304,41 @@ mod tests {
         assert_eq!(got.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["amx-1"]);
         assert!(without_this_version((0, "")).await.unwrap().is_empty());
         assert_eq!(without_this_version((NO_HELPER_ANSWERED, "")).await.unwrap_err(), UNCOUNTED);
+    }
+
+    /// [`confirm_removal`] with the counts the host gives in turn and a person who always says yes:
+    /// what it returned and what it asked.
+    async fn confirmed(counts: &[Result<Option<usize>, &str>]) -> (Result<Option<usize>, String>, Vec<String>) {
+        let mut counts = counts.iter().map(|c| c.map_err(str::to_string));
+        let asked = std::cell::RefCell::new(Vec::new());
+        let got = confirm_removal(
+            || std::future::ready(counts.next().expect("another count")),
+            |line| {
+                asked.borrow_mut().push(line);
+                std::future::ready(Ok(true))
+            },
+        )
+        .await;
+        (got, asked.into_inner())
+    }
+
+    #[tokio::test]
+    async fn a_session_that_starts_during_the_question_is_asked_about() {
+        let (got, asked) = confirmed(&[Ok(Some(1)), Ok(Some(2)), Ok(Some(2))]).await;
+        assert_eq!(got.unwrap(), Some(2));
+        assert_eq!(asked.len(), 2);
+        assert!(asked[1].starts_with("More sessions started") && asked[1].contains("The 2 sessions"), "{asked:?}");
+    }
+
+    #[tokio::test]
+    async fn no_new_session_is_one_question() {
+        for counts in [[Ok(Some(2)), Ok(Some(1))], [Ok(None), Ok(Some(3))]] {
+            let (got, asked) = confirmed(&counts).await;
+            assert!(got.is_ok());
+            assert_eq!(asked.len(), 1);
+        }
+        let (got, _) = confirmed(&[Ok(Some(1)), Err("ssh failed")]).await;
+        assert_eq!(got.unwrap_err(), "ssh failed", "nothing is removed when the recount fails");
     }
 
     #[test]

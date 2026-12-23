@@ -348,34 +348,33 @@ async fn remove_helper(state: &AppState, connection: &str, block: &str) -> Resul
     let path = tmux_path(state, &name);
     // Only the helper's sessions end with it; tmux sessions live on their own socket (§4.4). A helper that answers no
     // more can still be removed, told that what runs there is unknown.
-    let helper_sessions = match sessions::list(&state.mstore, &name, Some(ask), path.as_deref()).await {
-        Ok(running) => Some(running.iter().filter(|s| s.backend == sessions::BACKEND_HELPER).count()),
-        Err(e) if e == sessions::UNCOUNTED => None,
-        Err(e) => return Err(e),
+    let count = || async {
+        match sessions::list(&state.mstore, &name, Some(ask), path.as_deref()).await {
+            Ok(running) => Ok(Some(running.iter().filter(|s| s.backend == sessions::BACKEND_HELPER).count())),
+            Err(e) if e == sessions::UNCOUNTED => Ok(None),
+            Err(e) => Err(e),
+        }
     };
-    let ends = match helper_sessions {
-        None => "Its sessions could not be counted: any running there end, with everything running in them.".to_string(),
-        Some(0) => "No sessions are running there.".to_string(),
-        Some(1) => "The 1 session running there ends, with everything running in it.".to_string(),
-        Some(n) => format!("The {n} sessions running there end, with everything running in them."),
+    let confirm = |ends: String| {
+        let question = serde_json::json!({
+            "kind": "consent",
+            "title": format!("Remove AgentMux's helper from {}", one_line(&name, 80)),
+            "message": format!(
+                "Remove AgentMux's helper from {}?\n\n{ends} It deletes ~/.agentmux-remote there; file browsing and terminals that survive disconnects need it installed again.",
+                one_line(&name, 80)
+            ),
+            "ok_label": "Remove",
+            "cancel_label": "Keep It",
+            // A destructive answer is drawn in the danger tone, not the loud
+            // attention fill.
+            "destructive": true,
+        });
+        async move {
+            let answer = ask_in_pane(state, block, question).await?;
+            Ok(answer.answered && answer.approve)
+        }
     };
-    let question = serde_json::json!({
-        "kind": "consent",
-        "title": format!("Remove AgentMux's helper from {}", one_line(&name, 80)),
-        "message": format!(
-            "Remove AgentMux's helper from {}?\n\n{ends} It deletes ~/.agentmux-remote there; file browsing and terminals that survive disconnects need it installed again.",
-            one_line(&name, 80)
-        ),
-        "ok_label": "Remove",
-        "cancel_label": "Keep It",
-        // A destructive answer is drawn in the danger tone, not the loud
-        // attention fill.
-        "destructive": true,
-    });
-    let answer = ask_in_pane(state, block, question).await?;
-    if !(answer.answered && answer.approve) {
-        return Err("kept: the user chose not to remove it".into());
-    }
+    let ending = sessions::confirm_removal(count, confirm).await?;
     let mut host = HostSsh::for_connection(&name)?;
     let _grant = host.ask_user_in(block, &name, &state.auth_key);
     let out = host
@@ -394,7 +393,7 @@ async fn remove_helper(state: &AppState, connection: &str, block: &str) -> Resul
     crate::backend::remote::helper_consent::forget_answers(&name);
     remotes::note_sessions(&name, 0);
     remotes::publish_change(&state.broker);
-    tracing::info!(connection = %name, sessions = running.len(), "removed the helper");
+    tracing::info!(connection = %name, sessions = ?ending, "removed the helper");
     Ok(())
 }
 
