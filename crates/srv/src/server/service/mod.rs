@@ -47,6 +47,7 @@ pub(crate) use session_windows::{forget_windows_left_by_quit, live_windows, open
 pub(crate) mod user_workspace;
 pub(crate) mod user_workspace_files;
 mod user_workspace_switch;
+pub(crate) use user_workspace_switch::recover_cut_off_switch;
 mod tab_lifecycle;
 pub(crate) mod pin;
 mod tab_move;

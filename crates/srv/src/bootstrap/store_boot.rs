@@ -135,10 +135,14 @@ pub(super) fn ensure_initial_data(mstore: &Arc<Store>) {
     // The user's workspace (SPEC_WORKSPACES_2026_10_23.md §4.2): Default
     // Workspace, or a new version's copy of the previous version's. Before the
     // initial data, which a copied workspace with windows replaces.
-    let opened_workspace = crate::server::service::user_workspace::prepare_at_startup(
+    let opened_workspace = {
+        // A switch the last run didn't finish: undone before anything reads which workspace is open.
+        crate::server::service::recover_cut_off_switch(mstore);
+        crate::server::service::user_workspace::prepare_at_startup(
         mstore,
         crate::server::service::session_other_builds::ScanRoots::live().as_ref(),
-    );
+        )
+    };
     // Bootstrap data (creates Client/Window/Workspace/Tab on first launch)
     let first_launch = wcore::ensure_initial_data(mstore).unwrap_or_else(|e| {
         tracing::error!("Failed to ensure initial data: {}", e);
