@@ -155,6 +155,11 @@ class ObjectServiceType {
         return MOS.callBackendService("object", "UpdateObjectMeta", Array.from(arguments))
     }
 
+    // @returns object updates. The write for what a terminal's output asked for: srv keeps only title and folder keys.
+    UpdateOutputMeta(oref: string, meta: MetaType): Promise<void> {
+        return MOS.callBackendService("object", "UpdateOutputMeta", Array.from(arguments))
+    }
+
     // @returns object updates
     UpdateTabName(tabId: string, name: string): Promise<void> {
         return MOS.callBackendService("object", "UpdateTabName", Array.from(arguments))

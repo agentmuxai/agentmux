@@ -57,6 +57,27 @@ fn a_downloaded_file_is_a_note_unless_the_agent_says_otherwise() {
 }
 
 #[test]
+fn what_the_agent_gives_for_a_new_entry_is_checked_before_the_page_is_read() {
+    let s = store();
+    let checked = |into: CaptureAs| {
+        let req = CaptureRequest { download: true, ..request(Some(into), None) };
+        let mut plan = planned(&s, &req);
+        give(&mut plan, req.into.as_ref());
+        plan.check_fields()
+    };
+    let mut unknown = new_as(Some("note"), "Recovery file");
+    unknown.fields.insert("colour".into(), "red".into());
+    assert!(checked(unknown).unwrap_err().contains("no field \"colour\""));
+    let mut date = new_as(Some("api-key"), "Key");
+    date.expires = Some("06/2028".into());
+    assert!(checked(date).is_err(), "a date the Vault can't read");
+    let mut good = new_as(Some("api-key"), "Key");
+    good.fields.insert("service".into(), "GitHub".into());
+    good.expires = Some("2028-06-30".into());
+    checked(good).unwrap();
+}
+
+#[test]
 fn a_downloaded_files_text_is_stored_as_the_notes_text() {
     let s = store();
     let req = CaptureRequest { download: true, ..request(Some(new_as(None, "GitHub App private key")), None) };
@@ -71,6 +92,13 @@ fn the_value_leaves_the_hosts_answer_for_wiped_memory() {
     let (value, origin) = take_read(json!({ "value": SECRET, "origin": "https://github.com", "page": "https://github.com/settings" })).unwrap();
     assert_eq!((value.as_str(), origin.as_str()), (SECRET, "https://github.com"));
     assert!(take_read(json!({ "origin": "https://github.com" })).is_err());
+}
+
+#[test]
+fn what_a_read_hides_is_never_taken_as_a_value() {
+    let hidden = format!("key: {}", agentmux_common::typed_secrets::TYPED_FROM_VAULT);
+    let err = take_read(json!({ "value": hidden, "origin": "https://github.com" })).unwrap_err();
+    assert!(err.contains("nothing was saved"), "{err}");
 }
 
 #[test]

@@ -639,6 +639,45 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_chat_stored_before_the_form_changed_is_written_again_and_its_person_lines_are_trusted() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        let data = data_dir(home.path());
+        let dir = plan::plan_dir(&data, &inv.plan_id);
+        // What an earlier build stored for this chat: the same lines, stamped version 1.
+        let source = home.path().join(".claude").join("projects").join("-work-site").join("s1.jsonl");
+        let current = canonical_bytes(&parsers::parse_session(Tool::ClaudeCode, &source, "s1").unwrap()).0;
+        let old = String::from_utf8(current.clone()).unwrap().replace("\"version\":2", "\"version\":1").into_bytes();
+        assert_ne!(old, current, "the stamp is what differs");
+        let zone = zone_of("claude_code");
+        let old_name = format!("import/s1/{}/transcript.jsonl", &hex(&old)[..8]);
+        put(&fs, &zone, &old_name, &old).unwrap();
+        let mut book = load(&dir).unwrap();
+        book.plan_id = inv.plan_id.clone();
+        book.record(Entry {
+            tool: "claude_code".to_string(),
+            session_id: "s1".to_string(),
+            content_hash: hex(&old),
+            zone: zone.clone(),
+            name: old_name.clone(),
+            bytes: old.len() as u64,
+            source_session_id: "s1".to_string(),
+        });
+        std::fs::create_dir_all(&dir).unwrap();
+        save(&dir, &book).unwrap();
+        let report = run(&fs, &inv, &data).unwrap();
+        assert_eq!((report.imported, report.skipped, report.failed.len()), (1, 0, 0), "{:?}", report.failed);
+        let (name, bytes) = stored(&fs, &dir);
+        assert_ne!(name, old_name);
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains("\"version\":2"), "{text}");
+        let texts = |text: &str| super::super::dream::trusted_lines("s1", text).into_iter().map(|l| l.text).collect::<Vec<_>>();
+        assert_eq!(texts(&text), vec!["why is it slow?".to_string(), "an index".to_string()]);
+        assert_eq!(texts(&String::from_utf8(old).unwrap()), vec!["an index".to_string()], "the old copy's person lines are left out");
+    }
+
+    #[test]
     fn a_grown_session_appends_only_its_tail() {
         let home = tempfile::tempdir().unwrap();
         let inv = scanned(home.path());

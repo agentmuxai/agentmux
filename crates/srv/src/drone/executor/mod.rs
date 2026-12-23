@@ -9,4 +9,7 @@ pub mod schedule;
 mod scheduler;
 mod writers;
 
-pub use engine::{cancel_run, replay_drone, resume_drone, run_drone, RunEvent};
+pub use engine::{
+    cancel_run, replay_drone_with_capacity, resume_drone_with_capacity, run_drone,
+    run_drone_with_capacity, RunEvent,
+};

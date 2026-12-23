@@ -38,6 +38,7 @@ import { splitAttachedImages } from "./attachments/attached-images";
 import { parseCliTurn } from "../../agent-model/cli-wrappers";
 import { splitSystemNotes } from "./system-notes";
 import { toolDetailOf, toolIcon } from "../../agent-model/tool-descriptors";
+import { agentRouteName } from "./agent-slug";
 import { parseSupervisorHeader } from "@/app/store/supervisor";
 import type { MessageOrigin } from "@/types/rpc/MessageOrigin";
 import { t } from "@/app/i18n/i18n";
@@ -79,8 +80,8 @@ const BROADCAST_HEADER_RE = /^\[BROADCAST:([^\]\n]+)\]\r?\n([\s\S]*)$/;
 
 /**
  * Splits a broadcast header off a user message. Only the exact shape srv writes
- * counts (`FROM=user VIA=swarm`); anything else falls through to plain text, so a
- * malformed or lookalike header is shown as written rather than dressed up.
+ * counts (`FROM=user VIA=swarm`, or `VIA=fleet`, the pane's coming name); anything else falls through
+ * to plain text, so a malformed or lookalike header is shown as written rather than dressed up.
  */
 function parseBroadcastHeader(
     message: string,
@@ -88,7 +89,7 @@ function parseBroadcastHeader(
     const match = BROADCAST_HEADER_RE.exec(message.trim());
     if (!match) return null;
     const fields = parseJektTagFields(match[1]);
-    if (fields.FROM !== "user" || fields.VIA !== "swarm") return null;
+    if (fields.FROM !== "user" || (fields.VIA !== "swarm" && fields.VIA !== "fleet")) return null;
     const recipients = Number.parseInt(fields.RECIPIENTS ?? "", 10);
     return {
         body: match[2],
@@ -1109,11 +1110,10 @@ export class ClaudeCodeStreamParser {
         // the declared recipient, outgoing when it's the declared sender
         // (spec §3.2's outgoing echo, emitted by srv's `server/jekt_echo.rs`).
         // Falls back to incoming.
-        const lowerAgentId = this.currentAgentId?.toLowerCase();
-        const direction: "incoming" | "outgoing" =
-            lowerAgentId && fields.FROM.toLowerCase() === lowerAgentId && fields.TO.toLowerCase() !== lowerAgentId
-                ? "outgoing"
-                : "incoming";
+        // By route name: the marker carries it, and the pane's agent may be shown under another form ("Loap #3" is "Loap-3").
+        const route = (name: string): string => agentRouteName(name).toLowerCase();
+        const own = this.currentAgentId ? route(this.currentAgentId) : undefined;
+        const direction: "incoming" | "outgoing" = own && route(fields.FROM) === own && route(fields.TO) !== own ? "outgoing" : "incoming";
 
         // Files sent with it: srv puts its `<attached_files>` list last in the
         // body and says so with FILES= (a sender's own text can't write one).

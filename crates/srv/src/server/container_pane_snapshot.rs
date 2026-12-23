@@ -96,7 +96,7 @@ fn take(root: Option<&Path>, within: &Path, file: &Path, of: String, limit: u64)
     }
     // The copy is in a folder of its own, so a workspace file named like the marker can't take its place.
     let copy = crate::backend::workspace_copy::copy_file(within, file, &dir.join("copy"), limit).inspect_err(|_| remove_snapshot(&dir))?;
-    let taken = chrono::Local::now().format("%H:%M").to_string();
+    let taken = crate::backend::person_zone::format(agentmux_common::time::now_ms(), "%H:%M").unwrap_or_default();
     Ok((copy, Snapshot { dir, of, taken }))
 }
 

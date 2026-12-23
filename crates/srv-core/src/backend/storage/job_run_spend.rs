@@ -88,6 +88,20 @@ impl Store {
         Ok(n > 0)
     }
 
+    /// Write what a closed run turned out to cost. A run stopped on purpose (its timeout, `cancel_other`) is closed
+    /// before its turn ends and says what it spent. Only where no cost is known and it raises the figure; `false`
+    /// when nothing was written.
+    pub fn job_run_late_cost(&self, id: &str, cost: RunCost) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let n = conn.execute(
+            "UPDATE db_job_runs
+                SET cost_usd = ?2, cost_known = ?3, output_tokens = ?4, steps = ?5
+              WHERE id = ?1 AND ended_at_ms IS NOT NULL AND cost_known = 0 AND cost_usd < ?2",
+            params![id, cost.cost_usd, cost.cost_known as i64, cost.output_tokens, cost.steps],
+        )?;
+        Ok(n > 0)
+    }
+
     /// Note the account an admitted run will use, before it is delivered, so
     /// the account's reservation counts it. `mark_running` writes the
     /// pane's account over it.

@@ -15,11 +15,11 @@ import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { DocumentNode, JektMessageNode } from "@/app/agent-model/node-types";
 import { META_AWAITING_CONFIRM } from "@/app/store/agent-status";
 import { getBlockMetaKeyAtom } from "@/app/store/block-atom-cache";
-import { collidedIn, ledByLeader, putAwayRaised, raisedToPerson } from "@/app/store/jekt-wait-state";
+import { collidedIn, ledByLeader, putAwayRaised, raisedToPerson, syncJektWait } from "@/app/store/jekt-wait-state";
 import { paneRequests, type PaneRequestHandle } from "@/app/store/pane-requests";
 import { JektNeedsYouCard } from "../components/JektNeedsYouCard";
 import { syncAwaitingConfirm } from "./awaiting-user";
-import { dismissalKey, jektsAwaitingYou, WINDOW_STARTED_MS } from "../jekts-awaiting-you";
+import { dismissalKey, jektsAwaitingYou, unnamedBySrv } from "../jekts-awaiting-you";
 import { useJektWaitingForLeader } from "./useJektWaitingForLeader";
 
 /** A pane's card, and the messages it was raised for. */
@@ -29,6 +29,8 @@ const dismissals = new Map<string, Set<string>>();
 const [dismissedTick, bumpDismissed] = createSignal(0);
 /** The collisions each pane's cards were shown for, by message id and the time the second message came: a new one lifts a dismissal. */
 const knownCollisions = new Map<string, Set<string>>();
+/** The messages each pane has asked srv about, so one is asked about once. */
+const asked = new Map<string, Set<string>>();
 /** The jump of the pane's latest mount: the card outlives the mount that raised it. */
 const jumpers = new Map<string, (nodeId: string) => void>();
 
@@ -67,10 +69,24 @@ export function useJektsAwaitingYou(opts: UseJektsAwaitingYouOptions): void {
         });
     });
 
+    // A message that needs a confirmation and that srv has not named: no card, and srv is asked how the pane stands, in case
+    // this window missed what it said.
+    createEffect(() => {
+        const unnamed = unnamedBySrv(opts.getDocument(), raisedToPerson(blockId), ledByLeader(blockId));
+        untrack(() => {
+            const known = asked.get(blockId) ?? new Set<string>();
+            asked.set(blockId, known);
+            const fresh = unnamed.filter((id) => !known.has(id));
+            if (fresh.length === 0) return;
+            for (const id of fresh) known.add(id);
+            void syncJektWait(blockId);
+        });
+    });
+
     const waiting = createMemo(
         () => {
             dismissedTick();
-            return jektsAwaitingYou(opts.getDocument(), dismissed, WINDOW_STARTED_MS, ledByLeader(blockId), raisedToPerson(blockId));
+            return jektsAwaitingYou(opts.getDocument(), dismissed, raisedToPerson(blockId), ledByLeader(blockId));
         },
         [],
         { equals: (a, b) => a.length === b.length && a.every((n, i) => n.id === b[i].id) }
@@ -122,7 +138,7 @@ export function useJektsAwaitingYou(opts: UseJektsAwaitingYouOptions): void {
  */
 export function awaitingYou(blockId: string, nodes: readonly DocumentNode[]): JektMessageNode[] {
     dismissedTick();
-    return jektsAwaitingYou(nodes, dismissals.get(blockId) ?? new Set<string>(), WINDOW_STARTED_MS, ledByLeader(blockId), raisedToPerson(blockId));
+    return jektsAwaitingYou(nodes, dismissals.get(blockId) ?? new Set<string>(), raisedToPerson(blockId), ledByLeader(blockId));
 }
 
 /** Dismiss every message waiting in the pane: the card's Dismiss, from the panel. */

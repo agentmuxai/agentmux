@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use super::read::{check_graph, payload_fields};
 use super::{text, AppState, DroneDefinition};
-use crate::backend::drone_decision;
+use crate::backend::{drone_decision, drone_wait};
 use crate::backend::storage::drone_store::DroneStore;
 use crate::backend::storage::drone_types::DroneRun;
 use crate::drone::access::DroneAccessStore;
@@ -60,13 +60,15 @@ pub(super) fn cancel(state: &AppState, who: (&str, &str), body: &Value) -> Resul
 }
 
 /// `resume`: end a Wait that waits for an event, with `payload` (outside text in the run, at most 64 KB). The key is the run's own: it
-/// is read from the run's checkpoint, and one an agent names must be one of that run's.
+/// is read from the run's checkpoint, and one an agent names must be one of that run's. An Approval is not one of these waits.
 pub(super) fn resume(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
     let row = run_of(state, body)?;
     let cp = newest(state, &row.id).ok_or_else(|| format!("CONFLICT: run {} has no checkpoint to say what it waits for", row.id))?;
     let (node, key) = (text(body, "node"), text(body, "key"));
-    let waits: Vec<(&String, &String)> = cp.resume_on.iter().filter(|(n, k)| (node.is_empty() || **n == node) && (key.is_empty() || **k == key)).collect();
+    let named: Vec<(&String, &String)> = cp.resume_on.iter().filter(|(n, k)| (node.is_empty() || **n == node) && (key.is_empty() || **k == key)).collect();
+    let waits: Vec<(&String, &String)> = named.iter().copied().filter(|(_, k)| !drone_wait::is_for_person(k)).collect();
     let (node, key) = match waits.as_slice() {
+        [] if !named.is_empty() => return Err(format!("FORBIDDEN: run {} waits at an Approval, which only the person answers, in their own AgentMux window", row.id)),
         [] => return Err(format!("CONFLICT: run {} waits on no event{} (Drone run says what it waits for)", row.id, if node.is_empty() && key.is_empty() { "" } else { " that you named" })),
         [one] => (one.0.clone(), one.1.clone()),
         many => return Err(format!("INVALID_ARG: run {} waits on {} events (nodes {}); name one with `node`", row.id, many.len(), many.iter().map(|w| w.0.as_str()).collect::<Vec<_>>().join(", "))),
@@ -157,7 +159,7 @@ pub(super) async fn replay(state: &AppState, who: (&str, &str), body: &Value) ->
     let repeats = would_repeat(state, &row, from_step);
     let by = label(who.1);
     let started = replay_drone_run_as(state, ReplayRunReq { run_id: row.id.clone(), from_step, do_it_for_real: real }, Some(&by)).await?;
-    let note = if real { "do_it_for_real: the steps with effects ran again" } else { "the steps with effects said what they said before and did nothing; do_it_for_real: true runs them" };
+    let note = if real { "do_it_for_real: the steps with effects run again; an Approval they are behind asks the person again first" } else { "the steps with effects said what they said before and did nothing; do_it_for_real: true runs them" };
     Ok(json!({ "run_id": started.run_id, "forked_from": started.forked_from, "from_step": started.from_step, "real": started.real, "repeats": repeats, "recorded_as": by, "note": note }))
 }
 

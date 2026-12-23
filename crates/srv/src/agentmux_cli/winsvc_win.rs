@@ -176,6 +176,17 @@ pub fn exists(name: &str) -> bool {
     open(name, ServiceAccess::QUERY_STATUS).is_ok()
 }
 
+/// Whether Windows says there is no service of this name. Any other failure to ask is an error, not an absence.
+pub fn is_absent(name: &str) -> Result<bool, String> {
+    /// `ERROR_SERVICE_DOES_NOT_EXIST`.
+    const NO_SUCH_SERVICE: i32 = 1060;
+    match manager(ServiceManagerAccess::CONNECT)?.open_service(name, ServiceAccess::QUERY_STATUS) {
+        Ok(_) => Ok(false),
+        Err(windows_service::Error::Winapi(e)) if e.raw_os_error() == Some(NO_SUCH_SERVICE) => Ok(true),
+        Err(e) => Err(format!("cannot open the service {name}: {e}")),
+    }
+}
+
 /// The service named `name`, opened for what `access` asks.
 pub fn open(name: &str, access: ServiceAccess) -> Result<Service, String> {
     manager(ServiceManagerAccess::CONNECT)?.open_service(name, access).map_err(|e| format!("cannot open the service {name}: {e}"))

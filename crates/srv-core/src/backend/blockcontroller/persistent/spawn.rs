@@ -29,9 +29,13 @@ impl PersistentSubprocessController {
         config: PersistentSpawnConfig,
         resume_retry_payload: Option<persistent_resume::QueuedRetryEntry>,
     ) -> Result<(), String> {
+        // The CLI this AgentMux pins, whatever the pane saved when it was opened.
+        let pane = crate::backend::cli_saved_path::PaneHandles { broker: self.broker.as_ref(), filestore: self.filestore.as_ref(), mstore: self.mstore.as_ref(), block_id: &self.block_id };
+        let mut config = config;
+        config.cli_command = crate::backend::cli_saved_path::cli_for_start(&config.cli_command, pane);
         let mut launch = self.start_child(&config, resume_retry_payload)?;
         let pipes = self.take_pipes(&config, &mut launch)?;
-        let msg_rx = self.mark_running(&mut launch, pipes.kill_tx);
+        let msg_rx = self.mark_running(&config, &mut launch, pipes.kill_tx);
         let registered = self.register_spawn(&config, &launch);
         let sent_prompts = self.start_stdin_writer(&mut launch, pipes.stdin, msg_rx);
         let stdout_task = self.spawn_stdout_reader(pipes.stdout, &config, &launch, &registered, sent_prompts);

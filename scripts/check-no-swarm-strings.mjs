@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// check-no-swarm-strings.mjs: the pane once called Swarm is Fleet, so no text a person reads says "Swarm"
+// (docs/specs/SPEC_SWARM_PANE_RENAMED_FLEET_2026_12_21.md §6).
+//
+// It reads the English strings, the widget bar's labels and the settings schema's headings and descriptions.
+// What is still written with the old name on purpose (a stored key, a cited document) is in
+// scripts/swarm-allowlist.json, each entry with a reason.
+//
+// Usage: node scripts/check-no-swarm-strings.mjs
+
+import { readFileSync } from "node:fs";
+import { isMain } from "./lib/is-main.mjs";
+
+const LOCALE = "frontend/app/i18n/locales/en.json";
+const WIDGETS = "crates/srv-core/src/config/widgets.json";
+const SCHEMA = "schema/settings.json";
+const ALLOWLIST = "scripts/swarm-allowlist.json";
+
+/** Every string under `node` whose key `wanted` accepts, as `[path, text]`. Keys themselves are not text. */
+export function strings(node, wanted = () => true, path = "") {
+    if (typeof node === "string") return wanted(path.slice(path.lastIndexOf(".") + 1)) ? [[path, node]] : [];
+    if (node === null || typeof node !== "object") return [];
+    return Object.entries(node).flatMap(([key, value]) => strings(value, wanted, path ? `${path}.${key}` : key));
+}
+
+/** The paths of the strings that still say "Swarm" once what the allow-list names is taken out. */
+export function offenders(entries, allowlist) {
+    const allowed = allowlist.map((a) => new RegExp(a.pattern, "g"));
+    return entries
+        .filter(([, text]) => /swarm/i.test(allowed.reduce((rest, pattern) => rest.replace(pattern, ""), text)))
+        .map(([path]) => path);
+}
+
+function main() {
+    const read = (file) => JSON.parse(readFileSync(file, "utf8"));
+    const allowlist = read(ALLOWLIST);
+    const shown = {
+        [LOCALE]: strings(read(LOCALE)),
+        [WIDGETS]: strings(read(WIDGETS), (key) => key === "label" || key === "description"),
+        [SCHEMA]: strings(read(SCHEMA), (key) => key === "description" || key === "x-section"),
+    };
+    let failed = 0;
+    for (const [file, entries] of Object.entries(shown)) {
+        // A pattern that stops matching anything would pass silently.
+        if (entries.length === 0) {
+            console.error(`FAIL ${file}: no text found, so nothing was checked`);
+            failed++;
+        }
+        for (const path of offenders(entries, allowlist)) {
+            console.error(`FAIL ${file}: ${path} says "Swarm"`);
+            failed++;
+        }
+    }
+    if (failed) {
+        console.error(`The pane is called Fleet. Text that must keep the old name goes in ${ALLOWLIST}, with a reason.`);
+        return 1;
+    }
+    console.log("no text a person reads says Swarm.");
+    return 0;
+}
+
+if (isMain(import.meta.url)) process.exit(main());

@@ -95,8 +95,16 @@ fn run_inner(channel: &str, a: &ApplyArgs, report: &mut Report) -> Result<(), St
         Action::Update => update(channel, a, report),
         other => {
             only_the_installed_copy(&layout)?;
-            let service = win::open(&winservice::service_name(channel), ServiceAccess::ALL_ACCESS).map_err(|_| "the service is not installed".to_string())?;
-            manage(channel, other, a, &service, &layout, report)
+            let name = winservice::service_name(channel);
+            match win::open(&name, ServiceAccess::ALL_ACCESS) {
+                Ok(service) => manage(channel, other, a, &service, &layout, report),
+                // The service is gone and its data may not be: `uninstall --purge` still deletes it.
+                Err(_) if other == Action::Uninstall && a.purge && win::is_absent(&name)? => {
+                    check_above(&layout.data_root)?;
+                    purge_data(&layout.data_root, report)
+                }
+                Err(_) => Err("the service is not installed".to_string()),
+            }
         }
     }
 }
@@ -113,42 +121,88 @@ fn manage(channel: &str, action: Action, a: &ApplyArgs, service: &Service, layou
             if !win::other_services_of_ours(&winservice::service_name(channel)) {
                 winevent::unregister_source();
             }
-            report.say("The service is removed. Its program folder and its data are kept.");
             if a.purge {
-                if std::fs::symlink_metadata(&layout.data_root).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
-                    report.say(&format!("{} is already gone: nothing to delete.", layout.data_root.display()));
-                    return Ok(());
-                }
-                purge(&layout.data_root).map_err(|e| format!("cannot remove {}: {e}", layout.data_root.display()))?;
-                report.say(&format!("{} is deleted: the service's data, its keys and the access it gave your browsers are gone.", layout.data_root.display()));
+                report.say("The service is removed. Its program folder is kept.");
+                return purge_data(&layout.data_root, report);
             }
+            report.say("The service is removed. Its program folder and its data are kept.");
             Ok(())
         }
         Action::Install | Action::Update => unreachable!("handled by the caller"),
     }
 }
 
+/// Delete the service's data, or say what could not be deleted. Running it again deletes what is left.
+fn purge_data(data_root: &Path, report: &mut Report) -> Result<(), String> {
+    if std::fs::symlink_metadata(data_root).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        report.say(&format!("{} is already gone: nothing to delete.", data_root.display()));
+        return Ok(());
+    }
+    purge(data_root).map_err(|left| plan::purge_left(data_root, &left))?;
+    report.say(&format!("{} is deleted: the service's data, its keys and the access it gave your browsers are gone.", data_root.display()));
+    Ok(())
+}
+
 /// Delete a folder and everything in it, including what the service made for its own account alone: each folder and file is first
 /// taken over by the administrators (the step runs elevated), and a link is removed as a link, never followed. The take-over is
 /// made through a handle on the entry itself, which says whether it is a link, so an entry the service's account swapped for a link
 /// is never followed; once a folder is taken over that account cannot change it, so what is read from it next is what was taken.
-fn purge(path: &Path) -> Result<(), String> {
-    let taken = owner_only::take_over(path)?;
-    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+/// An entry that cannot be deleted (a program holds it) does not stop the others; the error names each one.
+fn purge(path: &Path) -> Result<(), Vec<String>> {
+    let mut left = Vec::new();
+    purge_entry(path, &mut left);
+    if left.is_empty() {
+        Ok(())
+    } else {
+        Err(left)
+    }
+}
+
+fn purge_entry(path: &Path, left: &mut Vec<String>) {
+    let failed = |e: String| format!("{}: {e}", path.display());
+    // Nothing is looked into or removed without the take-over, which is also what says the entry is not a link.
+    let taken = match owner_only::take_over(path) {
+        Ok(taken) => taken,
+        Err(e) => return left.push(failed(e)),
+    };
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) => return left.push(failed(e.to_string())),
+    };
     let is_link = !taken || meta.file_type().is_symlink() || std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0;
     if is_link {
-        return std::fs::remove_dir(path).or_else(|_| std::fs::remove_file(path)).map_err(|e| e.to_string());
+        if let Err(e) = std::fs::remove_dir(path).or_else(|_| std::fs::remove_file(path)) {
+            left.push(failed(e.to_string()));
+        }
+        return;
     }
     if meta.is_dir() {
-        for item in std::fs::read_dir(path).map_err(|e| e.to_string())? {
-            purge(&item.map_err(|e| e.to_string())?.path())?;
+        let before = left.len();
+        match std::fs::read_dir(path) {
+            Ok(items) => {
+                for item in items {
+                    match item {
+                        Ok(item) => purge_entry(&item.path(), left),
+                        Err(e) => left.push(failed(e.to_string())),
+                    }
+                }
+            }
+            Err(e) => return left.push(failed(e.to_string())),
         }
-        return std::fs::remove_dir(path).map_err(|e| e.to_string());
+        if let Err(e) = std::fs::remove_dir(path) {
+            // A folder that is not empty because of what is already named is not named again.
+            if left.len() == before {
+                left.push(failed(e.to_string()));
+            }
+        }
+        return;
     }
     let mut readonly = meta.permissions();
     readonly.set_readonly(false);
     let _ = std::fs::set_permissions(path, readonly);
-    std::fs::remove_file(path).map_err(|e| e.to_string())
+    if let Err(e) = std::fs::remove_file(path) {
+        left.push(failed(e.to_string()));
+    }
 }
 
 /// An administrator step other than the install runs only the copy in the program folder, which only administrators write:
@@ -288,7 +342,8 @@ fn commit(channel: &str, a: &ApplyArgs, layout: &Layout, stage: Option<&Path>, r
             return Err(e);
         }
     };
-    let done = commit_into(channel, layout, stage, readers, &service, report);
+    let port = service_port(a.port, &layout.data_root, channel);
+    let done = commit_into(channel, layout, stage, readers, port, &service, report);
     if done.is_err() {
         if made {
             let _ = service.delete();
@@ -299,7 +354,13 @@ fn commit(channel: &str, a: &ApplyArgs, layout: &Layout, stage: Option<&Path>, r
     done
 }
 
-fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[String], service: &Service, report: &mut Report) -> Result<(), String> {
+/// The web port the service will serve on, resolved as `cmd_run` does: the one it is given, else the one its channel's
+/// settings keep, else the default (settings that do not read stop the server, which says so).
+fn service_port(asked: Option<u16>, data_root: &Path, channel: &str) -> u16 {
+    asked.unwrap_or_else(|| super::settings::read(&data_root.join("channels").join(channel)).map_or(super::settings::DEFAULT_PORT, |s| s.port))
+}
+
+fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[String], port: u16, service: &Service, report: &mut Report) -> Result<(), String> {
     win::finish_definition(service)?;
     let sid = owner_only::account_sid(&winservice::virtual_account(channel))?;
     if !readers.is_empty() {
@@ -316,7 +377,7 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
     if let Err(e) = winevent::register_source() {
         report.say(&format!("Note: {e}"));
     }
-    open_lan_ports(report);
+    open_lan_ports(port, report);
     report.say("Starting the service.");
     let started = win::start(service, WAIT_SECS).map_err(|e| format!("{e}. The service stays installed: `agentmux service status` says how it is, and its log is in {}", layout.data_root.display()));
     // An update is watched until the new version answers, and put back on the version it was on when it does not.
@@ -333,15 +394,16 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
 }
 
 /// The two Windows Firewall rules on AgentMux's ports, which let other computers on a private network reach the service. They name
-/// ports and no program, so every later version, in its new folder, is let in by the same rules and Windows never asks again. This
+/// ports and no program (the range, and the port the service serves on with the websocket port after it), so every later version, in its new folder, is let in by the same rules and Windows never asks again. This
 /// step is an administrator's already, so it adds no prompt; the rules are made only when they are not there. A failure costs the
 /// LAN side and never the service: it is said, with the command that tries again.
-fn open_lan_ports(report: &mut Report) {
+fn open_lan_ports(port: u16, report: &mut Report) {
     use agentmux_lan_firewall::{EXIT_OK, EXIT_UNVERIFIED};
-    match agentmux_lan_firewall::configure() {
+    let ports = [port, port.saturating_add(1)];
+    match agentmux_lan_firewall::configure_for(&ports) {
         EXIT_OK => report.say("Windows Firewall lets other computers on your private networks reach AgentMux (rules on its ports; a new version keeps them)."),
         EXIT_UNVERIFIED => report.say("Note: the Windows Firewall rules for other computers are made, but some of the firewall's other rules could not be read, so it cannot be said that none of them blocks AgentMux. `agentmux doctor` says more."),
-        code => report.say(&format!("Note: the Windows Firewall rules for other computers were not made (code {code}), so the LAN side stays off. `agentmux --configure-lan-firewall` tries again.")),
+        code => report.say(&format!("Note: the Windows Firewall rules for other computers were not made (code {code}), so the LAN side stays off. `agentmux --configure-lan-firewall --lan-tcp-ports {},{}` tries again.", ports[0], ports[1])),
     }
 }
 
@@ -584,6 +646,17 @@ mod tests {
 
     /// Needs an elevated token (the take-over uses the right to take ownership), so it does nothing in a terminal that is not.
     #[test]
+    fn the_firewall_is_given_the_port_the_service_will_serve_on() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(service_port(None, root.path(), "headless"), 7380);
+        let channel = root.path().join("channels").join("headless");
+        std::fs::create_dir_all(&channel).unwrap();
+        std::fs::write(super::super::settings::settings_path(&channel), r#"{ "port": 7500 }"#).unwrap();
+        assert_eq!(service_port(None, root.path(), "headless"), 7500);
+        assert_eq!(service_port(Some(7600), root.path(), "headless"), 7600, "a port that is given wins");
+    }
+
+    #[test]
     fn purge_deletes_a_tree_and_never_follows_a_link_out_of_it() {
         if !owner_only::is_elevated() {
             return;
@@ -600,5 +673,30 @@ mod tests {
         assert!(!root.exists(), "the data root is gone");
         assert_eq!(std::fs::read_to_string(outside.path().join("keep.txt")).unwrap(), "kept", "what the link pointed to is untouched");
         assert!(owner_only::take_over(&root).is_err(), "a missing entry is an error, not a success");
+    }
+
+    /// With no service: the data that is there goes, what a program holds is named, and a second run finishes the job. Needs an
+    /// elevated token, as above.
+    #[test]
+    fn a_purge_names_what_is_held_and_finishes_when_run_again() {
+        use std::os::windows::fs::OpenOptionsExt;
+        if !owner_only::is_elevated() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("data");
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::write(root.join("a/held"), "h").unwrap();
+        std::fs::write(root.join("free"), "f").unwrap();
+        // No sharing at all: nobody else can delete it while this is open.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(root.join("a/held")).unwrap();
+        let mut report = Report { file: None };
+        let said = purge_data(&root, &mut report).unwrap_err();
+        assert!(said.contains("held") && !said.contains("free"), "{said}");
+        assert!(!root.join("free").exists(), "what is not held is deleted");
+        drop(held);
+        purge_data(&root, &mut report).unwrap();
+        assert!(!root.exists());
+        purge_data(&root, &mut report).unwrap();
     }
 }

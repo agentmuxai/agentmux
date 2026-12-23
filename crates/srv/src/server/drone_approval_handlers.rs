@@ -82,7 +82,7 @@ mod tests {
     #[tokio::test]
     async fn the_persons_window_answers_and_the_record_says_who() {
         let key = crate::backend::drone_wait::new_key();
-        let rx = crate::backend::drone_wait::open(&key);
+        let rx = crate::backend::drone_wait::open_for_person(&key);
         open(card("h-run1"), &key);
         let done = answer_approval(&RpcContext::operator_for_tests(), ask(true, "h-run1")).unwrap();
         assert_eq!(done.answered_by, "operator");
@@ -93,7 +93,7 @@ mod tests {
     #[tokio::test]
     async fn an_agent_and_a_connection_that_proved_nothing_cannot_answer() {
         let key = crate::backend::drone_wait::new_key();
-        let mut rx = crate::backend::drone_wait::open(&key);
+        let mut rx = crate::backend::drone_wait::open_for_person(&key);
         open(card("h-run2"), &key);
         for ctx in [RpcContext { agent_id: "opaz".into(), ..Default::default() }, RpcContext::default()] {
             let err = answer_approval(&ctx, ask(true, "h-run2")).unwrap_err();

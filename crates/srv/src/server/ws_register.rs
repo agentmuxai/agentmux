@@ -13,6 +13,7 @@ use crate::backend::obj::{Block, MetaMapType, MuxObjUpdate, mux_obj_to_value};
 use crate::backend::storage::store::Store;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
+    CommandPersonTimeZoneData, COMMAND_PERSON_TIME_ZONE,
     AgentShutdownKeepResult, AiRateLimitResult, AppInfoResult, CommandAgentAnswerData, CommandAgentCancelData,
     CommandAgentShutdownKeepData, CommandAmbientNarrateData, CommandBackgroundTaskCompletionData,
     CommandBackgroundTaskPidData, CommandBlockInputData, CommandControllerResyncData, CommandCreateSubBlockData,
@@ -45,6 +46,7 @@ pub(super) fn register_handlers(engine: &Arc<WshRpcEngine>, state: AppState, con
     register_agent_questions(engine, &state);
     register_feature_handlers(engine, &state);
     register_event_history_and_settings(engine, &state);
+    register_person_time_zone(engine, &state, &conn_id);
     register_service_handlers(engine, &state, &conn_id);
 }
 
@@ -1034,19 +1036,47 @@ fn register_event_history_and_settings(engine: &Arc<WshRpcEngine>, state: &AppSt
     let s = state.clone();
     engine.register_typed(COMMAND_SET_CONFIG, move |data: serde_json::Value, ctx| {
         let s = s.clone();
-        async move { set_config(&s, data, &ctx) }
+        async move {
+            let held = super::gateway_change::hold(&s, &data, &ctx).await;
+            match held {
+                Some(answer) => answer,
+                None => set_config(&s, data, &ctx),
+            }
+        }
     });
 }
 
-/// `setconfig`: merge settings keys into `settings.json` and the in-memory config, then broadcast it.
+/// `person.timezone`: the page says which zone the person is in. Only the person's own page: the day their daily limits count
+/// starts by it.
+fn register_person_time_zone(engine: &Arc<WshRpcEngine>, state: &AppState, conn_id: &str) {
+    let (s, conn_id, connection) = (state.clone(), conn_id.to_string(), Arc::downgrade(engine));
+    engine.register_typed(COMMAND_PERSON_TIME_ZONE, move |cmd: CommandPersonTimeZoneData, ctx| {
+        let (s, conn_id, connection) = (s.clone(), conn_id.clone(), connection.clone());
+        async move {
+            ctx.operator_only("only the person's own page says their time zone")?;
+            let Some(connection) = connection.upgrade() else { return Ok(()) };
+            crate::backend::person_zone::page_said(&s.id_store, &conn_id, &connection, &cmd.zone)
+        }
+    });
+}
+
+/// `setconfig`: what only the person changes is refused, the rest is written.
 fn set_config(state: &AppState, data: serde_json::Value, ctx: &RpcContext) -> Result<(), String> {
     if let Some(keys) = data.as_object() {
         crate::backend::settings_consent::refuse_unless_person(ctx, keys)?;
+        let now = state.config_watcher.get_settings().extra;
+        crate::backend::settings_consent::refuse_turning_attach_on(ctx, keys, &now)?;
     }
+    write_settings(state, data, &ctx.agent_id)
+}
+
+/// Merge settings keys into `settings.json` and the in-memory config, then broadcast it. The caller has let the write
+/// through; it is recorded as `agent_id`'s.
+pub(crate) fn write_settings(state: &AppState, data: serde_json::Value, agent_id: &str) -> Result<(), String> {
     let cw = state.config_watcher.clone();
     let eb = state.event_bus.clone();
     let lan_listeners = state.lan_listeners.clone();
-    let new_keys = crate::backend::supervisor::settings::parse_setconfig(data, &ctx.agent_id)?;
+    let new_keys = crate::backend::supervisor::settings::parse_setconfig(data, agent_id)?;
     let removed: Vec<String> = new_keys.iter().filter(|(_, v)| v.is_null()).map(|(k, _)| k.clone()).collect();
 
     // 1. Write to disk (fs watcher will re-broadcast, harmlessly)

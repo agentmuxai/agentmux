@@ -20,7 +20,7 @@ mod win;
 
 /// The flag, and the exit codes the helper says how it went with, are shared with the server, which runs the helper when
 /// the person asks for the setup.
-pub use agentmux_common::lan_firewall_rules::{CONFIGURE_FLAG, EXIT_CANCELLED, EXIT_FAILED, EXIT_MANAGED, EXIT_OK, EXIT_UNVERIFIED};
+pub use agentmux_common::lan_firewall_rules::{CONFIGURE_FLAG, EXIT_CANCELLED, EXIT_FAILED, EXIT_MANAGED, EXIT_OK, EXIT_UNVERIFIED, TCP_PORTS_FLAG};
 /// Remove the two port rules (the uninstaller).
 pub const REMOVE_FLAG: &str = "--remove-lan-firewall";
 /// Given to the copy this one starts with administrator permission, so that copy never asks again.
@@ -45,23 +45,42 @@ pub enum Status {
 
 /// Where the rules stand now. Reads only: no prompt, no change.
 pub fn status() -> Status {
-    status_here()
+    status_for(&[])
+}
+
+/// [`status`] for a server that also listens on `server_ports`.
+pub fn status_for(server_ports: &[u16]) -> Status {
+    status_here(server_ports)
 }
 
 #[cfg(windows)]
-fn status_here() -> Status {
-    win::status()
+fn status_here(server_ports: &[u16]) -> Status {
+    win::status(server_ports)
 }
 
 #[cfg(not(windows))]
-fn status_here() -> Status {
+fn status_here(_server_ports: &[u16]) -> Status {
     Status::NotWindows
 }
 
 /// Make the two port rules, as `agentmux.exe --configure-lan-firewall` does, and give the exit code. Asks Windows for
 /// administrator permission only when something has to change and this process does not have it already.
 pub fn configure() -> i32 {
-    run(Mode::Configure, &[])
+    configure_for(&[])
+}
+
+/// [`configure`] for a server that also listens on `server_ports`.
+pub fn configure_for(server_ports: &[u16]) -> i32 {
+    let ports = server_ports.iter().map(u16::to_string).collect::<Vec<_>>().join(",");
+    let args = if ports.is_empty() { Vec::new() } else { vec![TCP_PORTS_FLAG.to_string(), ports] };
+    run(Mode::Configure, &args)
+}
+
+/// The ports after [`TCP_PORTS_FLAG`], if it is there: unprivileged ports only, and only a few of them.
+#[cfg(any(windows, test))]
+fn requested_ports(args: &[String]) -> Vec<u16> {
+    let value = args.iter().position(|a| a == TCP_PORTS_FLAG).and_then(|i| args.get(i + 1));
+    value.map_or_else(Vec::new, |v| v.split(',').filter_map(|p| p.trim().parse::<u16>().ok()).filter(|p| *p >= 1024).take(agentmux_common::lan_firewall_rules::MAX_EXTRA_PORTS).collect())
 }
 
 /// The mode the arguments ask for, if either flag is there. Configure wins when both are.
@@ -84,7 +103,7 @@ pub fn run_if_requested(args: &[String]) -> Option<i32> {
 
 #[cfg(windows)]
 fn run(mode: Mode, args: &[String]) -> i32 {
-    win::run(mode, args.iter().any(|a| a == ELEVATED_FLAG))
+    win::run(mode, &requested_ports(args), args.iter().any(|a| a == ELEVATED_FLAG))
 }
 
 #[cfg(not(windows))]
@@ -121,5 +140,12 @@ mod tests {
             assert!(codes[i + 1..].iter().all(|b| a != b));
         }
         assert_eq!(EXIT_CANCELLED, 1223, "ERROR_CANCELLED");
+    }
+
+    #[test]
+    fn the_ports_named_on_the_command_line_are_unprivileged_and_few() {
+        assert_eq!(requested_ports(&args(&["agentmux.exe", CONFIGURE_FLAG, TCP_PORTS_FLAG, "7380,7381"])), vec![7380, 7381]);
+        assert_eq!(requested_ports(&args(&[CONFIGURE_FLAG])), Vec::<u16>::new());
+        assert_eq!(requested_ports(&args(&[TCP_PORTS_FLAG, "22,80,x,*,7380-7381,8000,8001,8002,8003,8004"])), vec![8000, 8001, 8002, 8003]);
     }
 }

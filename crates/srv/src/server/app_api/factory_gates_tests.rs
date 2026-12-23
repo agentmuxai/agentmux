@@ -4,8 +4,8 @@
 use std::sync::Mutex;
 
 use super::*;
-use crate::backend::storage::work_card_prs::{CardPrState, PrReport, PrSource};
-use crate::backend::storage::work_queue::WorkItem;
+use crate::backend::storage::work_card_prs::{CardPrState, FlowFact, FlowNote, PrReport, PrSource};
+use crate::backend::storage::work_queue::{ClaimFilter, WorkItem};
 
 const NOW: i64 = 1_800_000_000_000;
 
@@ -206,6 +206,62 @@ fn a_quote_on_an_agent_gate_is_not_needed_and_not_stored() {
 }
 
 #[test]
+fn one_message_of_the_person_passes_one_gate_of_one_task_even_after_a_clear() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    add(&s, "t2");
+    let at = NOW / 1000 - 6137;
+    jekt_quotes::record("agent-a", "the-person", "yes, approve that one", at);
+    let quoted = || json!({ "quote_of": at.to_string() });
+    mark(&s, "t1", "operator-word", "passed", quoted()).unwrap();
+    mark(&s, "t1", "operator-word", "passed", quoted()).expect("the same gate of the same task again");
+
+    let refused = mark(&s, "t2", "operator-word", "passed", quoted()).err().unwrap();
+    assert!(refused.starts_with("INVALID_ARG: quote_of:") && refused.contains("already passed"), "{refused}");
+    let task = s.work_board_get("t2").unwrap().unwrap();
+    assert!(s.factory_gate_mark_get(&task.card.board_id, "operator-word", "t2").unwrap().is_none(), "nothing was written");
+
+    gate_clear(&s, &graph, me(), &json!({ "task": "t1", "gate": "operator-word" }), NOW).unwrap();
+    assert!(mark(&s, "t2", "operator-word", "passed", quoted()).is_err(), "a clear does not free the words");
+    mark(&s, "t1", "operator-word", "passed", quoted()).expect("still its own gate and task");
+
+    // Sent back, with no mark left on the task: the words typed before it pass it no more.
+    gate_clear(&s, &graph, me(), &json!({ "task": "t1", "gate": "operator-word" }), NOW).unwrap();
+    s.factory_gate_reset_task("t1", NOW).unwrap();
+    let spent = mark(&s, "t1", "operator-word", "passed", quoted()).err().unwrap();
+    assert!(spent.contains("sent back"), "{spent}");
+    jekt_quotes::record("agent-a", "the-person", "yes, the reworked one too", at + 1);
+    mark(&s, "t1", "operator-word", "passed", json!({ "quote_of": (at + 1).to_string() })).expect("new words");
+}
+
+#[test]
+fn a_new_head_spends_the_words_on_a_person_gate_that_resets_on_one() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    set_head(&s, "t1", "aaaaaaaaaaaa1111", 5);
+    let resets = |_: &Board| json!({ "gates": [{ "id": "ship", "after": "merged", "who": "person", "needs": "marks", "resets_on": "new_head" }] });
+    let at = NOW / 1000 - 4211;
+    jekt_quotes::record("agent-a", "the-person", "ship that build", at);
+    let body = json!({ "task": "t1", "gate": "ship", "state": "passed", "quote_of": at.to_string() });
+    gate_mark(&s, &resets, me(), &body, NOW).unwrap();
+    gate_mark(&s, &resets, me(), &body, NOW).expect("nothing moved");
+    set_head(&s, "t1", "bbbbbbbbbbbb2222", 6);
+    let refused = gate_mark(&s, &resets, me(), &body, NOW).err().unwrap();
+    assert!(refused.contains("moved"), "{refused}");
+}
+
+#[test]
+fn a_gate_that_names_its_agents_takes_no_other_agents_mark() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    let named = |_: &Board| json!({ "gates": [{ "id": "look-check", "after": "merged", "who": "agent", "needs": "marks", "by": ["Checker"] }] });
+    let body = json!({ "task": "t1", "gate": "look-check", "state": "passed" });
+    let refused = gate_mark(&s, &named, ("uid-a", "agent-a"), &body, NOW).err().unwrap();
+    assert!(refused.starts_with("FORBIDDEN:") && refused.contains("Checker"), "{refused}");
+    gate_mark(&s, &named, ("uid-c", "checker"), &body, NOW).expect("the named agent");
+}
+
+#[test]
 fn a_new_head_undoes_a_mark_of_a_gate_that_resets_on_one() {
     let (s, _d) = store();
     add(&s, "t1");
@@ -219,6 +275,35 @@ fn a_new_head_undoes_a_mark_of_a_gate_that_resets_on_one() {
     set_head(&s, "t1", "bbbbbbbbbbbb2222", 6);
     let task = s.work_board_get("t1").unwrap().unwrap();
     assert_eq!(effective(&m, &rule, &head_key(&task)), Effect::Reset, "a push to the pull request is a new head");
+}
+
+#[test]
+fn a_notice_that_names_a_newer_head_undoes_a_mark_too_and_a_late_one_does_not_bring_it_back() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    let filter = ClaimFilter { agent_id: "pell".into(), ..Default::default() };
+    s.work_claim_one("t1", &filter, NOW, 60_000).unwrap().expect("claimed");
+    set_head(&s, "t1", "aaaaaaaaaaaa1111", 5);
+    mark(&s, "t1", "look-check", "passed", json!({})).unwrap();
+    let rule = rules_of(&super::super::kanban_counts::graph_for_board(&Board::default())).into_iter().find(|r| r.id == "look-check").unwrap();
+    let now_is = |s: &Store| {
+        let task = s.work_board_get("t1").unwrap().unwrap();
+        let m = s.factory_gate_mark_get(&task.card.board_id, "look-check", "t1").unwrap().unwrap();
+        effective(&m, &rule, &head_key_since(&task, Some(m.at)))
+    };
+    let checks = |id: &str, at_ms: i64, head: &str| {
+        let fact = FlowFact::Checks { state: "passing".into(), head: Some(head.into()) };
+        let note = FlowNote { id: id.into(), agent: "pell".into(), repo_id: 42, number: 7, at_ms, fact };
+        assert_eq!(s.work_card_pr_flow_apply(&note, at_ms).unwrap(), 1, "{id}");
+    };
+
+    checks("n1", NOW + 1_000, "aaaaaaa");
+    assert_eq!(now_is(&s), Effect::Passed, "an abbreviation of the same commit");
+    checks("n2", NOW + 2_000, "bbbbbbbbbbbb2222");
+    assert_eq!(now_is(&s), Effect::Reset, "a notice named a newer head than the report");
+    set_head(&s, "t1", "bbbbbbbbbbbb2222", NOW + 3_000);
+    checks("n3", NOW + 4_000, "aaaaaaaaaaaa1111");
+    assert_eq!(now_is(&s), Effect::Reset, "a late notice about the old commit does not bring the mark back");
 }
 
 #[test]

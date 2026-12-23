@@ -333,7 +333,7 @@ import type { CommandPeoplePersonData } from "@/types/rpc/CommandPeoplePersonDat
 import type { CommandPeopleRenameData } from "@/types/rpc/CommandPeopleRenameData";
 import type { CommandPeopleShareData } from "@/types/rpc/CommandPeopleShareData";
 import type { CommandPeopleSharedData } from "@/types/rpc/CommandPeopleSharedData";
-import type { CommandPinsAskAnswerData } from "@/types/rpc/CommandPinsAskAnswerData";
+import type { CommandPersonTimeZoneData } from "@/types/rpc/CommandPersonTimeZoneData";
 import type { CommandPinsChangeData } from "@/types/rpc/CommandPinsChangeData";
 import type { CommandPinsListData } from "@/types/rpc/CommandPinsListData";
 import type { CommandPollinationData } from "@/types/rpc/CommandPollinationData";
@@ -649,8 +649,6 @@ import type { PeopleGrantResult } from "@/types/rpc/PeopleGrantResult";
 import type { PeopleListResult } from "@/types/rpc/PeopleListResult";
 import type { PeopleSharedResult } from "@/types/rpc/PeopleSharedResult";
 import type { PinnedSendersResult } from "@/types/rpc/PinnedSendersResult";
-import type { PinsAskAnswerResult } from "@/types/rpc/PinsAskAnswerResult";
-import type { PinsAsksResult } from "@/types/rpc/PinsAsksResult";
 import type { PollProviderAuthReq } from "@/types/rpc/PollProviderAuthReq";
 import type { PollSessionResult } from "@/types/rpc/PollSessionResult";
 import type { PresencePublishNowResult } from "@/types/rpc/PresencePublishNowResult";
@@ -2944,6 +2942,10 @@ export const GeneratedApi = {
   ): Promise<CaptureMaskReportResult> {
     return client.rpcCall("capture.mask.report", data, opts);
   },
+  // command "person.timezone"
+  PersonTimeZoneCommand(client: RpcClient, data: CommandPersonTimeZoneData, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("person.timezone", data, opts);
+  },
   // command "pane.open"
   PaneOpenCommand(client: RpcClient, data: CommandPaneOpenData, opts?: RpcOpts): Promise<PaneOpenResult> {
     return client.rpcCall("pane.open", data, opts);
@@ -3115,18 +3117,6 @@ export const GeneratedApi = {
   // command "pins.adopt"
   PinsAdoptCommand(client: RpcClient, data: CommandPinsChangeData, opts?: RpcOpts): Promise<PinnedSendersResult> {
     return client.rpcCall("pins.adopt", data, opts);
-  },
-  // command "pins.ask.answer"
-  PinsAskAnswerCommand(
-    client: RpcClient,
-    data: CommandPinsAskAnswerData,
-    opts?: RpcOpts
-  ): Promise<PinsAskAnswerResult> {
-    return client.rpcCall("pins.ask.answer", data, opts);
-  },
-  // command "pins.asks"
-  PinsAsksCommand(client: RpcClient, data: any, opts?: RpcOpts): Promise<PinsAsksResult> {
-    return client.rpcCall("pins.asks", data, opts);
   },
   // command "services.ask.answer"
   ServicesAskAnswerCommand(

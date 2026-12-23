@@ -23,6 +23,7 @@ pub(super) async fn handle_object_service(state: &AppState, call: &WebCallType, 
         "ApplyLayoutIntent" => methods::apply_layout_intent(state, args).await,
         "UpdateObject" => methods::update_object_row(state, args),
         "UpdateObjectMeta" => methods::update_object_meta_patch(state, args).await,
+        "UpdateOutputMeta" => methods::update_output_meta(state, args).await,
         "UpdateTabName" => methods::update_tab_name(state, args).await,
         _ => Err(WebReturnType::error(format!("unknown object method: {}", call.method))),
     };

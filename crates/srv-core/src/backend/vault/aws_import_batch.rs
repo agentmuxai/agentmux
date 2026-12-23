@@ -132,13 +132,19 @@ pub struct Approved {
 }
 
 /// What became of one approved row: the entry's id, or why nothing was kept. Never a value.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ItemResult {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The site asked for on a new login, not set: the caller files it for review, as for a single import.
+    #[serde(skip)]
+    pub held: Vec<super::inspect::Held>,
+    /// What became of that filing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_note: Option<String>,
 }
 
 fn named(s: &Option<String>) -> Option<&str> {
@@ -449,11 +455,11 @@ pub async fn perform<R: Runner>(store: &Arc<Store>, runner: &R, items: &[Plan], 
     for plan in items {
         let done = if started.elapsed() >= budget { Err(OUT_OF_TIME.to_string()) } else { perform_one(store, runner, plan, via, agent).await };
         results.push(match done {
-            Ok(done) => ItemResult { label: done.label, id: Some(done.id), error: None },
+            Ok(done) => ItemResult { label: done.label, id: Some(done.id), held: done.held, ..Default::default() },
             Err(why) => {
                 let note = if plan.is_link() { linked::note } else { aws_import::note };
                 note(store, plan, plan.entry_id(), plan.label(), agent, "failed");
-                ItemResult { label: plan.label().to_string(), id: None, error: Some(why) }
+                ItemResult { label: plan.label().to_string(), error: Some(why), ..Default::default() }
             }
         });
     }

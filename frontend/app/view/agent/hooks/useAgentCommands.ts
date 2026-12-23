@@ -33,6 +33,7 @@ import type { ProviderDefinition } from "../providers";
 import type { DocumentNode } from "../../../agent-model/types";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { forgetRefusedSend, isOpenInOtherPaneError, rememberRefusedSend } from "../failure/refused-send";
+import { restoreRefusedSend } from "../failure/refused-send-restore";
 import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
@@ -865,6 +866,7 @@ async function holdWhileBusy(opts: UseAgentCommandsOptions, s: CommandsState, ca
         // tool-less or stuck turn may never fire, leaving the message
         // stuck with no feedback.
         opts.log("auth", "message not sent — not logged in", "warn");
+        keepUnsent(opts, s, messageId, message, s.resendMessages.has(messageId));
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
         opts.model.dispatchPane({ type: "PendingMessageRejected", id: messageId });
@@ -966,12 +968,12 @@ async function deliverToBackend(
     /** The turn a held message was held during, for its flush. */
     joinsTurn?: number,
 ): Promise<void> {
-    if (!checkAuthGuard(opts, s, messageId, initiatesTurn, authFailureToPreserve)) return;
+    if (!checkAuthGuard(opts, s, message, messageId, initiatesTurn, authFailureToPreserve)) return;
 
     await applyRuntimeArgs(opts);
 
     // Re-check after the SetMetaCommand gap — see checkAuthGuard.
-    if (!checkAuthGuard(opts, s, messageId, initiatesTurn, authFailureToPreserve)) return;
+    if (!checkAuthGuard(opts, s, message, messageId, initiatesTurn, authFailureToPreserve)) return;
 
     if (!(await postToBackend(opts, s, message, messageId, initiatesTurn, joinsTurn))) return;
 
@@ -1007,6 +1009,7 @@ async function deliverToBackend(
 function checkAuthGuard(
     opts: UseAgentCommandsOptions,
     s: CommandsState,
+    message: string,
     messageId: string,
     initiatesTurn: boolean,
     authFailureToPreserve: PaneFailure | null,
@@ -1031,6 +1034,7 @@ function checkAuthGuard(
                 : "Not logged in — run /login to sign in, then send again.",
         );
     }
+    keepUnsent(opts, s, messageId, message, s.resendMessages.has(messageId));
     s.attachmentsByMessage.delete(messageId);
     s.systemMessages.delete(messageId);
     opts.model.dispatchPane({
@@ -1097,6 +1101,7 @@ async function postToBackend(
     const attachments = s.attachmentsByMessage.get(messageId);
     const system = s.systemMessages.has(messageId);
     const resend = s.resendMessages.delete(messageId);
+    const sentTo = opts.block()?.meta?.["agentId"];
     try {
         await RpcApi.AgentInputCommand(TabRpcClient, {
             blockid: opts.blockId,
@@ -1112,14 +1117,17 @@ async function postToBackend(
         // This pane is the agent's live one: a message kept from an earlier refusal is stale.
         forgetRefusedSend(opts.blockId);
     } catch (err: any) {
+        opts.log("error", err?.message ?? String(err), "error");
+        // The pending message is taken off the conversation below, so it is kept: for the failure row's Move here
+        // when the agent is open in another pane, else for the next Retry, which sends it and not an older one.
+        // Not if the pane has left that agent meanwhile: the next agent's Retry would send it.
+        const left = opts.block()?.meta?.["agentId"] !== sentTo;
+        const stillShown = resend && !isOpenInOtherPaneError(String(err?.message ?? err));
+        keepUnsent(opts, s, messageId, message, left || stillShown, { attachments, system });
+        // Open in another pane has its own row (Move here); AgentMux's own message is not the person's to take back.
+        if (!left && !stillShown && !system && !isOpenInOtherPaneError(String(err?.message ?? err))) giveBackWithoutRow(opts);
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
-        opts.log("error", err?.message ?? String(err), "error");
-        // The agent is open in another pane: the pending message is taken off the conversation
-        // below, so keep the text for the failure row's Move here, which sends it.
-        if (isOpenInOtherPaneError(String(err?.message ?? err))) {
-            rememberRefusedSend(opts.blockId, { text: message, attachments: attachments ?? [], ...(system ? { system: true } : {}) });
-        }
         // RPC outright failed — remove the pending entry so the user
         // doesn't see a ghost row for a message the backend never received.
         opts.model.dispatchPane({
@@ -1139,6 +1147,17 @@ async function postToBackend(
         return false;
     }
     return true;
+}
+
+/** srv raises a refusal's failure row along with the refusal; this is how long the pane waits to see it. */
+const REFUSAL_ROW_WAIT_MS = 1_000;
+
+/** A refused message with no failure row has no Retry and no Dismiss, so nothing would offer it again: it goes back
+ *  to the composer with its attachments and no copy is kept. With a row it stays kept, and Dismiss gives it back. */
+function giveBackWithoutRow(opts: UseAgentCommandsOptions): void {
+    setTimeout(() => {
+        if (!paneSnapshot(opts.blockId)?.failure) void restoreRefusedSend(opts.blockId);
+    }, REFUSAL_ROW_WAIT_MS);
 }
 
 function armPendingExpiry(opts: UseAgentCommandsOptions, s: CommandsState, messageId: string): void {
@@ -1219,6 +1238,22 @@ async function drainHeldQueue(opts: UseAgentCommandsOptions, s: CommandsState): 
     }
 }
 
+/** A message taken off the conversation unsent is kept, so that it is not lost and a later Retry sends it rather than an
+ *  older one. A refused resend is still in the conversation and is not kept. */
+function keepUnsent(
+    opts: UseAgentCommandsOptions,
+    s: CommandsState,
+    messageId: string,
+    text: string,
+    stillShown: boolean,
+    known?: { attachments?: AttachmentRef[]; system: boolean },
+): void {
+    if (stillShown) return;
+    const attachments = (known ? known.attachments : s.attachmentsByMessage.get(messageId)) ?? [];
+    const system = known ? known.system : s.systemMessages.has(messageId);
+    rememberRefusedSend(opts.blockId, { text, attachments, ...(system ? { system: true } : {}) });
+}
+
 /** Refuse a held item: its auth was bad, or turned bad, so it is never sent. */
 function rejectHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: HeldMessage, liveAuthFailure: boolean): void {
     opts.log("auth", "held message not sent — not logged in", "warn");
@@ -1240,6 +1275,7 @@ function rejectHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: H
             system: true,
         });
     }
+    keepUnsent(opts, s, item.id, item.text, s.resendMessages.has(item.id));
     s.attachmentsByMessage.delete(item.id);
     s.systemMessages.delete(item.id);
     opts.model.dispatchPane({ type: "PendingMessageRejected", id: item.id });

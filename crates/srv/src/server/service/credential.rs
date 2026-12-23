@@ -66,6 +66,7 @@
 use serde::Deserialize;
 
 use crate::backend::service::{get_arg, WebCallType, WebReturnType};
+use crate::backend::vault::no_card;
 use crate::backend::vault::signins::{self, Space};
 
 use super::super::AppState;
@@ -92,6 +93,10 @@ pub(super) async fn handle_credential_service(state: &AppState, call: &WebCallTy
         "Signup" => handle_signup(state, call),
         "SignupSent" => handle_signup_sent(state, call),
         "ChangeSent" => handle_change_sent(state, call),
+        "ChangePosted" => handle_change_posted(state, call),
+        "ChangeLeft" => handle_change_left(state, call),
+        "ChangeBack" => handle_change_back(state, call),
+        "ChangeLanded" => handle_change_landed(state, call),
         "FieldOpen" => handle_field_open(state, call),
         "FieldKey" => handle_field_key(state, call),
         "FieldClose" => handle_field_close(state, call),
@@ -209,10 +214,12 @@ fn handle_lookup(state: &AppState, call: &WebCallType) -> WebReturnType {
     // The site asked again for a prompt it was just answered: whatever the answer was, nothing is recorded for it.
     crate::server::prompt_realm::cancel(&space);
     match signins::find(&state.identity_store, &space) {
+        Ok(Some((row, _))) if crate::server::vault_prompt_share::turned_off(state, &space, &row.id) => WebReturnType::success(serde_json::json!({ "found": false })),
         Ok(Some((row, username))) => WebReturnType::success(serde_json::json!({
             "found": true,
             "username": mask_username(&username),
-            "approval": if signins::approved_use(&row) { "granted" } else { "ask" },
+            // A login the person keeps behind a card asks every time, whatever was remembered.
+            "approval": if signins::approved_use(&row) && !no_card::holds_back_row(&row) { "granted" } else { "ask" },
         })),
         Ok(None) => lookup_shared(state, &space),
         Err(e) => {
@@ -472,6 +479,7 @@ fn handle_navigated(state: &AppState, call: &WebCallType) -> WebReturnType {
         Err(e) => return WebReturnType::error(format!("credential.Navigated: {e}")),
     };
     crate::server::browser_signin_offer::settled(state, &args.block_id);
+    crate::server::browser_signin_offer::navigated(&args.block_id);
     crate::server::browser_signin_fill::navigated(state, &args.block_id);
     crate::server::browser_signup::navigated(state, &args.block_id);
     crate::server::browser_signin_list::navigated(state, &args.block_id);
@@ -600,6 +608,62 @@ fn handle_change_sent(state: &AppState, call: &WebCallType) -> WebReturnType {
     WebReturnType::success_empty()
 }
 
+/// Pane `block_id`'s form with a new password (a change or a sign-up) is posting itself.
+fn handle_change_posted(_state: &AppState, call: &WebCallType) -> WebReturnType {
+    let args: SettledArgs = match get_arg(&call.args, 0) {
+        Ok(a) => a,
+        Err(e) => return WebReturnType::error(format!("credential.ChangePosted: {e}")),
+    };
+    crate::server::browser_change::posted(&args.block_id);
+    crate::server::browser_signup::posted(&args.block_id);
+    WebReturnType::success_empty()
+}
+
+/// Pane `block_id`'s change form went from its document and stayed gone.
+fn handle_change_left(state: &AppState, call: &WebCallType) -> WebReturnType {
+    let args: SettledArgs = match get_arg(&call.args, 0) {
+        Ok(a) => a,
+        Err(e) => return WebReturnType::error(format!("credential.ChangeLeft: {e}")),
+    };
+    crate::server::browser_change::form_gone(state, &args.block_id);
+    crate::server::browser_signup::form_gone(state, &args.block_id);
+    // A password the person changed by hand is offered as before.
+    crate::server::browser_signin_offer::settled(state, &args.block_id);
+    WebReturnType::success_empty()
+}
+
+/// The change form that had left pane `block_id`'s document is there again.
+fn handle_change_back(state: &AppState, call: &WebCallType) -> WebReturnType {
+    let args: SettledArgs = match get_arg(&call.args, 0) {
+        Ok(a) => a,
+        Err(e) => return WebReturnType::error(format!("credential.ChangeBack: {e}")),
+    };
+    crate::server::browser_change::form_back(state, &args.block_id);
+    crate::server::browser_signup::form_back(state, &args.block_id);
+    WebReturnType::success_empty()
+}
+
+#[derive(Deserialize)]
+struct LandedArgs {
+    block_id: String,
+    form: bool,
+    /// It shows a field for a new password, as a sign-up form does.
+    #[serde(default)]
+    signup: bool,
+    ok: bool,
+}
+
+/// Pane `block_id` has a new document after a form with a new password was sent.
+fn handle_change_landed(state: &AppState, call: &WebCallType) -> WebReturnType {
+    let args: LandedArgs = match get_arg(&call.args, 0) {
+        Ok(a) => a,
+        Err(e) => return WebReturnType::error(format!("credential.ChangeLanded: {e}")),
+    };
+    crate::server::browser_change::landed(state, &args.block_id, args.form, args.ok);
+    crate::server::browser_signup::landed(state, &args.block_id, args.form || args.signup, args.ok);
+    WebReturnType::success_empty()
+}
+
 /// The one method that returns a real, unmasked password. Called exactly
 /// once per approved credential use — see this module's own doc comment.
 fn handle_fill(state: &AppState, call: &WebCallType) -> WebReturnType {
@@ -608,6 +672,9 @@ fn handle_fill(state: &AppState, call: &WebCallType) -> WebReturnType {
         Err(e) => return WebReturnType::error(format!("credential.Fill: {e}")),
     };
     let Some(space) = args.space() else { return WebReturnType::error("no stored credential for this pane") };
+    if matches!(signins::find(&state.identity_store, &space), Ok(Some((row, _))) if crate::server::vault_prompt_share::turned_off(state, &space, &row.id)) {
+        return WebReturnType::error("no stored credential for this pane");
+    }
     // The profile's own sign-in first; in an agent's own profile that holds none, the one shared with the agent.
     let filled = match signins::fill(&state.identity_store, &space) {
         Ok(None) => match crate::server::vault_prompt_share::fill(state, &space) {

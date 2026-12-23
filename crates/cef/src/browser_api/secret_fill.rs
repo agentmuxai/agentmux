@@ -12,19 +12,20 @@ use super::cdp::CdpSession;
 use super::frames::FrameRef;
 use super::snapshot::{self, DomFacts};
 
-/// May a secret be typed into a document of `origin`? Only when the pane is limited to sites and
-/// the origin is on that list, over https (or to this machine). An `about:` or `srcdoc` document has
+/// May a secret be typed into a document of `origin`? Only when the pane was opened with a list of
+/// sites and the origin is on it (`opened`; a site added to the pane since is not), over https (or to
+/// this machine). An `about:` or `srcdoc` document has
 /// no origin of its own to name, so it never is (and `fill_if_secret` gives such a frame none).
-fn secret_origin_ok(allowed: Option<&[String]>, origin: &str) -> bool {
-    let Some(list) = allowed else { return false };
+fn secret_origin_ok(opened: Option<&[String]>, origin: &str) -> bool {
+    let Some(list) = opened else { return false };
     let secure = origin.starts_with("https://")
         || ["http://localhost", "http://127.0.0.1", "http://[::1]"].iter().any(|h| origin == *h || origin.starts_with(&format!("{h}:")));
     secure && agentmux_common::allowed_origins::target_origin(origin).is_some() && agentmux_common::allowed_origins::allows(list, origin)
 }
 
 /// The secret-field rule for `fill` with the agent's own text. `Ok(None)`: an ordinary field.
-/// `Ok(Some(kind))`: a password, code, card, bank or ID field the agent may fill, because the pane is
-/// limited to sites and its document's origin is on that list ([`secret_origin_ok`]); `kind` goes in
+/// `Ok(Some(kind))`: a password, code, card, bank or ID field the agent may fill, because its document's
+/// origin is one the pane was opened with ([`secret_origin_ok`]); `kind` goes in
 /// the pane's Log, never the value. `Err`: refused. A field the Vault filled stays refused, and so
 /// does any secret field in a pane with no list of sites (the person's own tabs, where nothing says
 /// the page is one the agent was sent to).
@@ -36,8 +37,8 @@ fn secret_fill_gate(facts: &DomFacts, origin_ok: bool) -> Result<Option<&'static
     if !origin_ok {
         return Err(format!(
             "this is a password, one-time-code, card, bank or taxpayer ID field ({why}): an agent fills one only in a pane opened with allowed_origins \
-             that lists this page's site over https, and this page isn't on that list (or the pane has none). Open the pane with this site in allowed_origins, \
-             or ask the user to fill it in the pane."
+             that lists this page's site over https, and this page isn't on that list (or the pane has none); a site added to the pane since it was opened \
+             doesn't count. Open a pane with this site in allowed_origins, or ask the user to fill it in the pane."
         ));
     }
     Ok(Some(super::secret::kind_of_reason(why)))
@@ -83,7 +84,7 @@ pub(super) async fn fill_if_secret(
     text: &str,
     frame: Option<&FrameRef>,
     page: &str,
-    allowed: Option<&[String]>,
+    opened: Option<&[String]>,
 ) -> Result<Option<Value>, String> {
     // A frame with no web address of its own (about:blank, srcdoc) shows its parent's origin: not one it can be trusted by.
     let origin = match frame {
@@ -91,7 +92,7 @@ pub(super) async fn fill_if_secret(
         Some(_) => String::new(),
         None => agentmux_common::allowed_origins::target_origin(page).unwrap_or_default(),
     };
-    let Some(kind) = secret_fill_gate(facts, secret_origin_ok(allowed, &origin))? else { return Ok(None) };
+    let Some(kind) = secret_fill_gate(facts, secret_origin_ok(opened, &origin))? else { return Ok(None) };
     // The browser counts maxlength in UTF-16 code units; a secret's length is not said back.
     if let Some(max) = snapshot::max_length(facts).filter(|max| text.encode_utf16().count() > *max) {
         return Err(format!("this field holds at most {max} characters and the text is longer: shorten it and fill again (nothing was set)"));

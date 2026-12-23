@@ -78,14 +78,21 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
                         "a drone an agent made doesn't run yet: no drone {drone_id:?} on this computer. Ask the person to create it in the Drones tab"
                     ));
                 };
-                if job.created_by_uid.is_empty() {
-                    return ActionOutcome::Failed(
-                        "a drone an agent made doesn't run yet (its creator is unknown). Ask the person to create it in the Drones tab".to_string(),
-                    );
-                }
-                let who = (job.created_by_uid.as_str(), job.created_by.as_str());
-                if let Some(why) = crate::server::drone_agent::job_check(state, who, &drone) {
-                    return ActionOutcome::Failed(why);
+                // A prompt or task job from before triggers became drones (message/task rows with no creator UID) runs
+                // as before: it starts nothing that spends, so the agent-made gate does not apply to it.
+                let one_step = crate::server::drone_handlers::one_step_kind(&drone.graph);
+                let migrated_prompt_or_task =
+                    job.created_by_uid.is_empty() && matches!(one_step.as_deref(), Some("message") | Some("task"));
+                if !migrated_prompt_or_task {
+                    if job.created_by_uid.is_empty() {
+                        return ActionOutcome::Failed(
+                            "a drone an agent made doesn't run yet (its creator is unknown). Ask the person to create it in the Drones tab".to_string(),
+                        );
+                    }
+                    let who = (job.created_by_uid.as_str(), job.created_by.as_str());
+                    if let Some(why) = crate::server::drone_agent::job_check(state, who, &drone) {
+                        return ActionOutcome::Failed(why);
+                    }
                 }
             }
             if run_id.is_empty() {
@@ -101,7 +108,11 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
             }
             let cap = state.cron_scheduler.runs().map(|l| l.run_cap_usd(&job));
             match super::drone_handlers::start_job_drone_run(state, &drone_id, trigger, (run_id, cap)).await {
-                Ok(_) => ActionOutcome::Drone,
+                Ok(super::drone_handlers::JobDroneStart::Started) => ActionOutcome::Drone,
+                Ok(super::drone_handlers::JobDroneStart::MessageDelivered { block_id }) => {
+                    ActionOutcome::MessageDelivered { block_id }
+                }
+                Err(e) if e.contains("agent not found") => ActionOutcome::TargetStopped,
                 Err(e) => ActionOutcome::Failed(e),
             }
         }
@@ -143,9 +154,10 @@ fn drone_trigger(state: &AppState, job: &CronJob, run_id: &str) -> Result<serde_
     Ok(serde_json::Value::Object(fields))
 }
 
-/// Whether the operator created `job`: it carries no agent's UID.
+/// Whether the operator created `job`: it carries no agent's UID. A `person:` label is how a person's window was
+/// recorded before it saved as `operator`; a row keeps it where the repair (m0058) did not run.
 pub(crate) fn operator_made(job: &CronJob) -> bool {
-    job.created_by == jobs::BY_OPERATOR && job.created_by_uid.is_empty()
+    job.created_by_uid.is_empty() && (job.created_by == jobs::BY_OPERATOR || job.created_by.starts_with("person:"))
 }
 
 /// The agent a task is for, `(name, uid)`; none for the backlog.
@@ -264,4 +276,25 @@ pub(crate) fn file_task_by(
     };
     store.work_event_add(&event)?;
     Ok((item.id, num))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(created_by: &str, created_by_uid: &str) -> CronJob {
+        CronJob { created_by: created_by.into(), created_by_uid: created_by_uid.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_job_still_labelled_with_a_person_and_no_uid_is_the_operators() {
+        assert!(operator_made(&job("person:p1 (AgentMux Web)", "")));
+        assert!(operator_made(&job(jobs::BY_OPERATOR, "")));
+        assert!(!operator_made(&job("opaz", "")));
+    }
+
+    #[test]
+    fn a_person_label_with_an_agents_uid_is_not_the_operators() {
+        assert!(!operator_made(&job("person:p1 (AgentMux Web)", "uid-1")));
+    }
 }

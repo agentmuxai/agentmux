@@ -106,7 +106,6 @@ export function noteSrvInfoMessage(
 export function onSrvInfo(data: Partial<SrvInfo> | null | undefined): boolean {
     if (typeof data?.version !== "string" || data.version === "") return false;
     setSrvSilent(false);
-    setSrvInfoFresh(true);
     setSrvInfo({
         version: data.version,
         platform: data.platform ?? "",
@@ -117,6 +116,8 @@ export function onSrvInfo(data: Partial<SrvInfo> | null | undefined): boolean {
         serverKind: data.serverKind ?? "",
         caps: data.caps ?? {},
     });
+    // After the report itself: the other way round, the last connection's report was the fresh one for a moment.
+    setSrvInfoFresh(true);
     return true;
 }
 

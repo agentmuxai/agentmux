@@ -1,0 +1,182 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! A CLI that ends while its turn runs, against a real process: the pane gets one failure that says so, and the turn is recorded
+//! as exited. A stop somebody asked for, and an exit between turns, are no failure.
+
+use super::super::*;
+use crate::agents::failure::FailureClass;
+use crate::backend::agent_state::failure_of_block;
+use crate::backend::blockcontroller::health::TurnEnd;
+use crate::backend::obj::Block;
+
+/// "work" starts a turn that never ends, "leave" one that exits in the middle of it; anything else is answered.
+const STUB: &str = r#"
+const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+const rl = require("readline").createInterface({ input: process.stdin });
+out({ type: "system", subtype: "init", session_id: "stub-session" });
+rl.on("line", (line) => {
+  let m;
+  try { m = JSON.parse(line); } catch { return; }
+  if (m.type !== "user") return;
+  const text = JSON.stringify(m.message);
+  out({ type: "assistant", session_id: "stub-session", message: { role: "assistant", content: [{ type: "text", text: "on it" }] } });
+  if (text.includes("work")) return;
+  if (text.includes("leave")) return void setTimeout(() => process.exit(3), 100);
+  out({ type: "result", subtype: "success", is_error: false, result: "done", session_id: "stub-session" });
+});
+rl.on("close", () => process.exit(0));
+"#;
+
+struct Pane {
+    c: Arc<PersistentSubprocessController>,
+    broker: Arc<mps::Broker>,
+    mstore: Arc<Store>,
+    block_id: String,
+    stub: std::path::PathBuf,
+}
+
+impl Drop for Pane {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.stub);
+    }
+}
+
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+impl Pane {
+    /// A pane whose stub was told `text`, or `None` without node.
+    fn told(text: &str) -> Option<Self> {
+        let has_node = std::env::var_os("PATH")
+            .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("node").is_file() || dir.join("node.exe").is_file()));
+        if !has_node {
+            eprintln!("killed_mid_turn tests: `node` not on PATH, skipping");
+            return None;
+        }
+        let stub = std::env::temp_dir().join(format!("agentmux-killed-mid-turn-stub-{}.js", uuid::Uuid::new_v4()));
+        std::fs::write(&stub, STUB).unwrap();
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+        mstore.insert(&mut block).unwrap();
+        let broker = Arc::new(mps::Broker::new());
+        let c = Arc::new(PersistentSubprocessController::new(
+            "tab".to_string(),
+            block.oid.clone(),
+            Some(Arc::clone(&broker)),
+            None,
+            Some(Arc::clone(&mstore)),
+            None,
+        ));
+        c.set_self_ref();
+        let config = PersistentSpawnConfig {
+            cli_command: "node".to_string(),
+            cli_args: vec![stub.to_string_lossy().to_string()],
+            working_dir: String::new(),
+            env_vars: HashMap::new(),
+            session_id_field: "session_id".to_string(),
+            resume_flag: "--resume".to_string(),
+            session_id: String::new(),
+            message_id: None,
+        };
+        let line = format!(r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"text","text":"{text}"}}]}}}}"#);
+        c.send_message(line, config).unwrap();
+        Some(Pane { c, broker, mstore, block_id: block.oid, stub })
+    }
+
+    async fn working(&self) -> u32 {
+        until("the message to be with the process", || {
+            let inner = self.c.inner.lock().unwrap();
+            let sent = inner.current_pid.is_some() && inner.pending_send_messages.is_empty() && !inner.drain_claim && !inner.drain_send_in_flight;
+            sent && self.c.health_monitor.is_active_turn()
+        })
+        .await;
+        self.c.inner.lock().unwrap().current_pid.expect("the process is running")
+    }
+
+    async fn gone(&self) {
+        until("the process to be gone", || {
+            let inner = self.c.inner.lock().unwrap();
+            inner.current_pid.is_none() && inner.proc_status == STATUS_DONE
+        })
+        .await;
+        // The failure and the end of the turn follow the exit.
+        until("the turn to be over", || !self.c.health_monitor.is_active_turn()).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+
+    fn failures(&self) -> Vec<String> {
+        self.broker
+            .read_event_history(mps::EVENT_AGENT_FAILURE, &format!("block:{}", self.block_id), 10)
+            .iter()
+            .map(|e| e.data.as_ref().unwrap()["code"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn stored(&self) -> Option<FailureClass> {
+        self.mstore.get::<Block>(&self.block_id).ok().flatten().and_then(|b| failure_of_block(&b)).map(|f| f.code)
+    }
+
+    fn end(&self) -> Option<TurnEnd> {
+        self.c.health_monitor.last_end()
+    }
+}
+
+#[cfg(unix)]
+fn sigkill(pid: u32) {
+    assert_eq!(unsafe { libc::kill(pid as i32, libc::SIGKILL) }, 0);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cli_killed_in_a_turn_is_one_failure_that_says_killed() {
+    let Some(pane) = Pane::told("work") else { return };
+    let events: Arc<Mutex<Vec<String>>> = Arc::default();
+    let heard = Arc::clone(&events);
+    pane.broker.add_observer(Arc::new(move |e: &mps::MuxEvent| {
+        if e.event == mps::EVENT_AGENT_FAILURE {
+            heard.lock().unwrap().push(e.data.as_ref().unwrap()["code"].to_string());
+        }
+    }));
+    sigkill(pane.working().await);
+    pane.gone().await;
+    assert_eq!(*events.lock().unwrap(), ["\"killed\""], "one failure, published once");
+    assert_eq!(pane.failures(), ["killed"]);
+    assert_eq!(pane.stored(), Some(FailureClass::Killed), "the pane still says so after a reload");
+    assert_eq!(pane.end(), Some(TurnEnd::Exited));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cli_that_exits_in_a_turn_is_one_failure() {
+    let Some(pane) = Pane::told("leave") else { return };
+    pane.gone().await;
+    assert_eq!(pane.failures(), ["unknown_non_zero"]);
+    assert_eq!(pane.end(), Some(TurnEnd::Exited));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_in_a_turn_is_no_failure() {
+    let Some(pane) = Pane::told("work") else { return };
+    pane.working().await;
+    Controller::stop(pane.c.as_ref(), true, STATUS_DONE).unwrap();
+    pane.gone().await;
+    assert!(pane.failures().is_empty(), "{:?}", pane.failures());
+    assert_eq!(pane.stored(), None);
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cli_killed_between_turns_is_no_failure() {
+    let Some(pane) = Pane::told("hello") else { return };
+    until("the turn to end", || pane.end() == Some(TurnEnd::Completed)).await;
+    let pid = pane.c.inner.lock().unwrap().current_pid.expect("the process stays up");
+    sigkill(pid);
+    pane.gone().await;
+    assert!(pane.failures().is_empty(), "{:?}", pane.failures());
+    assert_eq!(pane.end(), Some(TurnEnd::Completed), "the finished turn stays finished");
+}

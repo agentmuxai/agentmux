@@ -35,6 +35,12 @@ use super::{
 };
 
 impl SubprocessController {
+    /// The CLI this AgentMux pins, whatever path the pane saved when it was opened.
+    fn cli_to_start(&self, saved: &str) -> String {
+        let pane = crate::backend::cli_saved_path::PaneHandles { broker: self.broker.as_ref(), filestore: self.filestore.as_ref(), mstore: self.mstore.as_ref(), block_id: &self.block_id };
+        crate::backend::cli_saved_path::cli_for_start(saved, pane)
+    }
+
     /// The argv of one turn, the same without anything not to be logged (the
     /// Codex MCP overrides, codex_mcp.rs, are in the first only), and the
     /// variables those overrides forward, which the process is launched with, and
@@ -116,6 +122,8 @@ impl SubprocessController {
             }
         };
 
+        // The pinned CLI, before the lease: an install can outlast the lease, which nothing renews until the child runs.
+        let cli_command = self.cli_to_start(&config.cli_command);
         // Claim the cross-process session-ownership lease BEFORE `emit_message_accepted` / flipping status
         // to running: a refusal must look like the turn never started at all (#2359).
         let claimed_lease = match self.claim_turn_lease(&config, session_id_hint.as_deref()) {
@@ -145,12 +153,10 @@ impl SubprocessController {
         // "finished" (subprocess agents otherwise never showed a true→false).
         self.health_monitor.set_active_turn(true);
         // Each turn runs its own process: the watchdog's runtime counts from here.
-        self.health_monitor.note_spawned();
+        self.note_turn_spawned(session_id_hint.as_deref());
         self.publish_status();
 
-        // Build command — on Windows, .cmd batch wrappers can't be reliably spawned
-        // via cmd.exe /C with piped stdio. Resolve to node <script> instead.
-        let mut cmd = crate::backend::pane_env::make_cli_cmd(&config.cli_command);
+        let mut cmd = crate::backend::pane_env::make_cli_cmd(&cli_command);
         cmd.args(&args);
 
         // On Windows: suppress console-window allocation. Without CREATE_NO_WINDOW,
@@ -212,7 +218,7 @@ impl SubprocessController {
         tracing::info!(
             block_id = %self.block_id,
             pid = pid,
-            cmd = %config.cli_command,
+            cmd = %cli_command,
             args = ?args_for_log(&logged_args, prompt_in_argv),
             "subprocess spawned"
         );
@@ -575,6 +581,7 @@ impl SubprocessController {
             lease_store: self.lease_store.clone(),
             self_ref: self.self_ref.lock().unwrap().clone().unwrap_or_default(),
         };
+        let result_slot = Arc::clone(&last_result_frame);
         tokio::spawn(async move {
             let clean_exit = end.wait_for_exit(&mut child, kill_rx).await;
             let run_failure = match clean_exit {
@@ -595,7 +602,8 @@ impl SubprocessController {
                     None
                 }
             };
-            end.report_end(clean_exit.is_some(), run_failure.as_ref());
+            let result = result_slot.lock().unwrap().clone();
+            end.report_end(clean_exit.is_some(), run_failure.as_ref(), result.as_ref());
             end.release_turn(&turn_done, &claimed_lease);
             end.drain_next_queued();
         });
@@ -638,11 +646,7 @@ impl TurnEnd {
                 let (exit_code, exit_signal) = match exit_result {
                     Ok(status) => {
                         let code = status.code().unwrap_or(-1);
-                        #[cfg(unix)]
-                        let sig = std::os::unix::process::ExitStatusExt::signal(&status);
-                        #[cfg(not(unix))]
-                        let sig: Option<i32> = None;
-                        (code, sig)
+                        (code, core::exit_signal(&status))
                     }
                     Err(e) => {
                         tracing::warn!(
@@ -796,11 +800,11 @@ impl TurnEnd {
 
     /// Record the exit for the health monitor, publish the done status, persist or clear the failure,
     /// and tell the pane about it.
-    fn report_end(&self, exited_on_its_own: bool, run_failure: Option<&crate::agents::failure::AgentFailure>) {
+    fn report_end(&self, exited_on_its_own: bool, run_failure: Option<&crate::agents::failure::AgentFailure>, result: Option<&serde_json::Value>) {
         // Update health monitor with exit status
         {
             let inner = self.inner.lock().unwrap();
-            self.health.set_turn_exited(inner.proc_exit_code, inner.proc_exit_code == 0 && run_failure.is_none());
+            self.health.set_turn_exited_with(inner.proc_exit_code, inner.proc_exit_code == 0 && run_failure.is_none(), result);
         }
 
         // Publish done status

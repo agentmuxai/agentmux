@@ -10,7 +10,7 @@ use crate::backend::jekt_services::{read_signed, FILE};
 const SEED: [u8; 32] = [3; 32];
 
 fn asker() -> Asker {
-    Asker { slug: "fenn".into(), name: "Fenn".into(), block_id: "pane-1".into() }
+    Asker { uid: "uid-fenn".into(), slug: "fenn".into(), name: "Fenn".into(), block_id: "pane-1".into() }
 }
 
 fn now() -> u64 {

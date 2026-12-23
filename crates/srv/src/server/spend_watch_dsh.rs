@@ -13,13 +13,13 @@ use crate::backend::{dsh_balance, dsh_spend};
 use crate::backend::model_gateway::cap::{self, Hit, Scope};
 use crate::backend::model_gateway::spend;
 use crate::backend::model_gateway::token::Grant;
-use crate::backend::{obj, worker_notes};
+use crate::backend::obj;
 use crate::server::spend_watch::{self, STOPPED_META_KEY, WARNING_META_KEY};
 use crate::server::AppState;
 
-/// Where the agent's harness keeps its sessions and which folder it runs in, from one of its open panes.
+/// Where the agent's harness keeps its sessions and which folder it runs in, from one of its blocks: an open pane or a parked one.
 fn home_and_folder(state: &AppState, def_id: &str) -> Option<(String, String)> {
-    worker_notes::live_panes_of(&state.mstore, def_id).into_iter().find_map(|block_id| {
+    spend_watch::blocks_of(state, def_id).into_iter().find_map(|block_id| {
         let block = state.mstore.get::<obj::Block>(&block_id).ok().flatten()?;
         // A container agent's sessions are in its container's volume, not under the host's DSH_HOME its block's environment names.
         if crate::backend::container::container_of_meta(&block.meta).is_some() {
@@ -120,5 +120,23 @@ mod tests {
         assert!(folder.replace('\\', "/").ends_with("/.agentmux/agents/a-1"));
         assert_eq!(folder_of(&folder).as_deref(), Some(folder.as_str()), "an absolute folder stays as it is");
         assert_eq!(folder_of(""), None);
+    }
+
+    /// An agent started by a schedule or a message, or whose pane was closed, has a parked block and no pane: its spend is still read.
+    #[tokio::test]
+    async fn a_parked_agents_sessions_are_found_so_its_day_is_counted() {
+        let state = crate::server::tests::test_state();
+        let mut meta = obj::MetaMapType::new();
+        meta.insert("agentId".into(), serde_json::json!("dsh-parked"));
+        meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), serde_json::json!(true));
+        meta.insert("cmd:env".into(), serde_json::json!({ "DSH_HOME": "/home/x/.dsh" }));
+        meta.insert("cmd:cwd".into(), serde_json::json!("/work/agent"));
+        let mut block = obj::Block { oid: "parked-dsh".into(), meta, ..Default::default() };
+        state.mstore.insert(&mut block).unwrap();
+        let (home, folder) = home_and_folder(&state, "dsh-parked").expect("a parked block is looked at too");
+        assert_eq!(home, "/home/x/.dsh");
+        assert!(folder.ends_with("agent"), "{folder}");
+        assert_eq!(spend_watch::blocks_of(&state, "dsh-parked"), vec!["parked-dsh".to_string()]);
+        assert!(home_and_folder(&state, "someone-else").is_none());
     }
 }

@@ -87,10 +87,6 @@ pub const COMMAND_PINS_LIST: &str = "pins.list";
 pub const COMMAND_PINS_FORGET: &str = "pins.forget";
 /// Pin the key or install that was last refused for a name (operator only).
 pub const COMMAND_PINS_ADOPT: &str = "pins.adopt";
-/// The asks agents made to move or forget one pin, waiting for the person (read only).
-pub const COMMAND_PINS_ASKS: &str = "pins.asks";
-/// The person allows or refuses one agent's ask to change a pin (operator only).
-pub const COMMAND_PINS_ASK_ANSWER: &str = "pins.ask.answer";
 /// The services agents proposed for this install's Jekt registry, waiting for the person (the window only).
 pub const COMMAND_SERVICES_ASKS: &str = "services.asks";
 /// The person allows or refuses one agent's proposal to add a service (the window only).
@@ -583,6 +579,8 @@ pub const COMMAND_REMOTE_ADD: &str = "remoteadd";
 pub const COMMAND_REMOTE_TEST: &str = "remotetest";
 pub const COMMAND_REMOTE_SSH_LOCATE: &str = "remotesshlocate";
 pub const COMMAND_REMOTE_AGENT_REVOKE: &str = "remoteagentrevoke";
+/// The page says the person's time zone (`person_zone`), on every connect and when it changes.
+pub const COMMAND_PERSON_TIME_ZONE: &str = "person.timezone";
 /// Ambient call outcomes since srv started, by purpose then outcome label
 /// (`ambient::outcome::snapshot`). For the Instance panel.
 pub const COMMAND_AMBIENT_OUTCOMES: &str = "ambient.outcomes";

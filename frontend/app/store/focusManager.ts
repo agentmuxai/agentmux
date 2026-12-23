@@ -5,7 +5,7 @@
 // SolidJS migration: Jotai derived atom → plain function (reactive when called inside SolidJS tracking context)
 
 import { createEffect, createRoot, on } from "solid-js";
-import { atoms } from "@/app/store/global";
+import { atoms, getApi } from "@/app/store/global";
 import { pinnedLayoutModelInFocus } from "@/app/store/pin-focus";
 import { pinnedPane } from "@/app/store/pin-state";
 import { blockComponentModelMap } from "@/app/store/block-component-models";
@@ -13,7 +13,7 @@ import { modalsModel } from "@/app/store/modalmodel";
 import { modalCovers } from "@/app/element/modal-stack";
 import { gatingNodeIds, tabSwitching } from "@/app/store/tab-reveal";
 import { caretInEditableOutsidePanes, focusedBlockId, userCaretInBlock } from "@/util/focusutil";
-import { userInThisWindow } from "@/app/store/input-owner";
+import { inputOwnerReport, userInThisWindow } from "@/app/store/input-owner";
 import { onPaneOverlayReleased, overlayCoversPane } from "@/app/platform/pane-overlay";
 import { getLayoutModelForStaticTab, getLayoutModelForTabById } from "@/layout/index";
 import { focusHeldPlace, onClaimEnded } from "@/util/link-focus";
@@ -43,12 +43,42 @@ export const WINDOW_FOCUS_SETTLE_MS = 100;
  */
 export const WINDOW_FOCUS_ECHO_MS = 1500;
 
+/**
+ * The most times the orphan net returns the caret within `ORPHAN_WINDOW_MS`. A pane closing needs one; more in a row
+ * means something takes the caret away as fast as it is given, and asking again would never end (#52121).
+ */
+export const ORPHAN_RETURNS_MAX = 5;
+const ORPHAN_WINDOW_MS = 1000;
+/** When the orphan net last returned the caret. */
+let orphanReturns: number[] = [];
+
+function orphanReturnAllowed(): boolean {
+    const now = performance.now();
+    orphanReturns = orphanReturns.filter((at) => now - at < ORPHAN_WINDOW_MS);
+    if (orphanReturns.length >= ORPHAN_RETURNS_MAX) return false;
+    orphanReturns.push(now);
+    if (orphanReturns.length === ORPHAN_RETURNS_MAX) console.warn("[focus] orphan: the caret keeps being taken away");
+    return true;
+}
+
+/**
+ * Every element of the pane is in a window tab that is kept laid out and not shown. Focus there is taken straight back
+ * (tab-focus-guard.ts), so asking for it only starts a fight (#52121). The shown tab can run ahead of the committed
+ * one, so the committed tab's selected pane can be such a pane.
+ */
+function paneInHiddenTab(blockId: string): boolean {
+    if (typeof document.querySelectorAll !== "function") return false;
+    const els = document.querySelectorAll(`[data-blockid="${CSS.escape(blockId)}"]`);
+    return els.length > 0 && Array.from(els).every((el) => el.closest("[data-window-tab-hidden]") != null);
+}
+
 /** When a focus request last went out (`giveBlockFocus` past its early returns), for the echo check. */
 let lastFocusRequestAt = Number.NEGATIVE_INFINITY;
 
 /** Forget the last request (tests). */
 export function resetFocusEchoGuard(): void {
     lastFocusRequestAt = Number.NEGATIVE_INFINITY;
+    orphanReturns = [];
 }
 
 /** The layout whose selected pane the caret follows. The pinned pane is a pane of its own tab's layout and is drawn over
@@ -184,17 +214,18 @@ class FocusManager {
         const lnode = layoutModel?.focusedNode?.();
         if (lnode?.data?.blockId !== blockId) return;
         // A menu open over the pane holds the keyboard (see ensureSelectionFocused).
-        if (overlayCoversPane(blockId)) return;
+        if (overlayCoversPane(blockId) || paneInHiddenTab(blockId)) return;
         // A pane that finishes mounting after the user already clicked into
         // one of its inputs must not take the caret back.
         if (userCaretInBlock(blockId)) return;
         // A place a link just opened in the pane outranks the pane's own first field (util/link-focus.ts).
         if (focusHeldPlace(blockId)) {
+            bringKeysToCaret(blockId);
             cancelFocusRetry();
             return;
         }
         // The pane took it: the frames still trying its target on its behalf would only ask again.
-        if (giveFocus()) cancelFocusRetry();
+        if (viewTookFocus(blockId, giveFocus)) cancelFocusRetry();
     }
 }
 
@@ -235,6 +266,8 @@ export function focusBlockAfterShown(blockId: string, stillThere: () => boolean)
  * (SPEC_PANE_CLICK_THROUGH_INPUT_FOCUS_2026_09_23.md).
  */
 export function giveBlockFocus(blockId: string, model?: LayoutModelLike): void {
+    // Not even counted as a focus action: a pending retry for the pane on screen keeps going.
+    if (paneInHiddenTab(blockId)) return;
     focusActionEpoch++;
     cancelFocusRetry();
     if (userCaretInBlock(blockId)) return;
@@ -254,6 +287,7 @@ export function giveBlockFocus(blockId: string, model?: LayoutModelLike): void {
     // pane (its shortcuts work) instead of on <body>, and the target is tried
     // again on the next frames in case the view is still mounting.
     document.getElementById(`${blockId}-dummy-focus`)?.focus({ preventScroll: true });
+    bringKeysToCaret(blockId);
     scheduleFocusRetry(blockId, model);
 }
 
@@ -275,8 +309,12 @@ function selectedBlockId(model?: LayoutModelLike): string | undefined {
  * input, for views without a `giveFocus` of their own). True when one took it.
  */
 function focusBlockTarget(blockId: string): boolean {
-    if (focusHeldPlace(blockId)) return true;
-    if (blockComponentModelMap.get(blockId)?.viewModel?.giveFocus?.()) return true;
+    if (focusHeldPlace(blockId)) {
+        bringKeysToCaret(blockId);
+        return true;
+    }
+    const viewModel = blockComponentModelMap.get(blockId)?.viewModel;
+    if (viewTookFocus(blockId, () => viewModel?.giveFocus?.() === true)) return true;
     const el = paneFocusElement(blockId);
     if (el == null) return false;
     el.focus({ preventScroll: true });
@@ -284,7 +322,29 @@ function focusBlockTarget(blockId: string): boolean {
     // typing replaces it (a click into the box itself places the caret instead:
     // giveBlockFocus leaves a caret the user put in the pane alone).
     if (el instanceof HTMLInputElement) el.select();
+    bringKeysToCaret(blockId);
     return document.activeElement === el;
+}
+
+/** Run a view's own `giveFocus`. A browser pane's asks the host to give its page the keyboard; any other view's puts
+ *  the caret in this document. */
+function viewTookFocus(blockId: string, giveFocus: () => boolean): boolean {
+    if (!giveFocus()) return false;
+    if (blockComponentModelMap.get(blockId)?.viewModel?.viewType !== "browser") bringKeysToCaret(blockId);
+    return true;
+}
+
+/**
+ * The caret was put in pane `blockId`: ask the host for the app's keyboard if a browser pane's page has it. A document
+ * without focus fires no focus event for the element that takes the caret, so block.tsx's `handleChildFocus`, which
+ * asks on every other path, doesn't run, and what the person types for this pane goes to the web page (a terminal
+ * opened from a menu over the page). Not while the person is in another window.
+ */
+function bringKeysToCaret(blockId: string): void {
+    if (document.hasFocus() || !inputOwnerReport()?.active) return;
+    if (document.activeElement?.closest<HTMLElement>("[data-blockid]")?.dataset.blockid !== blockId) return;
+    const windowLabel = new URLSearchParams(window.location.search).get("windowLabel") ?? "main";
+    getApi().reclaimWindowFocus(windowLabel).catch(() => {});
 }
 
 function paneFocusElement(blockId: string): HTMLElement | null {
@@ -388,6 +448,7 @@ function scheduleFocusRetry(blockId: string, model?: LayoutModelLike): void {
             caretInOtherPane(active, blockId) ||
             (active.closest("[data-blockid]") == null && !caretInEditableOutsidePanes());
         if (!parked || !windowHasFocus() || modalInTheWay(blockId) || overlayCoversPane(blockId)) return;
+        if (paneInHiddenTab(blockId)) return;
         if (focusBlockTarget(blockId)) return;
         focusRetry = requestAnimationFrame(tick);
     };
@@ -456,6 +517,7 @@ export function installFocusFollowsSelection(): void {
                 if (active != null && active !== document.body) return;
                 if (!windowHasFocus()) return; // the window lost focus: not an orphan
                 if (performance.now() - lastPressAt < DELIBERATE_PRESS_MS) return;
+                if (!orphanReturnAllowed()) return;
                 console.info("[focus] orphan: caret fell to <body>; returning it to the selection");
                 focusManager.ensureSelectionFocused("orphan");
             });

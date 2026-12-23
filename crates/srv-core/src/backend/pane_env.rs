@@ -444,8 +444,14 @@ fn apply_edits_pty(c: &mut portable_pty::CommandBuilder, edits: Vec<(String, Opt
 pub fn make_cli_cmd(cli_path: &str) -> tokio::process::Command {
     let mut cmd = agentmux_common::make_cli_cmd(cli_path);
     sanitize_process_command(&mut cmd);
+    cmd.env(CONTINUE_OTHER_ACCOUNT.0, CONTINUE_OTHER_ACCOUNT.1);
     cmd
 }
+
+/// Claude Code 2.1.341 and later stops a headless run before it continues a session another account or API key
+/// started, unless this is set. An agent moved to another account resumes exactly such a session, and nothing is at a
+/// terminal to answer. Older CLIs, and other providers' CLIs, do not read it.
+pub const CONTINUE_OTHER_ACCOUNT: (&str, &str) = ("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", "1");
 
 /// [`make_cli_cmd`] for a program that is third-party to us (a provider's sign-in, an MCP server's command): the strict
 /// policy, which drops the in-pane helpers' keep-set too. Same shim resolution and `CREATE_NO_WINDOW`.
@@ -821,6 +827,16 @@ mod spawn_site_coverage {
          "sanitized: provider OAuth CLI under a PTY (the resolved npm shim), strict policy"),
         ("src/server/identity_auth_container_tests.rs", "\"sh\"", 2,
          "test: unix only; runs the container sign-in's input wrapper and its seed script against stand-ins in a temp dir, to prove what each leaves"),
+        ("src/server/tests/tmux_stand.rs", "\"tmux\"", 1,
+         "test: tmux servers of the tests' own on sockets in a temp dir, ended with the test"),
+        ("src/server/tests/tmux_stand.rs", "\"script\"", 1,
+         "test: attaches to one of them on a terminal, killed at the end"),
+        ("src/server/tests/confirm_peer_tests.rs", "\"sleep\"", 1,
+         "test: a stand-in for a person's or an agent's process, killed at the end"),
+        ("src/server/tests/confirm_peer_tests.rs", "\"sh\"", 1,
+         "test: a stand-in whose parent has exited, killed at the end"),
+        ("src/server/tests/confirm_peer_tests.rs", "\"setsid\"", 1,
+         "test: runs a command on a terminal in its own session"),
         ("src/server/install_task.rs", "if cfg!(windows", 1,
          "sanitized: installer shell, sanitize_external_command"),
         ("src/server/shell_handlers.rs", "&shell", 1,
@@ -1206,6 +1222,13 @@ mod tests {
         std::env::set_var("AGENTMUX_TEST_ONLY_LEAK", "1");
         assert!(keys_to_strip().iter().any(|k| k == "AGENTMUX_TEST_ONLY_LEAK"));
         std::env::remove_var("AGENTMUX_TEST_ONLY_LEAK");
+    }
+
+    #[test]
+    fn a_cli_from_the_factory_continues_a_session_another_account_started() {
+        let cmd = make_cli_cmd("claude");
+        let set = cmd.as_std().get_envs().find(|(k, _)| *k == std::ffi::OsStr::new("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"));
+        assert_eq!(set.and_then(|(_, v)| v), Some(std::ffi::OsStr::new("1")));
     }
 }
 

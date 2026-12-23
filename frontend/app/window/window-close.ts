@@ -7,14 +7,18 @@
 
 import { t } from "@/app/i18n/i18n";
 import { modalsModel, openModal } from "@/app/store/modalmodel";
-import { WindowService, type WindowAgent } from "@/app/store/services";
+import { ObjectService, WindowService, type WindowAgent } from "@/app/store/services";
 import { workspaceName } from "@/app/store/user-workspace";
 import { settingsAtom } from "@/store/config-signals";
 import { atoms, getApi, openWindowEntriesAtom, pushNotification } from "@/store/global";
+import { makeORef } from "@/app/store/mos";
+import { UNSAVED_FILES_META } from "@/app/view/editor/editor-unsaved-publish";
 import { RpcApi } from "@/store/rpc-api";
 import { TabRpcClient } from "@/store/rpc-util";
 import { keepsRunningSetting } from "@/app/view/agent/shutdown/keeps-running-text";
-import { RemoveWindowConfirm, WindowCloseConfirm } from "./window-close-confirm";
+import { WindowCloseConfirm } from "./window-close-confirm";
+import { confirmClosingUnsaved, unsavedBlocks } from "@/app/view/editor/editor-unsaved";
+import { revealForQuestion } from "@/app/view/editor/editor-unsaved-reveal";
 
 /** The setting: warn before closing a window while an agent in it is
  *  mid-turn. Unset is on. */
@@ -69,11 +73,24 @@ export function closeWarningText(
     };
 }
 
-/** Removing an open window while an agent in it is working. */
-export function removeWarningText(agents: WindowAgent[], workspace: string): { title: string; description: string } {
+/** Removing an open window while an agent in it is working. `keepsRunning`: its agents outlive it. `pane`: it is
+ *  a floating pane, and is called one. `name`: what the question calls it when it is not the window asked in,
+ *  which "this window" would be taken for. */
+export function removeWarningText(
+    agents: WindowAgent[],
+    workspace: string,
+    keepsRunning = false,
+    pane = false,
+    name?: string
+): { title: string; description: string } {
+    let title = pane ? "windowClose.removePaneTitle" : "windowClose.removeTitle";
+    if (name) title = "windowClose.removeNamedTitle";
+    let description = keepsRunning ? "windowClose.removeKeeps" : "windowClose.removeStops";
+    // A closed window's words for agents that live on fit a pane: they name no window.
+    if (pane) description = keepsRunning ? "windowClose.removeClosedKeeps" : "windowClose.removePaneStops";
     return {
-        title: t("windowClose.removeTitle", { working: workingLine(agents), workspace }),
-        description: t("windowClose.removeStops", { count: agents.length }),
+        title: t(title, { working: workingLine(agents), workspace, name: name ?? "" }),
+        description: t(description, { count: agents.length }),
     };
 }
 
@@ -102,7 +119,7 @@ let asking = false;
 
 /** The window's agents, unless a close is already being asked about. */
 async function agentsUnlessAsking(windowId: string): Promise<WindowAgent[] | null> {
-    const open = modalsModel.isModalOpen(WindowCloseConfirm) || modalsModel.isModalOpen(RemoveWindowConfirm);
+    const open = modalsModel.isModalOpen(WindowCloseConfirm);
     if (asking || open) return null;
     asking = true;
     try {
@@ -117,6 +134,8 @@ const currentWorkspaceName = (): string => workspaceName(atoms.client());
 /** Close this window, as the close button, ☰ → Exit and the palette do.
  *  Warns first when an agent in it is mid-turn. */
 export async function requestCloseWindow(): Promise<void> {
+    // Unsaved Editor text is asked about first, in the Editor that holds it.
+    if (!(await confirmClosingUnsaved(unsavedBlocks(), revealForQuestion))) return;
     const windowId = atoms.muxWindow()?.oid;
     const agents = windowId ? await agentsUnlessAsking(windowId) : [];
     if (!agents) return;
@@ -136,6 +155,58 @@ export async function requestCloseWindow(): Promise<void> {
     });
 }
 
+/** How long another window's record may take to read before the person is asked without it. */
+const UNSAVED_READ_MS = 1000;
+
+/** How many files window `windowId` last said it holds unsaved, or null when that can't be told. */
+export async function unsavedIn(windowId: string): Promise<number | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLong = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), UNSAVED_READ_MS)));
+    const read = async (): Promise<number | null> => {
+        try {
+            const win = await ObjectService.GetObject(makeORef("window", windowId));
+            const count = (win?.meta as Record<string, unknown> | undefined)?.[UNSAVED_FILES_META];
+            return typeof count === "number" ? count : null;
+        } catch (e) {
+            console.warn("[window-close] couldn't read the window's unsaved count", e);
+            return null;
+        }
+    };
+    try {
+        return await Promise.race([read(), tooLong]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/** The question before removing a window whose unsaved text would go with it (`unsaved` null: it couldn't be
+ *  told). `working`: what the agents in it then do, when one is mid-turn. */
+function unsavedWarningText(
+    name: string,
+    unsaved: number | null,
+    working: string | null
+): { title: string; description: string } {
+    const workspace = currentWorkspaceName();
+    const lost = t(unsaved === null ? "windowClose.unsavedMaybeLost" : "windowClose.unsavedLost");
+    return {
+        title:
+            unsaved === null
+                ? t("windowClose.unsavedUnknownTitle", { name, workspace })
+                : t("windowClose.unsavedTitle", { name, workspace, count: unsaved }),
+        description: `${lost} ${working ?? t("windowClose.removeDeletes")}`,
+    };
+}
+
+/** What the status bar panel asks before it removes a window with agents or unsaved text at stake. */
+export interface RemoveQuestion {
+    title: string;
+    description: string;
+    /** What the yes button says, when it isn't "Remove window". */
+    confirmLabel?: string;
+    /** Runs when the person says yes. */
+    remove: () => Promise<void>;
+}
+
 /** The status bar panel's delete for an open window: asks first when an agent
  *  in it is mid-turn, then closes it with its contents deleted (srv
  *  `DiscardWorkspaceOnClose`). `onRemoving` runs once the contents are deleted,
@@ -145,26 +216,43 @@ export async function requestCloseWindow(): Promise<void> {
  *  so it is closed by its label; the row's trash never does nothing.
  *  `onFailed` runs if the window then does not close (after `onRemoving`, which
  *  the caller undoes there): also on the path where an agent is working and the
- *  answer comes from the confirm panel, after this promise has resolved. */
+ *  answer comes from the confirm panel, after this promise has resolved.
+ *  `ask` shows that confirm where the caller lives (the status bar panel's
+ *  row), not over the window: it gets the words and the `remove` to run on a yes.
+ *  It asks too when another window holds unsaved Editor text, or can't be checked for it. `name` is what that
+ *  question calls the window; `close` closes it by its label, which for a floating pane goes another way, and
+ *  `pane` has the question call it a pane. */
 export async function requestRemoveWindow(
     w: { windowId: string | null; label: string },
-    onRemoving?: () => void,
-    onFailed?: () => void,
+    onRemoving: (() => void) | undefined,
+    onFailed: (() => void) | undefined,
+    ask: (question: RemoveQuestion) => void,
+    how: { name?: string; close?: (label: string) => Promise<void>; pane?: boolean } = {},
 ): Promise<void> {
+    const close = how.close ?? ((label: string) => getApi().closeWindow(label));
+    const name = how.name ?? w.label;
+    const confirmLabel = how.pane ? t("windowClose.removePane") : undefined;
     const closeIt = async (): Promise<void> => {
         try {
-            await getApi().closeWindow(w.label);
+            await close(w.label);
         } catch (err) {
             notifyError(t("windowClose.removeFailed"), err);
             onFailed?.();
         }
     };
     if (!w.windowId) {
-        onRemoving?.();
-        await closeIt();
+        // Its page can't be checked for unsaved text, so it is not closed without a yes.
+        const remove = async (): Promise<void> => {
+            onRemoving?.();
+            await closeIt();
+        };
+        ask({ ...unsavedWarningText(name, null, null), confirmLabel, remove });
         return;
     }
-    const agents = await agentsUnlessAsking(w.windowId);
+    // This window's Editors are asked themselves; another window's can't be, so its record is read instead.
+    const own = w.windowId === atoms.muxWindow()?.oid;
+    if (own && !(await confirmClosingUnsaved(unsavedBlocks(), revealForQuestion))) return;
+    const [agents, unsaved] = await Promise.all([agentsUnlessAsking(w.windowId), own ? 0 : unsavedIn(w.windowId)]);
     if (!agents) return;
     const remove = async (): Promise<void> => {
         try {
@@ -176,11 +264,17 @@ export async function requestRemoveWindow(
         onRemoving?.();
         await closeIt();
     };
-    if (!agents.some((a) => a.working)) {
+    const working = agents.some((a) => a.working);
+    if (!working && unsaved === 0) {
         await remove();
         return;
     }
-    openModal(RemoveWindowConfirm, { ...removeWarningText(agents, currentWorkspaceName()), onConfirm: remove });
+    const keeps = keepsRunningSetting((settingsAtom() as Record<string, unknown> | null)?.["agents:always_available"]);
+    const agentsText = working
+        ? removeWarningText(agents, currentWorkspaceName(), keeps, how.pane, own ? undefined : name)
+        : null;
+    const text = unsaved === 0 ? agentsText! : unsavedWarningText(name, unsaved, agentsText?.description ?? null);
+    ask({ ...text, confirmLabel, remove });
 }
 
 /** Reopen a closed window where it was; its agents resume. */
@@ -191,6 +285,28 @@ export async function reopenClosedWindow(workspaceId: string): Promise<void> {
     } catch (err) {
         notifyError(t("windowClose.reopenFailed"), err);
     }
+}
+
+/** The status bar panel's delete for a closed window: asks first when agents are still running without it
+ *  (they keep running; its tabs and panes go), else removes it at once. `onRemoved` runs after. */
+export async function requestRemoveClosedWindow(
+    w: { workspaceid: string; running: number },
+    onRemoved: () => void,
+    ask: (question: RemoveQuestion) => void,
+): Promise<void> {
+    const remove = async (): Promise<void> => {
+        await removeClosedWindow(w.workspaceid);
+        onRemoved();
+    };
+    if (w.running <= 0) {
+        await remove();
+        return;
+    }
+    ask({
+        title: t("windowClose.removeClosedTitle", { workspace: currentWorkspaceName() }),
+        description: t("windowClose.removeClosedKeeps", { count: w.running }),
+        remove,
+    });
 }
 
 /** Remove a closed window from the workspace without reopening it. */

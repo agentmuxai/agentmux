@@ -11,6 +11,7 @@ import { BlockNodeModel } from "@/app/block/blocktypes";
 import { createSignal, type Accessor, type Setter } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { t } from "@/app/i18n/i18n";
 import { Logger } from "@/util/logger";
@@ -465,6 +466,8 @@ export function primeAccountCache(): void {
     if (!_liveSyncInstalled) {
         _liveSyncInstalled = true;
         onMuxEvent(WpsEvent.IdentityAccountsChanged, () => void refreshAccountCache());
+        // A broadcast sent while the socket was down is lost.
+        onReconnectRefresh(() => void refreshAccountCache());
     }
 }
 

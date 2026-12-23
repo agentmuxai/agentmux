@@ -151,6 +151,8 @@ export function listShortcuts(platform: KeyPlatform): ShortcutInfo[] {
 
 /** Everything `runCommand` needs from the app, so tests can stand in for it. */
 export interface RunDeps {
+    /** Why the command may not run now, asked once `target` has focus: the wait for it gives a prompt time to open. */
+    heldBack?: () => string | undefined;
     platform: KeyPlatform;
     /** The pane a key press would reach now (the focused pane), if any. */
     focusedBlockId: () => string | null;
@@ -172,13 +174,17 @@ export function runCommand(command: string, target: string | undefined, deps: Ru
     if (!info) {
         return { ran: false, reason: `unknown command ${command}: UI's shortcuts action lists the commands` };
     }
+    const run = (): RunResult | Promise<RunResult> => {
+        const held = deps.heldBack?.();
+        return held ? { ran: false, reason: held } : runFocused(command, target, info, deps);
+    };
     if (target) {
         const notHere: RunResult = { ran: false, reason: `pane ${target} is not in this window` };
         const focused = deps.focusBlock(target);
-        if (typeof focused !== "boolean") return focused.then((ok) => (ok ? runFocused(command, target, info, deps) : notHere));
+        if (typeof focused !== "boolean") return focused.then((ok) => (ok ? run() : notHere));
         if (!focused) return notHere;
     }
-    return runFocused(command, target, info, deps);
+    return run();
 }
 
 function runFocused(command: string, target: string | undefined, info: ShortcutInfo, deps: RunDeps): RunResult | Promise<RunResult> {

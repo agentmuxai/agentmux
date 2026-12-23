@@ -1744,3 +1744,74 @@ async fn a_daemon_silent_for_the_whole_limit_lets_the_session_go() {
     fake.state.lock().unwrap().inspect_script.extend([InspectReply::Fail(500); 400]);
     wait_for("the queue to run after the limit", || fake.execs(Kind::Turn).len() == 2).await;
 }
+
+/// Runs one turn whose CLI answers as the session `session`, with the running total `total` when it has one; what the
+/// turn ledger says the turn cost.
+async fn turn_cost(ctrl: &Arc<SubprocessController>, fake: &FakeDocker, name: &str, config: SubprocessSpawnConfig, session: &str, total: Option<f64>) -> f64 {
+    let init = format!(r#"{{"type":"system","subtype":"init","session_id":"{session}"}}"#);
+    let total = total.map(|t| format!(r#","total_cost_usd":{t}"#)).unwrap_or_default();
+    let result = format!(r#"{{"type":"result","subtype":"success","is_error":false,"result":"pong","session_id":"{session}","num_turns":1{total}}}"#);
+    fake.script(vec![Turn::says(&[&init, &result], 0)]);
+    ctrl.spawn_container_turn(fake.manager(), name.to_string(), cli(), config).expect("the turn is accepted");
+    wait_done(ctrl).await;
+    ctrl.health_monitor.ledger().expect("a turn was recorded").cost_usd
+}
+
+#[tokio::test]
+async fn each_container_turn_costs_the_rise_of_its_sessions_total() {
+    let fake = FakeDocker::start().await;
+    let (ctrl, name) = (controller(&unique("blk"), None), unique("c"));
+    let mut costs = Vec::new();
+    for total in [Some(0.25), Some(0.75), None, Some(1.5), Some(2.5)] {
+        costs.push(turn_cost(&ctrl, &fake, &name, config("go"), "sid-one", total).await);
+    }
+    assert_eq!(costs, [0.25, 0.5, 0.0, 0.75, 1.0]);
+}
+
+#[tokio::test]
+async fn a_container_agents_cap_is_reached_by_a_later_turn() {
+    let fake = FakeDocker::start().await;
+    let (ctrl, name) = (controller(&unique("blk"), None), unique("c"));
+    let first = turn_cost(&ctrl, &fake, &name, config("go"), "sid-one", Some(0.25)).await;
+    assert!(!crate::backend::jobs::caps::reached(first, 1.0), "{first}");
+    let second = turn_cost(&ctrl, &fake, &name, config("go"), "sid-one", Some(1.5)).await;
+    assert!(crate::backend::jobs::caps::reached(second, 1.0), "{second}");
+}
+
+#[tokio::test]
+async fn a_turn_is_not_measured_from_another_sessions_total_nor_from_one_before_a_restart() {
+    let fake = FakeDocker::start().await;
+    let (ctrl, name) = (controller(&unique("blk"), None), unique("c"));
+    assert_eq!(turn_cost(&ctrl, &fake, &name, config("go"), "sid-one", Some(0.25)).await, 0.25);
+    // Resuming sid-one, the CLI answers as another session.
+    assert_eq!(turn_cost(&ctrl, &fake, &name, config("go"), "sid-two", Some(9.0)).await, 0.0);
+    assert_eq!(turn_cost(&ctrl, &fake, &name, config("go"), "sid-two", Some(9.5)).await, 0.5);
+
+    // A new controller, as after a restart, resumes the saved session: nothing says what the first total held.
+    let ctrl = controller(&unique("blk"), None);
+    let resume = || SubprocessSpawnConfig { session_id: Some("sid-two".into()), ..config("go") };
+    assert_eq!(turn_cost(&ctrl, &fake, &name, resume(), "sid-two", Some(10.0)).await, 0.0);
+    assert_eq!(turn_cost(&ctrl, &fake, &name, resume(), "sid-two", Some(10.25)).await, 0.25);
+}
+
+/// The CLI prices a model it does not know as one of its own, so on a model route its figure is no cost.
+#[tokio::test]
+async fn a_routed_models_reported_total_does_not_trip_a_cap() {
+    use crate::backend::obj::{Block, MetaMapType};
+    let fake = FakeDocker::start().await;
+    let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let oid = uuid::Uuid::new_v4().to_string();
+    let mut meta = MetaMapType::new();
+    let route = serde_json::json!({ "route": "openrouter", "model": "a-free-model" });
+    meta.insert(crate::backend::model_gateway::launch::BLOCK_META_KEY.to_string(), route);
+    let mut block = Block { oid: oid.clone(), parentoref: String::new(), version: 0, runtimeopts: None, stickers: None, meta, subblockids: None };
+    store.insert(&mut block).unwrap();
+    let ctrl = Arc::new(SubprocessController::new("tab-1".into(), oid, None, None, Some(store), None, None, Arc::from("test-boot")));
+    ctrl.set_self_ref();
+    let name = unique("c");
+    for total in [5.0, 12.0] {
+        let cost = turn_cost(&ctrl, &fake, &name, config("go"), "sid-one", Some(total)).await;
+        assert!(!crate::backend::jobs::caps::reached(cost, 1.0), "{cost}");
+    }
+    assert_eq!(ctrl.health_monitor.ledger().unwrap().steps, 1, "the turn itself is still counted");
+}
