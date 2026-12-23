@@ -35,7 +35,7 @@ That bundles a copy into your widget, which works with any AgentMux that speaks 
 |---|---|
 | `connect({ applyTheme?, timeoutMs? })` | The handshake. Resolves to the client; applies the app's theme as CSS variables and keeps it current. |
 | `am.info` | The widget's id, version and pane; AgentMux's version; granted permissions; theme; this pane's meta. |
-| `am.on(event, cb)` | `visibility`, `focus`, `theme`, `meta`, `action`, `command` (one of its palette commands or status items, below), `storage` (the widget's storage changed, in any of its panes), `dispose`. Returns an unsubscribe. |
+| `am.on(event, cb)` | `visibility`, `focus`, `theme`, `meta`, `action`, `command` (one of its palette commands or status items, below), `storage` (the widget's storage changed, in any of its panes), `dispose` (the pane is closing: calls still work for about a second, so a last save fits here; save as you go too). Returns an unsubscribe. |
 | `am.meta.get()`, `am.meta.set(patch)` | This pane's own state, kept with the pane. |
 | `am.ui.setTitle`, `setHeaderActions`, `setContextMenu`, `toast`, `openUrl` | The pane's chrome, drawn by AgentMux. `openUrl` needs `links:open`. |
 | `am.ui.setStatusItem(id, { text, icon, tooltip, tone, hidden })` | Update one of the widget's status bar items while this pane is open. |

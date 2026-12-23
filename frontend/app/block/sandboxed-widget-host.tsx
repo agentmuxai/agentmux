@@ -45,6 +45,8 @@ const HELLO_TIMEOUT_MS = 10_000;
 const MAX_IN_FLIGHT = 64;
 /** Commands kept for a pane that hasn't connected yet. */
 const MAX_PENDING_COMMANDS = 20;
+/** How long a closing pane's widget has to save in its `dispose` handler: its frame, port and srv session stay this long. */
+const DISPOSE_GRACE_MS = 1000;
 
 export function makeSandboxedPaneManifest(pkg: WidgetPackageInfo, pane: WidgetPaneInfo): PaneTabManifest {
     return {
@@ -93,6 +95,42 @@ function followTheme(blockId: string, visibility: Accessor<PaneTabVisibility>, s
             dispose();
         };
     });
+}
+
+/** Where the frames of closing panes wait: outside every pane, unseen. */
+let closingFrames: HTMLDivElement | null = null;
+
+/**
+ * Takes a closing widget's frame out of its pane and keeps it running: `moveBefore` moves a frame without reloading it.
+ * False where that can't be done (no `moveBefore`, or the frame has left the document).
+ */
+function parkFrame(el: HTMLIFrameElement): boolean {
+    if (closingFrames && el.parentNode === closingFrames) return true;
+    if (!el.isConnected) return false;
+    if (!closingFrames?.isConnected) {
+        closingFrames = document.createElement("div");
+        closingFrames.hidden = true;
+        document.body.appendChild(closingFrames);
+    }
+    const holder = closingFrames as HTMLDivElement & { moveBefore?: (node: Node, child: Node | null) => void };
+    if (!holder.moveBefore) return false;
+    holder.moveBefore(el, null);
+    // A view that unmounts to mount again is never disposed: its old frame still goes.
+    setTimeout(() => el.remove(), 2 * DISPOSE_GRACE_MS);
+    return true;
+}
+
+/**
+ * Closes a widget's pane: the widget may save as it closes, so its frame leaves the pane alive, `tell` sends it
+ * `dispose`, and `end` (the port and the srv session) runs only after the grace.
+ */
+function closeWithGrace(frame: HTMLIFrameElement | null, ready: boolean, tell: () => void, end: () => void): void {
+    if (frame && !(ready && parkFrame(frame))) frame.remove();
+    tell();
+    setTimeout(() => {
+        end();
+        frame?.remove();
+    }, DISPOSE_GRACE_MS);
 }
 
 /** Frames that were taken out of the document and put back (a magnify or a move re-parents the pane): a browser reloads such a frame. */
@@ -332,6 +370,8 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
                     />
                 ) as HTMLIFrameElement;
                 onFrameLoads(el, connect, () => stop(t("sandboxedWidget.leftPage", { name: pkg.name })));
+                // A closing pane's widget may still save. A stopped or restarting one has no port and just goes.
+                onCleanup(() => void (state.ready && port && parkFrame(el)));
                 iframe = el;
                 return el;
             };
@@ -357,13 +397,11 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         dispose: () => {
             disposed = true;
             unsubscribeStorage();
-            void session?.then((token) => RpcApi.WidgetsEndSessionCommand(TabRpcClient, { token })).catch(() => {});
             stopTheme();
-            notify("dispose", {});
-            const p = port;
-            setTimeout(() => p?.close(), 1000);
-            port = null;
-            iframe?.remove();
+            closeWithGrace(iframe, state.ready, () => notify("dispose", {}), () => {
+                void session?.then((token) => RpcApi.WidgetsEndSessionCommand(TabRpcClient, { token })).catch(() => {});
+                closePort();
+            });
         },
     };
 }
