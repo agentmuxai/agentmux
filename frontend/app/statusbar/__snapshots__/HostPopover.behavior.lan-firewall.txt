@@ -1,6 +1,6 @@
 popover placement=top-end role=dialog aria-label="Host info" class="status-bar-popover host-popover" anchor=trigger
 -- ok: nothing
--- unknown: nothing
+-- unknown: ⚠ LAN: AgentMux could not confirm that Windows Firewall lets other devices in, so it is not accepting LAN connections
 -- off: nothing
 -- needs-setup: ⚠ Not on the LAN: Windows Firewall setup is needed so other devices can reach this AgentMux. Open this menu and choose Set upSet up
 -- blocked: ⚠ LAN: Windows Firewall is blocking incoming connections to AgentMux, through a Block rule or the "Block all incoming connections" setting. Other devices can't reach this oneSet up

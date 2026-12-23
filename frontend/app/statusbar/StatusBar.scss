@@ -849,7 +849,8 @@
 
     &--needs-setup,
     &--public-network,
-    &--managed {
+    &--managed,
+    &--unknown {
         color: var(--warning-text-color);
     }
 }

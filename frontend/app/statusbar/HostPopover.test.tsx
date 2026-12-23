@@ -605,8 +605,8 @@ describe("HostPopoverPanel — firewall warning", () => {
         expect(screen.getByTestId("lan-firewall")).toHaveTextContent("administrator");
     });
 
-    it("shows nothing when the firewall is fine, unknown, off, absent, or LAN is off", () => {
-        for (const status of ["ok", "unknown", "off"] as const) {
+    it("shows nothing when the firewall is fine, off, absent, or LAN is off", () => {
+        for (const status of ["ok", "off"] as const) {
             renderPanel(muxbus, {
                 lanDiscoveryEnabled: () => true,
                 lanFirewall: () => ({ status, adapters: [], localRulesIgnored: false }),

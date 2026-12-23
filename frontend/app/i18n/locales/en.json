@@ -5404,6 +5404,7 @@
     "lanIndicator.needsSetupAction": "Open this menu and choose Set up",
     "lanIndicator.publicNetwork": "Windows treats this network as Public, which blocks incoming connections. Mark it Private to use LAN",
     "lanIndicator.managed": "your administrator manages the firewall for this device, so AgentMux cannot open it",
+    "lanIndicator.unknownRules": "AgentMux could not confirm that Windows Firewall lets other devices in, so it is not accepting LAN connections",
     "lanIndicator.off": "LAN discovery off — click to enable",
     "lanIndicator.undiscoverable": "LAN: other machines can't see this one. Another program may be using the mDNS port (5353). Turn LAN off and on to retry",
     "lanIndicator.peersHeard.one": "{{count}} peer heard",

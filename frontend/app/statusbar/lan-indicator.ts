@@ -30,6 +30,7 @@ export type LanIndicatorState =
     | "needs-setup"
     | "public-network"
     | "managed"
+    | "unknown"
     | "off";
 
 interface LanIndicatorInput {
@@ -63,7 +64,7 @@ interface LanIndicatorInput {
 }
 
 /** The firewall verdicts that are problems (everything but ok/unknown/off/none). */
-type FirewallProblem = "blocked" | "needs-setup" | "public-network" | "managed";
+type FirewallProblem = "blocked" | "needs-setup" | "public-network" | "managed" | "unknown";
 
 /** Where a firewall sentence is read. The popover has the Set up button as a row
  *  of its own menu, so its words may say "Open this menu"; Settings > Paired
@@ -97,6 +98,12 @@ const FIREWALL_TEXT: Record<FirewallProblem, { prefix: string; fact: string; act
         get prefix() { return t("lanIndicator.prefix.lan"); },
         get fact() { return t("lanIndicator.managed"); },
     },
+    // The check could not prove that anything is let in (an unreadable rule, a rule that may block), so srv binds no
+    // LAN listener: a real stop, not "still searching".
+    unknown: {
+        get prefix() { return t("lanIndicator.prefix.lan"); },
+        get fact() { return t("lanIndicator.unknownRules"); },
+    },
 };
 
 function messageFor(problem: FirewallProblem, surface: FirewallSurface): string {
@@ -111,11 +118,12 @@ export const FIREWALL_MESSAGES: Record<FirewallProblem, string> = {
     get "needs-setup"() { return messageFor("needs-setup", "menu"); },
     get "public-network"() { return messageFor("public-network", "menu"); },
     get managed() { return messageFor("managed", "menu"); },
+    get unknown() { return messageFor("unknown", "menu"); },
 };
 
 /** The firewall verdicts that are problems, as a type the rest of this file can narrow to. */
 function firewallProblemState(status: string | null | undefined): FirewallProblem | null {
-    return status === "blocked" || status === "needs-setup" || status === "public-network" || status === "managed"
+    return status === "blocked" || status === "needs-setup" || status === "public-network" || status === "managed" || status === "unknown"
         ? status
         : null;
 }
