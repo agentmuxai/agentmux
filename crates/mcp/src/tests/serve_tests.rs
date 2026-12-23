@@ -291,6 +291,11 @@ fn deadlines_are_under_the_clis_idle_limit_and_longer_for_tools_that_wait() {
         call_deadline("Terminal", &json!({ "timeout_ms": 9_999_999_999u64 })),
         Duration::from_secs(29 * 60)
     );
+    // A Vault card or a new SSH host is answered before the command's own wait begins (120 s by default):
+    // the call outlasts both, so its answer still carries the job's id.
+    for arguments in [json!({ "secrets": { "TOKEN": "id" } }), json!({ "connection": "user@host" })] {
+        assert!(call_deadline("Terminal", &arguments) > Duration::from_secs(120 + 120), "{arguments}");
+    }
 }
 
 #[tokio::test]
