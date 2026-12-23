@@ -150,6 +150,21 @@ describe("AgentMovePanel", () => {
         await waitFor(() => expect(h.back).toHaveBeenLastCalledWith({}, { agent: "uid-x", force: true }, { timeout: 120000 }));
     });
 
+    it("offers Resume, not force, after a move that stopped, and resumes to that computer", async () => {
+        h.move.mockRejectedValueOnce(new Error("charlie could not be reached for the commit"));
+        const [handover, setHandover] = createSignal<{ to: string; state: string } | null>(null);
+        render(() => <AgentMovePanel agentId="uid-x" agentName="Alpha" handover={handover() as never} onClose={vi.fn()} />);
+        fireEvent.click(screen.getAllByTestId("agent-move-computer")[0]);
+        fireEvent.click(ask());
+        await waitFor(() => expect(screen.getByTestId("agent-move-error")).toBeTruthy());
+        setHandover({ to: "charlie", state: "handed_over" });
+        expect(screen.queryByTestId("agent-move-bring-back-force")).toBeNull();
+        h.move.mockResolvedValueOnce({ answer: { status: "moved" } });
+        fireEvent.click(screen.getByTestId("agent-move-resume"));
+        await waitFor(() => expect(screen.getByTestId("agent-move-done").textContent).toContain("Moved to charlie."));
+        expect(h.move).toHaveBeenLastCalledWith({}, { agent: "uid-x", host: "charlie", resume: true }, { timeout: 5400000 });
+    });
+
     it("brings back a moved agent only through a button that says it may be running there", async () => {
         h.back.mockResolvedValue({ answer: { brought_back: true } });
         mount({ to: "charlie", state: "moved" });

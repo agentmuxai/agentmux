@@ -373,6 +373,8 @@
     "agentMove.bringBack": "Bring back",
     "agentMove.bringBackAnyway": "Bring back anyway",
     "agentMove.forceNoteHandedOver": "If it was being moved and the other computer cannot be reached to confirm it is not running there, you can bring it back anyway once you are sure it is not.",
+    "agentMove.resume": "Resume the move",
+    "agentMove.resumeNote": "Resume sends what {{computer}} is missing and finishes the move.",
     "agentMove.bringingBack": "Bringing it back…",
     "agentMove.broughtBack": "Brought back. It starts here again when you open it or send it a message.",
     "agentMove.nothingToBringBack": "It is not handed over: there is nothing to bring back.",

@@ -29,6 +29,16 @@ use crate::server::{app_api_response, caller, AppState};
 /// How long a peer gets to answer. An operation may wait on the peer's own countdown only by
 /// answering `pending_veto` first, so this is a request's round trip, not a human's time.
 const PEER_TIMEOUT: Duration = Duration::from_secs(30);
+/// An agent move's commit: the destination opens, checks and places the whole archive before it answers.
+const COMMIT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+fn timeout_of(op: &str) -> Duration {
+    if op == "agent.move.commit" {
+        COMMIT_TIMEOUT
+    } else {
+        PEER_TIMEOUT
+    }
+}
 
 #[derive(serde::Deserialize)]
 pub(crate) struct RemoteOpRequest {
@@ -194,7 +204,7 @@ async fn call_as(state: &AppState, slug: &str, uid: &str, host: &str, op: &str, 
     let Some(signed) = envelope.sign_with(&key, super::max_params_of(op)) else {
         return RemoteOpResult::failed("the request could not be signed (too long, or a malformed field)");
     };
-    let mut result = post(state, &peer, &signed).await;
+    let mut result = post_within(state, &peer, &signed, timeout_of(op)).await;
     explain_not_found(&mut result, &peer);
     explain_too_old(&mut result, &peer);
     if op == "tasks.enqueue" {
@@ -224,12 +234,16 @@ async fn call_as(state: &AppState, slug: &str, uid: &str, host: &str, op: &str, 
 }
 
 pub(crate) async fn post(state: &AppState, peer: &LanInstance, signed: &SignedRemoteOp) -> RemoteOpResult {
+    post_within(state, peer, signed, PEER_TIMEOUT).await
+}
+
+async fn post_within(state: &AppState, peer: &LanInstance, signed: &SignedRemoteOp, within: Duration) -> RemoteOpResult {
     let base = crate::backend::lan::discovery::peer_base_url(&peer.address, peer.port);
     if let Err(why) = crate::server::lan_gate::may_send(state, &base, crate::backend::lan::gate::Surface::RemoteOp).await {
         return RemoteOpResult::refused(&why);
     }
     let url = format!("{base}/agentmux/remote/op");
-    let request = state.local_http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(PEER_TIMEOUT).json(signed);
+    let request = state.local_http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(within).json(signed);
     let response = crate::backend::lan::envelope_send::attach(request, &base).send().await;
     match response {
         Ok(resp) if resp.status().is_success() => resp.json::<RemoteOpResult>().await.unwrap_or_else(|e| RemoteOpResult::failed(&format!("that machine's answer was not understood: {e}"))),
@@ -270,6 +284,12 @@ pub(crate) async fn handle_agent_remote_op(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moves_commit_gets_longer_than_a_round_trip() {
+        assert!(timeout_of("agent.move.commit") >= Duration::from_secs(5 * 60));
+        assert_eq!(timeout_of("agent.move.chunk"), PEER_TIMEOUT);
+    }
 
     #[test]
     fn a_403_with_a_reason_is_shown_as_the_refusal_it_is() {
