@@ -239,9 +239,10 @@ function AgyVertexSpendSettings(): JSX.Element {
                                     onClick={() => {
                                         const connectedProject = project();
                                         if (!connectedProject) return;
+                                        // One write: confirmed=true on its own would confirm whatever name is stored
+                                        // from before a cap change.
                                         const all = [...confirmedProjects(), connectedProject];
-                                        set(AGY_VERTEX_CONFIRMED, true);
-                                        set(AGY_VERTEX_CONFIRMED_PROJECT, all);
+                                        setMany({ [AGY_VERTEX_CONFIRMED]: true, [AGY_VERTEX_CONFIRMED_PROJECT]: all });
                                     }}
                                 >
                                     {t("settings.advanced.agyVertexSpend.confirm")}

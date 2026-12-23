@@ -89,6 +89,11 @@ fn remember_left(pane: &BlockedPane, now_ms: u64) {
     LEFT.lock().unwrap_or_else(|e| e.into_inner()).insert(pane.account_id.clone(), until);
 }
 
+/// The account can run again before its old reset: it is no longer one to keep agents off.
+pub(super) fn forget_left(account_id: &str) {
+    LEFT.lock().unwrap_or_else(|e| e.into_inner()).remove(account_id);
+}
+
 pub(super) fn recently_left(account_id: &str, now_ms: u64) -> bool {
     let mut left = LEFT.lock().unwrap_or_else(|e| e.into_inner());
     left.retain(|_, until| *until > now_ms);

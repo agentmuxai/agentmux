@@ -209,7 +209,7 @@ impl fmt::Display for ReserveError {
             Self::UnknownProject => write!(f, "Google Cloud project is unavailable"),
             Self::OwnerConfirmationRequired => write!(
                 f,
-                "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and agy:vertex:confirmed_project to this project"
+                "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and add this project to agy:vertex:confirmed_project"
             ),
             Self::CapExceeded { cap_usd, used_usd, requested_usd } => write!(
                 f,
@@ -422,7 +422,7 @@ fn ensure_loaded(ledger: &mut Ledger) -> bool {
 /// Whether the person confirmed `project` for the billing guardrails: `get` reads one of the settings. The confirmed
 /// projects are a list, so that agents billing two projects do not take each other's confirmation away; one name alone is
 /// what an earlier build stored.
-fn confirmed_for<'a>(get: impl Fn(&str) -> Option<&'a serde_json::Value>, project: &str) -> bool {
+pub(crate) fn confirmed_for<'a>(get: impl Fn(&str) -> Option<&'a serde_json::Value>, project: &str) -> bool {
     let named = |value: &serde_json::Value| value.as_str() == Some(project);
     get(SETTING_OWNER_CONFIRMED).and_then(serde_json::Value::as_bool).unwrap_or(false)
         && get(SETTING_CONFIRMED_PROJECT).is_some_and(|stored| stored.as_array().map_or_else(|| named(stored), |all| all.iter().any(named)))
@@ -858,7 +858,7 @@ mod tests {
     fn reservation_errors_explain_confirmation_and_cap_failures() {
         assert_eq!(
             ReserveError::OwnerConfirmationRequired.to_string(),
-            "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and agy:vertex:confirmed_project to this project"
+            "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and add this project to agy:vertex:confirmed_project"
         );
         assert_eq!(
             ReserveError::CapExceeded { cap_usd: 1.0, used_usd: 0.5, requested_usd: 0.75 }.to_string(),

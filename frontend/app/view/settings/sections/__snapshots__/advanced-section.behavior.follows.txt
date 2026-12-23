@@ -173,7 +173,7 @@
                     "Not available"
                 <div>
                   <strong>
-                    "Monthly cap (USD)"
+                    "Monthly cap for each project (USD)"
                 <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"150\"}">
                   <span data-cb="onChange">
                     "change"
@@ -182,7 +182,7 @@
                 <button type="button" class="ui-button ui-tone-neutral" disabled="">
                   "Confirm billing guardrails"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Local estimate for the Google Cloud project used by Antigravity Vertex. A request is stopped before it is sent when the UTC-month cap would be exceeded. The estimate cannot see usage from outside AgentMux."
+          "Local estimate for the Google Cloud project used by Antigravity Vertex. The monthly cap applies to each project on its own: a request is stopped before it is sent when its project's cap for the UTC month would be exceeded. The estimate cannot see usage from outside AgentMux."
     <div class="setting-row" id="setting-advanced.preview_skid_notches">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">
@@ -1007,7 +1007,7 @@
                     "Not available"
                 <div>
                   <strong>
-                    "Monthly cap (USD)"
+                    "Monthly cap for each project (USD)"
                 <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"150\"}">
                   <span data-cb="onChange">
                     "change"
@@ -1016,7 +1016,7 @@
                 <button type="button" class="ui-button ui-tone-neutral" disabled="">
                   "Confirm billing guardrails"
         <div class="ui-field-description ui-field-description--sr" id="ui-field-desc-cl-N">
-          "Local estimate for the Google Cloud project used by Antigravity Vertex. A request is stopped before it is sent when the UTC-month cap would be exceeded. The estimate cannot see usage from outside AgentMux."
+          "Local estimate for the Google Cloud project used by Antigravity Vertex. The monthly cap applies to each project on its own: a request is stopped before it is sent when its project's cap for the UTC month would be exceeded. The estimate cannot see usage from outside AgentMux."
     <div class="setting-row" id="setting-advanced.preview_skid_notches">
       <div class="ui-field ui-field--compact">
         <div class="ui-field-compact-anchor">

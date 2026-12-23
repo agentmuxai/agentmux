@@ -241,3 +241,13 @@ async fn an_agent_that_inherits_the_expired_login_from_its_template_moves() {
     assert_eq!(linked_account(&state, "kid"), ["b"]);
     cleanup(&[&block]);
 }
+
+/// Turns asked for together start one step apart; one asked for after they have gone waits for nothing.
+#[test]
+fn turns_to_carry_on_are_spaced() {
+    let step = std::time::Duration::from_millis(crate::backend::limit_wake::NUDGE_STAGGER_MS);
+    let (mut next, now) = (None, tokio::time::Instant::now());
+    let waits: Vec<_> = (0..3).map(|_| login_expiry::resume_delay(&mut next, now)).collect();
+    assert_eq!(waits, [std::time::Duration::ZERO, step, step * 2]);
+    assert_eq!(login_expiry::resume_delay(&mut next, now + step * 9), std::time::Duration::ZERO);
+}

@@ -173,7 +173,7 @@ pub(crate) fn nudge_after(block_id: &str, delay_ms: u64) {
 }
 
 /// How far apart the notes to the agents of one account go (a cleared limit's continue notes).
-pub(crate) const NUDGE_STAGGER_MS: u64 = 2_000;
+pub const NUDGE_STAGGER_MS: u64 = 2_000;
 
 /// Waits for the agent of `block` to register, then tells it once to continue its claimed tasks, unless a
 /// replay of what was held for it did that already ([`nudge_for`]).

@@ -536,8 +536,8 @@ pub(super) fn apply_pending(state: &AppState) {
             set_pending(state, &blocks, None);
             continue;
         };
-        if super::failover::is_actor(&by) && !still_wanted(state, &def_id, &to, &provider, &accounts) {
-            tracing::info!(def_id = %def_id, "agent.account.switch: a queued failover was dropped, the accounts have changed since");
+        if let Some(why) = super::failover::is_actor(&by).then(|| dropped_failover(state, &def_id, &to, &provider, &accounts)).flatten() {
+            tracing::info!(def_id = %def_id, "agent.account.switch: a queued failover was dropped, {why}");
             set_pending(state, &blocks, None);
             continue;
         }
@@ -545,17 +545,19 @@ pub(super) fn apply_pending(state: &AppState) {
     }
 }
 
-/// A failover queued under a turn, looked at again before it is made: the account the agent is on still can't run it, and the
-/// one it would go to still can and may be failed over to.
-fn still_wanted(state: &AppState, def_id: &str, to: &IdentityAccount, provider: &str, accounts: &[IdentityAccount]) -> bool {
+/// Why a failover queued under a turn is not to be made after all, looked at again before it is: the account the agent is
+/// on can run it again (and other agents may then move to that account once more), or the one it would go to no longer can.
+fn dropped_failover(state: &AppState, def_id: &str, to: &IdentityAccount, provider: &str, accounts: &[IdentityAccount]) -> Option<&'static str> {
     let blocked = crate::server::app_api::agent_spawn::account_blocks(state, accounts);
-    if super::failover::is_never(to) || blocked.contains_key(&to.id) {
-        return false;
+    let def = state.mstore.agent_def_list().ok().and_then(|defs| defs.into_iter().find(|d| d.id == def_id));
+    let links = def.map(|def| crate::identity::resolver::effective_identity_links(&state.mstore, &state.identity_store, &def).unwrap_or_default());
+    let on: Vec<&IdentityAccount> =
+        links.unwrap_or_default().iter().filter(|l| is_link_of(provider, &l.provider)).filter_map(|l| accounts.iter().find(|a| a.id == l.account_id)).collect();
+    if !on.is_empty() && on.iter().all(|a| !blocked.contains_key(&a.id) && can_receive(&a.status)) {
+        on.iter().for_each(|a| super::failover::forget_left(&a.id));
+        return Some("the account it is on can run it again");
     }
-    let Some(def) = state.mstore.agent_def_list().ok().and_then(|defs| defs.into_iter().find(|d| d.id == def_id)) else { return true };
-    let links = crate::identity::resolver::effective_identity_links(&state.mstore, &state.identity_store, &def).unwrap_or_default();
-    let mut on = links.iter().filter(|l| is_link_of(provider, &l.provider)).filter_map(|l| accounts.iter().find(|a| a.id == l.account_id)).peekable();
-    on.peek().is_none() || on.any(|a| blocked.contains_key(&a.id) || !can_receive(&a.status))
+    (super::failover::is_never(to) || blocked.contains_key(&to.id)).then_some("the account it would go to can't take it now")
 }
 
 #[cfg(test)]

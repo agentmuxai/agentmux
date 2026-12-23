@@ -2394,8 +2394,9 @@
           "x-section": "Agents"
         },
         "agy:vertex:confirmed_project": {
-          "type": "string",
-          "description": "The Google Cloud project ID the person confirmed for local billing guardrails.",
+          "type": ["string", "array"],
+          "items": { "type": "string" },
+          "description": "The Google Cloud project IDs the person confirmed for local billing guardrails: a list, or the one ID an earlier version wrote.",
           "x-section": "Agents",
           "x-nodefault": "unset until the person confirms a connected project"
         },

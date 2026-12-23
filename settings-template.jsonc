@@ -1633,8 +1633,8 @@
     // agent:livefeedturns: Optional cap on how many finished turns an agent pane keeps before
     // older ones roll off into the History tab (with agent:livefeed on). Unset: no turn limit;
     // the pane keeps about 1 MB of finished turns. Takes effect when a pane is next opened.
-    // agy:vertex:confirmed_project: The Google Cloud project ID the person confirmed for local
-    // billing guardrails.
+    // agy:vertex:confirmed_project: The Google Cloud project IDs the person confirmed for local
+    // billing guardrails: a list, or the one ID an earlier version wrote.
     // agy:vertex:project: The Google Cloud project ID connected to the running Antigravity
     // Vertex account.
     // agy:vertex:service_account: The service account (authentication principal) of the

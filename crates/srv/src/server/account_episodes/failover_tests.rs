@@ -246,14 +246,14 @@ async fn a_failover_records_where_the_agent_moved_on_its_pane() {
 #[tokio::test]
 async fn a_queued_failover_is_dropped_once_the_old_account_can_run_again() {
     let state = test_state();
-    for a in [mail("a", "valid", "a@x.com"), mail("b", "valid", "b@x.com")] {
+    for a in [mail("a-lifts", "valid", "a@x.com"), mail("b", "valid", "b@x.com")] {
         state.id_store.identity_upsert(&a).unwrap();
     }
     agent_def(&state, "ag");
-    state.identity_store.agent_identity_link("ag", "a", "claude").unwrap();
+    state.identity_store.agent_identity_link("ag", "a-lifts", "claude").unwrap();
     let tab = new_tab(&state).await;
-    let limited = pane(&state, &tab, "ag", "Ag", "a", Some(failure("usage_limit", Some(in_an_hour()), None)), false).await;
-    let working = pane(&state, &tab, "ag", "Ag", "a", None, true).await;
+    let limited = pane(&state, &tab, "ag", "Ag", "a-lifts", Some(failure("usage_limit", Some(in_an_hour()), None)), false).await;
+    let working = pane(&state, &tab, "ag", "Ag", "a-lifts", None, true).await;
 
     failover::run(&state, &scan(&state, now()));
     assert_eq!(pending_of(&state, &limited), Some(json!("b")));
@@ -262,7 +262,8 @@ async fn a_queued_failover_is_dropped_once_the_old_account_can_run_again() {
     crate::backend::blockcontroller::core::persist_last_failure(&limited, None, &Some(state.mstore.clone()), &Some(state.event_bus.clone()));
     register_stub(&working, BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING, false);
     switch::apply_pending(&state);
-    assert_eq!(linked_account(&state, "ag"), ["a"], "the old account can run it again");
+    assert_eq!(linked_account(&state, "ag"), ["a-lifts"], "the old account can run it again");
+    assert!(!failover::recently_left("a-lifts", agentmux_common::time::now_ms_u64()), "and others may move to it");
     assert_eq!(pending_of(&state, &limited), None);
     cleanup(&[&limited, &working]);
 }

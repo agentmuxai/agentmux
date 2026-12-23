@@ -96,13 +96,26 @@ pub(super) fn resume_note(to_label: &str, expired: bool) -> String {
     format!("[AgentMux] {why}, so AgentMux moved you to {to}. Your last step may not have finished: check git status and your PR first, then carry on.")
 }
 
+/// When the next of these turns may start.
+static NEXT_RESUME: LazyLock<Mutex<Option<tokio::time::Instant>>> = LazyLock::new(Default::default);
+
+/// How long a turn asked for at `now` waits: an account that runs out cuts off every agent on it, so turns asked for
+/// together start `NUDGE_STAGGER_MS` apart, as the notes after a limit's reset do.
+pub(super) fn resume_delay(next: &mut Option<tokio::time::Instant>, now: tokio::time::Instant) -> std::time::Duration {
+    let at = next.map_or(now, |taken| taken.max(now));
+    *next = Some(at + std::time::Duration::from_millis(crate::backend::limit_wake::NUDGE_STAGGER_MS));
+    at - now
+}
+
 /// Start the turn of each of `block_ids` (panes just restarted on `to_label`) with [`resume_note`],
 /// once its agent has registered.
 pub(super) fn resume(block_ids: &[String], to_label: &str, expired: bool) {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
     for block_id in block_ids {
         let (block_id, text) = (block_id.clone(), resume_note(to_label, expired));
+        let delay = resume_delay(&mut NEXT_RESUME.lock().unwrap_or_else(|e| e.into_inner()), tokio::time::Instant::now());
         runtime.spawn(async move {
+            tokio::time::sleep(delay).await;
             if crate::backend::limit_wake::tell_when_registered(&block_id, &text).await {
                 tracing::info!(block_id = %block_id, "failover: told the agent to carry on");
             } else {
