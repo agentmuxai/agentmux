@@ -78,7 +78,9 @@ async fn a_look_waits_while_the_person_types_to_the_agent() {
     let (store, sup, pane) = answered("agent-look-typed");
     turn_ends(&sup, &pane).await;
     let typed_at = agentmux_common::time::now_ms_u64();
-    store.input_draft_set("agent-look-typed", "wait", typed_at as i64).unwrap();
+    // A draft is kept only for an agent the store knows.
+    store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('agent-look-typed', 'A', 'claude')", []).unwrap();
+    assert!(store.input_draft_set("agent-look-typed", "wait", typed_at as i64).unwrap(), "the typing is recorded");
     sup.look_now(&pane, generation(&sup, &pane)).await;
     let state = state(&store, &pane);
     assert!(state.history.is_empty(), "no judge was asked");
