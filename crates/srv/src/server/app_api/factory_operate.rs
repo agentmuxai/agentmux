@@ -845,7 +845,7 @@ async fn note_text(state: &AppState, actor: &super::kanban::Actor, undo: &Undo) 
     let task = tokio::task::spawn_blocking(move || store.work_board_get(&id).map_err(store_err)?.ok_or_else(|| "factory: task missing".to_string()))
         .await
         .map_err(|e| format!("factory: {e}"))??;
-    Ok(super::kanban::start_text(&task, attempt, actor))
+    Ok(super::kanban::start_message(state, &task, attempt, actor))
 }
 
 async fn put_back(state: &AppState, actor: &str, undo: &Undo, why: &str) -> Result<Value, String> {

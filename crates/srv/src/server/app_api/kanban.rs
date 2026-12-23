@@ -651,7 +651,7 @@ pub(super) async fn tell(state: &AppState, reg: &AgentRegistration, from: &Actor
         return super::fleet::deliver_broadcast_turn(&deps, reg.block_id.clone(), text, MessageOrigin::user()).await;
     }
     let text = crate::backend::reactive::sanitize::kanban_agent_message(&from.name, &text);
-    super::fleet::deliver_broadcast_turn(&deps, reg.block_id.clone(), text, MessageOrigin::from_sender(&from.name)).await
+    super::fleet::deliver_broadcast_turn(&deps, reg.block_id.clone(), text, MessageOrigin::from_agent(&from.name)).await
 }
 
 /// Text another agent wrote, quoted line by line so it reads as theirs.
@@ -841,6 +841,7 @@ pub(crate) async fn act_as(state: &AppState, data: Value, actor: &Actor) -> Resu
 
 #[path = "kanban_act.rs"]
 mod act_steps;
+pub(super) use act_steps::start_message;
 #[cfg(test)]
 #[path = "kanban_act_tests.rs"]
 mod act_tests;

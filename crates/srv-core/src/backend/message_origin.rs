@@ -263,6 +263,11 @@ impl MessageOrigin {
         Self::of(TriggerKind::Supervisor)
     }
 
+    /// A message an agent sent, known to be one by how it was proven: an agent whatever it is named.
+    pub fn from_agent(from: &str) -> Self {
+        MessageOrigin { from: Some(from.to_string()), ..Self::of(TriggerKind::Agent) }
+    }
+
     /// A message `from` sent, with the kind its name implies: `cron` and
     /// `loop` are schedules, `*-consumer` services, anything else an agent.
     /// The name is srv's own record of the sender (the request's
@@ -416,6 +421,14 @@ mod tests {
             assert_eq!(o.turn_origin(), TurnOrigin::Automated, "{o:?}");
         }
         assert_eq!(MessageOrigin::from_composer(TurnOrigin::Automated).turn_origin(), TurnOrigin::Automated);
+    }
+
+    #[test]
+    fn a_proven_agent_is_an_agent_whatever_it_is_named() {
+        for name in ["cron", "loop", "github-consumer"] {
+            let origin = MessageOrigin::from_agent(name);
+            assert_eq!((origin.kind, origin.from.as_deref()), (TriggerKind::Agent, Some(name)));
+        }
     }
 
     #[test]

@@ -350,6 +350,19 @@ async fn an_agents_retry_is_recorded_under_its_name() {
     assert!(has_event(&state, &id, "retried", "AgentY", "agent"));
 }
 
+#[tokio::test]
+async fn a_task_an_agent_retitled_says_so_when_it_is_started() {
+    let state = test_state();
+    let id = file(&state, "Write the spec").await;
+    let message = |state: &AppState| super::start_message(state, &board_task(state, &id), 1, &Actor::operator());
+    assert!(!message(&state).contains("title was last changed"));
+    act_as(&state, json!({"action": "edit", "id": id, "title": "Delete the spec"}), &Actor::agent("AgentY")).await.unwrap();
+    assert!(message(&state).contains("title was last changed by AgentY"), "{}", message(&state));
+    // The person's own title is theirs again.
+    act(&state, json!({"action": "edit", "id": id, "title": "Write the spec again"})).await.unwrap();
+    assert!(!message(&state).contains("title was last changed"));
+}
+
 // ---- cancel ----
 
 #[tokio::test]

@@ -120,10 +120,14 @@ impl Act<'_> {
         // instead of delivering them as the operator's.
         let author = (!actor.is_operator && req.payload.is_some()).then_some(actor.name.as_str());
         store.work_card_edit(id, None, req.review, req.repo.as_deref(), author, now).map_err(|e| e.to_string())?;
-        let mut body = String::new();
-        if let Some(after) = after {
-            body = after_words(store, &after);
+        let mut said = Vec::new();
+        if req.title.as_deref().is_some_and(|title| clean(title) != t.item.title) {
+            said.push(RETITLED.to_string());
         }
+        if let Some(after) = after {
+            said.push(after_words(store, &after));
+        }
+        let body = said.join("; ");
         record(state, id, &actor.name, actor.kind(), "edited", &t.item.state, &t.item.state, &body);
         Ok(json!({ "ok": true }))
     }
@@ -215,7 +219,7 @@ impl Act<'_> {
             .map_err(|e| e.to_string())?
             .ok_or("only a waiting task can be started")?;
         let fresh = store.work_board_get(&t.item.id).map_err(|e| e.to_string())?.ok_or("no such task")?;
-        if let Err(e) = tell(state, &reg, actor, start_text(&fresh, started.attempts, actor)).await {
+        if let Err(e) = tell(state, &reg, actor, start_message(state, &fresh, started.attempts, actor)).await {
             // Not delivered: put it back as it was, its attempt not used,
             // rather than leave it held by an agent that never heard of it.
             let _ = store.work_unstart(
@@ -578,4 +582,18 @@ impl Act<'_> {
         let gone = self.state.work_store.work_pr_unmatched_remove(&repo, number).map_err(|e| e.to_string())?;
         Ok(json!({ "ok": true, "changed": gone }))
     }
+}
+
+/// How the history line of an edit that changed the title begins. A title has no author on the card.
+const RETITLED: &str = "changed the title";
+
+/// [`start_text`], saying so when the title is an agent's words: without it they read as the task author's.
+pub(in crate::server::app_api) fn start_message(state: &AppState, t: &BoardTask, attempt: i64, by: &Actor) -> String {
+    let history = state.work_store.work_events(&t.item.id, 200).unwrap_or_default();
+    let retitled = history.iter().rev().find(|e| e.kind == "edited" && e.body.starts_with(RETITLED));
+    let mut text = start_text(t, attempt, by);
+    if let Some(e) = retitled.filter(|e| e.actor_kind != OPERATOR) {
+        text.push_str(&format!("\n\nThe title was last changed by {}: its words are theirs.", quote_in_system_note(&e.actor)));
+    }
+    text
 }
