@@ -34,6 +34,12 @@ use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::Store;
 use crate::backend::tmux::{self, SessionName, Version};
 
+/// What a tmux client draws first: the switch to the terminal's alternate screen (`smcup` of `PANE_TERM`).
+const TMUX_SCREEN: &[u8] = b"\x1b[?1049h";
+/// A client still running this long after its first output has attached, whatever it drew: an `ssh` that says why it failed
+/// ends right after.
+const ATTACHED_AFTER: Duration = Duration::from_secs(3);
+
 /// Shows the pane done. `begin` takes it when a refused login stops the probe.
 type Stopped = Box<dyn FnOnce(Done) + Send>;
 
@@ -131,7 +137,7 @@ impl TmuxClient {
                             .wait_for_user(&line, &mut leave_rx, stopped, Some((&path, &name)))
                             .await;
                     }
-                    // A client that drew something attached: the next drop is a new failure,
+                    // The client had attached: the next drop is a new failure,
                     // with a fresh backoff and a fresh note (as the helper loop does).
                     if attached {
                         attempt = 0;
@@ -376,10 +382,10 @@ impl TmuxClient {
             Ok(client) => client,
             Err(ended) => return ended,
         };
-        let (left, tail, saw_output, store_failed) = self
+        let (left, tail, attached, store_failed) = self
             .pump(&mut client, input_rx, leave_rx, reconnecting)
             .await;
-        self.finish(client, left, tail, saw_output, store_failed)
+        self.finish(client, left, tail, attached, store_failed)
             .await
     }
 
@@ -478,7 +484,8 @@ impl TmuxClient {
 
     /// Move the pane's input to the client and its output to the pane until one side stops: the
     /// pane left (`Some`), or the client's terminal ended (`None`). Returns what was drawn last,
-    /// where ssh's own reason appears.
+    /// where ssh's own reason appears, and whether the client attached: ssh runs in the same
+    /// terminal, so its error is output too and is no sign of that.
     async fn pump(
         &mut self,
         client: &mut Client,
@@ -486,8 +493,8 @@ impl TmuxClient {
         leave_rx: &mut watch::Receiver<Leave>,
         reconnecting: bool,
     ) -> (Option<Leave>, Vec<u8>, bool, bool) {
-        let mut saw_output = false;
-        let mut note_reconnected = reconnecting;
+        let mut attached = false;
+        let mut first_output: Option<tokio::time::Instant> = None;
         let mut tail: Vec<u8> = Vec::new();
         let mut left: Option<Leave> = None;
         // Set when the pane's terminal could not be written: the client is dropped and replaced
@@ -498,18 +505,12 @@ impl TmuxClient {
             tokio::select! {
                 chunk = client.rx.recv() => match chunk {
                     Some(bytes) => {
-                        if !saw_output {
-                            // The client drew something: this pane's session is live on the host,
-                            // as the helper path records on its Hello (§4.5, Connectors >
-                            // Remotes).
-                            crate::backend::remote::link::pane_started(&self.conn, true);
-                        }
-                        saw_output = true;
-                        if note_reconnected {
-                            self.note(&format!("Reconnected to {}.", self.conn)).await;
-                            note_reconnected = false;
-                        }
+                        first_output.get_or_insert_with(tokio::time::Instant::now);
                         tail.extend_from_slice(&bytes);
+                        if !attached && tail.windows(TMUX_SCREEN.len()).any(|w| w == TMUX_SCREEN) {
+                            attached = true;
+                            self.note_attached(reconnecting).await;
+                        }
                         if tail.len() > 4096 {
                             let cut = tail.len() - 4096;
                             tail.drain(..cut);
@@ -521,6 +522,10 @@ impl TmuxClient {
                     }
                     None => break,
                 },
+                _ = tokio::time::sleep_until(first_output.unwrap_or_else(tokio::time::Instant::now) + ATTACHED_AFTER), if !attached && first_output.is_some() => {
+                    attached = true;
+                    self.note_attached(reconnecting).await;
+                }
                 frame = input_rx.recv() => {
                     match frame {
                         None => {
@@ -558,7 +563,16 @@ impl TmuxClient {
                 }
             }
         }
-        (left, tail, saw_output, store_failed)
+        (left, tail, attached, store_failed)
+    }
+
+    /// The client reached the session: it is live on the host, as the helper path records on its Hello (§4.5, Connectors >
+    /// Remotes), and a pane that said it lost it says it has it again.
+    async fn note_attached(&self, reconnecting: bool) {
+        crate::backend::remote::link::pane_started(&self.conn, true);
+        if reconnecting {
+            self.note(&format!("Reconnected to {}.", self.conn)).await;
+        }
     }
 
     /// End the client and say how: killed because the pane left, or its own exit (tmux exits 0
@@ -568,7 +582,7 @@ impl TmuxClient {
         client: Client,
         left: Option<Leave>,
         tail: Vec<u8>,
-        saw_output: bool,
+        attached: bool,
         store_failed: bool,
     ) -> Ended {
         let Client {
@@ -582,7 +596,7 @@ impl TmuxClient {
         // reader is blocked in `blocking_send`, which killing ssh cannot undo, and the wait would
         // hang the pane's close before it ever reaches `kill_session`.
         drop(rx);
-        if saw_output {
+        if attached {
             // The session's client is gone: this pane no longer holds a live login here, as the
             // helper path records when its ssh ends (§4.5).
             crate::backend::remote::link::pane_ended(&self.conn, None);
@@ -603,7 +617,7 @@ impl TmuxClient {
             let _ = read_task.await;
             return Ended::Dropped {
                 code: None,
-                attached: saw_output,
+                attached,
                 stderr: "the pane's terminal could not be written".to_string(),
             };
         }
@@ -642,7 +656,7 @@ impl TmuxClient {
         } else {
             Ended::Dropped {
                 code,
-                attached: saw_output,
+                attached,
                 stderr,
             }
         }

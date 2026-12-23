@@ -565,4 +565,26 @@ os.execvp(argv[0], argv)
         let ended = tokio::time::timeout(Duration::from_secs(15), client.run(input_rx, leave_rx, Box::new(|_| {}))).await.expect("the run ends");
         assert_eq!(ended, Some(Done { code: 0, session_over: true }));
     }
+
+    /// `ssh` runs in the pane's terminal, so its own error is output too. It counted as an attach: the wait never grew, and
+    /// each try said "Reconnected" and "Disconnected" again.
+    #[tokio::test]
+    async fn an_ssh_error_is_not_an_attach() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = scripted_ssh(dir.path(), r"printf 'ssh: connect to host h port 22: Connection refused\r\n'; exit 255");
+        let state = core_parts();
+        let block = "tmux-refused-connection";
+        let client = e2e_client(&state, block, "amx-refused-host", "amx-refused", ssh, Vec::new(), any_version());
+        let (_input_tx, input_rx) = mpsc::unbounded_channel();
+        let (leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let run = tokio::spawn(async move { client.run(input_rx, leave_rx, Box::new(|_| {})).await });
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let _ = leave_tx.send(Leave::Detach);
+        let _ = tokio::time::timeout(Duration::from_secs(10), run).await.expect("the run ends");
+        let text = term_text(&state, block);
+        assert!(!text.contains("Reconnected"), "{text}");
+        assert_eq!(text.matches("Disconnected from amx-refused-host").count(), 1, "{text}");
+        let tries = logged(dir.path(), "new-session");
+        assert!((1..=3).contains(&tries), "{tries} tries in 5 s");
+    }
 }
