@@ -1277,6 +1277,21 @@ async fn an_idle_agent_and_a_failover_are_never_asked() {
     cleanup(&[&resting, &failing]);
 }
 
+/// Asked for a fresh session on the model it already has, the agent is given one.
+#[tokio::test]
+async fn a_fresh_session_starts_when_the_model_picked_is_the_one_the_agent_has() {
+    let state = test_state();
+    state.id_store.identity_upsert(&account("old", "claude", "valid")).unwrap();
+    agent_def(&state, "ag");
+    state.identity_store.agent_identity_link("ag", "old", "claude").unwrap();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Ag", "old", None, false).await;
+    let req = crate::server::app_api::agent_model::AgentModelSwitchReq { blockid: block.clone(), route: String::new(), model: String::new(), restart: true, fresh: true, handoff: None };
+    let done = crate::server::app_api::agent_model::switch_model(&state, &req).unwrap();
+    assert_eq!((done.changed, done.restarted, done.fresh, done.failed.len()), (false, 0, 1, 0));
+    cleanup(&[&block]);
+}
+
 #[path = "key_account_tests.rs"]
 mod key_account_tests;
 

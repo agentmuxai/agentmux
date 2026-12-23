@@ -401,13 +401,14 @@ pub(crate) fn switch_model(state: &AppState, req: &AgentModelSwitchReq) -> Resul
         check_fresh(state, &def.id, handoff)?;
     }
     let moved = switch::move_to(&state.mstore, &def.id, &harness, target, |r| route_key::present(&state.identity_store, r.key_label))?;
-    if !moved.changed() || (!req.restart && !req.fresh) {
+    // A fresh session is started when asked for, also on the model the agent already has.
+    if !req.fresh && (!moved.changed() || !req.restart) {
         return Ok(AgentModelSwitchResult { changed: moved.changed(), restarted: 0, failed: Vec::new(), fresh: 0 });
     }
     if req.fresh {
         let message = super::agent_context::switch_message(&place_label(&harness, route, req.model.trim()), handoff);
         let (fresh, failed) = start_fresh_panes(state, &def.id, &message);
-        return Ok(AgentModelSwitchResult { changed: true, restarted: 0, failed, fresh });
+        return Ok(AgentModelSwitchResult { changed: moved.changed(), restarted: 0, failed, fresh });
     }
     let (restarted, failed) = restart_panes(state, &def.id);
     Ok(AgentModelSwitchResult { changed: true, restarted, failed, fresh: 0 })
