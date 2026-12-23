@@ -246,6 +246,13 @@ pub struct DurableSshController {
     inner: Mutex<Inner>,
 }
 
+/// Why the helper was not installed: `refused` by the person or a setting (asking again changes nothing), or the
+/// install itself failed.
+struct InstallFailed {
+    refused: bool,
+    why: String,
+}
+
 /// Restarts a pane through `resync_controller`, which then picks the plain
 /// shell controller because [`wants`] has turned false. Built by
 /// `resync_controller` itself, which holds everything a restart needs.
@@ -773,16 +780,33 @@ impl Run {
                     if !attached && code == Some(EXIT_COMMAND_NOT_FOUND) {
                         // No helper on the host (yet): install it once, then attach again. One
                         // that still isn't there after installing it failed the same way.
-                        let why = if installed_once {
-                            format!("it still isn't runnable after installing it ({})", helper_path())
+                        let failed = if installed_once {
+                            InstallFailed { refused: false, why: format!("it still isn't runnable after installing it ({})", helper_path()) }
                         } else {
                             installed_once = true;
                             match self.install_helper().await {
                                 Ok(()) => continue,
-                                Err(why) => why,
+                                Err(failed) => failed,
                             }
                         };
-                        return self.finish_missing(why, input_rx, leave_rx, stopped).await;
+                        // A pane that had a session keeps it: the upgrade left the helper out, not the session.
+                        if !ever_attached && self.read_offset() == 0 {
+                            return self.finish_missing(failed.why, input_rx, leave_rx, stopped).await;
+                        }
+                        let why = failed.why;
+                        if failed.refused {
+                            let line = format!("The session on {} is kept, but AgentMux's helper isn't installed there: {why}. Press to try again.", self.conn);
+                            return self.wait_for_user(&line, &mut leave_rx, stopped).await;
+                        }
+                        installed_once = false;
+                        if !noted_drop {
+                            self.note(&format!(
+                                "AgentMux's helper couldn't be installed on {}: {why}. The session there is kept; trying again…",
+                                self.conn
+                            ))
+                            .await;
+                            noted_drop = true;
+                        }
                     }
                     // A refused login (the user cancelled a password, a key
                     // was not accepted, a host key changed) stops the pane:
@@ -1232,11 +1256,13 @@ impl Run {
     /// Put this version's helper on the host (`helper_install::ensure`),
     /// saying so in the pane, once the user has said yes
     /// (`helper_consent`). `Err` says why not.
-    async fn install_helper(&self) -> Result<(), String> {
+    async fn install_helper(&self) -> Result<(), InstallFailed> {
         // After another pane's Not now, or (durable only by default) its
         // failed try, this asks nothing and installs nothing (`Need`).
         let need = crate::backend::remote::helper_consent::Need::Terminal { by_default: self.by_default };
-        crate::backend::remote::helper_consent::allow_install(&self.conn, Some(&self.block_id), need).await?;
+        crate::backend::remote::helper_consent::allow_install(&self.conn, Some(&self.block_id), need)
+            .await
+            .map_err(|why| InstallFailed { refused: true, why })?;
         crate::backend::remote::helper_install::ensure(&self.host, &self.conn, &self.session, |size| {
             self.note_owned(format!(
                 "Installing AgentMux's helper on {} ({} KB, in ~/.agentmux-remote) so this pane can stay alive…",
@@ -1245,7 +1271,7 @@ impl Run {
             ))
         })
         .await
-        .map_err(|e| format!("installing it failed: {e}"))
+        .map_err(|e| InstallFailed { refused: false, why: format!("installing it failed: {e}") })
     }
 
     fn read_offset(&self) -> u64 {

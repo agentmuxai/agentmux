@@ -355,7 +355,32 @@ pub async fn allow_install(connection: &str, block_id: Option<&str>, need: Need)
     let deps = DEPS
         .get()
         .ok_or_else(|| "AgentMux could not ask whether to install its helper".to_string())?;
+    let ran_here = super::helper_hosts::known(connection);
+    if upgrade_install_allowed(deps, connection, block_id, need, ran_here) {
+        return Ok(());
+    }
     allow_install_with(deps, connection, block_id, need).await
+}
+
+/// On a host the helper already ran on (`ran_here`), installing this AgentMux's version for a terminal is the
+/// upgrade's doing and not a new question: a session may be waiting there. Not when the setting is Never, the person
+/// said Not now since srv started, a try already failed for an offered pane, or the pane is an agent's.
+fn upgrade_install_allowed(deps: &Deps, connection: &str, block_id: Option<&str>, need: Need, ran_here: bool) -> bool {
+    let Need::Terminal { by_default } = need else { return false };
+    let key = host_key(connection);
+    if !ran_here || declined().contains(&key) || (by_default && not_installed_hosts().contains(&key)) {
+        return false;
+    }
+    if by_agent(connection, block_id) {
+        return false;
+    }
+    let (host, global) = (deps.settings)(connection);
+    Policy::resolve(&host, &global) != Policy::Never
+}
+
+/// Is an install from this pane an agent's doing (or nobody's pane at all)?
+fn by_agent(connection: &str, block_id: Option<&str>) -> bool {
+    agent_of(block_id).is_some() || block_id.is_none_or(str::is_empty) || agent_opening(connection)
 }
 
 /// The user's question per host while it is open: their other panes on that
@@ -470,7 +495,7 @@ fn record(deps: &Deps, connection: &str, agent: Option<&str>, answer: Answer) {
 /// [`allow_install`] with its dependencies given.
 async fn allow_install_with(deps: &Deps, connection: &str, block_id: Option<&str>, need: Need) -> Result<(), String> {
     let agent = agent_of(block_id);
-    let by_agent = agent.is_some() || block_id.is_none_or(str::is_empty) || agent_opening(connection);
+    let by_agent = by_agent(connection, block_id);
     let (host, global) = (deps.settings)(connection);
     match step(Policy::resolve(&host, &global), by_agent) {
         Step::Install => return Ok(()),
@@ -497,6 +522,24 @@ async fn allow_install_with(deps: &Deps, connection: &str, block_id: Option<&str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_upgrades_install_needs_no_new_answer_on_a_host_the_helper_ran_on() {
+        let deps = |setting: &'static str| Deps {
+            ask: Box::new(|_, _| Box::pin(async { panic!("nothing is asked") })),
+            settings: Box::new(move |_| (setting.to_string(), String::new())),
+            remember: Box::new(|_, _| Ok(())),
+        };
+        let terminal = Need::Terminal { by_default: true };
+        let allowed = |setting, need, ran, pane| upgrade_install_allowed(&deps(setting), "upgrade@box", pane, need, ran);
+        assert!(allowed("", terminal, true, Some("upgrade-pane")));
+        assert!(!allowed("", terminal, false, Some("upgrade-pane")), "a host it never ran on is asked about");
+        assert!(!allowed("never", terminal, true, Some("upgrade-pane")));
+        assert!(!allowed("", Need::Files, true, Some("upgrade-pane")));
+        assert!(!allowed("", terminal, true, None), "no pane counts as an agent's");
+        note_answer("upgrade-declined@box", Answer { answered: true, approve: false, remember: false });
+        assert!(!upgrade_install_allowed(&deps(""), "upgrade-declined@box", Some("upgrade-pane"), terminal, true));
+    }
 
     /// A restart brings back all of a host's terminals at once: they share
     /// one question rather than each opening its own window.

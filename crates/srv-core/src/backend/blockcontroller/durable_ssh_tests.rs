@@ -961,3 +961,31 @@ async fn a_recorded_tmux_session_is_kept_until_it_is_gone() {
     );
     let _ = run(&["kill-session", "-t", "amx-49345-keeper"]);
 }
+
+/// An upgrade: the pane has a session and the new helper can't be put there. The session is neither dropped for a
+/// plain terminal nor declared over.
+#[tokio::test]
+async fn a_pane_with_a_session_keeps_it_when_the_install_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(ssh_path) = fake_ssh(dir.path(), "fake_ssh_no_build_kept", FAKE_SSH_NO_BUILD) else {
+        eprintln!("skipped: no python to stand in for ssh");
+        return;
+    };
+    std::env::set_var("FAKE_SSH_LOG_NO_BUILD", dir.path().join("log"));
+    crate::backend::remote::helper_consent::install_answering_yes();
+    let state = crate::test_support::core_parts();
+    for (block, conn, by_default) in [("kept-offered-block", "kept-offered-bsdhost", true), ("kept-asked-block", "kept-asked-bsdhost", false)] {
+        let mut run = test_run(&state, block, conn, "amx-kept", ssh_path.clone());
+        run.by_default = by_default;
+        assert!(run.append(b"earlier output".to_vec()).await);
+        run.write_offset(14);
+        let plain = run.plain.clone();
+        let (_input_tx, input_rx) = mpsc::unbounded_channel();
+        let (_leave_tx, leave_rx) = watch::channel(Leave::Stay);
+        let ended = tokio::time::timeout(Duration::from_secs(5), run.run(input_rx, leave_rx, Box::new(|_| {}))).await;
+        assert!(ended.is_err(), "still trying: {ended:?}");
+        assert!(!plain.load(Ordering::SeqCst));
+        let note = String::from_utf8_lossy(&state.filestore.read_file(block, "term").unwrap().unwrap()).into_owned();
+        assert!(note.contains("The session there is kept"), "{note:?}");
+    }
+}
