@@ -146,7 +146,7 @@ const COLUMNS: [(&str, &str, &str, bool); 5] = [
 ];
 
 /// Rewrites the rows of [`COLUMNS`] that hold what may not be saved. Returns how many columns it rewrote.
-fn scrub_rows(conn: &rusqlite::Connection) -> Result<usize, StoreError> {
+fn scrub_rows(conn: &rusqlite::Connection, before_write: &mut dyn FnMut()) -> Result<usize, StoreError> {
     let mut rewritten = 0;
     for (table, id, column, text) in COLUMNS {
         let rows: Vec<(String, Vec<u8>)> = conn
@@ -159,6 +159,7 @@ fn scrub_rows(conn: &rusqlite::Connection) -> Result<usize, StoreError> {
             if !cut_all(&mut value) {
                 continue;
             }
+            before_write();
             let update = format!("UPDATE {table} SET {column} = ?1 WHERE {id} = ?2");
             if text {
                 conn.execute(&update, params![value.to_string(), key])?;
@@ -177,12 +178,20 @@ fn scrub_rows(conn: &rusqlite::Connection) -> Result<usize, StoreError> {
 const MARKER_TABLE: &str = "db_incognito_scrub";
 
 /// [`scrub_rows`] in one transaction, then the file rewritten if that has not happened since a row last changed here.
-fn scrub_file(conn: &rusqlite::Connection) -> Result<usize, StoreError> {
-    conn.execute_batch(&format!(
-        "CREATE TABLE IF NOT EXISTS {MARKER_TABLE} (id INTEGER PRIMARY KEY, compacted_at INTEGER NOT NULL); BEGIN IMMEDIATE;"
-    ))?;
+fn scrub_file(conn: &rusqlite::Connection, before_slow_work: impl FnOnce()) -> Result<usize, StoreError> {
+    conn.execute_batch(&format!("CREATE TABLE IF NOT EXISTS {MARKER_TABLE} (id INTEGER PRIMARY KEY, compacted_at INTEGER NOT NULL);"))?;
+    let mut untold = Some(before_slow_work);
+    let mut tell = || {
+        if let Some(say) = untold.take() {
+            say();
+        }
+    };
+    if compaction_marker_in(conn, MARKER_TABLE)? == 0 {
+        tell();
+    }
+    conn.execute_batch("BEGIN IMMEDIATE;")?;
     // The marker goes in the same transaction: a start that ends before the file is rewritten does it next time.
-    let done = scrub_rows(conn).and_then(|rewritten| {
+    let done = scrub_rows(conn, &mut tell).and_then(|rewritten| {
         if rewritten > 0 {
             clear_compacted_in(conn, MARKER_TABLE)?;
         }
@@ -201,13 +210,14 @@ fn scrub_file(conn: &rusqlite::Connection) -> Result<usize, StoreError> {
 impl Store {
     /// Takes out of the database what an earlier build wrote of Incognito panes: their block rows, the session and
     /// closed-window records, the saved workspaces, and the copies left in the file's free space. Removes no row, and
-    /// finds nothing the second time. Run at start.
-    pub fn scrub_incognito_saves(&self) -> Result<usize, StoreError> {
+    /// finds nothing the second time. Run at start. `before_slow_work` is called once, before the first write that can
+    /// take long, and not at all when there is none: a caller with a deadline to meet says so then.
+    pub fn scrub_incognito_saves(&self, before_slow_work: impl FnOnce()) -> Result<usize, StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
         let was = secure_delete(&conn)?;
         // What an update frees is overwritten, so the old values do not stay in the file.
         set_secure_delete(&conn, 1)?;
-        let done = scrub_file(&conn);
+        let done = scrub_file(&conn, before_slow_work);
         set_secure_delete(&conn, was)?;
         done
     }

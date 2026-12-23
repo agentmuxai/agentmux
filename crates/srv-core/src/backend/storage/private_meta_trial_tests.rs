@@ -189,7 +189,7 @@ fn next_start(path: &Path, before: &[(String, Vec<Cell>)]) {
     let dir = path.parent().unwrap();
     let store = Store::open(path).unwrap();
     let started = Instant::now();
-    let rewritten = store.scrub_incognito_saves().unwrap();
+    let rewritten = store.scrub_incognito_saves(|| {}).unwrap();
     println!("first start: rewrote {rewritten} in {:?} (debug build)", started.elapsed());
 
     let after = dump(&store);
@@ -215,7 +215,7 @@ fn next_start(path: &Path, before: &[(String, Vec<Cell>)]) {
 
     let store = Store::open(path).unwrap();
     let started = Instant::now();
-    assert_eq!(store.scrub_incognito_saves().unwrap(), 0);
+    assert_eq!(store.scrub_incognito_saves(|| {}).unwrap(), 0);
     println!("second start: rewrote 0 in {:?}", started.elapsed());
     assert!(dump(&store) == after, "the second start changes nothing");
     assert!(!on_disk(dir, MARKED));
@@ -261,5 +261,5 @@ fn scrub_trial_run_ended_halfway() {
 #[ignore = "started by the trial that ends it"]
 fn scrub_trial_child() {
     let Ok(path) = std::env::var("SCRUB_TRIAL_DB") else { return };
-    Store::open(Path::new(&path)).unwrap().scrub_incognito_saves().unwrap();
+    Store::open(Path::new(&path)).unwrap().scrub_incognito_saves(|| {}).unwrap();
 }

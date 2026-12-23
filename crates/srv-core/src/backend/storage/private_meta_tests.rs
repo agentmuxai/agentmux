@@ -110,8 +110,8 @@ fn the_start_up_scrub_takes_out_only_incognito_values_removes_no_row_and_can_run
     old_row(&store, "db_client", "client", &serde_json::to_value(&client).unwrap());
     store.user_workspace_insert(&UserWorkspaceRow { id: "w".into(), name: "w".into(), record: Some(record.to_string()), previous: Some(record.to_string()), ..Default::default() }).unwrap();
 
-    assert_eq!(store.scrub_incognito_saves().unwrap(), 4, "the pane, the client row and the workspace's two records");
-    assert_eq!(store.scrub_incognito_saves().unwrap(), 0);
+    assert_eq!(store.scrub_incognito_saves(|| {}).unwrap(), 4, "the pane, the client row and the workspace's two records");
+    assert_eq!(store.scrub_incognito_saves(|| {}).unwrap(), 0);
     assert!(!on_disk(dir.path(), "hidden-site"));
     assert!(on_disk(dir.path(), "plain-site.example"));
 
@@ -135,8 +135,22 @@ fn what_an_earlier_build_removed_does_not_stay_in_the_file() {
     store.checkpoint().unwrap();
     assert!(on_disk(dir.path(), "hidden-site"), "the row is gone and its text is still in the file");
 
-    assert_eq!(store.scrub_incognito_saves().unwrap(), 0);
+    assert_eq!(store.scrub_incognito_saves(|| {}).unwrap(), 0);
     assert!(!on_disk(dir.path(), "hidden-site"));
+}
+
+#[test]
+fn the_caller_hears_of_slow_work_only_when_there_is_some() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("objects.db")).unwrap();
+    let told = std::cell::Cell::new(0);
+    let scrub = || store.scrub_incognito_saves(|| told.set(told.get() + 1)).unwrap();
+    assert_eq!((scrub(), told.get()), (0, 1), "the file has not been rewritten yet");
+    assert_eq!((scrub(), told.get()), (0, 1));
+    let private = serde_json::to_value(pane("private", Some(JAR), "hidden-site.example")).unwrap();
+    old_row(&store, "db_block", "private", &private);
+    assert_eq!((scrub(), told.get()), (1, 2), "a row to rewrite");
+    assert_eq!((scrub(), told.get()), (0, 2));
 }
 
 /// The start-up scrub on a copy of a real database: point `SCRUB_COPY_OF` at a COPY of an `objects.db` (it is changed) and
@@ -152,10 +166,10 @@ fn scrub_a_copy_of_a_real_database() {
     };
     let before = rows(&store);
     let started = std::time::Instant::now();
-    let rewritten = store.scrub_incognito_saves().unwrap();
+    let rewritten = store.scrub_incognito_saves(|| {}).unwrap();
     println!("rows (block, client, workspaces) {before:?}; rewritten {rewritten} in {:?}", started.elapsed());
     assert_eq!(rows(&store), before);
-    assert_eq!(store.scrub_incognito_saves().unwrap(), 0);
+    assert_eq!(store.scrub_incognito_saves(|| {}).unwrap(), 0);
     assert_eq!(store.get_all::<Block>().unwrap().len() as i64, before[0], "every pane still reads");
 }
 

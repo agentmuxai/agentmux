@@ -13,6 +13,25 @@ pub struct ReducerPlumbing {
     pub srv_event_log: Arc<event_log::EventLog>,
 }
 
+/// The start-up clean-up of what an earlier build saved of Incognito panes. When it has work that can take long it first
+/// says srv's "migrating" line, so that whoever started srv waits 30 minutes for it to be ready and not 30 seconds.
+fn remove_saved_incognito_values(mstore: &Store, say: impl FnOnce(String)) {
+    let started = std::time::Instant::now();
+    let mut slow = false;
+    let done = mstore.scrub_incognito_saves(|| {
+        slow = true;
+        say(agentmux_common::srv_stderr::migrating_line("removing-saved-incognito-values", 1));
+    });
+    match done {
+        Ok(rewritten) if slow => {
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            tracing::info!(rewritten, elapsed_ms, "removed saved values of Incognito panes");
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "couldn't remove saved values of Incognito panes"),
+    }
+}
+
 /// Phase E.2 / E.2c.2 — srv reducer plumbing, hoisted out of the
 /// (conditional) pipe-IPC bind block so HTTP/WS RPC handlers in
 /// dispatch_service can route through the reducer. State, event
@@ -35,11 +54,7 @@ pub async fn spawn_reducer_plumbing(
         tokio::sync::broadcast::channel::<agentmux_common::ipc::Event>(1024);
     let event_log_path = base::get_mux_data_dir().join("srv-events.log");
     // What an earlier build wrote of Incognito panes goes before anything reads it or adds to it.
-    match mstore.scrub_incognito_saves() {
-        Ok(0) => {}
-        Ok(rewritten) => tracing::info!(rewritten, "removed saved values of Incognito panes"),
-        Err(e) => tracing::warn!(error = %e, "couldn't remove saved values of Incognito panes"),
-    }
+    remove_saved_incognito_values(mstore, |line| eprintln!("{line}"));
     if let Err(e) = mstore.scrub_event_log(&event_log_path) {
         tracing::warn!(error = %e, "couldn't remove Incognito values from the event log");
     }
