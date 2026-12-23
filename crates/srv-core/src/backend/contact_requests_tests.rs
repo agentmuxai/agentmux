@@ -3,7 +3,7 @@
 
 use std::sync::LazyLock;
 
-use ed25519_dalek::SigningKey;
+use ed25519_dalek::{Signer, SigningKey};
 use jekt_core::cert;
 use jekt_core::contact::{self, Contact, ContactType, Introduction, RECIPIENT};
 use jekt_core::envelope::{self, Envelope, Kind, Recipient, Sender};
@@ -14,7 +14,7 @@ use super::{is_contact_request, is_relay_address, receive, Lobby};
 use crate::backend::jekt_v2::{self, Expect, Inbound, Outgoing, SealTo, Terms, PREFIX};
 use crate::backend::reactive::{Handler, InjectionRequest};
 use crate::backend::storage::contact_lobby::{Acceptance, Filing, NewInvitation, KEEP_SECS, MAX_NEW_SENDERS_PER_HOUR, MAX_WAITING};
-use crate::backend::storage::Store;
+use crate::backend::storage::store::Store;
 use crate::backend::vault::seal;
 
 const NOW: i64 = 1_790_000_000;
@@ -82,6 +82,15 @@ impl Stranger {
     fn wire(&self, env: &Envelope) -> String {
         let mut wire = envelope::sign(env, &self.agent).unwrap().to_value();
         wire["cert"] = cert::make_cert(&self.instance, &env.from.agent, &self.agent.verifying_key().to_bytes(), env.created).to_value();
+        format!("{PREFIX}{wire}")
+    }
+
+    /// The message with `body` in the clear, signed again: what a sender that breaks the rules can put on the wire.
+    fn wire_in_the_clear(&self, env: &Envelope, body: &str) -> String {
+        let mut wire: serde_json::Value = serde_json::from_str(self.wire(env).strip_prefix(PREFIX).unwrap()).unwrap();
+        wire["envelope"]["body"] = serde_json::json!({ "text": body });
+        let signed = envelope::signed_bytes(&wire["envelope"]).unwrap();
+        wire["sig"]["sig"] = serde_json::json!(keys::b64url(&self.agent.sign(&signed).to_bytes()));
         format!("{PREFIX}{wire}")
     }
 }
@@ -169,9 +178,8 @@ fn a_name_and_introduction_travel_sealed_to_this_install() {
     let request = dana.request("req-0000001", NOW, With { secret: Some(&secret), ..With::default() });
     assert!(!request.contains("Dana") && !request.contains("meetup"), "a carrier reads neither");
     // In the open, or sealed to a key that is not this install's, nothing is filed and no invitation is used.
-    let mut plain = dana.envelope("req-0000002", NOW);
-    plain.body = envelope::Body { text: "Dana".to_string(), sealed: None };
-    assert_eq!(take(&store, &dana.wire(&plain), NOW), Err(Refusal::Malformed));
+    let plain = dana.wire_in_the_clear(&dana.envelope("req-0000002", NOW), "Dana");
+    assert_eq!(take(&store, &plain, NOW), Err(Refusal::Malformed));
     let vault = seal::test_key();
     let elsewhere = secret_of(&SigningKey::from_bytes(&[9; 32]));
     let other = Lobby { secret: &elsewhere, ..lobby(&vault, NOW) };

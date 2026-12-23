@@ -16,7 +16,7 @@ pub struct TierDecision {
 
 /// Why a message is refused before its target is looked up: too many at once, or a contact request, which is for the person
 /// and never for an agent, however it was carried (`backend::contact_requests`).
-pub(super) fn refused_outright(limiter: &mut super::rate_limiter::RateLimiter, message: &str) -> Option<String> {
+pub(super) fn refused_outright(limiter: &mut crate::backend::reactive::rate_limiter::RateLimiter, message: &str) -> Option<String> {
     if !limiter.check() {
         return Some("rate limit exceeded".to_string());
     }

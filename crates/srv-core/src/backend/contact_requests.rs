@@ -13,7 +13,8 @@ use jekt_core::Refusal;
 
 use crate::backend::jekt_v2::PREFIX;
 use crate::backend::storage::contact_lobby::{Filing, Received};
-use crate::backend::storage::{Store, StoreError};
+use crate::backend::storage::store::Store;
+use crate::backend::storage::StoreError;
 use crate::backend::vault::seal;
 
 /// Whether `text` is a contact request however it was carried: as it travels, with the version 2 mark or without it, with
