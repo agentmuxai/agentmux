@@ -217,7 +217,7 @@ pub(super) async fn handle_agent_broadcast_forward(
 ) -> impl IntoResponse {
     // The forwarding instance is a server, not an agent: a request that carries an agent's token is that agent asking.
     if caller.as_deref().and_then(super::caller::Caller::uid).is_some() {
-        return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "success": false, "error": "FORBIDDEN: a Swarm broadcast arrives as the operator's own words and comes from the AgentMux window; an agent broadcasts as itself with the Message tool" }))).into_response();
+        return (StatusCode::FORBIDDEN, Json(serde_json::json!({ "success": false, "error": "FORBIDDEN: a Fleet broadcast arrives as the operator's own words and comes from the AgentMux window; an agent broadcasts as itself with the Message tool" }))).into_response();
     }
     match app_api::fleet::deliver_forwarded_broadcast(&state, &req.block_id, &req.body, &req.msg_id, req.recipients).await {
         Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "success": true }))).into_response(),

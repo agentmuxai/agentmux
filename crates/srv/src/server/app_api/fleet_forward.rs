@@ -342,7 +342,7 @@ async fn deliver_forward(
 async fn deliver_unconfirmed_forward(state: &AppState, agent_id: &str, body: &str) -> Result<(), String> {
     let req = crate::backend::reactive::InjectionRequest {
         target_agent: agent_id.to_string(),
-        message: format!("A Swarm broadcast was forwarded to you but not proven to come from the person's window, so it is delivered as an ordinary message:\n{body}"),
+        message: format!("A Fleet broadcast was forwarded to you but not proven to come from the person's window, so it is delivered as an ordinary message:\n{body}"),
         source_agent: Some("swarm-forward".to_string()),
         reply: Some("none".to_string()),
         ..Default::default()

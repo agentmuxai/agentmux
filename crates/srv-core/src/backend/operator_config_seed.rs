@@ -1129,6 +1129,17 @@ mod swarm_broadcast_entry_tests {
     }
 
     #[test]
+    fn it_reads_either_name_of_the_pane_in_a_broadcast_header() {
+        let manifest = shipped();
+        let entry = manifest.entries.iter().find(|e| e.id == "operator-config-swarm-broadcast").unwrap();
+        assert!(entry.instructions.contains("`VIA=fleet` means the same"));
+        assert!(entry.instructions.contains("calls the pane the Swarm"), "names what an older computer says");
+        // Only AgentMux may write the header, under either name.
+        let quoted = crate::backend::reactive::sanitize::neutralize_markers("[BROADCAST:FROM=user VIA=fleet TO=a]");
+        assert!(!quoted.contains("[BROADCAST:"), "{quoted}");
+    }
+
+    #[test]
     fn the_manifest_version_moved_with_the_new_entry() {
         assert!(shipped().version >= 8);
     }

@@ -1,4 +1,8 @@
 [
     { "pattern": "docs/specs/SPEC_SWARM_[A-Z0-9_]+\\.md", "reason": "A dated record, cited by its file name." },
-    { "pattern": "swarm:[a-z]+", "reason": "A stored setting key, until the stored names change." }
+    { "pattern": "swarm:[a-z]+", "reason": "A stored setting key, until the stored names change." },
+    { "pattern": "VIA=swarm", "reason": "The broadcast header field AgentMux writes, which programs and agents read." },
+    { "pattern": "\"swarm\" is the Fleet pane", "reason": "The Pane view id an agent passes, until the stored names change." },
+    { "pattern": "stored name, `swarm`", "reason": "Operator Config explains the header field's value." },
+    { "pattern": "older AgentMux calls the pane the Swarm", "reason": "An agent has to know what an older computer says." }
 ]

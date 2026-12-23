@@ -200,7 +200,7 @@ async fn send(state: &AppState, entry: &Entry, args: &serde_json::Map<String, Va
         return Answer::refused("kind must be info, status, result or question");
     };
     let Some(leader) = super::leader::leader_of(state, &entry.id) else {
-        return Answer::refused("no leader is set up on the computer that answers you, so there is nobody to message. Tell the person: in that AgentMux, give one agent the leader seat (the agent's seat in the Swarm, role leader), then try again. Until then put the question on a task with ask.");
+        return Answer::refused("no leader is set up on the computer that answers you, so there is nobody to message. Tell the person: in that AgentMux, give one agent the leader seat (the agent's seat in the Fleet pane, role leader), then try again. Until then put the question on a task with ask.");
     };
     match check_send(&entry.id, now) {
         Some(SendLimit::Connection) => {

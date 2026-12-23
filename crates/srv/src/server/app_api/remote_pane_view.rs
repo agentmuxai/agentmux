@@ -49,7 +49,7 @@ fn computer_named<'a>(computers: &'a [Peer], host: &str) -> Result<&'a Peer, Str
         .collect();
     match found.as_slice() {
         [] => Err(format!(
-            "Agents open view: this computer is not paired with {name}. Its person pairs it from the Swarm (click one of its agents and paste the host's pairing link); nothing is shown until then."
+            "Agents open view: this computer is not paired with {name}. Its person pairs it from the Fleet pane (click one of its agents and paste the host's pairing link); nothing is shown until then."
         )),
         [one] => Ok(one),
         several => {

@@ -92,7 +92,7 @@ pub(super) fn actor_of(state: &AppState, caller: Option<&Caller>, action: &str) 
     let Some(uid) = caller.and_then(Caller::uid) else {
         return Err(refuse(
             StatusCode::UNAUTHORIZED,
-            format!("no agent token: Agents {action} acts as the calling agent; the operator uses the Swarm or My Agents"),
+            format!("no agent token: Agents {action} acts as the calling agent; the operator uses the Fleet pane or My Agents"),
         ));
     };
     let def = state

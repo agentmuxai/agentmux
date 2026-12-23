@@ -102,7 +102,7 @@ pub(crate) async fn handle_agent_status(
         "set_at": now,
         "cut_to_fit": cut,
         "quiet_watch_paused_until": (status == Some("waiting")).then(|| now + waiting_minutes.unwrap_or(live_phrase::WAITING_DEFAULT_MINUTES) as i64 * 60_000),
-        "note": "Shown in the Swarm and in Agents conversations until you set another line or claim a task. Set it again when \
+        "note": "Shown in the Fleet pane and in Agents conversations until you set another line or claim a task. Set it again when \
                  your plan changes, when you are blocked or waiting, and when you are done.",
     }))
     .into_response()
