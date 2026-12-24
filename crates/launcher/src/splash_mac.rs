@@ -471,20 +471,24 @@ unsafe extern "C" fn should_handle_reopen(
 /// before, and srv exits on its own when its parent is gone.
 ///
 /// When the quit would lose unsaved work or stop working agents, the person is asked first, as for the menu bar
-/// icon's Quit: "keep running" answers AppKit no, which cancels a logout or restart.
+/// icon's Quit: "keep running" answers AppKit no, which cancels a logout or restart, as does having no
+/// way to ask while files are unsaved.
 unsafe extern "C" fn should_terminate(_self: id, _cmd: SEL, _app: id) -> usize {
     if let Some((endpoint, question)) = crate::quit_ask::system_question() {
         crate::log("quit-hook: AppKit asked to terminate; asking first");
+        let unasked = question.clone();
         let asking = std::thread::Builder::new().name("agentmux-quit-ask".into()).spawn(move || {
             if crate::quit_ask::system_answer(&endpoint, &question) {
                 quit_by_sigterm();
             } else {
-                crate::log("quit-hook: the person chose to keep running");
                 unsafe { refuse_terminate() };
             }
         });
         if asking.is_ok() {
             return 2; // NSTerminateLater
+        }
+        if !crate::quit_ask::system_unasked(&unasked) {
+            return 0; // NSTerminateCancel
         }
     }
     quit_by_sigterm();

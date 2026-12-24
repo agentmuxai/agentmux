@@ -157,18 +157,16 @@ fn quit_as_asked(state: &Arc<AppState>) {
 /// Set once a quit has been let through, so the `terminate:` it ends in does not ask again.
 static QUIT_ALLOWED: AtomicBool = AtomicBool::new(false);
 
-/// Puts `question` to the person, one dialog for this AgentMux's two processes. True when there is nothing to ask,
-/// and when no dialog can be shown.
+/// Puts `question` to the person, one dialog for this AgentMux's two processes. True when there is nothing to ask;
+/// when no dialog can be shown, true only if nothing is unsaved.
 fn person_says_quit(endpoint: &str, question: Option<quit_question::Question>) -> bool {
     let Some(q) = question else { return true };
     tracing::info!("quit: {} of {} agents working, {} files unsaved; asking", q.working.len(), q.agents, q.unsaved);
-    quit_question::goes_ahead_once(endpoint, &q, |body| match quit_question::confirm_macos(body) {
-        Ok(answer) => Some(answer),
-        Err(why) => {
-            tracing::warn!("quit: {why}; quitting");
-            None
-        }
-    })
+    quit_question::goes_ahead_once(endpoint, &q, quit_question::confirm_macos, log_quit)
+}
+
+fn log_quit(line: &str) {
+    tracing::warn!("{line}");
 }
 
 /// `agentmuxMenuQuit:` — the app menu's Quit and ⌘Q. They stop every agent, and used to go straight
@@ -176,7 +174,7 @@ fn person_says_quit(endpoint: &str, question: Option<quit_question::Question>) -
 /// turn and the close warning is on, or an Editor file is unsaved (srv decides: `GET /agentmux/quit-question`). The question is
 /// asked off the main thread, so the windows keep painting while the dialog is open; a second Quit
 /// meanwhile is dropped. A quit already under way (an agreed upgrade restart, the tray's Quit) is
-/// not asked again, and any failure to ask quits as before.
+/// not asked again. No answer from srv quits as before.
 unsafe extern "C" fn menu_quit(_self: Id, _cmd: Sel, _sender: Id) {
     static ASKING: AtomicBool = AtomicBool::new(false);
     let Some(state) = MENU_STATE.get().cloned() else {
@@ -198,8 +196,6 @@ unsafe extern "C" fn menu_quit(_self: Id, _cmd: Sel, _sender: Id) {
         if go {
             QUIT_ALLOWED.store(true, Ordering::SeqCst);
             quit_as_asked(&state);
-        } else {
-            tracing::info!("quit: the person chose to keep running");
         }
     });
     if spawned.is_err() {
@@ -369,19 +365,24 @@ unsafe extern "C" fn should_handle_reopen(
 /// Long enough for the report to the launcher to leave this process before AppKit ends it.
 const REPORT_FLUSH: std::time::Duration = std::time::Duration::from_millis(200);
 
+const TERMINATE_CANCEL: usize = 0;
 const TERMINATE_NOW: usize = 1;
 const TERMINATE_LATER: usize = 2;
 
 /// `-(NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)sender` (`Q@:@`). AppKit asks on every
 /// `terminate:`: the Dock's Quit, logout and shutdown, which pass no menu. They get the same question as ⌘Q: AppKit is
-/// told to wait while the person answers, and "keep running" cancels the quit (and with it a logout or restart).
+/// told to wait while the person answers, and "keep running" cancels the quit (and with it a logout or restart), as
+/// does having no way to ask while files are unsaved.
 unsafe extern "C" fn should_terminate(_self: Id, _cmd: Sel, _app: Id) -> usize {
     let Some(state) = REOPEN_STATE.get() else { return TERMINATE_NOW };
     if !state.is_quitting() && !QUIT_ALLOWED.load(Ordering::SeqCst) {
         let (endpoint, key) = (state.backend_endpoints.lock().web_endpoint.clone(), state.auth_key.lock().clone());
         if let Some(question) = quit_question::ask_srv(&endpoint, &key) {
-            if ask_then_answer_terminate(state.clone(), endpoint, question) {
+            if ask_then_answer_terminate(state.clone(), endpoint, question.clone()) {
                 return TERMINATE_LATER;
+            }
+            if !quit_question::goes_unasked(&question, "couldn't start a thread to ask on", log_quit) {
+                return TERMINATE_CANCEL;
             }
         }
     }
@@ -411,8 +412,6 @@ fn ask_then_answer_terminate(state: Arc<AppState>, endpoint: String, question: q
         if go {
             QUIT_ALLOWED.store(true, Ordering::SeqCst);
             announce_exit(&state);
-        } else {
-            tracing::info!("quit: the person chose to keep running");
         }
         PENDING.store(false, Ordering::SeqCst);
         unsafe { answer_terminate(go) };

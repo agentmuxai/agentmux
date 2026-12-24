@@ -9,9 +9,9 @@
 //! is working (`GET /agentmux/quit-question`) and, when srv says to ask, puts the question in a
 //! native dialog of its own: one that needs no window and that no page or agent can answer.
 //!
-//! Quitting must always work. No answer from srv in time (srv is gone, hung or
-//! from a version without the question), or no way to show a dialog, quits as before. Only an
-//! explicit "keep running" stops the quit.
+//! No answer from srv in time (srv is gone, hung or from a version without the question) quits as
+//! before. With a question, "keep running" stops the quit, and so does having no way to show it
+//! while files are unsaved (`agentmux_common::quit_question::goes_unasked`).
 //!
 //! The restart into a new version is not asked here: it has its own question
 //! (`upgrade_restart`), and goes to `host_quit::quit_host` directly.
@@ -20,9 +20,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use agentmux_common::quit_question::{ask_srv, goes_ahead};
+use agentmux_common::quit_question::{ask_srv, goes_ahead, Question};
 #[cfg(target_os = "macos")]
-use agentmux_common::quit_question::{goes_ahead_once, Question};
+use agentmux_common::quit_question::{goes_ahead_once, goes_unasked};
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use agentmux_common::quit_question::DIALOG_TITLE;
 #[cfg(target_os = "linux")]
@@ -43,6 +43,11 @@ pub fn system_question() -> Option<(String, Question)> {
     if crate::host_quit::quit_requested() {
         return None;
     }
+    question_now()
+}
+
+/// srv's question about a quit now, with its address. Blocks for at most srv's answer time.
+fn question_now() -> Option<(String, Question)> {
     let (endpoint, key) = SRV.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
     let question = ask_srv(&endpoint, &key)?;
     Some((endpoint, question))
@@ -51,8 +56,16 @@ pub fn system_question() -> Option<(String, Question)> {
 /// Puts it to the person, one dialog for this process and the host, which macOS may ask at the same time. True: quit.
 #[cfg(target_os = "macos")]
 pub fn system_answer(endpoint: &str, question: &Question) -> bool {
-    goes_ahead_once(endpoint, question, confirm)
+    goes_ahead_once(endpoint, question, confirm, crate::log)
 }
+
+/// [`system_answer`] when there is no thread to ask on. True: quit.
+#[cfg(target_os = "macos")]
+pub fn system_unasked(question: &Question) -> bool {
+    goes_unasked(question, NO_THREAD, crate::log)
+}
+
+const NO_THREAD: &str = "couldn't start a thread to ask on";
 
 /// The tray's "Quit AgentMux". Asks on a thread of its own, so the tray's other items keep working
 /// while the dialog is open; a second Quit while one is being asked about is dropped.
@@ -64,29 +77,29 @@ pub fn quit_from_tray(data_dir: &Path, dir_hash: &str) {
     }
     let (dir, hash) = (data_dir.to_path_buf(), dir_hash.to_string());
     let spawned = std::thread::Builder::new().name("agentmux-quit-ask".into()).spawn(move || {
-        let srv = SRV.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let question = srv.and_then(|(endpoint, key)| ask_srv(&endpoint, &key));
+        let question = question_now().map(|(_, q)| q);
         if let Some(q) = &question {
             crate::log(&format!("quit: {} of {} agents working; asking", q.working.len(), q.agents));
         }
-        let go = goes_ahead(question.as_ref(), confirm);
+        let go = goes_ahead(question.as_ref(), confirm, crate::log);
         ASKING.store(false, Ordering::SeqCst);
         if go {
             crate::host_quit::quit_host(&dir, &hash);
-        } else {
-            crate::log("quit: the person chose to keep running");
         }
     });
     if spawned.is_err() {
         ASKING.store(false, Ordering::SeqCst);
-        crate::host_quit::quit_host(data_dir, dir_hash);
+        let question = question_now().map(|(_, q)| q);
+        if goes_ahead(question.as_ref(), |_| Err(NO_THREAD.to_string()), crate::log) {
+            crate::host_quit::quit_host(data_dir, dir_hash);
+        }
     }
 }
 
-/// Ask in a native dialog whose default is to keep running. `Some(true)`: quit. `Some(false)`:
-/// keep running. `None`: no dialog could be shown.
+/// Ask in a native dialog whose default is to keep running. `Ok(true)`: quit. `Ok(false)`:
+/// keep running. `Err`: no dialog could be shown, and why.
 #[cfg(target_os = "windows")]
-fn confirm(body: &str) -> Option<bool> {
+fn confirm(body: &str) -> Result<bool, String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO,
@@ -102,7 +115,10 @@ fn confirm(body: &str) -> Option<bool> {
             MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST,
         )
     };
-    (answer != 0).then_some(answer == IDYES)
+    if answer == 0 {
+        return Err("MessageBoxW could not show the question".to_string());
+    }
+    Ok(answer == IDYES)
 }
 
 /// What `zenity` or `kdialog` said, from its exit code and what it wrote to stderr. Both exit 0
@@ -124,7 +140,7 @@ pub(crate) fn linux_answer(exit_code: Option<i32>, stderr: &str) -> Option<bool>
 /// Linux: `zenity`, or else `kdialog`, as the upgrade question uses. With neither installed there
 /// is no dialog.
 #[cfg(target_os = "linux")]
-fn confirm(body: &str) -> Option<bool> {
+fn confirm(body: &str) -> Result<bool, String> {
     let zenity_title = format!("--title={DIALOG_TITLE}");
     let zenity_text = format!("--text={}", crate::upgrade_linux::pango_escape(body));
     let zenity_ok = format!("--ok-label={QUIT}");
@@ -143,38 +159,25 @@ fn confirm(body: &str) -> Option<bool> {
         cmd.stderr(std::process::Stdio::piped());
         match cmd.output() {
             Ok(out) => {
-                let answer = linux_answer(out.status.code(), &String::from_utf8_lossy(&out.stderr));
-                if answer.is_none() {
-                    crate::log(&format!("quit: {program} did not show the question ({}); quitting", out.status));
-                }
-                return answer;
+                return linux_answer(out.status.code(), &String::from_utf8_lossy(&out.stderr))
+                    .ok_or_else(|| format!("{program} did not show the question ({})", out.status));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => {
-                crate::log(&format!("quit: couldn't open {program} to ask: {e}"));
-                return None;
-            }
+            Err(e) => return Err(format!("couldn't open {program} to ask: {e}")),
         }
     }
-    crate::log("quit: neither zenity nor kdialog is installed to ask with");
-    None
+    Err("neither zenity nor kdialog is installed to ask with".to_string())
 }
 
 /// macOS: the dialog the host's own Quit uses too (`agentmux_common::quit_question`).
 #[cfg(target_os = "macos")]
-fn confirm(body: &str) -> Option<bool> {
-    match agentmux_common::quit_question::confirm_macos(body) {
-        Ok(answer) => Some(answer),
-        Err(why) => {
-            crate::log(&format!("quit: {why}; quitting"));
-            None
-        }
-    }
+fn confirm(body: &str) -> Result<bool, String> {
+    agentmux_common::quit_question::confirm_macos(body)
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
-fn confirm(_body: &str) -> Option<bool> {
-    None
+fn confirm(_body: &str) -> Result<bool, String> {
+    Err("no dialog on this system".to_string())
 }
 
 #[cfg(test)]
@@ -187,7 +190,7 @@ mod tests {
         assert_eq!(linux_answer(Some(0), ""), Some(true));
         assert_eq!(linux_answer(Some(1), ""), Some(false));
         assert_eq!(linux_answer(Some(1), "Gtk-Message: GtkDialog mapped without a transient parent"), Some(false));
-        // It never reached the screen: no answer, so the quit goes ahead.
+        // It never reached the screen: no answer.
         assert_eq!(linux_answer(Some(1), "(zenity:4242): Gtk-WARNING **: cannot open display: "), None);
         assert_eq!(linux_answer(Some(1), "qt.qpa.xcb: could not connect to display"), None);
         assert_eq!(linux_answer(Some(5), ""), None, "zenity's timeout");
