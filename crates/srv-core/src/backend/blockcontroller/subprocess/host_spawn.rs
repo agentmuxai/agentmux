@@ -425,6 +425,9 @@ impl SubprocessController {
                         if trimmed.is_empty() {
                             continue;
                         }
+                        // On a model route the line that ends the turn says what the gateway was charged.
+                        let real = super::session::route_result_line(&mstore_read, &block_id_read, trimmed);
+                        let trimmed = real.as_deref().unwrap_or(trimmed);
 
                         // Track session metadata (debounced 1 s).
                         // Use `line.len()` (not `trimmed.len()`) to match persistent/stdout_reader.rs

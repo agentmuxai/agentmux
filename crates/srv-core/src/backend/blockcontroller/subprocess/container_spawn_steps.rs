@@ -338,8 +338,7 @@ impl Turn {
         // notification Router needs (same as host_spawn).
         health_monitor.set_active_turn(true);
         // Each turn runs its own exec: the watchdog's runtime counts from here.
-        let unpriced = super::super::session::harness_price_unknown(&self.mstore, block_id);
-        health_monitor.note_turn_spawned(resumed.as_deref(), unpriced);
+        super::super::session::note_turn_start(&self.mstore, block_id, health_monitor, resumed.as_deref());
         // An urgent message still waiting behind the queue the last turn left is timed from this turn's start.
         super::super::yield_to_queue::watch_urgent(&inner_arc, block_id, &health_monitor);
         if let Some(ref b) = broker {
@@ -561,6 +560,9 @@ impl Turn {
                             for ch in chunk.chars() {
                                 if ch == '\n' {
                                     if !line_buf.trim().is_empty() {
+                                        if let Some(real) = super::super::session::route_result_line(mstore, block_id, line_buf.trim()) {
+                                            line_buf = real;
+                                        }
                                         SubprocessController::publish_line(&line_buf, block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
                                 self.note_pass_frame(&line_buf, &mut read);
                                     }
