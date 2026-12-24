@@ -628,7 +628,8 @@ fn a_removed_machines_entries_never_change_who_is_in_without_asking() {
         let (mut t, removal) = honest_list(&mut rng);
         let clean = t.listed(&t.verdict(2));
         let mut theirs = set(&[1]);
-        attack(&mut t, &mut rng, removal, &mut theirs, 1 + rng.below(7), None);
+        let entries = 1 + rng.below(7);
+        attack(&mut t, &mut rng, removal, &mut theirs, entries, None);
         never_silently(&t, &t.verdict(2), &clean, &theirs, seed);
     }
 }
