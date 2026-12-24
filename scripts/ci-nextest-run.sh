@@ -61,6 +61,12 @@
 #      separate call, which compiles nothing. The retry runs every build with one job. The trace line gains `top2=`, the
 #      second biggest process, so the next trace names the pair. docs/analysis/ANALYSIS_CI_LINUX_TEST_MEMORY_2026_11_16.md.
 #
+#   8. 2026-12-24: on a starved machine the sampler itself can stop for as long as the attempt lasts (33 minutes without
+#      a sample on PR 11248, its last one reading 1.6 GB free and memory pressure 85), so it cannot end anything, while
+#      `timeout`, which only waits, still fires on time. So a second watcher waits the same way: the sampler writes the
+#      time of each sample to a file, and when that is CI_STARVED_SECONDS old (300; healthy runs never leave more than 8
+#      seconds between samples) the attempt is ended then, not at its limit, and counts as a stall.
+#
 # CI_ATTEMPT_CMD replaces the cargo commands, CI_MONITOR=0 turns the trace and watchdog off, CI_CEILING=0 turns the
 # ceiling off: all three are for scripts/ci-nextest-run.test.sh.
 #
@@ -84,6 +90,9 @@ CEILING_RAM="${CI_MEM_MAX:-14G}"
 CEILING_SWAP="${CI_SWAP_MAX:-7G}"
 GAP_SECONDS=20
 GAP_MEM_MB=2048
+# How old the last sample may be before the attempt is ended as starved, and how often that is looked at: see 8.
+STARVED_SECONDS="${CI_STARVED_SECONDS:-300}"
+STARVED_CHECK="${CI_STARVED_CHECK_SECONDS:-10}"
 CRATES="-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-tray -p agentmux-local-proof -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats"
 # What the merge queue's run builds and tests (see attempt()).
 QUEUE_CRATES="-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-mcp -p agentmux-tray -p agentmux-local-proof"
@@ -219,6 +228,7 @@ monitor() {
         sample
         echo "$SAMPLE"
         echo "$SAMPLE" >> "$TRACE"
+        printf '%(%s)T\n' -1 > "$TRACE.beat"
         if [ "$gap" -ge "$GAP_SECONDS" ]; then
             echo "[watchdog] the sampler was starved for ${gap}s: the machine was paging"
             echo "[watchdog] the sampler was starved for ${gap}s: the machine was paging" >> "$TRACE"
@@ -237,6 +247,31 @@ monitor() {
         fi
         gap=0
         if [ -n "$fd" ]; then read -r -t 5 -u "$fd" || true; else sleep 5; fi
+    done
+}
+
+# Ends the running attempt (its `timeout`, whose process id is in $TRACE.pid) once the sampler's last sample is STARVED_SECONDS old (8. in the header). Like the
+# sampler it starts no process while it waits, and it reads one small file and nothing of /proc, which is where a paging
+# machine can hold a reader. With no sample yet (or the monitor off) it does nothing.
+starve_guard() {
+    local pid beat now fd="" tick="$TRACE.guard"
+    mkfifo "$tick" 2>/dev/null && exec {fd}<>"$tick"
+    while true; do
+        if [ -n "$fd" ]; then read -r -t "$STARVED_CHECK" -u "$fd" || true; else sleep "$STARVED_CHECK"; fi
+        beat=""
+        { read -r beat; } 2>/dev/null < "$TRACE.beat"
+        [ -n "$beat" ] || continue
+        printf -v now '%(%s)T' -1
+        [ $((now - beat)) -ge "$STARVED_SECONDS" ] || continue
+        # End it first: saying so may itself have to wait for memory.
+        : > "$FIRED"
+        pid=""
+        { read -r pid; } 2>/dev/null < "$TRACE.pid"
+        [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null
+        local line="[watchdog] no sample for $((now - beat))s: the machine has starved; ending the attempt"
+        echo "$line"
+        echo "$line" >> "$TRACE"
+        return 0
     done
 }
 
@@ -342,7 +377,7 @@ main() {
         monitor &
         monitor_pid=$!
         # shellcheck disable=SC2064
-        trap "kill $monitor_pid 2>/dev/null; rm -f '$TRACE.tick' '$TRACE.cgroup'" EXIT
+        trap "kill $monitor_pid 2>/dev/null; rm -f '$TRACE.tick' '$TRACE.cgroup' '$TRACE.beat' '$TRACE.guard' '$TRACE.pid'" EXIT
     fi
     confine_probe
     local limits=("${CI_ATTEMPT1_SECONDS:-1500}" "${CI_ATTEMPT2_SECONDS:-900}") status=0 n
@@ -354,8 +389,16 @@ main() {
         # was probed.)
         local attempt_jobs="$CARGO_JOBS"
         [ "$n" -eq 2 ] && attempt_jobs=1
-        timeout --kill-after=30 "${limits[$((n - 1))]}" "${confine[@]}" bash "$SELF" --attempt "$attempt_jobs"
+        rm -f "$TRACE.beat" "$TRACE.pid"
+        starve_guard &
+        local guard_pid=$!
+        # In the foreground, so the build and the tests keep the default signals (a background job ignores SIGINT and
+        # SIGQUIT, and what it starts would inherit that). The shell writes its id and becomes `timeout`, for the guard.
+        bash -c 'echo "$$" > "$0.pid"; exec "$@"' "$TRACE" timeout --kill-after=30 "${limits[$((n - 1))]}" "${confine[@]}" bash "$SELF" --attempt "$attempt_jobs"
         status=$?
+        kill "$guard_pid" 2>/dev/null
+        wait "$guard_pid" 2>/dev/null
+        rm -f "$TRACE.guard"
         confine_cleanup "$n"
         [ "$status" -eq 0 ] && return 0
         if [ "$n" -eq 1 ] && stalled "$status"; then

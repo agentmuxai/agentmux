@@ -178,31 +178,7 @@ jobs:
       # Twelve more GB of swap for the srv test crate's compile (ci-pr.yml's step of this name says why).
       - name: Free disk and add swap (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          avail() { df -m --output=avail "$1" | tail -1 | tr -d ' '; }
-          echo "free before: / $(avail /) MB, /mnt $(avail /mnt 2>/dev/null || echo none) MB"
-          if [ "$(avail /)" -lt 40000 ]; then
-            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-            echo "free after removing dotnet, android, ghc, CodeQL: / $(avail /) MB"
-          fi
-          swapfile=/extra.swap
-          gb=12
-          if mountpoint -q /mnt && [ "$(avail /mnt)" -ge 13000 ]; then
-            swapfile=/mnt/extra.swap
-          else
-            gb=$(( ($(avail /) - 25000) / 1024 ))
-            [ "$gb" -gt 12 ] && gb=12
-          fi
-          if [ "$gb" -ge 2 ]; then
-            sudo fallocate -l "${gb}G" "$swapfile"
-            sudo chmod 600 "$swapfile"
-            sudo mkswap "$swapfile"
-            sudo swapon "$swapfile"
-          else
-            echo "::warning::not enough free disk for extra swap ($gb GB); continuing without it"
-          fi
-          free -m
-          echo "free now: / $(avail /) MB"
+        run: bash scripts/ci-linux-swap.sh
       - name: Exclude build paths + toolchain processes from Windows Defender
         if: matrix.os == 'windows-latest'
         shell: powershell

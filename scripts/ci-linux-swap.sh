@@ -4,7 +4,7 @@
 #
 # Twelve more GB of swap on a GitHub Linux runner, for a job that compiles srv-core's or srv's test binary. The runner
 # has 16 GB and rustc alone peaks at about 14 GB there: without the margin the machine stalls and the runner is shut down
-# (exit 143). The same commands as ci-pr.yml's "Free disk and add swap (Linux)" step.
+# (exit 143). Every workflow that builds those on Linux runs this: there is no second copy.
 #
 # The runners are not all alike: most have 70+ GB free on / and 14 GB on /mnt, but some have about 14 GB free on /. So:
 # free the preinstalled toolchains we never use when / is short, put the swapfile on /mnt when it has room, and on /
