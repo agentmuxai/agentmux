@@ -52,6 +52,24 @@ pub fn saved_login(store: &Store, s: &Space, username: &str, agent: &str) -> Res
     }
 }
 
+/// The user name to take for a password change whose form names nobody: that of the only sign-in a tab of this profile
+/// could be offered for the site (its own, one that lists the site, one shared with `own_uid`, one a sign-up sent), when
+/// a save would write to that one. `None` otherwise, as there is no telling which.
+pub fn sole_user(store: &Store, s: &Space, own_uid: Option<&str>) -> Result<Option<String>, String> {
+    let origins = [s.origin.clone()];
+    let never_sent = |r: &VaultRow| signins::tags_of(r).iter().any(|t| t == super::signups::UNCONFIRMED);
+    let held: Vec<VaultRow> = signins::held(store, s)?.into_iter().filter(|r| !never_sent(r)).collect();
+    let mut all: std::collections::BTreeSet<String> = held.iter().map(|r| r.id.clone()).collect();
+    all.extend(signins::offered_to_person(store, &s.profile, &origins)?.into_iter().map(|l| l.entry));
+    if let Some(uid) = own_uid {
+        all.extend(signins::shared_with(store, &origins, uid)?.into_iter().map(|found| found.0));
+    }
+    Ok(match (all.len(), held.as_slice()) {
+        (1, [only]) => Some(signins::fields_of(only).get(signins::USERNAME).cloned().unwrap_or_default()),
+        _ => None,
+    })
+}
+
 /// Keeps `password` as the pending change of `row`'s password, made by `agent`. A change made earlier and
 /// never sent is set aside for the person (the site may still hold it).
 pub fn start(store: &Store, row: &VaultRow, password: &str, agent: &str) -> Result<Rotation, String> {

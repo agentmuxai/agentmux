@@ -625,3 +625,132 @@ async fn a_change_the_site_refuses_leaves_the_saved_password() {
         assert_eq!((strip["unconfirmed"].as_bool(), strip["saved"].as_bool()), (Some(true), Some(false)), "{strip}");
     }
 }
+
+/// The person sends a change form that has no user-name field, and the site takes it.
+fn takes_unnamed(s: &Setup, password: &str) {
+    person_sends(s, "", password);
+    site_answers(s, false, true);
+}
+
+/// The site's entries as (user name, password), sorted.
+fn accounts(s: &Setup) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> = kept(s).into_iter().map(|e| (e.2, e.3)).collect();
+    all.sort();
+    all
+}
+
+fn pair(user: &str, password: &str) -> (String, String) {
+    (user.to_string(), password.to_string())
+}
+
+fn say_yes(s: &Setup) {
+    use super::super::browser_signin_offer as offers;
+    let strip = strip_of(s);
+    offers::answer(&s.state, &s.block, strip["id"].as_str().unwrap(), offers::Answer::Save).unwrap();
+}
+
+#[tokio::test]
+async fn a_change_with_no_user_name_asks_before_it_updates_the_only_sign_in() {
+    let s = setup(None).await;
+    let saved = change_form(&s, "alex@example.com", "the one that works");
+    person_sends(&s, "", "the new one");
+    assert!(strip_of(&s).is_null(), "nothing is asked before the site's answer");
+    site_answers(&s, false, true);
+    assert_eq!(accounts(&s), [pair("alex@example.com", "the one that works")], "nothing is written before a yes");
+    let strip = strip_of(&s);
+    let shown = (strip["update"].as_bool(), strip["saved"].as_bool(), strip["unconfirmed"].as_bool(), strip["user"].as_str());
+    assert_eq!(shown, (Some(true), Some(false), Some(false), Some("al***")), "{strip}");
+    // The page moving on leaves the question up.
+    super::super::browser_signin_offer::settled(&s.state, &s.block);
+    say_yes(&s);
+    assert_eq!(accounts(&s), [pair("alex@example.com", "the new one")], "no second entry");
+    let versions = crate::backend::vault::versions::list(&s.state.identity_store, &saved).unwrap();
+    assert_eq!(versions.len(), 1, "the old password can be got back");
+}
+
+#[tokio::test]
+async fn a_refused_change_with_no_user_name_asks_nothing_and_changes_nothing() {
+    for (form, ok) in [(true, true), (false, false)] {
+        let s = setup(None).await;
+        change_form(&s, "alex@example.com", "the one that works");
+        person_sends(&s, "", "the new one");
+        site_answers(&s, form, ok);
+        assert_eq!(accounts(&s), [pair("alex@example.com", "the one that works")], "form {form}, ok {ok}");
+        assert!(strip_of(&s).is_null(), "{}", strip_of(&s));
+    }
+}
+
+#[tokio::test]
+async fn a_change_with_no_user_name_touches_neither_of_several_sign_ins() {
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the first");
+    change_form(&s, "sam@example.com", "the second");
+    takes_unnamed(&s, "the new one");
+    assert_eq!(accounts(&s), [pair("", "the new one"), pair("alex@example.com", "the first"), pair("sam@example.com", "the second")]);
+}
+
+#[tokio::test]
+async fn a_change_with_no_user_name_on_a_site_with_no_sign_in_is_saved_on_its_own() {
+    let s = setup(None).await;
+    takes_unnamed(&s, "the new one");
+    assert_eq!(accounts(&s), [pair("", "the new one")]);
+}
+
+#[tokio::test]
+async fn a_user_name_sent_alone_just_before_the_change_is_whose_it_is() {
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    let name = zeroize::Zeroizing::new("sam@example.com".to_string());
+    super::super::browser_signin_offer::offer(&s.state, &s.block, &s.site, name, None);
+    takes_unnamed(&s, "the new one");
+    assert_eq!(accounts(&s), [pair("alex@example.com", "the one that works"), pair("sam@example.com", "the new one")]);
+}
+
+/// A password made on a sign-up: `sent` says whether its form was sent.
+async fn signed_up(s: &Setup, sent: bool) -> String {
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    let (status, body) = generate(s).await;
+    ask.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let made = kept(s)[0].3.clone();
+    if sent {
+        let text = |v: &str| zeroize::Zeroizing::new(v.to_string());
+        super::super::browser_signup::sent(&s.state, &s.block, &s.site, text("alex@example.com"), text(&made));
+    }
+    made
+}
+
+#[tokio::test]
+async fn a_sign_up_never_sent_is_not_another_account_for_a_change() {
+    let s = setup(None).await;
+    let made = signed_up(&s, false).await;
+    change_form(&s, "sam@example.com", "the one that works");
+    takes_unnamed(&s, "the new one");
+    say_yes(&s);
+    assert_eq!(accounts(&s), [pair("alex@example.com", &made), pair("sam@example.com", "the new one")]);
+}
+
+#[tokio::test]
+async fn a_sign_up_that_was_sent_is_another_account_for_a_change() {
+    let s = setup(None).await;
+    let made = signed_up(&s, true).await;
+    change_form(&s, "sam@example.com", "the one that works");
+    takes_unnamed(&s, "the new one");
+    assert_eq!(accounts(&s), [pair("", "the new one"), pair("alex@example.com", &made), pair("sam@example.com", "the one that works")]);
+}
+
+#[tokio::test]
+async fn a_sign_in_that_lists_the_site_is_another_account_for_a_change() {
+    use crate::backend::vault::signins::{self, Space};
+    let s = setup(None).await;
+    change_form(&s, "alex@example.com", "the one that works");
+    let other = Space { profile: "personal".into(), origin: "https://other.example.org".into(), realm: String::new(), proxy: false };
+    let id = signins::save(&s.state.identity_store, &other, "sam@example.com", "another").unwrap();
+    let row = s.state.identity_store.vault_get(&id).unwrap().unwrap();
+    let mut fields = signins::fields_of(&row);
+    fields.insert(signins::ALSO.to_string(), s.site.clone());
+    let change = crate::backend::vault::EntryChange { id, label: row.label.clone(), fields, tags: Vec::new(), parts: Default::default(), clear: Vec::new() };
+    crate::backend::vault::update(&s.state.identity_store, change).unwrap();
+    takes_unnamed(&s, "the new one");
+    assert_eq!(accounts(&s), [pair("", "the new one"), pair("alex@example.com", "the one that works")]);
+}

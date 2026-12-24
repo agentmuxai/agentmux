@@ -295,7 +295,7 @@ fn offered_row(r: VaultRow, origins: &[String]) -> (String, String, String) {
 
 /// The logins shared with the agent whose permanent uid is `uid`, saved for exactly these frame origins, whatever
 /// browser profile they belong to (spec §5, A4): `(entry id, origin, user name)`, newest first.
-fn shared_with(store: &Store, origins: &[String], uid: &str) -> Result<Vec<(String, String, String)>, String> {
+pub(super) fn shared_with(store: &Store, origins: &[String], uid: &str) -> Result<Vec<(String, String, String)>, String> {
     let mut rows: Vec<VaultRow> = store
         .vault_list()
         .map_err(|e| e.to_string())?

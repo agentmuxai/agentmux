@@ -63,7 +63,9 @@ enum Of {
     /// The one made in the Vault for an agent's change.
     Made(changes::Sent),
     /// One the person typed. Nothing is written until the site has taken it; `saved` is what was then written.
-    Person { username: Zeroizing<String>, saved: Option<signins::Saved> },
+    /// `filled`: the form named no account and the name was filled in here, so the person is asked before anything is
+    /// written, and only once the site has taken the change.
+    Person { username: Zeroizing<String>, filled: bool, saved: Option<signins::Saved> },
 }
 
 /// A change a form was sent with, not yet known to be taken.
@@ -245,9 +247,19 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, mut username:
         Ok(None) => {}
         Err(e) => tracing::warn!(error = %e, "[change] couldn't look for the pending password"),
     }
-    // A change form often has no user-name field: a name the pane was just sent alone is whose it is.
+    // A change form often has no user-name field. A name the pane was just sent alone is whose it is; else it is that of
+    // the one sign-in this tab could be offered, if there is only one.
     if username.is_empty() {
         username = super::browser_signin_offer::take_name(block_id, origin).unwrap_or(username);
+    }
+    let mut filled = false;
+    if username.is_empty() {
+        let uid = super::browser_owner::owner_of(block_id).and_then(|a| super::browser_signin::own_uid(state, &a, &space.profile));
+        match changes::sole_user(&state.identity_store, &space, uid.as_deref()) {
+            Ok(Some(user)) if !user.is_empty() => (username, filled) = (Zeroizing::new(user), true),
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "[change] couldn't read the saved sign-ins"),
+        }
     }
     // The same password sent again is the same change; after another one, what came of the last can't be told.
     let again = SENT.lock().get(block_id).is_some_and(|w| *w.password == *password);
@@ -255,7 +267,7 @@ pub(crate) fn sent(state: &AppState, block_id: &str, origin: &str, mut username:
         give_up(state, block_id);
     }
     super::browser_signup::give_up(state, block_id);
-    wait(state, block_id, origin, Of::Person { username, saved: None }, password);
+    wait(state, block_id, origin, Of::Person { username, filled, saved: None }, password);
 }
 
 /// Holds what pane `block_id` sent until the site's answer, or until it can't be waited for any more.
@@ -323,7 +335,11 @@ pub(crate) fn form_back(state: &AppState, block_id: &str) {
     let taken_back = match &w.change {
         Of::Made(change) => changes::take_back(&state.identity_store, change, &w.password),
         Of::Person { saved: Some(saved), .. } => signins::undo_saved(&state.identity_store, saved).map(|()| true),
-        Of::Person { saved: None, .. } => Ok(false),
+        Of::Person { saved: None, .. } => {
+            // A question still up is about a change that was not taken after all.
+            super::browser_signin_offer::drop_change_question(state, block_id);
+            Ok(false)
+        }
     };
     match taken_back {
         Ok(true) => {
@@ -363,8 +379,8 @@ fn confirm(state: &AppState, block_id: &str, w: &mut Waiting) {
             Ok(None) => {}
             Err(e) => tracing::warn!(error = %e, "[change] couldn't make the changed password current"),
         },
-        Of::Person { username, saved } => {
-            *saved = super::browser_signin_offer::changed(state, block_id, &w.origin, username.clone(), w.password.clone());
+        Of::Person { username, filled, saved } => {
+            *saved = super::browser_signin_offer::changed(state, block_id, &w.origin, username.clone(), w.password.clone(), *filled);
         }
     }
 }
@@ -374,6 +390,8 @@ fn confirm(state: &AppState, block_id: &str, w: &mut Waiting) {
 fn ask(state: &AppState, block_id: &str, w: Waiting) {
     let username = match &w.change {
         Of::Made(change) => Zeroizing::new(change.username().to_string()),
+        // With a name filled in here, a change the site did not clearly take asks nothing and changes nothing.
+        Of::Person { filled: true, .. } => return,
         // Nothing to ask where the Vault has this very password, or is to keep none for the site.
         Of::Person { username, .. } if !super::browser_signin_offer::worth_asking(state, block_id, &w.origin, username, &w.password) => return,
         Of::Person { username, .. } => username.clone(),

@@ -62,11 +62,14 @@ struct Held {
     unconfirmed: bool,
     /// The entry made on a sign-up that this asks about: a yes confirms it.
     made: Option<String>,
+    /// A password change the site took that is saved only on the person's answer: a page moving on doesn't take the
+    /// question away.
+    ask: bool,
 }
 
 impl Held {
     fn hold(&self) -> Duration {
-        if self.unconfirmed {
+        if self.unconfirmed || self.ask {
             ASK_HOLD
         } else {
             HOLD
@@ -136,17 +139,25 @@ pub(crate) fn worth_asking(state: &AppState, block_id: &str, origin: &str, usern
 }
 
 /// The site took a password change the person made on `origin` ([`super::browser_change`]): kept as a sign-in is, with
-/// the strip's Undo. Returns what was saved.
-pub(crate) fn changed(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>) -> Option<signins::Saved> {
+/// the strip's Undo, or only on the person's answer when `ask`. Returns what was saved at once.
+pub(crate) fn changed(state: &AppState, block_id: &str, origin: &str, username: Zeroizing<String>, password: Zeroizing<String>, ask: bool) -> Option<signins::Saved> {
     let profile = profile_of(state, block_id)?;
     let space = Space { profile: profile.clone(), origin: origin.to_string(), realm: String::new(), proxy: false };
-    let update = decide(state, &space, &username, &password)?;
+    let update = match decide(state, &space, &username, &password) {
+        Some(update) => update,
+        // A Vault that can't be read (a locked keyring): the person is still asked.
+        None if ask && signins::saved_as(&state.identity_store, &space, &username, &password).is_err() => true,
+        None => return None,
+    };
     let (id, now) = (uuid::Uuid::new_v4().to_string(), Instant::now());
-    let mut held = Held { id: id.clone(), profile, origin: origin.to_string(), username, password, update, at: now, shown_at: Some(now), saved: None, retry: false, unconfirmed: false, made: None };
-    save_now(state, &mut held);
-    let (saved, banner) = (held.saved.clone(), banner(&held));
+    let mut held = Held { id: id.clone(), profile, origin: origin.to_string(), username, password, update, at: now, shown_at: Some(now), saved: None, retry: false, unconfirmed: false, made: None, ask };
+    if !ask {
+        save_now(state, &mut held);
+    }
+    held.ask = held.saved.is_none();
+    let (saved, banner, hold) = (held.saved.clone(), banner(&held), held.hold());
     OFFERS.lock().held.insert(block_id.to_string(), held);
-    expire_later(state.clone(), block_id.to_string(), id, HOLD);
+    expire_later(state.clone(), block_id.to_string(), id, hold);
     if saved.is_some() {
         super::vault_handlers::publish(state);
         // The page's key button now has it.
@@ -198,7 +209,7 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
     // A password a sign-up sent and nothing confirmed: this sign-in confirms it, if the site takes it.
     if let Some(made) = sent_on_sign_up(state, &space, &joined, &password) {
         let id = uuid::Uuid::new_v4().to_string();
-        let held = Held { id: id.clone(), profile, origin: origin.to_string(), username: joined, password, update: false, at: now, shown_at: None, saved: None, retry: false, unconfirmed: false, made: Some(made) };
+        let held = Held { id: id.clone(), profile, origin: origin.to_string(), username: joined, password, update: false, at: now, shown_at: None, saved: None, retry: false, unconfirmed: false, made: Some(made), ask: false };
         offers.held.insert(block_id.to_string(), held);
         expire_later(state.clone(), block_id.to_string(), id, HOLD);
         drop(offers);
@@ -209,7 +220,7 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
     }
     let decided = decide(state, &space, &joined, &password);
     // A question about a password change stays unless this sign-in has one of its own to ask.
-    if decided.is_none() && replaced.as_ref().is_some_and(|h| h.unconfirmed) {
+    if decided.is_none() && replaced.as_ref().is_some_and(|h| h.unconfirmed || h.ask) {
         offers.held.extend(replaced.map(|h| (block_id.to_string(), h)));
         return;
     }
@@ -217,7 +228,7 @@ pub(crate) fn offer(state: &AppState, block_id: &str, origin: &str, username: Ze
         let id = uuid::Uuid::new_v4().to_string();
         offers.held.insert(
             block_id.to_string(),
-            Held { id: id.clone(), profile, origin: origin.to_string(), username: joined, password, update, at: now, shown_at: None, saved: None, retry, unconfirmed: false, made: None },
+            Held { id: id.clone(), profile, origin: origin.to_string(), username: joined, password, update, at: now, shown_at: None, saved: None, retry, unconfirmed: false, made: None, ask: false },
         );
         // Dropped after HOLD whether or not its offer ever shows (a failed sign-in
         // leaves the field up, a tab closes): the password isn't kept past that.
@@ -323,6 +334,20 @@ pub(crate) fn ask_sign_up(state: &AppState, block_id: &str, origin: &str, userna
     ask_unconfirmed(state, block_id, origin, username, password, Some(made));
 }
 
+/// Takes down the question about a password change that the site turns out not to have taken.
+pub(crate) fn drop_change_question(state: &AppState, block_id: &str) {
+    let dropped = {
+        let mut offers = OFFERS.lock();
+        match offers.held.get(block_id) {
+            Some(h) if h.ask => offers.held.remove(block_id),
+            _ => None,
+        }
+    };
+    if let Some(held) = dropped {
+        clear_if_showing(state, block_id, &held.id);
+    }
+}
+
 /// Takes down a question about a sign-up: another password is being made or sent for it.
 pub(crate) fn drop_sign_up_question(state: &AppState, block_id: &str) {
     let dropped = {
@@ -341,7 +366,7 @@ fn ask_unconfirmed(state: &AppState, block_id: &str, origin: &str, username: Zer
     let Some(profile) = profile_of(state, block_id) else { return };
     let (id, now) = (uuid::Uuid::new_v4().to_string(), Instant::now());
     let update = made.is_none();
-    let held = Held { id: id.clone(), profile, origin: origin.to_string(), username, password, update, at: now, shown_at: Some(now), saved: None, retry: false, unconfirmed: true, made };
+    let held = Held { id: id.clone(), profile, origin: origin.to_string(), username, password, update, at: now, shown_at: Some(now), saved: None, retry: false, unconfirmed: true, made, ask: false };
     let banner = banner(&held);
     OFFERS.lock().held.insert(block_id.to_string(), held);
     expire_later(state.clone(), block_id.to_string(), id, ASK_HOLD);
@@ -391,7 +416,7 @@ pub(crate) fn settled(state: &AppState, block_id: &str) {
         let Some(held) = o.held.get_mut(block_id) else { return };
         let then = match held.shown_at {
             _ if held.at.elapsed() >= held.hold() => Then::Clear,
-            Some(_) if held.unconfirmed => Then::Nothing,
+            Some(_) if held.unconfirmed || held.ask => Then::Nothing,
             Some(at) if at.elapsed() < SETTLING => Then::Nothing,
             Some(_) => Then::Clear,
             None if held.made.is_some() => {
