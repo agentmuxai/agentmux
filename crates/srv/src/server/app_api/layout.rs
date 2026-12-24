@@ -142,6 +142,7 @@ pub(super) async fn layout_open_impl(
             rootnode: t.rootnode.clone(),
             focused: t.focused.clone(),
             magnified: t.magnified.clone(),
+            keep_held: false,
         })
         .collect();
     let (events, replayed) =
