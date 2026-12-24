@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setChatClient, type ChatPostRequest } from "./chat-client";
 import { conversation, createFakeChat, ME, type FakeChat } from "./chat-fake-client";
-import type { ChatPrincipal } from "./chat-model";
+import type { ChatMessage, ChatPrincipal } from "./chat-model";
 import {
     CHAT_PAGE,
     chatConversations,
@@ -117,6 +117,21 @@ describe("the chat store", () => {
             [removed.id, "", true, []],
             [reacted.id, "react", false, [{ emoji: "👍", by: [ME] }]],
         ]);
+    });
+
+    it("keeps a message pushed just as the read resolves", async () => {
+        let resolveRead!: (page: ChatMessage[]) => void;
+        const real = fake.read;
+        fake.read = () => new Promise<ChatMessage[]>((resolve) => (resolveRead = resolve));
+        const loading = loadMessages("gen");
+        await settle();
+        resolveRead([]);
+        queueMicrotask(() => {
+            fake.arrive({ conversation: "gen", author: ann, body: "just in time" });
+        });
+        await loading;
+        fake.read = real;
+        expect(messagesOf("gen").map((m) => m.body)).toEqual(["just in time"]);
     });
 
     it("does not insert an older edited message while a full cached page is read again", async () => {

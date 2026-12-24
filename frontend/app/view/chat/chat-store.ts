@@ -274,7 +274,12 @@ export async function loadMessages(conversation: string): Promise<void> {
     if (!c || (messages()[conversation] && !stale.has(conversation))) return;
     const closed = closes;
     const updates = trackRefresh(conversation);
-    const page = await c.read({ conversation, limit: CHAT_PAGE }).finally(() => untrackRefresh(conversation, updates));
+    let page: ChatMessage[];
+    try {
+        page = await c.read({ conversation, limit: CHAT_PAGE });
+    } finally {
+        untrackRefresh(conversation, updates);
+    }
     const again = stale.delete(conversation);
     const hasOlderPages = page.length >= CHAT_PAGE;
     batch(() => {
