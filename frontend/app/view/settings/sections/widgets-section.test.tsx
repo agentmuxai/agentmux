@@ -68,6 +68,7 @@ function pkg(over: Partial<WidgetPackageInfo> = {}): WidgetPackageInfo {
         files_url: null,
         implied: false,
         folder: "C:/Users/me/.agentmux/widgets/acme.notes",
+        pack: null,
         ...over,
     };
 }
