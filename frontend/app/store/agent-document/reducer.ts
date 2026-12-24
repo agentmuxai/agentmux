@@ -19,7 +19,7 @@ import { planRollOff } from "../../agent-model/live-feed";
 import { planLogFree, planUnload, unloadResult } from "../../agent-model/tool-result-unload";
 import { fallbackEchoIndexes, isFallbackEchoPart } from "./fallback-echo";
 import { lastFreshBoundaryIndex } from "@/app/store/agent-document/session-outcome";
-import { rejoinSplitToolCalls, withItsCall } from "./split-tool-call";
+import { nameFoundCalls, rejoinSplitToolCalls, withItsCall } from "./split-tool-call";
 import { pickHandler } from "@/util/handler-map";
 import {
     AgentDocumentCommand,
@@ -1060,6 +1060,7 @@ const HANDLERS: Handlers = {
     SessionStart: onSessionStart,
     SessionEnd: onSessionEnd,
     HistoryLoaded: onHistoryLoaded,
+    ToolCallsFound: (state, command) => ({ state: nameFoundCalls(state, command.calls), events: [] }),
     HistoryRestored: onHistoryRestored,
     StreamFlush: onStreamFlush,
     ToolChunkAppend: onToolChunkAppend,
