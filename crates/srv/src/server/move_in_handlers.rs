@@ -166,7 +166,7 @@ static TEAM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static READY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// One dreaming record at a time: estimating, queueing and deciding a pass read and write the plan's record.
-static DREAMING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static DREAMING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The plan a call is about, checked as one this build wrote.
 pub(crate) fn plan_id_of(data_dir: &Path, asked: &str) -> Result<String, String> {
@@ -645,6 +645,9 @@ fn route_json(settings: &dream_run::Settings, priced: bool) -> Value {
 
 /// Why a job may not start a pass now, as the panel shows it.
 fn job_block_reason(state: &AppState, plan_id: &str, job: &dream::Job) -> Option<String> {
+    if job.agent_removed {
+        return Some("Undo removed this agent: its memory pass can only be undone".to_string());
+    }
     if job.private {
         return Some("this domain is private: its memory runs only on a local model, and this build has none".to_string());
     }
@@ -719,7 +722,7 @@ fn job_json(state: &AppState, plan_id: &str, job: &dream::Job, consent_model: bo
         "checks": checks,
         "reason": reason,
         "canRun": consent_model && block.is_none(),
-        "canApply": dream.as_ref().is_some_and(|d| d.state == dstate::READY),
+        "canApply": !job.agent_removed && dream.as_ref().is_some_and(|d| d.state == dstate::READY),
         "canRevert": dream.as_ref().is_some_and(|d| {
             dstate::is_applied(&d.state) || super::app_api::dream_exec::stopped_part_way(d, &state.id_store.dream_ops(&d.id).unwrap_or_default())
         }),
@@ -979,6 +982,7 @@ pub(crate) async fn handle_dream_action(state: State<AppState>, Json(body): Json
     // A stale apply/revert changed nothing and left the pass where it was: report it as unsuccessful,
     // naming the changed files, instead of answering ok for a decision that did not happen.
     let stale = match body.action.trim() {
+        "apply" if job.agent_removed => return fail(StatusCode::BAD_REQUEST, "Undo removed this agent, so its pass is not applied"),
         "apply" => match super::app_api::dream_exec::dream_apply_impl(&state, &dream_id, "person", now) {
             Ok(ran) => ran_stale(ran),
             Err(e) => return fail(StatusCode::BAD_REQUEST, &e),
@@ -1354,6 +1358,7 @@ mod tests {
                 }],
                 created_ms: 1,
             }],
+            removed: Vec::new(),
         };
         plan::write_ready(&data_dir, &ready).unwrap();
 

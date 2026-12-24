@@ -418,7 +418,7 @@ export function DroneRunsSection(props: { model: DroneViewModel }): JSX.Element 
     // a run with no drone run id has no step trace to show active there.
     const openDrone = async (droneId: string, runId?: string | null): Promise<void> => {
         m.selectSection("drones");
-        await m.openDrone(droneId);
+        if ((await m.openDrone(droneId)) === false) return;
         if (runId) m.selectActiveRun(runId);
     };
     const droneOptions = createMemo(() => {
