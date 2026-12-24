@@ -1127,10 +1127,11 @@ fn what_a_removed_machine_wrote_before_the_removal_stays_with_the_machines_that_
 
 #[test]
 fn the_pane_does_not_say_in_sync_while_changes_wait_and_its_history_names_whose_clock_was_ahead() {
-    let (a, b, _, collection, _, _) = three_in_work();
+    let (a, b, c, collection, _, _) = three_in_work();
     let listed = |m: &Machine| vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == WORK).unwrap().sharing.unwrap();
     let now = agentmux_common::time::now_ms();
     status::note(&collection, &b.id, now, &Ended::Synced, 0);
+    status::note(&collection, &c.id, now, &Ended::Synced, 0);
     for _ in 0..sync_capture::STUCK_AFTER {
         sync_capture::retake_mark(&a.store, &collection, "a-record", None).unwrap();
         sync_capture::retried(&a.store, &collection, "a-record").unwrap();
