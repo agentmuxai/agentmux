@@ -61,6 +61,10 @@ impl Taker<'_> {
         let ended = kinds::withdrawn(&store.conn().lock().unwrap_or_else(|e| e.into_inner()), vault, &records)?;
         if ended.iter().any(|at| !body.after.contains(at)) {
             kinds::forget_grant(store, vault, record)?;
+            // Unless the site is granted here now, the record is ended for the other machines too.
+            if !store.vault_grant_check(&row.id, &body.origin).map_err(|e| e.to_string())? {
+                super::sync_capture::end_record(store, vault, record)?;
+            }
             return Ok(Effect::Skipped("a grant withdrawn since it was made".to_string()));
         }
         store.vault_grant_add(&row.id, &body.origin, body.granted_at, body.entry_created_at).map_err(|e| e.to_string())?;
@@ -68,7 +72,7 @@ impl Taker<'_> {
             return Err("the entry changed while its grant was taken: it will be taken again when the record is next sent".to_string());
         }
         // What the log holds for this record is what the store holds: a capture does not write it back as a new version.
-        kinds::mark_grant(store, vault, record, &row.id, body.granted_at, body.entry_created_at)?;
+        kinds::mark_grant(store, vault, record, &row.id, &body.origin, &records, body.granted_at, body.entry_created_at)?;
         Ok(Effect::Granted { entry: row.id })
     }
 

@@ -18,7 +18,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use zeroize::Zeroizing;
 
 use super::sync_activity::{self, ActivityBody};
@@ -56,6 +56,15 @@ pub(super) const SCHEMA: &str = "
         entry_created_at INTEGER NOT NULL,
         PRIMARY KEY (vault, record)
     );
+    -- Every record id a grant written or taken here can have had, with its entry and site: when the grant ends, its record
+    -- under each of them ends with it.
+    CREATE TABLE IF NOT EXISTS db_sync_vault_grant_ids (
+        vault    TEXT NOT NULL,
+        record   TEXT NOT NULL,
+        entry_id TEXT NOT NULL,
+        origin   TEXT NOT NULL,
+        PRIMARY KEY (vault, record)
+    );
     -- Tags a merge added to an entry here. `sent` once the record that carries the tag is in the log.
     CREATE TABLE IF NOT EXISTS db_sync_vault_merged_tags (
         vault    TEXT NOT NULL,
@@ -82,7 +91,8 @@ pub(super) const SCHEMA: &str = "
 
 /// Notes that the grant taken into the store as `entry_id` is what the log holds for `record`: a capture then finds nothing
 /// changed, and writes no version of its own. It is not waiting any more.
-pub(super) fn mark_grant(store: &Store, vault: &str, record: &str, entry_id: &str, granted_at: i64, entry_created_at: i64) -> Result<(), String> {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn mark_grant(store: &Store, vault: &str, record: &str, entry_id: &str, origin: &str, ids: &[String], granted_at: i64, entry_created_at: i64) -> Result<(), String> {
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
     conn.execute(
         "INSERT OR REPLACE INTO db_sync_vault_grants_seen (vault, record, entry_id, granted_at, entry_created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -90,7 +100,33 @@ pub(super) fn mark_grant(store: &Store, vault: &str, record: &str, entry_id: &st
     )
     .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM db_sync_vault_grants_waiting WHERE vault = ?1 AND record = ?2", params![vault, record]).map_err(|e| e.to_string())?;
+    // It is granted here now: an end of this record that a capture had still to write is not written.
+    conn.execute("DELETE FROM db_sync_vault_ended WHERE vault = ?1 AND record = ?2", params![vault, record]).map_err(|e| e.to_string())?;
+    note_grant_ids(&conn, vault, entry_id, origin, ids)
+}
+
+fn note_grant_ids(conn: &Connection, vault: &str, entry_id: &str, origin: &str, ids: &[String]) -> Result<(), String> {
+    for id in ids {
+        conn.execute("INSERT OR REPLACE INTO db_sync_vault_grant_ids (vault, record, entry_id, origin) VALUES (?1, ?2, ?3, ?4)", params![vault, id, entry_id, origin]).map_err(|e| e.to_string())?;
+    }
     Ok(())
+}
+
+/// The records of the grant written here as `record`: that one, every other id it has been noted under, and the ids it has
+/// under the links its entry has now (`links`).
+fn records_of_grant(conn: &Connection, vault: &str, record: &str, links: &[String]) -> Result<Vec<String>, String> {
+    let mut out = vec![record.to_string()];
+    let grant = conn.query_row("SELECT entry_id, origin FROM db_sync_vault_grant_ids WHERE vault = ?1 AND record = ?2", params![vault, record], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)));
+    let Some((entry_id, origin)) = grant.optional().map_err(|e| e.to_string())? else { return Ok(out) };
+    let mut stmt = conn.prepare("SELECT record FROM db_sync_vault_grant_ids WHERE vault = ?1 AND entry_id = ?2 AND origin = ?3 ORDER BY record").map_err(|e| e.to_string())?;
+    let noted = stmt.query_map(params![vault, entry_id, origin], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+    for id in noted {
+        out.push(id.map_err(|e| e.to_string())?);
+    }
+    out.extend(links.iter().map(|link| sync_grant::record_id(link, &origin)));
+    out.sort();
+    out.dedup();
+    Ok(out)
 }
 
 /// Forgets a grant taken or ended here: it is not written again, and not waiting.
@@ -157,6 +193,14 @@ pub(super) fn note_withdrawn(conn: &Connection, vault: &str, record: &str, at: i
     Ok(())
 }
 
+/// Remembers the ending that is the current state of the grant record `record`.
+pub(super) fn note_ending(conn: &Connection, vault: &str, record: &str) -> Result<(), String> {
+    if let Some(end) = log::current(conn, vault, record).map_err(|e| e.to_string())? {
+        note_withdrawn(conn, vault, record, end.header.version.wall_ms)?;
+    }
+    Ok(())
+}
+
 /// When any of `records` was ended: each time once, in order.
 pub(super) fn withdrawn(conn: &Connection, vault: &str, records: &[String]) -> Result<Vec<i64>, String> {
     let mut stmt = conn.prepare("SELECT at FROM db_sync_vault_withdrawn WHERE vault = ?1 AND record = ?2").map_err(|e| e.to_string())?;
@@ -177,6 +221,8 @@ pub(super) struct Reads {
     lines: Vec<VaultActivityRow>,
     grants: Vec<Grant>,
     tags: Vec<Merged>,
+    /// The link ids of each entry a grant has been written for.
+    granted_links: HashMap<String, Vec<String>>,
 }
 
 /// A tag a merge added, with every link id of its entry.
@@ -234,7 +280,12 @@ pub(super) fn read(store: &Store, vault_id: &str) -> Result<Reads, String> {
         let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
         conn.query_row("SELECT seq FROM db_sync_vault_lines_sent WHERE vault = ?1", params![vault_id], |r| r.get::<_, i64>(0)).unwrap_or(0)
     };
-    Ok(Reads { lines: store.vault_activity_after(sent).map_err(|e| e.to_string())?, grants: grants(store)?, tags: merged(store, vault_id)? })
+    Ok(Reads { lines: store.vault_activity_after(sent).map_err(|e| e.to_string())?, grants: grants(store)?, tags: merged(store, vault_id)?, granted_links: granted_links(store, vault_id)? })
+}
+
+fn granted_links(store: &Store, vault_id: &str) -> Result<HashMap<String, Vec<String>>, String> {
+    let seen = seen_grants(&store.conn().lock().unwrap_or_else(|e| e.into_inner()), vault_id)?;
+    seen.into_iter().map(|s| Ok((s.entry_id.clone(), links_of(store, &s.entry_id)?.ids()))).collect()
 }
 
 /// Writes the lines and grants of `vault_id`. `rows` are its entries that are captured, and `records` the record each is
@@ -365,6 +416,7 @@ fn write_grants(conn: &Connection, signer: &mut Signer, vault_id: &str, ring: &K
         let record = body.record_id();
         current.insert(record.clone());
         held.extend(ids.iter().map(String::as_str));
+        note_grant_ids(conn, vault_id, entry_id, origin, ids)?;
         if seen.iter().any(|s| s.record == record && s.granted_at == *granted_at && s.entry_created_at == created_at) {
             continue;
         }
@@ -389,10 +441,15 @@ fn write_grants(conn: &Connection, signer: &mut Signer, vault_id: &str, ring: &K
         if held.contains(s.record.as_str()) {
             continue;
         }
-        if tombstone(conn, signer, vault_id, &s.record, now_ms)? {
-            ended += 1;
-            if let Some(end) = log::current(conn, vault_id, &s.record).map_err(|e| e.to_string())? {
-                note_withdrawn(conn, vault_id, &s.record, end.header.version.wall_ms)?;
+        // The grant is gone: its record ends under every id its entry has or had, so that none of them says it still holds.
+        let links = reads.granted_links.get(&s.entry_id).map(Vec::as_slice).unwrap_or_default();
+        for record in records_of_grant(conn, vault_id, &s.record, links)? {
+            if held.contains(record.as_str()) {
+                continue;
+            }
+            if tombstone(conn, signer, vault_id, &record, now_ms)? {
+                ended += 1;
+                note_ending(conn, vault_id, &record)?;
             }
         }
         conn.execute("DELETE FROM db_sync_vault_grants_seen WHERE vault = ?1 AND record = ?2", params![vault_id, s.record]).map_err(|e| e.to_string())?;

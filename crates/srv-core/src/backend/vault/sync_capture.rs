@@ -353,7 +353,7 @@ fn seen_of(conn: &Connection, entry_id: &str) -> rusqlite::Result<Option<Seen>> 
 /// was, so their records and grants are not ended. The cleanup forgets them as it removes them; this is for the ones
 /// removed before it did, told by their history. An entry whose newest such line is a Delete is not one of them.
 fn forget_cleaned_up(conn: &Connection) -> Result<(), String> {
-    for table in ["db_sync_vault_seen", "db_sync_vault_grants_seen"] {
+    for table in ["db_sync_vault_seen", "db_sync_vault_grants_seen", "db_sync_vault_grant_ids"] {
         let sql = format!(
             "DELETE FROM {table} WHERE NOT EXISTS (SELECT 1 FROM db_vault_entries e WHERE e.id = {table}.entry_id) AND \
              (SELECT a.action FROM db_vault_activity a WHERE a.entry_id = {table}.entry_id AND a.action IN (?1, ?2) ORDER BY a.seq DESC LIMIT 1) = ?1"
@@ -539,6 +539,10 @@ pub fn write_prepared(conn: &Connection, signer: &mut Signer, ring: &KeyRing, pr
     for record in ended {
         if end_left(conn, signer, collection, &record, now_ms)? {
             out.tombstoned += 1;
+            // A grant made here later says it knew of this ending, as it does of the others.
+            if super::sync_grant::is_record_id(&record) {
+                kinds::note_ending(conn, collection, &record)?;
+            }
         }
         conn.execute("DELETE FROM db_sync_vault_ended WHERE vault = ?1 AND record = ?2", params![collection, record]).map_err(|e| e.to_string())?;
     }

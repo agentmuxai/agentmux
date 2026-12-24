@@ -278,18 +278,36 @@ pub fn compact(conn: &Connection, collection: &str, members: &[String], now_ms: 
         still_to_be_taken(conn)?
     ))?;
     let rows = stmt.query_map(params![collection], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64, r.get::<_, String>(2)?, r.get::<_, bool>(3)?)))?;
-    let mut doomed: Vec<(String, u64)> = Vec::new();
+    let mut doomed: BTreeSet<(String, u64)> = BTreeSet::new();
+    let mut endings: Vec<((String, u64), String)> = Vec::new();
     for row in rows {
         let (origin, seq, record, is_state) = row?;
-        let held_by_all = peers.iter().all(|v| v.get(&origin).copied().unwrap_or(0) >= seq);
-        if held_by_all && (!is_state || expired.contains(&record)) {
-            doomed.push((origin, seq));
-            if doomed.len() >= SWEEP_ROWS {
-                break;
+        if !peers.iter().all(|v| v.get(&origin).copied().unwrap_or(0) >= seq) {
+            continue;
+        }
+        if !is_state {
+            if doomed.len() < SWEEP_ROWS {
+                doomed.insert((origin, seq));
             }
+        } else if expired.contains(&record) {
+            endings.push(((origin, seq), record));
         }
     }
     drop(stmt);
+    // A tombstone goes only with, or after, every other row of its record: one that stayed would be sent to a machine that
+    // joins, with nothing to say the record was ended.
+    let mut of_record = conn.prepare("SELECT origin, seq FROM db_sync_log WHERE collection = ?1 AND record = ?2")?;
+    for (ending, record) in endings {
+        if doomed.len() >= SWEEP_ROWS {
+            break;
+        }
+        let others: Vec<(String, u64)> = of_record.query_map(params![collection, record], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u64)))?.collect::<rusqlite::Result<_>>()?;
+        if others.iter().all(|row| *row == ending || doomed.contains(row)) {
+            doomed.insert(ending);
+        }
+    }
+    drop(of_record);
+    let doomed: Vec<(String, u64)> = doomed.into_iter().collect();
     if doomed.is_empty() {
         return Ok(0);
     }
