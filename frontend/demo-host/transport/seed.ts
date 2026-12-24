@@ -327,7 +327,7 @@ const CREW_WORK: Record<string, { from: string; told: string; says: string }> = 
     "totals-service": {
         from: "delivery-lead",
         told: "Add GET /cart/total with tax.",
-        says: "The endpoint is up for review in pull request #142.",
+        says: "The endpoint's pull request is up for review.",
     },
     "readme-writer": {
         from: "delivery-lead",
