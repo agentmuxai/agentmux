@@ -77,6 +77,13 @@ describe("ContactLobby", () => {
         expect(screen.getByText("Dana").closest(".setting-pin-name")!.textContent).toContain("aaaaaaaaaa");
     });
 
+    it("shows the taken name as a warning, not as another grey line", async () => {
+        view.mockResolvedValue({ ...one, requests: [{ ...one.requests[0], name_in_use: true }] });
+        const { container } = render(() => <ContactLobby />);
+        await screen.findByText("Dana");
+        expect(container.querySelector(".setting-lobby-warning")!.getAttribute("role")).toBe("status");
+    });
+
     it("accepts only with an agent the person chose", async () => {
         render(() => <ContactLobby />);
         fireEvent.click(await screen.findByRole("button", { name: "Accept" }));

@@ -908,6 +908,11 @@
     padding-top: var(--space-2);
 }
 
+// A stranger using a name that is taken: the one line that warns of someone passing as another.
+.setting-lobby-warning {
+    color: var(--warning-text-color);
+}
+
 .setting-lobby-heading {
     margin-top: var(--space-4);
 }

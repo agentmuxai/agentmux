@@ -145,7 +145,7 @@ function RequestCard(props: {
             {/* A stranger's words: plain text, never links, in a box of a few lines that scrolls. Runs of blank lines are closed up, so they can't push the words out of sight. */}
             <blockquote class="setting-lobby-intro" dir="auto">{props.request.intro.replace(/\n\s*\n(\s*\n)+/g, "\n\n")}</blockquote>
             <Show when={props.request.name_in_use}>
-                <div class="setting-pin-refused" role="status">{t("settings.lobby.nameInUse")}</div>
+                <div class="setting-lobby-warning" role="status">{t("settings.lobby.nameInUse")}</div>
             </Show>
             <Show when={!asking()}>
                 <span class="setting-pins-actions">
