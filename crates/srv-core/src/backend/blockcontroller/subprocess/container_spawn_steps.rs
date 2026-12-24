@@ -500,6 +500,9 @@ impl Turn {
         // Read stdout — accumulate bytes into lines.
         let mut line_buf = String::new();
         let mut stats = session_stats::SessionStatsAccumulator::new(block_id.clone());
+        // This exec is one turn: its Codex item lines are stored under one key.
+        let turn_key = crate::backend::blockcontroller::subprocess::codex_turn_key::new_turn_key();
+        let tagged = |line: &str| crate::backend::blockcontroller::subprocess::codex_turn_key::with_turn_key(line, &turn_key).into_owned();
         let session_id_field = self.session_id_field.clone();
         let mut read = Read::default();
 
@@ -534,7 +537,7 @@ impl Turn {
                         None => {
                             // Stream ended — flush any remaining partial line.
                             if !line_buf.trim().is_empty() {
-                                SubprocessController::publish_line(&line_buf, block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
+                                SubprocessController::publish_line(&tagged(&line_buf), block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
                                 self.note_pass_frame(&line_buf, &mut read);
                             }
                             tracing::info!(block_id = %block_id, "container exec output EOF");
@@ -561,7 +564,7 @@ impl Turn {
                             for ch in chunk.chars() {
                                 if ch == '\n' {
                                     if !line_buf.trim().is_empty() {
-                                        SubprocessController::publish_line(&line_buf, block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
+                                        SubprocessController::publish_line(&tagged(&line_buf), block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
                                 self.note_pass_frame(&line_buf, &mut read);
                                     }
                                     line_buf.clear();

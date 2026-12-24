@@ -409,6 +409,8 @@ impl SubprocessController {
             let reader = BufReader::new(stdout);
             let mut lines = reader.lines();
             let mut stats = session_stats::SessionStatsAccumulator::new(block_id_read.clone());
+            // This reader is one turn's: its Codex item lines are stored under one key.
+            let turn_key = super::codex_turn_key::new_turn_key();
 
             tracing::info!(block_id = %block_id_read, "stdout_reader started");
 
@@ -458,7 +460,7 @@ impl SubprocessController {
                             crate::backend::transcript::append::append_agent_output_line(
                                 broker,
                                 &block_id_read,
-                                trimmed,
+                                &super::codex_turn_key::with_turn_key(trimmed, &turn_key),
                                 filestore_read.as_ref(),
                                 global_output_zone.as_deref(),
                                 crate::backend::transcript::origin_sig::WriterRuntime::Host,
