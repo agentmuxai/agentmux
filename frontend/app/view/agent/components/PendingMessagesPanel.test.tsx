@@ -68,6 +68,13 @@ describe("PendingMessagesPanel — flushing copy split", () => {
 
     // srv queued the delivered message behind the agent's live process (a command sent to the background keeps it
     // alive): "any moment" is not true, and the person is told what it waits for and how many are ahead.
+    it("shows a message sent while idle once srv holds it behind the process", () => {
+        const [pending] = createSignal<PendingMessage[]>([msg({ enqueuedWhileBusy: false, waiting: { ahead: 0 } })]);
+        render(() => <PendingMessagesPanel pendingMessages={pending} />);
+        expect(screen.getByText(/Waiting \(1 message\) — delivered when the agent's current turn ends/)).toBeTruthy();
+        expect(screen.getByText("hello")).toBeTruthy();
+    });
+
     it("says the message is delivered when the turn ends, not 'any moment', once srv queued it behind the process", () => {
         const [pending] = createSignal<PendingMessage[]>([msg({ flushing: true, waiting: { ahead: 0 } })]);
         render(() => <PendingMessagesPanel pendingMessages={pending} />);

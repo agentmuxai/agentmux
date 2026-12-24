@@ -58,7 +58,8 @@ export const PendingMessagesPanel = (props: PendingMessagesPanelProps): JSX.Elem
     // Idle-send messages (enqueuedWhileBusy: false) are transparent — they
     // initiated the current turn and should never appear in this zone.
     const queuedMessages = createMemo(() =>
-        props.pendingMessages().filter((m) => m.enqueuedWhileBusy),
+        // One srv holds behind the process has initiated no turn, however it was sent: it shows too.
+        props.pendingMessages().filter((m) => m.enqueuedWhileBusy || m.waiting),
     );
     // SPEC_AGENT_WORKING_STATE_UNIFICATION_2026_09_04.md Phase 1: once
     // flushHeldMessages has actually started delivering an entry
@@ -69,11 +70,11 @@ export const PendingMessagesPanel = (props: PendingMessagesPanelProps): JSX.Elem
     // count keeps the original copy; a flushing-only queue gets its own,
     // honest wording instead of implying it's still waiting.
     const stillQueuedCount = createMemo(
-        () => queuedMessages().filter((m) => !m.flushing).length,
+        () => queuedMessages().filter((m) => !m.flushing && !m.waiting).length,
     );
     // srv has the message but holds it behind the agent's live process (`agent-message-queued`): "reaching the
     // agent any moment" is not true then. The first such message is the one that goes next.
-    const waiting = createMemo(() => queuedMessages().find((m) => m.flushing && m.waiting)?.waiting);
+    const waiting = createMemo(() => queuedMessages().find((m) => m.waiting)?.waiting);
     const oldest = createMemo(() => Math.min(...queuedMessages().map((m) => m.createdAt)));
     // Offered only while every message waits behind the process: one still queued in the pane goes with Esc.
     const stop = createMemo(() => (waiting() && stillQueuedCount() === 0 ? props.onStop : undefined));
@@ -123,7 +124,7 @@ export const PendingMessagesPanel = (props: PendingMessagesPanelProps): JSX.Elem
                     {(msg) => (
                         <div
                             class="agent-pending-item"
-                            classList={{ "agent-pending-item-flushing": !!msg.flushing }}
+                            classList={{ "agent-pending-item-flushing": !!msg.flushing || !!msg.waiting }}
                             data-message-id={msg.id}
                         >
                             <Show when={msg.attachments?.length}>

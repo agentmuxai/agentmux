@@ -104,6 +104,23 @@ describe("ArrowUp takes back a message srv holds behind the agent's process", ()
         });
     });
 
+    it("takes back one sent while idle that srv holds behind a command left running", async () => {
+        hub.withdraw.mockResolvedValue({ withdrawn: true });
+        const model = registerPane(BLOCK_ID, { agentId: "agent-1" });
+        model.dispatchPane({ type: "InitReady", at: Date.now() }, "system");
+        model.dispatchPane({ type: "StreamSubscribe", at: Date.now() }, "system");
+        await createRoot(async (dispose) => {
+            const commands = commandsFor(model);
+            await commands.sendMessage("sent while idle");
+            const entry = paneSnapshot(BLOCK_ID)!.pending.find((m) => m.text === "sent while idle")!;
+            model.dispatchPane({ type: "PendingMessageWaiting", id: entry.id, ahead: 0 });
+
+            expect(await commands.recallLatestQueued()).toEqual({ text: "sent while idle" });
+            expect(pendingIds()).toEqual([]);
+            dispose();
+        });
+    });
+
     it("returns the message's images with its text", async () => {
         hub.withdraw.mockResolvedValue({ withdrawn: true });
         const model = workingPane();
