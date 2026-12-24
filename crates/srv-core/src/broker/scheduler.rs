@@ -841,6 +841,17 @@ mod recovery_tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_dropped_refresher_is_not_reported_as_offline() {
+        let limits = Limits { refresh: Duration::from_secs(60), ..FAST };
+        let (scheduler, calls, _) = scripted(limits, &["hang"]).await;
+        let leader = spawn_caller(&scheduler).await;
+        until_refreshing(&calls).await;
+        leader.abort();
+        let _ = leader.await;
+        assert_eq!(scheduler.state("test:cred"), Some(CredentialState::Fresh), "back as it was: a cancelled call says nothing of the network");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_waiter_gives_up_instead_of_parking_for_good() {
         let limits = Limits { refresh: Duration::from_secs(60), wait: Duration::from_millis(150), ..FAST };
         let (scheduler, calls, _) = scripted(limits, &["hang"]).await;
