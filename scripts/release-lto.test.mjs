@@ -20,8 +20,9 @@ function steps(text) {
     return text
         .split("\n")
         .map((l) => l.trim())
-        .filter((l) => /^(release_lto_begin|release_lto_end|task (build:backend|build:host|bundle)|bash scripts\/build-remote-helpers\.sh.*)$/.test(l))
-        .map((l) => (l.startsWith("bash scripts/build-remote-helpers.sh") ? "helpers" : l.replace(/^task /, "")));
+        .filter((l) => /^(release_lto_begin|release_lto_end|build_srv|task (build:backend|build:host|bundle)|bash scripts\/build-remote-helpers\.sh.*)$/.test(l))
+        .map((l) => (l.startsWith("bash scripts/build-remote-helpers.sh") ? "helpers" : l.replace(/^task /, "")))
+        .map((l) => (l === "build_srv" ? "build:backend" : l));
 }
 
 describe("thin LTO in the desktop packages", () => {
@@ -81,5 +82,40 @@ describe.skipIf(process.platform === "win32")("release-lto.sh", () => {
 
     it("leaves a value the caller set alone", () => {
         expect(seen({ [SETTING]: "true" })).toEqual(["=true", "=true", "=true"]);
+    });
+});
+
+describe.skipIf(process.platform === "win32")("the macOS server's own settings (build_srv in package-macos.sh)", () => {
+    const UNITS = "CARGO_PROFILE_RELEASE_CODEGEN_UNITS";
+    const SPEED = "CARGO_PROFILE_RELEASE_OPT_LEVEL";
+
+    /** What the server's build sees, and what a build after it (the host) sees, as "units level". */
+    function seen(env = {}) {
+        const script = read("scripts", "package-macos.sh");
+        const from = script.indexOf("\nbuild_srv() {\n");
+        expect(from).toBeGreaterThan(0);
+        const body = script.slice(from, script.indexOf("\n}\n", from) + 3);
+        const { [UNITS]: _u, [SPEED]: _s, ...clean } = process.env;
+        const task = `task() { bash -c 'echo "$1 \${${UNITS}-unset} \${${SPEED}-unset}"' _ "$1"; }`;
+        const r = spawnSync("bash", ["-euo", "pipefail", "-c", `${task}\n${body}\nbuild_srv\ntask build:host`], {
+            env: { ...clean, ...env },
+            encoding: "utf8",
+        });
+        expect(r.status, r.stderr).toBe(0);
+        return r.stdout.trim().split("\n");
+    }
+
+    it("16 units, still optimised for size, and nothing of it left for the host", () => {
+        expect(seen()).toEqual(["build:backend 16 unset", "build:host unset unset"]);
+    });
+
+    it("leaves a value the caller set alone", () => {
+        expect(seen({ [UNITS]: "1" })).toEqual(["build:backend 1 unset", "build:host 1 unset"]);
+    });
+
+    it("every server build of the script goes through it", () => {
+        const script = read("scripts", "package-macos.sh");
+        expect(script.match(/^\s*build_srv$/gm)).toHaveLength(2);
+        expect(script.match(/^[^#\n]*\btask build:backend\b/gm)).toHaveLength(1);
     });
 });
