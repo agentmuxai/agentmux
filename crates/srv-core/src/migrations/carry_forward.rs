@@ -332,7 +332,7 @@ const VIEWER_FILES: [&str; 2] = ["key.der", "cert.der"];
 /// [`DATA_ROOT_DIRS`] are moved instead. `scripts/data-dir.json` says what becomes of every name kept under a data root.
 const DATA_ROOT_COPIED_DIRS: [&str; 4] = ["move-in", "retired-agents", "agy-keys", "audit/signin-shots"];
 
-/// The folders of [`DATA_ROOT_DIRS`] whose files are written once and never changed (a retirement's archive is made with
+/// The folders of [`DATA_ROOT_COPIED_DIRS`] whose files are written once and never changed (a retirement's archive is made with
 /// `create_new`, a sign-in picture is named by its own hash). Their files are hard-linked, not copied, where the disk can: an
 /// archive holds an agent's whole history, and a copy of each on every update would cost the start that time and the disk that room.
 const WRITE_ONCE_DIRS: [&str; 2] = ["retired-agents", "audit/signin-shots"];
@@ -790,14 +790,14 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let _prev = seed(root.path(), "0.59.26", "previous");
         let old = db_dir(root.path(), "0.59.26").parent().unwrap().to_path_buf();
-        for dir in DATA_ROOT_DIRS {
+        for dir in DATA_ROOT_COPIED_DIRS {
             std::fs::create_dir_all(old.join(dir)).unwrap();
             std::fs::write(old.join(dir).join("kept"), "as it was").unwrap();
         }
         let new = db_dir(root.path(), "0.59.27");
         assert!(from_previous_version(&new, "0.59.27").is_some());
 
-        for dir in DATA_ROOT_DIRS {
+        for dir in DATA_ROOT_COPIED_DIRS {
             // Written in place, which no code does to the write-once folders: it shows which files are one and the same.
             std::fs::write(new.parent().unwrap().join(dir).join("kept"), "written over").unwrap();
             let expected = if WRITE_ONCE_DIRS.contains(&dir) { "written over" } else { "as it was" };
