@@ -254,7 +254,7 @@ mod tests {
             for _ in 0..500 {
                 let state = |s: FsOpEventState| seen.lock().unwrap().iter().any(|e| e.state == s);
                 if state(FsOpEventState::Conflict) {
-                    JOBS.resolve(&op.op_id, FsOpChoice::Replace, true).unwrap();
+                    JOBS.resolve(&op.op_id, None, FsOpChoice::Replace, true).unwrap();
                     break;
                 }
                 if state(FsOpEventState::Done) || state(FsOpEventState::Failed) {

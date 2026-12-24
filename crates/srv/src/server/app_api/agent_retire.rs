@@ -313,7 +313,7 @@ async fn execute_one(state: &AppState, dir: &std::path::Path, r: &Retirement, no
 async fn archive_and_hide(state: &AppState, dir: &std::path::Path, r: &Retirement, def: &AgentDefinition, now_ms: i64) -> Result<Option<String>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let file = dir.join(format!("{}-{now_ms}.abf", def.slug));
-    let (report, _bytes) = super::agent_export::write_archive_file(state, def, &file, (true, true, true)).await.map_err(|r| r.message)?;
+    let (report, _bytes) = super::agent_export::write_archive_file(state, def, &file, (true, true, true), None).await.map_err(|r| r.message)?;
     let hash = crate::backend::memory::record::sha256_hex(&report.manifest.signed_bytes());
     let by = if r.accelerated_by.is_empty() { r.proposed_by.clone() } else { r.accelerated_by.clone() };
     set_hidden(state, &def.id, true).map_err(|e| format!("the archive is written but the agent could not be hidden: {e}"))?;

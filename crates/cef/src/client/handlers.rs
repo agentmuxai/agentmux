@@ -442,9 +442,9 @@ fn run_chord_key(inner: &Arc<Mutex<AgentMuxHandler>>, browser: Option<&mut Brows
     }
 }
 
-/// A key pressed in a browser pane's page: the person is using it (srv's retake rule reads it,
-/// `browser_api::last_input`).
-fn note_person_key(inner: &Arc<Mutex<AgentMuxHandler>>, browser: Option<&Browser>) {
+/// A key pressed in a browser pane's page: the person is using it, and may be writing in it (srv's retake rule and
+/// hibernation read it, `browser_api::last_input`).
+fn note_person_key(inner: &Arc<Mutex<AgentMuxHandler>>, browser: Option<&Browser>, ev: &KeyEvent) {
     let Some(browser) = browser else { return };
     let handler = inner.lock();
     if !handler.is_browser_pane {
@@ -454,6 +454,10 @@ fn note_person_key(inner: &Arc<Mutex<AgentMuxHandler>>, browser: Option<&Browser
     drop(handler);
     if let Some(block_id) = crate::browser_pane::callbacks::resolve_pane_block_id(&state, browser) {
         crate::browser_api::last_input::note(&block_id);
+        // Ctrl with Alt is AltGr, which types; Cmd (macOS) is the other command key.
+        let held = |flag: u32| ev.modifiers & flag != 0;
+        let command = (held(EVENTFLAG_CONTROL_DOWN) && !held(EVENTFLAG_ALT_DOWN)) || (cfg!(target_os = "macos") && held(1 << 7));
+        crate::browser_api::last_input::note_key(&block_id, ev.windows_key_code, command);
     }
 }
 
@@ -540,7 +544,7 @@ fn handle_pre_key_event(
     let Some(ev) = event else { return 0 };
     let ctrl = (ev.modifiers & EVENTFLAG_CONTROL_DOWN) != 0;
     if ev.type_ == KeyEventType::RAWKEYDOWN {
-        note_person_key(inner, browser.as_deref());
+        note_person_key(inner, browser.as_deref(), ev);
     }
     if run_chord_key(inner, browser.as_deref_mut(), ev) {
         return 1;
