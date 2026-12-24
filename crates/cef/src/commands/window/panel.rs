@@ -128,9 +128,10 @@ pub fn open_panel(state: &Arc<AppState>) -> Result<serde_json::Value, String> {
         return Ok(serde_json::json!(label));
     }
 
-    // Cold path. `explicit_rect` skips the new-window offset/70%-of-monitor
-    // placement heuristic and uses the rect verbatim (physical), which is what
-    // makes the panel panel-sized rather than main-window-sized.
+    // Cold path. `explicit_rect` (physical pixels, which `open_window_with_kind`
+    // converts for the display they are on) skips the new-window
+    // offset/70%-of-monitor placement heuristic, which is what makes the panel
+    // panel-sized rather than main-window-sized.
     tracing::info!(target: "tray:panel", "[panel] pool empty — cold-path window");
     let out = crate::commands::window::open_window_with_kind(
         state,
