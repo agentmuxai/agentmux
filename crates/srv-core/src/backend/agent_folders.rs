@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::backend::base::expand_home_dir_safe;
 use crate::backend::move_in::team::MOVED_IN;
-use crate::backend::storage::Store;
+use crate::backend::storage::store::Store;
 
 /// The folder agents' folders go in, for a srv whose data is in `data_dir`. A data folder outside the AgentMux home
 /// keeps them with its data, so an instance on a home of its own never reaches into another.

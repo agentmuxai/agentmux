@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::backend::agent_folders;
 use crate::backend::old_versions::{self as ov, Policy};
-use crate::backend::storage::Store;
+use crate::backend::storage::store::Store;
 use crate::backend::wconfig::ConfigState;
 
 /// The first pass waits this long after start, so it never competes with startup.

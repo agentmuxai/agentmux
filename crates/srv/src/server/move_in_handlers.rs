@@ -592,7 +592,7 @@ async fn make_agent(state: &AppState, proposed: &team::ProposedAgent, moved_in: 
     let agent = proposed.clone();
     let root = moved_in.to_path_buf();
     let store = state.mstore.clone();
-    let prepared = tokio::task::spawn_blocking(move || {
+    let prepared = tokio::task::spawn_blocking(move || -> Result<create::Prepared, String> {
         let taken = agent_folders::all(&store).ok_or("the agents' folders could not be read")?;
         create::prepare(&agent, &root, &taken)
     })
