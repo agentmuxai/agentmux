@@ -120,8 +120,8 @@ async fn a_log_that_decompresses_past_the_bound_keeps_what_was_read_before() {
     let (lists, cats) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let asked = cats.clone();
     let good = zstd::encode_all(log(2).as_bytes(), 3).unwrap();
-    // A few hundred bytes that decompress to twice the bound.
-    let large = zstd::encode_all(vec![b'\n'; 8 << 20].as_slice(), 3).unwrap();
+    // A few kilobytes that decompress past the bound.
+    let large = zstd::encode_all(vec![b'\n'; 40 << 20].as_slice(), 3).unwrap();
     assert!(large.len() < 64 << 10, "{}", large.len());
     stand_in_for_test(container, move |argv, _| match argv[0].as_str() {
         "sh" => {
@@ -147,4 +147,21 @@ async fn a_log_that_decompresses_past_the_bound_keeps_what_was_read_before() {
         2,
         "the large one is not read again until it changes"
     );
+}
+
+#[test]
+fn a_long_log_is_counted_to_its_end() {
+    let container = "agentmux-dsh-logs-long";
+    // Twice what used to be decompressed at once, with today's call at its end.
+    let jsonl = format!("{}{}", "\n".repeat(8 << 20), log(1));
+    keep_for_test(container, "w/s/session.v4.jsonl.zstd", &jsonl, NOON);
+    assert_eq!(today(container, NOON).requests, 1);
+}
+
+#[test]
+fn a_line_past_the_bound_is_skipped_and_the_lines_after_it_count() {
+    let container = "agentmux-dsh-logs-long-line";
+    let jsonl = format!("{}\n{}", "x".repeat((16 << 20) + 2), log(1));
+    keep_for_test(container, "w/s/session.v4.jsonl.zstd", &jsonl, NOON);
+    assert_eq!(today(container, NOON).requests, 1);
 }

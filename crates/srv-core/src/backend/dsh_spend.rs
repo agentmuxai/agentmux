@@ -16,7 +16,7 @@
 //! An agent in a container has its harness's home in its own volume, not on the host: [`container`] reads those logs.
 
 use std::collections::{HashMap, HashSet};
-use std::io::Read as _;
+use std::io::{BufRead as _, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
@@ -32,12 +32,14 @@ pub const ROUTE: &str = "dsh";
 const DAY_MS: i64 = 86_400_000;
 
 /// The most of one session log that is decompressed, of one line that is parsed, and of the calls one log may hold. A
-/// container agent writes its own logs, so a log is not trusted to be of any size.
+/// container agent writes its own logs, so a log is not trusted to be of any size. A log is read a line at a time, so
+/// the first bound is on the work, not on memory: it is far past what a session grows to, since a log over it is not
+/// counted at all (it only grows, so today's calls are at its end).
 #[cfg(not(test))]
-const MOST_DECODED: u64 = 256 << 20;
+const MOST_DECODED: u64 = 4 << 30;
 /// Small in tests, so that a log over it is cheap to make.
 #[cfg(test)]
-const MOST_DECODED: u64 = 4 << 20;
+const MOST_DECODED: u64 = 32 << 20;
 const MOST_LINE: usize = 16 << 20;
 const MOST_CALLS: usize = 500_000;
 
@@ -206,20 +208,32 @@ enum Unread {
     TooLarge,
 }
 
-/// The log `packed` holds, within the bounds. Lines are taken one at a time, so no second copy of the whole is made.
+/// The log `packed` holds, within the bounds. It is decompressed a line at a time, so the whole is never held.
 fn decode(packed: impl std::io::Read) -> Result<SessionLog, Unread> {
-    let mut bytes = Vec::new();
     let decoder = zstd::stream::read::Decoder::new(packed).map_err(|_| Unread::Undecodable)?;
-    decoder.take(MOST_DECODED + 1).read_to_end(&mut bytes).map_err(|_| Unread::Undecodable)?;
-    if bytes.len() as u64 > MOST_DECODED {
-        return Err(Unread::TooLarge);
-    }
+    let mut lines = std::io::BufReader::new(decoder.take(MOST_DECODED + 1));
     let mut log = SessionLog::default();
-    for line in bytes.split(|b| *b == b'\n').filter(|line| line.len() <= MOST_LINE) {
-        read_line(&mut log, &String::from_utf8_lossy(line));
+    let (mut line, mut decoded) = (Vec::new(), 0u64);
+    loop {
+        line.clear();
+        // One byte past the most a line may be, for its newline.
+        let read = (&mut lines).take(MOST_LINE as u64 + 1).read_until(b'\n', &mut line).map_err(|_| Unread::Undecodable)?;
+        if read == 0 {
+            break;
+        }
+        decoded += read as u64;
+        let whole = line.strip_suffix(b"\n");
+        if whole.is_none() && line.len() > MOST_LINE {
+            decoded += lines.skip_until(b'\n').map_err(|_| Unread::Undecodable)? as u64;
+            continue;
+        }
+        read_line(&mut log, &String::from_utf8_lossy(whole.unwrap_or(&line)));
         if log.calls.len() > MOST_CALLS {
             return Err(Unread::TooLarge);
         }
+    }
+    if decoded > MOST_DECODED {
+        return Err(Unread::TooLarge);
     }
     Ok(log)
 }
