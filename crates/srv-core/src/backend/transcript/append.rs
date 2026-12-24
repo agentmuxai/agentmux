@@ -116,10 +116,14 @@ fn persist_user_line_as(
 /// srv says where a message came from (a paired device that sent it, `viewer::origin`, among it).
 fn origin_of_echo(block_id: &str, line: &str, global_output_zone: Option<&str>) -> Option<String> {
     let text = origin_sig::echoed_prompt(line)?;
-    let record = super::origin_ledger::take(block_id, &text)?;
+    let (record, unshown) = super::origin_ledger::take_echo(block_id, &text)?;
     let mut value: serde_json::Value = serde_json::from_str(line).ok()?;
     value.as_object_mut()?.remove("amx");
     crate::backend::viewer::origin::stamp_record(block_id, &mut value, &text);
+    // As a CLI that doesn't echo gets (`injected_user_record`). A paired device's message keeps its own mark.
+    if unshown && value.get("amx").is_none() {
+        value["amx"] = serde_json::json!({ "via": "inject" });
+    }
     let stored = format!("{value}\n");
     let stamped = crate::backend::message_origin::stamp_bytes(withhold::text(&stored).as_bytes(), &record);
     let owner = origin_sig::owner_of_zone(global_output_zone.unwrap_or(block_id));

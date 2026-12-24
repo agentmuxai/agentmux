@@ -7,7 +7,7 @@
 //! srv writes no user record for such a provider, so the line in its transcript is the provider's
 //! own, and nothing in it says who sent the words. The delivery path says which text it handed to
 //! which block ([`expect`]); the place that stores the provider's output asks whether a user line
-//! is one of those ([`take`]) and, when it is, signs the origin onto the line
+//! is one of those ([`take_echo`]) and, when it is, signs the origin onto the line
 //! (`append::append_output_line`). Matching is by block and exact text, oldest first, the way
 //! `viewer::origin` pairs a phone's message. A line nobody expected gets no origin: it is untyped,
 //! and a viewer shows it in the container, never as the human.
@@ -32,6 +32,8 @@ struct Expected {
     block_id: String,
     text: String,
     record: RecordOrigin,
+    /// No pane showed the message, so its echo says so (`amx.via`) and a live pane adds its row.
+    unshown: bool,
     at: Instant,
 }
 
@@ -50,6 +52,15 @@ fn prune(list: &mut Vec<Expected>, now: Instant) {
 
 /// `text` was delivered to `block_id`'s provider, from `record`.
 pub fn expect(block_id: &str, text: &str, record: RecordOrigin) {
+    wait_for_echo(block_id, text, record, false);
+}
+
+/// [`expect`] for a message no pane showed when it was sent (a jekt, a broadcast, a schedule).
+pub fn expect_unshown(block_id: &str, text: &str, record: RecordOrigin) {
+    wait_for_echo(block_id, text, record, true);
+}
+
+fn wait_for_echo(block_id: &str, text: &str, record: RecordOrigin, unshown: bool) {
     let mut list = expected().lock();
     let now = Instant::now();
     prune(&mut list, now);
@@ -58,13 +69,13 @@ pub fn expect(block_id: &str, text: &str, record: RecordOrigin) {
             list.remove(oldest);
         }
     }
-    list.push(Expected { block_id: block_id.to_string(), text: text.trim().to_string(), record, at: now });
+    list.push(Expected { block_id: block_id.to_string(), text: text.trim().to_string(), record, unshown, at: now });
     WAITING.store(list.len(), Ordering::Release);
 }
 
 /// The record for the user line `text` of `block_id`'s output, taken out of the ledger; `None`
-/// when srv delivered no such message (or already paired it).
-pub fn take(block_id: &str, text: &str) -> Option<RecordOrigin> {
+/// when srv delivered no such message (or already paired it). With it, whether no pane showed the message.
+pub fn take_echo(block_id: &str, text: &str) -> Option<(RecordOrigin, bool)> {
     if WAITING.load(Ordering::Acquire) == 0 {
         return None;
     }
@@ -72,9 +83,15 @@ pub fn take(block_id: &str, text: &str) -> Option<RecordOrigin> {
     let mut list = expected().lock();
     prune(&mut list, Instant::now());
     let at = list.iter().position(|e| e.block_id == block_id && e.text == text)?;
-    let record = list.remove(at).record;
+    let Expected { record, unshown, .. } = list.remove(at);
     WAITING.store(list.len(), Ordering::Release);
-    Some(record)
+    Some((record, unshown))
+}
+
+/// [`take_echo`]'s record alone.
+#[cfg(test)]
+pub fn take(block_id: &str, text: &str) -> Option<RecordOrigin> {
+    take_echo(block_id, text).map(|(record, _)| record)
 }
 
 #[cfg(test)]

@@ -61,7 +61,7 @@ fn a_gemini_echo_of_a_delivered_message_is_read_back_with_its_origin_and_nothing
     let blk = block("gemini");
     let mut jekt = RecordOrigin::new(MessageOrigin::from_sender("agent1"));
     jekt.notes = vec!["[AgentMux] a note".to_string()];
-    expect(&blk, "please merge it", jekt);
+    expect_unshown(&blk, "please merge it", jekt);
     expect(&blk, "typed by the human", RecordOrigin::new(MessageOrigin::user()));
 
     let put = |line: &str| crate::backend::transcript::append::append_output_line(&broker, &blk, line, Some(&fs), None);
@@ -82,6 +82,9 @@ fn a_gemini_echo_of_a_delivered_message_is_read_back_with_its_origin_and_nothing
     assert_eq!(lines[0]["content"], "please merge it", "the provider's own line is otherwise unchanged");
     assert_eq!(lines[1]["amx"]["origin"]["kind"], "user");
     assert_eq!(lines[1]["amx"]["verified"], true);
+    // A live pane adds a row for the message no pane showed, and none for the one typed in it.
+    assert_eq!(lines[0]["amx"]["via"], "inject");
+    assert!(lines[1]["amx"].get("via").is_none(), "{}", lines[1]);
     for untyped in [&lines[2], &lines[3], &lines[4]] {
         assert!(untyped.get("amx").is_none(), "{untyped}");
     }
