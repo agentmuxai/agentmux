@@ -16,6 +16,7 @@
 //! - no running process names it: not in its command line, its working folder, its program path or
 //!   its environment (every agent's shell carries `AGENTMUX_DATA_DIR`), and the pid its `srv.lock`
 //!   records is not a live AgentMux process;
+//! - its databases, if it has any, are shown to be in the running version ([`carried_chain`]);
 //! - nothing in it was written for `idle` (a day by default);
 //! - the machine's processes could be read at all. A scan that fails keeps everything: a guard that
 //!   cannot see must not approve.
@@ -33,7 +34,7 @@
 //! [`run`] with `dry_run` only reads. `old_versions_service` calls it daily and the
 //! `/agentmux/old-versions` route lets an agent look at the plan, or carry out what it shows.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -152,6 +153,8 @@ pub enum Keep {
     ScanFailed,
     /// Written to within the idle time.
     RecentlyActive,
+    /// It has databases that are not shown to be in the running version.
+    NotCarried,
     /// A folder that is not an AgentMux version or not one the updater unpacked for this channel,
     /// or a symlink.
     NotOurs,
@@ -395,23 +398,59 @@ fn scan_dir(parent: &Path, kind: Kind, layout: &Layout, kept: &mut Vec<(PathBuf,
     out
 }
 
+type Version = (u64, u64, u64);
+
+/// The versions whose data the running one holds: the `carried-from` records followed back from it. `None` when the running
+/// version has no record of where its data came from. The chain ends where the data began, or at a folder that is gone or
+/// has no record; what is older than that and not in the chain is not shown to be in the running version.
+pub fn carried_chain(layout: &Layout) -> Option<HashSet<Version>> {
+    use crate::migrations::carry_forward::carried_from;
+    let db_of = |name: &str| layout.versions_root.join(name).join("data").join("db");
+    let mut at = parse_version(&layout.running)?;
+    let mut record = carried_from(&db_of(&layout.running))?;
+    let mut chain = HashSet::new();
+    // Each link goes to a strictly older version, so the walk ends.
+    while let Some(from) = parse_version(&record).filter(|v| *v < at) {
+        chain.insert(from);
+        at = from;
+        match carried_from(&db_of(&record)) {
+            Some(next) => record = next,
+            None => break,
+        }
+    }
+    Some(chain)
+}
+
+/// Whether no data would be lost with the version folder `dir`: it has no databases, they are in the running version, or
+/// they are a copy it never ran on (`unused`) of ones that are.
+fn data_is_carried(dir: &Path, key: Version, unused: bool, chain: &HashSet<Version>) -> bool {
+    let db = dir.join("data").join("db");
+    let copied_from_carried = || {
+        let from = crate::migrations::carry_forward::carried_from(&db).and_then(|from| parse_version(&from));
+        from.is_some_and(|from| chain.contains(&from))
+    };
+    !db.join("objects.db").is_file() || chain.contains(&key) || (unused && copied_from_carried())
+}
+
 /// The running version, and what its data says about where it came from.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Origin {
     running: (u64, u64, u64),
     /// The version its data was copied from: after a rollback, not the newest older one.
-    came_from: Option<(u64, u64, u64)>,
+    came_from: Option<Version>,
+    /// Everything its data is shown to have come through ([`carried_chain`]).
+    chain: HashSet<Version>,
 }
 
 impl Origin {
     fn of(layout: &Layout, running: (u64, u64, u64)) -> Self {
         let db = layout.versions_root.join(&layout.running).join("data").join("db");
         let came_from = crate::migrations::carry_forward::carried_from(&db).and_then(|from| parse_version(&from));
-        Self { running, came_from }
+        Self { running, came_from, chain: carried_chain(layout).unwrap_or_default() }
     }
 }
 
-fn judge(plan: &mut Plan, kind: Kind, mut entries: Vec<Entry>, origin: Origin, policy: &Policy, now: SystemTime, in_use: &InUse) {
+fn judge(plan: &mut Plan, kind: Kind, mut entries: Vec<Entry>, origin: &Origin, policy: &Policy, now: SystemTime, in_use: &InUse) {
     entries.sort_by(|a, b| b.key.cmp(&a.key));
     let mut older = 0;
     for e in entries {
@@ -430,6 +469,8 @@ fn judge(plan: &mut Plan, kind: Kind, mut entries: Vec<Entry>, origin: Origin, p
             }
             if wanted {
                 Some(Keep::Rollback)
+            } else if kind == Kind::VersionData && !data_is_carried(&e.dir, e.key, unused, &origin.chain) {
+                Some(Keep::NotCarried)
             } else {
                 in_use_reason(&e.dir, policy, now, in_use)
             }
@@ -451,12 +492,12 @@ pub fn plan(layout: &Layout, policy: &Policy, now: SystemTime, in_use: &InUse) -
     let origin = Origin::of(layout, running);
     let mut leftovers = Vec::new();
     let entries = scan_dir(&layout.versions_root, Kind::VersionData, layout, &mut plan.kept, &mut leftovers);
-    judge(&mut plan, Kind::VersionData, entries, origin, policy, now, in_use);
+    judge(&mut plan, Kind::VersionData, entries, &origin, policy, now, in_use);
     let mut portables = Vec::new();
     for parent in &layout.portable_parents {
         portables.extend(scan_dir(parent, Kind::Portable, layout, &mut plan.kept, &mut leftovers));
     }
-    judge(&mut plan, Kind::Portable, portables, origin, policy, now, in_use);
+    judge(&mut plan, Kind::Portable, portables, &origin, policy, now, in_use);
     for (dir, kind) in leftovers {
         match in_use_reason(&dir, policy, now, in_use) {
             Some(k) => plan.kept.push((dir, k)),

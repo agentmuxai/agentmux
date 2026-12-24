@@ -451,6 +451,97 @@ fn the_version_this_one_copied_its_data_from_is_kept_although_a_higher_one_is_ol
     assert_eq!(removable(&p), ["0.60.75"]);
 }
 
+/// [`version`] with databases, recorded as copied from `from`. Versions below 0.60.42 count as having run.
+fn with_data(l: &Layout, v: &str, from: Option<&str>) {
+    let db = version(l, v).join("data").join("db");
+    std::fs::create_dir_all(&db).unwrap();
+    std::fs::write(db.join("objects.db"), "").unwrap();
+    if let Some(from) = from {
+        std::fs::write(db.join(crate::migrations::carry_forward::CARRIED_FROM_FILE), from).unwrap();
+    }
+}
+
+/// One folder missing in the middle: what the chain still reaches goes, what lies beyond the gap stays.
+#[test]
+fn a_gap_in_the_middle_keeps_what_is_behind_it_and_does_not_stop_the_rest() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.91");
+    with_data(&l, "0.59.49", None);
+    for (v, from) in [("0.59.60", "0.59.59"), ("0.59.62", "0.59.60"), ("0.59.90", "0.59.62"), ("0.59.91", "0.59.90")] {
+        with_data(&l, v, Some(from));
+    }
+    assert!(carried_chain(&l).is_some(), "the daily pass goes on");
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(removable(&p), ["0.59.60", "0.59.62"]);
+    assert_eq!(kept_as(&p, "0.59.49"), Some(Keep::NotCarried));
+    assert_eq!(kept_as(&p, "0.59.90"), Some(Keep::Rollback));
+}
+
+/// Work done on a version that was rolled back from is nowhere else, so its folder stays.
+#[test]
+fn a_version_that_was_rolled_back_from_keeps_its_databases() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.90");
+    with_data(&l, "0.59.75", None);
+    for (v, from) in [("0.59.76", "0.59.75"), ("0.59.87", "0.59.76"), ("0.59.89", "0.59.76"), ("0.59.90", "0.59.89")] {
+        with_data(&l, v, Some(from));
+    }
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(kept_as(&p, "0.59.87"), Some(Keep::NotCarried));
+    assert_eq!(removable(&p), ["0.59.75", "0.59.76"]);
+}
+
+/// A copy an update left without running on it holds nothing of its own.
+#[test]
+fn a_copy_that_never_ran_goes_when_what_it_was_copied_from_is_in_the_running_version() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.33");
+    with_data(&l, "0.59.30", None);
+    for (v, from) in [("0.59.31", "0.59.30"), ("0.59.32", "0.59.30"), ("0.59.33", "0.59.32")] {
+        with_data(&l, v, Some(from));
+    }
+    let unfinished = l.versions_root.join("0.59.31").join("data").join("db").join(crate::migrations::carry_forward::UNFINISHED_FILE);
+    std::fs::write(unfinished, "0.59.30").unwrap();
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(removable(&p), ["0.59.30", "0.59.31"]);
+}
+
+/// With no record in the running version, no older databases are shown to be in it: the old folders may hold the only copy.
+#[test]
+fn a_running_version_with_no_record_removes_no_databases() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.35");
+    with_data(&l, "0.59.33", None);
+    with_data(&l, "0.59.34", None);
+    with_data(&l, "0.59.35", None);
+    assert_eq!(carried_chain(&l), None);
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert!(p.removable.is_empty(), "{:?}", p.removable);
+}
+
+/// Data that began before versions had their own folders has a record too, with no older link.
+#[test]
+fn a_copy_of_the_data_from_before_version_folders_is_a_record() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.35");
+    with_data(&l, "0.59.35", Some(crate::migrations::carry_forward::PRE_VERSIONING));
+    assert!(carried_chain(&l).is_some_and(|chain| chain.is_empty()));
+}
+
+/// The copy of an empty fresh start has a record too: what that start did not copy stays.
+#[test]
+fn what_an_empty_fresh_start_did_not_copy_stays() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.59.36");
+    with_data(&l, "0.59.33", None);
+    with_data(&l, "0.59.34", None);
+    with_data(&l, "0.59.35", Some("0.59.34"));
+    with_data(&l, "0.59.36", Some("0.59.35"));
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(kept_as(&p, "0.59.33"), Some(Keep::NotCarried));
+    assert_eq!(removable(&p), ["0.59.34"]);
+}
+
 /// An unpacked portable of `v`, as the updater leaves it, recording `channel` when there is one.
 fn portable(l: &Layout, v: &str, channel: Option<&str>) -> PathBuf {
     let dir = l.portable_parents[0].join(if cfg!(windows) { format!("agentmux-{v}-x64-portable") } else { format!("AgentMux-{v}") });
