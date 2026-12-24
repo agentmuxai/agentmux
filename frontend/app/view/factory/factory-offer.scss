@@ -95,7 +95,8 @@
 }
 
 .factory-offer__docs {
-    color: var(--accent-color);
+    // The accent as text, held to 4.5:1 in every theme (--accent-color itself is 4.3:1 on a light theme's surface).
+    color: var(--accent-fg-color);
     min-width: 0;
 }
 
