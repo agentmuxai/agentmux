@@ -23,6 +23,13 @@ pub(crate) const WAIT: Duration = Duration::from_secs(5);
 /// The most floating panes one agent has open at a time.
 pub(crate) const MAX_FLOATERS: usize = 4;
 
+/// Held from the count of the floating panes until the one being made is recorded, so two opens at once cannot
+/// both take the last place under [`MAX_FLOATERS`], or step to the same spot.
+pub(crate) async fn counting() -> tokio::sync::MutexGuard<'static, ()> {
+    static COUNTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    COUNTING.lock().await
+}
+
 /// A floating browser an agent opens with no size: 1040 x 760 CSS pixels, at most 90% of the work area, flush right.
 const BROWSER_WIDTH: f64 = 1040.0;
 const BROWSER_HEIGHT: f64 = 760.0;

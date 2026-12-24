@@ -129,6 +129,34 @@ async fn the_fifth_floating_pane_is_refused_with_the_four_that_are_open() {
 }
 
 #[tokio::test]
+async fn floating_opens_at_once_cannot_pass_the_cap_or_take_the_same_step() {
+    let state = test_state();
+    let tab = tab_in_a_window(&state).await;
+    let seen = watch_floaters(&state, Some(rect()));
+    let agent = an_agent();
+    for _ in 0..2 {
+        open_pane(&state, floating(&tab, Some(&agent))).await.expect("under the cap");
+    }
+
+    // All three reach the reducer's lock before any of them may go on.
+    let held = state.srv_state.lock().await;
+    let open = || open_pane(&state, floating(&tab, Some(&agent)));
+    let opens = async { tokio::join!(open(), open(), open()) };
+    let release = async {
+        tokio::task::yield_now().await;
+        drop(held);
+    };
+    let ((a, b, c), ()) = tokio::join!(opens, release);
+
+    let answers = [a, b, c];
+    assert_eq!(answers.iter().filter(|r| r.is_ok()).count(), 2, "{answers:?}");
+    assert!(answers.iter().filter_map(|r| r.as_ref().err()).all(|e| e.starts_with("FLOATER_LIMIT")), "{answers:?}");
+    let mut steps: Vec<u64> = seen.lock().unwrap().iter().filter_map(|e| e["place"]["cascade"].as_u64()).collect();
+    steps.sort_unstable();
+    assert_eq!(steps, [0, 1, 2, 3]);
+}
+
+#[tokio::test]
 async fn a_window_that_does_not_answer_leaves_the_open_queued() {
     let state = test_state();
     let tab = tab_in_a_window(&state).await;

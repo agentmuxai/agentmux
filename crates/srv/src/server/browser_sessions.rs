@@ -141,6 +141,8 @@ fn not_background(agent: &str, pane: &str) -> Option<(StatusCode, String)> {
 /// Make the caller's background session `pane` a floating pane the person sees, on the right of the work area, at the size
 /// it has. It counts as a floating pane from then on, so it is refused when the caller already has the most of those.
 pub(crate) async fn show(state: &AppState, agent: &str, pane: &str) -> Result<Value, (StatusCode, String)> {
+    // Held until the session counts as a floating pane, below.
+    let _counting = floater_place::counting().await;
     if let Some(refusal) = not_background(agent, pane) {
         return Err(refusal);
     }

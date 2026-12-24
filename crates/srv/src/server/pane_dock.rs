@@ -164,6 +164,7 @@ pub(crate) async fn float_pane(
     if let Some(refusal) = super::pane_place::placement_refusal(agent, target) {
         return Err(refusal);
     }
+    let counting = floater_place::counting().await;
     if super::pane_openers::is_floating(target) {
         return Err((StatusCode::CONFLICT, format!("NOT_DOCKED: {target} is already a floating window: use resize, move or place")));
     }
@@ -192,6 +193,7 @@ pub(crate) async fn float_pane(
         return Err((StatusCode::BAD_GATEWAY, "the pane could not be floated: no workspace was made for it".to_string()));
     };
     super::pane_openers::set_floating(target, true);
+    drop(counting);
     let mut result = PaneOpenResult::docked(target.to_string(), String::new(), view, false);
     super::app_api::pane::announce_floater(state, &src_ws, &new_ws, &cmd, &mut result, open.len()).await;
     let mut body = json!({ "pane": target });

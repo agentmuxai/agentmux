@@ -98,6 +98,11 @@ pub(super) async fn open_pane_floating(
     meta: MetaMapType,
 ) -> Result<PaneOpenResult, String> {
     let view = cmd.view.clone();
+    // An agent's count and record are one step: an open of another waits for this one's record.
+    let counting = match cmd.opener {
+        Some(_) => Some(super::floater_place::counting().await),
+        None => None,
+    };
     let open_already = floaters_under_the_cap(state, cmd).await?;
 
     // Source workspace from the reducer's canonical tab→workspace map.
@@ -129,6 +134,8 @@ pub(super) async fn open_pane_floating(
     if let Some(agent) = cmd.opener.as_deref() {
         crate::server::browser_sessions::note_opened(state, &block_id, agent, cmd);
     }
+    // Recorded: the wait for the window below holds no one else up.
+    drop(counting);
     let mut result = PaneOpenResult::docked(block_id.clone(), new_tab_id, view, true);
     announce_floater(state, &source_ws_id, &new_ws_id, cmd, &mut result, open_already.len()).await;
     Ok(result)
