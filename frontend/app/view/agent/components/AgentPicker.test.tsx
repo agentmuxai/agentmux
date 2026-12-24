@@ -394,12 +394,14 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         const roles = await screen.findByTestId("agent-templates-roles");
         expect(roles.textContent).toContain("You are the operator: you decide what gets done.");
         expect([...roles.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+            "Your foreman is the agent you work with: it takes what you ask for and hands it to the leaders.",
             "A leader runs a group of agents and gives out the work.",
-            "A specialist looks after one area, such as releases or design.",
             "A worker takes one task at a time.",
+            "A specialist looks after one area, such as releases or design.",
+            "A tester tries the work before it ships.",
         ]);
-        expect(roles.textContent).toContain("the leader assigns specialists and workers.");
-        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "leader", "specialist", "worker"]);
+        expect(roles.textContent).toContain("You can still talk to any agent directly.");
+        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "foreman", "leader", "worker", "specialist", "tester"]);
     });
 
     it("says AgentMux keeps its own copy of every harness, with no exceptions to link", async () => {

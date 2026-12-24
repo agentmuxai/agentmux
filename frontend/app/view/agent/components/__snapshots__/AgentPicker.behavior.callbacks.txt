@@ -91,10 +91,20 @@ forgetTemplate ["c1"]
             ": you decide what gets done."
           <ul>
             <li>
+              "Your"
+              <strong>
+                "foreman"
+              "is the agent you work with: it takes what you ask for and hands it to the leaders."
+            <li>
               "A"
               <strong>
                 "leader"
               "runs a group of agents and gives out the work."
+            <li>
+              "A"
+              <strong>
+                "worker"
+              "takes one task at a time."
             <li>
               "A"
               <strong>
@@ -103,10 +113,10 @@ forgetTemplate ["c1"]
             <li>
               "A"
               <strong>
-                "worker"
-              "takes one task at a time."
+                "tester"
+              "tries the work before it ships."
           <p>
-            "You don't have to set these up: the leader assigns specialists and workers."
+            "You can still talk to any agent directly."
         <div data-testid="agent-templates-managed-note">
           <p>
             <strong>

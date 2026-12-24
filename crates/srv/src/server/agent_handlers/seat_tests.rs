@@ -326,6 +326,45 @@ async fn setting_the_seat_again_keeps_the_role_to_go_back_to() {
     assert_eq!(h.state.mstore.agent_seat_get("a-1").unwrap().prior_role.as_deref(), Some("specialist"));
 }
 
+/// The refusal of setting `id` to `role`.
+fn refused(h: &Harness, id: &str, role: &str) -> String {
+    let change = SeatChange { agent_id: id.to_string(), seat: Some(SeatInput { role: role.to_string(), qualifier: None, lead: None, also_leads: None, area: None, lane: None }) };
+    let _seats = h.state.mstore.agent_seat_lock().unwrap();
+    let defs = h.state.mstore.agent_def_list().unwrap();
+    plan_seats(&h.state.mstore, &defs, std::slice::from_ref(&change), "", &[]).unwrap_err()
+}
+
+#[tokio::test]
+async fn a_second_foreman_is_refused_and_told_who_holds_it() {
+    let h = harness(None);
+    h.agent("a-1", "AgentY");
+    h.agent("a-2", "AgentX");
+    set(&h, "a-1", "foreman");
+    let err = refused(&h, "a-2", "foreman");
+    assert!(err.contains("AgentY is already the foreman") && err.contains("another role first"), "{err}");
+    assert!(h.state.mstore.agent_seat_get("a-2").is_none());
+    // The holder keeps it through an edit of its own seat, and another takes it once the holder has another role.
+    set(&h, "a-1", "foreman");
+    set(&h, "a-1", "leader");
+    set(&h, "a-2", "foreman");
+    assert_eq!(h.state.mstore.agent_seat_get("a-2").unwrap().role, "foreman");
+}
+
+#[tokio::test]
+async fn one_agent_is_not_both_the_super_agent_and_the_foreman() {
+    let h = harness(None);
+    h.agent("a-1", "AgentY");
+    h.agent("a-2", "AgentX");
+    set(&h, "a-1", "super");
+    set(&h, "a-2", "foreman");
+    let err = refused(&h, "a-2", "super");
+    assert!(err.contains("can't be both"), "{err}");
+    set(&h, "a-2", "leader");
+    let err = refused(&h, "a-1", "foreman");
+    assert!(err.contains("can't be both"), "{err}");
+    assert_eq!(h.state.mstore.agent_seat_get("a-1").unwrap().role, "super");
+}
+
 #[tokio::test]
 async fn two_super_agents_in_one_call_are_refused_and_nothing_is_written() {
     let h = harness(None);
