@@ -551,6 +551,19 @@ fn relabel_promoted(state: &Arc<AppState>, label: &str) -> Option<String> {
     Some(new_label)
 }
 
+/// Tells the launcher a promoted pool floater is open. A floater made without the pool reports itself when its browser
+/// is created (`on_after_created`); a pool one is skipped there, as a warm window nobody sees. The launcher ignores the
+/// close of a window it was never told of and does not count it, so closing the others looked like closing the last.
+fn report_floater_opened(state: &Arc<AppState>, label: &str) {
+    let meta = state.window_meta(label);
+    crate::launcher_ipc::report_window_opened(
+        label.to_string(),
+        meta.as_ref().map_or(agentmux_common::ipc::WindowKind::FullInstance, |m| m.kind),
+        meta.and_then(|m| m.parent_instance_id),
+    );
+    crate::launcher_ipc::compute_and_report_host_counts(state);
+}
+
 /// Orphan cleanup for failed pane pool promotes.
 fn cleanup_failed_pane_promote_orphan(state: &Arc<AppState>, label: &str) {
     state.host_dispatch(
@@ -688,6 +701,14 @@ pub fn promote_pane_pool_window(
         }
 
         let new_label = relabel_promoted(state, &label)?;
+        report_floater_opened(state, &new_label);
+        // The window itself, so the launcher does not give the row another window's handle.
+        crate::launcher_ipc::report_hwnd_opened(
+            outer_hwnd as u64,
+            crate::floating_pane::floater_class_name().to_string(),
+            new_label.clone(),
+            Some(new_label.clone()),
+        );
 
         // Bind this floater to the source window's cascade hook. Deferred from
         // spawn time because the parent HWND is only known at tear-off.
@@ -759,6 +780,7 @@ pub fn promote_pane_pool_window(
         // The same relabel as on Windows, before the window is told: the floater is a `floating-*` window from here
         // on, and the renderer is handed the new label (`pool:pane-promote`'s `windowLabel`).
         let label = relabel_promoted(state, &label)?;
+        report_floater_opened(state, &label);
         crate::ui_tasks::post_promote_pane_pool_window(
             state, &label, pane_id, workspace_id, x, y, width, height, activate,
         );
@@ -807,6 +829,23 @@ mod relabel_tests {
         let relabel = &src[src.find("fn relabel_promoted").expect("relabel fn")..];
         let relabel = &relabel[..relabel.find("\n}\n").expect("its end")];
         assert!(relabel.contains("rename_window(&mut state.windows.lock(), label, &new_label);"));
+    }
+
+    /// A floater from the pool is reported open like any other, on every platform, and before anything waits on the
+    /// window: the launcher was never told, so it ignored the close and did not count it.
+    #[test]
+    fn a_promoted_floater_is_reported_open_to_the_launcher() {
+        let whole = include_str!("pane_pool.rs");
+        // The code above this module only: the strings below would count themselves.
+        let src = whole.split("#[cfg(test)]\nmod relabel_tests").next().unwrap_or(whole);
+        let promote = &src[src.find("pub fn promote_pane_pool_window").expect("promote fn")..];
+        let split = promote.find("#[cfg(not(target_os = \"windows\"))]").expect("non-Windows branch");
+        let (windows, others) = promote.split_at(split);
+        for (branch, next) in [(windows, "wait_snapshot_shown("), (others, "post_promote_pane_pool_window(")] {
+            let at = |s: &str| branch.find(s).unwrap_or_else(|| panic!("no {s}"));
+            let opened = at("report_floater_opened(state, &");
+            assert!(at("relabel_promoted(state, &label)") < opened && opened < at(next));
+        }
     }
 
     /// Every platform's promote renames the floater, so it gets its status bar icon and Instance row (macOS and Linux

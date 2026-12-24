@@ -308,6 +308,11 @@ pub fn close_window_by_label(
 
     #[cfg(not(target_os = "windows"))]
     {
+        // As `close_window` does: a window left listed keeps the launcher from seeing the last one close. A second
+        // report, from `on_before_close`, is ignored.
+        if !crate::browser_pane::label::is_pane_label(&label) {
+            crate::launcher_ipc::report_window_closed(label.clone());
+        }
         crate::ui_tasks::post_close_window(state, &label);
         Ok(serde_json::Value::Null)
     }
@@ -778,6 +783,17 @@ mod close_routing_tests {
         // them through CloseWindowTask would mis-target (GA_ROOT → MAIN).
         assert!(!should_route_close_through_task("floating-abc123", true));
         assert!(!should_route_close_through_task("floating-pool-abc123", true));
+    }
+
+    /// Off Windows a floater closed by label goes through a task that reports nothing itself.
+    #[test]
+    fn a_close_by_label_off_windows_is_reported_to_the_launcher() {
+        let src = include_str!("lifecycle.rs");
+        let close = &src[src.find("pub fn close_window_by_label(").expect("the close")..];
+        let close = &close[..close.find("\n}\n").expect("its end")];
+        let others = &close[close.rfind("#[cfg(not(target_os = \"windows\"))]").expect("non-Windows branch")..];
+        let at = |s: &str| others.find(s).unwrap_or_else(|| panic!("no {s}"));
+        assert!(at("report_window_closed(label.clone())") < at("post_close_window("));
     }
 
     #[test]
