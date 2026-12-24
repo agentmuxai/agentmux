@@ -1365,6 +1365,27 @@ fn a_removed_machine_that_another_lets_back_in_is_said_with_the_history_of_it() 
 }
 
 #[test]
+fn while_members_have_removed_each_other_the_pane_says_paused_and_a_removal_that_does_not_take_says_so() {
+    let (a, b, c, collection, on_b, on_c) = three_in_work();
+    let key = seal::test_key();
+    sharing_remove::remove_machine(&b.store, &identity(&b), &key, &on_b, &a.id, NOW + 2).unwrap();
+    assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
+    sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &b.id, NOW + 3).unwrap();
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Paused));
+
+    // What the pane lists.
+    let shown = vaults::list_for(&c.store, Some(&c.id)).unwrap().into_iter().find(|v| v.id == on_c).unwrap().sharing.unwrap();
+    assert_eq!(shown.sync.map(|line| line.state).as_deref(), Some("paused"));
+
+    // a hears what b did, and its person presses Remove again.
+    let _ = round(&a, &c, &collection);
+    let _ = round(&c, &a, &collection);
+    let again = sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &b.id, NOW + 4);
+    let still = sharing_remove::machines(&a.store.conn().lock().unwrap(), &collection).iter().any(|m| m.id == b.id);
+    assert_eq!(again.is_err(), still, "it says it removed b only when b is out: {again:?}");
+}
+
+#[test]
 fn members_that_removed_each_other_apart_share_nothing_until_each_has_its_answer() {
     let (a, b, c, collection, on_b, on_c) = three_in_work();
     let key = seal::test_key();
