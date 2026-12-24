@@ -180,7 +180,6 @@
 168 crates/srv-core/src/backend/sysinfo.rs::log_memory_attribution
 218 crates/srv-core/src/backend/sysinfo.rs::run_sysinfo_loop
 106 crates/srv-core/src/backend/tool_store.rs::get_tool_statuses
-142 crates/srv-core/src/backend/tool_store.rs::install_tool
 123 crates/srv-core/src/backend/tower/memory.rs::build
 147 crates/srv-core/src/backend/tower/sampler.rs::group
 184 crates/srv-core/src/backend/tower/sampler.rs::render
