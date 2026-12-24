@@ -621,6 +621,8 @@ export class ClaudeCodeStreamParser {
         } else {
             this.currentTextNode = { ...this.currentTextNode, content: this.currentTextNode.content + event.content };
         }
+        // The open row holds the mark itself, so the copy a later record returns still has it.
+        if (this.fromContainer) (this.currentTextNode as WriterTag).fromContainer = true;
         return { ...this.currentTextNode };
     }
 
@@ -656,6 +658,7 @@ export class ClaudeCodeStreamParser {
         } else {
             this.currentThinkingNode = { ...this.currentThinkingNode, content: this.currentThinkingNode.content + event.content };
         }
+        if (this.fromContainer) (this.currentThinkingNode as WriterTag).fromContainer = true;
         return { ...this.currentThinkingNode };
     }
 

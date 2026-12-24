@@ -27,7 +27,8 @@
  *       frontend path the crates name, so a new read cannot go unlisted. The
  *       merge queue applies the same rule to each entry's own diff against the
  *       entry ahead of it (classifyQueueEntry, `--queue`) and takes only `rust`
- *       from it; the rest of what the queue runs is set by ci-pr.yml.
+ *       from it; the rest of what the queue runs is set by ci-pr.yml. A README.md under scripts/ counts with the
+ *       frontend files here: no crate and no Rust-job step reads one.
  *
  *   R7  A PR that only moves the release version (a release PR) needs none
  *       of the build jobs: every changed file is documentation or a version
@@ -146,6 +147,12 @@ const RUST_READS_FRONTEND = [
     /^frontend\/app\/view\/drone\/drone-kinds\.generated\.json$/,
     /^frontend\/app\/view\/agent\/defaults\/free-route-models\.json$/,
 ];
+
+/**
+ * R8. A README under scripts/: no crate and no Rust-job step reads one (the test scans the crates). R3 keeps it from
+ * being documentation, so the legs that test scripts/ still run.
+ */
+const SCRIPT_READMES = /^scripts\/(.+\/)?README\.md$/;
 
 /**
  * R12. The documentation files the Rust tests read at run time (the app API manifest, which three crates check
@@ -318,9 +325,10 @@ export function versionOnlyChange(entries) {
 /** A semantic version as Cargo and npm accept it: X.Y.Z, optional -pre and +build. */
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 
-/** R8: a file under frontend/ that no Rust crate or Rust-job step reads. */
+/** R8: a file under frontend/, or a README under scripts/, that no Rust crate or Rust-job step reads: the frontend legs check it. */
 export function isFrontendOnlyPath(rawPath) {
     const p = normalize(rawPath);
+    if (SCRIPT_READMES.test(p)) return true;
     return p.startsWith("frontend/") && !RUST_READS_FRONTEND.some((re) => re.test(p));
 }
 
@@ -421,7 +429,7 @@ export function classifyChanges(files) {
             cef,
             srv,
             deps,
-            reason: `all ${nonDocs.length} non-doc file(s) are frontend files no Rust crate reads, e.g. ${nonDocs[0]} (R8)`,
+            reason: `all ${nonDocs.length} non-doc file(s) are frontend files or script READMEs no Rust crate reads, e.g. ${nonDocs[0]} (R8)`,
         };
     }
 

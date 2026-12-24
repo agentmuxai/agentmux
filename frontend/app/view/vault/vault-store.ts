@@ -339,6 +339,8 @@ export async function copyVaultPart(id: string, part: string, label: string): Pr
 
 /** What a confirmation is for: showing a value or copying it. */
 export type ConfirmUse = "revealed" | "copied";
+/** What the panel can confirm: one of those, or the unencrypted export, which is of no one entry. */
+export type ConfirmAction = ConfirmUse | "exported";
 
 /** How the person is confirmed: the system's own prompt (`os`), the login password checked through PAM (`password`), or the Vault passphrase. */
 export type ConfirmWay = "os" | "polkit" | "password" | "passphrase";
@@ -382,15 +384,19 @@ export interface ConfirmStatus {
     display?: "wayland" | "x11";
 }
 
-/** Starts a confirmation of the person for one use of one part. Rejects "cancelled" if they dismiss the system's prompt. */
-export async function beginConfirm(id: string, part: string, action: ConfirmUse, label: string, way?: "passphrase"): Promise<ConfirmStart> {
+/** Whether this host has a step that confirms the person before it acts. */
+export const canAskToConfirm = (): boolean => !!getApi()?.approvals?.vaultConfirmBegin;
+
+/** Starts a confirmation of the person for one use of one part, or for the export (no entry, no part). Rejects
+ *  "cancelled" if they dismiss the system's prompt. */
+export async function beginConfirm(id: string, part: string, action: ConfirmAction, label: string, way?: "passphrase"): Promise<ConfirmStart> {
     const relay = getApi()?.approvals?.vaultConfirmBegin;
     if (!relay) throw new Error("Confirming it is you needs the AgentMux desktop app.");
     return (await relay({ id, part, action, label, ...(way ? { way } : {}) })) as ConfirmStart;
 }
 
 /** The panel's answer. The passphrase goes to the host and nowhere else. */
-export async function answerConfirm(id: string, part: string, action: ConfirmUse, way: "password" | "passphrase", passphrase: string, repeat?: string): Promise<ConfirmReply> {
+export async function answerConfirm(id: string, part: string, action: ConfirmAction, way: "password" | "passphrase", passphrase: string, repeat?: string): Promise<ConfirmReply> {
     const relay = getApi()?.approvals?.vaultConfirmAnswer;
     if (!relay) throw new Error("Confirming it is you needs the AgentMux desktop app.");
     return (await relay({ id, part, action, passphrase, ...(way === "passphrase" ? { way } : {}), ...(repeat === undefined ? {} : { repeat }) })) as ConfirmReply;
