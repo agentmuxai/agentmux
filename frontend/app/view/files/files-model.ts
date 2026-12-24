@@ -27,7 +27,7 @@ import type { FsOpResult } from "@/types/rpc/FsOpResult";
 import type { FsGitState } from "@/types/rpc/FsGitState";
 import type { FsGitStatus } from "@/types/rpc/FsGitStatus";
 import type { FsPlace } from "@/types/rpc/FsPlace";
-import { isMacOS, isWindows } from "@/util/platformutil";
+import { srvOnWindows, srvPlatform } from "@/app/store/srv-info";
 import { loadConsentedFolders, macProtectedFolderIn, rememberConsentedFolder } from "@/util/mac-protected-folders";
 import { isSshConnection } from "@/app/view/term/ssh-connection";
 import { isValidAgentColor, pickAgentColor } from "@/app/view/agent/agent-color";
@@ -660,7 +660,7 @@ export class FilesModel {
 
     /** The protected macOS place `path` is in, if any. */
     protectedPlace(raw: string): FsPlace | null {
-        if (!isMacOS() || this.connection()) return null;
+        if (srvPlatform() !== "darwin" || this.connection()) return null;
         // Compare the folder srv will list, not how it was spelled: `~/Documents`
         // or `Desktop/../Documents` from the path box, `mux view` or OpenFiles
         // must not slip past the gate (ReAgent on #4201).
@@ -1463,5 +1463,5 @@ export function errorText(err: unknown): string {
     return msg.replace(/^(Error:\s*)+/, "").replace(/^fs\.[a-z]+:\s*/, "");
 }
 
-/** Windows rules for names, on Windows. */
-export const windowsNames = (): boolean => isWindows();
+/** Windows rules for names, where the files are on Windows. */
+export const windowsNames = (): boolean => srvOnWindows();

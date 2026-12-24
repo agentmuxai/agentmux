@@ -226,7 +226,7 @@ pub(super) async fn claim_and_deliver(
             delivered_count += 1;
             steps::record_delivered(&checked, &pr_flow);
             steps::send_delivered(owed);
-            crate::backend::jekt_receipts::resend_landed(resent.as_deref());
+            crate::backend::jekt_receipts::resend_landed(mstore, resent.as_deref());
         }
     }
 

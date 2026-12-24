@@ -31,25 +31,46 @@ struct CardField {
 /// The slots that make a form a card form: a ZIP or a name alone is a single-field fill's.
 const MAIN_SLOTS: [&str; 5] = ["card-number", "card-expiry", "card-exp-month", "card-exp-year", "card-cvc"];
 
-fn parse_fields(form: &Value) -> Vec<CardField> {
+/// The fields of the form to fill, one for each part, and the parts left because several fields look like them. A part
+/// takes the field the agent named, else the one field the page's markup declares for it, else the only one.
+fn parse_fields(form: &Value, named: &str) -> (Vec<CardField>, Vec<String>) {
     let text = |f: &Value, k: &str| f.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    let mut out: Vec<CardField> = Vec::new();
+    let flag = |f: &Value, k: &str| f.get(k).and_then(Value::as_bool).unwrap_or(false);
+    // By part, in the order the form first has each.
+    let mut by_slot: Vec<(String, Vec<(bool, CardField)>)> = Vec::new();
     for f in form.get("fields").and_then(Value::as_array).into_iter().flatten() {
         let slot = text(f, "slot");
-        if card_fill::part_of_slot(&slot).is_none() || out.iter().any(|o| o.shape.slot == slot) {
+        if card_fill::part_of_slot(&slot).is_none() {
             continue;
         }
         let shape = FormField {
-            slot,
-            select: f.get("select").and_then(Value::as_bool).unwrap_or(false),
+            slot: slot.clone(),
+            select: flag(f, "select"),
             input_type: text(f, "input_type"),
             max_length: f.get("max_length").and_then(Value::as_u64).map(|m| m as usize),
             placeholder: text(f, "placeholder"),
             pattern: text(f, "pattern"),
         };
-        out.push(CardField { ref_: text(f, "ref"), fingerprint: text(f, "fingerprint"), shape });
+        let found = (flag(f, "declared"), CardField { ref_: text(f, "ref"), fingerprint: text(f, "fingerprint"), shape });
+        match by_slot.iter_mut().find(|(s, _)| *s == slot) {
+            Some((_, fields)) => fields.push(found),
+            None => by_slot.push((slot, vec![found])),
+        }
     }
-    out
+    let (mut out, mut unclear) = (Vec::new(), Vec::new());
+    for (slot, mut fields) in by_slot {
+        let declared: Vec<usize> = (0..fields.len()).filter(|i| fields[*i].0).collect();
+        let pick = fields
+            .iter()
+            .position(|(_, f)| f.ref_ == named)
+            .or_else(|| (declared.len() == 1).then(|| declared[0]))
+            .or_else(|| (fields.len() == 1).then_some(0));
+        match pick {
+            Some(i) => out.push(fields.swap_remove(i).1),
+            None => unclear.push(slot),
+        }
+    }
+    (out, unclear)
 }
 
 /// The parts the form asks for, by name, once each ("number, expiry, security code").
@@ -199,6 +220,12 @@ async fn fill_all(state: &AppState, block_id: &str, origin: &str, fields: &[Card
     done
 }
 
+/// Lists each part left because several fields look like it.
+fn leave_unclear(done: &mut Outcome, unclear: &[String]) {
+    let why = "more than one field looks like it and none was named: fill the right one by its own reference";
+    done.left.extend(unclear.iter().map(|slot| json!({ "part": card_fill::part_name(slot), "why": why })));
+}
+
 fn answer(entry: &str, origin: &str, page: &str, done: &Outcome, went_ahead: bool) -> Value {
     let mut out = json!({
         // The entry's id and part names only: the brand, last four and expiry are the person's to see.
@@ -265,8 +292,9 @@ async fn settle(state: &AppState, caller: Option<&Caller>, req: &VaultFillReques
     let site = format!("{grant_key} (card form)");
     let (store, grant_origin) = (state.identity_store.clone(), grant_key);
     let granted_id = card.as_ref().filter(|c| !c.expired).map(|c| c.fill.id.clone());
+    let who = agent.to_string();
     let granted = match granted_id {
-        Some(entry) => tokio::task::spawn_blocking(move || store.vault_grant_check(&entry, &grant_origin).unwrap_or(false)).await.unwrap_or(false),
+        Some(entry) => tokio::task::spawn_blocking(move || vault::agent_off::yes_stands(&store, &who, &entry, &grant_origin)).await.unwrap_or(false),
         None => false,
     };
     let pick = picks(&card, &picker);
@@ -318,6 +346,8 @@ struct CardForm {
     grant_key: String,
     fields: Vec<CardField>,
     names: Vec<&'static str>,
+    /// Parts left because several fields look like them.
+    unclear: Vec<String>,
 }
 
 /// Asks the host for the card form the field `ref_` is in, or says why there is none.
@@ -329,12 +359,13 @@ async fn read_form(state: &AppState, block_id: &str, ref_: &str, instead: &str) 
     let origin = form.get("origin").and_then(Value::as_str).unwrap_or("").to_string();
     let page = framed_in(&origin, form.get("page_origin").and_then(Value::as_str).unwrap_or(""));
     let grant_key = grant_site(&origin, &page);
-    let fields = parse_fields(&form);
+    let (fields, unclear) = parse_fields(&form, ref_);
     if !fields.iter().any(|f| MAIN_SLOTS.contains(&f.shape.slot.as_str())) {
-        return Err(err_response(StatusCode::BAD_REQUEST, format!("no card number, expiry or security code field was found with that one: {instead}, or take a new snapshot")));
+        let alike = if unclear.is_empty() { "" } else { " (several fields look alike: give the reference of the right one)" };
+        return Err(err_response(StatusCode::BAD_REQUEST, format!("no card number, expiry or security code field was found with that one{alike}: {instead}, or take a new snapshot")));
     }
     let names = part_names(&fields);
-    Ok(CardForm { origin, page, grant_key, fields, names })
+    Ok(CardForm { origin, page, grant_key, fields, names, unclear })
 }
 
 /// Why nothing was filled, by part name: never a value.
@@ -346,7 +377,7 @@ async fn fill_card(state: &AppState, caller: Option<&Caller>, req: &VaultFillReq
     tracing::info!(agent = %agent, block_id = %block_id, entry = %card.as_ref().map(|c| c.fill.id.as_str()).unwrap_or("(the person picks)"), "[vault] a whole-card web form fill was asked for");
     let named = card.as_ref().map(|c| c.fill.id.as_str()).unwrap_or("<id>");
     let instead = format!("fill a single field with {named}.<part> (number, exp_month, exp_year, cvc, name, zip)");
-    let CardForm { origin, page, grant_key, fields, names } = match read_form(state, block_id, &req.ref_, &instead).await {
+    let CardForm { origin, page, grant_key, fields, names, unclear } = match read_form(state, block_id, &req.ref_, &instead).await {
         Ok(f) => f,
         Err(response) => return response,
     };
@@ -371,8 +402,9 @@ async fn fill_card(state: &AppState, caller: Option<&Caller>, req: &VaultFillReq
         }
         Err(e) => return err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
-    let done = fill_all(state, block_id, &origin, &fields, &parts).await;
+    let mut done = fill_all(state, block_id, &origin, &fields, &parts).await;
     drop(parts);
+    leave_unclear(&mut done, &unclear);
 
     card.fill.what = format!("card ({})", if done.filled.is_empty() { "nothing".to_string() } else { done.filled.join(", ") });
     if done.filled.is_empty() {

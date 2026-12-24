@@ -5,7 +5,7 @@
 // agents use one, delete, add
 // (docs/specs/SPEC_BROWSER_PANE_PROFILES_MENU_2026_10_09.md §3, §5).
 
-import { createSignal, For, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on, onMount, Show, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { PaletteSwatches } from "@/app/components/palette-swatches";
 import { Button, CloseButton, Switch, TextInput } from "@/app/element/ui";
@@ -17,6 +17,7 @@ import {
     deleteBrowserProfile,
     profileSignins,
     followBrowserProfiles,
+    profileById,
     updateBrowserProfile,
     userProfiles,
 } from "@/app/view/browser/browser-profiles";
@@ -26,7 +27,7 @@ import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { settingsAtom } from "@/app/store/global";
 import { NumberControl, SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
 import { AGENT_SITE_GRANTS_SETTING, AgentSiteGrants } from "./agent-site-grants";
-import { browserPauseAll, setAgentBrowsingPaused, startBrowserPauseAll } from "@/app/store/browser-pause-all";
+import { browserPauseAll, browserPauseAllFailure, setAgentBrowsingPaused, startBrowserPauseAll } from "@/app/store/browser-pause-all";
 
 export const BROWSER_SETTINGS = {
     profiles: settingEntry({
@@ -184,6 +185,15 @@ function DeleteProfile(props: { profile: BrowserProfile; run: (f: () => Promise<
 function ProfileRow(props: { profile: BrowserProfile }): JSX.Element {
     const [name, setName] = createSignal(props.profile.name);
     const [error, setError] = createSignal<string | null>(null);
+    // A rename made elsewhere shows in a name the person has not touched.
+    createEffect(
+        on(
+            () => props.profile.name,
+            (next, before) => {
+                if (name() === before) setName(next);
+            }
+        )
+    );
 
     const run = async (f: () => Promise<void>) => {
         setError(null);
@@ -195,6 +205,7 @@ function ProfileRow(props: { profile: BrowserProfile }): JSX.Element {
     };
     const rename = () => {
         const next = name().trim();
+        setName(next);
         if (next && next !== props.profile.name) void run(() => updateBrowserProfile(props.profile.id, { name: next }));
         else setName(props.profile.name);
     };
@@ -249,11 +260,20 @@ function ProfileRow(props: { profile: BrowserProfile }): JSX.Element {
     );
 }
 
+/** One row per profile, by id: a load makes every profile object new, and a row must outlive that. */
+function Rows(props: { profiles: BrowserProfile[] }): JSX.Element {
+    return (
+        <For each={props.profiles.map((p) => p.id)}>
+            {(id) => <Show when={profileById(id)}>{(p) => <ProfileRow profile={p()} />}</Show>}
+        </For>
+    );
+}
+
 /** The user's profiles, then each agent's own, which AgentMux makes the first time that agent opens a browser. */
 function ProfileRows(): JSX.Element {
     return (
         <>
-            <For each={userProfiles()}>{(p) => <ProfileRow profile={p} />}</For>
+            <Rows profiles={userProfiles()} />
             <AgentProfiles />
         </>
     );
@@ -266,7 +286,7 @@ function AgentProfiles(): JSX.Element {
                 {t("settings.browser.profile.agentsNote")}
             </div>
             <div class="browser-profile-list" aria-label={t("settings.browser.profile.agentsListLabel")}>
-                <For each={agentProfiles()}>{(p) => <ProfileRow profile={p} />}</For>
+                <Rows profiles={agentProfiles()} />
             </div>
         </Show>
     );
@@ -301,7 +321,7 @@ function AskDownloadLocationRow(): JSX.Element {
 }
 
 /** The profile list: Personal, the person's profiles, and a way to add one. */
-function ProfileEditor(): JSX.Element {
+export function ProfileEditor(): JSX.Element {
     const [newName, setNewName] = createSignal("");
     const [error, setError] = createSignal<string | null>(null);
     followBrowserProfiles();
@@ -420,10 +440,11 @@ export function BrowserSection(): JSX.Element {
                 id={BROWSER_SETTINGS.pauseAll.id}
                 label={BROWSER_SETTINGS.pauseAll.label}
                 description={BROWSER_SETTINGS.pauseAll.description}
+                error={browserPauseAllFailure() ? t("browserPauseAll.changeFailed", { error: browserPauseAllFailure() as string }) : undefined}
                 control={
                     <ToggleControl
                         checked={browserPauseAll().paused}
-                        onChange={(v) => void setAgentBrowsingPaused(v).catch((e) => console.warn("[browser-pause-all] couldn't change it", e))}
+                        onChange={(v) => void setAgentBrowsingPaused(v).catch(() => {})}
                     />
                 }
             />

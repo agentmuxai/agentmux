@@ -14,7 +14,7 @@ import { join } from "node:path";
 import * as sass from "sass";
 import { beforeAll, describe, expect, it } from "vitest";
 import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "@/app/view/agent/components/layout-browser";
-import { stageNameBreaks } from "./kanban-stage-name";
+import { stageNameBreaks, stageStripNameBreaks } from "./kanban-stage-name";
 
 const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
@@ -38,13 +38,14 @@ function breakClass(base: string, name: string): string {
     return stageNameBreaks(name) ? `${base} ${base}--break` : base;
 }
 
-/** One stage cell per name, the way the strip renders them: name, then count. */
+/** One stage cell per name, the way the strip renders them: name, then count. The strip name carries the break class only for a word longer than any built-in stage word. */
 function strip(names: string[]): string {
     const cells = names.map((n, i) => {
         const arrow = i > 0 ? `<span class="kanban-stage-strip__arrow">→</span>` : "";
+        const nameClass = stageStripNameBreaks(n) ? "kanban-stage-strip__name kanban-stage-strip__name--break" : "kanban-stage-strip__name";
         return (
             `${arrow}<button type="button" class="ui-button kanban-stage-strip__stage">` +
-            `<span class="${breakClass("kanban-stage-strip__name", n)}">${n}</span>` +
+            `<span class="${nameClass}">${n}</span>` +
             `<span class="kanban-stage-strip__count">${i + 3}</span></button>`
         );
     }).join("");
@@ -165,7 +166,9 @@ for (const c of document.querySelectorAll('.kanban-container')) {
   const ready = stripNames.find((n) => n.textContent === 'Ready to merge');
   const readyLines = ready ? lineCount(ready) : 0;
   const readyPast = ready ? pastCell(ready) : 0;
-  const before = { barTop: bar.getBoundingClientRect().top - board.getBoundingClientRect().top, barHeight: bar.getBoundingClientRect().height, linkHeight: link.getBoundingClientRect().height, nameCut: cut('.kanban-section-bar__name'), labelCut: cut('.kanban-column__label'), namePast: Math.max(0, ...[...c.querySelectorAll('.kanban-section-bar__name')].map(past)), labelPast: Math.max(0, ...[...c.querySelectorAll('.kanban-column__label')].map(past)), namePastChip, linksSideways, buttonPast: past(button), broken, stripBroken, stripPast, readyLines, readyPast, maxLabelLines, buttonLines, buttonOverlap, buttonSpill, textPast, textPastWhat };
+  const medium = stripNames.find((n) => n.textContent === 'Development');
+  const mediumPast = medium ? pastCell(medium) : 0;
+  const before = { barTop: bar.getBoundingClientRect().top - board.getBoundingClientRect().top, barHeight: bar.getBoundingClientRect().height, linkHeight: link.getBoundingClientRect().height, nameCut: cut('.kanban-section-bar__name'), labelCut: cut('.kanban-column__label'), namePast: Math.max(0, ...[...c.querySelectorAll('.kanban-section-bar__name')].map(past)), labelPast: Math.max(0, ...[...c.querySelectorAll('.kanban-column__label')].map(past)), namePastChip, linksSideways, buttonPast: past(button), broken, stripBroken, stripPast, readyLines, readyPast, mediumPast, maxLabelLines, buttonLines, buttonOverlap, buttonSpill, textPast, textPastWhat };
   board.scrollTop = 400;
   const boardRect = board.getBoundingClientRect(), barRect = bar.getBoundingClientRect();
   const barAfter = bar.getBoundingClientRect();
@@ -201,6 +204,7 @@ interface Measured {
     stripPast: number;
     readyLines: number;
     readyPast: number;
+    mediumPast: number;
     maxLabelLines: number;
     buttonLines: number;
     buttonOverlap: number;
@@ -224,6 +228,8 @@ beforeAll(async () => {
         ...NARROW.map(([w, z]) => pane(`long${w}z${z}`, w, z, longName, longName)),
         pane("wide168z2", 168, 2, longName, longName),
         pane("strip168z2", 168, 2, NAMES, [...NAMES, "Ready to merge", "AwaitingImplementation"]),
+        pane("medium168z2", 168, 2, NAMES, [...NAMES, "Development"]),
+        pane("medium260z2", 260, 2, NAMES, [...NAMES, "Development"]),
     ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
@@ -298,11 +304,26 @@ describe.skipIf(!BROWSER)("Kanban section bar", () => {
 
     it("keeps a short name whole on a wide face at 168 px / 200%", () => {
         const m = measured.wide168z2;
+        // The bar, column and strip names keep their whole words on a wide face: only a word longer
+        // than a normal stage word carries the break class, and on this synthetic wide face an
+        // ordinary strip word clips at its cell instead of splitting.
         const ordinary = [...m.broken, ...m.stripBroken].filter((part) => !part.includes("AwaitingImplementation"));
         expect(ordinary, `short names split on a wide face (${ordinary.join(", ")})`).toEqual([]);
         expect(m.broken.some((part) => part.includes("AwaitingImplementation"))).toBe(true);
         expect(m.stripBroken.some((part) => part.includes("AwaitingImplementation"))).toBe(true);
         expect(m.linksSideways, "section bar scrolls sideways").toBeLessThanOrEqual(1);
+    });
+
+    it("breaks a medium custom stage name only where it does not fit its cell", () => {
+        const narrow = measured.medium168z2;
+        expect(narrow.stripBroken.some((part) => part.includes("Development")), "Development breaks inside its cell at 168 px / 200%").toBe(true);
+        expect(narrow.mediumPast, "Development past its cell at 168 px / 200%").toBeLessThanOrEqual(1);
+        expect(narrow.stripBroken.filter((part) => !part.includes("Development")), "ordinary strip names stay whole").toEqual([]);
+        expect(narrow.sideways, "list sideways at 168 px / 200%").toBeLessThanOrEqual(1);
+        // Where the rendered word fits the cell, it stays whole.
+        const wider = measured.medium260z2;
+        expect(wider.stripBroken.some((part) => part.includes("Development")), "Development fits whole at 260 px / 200%").toBe(false);
+        expect(wider.mediumPast, "Development past its cell at 260 px / 200%").toBeLessThanOrEqual(1);
     });
 
     it("wraps a stage-strip phrase between words at 168 px / 200%", () => {

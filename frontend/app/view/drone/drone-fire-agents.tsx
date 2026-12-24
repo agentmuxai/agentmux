@@ -50,10 +50,12 @@ export const DroneFireAgents = (p: { droneId: () => string }): JSX.Element => {
     const [access, save] = useDroneAccess(p.droneId);
     const [agents] = useAgentList();
     const given = () => access()?.agents ?? [];
+    // srv keeps and checks an agent by its slug, lowercased (drone/access.rs), so that is what the list sends.
     const options = createMemo<SelectOption[]>(() =>
         (agents() ?? [])
-            .filter((a) => !a.is_seeded && a.id !== access()?.owner && !given().includes(a.id))
-            .map((a) => ({ value: a.id, label: a.name }))
+            .filter((a) => !a.is_seeded)
+            .map((a) => ({ value: (a.slug || a.id).toLowerCase(), label: a.name }))
+            .filter((o) => o.value !== access()?.owner && !given().includes(o.value))
     );
     return (
         <Show when={access()}>

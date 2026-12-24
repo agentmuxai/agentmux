@@ -12,8 +12,14 @@
 //!     local machine and the LAN keeps working, and the log and the connectivity error say why. Nothing is bundled,
 //!     no other trust source is read, and no verification is relaxed.
 //!
-//! Every client srv builds goes through [`builder`], [`client_with`] or [`client`]; `scripts/check-srv-http-clients.mjs` fails CI on a
-//! direct `reqwest::Client::new()` or `reqwest::Client::builder()` anywhere else in srv's own code.
+//! Every client srv builds goes through [`builder`], [`client_with`], [`local_client_with`] or [`client`];
+//! `scripts/check-srv-http-clients.mjs` fails CI on a direct `reqwest::Client::new()` or `reqwest::Client::builder()` anywhere
+//! else in srv's own code.
+//!
+//! reqwest takes a proxy from the environment (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`) for every host that `NO_PROXY` does
+//! not name, this computer included. Requests to the internet keep that proxy. Requests to this computer (the window host,
+//! another AgentMux here, a dev server) and to a machine that discovery found on the LAN are made with a client from
+//! [`local_client_with`], which never uses one.
 
 use std::sync::OnceLock;
 
@@ -83,7 +89,7 @@ pub fn builder() -> reqwest::ClientBuilder {
 pub fn client() -> reqwest::Client {
     builder().build().unwrap_or_else(|e| {
         tracing::error!(error = %chain(&e), "building the HTTP client failed; using one that trusts nothing");
-        distrusting_client()
+        distrusting_client(|b| b)
     })
 }
 
@@ -93,6 +99,34 @@ pub fn client() -> reqwest::Client {
 /// is tried again with the same settings and nothing to trust, so a site's redirect rule or `no_proxy` is never lost
 /// and every https request still fails closed. Only if that fails too, [`client`] is the last step.
 pub fn client_with(settings: impl Fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder) -> reqwest::Client {
+    build_with(settings, |b| b)
+}
+
+/// [`client_with`] for requests to this computer's own addresses and to a machine on the LAN: it never uses a proxy, whatever the
+/// environment names.
+pub fn local_client_with(settings: impl Fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder) -> reqwest::Client {
+    build_with(|b| settings(b).no_proxy(), |b| b.no_proxy())
+}
+
+/// Whether `url` names this computer by a loopback address or a `localhost` name. Any other name is not looked up.
+pub fn is_this_computer(url: &str) -> bool {
+    let Ok(url) = url::Url::parse(url) else { return false };
+    match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            name == "localhost" || name.ends_with(".localhost")
+        }
+        None => false,
+    }
+}
+
+/// `last` is applied to the client of the last step, which has none of the site's settings.
+fn build_with(
+    settings: impl Fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+    last: impl Fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+) -> reqwest::Client {
     match settings(builder()).build() {
         Ok(c) => c,
         Err(first) => {
@@ -102,16 +136,16 @@ pub fn client_with(settings: impl Fn(reqwest::ClientBuilder) -> reqwest::ClientB
                 Ok(c) => c,
                 Err(second) => {
                     tracing::error!(error = %chain(&second), "the site's settings cannot build a client; using one with the defaults that trusts nothing");
-                    distrusting_client()
+                    distrusting_client(last)
                 }
             }
         }
     }
 }
 
-/// The client that trusts nothing, built with no other setting: the last step when a build fails.
-fn distrusting_client() -> reqwest::Client {
-    reqwest::Client::builder().tls_certs_only(Vec::<reqwest::Certificate>::new()).build().unwrap_or_else(|e| {
+/// The client that trusts nothing, built with no other setting than `last`: the last step when a build fails.
+fn distrusting_client(last: impl Fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder) -> reqwest::Client {
+    last(reqwest::Client::builder().tls_certs_only(Vec::<reqwest::Certificate>::new())).build().unwrap_or_else(|e| {
         // Unreachable once the provider is installed: an empty set of roots is a valid configuration.
         panic!("the TLS provider is missing, so no HTTP client can be built: {}", chain(&e))
     })

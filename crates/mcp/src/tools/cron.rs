@@ -26,7 +26,14 @@ fn drone_job_body(arguments: &Value) -> Result<Value> {
     let drone_id = text("drone_id").ok_or_else(|| anyhow::anyhow!("missing required parameter: drone_id"))?;
     let name = text("name").ok_or_else(|| anyhow::anyhow!("missing required parameter: name"))?;
     let trigger = match (text("expression"), arguments.get("event").filter(|v| v.is_object())) {
-        (Some(cron), None) => serde_json::json!({ "kind": "cron", "cron": cron, "tz": text("tz").unwrap_or("UTC") }),
+        (Some(cron), None) => {
+            let mut t = serde_json::json!({ "kind": "cron", "cron": cron });
+            // Without one, srv reads the schedule in the person's zone.
+            if let Some(tz) = text("tz") {
+                t["tz"] = serde_json::json!(tz);
+            }
+            t
+        }
         (None, Some(event)) => {
             let mut t = event.clone();
             t["kind"] = serde_json::json!("event");
@@ -366,9 +373,9 @@ mod tests {
         assert_eq!(cron["action"], json!({ "kind": "drone", "drone_id": "d1" }));
         assert_eq!(cron["trigger"], json!({ "kind": "cron", "cron": "0 9 * * 1-5", "tz": "Europe/Berlin" }));
         assert_eq!(cron["policy"]["overlap"], "skip");
-        let utc = drone_job_body(&json!({ "drone_id": "d1", "name": "n", "expression": "* * * * *" })).unwrap();
-        assert_eq!(utc["trigger"]["tz"], "UTC");
-        assert!(utc.get("policy").is_none());
+        let no_zone = drone_job_body(&json!({ "drone_id": "d1", "name": "n", "expression": "* * * * *" })).unwrap();
+        assert_eq!(no_zone["trigger"], json!({ "kind": "cron", "cron": "* * * * *" }), "srv decides the zone and names it in its answer");
+        assert!(no_zone.get("policy").is_none());
         let event = drone_job_body(&json!({ "drone_id": "d1", "name": "n", "event": { "source": "file_watch", "filter": { "path": "/a/b/c" } } })).unwrap();
         assert_eq!(event["trigger"], json!({ "kind": "event", "source": "file_watch", "filter": { "path": "/a/b/c" } }));
         assert!(drone_job_body(&json!({ "name": "n", "expression": "* * * * *" })).is_err(), "a drone is needed");

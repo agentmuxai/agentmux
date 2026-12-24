@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const platform = vi.hoisted(() => ({ windows: true }));
 const read = vi.hoisted(() => vi.fn());
 
-vi.mock("@/util/platformutil", () => ({ isWindows: () => platform.windows }));
+vi.mock("@/util/platformutil", () => ({ getPlatform: () => (platform.windows ? "win32" : "linux") }));
 vi.mock("./muse-sandbox-state", () => ({ readMuseSandboxState: read }));
 
 import { museSandboxBlocksCreate, museSandboxSetupNeeded, museSandboxState, refreshMuseSandbox, resetMuseSandboxForTest, watchMuseSandboxUntilReady } from "./muse-sandbox-store";

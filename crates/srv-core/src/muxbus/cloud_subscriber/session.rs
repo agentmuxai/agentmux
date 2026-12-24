@@ -15,10 +15,13 @@ use super::supervisor::beat;
 use super::{shared_token_now, CLIENT_PING_INTERVAL_SECS};
 use crate::backend::storage::store::Store;
 
+/// The longest a request with no limit of its own may take. A file transfer sets a longer one.
+const REQUEST_WITHIN: Duration = Duration::from_secs(60);
+
 /// The client of the subscriber's REST calls and token refreshes. A connection that
 /// cannot be made in 10 s is a failure to retry, not a wait.
 pub(super) fn http_client() -> reqwest::Client {
-    crate::http_client::client_with(|b| b.user_agent(crate::muxbus::relay::USER_AGENT).connect_timeout(Duration::from_secs(10)))
+    crate::http_client::client_with(|b| b.user_agent(crate::muxbus::relay::USER_AGENT).connect_timeout(Duration::from_secs(10)).timeout(REQUEST_WITHIN))
 }
 
 /// How long a connection may take to open, and how long it may be silent.

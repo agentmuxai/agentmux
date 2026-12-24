@@ -44,7 +44,7 @@ const MAX_FIELD: usize = 200;
 /// The `service.method` calls that are not recorded when they carry no agent token: reads, and the window's
 /// own bookkeeping, which it makes constantly. A method in no list is recorded.
 const QUIET: &[&str] = &[
-    "object.GetObject", "object.GetObjects",
+    "object.GetObject", "object.GetObjects", "object.UpdateOutputMeta",
     "client.GetClientData", "client.GetTab", "client.GetAllConnStatus", "client.FocusWindow", "client.TelemetryUpdate",
     "window.GetWindow", "window.FindWindowByLabel", "window.SaveSessionSnapshot", "window.TakeRestoredWindows",
     "window.ListClosedWindows", "window.WindowAgents", "window.PlaceWindowSlots", "window.SetWindowPosAndSize",

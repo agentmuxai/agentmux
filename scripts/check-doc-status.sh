@@ -151,8 +151,7 @@ for f in "${files[@]}"; do
         # nothing ever asked. A doc that merely CHANGED and never had one is not
         # blocked — demanding a status from someone fixing a typo in a
         # four-month-old file is how a gate gets resented and then disabled.
-        if [ "$explicit" -eq 0 ] && printf '%s
-' "$added_files" | grep -qxF "$f"; then
+        if [ "$explicit" -eq 0 ] && grep -qxF "$f" <<< "$added_files"; then
             echo "FAIL $f"
             echo "     New doc has no **Status:** line."
             echo "     One of: $VALID  (see docs/specs/README.md)"
@@ -166,7 +165,7 @@ for f in "${files[@]}"; do
         | awk '{print tolower($1)}' \
         | sed 's/[^a-z]//g')
 
-    if ! printf '%s' "$VALID" | grep -qw "$word"; then
+    if ! grep -qw "$word" <<< "$VALID"; then
         echo "FAIL $f"
         echo "     Status must start with one of: $VALID"
         echo "     got: ${status_line:0:100}"

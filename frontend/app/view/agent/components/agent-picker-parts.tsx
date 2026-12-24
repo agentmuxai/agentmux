@@ -15,7 +15,7 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { onMount, Show, type JSX } from "solid-js";
-import { isWindows } from "@/util/platformutil";
+import { srvOnWindows } from "@/app/store/srv-info";
 import { museSandboxSetupNeeded, refreshMuseSandbox } from "../defaults/muse-sandbox-store";
 import { isAgentInstalling } from "../install-sessions";
 import { AgentCard } from "./AgentCard";
@@ -208,7 +208,7 @@ function TemplateGrid(part: {
     const museSetupNeeded = (agent: AgentDefinition) =>
         agent.provider === "muse" && install.installState()[agent.id] === true && museSandboxSetupNeeded();
     onMount(() => {
-        if (isWindows() && part.items.some((agent) => agent.provider === "muse")) void refreshMuseSandbox();
+        if (srvOnWindows() && part.items.some((agent) => agent.provider === "muse")) void refreshMuseSandbox();
     });
     return (
         <CardGrid

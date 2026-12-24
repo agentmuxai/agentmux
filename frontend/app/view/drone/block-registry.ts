@@ -55,11 +55,8 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
         color: "#3b82f6",
         defaultData: {
             // Phase 1.5: forge_agent_id was replaced by AgentRef (#835).
-            // Empty strings = no account, no memory (vanilla CLI).
+            // The step runs a plain CLI; the folder is the one part of the ref it reads.
             agent_ref: {
-                identityId: "",
-                memoryId: "",
-                instanceName: "",
                 workingDirectory: "",
             },
             task: "",

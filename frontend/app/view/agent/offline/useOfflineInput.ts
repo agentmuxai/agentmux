@@ -52,7 +52,7 @@ import {
     serviceReachability,
 } from "./offline-input";
 
-export { lastUserMessage } from "./failed-turn";
+export { lastUserMessage, retryMessage } from "./failed-turn";
 
 export const HELD_INPUT_META_KEY = "agent:held_input";
 export const RETRY_MARK_META_KEY = "agent:retried_turn";

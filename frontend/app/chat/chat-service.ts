@@ -22,7 +22,7 @@ import type { ChatPrincipal } from "@/types/rpc/ChatPrincipal";
 import { ChatNotifier, type ChatToast } from "./chat-notify";
 import { ChatPresenceStore, PresenceReporter, TypingSender } from "./chat-presence";
 import { startChatAttachments } from "./chat-attachment-slots";
-import { conversationInViewAndFocused } from "./chat-visibility";
+import { askChatPane, conversationInViewAndFocused } from "./chat-visibility";
 import { t } from "@/app/i18n/i18n";
 
 /** How long a chat toast stays. */
@@ -32,7 +32,7 @@ const ASK_AGAIN_MS = 250;
 /** How often this window looks at whether it is idle, and whether to repeat its state. */
 const TICK_MS = 30_000;
 
-/** Opens the Chat pane on a conversation (or on its rail, with null). Set by the pane; absent, a toast has no button. */
+/** Opens the Chat pane on a conversation (or on its rail, with null). Set when the service starts; absent, a toast has no button. */
 type ChatOpener = (conversation: string | null) => void;
 let opener: ChatOpener | null = null;
 
@@ -45,6 +45,19 @@ export function openChat(conversation: string | null): boolean {
     if (!opener) return false;
     opener(conversation);
     return true;
+}
+
+/** The People pane, brought to the front (or made) and showing `conversation`, or left as it is with null. */
+function openChatPane(conversation: string | null): void {
+    const show = conversation ? { "chat:conversation": conversation, "people:person": null } : undefined;
+    const meta = { view: "people", ...(conversation ? { "chat:conversation": conversation } : {}) };
+    // Loaded here: the pane registry reaches most of the app, and the status bar and the composer read this module.
+    void import("@/app/store/block-component-registry")
+        .then((r) => r.openOrFocusPaneIdByView("people", { meta } as BlockDef, show as MetaType | undefined, { switchTabs: true }))
+        .then((pane) => {
+            if (pane && conversation) askChatPane(pane);
+        })
+        .catch((e) => console.warn("[chat] couldn't open the People pane", e));
 }
 
 function showToast(toast: ChatToast): void {
@@ -120,6 +133,8 @@ let started: (() => void) | null = null;
 export function startChat(): () => void {
     if (started) return started;
     const stops: (() => void)[] = [];
+    setChatOpener(openChatPane);
+    stops.push(() => setChatOpener(null));
     void readList();
     stops.push(
         onMuxEvent(WpsEvent.ChatChanged, (event) => {

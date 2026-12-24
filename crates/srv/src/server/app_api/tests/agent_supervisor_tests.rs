@@ -160,3 +160,66 @@ async fn a_stranger_cannot_mute_or_set_the_mode_of_an_agent_it_does_not_lead() {
     let (status, body) = call(&state, Some(&other), json!({ "action": "set_mode", "agent": worker, "mode": "drive" })).await;
     assert_eq!((status, error_of(&body).contains("NOT_ITS_LEAD")), (StatusCode::FORBIDDEN, true), "{body}");
 }
+
+/// The audit entries (action, success, text) the agent `uid` left through the Supervisor tool.
+fn audited(state: &AppState, uid: &str) -> Vec<(String, bool, String)> {
+    state
+        .reactive_handler
+        .get_audit_log(5000)
+        .into_iter()
+        .filter(|e| e.reason.as_deref().is_some_and(|r| r.contains(&format!("(uid {uid})"))))
+        .filter_map(|e| Some((e.outcome.filter(|o| o.starts_with("supervisor_"))?, e.success, e.reason.unwrap_or_default())))
+        .collect()
+}
+
+#[tokio::test]
+async fn every_call_of_an_identified_agent_is_audited_once_a_read_and_an_early_refusal_included() {
+    let state = test_state();
+    let (_lead, worker, other) = team(&state, "i").await;
+    let _ = call(&state, Some(&worker), json!({ "action": "status" })).await;
+    let _ = call(&state, Some(&worker), json!({ "action": "decisions" })).await;
+    let _ = call(&state, Some(&worker), json!({ "action": "health" })).await;
+    let _ = call(&state, Some(&worker), json!({ "action": "default", "mode": "drive" })).await;
+    let _ = call(&state, Some(&worker), json!({ "action": "set_mode", "mode": "turbo" })).await;
+    let _ = call(&state, Some(&worker), json!({ "action": "restart" })).await;
+    let _ = call(&state, Some(&other), json!({ "action": "mute", "agent": worker, "minutes": 10 })).await;
+
+    let mine: Vec<(String, bool)> = audited(&state, &worker).into_iter().map(|(a, ok, _)| (a, ok)).collect();
+    let expected = [("supervisor_status", true), ("supervisor_decisions", true), ("supervisor_health", true), ("supervisor_default", false), ("supervisor_set_mode", false), ("supervisor_unknown", false)];
+    for want in expected {
+        assert_eq!(mine.iter().filter(|(a, ok)| (a.as_str(), *ok) == want).count(), 1, "{want:?} once in {mine:?}");
+    }
+    assert_eq!(mine.len(), expected.len(), "nothing twice: {mine:?}");
+
+    let theirs = audited(&state, &other);
+    assert_eq!(theirs.len(), 1, "{theirs:?}");
+    assert_eq!((theirs[0].0.as_str(), theirs[0].1), ("supervisor_mute", false), "a refusal by rank is audited as the caller");
+    assert!(theirs[0].2.contains("refused"), "{theirs:?}");
+}
+
+#[tokio::test]
+async fn a_change_is_audited_once_by_the_one_place_that_audits() {
+    let state = test_state();
+    let (lead, worker, _other) = team(&state, "j").await;
+    let _ = call(&state, Some(&lead), json!({ "action": "limits", "agent": worker, "continuations": 3 })).await;
+    let rows = audited(&state, &lead);
+    assert_eq!(rows.iter().filter(|(a, _, _)| a == "supervisor_limits").count(), 1, "{rows:?}");
+}
+
+#[tokio::test]
+async fn an_agent_with_no_lead_does_not_turn_on_its_own_supervisor_but_may_turn_it_off() {
+    let state = test_state();
+    let (_lead, worker, other) = team(&state, "k").await;
+    let (status, body) = call(&state, Some(&other), json!({ "action": "set_mode", "mode": "steady" })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(error_of(&body).contains("NO_LEAD"), "{body}");
+    let (status, body) = call(&state, Some(&other), json!({ "action": "set_mode", "mode": "drive" })).await;
+    assert_eq!((status, error_of(&body).contains("NO_LEAD")), (StatusCode::FORBIDDEN, true), "{body}");
+    let (status, body) = call(&state, Some(&other), json!({ "action": "set_mode", "mode": "off" })).await;
+    assert!(!error_of(&body).contains("NO_LEAD"), "turning it off is its own to do ({status}): {body}");
+    let (status, body) = call(&state, Some(&other), json!({ "action": "status" })).await;
+    assert_eq!(status, StatusCode::OK, "reads stay self-service: {body}");
+    // A spawned worker has its spawner as its lead: it is not stopped by this check.
+    let (_, body) = call(&state, Some(&worker), json!({ "action": "set_mode", "mode": "steady" })).await;
+    assert!(!error_of(&body).contains("NO_LEAD"), "{body}");
+}

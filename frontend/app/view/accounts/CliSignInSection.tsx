@@ -16,9 +16,14 @@ import { ProviderLoginPanel } from "./ProviderLoginPanel";
 import { t } from "@/app/i18n/i18n";
 
 export function CliSignInSection(props: { account: Account }): JSX.Element {
+    // Keyed on the provider, not on what `cliSignInOf` answers: that is a new object each time, and a remount would end
+    // a sign-in running here.
     return (
-        <Show when={cliSignInOf(props.account)} keyed>
-            {(signIn) => <CliSignInDetails account={props.account} brand={signIn.brand} provider={signIn.provider} />}
+        <Show when={cliSignInOf(props.account)?.provider} keyed>
+            {(provider) => {
+                const { brand } = cliSignInOf(props.account)!;
+                return <CliSignInDetails account={props.account} brand={brand} provider={provider} />;
+            }}
         </Show>
     );
 }

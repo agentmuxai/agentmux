@@ -219,6 +219,11 @@ impl Fx {
             &stable_a.join("db").join("objects.db"),
             "INSERT INTO db_conversation_trust_grants (agent_id, granted_peer_agent_id, tier, granted_at) VALUES ('naki', 'loap-loap-2', 'host', 5);",
         );
+        fx.exec(
+            &stable_a.join("db").join("objects.db"),
+            "INSERT INTO chat_block (blocker_kind, blocker_id, kind, id, name, created) VALUES ('person', 'p1', 'agent', 'loap-loap-2', 'Loap', 5);
+             INSERT INTO chat_block (blocker_kind, blocker_id, kind, id, name, created) VALUES ('person', 'p1', 'agent', 'naki', 'Naki', 5);",
+        );
         fx.host_rows("loap-loap-2");
         let gh = fx.root().join("channels").join("stable").join("config").join("gh-loap-loap-2");
         std::fs::create_dir_all(&gh).unwrap();

@@ -173,6 +173,38 @@ impl Scrubber {
         Scrubber { needles, standalone }
     }
 
+    /// The length in bytes of the longest thing [`scrub`](Self::scrub) looks for. Text read this far past a limit holds
+    /// whole any value that starts before the limit.
+    pub fn longest(&self) -> usize {
+        self.needles.iter().chain(&self.standalone).map(|(n, _)| n.len()).max().unwrap_or(0)
+    }
+
+    /// `text` with the values taken out, cut to what its first `max` bytes hold, and whether it was cut. The cut never
+    /// falls inside a value: one that lies across it is left out whole. `text` must run at least
+    /// [`longest`](Self::longest) bytes past `max`, or to its end.
+    pub fn scrub_to(&self, text: &str, max: usize) -> (String, bool) {
+        if text.len() <= max {
+            return (self.scrub(text).into_owned(), false);
+        }
+        let mut cut = max;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        while let Some(start) = self.first_across(text.as_bytes(), cut) {
+            cut = start;
+        }
+        (self.scrub(&text[..cut]).into_owned(), true)
+    }
+
+    /// Where the first value that lies across byte `at` of `text` starts.
+    fn first_across(&self, text: &[u8], at: usize) -> Option<usize> {
+        self.needles
+            .iter()
+            .chain(&self.standalone)
+            .filter_map(|(n, _)| (at.saturating_sub(n.len() - 1)..at).find(|&s| text.get(s..s + n.len()) == Some(n.as_bytes())))
+            .min()
+    }
+
     pub fn scrub<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
         let mut out = std::borrow::Cow::Borrowed(text);
         for (needle, mark) in &self.needles {
@@ -214,6 +246,43 @@ mod tests {
         assert_eq!(s.scrub(&hex), mark);
         let nopad = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("sk_live_a/b+c=1234");
         assert_eq!(s.scrub(&nopad), mark);
+    }
+
+    #[test]
+    fn a_value_across_the_limit_leaves_no_part_of_it() {
+        let value = "made-up-value-0123456789-abcdefghij-XYZ!";
+        let s = scrubber(value);
+        for before in [1, 10, 30, 39] {
+            let limit = 100;
+            let text = format!("{}{value} after", "a".repeat(limit - before));
+            let (kept, cut) = s.scrub_to(&text, limit);
+            assert!(cut);
+            assert_eq!(kept, "a".repeat(limit - before), "{before} bytes before the limit");
+        }
+        // One that ends before the limit is marked, and what follows it up to the limit is kept.
+        let text = format!("{value}{}", "b".repeat(100));
+        assert_eq!(s.scrub_to(&text, 45), ("[vault:api-key-stripe]bbbbb".to_string(), true));
+        assert_eq!(s.scrub_to(value, 100), ("[vault:api-key-stripe]".to_string(), false));
+    }
+
+    #[test]
+    fn an_earlier_mark_does_not_bring_a_later_partial_value_under_the_limit() {
+        let value = "made-up-value-0123456789-abcdefghij-XYZ!";
+        let s = scrubber(value);
+        let limit = 100;
+        // The second value starts before the limit; the first is replaced by a shorter mark.
+        let text = format!("{value}{}{value}tail", "a".repeat(50));
+        let (kept, _) = s.scrub_to(&text, limit);
+        assert_eq!(kept, format!("[vault:api-key-stripe]{}", "a".repeat(50)));
+    }
+
+    #[test]
+    fn the_cut_stays_on_a_character_and_outside_an_encoded_value() {
+        let s = scrubber("hunter2-secret");
+        assert_eq!(s.scrub_to("ab\u{e9}cd", 3), ("ab".to_string(), true));
+        let hex: String = "hunter2-secret".bytes().map(|b| format!("{b:02x}")).collect();
+        let (kept, cut) = s.scrub_to(&format!("x={hex}; done"), 10);
+        assert_eq!((kept.as_str(), cut), ("x=", true));
     }
 
     #[test]

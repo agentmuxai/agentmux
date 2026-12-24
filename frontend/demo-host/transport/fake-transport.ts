@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { answerRpc, answerService, createStore, type DemoStore } from "./answer";
+import { showDemoNotice } from "../banner";
+import { answerRpc, answerTerminalInput, answerService, createStore, type DemoStore } from "./answer";
 import { createLog, type DemoLog } from "./log";
 
 type Mode = "empty" | "seed";
@@ -17,6 +18,10 @@ export function installDemoTransport(mode: Mode): DemoLog {
     globalThis.fetch = demoFetch;
     globalThis.WebSocket = DemoSocket as unknown as typeof WebSocket;
     return log;
+}
+
+function showNotice(text: string): void {
+    if (typeof document !== "undefined") showDemoNotice(text);
 }
 
 function textOf(value: unknown): string {
@@ -49,6 +54,8 @@ function hookConsole(log: DemoLog): void {
 function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const session = active;
+    // No pane has stored output in the page. "No file" lets a terminal pane carry on and start its shell.
+    if (session && pathOf(url) === "/agentmux/file") return Promise.resolve(new Response(null, { status: 204 }));
     if (!session || !url.includes("/agentmux/service")) {
         session?.log.note("http", `http ${pathOf(url)}`, "empty");
         return Promise.resolve(json({ data: null }));
@@ -80,6 +87,11 @@ function json(body: unknown): Response {
     return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 }
 
+/** An event as the socket carries it. */
+function eventFrame(event: unknown): unknown {
+    return { eventtype: "rpc", data: { command: "eventrecv", data: event } };
+}
+
 /** A socket that answers RPC frames and never leaves the page. */
 class DemoSocket {
     static CONNECTING = 0;
@@ -100,6 +112,8 @@ class DemoSocket {
     constructor(url: string) {
         this.url = String(url);
         queueMicrotask(() => this.onopen?.(new Event("open")));
+        // Like srv, say the version as soon as the socket opens; without it the app offers to reload.
+        this.deliverAsync(eventFrame({ event: "srvinfo", data: { version: __AGENTMUX_VERSION__ } }));
     }
 
     send(data: string): void {
@@ -119,6 +133,13 @@ class DemoSocket {
             if (!command) return;
             const answered = answerRpc(command, active.mode, msg.message?.data, active.store);
             active.log.note("rpc", command, answered.answer);
+            if (answered.notice) showNotice(answered.notice);
+            for (const event of answered.events ?? []) setTimeout(() => this.deliver(eventFrame(event)), answered.delay ?? 0);
+            for (const step of answered.later ?? []) {
+                setTimeout(() => {
+                    for (const event of step.make()) this.deliver(eventFrame(event));
+                }, step.after);
+            }
             if (msg.message?.reqid) {
                 // Answer on the next microtask: the app registers its open request after it sends,
                 // so a synchronous answer would arrive before the request is in the table.
@@ -127,6 +148,13 @@ class DemoSocket {
             return;
         }
         // A frame that is not an RPC still has to be on the tape (blockinput, a route announce).
+        if (msg.wscommand === "blockinput") {
+            // A terminal pane's keys go to the pretend shell; anything else that takes keys says where it is.
+            const { blockid, inputdata64 } = msg as { blockid?: unknown; inputdata64?: unknown };
+            const events = answerTerminalInput(active.store, blockid, inputdata64);
+            for (const event of events) queueMicrotask(() => this.deliver(eventFrame(event)));
+            if (!events.length) showNotice("This is a demo — nothing you type leaves the page.");
+        }
         if (msg.wscommand) active.log.note("ws", msg.wscommand, "empty");
         else if (msg.type) active.log.note("ws", msg.type, "empty");
     }

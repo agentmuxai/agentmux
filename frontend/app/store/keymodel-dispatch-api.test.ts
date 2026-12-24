@@ -209,6 +209,41 @@ describe("a prompt for the person", () => {
         badge.remove();
     });
 
+    it("checks again once the target pane has focus: a prompt that opened meanwhile holds the key back", async () => {
+        installShortcutApi();
+        for (const [keys, marks] of [
+            ["Escape", ["data-operator-only", "data-operator-answers"]],
+            ["Enter", ["data-operator-only"]],
+        ] as const) {
+            const id = `late-${keys}`;
+            const input = pane(id);
+            h.reveal.mockImplementationOnce(async () => {
+                const card = prompt(id);
+                for (const mark of marks) card.setAttribute(mark, "");
+                input.focus();
+                return true;
+            });
+            expect(await api().plan(keys, id)).toEqual({ reason: OPERATOR_PROMPT_OPEN });
+        }
+    });
+
+    it("checks again before a command runs: a prompt that opened while the pane got focus holds it back", async () => {
+        installShortcutApi();
+        for (const [command, marks] of [
+            ["app:escape", ["data-operator-only", "data-operator-answers"]],
+            ["split:right", ["data-operator-only"]],
+        ] as const) {
+            const id = `late-run-${command}`;
+            pane(id);
+            h.reveal.mockImplementationOnce(async () => {
+                const card = prompt(id);
+                for (const mark of marks) card.setAttribute(mark, "");
+                return true;
+            });
+            expect(await api().run(command, id)).toEqual({ ran: false, reason: OPERATOR_PROMPT_OPEN });
+        }
+    });
+
     it("sees no prompt in a confirm that is the person's own action (nothing is marked)", async () => {
         installShortcutApi();
         pane("replace");
