@@ -28,6 +28,8 @@ The model already exists: `Stop agents` and `ClosePane` open the 15 s keep-runni
 | `drone_fire` | the person's | 30 s | drone, what its graph can do, the payload (size and digest); an agent fires a drone it neither made nor was given |
 | `resume_agent_browsing` | the person's window only | 30 s | requester (lifts the person's "Pause all agent browsing"; turning it on is open to anyone) |
 
+Not built yet, so nothing runs them: `quit_agentmux`, `vault_use`, `vault_always_allow`, `job_template_install`, `job_template_approve`, `tower_pair`. The `Sensitive` tool doesn't offer them, and a request for one is refused at once. An operation another tool asks for (`widget_install` with Widget install, `desktop_control_grant` with Desktop request, a pin with Agents ask_pin_change) is refused there too, and the refusal names that tool.
+
 The operator's windows: 30 s by default, at most 2 min, and only for the critical operations. Kept in one table in srv (`backend/sensitive_ops.rs`), so adding an operation is one row: its countdown, whether the super agent reviews it, and the facts its banner shows. The banner text is built by AgentMux from the structured request, never from the requester's words (as `toast_body` and `clean_by` do today).
 
 ## 3. The super agent

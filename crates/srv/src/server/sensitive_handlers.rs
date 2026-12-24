@@ -153,6 +153,10 @@ async fn act_inner(state: &AppState, uid: &str, slug: &str, action: &str, body: 
             if let Some(how) = sensitive_ops::srv_built(&op) {
                 return Err(format!("INVALID_ARG: {op}: {how}"));
             }
+            // Nobody could approve it either: it would only wait, and end.
+            if let Some(spec) = sensitive_ops::spec(&op).filter(|s| s.reviewed && !window::has_runner(s.op)) {
+                return Err(format!("{} can't be run from here yet, so it can't be asked for", spec.label));
+            }
             file_request(state, uid, slug, &op, &facts_of(body)?, &text(body, "reason")).await
         }
         "approve" => {

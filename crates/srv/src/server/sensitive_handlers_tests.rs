@@ -57,6 +57,8 @@ fn repin(tag: &str) -> Value {
 
 #[tokio::test]
 async fn a_request_is_filed_and_says_when_nobody_can_review_it() {
+    let _turn = turn();
+    run_nothing();
     let f = fixture();
     let asker = f.agent("asker");
     let got = f.call(&asker, "request", repin("a")).await.unwrap();
@@ -67,6 +69,8 @@ async fn a_request_is_filed_and_says_when_nobody_can_review_it() {
 
 #[tokio::test]
 async fn bad_requests_are_refused_before_anything_is_filed() {
+    let _turn = turn();
+    run_nothing();
     let f = fixture();
     let asker = f.agent("asker");
     let unknown = f.call(&asker, "request", json!({ "op": "format_disk", "facts": {} })).await.unwrap_err();
@@ -82,8 +86,20 @@ async fn bad_requests_are_refused_before_anything_is_filed() {
 }
 
 #[tokio::test]
+async fn nothing_that_has_no_runner_can_be_asked_for() {
+    let _turn = turn();
+    window::unregister_runner("tower_pair");
+    let f = fixture();
+    let asker = f.agent("asker");
+    let err = f.call(&asker, "request", repin("n")).await.unwrap_err();
+    assert_eq!(err, "pair a device can't be run from here yet, so it can't be asked for");
+    assert!(requests::registry().list(&asker.0, false).is_empty(), "nothing was filed");
+}
+
+#[tokio::test]
 async fn nothing_that_has_no_runner_is_approved() {
     let _turn = turn();
+    run_nothing();
     let f = fixture();
     let (asker, boss) = (f.agent("asker"), f.agent("boss"));
     f.make_super(&boss.0);
@@ -133,6 +149,8 @@ async fn an_approval_whose_countdown_can_not_be_opened_ends_the_request() {
 /// A request that can't be read now is not one that doesn't exist.
 #[tokio::test]
 async fn a_request_that_can_not_be_read_now_is_not_called_unknown() {
+    let _turn = turn();
+    run_nothing();
     let f = fixture();
     let asker = f.agent("asker");
     let id = f.call(&asker, "request", repin("c1")).await.unwrap()["id"].as_str().unwrap().to_string();
@@ -187,6 +205,8 @@ async fn the_super_agent_may_approve_its_own_request() {
 
 #[tokio::test]
 async fn a_denied_request_ends_with_its_reason_and_only_those_involved_see_it() {
+    let _turn = turn();
+    run_nothing();
     let f = fixture();
     let (asker, boss, other) = (f.agent("asker"), f.agent("boss"), f.agent("other"));
     f.make_super(&boss.0);
@@ -302,6 +322,16 @@ fn what_the_super_agent_is_told_is_srvs_words_with_the_requesters_quoted() {
 }
 
 #[tokio::test]
+async fn a_direct_request_for_control_of_a_desktop_app_is_refused_and_says_what_to_ask_with() {
+    let f = fixture();
+    let asker = f.agent("asker");
+    // Only the Desktop tool knows which window it is for: approved, this one would fail after its countdown.
+    let err = f.call(&asker, "request", json!({ "op": "desktop_control_grant", "reason": "a click", "facts": { "agent": "asker", "scope": "notepad" } })).await.unwrap_err();
+    assert!(err.starts_with("INVALID_ARG") && err.contains("Desktop request"), "{err}");
+    assert!(requests::registry().list(&asker.0, false).is_empty(), "nothing was filed");
+}
+
+#[tokio::test]
 async fn a_direct_request_for_a_pin_operation_is_refused_and_says_what_to_ask_with() {
     let f = fixture();
     let asker = f.agent("asker");
@@ -340,6 +370,8 @@ async fn a_direct_request_to_install_a_widget_is_refused_and_says_what_to_ask_wi
 
 #[tokio::test]
 async fn after_a_restart_the_super_agent_reads_when_it_was_asked_and_nobody_is_told_with_no_holder() {
+    let _turn = turn();
+    run_nothing();
     let f = fixture();
     let asker = f.agent("asker");
     let id = f.call(&asker, "request", repin("again")).await.unwrap()["id"].as_str().unwrap().to_string();

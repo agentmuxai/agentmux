@@ -124,6 +124,7 @@ pub fn srv_built(name: &str) -> Option<&'static str> {
     match name {
         "sender_key_repin" | "sender_pin_forget" => Some("ask with Agents ask_pin_change: AgentMux builds this request from what it recorded"),
         "widget_install" => Some("ask with Widget install: AgentMux builds this request from the package"),
+        "desktop_control_grant" => Some("ask with Desktop request: AgentMux builds this request from the window"),
         _ => None,
     }
 }

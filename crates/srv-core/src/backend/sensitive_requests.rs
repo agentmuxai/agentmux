@@ -576,10 +576,8 @@ impl Registry {
         reason: &str,
         now_ms: i64,
     ) -> Result<Filed, String> {
-        let spec: &OpSpec = sensitive_ops::spec(op).ok_or_else(|| {
-            let known: Vec<&str> = sensitive_ops::OPS.iter().filter(|o| o.reviewed).map(|o| o.op).collect();
-            format!("INVALID_ARG: unknown operation '{}'; one of: {}", op.chars().take(40).collect::<String>(), known.join(", "))
-        })?;
+        let spec: &OpSpec = sensitive_ops::spec(op)
+            .ok_or_else(|| format!("INVALID_ARG: unknown operation '{}'; the Sensitive tool's description names those you can ask for", op.chars().take(40).collect::<String>()))?;
         if !spec.reviewed {
             return Err(format!("INVALID_ARG: {} has its own window and no super agent in front of it", spec.op));
         }
