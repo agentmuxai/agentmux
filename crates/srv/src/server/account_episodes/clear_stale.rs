@@ -97,9 +97,9 @@ mod tests {
 
     #[test]
     fn a_remote_caller_is_named_by_what_follows_its_prefix() {
-        assert_eq!(remote_name("remote:agenty@narko"), Some("agenty@narko"));
+        assert_eq!(remote_name("remote:lead@other-machine"), Some("lead@other-machine"));
         assert_eq!(remote_name("remote:"), None);
-        assert_eq!(remote_name("agenty@narko"), None);
+        assert_eq!(remote_name("lead@other-machine"), None);
         assert_eq!(remote_name("a1b2c3"), None);
     }
 
