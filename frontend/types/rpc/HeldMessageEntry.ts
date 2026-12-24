@@ -16,4 +16,8 @@ waiting_ahead?: number,
 /**
  * In an answer only: when it was queued, in ms since 1970. An old one does not send itself.
  */
-queued_at_ms?: number, };
+queued_at_ms?: number,
+/**
+ * It couldn't be sent: it waits for the person's Send or Remove.
+ */
+unsent?: boolean, };

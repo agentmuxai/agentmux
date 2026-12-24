@@ -58,6 +58,36 @@ async fn a_message_whose_send_failed_can_be_sent_again() {
     }
 }
 
+/// A pane showing the agent `shown`, and that agent.
+fn pane_showing(state: &AppState, block_id: &str, shown: &str) {
+    let sql = "INSERT OR IGNORE INTO db_agents (id, name, provider) VALUES ('a', 'A', 'claude')";
+    state.mstore.conn().lock().unwrap().execute(sql, []).unwrap();
+    let mut block = crate::backend::obj::Block { oid: block_id.into(), ..Default::default() };
+    block.meta.insert("agentId".into(), serde_json::json!(shown));
+    state.mstore.insert(&mut block).unwrap();
+}
+
+#[tokio::test]
+async fn a_persons_message_that_is_refused_stays_saved_and_unsent() {
+    let state = test_state();
+    let deps = AgentTurnDeps::from_state(&state);
+    pane_showing(&state, "blk-kept", "a");
+    let cmd = CommandAgentInputData { message_id: Some("user_refused_kept".into()), ..input("blk-kept") };
+    agent_input(&deps, &RpcContext::operator_for_tests(), cmd).await.unwrap_err();
+    let kept = state.mstore.held_messages("a").unwrap();
+    assert_eq!(kept.iter().map(|m| (m.text.as_str(), m.unsent)).collect::<Vec<_>>(), [("hello", true)]);
+}
+
+#[tokio::test]
+async fn a_message_for_an_agent_the_pane_no_longer_shows_is_refused() {
+    let state = test_state();
+    let deps = AgentTurnDeps::from_state(&state);
+    pane_showing(&state, "blk-moved-on", "b");
+    let cmd = CommandAgentInputData { agent_id: Some("a".into()), message_id: Some("user_for_a".into()), ..input("blk-moved-on") };
+    let err = agent_input(&deps, &RpcContext::operator_for_tests(), cmd).await.unwrap_err();
+    assert_eq!(err, crate::server::app_api::held_messages::AGENT_LEFT);
+}
+
 #[test]
 fn stopping_a_block_with_no_controller_is_a_no_op_not_an_error() {
     let cmd: CommandAgentStopData = serde_json::from_value(serde_json::json!({ "blockid": "blk-never-started" })).unwrap();

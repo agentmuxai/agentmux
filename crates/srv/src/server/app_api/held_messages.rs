@@ -7,15 +7,11 @@
 //! here ([`claim`]), so the same id sent again by a reloaded page does nothing. A message taken back ([`taken_back`])
 //! is refused, so another page still holding it (the web beside the desktop) does not send it after all.
 //!
-//! Who deletes a kept copy:
-//! - srv, when the agent accepts the message, or gives it up and says so in the conversation (a queued turn that
-//!   can't start, a compaction the person stopped).
-//! - The pane, when the person has the text back or asked for it to go (ArrowUp, Remove, a refused send handed back),
-//!   and never once it has left the agent.
-//!
-//! Nothing else does: not a stop, a reload, a quit, a turn ending, a closed pane or a replaced controller. A pane that
-//! leaves its agent also takes these messages off srv's queues (`agentstop` with `leaving`), so the copy is the only
-//! one and the agent gets them where it is next opened.
+//! The saved copy is the message until the agent has it or the person does. Every waiting message of the person's has
+//! one: the pane makes it for what it holds, `agentinput` for any other ([`begin`]). It is deleted only when the agent
+//! accepts the message, or the person takes it back, removes it or sends it again (and deleting the agent deletes its
+//! copies). One that couldn't be sent stays, marked unsent, and never goes by itself. A pane that leaves its agent also
+//! takes these messages off srv's queues (`agentstop` with `leaving`), so the agent gets them where it is next opened.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
@@ -130,36 +126,18 @@ pub(crate) fn release_abandoned(mstore: &Store, message_id: &str) {
     }
 }
 
-/// `agentinput` was sent an id it already has: a row still kept for a delivered one goes, unless any queue still holds
-/// the message, when the row is the only copy outside memory.
-pub(crate) fn forget_delivered(mstore: &Store, message_id: &str) {
-    if blockcontroller::is_queued_anywhere(message_id) {
-        return;
-    }
-    let ids = taken();
-    if ids.iter().any(|(id, state)| id == message_id && *state == Taken::Delivered) {
-        if let Err(e) = mstore.held_message_remove(message_id) {
-            tracing::warn!(error = %e, "held messages: couldn't forget a delivered one");
-        }
-    }
-}
-
 impl Claim {
-    /// srv has the message. One still waiting behind `block_id`'s running turn is only in memory there, so its row
-    /// stays until the controller delivers it or it is taken back; any other is not kept any longer.
+    /// srv has the message.
     pub(crate) fn delivered(mut self, mstore: &Store, block_id: &str) {
         let Some(id) = self.0.take() else { return };
-        let queued = blockcontroller::queued_ahead(block_id, &id).is_some();
-        let mut ids = taken();
-        if let Some(entry) = ids.iter_mut().find(|(t, state)| *t == id && *state == Taken::Claimed) {
+        if let Some(entry) = taken().iter_mut().find(|(t, state)| *t == id && *state == Taken::Claimed) {
             entry.1 = Taken::Delivered;
         }
-        if queued {
+        // A controller that queues deletes the copy itself, when the agent accepts the message.
+        if blockcontroller::keeps_until_accepted(block_id) {
             return;
         }
-        if let Err(e) = mstore.held_message_remove(&id) {
-            tracing::warn!(error = %e, "held messages: couldn't forget a delivered one");
-        }
+        forget(mstore, &id);
     }
 }
 
@@ -168,6 +146,84 @@ impl Drop for Claim {
         if let Some(id) = self.0.take() {
             // Taken back meanwhile stays taken back.
             taken().retain(|(t, state)| *state == Taken::Back || *t != id);
+        }
+    }
+}
+
+fn forget(mstore: &Store, message_id: &str) {
+    if let Err(e) = mstore.held_message_remove(message_id) {
+        tracing::warn!(error = %e, "held messages: couldn't forget a delivered one");
+    }
+}
+
+/// `agentinput`'s refusal of a message for an agent its pane no longer shows.
+pub(crate) const AGENT_LEFT: &str = "the pane no longer shows that agent: not sent";
+
+/// A send `agentinput` has under way: its claim on the id, and what becomes of the saved copy.
+pub(crate) struct Sending {
+    claim: Option<Claim>,
+    message_id: Option<String>,
+}
+
+/// `agentinput` starting on a message: `None` when it has been sent already. Refuses one taken back, and one for an
+/// agent the pane no longer shows. A message of the person's gets its saved copy here, before it is dispatched.
+pub(crate) async fn begin(mstore: &Store, cmd: &CommandAgentInputData, by_person: bool) -> Result<Option<Sending>, String> {
+    let shown = mstore
+        .get::<crate::backend::obj::Block>(&cmd.blockid)
+        .ok()
+        .flatten()
+        .map(|b| crate::backend::obj::meta_get_string(&b.meta, "agentId", ""))
+        .unwrap_or_default();
+    if cmd.agent_id.as_deref().is_some_and(|sent_to| sent_to != shown) {
+        return Err(AGENT_LEFT.to_string());
+    }
+    let Some(id) = cmd.message_id.as_deref() else { return Ok(Some(Sending { claim: None, message_id: None })) };
+    // A reloaded page sends a kept message again when it didn't see the first send land: by its id, it goes once.
+    release_abandoned(mstore, id);
+    let claim = match claim_settled(id).await {
+        Claimed::Already | Claimed::InFlight => return Ok(None),
+        Claimed::TakenBack => return Err(TAKEN_BACK.to_string()),
+        Claimed::New(claim) => claim,
+    };
+    if by_person && !shown.is_empty() {
+        let message = HeldMessage {
+            message_id: id.to_string(),
+            text: cmd.message.clone(),
+            attachments: serde_json::to_string(cmd.attachments.as_deref().unwrap_or_default()).map_err(|e| format!("agentinput: {e}"))?,
+            resend: cmd.resend.unwrap_or(false),
+            queued_at_ms: 0,
+            block_id: cmd.blockid.clone(),
+            unsent: false,
+        };
+        // The send goes ahead without a copy rather than fail on the store.
+        if let Err(e) = mstore.held_message_add(&shown, &message, agentmux_common::time::now_ms()) {
+            tracing::warn!(error = %e, "held messages: couldn't keep a message being sent");
+        }
+    }
+    Ok(Some(Sending { claim: Some(claim), message_id: Some(id.to_string()) }))
+}
+
+impl Sending {
+    /// The dispatch took it: with the agent, or in its queue.
+    pub(crate) fn delivered(self, mstore: &Store, block_id: &str) {
+        if let Some(claim) = self.claim {
+            claim.delivered(mstore, block_id);
+        }
+    }
+
+    /// Acted on by srv itself (`/new`), so no agent will accept it.
+    pub(crate) fn consumed(self, mstore: &Store, block_id: &str) {
+        if let Some(id) = self.message_id.as_deref() {
+            forget(mstore, id);
+        }
+        self.delivered(mstore, block_id);
+    }
+
+    /// The dispatch refused it: its copy stays for the person, and the id is free to send again.
+    pub(crate) fn refused(self, mstore: &Store) {
+        let Some(id) = self.message_id.as_deref() else { return };
+        if let Err(e) = mstore.held_message_mark_unsent(id) {
+            tracing::warn!(error = %e, "held messages: couldn't mark one unsent");
         }
     }
 }
@@ -225,6 +281,7 @@ pub(crate) fn held_messages(s: &AppState, cmd: CommandHeldMessagesData) -> Resul
             resend: add.resend,
             queued_at_ms: 0,
             block_id: cmd.blockid.clone().unwrap_or_default(),
+            unsent: add.unsent.unwrap_or(false),
         };
         keep_unless_claimed(&message.message_id, || {
             s.mstore.held_message_add(&cmd.agent_id, &message, agentmux_common::time::now_ms())
@@ -254,6 +311,7 @@ pub(crate) fn held_messages(s: &AppState, cmd: CommandHeldMessagesData) -> Resul
             text: m.text,
             resend: m.resend,
             queued_at_ms: Some(m.queued_at_ms),
+            unsent: m.unsent.then_some(true),
         })
         .collect();
     Ok(HeldMessagesResult { messages, removed })
@@ -289,31 +347,28 @@ mod tests {
     }
 
     #[test]
-    fn a_row_left_behind_by_a_delivered_message_goes_when_its_id_is_sent_again() {
+    fn a_queueing_controllers_copy_is_not_dropped_because_the_message_left_its_queue() {
+        use crate::backend::blockcontroller::subprocess::SubprocessController;
         let store = Store::open_in_memory().unwrap();
-        store
-            .conn()
-            .lock()
-            .unwrap()
-            .execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'claude')", [])
-            .unwrap();
+        store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'codex')", []).unwrap();
+        let block = "held-test-queueing";
+        let ctrl = SubprocessController::new("tab".into(), block.into(), None, None, None, None, None, std::sync::Arc::from("boot"));
+        blockcontroller::register_controller(block, std::sync::Arc::new(ctrl));
         let row = HeldMessage {
-            message_id: "held-test-left".into(),
+            message_id: "held-test-released".into(),
             text: "hi".into(),
             attachments: "[]".into(),
             resend: false,
             queued_at_ms: 0,
-            block_id: String::new(),
+            block_id: block.into(),
+            unsent: false,
         };
-        let claimed = claim("held-test-left").new_claim().unwrap();
+        let claimed = claim("held-test-released").new_claim().unwrap();
         store.held_message_add("a", &row, 1).unwrap();
-        // Still being delivered: the row stays, so a failed send is not lost.
-        forget_delivered(&store, "held-test-left");
-        assert_eq!(store.held_messages("a").unwrap().len(), 1);
-        claimed.delivered(&store, "no-such-block");
-        store.held_message_add("a", &row, 2).unwrap();
-        forget_delivered(&store, "held-test-left");
-        assert!(store.held_messages("a").unwrap().is_empty());
+        // Another pane, or a leaving one, took it off the queue before the send returned.
+        claimed.delivered(&store, block);
+        assert!(store.held_message_kept("held-test-released").unwrap(), "only acceptance deletes it");
+        blockcontroller::delete_controller(block);
     }
 
     #[test]
@@ -332,6 +387,7 @@ mod tests {
             resend: false,
             queued_at_ms: 0,
             block_id: String::new(),
+            unsent: false,
         };
         // Delivered with no row kept: the agent has it, so the id stays taken.
         claim("held-test-dropped").new_claim().unwrap().delivered(&store, "no-such-block");
@@ -377,6 +433,7 @@ mod tests {
                 resend: false,
                 queued_at_ms: 0,
                 block_id: block.into(),
+                unsent: false,
             };
             store.held_message_add("a", &row, 1).unwrap();
         }

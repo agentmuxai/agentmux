@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS db_agent_held_messages (
     attachments  TEXT NOT NULL,
     resend       INTEGER NOT NULL DEFAULT 0,
     queued_at_ms INTEGER NOT NULL,
-    block_id     TEXT NOT NULL DEFAULT ''
+    block_id     TEXT NOT NULL DEFAULT '',
+    unsent       INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_agent_held_messages_agent ON db_agent_held_messages (agent_id);
 ";
@@ -37,10 +38,12 @@ pub struct HeldMessage {
     pub queued_at_ms: i64,
     /// The pane holding it.
     pub block_id: String,
+    /// It couldn't be sent: it waits for the person, and never goes by itself.
+    pub unsent: bool,
 }
 
 impl Store {
-    /// Keep a held message. One already kept stays as it is but for its time and pane: the person sent it again. `false`
+    /// Keep a held message. One already kept stays as it is but for its time, pane and whether it could be sent. `false`
     /// when there is no such agent.
     pub fn held_message_add(&self, agent_id: &str, message: &HeldMessage, now_ms: i64) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
@@ -50,10 +53,11 @@ impl Store {
             return Ok(false);
         }
         conn.execute(
-            "INSERT INTO db_agent_held_messages (message_id, agent_id, text, attachments, resend, queued_at_ms, block_id) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
-             ON CONFLICT(message_id) DO UPDATE SET queued_at_ms = excluded.queued_at_ms, block_id = excluded.block_id",
-            params![message.message_id, agent_id, message.text, message.attachments, message.resend, now_ms, message.block_id],
+            "INSERT INTO db_agent_held_messages (message_id, agent_id, text, attachments, resend, queued_at_ms, block_id, unsent) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+             ON CONFLICT(message_id) DO UPDATE SET queued_at_ms = excluded.queued_at_ms, block_id = excluded.block_id, \
+             unsent = excluded.unsent",
+            params![message.message_id, agent_id, message.text, message.attachments, message.resend, now_ms, message.block_id, message.unsent],
         )?;
         Ok(true)
     }
@@ -62,7 +66,7 @@ impl Store {
     pub fn held_messages(&self, agent_id: &str) -> Result<Vec<HeldMessage>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT message_id, text, attachments, resend, queued_at_ms, block_id FROM db_agent_held_messages \
+            "SELECT message_id, text, attachments, resend, queued_at_ms, block_id, unsent FROM db_agent_held_messages \
              WHERE agent_id = ?1 ORDER BY queued_at_ms, rowid",
         )?;
         let rows = stmt.query_map(params![agent_id], |r| {
@@ -73,6 +77,7 @@ impl Store {
                 resend: r.get(3)?,
                 queued_at_ms: r.get(4)?,
                 block_id: r.get(5)?,
+                unsent: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -86,6 +91,13 @@ impl Store {
             params![message_id, from, to],
         )?;
         Ok(moved > 0)
+    }
+
+    /// The message couldn't be sent: it stays for the person. `false` when none was kept under the id.
+    pub fn held_message_mark_unsent(&self, message_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let marked = conn.execute("UPDATE db_agent_held_messages SET unsent = 1 WHERE message_id = ?1", params![message_id])?;
+        Ok(marked > 0)
     }
 
     /// Forget a kept message: srv took it, or it left the pane's queue. `false` when none was kept under the id.
@@ -123,7 +135,20 @@ mod tests {
     }
 
     fn message(id: &str, text: &str) -> HeldMessage {
-        HeldMessage { message_id: id.into(), text: text.into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new() }
+        HeldMessage { message_id: id.into(), text: text.into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new(), unsent: false }
+    }
+
+    #[test]
+    fn deleting_an_agent_or_its_conversation_deletes_its_saved_messages() {
+        let store = store_with(&["a", "b", "c"]);
+        for (agent, id) in [("a", "m1"), ("b", "m2"), ("c", "m3")] {
+            store.held_message_add(agent, &message(id, "hi"), 1).unwrap();
+            store.held_message_mark_unsent(id).unwrap();
+        }
+        store.agent_def_delete("a").unwrap();
+        store.instance_delete("b").unwrap();
+        assert!(!store.held_message_kept("m1").unwrap() && !store.held_message_kept("m2").unwrap());
+        assert!(store.held_messages("c").unwrap()[0].unsent, "another agent's stays, still unsent");
     }
 
     #[test]

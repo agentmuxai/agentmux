@@ -69,6 +69,22 @@ impl SubprocessController {
         inner.pending_messages.retain(|c| !kept(c));
         inner.held_after_stop.retain(|c| !kept(c));
         inner.queued_for_replacement.retain(|c| !kept(c));
+        drop(inner);
+        super::replace::drop_left_for_replacement(&self.block_id, &kept);
+    }
+
+    /// A queued message that will not be sent: its saved copy stays for the person, and the pane is told.
+    pub(super) fn give_up_kept(&self, message_id: &str) {
+        let Some(store) = self.mstore.as_ref() else { return };
+        match store.held_message_mark_unsent(message_id) {
+            Ok(true) => {
+                if let Some(broker) = self.broker.as_ref() {
+                    crate::backend::blockcontroller::publish_message_unsent(broker, &self.block_id, message_id);
+                }
+            }
+            Ok(false) => {}
+            Err(e) => tracing::warn!(block_id = %self.block_id, error = %e, "couldn't mark a kept message unsent"),
+        }
     }
 
     /// How many messages are ahead of the person's `message_id` in the queue it waits in, and none for the one being
@@ -127,7 +143,7 @@ mod tests {
     fn a_message_released_to_another_pane_leaves_this_queue_and_stays_kept() {
         let store = Arc::new(Store::open_in_memory().unwrap());
         store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'codex')", []).unwrap();
-        let kept = HeldMessage { message_id: "m-9".into(), text: "hi".into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new() };
+        let kept = HeldMessage { message_id: "m-9".into(), text: "hi".into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new(), unsent: false };
         store.held_message_add("a", &kept, 1).unwrap();
         let ctrl = SubprocessController::new("tab".into(), "block-left".into(), None, None, Some(store.clone()), None, None, Arc::from("boot"));
         // Where a stop holds it: what a pane does when the person leaves its agent.
@@ -143,7 +159,7 @@ mod tests {
         let store = Arc::new(Store::open_in_memory().unwrap());
         store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'codex')", []).unwrap();
         for id in ids {
-            let message = HeldMessage { message_id: (*id).into(), text: (*id).into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new() };
+            let message = HeldMessage { message_id: (*id).into(), text: (*id).into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new(), unsent: false };
             store.held_message_add("a", &message, 1).unwrap();
         }
         store
@@ -165,8 +181,11 @@ mod tests {
 
     #[test]
     fn a_pane_leaving_its_agent_lets_go_of_every_message_it_has_a_copy_of() {
-        let store = keeping(&["m-1", "m-2"]);
+        let store = keeping(&["m-1", "m-2", "m-3"]);
         let ctrl = controller("block-back", &store);
+        // One is with what a replaced controller left for the block's next one.
+        ctrl.inner.lock().unwrap().held_after_stop.push_back(typed("m-3"));
+        ctrl.hand_over_held_to_replacement();
         {
             let mut inner = ctrl.inner.lock().unwrap();
             inner.pending_messages.push_back(typed("m-1"));
@@ -178,18 +197,19 @@ mod tests {
 
         assert_eq!((ctrl.queued_ahead("m-1"), ctrl.queued_ahead("m-2")), (None, None), "the next agent here can't get them");
         assert_eq!(ctrl.queued_ahead("no-copy"), Some(0), "nothing else holds it");
-        assert_eq!(store.held_messages("a").unwrap().len(), 2, "the agent gets them where it is next opened");
+        assert!(!super::super::left_for_replacement_holds("m-3"), "nor the next controller of this block");
+        assert_eq!(store.held_messages("a").unwrap().len(), 3, "the agent gets them where it is next opened");
     }
 
     #[test]
-    fn a_queued_message_that_cannot_start_is_reported_and_forgotten() {
+    fn a_queued_message_that_cannot_start_is_reported_and_kept_unsent() {
         let store = keeping(&["m-1"]);
         let ctrl = controller("block-fail", &store);
         let mut reported = Vec::new();
         ctrl.start_queued(Some(typed("m-1")), |_| Err("no CLI".into()), |e| reported.push(e.to_string()));
         assert_eq!(reported, ["no CLI"]);
         assert_eq!(ctrl.queued_ahead("m-1"), None);
-        assert!(store.held_messages("a").unwrap().is_empty());
+        assert!(store.held_messages("a").unwrap()[0].unsent, "the person still has its text");
     }
 
     #[test]
@@ -202,7 +222,7 @@ mod tests {
             .execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'codex')", [])
             .unwrap();
         for id in ["m-1", "m-2"] {
-            let message = HeldMessage { message_id: id.into(), text: id.into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new() };
+            let message = HeldMessage { message_id: id.into(), text: id.into(), attachments: "[]".into(), resend: false, queued_at_ms: 0, block_id: String::new(), unsent: false };
             store.held_message_add("a", &message, 1).unwrap();
         }
         let ctrl = SubprocessController::new("tab".into(), "block".into(), None, None, Some(store.clone()), None, None, Arc::from("boot"));

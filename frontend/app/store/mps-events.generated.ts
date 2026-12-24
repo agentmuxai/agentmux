@@ -138,6 +138,7 @@ export type MuxEventPayloads = {
   "agent-api-retry": ApiRetryEvent;
   "agent-message-accepted": MessageAcceptedEvent;
   "agent-message-queued": MessageQueuedEvent;
+  "agent-message-unsent": MessageAcceptedEvent;
   "agent-resume-retry": ResumeRetryEvent;
   "agent:endpoint-notice": EndpointNoticeEvent;
   "agent:grants": GrantsEvent;
@@ -299,6 +300,7 @@ export const TYPED_MUX_EVENTS = [
   "agent-api-retry",
   "agent-message-accepted",
   "agent-message-queued",
+  "agent-message-unsent",
   "agent-resume-retry",
   "agent:endpoint-notice",
   "agent:grants",

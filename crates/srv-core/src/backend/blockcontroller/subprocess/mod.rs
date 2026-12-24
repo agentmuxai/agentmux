@@ -451,9 +451,9 @@ impl SubprocessController {
                 inner.starting = None;
                 return;
             }
-            // Reported to the person and dropped, so it is not brought back by a later reload either.
+            // Reported to the person and dropped from the queue: its saved copy waits for them.
             if let Some(id) = again.message_id.as_deref() {
-                self.forget_kept(id);
+                self.give_up_kept(id);
             }
             failed(&error);
             last_failure = Some(failure);

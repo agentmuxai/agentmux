@@ -217,6 +217,10 @@ pub struct HeldMessageEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub queued_at_ms: Option<i64>,
+    /// It couldn't be sent: it waits for the person's Send or Remove.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub unsent: Option<bool>,
 }
 
 /// `agent.held-messages`: keep `add`, forget `remove` (a message id), and answer with what is kept for the agent.

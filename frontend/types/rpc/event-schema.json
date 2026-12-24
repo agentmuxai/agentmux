@@ -36,6 +36,15 @@
     }
   },
   {
+    "event": "agent-message-unsent",
+    "payloadTs": {
+      "imports": [
+        "MessageAcceptedEvent"
+      ],
+      "name": "MessageAcceptedEvent"
+    }
+  },
+  {
     "event": "agent-resume-retry",
     "payloadTs": {
       "imports": [

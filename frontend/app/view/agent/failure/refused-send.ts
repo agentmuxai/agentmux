@@ -17,6 +17,8 @@ interface RefusedSend {
     attachments: AttachmentRef[];
     /** AgentMux's own message (the start-up document), sent by the pane on its behalf: a resend keeps that. */
     system?: boolean;
+    /** srv's copies of it, which go once its text is back in the composer or it is sent again. */
+    kept?: { agentId: string; messageId: string }[];
 }
 
 /** Whether `error` is srv's refusal because the agent is open in another pane of this AgentMux. */
@@ -31,10 +33,15 @@ export function rememberRefusedSend(blockId: string, send: RefusedSend): void {
         // A second refusal adds to the first, so neither message is dropped; the kept message
         // resent and refused again stays as it is.
         const kept = prev.get(blockId);
+        const copies = [...(kept?.kept ?? []), ...(send.kept ?? [])];
         const merged =
             !kept || (kept.text === send.text && JSON.stringify(kept.attachments) === JSON.stringify(send.attachments))
                 ? send
-                : { text: [kept.text, send.text].join("\n\n"), attachments: [...kept.attachments, ...send.attachments] };
+                : {
+                      text: [kept.text, send.text].join("\n\n"),
+                      attachments: [...kept.attachments, ...send.attachments],
+                      ...(copies.length ? { kept: copies } : {}),
+                  };
         return new Map(prev).set(blockId, merged);
     });
 }

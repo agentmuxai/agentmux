@@ -42,6 +42,7 @@ export const WpsEvent = {
     // so handled as it arrives (app/store/resync.ts noteEventsDroppedMessage).
     EventsDropped: "ws:eventsdropped",
     AgentMessageAccepted: "agent-message-accepted",
+    AgentMessageUnsent: "agent-message-unsent",
     // A message reached srv while the agent's process is alive, so it waits for it to end. Payload MessageQueuedEvent.
     AgentMessageQueued: "agent-message-queued",
     // One message between two agents handled by an srv: ids and times only (Atlas pulses). Payload MessageFlowEvent.

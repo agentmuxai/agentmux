@@ -395,6 +395,10 @@ pub struct CommandSubprocessSpawnData {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct CommandAgentInputData {
     pub blockid: String,
+    /// The agent the message is for: refused when the pane shows another by the time it arrives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_id: Option<String>,
     /// The user's JSON message string.
     pub message: String,
     /// Optional client-supplied id. Echoed back via the

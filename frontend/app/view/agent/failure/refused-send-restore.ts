@@ -11,6 +11,7 @@
 
 import { getAttachmentDraft } from "../attachments/attachment-draft";
 import { restoreToComposer } from "../composer-restore";
+import { dropCopies } from "../hooks/held-kept";
 import { forgetRefusedSend, refusedSendOf } from "./refused-send";
 
 export async function restoreRefusedSend(blockId: string): Promise<void> {
@@ -21,4 +22,6 @@ export async function restoreRefusedSend(blockId: string): Promise<void> {
     if (kept.system) return;
     if (kept.attachments.length > 0) await getAttachmentDraft(blockId).restoreRefs(kept.attachments);
     restoreToComposer(blockId, kept.text);
+    // The person has it again.
+    dropCopies(kept.kept);
 }

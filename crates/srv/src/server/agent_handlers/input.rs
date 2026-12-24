@@ -412,24 +412,9 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
         crate::server::app_api::person_activity::note(agentmux_common::time::now_ms());
     }
     tracing::info!(block_id = %cmd.blockid, "AgentInput");
-    // A reloaded page sends a kept message again when it didn't see the first send land: by its id, it goes once.
-    use crate::server::app_api::held_messages::{self, Claimed};
-    if let Some(id) = cmd.message_id.as_deref() {
-        held_messages::release_abandoned(&deps.mstore, id);
-    }
-    let claimed = match cmd.message_id.as_deref() {
-        Some(id) => Some(held_messages::claim_settled(id).await),
-        None => None,
-    };
-    let claim = match claimed {
-        Some(Claimed::Already | Claimed::InFlight) => {
-            held_messages::forget_delivered(&deps.mstore, cmd.message_id.as_deref().unwrap_or_default());
-            return Ok(());
-        }
-        Some(Claimed::TakenBack) => return Err(held_messages::TAKEN_BACK.to_string()),
-        Some(Claimed::New(claim)) => Some(claim),
-        None => None,
-    };
+    use crate::server::app_api::held_messages;
+    let by_person = origin == crate::backend::blockcontroller::health::TurnOrigin::User;
+    let Some(sending) = held_messages::begin(&deps.mstore, &cmd, by_person).await? else { return Ok(()) };
     // Authoritative hidden-window gate for ambient digest reads
     // (next_prompt_suggestion / activity_summary / activity_watcher)
     // — set here, not reconstructed from transcript bytes. See
@@ -467,12 +452,10 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
             crate::server::app_api::agent_context::TypedNew { message_id: cmd.message_id.clone(), text: message.clone() },
         )
     {
-        if let Some(claim) = claim {
-            claim.delivered(&deps.mstore, &block_id);
-        }
+        sending.consumed(&deps.mstore, &block_id);
         return Ok(());
     }
-    run_agent_turn_joining(
+    let dispatched = run_agent_turn_joining(
         deps,
         cmd.blockid,
         message,
@@ -483,10 +466,12 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
         cmd.joins_turn,
         cmd.resend.unwrap_or(false),
     )
-    .await?;
-    if let Some(claim) = claim {
-        claim.delivered(&deps.mstore, &block_id);
+    .await;
+    if let Err(e) = dispatched {
+        sending.refused(&deps.mstore);
+        return Err(e);
     }
+    sending.delivered(&deps.mstore, &block_id);
     // Right after the hidden message's own transcript line: replay
     // shows this card in its place (parseHistoryLines.ts).
     if let Some(frame) = fallback_card {

@@ -27,7 +27,7 @@ import type { PendingMessage } from "../../../agent-model/state";
 import type { UserMessageNode } from "../../../agent-model/types";
 import { STARTUP_HEADING_RE } from "../stream-parser";
 import type { StreamFlushQueue } from "../stream-flush-queue";
-import { askKept } from "./held-kept";
+import { askKept, showUnsent } from "./held-kept";
 
 /** How long a delivered held message may wait for its acceptance event before the pane settles it itself. */
 export const SETTLE_WITHOUT_EVENT_MS = 15_000;
@@ -158,7 +158,7 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
         MOS.makeORef("block", opts.blockId),
     );
     onCleanup(() => acceptedUnsub());
-
+    showGivenUp(opts.blockId, opts.model);
     settleDeliveredWithoutEvent(opts.blockId, getPending, accept, opts.model);
 
     // srv holds a message while the agent's process is alive (a turn running, or only a command the model sent to
@@ -168,6 +168,14 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
         opts.model.dispatchPane({ type: "PendingMessageWaiting", id: data.message_id, ahead: data.ahead });
     }, MOS.makeORef("block", opts.blockId));
     onCleanup(() => queuedUnsub());
+}
+
+/** srv gave up a queued message (its turn couldn't start, a compaction was stopped): it waits for the person. */
+function showGivenUp(blockId: string, model: AgentPaneModel): void {
+    const unsub = onMuxEvent(WpsEvent.AgentMessageUnsent, (data) => {
+        if (data.message_id) showUnsent(blockId, model, data.message_id);
+    }, MOS.makeORef("block", blockId));
+    onCleanup(() => unsub());
 }
 
 /**
@@ -205,7 +213,11 @@ function settleDeliveredWithoutEvent(
                     );
                     const asked = askKept(blockId, m.id);
                     if (!asked) return accept(m.id, false);
-                    void asked.then((kept) => (kept ? stillWaiting(m.id, kept.waiting_ahead ?? 0) : accept(m.id, false)));
+                    void asked.then((kept) => {
+                        if (!kept) return accept(m.id, false);
+                        if (kept.unsent) return showUnsent(blockId, model, m.id);
+                        stillWaiting(m.id, kept.waiting_ahead ?? 0);
+                    });
                 }, wait),
             );
         }

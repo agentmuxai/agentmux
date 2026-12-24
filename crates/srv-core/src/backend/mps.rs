@@ -70,6 +70,7 @@ pub const EVENT_AGENT_MESSAGE_ACCEPTED: &str = "agent-message-accepted";
 /// model sent to the background), so the message waits for that process to end. Lets the pane say so, and how many
 /// messages are ahead, instead of "reaching the agent any moment". Payload: `{ block_id, message_id, ahead }`.
 pub const EVENT_AGENT_MESSAGE_QUEUED: &str = "agent-message-queued";
+pub const EVENT_AGENT_MESSAGE_UNSENT: &str = "agent-message-unsent";
 /// One message between two agents was handled by this srv: ids and times only, never its text
 /// (`message_flow`). Not scoped: any window may subscribe. Payload: `MessageFlowEvent`.
 pub const EVENT_MESSAGE_FLOW: &str = "message-flow";

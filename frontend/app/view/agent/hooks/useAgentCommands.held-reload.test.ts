@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot } from "solid-js";
 
-type Kept = { message_id: string; text: string; attachments?: unknown[]; resend?: boolean; waiting_ahead?: number; queued_at_ms?: number };
+type Kept = { message_id: string; text: string; attachments?: unknown[]; resend?: boolean; waiting_ahead?: number; queued_at_ms?: number; unsent?: boolean };
 
 const hub = vi.hoisted(() => ({
     kept: new Map<string, Kept[]>(),
@@ -33,7 +33,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         AgentInputCommand: (...args: unknown[]) => hub.agentInput(...args),
         AgentHeldMessagesCommand: async (_c: unknown, cmd: { agent_id: string; add?: Kept; remove?: string }) => {
             let rows = hub.kept.get(cmd.agent_id) ?? [];
-            if (cmd.add) rows = [...rows, cmd.add];
+            if (cmd.add) rows = [...rows.filter((r) => r.message_id !== cmd.add!.message_id), cmd.add];
             const removed = !!cmd.remove && rows.some((r) => r.message_id === cmd.remove);
             if (cmd.remove) {
                 rows = rows.filter((r) => r.message_id !== cmd.remove);
@@ -54,6 +54,7 @@ import { useAgentCommands } from "./useAgentCommands";
 import { RpcApi } from "@/app/store/rpc-api";
 import { refusedSendOf } from "../failure/refused-send";
 import { leavePaneAgent } from "../leave-pane-agent";
+import { showUnsent } from "./held-kept";
 import { registerComposerRestore } from "../composer-restore";
 import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { snapshot as paneSnapshot, __resetAllSlots as resetPaneStateSlots } from "@/app/store/agent-pane-state-store";
@@ -110,7 +111,7 @@ function pane(blockId: string, agentId = "agent-1") {
         isBackendTurnConfirmedIdle: () => false,
         backToPicker: async () => {},
     });
-    return { commands, meta, pending: () => paneSnapshot(blockId)?.pending ?? [] };
+    return { commands, meta, model, pending: () => paneSnapshot(blockId)?.pending ?? [] };
 }
 
 const sent = () => hub.agentInput.mock.calls.map((c) => c[1] as { message: string; message_id: string; attachments?: unknown[] });
@@ -193,13 +194,90 @@ describe("a message held in the pane survives a reload", () => {
         });
     });
 
-    it("drops the copy of a send srv refused, so a later reload does not send it", async () => {
+    it("keeps a send srv refused, unsent, until its text is back in the composer", async () => {
+        vi.useFakeTimers();
         hub.agentInput.mockRejectedValue(new Error("no controller for block"));
         await createRoot(async (dispose) => {
             const { commands } = pane("block-before");
             await commands.sendMessage("refused", true);
             await commands.flushHeldMessages();
+            expect(hub.kept.get("agent-1")).toMatchObject([{ text: "refused", unsent: true }]);
+            await vi.advanceTimersByTimeAsync(1_100);
             expect(hub.kept.get("agent-1")).toEqual([]);
+            dispose();
+        });
+        vi.useRealTimers();
+    });
+
+    it("keeps a refused message's copy when the person goes Back before its text is back with them", async () => {
+        hub.agentInput.mockRejectedValue(new Error("no controller for block"));
+        await createRoot(async (dispose) => {
+            const { commands } = pane("block-before");
+            await commands.sendMessage("refused", true);
+            await commands.flushHeldMessages();
+            await leavePaneAgent("block-before", { stop: async () => {}, setMeta: async () => {} });
+            expect(hub.kept.get("agent-1")).toMatchObject([{ text: "refused", unsent: true }]);
+            dispose();
+        });
+    });
+
+    it("drops a refused message's copy once the same text is sent again", async () => {
+        hub.agentInput.mockRejectedValueOnce(new Error("no controller for block"));
+        await createRoot(async (dispose) => {
+            const { commands } = pane("block-before");
+            await commands.sendMessage("again", true);
+            await commands.flushHeldMessages();
+            const [first] = hub.kept.get("agent-1")!;
+            await commands.sendMessage("again", true);
+            await commands.flushHeldMessages();
+            expect(hub.kept.get("agent-1")!.map((k) => k.message_id)).not.toContain(first.message_id);
+            dispose();
+        });
+    });
+
+    it("shows a message that couldn't be sent as one to Send or Remove, and never sends it by itself", async () => {
+        hub.kept.set("agent-1", [
+            { message_id: "m-send", text: "send me", unsent: true, queued_at_ms: Date.now() },
+            { message_id: "m-drop", text: "drop me", unsent: true, queued_at_ms: Date.now() },
+        ]);
+        hub.status.mockResolvedValue({ turn_active: false });
+        await createRoot(async (dispose) => {
+            const { commands, pending } = pane("block-after");
+            await commands.restoreHeldMessages();
+            expect(pending().map((m) => [m.id, m.old])).toEqual([["m-send", true], ["m-drop", true]]);
+            expect(sent()).toEqual([]);
+
+            await commands.removeOldHeld("m-drop");
+            await commands.sendOldHeld("m-send");
+
+            expect(sent().map((c) => c.message_id)).toEqual(["m-send"]);
+            expect(hub.kept.get("agent-1")!.map((k) => k.message_id)).toEqual(["m-send"]);
+            dispose();
+        });
+    });
+
+    it("turns a queued message srv gave up into a row to Send or Remove", async () => {
+        await createRoot(async (dispose) => {
+            const { commands, pending, model } = pane("block-before");
+            await commands.sendMessage("queued", true);
+            const [row] = pending();
+
+            showUnsent("block-before", model, row.id);
+
+            expect(pending()).toMatchObject([{ id: row.id, text: "queued", old: true }]);
+            await commands.removeOldHeld(row.id);
+            expect(pending()).toEqual([]);
+            expect(hub.kept.get("agent-1")).toEqual([]);
+            dispose();
+        });
+    });
+
+    it("says which agent a message is for, so srv can refuse it for another", async () => {
+        await createRoot(async (dispose) => {
+            const { commands } = pane("block-before");
+            await commands.sendMessage("for you", true);
+            await commands.flushHeldMessages();
+            expect(hub.agentInput.mock.calls[0][1]).toMatchObject({ agent_id: "agent-1" });
             dispose();
         });
     });

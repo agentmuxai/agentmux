@@ -80,12 +80,17 @@ pub fn left_for_replacement_holds(message_id: &str) -> bool {
     held
 }
 
-/// Take `message_id` off what a replaced controller left for `block_id`'s next one: another pane is taking it over.
-pub fn release_left_for_replacement(block_id: &str, message_id: &str) {
+/// Take what `gone` picks off what a replaced controller left for `block_id`'s next one.
+pub(super) fn drop_left_for_replacement(block_id: &str, gone: &dyn Fn(&SubprocessSpawnConfig) -> bool) {
     if let Some(left) = LEFT_FOR_REPLACEMENT.lock().unwrap().as_mut().and_then(|map| map.get_mut(block_id)) {
-        left.held.retain(|c| !super::withdraw::typed_as(c, message_id));
-        left.queued.retain(|c| !super::withdraw::typed_as(c, message_id));
+        left.held.retain(|c| !gone(c));
+        left.queued.retain(|c| !gone(c));
     }
+}
+
+/// Another pane is taking `message_id` over: it leaves what a replaced controller left for `block_id`.
+pub fn release_left_for_replacement(block_id: &str, message_id: &str) {
+    drop_left_for_replacement(block_id, &|c| super::withdraw::typed_as(c, message_id));
 }
 
 /// Drop what a replaced controller left for `block_id`: the block is gone, so nothing will take it.

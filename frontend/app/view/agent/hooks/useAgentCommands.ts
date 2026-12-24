@@ -32,14 +32,14 @@ import { isBangCommand, parseBangCommand } from "../bang-command";
 import type { ProviderDefinition } from "../providers";
 import type { DocumentNode } from "../../../agent-model/types";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
-import { forgetRefusedSend, isOpenInOtherPaneError, rememberRefusedSend } from "../failure/refused-send";
+import { forgetRefusedSend, isOpenInOtherPaneError, refusedSendOf, rememberRefusedSend } from "../failure/refused-send";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
 import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
 import { recallLatestWaiting, type Recalled, type WaitingRecall } from "./recall-waiting";
 import { isLeaving } from "../leave-pane-agent";
-import { dropHeld, hold, isTakenBackError, removeOld, restoreHeld, sendOld, type HeldMessage, type HeldState } from "./held-kept";
+import { dropCopies, dropHeld, hold, isTakenBackError, keepHeld, removeOld, restoreHeld, sendOld, type HeldMessage, type HeldState } from "./held-kept";
 
 /**
  * How long a pending message can sit unacknowledged before the reducer
@@ -1112,6 +1112,8 @@ async function postToBackend(
             blockid: opts.blockId,
             message,
             message_id: messageId,
+            // Refused if the pane shows another agent by the time srv gets it.
+            ...(typeof sentTo === "string" ? { agent_id: sentTo } : {}),
             ...(attachments?.length ? { attachments } : {}),
             ...(system ? { system: true } : {}),
             ...(resend ? { resend: true } : {}),
@@ -1120,7 +1122,10 @@ async function postToBackend(
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
         // This pane is the agent's live one: a message kept from an earlier refusal is stale.
+        const refused = refusedSendOf(opts.blockId);
         forgetRefusedSend(opts.blockId);
+        // Sent again (Retry, Move here): srv has the new send, so the old copies go.
+        if (refused?.text === message) dropCopies(refused.kept);
     } catch (err: any) {
         // Taken back in another page showing this pane: the row just goes. Nothing failed and nothing is owed back.
         const takenBack = isTakenBackError(String(err?.message ?? err));
@@ -1266,7 +1271,13 @@ function keepUnsent(
     if (stillShown) return;
     const attachments = (known ? known.attachments : s.attachmentsByMessage.get(messageId)) ?? [];
     const system = known ? known.system : s.systemMessages.has(messageId);
-    rememberRefusedSend(opts.blockId, { text, attachments, ...(system ? { system: true } : {}) });
+    // Refused again: the new copy is the one.
+    const before = refusedSendOf(opts.blockId);
+    if (before?.text === text) dropCopies(before.kept);
+    // The person's: srv keeps it, unsent, until its text is back with them or it is sent again.
+    const agentId = system ? undefined : (opts.block()?.meta?.["agentId"] as string | undefined);
+    if (agentId) void keepHeld(agentId, opts.blockId, { message_id: messageId, text, attachments, resend: false, unsent: true });
+    rememberRefusedSend(opts.blockId, { text, attachments, ...(system ? { system: true } : {}), ...(agentId ? { kept: [{ agentId, messageId }] } : {}) });
 }
 
 /** Refuse a held item: its auth was bad, or turned bad, so it is never sent. */
@@ -1291,7 +1302,8 @@ function rejectHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: H
         });
     }
     keepUnsent(opts, s, item.id, item.text, s.resendMessages.has(item.id));
-    if (item.keptFor) void dropHeld(item.keptFor, item.id);
+    // A resend's text is in the conversation; any other stays with srv, unsent.
+    if (item.keptFor && s.resendMessages.has(item.id)) void dropHeld(item.keptFor, item.id);
     s.attachmentsByMessage.delete(item.id);
     s.systemMessages.delete(item.id);
     opts.model.dispatchPane({ type: "PendingMessageRejected", id: item.id });
@@ -1317,6 +1329,7 @@ async function deliverHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, 
     const phase = snap?.turnPhase;
     const stopped = phase?.kind === "Interrupting" || (phase?.kind === "Done" && phase.outcome !== "completed");
     const joinsTurn = item.initiatedTurnOptimistically || stopped ? undefined : turnToJoin(snap?.turnLedger);
+    const resend = s.resendMessages.has(item.id);
     const taken = await deliverToBackend(
         opts,
         s,
@@ -1327,10 +1340,8 @@ async function deliverHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, 
         /* authFailureToPreserve */ null,
         joinsTurn,
     );
-    // Refused and handed back to the person: a later reload must not send it. One srv took is srv's to forget: it
-    // may only have queued it behind the running turn, and the copy is what survives a reload or a quit then. A pane
-    // that has left the agent handed nothing back, so the copy stays.
-    if (!taken && item.keptFor && !leftAgent(opts, item.keptFor)) await dropHeld(item.keptFor, item.id);
+    // The copy is srv's to delete. Only a refused resend's goes here: the conversation holds its text.
+    if (!taken && resend && item.keptFor && !leftAgent(opts, item.keptFor)) await dropHeld(item.keptFor, item.id);
 }
 
 /**

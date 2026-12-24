@@ -1160,6 +1160,12 @@ pub(crate) fn publish_message_accepted(broker: &super::mps::Broker, block_id: &s
     broker.publish_event::<super::mps_events::AgentMessageAccepted>(&payload, vec![format!("block:{}", block_id)], 0);
 }
 
+/// Publish `agent-message-unsent` for `message_id` on `block:<id>`: the queued message was given up.
+pub(crate) fn publish_message_unsent(broker: &super::mps::Broker, block_id: &str, message_id: &str) {
+    let payload = MessageAcceptedEvent { block_id: block_id.to_string(), message_id: message_id.to_string() };
+    broker.publish_event::<super::mps_events::AgentMessageUnsent>(&payload, vec![format!("block:{}", block_id)], 0);
+}
+
 /// The `agent-message-queued` event's payload (`mps_events::AgentMessageQueued`).
 #[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -1200,6 +1206,12 @@ pub fn release_queued_message(block_id: &str, message_id: &str) -> bool {
     get_controller(block_id)
         .and_then(|ctrl| ctrl.as_any().downcast_ref::<subprocess::SubprocessController>().map(|c| c.release_queued(message_id)))
         .unwrap_or(true)
+}
+
+/// Whether `block_id`'s controller forgets a message's saved copy itself, when the agent accepts it. For any other the
+/// copy goes once the send returns.
+pub fn keeps_until_accepted(block_id: &str) -> bool {
+    get_controller(block_id).is_some_and(|ctrl| ctrl.as_any().downcast_ref::<subprocess::SubprocessController>().is_some())
 }
 
 /// `block_id`'s pane is leaving its agent: every message srv keeps a copy of leaves its queues.

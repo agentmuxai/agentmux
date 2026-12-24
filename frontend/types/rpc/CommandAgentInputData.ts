@@ -6,6 +6,10 @@ import type { AttachmentRef } from "./AttachmentRef";
  */
 export type CommandAgentInputData = { blockid: string, 
 /**
+ * The agent the message is for: refused when the pane shows another by the time it arrives.
+ */
+agent_id?: string, 
+/**
  * The user's JSON message string.
  */
 message: string, 

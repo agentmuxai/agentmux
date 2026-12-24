@@ -1,0 +1,50 @@
+# A message that is waiting: one saved copy, one owner
+
+**Status:** proposed: agreed, and built on the branch this file ships with; nothing has shipped. The unsent row is a visible change: it gets a look check on macOS and Linux.
+
+## Rule
+
+**The saved copy (srv's row) is the message until the agent has it or the person does.** srv makes it and srv deletes it. A pane only asks for a deletion, and only for something the person did.
+
+Deleted on exactly these:
+
+1. The agent accepts the message.
+2. The person takes it: ArrowUp, Remove, or its text put back into the composer (Dismiss included).
+3. The person sends it again (Retry, Move here): the old row goes when srv accepts the new send.
+4. The person deletes the agent or its conversation: its rows go with it.
+
+Everything else keeps it: a refusal, a sign-in failure, a turn that cannot start, a stopped compaction, a stop, leaving the agent, a reload, an update, a restart, a closed pane, a replaced controller.
+
+## Three consequences
+
+1. **Every waiting message of the person's has a row.** Today only a message the pane held has one. `agentinput` makes one for any person's message before it is dispatched, so a message srv queues is covered too.
+2. **A message srv gave up on is kept and marked unsent.** It is never sent by itself. It shows as the row the pane already uses for old messages, with Send and Remove. So a failure after a reload still has its text, and the in-memory copy used by Retry and Move here is only a view of the row.
+3. **Only acceptance deletes for an agent that queues.** `Claim::delivered` no longer decides from whether the message is still in a queue, which another pane or a leaving one can change between the dispatch and the look. A message consumed without reaching the agent (`/new`, `/reset`) is deleted where it is consumed.
+
+## Leaving an agent
+
+- All of the agent's person messages leave the pane's queues, including what a replaced controller left for the block. With consequence 1 none has to stay.
+- `agentinput` carries the agent the message is for, and srv refuses it when the block shows another one. This covers a second page open on the same pane, which the leaving page cannot stop.
+
+## Transitions, each with a test
+
+| From | Event | Row | Test |
+|---|---|---|---|
+| none | pane holds it | made | pane test |
+| none | srv receives a person's message | made | srv |
+| waiting | agent accepts it | deleted | srv-core |
+| waiting | ArrowUp, Remove, text back in composer | deleted | pane |
+| waiting | refused, sign-in failed | kept, unsent | pane: then reload, then Back |
+| queued | turn cannot start, compaction stopped | kept, unsent | srv-core |
+| queued | stop, controller replaced | kept | srv-core |
+| queued | leave the agent, another agent launched | kept, off every queue | srv-core |
+| queued | released between queueing and `delivered()` | kept | srv |
+| kept | another pane opens the agent | moved to it | srv |
+| kept | a send for an agent the pane no longer shows | kept, refused | srv |
+| any | the agent or its conversation is deleted | deleted | srv-core |
+
+## Known and not covered
+
+- If clearing the pane fails after srv has released its queued messages, their rows show as waiting until a reload. Nothing is lost.
+- Claude's persistent process takes a message at once; its row goes when the send returns, including the short wait while that process is still starting.
+- A pane closed in the instant between a message being queued and the send returning: the row is deleted with it.

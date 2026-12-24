@@ -77,7 +77,7 @@ const agentOf = (pane: HeldPane): string | undefined => pane.block()?.meta?.["ag
 export const isTakenBackError = (error: string): boolean => error.includes("message taken back");
 
 /** `blockId`: the pane holding it, which alone brings it back while that pane exists. */
-async function keepHeld(agentId: string, blockId: string, entry: HeldMessageEntry): Promise<void> {
+export async function keepHeld(agentId: string, blockId: string, entry: HeldMessageEntry): Promise<void> {
     try {
         await RpcApi.AgentHeldMessagesCommand(TabRpcClient, { agent_id: agentId, blockid: blockId, add: entry });
     } catch {
@@ -91,6 +91,49 @@ export async function dropHeld(agentId: string, messageId: string): Promise<void
     } catch {
         // srv drops it itself when it takes the message.
     }
+}
+
+/** A kept copy of srv's, by the agent it is for and its message id. */
+export interface KeptCopy {
+    agentId: string;
+    messageId: string;
+}
+
+/** The person has these messages again, or sent them again: srv's copies go. */
+export function dropCopies(copies: KeptCopy[] | undefined): void {
+    for (const c of copies ?? []) void dropHeld(c.agentId, c.messageId);
+}
+
+/** Show the pane's row `id` as one that couldn't be sent: Send and Remove, and nothing sends it by itself. */
+export function showUnsent(blockId: string, model: Pick<AgentPaneModel, "dispatchPane">, id: string): void {
+    const row = paneSnapshot(blockId)?.pending.find((m) => m.id === id);
+    if (!row || row.old) return;
+    model.dispatchPane({ type: "PendingMessageRejected", id }, "system");
+    model.dispatchPane(
+        {
+            type: "PendingMessageQueued",
+            id,
+            text: row.text,
+            at: row.createdAt,
+            enqueuedWhileBusy: true,
+            ...(row.attachments?.length ? { attachments: row.attachments } : {}),
+            ...(row.resend ? { resend: true } : {}),
+            old: true,
+        },
+        "system",
+    );
+}
+
+/** The old row `id` and what sending it takes: one restored from srv's copy, or one this page saw given up. */
+function oldRow(pane: HeldPane, s: HeldState, id: string): HeldMessage | undefined {
+    const restored = s.oldHeld.get(id);
+    if (restored) return restored;
+    const row = paneSnapshot(pane.blockId)?.pending.find((m) => m.id === id && m.old);
+    const agentId = agentOf(pane);
+    if (!row || !agentId) return undefined;
+    if (row.attachments?.length) s.attachmentsByMessage.set(id, row.attachments as AttachmentRef[]);
+    if (row.resend) s.resendMessages.add(id);
+    return heldFrom({ message_id: id, text: row.text, attachments: [], resend: !!row.resend }, agentId);
 }
 
 /** Removes a message's kept copy for this window to use: false when another had it already, so it is not this one's. */
@@ -139,6 +182,12 @@ export async function restoreHeld(pane: HeldPane, s: HeldState, flush: () => Pro
     if (s.isDisposed || agentOf(pane) !== agentId) return;
     const here = new Set([...s.heldQueue, ...(paneSnapshot(pane.blockId)?.pending ?? [])].map((m) => m.id));
     let back = kept.filter((k) => !here.has(k.message_id));
+    // One that couldn't be sent waits for the person, as a row of its own.
+    for (const k of back.filter((k) => k.unsent)) {
+        showKept(pane, s, k, true);
+        s.oldHeld.set(k.message_id, heldFrom(k, agentId));
+    }
+    back = back.filter((k) => !k.unsent);
     // One srv holds behind a running turn is delivered by srv, however long it has waited.
     const old = back.filter((k) => k.waiting_ahead === undefined && Date.now() - (k.queued_at_ms ?? Date.now()) > OLD_AFTER_MS);
     if (old.length > 0) {
@@ -242,7 +291,7 @@ async function flushIfIdle(pane: HeldPane, flush: () => Promise<void>): Promise<
 
 /** The person's Send on an old row: it joins the held queue like a message typed now. */
 export async function sendOld(pane: HeldPane, s: HeldState, id: string, flush: () => Promise<void>): Promise<void> {
-    const item = s.oldHeld.get(id);
+    const item = oldRow(pane, s, id);
     if (!item) return;
     s.oldHeld.delete(id);
     const attachments = s.attachmentsByMessage.get(id) ?? [];
@@ -257,7 +306,7 @@ export async function sendOld(pane: HeldPane, s: HeldState, id: string, flush: (
 
 /** The person's Remove on an old row. */
 export async function removeOld(pane: HeldPane, s: HeldState, id: string): Promise<void> {
-    const item = s.oldHeld.get(id);
+    const item = oldRow(pane, s, id);
     if (!item) return;
     s.oldHeld.delete(id);
     s.attachmentsByMessage.delete(id);

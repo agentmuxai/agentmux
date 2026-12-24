@@ -179,9 +179,9 @@ impl SubprocessController {
                 // Stopped: what was queued behind the compaction is dropped, or
                 // the next turn's drain would send it after the user stopped.
                 let dropped = std::mem::take(&mut self.inner.lock().unwrap().pending_messages);
-                // Dropped for good, as the note says: a reload must not send them.
+                // Not sent, as the note says: each waits for the person.
                 for id in dropped.iter().filter_map(|c| c.message_id.as_deref()) {
-                    self.forget_kept(id);
+                    self.give_up_kept(id);
                 }
                 let dropped = dropped.len();
                 tracing::info!(block_id = %self.block_id, dropped, "codex compact stopped");
@@ -418,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_compaction_forgets_the_kept_copy_of_what_it_drops() {
+    fn a_stopped_compaction_keeps_what_it_drops_unsent() {
         let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
         store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'codex')", []).unwrap();
         let kept = crate::backend::storage::agent_held_messages::HeldMessage {
@@ -428,12 +428,13 @@ mod tests {
             resend: false,
             queued_at_ms: 0,
             block_id: String::new(),
+            unsent: false,
         };
         store.held_message_add("a", &kept, 1).unwrap();
         let c = SubprocessController::new("tab".into(), "compact-stop".into(), None, None, Some(store.clone()), None, None, Arc::from("boot"));
         c.inner.lock().unwrap().pending_messages.push_back(SubprocessSpawnConfig { message_id: Some("m-1".into()), ..Default::default() });
         c.finish_codex_compact(None, Duration::from_millis(5), None);
-        assert!(store.held_messages("a").unwrap().is_empty());
+        assert!(store.held_messages("a").unwrap()[0].unsent);
     }
 
     /// The pane, a job and a worker's leader read how the turn ended: only a failed compaction was cut off.
