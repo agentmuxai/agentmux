@@ -1567,10 +1567,11 @@
           "type": "string"
         },
         "viewer": {
-          "description": "open editor: show the file in this viewer instead of the one the editor picks (for example hex for the bytes of any file, text to read a binary file as text, large for a text file over 10 MB)",
+          "description": "open editor: show the file in this viewer instead of the one the editor picks (for example hex for the bytes of any file, text to read a binary file as text, large for a text file over 10 MB, table for a CSV or TSV file)",
           "enum": [
             "text",
             "large",
+            "table",
             "image",
             "media",
             "pdf",

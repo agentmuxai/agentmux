@@ -6,8 +6,11 @@
  * offers. SPEC_EDITOR_REVAMP_UNIFIED_VIEWERS_2026_10_15.md §4.2.
  */
 
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { chooseViewer, droppedViewerOptions, isProgramPath, TEXT_MAX_BYTES, textNeedsSwitch, viewerForDropped, viewerOptions, type FileProbe } from "./viewer-choice";
+import { chooseViewer, droppedViewerOptions, isProgramPath, TEXT_MAX_BYTES, textNeedsSwitch, VIEWER_LABELS, viewerForDropped, viewerOptions, type FileProbe } from "./viewer-choice";
 
 const probe = (kind: string, size = 1000, extra: Partial<FileProbe> = {}): FileProbe => ({
     size,
@@ -128,5 +131,23 @@ describe("isProgramPath", () => {
         }
         expect(isProgramPath("C:/x/photo.png")).toBe(false);
         expect(isProgramPath("C:/x/exe")).toBe(false);
+    });
+});
+
+describe("the viewers an agent can ask for by name", () => {
+    // VIEWER_LABELS names every ViewerId: its type makes it.
+    const registry = Object.keys(VIEWER_LABELS).sort();
+    const root = join(dirname(fileURLToPath(import.meta.url)), "../../../../..");
+    const source = (path: string) => readFileSync(join(root, path), "utf8");
+    const list = (text: string, pattern: RegExp) => (JSON.parse(pattern.exec(text)![1]) as string[]).sort();
+
+    it("are all of them in pane.open's list", () => {
+        const rust = source("crates/srv/src/server/app_api/pane.rs");
+        expect(list(rust, /const VIEWERS: \[&str; \d+\] = (\[[^\]]*\]);/)).toEqual(registry);
+    });
+
+    it("are all of them in the MCP tool's enum", () => {
+        const schemas = source("crates/mcp/src/tool_schemas.rs");
+        expect(list(schemas, /"viewer":\s*\{[^}]*?"enum": (\[[^\]]*\])/)).toEqual(registry);
     });
 });
