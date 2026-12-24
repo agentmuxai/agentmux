@@ -156,6 +156,13 @@ pub fn steady() -> bool {
     !enabled() || (0..=4).contains(&last)
 }
 
+/// Whether a process is a second srv: a srv by name that is neither this one, nor a crash monitor, nor a child of this
+/// one. A child carries srv's own name and path for the instant between srv starting a program (git) and the program
+/// taking its place.
+fn is_another_srv(pid: u32, parent: Option<u32>, me: u32, name: &str, monitor: bool) -> bool {
+    pid != me && parent != Some(me) && !monitor && is_srv(name)
+}
+
 /// Another running srv, any build, as a sentence for the log and the Storage
 /// view; `None` when this srv is the only one. A reclaim swaps the store's
 /// file, so any open connection holds it off, not only an old build's
@@ -166,7 +173,8 @@ pub fn other_srv() -> Option<String> {
     sys.processes().iter().find_map(|(pid, process)| {
         let name = process.name().to_string_lossy().to_string();
         let monitor = process.cmd().iter().any(|a| a.to_string_lossy() == "--crash-monitor");
-        (pid.as_u32() != me && is_srv(&name) && !monitor).then(|| format!("{name} (pid {}) is running", pid.as_u32()))
+        is_another_srv(pid.as_u32(), process.parent().map(|p| p.as_u32()), me, &name, monitor)
+            .then(|| format!("{name} (pid {}) is running", pid.as_u32()))
     })
 }
 
@@ -193,7 +201,9 @@ pub fn who_blocks(store_dir: &Path) -> Option<String> {
     }
     for (pid, process) in sys.processes() {
         let name = process.name().to_string_lossy().to_string();
-        if !is_srv(&name) || process.cmd().iter().any(|a| a.to_string_lossy() == "--crash-monitor") {
+        let monitor = process.cmd().iter().any(|a| a.to_string_lossy() == "--crash-monitor");
+        // This srv itself is asked like any other; only its passing children are not.
+        if !is_srv(&name) || monitor || process.parent().is_some_and(|p| p.as_u32() == std::process::id()) {
             continue;
         }
         let file = dir.join(format!("{}.json", pid.as_u32()));

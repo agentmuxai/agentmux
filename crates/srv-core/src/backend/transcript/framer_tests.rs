@@ -731,3 +731,13 @@ async fn an_append_that_puts_a_group_behind_the_tail_wakes_the_framer() {
     let report = pass_with(&fs, &nobody_blocks, PASS_FRAMES, &mut HashSet::new(), agentmux_common::time::now_ms()).unwrap();
     assert_eq!(report.frames, 1);
 }
+
+#[test]
+fn a_child_of_this_srv_is_not_a_second_srv() {
+    let me = 100;
+    assert!(super::is_another_srv(200, Some(1), me, "agentmux-srv", false));
+    assert!(!super::is_another_srv(200, Some(me), me, "agentmux-srv", false), "srv starting git, caught before git took its place");
+    assert!(!super::is_another_srv(me, Some(1), me, "agentmux-srv", false));
+    assert!(!super::is_another_srv(200, Some(1), me, "agentmux-srv", true));
+    assert!(!super::is_another_srv(200, Some(1), me, "git", false));
+}
