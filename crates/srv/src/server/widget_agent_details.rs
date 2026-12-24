@@ -134,7 +134,10 @@ fn plan(number: usize, named: Option<&Account>, usage: &Value) -> Value {
         .as_object()
         .into_iter()
         .flatten()
-        .filter_map(|(name, w)| Some(json!({ "name": name, "usedPercent": w["used_percent"].as_f64()?, "resetsAt": w["resets_at_ms"].as_u64() })))
+        .filter_map(|(name, w)| {
+            let used = w["used_percent"].as_f64()?;
+            Some(json!({ "name": name, "usedPercent": used, "resetsAt": w["resets_at_ms"].as_u64(), "observedAt": w["observed_at_ms"].as_u64() }))
+        })
         .collect();
     let mut out = json!({ "account": number, "windows": windows });
     if let Some(a) = named {

@@ -154,7 +154,8 @@ export interface AgentDetails {
         account: number;
         /** Needs `agents:accounts` as well. */
         accountName?: string;
-        windows: { name: string; usedPercent: number; resetsAt: number | null }[];
+        /** `observedAt`: when the percentage was read, which can be hours ago. */
+        windows: { name: string; usedPercent: number; resetsAt: number | null; observedAt: number | null }[];
     } | null;
 }
 

@@ -85,13 +85,15 @@ fn what_nobody_counted_is_null_and_not_zero() {
 #[test]
 fn an_accounts_name_is_there_only_when_it_was_granted() {
     let account = Account { key: "claude:0123456789abcdef".into(), label: "Work plan".into() };
-    let usage = json!({ "seven_day": { "used_percent": 55.0, "resets_at_ms": 2_000, "age_ms": 5 } });
+    let usage = json!({ "seven_day": { "used_percent": 55.0, "resets_at_ms": 2_000, "observed_at_ms": 1_000, "age_ms": 5 } });
     let without = plan(1, None, &usage);
-    assert_eq!(without, json!({ "account": 1, "windows": [{ "name": "seven_day", "usedPercent": 55.0, "resetsAt": 2_000 }] }));
+    assert_eq!(without, json!({ "account": 1, "windows": [{ "name": "seven_day", "usedPercent": 55.0, "resetsAt": 2_000, "observedAt": 1_000 }] }));
     let with = plan(1, Some(&account), &usage);
     assert_eq!(with["accountName"], "Work plan");
     assert!(!with.to_string().contains("0123456789abcdef"), "never the account's id: {with}");
     assert_eq!(plan(2, None, &Value::Null)["windows"], json!([]), "an account with no reading");
+    let undated = plan(1, None, &json!({ "seven_day": { "used_percent": 55.0 } }));
+    assert_eq!(undated["windows"][0]["observedAt"], Value::Null, "a reading nobody dated: unknown, not now");
 }
 
 #[test]
