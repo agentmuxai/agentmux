@@ -12,15 +12,18 @@ type Area = (i32, i32, i32, i32);
 /// The least a sign-in form is given, whatever the page asked for: a form cut off can't be finished.
 const LEAST: (i32, i32) = (400, 500);
 
+/// Room for the window's title bar, which comes on top of the size given: without it a tall popup ends under the taskbar.
+const TITLE_BAR: i32 = 40;
+
 /// Where a sign-in popup goes in the screen's work area: in the middle, at the size its page `asked` for (each side on
 /// its own), else tall and narrower than it is high, as a sign-in form is. It never leaves the work area.
 pub(crate) fn sign_in_bounds(work: Area, asked: (Option<i32>, Option<i32>)) -> Area {
     let (wx, wy, ww, wh) = work;
     let part = |of: i32, share: f64| (of as f64 * share).round() as i32;
-    let most_h = part(wh, 0.95);
+    let most_h = part(wh, 0.95) - TITLE_BAR;
     let h = asked.1.map_or(most_h, |h| h.max(LEAST.1)).min(most_h);
     let w = asked.0.map_or_else(|| part(ww, 0.55).min(part(h, 0.8)), |w| w.max(LEAST.0)).min(ww);
-    (wx + (ww - w) / 2, wy + (wh - h) / 2, w, h)
+    (wx + (ww - w) / 2, wy + (wh - h - TITLE_BAR) / 2, w, h)
 }
 
 /// The window CEF is about to make for a popup: what its page asked for, and what CEF was told.
@@ -92,28 +95,29 @@ mod tests {
     fn a_window_on_a_scaled_screen_is_as_large_as_on_any_other_and_in_its_middle() {
         // A 2560x1380 work area at 125%.
         let place = sign_in_bounds((0, 0, 2048, 1104), (Some(520), Some(640)));
-        assert_eq!(in_window_units(place, 1.25), (955, 290, 650, 800));
+        assert_eq!(in_window_units(place, 1.25), (955, 265, 650, 800));
         assert_eq!(in_window_units(place, 1.0), place);
     }
 
     #[test]
     fn a_sign_in_window_is_tall_and_in_the_middle() {
         let (x, y, w, h) = sign_in_bounds(SCREEN, (None, None));
-        assert_eq!((w, h), (790, 988));
-        assert_eq!((x, y), (565, 26));
+        assert_eq!((w, h), (758, 948));
+        assert_eq!((x, y), (581, 26));
+        assert!(y + h + TITLE_BAR <= SCREEN.3, "the title bar is counted too");
         // A narrow screen, and one that doesn't start at 0.
         let (x, y, w, h) = sign_in_bounds((1920, 40, 1000, 1900), (None, None));
-        assert!(w == 550 && h == 1805 && x == 2145 && y == 87, "{x} {y} {w} {h}");
+        assert!(w == 550 && h == 1765 && x == 2145 && y == 87, "{x} {y} {w} {h}");
     }
 
     #[test]
     fn the_size_the_page_asked_for_is_kept_when_a_form_fits_in_it_and_the_screen_holds_it() {
         let (x, y, w, h) = sign_in_bounds(SCREEN, (Some(500), Some(650)));
-        assert_eq!((x, y, w, h), (710, 195, 500, 650));
+        assert_eq!((x, y, w, h), (710, 175, 500, 650));
         let (_, _, w, h) = sign_in_bounds(SCREEN, (Some(1), Some(1)));
         assert_eq!((w, h), LEAST);
         let (x, y, w, h) = sign_in_bounds(SCREEN, (Some(9000), Some(9000)));
-        assert_eq!((x, y, w, h), (0, 26, 1920, 988));
+        assert_eq!((x, y, w, h), (0, 26, 1920, 948));
         assert_eq!(sign_in_bounds(SCREEN, (Some(500), None)).2, 500);
     }
 }
