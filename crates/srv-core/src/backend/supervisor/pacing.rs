@@ -13,15 +13,38 @@ use super::{SupervisorState, SupervisorStatus, Verdict};
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
 
-/// Continuations sent in the last hour, across every pane. In memory: a restart starts a fresh hour.
+/// Judge calls and continuations of the last hour, across every pane. `caps` keeps a copy in the store, so a restart does
+/// not start a fresh hour.
 #[derive(Debug, Default)]
 pub struct Budget {
     /// (reservation number, when) in the order they were taken.
     sent: VecDeque<(u64, u64)>,
     next: u64,
+    /// The stored hour has been read back.
+    restored: bool,
 }
 
 impl Budget {
+    /// Read the stored hour back, once: `load` gives what [`Budget::entries`] gave, and is not asked again after it answers.
+    pub fn restore_with<E: std::fmt::Display>(&mut self, load: impl FnOnce() -> Result<Vec<(u64, u64)>, E>) {
+        if self.restored {
+            return;
+        }
+        match load() {
+            Ok(stored) => {
+                self.next = stored.iter().map(|(n, _)| *n).max().unwrap_or(0).max(self.next);
+                self.sent.extend(stored);
+                self.restored = true;
+            }
+            Err(e) => tracing::warn!(error = %e, "supervisor: could not read its hourly count"),
+        }
+    }
+
+    /// (reservation number, when) of what is counted now.
+    pub fn entries(&self) -> Vec<(u64, u64)> {
+        self.sent.iter().copied().collect()
+    }
+
     /// Count a continuation sent at `now_ms` if fewer than `cap` went in the last
     /// hour (`cap` 0 is no cap) and return its reservation number for [`Budget::refund`];
     /// else `Err` with the milliseconds until one is free.

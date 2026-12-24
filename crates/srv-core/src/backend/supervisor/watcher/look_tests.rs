@@ -9,12 +9,16 @@ use std::sync::Arc;
 
 use serde_json::json;
 
+use crate::ambient::digest::TurnEnding;
+use crate::backend::agent_state::test_support;
 use crate::backend::blockcontroller::health::TriggerKind;
+use crate::backend::blockcontroller::{BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING};
 use crate::backend::obj::Block;
 use crate::backend::storage::filestore::{FileMeta, FileOpts};
 use crate::backend::storage::store::Store;
 use crate::backend::supervisor::settings::{self, SupervisorSettings};
-use crate::backend::supervisor::{runner, SupervisorAction, SupervisorState, SupervisorStatus, META_MODE};
+use crate::backend::supervisor::policy::{Action, TurnFacts};
+use crate::backend::supervisor::{runner, SupervisorAction, SupervisorMode, SupervisorState, SupervisorStatus, Verdict, META_MODE, META_STATE};
 
 use super::super::{for_test, Supervisor};
 
@@ -189,8 +193,102 @@ async fn the_next_agent_in_a_pane_inherits_nothing_of_the_last_ones_run() {
     let run = SupervisorState { continuations: 5, ..SupervisorState::default() };
     sup.runs.lock().unwrap().insert(pane.clone(), run);
     let block = store.get::<Block>(&pane).unwrap().unwrap();
-    let mode = crate::backend::supervisor::SupervisorMode::Steady;
+    let mode = SupervisorMode::Steady;
     assert_eq!(sup.state_for(&pane, &block, mode, 1).continuations, 0, "its meta holds no state: the run is over");
+}
+
+/// What the window writes when the agent leaves the pane or starts a new session, and then `next` launched into it.
+fn hand_over(store: &Store, pane: &str, next: &str) {
+    let mut block = store.get::<Block>(pane).unwrap().unwrap();
+    block.meta.remove(META_STATE);
+    block.meta.insert("agentId".into(), json!(next));
+    store.update(&mut block).unwrap();
+}
+
+fn has_state(store: &Store, pane: &str) -> bool {
+    store.get::<Block>(pane).unwrap().unwrap().meta.contains_key(META_STATE)
+}
+
+#[tokio::test]
+async fn the_next_agents_first_turn_does_not_save_the_last_ones_run_as_its_own() {
+    let (store, sup, pane) = answered("agent-look-next-turn");
+    turn_ends(&sup, &pane).await;
+    let armed = generation(&sup, &pane);
+    hand_over(&store, &pane, "another-agent");
+    sup.turn_started(&pane);
+    assert!(!has_state(&store, &pane));
+    assert!(sup.runs.lock().unwrap().get(&pane).is_none());
+    assert!(!sup.is_current(&pane, armed), "the look armed for the one that left is off");
+}
+
+#[tokio::test]
+async fn a_look_armed_for_one_agent_does_not_run_on_the_next() {
+    for next in ["another-agent", "agent-look-handed-over"] {
+        let (store, sup, pane) = answered("agent-look-handed-over");
+        turn_ends(&sup, &pane).await;
+        hand_over(&store, &pane, next);
+        sup.look_now(&pane, generation(&sup, &pane)).await;
+        assert!(!has_state(&store, &pane), "nothing is judged or written for {next}");
+    }
+}
+
+#[tokio::test]
+async fn a_continuation_being_prepared_is_dropped_when_the_agent_leaves() {
+    let (store, sup, pane) = answered("agent-look-left-mid-send");
+    turn_ends(&sup, &pane).await;
+    sup.start_delivery_for_test(&pane);
+    assert!(sup.delivery_wanted(&pane));
+    hand_over(&store, &pane, "agent-look-left-mid-send");
+    assert!(!sup.delivery_wanted(&pane), "a new session is not the run it was decided in");
+}
+
+/// Conclude a "continue" verdict on the pane, as a judge's answer would.
+async fn continue_it(sup: &Arc<Supervisor>, pane: &str) {
+    let now_ms = agentmux_common::time::now_ms_u64();
+    let facts = TurnFacts {
+        trigger: Some(TriggerKind::Agent),
+        steps: 2,
+        ending: TurnEnding::Statement,
+        supervisor_cancelled: false,
+        background_running: false,
+        reply: "r".to_string(),
+        now_ms,
+        unavailable: None,
+        limits: None,
+    };
+    let generation = sup.new_generation_for_test(pane);
+    let mut state = SupervisorState::new(SupervisorMode::Steady, now_ms);
+    let action = Action::Continue { n: 1, reason: "work is left".to_string() };
+    sup.conclude(pane, generation, &mut state, action, Some(Verdict::Continue), "", &facts, SupervisorMode::Steady, false, None).await;
+}
+
+#[tokio::test]
+async fn nothing_is_sent_to_an_agent_whose_own_sign_in_just_failed() {
+    let (store, sup, pane) = answered("agent-look-dead-sign-in");
+    set_meta(&store, &pane, &[("cmd", json!("claude")), ("cmd:env", json!({ "CLAUDE_CONFIG_DIR": format!("look-tests-{pane}") }))]);
+    let block = store.get::<Block>(&pane).unwrap().unwrap();
+    let target = runner::target_for(&store, &block).await.ok().expect("its own sign-in");
+    runner::note_failure(&target, "Failed to authenticate: OAuth session expired");
+    continue_it(&sup, &pane).await;
+    let state = state(&store, &pane);
+    assert_eq!(state.status, SupervisorStatus::Paused);
+    assert!(state.reason.contains("sign-in did not work"), "{}", state.reason);
+}
+
+#[tokio::test]
+async fn nothing_is_sent_to_an_agent_that_is_out_of_quota_by_then() {
+    let (store, sup, pane) = answered("agent-look-out-of-quota");
+    let resets = agentmux_common::time::now_ms_u64() + 600_000;
+    set_meta(
+        &store,
+        &pane,
+        &[(crate::backend::blockcontroller::core::META_LAST_FAILURE, json!({"code": "usage_limit", "title": "Usage limit reached", "detail": "", "retryable": false, "resetsAtMs": resets}))],
+    );
+    test_support::register_stub(&pane, BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING, false);
+    continue_it(&sup, &pane).await;
+    crate::backend::blockcontroller::delete_controller(&pane);
+    let state = state(&store, &pane);
+    assert!(state.reason.contains("Out of quota"), "{}", state.reason);
 }
 
 #[tokio::test]

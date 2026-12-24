@@ -201,18 +201,26 @@ pub(super) fn judged_words(model: &str, account: &str) -> String {
 /// Claude's small model through the CLI: the pane's own when it is a Claude agent on a Claude account that can run, else a
 /// signed-in Claude agent's on this computer.
 async fn claude_target(mstore: &Store, block: &Block) -> Option<JudgeTarget> {
-    let own = obj::meta_get_string(&block.meta, "agentProvider", "") == "claude";
-    // A pane on a model route or a server of its own has no live Claude account of its own: what its config folder still
-    // holds is the sign-in it had before it moved, which is expired or another person's, and a call on it only fails. Nor
-    // does a pane in a container run its own CLI on this computer, as a donor never is one (`pick_donor`). A donor's
-    // account judges those.
-    let in_container = crate::backend::container::container_of_meta(&block.meta).is_some();
-    let elsewhere = crate::ambient::cli::recovery_skips(&block.meta);
-    if own && !elsewhere && !in_container && !own_account_unavailable(mstore, block) && !sign_in_failed(&sign_in_key(&block.meta)) {
+    if has_own_sign_in(block) && !own_account_unavailable(mstore, block) && !sign_in_failed(&sign_in_key(&block.meta)) {
         let cli = CliTarget::from_meta(&block.meta)?;
         return Some(cli_target(cli, OWN_SIGN_IN.to_string(), &block.meta));
     }
     donor_target(mstore, Some(&block.oid)).await
+}
+
+/// Whether `block` is a Claude agent whose own sign-in runs both its turns and a judge call here. A pane on a model route
+/// or a server of its own has no live Claude account of its own: what its config folder still holds is the sign-in it had
+/// before it moved, which is expired or another person's, and a call on it only fails. Nor does a pane in a container run
+/// its own CLI on this computer, as a donor never is one (`pick_donor`). A donor's account judges those.
+fn has_own_sign_in(block: &Block) -> bool {
+    obj::meta_get_string(&block.meta, "agentProvider", "") == "claude"
+        && !crate::ambient::cli::recovery_skips(&block.meta)
+        && crate::backend::container::container_of_meta(&block.meta).is_none()
+}
+
+/// Whether the sign-in `block`'s turns run on failed when a judge call last used it ([`note_failure`]).
+pub(super) fn own_sign_in_failed(block: &Block) -> bool {
+    has_own_sign_in(block) && sign_in_failed(&sign_in_key(&block.meta))
 }
 
 /// Whether the pane's own Claude account is out of quota or signed out, so a call on it would only be refused.

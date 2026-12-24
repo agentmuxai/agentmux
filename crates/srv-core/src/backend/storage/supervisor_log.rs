@@ -44,6 +44,12 @@ const DAY_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_supervisor_judge_day (
         PRIMARY KEY (day, agent_id)
     );";
 
+/// The judge calls and continuations of the last hour, kept so a restart does not reset the hourly limit.
+const HOUR_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_supervisor_hour (
+        ticket   INTEGER PRIMARY KEY,
+        at_ms    INTEGER NOT NULL
+    );";
+
 /// Columns added after the table first shipped: each is added to a log made without it, so no row is lost. An older build
 /// reads and writes the columns it knows and leaves these at their defaults.
 const ADDED_COLUMNS: &[(&str, &str)] = &[
@@ -234,6 +240,28 @@ impl Store {
             params![calls, block_id],
         )?;
         Ok(())
+    }
+
+    /// Replace the stored hour with `sent`, as (reservation number, unix ms).
+    pub fn supervisor_hour_save(&self, sent: &[(u64, u64)]) -> Result<(), StoreError> {
+        let mut conn = self.conn.lock().unwrap();
+        conn.execute_batch(HOUR_SCHEMA)?;
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM db_supervisor_hour", [])?;
+        for (ticket, at_ms) in sent {
+            tx.execute("INSERT INTO db_supervisor_hour (ticket, at_ms) VALUES (?1, ?2)", params![*ticket as i64, *at_ms as i64])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The stored hour, oldest reservation first.
+    pub fn supervisor_hour_load(&self) -> Result<Vec<(u64, u64)>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch(HOUR_SCHEMA)?;
+        let mut stmt = conn.prepare("SELECT ticket, at_ms FROM db_supervisor_hour ORDER BY ticket")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?.max(0) as u64, r.get::<_, i64>(1)?.max(0) as u64)))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     /// Count one more judge call by `agent_id` on `day` (the UTC day number) unless a cap is reached (0 is no cap). The check

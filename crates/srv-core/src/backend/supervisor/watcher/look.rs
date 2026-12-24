@@ -16,7 +16,7 @@ use super::super::control::Mute;
 use super::super::policy::{self, PreJudge, TurnFacts};
 use super::super::send_gate;
 use super::super::settings::{self, SupervisorSettings};
-use super::super::{judge, pacing, supports, task_facts, SupervisorMode, SupervisorState, SupervisorStatus};
+use super::super::{judge, pacing, supports, task_facts, SupervisorMode, SupervisorState, SupervisorStatus, META_STATE};
 use super::{turn_active, Supervisor};
 
 /// After a restart, how soon a look whose time has passed is taken: long enough for the agents to be back.
@@ -100,6 +100,11 @@ impl Supervisor {
         if crate::ambient::digest::is_hidden_reinjection_active(block_id) {
             return;
         }
+        // The agent that ran here left: nothing of its run is this turn's, and a look armed for it is off.
+        if self.forget_if_cleared(block_id) {
+            self.next_generation(block_id);
+            return;
+        }
         let Some(block) = self.block(block_id) else { return };
         let stored = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).cloned().or_else(|| SupervisorState::from_meta(&block.meta));
         let Some(mut state) = stored.filter(|s| s.look_at_ms > 0) else { return };
@@ -125,6 +130,11 @@ impl Supervisor {
             return;
         }
         let Some(block) = self.block(block_id).filter(|b| supports(&b.meta)) else { return };
+        // Every look is armed by storing the run: with none, the agent it was for left the pane or started a new session.
+        if !block.meta.contains_key(META_STATE) {
+            self.forget_if_cleared(block_id);
+            return;
+        }
         let (mode, auto) = task_facts::mode_in_force(&self.mstore, &block);
         if mode == SupervisorMode::Off {
             return self.release_auto(block_id, generation, &block);
@@ -194,6 +204,10 @@ impl Supervisor {
             // A pause sends its own notice. A pane that is only not judged sends none, so the turn's still goes out.
             return self.finish_notice(block_id, trigger, finishes && state.status != SupervisorStatus::Paused);
         };
+        // Finding a judge takes a while, and the pane can change hands during it.
+        if self.moved_on(block_id, block) {
+            return super::super::caps::give_back(&self.mstore, &self.budget, ticket);
+        }
         state.status = SupervisorStatus::Judging;
         state.reason.clear();
         self.save(block_id, generation, state);
@@ -205,7 +219,7 @@ impl Supervisor {
         let Some((judged, why_not, judged_generation)) = self.run_judge(block_id, generation, &turn, &target, ticket).await else { return };
         generation = judged_generation;
         // While the judge ran: a newer turn ended, the mode changed, or anything else started the agent again.
-        if !self.is_current(block_id, generation) {
+        if !self.is_current(block_id, generation) || self.moved_on(block_id, block) {
             return;
         }
         // The first call failed and a cap refused its retry: the pane stops with the cap's reason, as at the first call.

@@ -1025,8 +1025,20 @@ async fn a_lower_rank_cannot_change_a_mode_a_higher_rank_set() {
     assert!(sup.set_mode_by(&pane, SupervisorMode::Off, by(Rank::Own, "worker")).await.is_err());
 
     sup.set_mode(&pane, SupervisorMode::Off).await.unwrap();
-    assert!(control::SetBy::from_meta(&meta_of_pane(&store, &pane)).is_none(), "off holds nobody's setting");
-    sup.set_mode_by(&pane, SupervisorMode::Steady, by(Rank::Own, "worker")).await.expect("with nothing on, an agent may turn itself on");
+    assert_eq!(control::SetBy::from_meta(&meta_of_pane(&store, &pane)).map(|s| s.rank), Some(Rank::Person), "the person's Off is theirs");
+    for lower in [by(Rank::Lead, "boss"), by(Rank::Own, "worker")] {
+        let err = sup.set_mode_by(&pane, SupervisorMode::Steady, lower).await.unwrap_err();
+        assert!(err.contains("SET_BY_HIGHER") && err.contains("the person"), "{err}");
+    }
+    assert_eq!(SupervisorMode::from_meta(&meta_of_pane(&store, &pane)), SupervisorMode::Off);
+    sup.set_mode(&pane, SupervisorMode::Steady).await.expect("the person lifts it");
+    sup.set_mode(&pane, SupervisorMode::Off).await.unwrap();
+    // A lead's or an agent's own Off holds nobody's setting.
+    let other = harness_pane(&store, "codex", "codex-json", "agent-ranked-own");
+    sup.set_mode_by(&other, SupervisorMode::Steady, by(Rank::Lead, "boss")).await.unwrap();
+    sup.set_mode_by(&other, SupervisorMode::Off, by(Rank::Lead, "boss")).await.unwrap();
+    assert!(control::SetBy::from_meta(&meta_of_pane(&store, &other)).is_none());
+    sup.set_mode_by(&other, SupervisorMode::Steady, by(Rank::Own, "worker")).await.expect("with nothing on, an agent may turn itself on");
 
     let log = store.supervisor_log_list(Some("agent-ranked"), 0, 20).unwrap();
     assert!(log.iter().any(|r| r.reason == "Set to Steady by the agent itself."), "{:?}", log.iter().map(|r| &r.reason).collect::<Vec<_>>());
@@ -1231,7 +1243,7 @@ async fn off_is_kept_as_a_mode_somebody_set() {
     sup.set_mode(&pane, SupervisorMode::Off).await.unwrap();
     let block = store.get::<crate::backend::obj::Block>(&pane).unwrap().unwrap();
     assert_eq!(block.meta.get(META_MODE), Some(&serde_json::json!("off")));
-    assert!(control::SetBy::from_meta(&block.meta).is_none(), "off holds nobody's setting");
+    assert_eq!(control::SetBy::from_meta(&block.meta).map(|s| s.rank), Some(control::Rank::Person));
     assert_eq!(task_facts::mode_in_force(&store, &block), (SupervisorMode::Off, false));
     assert!(!is_supervised_in(&store, &block));
 

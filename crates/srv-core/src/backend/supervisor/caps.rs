@@ -74,8 +74,7 @@ pub fn admit(mstore: &Store, budget: &Mutex<Budget>, agent_id: &str, now_ms: u64
         }
         Err(e) => tracing::warn!(error = %e, "supervisor: could not read its daily count; judging goes on"),
     }
-    let spent = budget.lock().unwrap_or_else(|e| e.into_inner()).spend(now_ms, settings.hourly);
-    match spent {
+    match spend_hour(mstore, budget, now_ms, settings.hourly) {
         Ok(ticket) => Ok(Ticket { day, agent_id: agent_id.to_string(), budget: ticket }),
         Err(wait_ms) => {
             if let Err(e) = mstore.supervisor_judge_give_back(day, agent_id) {
@@ -87,9 +86,34 @@ pub fn admit(mstore: &Store, budget: &Mutex<Budget>, agent_id: &str, now_ms: u64
     }
 }
 
+/// Count one judge call or continuation in the hour (`Budget::spend`), stored so that a restart keeps it.
+pub fn spend_hour(mstore: &Store, budget: &Mutex<Budget>, now_ms: u64, cap: u32) -> Result<u64, u64> {
+    let mut budget = budget.lock().unwrap_or_else(|e| e.into_inner());
+    budget.restore_with(|| mstore.supervisor_hour_load());
+    let spent = budget.spend(now_ms, cap);
+    if spent.is_ok() {
+        store_hour(mstore, &budget);
+    }
+    spent
+}
+
+/// Take back an hourly reservation whose judge call or continuation did not go.
+pub fn refund_hour(mstore: &Store, budget: &Mutex<Budget>, ticket: u64) {
+    let mut budget = budget.lock().unwrap_or_else(|e| e.into_inner());
+    budget.refund(ticket);
+    store_hour(mstore, &budget);
+}
+
+/// Written while the budget is held, so two changes are stored in the order they were made.
+fn store_hour(mstore: &Store, budget: &Budget) {
+    if let Err(e) = mstore.supervisor_hour_save(&budget.entries()) {
+        tracing::warn!(error = %e, "supervisor: could not store its hourly count");
+    }
+}
+
 /// Give back a call taken by [`admit`] that was never made.
 pub fn give_back(mstore: &Store, budget: &Mutex<Budget>, ticket: Ticket) {
-    budget.lock().unwrap_or_else(|e| e.into_inner()).refund(ticket.budget);
+    refund_hour(mstore, budget, ticket.budget);
     if let Err(e) = mstore.supervisor_judge_give_back(ticket.day, &ticket.agent_id) {
         tracing::warn!(error = %e, "supervisor: could not give back a judge call");
     }
@@ -161,6 +185,20 @@ mod tests {
         assert!(admit(&store, &budget, "a", NOW + 1, &s).is_err());
         give_back(&store, &budget, ticket);
         assert!(admit(&store, &budget, "a", NOW + 2, &s).is_ok());
+    }
+
+    #[test]
+    fn a_restart_does_not_start_a_fresh_hour() {
+        let store = Store::open_in_memory().unwrap();
+        let s = settings(2, 0, 0);
+        let before = Mutex::new(Budget::default());
+        assert!(admit(&store, &before, "a", NOW, &s).is_ok());
+        let second = admit(&store, &before, "b", NOW + 1, &s).unwrap();
+        // A new run of the server starts with an empty budget.
+        let after = Mutex::new(Budget::default());
+        assert!(admit(&store, &after, "c", NOW + 2, &s).unwrap_err().starts_with("Fleet budget reached: 2 "));
+        give_back(&store, &after, second);
+        assert!(admit(&store, &Mutex::new(Budget::default()), "c", NOW + 3, &s).is_ok(), "the one given back stays given back");
     }
 
     #[test]

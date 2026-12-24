@@ -344,19 +344,34 @@ impl Supervisor {
         state
     }
 
-    /// A pane whose stored state was cleared (its agent left) carries nothing of that run into the next: what is kept in
-    /// memory goes too. Read from the pane as it is now, not from a copy taken before the run's first save.
-    fn forget_if_cleared(&self, block_id: &str) {
+    /// A pane whose stored state was cleared (its agent left, or started a new session) carries nothing of that run into
+    /// the next: what is kept in memory goes too. Read from the pane as it is now, not from a copy taken before the run's
+    /// first save. Whether there was a run to forget.
+    fn forget_if_cleared(&self, block_id: &str) -> bool {
         if self.block(block_id).is_none_or(|b| b.meta.contains_key(META_STATE)) {
-            return;
+            return false;
         }
         if self.runs.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id).is_none() {
-            return;
+            return false;
         }
         self.due.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
         self.kept.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
         self.judged_by.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
         self.logged.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        self.pending_finish.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        true
+    }
+
+    /// Whether the pane is no longer what `read` was read of: another agent is in it, or the run it held was cleared.
+    /// What was armed or started on the strength of `read` is off then.
+    fn moved_on(&self, block_id: &str, read: &Block) -> bool {
+        let agent = |b: &Block| crate::backend::obj::meta_get_string(&b.meta, "agentId", "");
+        let had = read.meta.contains_key(META_STATE) || self.runs.lock().unwrap_or_else(|e| e.into_inner()).contains_key(block_id);
+        let moved = self.block(block_id).is_none_or(|now| agent(&now) != agent(read) || (had && !now.meta.contains_key(META_STATE)));
+        if moved {
+            self.forget_if_cleared(block_id);
+        }
+        moved
     }
 
     /// Keep `state` and write it to the pane's meta, for Swarm, unless a newer
@@ -414,7 +429,9 @@ impl Supervisor {
             Ok(admitted) => return Some(admitted),
             Err(refused) => refused,
         };
-        self.pause_for_refusal(block_id, generation, state, facts, refused, notify);
+        if !self.moved_on(block_id, block) {
+            self.pause_for_refusal(block_id, generation, state, facts, refused, notify);
+        }
         None
     }
 
@@ -815,9 +832,14 @@ impl Supervisor {
             self.look_after_typing(block_id, generation, state, due, facts.now_ms);
             return;
         }
+        // Its turns would fail, so none is started. Read now: it can have become so since the turn ended.
+        if let (Action::Continue { .. }, Some(why)) = (&action, self.cannot_run(block_id)) {
+            undeliverable = true;
+            action = Action::Pause(pacing::undelivered(&why));
+        }
         if let Action::Continue { n, reason } = &action {
             let hourly = settings::SupervisorSettings::current().hourly;
-            let spent = self.budget.lock().unwrap_or_else(|e| e.into_inner()).spend(facts.now_ms, hourly);
+            let spent = super::caps::spend_hour(&self.mstore, &self.budget, facts.now_ms, hourly);
             match spent {
                 Err(wait_ms) => {
                     repeat_budget_notice = self.budget_noticed.swap(true, std::sync::atomic::Ordering::Relaxed);
@@ -837,7 +859,7 @@ impl Supervisor {
                     let delivered = deliver(block_id, &text).await;
                     self.delivering.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
                     if let Err(e) = delivered {
-                        self.budget.lock().unwrap_or_else(|e| e.into_inner()).refund(ticket);
+                        super::caps::refund_hour(&self.mstore, &self.budget, ticket);
                         // Turned off, or taken over, while the turn was being prepared: it was not sent, and what took the pane
                         // over owns its row, its notice and its next judgement.
                         if e == super::send_gate::NO_LONGER_WANTED {
@@ -932,6 +954,17 @@ impl Supervisor {
         self.save(block_id, generation, &state);
     }
 
+    /// Why a turn started in this pane now would fail: the agent is out of quota or signed out, or its own sign-in did not
+    /// work when the judge last called it. `None` when nothing says so.
+    fn cannot_run(&self, block_id: &str) -> Option<String> {
+        let now_ms = agentmux_common::time::now_ms_u64();
+        if let Some(why) = crate::backend::agent_state::unavailable_of_block(&self.mstore, None, block_id, now_ms) {
+            return Some(format!("{}.", why.reason()));
+        }
+        let block = self.block(block_id)?;
+        super::runner::own_sign_in_failed(&block).then(|| "its sign-in did not work when the judge used it. Sign it in again.".to_string())
+    }
+
     /// Why a continuation is not sent to this pane now (`send_gate::blocker`), or `None`.
     fn send_blocker(&self, block_id: &str, now_ms: u64) -> Option<String> {
         let block = self.block(block_id)?;
@@ -947,7 +980,8 @@ impl Supervisor {
         if !settings::enabled() || !self.is_current(block_id, generation) {
             return false;
         }
-        self.block(block_id).is_none_or(|b| task_facts::mode_in_force(&self.mstore, &b).0 != SupervisorMode::Off)
+        // Nor when the agent left the pane or started a new session: the run it was decided in is gone.
+        self.block(block_id).is_none_or(|b| b.meta.contains_key(META_STATE) && task_facts::mode_in_force(&self.mstore, &b).0 != SupervisorMode::Off)
     }
 
     /// A continuation that was dropped before it reached the agent: when nothing newer owns the pane (the Supervisor was
@@ -977,7 +1011,7 @@ impl Supervisor {
     }
 
     /// [`Supervisor::set_mode`] on behalf of `by`: refused when a higher rank set the mode now in force
-    /// (`control::may_set_mode`). What is on records who set it; off clears it.
+    /// (`control::may_set_mode`). What is on records who set it, and so does the person's Off; anyone else's Off clears it.
     pub async fn set_mode_by(self: &Arc<Self>, block_id: &str, mode: SupervisorMode, by: SetBy) -> Result<(), String> {
         let block = self.block(block_id).ok_or_else(|| "no such pane".to_string())?;
         control::may_set_mode(&block.meta, by.rank)?;
@@ -1007,7 +1041,7 @@ impl Supervisor {
                 let mut block = tx.must_get::<Block>(block_id)?;
                 // Off is kept as set, so the default for a worker holding a task (`supervisor:autoworkers`) does not take it back.
                 block.meta.insert(META_MODE.to_string(), serde_json::Value::String(mode.as_str().to_string()));
-                if mode == SupervisorMode::Off {
+                if mode == SupervisorMode::Off && by.rank != Rank::Person {
                     block.meta.remove(control::META_SET_BY);
                 } else {
                     block.meta.insert(control::META_SET_BY.to_string(), by.to_value());
