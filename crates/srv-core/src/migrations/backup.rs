@@ -6,6 +6,12 @@
 
 use std::path::Path;
 
+/// The name a copy has until it is whole: a folder that ends like this is never counted as a backup.
+const PARTIAL: &str = ".partial";
+
+/// Another AgentMux of this computer shares the backups folder, so what was made this lately is not pruned as "between".
+const RECENT_SECS: u64 = 60 * 60;
+
 /// Copy the stores a migration batch may write to
 /// `<home>/shared/backups/pre-migration-<version>-<ts>/`, as a splash step.
 /// `objects.db` is skipped when this process copied it forward from the
@@ -25,16 +31,41 @@ fn backup_stores_to(home: &Path, shared_store_path: &Path, data_dir: &Path, skip
         .unwrap_or(0);
     let identity_store = super::own_state::identity_store_beside(home, shared_store_path);
     let state = identity_store.parent().map(Path::to_path_buf).unwrap_or_else(|| home.join("shared"));
-    let backup_dir = state.join("backups").join(format!("pre-migration-{}-{}", version, ts));
-    let new = !backup_dir.exists();
-    std::fs::create_dir_all(&backup_dir)?;
-    let copied = copy_stores(shared_store_path, &identity_store, data_dir, &backup_dir, skip_objects);
-    // A partial folder is no backup, and on a full disk each retry would leave one more.
-    if copied.is_err() && new {
-        let _ = std::fs::remove_dir_all(&backup_dir);
+    let backups = state.join("backups");
+    // Copied under a name of its own, then renamed: a start killed mid-copy must not leave what reads as a backup.
+    let partial = backups.join(format!("pre-migration-{version}-{ts}.{}{PARTIAL}", std::process::id()));
+    std::fs::create_dir_all(&partial)?;
+    let copied = copy_stores(shared_store_path, &identity_store, data_dir, &partial, skip_objects)
+        .and_then(|()| name_backup(&partial, &backups, version, ts));
+    match copied {
+        // Pruned only after a good copy: after a failed one (a full disk) the older backups may be all there are.
+        Ok(()) => prune_old_backups(&state),
+        // A partial folder is no backup, and on a full disk each retry would leave one more.
+        Err(_) => {
+            let _ = std::fs::remove_dir_all(&partial);
+        }
     }
-    prune_old_backups(&state);
     copied
+}
+
+/// Give a whole copy its name, or the next second's when another AgentMux has taken this one. A scanner may hold a new
+/// file for a moment, so a refused rename is tried again.
+fn name_backup(partial: &Path, backups: &Path, version: &str, ts: u64) -> std::io::Result<()> {
+    let (mut at, mut tries) = (ts, 0);
+    loop {
+        let to = backups.join(format!("pre-migration-{version}-{at}"));
+        if to.exists() {
+            at += 1;
+            continue;
+        }
+        match std::fs::rename(partial, &to) {
+            Err(_) if tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            renamed => return renamed,
+        }
+    }
 }
 
 fn copy_stores(shared_store_path: &Path, identity_store: &Path, data_dir: &Path, backup_dir: &Path, skip_objects: bool) -> std::io::Result<()> {
@@ -50,14 +81,13 @@ fn copy_stores(shared_store_path: &Path, identity_store: &Path, data_dir: &Path,
 }
 
 /// Removes backups older than 30 days, and of each version all but the first (from before anything of that version ran)
-/// and the newest: a start that fails and is retried would otherwise add a full copy of the stores each time.
+/// and the newest: a start that fails and is retried would otherwise add a full copy of the stores each time. One of
+/// those made within the last hour stays, and so does an unfinished copy that young: its start may still be running.
 fn prune_old_backups(state: &Path) {
     let backups_dir = state.join("backups");
-    let cutoff = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-        .saturating_sub(30 * 24 * 60 * 60); // 30 days
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let cutoff = now.saturating_sub(30 * 24 * 60 * 60); // 30 days
+    let recent = now.saturating_sub(RECENT_SECS);
 
     let Ok(entries) = std::fs::read_dir(&backups_dir) else { return };
     let mut per_version: std::collections::HashMap<String, Vec<(u64, std::path::PathBuf)>> = Default::default();
@@ -67,6 +97,14 @@ fn prune_old_backups(state: &Path) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().to_string();
+        // "pre-migration-<version>-<ts>.<pid>.partial": never a backup, and removed once it was left behind.
+        if let Some(unfinished) = name.strip_suffix(PARTIAL) {
+            let began = unfinished.rsplit_once('.').and_then(|(copy, _pid)| copy.rsplit_once('-')?.1.parse::<u64>().ok());
+            if began.is_some_and(|ts| ts < recent) {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+            continue;
+        }
         // "pre-migration-<version>-<ts>"
         let Some((of, ts)) = name.rsplit_once('-').and_then(|(of, ts)| Some((of, ts.parse::<u64>().ok()?))) else { continue };
         if ts < cutoff {
@@ -78,8 +116,10 @@ fn prune_old_backups(state: &Path) {
     for mut backups in per_version.into_values() {
         backups.sort();
         backups.pop();
-        for (_, between) in backups.into_iter().skip(1) {
-            let _ = std::fs::remove_dir_all(between);
+        for (ts, between) in backups.into_iter().skip(1) {
+            if ts < recent {
+                let _ = std::fs::remove_dir_all(between);
+            }
         }
     }
 }
@@ -120,7 +160,7 @@ mod tests {
         let backups = home.path().join("shared/backups");
         let version = env!("CARGO_PKG_VERSION");
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-        let earlier: Vec<String> = [300, 200, 100].iter().map(|ago| format!("pre-migration-{version}-{}", now - ago)).collect();
+        let earlier: Vec<String> = [30_000, 20_000, 10_000].iter().map(|ago| format!("pre-migration-{version}-{}", now - ago)).collect();
         let other = format!("pre-migration-0.1.0-{}", now - 400);
         for name in earlier.iter().chain([&other]) {
             std::fs::create_dir_all(backups.join(name)).unwrap();
@@ -130,6 +170,56 @@ mod tests {
         assert_eq!(left.len(), 3, "{left:?}");
         assert!(left.contains(&earlier[0]) && left.contains(&other), "{left:?}");
         assert!(!left.contains(&earlier[1]) && !left.contains(&earlier[2]), "{left:?}");
+    }
+
+    /// A home with one store, and in its backups folder one folder for each name.
+    fn home_with(folders: &[String]) -> (tempfile::TempDir, tempfile::TempDir) {
+        let home = tempfile::tempdir().unwrap();
+        db(&home.path().join("shared/store.db"));
+        for name in folders {
+            std::fs::create_dir_all(home.path().join("shared/backups").join(name)).unwrap();
+        }
+        (home, tempfile::tempdir().unwrap())
+    }
+
+    fn secs_ago(ago: u64) -> u64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() - ago
+    }
+
+    fn there(home: &Path, name: &str) -> bool {
+        home.join("shared/backups").join(name).is_dir()
+    }
+
+    #[test]
+    fn a_backup_made_a_moment_ago_is_left_alone() {
+        let version = env!("CARGO_PKG_VERSION");
+        let earlier: Vec<String> = [300, 200, 100].iter().map(|ago| format!("pre-migration-{version}-{}", secs_ago(*ago))).collect();
+        let (home, data) = home_with(&earlier);
+        backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).unwrap();
+        assert!(earlier.iter().all(|name| there(home.path(), name)), "{earlier:?}");
+    }
+
+    #[test]
+    fn an_unfinished_copy_is_never_counted_as_a_backup() {
+        let version = env!("CARGO_PKG_VERSION");
+        let named = |ago: u64, end: &str| format!("pre-migration-{version}-{}{end}", secs_ago(ago));
+        let folders = [named(30_000, ".99.partial"), named(20_000, ""), named(10_000, ""), named(10, ".98.partial")];
+        let (home, data) = home_with(&folders);
+        backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).unwrap();
+        let [left_behind, first, between, running] = &folders;
+        assert!(!there(home.path(), left_behind), "an old unfinished copy goes");
+        assert!(there(home.path(), first), "the first whole backup is the one kept");
+        assert!(!there(home.path(), between));
+        assert!(there(home.path(), running), "a copy that may still be running stays");
+    }
+
+    #[test]
+    fn a_backup_that_fails_prunes_nothing() {
+        let old = vec![format!("pre-migration-0.1.0-{}", secs_ago(40 * 24 * 60 * 60))];
+        let (home, data) = home_with(&old);
+        std::fs::write(home.path().join("shared/identity-store.db"), "not a database, and long enough to be read as one").unwrap();
+        assert!(backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).is_err());
+        assert!(there(home.path(), &old[0]), "it may be the only backup there is");
     }
 
     #[test]
