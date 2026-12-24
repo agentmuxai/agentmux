@@ -17,6 +17,7 @@ import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AgentComposerStrip } from "./AgentComposerStrip";
+import { HELD_ACCOUNT_MS } from "./composer-first-draw";
 
 // AgentRuntimeDropup (rendered via showControls()) imports this — same mock
 // AgentRuntimeDropup.test.tsx uses; only exercised by the reagent P1
@@ -890,6 +891,66 @@ describe("AgentComposerStrip — the hover names the agent as the cause of a com
 
     it("calls it a /compact when the pane carries no mark", () => {
         expect(hover({})).toContain("a /compact.");
+    });
+});
+
+describe("AgentComposerStrip — the account's place in the first frame after a reload", () => {
+    const remember = (value: unknown, ageMs = 1000) =>
+        sessionStorage.setItem("reload-memory:signin:held-block", JSON.stringify({ at: Date.now() - ageMs, value }));
+    const chip = (container: HTMLElement) => container.querySelector(".agent-composer-strip-auth");
+    const unseen = (container: HTMLElement) => chip(container)?.closest(".agent-composer-strip-slot-measure--unseen") != null;
+    afterEach(() => sessionStorage.clear());
+
+    it("keeps the room, unseen, while the sign-in check has not answered, and shows it when it has", () => {
+        remember({ status: "authenticated", email: "alice@example.com" });
+        const [status, setStatus] = createSignal<"unknown" | "authenticated">("unknown");
+        const [email, setEmail] = createSignal<string | undefined>(undefined);
+        const { container } = render(() => <AgentComposerStrip {...baseProps} blockId="held-block" authStatus={status()} authEmail={email()} />);
+        expect(chip(container)).toHaveTextContent("alice@example.com");
+        expect(unseen(container)).toBe(true);
+        // The check has answered and the address is not in yet: the room is still kept, unseen.
+        setStatus("authenticated");
+        expect(unseen(container)).toBe(true);
+        setEmail("alice@example.com");
+        expect(chip(container)).toHaveTextContent("alice@example.com");
+        expect(unseen(container)).toBe(false);
+    });
+
+    it("never shows the remembered address when the check answers otherwise, or another account is signed in", () => {
+        remember({ status: "authenticated", email: "alice@example.com" });
+        const [status, setStatus] = createSignal<"unknown" | "authenticated" | "unauthenticated">("unknown");
+        const [email, setEmail] = createSignal<string | undefined>(undefined);
+        const { container } = render(() => <AgentComposerStrip {...baseProps} blockId="held-block" authStatus={status()} authEmail={email()} />);
+        setStatus("unauthenticated");
+        expect(unseen(container)).toBe(false);
+        expect(chip(container)?.textContent).toContain("Not logged in");
+        expect(container.textContent).not.toContain("alice@example.com");
+        setStatus("authenticated");
+        setEmail("bob@example.com");
+        expect(chip(container)).toHaveTextContent("bob@example.com");
+        expect(container.textContent).not.toContain("alice@example.com");
+    });
+
+    it("keeps no room with nothing remembered, or something too old", () => {
+        const fresh = render(() => <AgentComposerStrip {...baseProps} blockId="held-block" authStatus="unknown" />);
+        expect(chip(fresh.container)).toBeNull();
+        cleanup();
+        remember({ status: "authenticated", email: null }, 60_000);
+        const old = render(() => <AgentComposerStrip {...baseProps} blockId="held-block" authStatus="unknown" />);
+        expect(chip(old.container)).toBeNull();
+    });
+
+    it("gives the room up when the check never answers", () => {
+        vi.useFakeTimers();
+        try {
+            remember({ status: "authenticated", email: null });
+            const { container } = render(() => <AgentComposerStrip {...baseProps} blockId="held-block" authStatus="unknown" />);
+            expect(chip(container)).not.toBeNull();
+            vi.advanceTimersByTime(HELD_ACCOUNT_MS + 1);
+            expect(chip(container)).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
 

@@ -40,6 +40,14 @@ export function menuEntriesFrom(items: ContextMenuItem[]): MenuEntry[] {
                 },
                 onSelect: item.click,
                 keepOpen: item.keepOpen,
+                actions: item.actions?.map((a) => ({
+                    label: a.label,
+                    art: a.art,
+                    icon: a.icon,
+                    shortcut: a.shortcut,
+                    disabled: a.enabled === false,
+                    onSelect: a.click,
+                })),
             };
         }));
 }

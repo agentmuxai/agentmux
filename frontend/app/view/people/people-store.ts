@@ -15,6 +15,9 @@ export const UNDO_MS = 10_000;
 
 export type PeopleStatus = "loading" | "ready" | "error" | "unavailable";
 
+/** What became of an action: done, turned down (the reason is shown), or nothing done because the entry is not what the page showed. */
+export type Outcome = "done" | "failed" | "stale";
+
 const [status, setStatus] = createSignal<PeopleStatus>("loading");
 const [people, setPeople] = createSignal<Person[]>([]);
 const [details, setDetails] = createSignal<Record<string, PersonDetail>>({});
@@ -22,14 +25,19 @@ const [detailFailed, setDetailFailed] = createSignal<Record<string, boolean>>({}
 const [revoked, setRevoked] = createSignal<Record<string, Share>>({});
 const [merged, setMerged] = createSignal<{ from: string; into: string; name: string } | null>(null);
 const [notice, setNotice] = createSignal<string | null>(null);
+const [stale, setStale] = createSignal<string | null>(null);
 
 export const peopleStatus = status;
 export const peopleList = people;
 export const peopleNotice = notice;
+/** Said over the list after an action found its entry changed, or null. */
+export const peopleStale = stale;
 /** The merge that can still be taken back, or null. */
 export const lastMerge = merged;
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
+/** The people whose page was asked for: read again on a change, also while there is nothing to show of one. */
+const asked = new Set<string>();
 let holders = 0;
 let unsubscribe: (() => void) | null = null;
 let offClient: (() => void) | null = null;
@@ -60,6 +68,17 @@ export function clearNotice(): void {
     setNotice(null);
 }
 
+export function clearStale(): void {
+    setStale(null);
+}
+
+/** Says that nothing was done, and reads the list again: the page that asked goes back to it. */
+async function outdated(message: string): Promise<Outcome> {
+    setStale(message);
+    await refresh();
+    return "stale";
+}
+
 function failed(e: unknown): void {
     setNotice(e instanceof Error ? e.message : String(e));
 }
@@ -67,6 +86,7 @@ function failed(e: unknown): void {
 export async function loadDetail(id: string): Promise<void> {
     const client = getPeopleClient();
     if (!client) return;
+    asked.add(id);
     try {
         const detail = await client.get(id);
         batch(() => {
@@ -86,7 +106,11 @@ async function refresh(): Promise<void> {
     }
     try {
         const list = await client.list();
+        const listed = new Set(list.map((p) => p.person_id));
+        const gone = people().filter((p) => !listed.has(p.person_id));
         batch(() => {
+            // An entry that left the list is not shown from what was read of it before.
+            if (gone.length > 0) setDetails((all) => Object.fromEntries(Object.entries(all).filter(([id]) => !gone.some((p) => p.person_id === id))));
             setPeople(list);
             setStatus("ready");
         });
@@ -104,8 +128,8 @@ export function reloadPeople(): Promise<void> {
 
 function onChanged(personId?: string): void {
     void refresh();
-    const loaded = Object.keys(details());
-    for (const id of personId ? loaded.filter((l) => l === personId) : loaded) void loadDetail(id);
+    const pages = [...asked];
+    for (const id of personId ? pages.filter((l) => l === personId) : pages) void loadDetail(id);
 }
 
 function connect(): void {
@@ -153,21 +177,16 @@ function after(key: string, ms: number, run: () => void): void {
 }
 
 /** Takes a share away at once, with no confirm (it only takes away), and leaves its Undo for UNDO_MS. */
-export async function revokeShare(personId: string, share: Share): Promise<void> {
-    const client = getPeopleClient();
-    if (!client) return;
+export async function revokeShare(personId: string, share: Share): Promise<Outcome> {
     const key = shareKey(personId, share);
-    try {
-        if (!(await client.revoke(personId, share.kind, share.ref))) return;
-    } catch (e) {
-        failed(e);
-        return;
-    }
+    const outcome = await act((c) => c.revoke(personId, share.kind, share.ref));
+    if (outcome !== "done") return outcome;
     setRevoked((all) => ({ ...all, [key]: share }));
     after(key, UNDO_MS, () => {
         setRevoked(({ [key]: _gone, ...rest }) => rest);
     });
     await loadDetail(personId);
+    return outcome;
 }
 
 export async function undoRevoke(personId: string, share: Share): Promise<void> {
@@ -189,60 +208,63 @@ export async function undoRevoke(personId: string, share: Share): Promise<void> 
     await loadDetail(personId);
 }
 
-async function act(call: (client: PeopleClient) => Promise<boolean>): Promise<boolean> {
+async function act(call: (client: PeopleClient) => Promise<boolean>, nothing = "people.notice.entryChanged"): Promise<Outcome> {
     const client = getPeopleClient();
-    if (!client) return false;
+    if (!client) return "failed";
+    setStale(null);
     try {
-        return await call(client);
+        if (await call(client)) return "done";
     } catch (e) {
         failed(e);
-        return false;
+        return "failed";
     }
+    return outdated(t(nothing));
 }
 
 /** Your own name for them; an empty one clears it. */
-export async function renamePerson(personId: string, nickname: string): Promise<boolean> {
-    const ok = await act((c) => c.rename(personId, nickname));
-    if (ok) await Promise.all([refresh(), loadDetail(personId)]);
-    return ok;
+export async function renamePerson(personId: string, nickname: string): Promise<Outcome> {
+    const outcome = await act((c) => c.rename(personId, nickname));
+    if (outcome === "done") await Promise.all([refresh(), loadDetail(personId)]);
+    return outcome;
 }
 
 /** Removes a person and everything shared with them, both ways. */
-export async function removePerson(personId: string): Promise<boolean> {
-    const ok = await act((c) => c.remove(personId));
-    if (ok) {
+export async function removePerson(personId: string): Promise<Outcome> {
+    const outcome = await act((c) => c.remove(personId), "people.notice.notRemoved");
+    if (outcome === "done") {
         setDetails(({ [personId]: _gone, ...rest }) => rest);
         await refresh();
     }
-    return ok;
+    return outcome;
 }
 
 /** Makes `fromId` part of `intoId`; the merge can be taken back for UNDO_MS. */
-export async function mergePeople(fromId: string, intoId: string): Promise<boolean> {
+export async function mergePeople(fromId: string, intoId: string): Promise<Outcome> {
     const name = personById(fromId)?.nickname || personById(fromId)?.name || fromId;
-    const ok = await act((c) => c.merge(fromId, intoId));
-    if (!ok) return false;
+    const outcome = await act((c) => c.merge(fromId, intoId));
+    if (outcome !== "done") return outcome;
     setDetails(({ [fromId]: _gone, ...rest }) => rest);
     setMerged({ from: fromId, into: intoId, name });
     after("merge", UNDO_MS, () => setMerged(null));
     await Promise.all([refresh(), loadDetail(intoId)]);
-    return true;
+    return outcome;
 }
 
 export async function undoMerge(): Promise<void> {
     const m = merged();
     if (!m) return;
-    const ok = await act((c) => c.split(m.from, m.into));
+    const outcome = await act((c) => c.split(m.from, m.into));
     clearTimeout(timers.get("merge"));
     timers.delete("merge");
     setMerged(null);
-    if (ok) await Promise.all([refresh(), loadDetail(m.into)]);
+    if (outcome === "done") await Promise.all([refresh(), loadDetail(m.into)]);
 }
 
 /** Forgets everything (a test's tidy-up). */
 export function resetPeopleStore(): void {
     for (const t of timers.values()) clearTimeout(t);
     timers.clear();
+    asked.clear();
     unsubscribe?.();
     offClient?.();
     unsubscribe = null;
@@ -256,5 +278,6 @@ export function resetPeopleStore(): void {
         setRevoked({});
         setMerged(null);
         setNotice(null);
+        setStale(null);
     });
 }

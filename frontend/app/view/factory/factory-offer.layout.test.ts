@@ -18,6 +18,7 @@ if (!BROWSER) console.info(NO_BROWSER_HINT);
 
 const offerCss = sass.compile(join(__dirname, "factory-offer.scss")).css;
 const optionsCss = sass.compile(join(__dirname, "factory-template-options.scss")).css;
+const kanbanCss = sass.compile(join(__dirname, "../kanban/kanban.scss")).css;
 
 const TOKENS = `:root{
   --main-text-color:#ddd;--secondary-text-color:#999;--accent-color:#58c142;--border-color:#444;
@@ -200,8 +201,7 @@ document.body.appendChild(out);
 
 let measured: Record<CaseName, Measured>;
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const panes = Object.entries(CASES)
         .map(([name, c]) => (c.kind === "kanban" ? kanbanCase(`case-${name}`, c.w, c.h, c.zoom) : shortcutsCase(`case-${name}`, c.w, c.h, c.zoom)))
         .concat(Object.entries(LOOKS).map(([name, c]) => lookCase(`case-${name}`, c.w, c.h)))
@@ -210,9 +210,8 @@ beforeAll(async () => {
     measured = await measureInBrowser(BROWSER, html, { width: 1100, height: 900 });
 }, 90_000);
 
-describe("the factory offer inside its pane", () => {
+describe.skipIf(!BROWSER)("the factory offer inside its pane", () => {
     it("caps the card near 60% of the pane and leaves the board at least 40%", () => {
-        if (!BROWSER) return;
         for (const name of Object.keys(CASES) as CaseName[]) {
             const m = measured[name];
             expect(m.ratio, `${name} card ratio`).toBeLessThanOrEqual(0.61);
@@ -221,7 +220,6 @@ describe("the factory offer inside its pane", () => {
     });
 
     it("keeps the title, docs link and Not now visible inside the card, and the list scrolls on its own", () => {
-        if (!BROWSER) return;
         for (const name of Object.keys(CASES) as CaseName[]) {
             const m = measured[name];
             expect(m.titleIn, `${name} title`).toBe(true);
@@ -235,7 +233,6 @@ describe("the factory offer inside its pane", () => {
     });
 
     it("drops the line in the tiny pane so the controls fit", () => {
-        if (!BROWSER) return;
         expect(measured.tiny.compact).toBe(true);
         expect(measured.tiny.lineShown).toBe(false);
         expect(measured.narrowTallZoom2.compact).toBe(true);
@@ -247,7 +244,6 @@ describe("the factory offer inside its pane", () => {
     });
 
     it("keeps Create and Back in view over a long flow, while a template is looked at", () => {
-        if (!BROWSER) return;
         for (const name of Object.keys(LOOKS)) {
             const m = (measured as unknown as Record<string, { createIn: boolean; backIn: boolean; cardOverflowX: number; boardRatio: number }>)[name];
             expect(m.createIn, `${name} Create`).toBe(true);
@@ -258,7 +254,6 @@ describe("the factory offer inside its pane", () => {
     });
 
     it("leaves Create's focus ring room inside the list that clips it", () => {
-        if (!BROWSER) return;
         for (const name of Object.keys(LOOKS)) {
             // The kit's ring is 2px, set 1px out (mixins.focus-ring).
             expect((measured as unknown as Record<string, { ringRoom: number }>)[name].ringRoom, name).toBeGreaterThanOrEqual(3);
@@ -266,7 +261,6 @@ describe("the factory offer inside its pane", () => {
     });
 
     it("has no sideways overflow, including a long word at 168px width", () => {
-        if (!BROWSER) return;
         for (const name of Object.keys(CASES) as CaseName[]) {
             const m = measured[name];
             expect(m.cardOverflowX, `${name} card overflow`).toBeLessThanOrEqual(1);
@@ -274,4 +268,48 @@ describe("the factory offer inside its pane", () => {
             expect(m.linksOverflowX, `${name} links overflow`).toBeLessThanOrEqual(1);
         }
     });
+});
+
+// The app's dark theme keeps light body text; on a white pane backdrop the offer's own surface is white, so text
+// that inherits the body's colour is nearly invisible. It must take the pane's ink instead, on a Kanban pane and
+// wherever else the offer is drawn.
+const WHITE_PANE = "--main-bg-color:#fff;--main-text-color:#111;--secondary-text-color:#444;--border-color:#bbb";
+
+function whitePaneCases(): string {
+    return `<div class="kanban-pane" id="in-kanban" style="${WHITE_PANE}">${cardMarkup()}<div class="kanban-card"><div class="kanban-card__title"><span class="kanban-card__text">Research and reports</span></div></div><p id="plain">plain</p></div>
+<div id="on-own" style="${WHITE_PANE}">${cardMarkup()}<div id="look" style="${WHITE_PANE}">${lookMarkup()}</div></div>`;
+}
+
+const WHITE_MEASURE = `
+const colour = (root, sel) => getComputedStyle(document.querySelector(root + " " + sel)).color;
+const result = {
+  inKanbanTitle: colour("#in-kanban", ".factory-offer__title"),
+  inKanbanName: colour("#in-kanban", ".factory-template-option__name"),
+  inKanbanCardText: colour("#in-kanban", ".kanban-card__text"),
+  inKanbanPlain: colour("#in-kanban", "#plain"),
+  ownTitle: colour("#on-own", ".factory-offer__title"),
+  ownName: colour("#on-own", ".factory-template-option__name"),
+  lookName: colour("#look", ".factory-look__name"),
+};
+const out = document.createElement("pre");
+out.id = "result";
+out.textContent = JSON.stringify(result);
+document.body.appendChild(out);
+`;
+
+describe.skipIf(!BROWSER)("the factory offer's text on a light pane in a dark app theme", () => {
+    it("takes its ink from the surface it is drawn on, not the app theme", async () => {
+        const html = `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${kanbanCss}\n${offerCss}\n${optionsCss}</style>${whitePaneCases()}<script>window.addEventListener("load",()=>{${WHITE_MEASURE}})</script>`;
+        const colours = await measureInBrowser<Record<string, string>>(BROWSER!, html, { width: 900, height: 1000 });
+        const paneInk = "rgb(17, 17, 17)";
+        expect(colours).toEqual({
+            inKanbanTitle: paneInk,
+            inKanbanName: paneInk,
+            inKanbanCardText: paneInk,
+            inKanbanPlain: paneInk,
+            ownTitle: paneInk,
+            ownName: paneInk,
+            lookName: paneInk,
+        });
+    }, 90_000);
 });
