@@ -213,8 +213,28 @@ describe("the details panel", () => {
         expect(panels()[0].contains(document.activeElement)).toBe(true);
     });
 
-    it("is not closed by a tooltip opening on a control inside it, but is by one opening elsewhere", () => {
+    it("stays pinned when a tooltip opens elsewhere while focus is in another pane", async () => {
+        const elsewhere = document.body.appendChild(document.createElement("input"));
         fireEvent.click(button("Alpha key"));
+        await vi.advanceTimersByTimeAsync(50);
+        elsewhere.focus();
+        claimOpen({ close: () => {} });
+        expect(panels().length).toBe(1);
+        elsewhere.remove();
+    });
+
+    it("forgets the pointer was on it when another row's panel takes its place", () => {
+        fireEvent.click(button("Alpha key"));
+        fireEvent.pointerEnter(panels()[0]);
+        fireEvent.click(button("Beta key"));
+        fireEvent.pointerEnter(zone("a"));
+        expect(panels()[0].getAttribute("aria-label")).toBe("Details of Alpha key");
+        claimOpen({ close: () => {} });
+        expect(panels().length).toBe(0);
+    });
+
+    it("opened by the pointer, is not closed by a tooltip opening on a control inside it, but is by one opening elsewhere", () => {
+        fireEvent.pointerEnter(zone("a"));
         fireEvent.pointerEnter(panels()[0]);
         claimOpen({ close: () => {} });
         expect(panels().length).toBe(1);
