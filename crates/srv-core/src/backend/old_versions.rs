@@ -11,7 +11,8 @@
 //!
 //! - it is older than the version this srv runs (a newer one is another build's, or a rollback
 //!   already taken: not ours to judge);
-//! - it is not one of the newest `keep_previous` older versions (the way back, one by default);
+//! - it is not one of the newest `keep_previous` older versions (the way back, one by default), and not the version
+//!   the running one copied its data from (after a rollback that is not the newest);
 //! - no running process names it: not in its command line, its working folder, its program path or
 //!   its environment (every agent's shell carries `AGENTMUX_DATA_DIR`), and the pid its `srv.lock`
 //!   records is not a live AgentMux process;
@@ -143,7 +144,7 @@ pub enum Keep {
     Running,
     /// Newer than the running version.
     NotOlder,
-    /// One of the newest older versions, kept as the way back.
+    /// A way back: one of the newest older versions, or the one the running version copied its data from.
     Rollback,
     /// A running process names it.
     InUse,
@@ -394,20 +395,36 @@ fn scan_dir(parent: &Path, kind: Kind, layout: &Layout, kept: &mut Vec<(PathBuf,
     out
 }
 
-fn judge(plan: &mut Plan, kind: Kind, mut entries: Vec<Entry>, running: (u64, u64, u64), policy: &Policy, now: SystemTime, in_use: &InUse) {
+/// The running version, and what its data says about where it came from.
+#[derive(Debug, Clone, Copy)]
+struct Origin {
+    running: (u64, u64, u64),
+    /// The version its data was copied from: after a rollback, not the newest older one.
+    came_from: Option<(u64, u64, u64)>,
+}
+
+impl Origin {
+    fn of(layout: &Layout, running: (u64, u64, u64)) -> Self {
+        let db = layout.versions_root.join(&layout.running).join("data").join("db");
+        let came_from = crate::migrations::carry_forward::carried_from(&db).and_then(|from| parse_version(&from));
+        Self { running, came_from }
+    }
+}
+
+fn judge(plan: &mut Plan, kind: Kind, mut entries: Vec<Entry>, origin: Origin, policy: &Policy, now: SystemTime, in_use: &InUse) {
     entries.sort_by(|a, b| b.key.cmp(&a.key));
     let mut older = 0;
     for e in entries {
-        let keep = if e.key == running {
+        let keep = if e.key == origin.running {
             Some(Keep::Running)
-        } else if e.key > running {
+        } else if e.key > origin.running {
             Some(Keep::NotOlder)
         } else {
             // A copy left by an update that failed is not a way back: it is kept while one is still being looked
             // for, and does not count as it.
             let unused = kind == Kind::VersionData
                 && crate::migrations::carry_forward::never_ran(&e.dir.join("data").join("db"), e.key);
-            let wanted = older < policy.keep_previous;
+            let wanted = older < policy.keep_previous || origin.came_from == Some(e.key);
             if !unused {
                 older += 1;
             }
@@ -431,14 +448,15 @@ pub fn plan(layout: &Layout, policy: &Policy, now: SystemTime, in_use: &InUse) -
         // A running version that is not a plain release (a local build): no basis to judge by.
         return plan;
     };
+    let origin = Origin::of(layout, running);
     let mut leftovers = Vec::new();
     let entries = scan_dir(&layout.versions_root, Kind::VersionData, layout, &mut plan.kept, &mut leftovers);
-    judge(&mut plan, Kind::VersionData, entries, running, policy, now, in_use);
+    judge(&mut plan, Kind::VersionData, entries, origin, policy, now, in_use);
     let mut portables = Vec::new();
     for parent in &layout.portable_parents {
         portables.extend(scan_dir(parent, Kind::Portable, layout, &mut plan.kept, &mut leftovers));
     }
-    judge(&mut plan, Kind::Portable, portables, running, policy, now, in_use);
+    judge(&mut plan, Kind::Portable, portables, origin, policy, now, in_use);
     for (dir, kind) in leftovers {
         match in_use_reason(&dir, policy, now, in_use) {
             Some(k) => plan.kept.push((dir, k)),

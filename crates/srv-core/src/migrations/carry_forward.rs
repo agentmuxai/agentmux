@@ -157,7 +157,7 @@ fn carried_from_name(source: &Path) -> String {
 }
 
 /// Where the databases in `db_dir` were copied from, if a copy-forward seeded them.
-fn carried_from(db_dir: &Path) -> Option<String> {
+pub(crate) fn carried_from(db_dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(db_dir.join(CARRIED_FROM_FILE)).ok()?;
     Some(text.trim().to_string()).filter(|s| !s.is_empty())
 }

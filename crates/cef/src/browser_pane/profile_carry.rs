@@ -13,8 +13,9 @@
 //! of every site.
 //!
 //! On a version's first start (no `Local State` in its cache yet), before
-//! CEF opens the folder, those are copied from the newest older version in
-//! the same channel. `Local State` comes too: it holds the key the cookies
+//! CEF opens the folder, those are copied from the older version in the same
+//! channel that ran last (after a rollback that is not the highest one), else
+//! from the newest older one. `Local State` comes too: it holds the key the cookies
 //! are encrypted with (`os_crypt`), without which the copies can't be read.
 //! Copied, not moved, so the older version still works for a rollback, and
 //! only forward: Chromium refuses a profile a newer Chromium wrote. The caches
@@ -84,12 +85,23 @@ fn version_core(name: &str) -> Option<(u64, u64, u64)> {
     parts.next().is_none().then_some(v)
 }
 
-/// The `cef-cache` of the newest version older than the one `cache_dir`
-/// belongs to (`versions/<v>/cef-cache`) that has been used.
+/// The version that ran in the channel folder `channel` before `current`, as srv's start record has it. srv may or may
+/// not have recorded this start yet: a record that already names `current` says what it was upgraded from.
+fn last_ran_before(channel: &Path, current: (u64, u64, u64)) -> Option<(u64, u64, u64)> {
+    let bytes = std::fs::read(channel.join(agentmux_common::data_paths::LAST_VERSION_FILE)).ok()?;
+    let record: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let named = |key: &str| record.get(key).and_then(|v| v.as_str()).and_then(version_core);
+    named("version").filter(|v| *v != current).or_else(|| named("upgraded_from"))
+}
+
+/// The `cef-cache` to carry into the one `cache_dir` belongs to (`versions/<v>/cef-cache`): that of the older version
+/// that ran last, else of the newest older one that has been used.
 fn previous_cache(cache_dir: &Path) -> Option<PathBuf> {
     let version_dir = cache_dir.parent()?;
     let current = version_core(version_dir.file_name()?.to_str()?)?;
-    std::fs::read_dir(version_dir.parent()?)
+    let versions_dir = version_dir.parent()?;
+    let last = versions_dir.parent().and_then(|channel| last_ran_before(channel, current));
+    std::fs::read_dir(versions_dir)
         .ok()?
         .filter_map(|e| e.ok())
         .filter_map(|e| {
@@ -97,7 +109,7 @@ fn previous_cache(cache_dir: &Path) -> Option<PathBuf> {
             let cache = e.path().join("cef-cache");
             (v < current && cache.join(LOCAL_STATE).is_file()).then_some((v, cache))
         })
-        .max_by_key(|(v, _)| *v)
+        .max_by_key(|(v, _)| (Some(*v) == last, *v))
         .map(|(_, cache)| cache)
 }
 
@@ -145,7 +157,7 @@ pub fn prepare(cache_dir: &Path) {
 }
 
 /// On the first start of the version `cache_dir` belongs to, copy the
-/// browser profiles of the newest older version in the channel. Returns the
+/// browser profiles of the older version [`previous_cache`] picks. Returns the
 /// cache copied from, or `None` when there was nothing to do.
 pub fn from_previous_version(cache_dir: &Path) -> Option<PathBuf> {
     if cache_dir.join(LOCAL_STATE).exists() {
@@ -246,6 +258,21 @@ mod tests {
         assert!(versions.join("0.59.31").join("cef-cache").join("Default").join("Network").join("Cookies").exists());
         // Once used, never again.
         assert_eq!(from_previous_version(&new), None);
+    }
+
+    #[test]
+    fn after_a_rollback_the_profiles_come_from_the_version_that_ran_last() {
+        // The record as srv leaves it before this start is recorded, and after.
+        for record in [r#"{"version":"0.59.30","at":1}"#, r#"{"version":"0.59.32","at":2,"upgraded_from":"0.59.30"}"#] {
+            let root = tempfile::tempdir().unwrap();
+            let versions = root.path().join("versions");
+            used_cache(&versions, "0.59.30", "30");
+            used_cache(&versions, "0.59.31", "31");
+            file(&root.path().join(agentmux_common::data_paths::LAST_VERSION_FILE), record);
+            let new = versions.join("0.59.32").join("cef-cache");
+            assert!(from_previous_version(&new).is_some(), "{record}");
+            assert_eq!(std::fs::read_to_string(new.join(LOCAL_STATE)).unwrap(), "key 30", "{record}");
+        }
     }
 
     #[test]

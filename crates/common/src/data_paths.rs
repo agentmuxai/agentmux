@@ -696,3 +696,6 @@ fn resolve_channel_and_dir(
 
 #[cfg(test)]
 mod tests;
+
+/// The file in a data channel's folder naming the version that last started there. srv writes it at each start.
+pub const LAST_VERSION_FILE: &str = "agentmux-last-version.json";

@@ -434,6 +434,23 @@ fn a_hosted_pass_leaves_the_running_version_and_the_one_it_carried_from_whatever
     assert!(!l.versions_root.join("0.60.33").exists() && !l.versions_root.join("0.60.26").exists());
 }
 
+/// Run 76, update to 87, go back to 76 and work, update to 89: 89 copied 76, so 76 is a way back as much as 87 is.
+#[test]
+fn the_version_this_one_copied_its_data_from_is_kept_although_a_higher_one_is_older_too() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.60.89");
+    for v in ["0.60.75", "0.60.76", "0.60.87", "0.60.89"] {
+        version(&l, v);
+    }
+    let db = l.versions_root.join("0.60.89").join("data").join("db");
+    std::fs::create_dir_all(&db).unwrap();
+    std::fs::write(db.join(crate::migrations::carry_forward::CARRIED_FROM_FILE), "0.60.76\n").unwrap();
+    let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
+    assert_eq!(kept_as(&p, "0.60.76"), Some(Keep::Rollback), "where this version's data came from");
+    assert_eq!(kept_as(&p, "0.60.87"), Some(Keep::Rollback), "the newest older one stays as before");
+    assert_eq!(removable(&p), ["0.60.75"]);
+}
+
 /// An unpacked portable of `v`, as the updater leaves it, recording `channel` when there is one.
 fn portable(l: &Layout, v: &str, channel: Option<&str>) -> PathBuf {
     let dir = l.portable_parents[0].join(if cfg!(windows) { format!("agentmux-{v}-x64-portable") } else { format!("AgentMux-{v}") });

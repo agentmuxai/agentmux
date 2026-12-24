@@ -35,7 +35,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 /// The last AgentMux version this channel ran, in its folder.
-pub const RECORD_FILE: &str = "agentmux-last-version.json";
+pub const RECORD_FILE: &str = agentmux_common::data_paths::LAST_VERSION_FILE;
 /// How long after an upgrade resumed agents are still told.
 pub const PENDING_FOR: Duration = Duration::from_secs(60 * 60);
 /// Where the note waits for the agent's next turn.
