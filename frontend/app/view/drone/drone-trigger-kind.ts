@@ -25,6 +25,9 @@ export function isUnsavedTrigger(trigger: DroneTrigger): boolean {
 }
 
 /** What an event source reads as; a source this build does not know shows as it is named. */
+/** Off: paused by someone, or switched off by the scheduler (a one-time trigger that has fired). Only Resume turns it on. */
+export const isTriggerOff = (trigger: DroneTrigger): boolean => !trigger.enabled || trigger.paused_reason !== "";
+
 export function eventSourceLabel(source: string): string {
     switch (source) {
         case "app_event":
