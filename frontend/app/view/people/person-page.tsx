@@ -100,7 +100,7 @@ function ShareRow(props: { personId: string; host: PeopleSectionHost; share: Sha
                     <span class="person-share-kind">{kindLabel(props.share.kind)}</span> {shareTarget(props.share)}
                 </span>
                 <span class="person-share-mode">{modeLabel(props.share.mode)}</span>
-                <Button density="compact" tone="quiet" onClick={() => void revoke()}>
+                <Button density="compact" tone="quiet" onClick={() => revoke()}>
                     {t("people.share.revoke")}
                 </Button>
             </Show>
