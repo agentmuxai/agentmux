@@ -204,6 +204,15 @@ describe("the details panel", () => {
         expect(panels()[0].getAttribute("aria-label")).toBe("Details of Beta key");
     });
 
+    it("is left alone by a tooltip opening elsewhere while focus is inside it", async () => {
+        fireEvent.click(button("Alpha key"));
+        await vi.advanceTimersByTimeAsync(50);
+        expect(panels()[0].contains(document.activeElement)).toBe(true);
+        claimOpen({ close: () => {} });
+        expect(panels().length).toBe(1);
+        expect(panels()[0].contains(document.activeElement)).toBe(true);
+    });
+
     it("is not closed by a tooltip opening on a control inside it, but is by one opening elsewhere", () => {
         fireEvent.click(button("Alpha key"));
         fireEvent.pointerEnter(panels()[0]);
