@@ -573,6 +573,11 @@ div.drone-trigger-tile {
     max-width: 100%;
 }
 
+.drone-trigger-turn-on {
+    margin: 4px 0 0;
+    padding-left: 18px;
+}
+
 .drone-trigger-note-error {
     color: var(--error-text-color);
 }

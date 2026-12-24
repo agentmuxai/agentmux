@@ -1214,8 +1214,8 @@ export class DroneViewModel {
      * pause/resume the recorded state is re-read into the draft's matching trigger; run-now
      * only reports its outcome.
      */
-    async actOnTrigger(id: string, action: "pause" | "resume" | "run_now"): Promise<JobsActResult> {
-        const result = await RpcApi.JobsActCommand(TabRpcClient, { action, job_id: id });
+    async actOnTrigger(id: string, action: "pause" | "resume" | "run_now", confirmTurnOn = false): Promise<JobsActResult> {
+        const result = await RpcApi.JobsActCommand(TabRpcClient, { action, job_id: id, ...(confirmTurnOn ? { confirm_turn_on: true } : {}) });
         if (result.ok && action !== "run_now") await this.refreshTriggerState(id);
         return result;
     }

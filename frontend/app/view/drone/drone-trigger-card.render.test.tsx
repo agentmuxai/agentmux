@@ -239,6 +239,28 @@ describe("the When-to-run card", () => {
         );
     });
 
+    it("asks before a Resume that lets the drone change things outside, and resumes on yes", async () => {
+        jobsAct.mockResolvedValueOnce({
+            ok: false,
+            run_id: null,
+            outcome: null,
+            error: "Turning this drone on lets it change things outside AgentMux. Check what it will do, then confirm",
+            needs_confirmation: "turn_on",
+            lines: ["merge: sends POST https://api.example.com/merge"],
+        } as any);
+        const { container } = mount([trigger({ id: "a", name: "Nightly", enabled: false })]);
+        (model as any).setDraftStore("id", "drone-1");
+        const resume = [...tileNamed(container, "Nightly").querySelectorAll("button")].find((b) => b.textContent?.trim() === "Resume")!;
+        fireEvent.click(resume);
+        await waitFor(() => expect(container.querySelector(".ui-confirm-panel")).not.toBeNull());
+        const panel = container.querySelector(".ui-confirm-panel")!;
+        expect(panel.textContent).toContain("merge: sends POST https://api.example.com/merge");
+        expect(jobsAct).toHaveBeenCalledTimes(1);
+        fireEvent.click([...panel.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Turn it on")!);
+        await waitFor(() => expect(jobsAct).toHaveBeenLastCalledWith({ action: "resume", job_id: "a", confirm_turn_on: true }));
+        await waitFor(() => expect(container.querySelector(".ui-confirm-panel")).toBeNull());
+    });
+
     it("deletes a trigger from the draft", async () => {
         const { container } = mount([trigger({ id: "a", name: "Nightly" })]);
         const del = [...tileNamed(container, "Nightly").querySelectorAll("button")].find((b) => b.textContent?.trim() === "Delete")!;
