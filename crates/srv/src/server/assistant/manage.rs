@@ -127,7 +127,7 @@ pub struct AssistantScopesReq {
 pub struct AssistantMintReq {
     // What the person calls it, 2 to 60 characters.
     pub name: String,
-    // The vendor's id (claude, chatgpt, gemini, grok, meta-muse, ...).
+    // The vendor's id (claude, chatgpt, gemini, grok, muse, ...).
     pub vendor: String,
     pub scopes: Vec<String>,
     // How many days the token lives, 1 to 90; left out it is 30 (AgentMux Cloud's own default).
