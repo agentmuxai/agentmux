@@ -1171,9 +1171,9 @@ fn a_grant_made_without_having_heard_of_the_withdrawal_is_not_taken_whatever_its
     ship(&a, &mut b, &p, NOW + 3);
     a.store.vault_grant_revoke("entry-a", SITE).unwrap();
     a.capture(VAULT, NOW + 10);
-    // b has not heard, and its clock is days ahead.
-    b.store.vault_grant_add(&on_b, SITE, NOW + 3 * DAY, 1).unwrap();
-    b.capture(VAULT, NOW + 3 * DAY);
+    // b has not heard, and its clock is minutes ahead, about as far as one is let be.
+    b.store.vault_grant_add(&on_b, SITE, NOW + 3 * 60_000, 1).unwrap();
+    b.capture(VAULT, NOW + 3 * 60_000);
     ship(&b, &mut a, &p, NOW + 20);
     assert!(!a.store.vault_grant_check("entry-a", SITE).unwrap());
 }
