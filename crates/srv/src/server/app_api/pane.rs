@@ -152,17 +152,26 @@ async fn undo_floater(state: &AppState, block_id: &str, workspace_id: &str) {
     }
 }
 
-/// An agent has at most `MAX_FLOATERS` floating panes open: checked before anything is made. Returns the ones
-/// it has open now.
+/// Room for one more, checked before anything is made: an agent has at most `MAX_FLOATERS` floating panes on screen,
+/// and a background session, which is on none, counts only against the background caps. Returns the floating panes
+/// it has on screen now.
 async fn floaters_under_the_cap(state: &AppState, cmd: &CommandPaneOpenData) -> Result<Vec<String>, String> {
     let open_already = match cmd.opener.as_deref() {
         Some(agent) => super::floater_place::live_floaters(state, agent).await,
         None => Vec::new(),
     };
-    if open_already.len() >= super::floater_place::MAX_FLOATERS {
-        return Err(super::floater_place::limit_text(&open_already));
+    let refusal = match cmd.opener.as_deref() {
+        Some(agent) if cmd.background => {
+            let mine = super::floater_place::live_background(state, Some(agent)).await;
+            let all = super::floater_place::live_background(state, None).await.len();
+            super::floater_place::background_limit(&mine, all)
+        }
+        _ => (open_already.len() >= super::floater_place::MAX_FLOATERS).then(|| super::floater_place::limit_text(&open_already)),
+    };
+    match refusal {
+        Some(why) => Err(why),
+        None => Ok(open_already),
     }
-    Ok(open_already)
 }
 
 /// Create the block through the reducer (NOT wcore-direct) so it lands in

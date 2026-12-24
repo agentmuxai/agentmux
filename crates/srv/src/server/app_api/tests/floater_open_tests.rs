@@ -181,6 +181,35 @@ async fn a_window_that_refuses_the_floater_fails_the_open_and_leaves_nothing() {
 }
 
 #[tokio::test]
+async fn background_sessions_have_their_own_caps_even_when_opened_at_once() {
+    let state = test_state();
+    let tab = tab_in_a_window(&state).await;
+    watch_floaters(&state, Some(rect()));
+    let agent = an_agent();
+    for _ in 0..4 {
+        open_pane(&state, floating(&tab, Some(&agent))).await.expect("under the cap");
+    }
+
+    // Four on screen leave the background sessions their own two.
+    let held = state.srv_state.lock().await;
+    let open = || {
+        let cmd = CommandPaneOpenData { view: "browser".into(), url: Some("https://example.com/".into()), background: true, ..floating(&tab, Some(&agent)) };
+        open_pane(&state, cmd)
+    };
+    let opens = async { tokio::join!(open(), open(), open()) };
+    let release = async {
+        tokio::task::yield_now().await;
+        drop(held);
+    };
+    let ((a, b, c), ()) = tokio::join!(opens, release);
+
+    let answers = [a, b, c];
+    assert_eq!(answers.iter().filter(|r| r.is_ok()).count(), 2, "{answers:?}");
+    assert!(answers.iter().filter_map(|r| r.as_ref().err()).all(|e| e.starts_with("BACKGROUND_LIMIT")), "{answers:?}");
+    assert_eq!(crate::server::pane_openers::background_of(&agent).len(), 2);
+}
+
+#[tokio::test]
 async fn a_window_that_does_not_answer_leaves_the_open_queued() {
     let state = test_state();
     let tab = tab_in_a_window(&state).await;
