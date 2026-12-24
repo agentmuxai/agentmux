@@ -140,6 +140,25 @@ async fn an_entry_for_two_merged_ids_stays_while_either_is_paired_and_removing_i
 }
 
 #[tokio::test]
+async fn pairing_a_merged_person_again_gives_them_an_entry_that_the_other_one_does_not_stand_for() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan) = install();
+    let (pat, _) = make_pairing(&state, Relation::Other, 184, PAT).await;
+    let (kit, _) = make_pairing(&state, Relation::Other, 185, KIT).await;
+    assert!(state.work_store.people_merge(KIT, PAT, 1).unwrap());
+    ops::end(&state, &kit, "me").unwrap();
+    let (kit, _) = make_pairing(&state, Relation::Other, 185, KIT).await;
+    assert!(listed(&state, KIT));
+    assert_eq!(state.work_store.people_ids_of(PAT).unwrap(), [PAT]);
+
+    let out = call(&state, COMMAND_PEOPLE_REMOVE, json!({ "person_id": PAT })).await.unwrap();
+    assert_eq!(out["done"], true);
+    assert!(wan.lan_pairing_get(&pat).unwrap().is_none());
+    assert!(wan.lan_pairing_get(&kit).unwrap().is_some(), "they are another entry now");
+    assert!(listed(&state, KIT) && !listed(&state, PAT));
+}
+
+#[tokio::test]
 async fn removing_one_person_leaves_the_others_as_they_were() {
     let _turn = TURN.lock().await;
     let (state, _d, wan) = install();

@@ -292,6 +292,24 @@ fn a_merge_needs_two_different_known_people() {
 }
 
 #[test]
+fn adding_a_merged_id_again_makes_it_its_own_entry_with_nothing_shared() {
+    let s = with_sam();
+    s.people_person_upsert(&person(KIT, "Kit", &["lan"]), 50).unwrap();
+    grant(&s, KIT, "kanban_board", "board-k", "read").unwrap();
+    s.people_merge(KIT, SAM, 5_000).unwrap();
+    s.people_person_upsert(&person(KIT, "Kit", &["lan"]), 6_000).unwrap();
+    assert_eq!(s.people_ids_of(SAM).unwrap(), [SAM]);
+    assert_eq!(s.people_entry_of(KIT).unwrap(), KIT);
+    assert!(!s.people_may(KIT, "kanban_board", "board-k", "read"));
+    assert!(s.people_may(SAM, "kanban_board", "board-k", "read"), "what moved to Sam stays with Sam");
+    // A later merge and split gives Kit back only what Kit brought that time.
+    s.people_merge(KIT, SAM, 7_000).unwrap();
+    s.people_split(KIT, SAM).unwrap();
+    assert!(!s.people_may(KIT, "kanban_board", "board-k", "read"));
+    assert!(s.people_may(SAM, "kanban_board", "board-k", "read"));
+}
+
+#[test]
 fn removing_the_person_you_merged_into_forgets_the_merge() {
     let s = with_sam();
     s.people_person_upsert(&person(KIT, "Kit", &["lan"]), 50).unwrap();
