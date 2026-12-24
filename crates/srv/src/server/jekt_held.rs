@@ -105,7 +105,7 @@ async fn still_needs_login(state: &AppState, uid: &str) -> bool {
     .unwrap_or(false);
     if passed {
         needs_login().lock().unwrap().remove(uid);
-        tracing::info!(target_uid = %uid, "durable jekt: signed in, delivering held messages");
+        tracing::info!(target_uid = %uid, "durable jekt: the spawn gate passes, delivering held messages");
         return false;
     }
     mark_needs_login(uid);
@@ -381,16 +381,17 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
         release_claim(state, &row.request_id).await;
         return ReplayOutcome::Deferred;
     }
-    // Not signed in: wait for sign-in, uncounted (G6 counted it, so a
-    // signed-out receiver lost its messages after 20 tries).
-    if is_spawn_gate_refusal(&error) {
+    // Not signed in, or on a model route that can't be used now: wait for the spawn gate, uncounted (G6 counted it, so
+    // a signed-out receiver lost its messages after 20 tries). Signing in or picking a model opens it, and a saved route
+    // that could not be read may read the next time.
+    if is_spawn_gate_refusal(&error) || error.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK) {
         mark_needs_login(&row.target_uid);
         release_claim(state, &row.request_id).await;
         return ReplayOutcome::Deferred;
     }
     // A refusal that no retry changes (the agent is set up in a way that can't run): the sender hears `refused` now, not after
     // twenty tries and a log line.
-    if error.contains(crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE) || error.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK) {
+    if error.contains(crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE) {
         let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
         if let Some(owed) = row.owed() {
             owed.send_refused(crate::backend::jekt_dedup::Refusal::NotPermitted);
