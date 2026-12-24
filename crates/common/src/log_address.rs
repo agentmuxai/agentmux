@@ -13,6 +13,10 @@ const HOSTLESS: [&str; 8] = ["about", "blob", "chrome", "data", "file", "javascr
 /// Schemes a browser reads as an address however its slashes are written, or left out.
 const WEB: [&str; 5] = ["http:", "https:", "ws:", "wss:", "ftp:"];
 
+/// What can stand before, and after, an address in a sentence.
+const OPEN: [char; 8] = ['"', '\'', '(', '[', '{', '<', '`', '“'];
+const CLOSE: [char; 13] = ['"', '\'', ')', ']', '}', '>', '`', '.', ',', ';', ':', '!', '”'];
+
 /// `url` as a log may hold it.
 pub fn log_address(url: &str, incognito: bool) -> String {
     if incognito {
@@ -82,10 +86,55 @@ pub fn trim_addresses(text: &str) -> String {
         .collect()
 }
 
-/// One word of a sentence, with the quotes and punctuation around an address left where they are.
+/// Whether `text` holds what [`trim_addresses`] takes for a web address: one with its scheme in any spelling, or a name
+/// and password before a host.
+pub fn holds_address(text: &str) -> bool {
+    text.contains("://")
+        || web_start(text).is_some()
+        || text.split_whitespace().any(|word| holds_password(word.trim_start_matches(OPEN).trim_end_matches(CLOSE)))
+}
+
+/// One word of a sentence, each address in it cut on its own.
 fn trim_word(word: &str) -> String {
-    const OPEN: [char; 8] = ['"', '\'', '(', '[', '{', '<', '`', '“'];
-    const CLOSE: [char; 13] = ['"', '\'', ')', ']', '}', '>', '`', '.', ',', ';', ':', '!', '”'];
+    match next_address(word) {
+        Some(at) => format!("{}{}", trim_one(&word[..at]), trim_word(&word[at..])),
+        None => trim_one(word),
+    }
+}
+
+/// Where a second address, joined to what is before it by `,`, `;` or `|`, starts. What follows a `?` or `#` is the
+/// first one's query and goes with it.
+fn next_address(word: &str) -> Option<usize> {
+    word.match_indices([',', ';', '|'])
+        .map(|(i, _)| i + 1)
+        .take_while(|i| !word[..*i].contains(['?', '#']))
+        .find(|i| {
+            let rest = &word[*i..];
+            let lower = rest.to_ascii_lowercase();
+            let scheme = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c));
+            WEB.iter().any(|s| lower.starts_with(s)) || rest.split_once("://").is_some_and(|(s, _)| scheme(s))
+        })
+}
+
+/// `user:password@host` at the start of `word`, as it is written with no scheme.
+fn holds_password(word: &str) -> bool {
+    let authority = word.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    authority.rsplit_once('@').is_some_and(|(user, host)| user.contains(':') && is_host(host.split(':').next().unwrap_or_default()))
+}
+
+/// An IPv4 address, `localhost`, or dotted labels of which the last starts with a letter: a package's version
+/// (`npm:lodash@4.17.21`) is none of these.
+fn is_host(host: &str) -> bool {
+    let labels = || host.split('.');
+    host == "localhost"
+        || host.parse::<std::net::Ipv4Addr>().is_ok()
+        || (host.contains('.')
+            && labels().all(|label| label.starts_with(char::is_alphanumeric))
+            && labels().last().is_some_and(|label| label.starts_with(char::is_alphabetic)))
+}
+
+/// A word with at most one address in it, with the quotes and punctuation around it left where they are.
+fn trim_one(word: &str) -> String {
     let start = match word.find("://") {
         // Back over the scheme, so that `page=https://…` keeps its `page=`.
         Some(i) => word[..i]
@@ -116,10 +165,14 @@ fn web_start(word: &str) -> Option<usize> {
         .min()
 }
 
-/// A word with a scheme that can carry content, or a host and path written without one (`example.com/a?b`).
+/// A word with a scheme that can carry content, or written without one: a name and password before a host, or a host and
+/// path with a query (`example.com/a?b`).
 fn looks_like_an_address(word: &str) -> bool {
     let lower = word.to_ascii_lowercase();
     if word.contains("://") || ["data:", "javascript:", "mailto:"].iter().chain(&WEB).any(|s| lower.starts_with(s)) {
+        return true;
+    }
+    if holds_password(word.trim_end_matches(CLOSE)) {
         return true;
     }
     let Some((host, _)) = word.split_once('/') else { return false };
@@ -129,7 +182,7 @@ fn looks_like_an_address(word: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{log_address, trim_address, trim_addresses};
+    use super::{holds_address, log_address, trim_address, trim_addresses};
 
     #[test]
     fn a_record_keeps_the_path_and_no_user_info_query_or_fragment() {
@@ -170,11 +223,26 @@ mod tests {
             ("page=https://a.example/p?s3cret", "page=https://a.example/p"),
             ("Open https:/u:s3cret@a.example/p now", "Open https://a.example/p now"),
             ("page=https:u:s3cret@a.example/p", "page=https://a.example/p"),
+            ("Open someone:s3cret@a.example/p now", "Open a.example/p now"),
+            ("(someone:s3cret@10.0.0.2:8080).", "(10.0.0.2:8080)."),
+            ("https:/u:s3cret@a.example,https://b.example", "https://a.example/,https://b.example"),
+            ("https://b.example;https:u:s3cret@a.example/p", "https://b.example;https://a.example/p"),
+            ("https://a.example/p?next=x,https://u:s3cret@b.example", "https://a.example/p"),
         ] {
             assert_eq!(trim_addresses(text), kept, "{text}");
         }
-        for same in ["news: a@b.example?", "https: the protocol", "ref e3", "Click #submit?", "ls /tmp/file?.txt", "what happened? a/b", "data: loaded", "two  spaces\nand a line"] {
+        for same in ["news: a@b.example?", "https: the protocol", "ref e3", "Click #submit?", "ls /tmp/file?.txt", "what happened? a/b", "data: loaded", "two  spaces\nand a line", "npm:lodash@4.17.21", "git@github.com:org/repo"] {
             assert_eq!(trim_addresses(same), same);
+        }
+    }
+
+    #[test]
+    fn an_address_is_told_in_any_spelling() {
+        for text in ["https://a.example", "https:/u:p@a.example", "page=https:u:p@a.example", "see u:p@a.example now"] {
+            assert!(holds_address(text), "{text}");
+        }
+        for text in ["data:image/png;base64,iVBORw0KGgo=", "a@b.example", "npm:lodash@4.17.21", "ls /tmp/file?.txt"] {
+            assert!(!holds_address(text), "{text}");
         }
     }
 
