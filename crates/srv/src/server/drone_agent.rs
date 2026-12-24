@@ -294,6 +294,11 @@ pub(crate) fn calls_a_drone(drone: &DroneDefinition) -> bool {
 /// calls, or `None` when it has none. A job an agent makes with such a drone is refused until the notice and run limits
 /// land, so it is not saved and then fails on every run.
 pub(crate) fn why_spends(state: &AppState, drone: &DroneDefinition) -> Option<String> {
+    why_graph_spends(state, &drone.graph)
+}
+
+/// [`why_spends`] for a graph a run executes, which may not be the saved drone's.
+pub(crate) fn why_graph_spends(state: &AppState, graph: &crate::drone::types::DroneGraph) -> Option<String> {
     fn scan(state: &AppState, graph: &crate::drone::types::DroneGraph, depth: usize, seen: &mut std::collections::HashSet<(String, Option<i64>)>) -> Option<String> {
         for node in &graph.nodes {
             match node.data.get("kind").and_then(Value::as_str) {
@@ -326,7 +331,7 @@ pub(crate) fn why_spends(state: &AppState, drone: &DroneDefinition) -> Option<St
         }
         None
     }
-    scan(state, &drone.graph, CALL_DEPTH, &mut std::collections::HashSet::new())
+    scan(state, graph, CALL_DEPTH, &mut std::collections::HashSet::new())
 }
 
 /// Why `drone` may not be the action of a job an agent makes or edits, or `None` when it may: it must start nothing that

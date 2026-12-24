@@ -409,7 +409,7 @@ fn note_question(state: &AppState, ledger_run: &Option<(Arc<crate::backend::jobs
 /// one-step Spawn drone records its worker and follows the worker's turn before closing, so closing the run reaps it
 /// only then, unless it is kept.
 fn close_ledger_run(
-    state: &AppState,
+    spends: bool,
     ledger_run: &Option<(Arc<crate::backend::jobs::RunLedger>, String)>,
     row: &DroneRun,
     last_status: RunStatus,
@@ -455,15 +455,29 @@ fn close_ledger_run(
     } else {
         ledger.drone_finished(ledger_id, last_status == RunStatus::Done, &row.block_states, &row.error);
     }
-    if nothing_to_spend(state, row) {
+    if nothing_to_spend(spends, row) {
         ledger.drone_spent_nothing(ledger_id);
     }
 }
 
-/// Whether this run cannot have spent anything: no step of its drone starts an agent, and none said a cost.
-fn nothing_to_spend(state: &AppState, row: &DroneRun) -> bool {
-    row.block_states.values().all(|b| b.output.as_ref().is_none_or(|o| o.get("cost_usd").is_none()))
-        && state.id_store.drone_get(&row.drone_id).ok().flatten().is_some_and(|d| crate::server::drone_agent::why_spends(state, &d).is_none())
+/// Whether this run cannot have spent anything: no step of the graph it ran starts an agent, and none said a cost.
+fn nothing_to_spend(spends: bool, row: &DroneRun) -> bool {
+    !spends && row.block_states.values().all(|b| b.output.as_ref().is_none_or(|o| o.get("cost_usd").is_none()))
+}
+
+/// What the graph a run executes does, read before the run: the saved drone may differ by the time it ends.
+pub(crate) struct GraphFacts {
+    pub reads_vault: bool,
+    pub spends: bool,
+}
+
+impl GraphFacts {
+    pub(crate) fn of(state: &AppState, graph: &crate::drone::types::DroneGraph) -> Self {
+        GraphFacts {
+            reads_vault: !crate::server::drone_agent::tree_entries(state, graph).is_empty(),
+            spends: crate::server::drone_agent::why_graph_spends(state, graph).is_some(),
+        }
+    }
 }
 
 /// The action kind of a one-step drone (`act` plus its Response), or `None` for any other graph.
@@ -529,7 +543,7 @@ pub(crate) fn spawn_run_drain(
     drone_id: String,
     started_at: i64,
     ledger_run: Option<(Arc<crate::backend::jobs::RunLedger>, String)>,
-    reads_vault: bool,
+    GraphFacts { reads_vault, spends }: GraphFacts,
     job_outcome: Option<tokio::sync::oneshot::Sender<RunOutcome>>,
 ) {
     let mstore_for_drain = state.mstore.clone();
@@ -607,7 +621,7 @@ pub(crate) fn spawn_run_drain(
                 }
                 // A drone that is a member of a chat conversation says there how the run ended.
                 crate::server::chat_drones::run_ended(&state_for_chat, &drone_id_for_drain, &run_id_for_drain, last_status, &output, &error, reads_vault);
-                close_ledger_run(&state_for_chat, &ledger_run, &row, last_status, one_step_message, one_step_spawn);
+                close_ledger_run(spends, &ledger_run, &row, last_status, one_step_message, one_step_spawn);
                 finish_job_outcome(&mut job_outcome, &row, last_status);
             }
             // A run that needs attention shows it in its row, and shows it is going again when answered.
@@ -794,9 +808,9 @@ async fn launch_loaded_inner(
     let (outcome_tx, outcome_rx) =
         if wait_message { let (tx, rx) = tokio::sync::oneshot::channel(); (Some(tx), Some(rx)) } else { (None, None) };
 
-    // Whether the graph this run starts on reads a Vault entry, for what the run's text may be shown in.
-    let reads_vault = !crate::server::drone_agent::tree_entries(state, &wf.graph).is_empty();
-    spawn_run_drain(state, handle, drone_id, started_at, ledger_for_drain, reads_vault, outcome_tx);
+    // Read from the graph this run starts on: a Vault entry limits where its text is shown, a step that spends its cost.
+    let facts = GraphFacts::of(state, &wf.graph);
+    spawn_run_drain(state, handle, drone_id, started_at, ledger_for_drain, facts, outcome_tx);
 
     Ok(Launched { run_id, job_outcome: outcome_rx })
 }
