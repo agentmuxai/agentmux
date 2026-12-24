@@ -105,8 +105,9 @@ pub(super) async fn tell_removed(state: &AppState, memory: &mut Memory) {
         }
         let failures = memory.told.get(&key).map_or(0, |t| t.failures);
         let done = run_tell(state.clone(), store.clone(), wan.clone(), slug.clone(), peer.host.clone(), collection.clone()).await;
-        // What the call learned here (the peer had removed this machine too) is read by the pane now.
-        if done.as_ref().is_some_and(|r| r.entries_taken > 0) {
+        // What the call learned here (the peer had removed this machine too) is read by the pane now. An entry that only is held
+        // beside the chain can raise a question too and counts for nothing taken, so whatever the call changed tells the pane.
+        if done.as_ref().is_some_and(|r| r.changed()) {
             crate::server::vault_handlers::publish_event(&state.broker);
         }
         if done.as_ref().is_some_and(|r| matches!(r.ended, Ended::Synced)) {

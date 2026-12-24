@@ -278,6 +278,8 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
                 let epochs = ops::removals_before(chain);
                 let t = chain.take(collection, ctx.me.id, entry);
                 lost.extend(ops::lost_removals(chain, collection, &epochs, &t));
+                // One that changes the chain counts as any other: the pane is told of what was learned.
+                taken.push(t);
             }
             // What was taken before an entry that does not verify is stored as it is for any other.
             ops::store_taken(ctx.conn, ctx.keys, &ctx.me, collection, chain, &lost).map_err(|e| Ended::Failed(format!("{e:?}")))?;
