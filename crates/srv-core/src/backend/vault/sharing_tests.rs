@@ -1791,3 +1791,19 @@ fn two_computers_alone_that_removed_each_other_apart_are_both_asked() {
     assert!(shown(&a, WORK).question.is_some(), "a is asked");
     assert!(shown(&b, &on_b).question.is_some(), "b is asked");
 }
+
+#[test]
+fn the_removal_call_gives_a_removed_computer_its_own_removal_and_a_stranger_nothing() {
+    let (a, b, c, collection, _, _) = three_in_work();
+    sharing_remove::remove_machine(&a.store, &identity(&a), &seal::test_key(), WORK, &b.id, NOW + 2).unwrap();
+    let ask = MembersReq { collection: collection.clone(), have_n: 0, offered: Vec::new(), beside: Vec::new(), own_removal: true };
+
+    let told = a.step(true, |ctx| ops::members(ctx, &b.id, &ask)).unwrap();
+    assert_eq!(told.entries.iter().map(|e| e.change.puts_out()).collect::<Vec<_>>(), [vec![b.id.as_str()]], "its removal and nothing else");
+    assert!(told.beside.is_empty() && told.taken.is_empty());
+    assert!(a.step(true, |ctx| ops::members(ctx, &c.id, &ask)).unwrap().entries.is_empty(), "a member has nothing to be told");
+
+    let stranger = machine(9);
+    assert_eq!(a.step(true, |ctx| ops::members(ctx, &stranger.id, &ask)), Err(OpError::NotMember));
+    assert!(a.step(true, |ctx| ops::hello(ctx, &stranger.id, std::slice::from_ref(&collection))).unwrap().is_empty());
+}

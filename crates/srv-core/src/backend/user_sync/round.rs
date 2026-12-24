@@ -246,7 +246,7 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
         peer_head = None;
         left_out = false;
         let windowed = ask.windowed;
-        let ans = peer.members(&MembersReq { collection: collection.to_string(), have_n: ask.have, offered: ask.offered, beside: ask.beside }).map_err(stop)?;
+        let ans = peer.members(&MembersReq { collection: collection.to_string(), have_n: ask.have, offered: ask.offered, beside: ask.beside, own_removal: false }).map_err(stop)?;
         if ans.entries.len() > ops::MAX_ENTRIES || ans.beside.len() > MAX_HELD + 1 {
             return Err(Ended::Distrusted("a membership answer over the cap".into()));
         }
@@ -580,7 +580,8 @@ fn behind_by<S: Session>(s: &mut S, collection: &str, theirs: &Vector) -> Result
 
 /// Tells a machine this machine removed, and that may not know yet, that it was: the membership entries it lacks, the removal among them, are
 /// offered to it as any member's are, so it reads removed now and not at its next round of its own. Nothing else is exchanged: no record is
-/// pulled or pushed, and no key is given. A machine that already knows is offered nothing new, which ends the same.
+/// pulled or pushed, and no key is given. A machine that already knows is offered nothing new, which ends the same. One that no longer names
+/// the collection to this machine may have removed it, apart: it is asked for that removal and nothing else.
 pub fn tell_removed<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str) -> Round {
     let mut out = Round::new();
     let start = lent(s, |ctx| if !ctx.active { Err(Ended::NotActive) } else if !is_member(ctx, collection) { Err(Ended::NotHere) } else { Ok(()) }).and_then(|r| r);
@@ -591,12 +592,37 @@ pub fn tell_removed<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
         Ok(held) => held,
         Err(ended) => return out.end(ended),
     };
-    // A peer that does not name the collection to this machine has nothing of it to be told.
-    let Some(held) = held else { return out };
+    let Some(held) = held else {
+        return match take_own_removal(s, peer, collection, &mut out) {
+            Ok(()) => out,
+            Err(ended) => out.end(ended),
+        };
+    };
     match exchange_members(s, peer, collection, held.n, held.head, false, &mut out) {
         Ok(()) => out,
         Err(ended) => out.end(ended),
     }
+}
+
+/// Asks a peer for its removal of this machine, and takes it: only an entry that names this machine, verified as any other.
+fn take_own_removal<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str, out: &mut Round) -> Result<(), Ended> {
+    let have_n = lent(s, |ctx| ctx.chains.get(collection).map(|c| c.entries.len() as u64).ok_or(Ended::NotHere))??;
+    let ask = MembersReq { collection: collection.to_string(), have_n, offered: Vec::new(), beside: Vec::new(), own_removal: true };
+    let ans = peer.members(&ask).map_err(stop)?;
+    out.entries_taken += lent(s, |ctx| {
+        let me = ctx.me.id;
+        let chain = ctx.chains.get_mut(collection).ok_or(Ended::NotHere)?;
+        let (mut taken, mut lost) = (Vec::new(), Vec::new());
+        if let Some(entry) = ans.entries.into_iter().find(|e| e.change.puts_out().contains(&me)) {
+            let epochs = ops::removals_before(chain);
+            let t = chain.take(collection, me, entry);
+            lost.extend(ops::lost_removals(chain, collection, &epochs, &t));
+            taken.push(t);
+        }
+        ops::store_taken(ctx.conn, ctx.keys, &ctx.me, collection, chain, &lost).map_err(|e| Ended::Failed(format!("{e:?}")))?;
+        Ok::<_, Ended>(taken_count(&taken))
+    })??;
+    Ok(())
 }
 
 /// One round with one peer for one collection.

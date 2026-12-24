@@ -105,6 +105,10 @@ pub(super) async fn tell_removed(state: &AppState, memory: &mut Memory) {
         }
         let failures = memory.told.get(&key).map_or(0, |t| t.failures);
         let done = run_tell(state.clone(), store.clone(), wan.clone(), slug.clone(), peer.host.clone(), collection.clone()).await;
+        // What the call learned here (the peer had removed this machine too) is read by the pane now.
+        if done.as_ref().is_some_and(|r| r.entries_taken > 0) {
+            crate::server::vault_handlers::publish_event(&state.broker);
+        }
         if done.as_ref().is_some_and(|r| matches!(r.ended, Ended::Synced)) {
             tracing::info!(collection = %collection, peer = %peer.host, "sync: a machine this machine removed from a Vault was told it was removed");
             memory.told.insert(key, Told { done: true, retry_at: None, failures: 0 });

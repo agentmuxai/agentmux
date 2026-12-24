@@ -503,6 +503,9 @@ pub struct MembersReq {
     /// both sides, and neither side is in a chain.
     #[serde(default)]
     pub beside: Vec<Entry>,
+    /// Ask only for the removal that names the caller (`round::tell_removed`): nothing else is given or taken.
+    #[serde(default)]
+    pub own_removal: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -664,6 +667,12 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
         Standing::Former => false,
         Standing::Stranger => return Err(OpError::NotMember),
     };
+    if req.own_removal {
+        // The signed removal that names a computer no longer listed, and nothing else of the collection.
+        let chain = ctx.chains.get(&req.collection).ok_or(OpError::NotMember)?;
+        let removal = chain.entries.iter().rev().find(|e| e.change.puts_out().contains(&caller)).filter(|_| !was_current);
+        return Ok(MembersAns { entries: removal.into_iter().cloned().collect(), n: 0, taken: Vec::new(), beside: Vec::new() });
+    }
     let mut taken = Vec::new();
     let mut lost: Vec<Lost> = Vec::new();
     if was_current {
