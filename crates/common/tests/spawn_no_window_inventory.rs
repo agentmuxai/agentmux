@@ -486,6 +486,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "no-window: calls no_window() in this file (an ignored trial test)"),
     ("crates/srv-core/src/backend/storage/filestore/tests_tail_slack.rs", "std::env::current_exe(", 1,
      "test: unit-test or fixture code, never on a user machine"),
+    ("crates/srv-core/src/backend/pack/store/tests.rs", "std::env::current_exe(", 1,
+     "test: unit-test or fixture code, never on a user machine"),
     ("crates/srv-core/src/backend/transcript/framer_tests.rs", "&exe", 1,
      "test: unit-test or fixture code, never on a user machine"),
     ("crates/srv-core/src/backend/transcript/framer_tests.rs", "\"ping\"", 1,

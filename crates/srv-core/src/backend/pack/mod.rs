@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Packs: a signed folder of widgets, skills and a Factory plan (docs/specs/SPEC_PACK_FILE_2026_12_23.md).
-//! This reads, checks, hashes and signs one. It installs nothing and pins nothing.
+//! This reads, checks, hashes and signs one; [`store`] installs it.
 
 mod files;
 mod manifest;
+pub mod store;
 mod yaml;
 
 use std::collections::BTreeMap;
@@ -52,6 +53,8 @@ pub struct PackWidget {
     pub name: String,
     pub version: String,
     pub permissions: Vec<String>,
+    /// The key, as base64, of its own `widget.sig`.
+    pub signer: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,10 +88,9 @@ pub struct Report {
     /// Left out of the pack as a system's own litter.
     pub skipped: Vec<String>,
     pub signature: WidgetSignatureInfo,
+    /// The key, as base64, that signed it.
+    pub signer: Option<String>,
 }
-
-/// The key, as base64, that signed a file set's `pack.sig`.
-type SignerKey = Option<String>;
 
 /// Check a folder. The files returned are the ones that were checked.
 pub fn check_folder(dir: &Path, pins: &Pins, running: &str) -> Result<(Report, Files), Refusal> {
@@ -111,13 +113,7 @@ pub fn check(files: &Files, pins: &Pins, running: &str) -> Result<Report, Refusa
         return Err(refuse("empty-pack", "the pack lists no widgets, no skills and no plan"));
     }
 
-    let mut widgets = Vec::new();
-    let mut widget_signers = Vec::new();
-    for name in &manifest.widgets {
-        let (widget, signer) = widget(files, &manifest.id, name)?;
-        widgets.push(widget);
-        widget_signers.push((name, signer));
-    }
+    let widgets = manifest.widgets.iter().map(|name| widget(files, &manifest.id, name)).collect::<Result<Vec<_>, _>>()?;
     let skills = manifest.skills.iter().map(|name| skill(files, name)).collect::<Result<Vec<_>, _>>()?;
     let plan = if manifest.factory { Some(factory(files)?) } else { None };
     check_nothing_unlisted(files, &manifest)?;
@@ -133,13 +129,14 @@ pub fn check(files: &Files, pins: &Pins, running: &str) -> Result<Report, Refusa
         Some(bytes) => Some(verified(&signature::PACK, bytes, &manifest.id, &manifest.version, &hash, signature::PACK.sig_file)?),
     };
     if let Some(key) = &signer {
-        if let Some((name, _)) = widget_signers.iter().find(|(_, s)| s.as_ref().is_some_and(|s| s != key)) {
-            return Err(refuse("bad-signature", format!("widgets/{name} is signed by another key than the pack")));
+        if let Some(widget) = widgets.iter().find(|w| w.signer.as_ref().is_some_and(|s| s != key)) {
+            return Err(refuse("bad-signature", format!("widgets/{} is signed by another key than the pack", widget.id)));
         }
     }
 
     Ok(Report {
         signature: signature::describe(&manifest.id, signer.as_deref(), pins),
+        signer,
         id: manifest.id,
         version: manifest.version,
         name: manifest.name,
@@ -184,7 +181,7 @@ fn verified(domain: &signature::Domain, bytes: &[u8], id: &str, version: &str, h
 }
 
 /// One listed widget: today's widget rules, sandboxed only, and the pack's own publisher.
-fn widget(files: &Files, pack_id: &str, name: &str) -> Result<(PackWidget, SignerKey), Refusal> {
+fn widget(files: &Files, pack_id: &str, name: &str) -> Result<PackWidget, Refusal> {
     let folder = format!("widgets/{name}/");
     let own: BTreeMap<&str, &Vec<u8>> = files.iter().filter_map(|(path, bytes)| Some((path.strip_prefix(&folder)?, bytes))).collect();
     let manifest = own
@@ -213,7 +210,7 @@ fn widget(files: &Files, pack_id: &str, name: &str) -> Result<(PackWidget, Signe
     if own.values().map(|b| b.len() as u64).sum::<u64>() > packages::MAX_PACKAGE_BYTES {
         return Err(refuse("too-large", format!("widgets/{name} is over {} MB", packages::MAX_PACKAGE_BYTES / (1024 * 1024))));
     }
-    let signer = match own.get(signature::WIDGET.sig_file) {
+    let signer: Option<String> = match own.get(signature::WIDGET.sig_file) {
         None => None,
         Some(bytes) => {
             let hashes: BTreeMap<String, String> = own
@@ -225,7 +222,7 @@ fn widget(files: &Files, pack_id: &str, name: &str) -> Result<(PackWidget, Signe
             Some(verified(&signature::WIDGET, bytes, &m.id, &m.version, &package_hash(&hashes), &shown)?)
         }
     };
-    Ok((PackWidget { id: m.id, name: m.name, version: m.version, permissions: m.permissions }, signer))
+    Ok(PackWidget { id: m.id, name: m.name, version: m.version, permissions: m.permissions, signer })
 }
 
 /// One listed skill, read as the app reads a `SKILL.md`, and named as its folder.

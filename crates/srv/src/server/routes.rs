@@ -877,6 +877,7 @@ declared_routes! {
     POST "/api/v1/ui/browser/actions", Never => crate::server::browser_actions::handle_ui_browser_actions;
     POST "/api/v1/host/browser_pause", Plumbing => crate::server::browser_actions::handle_host_browser_pause;
     POST "/api/v1/host/widget_approval", Plumbing => super::widget_handlers::handle_host_widget_approval;
+    POST "/api/v1/host/pack_approval", Plumbing => super::pack_handlers::handle_host_pack_approval;
     POST "/api/v1/host/job_templates", Plumbing => super::job_template_handlers::handle_host_job_templates;
     POST "/api/v1/host/jobs", Plumbing => super::cron::handle_host_jobs;
     // Everything the Vault pane does, relayed by the host.

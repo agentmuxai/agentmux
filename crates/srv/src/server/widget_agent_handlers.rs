@@ -184,6 +184,12 @@ async fn copy_package_in(
         }
     }
     let source = std::path::PathBuf::from(&path);
+    if workspace.is_some() && crate::backend::pack::store::pack_folder(&source).is_some() {
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "This folder is a pack, and a container agent can't ask to install one. Tell the person its folder in your workspace; they install it in Toolchain → AgentMux Packs.",
+        ));
+    }
     // An installed widget is never written over here: a new version of it waits for the person.
     let installed = tokio::task::spawn_blocking(move || {
         packages::pending::offer(&widgets_dir, replace, |into| match &workspace {
@@ -291,6 +297,13 @@ pub(super) async fn handle_widgets_install(
     let Some(svc) = packages::service() else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "widget packages aren't available on this AgentMux");
     };
+    // A native agent's pack is only kept waiting: the person is asked, and nothing is put in place before they answer.
+    if grant.is_none() {
+        if let Some(folder) = crate::backend::pack::store::pack_folder(std::path::Path::new(body.path.trim())) {
+            let (agent, pane) = asking_agent(&state, caller.as_deref(), body.auth.as_ref());
+            return super::pack_handlers::stage_for_agent(&state, folder, agent, pane).await;
+        }
+    }
     let gone = svc.gone();
     let id = match copy_package_in(&state, svc.widgets_dir.clone(), grant, body.path, body.replace).await {
         Ok(id) => id,
@@ -458,6 +471,12 @@ mod tests {
         let (status, body) = install(outside.to_string_lossy().into_owned()).await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         assert!(body.to_string().contains("under /workspace"), "{body}");
+        // Nor can it ask to install a pack, even one in its workspace.
+        std::fs::create_dir_all(ws.join("desk")).unwrap();
+        std::fs::write(ws.join("desk").join("pack.yaml"), "manifestVersion: 1\n").unwrap();
+        let (status, body) = install("/workspace/desk".to_string()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(body.to_string().contains("container agent"), "{body}");
         // Its own name for the folder reaches the install itself, which finds no widget in it.
         let (status, body) = install("/workspace/mine".to_string()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");

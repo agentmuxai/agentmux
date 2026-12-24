@@ -1,6 +1,6 @@
-# The pack file: read, check, hash and sign
+# The pack file: read, check, sign and install
 
-**Status:** first version. A pack can be checked and signed; nothing installs one yet.
+**Status:** first version. A pack can be checked and signed, and a pack of widgets can be installed from a folder.
 
 ## 1. What a pack is
 
@@ -78,6 +78,24 @@ agentmux-srv pack sign <folder> --key <key-file>
 
 `check` says what the pack holds, its hash and who signed it, and lists every file of a skill that is not Markdown; or it says what is wrong. `sign` takes the key file `agentmux-widget keygen` writes and signs only a pack that passes. Both work on the folder alone.
 
-## 6. Not yet
+## 6. Installing, updating and removing
 
-Installing, updating and removing a pack; fetching one.
+A pack is installed from a folder on the person's computer. The person, or an agent running on it, asks; only the person answers, in the app window. A container agent cannot ask.
+
+Asking checks the folder and keeps a copy of the checked files waiting. Nothing is put in place until the person answers, and what is installed is that copy. The question says who signed the pack, each widget and its permissions, what is new or dropped since the installed version, which widgets installed by hand move into the pack, and which leave it. An older version is called a downgrade. A question nobody answers goes after a day.
+
+An answer counts only for the question it was given to. When the installed version, or a widget the pack would take over, changed since the question was made, the answer is refused and the question is asked again.
+
+- A pack with skills or a Factory plan is refused for now, whole.
+- A pack that was signed and now comes signed by another key, or unsigned, is not an update and is refused. An unsigned pack that starts to be signed is an update.
+- A widget installed by hand moves into a pack of its publisher and keeps its data, unless another maker signed it, in which case the pack is refused.
+- A widget belongs to one pack. It changes and goes only with its pack.
+- Under the name `agentmux` no signature says who made a pack, and no key is kept for that name.
+
+An update that stops part way, for any reason, leaves the old version or the new one, never a mix. One earlier version is kept, and going back to it keeps the data; the older version may not understand what the newer one saved.
+
+Removing a pack removes its widgets. What they saved is kept for a later pack signed by the same key, unless the person chooses to delete it. For an unsigned pack it is deleted. Data kept for one maker is never given to a widget of another.
+
+## 7. Not yet
+
+Installing a pack's skills and Factory plan; fetching a pack.

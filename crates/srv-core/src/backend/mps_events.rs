@@ -184,6 +184,8 @@ events! {
     WidgetStorage: super::mps::EVENT_WIDGET_STORAGE => WidgetStorageEvent,
     /// The agents' widget install requests waiting for the user.
     WidgetRequests: super::mps::EVENT_WIDGET_REQUESTS => WidgetRequestsEvent,
+    /// The packs changed, or what waits for the person did.
+    PacksChanged: super::mps::EVENT_PACKS_CHANGED => PacksChangedEvent,
     /// The agents' asks for the person's go-ahead with a host agent that shares a folder with a container agent.
     FolderOverlapAsks: super::mps::EVENT_FOLDER_OVERLAP_ASKS => FolderOverlapAsksEvent,
     /// The agents' proposals to add a service to the Jekt registry, waiting for the person.
@@ -568,6 +570,13 @@ pub struct WidgetStorageEvent {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct WidgetRequestsEvent {
     pub requests: Vec<crate::backend::widget::requests::WidgetInstallRequest>,
+}
+
+/// `packs:changed`: the packs changed; `waiting` is what waits for the person now.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct PacksChangedEvent {
+    pub waiting: Vec<crate::backend::pack::store::PackAsk>,
 }
 
 /// `folderoverlapasks`: the asks now waiting for the person.

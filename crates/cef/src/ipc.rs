@@ -256,6 +256,20 @@ fn widget_approval_body(args: &serde_json::Value) -> serde_json::Value {
     })
 }
 
+/// The body `pack_approval_decide` relays to srv as the host: the person's answer about a pack
+/// (SPEC_PACK_FILE_2026_12_23.md §6).
+fn pack_approval_body(args: &serde_json::Value) -> serde_json::Value {
+    let text = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    serde_json::json!({
+        "id": text("id"),
+        "question": text("question"),
+        "hash": text("hash"),
+        "signer": text("signer"),
+        "decision": text("decision"),
+        "deleteData": args.get("deleteData"),
+    })
+}
+
 /// Route a command to the appropriate handler.
 ///
 /// Command names use snake_case to match the Tauri command names.
@@ -853,6 +867,20 @@ async fn route_command(
             })
             .await
             .map_err(|e| format!("widget_approval_decide: {e}"))?;
+            relayed?;
+            Ok(serde_json::json!(true))
+        }
+        "pack_approval_decide" => {
+            let body = pack_approval_body(&args);
+            let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
+            let auth_key = state.auth_key.lock().clone();
+            let ipc_token = state.ipc_token.clone();
+            tracing::info!("[ipc] pack_approval_decide id={} decision={}", body["id"], body["decision"]);
+            let relayed: Result<(), String> = tokio::task::spawn_blocking(move || {
+                crate::client::backend_pack_approval(&web_endpoint, &auth_key, &ipc_token, &body)
+            })
+            .await
+            .map_err(|e| format!("pack_approval_decide: {e}"))?;
             relayed?;
             Ok(serde_json::json!(true))
         }

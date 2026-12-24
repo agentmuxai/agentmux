@@ -527,6 +527,8 @@ pub struct WidgetPackageInfo {
     /// A v1 `widgets.json` module entry, shown as an implied package.
     pub implied: bool,
     pub folder: String,
+    /// The pack it came with, if it came with one (docs/specs/SPEC_PACK_FILE_2026_12_23.md).
+    pub pack: Option<String>,
 }
 
 // ── The scan ────────────────────────────────────────────────────────────────
@@ -677,6 +679,7 @@ pub fn describe(found: &Found, approvals: &Approvals, pins: &Pins, secret: &str,
         files_url: None,
         implied: found.implied,
         folder: folder.clone(),
+        pack: None,
     };
     let m = match &found.manifest {
         Ok(m) => m,
@@ -774,6 +777,7 @@ pub fn describe(found: &Found, approvals: &Approvals, pins: &Pins, secret: &str,
         files_url,
         implied: found.implied,
         folder,
+        pack: None,
     }
 }
 
@@ -872,10 +876,17 @@ impl WidgetPackages {
                 found.push(f);
             }
         }
+        let owners = crate::backend::pack::store::owners(&crate::backend::pack::store::root_beside(&self.widgets_dir));
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         let packages = found
             .iter()
-            .map(|f| describe(f, &inner.approvals, &inner.pins, &self.secret, v1_views.get(&f.id).map(String::as_str)))
+            .map(|f| {
+                let mut info = describe(f, &inner.approvals, &inner.pins, &self.secret, v1_views.get(&f.id).map(String::as_str));
+                if let Some(owner) = owners.get(&f.id) {
+                    owner.apply(&mut info, &inner.pins);
+                }
+                info
+            })
             .collect::<Vec<_>>();
         inner.found = found;
         inner.v1_views = v1_views;
@@ -909,11 +920,6 @@ impl WidgetPackages {
         if signer.as_deref().map(sig::fingerprint).unwrap_or_default() != shown_signer {
             return Err("the widget's signature changed since you were asked; review it again".to_string());
         }
-        // The first signed package of a publisher pins it to its key; a
-        // later one signed otherwise doesn't move the pin
-        // (SPEC_WIDGET_SHARING_2026_10_10.md §2.2).
-        let publisher = sig::publisher_of(id).to_string();
-        let pin = signer.clone().filter(|_| !inner.pins.contains_key(&publisher));
         let approval = Approval {
             hash: hash.to_string(),
             kind: m.kind(),
@@ -923,11 +929,12 @@ impl WidgetPackages {
             enabled: true,
             signer,
         };
-        if let Some(key) = pin {
-            inner.pins.insert(publisher, key);
+        // The first signed package of a publisher pins it to its key; a
+        // later one signed otherwise doesn't move the pin
+        // (SPEC_WIDGET_SHARING_2026_10_10.md §2.2).
+        if batch::record_approval(&mut inner, id, approval) {
             sig::write_pins(&self.pins_path, &inner.pins)?;
         }
-        inner.approvals.insert(id.to_string(), approval);
         write_approvals(&self.approvals_path, &inner.approvals)
     }
 
@@ -1008,6 +1015,7 @@ impl WidgetPackages {
     pub fn forget(&self, id: &str) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         self.drop_waiting(id);
+        self.forget_kept(id)?;
         inner.approvals.remove(id);
         write_approvals_removing(&self.approvals_path, &inner.approvals, id)
     }
@@ -1102,6 +1110,8 @@ pub fn start(
         tracing::warn!(dir = %dir.display(), error = %e, "can't create the widgets folder; widget packages off");
         return;
     }
+    // Before the first scan: a pack change that was stopped half way is finished or taken back.
+    crate::backend::pack::store::repair_at_start(&dir);
     WidgetPackages::new(dir.clone(), data_dir, secret).install_global();
     let packages = refresh(&config_watcher, &event_bus, &broker);
     tracing::info!(dir = %dir.display(), count = packages.len(), "widget packages scanned");
@@ -1171,7 +1181,15 @@ connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
 /// `.zip`) into the widgets folder; returns its id. Validates first; refuses
 /// to replace an existing package unless `replace`.
 pub fn install(widgets_dir: &Path, source: &Path, replace: bool) -> Result<String, String> {
-    install_package(widgets_dir, source, replace, MANIFEST_FILE, validate_manifest)
+    install_package(widgets_dir, source, replace, MANIFEST_FILE, |root| validate_manifest(root).and_then(|id| not_a_packs(widgets_dir, id)))
+}
+
+/// A widget that came with a pack changes with its pack, never by itself.
+fn not_a_packs(widgets_dir: &Path, id: String) -> Result<String, String> {
+    match crate::backend::pack::store::owners(&crate::backend::pack::store::root_beside(widgets_dir)).get(&id) {
+        Some(owner) => Err(format!("{id} came with the pack {}; change the pack instead", owner.pack)),
+        None => Ok(id),
+    }
 }
 
 /// [`install`] for a package a container agent built in its workspace, whose host folder is `root`:
@@ -1185,7 +1203,8 @@ pub fn install_within(widgets_dir: &Path, source: &Path, replace: bool, root: &P
         Ok(rel) => canonical.join(rel),
         Err(_) => source.to_path_buf(),
     };
-    install_checked(widgets_dir, &source, replace, MANIFEST_FILE, Some(&canonical), validate_manifest)
+    let check = |root: &Path| validate_manifest(root).and_then(|id| not_a_packs(widgets_dir, id));
+    install_checked(widgets_dir, &source, replace, MANIFEST_FILE, Some(&canonical), check)
 }
 
 fn validate_manifest(root: &Path) -> Result<String, String> {
@@ -1451,6 +1470,7 @@ fn unzip_from(file: std::fs::File, to: &Path) -> Result<(), String> {
 
 use std::io::Read as _;
 
+pub(crate) mod batch;
 mod gone;
 pub mod pending;
 

@@ -137,6 +137,14 @@ fn base32(bytes: &[u8]) -> String {
     out
 }
 
+/// Our own name as a publisher. No key is kept for it here: until the one releases are signed with is built in, a
+/// package under this name proves nothing about who made it, and the first key that used it must not come to own it.
+pub const RESERVED_PUBLISHER: &str = "agentmux";
+
+pub fn is_reserved(publisher: &str) -> bool {
+    publisher == RESERVED_PUBLISHER
+}
+
 /// The publisher part of a package id (`acme` of `acme.pr-dashboard`).
 pub fn publisher_of(id: &str) -> &str {
     id.split_once('.').map_or(id, |(p, _)| p)
@@ -182,7 +190,8 @@ pub type Pins = BTreeMap<String, String>;
 
 pub fn describe(id: &str, signer: Option<&str>, pins: &Pins) -> WidgetSignatureInfo {
     let publisher = publisher_of(id).to_string();
-    let pinned = pins.get(&publisher);
+    // A pin kept for our own name before this rule counts for nothing.
+    let pinned = pins.get(&publisher).filter(|_| !is_reserved(&publisher));
     let state = match (signer, pinned) {
         (Some(k), Some(p)) if k == p => SignatureState::Signed,
         (Some(_), Some(_)) | (None, Some(_)) => SignatureState::KeyChanged,

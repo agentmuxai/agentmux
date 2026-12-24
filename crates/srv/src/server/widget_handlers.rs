@@ -131,6 +131,8 @@ pub fn register_widget_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // A sandboxed widget's sessions and calls (W3), agents' install requests (W4).
     super::widget_access_handlers::register(engine, state);
     super::widget_agent_handlers::register(engine);
+    // Packs of widgets (packs.*).
+    super::pack_handlers::register(engine, state);
     // Job templates share the widgets' signing and approval (jobs.templates.*).
     super::job_template_handlers::register(engine);
 
@@ -223,6 +225,9 @@ pub(crate) async fn widgets_install(st: &AppState, req: WidgetInstallReq) -> Res
     let s = svc()?;
     let (dir, gone) = (s.widgets_dir.clone(), s.gone());
     let source = std::path::PathBuf::from(req.path.trim());
+    if crate::backend::pack::store::pack_folder(&source).is_some() {
+        return Err("is-a-pack: this folder is a pack; install it in Toolchain → AgentMux Packs".to_string());
+    }
     let id = tokio::task::spawn_blocking(move || packages::install(&dir, &source, req.replace))
         .await
         .map_err(|e| e.to_string())??;
@@ -266,6 +271,10 @@ pub(crate) async fn widgets_uninstall(st: &AppState, req: WidgetIdReq) -> Result
     }
     if !dir.starts_with(&s.widgets_dir) {
         return Err("that widget isn't in the widgets folder".to_string());
+    }
+    let packs = crate::backend::pack::store::root_beside(&s.widgets_dir);
+    if let Some(owner) = crate::backend::pack::store::owners(&packs).get(&req.id) {
+        return Err(format!("{} came with the pack {}; remove the pack to remove it", req.id, owner.pack));
     }
     // Its open panes stop first, so none can write its data back;
     // then what it stored goes (Settings asked the user): if that
