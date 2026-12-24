@@ -113,7 +113,8 @@ impl StageTimeline {
     /// (a first start may copy data for many minutes), else `limit` after the last stage began or ended.
     #[cfg_attr(windows, allow(dead_code))]
     pub fn gave_up(&self, started: Instant, now: Instant, limit: std::time::Duration) -> bool {
-        let backend_starting = self.stages.iter().any(|s| s.stage == "backend" && s.done.is_none());
+        // A first start that copies data ends "backend" and copies under "prepare".
+        let backend_starting = self.stages.iter().any(|s| (s.stage == "backend" || s.stage == "prepare") && s.done.is_none());
         !backend_starting && now.saturating_duration_since(self.changed_at.unwrap_or(started)) > limit
     }
 
@@ -607,6 +608,11 @@ mod tests {
         assert!(timeline.gave_up(start, start + secs(11), secs(10)), "nothing ever began");
         timeline.apply_tick(vec![begin("backend")]);
         assert!(!timeline.gave_up(start, start + secs(60), secs(10)), "the backend is still starting");
+        let mut copying = StageTimeline::new();
+        copying.apply_tick(vec![begin("backend")]);
+        copying.apply_tick(vec![end("backend", 1_000)]);
+        copying.apply_tick(vec![begin("prepare")]);
+        assert!(!copying.gave_up(start, start + secs(600), secs(10)), "the data is still being copied");
         timeline.apply_tick(vec![end("backend", 60_000)]);
         // The window gets the limit from there, not from the launcher's own start.
         let (long_ago, ended) = (start.checked_sub(secs(60)).unwrap_or(start), Instant::now());
