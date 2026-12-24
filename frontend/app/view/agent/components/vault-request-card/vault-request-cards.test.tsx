@@ -219,14 +219,31 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(scss).toMatch(/ \.vault-request-card \{[^{}]* scrollbar-gutter: stable;[^{}]*\}/);
     });
 
-    it("keeps two answers in a row in a narrow card, and one per line only where one of them says yes for good", () => {
-        // Stacked, two short answers took half of a short card from what it says. With Deny and the yeses, one per
+    // What the narrow-card rules take for a card with two yeses.
+    const TWO_YESES = ".vault-use-allow > .ui-button + .ui-button";
+
+    it.each([
+        ["Deny and one yes", false, false],
+        ["Deny and two yeses", true, true],
+    ])("takes a use card with %s for what it is", async (_name, offer_always, stacks) => {
+        uses = [use({ offer_always })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const deny = await screen.findByRole("button", { name: "Deny" });
+        expect(!!deny.closest(".vault-request-card-actions")!.querySelector(TWO_YESES)).toBe(stacks);
+    });
+
+    it("keeps two answers in a row in a narrow card, and one per line only where there are two yeses", () => {
+        // Stacked, two short answers took half of a short card from what it says. With Deny and two yeses, one per
         // line is what keeps Always from beside Deny.
         const scss = readFileSync(join(__dirname, "vault-request-card.scss"), "utf8").replace(/\s+/g, " ");
         const narrow = scss.slice(scss.indexOf("@container (max-width: 280px) {"), scss.indexOf(".vault-request-card-deny-all"));
-        expect(narrow).toMatch(/\.vault-request-card-actions:has\(\.vault-use-allow\), \.vault-request-card-actions \.vault-use-allow \{ flex-direction: column;/);
-        expect(narrow).not.toMatch(/\.vault-request-card-actions, /);
-        expect(narrow).toMatch(/\.vault-request-card-actions:not\(:has\(\.vault-use-allow\)\) > \.ui-button \{ flex: 1 1 auto; \}/);
+        const two = `.vault-request-card-actions:has(${TWO_YESES})`;
+        const one = `.vault-request-card-actions:not(:has(${TWO_YESES}))`;
+        expect(narrow).toContain(`${two}, ${two} .vault-use-allow { flex-direction: column;`);
+        // Nothing gives the group of yeses a line of its own whatever it holds.
+        expect(narrow).not.toContain(".vault-request-card-actions .vault-use-allow {");
+        expect(narrow).toContain(`${one} > .ui-button, ${one} > .vault-use-allow, ${one} .vault-use-allow > .ui-button { flex: 1 1 auto; }`);
     });
 
     it("draws a use as an Allow card, with its label", async () => {

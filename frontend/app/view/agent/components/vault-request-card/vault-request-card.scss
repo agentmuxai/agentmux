@@ -122,22 +122,25 @@
     }
 }
 
-// Too narrow for a row of Deny and the yeses: one answer per line, in order, Deny first. A card with two answers and no
-// yes for good keeps them in a row for as long as they fit, each taking a line of its own when not: stacked, two short
-// answers took half of a short card from what it says.
+// Too narrow for a row of Deny and two yeses: one answer per line, in order, Deny first. A card with two answers keeps
+// them in a row for as long as they fit, each taking a line of its own when not: stacked, two short answers took half of
+// a short card from what it says. A use card has its yes in the group of yeses even when there is only one, so it is
+// the second button that tells them apart.
 @container (max-width: 280px) {
-    .vault-request-card-actions:has(.vault-use-allow),
-    .vault-request-card-actions .vault-use-allow {
+    .vault-request-card-actions:has(.vault-use-allow > .ui-button + .ui-button),
+    .vault-request-card-actions:has(.vault-use-allow > .ui-button + .ui-button) .vault-use-allow {
         flex-direction: column;
         align-items: stretch;
         width: 100%;
     }
 
-    .vault-request-card-actions:has(.vault-use-allow) > :first-child {
+    .vault-request-card-actions:has(.vault-use-allow > .ui-button + .ui-button) > :first-child {
         margin-inline-end: 0;
     }
 
-    .vault-request-card-actions:not(:has(.vault-use-allow)) > .ui-button {
+    .vault-request-card-actions:not(:has(.vault-use-allow > .ui-button + .ui-button)) > .ui-button,
+    .vault-request-card-actions:not(:has(.vault-use-allow > .ui-button + .ui-button)) > .vault-use-allow,
+    .vault-request-card-actions:not(:has(.vault-use-allow > .ui-button + .ui-button)) .vault-use-allow > .ui-button {
         flex: 1 1 auto;
     }
 }
