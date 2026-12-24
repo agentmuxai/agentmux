@@ -945,7 +945,7 @@ mod tests {
     #[test]
     fn tasks_are_found_by_holder_state_and_pr_link() {
         let all = vec![task(1, "claimed", "masty", "https://x/pull/1"), task(2, "done", "masty", "https://x/pull/2"), task(3, "claimed", "maop", "https://x/pull/1")];
-        let f = |holder: &str, state: &str, pr: &str| TaskFilter { holder: holder.into(), state: state.into(), pr: pr.into(), idle_days: 0, limit: 50 };
+        let f = |holder: &str, state: &str, pr: &str| TaskFilter { holder: holder.into(), state: state.into(), pr: pr.into(), limit: 50, ..Default::default() };
         assert_eq!(tasks_answer(&all, &f("masty", "", ""), 0)["count"], 2);
         assert_eq!(tasks_answer(&all, &f("", "claimed", "https://x/pull/1"), 0)["count"], 2);
         let one = tasks_answer(&all, &f("masty", "claimed", "https://x/pull/1"), 0);
