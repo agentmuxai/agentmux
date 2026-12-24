@@ -278,12 +278,26 @@ function registerOpenViewCommands(): void {
 /** The "Split" commands. */
 function registerSplitCommands(): void {
     commandRegistry.register({
+        id: "split:left",
+        get label() { return t("cmd.split.left"); },
+        category: "Split",
+        icon: "table-columns",
+        execute: () => handleSplitHorizontal("before"),
+    });
+    commandRegistry.register({
         id: "split:right",
         get label() { return t("cmd.split.right"); },
         category: "Split",
         icon: "table-columns",
         // What its key does (a Shortcuts pane that starts where the focused pane was).
         execute: () => handleSplitHorizontal("after"),
+    });
+    commandRegistry.register({
+        id: "split:up",
+        get label() { return t("cmd.split.up"); },
+        category: "Split",
+        icon: "table-list",
+        execute: () => handleSplitVertical("before"),
     });
     commandRegistry.register({
         id: "split:down",

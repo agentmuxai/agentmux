@@ -967,6 +967,23 @@ declare global {
         keepOpen?: boolean;
         /** The row's `checked` and `enabled` as they are now, read each time the row draws, so an open menu follows a change a pick made. Kit menu only. */
         live?: () => { checked?: boolean; enabled?: boolean };
+        /** Buttons side by side in one row (the pane menu's four splits), in place of the row's own pick; `label` names the
+         *  group. The kit menu draws them as one row; the other menu lists them as plain rows. */
+        actions?: ContextMenuAction[];
+    };
+
+    /** One button of a row of actions (`ContextMenuItem.actions`). */
+    type ContextMenuAction = {
+        /** Its name: the tooltip, what a screen reader says, and the row's label where it is listed on its own. */
+        label: string;
+        /** Draws the button's picture. Kit menu only. */
+        art?: () => import("solid-js").JSX.Element;
+        /** A Font Awesome name, for where it is listed on its own. */
+        icon?: string;
+        /** Its shortcut, already formatted. */
+        shortcut?: string;
+        click?: () => void;
+        enabled?: boolean;
     };
 
     type KeyPressDecl = {
