@@ -121,7 +121,7 @@ impl SubprocessController {
 pub(super) fn note_turn_start(
     mstore: &Option<std::sync::Arc<crate::backend::storage::store::Store>>,
     block_id: &str,
-    health: &crate::backend::blockcontroller::TurnActivityTracker,
+    health: &super::TurnActivityTracker,
     resumed: Option<&str>,
 ) {
     match route_agent(mstore, block_id) {
