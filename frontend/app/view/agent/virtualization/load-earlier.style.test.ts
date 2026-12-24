@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * "Load earlier messages" sits above the first row, which in Agent History is a date divider: it needs a height of
- * its own, or the two are drawn over each other. The stylesheet is read as text, like NewActivityPill.style.test.ts.
+ * "Load earlier messages" is an ordinary first item above the rows, so it is never drawn over one (the layout test
+ * measures that). Read as text, like NewActivityPill.style.test.ts, so it is checked with no browser too.
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,18 +17,13 @@ describe("the Load earlier messages box", () => {
     const at = css.indexOf("\n.agent-load-earlier {");
     const rule = css.slice(at, css.indexOf("\n}", at));
 
-    it("takes its own room above the first row, and stays at the top", () => {
+    it("is not positioned: it has its own room and scrolls with the rows", () => {
         expect(at).toBeGreaterThanOrEqual(0);
-        expect(rule).toMatch(/position: sticky;/);
+        expect(rule).not.toMatch(/position:/);
         expect(rule).not.toMatch(/(^|\s)height: 0;/);
     });
 
-    it("leaves the pointer to the rows under it, except on its button", () => {
-        expect(rule).toMatch(/pointer-events: none;/);
-        expect(rule).toMatch(/> \* \{\s*pointer-events: auto;/);
-    });
-
-    it("is hidden, still in place, while the reader is away from the bottom", () => {
-        expect(rule).toMatch(/&\[data-away\] \{\s*visibility: hidden;/);
+    it("is not what the browser holds a reader's place by", () => {
+        expect(rule).toMatch(/overflow-anchor: none;/);
     });
 });

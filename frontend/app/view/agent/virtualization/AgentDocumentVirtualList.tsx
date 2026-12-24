@@ -297,6 +297,10 @@ function createListState(props: AgentDocumentVirtualListProps): ListState {
     return s;
 }
 
+/** Whether "Load earlier messages" is offered: the fill gave up short, and there is still something older. */
+const offersEarlier = (props: AgentDocumentVirtualListProps, s: ListState): boolean =>
+    s.fillStalled() && (props.hasOlderHistory?.() ?? true);
+
 // ── Follow state machine ────────────────────────────────────────────
 // The ResizeObservers below report each observation to it; OneWayFlow does the
 // pinning.
@@ -334,7 +338,7 @@ function useFollowController(props: AgentDocumentVirtualListProps, s: ListState)
     });
     // The "Load earlier messages" box takes room above the rows, and no size observation says so: a following pane
     // looks at the bottom again when it comes or goes.
-    createEffect(on(s.fillStalled, () => {
+    createEffect(on(() => offersEarlier(props, s), () => {
         s.oneWayFlow?.recheckSoon();
         s.dispatchScrollMargin(); // the rows' offset in the scroller moved with it
     }, { defer: true }));
@@ -1371,14 +1375,16 @@ export function AgentDocumentVirtualList(props: AgentDocumentVirtualListProps): 
             data-show-cover={rows.showCovered() || undefined}
             data-search-dim={searchPaint?.dim() || undefined}
         >
-            <Show when={s.fillStalled()}>
-                <div class="agent-load-earlier" data-away={!props.viewState.stickToBottom() || undefined}>
+            <Show when={offersEarlier(props, s)}>
+                <div class="agent-load-earlier">
                     <Button
                         tone="accent"
                         density="compact"
                         onClick={() => {
                             s.follow?.restartFill();
-                            s.fillOlder();
+                            // A following pane stays at the bottom; a reader scrolled up keeps their row.
+                            if (props.viewState.stickToBottom()) s.fillOlder();
+                            else s.loadOlderFrom(s.scrollRef.scrollTop); // perf:allow-layout-read — a click
                         }}
                     >
                         {t("agentDocumentList.loadEarlier")}
