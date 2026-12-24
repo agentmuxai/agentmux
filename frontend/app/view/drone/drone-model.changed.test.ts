@@ -145,6 +145,12 @@ describe("what counts as an edit", () => {
         expect(droneContent(b)).toBe(droneContent(a));
     });
 
+    it("is the same whoever owns or last wrote a trigger, as srv's revision has it", () => {
+        const withTrigger = (who: string) =>
+            ({ ...drone("Mine"), triggers: [{ id: "t1", kind: "cron", owner: who, created_by: who, created_by_uid: who, last_written_by: who }] }) as unknown as DroneDefinition;
+        expect(droneContent(withTrigger("agent:opaz"))).toBe(droneContent(withTrigger("operator")));
+    });
+
     it("moves with a name, a node's place or its fields, and with a node added", () => {
         const base = droneContent(drone("Same", 2));
         const moved = drone("Same", 2);

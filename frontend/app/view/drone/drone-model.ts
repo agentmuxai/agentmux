@@ -754,6 +754,8 @@ export class DroneViewModel {
             const st = await RpcApi.GetDroneStateCommand(TabRpcClient, { id: draft.id });
             if (st.revision !== base.revision) throw e;
             const stored = await RpcApi.GetDroneCommand(TabRpcClient, { id: draft.id });
+            // An edit can land between the two reads: only the definition this draft was read from is saved over.
+            if (!stored || droneContent(stored) !== base.content) throw e;
             return await RpcApi.UpsertDroneCommand(TabRpcClient, { ...draft, updated_at: stored.updated_at });
         }
     }
@@ -1313,12 +1315,17 @@ export function droneContent(d: DroneDefinition): string {
     const nodes = (d.graph?.nodes ?? []).map((n) => ({ id: n.id, position: { x: n.position?.x ?? 0, y: n.position?.y ?? 0 }, type: n.type ?? "", data: n.data }));
     const edges = (d.graph?.edges ?? []).map((e) => ({ id: e.id, source: e.source, target: e.target, sourceHandle: e.sourceHandle ?? "", targetHandle: e.targetHandle ?? "" }));
     // Triggers are edited like the graph, so a trigger-only edit is a change. A pause landing in the draft is srv's
-    // operational state, not an edit, and a not-yet-saved trigger carries a client-only id the stored copy cannot match.
+    // operational state, not an edit, nor is who owns or last wrote a trigger (srv's revision leaves all of those out too),
+    // and a not-yet-saved trigger carries a client-only id the stored copy cannot match.
     const triggers = (d.triggers ?? []).map((trigger) => ({
         ...trigger,
         id: trigger.id.startsWith(UNSAVED_TRIGGER_PREFIX) ? "" : trigger.id,
         enabled: undefined,
         paused_reason: undefined,
+        owner: undefined,
+        created_by: undefined,
+        created_by_uid: undefined,
+        last_written_by: undefined,
     }));
     return JSON.stringify(inOrder([d.name ?? "", d.description ?? "", nodes, edges, triggers]));
 }
