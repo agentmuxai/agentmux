@@ -133,6 +133,21 @@ pub fn read_for_setup(channel_dir: &Path, never_ran: bool, named: Option<SecretS
     }
 }
 
+/// Is there a settings file here that does not read?
+pub fn is_damaged(channel_dir: &Path) -> bool {
+    std::fs::read(settings_path(channel_dir)).is_ok() && read(channel_dir).is_err()
+}
+
+/// Why setup must not go on, or `None`. A damaged file on a server that has run may have named the keychain: with nothing
+/// saved in files, a probe that answers files can't be told from a keychain that is locked just then (over ssh, say). So with
+/// no store named and nobody to ask, setup stops instead of guessing.
+pub fn store_unknown(damaged: bool, ran: bool, files_hold: bool, named: Option<SecretStore>, asking: bool, found: SecretStore) -> Option<String> {
+    let guessed = damaged && ran && !files_hold && named.is_none() && !asking && found == SecretStore::File;
+    guessed.then(|| {
+        "where this server kept its secrets can't be told: its settings file did not read, and no keychain answered. Run setup again with --secret-store keychain or --secret-store file.".to_string()
+    })
+}
+
 /// Has no server ever run on this channel? Judged by what outlives an upgrade: no data folder of any version (this one's, or one
 /// under `versions/`) holds the server's key file, and the shared file store of secrets is absent or empty. A server that has run
 /// before may have kept secrets in that store, and a first run's choice must not move them out of reach.
@@ -225,6 +240,26 @@ mod tests {
             let (start, _) = read_for_setup(dir.path(), never_ran, Some(SecretStore::Keychain), || (SecretStore::File, None)).unwrap();
             assert_eq!(start.secret_store, SecretStore::File, "never_ran={never_ran}");
         }
+    }
+
+    #[test]
+    fn with_nobody_to_ask_a_damaged_file_and_a_probe_that_answers_files_stop_setup() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(settings_path(dir.path()), "{ not json").unwrap();
+        assert!(is_damaged(dir.path()));
+        let (start, _) = read_for_setup(dir.path(), false, None, || (SecretStore::File, Some("no keychain".to_string()))).unwrap();
+        let why = store_unknown(true, true, false, None, false, start.secret_store).unwrap();
+        assert!(why.contains("--secret-store keychain") && why.contains("--secret-store file"), "{why}");
+        // Each of these settles it: a store named, a person to ask, secrets in files, a keychain that answered, a server
+        // that never ran, a file that reads.
+        assert_eq!(store_unknown(true, true, false, Some(SecretStore::Keychain), false, SecretStore::File), None);
+        assert_eq!(store_unknown(true, true, false, None, true, SecretStore::File), None);
+        assert_eq!(store_unknown(true, true, true, None, false, SecretStore::File), None);
+        assert_eq!(store_unknown(true, true, false, None, false, SecretStore::Keychain), None);
+        assert_eq!(store_unknown(true, false, false, None, false, SecretStore::File), None);
+        assert_eq!(store_unknown(false, true, false, None, false, SecretStore::File), None);
+        std::fs::write(settings_path(dir.path()), "{}").unwrap();
+        assert!(!is_damaged(dir.path()));
     }
 
     #[test]
