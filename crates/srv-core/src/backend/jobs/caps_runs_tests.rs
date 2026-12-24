@@ -92,6 +92,19 @@ async fn a_stopped_run_known_to_cost_nothing_holds_no_cap() {
     assert!(rig.sched.fire(&job, slot(1)).await.run_id.is_some(), "$4 more fits $6");
 }
 
+/// A run that went to another machine spends on that machine's ledger: stopped with no figure, it holds no cap here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_run_on_another_machine_holds_no_cap_here() {
+    let rig = rig();
+    let _stopped = interrupts(&rig);
+    let job = make(&rig, "j-away", 4.0, 6.0, |_| {});
+    let Begin::Run(run) = rig.ledger.begin_cron(&job, TRIGGER_SCHEDULE, Some(SLOT0), BY_SCHEDULER) else { panic!() };
+    rig.ledger.run_on_attached(&run, "charlie", "r-9", agentmux_common::time::now_ms());
+    let row = rig.store.job_run_get(&run).unwrap().unwrap();
+    assert!(rig.ledger.stop_run(&row, infra::TIMEOUT, reason::TIMEOUT, "stopped"));
+    assert!(rig.sched.fire(&job, slot(1)).await.run_id.is_some(), "nothing was spent here");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_the_days_room_cannot_hold_is_a_collapsed_job_cap_skip_with_one_alert() {
     let rig = rig();

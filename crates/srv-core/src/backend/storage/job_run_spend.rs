@@ -89,13 +89,15 @@ impl Store {
     }
 
     /// The runs started at or after `since_ms` that a timeout or the job's next run stopped and that have not said what
-    /// they cost: each may have spent up to its per-run cap. A turn a run only joined is not its to count.
+    /// they cost: each may have spent up to its per-run cap. A turn a run only joined is not its to count, and a run on
+    /// another machine spends there.
     pub fn job_runs_stopped_unpriced_since(&self, since_ms: i64) -> Result<Vec<String>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id FROM db_job_runs
               WHERE started_at_ms >= ?1 AND collapsed_into = '' AND state = 'finished' AND reason IN (?2, ?3)
-                AND cost_known = 0 AND cost_usd = 0 AND cost_partial = 0",
+                AND cost_known = 0 AND cost_usd = 0 AND cost_partial = 0
+                AND json_extract(links, '$.run_on') IS NULL",
         )?;
         let rows = stmt.query_map(params![since_ms, reason::TIMEOUT, reason::OVERLAP], |r| r.get(0))?;
         Ok(rows.collect::<Result<Vec<String>, _>>()?)

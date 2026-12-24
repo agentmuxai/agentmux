@@ -133,6 +133,7 @@ impl RunLedger {
         let unpriced_rows = unpriced.iter().filter_map(|id| self.store.job_run_get(id).ok().flatten());
         for r in occupying.into_iter().chain(claimed_rows).chain(unpriced_rows) {
             let Some(other) = self.job(&r.job_id).filter(policy::starts_an_agent) else { continue };
+            // No provider on the row (a drone's run of several steps) counts: what its steps run on isn't known here.
             if !caps::reports_cost(&r.provider) {
                 continue;
             }
