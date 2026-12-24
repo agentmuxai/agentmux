@@ -19,7 +19,7 @@ use super::aside;
 use super::away;
 use super::floor;
 use super::log::{self, Outcome, Refused, Signer, SyncError, Vector};
-use super::members::{put_out_at, Entry, Kind, MemberError, Taken, RULES};
+use super::members::{put_out_at, Chain, Entry, Kind, MemberError, Taken, RULES};
 use super::resolve::MAX_HELD;
 use super::ops::{self, Ctx, Held, KeysAns, KeysReq, MembersAns, MembersReq, OpError, PullAns, PullReq, PushAns, PushReq};
 
@@ -109,11 +109,13 @@ pub struct Round {
     pub peer_asks: bool,
     /// How many of this machine's own changes the peer did not hold when the round ended.
     pub unsent: u64,
+    /// A membership entry is newly held beside the chain: it counts as none taken, and can still put a question to the person.
+    pub set_aside: bool,
 }
 
 impl Round {
     fn new() -> Round {
-        Round { ended: Ended::Synced, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled: 0, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), skewed: Vec::new(), rewound: false, taken_back: 0, behind: 0, peer_asks: false, unsent: 0 }
+        Round { ended: Ended::Synced, entries_taken: 0, entries_given: 0, keys_taken: 0, reissued: 0, pulled: 0, kept_local: 0, conflicts: 0, pushed: 0, refused: Vec::new(), skewed: Vec::new(), rewound: false, taken_back: 0, behind: 0, peer_asks: false, unsent: 0, set_aside: false }
     }
 
     fn end(mut self, ended: Ended) -> Round {
@@ -148,7 +150,7 @@ impl Round {
 
     /// Whether anything changed on either side.
     pub fn changed(&self) -> bool {
-        self.entries_taken + self.entries_given + self.keys_taken + self.reissued + self.pulled + self.kept_local + self.conflicts + self.pushed > 0
+        self.set_aside || self.entries_taken + self.entries_given + self.keys_taken + self.reissued + self.pulled + self.kept_local + self.conflicts + self.pushed > 0
     }
 }
 
@@ -207,6 +209,11 @@ fn is_member(ctx: &Ctx, collection: &str) -> bool {
     ctx.chains.get(collection).and_then(|c| c.state(collection).ok()).is_some_and(|s| s.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine))
 }
 
+/// Whether an entry is held beside `chain` that was not among `before`.
+fn newly_aside(before: &[Entry], chain: &Chain) -> bool {
+    chain.side().any(|e| !before.contains(e))
+}
+
 fn taken_count(taken: &[Result<Taken, MemberError>]) -> usize {
     taken.iter().filter(|t| matches!(t, Ok(Taken::Extended | Taken::Replaced(_)))).count()
 }
@@ -251,8 +258,9 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
             return Err(Ended::Distrusted("a membership answer over the cap".into()));
         }
         out.entries_given += taken_count(&ans.taken);
-        let (took, now, removed, unsound) = lent(s, |ctx| {
+        let (took, aside, now, removed, unsound) = lent(s, |ctx| {
             let chain = ctx.chains.get_mut(collection).ok_or(Ended::NotHere)?;
+            let before = chain.beside();
             let mut taken: Vec<Result<Taken, MemberError>> = Vec::new();
             let mut unsound = None;
             let mut lost = Vec::new();
@@ -281,12 +289,14 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
                 // One that changes the chain counts as any other: the pane is told of what was learned.
                 taken.push(t);
             }
+            let aside = newly_aside(&before, chain);
             // What was taken before an entry that does not verify is stored as it is for any other.
             ops::store_taken(ctx.conn, ctx.keys, &ctx.me, collection, chain, &lost).map_err(|e| Ended::Failed(format!("{e:?}")))?;
             let removed = if is_member(ctx, collection) { None } else { Some(removed_by(&ctx.chains[collection].entries, ctx.me.id).unwrap_or_default()) };
-            Ok((taken_count(&taken), ctx.chains[collection].entries.len() as u64, removed, unsound))
+            Ok((taken_count(&taken), aside, ctx.chains[collection].entries.len() as u64, removed, unsound))
         })??;
         out.entries_taken += took;
+        out.set_aside |= aside;
         if let Some(e) = unsound {
             return Err(Ended::Distrusted(format!("a membership entry that does not verify: {e:?}")));
         }
@@ -611,9 +621,10 @@ fn take_own_removal<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
     let have_n = lent(s, |ctx| ctx.chains.get(collection).map(|c| c.entries.len() as u64).ok_or(Ended::NotHere))??;
     let ask = MembersReq { collection: collection.to_string(), have_n, offered: Vec::new(), beside: Vec::new(), own_removal: true };
     let ans = peer.members(&ask).map_err(stop)?;
-    out.entries_taken += lent(s, |ctx| {
+    let (took, aside) = lent(s, |ctx| {
         let me = ctx.me.id;
         let chain = ctx.chains.get_mut(collection).ok_or(Ended::NotHere)?;
+        let before = chain.beside();
         let (mut taken, mut lost) = (Vec::new(), Vec::new());
         if let Some(entry) = ans.entries.into_iter().find(|e| e.change.puts_out().contains(&me)) {
             let epochs = ops::removals_before(chain);
@@ -621,9 +632,12 @@ fn take_own_removal<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
             lost.extend(ops::lost_removals(chain, collection, &epochs, &t));
             taken.push(t);
         }
+        let aside = newly_aside(&before, chain);
         ops::store_taken(ctx.conn, ctx.keys, &ctx.me, collection, chain, &lost).map_err(|e| Ended::Failed(format!("{e:?}")))?;
-        Ok::<_, Ended>(taken_count(&taken))
+        Ok::<_, Ended>((taken_count(&taken), aside))
     })??;
+    out.entries_taken += took;
+    out.set_aside |= aside;
     Ok(())
 }
 
