@@ -25,6 +25,7 @@ import { ArtPicture, OutcomeGlyph } from "@/app/view/art/ArtGlyph";
 import { costText, droppedText, inWords, reasonText } from "../warden-jobs/jobs-format";
 import { CloudReporters } from "../warden-jobs/cloud-reporters";
 
+import { DroneRunAnswer } from "./drone-run-answer";
 import "./drone-runs.scss";
 
 const RESULT_LABELS: Record<string, () => string> = {
@@ -191,6 +192,12 @@ function waitsForAnswer(row: RunRow): boolean {
     return row.ended_at_ms == null && !!(row.links as { needs_answer?: unknown } | undefined)?.needs_answer;
 }
 
+/** The drone run to answer, when this run asks what to do with a step. */
+function askingRun(row: RunRow): string | null {
+    const asks = row.ended_at_ms == null && (waitsForAnswer(row) || row.result === "needs_attention");
+    return asks ? (row.drone_run_id ?? null) : null;
+}
+
 /** What a run that has not ended is doing: a wait is not "running". */
 function unendedText(row: RunRow): string {
     if (waitsForAnswer(row) || row.result === "needs_attention") return t("drone.runs.waitingForAnswer");
@@ -199,7 +206,7 @@ function unendedText(row: RunRow): string {
 }
 
 /** What is known about the run, and what to do when it waits for an answer. */
-function RunFields(props: { row: RunRow }): JSX.Element {
+function RunFields(props: { row: RunRow; runs: DroneRunsModel }): JSX.Element {
     const row = () => props.row;
     // Until a run ends, "unknown" only says that nothing has reported yet.
     const summary = () => row().summary || (row().ended_at_ms == null && row().outcome === "unknown" ? "" : row().outcome);
@@ -223,6 +230,9 @@ function RunFields(props: { row: RunRow }): JSX.Element {
             </div>
             <Show when={waitsForAnswer(row())}>
                 <p class="drone-runs-note">{t("drone.runs.waitingForAnswerHelp")}</p>
+            </Show>
+            <Show when={askingRun(row())} keyed>
+                {(runId) => <DroneRunAnswer runs={props.runs} runId={runId} />}
             </Show>
         </>
     );
@@ -250,7 +260,7 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
                     {t("drone.runs.close")}
                 </Button>
             </div>
-            <RunFields row={row()} />
+            <RunFields row={row()} runs={props.runs} />
             <Show when={row().source === "cloud"}>
                 <p class="drone-runs-note">
                     <Show when={cloudLink()} fallback={row().cloud_run_now_ask_owner ? `${t("drone.runs.askOwner")} ${row().cloud_run_now_ask_owner}` : null}>

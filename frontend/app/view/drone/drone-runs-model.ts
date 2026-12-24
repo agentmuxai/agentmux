@@ -36,6 +36,9 @@ export function refusalText(error: unknown): string {
     return why && !why.startsWith("EC-") ? why : t("drone.when.actFailed");
 }
 
+/** The answers `resolvedronerun` takes. */
+export type RunAnswer = "run_again" | "skip" | "cancel";
+
 export class DroneRunsModel {
     readonly nextRuns: Accessor<NextRunEntry[]>;
     readonly runs: Accessor<RunRow[]>;
@@ -420,6 +423,20 @@ export class DroneRunsModel {
         this.setBusyKey("");
         await this.refresh();
         if (failure) this.setError(failure);
+    }
+
+    /** Answer a run that asks what to do with the step AgentMux stopped in. Resolves to why it was refused, or "". */
+    async answer(runId: string, action: RunAnswer, output?: unknown): Promise<string> {
+        this.setBusyKey(`answer:${runId}`);
+        let refused = "";
+        try {
+            await RpcApi.ResolveDroneRunCommand(TabRpcClient, { run_id: runId, action, ...(action === "skip" ? { output } : {}) });
+        } catch (e) {
+            refused = refusalText(e).replace(/^resolvedronerun: /, "");
+        }
+        this.setBusyKey("");
+        await this.refresh();
+        return refused;
     }
 
     async runNow(triggerId: string): Promise<void> {

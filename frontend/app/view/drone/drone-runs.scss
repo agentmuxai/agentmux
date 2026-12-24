@@ -52,6 +52,24 @@
     color: var(--secondary-text-color);
 }
 
+.drone-runs-answer {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.drone-runs-answer-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.drone-runs-answer-actions .ui-button {
+    max-width: 100%;
+    white-space: normal;
+}
+
 .drone-runs-note-error {
     color: var(--error-text-color);
 }

@@ -65,7 +65,7 @@ describe("a run's details", () => {
     it("say that a run waits for an answer, and what to do", () => {
         const text = detailOf({ links: { needs_answer: { since: 1, asked: 1 } } });
         expect(text).toContain("Waiting for an answer");
-        expect(text).toContain("Ask an agent to run that step again, skip it or cancel the run.");
+        expect(text).toContain("A step was running when AgentMux stopped.");
         expect(text).not.toContain("Still running");
         expect(text).not.toContain("unknown");
     });
@@ -75,6 +75,14 @@ describe("a run's details", () => {
         expect(text).toContain("Waiting for an answer");
         expect(text).not.toContain("Still running");
         expect(text).not.toContain("unknown");
+    });
+
+    it("offer the answers to a run that asks, and only to one that asks", () => {
+        expect(detailOf({ drone_run_id: "dr1" })).toContain("Run the step again");
+        cleanup();
+        expect(detailOf({ drone_run_id: "dr1", result: "waiting" })).not.toContain("Run the step again");
+        cleanup();
+        expect(detailOf({ drone_run_id: "dr1", ended_at_ms: 2_000 })).not.toContain("Run the step again");
     });
 
     it("say that a waiting run is waiting, not running", () => {
