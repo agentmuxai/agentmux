@@ -278,7 +278,7 @@ fn take_keys<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collection: &str
     })?;
     let Some(have) = have else { return Ok(()) };
     let ans = peer.keys(&KeysReq { collection: collection.to_string(), have }).map_err(stop)?;
-    if ans.keys.len() > ops::MAX_NAMES {
+    if ans.keys.len() > ops::MAX_KEY_EPOCHS {
         return Err(Ended::Distrusted("a key answer over the cap".into()));
     }
     out.keys_taken += lent(s, |ctx| ops::accept_keys(ctx, collection, &ans))?;
