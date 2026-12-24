@@ -57,7 +57,10 @@
 //! result is just discarded — nothing acts on a stale read. At most one
 //! read per account is in flight ([`SharedReads`]): a retry while one is
 //! still waiting on a dialog joins it rather than queueing another dialog
-//! behind it.
+//! behind it, and once it has run out of time for one caller the next ones
+//! don't wait for it again: srv's start reads one key in several passes.
+//! On Linux a service that answers nothing at all is found out before the
+//! call, reads and writes alike (`answers`).
 //!
 //! `put`/`delete` deliberately do NOT use this timeout (reagent + Codex,
 //! PR #2679 round 2): the same "detached thread keeps running after the
@@ -140,6 +143,8 @@ struct PendingRead {
     /// `None` until the read finishes; `Err(())` if it panicked.
     result: Mutex<Option<Result<ReadResult, ()>>>,
     done: Condvar,
+    /// A caller has waited its whole time for this read: the next ones take what is there and don't wait.
+    overdue: AtomicBool,
 }
 
 impl SharedReads {
@@ -203,13 +208,17 @@ impl SharedReads {
                 }
             }
         };
+        let timeout = if pending.overdue.load(Ordering::Acquire) { Duration::ZERO } else { timeout };
         let result = lock(&pending.result);
         let (result, _) = pending
             .done
             .wait_timeout_while(result, timeout, |r| r.is_none())
             .unwrap_or_else(PoisonError::into_inner);
         match result.as_ref() {
-            None => Err(RunOutcome::TimedOut),
+            None => {
+                pending.overdue.store(true, Ordering::Release);
+                Err(RunOutcome::TimedOut)
+            }
             Some(Err(())) => Err(RunOutcome::WorkerPanicked),
             Some(Ok(answer)) => Ok(answer.clone()),
         }
@@ -267,6 +276,8 @@ fn credential_store() -> Result<(), String> {
     let store = apple_native_keyring_store::keychain::Store::new();
     #[cfg(windows)]
     let store = windows_native_keyring_store::Store::new();
+    #[cfg(target_os = "linux")]
+    answers::check()?;
     #[cfg(target_os = "linux")]
     let store = zbus_secret_service_keyring_store::Store::new();
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -958,6 +969,8 @@ pub mod file {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) mod answers;
 mod other_channel;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod stand_in;
