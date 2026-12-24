@@ -55,7 +55,7 @@ function SharingQuestion(props: { vault: VaultInfo; asking: Exclude<Asking, null
     };
     return (
         <>
-            <ConfirmPanel title={text().title} confirmLabel={text().confirm} cancelLabel={t("vault.sharing.cancel")} destructive={props.asking === "stop"} onConfirm={confirm} onCancel={props.onDone}>
+            <ConfirmPanel operatorOnly title={text().title} confirmLabel={text().confirm} cancelLabel={t("vault.sharing.cancel")} destructive={props.asking === "stop"} onConfirm={confirm} onCancel={props.onDone}>
                 <p>{text().body}</p>
                 <Show when={props.asking !== "share"}>
                     <p>{t("vault.sharing.stopNot", { name: name() })}</p>
@@ -97,6 +97,7 @@ function MachineRow(props: { vault: VaultInfo; machine: MachineLine; onRemoved: 
             </div>
             <Show when={asking()}>
                 <ConfirmPanel
+                    operatorOnly
                     title={t("vault.sharing.removeTitle", { machine: machineName(props.machine), name: vaultName() })}
                     confirmLabel={t("vault.sharing.removeConfirm")}
                     cancelLabel={t("vault.sharing.cancel")}

@@ -1047,7 +1047,7 @@ mod tests {
 
 impl Store {
     /// Runs `sql` on the identity store: how a test stands in for someone editing the database by hand.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn vault_run_sql_for_tests(&self, sql: &str) {
         self.conn.lock().unwrap().execute_batch(sql).unwrap();
     }

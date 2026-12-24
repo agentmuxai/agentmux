@@ -113,7 +113,7 @@ declare global {
         nativeBrowserPane: boolean;
         /** Browser panes whose page runs in a browser on the server and is streamed (the web UI of a headless server). */
         streamedBrowserPane: boolean;
-        /** Native open/save file dialogs. */
+        /** Native open/save file dialogs, and showing a file in the system's file manager. */
         nativeDialogs: boolean;
         /** In-app update check and install. */
         updater: boolean;
@@ -236,8 +236,8 @@ declare global {
          *  host, which srv trusts and agents can't impersonate. Answers srv's
          *  `data`. SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5.4. */
         vault?(op: string, args?: Record<string, unknown>): Promise<unknown>;
-        /** The DeepSeek key from a page with no host (a Headless instance): the person's own confirmed browser session
-         *  posts it to `POST /api/v1/person/vault_key`, which creates that one entry (the DeepSeek API key's, and no
+        /** The DeepSeek key from a page with no host: sent as `vault.deepseek_key` over the page's own connection, which
+         *  srv takes only from the person's window. It creates that one entry (the DeepSeek API key's, and no
          *  other), answers or declines the agent's request for it, and reads that request back when it is waiting.
          *  Never an entry, and never a value. Absent in the desktop app, where `vault` does everything. Task #49948. */
         vaultKey?(args: { op?: "save" | "decline" | "request"; key?: string; request_id?: string }): Promise<{ id?: string; declined?: boolean; requests?: unknown }>;
@@ -254,9 +254,9 @@ declare global {
         vaultCopy?(args: { id: string; part: string; label: string }): Promise<unknown>;
         /** The first step of Reveal and Copy: the host asks the system to confirm the person (Windows, macOS), or
          *  answers what the Vault's own panel asks (Linux). Answers `{ way, confirmed, set?, wait_secs? }`. */
-        vaultConfirmBegin?(args: { id: string; part: string; action: "revealed" | "copied"; label: string }): Promise<unknown>;
+        vaultConfirmBegin?(args: { id: string; part: string; action: "revealed" | "copied" | "exported"; label: string }): Promise<unknown>;
         /** The panel's answer (the Vault passphrase, typed twice when it is being set). Answers `{ confirmed, wrong?, free?, wait_secs? }`. */
-        vaultConfirmAnswer?(args: { id: string; part: string; action: "revealed" | "copied"; passphrase: string; repeat?: string }): Promise<unknown>;
+        vaultConfirmAnswer?(args: { id: string; part: string; action: "revealed" | "copied" | "exported"; passphrase: string; repeat?: string }): Promise<unknown>;
         /** What confirms the person on this computer, for Settings and the pane's note. */
         vaultConfirmStatus?(): Promise<unknown>;
         /** Settings' Change passphrase and Forgot it. */
@@ -537,6 +537,22 @@ declare global {
         close(): void;
     };
 
+    /** Whether this browser may show notifications; "unsupported": it can't show any from a tab. */
+    type SystemNotificationsState = "unsupported" | "default" | "granted" | "denied";
+
+    /**
+     * A host that shows notifications itself: AgentMux Web, through the browser. The desktop's are shown by its
+     * launcher, so its host has none of this.
+     */
+    type SystemNotificationsHostApi = {
+        state(): SystemNotificationsState;
+        /** Ask the person; only in answer to their click. */
+        request(): Promise<SystemNotificationsState>;
+        /** Show one, in place of any shown under `tag`; nothing unless they are allowed. */
+        show(notification: { tag: string; title: string; body: string }, onClick: () => void): void;
+        close(tag: string): void;
+    };
+
     type AppApi = {
         /** Capabilities of the host this frontend is running in. */
         getHostCaps(): HostCaps;
@@ -555,6 +571,8 @@ declare global {
         windows: WindowHostApi;
         /** Approvals and memory adoption (see `ApprovalHostApi`). */
         approvals: ApprovalHostApi;
+        /** Absent where something else presents notifications (the desktop's launcher). */
+        systemNotifications?: SystemNotificationsHostApi;
         /** Open a URL in the system browser; rejects if the host could not. */
         openExternalChecked(url: string): Promise<void>;
         /**
@@ -745,7 +763,7 @@ declare global {
             sourceWindow: string,
             sourceWorkspaceId: string,
             sourceTabId: string,
-            payload: { blockId?: string; tabId?: string }
+            payload: { blockId?: string; tabId?: string; members?: string[] }
         ) => Promise<string>;
         updateCrossDrag: (dragId: string, screenX: number, screenY: number) => Promise<string | null>;
         completeCrossDrag: (

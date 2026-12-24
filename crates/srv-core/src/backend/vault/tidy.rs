@@ -362,6 +362,7 @@ fn carry(store: &Store, kept: &VaultRow, tags: &[String], shared: &[String], age
     }
     let what = [(new_tags != kept.tags).then_some("tags"), (new_fields != kept.fields).then_some("field shared")].into_iter().flatten().collect::<Vec<_>>().join(", ");
     let details = DetailsKept {
+        id: 0,
         entry_id: kept.id.clone(),
         entry_created_at: kept.created_at,
         label: kept.label.clone(),

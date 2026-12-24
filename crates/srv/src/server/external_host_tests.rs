@@ -149,6 +149,15 @@ fn a_service_call_proof_refuses_bodies_over_the_cap() {
     );
 }
 
+#[test]
+fn a_service_call_proof_admits_a_terminals_saved_state() {
+    let key = signer();
+    let host = host();
+    let body = vec![b'a'; 200 * 1024];
+    let header = service_header(&key, WORKSPACE, 1_800_000_000, "fedcba9876543210fedcba9876543210", "POST", "/agentmux/service", &body);
+    assert!(host.check_service_call(&header, "POST", "/agentmux/service", &body, 1_800_000_000).is_ok());
+}
+
 #[tokio::test]
 async fn the_external_service_router_requires_and_validates_a_host_proof() {
     let key = signer();

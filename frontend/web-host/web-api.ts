@@ -193,14 +193,22 @@ function desktopOnlyApi() {
             // them, so they are the person's own requests from this signed-in tab (a route only that session opens).
             appUpdate: (action, now) => personRequest("/api/v1/person/app_update", { action, now: now ?? false }),
             lanPairing: (args) => personRequest("/api/v1/person/lan_pairing", args),
-            // A Headless page has no host, so the Vault pane itself cannot open; the DeepSeek key's request can still be
-            // answered, through the person's own route, which creates that one entry and nothing else.
-            vaultKey: (args) => personRequest("/api/v1/person/vault_key", args),
+            // A page with no host cannot open the Vault pane; the DeepSeek key's request can still be answered, by a
+            // command srv takes only from the person's own window, which creates that one entry and nothing else.
+            vaultKey: (args) => deepSeekKeyCommand(args),
             decideUpgrade: async (id, version, accept) => {
                 await personRequest("/api/v1/person/upgrade_request", { id, version, accept });
             },
         },
     } satisfies Partial<AppApi>;
+}
+
+/** `vault.deepseek_key` over the page's own connection, held until that connection is proven to be the person's. The
+ * app's modules are loaded when first asked for: this file runs before they do. */
+async function deepSeekKeyCommand(args: Parameters<NonNullable<ApprovalHostApi["vaultKey"]>>[0]) {
+    const [{ RpcApi }, { TabRpcClient }] = await Promise.all([import("@/app/store/rpc-api"), import("@/app/store/rpc-util")]);
+    const answer = await RpcApi.VaultDeepSeekKeyCommand(TabRpcClient, { ...args, op: args.op ?? "save" });
+    return answer;
 }
 
 /**
@@ -257,6 +265,36 @@ function linkAndClipboardApi() {
         reclaimWindowFocus: resolved(undefined),
         inputOwnerState: resolved(null),
     } satisfies Partial<AppApi>;
+}
+
+/**
+ * Notifications through the browser: srv decides what is worth one, the desktop's launcher shows them, and here the
+ * tab does. A phone's browser shows them only from a service worker, which this page has none of; and a page that is
+ * not a secure context (plain http) is answered "denied", which no setting of the person's changes.
+ */
+function systemNotificationsApi(): SystemNotificationsHostApi {
+    const shown = new Map<string, Notification>();
+    const able = () =>
+        typeof Notification === "function" && window.isSecureContext !== false && !/Android|iPhone|iPad/i.test(navigator.userAgent);
+    const state = (): SystemNotificationsState => (able() ? Notification.permission : "unsupported");
+    return {
+        state,
+        request: async () => (able() ? Notification.requestPermission() : "unsupported"),
+        show({ tag, title, body }, onClick) {
+            if (state() !== "granted") return;
+            const notification = new Notification(title, { tag, body });
+            notification.onclick = () => {
+                window.focus();
+                notification.close();
+                onClick();
+            };
+            shown.set(tag, notification);
+        },
+        close(tag) {
+            shown.get(tag)?.close();
+            shown.delete(tag);
+        },
+    };
 }
 
 /** Who and where this host is, with no srv key. */
@@ -369,7 +407,7 @@ function logAndDialogApi() {
         sendLogStructured: (level, module, message, data) =>
             console.debug(`[agentmux] ${level} ${module}: ${message}`, data ?? ""),
         onQuicklook: noop,
-        revealInFileExplorer: resolved(undefined),
+        revealInFileExplorer: notInBrowser("Showing a file in its folder"),
         showOpenFileDialog: resolved(null),
         showOpenBundleDialog: resolved(null),
         showExportWorkspaceDialog: resolved(null),
@@ -442,5 +480,6 @@ export function buildWebApi(options: { streamedBrowserPane?: boolean } = {}): Ap
         ...logAndDialogApi(),
         ...loginApi(),
         ...dragApi(),
+        systemNotifications: systemNotificationsApi(),
     } satisfies AppApi;
 }

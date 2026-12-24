@@ -195,8 +195,10 @@ const whenIdle = (): Promise<void> =>
         else setTimeout(resolve, 0);
     });
 
-/** Schema versions. v1 = nodes[] embedded; v2 = overlay only + NDJSON replay. */
-const SNAPSHOT_SCHEMA_VERSION_V1 = 1;
+/**
+ * Schema versions. v2 = overlay only + NDJSON replay. v1 embedded the rows, which say nothing of who
+ * wrote them: it is not read, and the transcript is replayed instead.
+ */
 const SNAPSHOT_SCHEMA_VERSION_V2 = 2;
 /** Version written by writeSnapshotNow. */
 export const SNAPSHOT_SCHEMA_VERSION = SNAPSHOT_SCHEMA_VERSION_V2;
@@ -272,6 +274,8 @@ interface HistoryState {
     setSnapshotIsForeignBlock: Setter<boolean>;
     /** Older pages (a scroll-up's, and the background fill's) read and prepend one at a time, so each starts where the last one ended. */
     pageChain: Promise<unknown>;
+    /** The transcript generation `historyOffset` counts lines of; a clean-up that rewrites it starts another. */
+    gen?: string;
     /** Whether the context meter needs no more seeding. A first screen that held no call turns it on, so an older page that has one seeds it instead. */
     contextSeeded: boolean;
     /** False once the pane has closed: nothing is dispatched after that. */
@@ -339,19 +343,30 @@ async function fetchOlderPage(
     if (currentOffset === 0) return null; // already at the beginning
     if (opts.remote) return fetchOlderRemotePage(opts, s, opts.remote, maxLines);
     const newOffset = Math.max(0, currentOffset - maxLines);
+    const expectGen = extra?.expectGen ?? s.gen;
     const readLines = (offset: number, limit: number, tailBytes?: number) =>
         RpcApi.BlockfileReadRangeCommand(TabRpcClient, {
             block_id: opts.blockId,
             filename: "output",
             offset,
             limit,
-            ...(extra?.expectGen ? { expect_gen: extra.expectGen } : {}),
+            ...(expectGen ? { expect_gen: expectGen } : {}),
             ...(tailBytes ? { tail_bytes: tailBytes } : {}),
         }, { timeout: 15000 });
 
     const resp = await readLines(newOffset, currentOffset - newOffset, extra?.tailBytes);
-    // The file is another generation now: these lines aren't this document's.
-    if (resp.gen_mismatch) return null;
+    if (resp.gen_mismatch) {
+        // The fill stops: these lines aren't this document's.
+        if (extra?.expectGen) return null;
+        // Rewritten under the pane (a clean-up joins lines): read below where its first line is now.
+        if (!resp.gen || typeof resp.offset !== "number") {
+            opts.log("history", "the history was rewritten; reopen the pane to read earlier messages", "warn");
+            return null;
+        }
+        s.gen = resp.gen;
+        s.setHistoryOffset(resp.offset);
+        return fetchOlderPage(opts, s, maxLines, extra);
+    }
     let readStart = typeof resp.offset === "number" ? resp.offset : newOffset;
     const trimmed = readStart > newOffset;
     let lines = resp.lines ?? [];
@@ -402,6 +417,7 @@ async function fetchOlderPage(
     }
 
     s.setHistoryOffset(readStart);
+    s.gen = resp.gen;
     return { lines: lines.length, bytes: linesBytes(lines), nodes: newNodes.length, trimmed };
 }
 
@@ -594,8 +610,6 @@ async function openFirstScreen(opts: UseHistoryPaginationOptions, s: HistoryStat
         }
     }
     const schema: number = snapshot?.schemaVersion ?? 0;
-    // A v1 snapshot carries its nodes: the usual path restores from it.
-    if (schema === SNAPSHOT_SCHEMA_VERSION_V1 && Array.isArray(snapshot.nodes)) return firstScreenFallback(opts, "v1_snapshot");
     return paintFirstScreen(opts, s, tail, snapshot, schema, tailTurns);
 }
 
@@ -643,6 +657,7 @@ function paintFirstScreen(
         if (restored) applySnapshotOverlay(opts, snapshot);
 
         s.setHistoryOffset(tail.start_line);
+        s.gen = tail.gen;
         s.setHistoryTotal(tail.total_lines);
         opts.log(
             "history",
@@ -798,12 +813,6 @@ async function restoreFromSnapshot(opts: UseHistoryPaginationOptions, s: History
             }
             if ((snapshot?.schemaVersion ?? 0) >= SNAPSHOT_SCHEMA_VERSION_V2) noteUnusedV2Snapshot(opts, s, snapshot);
 
-            // --- Schema v1: nodes[] embedded (legacy fast path) ---
-            if (snapshot?.schemaVersion === SNAPSHOT_SCHEMA_VERSION_V1 && Array.isArray(snapshot.nodes)) {
-                restoreV1Snapshot(opts, s, snapshot);
-                return true;
-            }
-
             opts.log(
                 "history",
                 `snapshot schema mismatch (got v${snapshot?.schemaVersion}); falling back to NDJSON replay`,
@@ -866,6 +875,7 @@ async function restoreV2Snapshot(opts: UseHistoryPaginationOptions, s: HistorySt
     const available = typeof rangeResp.total === "number" ? rangeResp.total : hwm;
     const clampedStart = Math.min(readStart, available);
     s.setHistoryOffset(clampedStart);
+    s.gen = rangeResp.gen;
     s.setHistoryTotal(available);
     opts.log(
         "history",
@@ -943,24 +953,6 @@ function noteUnusedV2Snapshot(opts: UseHistoryPaginationOptions, s: HistoryState
     );
 }
 
-function restoreV1Snapshot(opts: UseHistoryPaginationOptions, s: HistoryState, snapshot: any): void {
-    batch(() => opts.model.dispatchDoc({ type: "HistoryRestored", fromSnapshot: true, nodes: snapshot.nodes }));
-    // A v1 snapshot has no line positions.
-    opts.transcriptSettle?.settle(null);
-    const offset = typeof snapshot.historyOffset === "number" && snapshot.historyOffset >= 0
-        ? snapshot.historyOffset
-        : 0;
-    s.setHistoryOffset(offset);
-    s.setHistoryTotal(typeof snapshot.highWaterMark === "number" ? snapshot.highWaterMark : snapshot.nodes.length);
-    opts.log(
-        "history",
-        `v1 restore: ${snapshot.nodes.length} nodes from snapshot ` +
-            `(savedAt=${snapshot.savedAt ?? "unknown"}, loadOlder offset=${offset})`,
-    );
-    opts.model.dispatchPane({ type: "InitReady", at: Date.now() });
-    opts.onHistoryReady?.();
-}
-
 // The usual open: the count, then the newest page. A retriable failure
 // gets a few more tries before the pane gives up; giving up shows
 // HistoryLoadFailedBanner instead of an empty pane with no word why.
@@ -1014,6 +1006,7 @@ async function loadUsualHistory(opts: UseHistoryPaginationOptions, s: HistorySta
             // serve.
             const available = rangeResp.total ?? total;
             s.setHistoryOffset(offset);
+            s.gen = rangeResp.gen;
             s.setHistoryTotal(available);
 
             opts.log("history", `loaded ${nodes.length} of ${available} previous messages`);

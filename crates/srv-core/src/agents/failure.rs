@@ -124,8 +124,10 @@ pub const ROUTE_REFUSED_TITLE: &str = "The model route refused the request";
 
 /// What the gateway's own refusals say, lower-cased: the sentence a route agent's harness shows for a provider that refused it
 /// (`bedrock::refusal`) and for a token the gateway would not serve. Each one is about the route, never about a sign-in.
-const ROUTE_REFUSAL_MARKS: [&str; 6] = [
+const ROUTE_REFUSAL_MARKS: [&str; 7] = [
     "bedrock refused",
+    // The spawn gate's own (`SpawnGateError::ModelRouteUnusable`).
+    "model route can't be used",
     "this agent is not set to use that route",
     "this token is not for that model route",
     "this token is not for this container",
@@ -222,6 +224,29 @@ fn named_cause<'a>(
 
     let evidence = rules::Evidence { exit_code, signal, result_frame, frame_reported_error, combined, hay, tail };
     rules::RULES.iter().find_map(|rule| rule(&evidence)).ok_or(evidence)
+}
+
+/// [`classify`] for a turn where the CLI also reported an error of its own on stdout (`inband`). That text names
+/// the failure when it can: stderr is often noise (an MCP server's 401 in a turn that hit the plan's limit), and
+/// is read with it only when the CLI's own words name nothing.
+pub fn classify_turn(
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    stderr: &str,
+    inband: &str,
+    result_frame: Option<&Value>,
+) -> AgentFailure {
+    if inband.trim().is_empty() {
+        return classify(exit_code, signal, stderr, result_frame);
+    }
+    let both = format!("{stderr}\n{inband}");
+    let mut own = classify(exit_code, signal, inband, result_frame);
+    if matches!(own.code, FailureClass::UnknownNonZero | FailureClass::NoOutput) {
+        return classify(exit_code, signal, &both, result_frame);
+    }
+    // The person still sees what stderr said.
+    own.stderr_tail = tail_lines(&both, 24, 1600);
+    own
 }
 
 /// Whether `hay` (lower-cased) says the plan itself is out: the phrases a usage limit uses, without

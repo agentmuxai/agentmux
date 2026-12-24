@@ -236,6 +236,10 @@ struct AcpInner {
     pending_failed_write: bool,
     /// The text of the last prompt sent (not `/compact`): what srv sends again when the provider says it is busy (`acp_busy`).
     last_prompt: Option<String>,
+    /// The busy turn waiting to be sent again (`acp_busy`): the ticket its timer must still find here.
+    busy_retry: Option<u64>,
+    /// The person dropped that wait: the next busy turn starts its ladder over.
+    busy_retry_dropped: bool,
     /// A first prompt held for the person to accept the hosted model the harness runs instead of the local one asked
     /// for: `flush_pending_prompt` sends nothing while it is set (#49491).
     pending_model_choice: Option<PendingModelChoice>,
@@ -411,6 +415,8 @@ pub struct AcpController {
     mstore: Option<Arc<Store>>,
     /// The identity store, where the Vault is: for the `vault:` keys in the agent's own environment.
     identity_store: Option<Arc<Store>>,
+    /// The agent store, which names an agent's provider; `mstore` stands in without it.
+    id_store: Option<Arc<Store>>,
     filestore: Option<Arc<FileStore>>,
     health_monitor: Arc<TurnActivityTracker>,
     /// Monotonically increasing JSON-RPC request ID.
@@ -454,6 +460,11 @@ impl AcpController {
         self
     }
 
+    pub fn with_id_store(mut self, id_store: Option<Arc<Store>>) -> Self {
+        self.id_store = id_store;
+        self
+    }
+
     pub fn new(
         tab_id: String,
         block_id: String,
@@ -478,6 +489,8 @@ impl AcpController {
                 pending_prompt: None,
                 pending_failed_write: false,
                 last_prompt: None,
+                busy_retry: None,
+                busy_retry_dropped: false,
                 pending_model_choice: None,
                 announced_commands: None,
                 init_request_id: None,
@@ -503,6 +516,7 @@ impl AcpController {
             event_bus,
             mstore,
             identity_store: None,
+            id_store: None,
             filestore,
             health_monitor,
             next_rpc_id: Arc::new(AtomicU64::new(1)),
@@ -742,12 +756,32 @@ impl AcpController {
         }
 
         if let Some(sig) = input.sig_name {
+            if sig == "SIGINT" && self.drop_waiting_retry() {
+                return Ok(SendOutcome::Sent);
+            }
             if sig == "SIGTERM" || sig == "SIGINT" {
                 return self.stop(true, STATUS_DONE).map(|()| SendOutcome::Sent);
             }
         }
 
         Ok(outcome)
+    }
+
+    /// Stop pressed while a busy turn waits to be sent again (`acp_busy`): the wait is dropped and the harness kept
+    /// running. `false` with no such wait, or once a newer prompt is in flight, so the signal does what it always did.
+    fn drop_waiting_retry(&self) -> bool {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.busy_retry.is_none() || inner.pending_prompt.is_some() || !self.outstanding_prompt_ids.lock().unwrap().is_empty() {
+                return false;
+            }
+            inner.busy_retry = None;
+            inner.busy_retry_dropped = true;
+        }
+        // Errs with no open session, after forgetting the prompt, which is all a waiting retry needs.
+        let _ = self.cancel_turn();
+        crate::backend::agent_api_retry::clear_srv_retry(self.broker.as_deref(), &self.block_id);
+        true
     }
 
     /// Whether the prompts in flight are ones the harness has not answered at all for [`first_answer_watch::SILENT_AFTER_MS`]
@@ -968,7 +1002,7 @@ impl AcpController {
     /// M4b-2. agentmux-mcp, which ACP agents get in `session/new`
     /// (`acp_mcp`), runs as the agent's child and so carries it.
     fn spawn_env(&self, block_meta: &super::super::obj::MetaMapType) -> HashMap<String, String> {
-        session_agent_env(block_meta, &self.block_id, &self.mstore, &self.identity_store, &self.auth_key)
+        session_agent_env(block_meta, &self.block_id, &self.mstore, &self.id_store, &self.identity_store, &self.auth_key)
     }
 }
 
@@ -978,6 +1012,7 @@ pub(super) fn session_agent_env(
     block_meta: &super::super::obj::MetaMapType,
     block_id: &str,
     mstore: &Option<Arc<Store>>,
+    id_store: &Option<Arc<Store>>,
     identity_store: &Option<Arc<Store>>,
     auth_key: &str,
 ) -> HashMap<String, String> {
@@ -990,7 +1025,7 @@ pub(super) fn session_agent_env(
         crate::backend::spawn_env::run_account::note_run_route(mstore, block_id, &env_vars);
         crate::backend::spawn_env::block_identity::carry_block_identity_env(mstore, block_id, &mut env_vars);
         // An agent on a model route is pointed at the gateway, over what `cmd:env` carried (as on the persistent path).
-        crate::backend::model_gateway::launch::carry_for_block(mstore, block_id, &mut env_vars);
+        crate::backend::model_gateway::launch::carry_for_block(mstore, id_store.as_deref().unwrap_or(mstore), block_id, &mut env_vars);
     }
     // The workspace the "Your workspace" Operator Config entry points at.
     crate::backend::spawn_env::block_identity::carry_agent_workdir_env(&mut env_vars, block_meta);

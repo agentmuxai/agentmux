@@ -178,19 +178,13 @@ fn classify_failure(exit_code: i32, read: &Read) -> Option<crate::agents::failur
         let inband_is_api_error = last_inband_error.is_some();
         if exit_code != 0 || frame_is_error || inband_is_api_error {
             let tail = stderr_tail.join("\n");
-            // Merge the in-band error text so classify() sees the
-            // "authentication_failed" / "401" string even though it
-            // arrived on stdout, not stderr.
+            // The in-band error arrived on stdout, not stderr: `classify_turn` reads it first.
             let inband_text = last_inband_error.as_ref().map(crate::agents::limit_reset::inband_error_text).unwrap_or_default();
-            let combined_tail = if inband_text.trim().is_empty() {
-                tail
-            } else {
-                format!("{tail}\n{inband_text}")
-            };
-            run_failure = Some(crate::agents::failure::classify(
+            run_failure = Some(crate::agents::failure::classify_turn(
                 Some(exit_code),
                 None, // container exec has no OS process signal
-                &combined_tail,
+                &tail,
+                &inband_text,
                 last_result_frame.as_ref(),
             ));
         }
