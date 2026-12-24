@@ -40,7 +40,9 @@ export function withKanbanPlace(base: KanbanSectionState, props: SectionProps): 
     if (!blockId) return base;
     const moved = () => recordPlaceMove(blockId);
     const openCard = (id: string | null) => {
-        base.setOpenId(id);
+        // Opening a card clears a failed-open message; a close is the raw close. Both are steps in the trail.
+        if (id !== null) base.openById(id);
+        else base.setOpenId(null);
         moved();
     };
     const pickBoard = (slug: string) => {
@@ -71,6 +73,6 @@ export function withKanbanPlace(base: KanbanSectionState, props: SectionProps): 
         })
     );
     // What the views read of these three is that they open, pick and answer nothing the person's click needs.
-    const clicks = { setOpenId: openCard, selectBoard: pickBoard, open: (t: KanbanTask) => openCard(t.id) };
+    const clicks = { setOpenId: openCard, openById: openCard, selectBoard: pickBoard, open: (t: KanbanTask) => openCard(t.id) };
     return { ...base, ...(clicks as unknown as Pick<KanbanSectionState, keyof typeof clicks>) };
 }

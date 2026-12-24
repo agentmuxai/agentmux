@@ -28,14 +28,16 @@ function mount(loaded: unknown) {
         selectedSlug: () => selected,
         selectBoard: (slug: string) => void ((selected = slug), calls.push(`board:${slug}`)),
         setOpenId: (id: string | null) => void calls.push(`open:${id}`),
+        openById: (id: string) => void calls.push(`openById:${id}`),
         openTask: () => null,
         model: { everything: () => loaded },
     } as unknown as KanbanSectionState;
+    let state!: KanbanSectionState;
     const dispose = createRoot((d) => {
-        withKanbanPlace(base, { placeBlockId: "K" } as SectionProps);
+        state = withKanbanPlace(base, { placeBlockId: "K" } as SectionProps);
         return d;
     });
-    return { calls, dispose };
+    return { calls, dispose, state };
 }
 
 afterEach(() => resetPlaceSourcesForTests());
@@ -62,6 +64,17 @@ describe("the Kanban's place restore", () => {
         const { calls, dispose } = mount(null);
         expect(placeSourceOf("K")?.restore({ board: "main", task: "t2" })).toBe(true);
         expect(calls).toEqual(["open:t2"]);
+        dispose();
+    });
+});
+
+describe("the Kanban's place clicks", () => {
+    it("routes card opens and drawer opens through the error-clearing opener, and still closes", () => {
+        const { calls, dispose, state } = mount(everything);
+        state.open({ id: "t1" } as never);
+        state.openById("t2");
+        state.setOpenId(null);
+        expect(calls).toEqual(["openById:t1", "openById:t2", "open:null"]);
         dispose();
     });
 });

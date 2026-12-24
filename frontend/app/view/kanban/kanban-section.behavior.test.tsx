@@ -469,7 +469,7 @@ describe("opening a task and an agent", () => {
         h.unlisted = [task(50, "done")];
         const [request, setRequest] = createSignal<string | null>(null);
         const onOpenHandled = vi.fn(() => setRequest(null));
-        const view = render(() => <KanbanSection visible openRequest={request()} onOpenHandled={onOpenHandled} />);
+        const view = render(() => <KanbanSection visible openRequest={request()} onOpenHandled={onOpenHandled} placeBlockId="K" />);
         await settle();
         setRequest("50");
         await settle();
