@@ -397,7 +397,8 @@ impl AppServerController {
     /// sees each one (`localImage`), besides the numbered path list the words already hold.
     pub fn send_message_from(&self, message: String, images: Vec<String>, shown_by_pane: bool, record: Option<&RecordOrigin>) -> Result<(), String> {
         let words = record.map(|_| message.clone());
-        self.queue_or_start_turn(QueuedMessage { text: message, images, person: None })?;
+        let person = record.filter(|r| r.from_other_person()).and_then(|r| r.origin.person.as_ref()).map(|p| p.id.clone());
+        self.queue_or_start_turn(QueuedMessage { text: message, images, person })?;
         if let Some(words) = words {
             let records = super::prompt_record::PromptRecords { broker: self.broker.clone(), filestore: self.filestore.clone(), mstore: self.mstore.clone() };
             records.write(&self.block_id, &words, shown_by_pane, record);
@@ -405,8 +406,12 @@ impl AppServerController {
         Ok(())
     }
 
-    pub fn drop_queued_from(&self, _person_ids: &[String]) -> usize {
-        0
+    /// Drop the messages waiting for a turn that another person under one of `person_ids` sent.
+    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let before = inner.pending_messages.len();
+        inner.pending_messages.retain(|m| !m.person.as_ref().is_some_and(|id| person_ids.contains(id)));
+        before - inner.pending_messages.len()
     }
 
     fn queue_or_start_turn(&self, message: QueuedMessage) -> Result<(), String> {

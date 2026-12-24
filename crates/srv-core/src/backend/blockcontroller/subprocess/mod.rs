@@ -160,8 +160,17 @@ pub(super) fn is_agentmux_compaction(config: &SubprocessSpawnConfig) -> bool {
 /// behind the compactions already waiting (their order is kept) and in front of everything else. Any other message
 /// goes to the back, in the order it was sent.
 impl SubprocessController {
-    pub fn drop_queued_from(&self, _person_ids: &[String]) -> usize {
-        0
+    /// Drop the turns waiting to start that another person under one of `person_ids` sent.
+    pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        let mut dropped = 0;
+        for queue in [&mut inner.pending_messages, &mut inner.held_after_stop, &mut inner.queued_for_replacement] {
+            let before = queue.len();
+            queue.retain(|c| !c.record.as_ref().is_some_and(|r| r.from_other_person_in(person_ids)));
+            dropped += before - queue.len();
+        }
+        dropped
     }
 }
 

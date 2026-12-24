@@ -338,6 +338,16 @@ impl RecordOrigin {
         RecordOrigin { origin, notes: Vec::new(), resend: false }
     }
 
+    /// Whether another person sent it.
+    pub fn from_other_person(&self) -> bool {
+        self.origin.person.as_ref().is_some_and(|p| p.relation == OriginRelation::Other)
+    }
+
+    /// Whether another person, under one of `ids`, sent it.
+    pub fn from_other_person_in(&self, ids: &[String]) -> bool {
+        self.from_other_person() && self.origin.person.as_ref().is_some_and(|p| ids.contains(&p.id))
+    }
+
     /// Adds `origin` and `notes` to `record["amx"]`, keeping what is already
     /// there (`via`, `device`, `message_id`).
     pub fn stamp(&self, record: &mut serde_json::Value) {

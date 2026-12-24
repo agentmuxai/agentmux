@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use super::classify::{classify, Classified};
 use crate::backend::lan::gate::{verdict, PeerState, Surface, Verdict, NOT_PAIRED};
 use crate::backend::reactive::types::{InjectionRequest, LanOrigin};
+use crate::backend::storage::wan_identity::pairings::Relation;
 use crate::server::AppState;
 use crate::server::ReactiveAuthVia;
 
@@ -44,9 +45,14 @@ pub(crate) async fn early(state: &AppState, auth_via: ReactiveAuthVia, req: &Inj
     Ok(())
 }
 
-/// Whether a message that passed [`late`] may still be delivered.
-pub(crate) fn still_stands(_state: &AppState, _req: &InjectionRequest) -> Result<(), Value> {
-    Ok(())
+/// Whether a message that passed [`late`] may still be delivered. Another person's can wait after it (its turn in a
+/// conversation, its files): the pairing it came by, and what is shared over it, must still stand.
+pub(crate) fn still_stands(state: &AppState, req: &InjectionRequest) -> Result<(), Value> {
+    let Some(person) = req.lan_person.as_ref().filter(|p| p.is_other()) else { return Ok(()) };
+    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global);
+    let pairings = wan.and_then(|w| w.lan_pairings_list().ok()).unwrap_or_default();
+    let stands = pairings.iter().any(|p| p.relation == Relation::Other && p.person_id == person.id && super::people::shared_with(state, p, &req.target_agent));
+    if stands { Ok(()) } else { Err(refusal("", NOT_PAIRED)) }
 }
 
 /// Which surface a jekt is, from what it is.
