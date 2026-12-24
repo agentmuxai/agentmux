@@ -84,8 +84,8 @@ pub(super) enum Step {
 /// One read of `app.upgrade` with `status`, in `phase`, for the release `version`.
 pub(super) fn read_status(phase: Phase, answer: &RemoteOpResult, version: &str) -> Step {
     if answer.status != OpStatus::Done {
-        // The machine may have restarted into the release since the last read and forgotten the request (its
-        // requests are kept in memory), whatever the request was doing then: its version says.
+        // The machine may have restarted into the release since the last read, and then it no longer answers for
+        // the request (`Registry::settle_after_restart`), whatever the request was doing then: its version says.
         return Step::CheckVersion;
     }
     let r = &answer.result;

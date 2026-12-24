@@ -186,9 +186,8 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
         // A request withdrawn in the last moment is not run.
         let request = match requests::registry().start(&v.request_id) {
             Ok(request) => request,
-            Err(_) => {
-                set_status(&v.request_id, "cancelled", None);
-                cleared(&state, &v.request_id, "cancelled");
+            Err(e) => {
+                could_not_start(&state, &v, e);
                 return;
             }
         };
@@ -205,7 +204,7 @@ pub fn open(state: &AppState, request_id: &str, window: Duration) -> Result<Sens
             Ok(()) => ("done", None, Status::Done),
             Err(e) => ("failed", Some(e), Status::Failed),
         };
-        let _ = requests::registry().finish(&v.request_id, end, now_ms());
+        end_request(&v.request_id, end);
         set_status(&v.request_id, status, error.clone());
         audit(&state, &v, "sensitive.run", error.is_none(), error.as_deref(), status, Some(&request.facts));
     });
@@ -222,6 +221,55 @@ fn begin(request_id: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// The countdown ended, and the request did not start: it was withdrawn in the last moment, or its start could not be
+/// written, and then it doesn't run either.
+fn could_not_start(state: &AppState, v: &SensitiveView, error: String) {
+    let request = requests::registry().get(&v.request_id);
+    if request.is_none() {
+        tracing::warn!(request_id = %v.request_id, "sensitive request: not run, because its record is gone");
+    }
+    let Some(request) = request.filter(|r| r.status == Status::Pending) else {
+        set_status(&v.request_id, "cancelled", None);
+        cleared(state, &v.request_id, "cancelled");
+        return;
+    };
+    tracing::warn!(request_id = %v.request_id, error = %error, "sensitive request: not run, because its start could not be recorded");
+    end_request(&v.request_id, Status::Failed);
+    set_status(&v.request_id, "failed", Some(error.clone()));
+    cleared(state, &v.request_id, "cancelled");
+    audit(state, v, "sensitive.run", false, Some(&error), "failed", Some(&request.facts));
+    let note = ran_note(&request, &Err(error.clone()));
+    if !crate::server::app_api::desktop::settled(&request, crate::server::app_api::desktop_group::Settled::Failed(error)) {
+        tell_askers(&request, &note);
+    }
+}
+
+/// How often an end that could not be written is tried again.
+const END_RETRY: Duration = Duration::from_secs(30);
+
+/// End the request, and return it as it ended, its facts included. What ends it here has already happened, so an end that
+/// can't be written now is tried again: a request left open would be joined by the next one like it.
+fn end_request(request_id: &str, outcome: Status) -> Option<Request> {
+    let error = match requests::registry().finish(request_id, outcome, now_ms()) {
+        Ok(request) => return Some(request),
+        Err(e) => e,
+    };
+    let request = requests::registry().get(request_id)?;
+    if request.status.is_open() {
+        tracing::warn!(request_id, error = %error, "sensitive request: its end could not be recorded; trying again");
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let id = request_id.to_string();
+            runtime.spawn(async move {
+                while requests::registry().get(&id).is_some_and(|r| r.status.is_open()) {
+                    tokio::time::sleep(END_RETRY).await;
+                    let _ = requests::registry().finish(&id, outcome, now_ms());
+                }
+            });
+        }
+    }
+    Some(request)
 }
 
 fn set_status(request_id: &str, status: &'static str, error: Option<String>) {
@@ -292,8 +340,7 @@ pub fn veto(state: &AppState, request_id: &str) -> &'static str {
             _ => return "too_late",
         }
     };
-    let _ = requests::registry().finish(request_id, Status::Vetoed, now_ms());
-    let request = requests::registry().get(request_id);
+    let request = end_request(request_id, Status::Vetoed);
     if let Some(r) = request.as_ref().filter(|r| r.op == "drone_fire") {
         crate::server::drone_fire::note_stopped(r);
     }

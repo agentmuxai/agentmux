@@ -271,7 +271,8 @@ pub(crate) fn status_for(uid: &str, id: &str) -> Result<Value, String> {
     Ok(shown(&request))
 }
 
-/// A request as an agent reads it. `reason` and `deny_reason` are the agents' own words.
+/// A request as an agent reads it. `reason` is the requester's own words; `deny_reason` the super agent's, or AgentMux's when it
+/// ended without an answer.
 fn shown(r: &Request) -> Value {
     let mut v = json!({
         "id": r.id,

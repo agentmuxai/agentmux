@@ -131,14 +131,49 @@ pub(super) fn take_engine(nonce: &str) -> Option<Arc<WshRpcEngine>> {
 /// that connection has registered as an agent.
 pub fn attest(nonce: &str) -> bool {
     let engine = challenges().take(nonce, Instant::now());
-    engine.is_some_and(|e| e.mark_operator_proven())
+    engine.is_some_and(|e| {
+        let proven = e.mark_operator_proven();
+        if proven {
+            note_proven(&e);
+        }
+        proven
+    })
+}
+
+/// The connections that were proven to be the person's at some moment. Only a place to look: whether one is still theirs
+/// is asked of the connection itself.
+static PROVEN: Mutex<Vec<Weak<WshRpcEngine>>> = Mutex::new(Vec::new());
+
+/// Remember a connection that was just marked as the person's.
+pub(super) fn note_proven(engine: &Arc<WshRpcEngine>) {
+    let mut proven = PROVEN.lock().unwrap_or_else(|e| e.into_inner());
+    proven.retain(|w| w.strong_count() > 0 && !std::ptr::eq(w.as_ptr(), Arc::as_ptr(engine)));
+    proven.push(Arc::downgrade(engine));
+}
+
+/// Whether a window of the person's is open right now: a connection that would pass `operator_only` at this moment. One
+/// that closed, registered as an agent, or whose proof lapsed or was taken back doesn't count, and neither does one that
+/// was only opened. For what must not happen while nobody could see it.
+#[allow(dead_code)] // A countdown that comes back after a restart will ask this; for now every request ends at a restart.
+pub(crate) fn window_open_now() -> bool {
+    // Copied out of the lock first: `any_still_theirs` may drop the last reference to an engine.
+    let proven = PROVEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    any_still_theirs(&proven)
+}
+
+fn any_still_theirs(proven: &[Weak<WshRpcEngine>]) -> bool {
+    proven.iter().filter_map(Weak::upgrade).any(|e| e.rpc_context().operator_only("a window of the person's").is_ok())
 }
 
 /// Mark a connection the person's when a browser they signed in opened it
 /// (`session` is set only for a confirmed local session). The proof is dropped
 /// again if the connection registers as an agent, like the app window's.
-pub(super) fn vouch_for_signed_in_browser(engine: &WshRpcEngine, session: Option<&super::local_session::SessionId>) -> bool {
-    session.is_some() && engine.mark_operator_proven()
+pub(super) fn vouch_for_signed_in_browser(engine: &Arc<WshRpcEngine>, session: Option<&super::local_session::SessionId>) -> bool {
+    let proven = session.is_some() && engine.mark_operator_proven();
+    if proven {
+        note_proven(engine);
+    }
+    proven
 }
 
 /// Register `operator.challenge` on one connection's engine. The handler holds

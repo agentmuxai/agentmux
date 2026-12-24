@@ -213,6 +213,7 @@ impl Host {
         if !engine.mark_operator_proven_for(&req.person, req.valid_until) {
             return Err((StatusCode::CONFLICT, "that connection is registered as an agent"));
         }
+        super::operator_proof::note_proven(&engine);
         Ok(req.person.clone())
     }
 

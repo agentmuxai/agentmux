@@ -423,6 +423,7 @@ impl Store {
         check_schema_compat(&conn, OBJECT_SCHEMA_VERSION, "objects.db")?;
         run_object_schema(&conn)?;
         conn.execute_batch(super::user_workspaces::SCHEMA)?;
+        conn.execute_batch(super::approvals::SCHEMA)?;
         // `id_store` is this store when there is no shared one, and the record of memory passes is read through it.
         super::dreams::apply_schema(&conn)?;
         stamp_version(&conn, OBJECT_SCHEMA_VERSION)?;

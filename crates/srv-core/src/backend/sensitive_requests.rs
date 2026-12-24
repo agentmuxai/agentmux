@@ -4,8 +4,21 @@
 //! The requests for sensitive operations (`SPEC_SUPER_AGENT_2026_10_25.md` §4):
 //! who asked for what, what became of it. A request is `asked` until the super
 //! agent answers; `approve` makes it `pending` (the countdown runs); the rest
-//! are the ways it ends. Kept in memory: a request is a minutes-long exchange,
-//! and an AgentMux that restarts mid-way has the requester ask again.
+//! are the ways it ends.
+//!
+//! The requests are rows in `objects.db` (`storage::approvals`), so a restart
+//! doesn't lose one in silence. **Nothing in storage counts as permission:** when
+//! AgentMux starts, every request it finds open ends
+//! ([`Registry::settle_after_restart`]), nothing is run, and the agents that asked
+//! are told (`backend::sensitive_restart`).
+//!
+//! What a request asks for is sealed with the Vault key, and the seal covers the
+//! rest of the row: an open row that is not exactly what AgentMux wrote doesn't
+//! open, and its request ends. With no key to seal with, nothing is written and
+//! the request lives in memory until AgentMux stops.
+//!
+//! Of two answers at the same instant one wins: a change names the state and the
+//! revision it was made from (`approvals::replace`).
 //!
 //! This holds the state and its rules only. The `Sensitive` routes
 //! (`server/sensitive_handlers.rs`) decide who may file, approve or deny, and the
@@ -15,9 +28,16 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+
+use rusqlite::Connection;
+use sha2::{Digest, Sha256};
 
 use crate::backend::sensitive_ops::{self, OpSpec};
+use crate::backend::storage::approvals::{self, ApprovalRow};
+use crate::backend::storage::store::Store;
+use crate::backend::storage::StoreError;
+use crate::backend::vault::seal;
 
 /// Requests one agent may have open (asked or pending) at once.
 /// A request filed by an agent of another machine is owned by `remote:<agent>@<machine>`: there is no agent here to tell.
@@ -27,8 +47,22 @@ pub const MAX_OPEN_PER_REQUESTER: usize = 8;
 pub const MAX_OPEN: usize = 200;
 /// A finished request stays answerable this long, then is dropped.
 const KEEP_FINISHED_MS: i64 = 10 * 60 * 1000;
+/// Its row, without what it asked for, stays in the database this long.
+const KEEP_ROW_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+/// The most a request's subject may take.
+const SUBJECT_MAX: usize = 64 * 1024;
+/// The version of every operation's subject: its facts.
+const OP_VERSION: i64 = 1;
+/// How often a change is tried again when somebody else changed the request first.
+const TRIES: usize = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+/// Why a request ended without an answer, as `deny_reason` says it: AgentMux's own words.
+pub const RESTARTED: &str = "AgentMux restarted before it was decided";
+pub const CUT_OFF: &str = "AgentMux stopped while it was under way, and can't say whether it happened";
+pub const OTHER_VERSION: &str = "AgentMux started again, and it is not that version";
+pub const UNREADABLE: &str = "its stored record could not be read";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     /// Waiting for the super agent.
@@ -44,8 +78,10 @@ pub enum Status {
     Vetoed,
     Done,
     Failed,
-    /// Nobody answered in time.
+    /// Nobody answered in time, or AgentMux restarted first.
     Expired,
+    /// AgentMux stopped while it was under way: it may have happened or not.
+    Unknown,
 }
 
 impl Status {
@@ -56,7 +92,7 @@ impl Status {
 }
 
 /// An agent that asked for something already asked for.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Asker {
     pub uid: String,
     pub slug: String,
@@ -68,7 +104,7 @@ pub struct Request {
     pub requester_uid: String,
     pub requester_slug: String,
     pub op: String,
-    /// The checked facts the banner is built from.
+    /// The checked facts the banner is built from. Gone once the request ended; the call that ends it still returns them.
     pub facts: BTreeMap<String, String>,
     /// What the banner says, from `facts`.
     pub summary: String,
@@ -77,7 +113,7 @@ pub struct Request {
     pub status: Status,
     /// The super agent that approved or denied it.
     pub decided_by: Option<String>,
-    /// Why it was denied.
+    /// Why it was denied, or ended without an answer.
     pub deny_reason: String,
     /// Other agents that asked for the same thing while it was open.
     pub also_asked_by: Vec<Asker>,
@@ -85,6 +121,18 @@ pub struct Request {
     /// When it was approved, or ended.
     pub decided_ms: Option<i64>,
     pub ended_ms: Option<i64>,
+    /// It is in the database. False: it lives in memory only.
+    pub on_disk: bool,
+}
+
+/// An ended request whose agents still have to be told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Untold {
+    pub id: String,
+    pub op: String,
+    pub status: Status,
+    pub why: String,
+    pub uids: Vec<String>,
 }
 
 /// What filing a request came to.
@@ -96,9 +144,28 @@ pub struct Filed {
     pub joined: bool,
 }
 
-#[derive(Default)]
+/// Which of the two databases a request is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// `objects.db`, its subject sealed.
+    Disk,
+    /// This process's own in-memory database: the same rows, for a request that can't be sealed.
+    Memory,
+}
+
 pub struct Registry {
-    requests: Mutex<Vec<Request>>,
+    memory: Mutex<Connection>,
+    disk: OnceLock<Arc<Store>>,
+    /// The Vault key, if this process has it already. It never asks the keychain.
+    key: fn() -> Option<seal::Key>,
+    /// Held while a request is filed: whether one like it is open, and how many are, is still true when it is written.
+    filing: Mutex<()>,
+}
+
+impl Default for Registry {
+    fn default() -> Self {
+        Self::with_key(seal::cached)
+    }
 }
 
 static GLOBAL: LazyLock<Registry> = LazyLock::new(Registry::default);
@@ -113,8 +180,154 @@ impl Registry {
         Self::default()
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Request>> {
-        self.requests.lock().unwrap_or_else(|e| e.into_inner())
+    fn with_key(key: fn() -> Option<seal::Key>) -> Self {
+        let memory = Connection::open_in_memory().expect("an in-memory database");
+        memory.execute_batch(approvals::SCHEMA).expect("the approvals table");
+        Self { memory: Mutex::new(memory), disk: OnceLock::new(), key, filing: Mutex::new(()) }
+    }
+
+    /// Keep requests in `store` (`objects.db`) from now on. Until this is called they live in memory.
+    pub fn attach_store(&self, store: Arc<Store>) {
+        let _ = self.disk.set(store);
+    }
+
+    fn places(&self) -> Vec<Place> {
+        if self.disk.get().is_some() {
+            vec![Place::Disk, Place::Memory]
+        } else {
+            vec![Place::Memory]
+        }
+    }
+
+    fn with<T>(&self, place: Place, f: impl FnOnce(&Connection) -> Result<T, StoreError>) -> Result<T, StoreError> {
+        match place {
+            Place::Memory => {
+                let conn = self.memory.lock().unwrap_or_else(|e| e.into_inner());
+                f(&conn)
+            }
+            Place::Disk => {
+                let store = self.disk.get().ok_or(StoreError::NotFound)?;
+                let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
+                f(&conn)
+            }
+        }
+    }
+
+    /// Every row `read` finds, in both databases. A database that can't be read now is logged and left out.
+    fn rows(&self, read: fn(&Connection) -> Result<Vec<ApprovalRow>, StoreError>) -> Vec<(Place, ApprovalRow)> {
+        let mut found = Vec::new();
+        for place in self.places() {
+            match self.with(place, read) {
+                Ok(rows) => found.extend(rows.into_iter().map(|r| (place, r))),
+                Err(e) => tracing::warn!(error = %e, "sensitive requests: the stored requests could not be read"),
+            }
+        }
+        found
+    }
+
+    fn find(&self, id: &str) -> Option<(Place, ApprovalRow)> {
+        for place in self.places() {
+            match self.with(place, |c| approvals::get(c, id)) {
+                Ok(Some(row)) => return Some((place, row)),
+                Ok(None) => {}
+                Err(e) => tracing::warn!(id, error = %e, "sensitive request: its record could not be read"),
+            }
+        }
+        None
+    }
+
+    /// The request a row stands for. An open one whose row is not what AgentMux wrote ends here.
+    fn read(&self, place: Place, row: &ApprovalRow) -> Request {
+        let status = status_of(&row.state);
+        if status.is_some_and(|s| !s.is_open()) {
+            return request_of(place, row, BTreeMap::new());
+        }
+        match self.facts_of(place, row) {
+            Some(facts) if status.is_some() => request_of(place, row, facts),
+            _ => {
+                let ended = self.end_unreadable(place, row, Status::Expired, UNREADABLE, agentmux_common::time::now_ms());
+                crate::backend::sensitive_restart::ended_unreadable(&ended);
+                ended
+            }
+        }
+    }
+
+    /// What an open row asks for, if the row is exactly what was written.
+    fn facts_of(&self, place: Place, row: &ApprovalRow) -> Option<BTreeMap<String, String>> {
+        let kept = row.subject.as_deref()?;
+        let plain = match place {
+            Place::Memory => kept.to_vec(),
+            Place::Disk => {
+                let key = (self.key)()?;
+                seal::open_bytes(&key, &context(row), kept)?.to_vec()
+            }
+        };
+        if row.op_version != OP_VERSION || digest(&row.op, &plain, &row.card) != row.digest {
+            return None;
+        }
+        serde_json::from_slice(&plain).ok()
+    }
+
+    /// End a request whose row doesn't open. The agents told are the ones the row names: all they hear is that it ended.
+    fn end_unreadable(&self, place: Place, row: &ApprovalRow, outcome: Status, why: &str, now_ms: i64) -> Request {
+        let mut ended = ended_row(row, outcome, why, now_ms);
+        ended.to_tell = to_json(&local_askers(&request_of(place, row, BTreeMap::new())));
+        tracing::warn!(id = %row.id, op = %row.op, "sensitive request: ended, because its stored record can't be opened or is not what AgentMux wrote");
+        if let Err(e) = self.with(place, |c| approvals::replace(c, row, &ended)) {
+            tracing::warn!(id = %row.id, error = %e, "sensitive request: that it ended could not be written");
+        }
+        request_of(place, &ended, BTreeMap::new())
+    }
+
+    /// The row for `next`, one revision after `was`: sealed again while it is open, without its subject once it ended.
+    fn row_after(&self, place: Place, was: &ApprovalRow, next: &Request) -> Result<ApprovalRow, String> {
+        let mut row = ApprovalRow {
+            subject: None,
+            requester_uid: next.requester_uid.clone(),
+            requester: next.requester_slug.clone(),
+            also_asked: to_json(&next.also_asked_by),
+            state: status_word(next.status),
+            rev: was.rev + 1,
+            decided_by: next.decided_by.clone(),
+            deny_reason: next.deny_reason.clone(),
+            decided: next.decided_ms,
+            ended: next.ended_ms,
+            ..was.clone()
+        };
+        if next.status.is_open() {
+            row.subject = Some(self.subject(place, &row, &to_json(&next.facts))?);
+        }
+        Ok(row)
+    }
+
+    /// `plain`, as `row` keeps it in `place`.
+    fn subject(&self, place: Place, row: &ApprovalRow, plain: &str) -> Result<Vec<u8>, String> {
+        match place {
+            Place::Memory => Ok(plain.as_bytes().to_vec()),
+            Place::Disk => {
+                let key = (self.key)().ok_or("the Vault key isn't open")?;
+                seal::seal_bytes(&key, &context(row), plain.as_bytes())
+            }
+        }
+    }
+
+    /// Write a new request: on disk if it can be sealed and written there, else in memory.
+    fn insert(&self, mut row: ApprovalRow, plain: &str) -> Result<(), String> {
+        if self.disk.get().is_some() {
+            let written = match self.subject(Place::Disk, &row, plain) {
+                Ok(sealed) => {
+                    row.subject = Some(sealed);
+                    self.with(Place::Disk, |c| approvals::insert(c, &row)).map_err(|e| e.to_string())
+                }
+                Err(e) => Err(e),
+            };
+            match written {
+                Ok(()) => return Ok(()),
+                Err(e) => tracing::warn!(id = %row.id, op = %row.op, error = %e, "sensitive request: kept in memory only, so it is gone if AgentMux restarts"),
+            }
+        }
+        row.subject = Some(plain.as_bytes().to_vec());
+        self.with(Place::Memory, |c| approvals::insert(c, &row)).map_err(|e| format!("the request could not be recorded: {e}"))
     }
 
     /// File a request for `op` from the agent `requester_uid`/`requester_slug`.
@@ -136,37 +349,61 @@ impl Registry {
             return Err(format!("INVALID_ARG: {} has its own window and no super agent in front of it", spec.op));
         }
         let facts = spec.check_facts(given)?;
-        let mut all = self.lock();
-        prune(&mut all, now_ms);
-        if let Some(open) = all.iter_mut().find(|r| r.status.is_open() && r.op == spec.op && r.facts == facts) {
-            if !open.asked_by(requester_uid) {
-                open.also_asked_by.push(Asker { uid: requester_uid.to_string(), slug: requester_slug.to_string() });
-            }
-            return Ok(Filed { id: open.id.clone(), joined: true });
+        let (plain, card) = (to_json(&facts), spec.summary(&facts));
+        if plain.len() > SUBJECT_MAX {
+            return Err("INVALID_ARG: the facts are too long".to_string());
         }
-        if all.iter().filter(|r| r.status.is_open() && r.requester_uid == requester_uid).count() >= MAX_OPEN_PER_REQUESTER {
+        let digest = digest(spec.op, plain.as_bytes(), &card);
+        let _filing = self.filing.lock().unwrap_or_else(|e| e.into_inner());
+        self.prune(now_ms - KEEP_FINISHED_MS, now_ms);
+        let mut open: Vec<(Request, String)> = self.rows(approvals::listed).into_iter().map(|(place, row)| (self.read(place, &row), row.digest)).collect();
+        open.retain(|(r, _)| r.status.is_open());
+        for (same, _) in open.iter().filter(|(_, d)| *d == digest) {
+            let joined = self.change(&same.id, |r| {
+                if !r.status.is_open() {
+                    return Err(has_ended(r));
+                }
+                if !r.asked_by(requester_uid) {
+                    r.also_asked_by.push(Asker { uid: requester_uid.to_string(), slug: requester_slug.to_string() });
+                }
+                Ok(())
+            });
+            // One that ended just now is not joined: this is a new request.
+            if joined.is_ok() {
+                return Ok(Filed { id: same.id.clone(), joined: true });
+            }
+        }
+        if open.iter().filter(|(r, _)| r.requester_uid == requester_uid).count() >= MAX_OPEN_PER_REQUESTER {
             return Err(format!("LIMIT: you have {MAX_OPEN_PER_REQUESTER} requests open; cancel or wait for one"));
         }
-        if all.iter().filter(|r| r.status.is_open()).count() >= MAX_OPEN {
+        if open.len() >= MAX_OPEN {
             return Err("LIMIT: too many sensitive requests are open; try again shortly".to_string());
         }
         let id = uuid::Uuid::new_v4().to_string();
-        all.push(Request {
+        let row = ApprovalRow {
             id: id.clone(),
-            requester_uid: requester_uid.to_string(),
-            requester_slug: requester_slug.to_string(),
             op: spec.op.to_string(),
-            summary: spec.summary(&facts),
-            facts,
+            op_version: OP_VERSION,
+            subject: None,
+            digest,
+            card,
+            requester_uid: requester_uid.to_string(),
+            requester: requester_slug.to_string(),
+            also_asked: "[]".to_string(),
             reason: crate::backend::shutdown_events::clean_reason(reason),
-            status: Status::Asked,
+            state: status_word(Status::Asked),
+            rev: 0,
+            made_by: made_by(),
             decided_by: None,
             deny_reason: String::new(),
-            also_asked_by: Vec::new(),
-            created_ms: now_ms,
-            decided_ms: None,
-            ended_ms: None,
-        });
+            created: now_ms,
+            decided: None,
+            ended: None,
+            restarts: 0,
+            to_tell: "[]".to_string(),
+            listed: true,
+        };
+        self.insert(row, &plain)?;
         Ok(Filed { id, joined: false })
     }
 
@@ -223,7 +460,7 @@ impl Registry {
                 return Err(format!("request {} is already under way", r.id));
             }
             if !r.status.is_open() {
-                return Err(format!("request {} has ended ({})", r.id, status_word(r.status)));
+                return Err(has_ended(r));
             }
             if r.requester_uid != requester_uid {
                 r.also_asked_by.retain(|a| a.uid != requester_uid);
@@ -240,7 +477,9 @@ impl Registry {
     }
 
     /// The countdown ended: `pending` becomes `running`, atomically, so a
-    /// request withdrawn or vetoed meanwhile is not run.
+    /// request withdrawn or vetoed meanwhile is not run. It is on the disk before
+    /// this returns, so a crash can't lead to a second start; an error means it was
+    /// not started.
     pub fn start(&self, id: &str) -> Result<Request, String> {
         self.change(id, |r| {
             if r.status != Status::Pending {
@@ -251,14 +490,19 @@ impl Registry {
         })
     }
 
-    /// End an open request as `outcome` (vetoed, done, failed or expired).
+    /// End an open request as `outcome` (vetoed, done, failed or expired). One under
+    /// way can no longer be vetoed or expire. The answer still has the facts, which
+    /// the row loses here.
     pub fn finish(&self, id: &str, outcome: Status, now_ms: i64) -> Result<Request, String> {
         if !matches!(outcome, Status::Vetoed | Status::Done | Status::Failed | Status::Expired) {
             return Err(format!("{} is not a way a request ends", status_word(outcome)));
         }
         self.change(id, |r| {
             if !r.status.is_open() {
-                return Err(format!("request {} has ended ({})", r.id, status_word(r.status)));
+                return Err(has_ended(r));
+            }
+            if r.status == Status::Running && matches!(outcome, Status::Vetoed | Status::Expired) {
+                return Err(format!("request {} is already under way", r.id));
             }
             r.status = outcome;
             r.ended_ms = Some(now_ms);
@@ -268,23 +512,128 @@ impl Registry {
 
     /// The open requests for `op` whose fact `key` is `value`.
     pub fn open_matching(&self, op: &str, key: &str, value: &str) -> Vec<Request> {
-        self.lock().iter().filter(|r| r.status.is_open() && r.status != Status::Running && r.op == op && r.facts.get(key).is_some_and(|v| v == value)).cloned().collect()
+        let mut found = self.all();
+        found.retain(|r| r.status.is_open() && r.status != Status::Running && r.op == op && r.facts.get(key).is_some_and(|v| v == value));
+        found
     }
 
     pub fn get(&self, id: &str) -> Option<Request> {
-        self.lock().iter().find(|r| r.id == id).cloned()
+        self.find(id).map(|(place, row)| self.read(place, &row))
     }
 
     /// The requests `viewer_uid` may see: those it asked for, or all of them (the super agent).
     pub fn list(&self, viewer_uid: &str, all: bool) -> Vec<Request> {
-        self.lock().iter().filter(|r| all || r.asked_by(viewer_uid)).cloned().collect()
+        let mut found = self.all();
+        found.retain(|r| all || r.asked_by(viewer_uid));
+        found
     }
 
-    fn change(&self, id: &str, edit: impl FnOnce(&mut Request) -> Result<(), String>) -> Result<Request, String> {
-        let mut all = self.lock();
-        let r = all.iter_mut().find(|r| r.id == id).ok_or_else(|| format!("no request {id}"))?;
-        edit(r)?;
-        Ok(r.clone())
+    fn all(&self) -> Vec<Request> {
+        self.rows(approvals::listed).into_iter().map(|(place, row)| self.read(place, &row)).collect()
+    }
+
+    /// `edit` the request and write it, if it is still as it was read. If somebody else changed it first, it is read and
+    /// edited again, and `edit` then says what became of it.
+    fn change(&self, id: &str, edit: impl Fn(&mut Request) -> Result<(), String>) -> Result<Request, String> {
+        let not_recorded = |e: String| format!("request {id} could not be recorded: {e}");
+        for _ in 0..TRIES {
+            let (place, row) = self.find(id).ok_or_else(|| format!("no request {id}"))?;
+            let mut next = self.read(place, &row);
+            edit(&mut next)?;
+            let after = self.row_after(place, &row, &next).map_err(not_recorded)?;
+            let starts = next.status == Status::Running && place == Place::Disk;
+            let written = self.with(place, |c| {
+                if starts {
+                    approvals::with_full_sync(c, || approvals::replace(c, &row, &after))
+                } else {
+                    approvals::replace(c, &row, &after)
+                }
+            });
+            if written.map_err(|e| not_recorded(e.to_string()))? {
+                return Ok(next);
+            }
+        }
+        Err(format!("request {id} is being answered by others; try again"))
+    }
+
+    /// AgentMux just started: end every request found open in the database. One that was asked or counting down
+    /// expires. One that was under way may have happened, and is never started again; an upgrade or a rollback is
+    /// settled by the version now running. Returns the requests that ended here.
+    ///
+    /// Those stay answerable for a while. One that had ended before, and an upgrade that this start completed, is not
+    /// answered for any more: another machine that asked for an upgrade takes that as "it restarted" and then reads the
+    /// version (`remote_ops::upgrade_watch`).
+    pub fn settle_after_restart(&self, running_version: &str, now_ms: i64) -> Vec<Request> {
+        self.prune(now_ms, now_ms);
+        if self.disk.get().is_none() {
+            return Vec::new();
+        }
+        let rows = self.with(Place::Disk, approvals::open).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "sensitive requests: the stored requests could not be read at start");
+            Vec::new()
+        });
+        let mut settled = Vec::new();
+        for row in rows {
+            let was_running = status_of(&row.state) == Some(Status::Running);
+            let Some(facts) = self.facts_of(Place::Disk, &row) else {
+                let (outcome, why) = if was_running { (Status::Unknown, CUT_OFF) } else { (Status::Expired, UNREADABLE) };
+                settled.push(self.end_unreadable(Place::Disk, &row, outcome, why, now_ms));
+                continue;
+            };
+            // Whether AgentMux is now the version an upgrade or a rollback asked for; `None` for every other operation.
+            let there = matches!(row.op.as_str(), "upgrade" | "rollback").then(|| facts.get("version").is_some_and(|v| v.trim_start_matches('v') == running_version.trim_start_matches('v')));
+            let (outcome, why) = match (there, was_running) {
+                (Some(true), _) => (Status::Done, ""),
+                (Some(false), true) => (Status::Failed, OTHER_VERSION),
+                (None, true) => (Status::Unknown, CUT_OFF),
+                (_, false) => (Status::Expired, RESTARTED),
+            };
+            let mut ended = ended_row(&row, outcome, why, now_ms);
+            let request = request_of(Place::Disk, &ended, facts);
+            if outcome == Status::Done {
+                ended.listed = false;
+            } else {
+                ended.to_tell = to_json(&local_askers(&request));
+            }
+            match self.with(Place::Disk, |c| approvals::replace(c, &row, &ended)) {
+                Ok(true) => settled.push(request),
+                Ok(false) => {}
+                Err(e) => tracing::warn!(id = %row.id, error = %e, "sensitive request: the end of one left open could not be written"),
+            }
+        }
+        settled
+    }
+
+    /// The ended requests whose agents still have to be told.
+    pub fn untold(&self) -> Vec<Untold> {
+        let mut found = Vec::new();
+        for (_, row) in self.rows(approvals::untold) {
+            let uids: Vec<String> = serde_json::from_str(&row.to_tell).unwrap_or_default();
+            if let (Some(status), false) = (status_of(&row.state), uids.is_empty()) {
+                found.push(Untold { id: row.id, op: row.op, status, why: row.deny_reason, uids });
+            }
+        }
+        found
+    }
+
+    /// The agent `uid` was told how the request `id` ended.
+    pub fn told(&self, id: &str, uid: &str) {
+        for (place, row) in self.rows(approvals::untold).into_iter().filter(|(_, r)| r.id == id) {
+            let mut uids: Vec<String> = serde_json::from_str(&row.to_tell).unwrap_or_default();
+            uids.retain(|u| u != uid);
+            if let Err(e) = self.with(place, |c| approvals::set_to_tell(c, id, &row.to_tell, &to_json(&uids))) {
+                tracing::warn!(id, error = %e, "sensitive request: that its agent was told could not be written");
+            }
+        }
+    }
+
+    /// Stop answering for what ended at or before `ended_by`, and delete what ended long ago.
+    fn prune(&self, ended_by: i64, now_ms: i64) {
+        for place in self.places() {
+            if let Err(e) = self.with(place, |c| approvals::prune(c, ended_by, now_ms - KEEP_ROW_MS)) {
+                tracing::warn!(error = %e, "sensitive requests: old ones could not be cleared");
+            }
+        }
     }
 }
 
@@ -304,14 +653,81 @@ fn not_asked(r: &Request) -> String {
     format!("request {} is {}, not waiting for an answer", r.id, status_word(r.status))
 }
 
+fn has_ended(r: &Request) -> String {
+    format!("request {} has ended ({})", r.id, status_word(r.status))
+}
+
 fn status_word(s: Status) -> String {
     serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
-/// Drop what finished long enough ago.
-fn prune(all: &mut Vec<Request>, now_ms: i64) {
-    all.retain(|r| r.ended_ms.is_none_or(|ended| now_ms - ended < KEEP_FINISHED_MS));
+fn status_of(word: &str) -> Option<Status> {
+    serde_json::from_value(serde_json::Value::String(word.to_string())).ok()
 }
+
+fn to_json(v: &impl serde::Serialize) -> String {
+    serde_json::to_string(v).unwrap_or_default()
+}
+
+fn request_of(place: Place, row: &ApprovalRow, facts: BTreeMap<String, String>) -> Request {
+    Request {
+        id: row.id.clone(),
+        requester_uid: row.requester_uid.clone(),
+        requester_slug: row.requester.clone(),
+        op: row.op.clone(),
+        facts,
+        summary: row.card.clone(),
+        reason: row.reason.clone(),
+        status: status_of(&row.state).unwrap_or(Status::Expired),
+        decided_by: row.decided_by.clone(),
+        deny_reason: row.deny_reason.clone(),
+        also_asked_by: serde_json::from_str(&row.also_asked).unwrap_or_default(),
+        created_ms: row.created,
+        decided_ms: row.decided,
+        ended_ms: row.ended,
+        on_disk: place == Place::Disk,
+    }
+}
+
+/// `row`, ended by AgentMux itself: at a restart, or because it can't be read.
+fn ended_row(row: &ApprovalRow, outcome: Status, why: &str, now_ms: i64) -> ApprovalRow {
+    ApprovalRow { subject: None, state: status_word(outcome), rev: row.rev.wrapping_add(1), deny_reason: why.to_string(), ended: Some(now_ms), ..row.clone() }
+}
+
+/// The agents of this AgentMux that asked. One of another machine reads how it ended itself (`sensitive_window::tell_one`).
+fn local_askers(r: &Request) -> Vec<String> {
+    r.askers().into_iter().filter(|uid| !uid.starts_with(REMOTE_OWNER_PREFIX)).map(str::to_string).collect()
+}
+
+/// The install and the version that file a request.
+fn made_by() -> String {
+    format!("{}/{}", crate::backend::fleet_source::install_id().unwrap_or_default(), env!("CARGO_PKG_VERSION"))
+}
+
+/// What is asked for and what is shown for it, as one value. Each part goes in with its length, so text can't move from one
+/// part to the next and give the same value.
+fn digest(op: &str, subject: &[u8], card: &str) -> String {
+    let mut h = Sha256::new();
+    let version = OP_VERSION.to_be_bytes();
+    let parts: [&[u8]; 5] = [b"agentmux-approval-v1", op.as_bytes(), &version, subject, card.as_bytes()];
+    for part in parts {
+        h.update((part.len() as u64).to_be_bytes());
+        h.update(part);
+    }
+    hex::encode(h.finalize())
+}
+
+/// What a sealed subject is tied to: every other field of its open row, so none can be changed without it showing. Left out
+/// are whether it is listed and who has to be told, which only matter once it ended.
+fn context(r: &ApprovalRow) -> String {
+    let filed = serde_json::json!([r.id, r.op, r.op_version, r.digest, r.card, r.reason, r.made_by, r.created]);
+    let now = serde_json::json!([r.requester_uid, r.requester, r.also_asked, r.state, r.rev, r.decided_by, r.deny_reason, r.decided, r.ended, r.restarts]);
+    format!("sensitive-request:{filed}{now}")
+}
+
+#[cfg(test)]
+#[path = "sensitive_requests_stored_tests.rs"]
+mod stored_tests;
 
 #[cfg(test)]
 #[path = "sensitive_requests_tests.rs"]

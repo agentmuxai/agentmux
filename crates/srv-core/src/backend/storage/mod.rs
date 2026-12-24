@@ -66,6 +66,7 @@ mod chat_tests;
 mod chat_block_tests;
 #[cfg(test)]
 mod chat_lan_tests;
+pub mod approvals;
 pub mod coord_posts;
 pub mod user_workspaces;
 pub mod private_meta;

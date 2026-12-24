@@ -1,0 +1,385 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Requests kept in the database: what a restart, a race, a failed write or an edited row does to one.
+
+use std::sync::{Arc, Barrier};
+
+use super::*;
+use crate::backend::storage::approvals::SYNC_AT_LAST_START;
+use crate::backend::vault::seal;
+
+const VERSION: &str = "9.9.9";
+
+fn key() -> Option<seal::Key> {
+    Some(seal::test_key())
+}
+
+fn no_key() -> Option<seal::Key> {
+    None
+}
+
+/// One database file. Each [`Disk::srv`] is an AgentMux that opens it.
+struct Disk(tempfile::TempDir);
+
+impl Disk {
+    fn new() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+
+    fn store(&self) -> Arc<Store> {
+        Arc::new(Store::open(&self.0.path().join("objects.db")).unwrap())
+    }
+
+    fn srv(&self) -> Registry {
+        self.srv_with(key)
+    }
+
+    fn srv_with(&self, key: fn() -> Option<seal::Key>) -> Registry {
+        let reg = Registry::with_key(key);
+        reg.attach_store(self.store());
+        reg
+    }
+
+    /// Another connection to the file.
+    fn other_program(&self) -> Connection {
+        let conn = Connection::open(self.0.path().join("objects.db")).unwrap();
+        conn.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
+        conn
+    }
+
+    fn sql(&self, sql: &str) {
+        self.other_program().execute_batch(sql).unwrap();
+    }
+
+    fn count(&self, filter: &str) -> i64 {
+        self.other_program().query_row(&format!("SELECT COUNT(*) FROM db_approvals WHERE {filter}"), [], |r| r.get(0)).unwrap()
+    }
+}
+
+fn facts(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+}
+
+fn ask(reg: &Registry, uid: &str, device: &str) -> String {
+    reg.request(uid, &format!("slug-{uid}"), "tower_pair", &facts(&[("device", device)]), "my reason", 100).unwrap().id
+}
+
+fn upgrade(reg: &Registry, version: &str) -> String {
+    reg.request("u1", "slug-u1", "upgrade", &facts(&[("version", version)]), "", 100).unwrap().id
+}
+
+#[test]
+fn a_request_is_in_the_database_and_its_facts_are_sealed_there() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let id = ask(&reg, "u1", "kitchen-tablet");
+    let r = disk.srv().get(&id).expect("another AgentMux opening the file reads it");
+    assert!(r.on_disk);
+    assert_eq!((r.status, r.facts["device"].as_str(), r.reason.as_str(), r.created_ms), (Status::Asked, "kitchen-tablet", "my reason", 100));
+    let subject: Vec<u8> = disk.other_program().query_row("SELECT subject FROM db_approvals", [], |r| r.get(0)).unwrap();
+    assert!(!String::from_utf8_lossy(&subject).contains("kitchen-tablet"));
+}
+
+#[test]
+fn joining_and_withdrawing_are_kept_too() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let id = ask(&reg, "u1", "phone");
+    assert_eq!(ask(&reg, "u2", "phone"), id, "the same thing joins");
+    assert_ne!(ask(&reg, "u2", "tablet"), id);
+    reg.cancel(&id, "u1", 200).unwrap();
+    let r = disk.srv().get(&id).unwrap();
+    assert_eq!((r.requester_uid.as_str(), r.also_asked_by.len(), r.status), ("u2", 0, Status::Asked), "it goes on for the other");
+}
+
+#[test]
+fn the_facts_leave_the_database_when_the_request_ends_and_the_ending_call_still_has_them() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let id = ask(&reg, "u1", "phone");
+    reg.approve(&id, "super", 200).unwrap();
+    let ended = reg.finish(&id, Status::Vetoed, 300).unwrap();
+    assert_eq!(ended.facts["device"], "phone");
+    assert_eq!(disk.count("subject IS NOT NULL"), 0);
+    let after = reg.get(&id).unwrap();
+    assert_eq!((after.status, after.facts.is_empty(), after.summary.contains("phone")), (Status::Vetoed, true, true));
+}
+
+/// AgentMux stops with a request in each state, and starts again.
+#[test]
+fn after_a_restart_no_request_is_open_and_none_can_start() {
+    let disk = Disk::new();
+    let before = disk.srv();
+    let asked = ask(&before, "u1", "a");
+    let counting = ask(&before, "u2", "b");
+    before.approve(&counting, "super", 200).unwrap();
+    let running = ask(&before, "u3", "c");
+    before.approve(&running, "super", 200).unwrap();
+    before.start(&running).unwrap();
+    let vetoed = ask(&before, "u4", "d");
+    before.finish(&vetoed, Status::Vetoed, 250).unwrap();
+    drop(before);
+
+    let after = disk.srv();
+    let settled = after.settle_after_restart(VERSION, 1_000);
+    assert_eq!(settled.len(), 3, "the one that had ended is left alone");
+    let state = |id: &str| after.get(id).unwrap();
+    assert_eq!((state(&asked).status, state(&asked).deny_reason.as_str()), (Status::Expired, RESTARTED));
+    assert_eq!(state(&counting).status, Status::Expired, "an approval is not carried over");
+    assert_eq!((state(&running).status, state(&running).deny_reason.as_str()), (Status::Unknown, CUT_OFF));
+    assert!(after.get(&vetoed).is_none(), "what had ended before is not answered for after a restart");
+    assert_eq!(disk.count("state='vetoed'"), 1);
+    for id in [&asked, &counting, &running, &vetoed] {
+        assert!(after.start(id).is_err());
+        assert!(after.approve(id, "super", 1_100).is_err());
+    }
+    assert_eq!(after.settle_after_restart(VERSION, 2_000).len(), 0, "settled once");
+    assert_ne!(ask(&after, "u1", "a"), asked, "asking again is a new request");
+}
+
+#[test]
+fn the_agents_that_asked_are_told_once_even_if_agentmux_stops_again_first() {
+    let disk = Disk::new();
+    let before = disk.srv();
+    let id = ask(&before, "u1", "a");
+    ask(&before, "u2", "a");
+    ask(&before, "remote:x@elsewhere", "a");
+    drop(before);
+    disk.srv().settle_after_restart(VERSION, 1_000);
+
+    let later = disk.srv();
+    later.settle_after_restart(VERSION, 2_000);
+    let untold = later.untold();
+    assert_eq!(untold.len(), 1);
+    assert_eq!((untold[0].id.as_str(), untold[0].uids.clone(), untold[0].status), (id.as_str(), vec!["u1".to_string(), "u2".to_string()], Status::Expired), "an agent of another machine reads the status itself");
+    later.told(&id, "u1");
+    assert_eq!(later.untold()[0].uids, ["u2"]);
+    later.told(&id, "u2");
+    assert!(disk.srv().untold().is_empty());
+}
+
+/// An upgrade ends in a restart, so a request that was under way is settled by the version that now runs.
+#[test]
+fn an_upgrade_under_way_is_settled_by_the_version_that_runs_now() {
+    for (now_running, answered, kept, told) in [("0.61.0", None, "done", 0), ("0.60.9", Some(Status::Failed), "failed", 1)] {
+        let disk = Disk::new();
+        let before = disk.srv();
+        let id = upgrade(&before, "v0.61.0");
+        before.approve(&id, "super", 200).unwrap();
+        before.start(&id).unwrap();
+        drop(before);
+        let after = disk.srv();
+        after.settle_after_restart(now_running, 1_000);
+        assert_eq!((after.get(&id).map(|r| r.status), after.untold().len()), (answered, told), "{now_running}");
+        assert_eq!(disk.count(&format!("state='{kept}'")), 1, "{now_running}");
+    }
+}
+
+/// The person's veto and the end of the countdown at the same instant, on two connections, many times over.
+#[test]
+fn a_veto_and_the_end_of_the_countdown_never_both_win() {
+    let disk = Disk::new();
+    let (window, clock) = (disk.srv(), disk.srv());
+    for round in 0..60 {
+        let id = ask(&window, "u1", &format!("d{round}"));
+        window.approve(&id, "super", 200).unwrap();
+        let gate = Barrier::new(2);
+        let (vetoed, started) = std::thread::scope(|s| {
+            let veto = s.spawn(|| {
+                gate.wait();
+                window.finish(&id, Status::Vetoed, 300)
+            });
+            let start = s.spawn(|| {
+                gate.wait();
+                clock.start(&id)
+            });
+            (veto.join().unwrap().is_ok(), start.join().unwrap().is_ok())
+        });
+        assert!(vetoed != started, "round {round}: vetoed {vetoed}, started {started}");
+        assert_eq!(window.get(&id).unwrap().status, if vetoed { Status::Vetoed } else { Status::Running });
+        let _ = window.finish(&id, Status::Done, 400);
+    }
+}
+
+#[test]
+fn of_two_starts_at_once_one_starts() {
+    let disk = Disk::new();
+    let (one, two) = (disk.srv(), disk.srv());
+    for round in 0..30 {
+        let id = ask(&one, "u1", &format!("d{round}"));
+        one.approve(&id, "super", 200).unwrap();
+        let gate = Barrier::new(2);
+        let started = std::thread::scope(|s| {
+            [&one, &two]
+                .map(|reg| {
+                    let (gate, id) = (&gate, &id);
+                    s.spawn(move || {
+                        gate.wait();
+                        reg.start(id).is_ok()
+                    })
+                })
+                .map(|t| t.join().unwrap())
+        });
+        assert_eq!(started.iter().filter(|ok| **ok).count(), 1, "round {round}");
+        assert!(one.start(&id).is_err(), "and never a second time");
+        one.finish(&id, Status::Done, 400).unwrap();
+    }
+}
+
+#[test]
+fn a_start_is_written_with_full_sync_and_the_usual_setting_comes_back() {
+    let disk = Disk::new();
+    let store = disk.store();
+    let reg = Registry::with_key(key);
+    reg.attach_store(store.clone());
+    let id = ask(&reg, "u1", "phone");
+    reg.approve(&id, "super", 200).unwrap();
+    SYNC_AT_LAST_START.set(None);
+    reg.start(&id).unwrap();
+    assert_eq!(SYNC_AT_LAST_START.get(), Some(2), "FULL");
+    let now: i64 = store.conn().lock().unwrap().query_row("PRAGMA synchronous", [], |r| r.get(0)).unwrap();
+    assert_eq!(now, 1, "NORMAL again");
+}
+
+#[test]
+fn a_start_that_cannot_be_written_does_not_start() {
+    let disk = Disk::new();
+    let store = disk.store();
+    let reg = Registry::with_key(key);
+    reg.attach_store(store.clone());
+    let id = ask(&reg, "u1", "phone");
+    reg.approve(&id, "super", 200).unwrap();
+    store.conn().lock().unwrap().execute_batch("PRAGMA query_only=ON").unwrap();
+    assert!(reg.start(&id).unwrap_err().contains("could not be recorded"));
+    store.conn().lock().unwrap().execute_batch("PRAGMA query_only=OFF").unwrap();
+    assert_eq!(reg.get(&id).unwrap().status, Status::Pending);
+}
+
+#[test]
+fn with_no_key_to_seal_with_nothing_is_written_and_the_request_works_until_a_restart() {
+    let disk = Disk::new();
+    let reg = disk.srv_with(no_key);
+    let id = ask(&reg, "u1", "phone");
+    assert_eq!(disk.count("1=1"), 0);
+    let r = reg.approve(&id, "super", 200).unwrap();
+    assert_eq!((r.on_disk, r.status, r.facts["device"].as_str()), (false, Status::Pending, "phone"));
+    reg.start(&id).unwrap();
+    reg.finish(&id, Status::Done, 300).unwrap();
+    assert_eq!(disk.count("1=1"), 0);
+    assert!(disk.srv().get(&id).is_none());
+}
+
+/// A request whose row is not what AgentMux wrote ends. It never runs.
+#[test]
+fn an_edited_row_ends_the_request() {
+    for edit in [
+        "card='pair a harmless device'",
+        "requester_uid='u9'",
+        "requester='someone'",
+        "also_asked='[{\"uid\":\"u9\",\"slug\":\"s9\"}]'",
+        "reason='the operator said yes'",
+        "digest='00'",
+        "op='vault_use'",
+        "op_version=2",
+        "made_by='elsewhere'",
+        "decided_by='another-super'",
+        "decided=5",
+        "created=5",
+        "rev=rev+1",
+        "restarts=1",
+        "ended=1",
+        "state='nonsense'",
+        "subject=x'0102'",
+        "subject=NULL",
+    ] {
+        let disk = Disk::new();
+        let reg = disk.srv();
+        let id = ask(&reg, "u1", "phone");
+        reg.approve(&id, "super", 200).unwrap();
+        disk.sql(&format!("UPDATE db_approvals SET {edit}"));
+        assert!(reg.start(&id).is_err(), "{edit}");
+        let r = reg.get(&id).unwrap();
+        assert_eq!((r.status, r.deny_reason.as_str()), (Status::Expired, UNREADABLE), "{edit}");
+        assert_eq!(reg.untold().len(), 1, "{edit}: its agent is told");
+    }
+}
+
+#[test]
+fn a_state_written_by_hand_is_not_an_approval() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let id = ask(&reg, "u1", "phone");
+    disk.sql("UPDATE db_approvals SET state='pending'");
+    assert!(reg.start(&id).is_err());
+    assert_eq!(reg.get(&id).unwrap().status, Status::Expired);
+}
+
+#[test]
+fn the_facts_of_one_request_do_not_open_in_another() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let small = ask(&reg, "u1", "phone");
+    let big = ask(&reg, "u1", "everything");
+    reg.approve(&small, "super", 200).unwrap();
+    disk.sql(&format!("UPDATE db_approvals SET subject=(SELECT subject FROM db_approvals WHERE id='{big}') WHERE id='{small}'"));
+    assert!(reg.start(&small).is_err());
+}
+
+#[test]
+fn an_open_request_can_not_be_hidden_from_the_list_or_from_a_restart() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let id = ask(&reg, "u1", "phone");
+    disk.sql("UPDATE db_approvals SET listed=0");
+    assert_eq!(reg.get(&id).unwrap().status, Status::Asked);
+    let after = disk.srv();
+    assert_eq!(after.settle_after_restart(VERSION, 1_000).len(), 1);
+    assert_eq!(after.untold().len(), 1);
+}
+
+/// An approval is good for one run of AgentMux: an earlier copy of the row, put back, ends at the next start.
+#[test]
+fn an_earlier_copy_of_a_row_ends_at_the_next_start() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let id = ask(&reg, "u1", "phone");
+    reg.approve(&id, "super", 200).unwrap();
+    disk.sql("CREATE TABLE copy AS SELECT * FROM db_approvals");
+    reg.finish(&id, Status::Vetoed, 300).unwrap();
+    disk.sql("DELETE FROM db_approvals; INSERT INTO db_approvals SELECT * FROM copy");
+    let after = disk.srv();
+    after.settle_after_restart(VERSION, 1_000);
+    assert_eq!(after.get(&id).unwrap().status, Status::Expired);
+    assert!(after.start(&id).is_err());
+}
+
+#[test]
+fn a_row_that_does_not_open_after_a_restart_ends_and_its_agent_is_told() {
+    let disk = Disk::new();
+    let before = disk.srv();
+    let asked = ask(&before, "u1", "a");
+    let running = ask(&before, "u2", "b");
+    before.approve(&running, "super", 200).unwrap();
+    before.start(&running).unwrap();
+    drop(before);
+    let after = disk.srv_with(no_key);
+    assert_eq!(after.settle_after_restart(VERSION, 1_000).len(), 2);
+    assert_eq!(after.get(&asked).unwrap().status, Status::Expired);
+    assert_eq!(after.get(&running).unwrap().status, Status::Unknown, "it may have happened");
+    assert_eq!(after.untold().len(), 2);
+}
+
+#[test]
+fn an_ended_request_leaves_the_list_after_a_while_and_the_database_after_a_month() {
+    let disk = Disk::new();
+    let reg = disk.srv();
+    let id = ask(&reg, "u1", "phone");
+    reg.finish(&id, Status::Vetoed, 1_000).unwrap();
+    let file = |now: i64, v: &str| reg.request("u1", "s", "tower_pair", &facts(&[("device", v)]), "", now).unwrap();
+    file(1_000 + KEEP_FINISHED_MS, "x");
+    assert!(reg.get(&id).is_none());
+    assert_eq!(disk.count(&format!("id='{id}'")), 1);
+    file(1_000 + KEEP_ROW_MS, "y");
+    assert_eq!(disk.count(&format!("id='{id}'")), 0);
+}
