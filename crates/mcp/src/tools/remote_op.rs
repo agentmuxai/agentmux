@@ -16,6 +16,15 @@ pub(super) fn host_arg(arguments: &Value) -> Option<String> {
     arguments.get("host").and_then(Value::as_str).map(str::trim).filter(|h| !h.is_empty()).map(str::to_string)
 }
 
+/// Refuses a `host` given to an action that answers for this machine only: answering for this one instead would read as
+/// the other machine's answer. `what` names the call.
+pub(super) fn this_machine_only(arguments: &Value, what: &str) -> Result<()> {
+    match host_arg(arguments) {
+        Some(host) => anyhow::bail!("{what} is about this machine only and takes no host, so nothing was asked of {host} and nothing was done here. Leave host out to have it for this machine; for {host}, ask an agent that runs there"),
+        None => Ok(()),
+    }
+}
+
 /// Run `op` with `params` on `host` as this agent. The answer is srv's `RemoteOpResult` as JSON
 /// (`status`, `result`, `audit_id`, `refused_reason`); an error is only a failure to ask.
 pub(crate) async fn remote_op_call(cx: &ToolCtx<'_>, host: &str, op: &str, params: Value, reason: &str) -> Result<Value> {
