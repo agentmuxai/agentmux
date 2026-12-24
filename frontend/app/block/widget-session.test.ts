@@ -58,6 +58,36 @@ describe("a widget's calls", () => {
         expect(srv.call).not.toHaveBeenCalled();
     });
 
+    it("carry a text of up to 10 MB whole, whatever its characters", async () => {
+        const host = { pkg: { ...pkg, granted: ["net:https://api.example.com"] }, srv: widgetSession(pkg, "b1").srv } as unknown as BridgeHost;
+        const send = (body: string) => handleBridgeRequest(host, { ready: true } as never, "net.fetch", { url: "https://api.example.com/", method: "POST", headers: { "x-a": "b" }, body });
+        http.mockImplementation(async () => answer({ result: { status: 200 } }));
+        // A control character is 6 bytes as JSON, and an é is 2 as UTF-8.
+        for (const text of ["\u0001".repeat(10 * 1024 * 1024), "é".repeat(5 * 1024 * 1024)]) {
+            http.mockClear();
+            expect(await send(text)).toEqual({ result: { status: 200 } });
+            const sent: string = http.mock.calls[0][1].body;
+            // What srv takes at most (MAX_CALL_BODY in widget_access_handlers.rs).
+            expect(sent.length).toBeLessThan(32 * 1024 * 1024);
+            const { bodyBase64, ...rest } = JSON.parse(sent).params;
+            expect(rest).toEqual({ url: "https://api.example.com/", method: "POST", headers: { "x-a": "b" } });
+            expect(Buffer.from(bodyBase64, "base64").equals(Buffer.from(text, "utf8"))).toBe(true);
+        }
+        http.mockClear();
+        expect(await send("\u0001".repeat(10 * 1024 * 1024 + 1))).toMatchObject({ error: { code: ERR.LIMIT_EXCEEDED, data: { limit: "requestBody" } } });
+        expect(http).not.toHaveBeenCalled();
+    });
+
+    it("leave a small text, and a request that gives both kinds of body, for srv to judge", async () => {
+        const s = widgetSession(pkg, "b1");
+        await s.srv("net.fetch", { url: "https://api.example.com/", body: "hello" });
+        expect(srv.call.mock.calls[0][1].params).toEqual({ url: "https://api.example.com/", body: "hello" });
+        http.mockResolvedValue(answer({ result: 1 }));
+        const both = { ...big, body: "hello" };
+        await s.srv("net.fetch", both);
+        expect(JSON.parse(http.mock.calls[0][1].body).params).toEqual(both);
+    });
+
     it("stay under the socket's 5 MB, however the text is written", async () => {
         await widgetSession(pkg, "b1").srv("net.fetch", { url: "https://api.example.com/", body: "\u0001".repeat(BIG_CALL_CHARS - 100) });
         expect(srv.call).toHaveBeenCalledTimes(1);

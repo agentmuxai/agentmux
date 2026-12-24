@@ -6,6 +6,7 @@
  * sizes the windowed list lays them out at. Split out of files-view.tsx.
  */
 
+import { useFitToPane } from "@/app/backdrop/pane-fit";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 import type { Touch } from "@/app/store/touched-files";
@@ -112,6 +113,7 @@ export function FileRow(props: {
     /** In a column of the columns view: the name alone (and an arrow on a folder), no size, date or kind. */
     inColumn?: { id?: string; onPath: boolean };
 }): JSX.Element {
+    const fit = useFitToPane();
     return (
         <div
             id={props.inColumn?.id ?? `files-${props.model.blockId}-row-${props.index}`}
@@ -150,7 +152,7 @@ export function FileRow(props: {
                     {(touch) => (
                         <span
                             class="files-touch"
-                            style={touch().color ? { "background-color": touch().color } : undefined}
+                            style={touch().color ? { "background-color": fit(touch().color) } : undefined}
                             {...tip(touchTip(props.entry.is_dir, touch()))}
                             aria-label={t("filesRows.changedBy", { agent: touch().agentName })}
                         />
@@ -223,6 +225,7 @@ export function GridTile(props: {
     onDragEnd: () => void;
     onRenameDone: () => void;
 }): JSX.Element {
+    const fit = useFitToPane();
     const path = () => props.model.pathOf(props.entry.name);
     // Thumbnails read through this computer's media stream: none for a host's
     // files, which would show whatever is at that path here.
@@ -284,7 +287,7 @@ export function GridTile(props: {
                     {(touch) => (
                         <span
                             class="files-touch files-tile-touch"
-                            style={touch().color ? { "background-color": touch().color } : undefined}
+                            style={touch().color ? { "background-color": fit(touch().color) } : undefined}
                             {...tip(t("filesRows.touched", { agent: touch().agentName, when: formatModified(touch().at), tool: touch().tool }), { label: true })}
                         />
                     )}

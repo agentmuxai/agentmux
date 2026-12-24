@@ -17,9 +17,26 @@ import { EarlierPlans, ReadyUndo, RemoveKept, RunAgain, UndoNote, type EarlierPl
 import { post } from "./move-in-http";
 import { ConsentPanel, ImportPanel, ProblemsList } from "./move-in-consent";
 import { choicesFromConsent, type RunConsent } from "./move-in-choices";
-import { dreamIcon, dreamStateKey, dreamTone } from "./move-in-dream";
+import {
+    dreamAction,
+    dreamActive,
+    dreamIcon,
+    dreamStateKey,
+    dreamTone,
+    loadDreaming,
+    loadDreamingStatus,
+    startDreams,
+    type DreamJob,
+    type Dreaming,
+} from "./move-in-dream";
 import { DomainsPanel, formatDay, type Domain, type DomainEdit, type DomainSession, type DomainState } from "./move-in-domains";
-import { MoveInSummaryFromSource, type SummaryAgent, type SummaryOngoing, type SummaryOngoingStore, type SummaryProps } from "./move-in-environment";
+import {
+    MoveInSummaryFromSource,
+    type SummaryAgent,
+    type SummaryOngoing,
+    type SummaryOngoingStore,
+    type SummaryProps,
+} from "./move-in-environment";
 import { useSummaryState, type MoveInEnvironment, type VaultRequestRecord } from "./move-in-summary-state";
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
@@ -127,7 +144,15 @@ type CreatedAgent = {
 type CreateFailure = { proposedId: string; name: string; reason: string };
 
 /** What the ready step made for the plan, and whether undo has run. */
-type ReadyState = { version: number; planId: string; createdMs: number; undoneMs: number | null; agents: CreatedAgent[] };
+type ReadyState = {
+    version: number;
+    planId: string;
+    createdMs: number;
+    undoneMs: number | null;
+    agents: CreatedAgent[];
+    /** Agents an undo that could not finish did remove: not listed, and the undo is still to be run again. */
+    removed?: CreatedAgent[];
+};
 
 /** What a create call did. */
 type CreateResult = {
@@ -152,69 +177,6 @@ type UndoResult = {
     notes: string[];
     undone: boolean;
 };
-
-/** What a memory pass is estimated to read and cost (§10, §12). */
-type DreamEstimate = {
-    sessions: number;
-    sessionsFound: number;
-    messages: number;
-    trustedBytes: number;
-    tokens: number;
-    passes: number;
-    costLowUsd: number | null;
-    costHighUsd: number | null;
-};
-
-/** One operation a memory pass proposes, as the panel shows it. */
-type DreamOp = { op: string; file: string; reason: string; flags: string[]; applied: boolean };
-
-/** What the checker said about a pass's operations. */
-type DreamChecks = { approved?: number; refused?: number; unchecked?: number };
-
-/** One created agent's dreaming job and its latest pass (§10). */
-type DreamJob = {
-    proposedId: string;
-    domainId: string;
-    agentName: string;
-    agentId: string;
-    workspace: string;
-    private: boolean;
-    sessions: number;
-    missingSessions: number;
-    estimate: DreamEstimate;
-    dreamId: string | null;
-    state: string;
-    holdReason: string;
-    error: string;
-    model: string;
-    inputTokens: number;
-    outputTokens: number;
-    costUsd: number | null;
-    capsHit: string[];
-    ops: DreamOp[];
-    checks: DreamChecks;
-    reason: string | null;
-    canRun: boolean;
-    canApply: boolean;
-    canRevert: boolean;
-};
-
-/** The Dreams route an estimate was priced at, and the jobs for the plan's created agents. */
-type Dreaming = {
-    version: number;
-    planId: string;
-    updatedMs: number;
-    route: { via: string; model: string; priced: boolean };
-    jobs: DreamJob[];
-};
-
-type DreamSkip = { proposedId: string; name: string; reason: string };
-type DreamStart = { dreaming: Dreaming | null; started: { proposedId: string; name: string; dreamId: string }[]; skipped: DreamSkip[] };
-
-/** A pass that is still running: the panel keeps refreshing while one is. */
-function dreamActive(job: DreamJob): boolean {
-    return job.state === "queued" || job.state === "running" || job.state === "checking";
-}
 
 /** The plan's team, built on first ask and then read back with the person's choices. */
 async function loadTeam(planId: string): Promise<TeamState> {
@@ -250,33 +212,6 @@ async function startDryRun(tools: string[], folders: string[], exclusions: strin
         model,
     });
     return { inventory: answer.inventory, plan: answer.plan };
-}
-
-/** The plan's dreaming jobs and their estimates; builds the record when it is not there yet. */
-async function loadDreaming(planId: string): Promise<Dreaming | null> {
-    const answer = await post<{ ok: true; dreaming?: Dreaming | null }>("/api/v1/move-in/dreams", { planId });
-    return answer.dreaming ?? null;
-}
-
-/** The latest pass states from the read-only status route, for polling while a pass is running. */
-async function loadDreamingStatus(): Promise<Dreaming | null> {
-    const answer = await post<{ ok: true; dreaming?: Dreaming | null }>("/api/v1/move-in/status", {});
-    return answer.dreaming ?? null;
-}
-
-/** Queue memory passes for one created agent (or all, with an empty id). */
-async function startDreams(planId: string, proposedId: string): Promise<DreamStart> {
-    const answer = await post<{ ok: true; dreaming?: Dreaming | null; started?: DreamStart["started"]; skipped?: DreamSkip[] }>(
-        "/api/v1/move-in/dream",
-        { planId, proposedId },
-    );
-    return { dreaming: answer.dreaming ?? null, started: answer.started ?? [], skipped: answer.skipped ?? [] };
-}
-
-/** Apply, reject or undo one pass from the panel. */
-async function dreamAction(planId: string, proposedId: string, action: "apply" | "reject" | "revert"): Promise<Dreaming | null> {
-    const answer = await post<{ ok: true; dreaming?: Dreaming | null }>("/api/v1/move-in/dream/action", { planId, proposedId, action });
-    return answer.dreaming ?? null;
 }
 
 /** The import of a plan's sessions. */
@@ -362,6 +297,12 @@ function ImportUndo(props: { report: ImportReport | null; ready: ReturnType<type
     );
 }
 
+/** Agents still there, and agents an unfinished Undo already removed: either way there is more to undo. */
+function stillToUndo(ready: ReadyState | null): { made: number; gone: number } {
+    if (!ready || ready.undoneMs) return { made: 0, gone: 0 };
+    return { made: ready.agents.length, gone: ready.removed?.length ?? 0 };
+}
+
 /** The inventory panel: the totals, one line per tool, what could not be read, and the report. */
 function InventoryPanel(props: {
     inventory: Inventory;
@@ -385,6 +326,7 @@ function InventoryPanel(props: {
     onAgain: () => void;
 }): JSX.Element {
     const summary = () => props.inventory.summary;
+    const unfinished = () => stillToUndo(props.ready.state());
     return (
         <section class="move-in-panel" aria-labelledby="move-in-inventory-title" data-testid="move-in-inventory">
             <h2 id="move-in-inventory-title">{t("moveIn.inventory")}</h2>
@@ -447,12 +389,13 @@ function InventoryPanel(props: {
                     onVaultFilled={props.onVaultFilled}
                 />
             </Show>
-            <Show when={(props.ready.state()?.agents.length ?? 0) > 0 && !props.ready.state()?.undoneMs}>
+            <Show when={unfinished().made > 0 || (unfinished().gone > 0 && (props.dreaming.state()?.jobs.length ?? 0) > 0)}>
                 <DreamingPanel dreaming={props.dreaming} />
             </Show>
             <Show when={props.plan}>{(paths) => <p class="move-in-muted move-in-report">{t("moveIn.report", { path: paths().inventory })}</p>}</Show>
             <RunAgain
-                asks={(props.ready.state()?.agents.length ?? 0) > 0 && !props.ready.state()?.undoneMs}
+                asks={unfinished().made + unfinished().gone > 0}
+                agentsGone={unfinished().made === 0}
                 onAgain={props.onAgain}
             />
         </section>
@@ -539,7 +482,12 @@ function useDomains(planId: () => string) {
 /** The team's state and its two calls. Like the map, its failures stay in its own section (#50115): proposing
  * the team before grouping fails here, far below the pane-level error line. */
 function useTeam(planId: () => string) {
-    const [state, setState] = createSignal<TeamState | null>(null);
+    // Reconciled by agent id, as the map is by domain id (#50118): an edit's answer must not recreate the other
+    // rows and drop a name being typed in one of them.
+    const [store, setStore] = createStore<{ current: TeamState | null }>({ current: null });
+    const state = () => store.current;
+    const setState = (next: TeamState | null) =>
+        next ? setStore("current", reconcile(next, { key: "id" })) : setStore("current", null);
     const [busy, setBusy] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
     const build = async () => {
@@ -619,20 +567,37 @@ function useDreaming(planId: () => string, setError: (value: string | null) => v
         }
     }
     const active = () => (state()?.jobs ?? []).some(dreamActive);
+    // Polls that failed in a row: each waits twice as long as the one before, up to half a minute.
+    let failures = 0;
+    // A reset (a new plan, or an undone one) drops the answer of a poll still on its way.
+    let generation = 0;
+    // A closed pane polls no more, whatever was still on its way when it closed.
+    let closed = false;
     function schedule() {
         stop();
-        if (!active()) return;
-        timer = setTimeout(() => {
-            void refresh();
-        }, 1500);
+        if (closed || !active()) return;
+        timer = setTimeout(
+            () => {
+                void refresh();
+            },
+            Math.min(1500 * 2 ** failures, 30_000),
+        );
     }
     async function refresh() {
+        const gen = generation;
         try {
-            const dreaming = await loadDreamingStatus();
-            if (dreaming) setState(dreaming);
+            const dreaming = await loadDreamingStatus(planId());
+            if (gen !== generation) return;
+            if (failures > 0) setError(null);
+            failures = 0;
+            // No record for this plan: there is nothing left to watch.
+            setState(dreaming);
             schedule();
         } catch (e) {
+            if (gen !== generation) return;
+            failures += 1;
             setError(String(e instanceof Error ? e.message : e));
+            schedule();
         }
     }
     /** Build (or refresh) the estimate once, when the plan has created agents and no dreaming record was read. */
@@ -646,7 +611,10 @@ function useDreaming(planId: () => string, setError: (value: string | null) => v
             setError(String(e instanceof Error ? e.message : e));
         }
     }
-    onCleanup(stop);
+    onCleanup(() => {
+        closed = true;
+        stop();
+    });
     const start = async (proposedId: string) => {
         const answer = await settling(setBusy, setError, () => startDreams(planId(), proposedId));
         if (!answer) return;
@@ -663,6 +631,8 @@ function useDreaming(planId: () => string, setError: (value: string | null) => v
     };
     const reset = () => {
         stop();
+        generation += 1;
+        failures = 0;
         setState(null);
     };
     return { state, setState, busy, refresh, ensure, start, act, reset };
@@ -751,6 +721,10 @@ function usePanelActions(ctx: PaneTabHostContext, s: ReturnType<typeof usePanelS
     // A newly created team gets its dreaming jobs built (the estimate) when the panel has not read them yet.
     createEffect(() => {
         if (ready.state() && !ready.state()?.undoneMs && !dreaming.state()) void dreaming.ensure();
+    });
+    // An undone move-in has no passes left to watch.
+    createEffect(() => {
+        if (ready.state()?.undoneMs) dreaming.reset();
     });
     const toggle = (id: string) => toggleChosen(s.chosen, s.setChosen, id);
     const addFolder = () => {
@@ -953,7 +927,8 @@ function ReadyPanel(props: {
     const shown = () => made().filter((agent) => !props.ready.undoResult()?.removed.includes(agent.name));
     // Approved agents not yet made: a failed agent is not in the ready record, so it stays counted here and
     // the button stays enabled for a retry; once everything approved is made the count (and button) rests.
-    const remaining = () => Math.max(0, approved() - made().length);
+    const gone = () => props.ready.state()?.removed?.length ?? 0;
+    const remaining = () => Math.max(0, approved() - made().length - gone());
     const undone = () => props.ready.state()?.undoneMs != null;
     return (
         <div class="move-in-ready" data-testid="move-in-ready" data-undone={undone() ? "true" : "false"}>
@@ -997,7 +972,11 @@ function ReadyPanel(props: {
                             )}
                         </For>
                     </ul>
+                </Show>
+                <Show when={made().length > 0 || gone() > 0}>
                     <ReadyUndo ready={props.ready} />
+                </Show>
+                <Show when={made().length > 0}>
                     <MoveInSummaryFromSource
                         domains={props.domains}
                         agents={shown()}
@@ -1205,7 +1184,10 @@ function TeamRow(props: { agent: ProposedAgent; onEdit: (edit: TeamEdit) => Prom
             setName(props.agent.name);
             return;
         }
-        if (!(await props.onEdit({ op: "name", id: props.agent.id, name: next }))) setName(props.agent.name);
+        // The row survives its own save, so show the name the team now has: the saved one, or the old one when
+        // the rename was refused.
+        await props.onEdit({ op: "name", id: props.agent.id, name: next });
+        setName(props.agent.name);
     };
     return (
         <div
