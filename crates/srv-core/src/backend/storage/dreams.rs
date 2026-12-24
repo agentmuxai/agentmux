@@ -128,7 +128,8 @@ pub mod trigger {
     pub const LESSONS: &str = "lessons";
 }
 
-/// The hold reason a `checking` dream carries from the moment its automatic apply begins to write files (`dream_mark_applying`).
+/// The hold reason a dream carries from the moment an apply begins to write its files (`dream_mark_applying`) until that
+/// apply finishes or the dream is reverted: one that stopped part way keeps it, `ready` again.
 pub const APPLYING: &str = "applying";
 
 /// A dream's states (§9; v2 §2.1). `held` carries a `hold_reason`, `failed` and `refused` an `error`.
@@ -157,7 +158,8 @@ pub mod state {
             RUNNING => matches!(to, READY | HELD | FAILED | CHECKING),
             CHECKING => matches!(to, READY | APPLIED | PARTLY | REFUSED | FAILED),
             HELD => matches!(to, QUEUED),
-            READY => matches!(to, APPLIED | PARTLY | REJECTED),
+            // Reverted from `ready`: an apply that stopped part way, taken back.
+            READY => matches!(to, APPLIED | PARTLY | REJECTED | REVERTED),
             // A person applying a refused operation anyway.
             REFUSED => matches!(to, PARTLY),
             APPLIED | PARTLY => matches!(to, REVERTED),
@@ -455,6 +457,7 @@ impl Store {
     /// it. `Ok(false)` when it was no longer in `from`, or the move is not one `state::can_move` allows. `detail` is the
     /// hold reason for `held`, the error for `failed`, and ignored otherwise. A move out of `running` stamps `ended_at_ms`,
     /// a move into it `started_at_ms`, and a decision (applied, rejected, reverted) `decided_at_ms` and `decided_by`.
+    /// The `APPLYING` mark stays on a dream moved to `ready`; every other move replaces the hold reason.
     pub fn dream_move(
         &self,
         id: &str,
@@ -472,13 +475,14 @@ impl Store {
         let decided = matches!(to, state::APPLIED | state::PARTLY | state::REJECTED | state::REVERTED | state::REFUSED);
         let conn = self.conn.lock().unwrap();
         let n = conn.execute(
-            "UPDATE db_dreams SET state = ?3, hold_reason = ?4, error = ?5,
+            "UPDATE db_dreams SET state = ?3, error = ?5,
+                 hold_reason = CASE WHEN ?3 = 'ready' AND hold_reason = ?9 THEN hold_reason ELSE ?4 END,
                  started_at_ms = CASE WHEN ?3 = 'running' THEN ?8 ELSE started_at_ms END,
                  ended_at_ms = CASE WHEN ?2 IN ('running', 'checking') THEN ?8 ELSE ended_at_ms END,
                  decided_at_ms = CASE WHEN ?6 THEN ?8 ELSE decided_at_ms END,
                  decided_by = CASE WHEN ?6 THEN ?7 ELSE decided_by END
              WHERE id = ?1 AND state = ?2",
-            params![id, from, to, hold, error, decided, by, now_ms],
+            params![id, from, to, hold, error, decided, by, now_ms, APPLYING],
         )?;
         drop(conn);
         if n == 1 {
@@ -608,13 +612,15 @@ impl Store {
         Ok(n == 1)
     }
 
-    /// Note, before its first file is written, that the automatic apply of a `checking` dream has begun: a srv that quits
-    /// part way leaves this on the dream, so the sweep of interrupted passes hands it to a person instead of failing it with
-    /// files already changed. It is the dream's hold reason, which any move out of `checking` clears. `Ok(false)` when the
-    /// dream is not `checking`.
+    /// Note, before its first file is written, that an apply of a dream has begun: the automatic one of a `checking` dream,
+    /// or a person's of a `ready` one. A srv that quits or an error part way leaves this on the dream, so it is handed to a
+    /// person rather than failed, and is not rejected with files already changed. `Ok(false)` when the dream is neither.
     pub fn dream_mark_applying(&self, id: &str) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
-        let n = conn.execute("UPDATE db_dreams SET hold_reason = ?2 WHERE id = ?1 AND state = ?3", params![id, APPLYING, state::CHECKING])?;
+        let n = conn.execute(
+            "UPDATE db_dreams SET hold_reason = ?2 WHERE id = ?1 AND state IN (?3, ?4)",
+            params![id, APPLYING, state::CHECKING, state::READY],
+        )?;
         Ok(n == 1)
     }
 

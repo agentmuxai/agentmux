@@ -305,6 +305,11 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
             }
         );
     };
+    const decisions = () =>
+        decisionsFor(
+            { state: props.state, memory_kind: props.dream.memory_kind, hold_reason: got()?.dream.hold_reason ?? props.dream.hold_reason },
+            got()?.ops
+        );
     const choose = (kind: Decision) => {
         setDeciding(kind);
         setFailed(null);
@@ -316,7 +321,11 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
                     // The operations carry what each one wrote once it is applied: read the dream again.
                     return changed(r);
                 },
-                (e) => setFailed(t("memory.dreams.decision.failed", { what: t(DECISION_LABELS[kind]).toLowerCase(), error: errorText(e) }))
+                (e) => {
+                    setFailed(t("memory.dreams.decision.failed", { what: t(DECISION_LABELS[kind]).toLowerCase(), error: errorText(e) }));
+                    // An apply that stopped part way changes what can be decided: read the dream again.
+                    return changed({ state: props.state, steps: 0, stale: [], restore_plan: [] });
+                }
             )
             .finally(() => setDeciding(null));
     };
@@ -331,9 +340,9 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
             <Show when={stale().length > 0}>
                 <Notice tone="warning">{t("memory.dreams.decision.stale", { files: stale().join(", ") })}</Notice>
             </Show>
-            <Show when={decisionsFor({ state: props.state, memory_kind: props.dream.memory_kind }).length > 0}>
+            <Show when={decisions().length > 0}>
                 <div class="dreams-decisions">
-                    <For each={decisionsFor({ state: props.state, memory_kind: props.dream.memory_kind })}>
+                    <For each={decisions()}>
                         {(kind) => (
                             <Button
                                 density="compact"

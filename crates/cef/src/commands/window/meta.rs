@@ -189,29 +189,38 @@ fn note_registered_without_launcher(state: &Arc<AppState>, label: &str, window_i
     super::position_persist::report_initial_position(state, label);
 }
 
-/// SPEC_PILLAR1_STEP4 Phase 3 addendum (reagent P0, PR #2017,
-/// 2026-07-08) — this is the trigger point for the slow-path
-/// reproject, not "main"'s native browser registration
-/// (`on_after_created`). `reproject_from_srv` needs "main"'s own
-/// confirmed srv `window_id` to know which `Client.windowids` entry
-/// to exclude/treat as the parent-linkage sentinel — that's exactly
-/// this call's `window_id` argument, known with certainty here
-/// (unlike the original design's `windowids[0]` positional guess,
-/// which reagent correctly flagged as broken by `focus_window`
-/// reordering — see `ui_thread_gate.pending_slow_path`'s doc
-/// comment). Check-and-clear under the gate's lock so this and a
-/// late-arriving fast-path snapshot (`launcher_ipc/mod.rs`'s
-/// `Event::Snapshot` arm) can't both fire.
+/// "main"'s own backend window id is now known, which is what reopening a gone window process's windows waits for:
+/// that row is taken, so nothing may open it again or close it (`main_row`). The launcher's snapshot is opened when
+/// it lists other windows, else srv's rows (`reproject_from_srv`, which is told this id for the same reason: the
+/// position of "main" in `Client.windowids` says nothing, `focus_window` reorders it).
 fn main_backend_window_registered(state: &Arc<AppState>, window_id: &str) {
     super::window_count_log::note_launch_rows(state);
-    let should_run_slow_path = state.ui_thread_gate.lock().on_main_backend_window_registered();
-    if should_run_slow_path {
-        tracing::info!(
-            target: "reproject",
-            main_window_id = %window_id,
-            "[reproject] \"main\"'s own backend window ID is now known — running the slow path"
-        );
-        crate::commands::window::reproject_from_srv(state, window_id.to_string());
+    let (action, windows, rows) = {
+        let mut gate = state.ui_thread_gate.lock();
+        let stashed = gate.stashed.take().unwrap_or_default();
+        let has_extra = stashed.iter().any(|w| w.label != "main");
+        let rows = gate.stashed_backend_window_ids.take().unwrap_or_default();
+        let (windows, rows) = super::main_row::beyond_main(stashed, rows, window_id);
+        (gate.on_main_row_known(has_extra), windows, rows)
+    };
+    match action {
+        crate::state::MainRowAction::ReplayFastPath => {
+            tracing::info!(
+                target: "reproject",
+                window_count = windows.len(),
+                "[reproject] \"main\" has its window — opening the launcher's snapshot"
+            );
+            crate::commands::window::reproject_from_snapshot_and_stage_closures(state, &windows, &rows);
+        }
+        crate::state::MainRowAction::SlowPath => {
+            tracing::info!(
+                target: "reproject",
+                main_window_id = %window_id,
+                "[reproject] \"main\"'s own backend window ID is now known — running the slow path"
+            );
+            crate::commands::window::reproject_from_srv(state, window_id.to_string());
+        }
+        crate::state::MainRowAction::Noop => {}
     }
 }
 

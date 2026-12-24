@@ -17,7 +17,7 @@
 //! snapshots, and the deletion runs under the block's transcript lock and only if the file is still
 //! the one that was read (size, generation, time).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -257,26 +257,93 @@ fn conversation_zones(global: &FileStore, def: &str) -> Result<Vec<String>, Stri
     Ok(zones)
 }
 
-/// Takes from `counts` the lines of the agent's conversation in the store; what is left is what the
-/// store lacks.
+/// The conversation zones in the store of every agent.
+fn all_conversation_zones(global: &FileStore) -> Result<Vec<String>, String> {
+    let mut zones: Vec<String> = global
+        .zone_ids_with_prefix("agent:")
+        .map_err(|e| format!("zones: {e}"))?
+        .into_iter()
+        .filter(|z| z.ends_with(":current") || z.contains(":archive:"))
+        .collect();
+    zones.sort();
+    Ok(zones)
+}
+
+/// Calls `on_line` with each line of a conversation zone, its streamed chunks joined as a copy's are.
+fn zone_lines(global: &FileStore, zone: &str, on_line: &mut dyn FnMut(&[u8])) -> Result<(), Fail> {
+    let mut joiner = super::coalesce::Joiner::default();
+    let mut take = |_: u64, line: &[u8]| on_line(line);
+    stream_lines(global, zone, OUTPUT_FILE, &mut |line| match std::str::from_utf8(line) {
+        Ok(text) => joiner.push(0, text, &mut take),
+        Err(_) => joiner.pass(0, line, &mut take),
+    })?;
+    joiner.finish(&mut take);
+    Ok(())
+}
+
+/// Takes from `counts` the lines that the agent's conversation in the store holds; what is left is what it lacks.
 fn take_store_lines(global: &FileStore, def: &str, counts: &mut HashMap<u128, usize>, stop: &AtomicBool) -> Result<(), Fail> {
     for zone in conversation_zones(global, def)? {
         if counts.values().all(|n| *n == 0) || stop.load(Ordering::Relaxed) {
             break;
         }
-        let mut joiner = super::coalesce::Joiner::default();
-        let mut take = |_: u64, line: &[u8]| {
+        zone_lines(global, &zone, &mut |line| {
             if let Some(n) = counts.get_mut(&key(line)).filter(|n| **n > 0) {
                 *n -= 1;
             }
-        };
-        stream_lines(global, &zone, OUTPUT_FILE, &mut |line| match std::str::from_utf8(line) {
-            Ok(text) => joiner.push(0, text, &mut take),
-            Err(_) => joiner.pass(0, line, &mut take),
         })?;
-        joiner.finish(&mut take);
     }
     Ok(())
+}
+
+/// What the histories of the store's agents hold of the lines asked about. The store is read once for all of them, and
+/// only the lines asked about are kept.
+struct Held {
+    asked: HashSet<u128>,
+    /// By line: each agent whose history holds it, and how many times.
+    by_line: HashMap<u128, Vec<(String, usize)>>,
+}
+
+impl Held {
+    fn read(global: &FileStore, asked: HashSet<u128>, stop: &AtomicBool) -> Result<Self, Fail> {
+        let mut held = Held { asked, by_line: HashMap::new() };
+        for zone in all_conversation_zones(global)? {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            let Some(def) = zone.split(':').nth(1) else { continue };
+            zone_lines(global, &zone, &mut |line| {
+                let line = key(line);
+                if held.asked.contains(&line) {
+                    held.add(def, line);
+                }
+            })?;
+        }
+        Ok(held)
+    }
+
+    fn add(&mut self, def: &str, line: u128) {
+        let agents = self.by_line.entry(line).or_default();
+        match agents.iter_mut().find(|(agent, _)| agent == def) {
+            Some((_, n)) => *n += 1,
+            None => agents.push((def.to_string(), 1)),
+        }
+    }
+
+    /// Takes from `counts` the lines that agents other than `def` hold.
+    fn take_others(&self, def: &str, counts: &mut HashMap<u128, usize>) {
+        for (line, n) in counts.iter_mut() {
+            let theirs = self.by_line.get(line).map_or(0, |agents| agents.iter().filter(|(agent, _)| agent != def).map(|(_, n)| n).sum());
+            *n = n.saturating_sub(theirs);
+        }
+    }
+}
+
+/// What one look at a copy came to.
+enum Checked {
+    Done(Outcome),
+    /// The agent's history lacks these lines: what the other agents' histories hold of them is needed first.
+    AsksOthers(Vec<u128>),
 }
 
 /// Lines of the copy to put in the store, as they will be written (through the rule of a live write: a value
@@ -480,22 +547,79 @@ impl Run<'_> {
 
     /// Checks one block's copy against the store, puts what the store lacks in it, and deletes the copy.
     pub fn reconcile(&self, block: &str, def: &str) -> Report {
+        let mut reports = self.reconcile_all(vec![(block.to_string(), def.to_string())]);
+        reports.pop().unwrap_or_else(|| Report::new(block, Outcome::Stopped))
+    }
+
+    /// [`Self::reconcile`] for each `(block, agent)`. A copy with lines its agent's history lacks is put aside until the
+    /// others are done, then looked at again with what every other agent's history holds, read from the store once for all.
+    pub fn reconcile_all(&self, blocks: Vec<(String, String)>) -> Vec<Report> {
+        let mut reports = Vec::new();
+        let (mut aside, mut asked) = (Vec::new(), HashSet::new());
+        for (block, def) in blocks {
+            if self.stop.load(Ordering::Relaxed) {
+                // The blocks from here on were never reached: the pass is not complete.
+                reports.push(Report::new("", Outcome::Stopped));
+                return reports;
+            }
+            let (report, lines) = self.look(&block, &def, None);
+            if lines.is_empty() {
+                reports.push(report);
+            } else {
+                asked.extend(lines);
+                aside.push((block, def));
+            }
+            std::thread::sleep(self.opts.pause);
+        }
+        if aside.is_empty() {
+            return reports;
+        }
+        let mut held = match Held::read(self.global, asked, self.stop) {
+            Ok(held) => held,
+            Err(e) => {
+                let why = match e {
+                    Fail::Changed => Outcome::Changed,
+                    Fail::Store(why) => Outcome::Failed(why),
+                };
+                reports.extend(aside.iter().map(|(block, _)| Report::new(block, why.clone())));
+                return reports;
+            }
+        };
+        for (block, def) in aside {
+            if self.stop.load(Ordering::Relaxed) {
+                reports.push(Report::new("", Outcome::Stopped));
+                break;
+            }
+            reports.push(self.look(&block, &def, Some(&mut held)).0);
+            std::thread::sleep(self.opts.pause);
+        }
+        reports
+    }
+
+    /// One look at a block's copy. With no `others` yet, a copy that needs them is left as it is and the lines to ask about
+    /// are returned.
+    fn look(&self, block: &str, def: &str, others: Option<&mut Held>) -> (Report, Vec<u128>) {
         let mut report = Report::new(block, Outcome::Stopped);
-        report.outcome = match self.check(block, def, &mut report) {
-            Ok(outcome) => outcome,
+        let mut asks = Vec::new();
+        report.outcome = match self.check(block, def, &mut report, others) {
+            Ok(Checked::Done(outcome)) => outcome,
+            Ok(Checked::AsksOthers(lines)) => {
+                asks = lines;
+                Outcome::Changed
+            }
             Err(Fail::Changed) => Outcome::Changed,
             Err(Fail::Store(why)) => Outcome::Failed(why),
         };
-        report
+        (report, asks)
     }
 
-    fn check(&self, block: &str, def: &str, report: &mut Report) -> Result<Outcome, Fail> {
+    fn check(&self, block: &str, def: &str, report: &mut Report, others: Option<&mut Held>) -> Result<Checked, Fail> {
         let now_ms = agentmux_common::time::now_ms();
         if let Some(early) = skip(self.own, block, def, &self.opts, now_ms)? {
             if early == Outcome::Nothing && !self.opts.dry_run {
                 self.remove_leftovers(block)?;
             }
-            return Ok(early);
+            return Ok(Checked::Done(early));
         }
         let (kept, was) = kept_lines(self.own, block)?;
         report.kept = kept.lines;
@@ -503,21 +627,36 @@ impl Run<'_> {
         let mut lacking = kept.counts;
         take_store_lines(self.global, def, &mut lacking, self.stop)?;
         if self.stop.load(Ordering::Relaxed) {
-            return Ok(Outcome::Stopped);
+            return Ok(Checked::Done(Outcome::Stopped));
         }
         lacking.retain(|_, n| *n > 0);
+        // A pane another agent used before this one holds that agent's lines too. What its history holds is its own, and
+        // is not lost by being left out here; a line in nobody's history counts as this agent's.
+        if !lacking.is_empty() {
+            let Some(held) = others.as_deref() else { return Ok(Checked::AsksOthers(lacking.into_keys().collect())) };
+            // A line that was not asked about: something changed since, so the copy waits for a later pass.
+            if lacking.keys().any(|line| !held.asked.contains(line)) {
+                return Ok(Checked::Done(Outcome::Changed));
+            }
+            held.take_others(def, &mut lacking);
+            lacking.retain(|_, n| *n > 0);
+        }
         report.missing = lacking.values().sum();
         if self.opts.dry_run {
-            return Ok(Outcome::DryRun);
+            return Ok(Checked::Done(Outcome::DryRun));
         }
         if !lacking.is_empty() {
             let lines = missing_lines(self.own, block, lacking)?;
             if lines.bytes.len() > MAX_MISSING_BYTES {
-                return Ok(Outcome::Failed("more missing lines than a pass holds".to_string()));
+                return Ok(Checked::Done(Outcome::Failed("more missing lines than a pass holds".to_string())));
             }
             report.placed = place(self.own, block, self.global, def, &lines)?;
+            // They are in this agent's history now: another agent's copy of them finds them there.
+            if let Some(held) = others {
+                lines.bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()).for_each(|l| held.add(def, key(l)));
+            }
         }
-        Ok(if self.delete_if_unchanged(block, &was)? { Outcome::Deleted } else { Outcome::Changed })
+        Ok(Checked::Done(if self.delete_if_unchanged(block, &was)? { Outcome::Deleted } else { Outcome::Changed }))
     }
 }
 
@@ -597,19 +736,11 @@ pub fn pass(own: &FileStore, mstore: &Store, opts: &Options, stop: &AtomicBool) 
         }
     };
     let run = Run { own, global, opts: *opts, stop };
-    let mut reports = Vec::new();
-    for (block, def) in blocks {
-        if stop.load(Ordering::Relaxed) {
-            // The blocks from here on were never reached: the pass is not complete.
-            reports.push(Report::new("", Outcome::Stopped));
-            break;
-        }
-        let report = run.reconcile(&block, &def);
+    let reports = run.reconcile_all(blocks);
+    for report in &reports {
         if let Outcome::Failed(why) = &report.outcome {
             tracing::warn!(block = %report.block, why = %why, "history copies: a copy was left as it was");
         }
-        reports.push(report);
-        std::thread::sleep(opts.pause);
     }
     scrub_after_deleting(own, opts, reports.iter().any(|r| r.outcome == Outcome::Deleted));
     Some(reports)

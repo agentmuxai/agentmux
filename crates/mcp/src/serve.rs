@@ -98,6 +98,8 @@ pub(crate) fn call_deadline(tool: &str, arguments: &Value) -> Duration {
         "Desktop" => secs(180),
         // A Gmail send waits for the person, asked directly or through `Google call`.
         "Gmail" | "Google" => crate::tools::google_tool::GMAIL_WAIT + secs(60),
+        // A large history takes a while to import, and the run makes agents and a team after it.
+        "MoveIn" => crate::tools::MOVE_IN_WAIT + secs(60),
         _ => DEFAULT_DEADLINE,
     };
     d.min(MAX_DEADLINE)

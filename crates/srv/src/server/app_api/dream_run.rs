@@ -22,6 +22,7 @@ use crate::backend::memory::dream_model::{self, Route, DEFAULT_MODEL};
 use crate::backend::memory::dream_prompt::Caps;
 use crate::backend::memory::dream_proposal::{MemoryFile, Source};
 use crate::backend::memory::pollination_receive::Offered;
+use crate::backend::model_gateway::bedrock;
 use crate::backend::memory::native_files::{agent_dream_account, DreamAccount};
 use crate::backend::memory::dream_runner::{run_with, CallFailed, Checker, CheckerPrice, End, ModelAnswer, Pass};
 use crate::backend::memory::dream_schedule::{hold, pick, verdict, Candidate, Signals, Verdict};
@@ -174,16 +175,29 @@ pub(crate) fn price_for(settings: &Settings) -> Option<move_in_dream::Price> {
     bedrock_price(&settings.model)
 }
 
-/// The price per million tokens of a model on the private route, by its id or a profile's id that ends with it.
-fn bedrock_price(model: &str) -> Option<move_in_dream::Price> {
+/// A model of the private route, by its id or a profile's id that ends with it.
+fn bedrock_model(model: &str) -> Option<&'static crate::backend::model_gateway::catalog::Model> {
     let route = crate::backend::model_gateway::catalog::route("bedrock")?;
     let wanted = model.trim();
-    let model = route
-        .models
-        .iter()
-        .find(|model| model.id == wanted)
-        .or_else(|| route.models.iter().find(|model| wanted.ends_with(model.id)))?;
-    Some(move_in_dream::Price { input_per_million: model.price_in, output_per_million: model.price_out })
+    route.models.iter().find(|model| model.id == wanted).or_else(|| route.models.iter().find(|model| wanted.ends_with(model.id)))
+}
+
+/// The price per million tokens of a model on the private route, as the route lists it.
+fn bedrock_price(model: &str) -> Option<move_in_dream::Price> {
+    bedrock_model(model).map(|model| move_in_dream::Price { input_per_million: model.price_in, output_per_million: model.price_out })
+}
+
+/// What the second model's call may cost, as it will be made: at the price its profile charges, and with no more output
+/// than the model can be asked for.
+fn checker_price(model: &str, profile: bedrock::Profile) -> Option<CheckerPrice> {
+    let model = bedrock_model(model)?;
+    let factor = bedrock::price_factor(profile, model);
+    let asked = u64::from(MAX_OUTPUT_TOKENS);
+    let max_output_tokens = match bedrock::wire_of(model) {
+        bedrock::Wire::Chat => asked.min(bedrock::chat_rules(model.id).max_output),
+        bedrock::Wire::Messages => asked,
+    };
+    Some(CheckerPrice { input_per_million: model.price_in * factor, output_per_million: model.price_out * factor, max_output_tokens })
 }
 
 /// Whether a second model can check a pass: the private cloud route has its key in the Vault and serves the checker. The key
@@ -599,7 +613,7 @@ fn checker_parts<K>(
     let ask = Ask { call: s.call, runner: super::dream_run_record::checker(extra, &s.model), store: state.id_store.clone(), dream_id: dream.id.clone(), agent: dream.agent_id.clone() };
     // A memory the person put back on review first still gets both checks, and then waits for them.
     let autonomous = s.autonomous && !settings.review_first.iter().any(|id| *id == dream.agent_id);
-    let price = bedrock_price(&s.model).map(|p| CheckerPrice { input_per_million: p.input_per_million, output_per_million: p.output_per_million, max_output_tokens: u64::from(MAX_OUTPUT_TOKENS) });
+    let price = checker_price(&s.model, bedrock::profile(extra));
     Some(CheckerParts { proposer_family: s.proposer_family, checker_family: s.checker_family, model: s.model, autonomous, proposer_trusted: None, price, ask: Some(ask) })
 }
 

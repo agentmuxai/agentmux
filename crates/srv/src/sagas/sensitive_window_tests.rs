@@ -123,7 +123,7 @@ async fn approving_now_skips_the_wait() {
     let state = test_state();
     let ran = Arc::new(AtomicUsize::new(0));
     register_runner("desktop_control_grant", counting_runner(&ran, Ok(())));
-    let id = approved("desktop_control_grant", &[("scope", "screen")]);
+    let id = approved("desktop_control_grant", &[("agent", "a"), ("scope", "screen")]);
     open(&state, &id, Duration::from_secs(600)).unwrap();
     assert_eq!(approve_now(&id), "approved_now");
     assert_eq!(approve_now(&id), "too_late", "once is enough");
@@ -194,7 +194,7 @@ async fn only_an_approved_request_gets_a_countdown_and_the_clock_never_restarts(
     assert!(open(&state, &asked, Duration::from_secs(1)).unwrap_err().contains("has not been approved"));
     assert!(open(&state, "missing", Duration::from_secs(1)).unwrap_err().contains("no request"));
 
-    let id = approved("desktop_control_grant", &[("scope", "window")]);
+    let id = approved("desktop_control_grant", &[("agent", "a"), ("scope", "window")]);
     let first = open(&state, &id, Duration::from_secs(600)).unwrap();
     let again = open(&state, &id, Duration::from_secs(1)).unwrap();
     assert_eq!(first.deadline_ms, again.deadline_ms);

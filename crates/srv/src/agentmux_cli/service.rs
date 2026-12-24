@@ -670,10 +670,12 @@ pub fn control(user_home: &Path, channel: &str, action: &str) -> Result<(), Stri
                     stop();
                     Ok(())
                 }
-                "restart" => {
+                // One request, which launchd carries out itself: a `restart` run in a pane of the server would end with
+                // the stop, before it could start anything. Not loaded: nothing to end this command with.
+                "restart" => run_quiet("launchctl", &["kickstart", "-k", &target]).or_else(|_| {
                     stop();
                     start()
-                }
+                }),
                 _ => start(),
             }
         }
