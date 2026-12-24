@@ -36,7 +36,7 @@ vi.mock("@/app/store/mps", async () => {
     return { ...mock, onMuxEvent };
 });
 
-import { SkillCatalogModel } from "./skill-model";
+import { SkillCatalogModel, triggerProblem } from "./skill-model";
 
 beforeEach(() => {
     skillCatalogListMock.mockClear();
@@ -77,6 +77,26 @@ describe("SkillCatalogModel — reactive updates", () => {
         model.dispose();
 
         expect(mpsHub.handlers.has("skills:changed")).toBe(false);
+    });
+});
+
+// The same cases as srv's rule (`skill_command.rs`), which refuses a trigger the page let through.
+describe("a slash command's trigger", () => {
+    const problem = (trigger: string, skill_type = "prompt") => triggerProblem({ trigger, skill_type });
+
+    test.each(["", "  ", "review", "/review", " /code-review ", "v1.2", "überprüfen"])("%j is fine", (trigger) => {
+        expect(problem(trigger)).toBeNull();
+    });
+
+    test.each(["When reviewing a PR?", "on a PDF", "a:b", "a*", "../evil", "sub/evil", "sub\\evil", "//x", "/", ".", ".hidden", "a.", "x".repeat(61)])(
+        "%j is not a command's name",
+        (trigger) => {
+            expect(problem(trigger)).not.toBeNull();
+        }
+    );
+
+    test("an Agent Skill's is not looked at", () => {
+        expect(problem("When reviewing a PR?", "agent-skill")).toBeNull();
     });
 });
 

@@ -58,7 +58,7 @@ mod tests {
     use crate::registry::shared_guard::{register, writers_dir};
 
     fn writer(pid: u32, headless: bool) -> Writer {
-        Writer { pid, started_s: 1, version: "0.60.65".into(), channel: if headless { "headless" } else { "stable" }.into(), headless }
+        Writer { pid, started_s: 1, start_mark: None, version: "0.60.65".into(), channel: if headless { "headless" } else { "stable" }.into(), headless }
     }
 
     fn all_alive(_: &Writer) -> bool {

@@ -118,9 +118,8 @@
 108 crates/srv-core/src/agents/runner.rs::run_agent_with_bin
 104 crates/srv-core/src/ambient/cli.rs::invoke_haiku
 124 crates/srv-core/src/ambient/digest.rs::extract_digest_parts
-122 crates/srv-core/src/backend/agent_config.rs::build_config_files
+121 crates/srv-core/src/backend/agent_config.rs::build_config_files
 203 crates/srv-core/src/backend/agent_config.rs::build_settings_with_hooks
-122 crates/srv-core/src/backend/agent_config.rs::write_claude_md_respecting_ownership
 118 crates/srv-core/src/backend/agent_config.rs::write_mcp_json_respecting_user_servers
 105 crates/srv-core/src/backend/agent_seed.rs::reseed_if_needed
 102 crates/srv-core/src/backend/agent_seed.rs::seed_agents
@@ -148,7 +147,7 @@
 130 crates/srv-core/src/backend/bundle_import.rs::unzip_bundle_import_with_budget
 115 crates/srv-core/src/backend/cron/mod.rs::CronScheduler::schedule_job_inner
 170 crates/srv-core/src/backend/fs_ops/host_jobs.rs::Transfer::entry
-126 crates/srv-core/src/backend/fs_ops/host_jobs.rs::Transfer::file
+119 crates/srv-core/src/backend/fs_ops/host_jobs.rs::Transfer::file
 122 crates/srv-core/src/backend/fs_ops/host_jobs.rs::start
 195 crates/srv-core/src/backend/history/claude_adapter.rs::ClaudeHistoryAdapter::extract_meta
 112 crates/srv-core/src/backend/history/index.rs::SessionIndex::refresh_holding
@@ -220,7 +219,7 @@
 259 frontend/app/block/blockframe.tsx::BlockFrame_Header
 114 frontend/app/block/blockutil.tsx::ConnectionButton
 109 frontend/app/block/lazy-pane-tab.tsx::createStandIn
-231 frontend/app/block/sandboxed-widget-host.tsx::createSandboxedInstance
+215 frontend/app/block/sandboxed-widget-host.tsx::createSandboxedInstance
 202 frontend/app/block/widget-bridge.ts::answer
 144 frontend/app/drag/CrossWindowDragMonitor.win32.tsx::CrossWindowDragMonitor
 119 frontend/app/drag/CrossWindowDropOverlay.tsx::CrossWindowDropOverlay
@@ -259,7 +258,6 @@
 140 frontend/app/view/agent/cli-notice.ts::parseCliNoticeFrame
 107 frontend/app/view/agent/commands/global/login.ts::runLogin
 116 frontend/app/view/agent/components/AgentDocumentView.tsx::AgentDocumentView
-115 frontend/app/view/agent/components/AgentEnvPanel.tsx::AgentEnvPanel
 119 frontend/app/view/agent/components/AgentSessionNotices.tsx::AgentSessionNotices
 126 frontend/app/view/agent/components/AgentShellInfoPanel.tsx::AgentShellInfoPanel
 130 frontend/app/view/agent/components/HiddenTemplatesSection.tsx::HiddenTemplatesSection
@@ -312,7 +310,7 @@
 127 frontend/app/view/sysinfo/sysinfo-model.ts::sampleReducer
 290 frontend/app/view/term/term.tsx::TerminalView
 207 frontend/app/view/term/termViewModel.ts::TermViewModel::constructor
-112 frontend/app/view/term/termwrap.ts::TermWrap::constructor
+110 frontend/app/view/term/termwrap.ts::TermWrap::constructor
 268 frontend/app/view/term/termwrap.ts::TermWrap::init
 125 frontend/app/view/toolchain/CliDiskSpace.tsx::CliDiskSpace
 102 frontend/app/view/toolchain/SystemToolInstallInline.tsx::SystemToolInstallInline
