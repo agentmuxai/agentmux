@@ -20,6 +20,8 @@
     padding: var(--space-2);
     border-bottom: 1px solid var(--border-color);
     background: var(--main-bg-color);
+    // The card draws its own surface, so it carries its own ink (a white pane backdrop in a dark app theme).
+    color: var(--main-text-color);
     overflow: hidden;
 }
 

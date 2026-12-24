@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
     resize: null as null | ((width: number) => void),
     boards: 0,
     needs: null as number | null,
+    moves: [] as string[],
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -63,6 +64,10 @@ vi.mock("@/app/store/mps", () => ({
 vi.mock("@/app/store/config-signals", async (orig) => ({
     ...(await orig<typeof import("@/app/store/config-signals")>()),
     settingsAtom: () => h.settings,
+}));
+vi.mock("@/app/store/pane-history", async (orig) => ({
+    ...(await orig<typeof import("@/app/store/pane-history")>()),
+    recordPlaceMove: (blockId: string) => h.moves.push(blockId),
 }));
 vi.mock("@/app/util/reveal-block", () => ({
     revealBlock: (id: string, opts: unknown) => void h.log.push(`revealBlock ${id} ${JSON.stringify(opts)}`),
@@ -192,6 +197,7 @@ beforeEach(() => {
     h.resize = null;
     h.boards = 0;
     h.needs = null;
+    h.moves.length = 0;
     h.settings = {};
     h.episodes = [];
     h.board = {
@@ -491,6 +497,17 @@ describe("opening a task and an agent", () => {
         await settle();
         expect(q(view.container, ".stub-drawer")).not.toBeNull();
         expect(view.container.textContent).not.toContain("no such task");
+    });
+
+    it("records one trail step when a task opens from inside a card's drawer", async () => {
+        const view = await mount({ placeBlockId: "K" });
+        fireEvent.click(q(view.container, ".stub-board-open"));
+        await settle();
+        h.moves.length = 0;
+        fireEvent.click(q(view.container, ".stub-drawer-task"));
+        await settle();
+        expect(q(view.container, ".stub-drawer pre").textContent).toContain('"task":"w2"');
+        expect(h.moves).toEqual(["K"]);
     });
 
     it("opens a card's drawer, and an agent through the pane's handler or by revealing it", async () => {
