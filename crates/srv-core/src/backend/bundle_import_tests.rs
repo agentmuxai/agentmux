@@ -1067,6 +1067,42 @@ fn history_over_the_size_limit_is_left_out_with_a_warning_and_the_rest_is_read()
     }
 }
 
+/// An archive that is large for its conversations is read without them, still counted; one that is large for anything
+/// else is refused as before.
+#[test]
+fn an_archive_too_large_to_read_whole_is_read_without_its_conversations() {
+    // Text that compresses badly, as real conversations with pictures do.
+    let mut seed = 7u64;
+    let mut noise = |bytes: usize| -> String {
+        let mut next = || { seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1); char::from(33 + ((seed >> 33) % 90) as u8) };
+        (0..bytes).map(|_| next()).collect()
+    };
+    let (talk, long_talk, notes) = (noise(50_000), noise(200_000), noise(20_000));
+    let zip = build_zip(&[
+        ("agent/bundle.json", "{}"),
+        ("agent/history/a.jsonl", &talk),
+        ("agent/instructions/AGENTS.md", "be brief"),
+        ("agent/context/notes.md", &notes),
+        ("agent/history/b.jsonl", &long_talk),
+    ]);
+    let limit = 60_000;
+    assert!(zip.len() as u64 > 3 * limit);
+
+    let small = without_history(std::io::Cursor::new(&zip), limit).unwrap();
+    assert!((small.len() as u64) < limit);
+    assert_eq!(small, without_history(std::io::Cursor::new(&zip), limit).unwrap(), "a digest is made of these bytes");
+    let read = |bytes: &[u8]| {
+        let (files, warnings) = unzip_bundle_import(bytes).unwrap();
+        (files.into_iter().map(|f| (f.path, f.content)).collect::<Vec<_>>(), warnings)
+    };
+    let (files, warnings) = read(&small);
+    assert_eq!((files, warnings.clone()), read(&zip));
+    assert!(warnings[0].starts_with("history: 2 conversation(s)"), "{warnings:?}");
+
+    let err = without_history(std::io::Cursor::new(&zip), 10_000).unwrap_err();
+    assert!(err.contains("exceeds the limit"), "{err}");
+}
+
 #[test]
 fn unzip_rejects_a_non_zip_input() {
     let err = unzip_bundle_import(b"not a zip file").unwrap_err();
