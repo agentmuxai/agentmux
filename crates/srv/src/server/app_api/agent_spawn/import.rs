@@ -303,7 +303,7 @@ fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Optio
             definition.harness
         ));
     }
-    warnings.extend(left_behind(definition));
+    warnings.extend(left_behind(&definition));
 
     let mut memory = Vec::new();
     let mut sessions = Vec::new();
