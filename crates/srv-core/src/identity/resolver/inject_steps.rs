@@ -707,7 +707,7 @@ mod tests {
         assert_eq!(gated, Err(SpawnGateError::ModelRouteUnreadable));
         assert!(env.is_empty(), "nothing of the account is put in: {env:?}");
         let told = SpawnGateError::ModelRouteUnreadable.turn_error();
-        assert!(told.contains(super::super::MODEL_ROUTE_UNUSABLE_MARK) && !crate::backend::reactive::is_spawn_gate_refusal(&told), "{told}");
+        assert!(told.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK) && !crate::backend::reactive::is_spawn_gate_refusal(&told), "{told}");
     }
 
     /// A Claude agent in a pane, with an instance and no account bound.
