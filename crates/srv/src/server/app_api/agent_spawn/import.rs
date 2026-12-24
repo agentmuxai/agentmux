@@ -497,6 +497,10 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
         return Err(fail(e));
     }
     extra.slug = def.slug.clone();
+    // My Agents lists instances, not bare definitions, so the agent gets the row a created one has.
+    if let Err(e) = crate::server::app_api::agent_define::make_stub_idempotent(&state.mstore, &plan.uid, &def.name, def.created_at) {
+        extra.warnings.push(format!("it is not listed in My Agents yet: {e}"));
+    }
     // Always written, so an agent arriving on AgentMux's own copy clears what an earlier agent of this id left (a move keeps
     // the id, and a row is not removed with its agent). Not kept is said, and the answer says what is stored.
     match state.mstore.agent_cli_source_set(&plan.uid, plan.cli_source) {
@@ -512,15 +516,20 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
             Err(e) => extra.warnings.push(format!("its route {}/{} was not set: {e}", r.route, r.model)),
         }
     }
+    keep_instructions(state, &plan, &mut extra.warnings);
+    extra.seat = set_seat(state, &plan, &mut extra.warnings);
+    Ok((Loaded { manifest: loaded.manifest.clone(), signature: loaded.signature.clone(), parsed: loaded.parsed.clone() }, plan, extra))
+}
+
+/// Keeps the instructions the archive carried. One that could not be kept says why in `warnings`.
+fn keep_instructions(state: &AppState, plan: &Plan, warnings: &mut Vec<String>) {
     for (content_type, text) in [("soul", &plan.definition.soul), ("agentmd", &plan.definition.agentmd)] {
         let Some(content) = text.clone() else { continue };
         let row = crate::backend::storage::store::AgentContent { agent_id: plan.uid.clone(), content_type: content_type.to_string(), content, updated_at: agentmux_common::time::now_ms() };
         if let Err(e) = state.mstore.agent_content_set(&row) {
-            extra.warnings.push(format!("its {content_type} instructions could not be kept: {e}"));
+            warnings.push(format!("its {content_type} instructions could not be kept: {e}"));
         }
     }
-    extra.seat = set_seat(state, &plan, &mut extra.warnings);
-    Ok((Loaded { manifest: loaded.manifest.clone(), signature: loaded.signature.clone(), parsed: loaded.parsed.clone() }, plan, extra))
 }
 
 /// Gives the agent the seat the archive named, without its leads (a lead is another agent's uid, meaningless here) and
@@ -684,6 +693,9 @@ mod cli_source_tests;
 #[cfg(test)]
 #[path = "import/left_out_tests.rs"]
 mod left_out_tests;
+#[cfg(test)]
+#[path = "import/listed_tests.rs"]
+mod listed_tests;
 #[cfg(test)]
 #[path = "import/reserved_id_tests.rs"]
 mod reserved_id_tests;
