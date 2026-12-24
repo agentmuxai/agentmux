@@ -56,9 +56,9 @@ fn only_messages_typed_to_this_blocks_agent_are_sent() {
     let mut m = meta(json!({ "agentId": "someone-else", "messages": [msg("a")], "proven": true }), true);
     assert!(sendable(&m).is_none(), "a pane switched to another agent never sends them there");
     m.insert("agentId".into(), json!("someone-else"));
-    assert!(sendable(&m).is_none(), "nor one stored without the mark of the person's window");
-    m.insert(HELD_INPUT_META_KEY.into(), json!({ "agentId": "someone-else", "messages": [msg("a")], "proven": true }));
     assert!(sendable(&m).is_some());
+    m.insert(HELD_INPUT_META_KEY.into(), json!({ "agentId": "someone-else", "messages": [msg("a")] }));
+    assert!(sendable(&m).is_none(), "nor one stored without the mark of the person's window");
     assert!(sendable(&meta(held(json!([])), true)).is_none());
     assert!(sendable(&MetaMapType::new()).is_none());
 }

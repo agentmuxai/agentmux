@@ -69,6 +69,7 @@ mod chat_lan_tests;
 pub mod coord_posts;
 pub mod user_workspaces;
 pub mod private_meta;
+pub mod person_text;
 #[cfg(test)]
 mod person_text_tests;
 #[cfg(test)]
