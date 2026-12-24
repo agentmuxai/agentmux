@@ -220,8 +220,8 @@ describe("GlobalBundleManager — where an entry goes", () => {
         reachListMock.mockResolvedValue({ entries: [{ id: "a", reach: "fleet" }, { id: "b", reach: "machine" }] });
         render(() => <GlobalBundleManager />);
         await openTile("Alpha");
-        await waitFor(() => expect(checked()).toBe("Every machine"));
-        expect(reachRadios().map((r) => r.textContent)).toEqual(["Every machine", "This machine only"]);
+        await waitFor(() => expect(checked()).toBe("Every host on the network"));
+        expect(reachRadios().map((r) => r.textContent)).toEqual(["Every host on the network", "This machine only"]);
 
         cleanup();
         render(() => <GlobalBundleManager />);
@@ -235,7 +235,7 @@ describe("GlobalBundleManager — where an entry goes", () => {
         setReachMock.mockResolvedValue({ id: "a", reach: "machine" });
         render(() => <GlobalBundleManager />);
         await openTile("Alpha");
-        await waitFor(() => expect(checked()).toBe("Every machine"));
+        await waitFor(() => expect(checked()).toBe("Every host on the network"));
 
         fireEvent.click(reachRadios()[1]);
         await waitFor(() => expect(setReachMock).toHaveBeenCalledTimes(1));
@@ -249,11 +249,11 @@ describe("GlobalBundleManager — where an entry goes", () => {
         setReachMock.mockRejectedValue(new Error("disk full"));
         render(() => <GlobalBundleManager />);
         await openTile("Alpha");
-        await waitFor(() => expect(checked()).toBe("Every machine"));
+        await waitFor(() => expect(checked()).toBe("Every host on the network"));
 
         fireEvent.click(reachRadios()[1]);
         expect(await screen.findByText(/Could not change where this memory goes: disk full/)).toBeInTheDocument();
-        expect(checked()).toBe("Every machine");
+        expect(checked()).toBe("Every host on the network");
     });
 
     test("no switch for an AgentMux entry, and none before srv has said where entries go", async () => {
