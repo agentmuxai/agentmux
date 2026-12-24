@@ -93,6 +93,8 @@ async fn the_model_predicate_reads_the_model_an_agent_on_its_own_sign_in_runs() 
     let mut pane = crate::backend::obj::Block { oid: "sel-own-pane".to_string(), ..Default::default() };
     pane.meta.insert("agentId".to_string(), json!("sel-own"));
     pane.meta.insert("agent:model".to_string(), json!("sonnet"));
+    // The list finds a block that is in a tab, or one marked parked.
+    pane.meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.to_string(), json!(true));
     state.mstore.insert(&mut pane).unwrap();
     let picked = |model: &str| ids(&answer(&resolve(&state, &selector(json!({ "include": [{ "model": model }] })), 0)), "agents");
     assert_eq!(picked("sonnet"), ["sel-own"]);
