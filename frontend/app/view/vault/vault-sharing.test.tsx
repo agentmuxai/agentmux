@@ -209,6 +209,25 @@ describe("a machine that asks to join a shared Vault", () => {
     });
 });
 
+describe("the cards that give a Vault or agents something", () => {
+    // What a person alone may answer is marked for them: an agent's look and clicks leave it out.
+    const persons = (name: string) => screen.getByRole("button", { name }).closest("[data-operator-only][data-operator-item]");
+
+    it("marks the card for a Vault that arrived as the person's own", () => {
+        setVaults([arrived]);
+        render(() => <VaultArrivalCards />);
+        expect(persons("Allow agents")).not.toBeNull();
+        expect(persons("Stop syncing on this computer")).not.toBeNull();
+    });
+
+    it("marks the card for a machine that asks to join as the person's own", () => {
+        setVaults([{ ...shared, sharing: { ...shared.sharing!, joins: [{ machine: "0123456789abcdef", name: "maple-laptop", left_out: true }] } }]);
+        render(() => <VaultJoinCards />);
+        expect(persons("Allow")).not.toBeNull();
+        expect(persons("Don't allow")).not.toBeNull();
+    });
+});
+
 describe("the machines in a shared Vault", () => {
     const two: VaultInfo = {
         ...shared,
