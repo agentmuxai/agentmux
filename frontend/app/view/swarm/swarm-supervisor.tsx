@@ -145,6 +145,7 @@ export function SupervisorChip(props: {
                     !on() && "swarm-supervisor-chip--switched-off",
                     detail() === "paused" && "swarm-supervisor-chip--paused",
                     detail() === "stuck" && "swarm-supervisor-chip--stuck",
+                    detail() === "not judged" && "swarm-supervisor-chip--not-judged",
                     !!error() && "swarm-supervisor-chip--error"
                 )}
                 title={error() ?? supervisorChipTitle(mode(), state(), on(), accountName())}

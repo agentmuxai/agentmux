@@ -224,9 +224,14 @@ describe("who judged, and a pane that is not judged", () => {
 
     it("says on the chip itself that the agent is not judged", () => {
         const reason = "Not judged: this agent is not on Claude.";
-        expect(chipFor({ reason }).textContent).toContain("not judged");
+        const chip = chipFor({ reason });
+        expect(chip.textContent).toContain("not judged");
+        // What a narrow Fleet pane's styles read to keep the words.
+        expect(chip.classList.contains("swarm-supervisor-chip--not-judged")).toBe(true);
         cleanup();
-        expect(chipFor({ reason: "Not judged yet: you wrote to it a moment ago." }).textContent).not.toContain("not judged");
+        const waiting = chipFor({ reason: "Not judged yet: you wrote to it a moment ago." });
+        expect(waiting.textContent).not.toContain("not judged");
+        expect(waiting.classList.contains("swarm-supervisor-chip--not-judged")).toBe(false);
     });
 });
 
