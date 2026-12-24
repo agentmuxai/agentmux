@@ -44,6 +44,8 @@
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use agentmux_common::ipc::{Event, HwndDriftKind};
+
 /// Grace period between arming and the earliest possible teardown. An
 /// order of magnitude above the slowest healthy quit observed
 /// (multi-window with pool sweep: ~2-5s), far below "user annoyed".
@@ -99,6 +101,23 @@ impl TeardownBackstop {
     }
 }
 
+/// Why `event` arms the backstop, for the log, or `None` when it does not.
+///
+/// `resting`: background mode is on, so the app goes on running with no window and closing the last one is not a
+/// quit. Nothing arms then: a long stall of the idle host would end the app and every agent working in it.
+pub fn arm_reason(event: &Event, resting: bool) -> Option<String> {
+    if resting {
+        return None;
+    }
+    match event {
+        Event::PoolDrained { label, .. } => Some(format!("PoolDrained, label={label}")),
+        Event::HwndDriftDetected { kind: HwndDriftKind::OrphanInstance, .. } => {
+            Some("OrphanInstance drift — last user window closed, host still alive".to_string())
+        }
+        _ => None,
+    }
+}
+
 fn cell() -> &'static Mutex<TeardownBackstop> {
     static S: OnceLock<Mutex<TeardownBackstop>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(TeardownBackstop::default()))
@@ -131,6 +150,14 @@ mod tests {
 
     fn t(base: Instant, secs: u64) -> Instant {
         base + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn a_host_resting_in_the_background_never_arms() {
+        let drained = Event::PoolDrained { label: "main".into(), version: 1, saga_id: None };
+        assert!(arm_reason(&drained, false).is_some(), "the last window closed: the host is quitting");
+        assert_eq!(arm_reason(&drained, true), None, "background mode: it stays running on purpose");
+        assert_eq!(arm_reason(&Event::PoolNotLast { label: "w".into(), version: 2, saga_id: None }, false), None);
     }
 
     #[test]

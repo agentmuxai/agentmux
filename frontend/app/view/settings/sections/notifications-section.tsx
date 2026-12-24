@@ -9,7 +9,7 @@
 
 import { type JSX } from "solid-js";
 
-import { createAutostart } from "./notifications-section-state";
+import { createAutostart, createHostNotifications } from "./notifications-section-state";
 import { HistoryGroup, OsNotificationsGroup, StartAtLoginRow, TestNotificationRow, TrayGroup } from "./notifications-section-parts";
 
 export { NOTIFICATIONS_SETTINGS } from "./notifications-settings-index";
@@ -18,11 +18,12 @@ export { NOTIFICATIONS_SETTINGS } from "./notifications-settings-index";
 
 export function NotificationsSection(): JSX.Element {
     const a = createAutostart();
+    const browser = createHostNotifications();
 
     return (
         <div class="settings-section-body">
-            <OsNotificationsGroup />
-            <TestNotificationRow />
+            <OsNotificationsGroup browser={browser} />
+            <TestNotificationRow browser={browser} />
             <HistoryGroup />
             <TrayGroup />
             <StartAtLoginRow a={a} />

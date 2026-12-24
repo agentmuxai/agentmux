@@ -550,6 +550,12 @@ pub(crate) async fn deliver(
         return serde_json::to_value(&resp).unwrap_or_default();
     }
 
+    // A message from another person's computer is answered here, never passed on: a forwarded copy would arrive without the fact of
+    // whose it is (`PERSON`, the cap on its tier), and weaker for it.
+    if is_not_found && req.person_other() {
+        return not_running_here(&resp.request_id, &req.target_agent);
+    }
+
     if is_not_found && req.chat.is_none() { // a Chat message stays on this computer: a forwarded copy would be unproven
         if let Some(body) = super::lan_watch::during("forwarding", forward_tiers::Tiers::new(state, auth_via, caller_uid, &req, &resp).run(&mut replay)).await {
             return body;
@@ -558,6 +564,17 @@ pub(crate) async fn deliver(
 
     // 6. Every tier declined — return the original local error.
     cloud_tier::declined(resp, crate::muxbus::unreachable_note().filter(|_| is_not_found))
+}
+
+/// The answer to a message from another person's computer for an agent that is not running here: it is not passed on to another
+/// channel or machine, so the sender is told where it stands.
+fn not_running_here(request_id: &str, target: &str) -> serde_json::Value {
+    serde_json::json!({
+        "success": false,
+        "request_id": request_id,
+        "error": format!("agent {target} is not running here: a message from another person's computer is not passed on to another instance or machine"),
+        "refused_reason": "not_running_here",
+    })
 }
 
 /// The answer to a copy of a message this machine delivered (or holds) already, which has no signature that holds: delivered is

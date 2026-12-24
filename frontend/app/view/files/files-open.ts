@@ -35,13 +35,13 @@ const OS_APP = new Set(
 );
 
 /** Files that run something when the OS opens them. */
-const PROGRAM = new Set("exe msi com scr lnk app pkg appx msix url reg".split(" "));
+const PROGRAM = new Set("exe msi com scr lnk app pkg appx msix url reg msp appinstaller diagcab".split(" "));
 
 /** What the system also runs when it opens the file with its default app: a script host, a launcher or a Java
  *  launcher. These files still open in the Editor on a double-click (they are source there); only opening them
  *  with the default app asks first. */
 const RUNS_WHEN_OPENED: Partial<Record<NodeJS.Platform, Set<string>>> = {
-    win32: new Set("bat cmd vbs vbe js jse wsf wsh hta jar msc cpl pif application appref-ms".split(" ")),
+    win32: new Set("bat cmd vbs vbe js jse wsf wsh hta jar msc cpl pif application appref-ms py pyw".split(" ")),
     darwin: new Set("command tool terminal jar".split(" ")),
     linux: new Set("desktop appimage jar".split(" ")),
 };
@@ -90,9 +90,15 @@ export function openInEditor(model: FilesModel, path: string): Promise<void> {
 }
 
 /** `path` with the system's default app. `confirmed`: the person has been asked and said yes (a file a container
- *  agent can write is opened only then). */
-export async function openWithOs(path: string, blockId?: string, confirmed?: boolean): Promise<void> {
-    await RpcApi.FsOpenCommand(TabRpcClient, { path, block_id: blockId, ...(confirmed ? { confirmed: true } : {}) });
+ *  agent can write is opened only then). `runConfirmed`: they said yes to running it (srv opens a file that would
+ *  run only then). */
+export async function openWithOs(path: string, blockId?: string, confirmed?: boolean, runConfirmed?: boolean): Promise<void> {
+    await RpcApi.FsOpenCommand(TabRpcClient, {
+        path,
+        block_id: blockId,
+        ...(confirmed ? { confirmed: true } : {}),
+        ...(runConfirmed ? { run_confirmed: true } : {}),
+    });
 }
 
 export async function revealInOs(path: string, blockId?: string): Promise<void> {

@@ -440,6 +440,28 @@ async fn a_record_that_does_not_hold_makes_no_pairing() {
 }
 
 #[tokio::test]
+async fn another_persons_machine_is_not_kept_as_a_person_already_paired_here_or_as_me() {
+    use crate::server::lan_gate::people::shared_with;
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let mine = super::me(&state).await.unwrap().person_id;
+    let (first, _) = make_pairing(&state, Relation::Other, 120, "loc:pat").await;
+    wan.lan_shares_set("loc:pat", "agent", &["korp".to_string()], now()).unwrap();
+    // A second install announces that person's id, and a third announces mine: both are public.
+    let (second, _) = make_pairing(&state, Relation::Other, 121, "loc:pat").await;
+    let (third, _) = make_pairing(&state, Relation::Other, 122, &mine).await;
+    let of = |id: &str| wan.lan_pairing_get(id).unwrap().unwrap();
+    assert_eq!(of(&first).person_id, "loc:pat", "the first keeps what it announces");
+    assert!(shared_with(&state, &of(&first), "korp"));
+    assert_ne!(of(&second).person_id, "loc:pat");
+    assert!(of(&second).person_id.starts_with("loc:"));
+    assert!(!shared_with(&state, &of(&second), "korp"), "what is shared with that person is not shared with it");
+    assert_ne!(of(&third).person_id, mine);
+    // What it calls itself is still what its signed record says, so Chat can be understood by it.
+    assert_eq!(lan_seal::announced_person(&of(&second)).as_deref(), Some("loc:pat"));
+}
+
+#[tokio::test]
 async fn unpairing_removes_the_record_the_keys_it_shared_and_what_i_shared_and_keeps_a_revoked_entry() {
     let _turn = TURN.lock().await;
     let (state, _d, wan, _me) = machine();
@@ -576,4 +598,45 @@ fn a_present_or_absent_credential_keeps_its_meaning() {
     };
     assert_eq!(super::person_sub_from_load(Ok(Some(creds))).unwrap(), Some("sub-1".to_string()));
     assert_eq!(super::person_sub_from_load(Ok(None)).unwrap(), None);
+}
+
+#[tokio::test]
+async fn an_unpair_made_while_the_other_machine_is_away_stays_owed_and_this_side_refuses_it_meanwhile() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let (id, _) = make_pairing(&state, Relation::Other, 98, "loc:pat").await;
+    let me_state = super::me(&state).await.unwrap();
+    // Nothing of that machine is on the network.
+    assert_eq!(ops::unpair(&state, &me_state, &id).await.status(), StatusCode::OK);
+    assert_eq!(wan.lan_unpair_owed().unwrap().iter().map(|(i, _)| i.as_str()).collect::<Vec<_>>(), vec![id.as_str()], "the notice is owed");
+    assert!(wan.lan_pairing_get(&id).unwrap().is_none(), "this side already refuses it");
+    assert_eq!(wan.lan_pairing_revoked_get(&id).unwrap().unwrap().1, "me");
+    // Looked at again while it is still away: nothing is due, and it is still owed.
+    let mut retries = ops::Retries::default();
+    assert!(ops::owed_due(&state, &mut retries, now()).is_empty());
+    assert_eq!(wan.lan_unpair_owed().unwrap().len(), 1);
+    // Seen again: due at once, and not again at the next look.
+    state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.98", &id)]);
+    assert_eq!(ops::owed_due(&state, &mut retries, now()), vec![id.clone()]);
+    assert!(ops::owed_due(&state, &mut retries, now() + 15).is_empty());
+}
+
+#[tokio::test]
+async fn no_owed_notice_is_signed_for_a_machine_that_is_paired_again_or_being_paired_again() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, _me) = machine();
+    let (id, _) = make_pairing(&state, Relation::Other, 99, "loc:pat").await;
+    let me_state = super::me(&state).await.unwrap();
+    assert!(ops::owed_notice(&state, &me_state, &id).is_none(), "paired, so nothing is owed");
+    ops::end(&state, &id, "me").unwrap();
+    assert!(ops::owed_notice(&state, &me_state, &id).is_some());
+    // A new pairing under way: the other side may finish before this one.
+    registry().ask(now(), sid(100), &id, None, code::fresh_nonce()).unwrap();
+    assert!(ops::owed_notice(&state, &me_state, &id).is_none(), "not while it is being paired again");
+    *registry() = Default::default();
+    assert!(ops::owed_notice(&state, &me_state, &id).is_some());
+    // Paired again after the watcher read what is owed: the notice it was about to send is not signed.
+    make_pairing(&state, Relation::Other, 99, "loc:pat").await;
+    assert!(ops::owed_notice(&state, &me_state, &id).is_none());
 }

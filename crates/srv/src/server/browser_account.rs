@@ -36,7 +36,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::backend::vault::signups;
-use crate::backend::vault::signins::PERSONAL;
+use crate::backend::vault::signins::{self, PERSONAL};
 use crate::backend::vault::uses::{Ended, UseRequest};
 use agentmux_common::api_types::UiAutomationAuth;
 
@@ -108,7 +108,7 @@ fn clip_username(raw: Option<&str>) -> String {
     raw.unwrap_or("").trim().chars().filter(|c| !c.is_control()).take(MAX_USERNAME).collect()
 }
 
-fn use_request(agent: &str, agent_pane: String, origin: &str, reason: &str, incognito: bool) -> UseRequest {
+fn use_request(agent: &str, agent_pane: String, origin: &str, reason: &str, incognito: bool, saved: bool) -> UseRequest {
     UseRequest {
         agent_reason: reason.to_string(),
         id: uuid::Uuid::new_v4().to_string(),
@@ -117,10 +117,14 @@ fn use_request(agent: &str, agent_pane: String, origin: &str, reason: &str, inco
         entry_label: format!("a new account on {origin}"),
         what: "new account".to_string(),
         origin: origin.to_string(),
-        // An Incognito tab keeps no sign-ins, and its password goes to Personal: that is asked every time.
-        offer_always: !incognito,
+        // An Incognito tab keeps no sign-ins, and its password goes to Personal: that is asked every time. So is a
+        // site with a saved sign-in, and there silence is a no.
+        offer_always: !incognito && !saved,
+        silence_is_no: saved,
         reason: if incognito {
             "this is an Incognito tab, which keeps no sign-ins: the password is kept in Personal".to_string()
+        } else if saved {
+            "a sign-in for this site is already saved: if this form changes that account's password, say no".to_string()
         } else {
             format!("{agent} hasn't made an account on this site with you before")
         },
@@ -131,14 +135,17 @@ fn use_request(agent: &str, agent_pane: String, origin: &str, reason: &str, inco
     }
 }
 
-/// Ask the person, unless they have said "Always" for this agent on this site (not in an Incognito tab);
-/// `Ok(true)` when nobody answered and it went ahead.
-async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: String, origin: &str, reason: &str, incognito: bool) -> Result<bool, (Ended, StatusCode, How, String)> {
-    if !incognito && super::browser_site_permissions::may_make_accounts(agent, origin) {
+/// Ask the person, unless they have said "Always" for this agent on this site (not in an Incognito tab, and not
+/// where `profile` already keeps a sign-in for it: that "new account" may be a password change the form didn't
+/// tell apart); `Ok(true)` when nobody answered and it went ahead.
+async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: String, origin: &str, reason: &str, incognito: bool, profile: &str) -> Result<bool, (Ended, StatusCode, How, String)> {
+    let space = signins::Space { profile: profile.to_string(), origin: origin.to_string(), realm: String::new(), proxy: false };
+    let saved = !incognito && signins::any_sent(&state.identity_store, &space);
+    if !incognito && !saved && super::browser_site_permissions::may_make_accounts(agent, origin) {
         return Ok(false);
     }
     let headline = format!("{agent} wants to create an account on {origin}");
-    let (ended, _) = super::vault_ask::ask(state, block_id, use_request(agent, agent_pane, origin, reason, incognito), ANSWER_WAIT, &headline).await;
+    let (ended, _) = super::vault_ask::ask(state, block_id, use_request(agent, agent_pane, origin, reason, incognito, saved), ANSWER_WAIT, &headline).await;
     match ended {
         Ended::Once => Ok(false),
         Ended::Always => {
@@ -231,7 +238,7 @@ pub(crate) async fn handle_generate_password(
     }
     tracing::info!(agent = %agent, block_id = %block_id, origin = %crate::server::browser_identity::address_for_log(&state, &block_id, &origin), "[account] an agent asked for a password for a new account");
     let agent_pane = super::vault_ask::agent_pane(&state, caller.as_deref(), &req.auth);
-    let went_ahead = match approve(&state, &block_id, &agent, agent_pane, &origin, &reason, incognito).await {
+    let went_ahead = match approve(&state, &block_id, &agent, agent_pane, &origin, &reason, incognito, &profile).await {
         Ok(w) => w,
         Err((ended, code, how, why)) => {
             refused_line(&state, &origin, &agent, ended.outcome(), &reason);

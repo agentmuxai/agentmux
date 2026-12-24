@@ -9,6 +9,7 @@
 // and the status bar agree.
 
 import { createSignal } from "solid-js";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -16,9 +17,13 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import type { BrowserPauseAll } from "@/types/rpc/BrowserPauseAll";
 
 const [state, setState] = createSignal<BrowserPauseAll>({ paused: false, since_ms: null, by: null });
+const [failure, setFailure] = createSignal<string | null>(null);
 
 /** Where the switch stands. */
 export const browserPauseAll = state;
+
+/** Why the last change of the switch was refused, until a change goes through: the places that show it say so. */
+export const browserPauseAllFailure = failure;
 
 /** The text the status bar uses, so nobody takes the pause for a fault: who paused it is you, or the agent that did. */
 export function pausedLabel(pause: BrowserPauseAll): string {
@@ -32,6 +37,8 @@ export function startBrowserPauseAll(): void {
     if (started) return;
     started = true;
     onMuxEvent(WpsEvent.BrowserPauseAll, (data) => setState(data));
+    // srv sends the event to the windows connected when the switch changes: one cut off then reads it again.
+    onReconnectRefresh(() => void read(1));
     void read(5);
 }
 
@@ -47,5 +54,11 @@ async function read(triesLeft: number): Promise<void> {
 
 /** Turn the switch on or off. Rejects if srv doesn't take it. */
 export async function setAgentBrowsingPaused(paused: boolean): Promise<void> {
-    setState(await RpcApi.BrowserGrantsPauseAllCommand(TabRpcClient, { paused }));
+    try {
+        setState(await RpcApi.BrowserGrantsPauseAllCommand(TabRpcClient, { paused }));
+        setFailure(null);
+    } catch (e) {
+        setFailure(e instanceof Error ? e.message : String(e));
+        throw e;
+    }
 }

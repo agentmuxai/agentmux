@@ -89,14 +89,14 @@ pub async fn build_persistent_spawn_env(
         let display_name = crate::backend::obj::meta_get_string(block_meta, "agentName", "");
         // P0.3: the workspace `.mcp.json` follows the slug too.
         let meta = |key, default| crate::backend::obj::meta_get_string(block_meta, key, default);
-        let (cwd, mode) = (meta("cmd:cwd", ""), meta("agentMode", "host"));
+        let (cwd, mode, agent) = (meta("cmd:cwd", ""), meta("agentMode", "host"), crate::backend::mcp_config_file::agent_of(block_meta));
         let identity = {
             let mstore = mstore_for_slug.clone();
             let owned_block_id = block_id.to_string();
             match tokio::task::spawn_blocking(move || {
                 let identity = super::block_identity::persisted_agent_identity(&mstore, &owned_block_id);
                 if let Some(slug) = identity.as_ref().and_then(|i| i.slug.as_deref()) {
-                    crate::backend::mcp_json_identity::realign_workspace_mcp_json(&mstore, &cwd, &mode, slug);
+                    crate::backend::mcp_json_identity::realign_workspace_mcp_json(&mstore, &cwd, &agent, &mode, slug);
                 }
                 // #3577, re-checked here: this is the last store read before
                 // the process starts. The gate refused a deleted agent, but
