@@ -61,13 +61,13 @@ fn a_worker_is_told_the_common_rules_its_role_and_whom_it_answers_to() {
     assert!(block.starts_with("# [AgentMux System] Factory rules\n\n## How work runs here"), "{block}");
     assert!(block.contains(&shipped().roles["worker"]));
     assert!(!block.contains(&shipped().roles["leader"]));
-    assert!(block.ends_with("You are **Ren**, a **worker**. You answer to **Ada**. No one answers to you."), "{block}");
+    assert!(block.ends_with("You are **Ren**, a **worker**. You answer to **Ada**. No one on this computer answers to you."), "{block}");
 }
 
 #[test]
 fn a_leader_is_told_who_answers_to_it() {
     let block = block_from(&crew(), "l", true);
-    assert!(block.ends_with("You are **Ada**, a **leader**. You answer to **the operator**. **Ren**, **Sol** answer to you."), "{block}");
+    assert!(block.ends_with("You are **Ada**, a **leader**. You answer to **the operator**. **Ren**, **Sol** on this computer answer to you."), "{block}");
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn an_agent_with_no_seat_is_told_to_lead_no_one_unless_someone_answers_to_it() {
     let led = vec![agent("n", "Nim", None), agent("w", "Ren", Some(("worker", Some("n"))))];
     let block = block_from(&led, "n", true);
     assert!(!block.contains(&shipped().no_seat), "{block}");
-    assert!(block.ends_with("You are **Nim**. You answer to **the operator**. **Ren** answers to you."), "{block}");
+    assert!(block.ends_with("You are **Nim**. You answer to **the operator**. **Ren** on this computer answers to you."), "{block}");
 }
 
 #[test]
@@ -90,6 +90,27 @@ fn a_steward_gets_its_part_after_its_role_and_its_area_only_when_allowed() {
     assert!(block.ends_with("Your area: steward of this computer."), "{block}");
     let withheld = block_from(&defs, "w", false);
     assert!(!withheld.contains("Your area:"), "{withheld}");
+}
+
+#[test]
+fn further_leads_are_named_too_and_count_the_agent_as_answering_to_them() {
+    let mut defs = crew();
+    defs.push(agent("b", "Bo", Some(("leader", None))));
+    defs[1].seat.as_mut().unwrap().also_leads = vec!["b".to_string(), "Cy@desk".to_string()];
+    let block = block_from(&defs, "w", true);
+    assert!(block.contains("You answer to **Ada**, and also to **Bo**, and also to **Cy@desk**."), "{block}");
+    assert!(block_from(&defs, "b", true).contains("**Ren** on this computer answers to you."));
+}
+
+#[test]
+fn only_the_word_steward_makes_a_steward() {
+    let with_area = |area: &str| {
+        let mut defs = crew();
+        defs[0].seat.as_mut().unwrap().area = Some(area.to_string());
+        block_from(&defs, "l", true).contains(&shipped().steward)
+    };
+    assert!(with_area("Steward of this computer") && with_area("disk; steward."));
+    assert!(!with_area("leads the stewards") && !with_area("stewardship") && !with_area("releases"));
 }
 
 #[test]
