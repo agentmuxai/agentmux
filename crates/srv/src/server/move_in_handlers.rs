@@ -166,7 +166,7 @@ static TEAM_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static READY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// One dreaming record at a time: estimating, queueing and deciding a pass read and write the plan's record.
-static DREAMING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static DREAMING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The plan a call is about, checked as one this build wrote.
 pub(crate) fn plan_id_of(data_dir: &Path, asked: &str) -> Result<String, String> {

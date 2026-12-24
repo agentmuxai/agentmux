@@ -28,6 +28,9 @@ pub(crate) async fn undo_plan(
     // Undo names and removes a plan's imports as one step; an import or ongoing poll waits until it ends, and
     // a poll already running finishes before the manifest is built, so nothing imported during undo is missed.
     let _import = crate::server::move_in_handlers::IMPORT_LOCK.lock().await;
+    // Undo rewrites the memory-pass record, as its other writers do under this lock. Taken after IMPORT_LOCK,
+    // the order an import takes the two in.
+    let _dreaming = crate::server::move_in_handlers::DREAMING_LOCK.lock().await;
     let ready = plan::read_ready(data_dir, plan_id)?;
     // Rebuild from the plan's current records: ongoing-mode imports after the ready step are in the checkpoint,
     // not in an older undo.json, and must be named here so undo removes them too. Anything an earlier manifest
