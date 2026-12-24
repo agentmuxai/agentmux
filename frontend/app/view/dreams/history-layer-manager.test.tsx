@@ -12,6 +12,7 @@ const rpc = vi.hoisted(() => ({
     HistoryUndoPassCommand: vi.fn(),
     SetConfigCommand: vi.fn(),
     HistoryEntryLocationCommand: vi.fn(),
+    DreamsListCommand: vi.fn(),
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -30,6 +31,9 @@ vi.mock("@/app/view/agent/open-history-tab", () => ({
     openOrFocusHistoryTab: (...args: unknown[]) => openHistory(...args),
 }));
 
+import type { MemorySection } from "@/app/store/section-panes";
+import type { SectionPaneModel } from "@/app/view/section-pane/section-pane";
+import { DreamsManager } from "./dreams-manager";
 import { HistoryLayerManager } from "./history-layer-manager";
 
 function reply(over: Record<string, unknown> = {}) {
@@ -382,5 +386,19 @@ describe("Memory → History: lessons", () => {
         expect(screen.queryByText("Write lessons into memory?")).toBeNull();
         fireEvent.click(screen.getByText("Turn on lessons…"));
         expect(await screen.findByText("Write lessons into memory?")).toBeTruthy();
+    });
+});
+
+describe("Memory → Dreams → History dream", () => {
+    it("offers Open conversation on its entries, and opens it beside the pane it is in", async () => {
+        rpc.DreamsListCommand.mockReset().mockResolvedValue({ dreams: [], second_model: false });
+        const pane = {
+            blockId: "memory-pane-1",
+            meta: () => ({ "memory:section": "dreams", "memory:dreamsGroup": "history" }),
+            setMeta: vi.fn(),
+        } as unknown as SectionPaneModel<MemorySection>;
+        render(() => <DreamsManager pane={pane} />);
+        fireEvent.click((await screen.findAllByRole("button", { name: "Open conversation" }))[0]);
+        await waitFor(() => expect(openHistory).toHaveBeenCalledWith(expect.objectContaining({ currentBlockId: "memory-pane-1", agentId: "b" })));
     });
 });

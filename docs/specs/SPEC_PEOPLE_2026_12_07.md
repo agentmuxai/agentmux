@@ -69,6 +69,8 @@ invitation; nothing is created until the other side accepts. Rename: inline on t
 in the person page ("Remove Sam from your people? Everything you share with them stops now; their messages stay in
 Conversations."), which is the LAN spec's **Unpair** (its section 8: the record, the pins made for that person and the room
 memberships go, a signed notice tells the peer) plus every grant of this spec, both ways.
+An entry can change under an open page (a computer paired again may come back as a new entry): the page reads again when a
+pairing changes, and Remove, Rename, Merge or Revoke on an entry that has changed does nothing, says so and goes to the list.
 
 ### 3.2 What can be shared, and at what grain
 
@@ -80,7 +82,7 @@ Share things, not panes. A thing is named by a reference the sharer's instance c
 | `audit_agents` | The Audit rows of **chosen agents** (their activity lines, never message text) | read | after v1 | Rows already carry an agent id and are scrubbed of secrets (`audit_activity/scrub.rs`); the shared view uses the same scrub plus a fixed 7-day window. |
 | `editor_path` | One file or one folder (read), or one file with live co-editing | read; co-edit | after v1 | The Editor has no co-editing today (4.2). Read first; co-editing is its own build. |
 | `atlas` | The Atlas map of chosen agents and hosts (names, states, links between them) | read | last | No message flow content, no task text. |
-| `agent_message` | An agent of yours the person may message | message | with Chat | The LAN spec's per-person list of "my agents I share with that person" (its 4.5 and 6.2): the same list, one row of it here. The agent receives their message as `TRUST=person-verified`, `coord` at most, never the user's word (LAN spec 6.3, 7). |
+| `agent_message` | An agent of yours the person may message | message | with Chat | The LAN spec's per-person list of "my agents I share with that person" (its 4.5 and 6.2): the same list, one row of it here. The page shows the pairing's list itself; it is changed on the paired computer's page, not granted here. The agent receives their message as `TRUST=person-verified`, `coord` at most, never the user's word (LAN spec 6.3, 7). |
 
 **Never shareable** is guarantee 5. A **folder** share is read-only, resolves by canonical path, and does not follow a link out
 of the folder.
