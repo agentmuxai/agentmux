@@ -22,6 +22,7 @@ const ACTIONS: &[&str] = &[
     "gate_mark",
     "gate_clear",
     "evidence",
+    "check",
     "watch",
     "unwatch",
     "advance",

@@ -362,6 +362,8 @@ impl Store {
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
         tx.execute("UPDATE db_factory_quote_uses SET spent = 1 WHERE work_id = ?1", params![work_id])?;
+        // A run started before the send-back judged what was sent back.
+        tx.execute("DELETE FROM db_factory_gate_runs WHERE work_id = ?1", params![work_id])?;
         let gone: Vec<(String, String)> = {
             let mut stmt = tx.prepare("SELECT board, gate FROM db_factory_gate_marks WHERE work_id = ?1")?;
             let rows = stmt.query_map(params![work_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
@@ -435,7 +437,7 @@ impl Store {
     /// Drop the marks of tasks no longer in the queue (the Kanban's own prune calls this). Their history stays.
     pub fn factory_gates_prune(&self) -> Result<usize, StoreError> {
         let conn = self.conn().lock().unwrap();
-        for side in ["db_factory_mark_hashes", "db_factory_evidence"] {
+        for side in ["db_factory_mark_hashes", "db_factory_evidence", "db_factory_gate_runs"] {
             conn.execute(&format!("DELETE FROM {side} WHERE work_id NOT IN (SELECT id FROM db_work_queue)"), [])?;
         }
         Ok(conn.execute("DELETE FROM db_factory_gate_marks WHERE work_id NOT IN (SELECT id FROM db_work_queue)", [])?)

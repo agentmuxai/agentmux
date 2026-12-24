@@ -170,3 +170,22 @@ fn a_card_with_no_evidence_is_at_revision_0() {
     assert_eq!(s.factory_evidence_rev("t1").unwrap(), 0);
     assert!(s.work_queue_complete_unmoved("t1", "agent-a", "", attempt, "done", NOW, Some(0)).unwrap().is_some());
 }
+
+#[test]
+fn a_run_a_gate_started_is_forgotten_when_its_card_is_sent_back() {
+    let (s, _d) = store();
+    let run = GateRun {
+        run_id: "r1".into(),
+        board: "b1".into(),
+        gate: "g".into(),
+        work_id: "t1".into(),
+        drone: "drone:d1@x".into(),
+        hash: String::new(),
+        head_key: String::new(),
+        at: 1,
+    };
+    s.factory_gate_run_add(&run, "agent-a").unwrap();
+    assert_eq!(s.factory_gate_run("r1").unwrap(), Some(run));
+    s.factory_gate_reset_task("t1", 2).unwrap();
+    assert_eq!(s.factory_gate_run("r1").unwrap(), None);
+}

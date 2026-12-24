@@ -34,7 +34,7 @@ use crate::backend::rpc::actor::{actor_of, Actor};
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::RpcContext;
 use crate::backend::drone_decision::{self, Decision};
-use crate::drone::executor::{run_drone_with_capacity, RunEvent};
+use crate::drone::executor::{run_drone_as, RunEvent};
 use crate::drone::access::DroneAccessStore;
 use crate::drone::storage::DroneStore;
 use crate::drone::types::{RunStatus, DroneDefinition, DroneRun};
@@ -660,6 +660,19 @@ pub(crate) async fn start_agent_drone_run(
     launch_loaded(state, drone.clone(), input, None, None, Some(&by)).await
 }
 
+/// [`start_agent_drone_run`] for a run a factory gate starts, under the id the gate has already recorded.
+pub(crate) async fn start_gate_drone_run(
+    state: &AppState,
+    drone: &DroneDefinition,
+    input: serde_json::Value,
+    by_agent: &str,
+    run_id: String,
+) -> Result<(), String> {
+    let by = Actor::Agent(by_agent.to_string()).label();
+    launch_loaded_inner(state, drone.clone(), input, None, None, (Some(&by), Some(run_id)), false).await?;
+    Ok(())
+}
+
 /// Start the run a job's `drone` action asks for. `job_run_id` is the job
 /// run's row in the ledger, which runs until the drone does; `run_cap_usd` is
 /// the job's per-run cap, which ends the run before its next block once its
@@ -676,7 +689,7 @@ pub(crate) async fn start_job_drone_run(
         .map_err(|e| format!("rundrone: {e}"))?
         .ok_or_else(|| format!("rundrone: drone {drone_id} not found"))?;
     let wait_message = one_step_kind(&wf.graph).as_deref() == Some("message");
-    let launched = launch_loaded_inner(state, wf, trigger, Some(job_run_id), run_cap_usd, None, wait_message).await?;
+    let launched = launch_loaded_inner(state, wf, trigger, Some(job_run_id), run_cap_usd, (None, None), wait_message).await?;
     match launched.job_outcome {
         Some(rx) => match rx.await {
             Ok(outcome) if outcome.delivered => Ok(JobDroneStart::MessageDelivered { block_id: outcome.block_id }),
@@ -730,7 +743,7 @@ async fn launch_loaded(
     run_cap_usd: Option<f64>,
     by_agent: Option<&str>,
 ) -> Result<String, String> {
-    Ok(launch_loaded_inner(state, wf, trigger, job_run_id, run_cap_usd, by_agent, false).await?.run_id)
+    Ok(launch_loaded_inner(state, wf, trigger, job_run_id, run_cap_usd, (by_agent, None), false).await?.run_id)
 }
 
 struct Launched {
@@ -744,7 +757,7 @@ async fn launch_loaded_inner(
     trigger: serde_json::Value,
     job_run_id: Option<&str>,
     run_cap_usd: Option<f64>,
-    by_agent: Option<&str>,
+    (by_agent, run_id): (Option<&str>, Option<String>),
     wait_message: bool,
 ) -> Result<Launched, String> {
     let size = trigger.to_string().len();
@@ -756,7 +769,8 @@ async fn launch_loaded_inner(
     let started_at = now_ms();
     // The run keeps its checkpoints beside its row, and the graph version it started on.
     let persist = Persist { sink: state.mstore.clone(), graph: graph_ref_of(state, &wf) };
-    let handle = run_drone_with_capacity(wf.id.clone(), wf.graph.clone(), trigger.clone(), (run_cap_usd, Some(persist)), capacity)
+    let run_id = run_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let handle = run_drone_as(run_id, wf.id.clone(), wf.graph.clone(), trigger.clone(), (run_cap_usd, Some(persist)), capacity)
         .await
         .map_err(|e| format!("rundrone: {e}"))?;
     let run_id = handle.run_id.clone();

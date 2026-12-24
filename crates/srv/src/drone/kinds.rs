@@ -344,7 +344,7 @@ pub static KINDS: &[Kind] = &[
     },
     kind(BlockKind::Drone, "drone", "Call another drone as a step.", Effect::CallsDrone, OUT, DRONE, r#"{"kind":"drone","drone":"<a drone's id>","inputs":{"repo":"{{var.repo}}"}}"#),
     kind(BlockKind::ForEach, "foreach", "Run one node once per item of a list.", Effect::Inside, OUT, FOREACH, r#"{"kind":"foreach","items":"{{api.body.items}}","body":"per_item","max_items":50}"#),
-    kind(BlockKind::MarkGate, "mark_gate", "Mark a factory gate as this run. It counts only if the gate's `by` names drone:<id>@<graph hash> (Drone get: gate_name). That hash covers this drone's graph, not a drone, script or agent it calls: a script a step runs by path can change without the hash changing.", Effect::InsideAgentMux, OUT, MARK_GATE, r#"{"kind":"mark_gate","task":"{{trigger.task}}","gate":"parity","state":"passed","hash":"{{trigger.hash}}"}"#),
+    kind(BlockKind::MarkGate, "mark_gate", "Mark a factory gate as this run. It counts only in a run Factory check started for that card, and only if the gate's `by` names drone:<id>@<graph hash> (Drone get: gate_name). That hash covers this drone's graph, not a drone, script or agent it calls: a script a step runs by path can change without the hash changing.", Effect::InsideAgentMux, OUT, MARK_GATE, r#"{"kind":"mark_gate","task":"{{trigger.task}}","gate":"parity","state":"passed","hash":"{{trigger.hash}}"}"#),
     kind(BlockKind::Response, "response", "The run's result. Exactly one per drone.", Effect::Inside, &[], RESPONSE, r#"{"kind":"response","template":"{{agent.output}}"}"#),
 ];
 

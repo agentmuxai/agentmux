@@ -14,7 +14,7 @@
 //!
 //! A mark can carry the hash of what it was given for: the card's evidence hash (`evidence`). A gate with
 //! `resets_on: new_evidence` takes only a mark whose caller passes that hash. A Drone run marks a gate whose `by` names
-//! its drone at the graph version the run started on ([`drone_mark`]).
+//! its drone at the graph version the run started on, and only when the gate started that run ([`drone_mark`]).
 //!
 //! Every mark is recorded as the agent or the run that made it, never as the person.
 
@@ -31,7 +31,9 @@ use crate::backend::storage::store::Store;
 use crate::backend::storage::work_queue::work_state;
 use crate::backend::storage::work_board::{BoardTask, Moved, WorkEvent};
 use crate::backend::storage::work_boards::{parse_ref, Board, BoardError};
-use crate::backend::storage::work_factory_evidence::evidence_hash;
+use crate::backend::storage::drone_store::DroneStore;
+use crate::backend::storage::drone_types::DroneDefinition;
+use crate::backend::storage::work_factory_evidence::{evidence_hash, GateRun};
 use crate::backend::storage::work_factory_gates::{
     effective, mark_state, same_heads, Effect, FactoryWatch, GateMark, GateResets, GateRule, GateWho, NewMark,
 };
@@ -403,6 +405,24 @@ pub(crate) struct DroneRunMarker<'a> {
     pub run_id: &'a str,
 }
 
+/// A drone's mark counts only from a run the gate started for this card, while what that run started on still stands.
+fn started_for_this(store: &Store, run_id: &str, drone: &str, board: &Board, rule: &GateRule, task: &BoardTask) -> Result<(), String> {
+    let started = store.factory_gate_run(run_id).map_err(|e| format!("factory: {e}"))?;
+    let Some(started) = started.filter(|r| r.board == board.id && r.gate == rule.id && r.work_id == task.item.id && r.drone == drone) else {
+        return Err(format!(
+            "FORBIDDEN: gate `{}` takes a drone's mark only from a run it started for this card: start it with Factory check",
+            rule.id
+        ));
+    };
+    let evidence_moved = rule.resets_on == GateResets::NewEvidence
+        && started.hash != store.factory_evidence(&task.item.id).map_err(|e| format!("factory: {e}"))?.map(|e| e.hash).unwrap_or_default();
+    let head_moved = rule.resets_on == GateResets::NewHead && !same_heads(&started.head_key, &head_key_since(task, Some(started.at)));
+    if evidence_moved || head_moved {
+        return Err(format!("REFUSED: what gate `{}` judges changed since this run started: run Factory check again", rule.id));
+    }
+    Ok(())
+}
+
 /// A run marks a gate its drone is named for at the run's graph version (§2.6). Never a gate that needs a person's own
 /// words, never a computed one. `body` carries task, gate, state, note and hash. Recorded as the run.
 pub(crate) fn drone_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, run: &DroneRunMarker<'_>, body: &Value, now: i64) -> Result<MarkOutcome, String> {
@@ -422,6 +442,7 @@ pub(crate) fn drone_mark(store: &Store, graph_of: &dyn Fn(&Board) -> Value, run:
     if !rule.by.contains(&name) {
         return Err(format!("FORBIDDEN: gate `{}` does not name this drone at the version this run started on; to name it, put {name} in the gate's `by`", rule.id));
     }
+    started_for_this(store, run.run_id, &name, &board, &rule, &task)?;
     let hash = mark_hash(store, &task, &rule, body)?;
     let new = NewMark {
         board: board.id.clone(),
@@ -445,6 +466,89 @@ pub(crate) async fn mark_from_run(state: &AppState, run: &DroneRunMarker<'_>, bo
     let answer = out.answer.clone();
     after_mark(state, out, &format!("drone:{}", run.drone_name)).await;
     Ok(answer)
+}
+
+// ---- a gate's own drone run ----
+
+/// What `check` starts: the drone the gate names, at the version it names, with the gate's own input.
+pub(crate) struct GateCheck {
+    pub drone: DroneDefinition,
+    pub input: Value,
+    /// What lets this run, and no other, mark the gate for the card.
+    pub run: GateRun,
+}
+
+/// The run `check` (task, gate) would start. `drone_of` reads a drone by id. Nothing of the input is the caller's.
+pub(crate) fn plan_check(
+    store: &Store,
+    graph_of: &dyn Fn(&Board) -> Value,
+    drone_of: &dyn Fn(&str) -> Option<DroneDefinition>,
+    who: (&str, &str),
+    body: &Value,
+    now: i64,
+) -> Result<GateCheck, String> {
+    let board_arg = text(body, "board");
+    let (task, board) = resolve_task(store, who, &text(body, "task"), Some(board_arg.as_str()), now)?;
+    if board.archived {
+        return Err(format!("INVALID_ARG: board {} is archived and read-only", board.slug));
+    }
+    let graph = graph_of(&board);
+    let rule = gate_of(&graph, &text(body, "gate"))?;
+    if rule.who != GateWho::Agent || !rule.needs_marks || !rule.by.iter().any(|name| name.starts_with("drone:")) {
+        return Err(format!("INVALID_ARG: gate `{}` names no drone, so there is no run to start", rule.id));
+    }
+    let current = |name: &String| {
+        let (id, _) = name.strip_prefix("drone:")?.split_once('@')?;
+        let drone = drone_of(id)?;
+        let now_named = crate::backend::factory::plan::drone_name(id, &crate::drone::versions::graph_hash(&drone.graph));
+        (now_named == *name).then(|| (drone, now_named))
+    };
+    let Some((drone, name)) = rule.by.iter().find_map(current) else {
+        return Err(format!(
+            "REFUSED: gate `{}` names a drone at a version it no longer has: name its current version (Drone get gives it as gate_name)",
+            rule.id
+        ));
+    };
+    let hash = store.factory_evidence(&task.item.id).map_err(|e| format!("factory: {e}"))?.map(|e| e.hash).unwrap_or_default();
+    if hash.is_empty() && rule.resets_on == GateResets::NewEvidence {
+        return Err(format!("INVALID_ARG: {} has no evidence hash yet: whoever works it sets one (Factory `evidence`)", task.card.task_ref));
+    }
+    let input = json!({ "gate": rule.id, "task": task.card.task_ref, "board": board.slug, "hash": hash });
+    let run = GateRun {
+        run_id: uuid::Uuid::new_v4().to_string(),
+        board: board.id.clone(),
+        gate: rule.id.clone(),
+        work_id: task.item.id.clone(),
+        drone: name,
+        hash,
+        head_key: head_key(&task),
+        at: now,
+    };
+    Ok(GateCheck { drone, input, run })
+}
+
+/// `check`: start the run of the drone a gate names, for one card (§2.6). The agent must be able to start that drone
+/// without the person being asked.
+async fn check(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
+    let store = state.work_store.clone();
+    let drone_of = |id: &str| state.id_store.drone_get(id).ok().flatten();
+    let plan = plan_check(&store, &|b| super::kanban_counts::graph_of(&store, b), &drone_of, who, body, now_ms())?;
+    if !matches!(crate::server::drone_agent::stand(state, who, &plan.drone)?, crate::server::drone_agent::Stand::Now) {
+        return Err(format!(
+            "FORBIDDEN: starting {:?} asks the person first, so it can't be started here: an agent that may start it can run this check",
+            plan.drone.name
+        ));
+    }
+    store.factory_gate_run_add(&plan.run, who.1).map_err(|e| format!("factory: {e}"))?;
+    let run_id = plan.run.run_id.clone();
+    let started = crate::server::drone_handlers::start_gate_drone_run(state, &plan.drone, plan.input.clone(), who.0, run_id.clone()).await;
+    if let Err(e) = started {
+        if let Err(dropped) = store.factory_gate_run_drop(&run_id) {
+            tracing::warn!(run = %run_id, "factory: a run that did not start is still remembered: {dropped}");
+        }
+        return Err(format!("factory: the drone did not start: {e}"));
+    }
+    Ok(json!({ "ok": true, "gate": plan.run.gate, "task": plan.input["task"], "run_id": run_id }))
 }
 
 // ---- the card's evidence hash ----
@@ -753,8 +857,11 @@ pub(crate) fn after_send_back_notes(store: std::sync::Arc<Store>, task_id: Strin
 
 /// Run one of this module's actions for the agent `who` (uid, slug). `None` when `action` is not one of them.
 pub(crate) async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) -> Option<Result<Value, String>> {
-    if !matches!(action, "gate_mark" | "gate_clear" | "evidence" | "watch" | "unwatch") {
+    if !matches!(action, "gate_mark" | "gate_clear" | "evidence" | "watch" | "unwatch" | "check") {
         return None;
+    }
+    if action == "check" {
+        return Some(check(state, who, body).await);
     }
     let store = state.work_store.clone();
     let mstore = state.mstore.clone();

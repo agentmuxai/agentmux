@@ -11,5 +11,5 @@ mod writers;
 
 pub use engine::{
     cancel_run, replay_drone_with_capacity, resume_drone_with_capacity, run_drone,
-    run_drone_with_capacity, RunEvent,
+    run_drone_as, RunEvent,
 };

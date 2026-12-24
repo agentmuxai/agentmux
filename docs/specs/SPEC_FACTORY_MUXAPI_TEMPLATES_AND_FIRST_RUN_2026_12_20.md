@@ -188,6 +188,11 @@ changes.
 
 A Drone step, **Mark a gate**, records `passed` or `failed` for a task, as the run.
 
+- A gate takes a drone's mark only from a run it started for that card: `Factory check` (`task`, `gate`) starts the
+  drone the gate names, at the version it names, with the gate's own input (`gate`, `task`, `board`, `hash`). The
+  caller chooses none of it, and must be able to start that drone without the person being asked. A run started any
+  other way (by hand, a schedule, a job, a webhook) marks no gate. A send-back, and on a gate that resets on a new
+  head or new evidence a change of either, ends what the run may mark.
 - It counts only when the gate's `by` names the drone at one version: `drone:<id>@<graph hash>`, which `Drone get`
   gives as `gate_name`. A gate that names no one takes no drone's mark.
 - A pass belongs to the version that gave it: once the gate's `by` no longer names that version, it stops counting.

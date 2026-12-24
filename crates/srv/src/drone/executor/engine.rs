@@ -57,6 +57,18 @@ pub async fn run_drone_with_capacity(
     capacity: Option<Arc<AgentCapacity>>,
 ) -> Result<RunHandle, String> {
     let run_id = uuid::Uuid::new_v4().to_string();
+    run_drone_as(run_id, drone_id, graph, trigger, (run_cap_usd, persist), capacity).await
+}
+
+/// [`run_drone_with_capacity`] under an id the caller chose, for one that recorded something against it first.
+pub async fn run_drone_as(
+    run_id: String,
+    drone_id: String,
+    graph: DroneGraph,
+    trigger: Value,
+    (run_cap_usd, persist): (Option<f64>, Option<Persist>),
+    capacity: Option<Arc<AgentCapacity>>,
+) -> Result<RunHandle, String> {
     let (tx, rx) = mpsc::unbounded_channel();
     let final_states: Arc<tokio::sync::Mutex<HashMap<String, BlockState>>> =
         Arc::new(tokio::sync::Mutex::new(HashMap::new()));

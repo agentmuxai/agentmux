@@ -5,6 +5,8 @@ use std::sync::Mutex;
 
 use super::*;
 use crate::backend::storage::work_card_prs::{CardPrState, FlowFact, FlowNote, PrReport, PrSource};
+use crate::backend::storage::drone_types::DroneDefinition;
+use crate::backend::storage::work_factory_evidence::GateRun;
 use crate::backend::storage::work_factory_gates::DEFAULT_QUOTE_WINDOW_SECS;
 use crate::backend::storage::work_queue::{ClaimFilter, WorkItem};
 
@@ -522,10 +524,51 @@ fn run_mark(s: &Store, drone: &str, hash: &str, gate: &str) -> Result<MarkOutcom
     drone_mark(s, &names_a_drone, &marker, &json!({ "task": "t1", "gate": gate, "state": "passed" }), NOW)
 }
 
+/// What `check` leaves behind for a run it started on `t1`.
+fn started(s: &Store, gate: &str) {
+    let card = s.work_board_get("t1").unwrap().unwrap().card;
+    let board = s.work_board_resolve(Some(card.board_id.as_str()), NOW).unwrap().id;
+    let drone = crate::backend::factory::plan::drone_name("d1", &graph_hash());
+    let run = GateRun { run_id: "run-1".into(), board, gate: gate.into(), work_id: "t1".into(), drone, hash: String::new(), head_key: String::new(), at: NOW };
+    s.factory_gate_run_add(&run, "agent-a").unwrap();
+}
+
+#[test]
+fn a_run_the_gate_did_not_start_marks_nothing() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    let refused = run_mark(&s, "d1", &graph_hash(), "parity").err().unwrap();
+    assert!(refused.starts_with("FORBIDDEN:") && refused.contains("Factory check"), "{refused}");
+    // Nor a run that another gate started.
+    started(&s, "look");
+    assert!(run_mark(&s, "d1", &graph_hash(), "parity").is_err());
+    assert!(s.factory_gate_marks(None, None).unwrap().is_empty());
+}
+
+#[test]
+fn check_starts_the_drone_the_gate_names_with_the_gates_own_input() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    let drone = DroneDefinition { id: "d1".into(), name: "Parity".into(), ..Default::default() };
+    let by = crate::backend::factory::plan::drone_name("d1", &crate::drone::versions::graph_hash(&drone.graph));
+    let graph = |_: &Board| json!({ "gates": [{ "id": "parity", "after": "review", "who": "agent", "needs": "marks", "by": [by.clone()] }] });
+    let body = json!({ "task": "t1", "gate": "parity", "input": "not the caller's to choose" });
+
+    let plan = plan_check(&s, &graph, &|id| (id == "d1").then(|| drone.clone()), me(), &body, NOW).unwrap();
+    let card = s.work_board_get("t1").unwrap().unwrap().card;
+    let board = s.work_board_resolve(Some(card.board_id.as_str()), NOW).unwrap();
+    assert_eq!(plan.input, json!({ "gate": "parity", "task": card.task_ref, "board": board.slug, "hash": "" }));
+    assert_eq!((plan.run.work_id.as_str(), plan.run.gate.as_str(), plan.run.drone.as_str()), ("t1", "parity", by.as_str()));
+
+    let gone = plan_check(&s, &graph, &|_| None, me(), &body, NOW).err().unwrap();
+    assert!(gone.starts_with("REFUSED:"), "{gone}");
+}
+
 #[test]
 fn a_run_marks_the_gate_its_drone_is_named_for_and_is_recorded_as_the_run() {
     let (s, _d) = store();
     add(&s, "t1");
+    started(&s, "parity");
     let out = run_mark(&s, "d1", &graph_hash(), "parity").unwrap();
     assert_eq!(out.answer["counted"], true);
     assert_eq!(out.answer["by"], "drone:Parity, run run-1");
@@ -535,6 +578,7 @@ fn a_run_marks_the_gate_its_drone_is_named_for_and_is_recorded_as_the_run() {
 fn a_drones_pass_stops_counting_when_the_gate_names_another_version() {
     let (s, _d) = store();
     add(&s, "t1");
+    started(&s, "parity");
     run_mark(&s, "d1", &graph_hash(), "parity").unwrap();
     let stored = s.factory_gate_marks(None, Some("parity")).unwrap().remove(0);
     let mut rule = rules_of(&names_a_drone(&Board::default())).into_iter().find(|r| r.id == "parity").unwrap();

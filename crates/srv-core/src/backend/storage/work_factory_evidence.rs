@@ -1,13 +1,14 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-//! A card's evidence hash, and the hash each gate mark was given for (the Factory MuxAPI spec §2.5). Whoever works the
+//! A card's evidence hash, the hash each gate mark was given for, and the drone runs gates started (the Factory
+//! MuxAPI spec §2.5, §2.6). Whoever works the
 //! card names what is to be judged; a mark records the hash it was checked against. On a gate that resets on new
 //! evidence it counts only while the card still has that hash, and a new hash undoes it; other gates don't look.
 //! AgentMux compares hashes it is told; it computes none.
 //!
-//! The two tables are made on open with no schema version step: a version step would make an older AgentMux sharing this
-//! store refuse it. An older build reads neither, and takes a mark with no hash on a gate that requires one.
+//! The three tables are made on open with no schema version step: a version step would make an older AgentMux sharing this
+//! store refuse it. An older build reads none of them, and takes a mark with no hash on a gate that requires one.
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
@@ -33,6 +34,17 @@ CREATE TABLE IF NOT EXISTS db_factory_mark_hashes (
     drone   TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (board, gate, work_id)
 );
+CREATE TABLE IF NOT EXISTS db_factory_gate_runs (
+    run_id   TEXT PRIMARY KEY,
+    board    TEXT NOT NULL,
+    gate     TEXT NOT NULL,
+    work_id  TEXT NOT NULL,
+    drone    TEXT NOT NULL,
+    hash     TEXT NOT NULL,
+    head_key TEXT NOT NULL,
+    by_agent TEXT NOT NULL,
+    at       INTEGER NOT NULL
+);
 ";
 
 /// A card's evidence hash as it stands.
@@ -52,6 +64,22 @@ pub struct Lapsed {
     pub gate: String,
     /// The pass carried the person's own words.
     pub by_person: bool,
+}
+
+/// A drone run a gate started for one card (`Factory check`): the only kind of run whose mark that gate takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateRun {
+    pub run_id: String,
+    pub board: String,
+    pub gate: String,
+    pub work_id: String,
+    /// `drone:<id>@<graph hash>`, as the gate's `by` names it.
+    pub drone: String,
+    /// The card's evidence hash when the run started.
+    pub hash: String,
+    /// The heads of the card's pull requests then.
+    pub head_key: String,
+    pub at: i64,
 }
 
 /// `sha256:` and 64 hex digits, lowercased; `None` for anything else.
@@ -94,6 +122,47 @@ pub(super) fn unmoved_sql(seen: Option<i64>) -> String {
 }
 
 impl Store {
+    /// Remember that a gate started this run, for `by`. Written before the run starts.
+    pub fn factory_gate_run_add(&self, run: &GateRun, by: &str) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute(
+            "INSERT INTO db_factory_gate_runs (run_id, board, gate, work_id, drone, hash, head_key, by_agent, at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![run.run_id, run.board, run.gate, run.work_id, run.drone, run.hash, run.head_key, by, run.at],
+        )?;
+        Ok(())
+    }
+
+    /// What a gate started the run `run_id` for, if one did.
+    pub fn factory_gate_run(&self, run_id: &str) -> Result<Option<GateRun>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn
+            .query_row(
+                "SELECT run_id, board, gate, work_id, drone, hash, head_key, at FROM db_factory_gate_runs WHERE run_id = ?1",
+                params![run_id],
+                |r| {
+                    Ok(GateRun {
+                        run_id: r.get(0)?,
+                        board: r.get(1)?,
+                        gate: r.get(2)?,
+                        work_id: r.get(3)?,
+                        drone: r.get(4)?,
+                        hash: r.get(5)?,
+                        head_key: r.get(6)?,
+                        at: r.get(7)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Forget a run that did not start.
+    pub fn factory_gate_run_drop(&self, run_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute("DELETE FROM db_factory_gate_runs WHERE run_id = ?1", params![run_id])?;
+        Ok(())
+    }
+
     pub fn factory_evidence(&self, work_id: &str) -> Result<Option<Evidence>, StoreError> {
         let conn = self.conn().lock().unwrap();
         Ok(conn
