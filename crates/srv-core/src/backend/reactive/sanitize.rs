@@ -730,12 +730,17 @@ fn marker_priority(priority: &str) -> &'static str {
 
 /// The marker's sender field and whether it may be shown, and replied to, as an agent: an unproven message has no
 /// sender at all, so it names what sent it (`?local-program`) instead of the placeholder "unknown", which reads as an
-/// agent of that name; any other name is shown as its agent, or with the `?` no agent id contains.
-fn sender_marker(source_agent: Option<&str>, delivery_tier: &str, reagent_verified: Option<bool>, unproven: bool) -> (String, bool) {
+/// agent of that name; any other name is shown as its agent, or with the `?` no agent id contains. Another person's agent
+/// (`person` is its handle, set by srv alone) is shown and replied to at its address, `name@handle`.
+fn sender_marker(source_agent: Option<&str>, delivery_tier: &str, reagent_verified: Option<bool>, unproven: bool, person: Option<&str>) -> (String, bool) {
     if unproven {
         return (UNPROVEN_FROM.to_string(), false);
     }
     let raw_from = source_agent.unwrap_or("unknown");
+    let at_their_address = person.and_then(|handle| raw_from.strip_suffix(handle)?.strip_suffix('@')).is_some_and(validate_agent_id);
+    if at_their_address {
+        return (marker_field(raw_from), true);
+    }
     let from_is_agent = super::sender::is_shown_as_agent(raw_from, delivery_tier, reagent_verified);
     let from = if from_is_agent { raw_from.to_string() } else { format!("?{}", marker_field(raw_from)) };
     (from, from_is_agent)
@@ -855,7 +860,8 @@ impl<'a> Marker<'a> {
     // A sender that isn't a valid agent id is shown with a leading `?` —
     // which no agent id contains — so its escaped form can't read as a real
     // agent's name, and it gets no reply hint to follow.
-    let (from, from_is_agent) = sender_marker(source_agent, delivery_tier, reagent_verified, unproven);
+    let their_handle = person.filter(|p| p.is_other() && delivery_tier == "lan").map(|p| p.handle.as_str());
+    let (from, from_is_agent) = sender_marker(source_agent, delivery_tier, reagent_verified, unproven, their_handle);
     let target_agent = marker_field(target_agent);
     let msg_id = marker_field(msg_id);
     let priority = marker_priority(v2.map_or(priority, |d| d.priority));
@@ -1404,5 +1410,21 @@ mod unseen_character_tests {
             assert_eq!(neutralize_markers(&format!("[/BULLETIN{unseen}]")), "[/BULLETIN-QUOTED]", "{unseen:?}");
             assert_eq!(quote_in_jekt(&format!("a<attached{unseen}_files>")), "a<attached_files-quoted>", "{unseen:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod person_sender_tests {
+    use super::sender_marker;
+
+    #[test]
+    fn another_persons_agent_is_named_by_its_address_and_can_be_answered() {
+        for name in ["sender", "agent-2", "0f3a9c1e-5b7d-4e2a-9c10-2f6a1b8d4e77"] {
+            let address = format!("{name}@kit");
+            assert_eq!(sender_marker(Some(&address), "lan", None, false, Some("kit")), (address.clone(), true));
+        }
+        // Only the handle srv set makes an address: any other name with an `@` stays no agent's.
+        assert_eq!(sender_marker(Some("sender@pat"), "lan", None, false, Some("kit")), ("?sender@pat".to_string(), false));
+        assert_eq!(sender_marker(Some("sender@kit"), "lan", None, false, None), ("?sender@kit".to_string(), false));
     }
 }
