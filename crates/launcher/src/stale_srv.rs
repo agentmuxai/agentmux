@@ -55,38 +55,21 @@ pub fn headless_running_words(pid: i32) -> (&'static str, String) {
 
 /// [`reclaim_stale_srv_lock`], and when a server started headless runs this folder: say what is running and how to use it
 /// or replace it, and stop. A second srv would fail on the folder's lock, and the splash would end on a bare "interrupted".
-pub fn reclaim_or_say_headless_running(data_dir: &Path) {
+/// The single-instance socket goes before the box, so a launch made while it is up is not handed to this one.
+pub fn reclaim_or_say_headless_running(data_dir: &Path, socket_path: &str) {
     if let Reclaim::HeadlessRunning { pid } = reclaim_stale_srv_lock(data_dir) {
         let (title, body) = headless_running_words(pid);
         crate::log(&format!("a headless srv (pid {pid}) holds the data dir; told the person and exiting"));
+        let _ = std::fs::remove_file(socket_path);
         tell_the_person(title, &body);
         std::process::exit(0);
     }
 }
 
-/// Print the words, and on macOS show them in a native alert too: a launcher started from the Finder has no terminal to print
-/// to. The text goes to `osascript` as arguments, never into the script, so nothing in it is parsed. Not
-/// `show_fatal_dialog`, whose other callers (out of memory, an expired upgrade) do not wait on a button.
+/// Print the words for a terminal, and show them where a desktop launch can see them.
 fn tell_the_person(title: &str, body: &str) {
     eprintln!("{body}");
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("/usr/bin/osascript")
-            .args([
-                "-e",
-                "on run argv",
-                "-e",
-                "display dialog (item 2 of argv) with title (item 1 of argv) buttons {\"OK\"} default button \"OK\" with icon caution",
-                "-e",
-                "end run",
-            ])
-            .arg(title)
-            .arg(body)
-            .stdin(std::process::Stdio::null())
-            .output();
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = title;
+    crate::install_gate::show_start_failure(title, body);
 }
 
 /// Whether an `agentmux-srv` was started headless (Headless or Web: no launcher, no window host), from its arguments and its
@@ -303,6 +286,20 @@ fn ps_field(pid: i32, field: &str, with_env: bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_running_headless_server_is_said_in_a_box_not_only_printed() {
+        if crate::install_gate::box_probe::inside() {
+            let (title, body) = headless_running_words(4242);
+            tell_the_person(title, &body);
+            return;
+        }
+        let test = concat!(module_path!(), "::a_running_headless_server_is_said_in_a_box_not_only_printed");
+        let (shown, start_window_closed) = crate::install_gate::box_probe::shown_by(test, &[]);
+        assert!(shown.contains("--title=AgentMux is already running") && shown.contains("without a window"), "{shown}");
+        assert!(start_window_closed);
+    }
+
     use super::*;
 
     #[test]

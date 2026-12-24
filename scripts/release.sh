@@ -26,7 +26,8 @@
 # After the release PR merges the release workflow builds every package and publishes only when ALL of them succeeded
 # (the desktop installers and the Headless server package for every platform). If a package job fails, for example on a
 # registry or network error, nothing is published: open the run and use "Re-run failed jobs", and the release publishes
-# when every job passes. The tag stays; no new version is needed for it.
+# when every job passes. The tag stays; no new version is needed for it. If a newer version was published in the
+# meantime, the older one is published without becoming "latest".
 #
 # RFC #857 Phase 2 / spec docs/specs/SPEC_MULTI_AGENT_VERSION_COORDINATION_2026_05_15.md.
 
