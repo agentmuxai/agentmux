@@ -92,21 +92,24 @@ fn only_the_persons_own_input_in_the_pane_lifts_the_mark() {
 }
 
 #[test]
-fn clearing_only_its_own_mark_leaves_the_marks_carried_from_it() {
+fn a_confirm_of_the_root_ends_the_marks_carried_from_it_that_nothing_else_holds() {
     proven_not("gate-test-own-root");
     mark_carried("gate-test-own-carried", "someone", "network-claimed", "msg-2", 2, "gate-test-own-root");
-    assert!(mark_of("gate-test-own-carried").is_some());
+    // A second carried mark, which another message holds too.
+    mark_carried("gate-test-own-held", "someone", "network-claimed", "msg-4", 4, "gate-test-own-root");
+    mark_carried("gate-test-own-held", "another", "network-claimed", "msg-5", 5, "gate-test-own-root");
     assert!(confirm_message("gate-test-own-root", "msg-1"));
     assert!(mark_of("gate-test-own-root").is_none());
-    assert!(mark_of("gate-test-own-carried").is_some(), "a mark carried from it stays: another message's STOP is not this one's to lift");
+    assert!(mark_of("gate-test-own-carried").is_none(), "carried from it, and nothing else holds it");
+    assert!(mark_of("gate-test-own-held").is_some(), "another message holds it");
+    assert_eq!(root_of("gate-test-own-held").as_deref(), Some("gate-test-own-held"), "it stands on its own now");
     assert!(!confirm_message("gate-test-own-root", "msg-1"), "nothing to lift the second time");
-    assert_eq!(root_of("gate-test-own-carried").as_deref(), Some("gate-test-own-carried"), "it has no lifted root to name: the person's Clear still finds it");
     // The person's Clear still lifts the whole line.
     proven_not("gate-test-line-root");
     mark_carried("gate-test-line-carried", "someone", "network-claimed", "msg-3", 3, "gate-test-line-root");
     assert!(clear("gate-test-line-root"));
     assert!(mark_of("gate-test-line-carried").is_none());
-    clear("gate-test-own-carried");
+    clear("gate-test-own-held");
 }
 
 #[test]
