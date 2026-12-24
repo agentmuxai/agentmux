@@ -12,13 +12,23 @@ use crate::backend::obj::Block;
 use crate::backend::rpc_types::RpcContext;
 use crate::backend::storage::store::Store;
 
-/// The slug of the agent that runs `block_id`: the agent on the pane, or on the pane a sub-block hangs from.
+/// How far above a sub-block the pane it belongs to is looked for.
+const MAX_PARENTS: usize = 8;
+
+/// The slug of the agent that runs `block_id`: the agent on the pane, or on the pane a sub-block hangs from, directly or
+/// through other sub-blocks.
 fn pane_agent(mstore: &Store, block_id: &str) -> Option<String> {
-    let direct = |id: &str| crate::backend::spawn_env::identity::block_agent_slug(mstore, id);
-    direct(block_id).or_else(|| {
-        let block: Block = mstore.get(block_id).ok().flatten()?;
-        direct(block.parentoref.strip_prefix("block:")?)
-    })
+    let mut id = block_id.to_string();
+    let mut below: Vec<String> = Vec::new();
+    while below.len() <= MAX_PARENTS && !below.contains(&id) {
+        if let Some(slug) = crate::backend::spawn_env::identity::block_agent_slug(mstore, &id) {
+            return Some(slug);
+        }
+        let block: Block = mstore.get(&id).ok().flatten()?;
+        let parent = block.parentoref.strip_prefix("block:")?.to_string();
+        below.push(std::mem::replace(&mut id, parent));
+    }
+    None
 }
 
 /// Whether the connection `ctx` may `doing` on `block_id`: always, unless it is registered as an agent and the pane is
@@ -119,6 +129,30 @@ mod tests {
             let refused = agent_acts_on_own_pane(&store, &agent("pane-agent-a"), block, "restart a controller").unwrap_err();
             assert!(refused.starts_with("FORBIDDEN") && refused.contains("no agent runs") && refused.contains("ask the person"), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_sub_block_of_a_sub_block_is_still_the_panes_and_a_chain_that_never_ends_is_nobodys() {
+        let store = fleet();
+        let block = |oid: &str, parent: &str| {
+            let mut b = Block { oid: oid.to_string(), parentoref: format!("block:{parent}"), ..Default::default() };
+            store.insert(&mut b).unwrap();
+        };
+        // `deep-1` hangs from the pane's shell, `deep-2` from it, and so on.
+        block("deep-1", "pane-a-shell");
+        for n in 2..=9 {
+            block(&format!("deep-{n}"), &format!("deep-{}", n - 1));
+        }
+        for (id, mine) in [("deep-1", true), ("deep-7", true), ("deep-9", false)] {
+            assert_eq!(agent_acts_on_own_pane(&store, &agent("pane-agent-a"), id, "x").is_ok(), mine, "{id}");
+        }
+        let other = agent_acts_on_own_pane(&store, &agent("pane-agent-b"), "deep-7", "x").unwrap_err();
+        assert!(other.contains("another agent's pane"), "{other}");
+
+        block("loop-a", "loop-b");
+        block("loop-b", "loop-a");
+        let refused = agent_acts_on_own_pane(&store, &agent("pane-agent-a"), "loop-a", "x").unwrap_err();
+        assert!(refused.contains("no agent runs"), "{refused}");
     }
 
     #[test]

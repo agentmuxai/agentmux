@@ -193,6 +193,32 @@ async fn deletesubblock_removes_only_a_sub_block_of_the_pane_of_the_agent_that_a
 }
 
 #[tokio::test]
+async fn an_agent_makes_and_deletes_sub_blocks_under_its_sub_blocks_and_no_one_elses() {
+    let Fleet { state, owner, panes: [mine, theirs, _], .. } = fleet();
+    let create = |parent: &str| serde_json::json!({ "parentblockid": parent, "blockdef": { "meta": { "view": "term" } } });
+    let made = |resp: RpcMessage| -> String {
+        assert!(resp.error.is_empty(), "{}", resp.error);
+        let oref = resp.data.unwrap_or_default();
+        oref.as_str().and_then(|s| s.strip_prefix("block:")).expect("a block").to_string()
+    };
+    let delete = |block: &str| serde_json::json!({ "blockid": block });
+    let exists = |block: &str| state.mstore.get::<Block>(block).ok().flatten().is_some();
+
+    let first = made(call(&state, agent(&owner), "createsubblock", create(&mine)).await);
+    let second = made(call(&state, agent(&owner), "createsubblock", create(&first)).await);
+    let their_first = made(call(&state, RpcContext::operator_for_tests(), "createsubblock", create(&theirs)).await);
+    let their_second = made(call(&state, RpcContext::operator_for_tests(), "createsubblock", create(&their_first)).await);
+    assert_refused(&call(&state, agent(&owner), "createsubblock", create(&their_second)).await, "another agent's pane");
+    assert_refused(&call(&state, agent(&owner), "deletesubblock", delete(&their_second)).await, "another agent's pane");
+    assert!(exists(&their_second));
+
+    for block in [&second, &first] {
+        assert_reached(&call(&state, agent(&owner), "deletesubblock", delete(block)).await);
+        assert!(!exists(block));
+    }
+}
+
+#[tokio::test]
 async fn setmeta_on_a_tab_window_or_workspace_is_the_persons_and_an_agent_is_told_what_to_use() {
     let Fleet { state, owner, .. } = fleet();
     for kind in ["tab", "window", "workspace", "client"] {
