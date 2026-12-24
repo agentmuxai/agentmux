@@ -99,7 +99,10 @@ fn take_back_import(wd: &Workdir, base_path: &Path, removed: &mut Vec<String>) {
 fn without_import(content: &str) -> Option<String> {
     ["\n", "\r\n"].iter().find_map(|end| {
         let lines = format!("{CLAUDE_MD_IMPORT_MARKER_COMMENT}{end}@{AGENTMUX_MEMORY_FILENAME}");
-        let (before, after) = content.split_once(&lines)?;
+        // The name has to end its line: a longer one, such as `....md.backup`, is a line of the person's own.
+        let ends_line = |rest: &str| rest.is_empty() || rest.starts_with('\n') || rest.starts_with("\r\n");
+        let (at, _) = content.match_indices(&lines).find(|(at, _)| ends_line(&content[at + lines.len()..]))?;
+        let (before, after) = (&content[..at], &content[at + lines.len()..]);
         let after = after.strip_prefix(end).unwrap_or(after);
         // Still at the end, as appended: the blank line added ahead of it goes too.
         let gap = format!("{end}{end}");
@@ -186,6 +189,17 @@ mod tests {
             assert_eq!(std::fs::read_to_string(at.join("CLAUDE.md")).unwrap(), theirs, "{removed:?}");
             assert!(!at.join(".claude").exists(), "{removed:?}");
         }
+    }
+
+    #[test]
+    fn a_longer_name_a_person_made_of_the_import_line_is_left_whole() {
+        let ours = format!("{CLAUDE_MD_IMPORT_MARKER_COMMENT}\n@{AGENTMUX_MEMORY_FILENAME}");
+        for theirs in [format!("mine\n\n{ours}.backup\n"), format!("mine\n\n{ours} and more")] {
+            assert_eq!(without_import(&theirs), None, "{theirs}");
+        }
+        // Their longer line first and ours, as written, after it: only ours goes.
+        let both = format!("{ours}.backup\n\n{ours}\n");
+        assert_eq!(without_import(&both), Some(format!("{ours}.backup")));
     }
 
     #[test]
