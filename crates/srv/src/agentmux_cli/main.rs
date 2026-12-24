@@ -621,6 +621,10 @@ fn cmd_run(paths: &DataPaths, args: &ServerArgs) -> i32 {
         launchd_app::schedule_if_needed(paths, &exe, data_home_override().as_deref());
     }
     state::clear_blocked(&paths.instance_dir);
+    // Before the record is written: whoever waits on it would take the other program's answer for this server's.
+    if !doctor::ports_free(port) {
+        return fail(&winsvc_plan::port_taken(port));
+    }
     let record = ServerState {
         pid: std::process::id(),
         version: VERSION.to_string(),
@@ -921,7 +925,7 @@ fn facts(paths: &DataPaths, port: u16, srv_flag: Option<&Path>, web_dir_flag: Op
         key_mode: doctor::mode_of(&key_file),
         port,
         answering: record.as_ref().is_some_and(|s| process::health_ok(s.web_port)),
-        port_free: record.is_none().then(|| doctor::ports_free(port)),
+        port_free: doctor::port_free_for(port, record.as_ref().map(|s| [s.web_port, s.ws_port])),
         running: record,
         tools: ["node", "npm", "git"].into_iter().map(|t| (t, doctor::on_path(t))).collect(),
         missing_libs: doctor::missing_libs(),

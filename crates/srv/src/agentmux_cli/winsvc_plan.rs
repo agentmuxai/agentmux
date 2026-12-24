@@ -353,6 +353,26 @@ pub fn port_of_command(command: &str) -> Option<u16> {
     None
 }
 
+/// The port an install is for: the one given, else the one the service that is there was given.
+pub fn kept_port(asked: Option<u16>, installed_command: Option<&str>) -> Option<u16> {
+    asked.or_else(|| installed_command.and_then(port_of_command))
+}
+
+/// Why a server is not started on `port`.
+pub fn port_taken(port: u16) -> String {
+    format!("port {} or {} is in use by another program: choose another with `agentmux setup --port <port>`, or `agentmux service install --port <port>` for a Windows service", port, port.saturating_add(1))
+}
+
+/// What a failed install ends with: whether the service is still there. `made`: this install made it, so it is removed again.
+pub fn install_failed(why: &str, made: bool, data_root: &Path) -> String {
+    let log = data_root.display();
+    if made {
+        format!("{why}. The service this install made is removed again; its log is in {log}")
+    } else {
+        format!("{why}. The service stays installed: `agentmux service status` says how it is, and its log is in {log}")
+    }
+}
+
 /// What `service update` does for a service that runs `installed`, from a program of version `this`: `Ok(None)` to go on,
 /// `Ok(Some(words))` when there is nothing to do (the same version), `Err(words)` when it would put an older version in.
 pub fn update_verdict(installed: Option<&str>, this: &str) -> Result<Option<String>, String> {

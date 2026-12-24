@@ -94,7 +94,9 @@ pub fn wait_for_server(paths: &DataPaths, mut child: Option<std::process::Child>
             Some(c) => s.pid == c.id() || s.supervisor == Some(c.id()),
             None => process::is_server(s.pid),
         });
-        if let Some(s) = mine {
+        // Asked before the port: once the server started here has ended, whatever answers there is another server.
+        let ended = child.as_mut().and_then(|c| c.try_wait().ok().flatten());
+        if let Some(s) = mine.filter(|_| ended.is_none()) {
             if process::health_ok(s.web_port) {
                 println!("AgentMux is running: {}", s.url());
                 tell!("Open it in your browser with: `agentmux open`");
@@ -105,10 +107,10 @@ pub fn wait_for_server(paths: &DataPaths, mut child: Option<std::process::Child>
             warn!("{}", blocked.sentence());
             return 3;
         }
-        if let Some(Ok(Some(status))) = child.as_mut().map(std::process::Child::try_wait) {
+        if let Some(status) = ended {
             warn!("AgentMux Headless stopped while starting ({status}). The end of its log:");
             show_log_tail(paths, 15);
-            if log_mentions(paths, "Address already in use") {
+            if log_mentions(paths, "Address already in use") || log_mentions(paths, "is in use by another program") {
                 warn!("that port is in use by another program: choose another with `agentmux setup --port <port>`.");
             }
             return 3;

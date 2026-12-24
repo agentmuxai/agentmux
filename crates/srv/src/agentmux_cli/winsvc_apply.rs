@@ -345,7 +345,7 @@ fn commit(channel: &str, a: &ApplyArgs, layout: &Layout, stage: Option<&Path>, r
         }
     };
     let port = service_port(a.port, &layout.data_root, channel);
-    let done = commit_into(channel, layout, stage, readers, port, &service, report);
+    let done = commit_into(channel, layout, stage, readers, port, &service, report).map_err(|e| plan::install_failed(&e, made, &layout.data_root));
     if done.is_err() {
         if made {
             let _ = service.delete();
@@ -381,7 +381,8 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
     }
     open_lan_ports(port, report);
     report.say("Starting the service.");
-    let started = win::start(service, WAIT_SECS).map_err(|e| format!("{e}. The service stays installed: `agentmux service status` says how it is, and its log is in {}", layout.data_root.display()));
+    // The old service is stopped by now, so a port that is taken is another program's, and its answer would pass for ours.
+    let started = if super::doctor::ports_free(port) { win::start(service, WAIT_SECS) } else { Err(plan::port_taken(port)) };
     // An update is watched until the new version answers, and put back on the version it was on when it does not.
     let Some(previous) = previous else { return started.map(|()| after_install_lines(channel, layout, report)) };
     let held = started.and_then(|()| watch(service, channel, layout, &version, port, report));

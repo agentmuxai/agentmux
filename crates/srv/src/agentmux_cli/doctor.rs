@@ -288,6 +288,8 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
         Some(_) => check("key file", Level::Ok, "owner-only", None),
     });
     out.push(match (&f.running, f.answering, f.port_free) {
+        // Another port than the running server's is asked for, and it cannot be had.
+        (Some(s), _, Some(false)) if s.web_port != f.port => check("port", Level::Fail, format!("port {} or {} is in use by another program", f.port, f.port.saturating_add(1)), Some("choose another with `agentmux setup --port <port>`")),
         (Some(s), true, _) => check("port", Level::Ok, format!("AgentMux Headless answers on port {}", s.web_port), None),
         (Some(s), false, _) => check("port", Level::Warn, format!("AgentMux Headless (pid {}) is running but does not answer on port {} yet", s.pid, s.web_port), Some("wait a moment, then `agentmux logs`")),
         (None, _, Some(true)) => check("port", Level::Ok, format!("ports {} and {} are free", f.port, f.port + 1), None),
@@ -480,6 +482,14 @@ pub fn on_path(name: &str) -> bool {
 pub fn ports_free(port: u16) -> bool {
     let Some(next) = port.checked_add(1) else { return false };
     [port, next].iter().all(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
+}
+
+/// [`ports_free`] for a port the person asks for: a running server's own two ports are not another program's, so they are
+/// not looked at. `None` when both are its own.
+pub fn port_free_for(port: u16, ours: Option<[u16; 2]>) -> Option<bool> {
+    let Some(next) = port.checked_add(1) else { return Some(false) };
+    let others: Vec<u16> = [port, next].into_iter().filter(|p| !ours.is_some_and(|o| o.contains(p))).collect();
+    (!others.is_empty()).then(|| others.iter().all(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok()))
 }
 
 /// Can this folder be written? A file is made and removed.

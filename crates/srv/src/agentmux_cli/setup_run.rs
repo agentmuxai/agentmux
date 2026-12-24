@@ -57,6 +57,13 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         return 2;
     }
     println!("\nSetting up");
+    // The one step here that can fail on what the person's own files hold comes first, while the server still runs.
+    if let Some(on) = plan.lan.filter(|on| *on != current_lan) {
+        if let Err(e) = set_lan(&settings_file, on) {
+            return fail(&format!("cannot change the local network setting: {e}"));
+        }
+        println!("  Local network: {}.", if on { "on, other AgentMux computers here can find this one" } else { "off" });
+    }
     // The server stops first, so the new choices and the service take effect at its next start. With none running there is
     // nothing to say.
     if plan.start && state::read(&paths.instance_dir).is_some() {
@@ -70,12 +77,6 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         return fail(&format!("cannot write the settings: {e}"));
     }
     println!("  Port {}. Secrets are kept in {}.", plan.settings.port, if plan.settings.secret_store == settings::SecretStore::Keychain { "the keychain" } else { "owner-only files" });
-    if let Some(on) = plan.lan.filter(|on| *on != current_lan) {
-        if let Err(e) = set_lan(&settings_file, on) {
-            return fail(&format!("cannot change the local network setting: {e}"));
-        }
-        println!("  Local network: {}.", if on { "on, other AgentMux computers here can find this one" } else { "off" });
-    }
     let home = match user_home() {
         Ok(h) => h,
         Err(e) => return fail(&e),
