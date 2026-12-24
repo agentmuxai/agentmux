@@ -178,7 +178,12 @@ impl SubprocessController {
             None => {
                 // Stopped: what was queued behind the compaction is dropped, or
                 // the next turn's drain would send it after the user stopped.
-                let dropped = std::mem::take(&mut self.inner.lock().unwrap().pending_messages).len();
+                let dropped = std::mem::take(&mut self.inner.lock().unwrap().pending_messages);
+                // Dropped for good, as the note says: a reload must not send them.
+                for id in dropped.iter().filter_map(|c| c.message_id.as_deref()) {
+                    self.forget_kept(id);
+                }
+                let dropped = dropped.len();
                 tracing::info!(block_id = %self.block_id, dropped, "codex compact stopped");
                 let note = match dropped {
                     0 => "stopped before it finished".to_string(),
@@ -410,6 +415,25 @@ mod tests {
         assert_eq!(b["compact_metadata"], json!({ "trigger": "manual", "pre_tokens": 10, "post_tokens": 4, "duration_ms": 2_157 }));
         let f = failed_frame("boom", "u2", "t");
         assert_eq!((f["subtype"].as_str(), f["compact_result"].as_str(), f["provider"].as_str()), (Some("status"), Some("failed"), Some("codex")));
+    }
+
+    #[test]
+    fn a_stopped_compaction_forgets_the_kept_copy_of_what_it_drops() {
+        let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+        store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'codex')", []).unwrap();
+        let kept = crate::backend::storage::agent_held_messages::HeldMessage {
+            message_id: "m-1".into(),
+            text: "hi".into(),
+            attachments: "[]".into(),
+            resend: false,
+            queued_at_ms: 0,
+            block_id: String::new(),
+        };
+        store.held_message_add("a", &kept, 1).unwrap();
+        let c = SubprocessController::new("tab".into(), "compact-stop".into(), None, None, Some(store.clone()), None, None, Arc::from("boot"));
+        c.inner.lock().unwrap().pending_messages.push_back(SubprocessSpawnConfig { message_id: Some("m-1".into()), ..Default::default() });
+        c.finish_codex_compact(None, Duration::from_millis(5), None);
+        assert!(store.held_messages("a").unwrap().is_empty());
     }
 
     /// The pane, a job and a worker's leader read how the turn ended: only a failed compaction was cut off.

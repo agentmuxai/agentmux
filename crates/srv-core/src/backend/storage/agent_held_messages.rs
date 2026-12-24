@@ -79,10 +79,13 @@ impl Store {
     }
 
     /// Give a kept message to the pane `block_id`: the one holding it is gone.
-    pub fn held_message_move(&self, message_id: &str, block_id: &str) -> Result<(), StoreError> {
+    pub fn held_message_move(&self, message_id: &str, from: &str, to: &str) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute("UPDATE db_agent_held_messages SET block_id = ?2 WHERE message_id = ?1", params![message_id, block_id])?;
-        Ok(())
+        let moved = conn.execute(
+            "UPDATE db_agent_held_messages SET block_id = ?3 WHERE message_id = ?1 AND block_id = ?2",
+            params![message_id, from, to],
+        )?;
+        Ok(moved > 0)
     }
 
     /// Forget a kept message: srv took it, or it left the pane's queue. `false` when none was kept under the id.

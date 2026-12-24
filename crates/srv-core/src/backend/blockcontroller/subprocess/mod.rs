@@ -184,6 +184,8 @@ struct SubprocessControllerInner {
     /// Messages queued while a turn is in progress.
     /// Drained sequentially after the current turn exits.
     pending_messages: VecDeque<SubprocessSpawnConfig>,
+    /// The one taken from the queue and not yet accepted (its CLI may be installing first).
+    starting: Option<SubprocessSpawnConfig>,
     /// Messages that were queued behind a turn when the agent was stopped. A stop stays a stop: they
     /// do not run on their own (which would start the agent again and flip it back to wanted
     /// running); the next turn that is accepted queues them right behind itself, in the order they were sent.
@@ -307,6 +309,7 @@ impl SubprocessController {
                 current_pid: None,
                 kill_tx: None,
                 pending_messages: queued,
+                starting: None,
                 held_after_stop: held,
                 queued_for_replacement: VecDeque::new(),
                 retired_sessions: Vec::new(),
@@ -435,11 +438,17 @@ impl SubprocessController {
         let mut last_failure = None;
         while let Some(config) = next {
             let again = config.clone();
-            let Err(error) = start(config) else { return };
+            self.inner.lock().unwrap().starting = Some(again.clone());
+            let Err(error) = start(config) else {
+                self.inner.lock().unwrap().starting = None;
+                return;
+            };
             // Digits apart: a lease refusal says how long ago the lease was renewed.
             let failure: String = error.chars().filter(|c| !c.is_ascii_digit()).collect();
             if last_failure.as_ref() == Some(&failure) {
-                self.inner.lock().unwrap().pending_messages.push_front(again);
+                let mut inner = self.inner.lock().unwrap();
+                inner.pending_messages.push_front(again);
+                inner.starting = None;
                 return;
             }
             // Reported to the person and dropped, so it is not brought back by a later reload either.
@@ -448,7 +457,9 @@ impl SubprocessController {
             }
             failed(&error);
             last_failure = Some(failure);
-            next = self.inner.lock().unwrap().pending_messages.pop_front();
+            let mut inner = self.inner.lock().unwrap();
+            inner.starting = None;
+            next = inner.pending_messages.pop_front();
         }
     }
 

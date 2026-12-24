@@ -43,9 +43,13 @@ impl SubprocessController {
         gone
     }
 
-    /// How many messages are ahead of the person's `message_id` in the queue it waits in; `None` once it has left.
+    /// How many messages are ahead of the person's `message_id` in the queue it waits in, and none for the one being
+    /// started from it; `None` once it has been accepted or given up.
     pub fn queued_ahead(&self, message_id: &str) -> Option<usize> {
         let inner = self.inner.lock().unwrap();
+        if inner.starting.as_ref().is_some_and(|c| typed_as(c, message_id)) {
+            return Some(0);
+        }
         let ahead = [&inner.held_after_stop, &inner.pending_messages, &inner.queued_for_replacement]
             .into_iter()
             .find_map(|queue| queue.iter().position(|c| typed_as(c, message_id)));
@@ -73,6 +77,21 @@ mod tests {
 
     fn typed(id: &str) -> SubprocessSpawnConfig {
         SubprocessSpawnConfig { message_id: Some(id.into()), record: Some(RecordOrigin::new(MessageOrigin::user())), ..Default::default() }
+    }
+
+    #[test]
+    fn a_message_being_started_from_the_queue_still_counts_as_waiting() {
+        let ctrl = SubprocessController::new("tab".into(), "block-start".into(), None, None, None, None, None, Arc::from("boot"));
+        ctrl.start_queued(
+            Some(typed("m-1")),
+            |_| {
+                assert_eq!(ctrl.queued_ahead("m-1"), Some(0), "not accepted yet, so a reload must not send it again");
+                assert!(!ctrl.withdraw_queued("m-1"), "too late to take back");
+                Ok(())
+            },
+            |_| {},
+        );
+        assert_eq!(ctrl.queued_ahead("m-1"), None);
     }
 
     #[test]

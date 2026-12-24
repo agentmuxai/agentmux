@@ -43,8 +43,10 @@ pub(crate) struct Claim(Option<String>);
 pub(crate) enum Claimed {
     /// The id is this caller's to deliver.
     New(Claim),
-    /// It is already on its way to the agent, or there.
+    /// It is already with the agent, or with its queue.
     Already,
+    /// Another send of the id is under way, and may yet fail ([`claim_settled`] waits it out).
+    InFlight,
     /// The person took the message back.
     TakenBack,
 }
@@ -70,10 +72,21 @@ pub(crate) fn claim(message_id: &str) -> Claimed {
     let mut ids = taken();
     match ids.iter().find(|(id, _)| id == message_id) {
         Some((_, Taken::Back)) => Claimed::TakenBack,
-        Some(_) => Claimed::Already,
+        Some((_, Taken::Claimed)) => Claimed::InFlight,
+        Some((_, Taken::Delivered)) => Claimed::Already,
         None => {
             remember(&mut ids, message_id, Taken::Claimed);
             Claimed::New(Claim(Some(message_id.to_string())))
+        }
+    }
+}
+
+/// [`claim`], once no other send of the id is under way: if that one fails, this caller's delivers the message.
+pub(crate) async fn claim_settled(message_id: &str) -> Claimed {
+    loop {
+        match claim(message_id) {
+            Claimed::InFlight => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
+            settled => return settled,
         }
     }
 }
@@ -159,20 +172,25 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     });
 }
 
-/// The kept messages that are the pane `block_id`'s: the ones it holds, and the ones held by a pane that is no more, which
-/// are its own from then on. Another pane showing the agent keeps its own, so each message is sent from one place.
+/// The kept messages that are the pane `block_id`'s: the ones it holds, and the ones held by a pane that no longer shows
+/// the agent, which are its own from then on. Another pane showing the agent keeps its own, so each message is sent from
+/// one place.
 fn for_pane(
     mstore: &Store,
     kept: Vec<HeldMessage>,
+    agent_id: &str,
     block_id: &str,
 ) -> Result<Vec<HeldMessage>, crate::backend::storage::error::StoreError> {
     let mut mine = Vec::with_capacity(kept.len());
     for message in kept {
         if !message.block_id.is_empty() && message.block_id != block_id {
-            if mstore.get::<crate::backend::obj::Block>(&message.block_id)?.is_some() {
+            let shown_there = mstore
+                .get::<crate::backend::obj::Block>(&message.block_id)?
+                .is_some_and(|b| crate::backend::obj::meta_get_string(&b.meta, "agentId", "") == agent_id);
+            // Not moved: another pane took it over meanwhile, and it is that pane's.
+            if shown_there || !mstore.held_message_move(&message.message_id, &message.block_id, block_id)? {
                 continue;
             }
-            mstore.held_message_move(&message.message_id, block_id)?;
         }
         mine.push(message);
     }
@@ -206,7 +224,7 @@ pub(crate) fn held_messages(s: &AppState, cmd: CommandHeldMessagesData) -> Resul
     }
     let mut kept = s.mstore.held_messages(&cmd.agent_id).map_err(failed)?;
     if let Some(block) = &cmd.blockid {
-        kept = for_pane(&s.mstore, kept, block).map_err(failed)?;
+        kept = for_pane(&s.mstore, kept, &cmd.agent_id, block).map_err(failed)?;
     }
     let messages = kept
         .into_iter()
@@ -235,6 +253,17 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         claim("held-test-once").new_claim().unwrap().delivered(&store, "no-such-block");
         assert!(matches!(claim("held-test-once"), Claimed::Already));
+    }
+
+    #[tokio::test]
+    async fn a_second_send_waits_for_the_first_and_takes_over_when_it_fails() {
+        let first = claim("held-test-flight").new_claim().unwrap();
+        assert!(matches!(claim("held-test-flight"), Claimed::InFlight));
+        let second = tokio::spawn(claim_settled("held-test-flight"));
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert!(!second.is_finished(), "the first send's outcome is not known yet");
+        drop(first);
+        assert!(second.await.unwrap().new_claim().is_some());
     }
 
     #[test]
@@ -319,9 +348,13 @@ mod tests {
     fn a_pane_gets_its_own_messages_and_those_of_a_pane_that_is_gone() {
         let store = Store::open_in_memory().unwrap();
         store.conn().lock().unwrap().execute("INSERT INTO db_agents (id, name, provider) VALUES ('a', 'A', 'claude')", []).unwrap();
-        let mut other = crate::backend::obj::Block { oid: "block-other".into(), ..Default::default() };
-        store.insert(&mut other).unwrap();
-        for (id, block) in [("mine", "block-me"), ("theirs", "block-other"), ("left", "block-gone")] {
+        // One pane still shows the agent; another has left it and stays open.
+        for (oid, shown) in [("block-other", "a"), ("block-moved-on", "")] {
+            let mut pane = crate::backend::obj::Block { oid: oid.into(), ..Default::default() };
+            pane.meta.insert("agentId".into(), serde_json::json!(shown));
+            store.insert(&mut pane).unwrap();
+        }
+        for (id, block) in [("mine", "block-me"), ("theirs", "block-other"), ("left", "block-gone"), ("moved", "block-moved-on")] {
             let row = HeldMessage {
                 message_id: id.into(),
                 text: id.into(),
@@ -332,9 +365,10 @@ mod tests {
             };
             store.held_message_add("a", &row, 1).unwrap();
         }
-        let got = for_pane(&store, store.held_messages("a").unwrap(), "block-me").unwrap();
-        assert_eq!(got.iter().map(|m| m.message_id.as_str()).collect::<Vec<_>>(), ["mine", "left"]);
+        let got = for_pane(&store, store.held_messages("a").unwrap(), "a", "block-me").unwrap();
+        assert_eq!(got.iter().map(|m| m.message_id.as_str()).collect::<Vec<_>>(), ["mine", "left", "moved"]);
         let now = store.held_messages("a").unwrap();
-        assert_eq!(now.iter().map(|m| m.block_id.as_str()).collect::<Vec<_>>(), ["block-me", "block-other", "block-me"]);
+        assert_eq!(now.iter().map(|m| m.block_id.as_str()).collect::<Vec<_>>(), ["block-me", "block-other", "block-me", "block-me"]);
+        assert!(!store.held_message_move("theirs", "block-gone", "block-me").unwrap(), "moved only from the pane it was read at");
     }
 }

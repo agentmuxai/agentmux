@@ -417,8 +417,12 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
     if let Some(id) = cmd.message_id.as_deref() {
         held_messages::release_abandoned(&deps.mstore, id);
     }
-    let claim = match cmd.message_id.as_deref().map(held_messages::claim) {
-        Some(Claimed::Already) => {
+    let claimed = match cmd.message_id.as_deref() {
+        Some(id) => Some(held_messages::claim_settled(id).await),
+        None => None,
+    };
+    let claim = match claimed {
+        Some(Claimed::Already | Claimed::InFlight) => {
             held_messages::forget_delivered(&deps.mstore, &cmd.blockid, cmd.message_id.as_deref().unwrap_or_default());
             return Ok(());
         }
