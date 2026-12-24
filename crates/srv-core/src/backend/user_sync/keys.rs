@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 
 use agentmux_common::jekt_sign::{ed25519_sign_b64, ed25519_verify_b64, wan_key_fingerprint};
 
-use super::members::Subject;
+use super::members::{Kind, Subject};
 use super::ops::KeyDelivery;
 use super::seal::{self, KeyRing};
 use crate::backend::jekt_seal::{self, Recipient};
@@ -98,7 +98,13 @@ fn place(epoch: u32) -> String {
 
 /// `key` sealed to a member's box key, for this collection and epoch only: it opens nowhere else.
 pub fn seal_to(key: &Key, collection: &str, epoch: u32, to: &Subject) -> Option<String> {
-    let recipient = Recipient { key: unhex32(&to.box_key)?, key_fp: wan_key_fingerprint(&to.public()?), install: None };
+    let box_key = unhex32(&to.box_key)?;
+    // A sealed key names who it is for: a machine by its signing key, a recovery subject, which has none, by its box key.
+    let named_by = match to.kind {
+        Kind::Machine => to.public()?,
+        Kind::Recovery => box_key,
+    };
+    let recipient = Recipient { key: box_key, key_fp: wan_key_fingerprint(&named_by), install: None };
     jekt_seal::wrap(key, &recipient, collection, &place(epoch))
 }
 
@@ -124,6 +130,11 @@ pub fn verify_delivery(from: &Subject, collection: &str, epoch: u32, sealed: &st
 /// collection or epoch, or altered.
 pub fn open_sealed(sealed: &str, wan_public: &[u8; 32], wan_seed: &[u8; 32], collection: &str, epoch: u32) -> Option<Key> {
     jekt_seal::unwrap(sealed, wan_public, wan_seed, collection, &place(epoch)).ok().map(Zeroizing::new)
+}
+
+/// [`open_sealed`] for a recovery subject, with the box secret it keeps.
+pub fn open_recovery(sealed: &str, secret: [u8; 32], collection: &str, epoch: u32) -> Option<Key> {
+    jekt_seal::unwrap_with_box_secret(sealed, secret, collection, &place(epoch)).ok().map(Zeroizing::new)
 }
 
 /// This install's side of key delivery over a [`KeyStore`]: seals what it holds to a member, makes the key of a new
