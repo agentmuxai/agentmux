@@ -125,8 +125,7 @@ const fixtures: { id: string; doc: PreviewDoc; mode?: PreviewMode }[] = [
 
 let measured: Record<string, Measured> = {};
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const css = sass.compile(join(__dirname, "..", "styles", "_preview.scss")).css;
     const html = fixtures
         .map((f) => {
