@@ -469,8 +469,8 @@ async fn the_audit_names_the_person_for_what_they_did_with_the_leader_as_through
 
 /// An agent with no provider of its own runs on its bundle's: the offer names that harness, in itself and in the model route,
 /// so the destination keeps the route.
-#[test]
-fn the_offer_names_the_harness_an_agent_without_its_own_provider_runs_on() {
+#[tokio::test]
+async fn the_offer_names_the_harness_an_agent_without_its_own_provider_runs_on() {
     let (state, _dir) = seated_state();
     state
         .id_store
