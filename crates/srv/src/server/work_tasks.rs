@@ -28,6 +28,7 @@ use crate::backend::kanban::prs::{link_if_from, pr_in_text};
 use crate::backend::reactive::types::AgentRegistration;
 use crate::backend::storage::work_board::{requested, BoardTask, CardUpdate, ChecklistItem, NewCard, WorkEvent};
 use crate::backend::storage::work_queue::{work_state, ClaimFilter, WorkItem};
+use crate::backend::work_facts::live_phrase;
 
 use super::caller::Caller;
 use super::AppState;
@@ -343,9 +344,15 @@ fn renews_lease(item: &WorkItem, unavailable: Option<&crate::backend::agent_stat
     decide(&status, Intent::Lease { aimed_at_agent, now_ms }, || false) == Decision::Renew
 }
 
+/// Whether a holder still has its claims: its process runs, or its status line says it is waiting and the time it named
+/// (`quiet_until`) has not ended. Waiting on long work is not dropping it.
+fn holds_on(running: bool, quiet_until: Option<u64>, now_ms: i64) -> bool {
+    running || quiet_until.is_some_and(|until| until > u64::try_from(now_ms).unwrap_or(0))
+}
+
 /// Keep the leases of claims whose holder is alive, so a long tool call or a
 /// model that never calls `heartbeat` doesn't lose its task (§6.8). A holder
-/// is alive while it is registered and its process runs; one that is out of
+/// is alive while it is registered and its process runs or it said it is waiting ([`holds_on`]); one that is out of
 /// quota or signed out is alive but may let go of a task nobody in particular
 /// owns (`renews_lease`). Run before the reap.
 pub(super) fn extend_live_leases(state: &AppState, now: i64) {
@@ -360,8 +367,10 @@ pub(super) fn extend_live_leases(state: &AppState, now: i64) {
                 || (item.claimed_by_uid.is_empty() && r.agent_id == item.claimed_by)
         });
         let alive = holder.is_some_and(|r| {
-            crate::backend::blockcontroller::get_block_controller_status(&r.block_id)
-                .is_some_and(|s| s.shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING)
+            let running = crate::backend::blockcontroller::get_block_controller_status(&r.block_id)
+                .is_some_and(|s| s.shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING);
+            let pane = state.mstore.get::<crate::backend::obj::Block>(&r.block_id).ok().flatten();
+            holds_on(running, pane.and_then(|b| live_phrase::waiting_until(&b.meta)), now)
         });
         if alive {
             let unavailable = holder.and_then(|r| {
