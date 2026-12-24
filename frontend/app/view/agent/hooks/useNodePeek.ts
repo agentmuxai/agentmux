@@ -97,6 +97,38 @@ function createMoveWait(rowEl: Accessor<HTMLElement | undefined>, onMoved: (e: P
 }
 
 /**
+ * A row whose enter delay elapsed while another row's panel was bridging waits here (`start`) for that to end, and
+ * then `open`s. `cancel` ends the wait.
+ */
+function createBridgeWait(open: () => void) {
+    let waiting = false;
+    // The other panel's bridge ended without the pointer reaching it, and the
+    // pointer is still on this row (no leave since): open now. If the pointer
+    // did reach that panel, it left this row on the way, so nothing opens.
+    createEffect(
+        on(
+            peekBridgeRow,
+            (bridging) => {
+                if (bridging === null && waiting) {
+                    waiting = false;
+                    // A selection drag may have started while it waited: never
+                    // mount mid-drag (the reason for the checks in
+                    // handlePeekEnter). The release resync in useNodePeek reopens
+                    // it if the row is still hovered when the button comes up.
+                    if (isPrimaryButtonDown() || !hoverPanelMayOpen()) return;
+                    open();
+                }
+            },
+            { defer: true },
+        ),
+    );
+    return {
+        start: () => void (waiting = true),
+        cancel: () => void (waiting = false),
+    };
+}
+
+/**
  * The drag mode of a pane or a tab (drag-session.ts) ends with the pointer where it is: when it is still on the row, no
  * enter will come for it, so the row asks again through its own enter (its delay and its button check stay).
  */
@@ -135,15 +167,15 @@ export function useNodePeek(delayMs: number = PEEK_ENTER_DELAY_MS): NodePeek {
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The enter delay elapsed while ANOTHER row's peek panel was bridging (the
     // pointer crossing to it, peek-bridge.ts), so this peek is waiting for that
-    // to end. Cleared when the pointer leaves this row.
-    let waitingForBridge = false;
+    // to end. Cancelled when the pointer leaves this row.
+    const bridgeWait = createBridgeWait(() => setIsPeeking(true));
     // The row came under a pointer resting where it pressed: a move on the row is then its enter.
     const moveWait = createMoveWait(rowEl, (e) => handlePeekEnter(e));
 
     const menu = createMenuGivesWay(() => {
         moveWait.cancel();
         clearTimeout(timer);
-        waitingForBridge = false;
+        bridgeWait.cancel();
         setIsPeeking(false);
     });
 
@@ -165,7 +197,7 @@ export function useNodePeek(delayMs: number = PEEK_ENTER_DELAY_MS): NodePeek {
             const bridging = peekBridgeRow();
             // A bridge whose row has left the DOM is stale: ignore it.
             if (bridging && bridging !== rowEl() && bridging.isConnected) {
-                waitingForBridge = true;
+                bridgeWait.start();
                 return;
             }
             setIsPeeking(true);
@@ -175,30 +207,9 @@ export function useNodePeek(delayMs: number = PEEK_ENTER_DELAY_MS): NodePeek {
         menu.left();
         moveWait.cancel();
         clearTimeout(timer);
-        waitingForBridge = false;
+        bridgeWait.cancel();
         setIsPeeking(false);
     };
-
-    // The other panel's bridge ended without the pointer reaching it, and the
-    // pointer is still on this row (no leave since): open now. If the pointer
-    // did reach that panel, it left this row on the way, so nothing opens.
-    createEffect(
-        on(
-            peekBridgeRow,
-            (bridging) => {
-                if (bridging === null && waitingForBridge) {
-                    waitingForBridge = false;
-                    // A selection drag may have started while it waited: never
-                    // mount mid-drag (the reason for the checks in
-                    // handlePeekEnter). The release resync below reopens it if
-                    // the row is still hovered when the button comes up.
-                    if (isPrimaryButtonDown() || !hoverPanelMayOpen()) return;
-                    setIsPeeking(true);
-                }
-            },
-            { defer: true },
-        ),
-    );
 
     // A pane or a tab is dragged (drag-session.ts): the peek and its timers go now, as on a leave (a drag sends none).
     onCleanup(onHoverPanelsBlocked(handlePeekLeave));
