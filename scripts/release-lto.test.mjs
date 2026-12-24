@@ -105,12 +105,19 @@ describe.skipIf(process.platform === "win32")("the macOS server's own settings (
         return r.stdout.trim().split("\n");
     }
 
-    it("16 units, still optimised for size, and nothing of it left for the host", () => {
-        expect(seen()).toEqual(["build:backend 16 unset", "build:host unset unset"]);
+    it("16 units and optimised for speed, as the server packages, and nothing of it left for the host", () => {
+        expect(seen()).toEqual(["build:backend 16 2", "build:host unset unset"]);
     });
 
     it("leaves a value the caller set alone", () => {
-        expect(seen({ [UNITS]: "1" })).toEqual(["build:backend 1 unset", "build:host 1 unset"]);
+        expect(seen({ [UNITS]: "1", [SPEED]: "s" })).toEqual(["build:backend 1 s", "build:host 1 s"]);
+    });
+
+    it("is what the fast-release profile says", () => {
+        const fast = read("Cargo.toml").split("[profile.fast-release]\n")[1].split("\n[")[0];
+        expect(fast).toMatch(/^lto = "thin"/m);
+        expect(fast).toMatch(/^codegen-units = 16\b/m);
+        expect(fast).toMatch(/^opt-level = 2\b/m);
     });
 
     it("every server build of the script goes through it", () => {

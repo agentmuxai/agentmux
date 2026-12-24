@@ -199,10 +199,12 @@ unpack() {  # <tar path>: restores the piece's files where the packaging below l
 # Thin LTO for the server and the host, in one piece or apart (scripts/release-lto.sh says why).
 . "$REPO_ROOT/scripts/release-lto.sh"
 # The server alone is compiled in 16 units, not the profile's one: with one, most of its build waits on a single core.
-# It stays optimised for size. A value the caller sets wins. The release builds the server on a runner of its own; built
+# It is optimised for speed (level 2), not size: with that these are the settings of the fast-release profile, which the
+# server packages use. A value the caller sets wins. The release builds the server on a runner of its own; built
 # in one piece with the host, the libraries they share are compiled a second time for it.
 build_srv() {
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16}" \
+    CARGO_PROFILE_RELEASE_OPT_LEVEL="${CARGO_PROFILE_RELEASE_OPT_LEVEL:-2}" \
         task build:backend
 }
 case "$ONLY" in
