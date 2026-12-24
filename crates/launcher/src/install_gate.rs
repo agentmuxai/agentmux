@@ -96,8 +96,12 @@ pub(crate) fn repair_message(missing: &Path, installer: Option<&Path>) -> String
 }
 
 const HOST_START_TITLE: &str = "AgentMux — couldn't start";
+#[cfg(not(target_os = "linux"))]
 const HOST_START_BODY: &str = "AgentMux's window program could not be started. Antivirus software may be \
 blocking it: check there, or run the AgentMux installer again.";
+#[cfg(target_os = "linux")]
+const HOST_START_BODY: &str = "AgentMux's window program could not be started. Start AgentMux again; if this keeps \
+happening, install it again.";
 
 /// The window program would not start.
 pub(crate) fn host_start_failed() {
@@ -127,7 +131,7 @@ pub(crate) fn show_start_failure(title: &str, body: &str) {
 pub(crate) fn end_the_start(code: i32, what: &str) -> ! {
     eprintln!("{what}");
     crate::logging::log(&format!("FATAL: {what}"));
-    show_start_failure("AgentMux couldn't start", &format!("{what}\n\nThe log is at:\n{}", crate::logging::log_path().display()));
+    show_start_failure("AgentMux couldn't start", &format!("{what}{}", crate::logging::log_note()));
     std::process::exit(code);
 }
 
@@ -308,6 +312,11 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn antivirus_is_not_blamed_on_linux_for_the_window_program() {
+        assert_eq!(HOST_START_BODY.contains("Antivirus"), !cfg!(target_os = "linux"));
+    }
 
     fn fake_install(root: &Path, with_frontend: bool) -> PathBuf {
         let runtime = root.join("runtime");

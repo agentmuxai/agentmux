@@ -273,7 +273,7 @@ pub(crate) async fn run_windows(
                         log(&format!("forward transient: {} — exiting 0 silently", reason));
                         std::process::exit(0);
                     }
-                    Handoff::GaveUp(ForwardError::Fatal(reason)) => {
+                    Handoff::GaveUp(ForwardError::Fatal(reason) | ForwardError::Unanswered(reason)) => {
                         // Published its port but never answered: hung. Show
                         // the dialog rather than a silent no-op (#598).
                         log(&format!("forward fatal: {} — surfacing dialog", reason));

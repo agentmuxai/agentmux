@@ -822,7 +822,7 @@ pub enum GoBack {
 }
 
 /// Show the person why an srv spawn failed, in plain words. Kept here so Windows and Unix say the same words.
-#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "windows", all(test, target_os = "linux"))), allow(dead_code))]
 pub fn show_spawn_failure(e: &SrvSpawnError, data_dir: &std::path::Path) {
     report_spawn_failure(e, data_dir, crate::install_gate::show_start_failure, || GoBack::NotOffered);
 }
@@ -897,12 +897,16 @@ fn spawn_failure_words(e: &SrvSpawnError, data_dir: &std::path::Path) -> Option<
 }
 
 const START_FAILED_DIALOG_TITLE: &str = "AgentMux couldn't start";
+#[cfg(not(target_os = "linux"))]
 const NOT_STARTED_BODY: &str = "AgentMux's background service could not be started, so AgentMux did not start. \
 Antivirus software may be blocking it. Start AgentMux again; if this keeps happening, install it again.";
+#[cfg(target_os = "linux")]
+const NOT_STARTED_BODY: &str = "AgentMux's background service could not be started, so AgentMux did not start. \
+Start AgentMux again; if this keeps happening, install it again.";
 
 /// `what` happened, and where the log that has the reason is.
 fn start_failed_body(what: &str) -> String {
-    format!("{what}\n\nThe log is at:\n{}", crate::logging::log_path().display())
+    format!("{what}{}", crate::logging::log_note())
 }
 
 const SLOW_START_DIALOG_TITLE: &str = "AgentMux took too long to start";
@@ -1050,14 +1054,21 @@ mod migration_failed_tests {
 
     #[test]
     fn a_server_that_stops_at_once_is_said_with_the_log_and_what_to_do() {
+        crate::logging::log("a test of the words for a server that stopped");
         let (_, body) = spawn_failure_words(&SrvSpawnError::EstartChannelClosed, std::path::Path::new("data")).expect("a box");
         assert!(body.contains("agentmux-launcher.log") && body.contains("Start AgentMux again"), "{body}");
     }
 
     #[test]
     fn a_slow_start_names_the_log_too() {
+        crate::logging::log("a test of the words for a slow start");
         let (_, body) = spawn_failure_words(&SrvSpawnError::EstartTimeout, std::path::Path::new("data")).expect("a box");
         assert!(body.contains("agentmux-launcher.log") && body.contains("start AgentMux again"), "{body}");
+    }
+
+    #[test]
+    fn antivirus_is_not_blamed_on_linux() {
+        assert_eq!(NOT_STARTED_BODY.contains("Antivirus"), !cfg!(target_os = "linux"));
     }
 
     /// What is said and asked, in order.

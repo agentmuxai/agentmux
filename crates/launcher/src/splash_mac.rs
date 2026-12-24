@@ -516,8 +516,13 @@ fn forward_link(link: String) {
             let sent = REOPEN_TARGET.get().map(|(data_dir, dir_hash)| {
                 crate::second_instance::forward_host_cmd_with_args(data_dir, dir_hash, "open_link", serde_json::json!({ "link": link }))
             });
-            if matches!(sent, Some(Ok(_))) {
-                return crate::log("open-urls: a link from another program, forwarded to the host");
+            match sent {
+                Some(Ok(_)) => return crate::log("open-urls: a link from another program, forwarded to the host"),
+                // The host has it and may still act on it: a second copy would open the link twice.
+                Some(Err(crate::second_instance::ForwardError::Unanswered(_))) => {
+                    return crate::log("open-urls: a link from another program, sent to a host that did not answer");
+                }
+                _ => {}
             }
             if Instant::now() >= until {
                 return crate::log("open-urls: a link from another program, not forwarded: the host did not answer");

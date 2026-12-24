@@ -15,6 +15,19 @@ pub(crate) fn log_path() -> std::path::PathBuf {
     dirs_fallback_home().join(".agentmux").join("logs").join("agentmux-launcher.log")
 }
 
+/// The end of a message that points at the log, when there is one: a start that fails early may not have made it.
+pub(crate) fn log_note() -> String {
+    log_note_for(&log_path())
+}
+
+fn log_note_for(path: &std::path::Path) -> String {
+    if path.is_file() {
+        format!("\n\nThe log is at:\n{}", path.display())
+    } else {
+        String::new()
+    }
+}
+
 /// Append a timestamped line to ~/.agentmux/logs/agentmux-launcher.log.
 /// Best-effort — silently no-ops if the log dir doesn't exist yet.
 pub(crate) fn log(msg: &str) {
@@ -126,6 +139,15 @@ pub(crate) fn dirs_fallback_home() -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_log_is_named_only_when_there_is_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("agentmux-launcher.log");
+        assert_eq!(super::log_note_for(&log), "");
+        std::fs::write(&log, "line").unwrap();
+        assert!(super::log_note_for(&log).contains("agentmux-launcher.log"));
+    }
+
     use super::*;
     use tempfile::tempdir;
 

@@ -65,8 +65,8 @@ fn words(exit_code: i32, window_opened: bool, out_of_memory: bool, said: bool) -
         "AgentMux couldn't start",
         format!(
             "A part of AgentMux kept failing, so AgentMux stopped before it opened a window. Start AgentMux again; if this \
-             keeps happening, install it again.\n\nThe log is at:\n{}",
-            crate::logging::log_path().display()
+             keeps happening, install it again.{}",
+            crate::logging::log_note()
         ),
     ))
 }
@@ -88,6 +88,7 @@ mod tests {
 
     #[test]
     fn a_launch_that_gives_up_before_any_window_says_so() {
+        crate::logging::log("a test of the words for a start that gave up");
         let (title, body) = words(1, false, false, false).expect("a box");
         assert_eq!(title, "AgentMux couldn't start");
         assert!(body.contains("agentmux-launcher.log") && body.contains("Start AgentMux again"), "{body}");
