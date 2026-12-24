@@ -122,17 +122,23 @@
     }
 }
 
-// Too narrow for a row: one answer per line, in order, Deny first.
+// Too narrow for a row of Deny and the yeses: one answer per line, in order, Deny first. A card with two answers and no
+// yes for good keeps them in a row for as long as they fit, each taking a line of its own when not: stacked, two short
+// answers took half of a short card from what it says.
 @container (max-width: 280px) {
-    .vault-request-card-actions,
+    .vault-request-card-actions:has(.vault-use-allow),
     .vault-request-card-actions .vault-use-allow {
         flex-direction: column;
         align-items: stretch;
         width: 100%;
     }
 
-    .vault-request-card-actions > :first-child {
+    .vault-request-card-actions:has(.vault-use-allow) > :first-child {
         margin-inline-end: 0;
+    }
+
+    .vault-request-card-actions:not(:has(.vault-use-allow)) > .ui-button {
+        flex: 1 1 auto;
     }
 }
 

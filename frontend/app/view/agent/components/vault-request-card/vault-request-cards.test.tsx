@@ -219,6 +219,16 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(scss).toMatch(/ \.vault-request-card \{[^{}]* scrollbar-gutter: stable;[^{}]*\}/);
     });
 
+    it("keeps two answers in a row in a narrow card, and one per line only where one of them says yes for good", () => {
+        // Stacked, two short answers took half of a short card from what it says. With Deny and the yeses, one per
+        // line is what keeps Always from beside Deny.
+        const scss = readFileSync(join(__dirname, "vault-request-card.scss"), "utf8").replace(/\s+/g, " ");
+        const narrow = scss.slice(scss.indexOf("@container (max-width: 280px) {"), scss.indexOf(".vault-request-card-deny-all"));
+        expect(narrow).toMatch(/\.vault-request-card-actions:has\(\.vault-use-allow\), \.vault-request-card-actions \.vault-use-allow \{ flex-direction: column;/);
+        expect(narrow).not.toMatch(/\.vault-request-card-actions, /);
+        expect(narrow).toMatch(/\.vault-request-card-actions:not\(:has\(\.vault-use-allow\)\) > \.ui-button \{ flex: 1 1 auto; \}/);
+    });
+
     it("draws a use as an Allow card, with its label", async () => {
         uses = [use()];
         await refreshVault();
