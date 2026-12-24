@@ -352,6 +352,15 @@ got=$(docker17 AGENTMUX_SHIM_FROM_CMD=1 MSYS2_ARG_CONV_EXCL=/keep -- run -w /wor
 got=$(docker17 -- run -w /work)
 [ "$got" = "excl= from=" ] && ok || bad "a call made in Git Bash was changed: [$got]"
 
+got=$(docker17 AGENTMUX_SHIM_FROM_CMD=1 -- run -w / alpine)
+[ "$got" = "excl=/ from=" ] && ok || bad "docker's -w / was not kept as typed: [$got]"
+cp "$HERE/shim" "$SHIM17/bin/cargo"; cp "$SHIM17/real/docker" "$SHIM17/real/cargo"; chmod +x "$SHIM17/bin/cargo" "$SHIM17/real/cargo"
+: >"$SHIMLOG"
+env -u AGENTMUX_BUILD_SLOT_OFF -u MSYS2_ARG_CONV_EXCL AGENTMUX_SHIM_FROM_CMD=1 PATH="$SHIM17/bin:$SHIM17/real:$PATH" \
+  bash "$SHIM17/bin/cargo" run -- / /work >/dev/null 2>&1
+got=$(cat "$SHIMLOG")
+[ "$got" = "excl=/work from=" ] && ok || bad "a bare / given to cargo switched rewriting off for every path: [$got]"
+
 # On Windows, the whole way: a batch file calls docker.cmd, and the stand-in prints what it got.
 if command -v cygpath >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
   E2E="$TMP/e2e17"; mkdir -p "$E2E/bin" "$E2E/real"

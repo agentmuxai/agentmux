@@ -241,8 +241,13 @@ if [ -n "${AGENTMUX_SHIM_FROM_CMD:-}" ]; then
   for arg in "$@"; do
     entry="${arg%%;*}"   # ";" separates the list's entries, and an entry matches a prefix
     case "$entry" in
-      */*) as_typed="${as_typed:+$as_typed;}$entry" ;;
+      # A bare "/" would exclude every "/..." argument, of the build's own scripts too. Only docker takes it
+      # (`-w /`), which starts none.
+      /) [ "$tool" = docker ] || continue ;;
+      */*) ;;
+      *) continue ;;
     esac
+    as_typed="${as_typed:+$as_typed;}$entry"
   done
   [ -n "$as_typed" ] && export MSYS2_ARG_CONV_EXCL="$as_typed"
 fi
