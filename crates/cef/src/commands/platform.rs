@@ -945,8 +945,7 @@ pub fn reveal_in_file_explorer(args: &serde_json::Value) -> Result<serde_json::V
 
     #[cfg(target_os = "windows")]
     {
-        // Convert forward slashes (from JS normalisation) back to backslashes.
-        let native = file_path.replace('/', "\\");
+        let native = explorer_path(file_path)?;
         let is_dir = std::path::Path::new(&native).is_dir();
         use std::os::windows::process::CommandExt;
         let mut explorer = std::process::Command::new("explorer.exe");
@@ -992,7 +991,18 @@ pub fn reveal_in_file_explorer(args: &serde_json::Value) -> Result<serde_json::V
     Ok(serde_json::Value::Null)
 }
 
-/// Explorer's `/select,"<path>"`: only the path is quoted, and a Windows path holds no quote.
+/// The path as Explorer is given it, with the forward slashes of the page's form turned back. One holding a `"` is
+/// refused: no Windows path does, and in the raw `/select` argument it would end the quoted path and hand Explorer the
+/// rest as more arguments.
+#[cfg(any(windows, test))]
+fn explorer_path(path: &str) -> Result<String, String> {
+    if path.contains('"') {
+        return Err("a file path can't hold a quote".to_string());
+    }
+    Ok(path.replace('/', "\\"))
+}
+
+/// Explorer's `/select,"<path>"`: only the path is quoted, and a Windows path holds no quote ([`explorer_path`]).
 #[cfg(any(windows, test))]
 fn select_argument(path: &str) -> String {
     format!("/select,\"{path}\"")
@@ -1349,7 +1359,13 @@ mod file_manager_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::select_argument;
+    use super::{explorer_path, select_argument};
+
+    #[test]
+    fn a_path_holding_a_quote_never_reaches_explorer() {
+        assert!(explorer_path(r#"C:\a" /root,C:\"#).is_err());
+        assert_eq!(explorer_path("C:/a b/c.pdf").unwrap(), r"C:\a b\c.pdf");
+    }
 
     #[test]
     fn explorer_is_given_the_path_quoted_and_the_switch_not() {

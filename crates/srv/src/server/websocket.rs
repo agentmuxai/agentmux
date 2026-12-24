@@ -327,7 +327,6 @@ impl WsConn {
         }
         tracing::info!(conn_id = %self.conn_id, "WebSocket client disconnected");
         self.state.event_bus.unregister_ws(&self.conn_id);
-        self.state.lsp_supervisor.release_connection(&self.conn_id).await;
         self.state.broker.unsubscribe_all(&self.conn_id);
         if let Some(r) = crate::backend::notify::router::get(&self.state.broker) {
             r.disconnect(&self.conn_id);
@@ -336,6 +335,8 @@ impl WsConn {
         if let Some(ref agent_id) = self.bus_agent_id {
             self.state.messagebus.unregister(agent_id);
         }
+        // Last: it waits for the language servers to end, and nothing above may wait on a slow one.
+        self.state.lsp_supervisor.release_connection(&self.conn_id).await;
     }
 }
 

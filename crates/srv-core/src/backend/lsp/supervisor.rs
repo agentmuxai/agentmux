@@ -335,8 +335,15 @@ impl LspSupervisor {
                 workspace_root: root_str,
             });
         }
-        servers.insert(key.clone(), handle);
+        servers.insert(key.clone(), handle.clone());
         self.record_hold(connection, &key).await;
+        drop(servers);
+        // One that exited before it was in the map (its runtime is missing) has had no one take it out.
+        let exited = matches!(handle.child.lock().await.try_wait(), Ok(Some(_)));
+        if exited {
+            let (servers, holds, bus) = (self.servers.clone(), self.holds.clone(), self.event_bus.clone());
+            server_output_ended(Arc::downgrade(&handle), key, server_id.clone(), servers, holds, bus).await;
+        }
 
         Ok(StartResult {
             server_id,
