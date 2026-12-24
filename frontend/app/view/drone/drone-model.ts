@@ -486,6 +486,8 @@ export class DroneViewModel {
     // so the list this pane shows is read again.
     private dronesChangedUnsub: (() => void) | null = null;
     private reconnectUnsub: (() => void) | null = null;
+    private jobsChangedUnsub: (() => void) | null = null;
+    private runsRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 
     // Idempotency flag — block-cleanup paths can call dispose() more
     // than once on the same view model. A second call would re-fire
@@ -559,7 +561,14 @@ export class DroneViewModel {
         };
         this.dronesChangedUnsub = onMuxEvent(WpsEvent.DronesChanged, catchUp);
         // An event sent while the connection was down is not sent again.
-        this.reconnectUnsub = onReconnectRefresh(catchUp);
+        this.reconnectUnsub = onReconnectRefresh(() => {
+            catchUp();
+            this.refreshOpenRuns();
+        });
+        // A run a trigger or an agent started has no subscription here; this is how the run strip hears it ended.
+        this.jobsChangedUnsub = onMuxEvent(WpsEvent.JobsChanged, () => {
+            this.runsRefreshTimer ??= setTimeout(() => this.refreshOpenRuns(), 200);
+        });
     }
 
     /** Read again who made each drone, whether it is on and how its last run went. A failure leaves the cards as they were. */
@@ -1019,13 +1028,20 @@ export class DroneViewModel {
         }
     }
 
+    private refreshOpenRuns(): void {
+        this.runsRefreshTimer = null;
+        const id = this.draftAtom().id;
+        if (id) void this.refreshRuns(id);
+    }
+
     async refreshRuns(droneId: string): Promise<void> {
         try {
             const list = await RpcApi.ListDroneRunsCommand(TabRpcClient, {
                 drone_id: droneId,
                 limit: 25,
             });
-            this.setRuns(list);
+            // Another drone may have been opened while this was asked.
+            if (!this.disposed && this.draftAtom().id === droneId) this.setRuns(list);
         } catch {
             // non-fatal
         }
@@ -1262,6 +1278,10 @@ export class DroneViewModel {
         this.dronesChangedUnsub = null;
         this.reconnectUnsub?.();
         this.reconnectUnsub = null;
+        this.jobsChangedUnsub?.();
+        this.jobsChangedUnsub = null;
+        if (this.runsRefreshTimer) clearTimeout(this.runsRefreshTimer);
+        this.runsRefreshTimer = null;
         if (this.activeRunUnsub) {
             this.activeRunUnsub();
             this.activeRunUnsub = null;

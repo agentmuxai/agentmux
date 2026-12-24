@@ -6,8 +6,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const listDrones = vi.fn();
+const listRuns = vi.fn();
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { ListDronesCommand: (...args: unknown[]) => listDrones(...args) },
+    RpcApi: {
+        ListDronesCommand: (...args: unknown[]) => listDrones(...args),
+        ListDroneRunsCommand: (...args: unknown[]) => listRuns(...args),
+    },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 const handlers = new Map<string, () => void>();
@@ -32,6 +36,7 @@ const flush = async () => {
 describe("DroneViewModel and drones:changed", () => {
     afterEach(() => {
         listDrones.mockReset();
+        listRuns.mockReset();
         handlers.clear();
         unsubscribed.length = 0;
     });
@@ -53,5 +58,40 @@ describe("DroneViewModel and drones:changed", () => {
         model.dispose();
         expect(unsubscribed).toContain("drones:changed");
         expect(handlers.has("drones:changed")).toBe(false);
+    });
+
+    // A run a trigger or an agent started has no subscription in this pane: `jobs:changed` is how it hears it ended.
+    it("reads the open drone's runs again when a run changes, and stops after dispose", async () => {
+        vi.useFakeTimers();
+        try {
+            listDrones.mockResolvedValue([]);
+            listRuns.mockResolvedValue([{ id: "r1", status: "waiting" }]);
+            const model = new DroneViewModel({ blockId: "drone-runs-block", meta: () => ({}) } as unknown as PaneTabHostContext);
+            (model as any).setDraftStore("id", "d1");
+            await model.refreshRuns("d1");
+            expect(model.runsAtom().map((r) => r.status)).toEqual(["waiting"]);
+
+            listRuns.mockResolvedValue([{ id: "r1", status: "done" }]);
+            handlers.get("jobs:changed")!();
+            handlers.get("jobs:changed")!();
+            await vi.advanceTimersByTimeAsync(300);
+            expect(model.runsAtom().map((r) => r.status)).toEqual(["done"]);
+            expect(listRuns).toHaveBeenCalledTimes(2);
+
+            model.dispose();
+            expect(handlers.has("jobs:changed")).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("drops a runs answer for a drone that is no longer open", async () => {
+        listDrones.mockResolvedValue([]);
+        const model = new DroneViewModel({ blockId: "drone-stale-block", meta: () => ({}) } as unknown as PaneTabHostContext);
+        (model as any).setDraftStore("id", "d2");
+        listRuns.mockResolvedValue([{ id: "r1", status: "done" }]);
+        await model.refreshRuns("d1");
+        expect(model.runsAtom()).toEqual([]);
+        model.dispose();
     });
 });
