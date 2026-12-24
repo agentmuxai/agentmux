@@ -6,12 +6,15 @@
 // (SPEC_BROWSER_PANE_INPUT_OWNER_2026_10_15.md §3.6): while a browser pane has
 // the keyboard the page's document isn't focused, yet the user is in this window.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const host = vi.hoisted(() => ({
     listeners: new Map<string, (payload: unknown) => void>(),
     state: null as InputOwnerReport | null,
+    reclaimWindowFocus: vi.fn((_windowLabel: string) => Promise.resolve()),
 }));
+// The hole a menu cuts through the page (pane-overlay.ts).
+vi.mock("@/util/app-api", () => ({ getApi: () => ({ browserPanes: { setOverlayClip: () => Promise.resolve() } }) }));
 vi.mock("@/app/store/global", () => ({
     getApi: () => ({
         listen: (event: string, cb: (payload: unknown) => void) => {
@@ -19,6 +22,7 @@ vi.mock("@/app/store/global", () => ({
             return Promise.resolve(() => {});
         },
         inputOwnerState: () => Promise.resolve(host.state),
+        reclaimWindowFocus: host.reclaimWindowFocus,
     }),
 }));
 
@@ -29,6 +33,8 @@ import {
     registerInputOwnerTracking,
     userInThisWindow,
 } from "./input-owner";
+import { registerPaneOverlay, type PaneOverlayHandle } from "@/app/platform/pane-overlay";
+import { __resetPaneRectRegistry, registerPaneRect } from "@/app/platform/pane-rect-registry";
 
 let n = 0;
 const report = (r: Partial<InputOwnerReport>) =>
@@ -87,5 +93,114 @@ describe("input owner (frontend)", () => {
         report({ keys: "app", n: 1001 });
         expect(inputOwnerReport()?.keys).toBe("app");
         n = 1001;
+    });
+});
+
+// Escape and the arrows are for a menu that is open over a page, and it only hears them while the app has the
+// keyboard. Opening the menu does not move the keyboard on every platform.
+describe("a menu opened over the page that has the keyboard", () => {
+    const open: PaneOverlayHandle[] = [];
+    const over = { left: 250, top: 150 };
+    const beside = { left: 0, top: 0 };
+    const show = (at: { left: number; top: number }, opts?: { keys?: boolean; passive?: boolean }) => {
+        const el = document.createElement("div");
+        const place = { ...at };
+        el.getBoundingClientRect = () => new DOMRect(place.left, place.top, 100, 50);
+        document.body.appendChild(el);
+        const handle = registerPaneOverlay(el, opts);
+        open.push(handle);
+        return { place, handle };
+    };
+    // A press by hand is a trusted event, which a test can't dispatch: call what listens for one.
+    let onPointerDown: (e: { isTrusted: boolean }) => void;
+    const press = () => onPointerDown({ isTrusted: true });
+    const asked = () => host.reclaimWindowFocus.mock.calls.length > 0;
+
+    // One clock for the group: a press of the test before is a minute old, not in the future.
+    beforeAll(() => {
+        vi.useFakeTimers();
+        const listen = vi.spyOn(document, "addEventListener");
+        registerInputOwnerTracking();
+        onPointerDown = listen.mock.calls.find(([type]) => type === "pointerdown")![1] as typeof onPointerDown;
+        listen.mockRestore();
+    });
+    afterAll(() => {
+        vi.useRealTimers();
+    });
+    beforeEach(() => {
+        vi.advanceTimersByTime(60_000);
+        registerPaneRect("page", { x: 200, y: 100, w: 400, h: 300 });
+        report({ keys: "pane", block_id: "page" });
+        host.reclaimWindowFocus.mockClear();
+    });
+    afterEach(() => {
+        for (const h of open.splice(0)) h.release();
+        __resetPaneRectRegistry();
+        document.body.innerHTML = "";
+    });
+
+    it("gets the keyboard when a press opened it", () => {
+        press();
+        show(over, { keys: true });
+        expect(host.reclaimWindowFocus).toHaveBeenCalledWith("main");
+    });
+
+    it("gets it once it is moved into place over the page", () => {
+        press();
+        const menu = show(beside, { keys: true });
+        vi.advanceTimersByTime(50);
+        expect(asked()).toBe(false);
+        Object.assign(menu.place, over);
+        menu.handle.update();
+        expect(asked()).toBe(true);
+    });
+
+    it("gets it when a right click in the page opened it", () => {
+        show(over, { keys: true });
+        host.listeners.get("browser-pane-context-menu")!({});
+        vi.advanceTimersByTime(1);
+        expect(asked()).toBe(true);
+    });
+
+    it("leaves the page its keyboard when the pointer only passed over its button, until it is pressed", () => {
+        show(over, { keys: true });
+        vi.advanceTimersByTime(5000);
+        expect(asked()).toBe(false);
+        press();
+        vi.advanceTimersByTime(1);
+        expect(asked()).toBe(true);
+    });
+
+    // browser-pane-outside-click-bridge.ts repeats a click in a page in this document, to close open menus.
+    it("a click in the page is no press for a menu that the pointer opens right after it", () => {
+        document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+        show(over, { keys: true });
+        vi.advanceTimersByTime(1);
+        expect(asked()).toBe(false);
+    });
+
+    it("leaves it with a page it is not over", () => {
+        press();
+        show(beside, { keys: true });
+        vi.advanceTimersByTime(1);
+        expect(asked()).toBe(false);
+    });
+
+    it("a tooltip or a toast over the page leaves the page its keyboard", () => {
+        press();
+        show(over);
+        show(over, { passive: true });
+        vi.advanceTimersByTime(1);
+        expect(asked()).toBe(false);
+    });
+
+    it("nothing is asked when the app has the keyboard, or the person is in another window", () => {
+        press();
+        report({ keys: "app" });
+        show(over, { keys: true });
+        report({ active: false, keys: "pane", block_id: "page" });
+        show(over, { keys: true });
+        vi.advanceTimersByTime(1);
+        expect(asked()).toBe(false);
     });
 });

@@ -154,6 +154,6 @@ describe("the row", () => {
 
         screen.getByTestId("confirm-yes").click();
         await waitFor(() => expect(mocks.unregister).toHaveBeenCalledTimes(1));
-        expect(mocks.unregister).toHaveBeenCalledWith(client, { agent_id: "camper", block_id: "block-claimed" });
+        expect(mocks.unregister).toHaveBeenCalledWith(client, { agent_id: "camper", block_id: "block-claimed", explicit: true });
     });
 });

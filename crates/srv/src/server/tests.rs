@@ -14,6 +14,7 @@ use crate::backend::wconfig;
 mod agent_move_here_tests;
 mod container_listener_tests;
 mod listener_itest;
+mod memory_history_search_tests;
 mod tower_peers_tests;
 mod turn_itest;
 pub(crate) mod two_srv;
@@ -177,6 +178,7 @@ pub(crate) fn test_state() -> AppState {
         config_watcher,
         messagebus: Arc::new(crate::backend::messagebus::MessageBus::new()),
         http_client: reqwest::Client::new(),
+        local_http_client: crate::http_client::local_client_with(|b| b),
         host_ipc: Arc::new(tokio::sync::Mutex::new(None)),
         host_reg_secret: Some("test-host-reg-secret".to_string()),
         local_web_url: String::new(),
@@ -6260,6 +6262,12 @@ fn m4a2_actor_requests(actor: &str) -> Vec<(&'static str, Method, String, serde_
             "memory_history",
             Method::GET,
             q("/api/v1/agent/memory/history", "&filename=..%2Fm4a2"),
+            json!(null),
+        ),
+        (
+            "memory_history_search",
+            Method::GET,
+            q("/api/v1/agent/memory/history/search", "&query=m4a2"),
             json!(null),
         ),
         (

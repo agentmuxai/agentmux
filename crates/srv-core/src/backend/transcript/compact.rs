@@ -218,14 +218,16 @@ impl StreamBlock {
             return false;
         }
         let s = |k: &str| complete.get(k).and_then(Value::as_str);
+        // The complete line is stored masked, so both sides are compared as stored, as [`block_is`] does.
+        let same = |k: &str, built: &str| s(k).is_some_and(|have| stored_as(have, built));
         match self.kind.as_str() {
             // A block that received citations is the complete block only when that one carries the same citations.
-            "text" => s("text") == Some(self.text.as_str()) && (self.citations.is_empty() || complete.get("citations").and_then(Value::as_array) == Some(&self.citations)),
-            "thinking" => s("thinking") == Some(self.thinking.as_str()) && (self.signature.is_empty() || s("signature") == Some(self.signature.as_str())),
+            "text" => same("text", &self.text) && (self.citations.is_empty() || complete.get("citations").and_then(Value::as_array) == Some(&self.citations)),
+            "thinking" => same("thinking", &self.thinking) && (self.signature.is_empty() || s("signature") == Some(self.signature.as_str())),
             "tool_use" | "server_tool_use" | "mcp_tool_use" => {
                 s("id") == self.start.get("id").and_then(Value::as_str)
                     && s("name") == self.start.get("name").and_then(Value::as_str)
-                    && self.input().is_some_and(|i| complete.get("input") == Some(&i))
+                    && self.input().is_some_and(|i| complete.get("input").is_some_and(|have| *have == i || stored_as(&have.to_string(), &i.to_string())))
             }
             _ => false,
         }
@@ -603,7 +605,8 @@ fn interrupted_line(id: &str, m: &Msg, unmatched: &[&StreamBlock]) -> String {
     if let Some(p) = &m.parent {
         line["parent_tool_use_id"] = p.clone();
     }
-    line.to_string()
+    // Masked as a whole: a withheld value can reach across fragments that were each clean.
+    super::withhold::text_while_open(&line.to_string()).into_owned()
 }
 
 /// Plan one window of lines (each one JSON line, without its newline). `end` says whether more lines follow.
@@ -981,6 +984,26 @@ fn reassemble_dropped(dropped: &[&str]) -> Result<HashMap<String, BTreeMap<u64, 
     Ok(by_msg)
 }
 
+/// Whether `built`, joined from fragments, is the stored text `complete`. Stored lines are masked one at a time, so a
+/// value of several lines (a key) is one mark where it was stored whole and a mark for each line where it came in
+/// pieces: there the two must be the same outside the marks of `complete`, and what stands under each mark must be only
+/// what masking in pieces leaves there ([`only_marks`]). Anything else is not the same, so the fragments are not let go.
+fn stored_as(complete: &str, built: &str) -> bool {
+    let (complete, built) = (super::withhold::text_while_open(complete), super::withhold::text_while_open(built));
+    complete == built || super::withheld_by_store::under_marks(&complete, &built).is_some_and(|under| under.into_iter().all(only_marks))
+}
+
+/// Whether `under` is marks, with nothing between, before and after them but line breaks (as they are, or as JSON holds
+/// them), spaces, a key's `BEGIN` and `END` lines, and leftovers too short to be masked as a line of a value.
+fn only_marks(under: &str) -> bool {
+    let frame = |line: &str| {
+        let label = line.strip_prefix("-----BEGIN ").or_else(|| line.strip_prefix("-----END ")).and_then(|rest| rest.strip_suffix("-----"));
+        label.is_some_and(|l| l.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b' '))
+    };
+    under.contains(super::withhold::MARK)
+        && under.replace("\\r", "\n").replace("\\n", "\n").split(super::withhold::MARK).flat_map(str::lines).map(str::trim).all(|left| left.len() < crate::backend::vault::scrub::MIN_LINE || frame(left))
+}
+
 /// Whether the content block `c` of a kept line is the reassembled block `b`.
 fn block_is(c: &Value, b: &VBlock) -> bool {
     let (kind, body, sig, extra, unknown) = b;
@@ -990,14 +1013,18 @@ fn block_is(c: &Value, b: &VBlock) -> bool {
     if *unknown {
         return serde_json::from_str::<Value>(extra).is_ok_and(|start| &start == c);
     }
-    let s = |k: &str| c.get(k).and_then(Value::as_str);
+    // The stored line is masked, so both sides are compared as stored ([`stored_as`]).
+    let masked = |v: &str| super::withhold::text_while_open(v).into_owned();
+    let s = |k: &str| c.get(k).and_then(Value::as_str).map(masked);
+    let same = |k: &str| c.get(k).and_then(Value::as_str).is_some_and(|have| stored_as(have, body));
     match kind.as_str() {
-        "text" => s("text") == Some(body.as_str()) && (extra.is_empty() || serde_json::from_str::<Vec<Value>>(extra).is_ok_and(|all| c.get("citations").and_then(Value::as_array) == Some(&all))),
-        "thinking" => s("thinking") == Some(body.as_str()) && (sig.is_empty() || s("signature") == Some(sig.as_str())),
+        "text" => same("text") && (extra.is_empty() || serde_json::from_str::<Vec<Value>>(extra).is_ok_and(|all| c.get("citations").and_then(Value::as_array) == Some(&all))),
+        "thinking" => same("thinking") && (sig.is_empty() || c.get("signature").and_then(Value::as_str) == Some(sig.as_str())),
         _ => {
             let (tid, name) = extra.split_once('\u{1}').unwrap_or(("", ""));
             let input = if body.is_empty() { Some(Value::Object(Map::new())) } else { serde_json::from_str::<Value>(body).ok() };
-            s("id") == Some(tid) && s("name") == Some(name) && input.map_or_else(|| c.get("partial_input_json").and_then(Value::as_str) == Some(body.as_str()), |i| c.get("input") == Some(&i))
+            let whole = |i: Value| c.get("input").is_some_and(|have| stored_as(&have.to_string(), &i.to_string()));
+            s("id").as_deref() == Some(tid) && s("name").as_deref() == Some(name) && input.map_or_else(|| same("partial_input_json"), whole)
         }
     }
 }

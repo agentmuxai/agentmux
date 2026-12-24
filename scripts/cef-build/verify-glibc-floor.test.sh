@@ -26,7 +26,7 @@ need="$(objdump -T /bin/ls | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/^GLIBC_//' | 
 if bash "$SCRIPT" "$TMP/rt" 99.0 >/dev/null 2>&1; then ok "passes under a high floor"; else bad "passes under a high floor"; fi
 if bash "$SCRIPT" "$TMP/rt" "$need" >/dev/null 2>&1; then ok "passes at exactly the version it needs ($need)"; else bad "passes at exactly the version it needs"; fi
 out="$(bash "$SCRIPT" "$TMP/rt" 2.0 2>&1)"; code=$?
-if [ "$code" -eq 1 ] && printf '%s' "$out" | grep -q 'libfake.so needs GLIBC_'; then ok "fails below it and names the file"; else bad "fails below it and names the file" "code=$code out=$out"; fi
+if [ "$code" -eq 1 ] && grep -q 'libfake.so needs GLIBC_' <<< "$out"; then ok "fails below it and names the file"; else bad "fails below it and names the file" "code=$code out=$out"; fi
 
 mkdir -p "$TMP/none"; printf 'x\n' > "$TMP/none/a.txt"
 bash "$SCRIPT" "$TMP/none" >/dev/null 2>&1; code=$?

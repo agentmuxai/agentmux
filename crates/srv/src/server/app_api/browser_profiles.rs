@@ -139,11 +139,16 @@ async fn ensure_agent_profile_at(path: &std::path::Path, owner: &str, name: &str
     Ok((own, changed))
 }
 
-/// The profiles, or none when the shared folder can't be resolved.
+/// The profiles. An error when the shared folder isn't available: "none" would tell the host that every profile it has was
+/// deleted, and it would drop their jars and folders.
 pub(crate) fn list() -> Result<Vec<store::BrowserProfile>, String> {
-    match store::profiles_file_path() {
+    list_at(store::profiles_file_path())
+}
+
+fn list_at(path: Option<std::path::PathBuf>) -> Result<Vec<store::BrowserProfile>, String> {
+    match path {
         Some(p) => store::read_profiles(&p),
-        None => Ok(Vec::new()),
+        None => Err("browser profiles: the shared folder isn't available".to_string()),
     }
 }
 
@@ -201,6 +206,20 @@ mod tests {
             let err = call_with(command, data, RpcContext::default()).await;
             assert!(err.contains("FORBIDDEN") && err.contains("isn't the AgentMux window"), "{command}: {err}");
         }
+    }
+
+    /// With the shared folder given up (no path), or a file that says nothing, the host is told nothing about profiles, so it
+    /// keeps every jar it has.
+    #[test]
+    fn profiles_that_cannot_be_read_are_never_reported_as_none() {
+        assert!(list_at(None).is_err());
+        assert!(crate::server::browser_identity::ids_of(list_at(None)).is_none());
+        let dir = tempfile::tempdir().unwrap();
+        let empty = dir.path().join("browser-profiles.json");
+        std::fs::write(&empty, "").unwrap();
+        assert!(crate::server::browser_identity::ids_of(list_at(Some(empty))).is_none());
+        // No file at all is a user who never made a profile.
+        assert!(crate::server::browser_identity::ids_of(list_at(Some(dir.path().join("none.json")))).is_some_and(|ids| ids.is_empty()));
     }
 
     /// The one profile an agent makes is its own, made once however many panes ask at the same moment, and it is not

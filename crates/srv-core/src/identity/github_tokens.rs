@@ -149,8 +149,15 @@ struct State {
     cache: HashMap<Want, Minted>,
     installations: Option<(i64, Vec<LinkedInstallation>)>,
     refused: HashMap<Want, (i64, TokenError)>,
+    /// Counts [`Tokens::forget`]: what was asked for before the last one is not kept.
+    forgotten: u64,
     /// One lock per token wanted, so a slow broker call for one repository doesn't hold up another's.
     locks: HashMap<Want, Arc<tokio::sync::Mutex<()>>>,
+}
+
+/// What a cached token is bound to: the account, and the GitHub user connected to it.
+fn connection_key(account_id: &str, context: &serde_json::Value) -> String {
+    format!("{account_id}/{}", context.get("github_user_id").map(|v| v.to_string()).unwrap_or_default())
 }
 
 /// The tokens srv has minted for agents.
@@ -182,19 +189,22 @@ impl Tokens {
         if let Some(found) = self.remembered(&want, now) {
             return found;
         }
+        let forgotten = self.st().forgotten;
         let result = self.mint(backend, &want, now).await;
+        // A token an agent's git or `gh` holds is never written into a transcript, until it runs out: a renewed
+        // token does not end the one it replaced, which works for its last minutes, and a disconnect only
+        // makes srv forget it, so the token still works until its expiry.
+        if let Ok(minted) = &result {
+            crate::backend::transcript::withhold::hold_until(&want.withhold_owner(), &minted.token, minted.expires_at.saturating_mul(1000));
+        }
         let mut st = self.st();
-        // Not kept if the connection changed while the broker was answering.
-        if st.connection.as_ref() != Some(&connection) {
+        // Not kept if the connection changed, or a link was ended, while the broker was answering.
+        if st.connection.as_ref() != Some(&connection) || st.forgotten != forgotten {
             return result;
         }
         match &result {
             Ok(minted) => {
                 st.refused.remove(&want);
-                // A token an agent's git or `gh` holds is never written into a transcript, until it runs out: a renewed
-                // token does not end the one it replaced, which works for its last minutes, and a disconnect only
-                // makes srv forget it, so the token still works until its expiry.
-                crate::backend::transcript::withhold::hold_until(&want.withhold_owner(), &minted.token, minted.expires_at.saturating_mul(1000));
                 st.cache.insert(want.clone(), minted.clone());
             }
             // A bad moment at the broker doesn't take back a token that still works.
@@ -213,6 +223,15 @@ impl Tokens {
         let keep: Vec<Want> = st.cache.keys().chain(st.refused.keys()).cloned().collect();
         st.locks.retain(|k, l| Arc::strong_count(l) > 1 || keep.contains(k) || *k == want);
         result
+    }
+
+    /// Drop everything held, after the person ends a link: the next command asks the broker again.
+    pub fn forget(&self) {
+        let mut st = self.st();
+        st.cache.clear();
+        st.refused.clear();
+        st.installations = None;
+        st.forgotten += 1;
     }
 
     /// Forget everything held when `connection` is not the one it was obtained under.
@@ -512,7 +531,7 @@ impl Backend for Live {
             .find(crate::identity::github_connect::is_brokered)
             .ok_or(TokenError::NoGithubAccount)?;
         github_broker::caller(&self.mstore).await?;
-        Ok(format!("{}/{}", account.id, account.context.get("id").map(|v| v.to_string()).unwrap_or_default()))
+        Ok(connection_key(&account.id, &account.context))
     }
 
     async fn revalidate(&self) -> Result<(), TokenError> {
@@ -759,6 +778,53 @@ mod tests {
         tokens.token_for(&fake, &Want { workflows: true, ..w.clone() }, NOW).await.unwrap();
         assert_eq!(fake.asked.lock().unwrap().len(), 4);
         assert_eq!(tokens.cached(), 3);
+    }
+
+    #[test]
+    fn another_github_user_on_the_same_account_is_another_connection() {
+        let key = |user: u64| connection_key("acct-1", &serde_json::json!({ "github_user_id": user }));
+        assert_ne!(key(7), key(8));
+        assert_eq!(key(7), key(7));
+    }
+
+    #[tokio::test]
+    async fn after_a_link_is_ended_the_broker_is_asked_again() {
+        let fake = Fake::new(vec![vec![link(5, "o", "active", "active")]], vec![Ok(ok_for(3600))]);
+        let tokens = Tokens::default();
+        let w = want("o", "r");
+        tokens.token_for(&fake, &w, NOW).await.unwrap();
+        tokens.forget();
+        assert_eq!(tokens.cached(), 0);
+        tokens.token_for(&fake, &w, NOW + 10).await.unwrap();
+        assert_eq!(fake.asked.lock().unwrap().len(), 2);
+        assert_eq!(*fake.listed.lock().unwrap(), 2, "the links are listed again too");
+    }
+
+    /// A link is ended while the broker is minting.
+    struct EndsDuringMint<'a>(&'a Tokens, Fake);
+
+    impl Backend for EndsDuringMint<'_> {
+        async fn installations(&self) -> Result<Vec<LinkedInstallation>, BrokerError> {
+            self.1.installations().await
+        }
+        async fn mint(&self, request: MintRequest) -> Result<InstallationToken, BrokerError> {
+            self.0.forget();
+            self.1.mint(request).await
+        }
+        async fn connection(&self) -> Result<String, TokenError> {
+            self.1.connection().await
+        }
+        async fn revalidate(&self) -> Result<(), TokenError> {
+            self.1.revalidate().await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_token_minted_while_a_link_is_ended_is_not_kept() {
+        let tokens = Tokens::default();
+        let fake = Fake::new(vec![vec![link(5, "o", "active", "active")]], vec![Ok(ok_for(3600))]);
+        tokens.token_for(&EndsDuringMint(&tokens, fake), &want("o", "r"), NOW).await.unwrap();
+        assert_eq!(tokens.cached(), 0);
     }
 
     #[tokio::test]

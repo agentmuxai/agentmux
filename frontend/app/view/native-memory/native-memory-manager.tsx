@@ -40,6 +40,7 @@ import { createConfirm, type PaneConfirm } from "@/app/element/create-confirm";
 import { askDiscard } from "@/app/view/memory-editor/editor-keys";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { getSettingPref, setSettingPref } from "@/app/store/ui-pref";
 import { useAgentDefinitions } from "@/app/view/agent/components/AgentPicker";
@@ -811,6 +812,15 @@ function watchMemoryChanges(s: ManagerState): void {
         // still-present agent's scheduled refetch isn't lost.
         onCleanup(unsub);
     });
+
+    // A change made while the websocket was down sends no event.
+    onCleanup(
+        onReconnectRefresh(() => {
+            for (const agent of untrack(() => s.agents())) fetchCountFor(s, agent);
+            const selected = untrack(s.selectedAgent);
+            if (selected) refetchSelectedAgentFiles(s, selected);
+        })
+    );
 
     // True component unmount only (registered at the component body's own
     // scope, not nested inside createEffect, so it does not re-fire on

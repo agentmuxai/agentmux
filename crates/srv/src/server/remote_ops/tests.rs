@@ -16,14 +16,14 @@ use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::server::tests::test_state;
 use crate::server::{AppState, ReactiveAuthVia};
 
-const NOW: i64 = 1_790_000_000;
+pub(super) const NOW: i64 = 1_790_000_000;
 
-fn keys(seed: u8) -> ([u8; 32], [u8; 32]) {
+pub(super) fn keys(seed: u8) -> ([u8; 32], [u8; 32]) {
     generate_lan_keypair([seed; 32])
 }
 
 /// A request `slug` signs with `private` for `audience`.
-fn request(slug: &str, nonce: &str, op: &str, audience: &str, ts: i64, private: &[u8; 32]) -> SignedRemoteOp {
+pub(super) fn request(slug: &str, nonce: &str, op: &str, audience: &str, ts: i64, private: &[u8; 32]) -> SignedRemoteOp {
     RemoteOp {
         v: REMOTE_OP_VERSION,
         op: op.into(),
@@ -40,25 +40,25 @@ fn request(slug: &str, nonce: &str, op: &str, audience: &str, ts: i64, private: 
 
 /// The LAN peers show `name` with `public` (and a UID key), and this machine has pinned that key already, as
 /// it has every name of the fleet: a name is no longer pinned by the first answer alone (lan first-pin rule).
-fn seed_pinned(state: &crate::server::AppState, name: &str, public: Vec<u8>, uid: Option<(String, Vec<u8>)>) {
+pub(super) fn seed_pinned(state: &crate::server::AppState, name: &str, public: Vec<u8>, uid: Option<(String, Vec<u8>)>) {
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
     state.mstore.lan_peer_pubkey_pin_get_or_set(name, &BASE64.encode(&public)).unwrap();
     state.lan_discovery.seed_lan_pubkey_for_test(name, public, uid);
 }
 
 /// A state whose LAN peers show `slug` with the key `public`, and the audience that names it.
-fn state_with_peer(slug: &str, public: &[u8; 32]) -> (AppState, String) {
+pub(super) fn state_with_peer(slug: &str, public: &[u8; 32]) -> (AppState, String) {
     let state = test_state();
     seed_pinned(&state, slug, public.to_vec(), None);
     let audience = lan_audience(&state.lan_key);
     (state, audience)
 }
 
-async fn run(state: &AppState, via: Option<ReactiveAuthVia>, signed: SignedRemoteOp) -> RemoteOpResult {
+pub(super) async fn run(state: &AppState, via: Option<ReactiveAuthVia>, signed: SignedRemoteOp) -> RemoteOpResult {
     receive(state, via, None, signed, NOW, 0).await
 }
 
-const PEER: Option<ReactiveAuthVia> = Some(ReactiveAuthVia::LanKey);
+pub(super) const PEER: Option<ReactiveAuthVia> = Some(ReactiveAuthVia::LanKey);
 
 #[tokio::test]
 async fn a_signed_request_from_a_proven_peer_runs_and_is_answered_with_its_audit_id() {
@@ -395,7 +395,7 @@ fn a_machine_found_at_an_ipv4_and_a_link_local_address_is_one_instance() {
 }
 
 /// The certificate an install gives `slug`'s LAN key `public`, as the agent's host answers a lookup.
-fn certificate(slug: &str, public: &[u8; 32], issued_at: i64) -> (tempfile::TempDir, WanKeyRecord) {
+pub(super) fn certificate(slug: &str, public: &[u8; 32], issued_at: i64) -> (tempfile::TempDir, WanKeyRecord) {
     let dir = tempfile::tempdir().unwrap();
     let wan = WanIdentityStore::open(&dir.path().join("wan.db")).unwrap();
     let instance = wan.instance_ensure("starpower").unwrap();
@@ -404,7 +404,7 @@ fn certificate(slug: &str, public: &[u8; 32], issued_at: i64) -> (tempfile::Temp
 }
 
 /// This machine trusts the install `instance_id`: pinned here for some agent already.
-fn trust_install(state: &AppState, instance_id: &str) {
+pub(super) fn trust_install(state: &AppState, instance_id: &str) {
     let dir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
     let wan = std::sync::Arc::new(WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
     wan.instance_ensure("receiver").unwrap();

@@ -13,18 +13,24 @@ import { openInEditor, openTerminalHere, revealInOs } from "./files-open";
 import { clipboard } from "./files-ops";
 import { isPinned, togglePin, type PlaceRef } from "./files-pins";
 import { t } from "@/app/i18n/i18n";
+import { hostLacks } from "@/util/host-caps";
 
 // Marked on the item, not read from its label: the label is in the person's language.
 const confinedItems = new WeakSet<ContextMenuItem>();
 const localItems = new WeakSet<ContextMenuItem>();
+const appItems = new WeakSet<ContextMenuItem>();
 /** One of the only actions of a pane confined to an agent's workspace folder: it lists, navigates and opens files in the Editor. */
 const confined = (item: ContextMenuItem): ContextMenuItem => (confinedItems.add(item), item);
 /** Hands its paths to this computer (an app, the file manager) or needs a Trash, so not offered on a host. */
 const thisComputer = (item: ContextMenuItem): ContextMenuItem => (localItems.add(item), item);
+/** Opens a program on this computer (an app, the file manager), so not offered on a host, nor in AgentMux Web. */
+const openedHere = (item: ContextMenuItem): ContextMenuItem => (appItems.add(item), thisComputer(item));
 
 /** On a host, only what works there; in a confined pane, only what it allows. */
 const forHost = (model: FilesModel, items: ContextMenuItem[]): ContextMenuItem[] => {
     if (model.root()) return items.filter((i) => i.type !== "action" || confinedItems.has(i));
+    // AgentMux Web: they would open on srv's machine, where the person can't see it.
+    if (hostLacks("nativeDialogs")) items = items.filter((i) => !appItems.has(i));
     if (!model.connection()) return items;
     return items.filter((i) => i.type !== "action" || !localItems.has(i));
 };
@@ -63,13 +69,13 @@ export const buildRowMenu = (model: FilesModel, entry: FsEntry, actions: RowMenu
     if (!entry.is_dir) {
         items.push(
             confined({ type: "action", label: t("filesMenus.openInEditor"), icon: MENU_ICON.openInEditor, onSelect: () => void openInEditor(model, path).catch(fail) }),
-            thisComputer({ type: "action", label: t("filesPreview.openDefault"), icon: MENU_ICON.open, onSelect: () => openWithDefaultApp(entry) })
+            openedHere({ type: "action", label: t("filesPreview.openDefault"), icon: MENU_ICON.open, onSelect: () => openWithDefaultApp(entry) })
         );
     } else {
         items.push({ type: "action", label: t("filesMenus.openTerminal"), icon: MENU_ICON.openTerminal, onSelect: () => void openTerminalHere(path, model.blockId, model.connection() || undefined).catch(fail) });
     }
     items.push(
-        thisComputer({ type: "action", label: revealInFileManagerLabel(entry.is_dir ? "folder" : "file"), icon: MENU_ICON.reveal, onSelect: () => void revealInOs(path, model.blockId).catch(fail) }),
+        openedHere({ type: "action", label: revealInFileManagerLabel(entry.is_dir ? "folder" : "file"), icon: MENU_ICON.reveal, onSelect: () => void revealInOs(path, model.blockId).catch(fail) }),
         { type: "separator" },
         { type: "action", label: t("browserMenu.cut"), icon: MENU_ICON.cut, shortcut: shortcutFor("files:cut"), onSelect: () => model.copyToClipboard("cut", many ? list : [entry]) },
         { type: "action", label: t("blockFrame.copy"), icon: MENU_ICON.copy, shortcut: shortcutFor("files:copy"), onSelect: () => model.copyToClipboard("copy", many ? list : [entry]) },
@@ -106,7 +112,7 @@ export const buildFolderMenu = (model: FilesModel, actions: Pick<RowMenuActions,
         },
         { type: "separator" },
         { type: "action", label: t("filesMenus.openTerminal"), icon: MENU_ICON.openTerminal, onSelect: () => void openTerminalHere(model.path(), model.blockId, model.connection() || undefined).catch(fail) },
-        thisComputer({ type: "action", label: revealInFileManagerLabel("folder"), icon: MENU_ICON.reveal, onSelect: () => void revealInOs(model.path(), model.blockId).catch(fail) }),
+        openedHere({ type: "action", label: revealInFileManagerLabel("folder"), icon: MENU_ICON.reveal, onSelect: () => void revealInOs(model.path(), model.blockId).catch(fail) }),
         confined({ type: "action", label: t("filesMenus.copyFolderPath"), icon: MENU_ICON.copy, onSelect: () => void navigator.clipboard?.writeText(model.path()) }),
         { type: "separator" },
         confined({ type: "action", label: model.showHidden() ? t("editorTree.hideHidden") : t("editorTree.showHidden"), icon: model.showHidden() ? MENU_ICON.hide : MENU_ICON.show, onSelect: () => model.toggleHidden() }),

@@ -11,6 +11,7 @@ import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
 import { tip } from "@/app/element/tip";
 import { Button, ConfirmPanel, EmptyState, Field, Notice, Pill, SectionHeader, Select, StatusDot, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { accountSignInOffered } from "@/app/store/server-caps";
 import "@/app/view/identity/identity-view.scss";
 import type { AssistantEnded } from "@/types/rpc/AssistantEnded";
 import type { AssistantRow } from "@/types/rpc/AssistantRow";
@@ -18,6 +19,7 @@ import { AssistantActivity, AssistantTally } from "./assistants-activity";
 import { Address, ConnectCard } from "./assistants-connect";
 import {
     ageOf,
+    answersLine,
     scopesOfferedTo,
     briefStatus,
     clockOf,
@@ -46,7 +48,7 @@ function ScopeSwitches(props: { row: AssistantRow; m: AssistantsModel }): JSX.El
                     <Field label={s.label()} description={s.tip()} layout="compact">
                         <Switch
                             checked={props.row.scopes.includes(s.id)}
-                            disabled={props.m.busy() === props.row.id || lastOne(props.row, s.id)}
+                            disabled={props.m.held(props.row.id) || lastOne(props.row, s.id)}
                             onChange={(on) => void props.m.setScopes(props.row.id, scopesWith(props.row.scopes, s.id, on))}
                         />
                     </Field>
@@ -66,7 +68,7 @@ function PublicMark(props: { row: AssistantRow; m: AssistantsModel }): JSX.Eleme
             <Field label={t("connectors.assistants.public.label")} description={t("connectors.assistants.public.tip", { name: props.row.name })} layout="compact">
                 <Switch
                     checked={props.row.public}
-                    disabled={props.m.busy() === props.row.id}
+                    disabled={props.m.held(props.row.id)}
                     onChange={(on) => void props.m.setPublic(props.row.id, on)}
                 />
             </Field>
@@ -87,10 +89,10 @@ function Wanted(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
             title={t("connectors.assistants.wanted.title", { name: props.row.name })}
             actions={
                 <>
-                    <Button tone="accent" density="compact" disabled={props.m.busy() === props.row.id} onClick={() => allow()}>
+                    <Button tone="accent" density="compact" disabled={props.m.held(props.row.id)} onClick={() => allow()}>
                         {t("connectors.assistants.wanted.allow")}
                     </Button>
-                    <Button density="compact" disabled={props.m.busy() === props.row.id} onClick={() => props.m.dismiss(props.row.id)}>
+                    <Button density="compact" disabled={props.m.held(props.row.id)} onClick={() => props.m.dismiss(props.row.id)}>
                         {t("connectors.assistants.wanted.dismiss")}
                     </Button>
                 </>
@@ -130,10 +132,51 @@ function CloudPause(props: { row: AssistantRow }): JSX.Element {
     );
 }
 
+/** Has this computer answer for the assistant, where another one does now. */
+function AnswerHere(props: { row: AssistantRow; m: AssistantsModel; busy: boolean }): JSX.Element {
+    return (
+        <Show when={props.row.answers !== "here" && props.row.answers !== ""}>
+            <Button density="compact" disabled={props.busy} onClick={() => props.m.answerHere(props.row.id)}>
+                {t("connectors.assistants.answerHere")}
+            </Button>
+        </Show>
+    );
+}
+
+/** Who receives the assistant's messages: a line, or a choice when there is more than one to name. */
+function Leader(props: { row: AssistantRow; m: AssistantsModel }): JSX.Element {
+    // The recorded leader may have lost the leader seat since. It still receives the messages, so it is listed, marked.
+    const choices = () => {
+        const { leader, leaders } = props.row;
+        const listed = leaders.map((l) => ({ value: l, label: l }));
+        if (leader && !leaders.includes(leader)) {
+            listed.unshift({ value: leader, label: t("connectors.assistants.leader.noSeat", { name: leader }) });
+        }
+        return listed;
+    };
+    return (
+        <Show when={choices().length > 1} fallback={
+            <Show when={props.row.leader}>
+                <p class="assistants-note">{t("connectors.assistants.leader", { name: props.row.leader ?? "" })}</p>
+            </Show>
+        }>
+            <Field label={t("connectors.assistants.leader.choose")} description={t("connectors.assistants.leader.tip")} layout="compact">
+                <Select
+                    value={props.row.leader ?? ""}
+                    options={choices()}
+                    disabled={props.m.held(props.row.id)}
+                    onChange={(leader) => void props.m.setLeader(props.row.id, leader)}
+                />
+            </Field>
+        </Show>
+    );
+}
+
 function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => boolean }): JSX.Element {
     const [scopesOpen, setScopesOpen] = createSignal(false);
     const [activityOpen, setActivityOpen] = createSignal(false);
     const [ending, setEnding] = createSignal(false);
+    // Pause, Resume and Disconnect stay open while the list cannot be read: the person can always stop an assistant.
     const busy = () => props.m.busy() === props.row.id;
     const paused = () => props.row.status === "paused";
     const status = () => rowStatus(props.row);
@@ -154,20 +197,10 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
             </Show>
             <div class="assistants-board">{t("connectors.assistants.board", { name: props.row.name })}</div>
             <p class="assistants-permissions">{permissionsLine(props.row.scopes)}</p>
-            <Show when={props.row.leaders.length > 1} fallback={
-                <Show when={props.row.leader}>
-                    <p class="assistants-note">{t("connectors.assistants.leader", { name: props.row.leader ?? "" })}</p>
-                </Show>
-            }>
-                <Field label={t("connectors.assistants.leader.choose")} description={t("connectors.assistants.leader.tip")} layout="compact">
-                    <Select
-                        value={props.row.leader ?? ""}
-                        options={props.row.leaders.map((l) => ({ value: l, label: l }))}
-                        disabled={props.m.busy() === props.row.id}
-                        onChange={(leader) => void props.m.setLeader(props.row.id, leader)}
-                    />
-                </Field>
+            <Show when={props.row.answers !== ""}>
+                <p class="assistants-note" data-answers={props.row.answers}>{answersLine(props.row)}</p>
             </Show>
+            <Leader row={props.row} m={props.m} />
             <AssistantTally id={props.row.id} visible={props.visible} epoch={props.m.refreshEpoch} />
             <Show when={props.row.status === "paused" && props.row.paused_for === "abuse"}>
                 <CloudPause row={props.row} />
@@ -200,6 +233,7 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
                         {t("connectors.assistants.resume")}
                     </Button>
                 </Show>
+                <AnswerHere row={props.row} m={props.m} busy={busy()} />
                 <Button density="compact" tone="danger" disabled={busy() || ending()} onClick={() => setEnding(true)}>
                     {t("connectors.assistants.revoke")}
                 </Button>
@@ -229,6 +263,20 @@ function Row(props: { row: AssistantRow; m: AssistantsModel; visible: () => bool
     );
 }
 
+/** A workspace that gets its account from AgentMux Cloud has no sign-in to read or change the person's assistants with. */
+function DesktopOnly(): JSX.Element {
+    return (
+        <div class="identity-view accounts-manager">
+            <div class="identity-body accounts-manager-body">
+                <section class="ui-card-section ui-density-compact connectors-section assistants" aria-label={t("connectors.assistants.title")}>
+                    <SectionHeader title={t("connectors.assistants.title")} />
+                    <EmptyState title={t("connectors.assistants.desktopOnly.title")}>{t("connectors.assistants.desktopOnly.body")}</EmptyState>
+                </section>
+            </div>
+        </div>
+    );
+}
+
 /** A connection that ran out: what it was and the day, so the person knows why it stopped. */
 function EndedRow(props: { row: AssistantEnded }): JSX.Element {
     return (
@@ -245,6 +293,14 @@ function EndedRow(props: { row: AssistantEnded }): JSX.Element {
 }
 
 export function AssistantsSection(props: { visible: () => boolean }): JSX.Element {
+    return (
+        <Show when={accountSignInOffered()} fallback={<DesktopOnly />}>
+            <AssistantsList visible={props.visible} />
+        </Show>
+    );
+}
+
+function AssistantsList(props: { visible: () => boolean }): JSX.Element {
     // The ids the list had when the connect card opened: one that is not among them is the assistant that just signed in.
     // A connection this card just minted is added here, and the card stays up while its token is on screen.
     const [connecting, setConnecting] = createSignal<string[] | null>(null);

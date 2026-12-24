@@ -6,6 +6,6 @@ import type { GithubInstallationsAction } from "./GithubInstallationsAction";
  */
 export type GithubInstallationsReq = { action: GithubInstallationsAction, 
 /**
- * `unlink`: the installation's id, as text.
+ * `unlink` and `link`: the installation's id, as text.
  */
 installationId?: string | null, };

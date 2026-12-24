@@ -114,6 +114,68 @@ fn a_stored_transcript_never_holds_a_token_an_agent_printed() {
 }
 
 #[test]
+fn a_connector_name_with_a_secret_word_inside_another_word_withholds_nothing() {
+    let config = json!({
+        "env": { "GIT_AUTHOR_EMAIL": "made-up-author@example.com", "AUTH_URL": "https://signin.example.com/start", "KEYBOARD_LAYOUT": "made-up-layout-7" },
+        "headers": { "X-Author-Name": "Made Up Author 81", "X-Api-Key": "connector-header-key-5531-MnOpQr" }
+    });
+    crate::backend::storage::mcp_servers::withhold_secrets_of(&config.to_string());
+    for ordinary in ["made-up-author@example.com", "https://signin.example.com/start", "made-up-layout-7", "Made Up Author 81"] {
+        assert_eq!(withhold::text(ordinary), ordinary, "ordinary text is left alone");
+    }
+    assert!(!withhold::text("seen connector-header-key-5531-MnOpQr").contains("5531"));
+}
+
+#[test]
+fn a_connector_env_name_with_a_secrets_ending_is_withheld() {
+    let names = ["SERVICE_APIKEY", "GITHUB_PAT", "SITE_COOKIE", "NPM_AUTH", "COOKIE"];
+    let env: serde_json::Map<String, serde_json::Value> =
+        names.iter().map(|n| (n.to_string(), json!(format!("connector-ending-{n}-6642")))).collect();
+    crate::backend::storage::mcp_servers::withhold_secrets_of(&json!({ "env": env }).to_string());
+    for name in names {
+        let secret = format!("connector-ending-{name}-6642");
+        assert!(!withhold::text(&format!("seen {secret}")).contains(&secret), "{name}");
+    }
+}
+
+#[test]
+fn a_secret_word_anywhere_in_a_connector_name_withholds_its_value() {
+    let env_names = [
+        "GITHUB_TOKEN_RW", "API_KEY_PROD", "TOKEN_1", "DATABASE_PASSWORD_PROD", "GITHUBTOKEN", "githubToken", "SIGNING_SECRET2",
+        "AUTHORIZATION", "PROXY_AUTH_HEADER", "GOOGLE_OAUTH", "OAUTH", "AWS_SECRETKEY", "MINIO_ACCESSKEY", "PRIVATEKEY",
+        "SIGNINGKEY", "AUTHKEY", "GITHUB_TOKENS", "API_TOKENS",
+    ];
+    let header_names = [
+        "X-ClientSecret", "X-Clientsecret", "X-Goog-Api-Key", "Authorization", "X-Session-Cookie", "X-Secretkey",
+        "X-Accesskey", "Privatekey", "X-Signingkey", "X-Authkey", "X-Api-Tokens",
+    ];
+    let section = |names: &[&str]| -> serde_json::Map<String, serde_json::Value> {
+        names.iter().map(|n| (n.to_string(), json!(format!("connector-word-{n}-7753")))).collect()
+    };
+    let config = json!({ "env": section(&env_names), "headers": section(&header_names) });
+    crate::backend::storage::mcp_servers::withhold_secrets_of(&config.to_string());
+    for name in env_names.iter().chain(&header_names) {
+        let secret = format!("connector-word-{name}-7753");
+        assert!(!withhold::text(&format!("seen {secret}")).contains(&secret), "{name}");
+    }
+}
+
+#[test]
+fn a_connector_env_name_whose_last_word_is_something_else_withholds_nothing() {
+    let names = [
+        "TOKEN_URL", "SSH_KEY_PATH", "SECRET_FILE", "KEY_NAME", "AWS_ACCESS_KEY_ID", "TOKEN_EMAIL", "SECRET_LAYOUT", "AUTH_MODE",
+        "HOTKEY", "OAUTH_CLIENT_ID", "AUTHOR",
+    ];
+    let env: serde_json::Map<String, serde_json::Value> =
+        names.iter().map(|n| (n.to_string(), json!(format!("connector-other-{n}-8864")))).collect();
+    crate::backend::storage::mcp_servers::withhold_secrets_of(&json!({ "env": env }).to_string());
+    for name in names {
+        let value = format!("connector-other-{name}-8864");
+        assert_eq!(withhold::text(&value), value, "{name}");
+    }
+}
+
+#[test]
 fn only_the_secret_values_of_a_connector_config_are_withheld() {
     let config = json!({
         "command": "npx",

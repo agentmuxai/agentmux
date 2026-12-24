@@ -186,8 +186,6 @@ events! {
     WidgetRequests: super::mps::EVENT_WIDGET_REQUESTS => WidgetRequestsEvent,
     /// The agents' asks for the person's go-ahead with a host agent that shares a folder with a container agent.
     FolderOverlapAsks: super::mps::EVENT_FOLDER_OVERLAP_ASKS => FolderOverlapAsksEvent,
-    /// The agents' asks to move or forget a pin, waiting for the person.
-    PinAsks: super::mps::EVENT_PIN_ASKS => PinAsksEvent,
     /// The agents' proposals to add a service to the Jekt registry, waiting for the person.
     ServiceAsks: super::mps::EVENT_SERVICE_ASKS => ServiceAsksEvent,
     /// The Vault changed, or its agents' requests did; never an entry or a value.
@@ -577,13 +575,6 @@ pub struct WidgetRequestsEvent {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct FolderOverlapAsksEvent {
     pub asks: Vec<crate::backend::folder_overlap_asks::FolderAsk>,
-}
-
-/// `pinasks`: the asks now waiting for the person.
-#[derive(Debug, Clone, Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../../frontend/types/rpc/")]
-pub struct PinAsksEvent {
-    pub asks: Vec<crate::backend::pin_asks::PinAsk>,
 }
 
 /// `serviceasks`: the proposals now waiting for the person.

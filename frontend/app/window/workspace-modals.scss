@@ -12,10 +12,20 @@
     justify-content: space-between;
     gap: var(--space-2);
     width: 100%;
+    min-width: 0;
     text-align: left;
 }
 
+// A long name gives way to an ellipsis; the windows line keeps its words.
+.workspace-picker-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .workspace-picker-detail {
+    flex-shrink: 0;
     color: var(--secondary-text-color);
     font-size: var(--text-xs);
 }

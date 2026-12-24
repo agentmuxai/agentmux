@@ -141,7 +141,7 @@ vi.mock("@/app/window/window-close", () => ({
         onRemoving?.();
     },
     reopenClosedWindow: async (ws: string) => void log(`reopenClosedWindow ${ws}`),
-    removeClosedWindow: async (ws: string) => void log(`removeClosedWindow ${ws}`),
+    requestRemoveClosedWindow: async (w: { workspaceid: string }) => void log(`removeClosedWindow ${w.workspaceid}`),
 }));
 vi.mock("@/app/element/ui/open-menu-at", async (original) => ({
     ...(await original<typeof import("@/app/element/ui/open-menu-at")>()),

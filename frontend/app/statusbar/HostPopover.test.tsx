@@ -79,6 +79,7 @@ vi.mock("@/util/platformutil", () => ({
 
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { HostPopover, HostPopoverPanel } from "./HostPopover";
+import { onSrvInfo, UI_VERSION } from "@/app/store/srv-info";
 
 const settingsMock = vi.fn((): Record<string, unknown> => ({}));
 
@@ -731,3 +732,40 @@ describe("HostPopoverPanel — the LAN switch follows the server's capability ta
     });
 });
 
+
+describe("in a cloud workspace", () => {
+    beforeEach(() => {
+        cleanup();
+        onSrvInfo({ version: UI_VERSION, serverKind: "web", caps: { "lan.discovery": "never", "relay.connect": "no", "container.agents": "no", "secrets.store": "workspace-files" } });
+        vi.mocked(useMuxBusStatus).mockReturnValue(muxbus);
+    });
+    afterEach(() => {
+        cleanup();
+        onSrvInfo({ version: UI_VERSION });
+    });
+
+    it("the panel says nothing can connect to it, in place of the LAN state and the publish switch", () => {
+        renderPanel(muxbus, { onPublishToggle: () => {} });
+        expect(screen.getByTestId("workspace-unreachable").textContent).toBe("Phones and other computers can't connect to a cloud workspace yet.");
+        expect(screen.queryByTestId("lan-state")).toBeNull();
+        expect(screen.queryByTestId("publish-presence")).toBeNull();
+    });
+
+    it("the pill has no LAN mark", () => {
+        const { container } = render(() => <HostPopover />);
+        expect(container.querySelector(".status-hostname")?.textContent).toBe("narko");
+        expect(container.querySelector(".status-lan-diamond")).toBeNull();
+    });
+});
+
+it("elsewhere the panel keeps the LAN state and the publish switch, and the pill its mark", () => {
+    vi.mocked(useMuxBusStatus).mockReturnValue(muxbus);
+    renderPanel(muxbus, { onPublishToggle: () => {} });
+    expect(screen.queryByTestId("workspace-unreachable")).toBeNull();
+    expect(screen.getByTestId("lan-state")).toBeTruthy();
+    expect(screen.getByTestId("publish-presence")).toBeTruthy();
+    cleanup();
+    const { container } = render(() => <HostPopover />);
+    expect(container.querySelector(".status-lan-diamond")).not.toBeNull();
+    cleanup();
+});

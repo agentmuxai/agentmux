@@ -16,6 +16,7 @@ import { HighlightedCode } from "../agent/components/HighlightedCode";
 import { Button } from "@/app/element/ui";
 import { PREVIEW_TEXT_BYTES, previewFacts, type Preview } from "./files-preview-state";
 import { t } from "@/app/i18n/i18n";
+import { hostLacks } from "@/util/host-caps";
 
 type Kind<K extends Preview["kind"]> = Accessor<Extract<Preview, { kind: K }>>;
 type Open = { onOpen: (entry: FsEntry) => void };
@@ -103,9 +104,11 @@ function NoPreviewCard(props: { p: Kind<"binary" | "other"> } & { onOpenWithOs: 
             <div class="files-preview-facts">
                 {p().kind === "binary" ? t("filesPreview.notText") : ((p() as { reason?: string }).reason ?? t("filesPreview.none"))}
             </div>
-            <Button class="files-button" onClick={() => props.onOpenWithOs(p().entry)}>
-                {t("filesPreview.openDefault")}
-            </Button>
+            <Show when={!hostLacks("nativeDialogs")}>
+                <Button class="files-button" onClick={() => props.onOpenWithOs(p().entry)}>
+                    {t("filesPreview.openDefault")}
+                </Button>
+            </Show>
         </div>
     );
 }

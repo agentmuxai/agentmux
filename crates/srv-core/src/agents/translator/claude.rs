@@ -27,7 +27,7 @@
 //!   `tool_result` extraction as above (Anthropic sometimes carries
 //!   tool results here instead of a top-level `user` frame; mirrors
 //!   TS's `handleMessageStart`).
-//! - `result.cost_usd` + `result.usage` — emits `AgentEvent::Cost`.
+//! - `result.total_cost_usd` (older: `cost_usd`) + `result.usage` — emits `AgentEvent::Cost`.
 //!   Then, if `result.is_error` is true, emits `AgentEvent::Error`
 //!   (mirrors TS's `error_result`); otherwise emits `AgentEvent::Done`
 //!   whose `response` is the explicit `result.result` field if
@@ -279,10 +279,9 @@ fn handle_assistant_message(t: &mut ClaudeTranslator, frame: &Value, _out: &mut 
 }
 
 fn handle_result(t: &mut ClaudeTranslator, frame: &Value, out: &mut Vec<AgentEvent>) {
-    let cost_usd = frame
-        .get("cost_usd")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0);
+    // Neither name: the cost is unknown, which is not the same as $0.
+    let named = |key: &str| frame.get(key).and_then(Value::as_f64);
+    let cost_usd = named("total_cost_usd").or_else(|| named("cost_usd"));
     let tokens = parse_usage(frame.get("usage"));
     out.push(AgentEvent::Cost { cost_usd, tokens });
 
@@ -575,7 +574,7 @@ mod tests {
         assert_eq!(events.len(), 2);
         match &events[0] {
             AgentEvent::Cost { cost_usd, tokens } => {
-                assert_eq!(*cost_usd, 0.0123);
+                assert_eq!(*cost_usd, Some(0.0123));
                 assert_eq!(tokens.input, 100);
                 assert_eq!(tokens.output, 50);
                 assert_eq!(tokens.cache_creation, 0);
@@ -1019,5 +1018,19 @@ mod tests {
             }
         }));
         assert!(events.is_empty());
+    }
+
+    #[test]
+    fn the_cost_is_read_under_the_name_the_cli_gives_it() {
+        let cost = |frame: Value| match ClaudeTranslator::new().translate(frame).remove(0) {
+            AgentEvent::Cost { cost_usd, .. } => cost_usd,
+            other => panic!("expected the cost first, got {other:?}"),
+        };
+        let line: Value = serde_json::from_str(include_str!("claude_result_line.json")).unwrap();
+        assert_eq!(cost(line.clone()), Some(0.0006554000000000001));
+        assert_eq!(cost(json!({ "type": "result", "cost_usd": 0.5 })), Some(0.5), "the older name");
+        let mut silent = line;
+        silent.as_object_mut().unwrap().remove("total_cost_usd");
+        assert_eq!(cost(silent), None, "a line that names no cost is not a line that says $0");
     }
 }

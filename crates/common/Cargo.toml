@@ -87,3 +87,5 @@ tempfile = "3"
 proptest = { version = "1", default-features = false, features = ["std"] }
 # local_http.rs's test runs with its feature on, whichever crate is built with it.
 agentmux-common = { path = ".", features = ["local-http"] }
+# local_http_proxy_tests.rs: a request needs a runtime.
+tokio = { version = "1", features = ["rt", "net", "time"] }

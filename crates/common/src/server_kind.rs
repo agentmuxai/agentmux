@@ -211,6 +211,10 @@ cap_enum!(
     Lifecycle { PersonStops => "person-stops", CloudStops => "cloud-stops" }
 );
 cap_enum!(
+    /// `time.zone`: whose time zone "local time" is.
+    TimeZone { Computer => "computer", Page => "page" }
+);
+cap_enum!(
     /// `version.install_kind`: which family of install labels the version panel shows.
     InstallLabels { Desktop => "desktop", Headless => "headless", Workspace => "workspace" }
 );
@@ -243,6 +247,7 @@ pub struct ServerCaps {
     /// srv writes a crash dump of its own where the OS lets its crash monitor run (Windows today).
     pub crash_reports: bool,
     pub lifecycle_stop: Lifecycle,
+    pub time_zone: TimeZone,
     pub version_install_kind: InstallLabels,
 }
 
@@ -274,6 +279,7 @@ impl ServerCaps {
             ("telemetry", flag(self.telemetry)),
             ("crash.reports", flag(self.crash_reports)),
             ("lifecycle.stop", self.lifecycle_stop.name()),
+            ("time.zone", self.time_zone.name()),
             ("version.install_kind", self.version_install_kind.name()),
         ]
     }
@@ -306,6 +312,7 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
         telemetry: false,
         crash_reports: true,
         lifecycle_stop: Lifecycle::PersonStops,
+        time_zone: TimeZone::Computer,
         version_install_kind: InstallLabels::Desktop,
     };
     match kind {
@@ -351,6 +358,7 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
             agents_provider_login: ProviderLogin::UrlAndCode,
             crash_reports: false,
             lifecycle_stop: Lifecycle::CloudStops,
+            time_zone: TimeZone::Page,
             version_install_kind: InstallLabels::Workspace,
             ..desktop
         },
@@ -434,6 +442,7 @@ mod tests {
         assert!(d.relay_connect && h.relay_connect && !w.relay_connect);
         assert_eq!(w.lan_discovery, Lan::Never);
         assert_eq!(h.lan_discovery, Lan::AskedAtSetup);
+        assert_eq!((d.time_zone, h.time_zone, w.time_zone), (TimeZone::Computer, TimeZone::Computer, TimeZone::Page));
         assert!(!w.update_self_apply && w.update_who == UpdateWho::Cloud);
         // Parity is the default: the rows that are "same" in the spec are the same here.
         for (id, on_desktop) in d.rows() {
@@ -476,7 +485,7 @@ mod tests {
         for id in &in_spec {
             assert!(in_code.contains(id), "{id} is a row of the spec's table but not a capability in the code");
         }
-        assert_eq!(in_code.len(), 24);
+        assert_eq!(in_code.len(), 25);
         // Every kind answers every row with a name of its own, none empty.
         for k in [ServerKind::Desktop, ServerKind::Headless, ServerKind::Web] {
             let rows = caps_for(k).rows();

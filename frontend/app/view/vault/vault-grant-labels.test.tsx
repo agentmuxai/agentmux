@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { agentGrantLabel, grantText, isSiteGrant, parseAgentGrant, signinGrantAgent, signinGrantLabel, type AgentNames } from "./vault-grant-labels";
+import { agentGrantLabel, grantText, isSiteGrant, parseAgentGrant, settingGrantLabel, signinGrantAgent, signinGrantLabel, type AgentNames } from "./vault-grant-labels";
 
 const UID = "d96f0fae-d8b4-4816-a821-c8034c4f6ada";
 const names: AgentNames = (agent) => (agent === UID ? "Tester" : undefined);
@@ -63,5 +63,13 @@ describe("an agent's standing grant as a person reads it", () => {
         expect(parseAgentGrant(fill)).toEqual({ uid: UID, what: "fill", scope: "https://mail.example" });
         expect(parseAgentGrant("https://mail.example")).toBeNull();
         expect(parseAgentGrant(`agent:${UID}|other|x`)).toBeNull();
+    });
+});
+
+describe("a setting's grant as a person reads it", () => {
+    it("names the setting, and whose settings file when it is not the reader's", () => {
+        expect(settingGrantLabel("setting:voice:groqApiKey")).toBe("Voice input's Groq key");
+        expect(settingGrantLabel("setting:voice:groqApiKey@dev")).toBe("Voice input's Groq key (channel dev)");
+        expect(settingGrantLabel("setting:voice:groqApiKey@*")).toBe("Voice input's Groq key (shared settings)");
     });
 });

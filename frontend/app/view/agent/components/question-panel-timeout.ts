@@ -3,7 +3,7 @@
 
 /** The auto-timeout: one timer per head question, its published copy, and Cancel (which stops it). */
 
-import { createEffect, on, onCleanup } from "solid-js";
+import { createEffect, createMemo, on, onCleanup } from "solid-js";
 import {
     endQuestionTimer,
     reconcileQuestionTimer,
@@ -27,12 +27,18 @@ export function useQuestionTimeout(s: QuestionState, a: QuestionAnswers, rec: Re
     // survives untouched. See
     // docs/specs/SPEC_ASK_USER_QUESTION_AUTO_TIMEOUT_2026_08_06.md §5.1.
     //
-    // A fresh full timer per head question. With nothing pending this also
-    // clears a timer key a crashed owner left in block meta (§2.2 of the
-    // Swarm question spec).
+    // A fresh full timer per head question, only while it may be answered for
+    // the person (`mayAutoAnswer`). With nothing to time this also clears a
+    // timer key a crashed owner left in block meta (§2.2 of the Swarm question
+    // spec). A memo, so a change that leaves the answer the same does not
+    // restart the countdown.
+    const timed = createMemo(() => {
+        const id = s.request()?.tool_use_id;
+        return id && (s.props.mayAutoAnswer?.(id) ?? true) ? id : undefined;
+    });
     createEffect(
         on(
-            () => s.request()?.tool_use_id,
+            timed,
             (id) => {
                 if (!id) {
                     endQuestionTimer(s.timerKey, { publish: s.publish });

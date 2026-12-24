@@ -232,3 +232,21 @@ fn a_restore_of_a_merge_puts_back_the_merged_away_file() {
     assert_eq!(by("m.md").change, Change::Write("M".into()));
     assert_eq!((by("m__conflict_1.md").expect, by("m__conflict_1.md").change), (Expect::Absent, Change::Write("M!".into())));
 }
+
+#[test]
+fn taking_back_a_stopped_apply_undoes_only_what_it_had_done() {
+    let noted = [applied(rewrite("o1", "a.md", "A", "A2"))];
+    // The merge wrote its file and stopped; the file it merges away was edited since. The add was not reached.
+    let unfinished = [merge("o2", "m.md", "M", "m2.md", "M2", "MM"), add("o3", "c.md", "C")];
+    let files = disk(&[("a.md", "A2"), ("m.md", "MM"), ("m2.md", "M2, edited")]);
+    let got = steps(plan_take_back(&noted, &unfinished, &|f| files.get(f).map(|t| content_hash(t))));
+    let named: Vec<(&str, &Change)> = got.iter().map(|s| (s.file.as_str(), &s.change)).collect();
+    assert_eq!(named, [("a.md", &Change::Write("A".into())), ("m.md", &Change::Write("M".into()))]);
+}
+
+#[test]
+fn taking_back_is_stale_when_a_file_the_apply_wrote_was_edited_since() {
+    let noted = [applied(rewrite("o1", "a.md", "A", "A2"))];
+    let files = disk(&[("a.md", "A2 and more")]);
+    assert_eq!(plan_take_back(&noted, &[], &|f| files.get(f).map(|t| content_hash(t))), Plan::Stale(vec!["a.md".into()]));
+}

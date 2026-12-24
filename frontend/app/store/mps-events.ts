@@ -184,8 +184,6 @@ export const WpsEvent = {
     WidgetRequests: "widgetrequests",
     /** Agents' asks for the go-ahead with a host agent that shares a folder with a container agent: `{ asks }`. */
     FolderOverlapAsks: "folderoverlapasks",
-    /** Agents' asks to move or forget a pin, waiting for the person: `{ asks }`. */
-    PinAsks: "pinasks",
     /** Agents' proposals to add a service to the Jekt registry, waiting for the person: `{ asks }`. */
     ServiceAsks: "serviceasks",
     /** The Vault changed, or agents' requests for entries did: `{ requests, changed_ms }`. */
