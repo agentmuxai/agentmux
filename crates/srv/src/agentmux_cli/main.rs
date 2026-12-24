@@ -666,7 +666,9 @@ fn prepare_data(paths: &DataPaths, srv: &Path) -> Result<(), i32> {
         .stdout(out)
         .stderr(err)
         .no_window();
-    let mut progress = prepare_child::Progress::new(&paths.data_dir, paths.data_dir.join(winsvc_plan::PROGRESS_FILE));
+    // The preparation also backs up the shared stores, which alone can take a long time.
+    let written = vec![paths.data_dir.clone(), paths.state_dir.join("backups")];
+    let mut progress = prepare_child::Progress::new(written, paths.data_dir.join(winsvc_plan::PROGRESS_FILE));
     let status = match prepare_child::PREPARING.run(&mut cmd, prepare_child::BEAT, || progress.beat()) {
         Ok(prepare_child::Ran::Ended(status)) => Ok(status),
         // A stop ended it: the start ends cleanly, so nothing starts the service again by itself.

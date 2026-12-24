@@ -97,12 +97,12 @@ impl Preparing {
     }
 }
 
-/// A mark of the data that changes while it is copied or migrated: the sizes and change times of its files. Taken by the
+/// A mark of the folders written while the data is prepared: the sizes and change times of their files. Taken by the
 /// service's own account, which can open every one of them: an account that cannot sees a size that lags, or nothing.
 /// `but` is the progress file itself, which must not count as progress.
-fn data_mark(data: &Path, but: &Path) -> u64 {
+fn data_mark(data: &[PathBuf], but: &Path) -> u64 {
     let mut mark = 0u64;
-    let mut folders = vec![data.to_path_buf()];
+    let mut folders = data.to_vec();
     while let Some(folder) = folders.pop() {
         let Ok(entries) = std::fs::read_dir(&folder) else { continue };
         for entry in entries.flatten() {
@@ -125,15 +125,16 @@ fn data_mark(data: &Path, but: &Path) -> u64 {
 
 /// The progress of a preparation, as a count in a file that grows each time the data is seen to have changed.
 pub(crate) struct Progress {
-    data: PathBuf,
+    data: Vec<PathBuf>,
     file: PathBuf,
     last: Option<u64>,
     count: u64,
 }
 
 impl Progress {
-    pub(crate) fn new(data: &Path, file: PathBuf) -> Self {
-        Self { data: data.to_path_buf(), file, last: None, count: 0 }
+    /// `data` is every folder the preparation writes in: the version's own, and where the shared stores are backed up.
+    pub(crate) fn new(data: Vec<PathBuf>, file: PathBuf) -> Self {
+        Self { data, file, last: None, count: 0 }
     }
 
     pub(crate) fn beat(&mut self) {
@@ -272,7 +273,8 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("db")).unwrap();
         let file = dir.path().join("start-progress");
         let read = || std::fs::read_to_string(&file).unwrap();
-        let mut progress = Progress::new(dir.path(), file.clone());
+        let backups = tempfile::tempdir().unwrap();
+        let mut progress = Progress::new(vec![dir.path().to_path_buf(), backups.path().to_path_buf()], file.clone());
         progress.beat();
         assert_eq!(read(), "1");
         progress.beat();
@@ -284,5 +286,8 @@ mod tests {
         std::fs::write(dir.path().join("db").join("filestore.db.copying"), b"one and more").unwrap();
         progress.beat();
         assert_eq!(read(), "3");
+        std::fs::write(backups.path().join("store.db.copying"), b"one").unwrap();
+        progress.beat();
+        assert_eq!(read(), "4", "backing up the shared stores is progress");
     }
 }
