@@ -304,14 +304,14 @@ fn run_with_dry_run_reports_and_removes_nothing_and_only_limits_a_removal_to_wha
     for v in ["0.60.1", "0.60.2", "0.60.5", "0.60.6"] {
         version(&l, v);
     }
-    let dry = run(&l, &eager(), true, None, SystemTime::now());
+    let dry = run(&l, &eager(), true, None, SystemTime::now(), &|| Some(Vec::new()));
     assert!(dry.report.is_none());
     assert!(dry.scan_ok, "the real process scan works on this machine");
     assert_eq!(removable(&dry.plan), ["0.60.1", "0.60.2"]);
     assert!(l.versions_root.join("0.60.1").is_dir() && l.versions_root.join("0.60.2").is_dir());
 
     let shown = vec![l.versions_root.join("0.60.1").to_string_lossy().into_owned()];
-    let real = run(&l, &eager(), false, Some(&shown), SystemTime::now());
+    let real = run(&l, &eager(), false, Some(&shown), SystemTime::now(), &|| Some(Vec::new()));
     assert_eq!(real.report.unwrap().removed.len(), 1);
     assert!(!l.versions_root.join("0.60.1").exists());
     assert!(l.versions_root.join("0.60.2").is_dir(), "not in the list that was shown");
@@ -437,7 +437,7 @@ fn a_hosted_pass_leaves_the_running_version_and_the_one_it_carried_from_whatever
         version(&l, v);
     }
     let hosted = Policy { clean: true, ..eager() };
-    let run = run(&l, &hosted, false, None, SystemTime::now());
+    let run = run(&l, &hosted, false, None, SystemTime::now(), &|| Some(Vec::new()));
     assert_eq!(run.report.unwrap().removed.len(), 2);
     assert!(l.versions_root.join("0.60.35").is_dir(), "the running version");
     assert!(l.versions_root.join("0.60.34").is_dir(), "the way back, the version it carried from");
