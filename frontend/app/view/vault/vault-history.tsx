@@ -120,7 +120,7 @@ export function VaultHistoryDialog(props: { entryId: string; label: string; onCl
     const showHost = createMemo(() => new Set((history() ?? []).map((r) => r.host).filter(Boolean)).size > 1);
 
     return (
-        <Modal open={true} scope="pane" onClose={props.onClose} size="lg" panelClass="vault-form vault-history">
+        <Modal operatorOnly open={true} scope="pane" onClose={props.onClose} size="lg" panelClass="vault-form vault-history">
             <ModalHeader title={t("vault.history.title", { label: props.label })} description={t("vault.history.description")} />
             <ModalBody>
                 <div class="vault-history-filters" role="group" aria-label={t("vault.history.show")}>
