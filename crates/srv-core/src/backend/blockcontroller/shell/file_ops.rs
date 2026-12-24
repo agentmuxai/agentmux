@@ -58,15 +58,26 @@ fn append_tsidx_entry(fs: &Arc<FileStore>, zone: &str, batch_start: u64, now_ms:
 ///
 /// The FileStore write is fire-and-forget: if it fails we emit a warning but
 /// never propagate the error back to the hot stdout-reader path.
-/// Outcome of the up-front `stat()` this function needs regardless (to know
-/// whether to lazily `make_file` before appending) — reused to compute the
-/// chunk's start offset for the broadcast event too, rather than stat-ing
-/// twice. `Error` preserves the original behavior of skipping write-through
-/// entirely (and omitting `offset` from the broadcast) on a stat failure.
-enum ExistingFileStat {
-    NeedsCreate,
-    Exists { size: u64 },
-    Error,
+/// Appends `data` to the block's stored file, creating it on first use. Where the bytes landed, or `None` when they
+/// were not stored (logged).
+fn store_append(fs: &FileStore, block_id: &str, filename: &str, data: &[u8]) -> Option<i64> {
+    use crate::backend::storage::error::StoreError;
+    let failed = |what: &str, e: StoreError| {
+        tracing::warn!(block_id = %block_id, filename = %filename, error = %e, "filestore {what} failed");
+    };
+    let exists = fs.stat(block_id, filename).map_err(|e| failed("stat", e)).ok()?.is_some();
+    if !exists {
+        let opts = if filename == term_cap::TERM_FILE { term_cap::term_opts() } else { Default::default() };
+        // AlreadyExists is a benign race between two appends.
+        match fs.make_file(block_id, filename, std::collections::HashMap::new(), opts) {
+            Ok(_) | Err(StoreError::AlreadyExists) => {}
+            Err(e) => {
+                failed("make_file", e);
+                return None;
+            }
+        }
+    }
+    fs.append_data_at(block_id, filename, data).map_err(|e| failed("append_data", e)).ok()
 }
 
 pub fn handle_append_block_file(
@@ -78,8 +89,7 @@ pub fn handle_append_block_file(
     global_output_zone: Option<&str>,
 ) {
     // Agent transcripts are written first and published with their positions
-    // (Phase 5a-3). Everything else — PTY `term` data — keeps publishing
-    // before the write, below.
+    // (Phase 5a-3). So is everything else, below, with the offset the append gave.
     if filename == crate::backend::agent_session::OUTPUT_FILE {
         let global = global_output_zone.and_then(|zone| {
             crate::backend::agent_session::global_transcript_store().map(|gfs| (gfs, zone))
@@ -88,125 +98,37 @@ pub fn handle_append_block_file(
         return;
     }
 
-    let data64 = base64::engine::general_purpose::STANDARD.encode(data);
-
-    // Stat once, up front — needed both to decide whether make_file() is
-    // required below AND to compute this chunk's start offset (the file's
-    // size immediately before this append) for the broadcast event, so a
-    // client reconnecting mid-stream can reconcile a chunk arriving during
-    // its own reconnect fetch against what that fetch already covers.
-    // Before the write-through fix (§2.1 of the spec below), "term" reads
-    // always 404'd, so this race was latent — a reconnecting TermWrap had
-    // nothing from the fetch to double-count against. Now that reads
-    // return real content, a chunk landing in the subscribe-then-fetch-
-    // then-flush-held-data window could be written twice (once from the
-    // fetch's response, once from the live/held replay), corrupting
-    // ptyOffset for future reconnects.
-    // See SPEC_TERMINAL_SCROLLBACK_PERSISTENCE_2026_07_23.md §2.1 follow-up.
-    let existing_stat = match filestore {
-        None => None,
-        Some(fs) => Some(match fs.stat(block_id, filename) {
-            Ok(None) => ExistingFileStat::NeedsCreate,
-            Ok(Some(info)) => ExistingFileStat::Exists { size: info.size as u64 },
-            Err(e) => {
-                tracing::warn!(
-                    block_id = %block_id,
-                    filename = %filename,
-                    error = %e,
-                    "filestore stat failed; skipping write-through"
-                );
-                ExistingFileStat::Error
-            }
-        }),
-    };
-    let start_offset = match &existing_stat {
-        None | Some(ExistingFileStat::Error) => None,
-        Some(ExistingFileStat::NeedsCreate) => Some(0),
-        Some(ExistingFileStat::Exists { size }) => Some(*size),
-    };
-
+    // Written first, so the event carries where the bytes landed (as `durable_ssh::append_checked` does): the window
+    // leaves out what it was already given, by offset. A chunk that was not stored is still shown, with none.
+    let start = filestore.and_then(|fs| store_append(fs, block_id, filename, data));
     let event_data = mps::WSFileEventData {
         zoneid: block_id.to_string(),
         filename: filename.to_string(),
         fileop: mps::FILE_OP_APPEND.to_string(),
-        data64,
-        offset: start_offset,
+        data64: base64::engine::general_purpose::STANDARD.encode(data),
+        offset: start.map(|s| s.max(0) as u64),
         pos: Vec::new(),
         echo: None,
     };
-
     broker.publish_event::<crate::backend::mps_events::BlockFile>(&event_data, vec![format!("block:{block_id}")], 0);
 
-    // Write-through to FileStore for persistent history (Phase 1.3).
-    // Create the file lazily on first append; if the file already exists
-    // we skip make_file and go straight to append_data.
-    if let Some(fs) = filestore {
-        let needs_create = match existing_stat {
-            Some(ExistingFileStat::NeedsCreate) => true,
-            Some(ExistingFileStat::Exists { .. }) => false,
-            // Error already warned above; preserve the original
-            // skip-write-through-entirely behavior.
-            Some(ExistingFileStat::Error) | None => return,
-        };
-
-        if needs_create {
-            if let Err(e) = fs.make_file(
-                block_id,
-                filename,
-                std::collections::HashMap::new(),
-                if filename == term_cap::TERM_FILE { term_cap::term_opts() } else { Default::default() },
-            ) {
-                // AlreadyExists is benign (race between two appends); anything
-                // else is worth warning about.
-                use crate::backend::storage::error::StoreError;
-                if !matches!(e, StoreError::AlreadyExists) {
-                    tracing::warn!(
-                        block_id = %block_id,
-                        filename = %filename,
-                        error = %e,
-                        "filestore make_file failed; skipping write-through"
-                    );
-                    return;
-                }
-            }
-        }
-
-        match fs.append_data_at(block_id, filename, data) {
-            Ok(actual_start) => {
-                // Receive-time stamp for this batch (§4.4). Gated on
-                // `global_output_zone` — only agent transcript appends carry
-                // one; PTY `term` data and non-agent blocks never get a
-                // sidecar. Stamped at the offset the append itself reports
-                // (read under the store lock), not the pre-append stat —
-                // codex P2 on PR #2508: the stat can go stale when writers
-                // interleave, and a mis-keyed stamp gives replayed lines
-                // another batch's time. (The broadcast event's `offset`
-                // still uses the pre-append stat — pre-existing contract,
-                // reconcile-only consumer, unchanged here.)
-                if global_output_zone.is_some() {
-                    append_tsidx_entry(fs, block_id, actual_start.max(0) as u64, unix_ms_now());
-                }
-                if filename == term_cap::TERM_FILE && term_cap::after_append(fs, block_id, actual_start, data) {
-                    handle_append_block_file(broker, block_id, filename, term_cap::TRIMMED_NOTICE, filestore, None);
-                }
-            }
-            Err(e) => {
-                tracing::warn!(
-                    block_id = %block_id,
-                    filename = %filename,
-                    error = %e,
-                    "filestore append_data failed"
-                );
-            }
-        }
-        // Note: output.idx is NOT updated incrementally here. It is a lazily-built,
-        // self-validating cache the read path brings up to date whenever output
-        // grows (see `extend_output_idx` in shell/indexing.rs, invoked from the
-        // blockfile:read_range handler in app_api/blockfile.rs). This avoids
-        // every incremental-index failure mode (desync on write failure,
-        // chunk-split lines, blank-line miscounting) at the cost of scanning the
-        // appended bytes on the next read.
+    let (Some(fs), Some(start)) = (filestore, start) else { return };
+    // Receive-time stamp for this batch (§4.4). Gated on `global_output_zone`: only agent transcript appends carry
+    // one. Stamped at the offset the append itself reports (read under the store lock), so writers that interleave
+    // can't give a batch another's time.
+    if global_output_zone.is_some() {
+        append_tsidx_entry(fs, block_id, start.max(0) as u64, unix_ms_now());
     }
+    if filename == term_cap::TERM_FILE && term_cap::after_append(fs, block_id, start, data) {
+        handle_append_block_file(broker, block_id, filename, term_cap::TRIMMED_NOTICE, filestore, None);
+    }
+    // Note: output.idx is NOT updated incrementally here. It is a lazily-built,
+    // self-validating cache the read path brings up to date whenever output
+    // grows (see `extend_output_idx` in shell/indexing.rs, invoked from the
+    // blockfile:read_range handler in app_api/blockfile.rs). This avoids
+    // every incremental-index failure mode (desync on write failure,
+    // chunk-split lines, blank-line miscounting) at the cost of scanning the
+    // appended bytes on the next read.
 }
 
 /// Truncate a block's terminal output file and publish a MPS event.

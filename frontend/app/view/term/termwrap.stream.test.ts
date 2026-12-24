@@ -86,6 +86,34 @@ describe("output pushed after a gap", () => {
         expect(screen).toBe("before after");
     });
 
+    it("fetches again when events are dropped while it is already fetching", async () => {
+        const t = term();
+        append(t, "a", 0);
+        const answers: ((v: unknown) => void)[] = [];
+        fetchMuxFile.mockImplementation(() => new Promise((r) => answers.push(r)));
+        const first = t.catchUp();
+        // "b" is dropped and "c" arrives, after the first fetch read the file; then the resync asks to catch up.
+        append(t, "c", 2);
+        await t.catchUp();
+        answers[0](stored("a", 1));
+        await settle();
+        expect(answers).toHaveLength(2);
+        answers[1](stored("abc", 1));
+        await first;
+        expect(screen).toBe("abc");
+    });
+
+    it("shows a chunk that was not stored, and cuts nothing after it", () => {
+        const t = term();
+        append(t, "one ", 0);
+        append(t, "lost ");
+        append(t, "lost too ");
+        append(t, "two", 4);
+        expect(screen).toBe("one lost lost too two");
+        expect(t.streamEnd).toBe(7);
+        expect(t.ptyOffset).toBe(7);
+    });
+
     it("writes the chunk anyway when the gap can't be fetched", async () => {
         const t = term();
         fetchMuxFile.mockRejectedValue(new Error("offline"));
@@ -120,6 +148,29 @@ describe("a terminal whose parser got stuck", () => {
         saveNow(t);
         await settle();
         expect(save).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends keys again when the reload sticks, without waiting for a second recovery", async () => {
+        vi.useFakeTimers();
+        try {
+            const t = term();
+            const sent: string[] = [];
+            t.sendDataHandler = (d: string) => sent.push(d);
+            append(t, output, 0);
+            readsBack();
+            t.terminal.write = () => {};
+            stuck(t);
+            t.checkParserWedge();
+            await vi.advanceTimersByTimeAsync(wedge.WEDGE_TIMEOUT_MS - 1);
+            t.handleTermData("early");
+            expect(sent).toEqual([]);
+            await vi.advanceTimersByTimeAsync(1);
+            t.handleTermData("\x03");
+            expect(sent).toEqual(["\x03"]);
+            expect(t.cacheStale).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("keeps the reset screen and the saved cache when the reload sticks too", async () => {

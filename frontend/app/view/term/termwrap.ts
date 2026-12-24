@@ -100,6 +100,8 @@ export class TermWrap {
     streamEnd = 0;
     /** Set while missing output is being fetched: what arrives meanwhile is held. */
     private catchingUp = false;
+    /** Asked to catch up while already fetching: that fetch may have read the file before what was missed reached it. */
+    private catchUpAgain = false;
     /** Set from a parser recovery until the stored output has been read back: the saved screen is not overwritten. */
     private cacheStale = false;
     /** After a reconnect or dropped events, what was written meanwhile is fetched: a quiet terminal gets no later chunk to show the gap. */
@@ -409,8 +411,8 @@ export class TermWrap {
             await this.loadInitialTerminalData();
         } finally {
             // Flush any data that arrived during loading, then open the gate
-            this.flushHeldData();
             this.loaded = true;
+            this.flushHeldData();
         }
 
         // NOW tell the backend to start/resync the shell controller.
@@ -1041,7 +1043,10 @@ export class TermWrap {
      * false (the fetch was just made) it is written as it is.
      */
     private writeAt(data: Uint8Array, offset: number | undefined, fill = true) {
-        if (offset == null || offset === this.streamEnd) {
+        if (offset == null) {
+            // Not in the stored output: shown, without counting toward how far into it the screen reaches.
+            this.doTerminalWrite(data, this.streamEnd);
+        } else if (offset === this.streamEnd) {
             this.doTerminalWrite(data, null);
         } else if (offset < this.streamEnd) {
             if (offset + data.length > this.streamEnd) this.doTerminalWrite(data.subarray(this.streamEnd - offset), null);
@@ -1068,17 +1073,24 @@ export class TermWrap {
      * down, or dropped for a window that fell behind.
      */
     async catchUp(): Promise<void> {
-        if (!this.loaded || this.catchingUp) return;
+        if (!this.loaded) return;
+        if (this.catchingUp) {
+            this.catchUpAgain = true;
+            return;
+        }
         this.catchingUp = true;
         try {
-            const from = this.streamEnd;
-            const { data, dataOffset } = await fetchMuxFile(this.blockId, TermFileName, from);
-            if (data?.byteLength) {
-                const start = dataOffset ?? from;
-                // Past what was asked for when the stored output dropped its head.
-                if (start > this.streamEnd) this.doTerminalWrite(data, start + data.byteLength);
-                else this.writeAt(data, start, false);
-            }
+            do {
+                this.catchUpAgain = false;
+                const from = this.streamEnd;
+                const { data, dataOffset } = await fetchMuxFile(this.blockId, TermFileName, from);
+                if (data?.byteLength) {
+                    const start = dataOffset ?? from;
+                    // Past what was asked for when the stored output dropped its head.
+                    if (start > this.streamEnd) this.doTerminalWrite(data, start + data.byteLength);
+                    else this.writeAt(data, start, false);
+                }
+            } while (this.catchUpAgain);
         } catch (e) {
             console.warn("[term] could not fetch missed output", this.blockId, e);
         } finally {
@@ -1150,10 +1162,13 @@ export class TermWrap {
             this.ptyOffset = 0;
             this.streamEnd = 0;
             try {
-                await this.loadInitialTerminalData();
+                const loading = this.loadInitialTerminalData().then(() => true);
+                // A parser that stays stuck never finishes this, and keys are not sent until it does: don't wait on it.
+                const gaveUp = new Promise<boolean>((r) => setTimeout(() => r(false), wedge.WEDGE_TIMEOUT_MS));
+                const loaded = await Promise.race([loading, gaveUp]);
                 // A reload that was given up on says nothing about the screen now.
                 if (this.wedge.lastRecoveryTs !== recovery) return;
-                this.cacheStale = false;
+                this.cacheStale = !loaded;
             } catch (e) {
                 console.error("[term] reload during wedge recovery failed", this.blockId, e);
             }
