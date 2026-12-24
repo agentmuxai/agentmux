@@ -24,7 +24,7 @@ body{margin:0;font:11px monospace}.view-term{position:relative;height:400px}`;
 const MEASURE = `
 const out = {};
 for (const pane of document.querySelectorAll("[data-case]")) {
-  const box = (s) => { const r = pane.querySelector(s).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width }; };
+  const box = (s) => { const r = pane.querySelector(s).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width }; }; // perf:allow-layout-read — measured once in the test's own browser
   out[pane.dataset.case] = { panel: box(".term-start-panel"), head: box(".prompt-frame__head"), body: box(".ui-notice-body"), actions: box(".ui-notice-actions") };
 }
 const pre = document.createElement("pre"); pre.id = "result"; pre.textContent = JSON.stringify(out); document.body.appendChild(pre);
