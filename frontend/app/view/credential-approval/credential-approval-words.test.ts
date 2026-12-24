@@ -29,6 +29,16 @@ describe("the credential approval window's words", () => {
         expect(JSON.stringify(w)).not.toMatch(/always/i);
     });
 
+    it("says when the site is one of the login's other sites, and promises to remember nothing", () => {
+        const w = approvalWords({ ...asked, firstUse: true, extraSite: true });
+        expect(w.body).toContain("browser's own sign-in box");
+        expect(w.body).toContain("lists this site");
+        expect(w.body).toContain("al***");
+        expect(w.note).toContain("asked each time");
+        expect(w.note).not.toContain("remembers");
+        expect([w.allow, w.deny]).toEqual(["Allow once", "Deny"]);
+    });
+
     it("keeps a proxy's prompt as it was, even if a first use were claimed for it", () => {
         const w = approvalWords({ ...asked, isProxy: true, firstUse: true });
         expect(w.title).toBe("Use saved proxy credential?");
