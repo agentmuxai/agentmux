@@ -84,7 +84,9 @@ export function UndoNote(props: {
         if (!result.undone) return t("moveIn.ready.notUndone");
         if (result.keptAgents) return t("moveIn.ready.kept", { count: result.importsKept ?? 0 });
         if (result.removed.length === 0 && (result.imported ?? 0) > 0) return t("moveIn.import.removed", { count: result.imported ?? 0 });
-        return t("moveIn.ready.removed", { agents: String(result.removed.length), folders: String(result.workspaces.length) });
+        const agents = t("moveIn.ready.agentCount", { count: result.removed.length });
+        const folders = t("moveIn.ready.folderCount", { count: result.workspaces.length });
+        return t("moveIn.ready.removed", { agents, folders });
     };
     return (
         <p class="move-in-muted">

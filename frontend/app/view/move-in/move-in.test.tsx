@@ -668,7 +668,7 @@ describe("MoveInView dry run", () => {
         await settle();
         await settle();
         expect(sent?.keepAgents).toBe(false);
-        expect(getByText(/Removed 1 agents and 0 folders/)).toBeTruthy();
+        expect(getByText(/Removed 1 agent and 0 folders/)).toBeTruthy();
         // The record was not kept, so the plan is gone: nothing of it is offered any more.
         expect(getByRole("button", { name: "Run the dry run" })).toBeTruthy();
         expect(queryByText("1 agent made")).toBeNull();
@@ -1122,7 +1122,7 @@ describe("MoveInView dry run", () => {
         }
         await settle();
         await settle();
-        expect(getByText(/kept, stopped, with 3 imported sessions/)).toBeTruthy();
+        expect(getByText(/3 imported sessions stay\./)).toBeTruthy();
         expect(queryByText(/and imported sessions\./)).toBeNull();
         fireEvent.click(getByTestId("move-in-remove-kept"));
         await settle();
