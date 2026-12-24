@@ -189,6 +189,8 @@ pub struct Supervisor {
     started_ms: u64,
     /// When each pane's last turn ended (unix ms), for the looks at initiatives.
     turn_ended: Mutex<HashMap<String, u64>>,
+    /// Each pane's agent with an initiative and since when the sweep has seen it running there (unix ms).
+    arrived: Mutex<HashMap<String, (String, u64)>>,
     /// The reminders sent, for the tests: nothing delivers them there.
     #[cfg(test)]
     sent_reminders: Mutex<Vec<(String, String)>>,
@@ -231,6 +233,7 @@ pub fn start(mstore: Arc<Store>, filestore: Arc<FileStore>, event_bus: Arc<Event
         pending_finish: Mutex::default(),
         started_ms: agentmux_common::time::now_ms_u64(),
         turn_ended: Mutex::default(),
+        arrived: Mutex::default(),
         #[cfg(test)]
         sent_reminders: Mutex::default(),
         #[cfg(test)]
@@ -765,7 +768,8 @@ impl Supervisor {
         let pre = policy::on_turn_end(&mut state, mode, &facts);
         state.auto = auto;
         if self.settle_pre_judge(pre, block_id, generation, &mut state, &facts, (notify, trigger)) {
-            return;
+            // No verdict is asked about this turn, so an overdue look at its initiatives is not carried by one.
+            return self.aims_look_if_overdue(block_id);
         }
 
         let due = Due::of(mode, &facts, notify);
@@ -1328,6 +1332,7 @@ pub(super) fn for_test(mstore: Arc<Store>) -> Arc<Supervisor> {
         pending_finish: Mutex::default(),
         started_ms: agentmux_common::time::now_ms_u64(),
         turn_ended: Mutex::default(),
+        arrived: Mutex::default(),
         sent_reminders: Mutex::default(),
         during_delivery: Mutex::default(),
         sent_notices: Mutex::default(),

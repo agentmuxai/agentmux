@@ -7,6 +7,7 @@
 //! or when a busy agent has not been looked at for hours. Before a call of its own, what is free to know is asked. With no
 //! initiative set, nothing here does anything.
 
+use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -92,15 +93,36 @@ impl Supervisor {
     /// One pass over the agents that have initiatives and a pane: a stopped agent is never started for one.
     fn sweep_initiatives(&self, now_ms: u64) -> Vec<String> {
         let mut due = Vec::new();
+        let mut present = HashSet::new();
         for agent_id in self.mstore.supervisor_initiative_agents().unwrap_or_default() {
             let Some(block_id) = crate::backend::worker_notes::live_panes_of(&self.mstore, &agent_id).into_iter().next() else { continue };
             self.show_aims(&block_id, &agent_id);
+            if !can_be_told(&self.mstore, &block_id) {
+                continue;
+            }
+            self.note_present(&block_id, &agent_id, now_ms);
+            present.insert(block_id.clone());
             let quiet = u64::from(SupervisorSettings::current().initiative_quiet_minutes);
             if settings::enabled() && self.idle_look_due(&block_id, &agent_id, now_ms, quiet) {
                 due.push(block_id);
             }
         }
+        // One that left, or stopped running, arrives anew when it is back.
+        self.arrived.lock().unwrap_or_else(|e| e.into_inner()).retain(|pane, _| present.contains(pane));
         due
+    }
+
+    /// The agent is running in the pane: since `now_ms`, unless it has been there since before.
+    fn note_present(&self, block_id: &str, agent_id: &str, now_ms: u64) {
+        let mut arrived = self.arrived.lock().unwrap_or_else(|e| e.into_inner());
+        if arrived.get(block_id).is_none_or(|(agent, _)| agent != agent_id) {
+            arrived.insert(block_id.to_string(), (agent_id.to_string(), now_ms));
+        }
+    }
+
+    /// Since when the pane's agent has been there, as the sweep saw it; 0 when it has not looked yet.
+    fn arrived_ms(&self, block_id: &str) -> u64 {
+        self.arrived.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).map_or(0, |(_, since)| *since)
     }
 
     /// Whether the agent is due an idle look: something a look could remind it of, and quiet for long enough.
@@ -113,23 +135,32 @@ impl Supervisor {
     }
 
     /// From when an idle agent's quiet counts: its last turn's end, or this AgentMux's start when it has seen none; never
-    /// before the newest initiative was added.
+    /// before the newest initiative was added or the agent arrived in the pane.
     fn quiet_since(&self, block_id: &str, all: &[Initiative]) -> u64 {
         let ended = self.turn_ended.lock().unwrap_or_else(|e| e.into_inner()).get(block_id).copied();
-        newest_added(all).max(ended.unwrap_or(self.started_ms))
+        newest_added(all).max(ended.unwrap_or(self.started_ms)).max(self.arrived_ms(block_id))
     }
 
     /// Whether an agent that keeps taking turns has gone `supervisor:initiatives:busy` minutes without a look.
-    fn busy_look_due(&self, agent_id: &str, all: &[Initiative], now_ms: u64) -> bool {
+    fn busy_look_due(&self, block_id: &str, agent_id: &str, all: &[Initiative], now_ms: u64) -> bool {
         let busy = u64::from(SupervisorSettings::current().initiative_busy_minutes);
-        all.iter().any(|i| i.may_remind(now_ms)) && initiative::clock(&self.mstore, agent_id).busy_due(now_ms, newest_added(all).max(self.started_ms), busy)
+        let since = newest_added(all).max(self.started_ms).max(self.arrived_ms(block_id));
+        all.iter().any(|i| i.may_remind(now_ms)) && initiative::clock(&self.mstore, agent_id).busy_due(now_ms, since, busy)
     }
 
     /// Whether the judgement of this pane's turn should not wait for its quiet time: it carries a busy agent's look.
     pub(super) fn aims_overdue(&self, block_id: &str) -> bool {
         let Some(block) = self.block(block_id) else { return false };
         let agent_id = agent_of(&block);
-        !agent_id.is_empty() && !person_off(&block) && self.busy_look_due(&agent_id, &initiative::list(&self.mstore, &agent_id), now())
+        !agent_id.is_empty() && !person_off(&block) && self.busy_look_due(block_id, &agent_id, &initiative::list(&self.mstore, &agent_id), now())
+    }
+
+    /// A busy agent that is overdue for a look at its initiatives gets one of its own, where no verdict will carry it.
+    pub(super) fn aims_look_if_overdue(self: &Arc<Self>, block_id: &str) {
+        if settings::enabled() && self.aims_overdue(block_id) {
+            let (sup, block_id) = (self.clone(), block_id.to_string());
+            tokio::spawn(async move { sup.look_at_aims(&block_id, true).await });
+        }
     }
 
     /// The initiatives a verdict's call asks about beside the verdict.
@@ -397,9 +428,9 @@ impl Supervisor {
         }
         self.show_aims(block_id, &agent_id);
         let unjudged = task_facts::mode_in_force(&self.mstore, &block).0 == SupervisorMode::Off;
-        if !stopped && unjudged && settings::enabled() && !person_off(&block) && self.busy_look_due(&agent_id, &all, now_ms) {
-            let (sup, block_id) = (self.clone(), block_id.to_string());
-            tokio::spawn(async move { sup.look_at_aims(&block_id, true).await });
+        // A supervised agent's turn is evaluated next, and that asks for the look.
+        if !stopped && unjudged {
+            self.aims_look_if_overdue(block_id);
         }
     }
 

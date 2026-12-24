@@ -128,10 +128,11 @@ fn a_move_takes_those_that_have_not_ended_and_ends_what_was_left_behind() {
     change(&from, "x", &gone.id, &by(Rank::Person, 2), state(InitiativeState::Ended)).unwrap();
     let mut reminded = list(&from, "x")[0].clone();
     reminded.note_reminded(3);
+    reminded.unproductive = 1;
     keep(&from, &reminded);
 
     let taken = carried(&from, "x").unwrap();
-    assert_eq!(taken.iter().map(|i| (i.name.as_str(), i.reminded_at_ms)).collect::<Vec<_>>(), [("kept", 0)]);
+    assert_eq!(taken.iter().map(|i| (i.name.as_str(), i.reminded_at_ms, i.unproductive)).collect::<Vec<_>>(), [("kept", 3, 1)], "its reminders go with it");
 
     let to = Store::open_in_memory().unwrap();
     add(&to, "x", by(Rank::Person, 1), named("from before")).unwrap();

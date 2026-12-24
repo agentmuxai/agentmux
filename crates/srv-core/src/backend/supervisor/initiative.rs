@@ -156,9 +156,10 @@ impl Initiative {
         self.ran_since_reminder = true;
     }
 
-    /// Without what looks and reminders found: what another computer is given, and starts from.
-    fn forgetting_looks(mut self) -> Self {
-        (self.finding, self.finding_at_ms, self.reminded_at_ms, self.ran_since_reminder, self.unproductive) = (None, 0, 0, false, 0);
+    /// Without what the last look found, which was about a conversation here: what another computer is given. The record of
+    /// reminders goes with it, so their gap and a stop of them still hold there.
+    fn forgetting_finding(mut self) -> Self {
+        (self.finding, self.finding_at_ms) = (None, 0);
         self.finding_why.clear();
         self
     }
@@ -449,11 +450,11 @@ pub fn change(store: &Store, agent_id: &str, id: &str, actor: &SetBy, change: Ch
 /// The part of an agent's archive that carries its initiatives, so a move takes them.
 pub const ARCHIVE_PART: &str = "initiatives.json";
 
-/// What an archive of the agent carries: those that have not ended, without what looks found here. `None` for an agent
+/// What an archive of the agent carries: those that have not ended, without what the last look found here. `None` for an agent
 /// that never had one; empty when all it had have ended, which the arriving side has to hear too.
 pub fn carried(store: &Store, agent_id: &str) -> Option<Vec<Initiative>> {
     let all = list(store, agent_id);
-    (!all.is_empty()).then(|| all.into_iter().filter(|i| i.state != InitiativeState::Ended).map(Initiative::forgetting_looks).collect())
+    (!all.is_empty()).then(|| all.into_iter().filter(|i| i.state != InitiativeState::Ended).map(Initiative::forgetting_finding).collect())
 }
 
 /// Keep what an archive carried for the agent that arrived. One kept here from before and not in it has ended since. The
@@ -466,7 +467,9 @@ pub fn arrive(store: &Store, agent_id: &str, body: &[u8], now_ms: u64) -> Result
     }
     let mut active = 0;
     for one in carried {
-        let mut one = one.forgetting_looks();
+        let mut one = one.forgetting_finding();
+        // By the other computer's clock: never later than now by this one.
+        one.reminded_at_ms = one.reminded_at_ms.min(now_ms);
         one.agent_id = agent_id.to_string();
         one.name = field(&one.name, "name", NAME_MAX, true)?;
         one.aim = field(&one.aim, "aim", AIM_MAX, true)?;

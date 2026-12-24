@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use crate::backend::obj::Block;
+use crate::backend::blockcontroller::health::TriggerKind;
+use crate::backend::obj::{Block, Tab};
 use crate::backend::storage::filestore::{FileMeta, FileOpts};
 use crate::backend::storage::store::Store;
 use crate::backend::supervisor::control::{self, Mute, Rank, SetBy};
@@ -168,6 +169,59 @@ async fn a_reminders_turn_that_the_person_stopped_does_not_count_against_reminde
     sup.aims_turn_ended(&pane);
     let after = initiative::list(&store, "agent-stopped-turn").remove(0);
     assert_eq!((after.ran_since_reminder, after.unproductive), (true, 0));
+}
+
+/// Waits for the look a turn's end started, and says whether one came.
+async fn looked(store: &Store, agent: &str) -> bool {
+    for _ in 0..300 {
+        if !initiative::clock(store, agent).paused.is_empty() {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    false
+}
+
+#[tokio::test]
+async fn a_busy_agent_is_looked_at_when_a_turn_that_needs_no_verdict_ends() {
+    // With no mode, and in Steady with a turn that ends on a question to the person.
+    for supervised in [false, true] {
+        let agent = format!("agent-busy-{supervised}");
+        let (store, mut sup, pane) = idle(&agent);
+        // Running since long before: three hours without a look.
+        Arc::get_mut(&mut sup).unwrap().started_ms = 1;
+        aim(&store, &agent, "Nightly build");
+        assert!(sup.aims_overdue(&pane), "which is also what keeps a verdict from being put off");
+        if supervised {
+            set_meta(&store, &pane, META_MODE, json!("steady"));
+            let ask = json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "name": "AskUserQuestion", "input": {} }] } });
+            sup.filestore.append_data(&pane, "output", format!("{ask}\n").as_bytes()).unwrap();
+            sup.aims_turn_ended(&pane);
+            sup.evaluate(&pane, Some(TriggerKind::User), 2, true, false).await;
+        } else {
+            sup.aims_turn_ended(&pane);
+        }
+        assert!(looked(&store, &agent).await, "supervised: {supervised}");
+    }
+}
+
+#[test]
+fn quiet_counts_from_when_the_agent_arrived_in_its_pane() {
+    let (store, mut sup, pane) = idle("agent-arrives");
+    Arc::get_mut(&mut sup).unwrap().started_ms = 1;
+    store.insert(&mut Tab { oid: uuid::Uuid::new_v4().to_string(), blockids: vec![pane.clone()], ..Default::default() }).unwrap();
+    aim(&store, "agent-arrives", "Nightly build");
+    let now = agentmux_common::time::now_ms_u64();
+    let due = |at: u64| sup.idle_look_due(&pane, "agent-arrives", at, 60);
+    assert!(due(now), "quiet since long ago");
+    assert!(sup.sweep_initiatives(now).is_empty(), "first seen now");
+    assert!(!due(now) && due(now + 2 * HOUR));
+    // It stops being reachable, and is back hours later.
+    crate::backend::reactive::get_global_handler().unregister_block(&pane);
+    sup.sweep_initiatives(now + HOUR);
+    crate::backend::reactive::get_global_handler().register_agent("agent-arrives", &pane, None).unwrap();
+    assert!(sup.sweep_initiatives(now + 5 * HOUR).is_empty(), "arrived again");
+    assert!(!due(now + 5 * HOUR));
 }
 
 #[tokio::test]
