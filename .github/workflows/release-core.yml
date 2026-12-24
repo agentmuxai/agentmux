@@ -131,15 +131,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    # The Ubuntu leg's limits are sized from its last 18 runs (2026-11-30): the nextest step took 33 to 38 minutes in 14
-    # of them (the first attempt of 25 minutes ended with the tests partly done, then the retry ran all of them, 25 + 8
-    # to 13) and 20 to 23 in the 4 that finished inside the first attempt. A healthy first run is about 33 (about 20
-    # compiling, about 13 testing), so the first attempt gets 40 (the pull request job's figure, from the same
-    # measure), the retry stays at 15, the step gets their sum plus 2, and the job gets the step plus 8. A run that
-    # stalls is ended by those limits and not by the job's, and the release no longer ends within 4 minutes of its
-    # step limit. Re-measure when a run again comes near one of them.
+    # The Ubuntu leg's limits are the pull request job's, from the same measure (ci-pr.yml, 2026-12-24): a healthy full
+    # run of the nextest step takes up to 39 minutes, so the first attempt gets 52 and the retry 45, a whole run again (a
+    # killed compile keeps nothing of the crate it was on); the step gets 100, over their sum, and the job 125, over the
+    # step and the setup and checks around it. A release cut off by its own clock costs far more than a long wait, and
+    # the script ends a starved attempt early. Re-measure when a run again comes near one of them.
     # The Windows leg took 6.7-12.4 min over recent successful releases (median 10.1), so 25 is about twice 12.4.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 65 || 25 }}
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 125 || 25 }}
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
@@ -218,9 +216,9 @@ jobs:
       - name: cargo nextest (CEF-free crates)
         if: matrix.os == 'ubuntu-latest'
         env:
-          CI_ATTEMPT1_SECONDS: 2400
-          CI_ATTEMPT2_SECONDS: 900
-        timeout-minutes: 57
+          CI_ATTEMPT1_SECONDS: 3120
+          CI_ATTEMPT2_SECONDS: 2700
+        timeout-minutes: 100
         shell: bash
         run: bash scripts/ci-nextest-run.sh
       - name: Keep the resource trace of a failed test step

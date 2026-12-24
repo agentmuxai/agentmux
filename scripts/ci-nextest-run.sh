@@ -377,7 +377,7 @@ main() {
         monitor &
         monitor_pid=$!
         # shellcheck disable=SC2064
-        trap "kill $monitor_pid 2>/dev/null; rm -f '$TRACE.tick' '$TRACE.cgroup' '$TRACE.beat' '$TRACE.guard' '$TRACE.pid'" EXIT
+        trap "kill $monitor_pid \${GUARD_PID:-} 2>/dev/null; rm -f '$TRACE.tick' '$TRACE.cgroup' '$TRACE.beat' '$TRACE.guard' '$TRACE.pid'" EXIT
     fi
     confine_probe
     local limits=("${CI_ATTEMPT1_SECONDS:-1500}" "${CI_ATTEMPT2_SECONDS:-900}") status=0 n
@@ -391,13 +391,14 @@ main() {
         [ "$n" -eq 2 ] && attempt_jobs=1
         rm -f "$TRACE.beat" "$TRACE.pid"
         starve_guard &
-        local guard_pid=$!
+        GUARD_PID=$!
         # In the foreground, so the build and the tests keep the default signals (a background job ignores SIGINT and
         # SIGQUIT, and what it starts would inherit that). The shell writes its id and becomes `timeout`, for the guard.
         bash -c 'echo "$$" > "$0.pid"; exec "$@"' "$TRACE" timeout --kill-after=30 "${limits[$((n - 1))]}" "${confine[@]}" bash "$SELF" --attempt "$attempt_jobs"
         status=$?
-        kill "$guard_pid" 2>/dev/null
-        wait "$guard_pid" 2>/dev/null
+        kill "$GUARD_PID" 2>/dev/null
+        wait "$GUARD_PID" 2>/dev/null
+        GUARD_PID=""
         rm -f "$TRACE.guard"
         confine_cleanup "$n"
         [ "$status" -eq 0 ] && return 0
