@@ -19,6 +19,7 @@ import type { VaultInfo } from "@/types/rpc/VaultInfo";
 import type { VaultSharing } from "@/types/rpc/VaultSharing";
 import { createAsyncAction } from "./vault-action";
 import { formatWhen } from "./vault-format";
+import { VaultQuestion } from "./vault-question";
 import { allowJoin, askRejoin, keepMachine, removeMachine, shareLan, stopSync, updateVault, vaultList, type MachineRemoved } from "./vault-store";
 
 /** The name a Vault arrived under on the other machine: "Work" for "Work (from maple-laptop)". */
@@ -219,6 +220,7 @@ function StuckRemoval(props: { vault: VaultInfo; sharing: VaultSharing; onRemove
             </div>
             <Show when={asking() === "remove"}>
                 <ConfirmPanel
+                    operatorOnly
                     title={t("vault.sharing.removeTitle", words())}
                     confirmLabel={t("vault.sharing.removeConfirm")}
                     cancelLabel={t("vault.sharing.cancel")}
@@ -231,6 +233,7 @@ function StuckRemoval(props: { vault: VaultInfo; sharing: VaultSharing; onRemove
             </Show>
             <Show when={asking() === "keep"}>
                 <ConfirmPanel
+                    operatorOnly
                     title={t("vault.sharing.stuckKeepTitle", words())}
                     confirmLabel={t("vault.sharing.stuckKeepConfirm")}
                     cancelLabel={t("vault.sharing.cancel")}
@@ -278,6 +281,7 @@ function LetBack(props: { vault: VaultInfo; line: LetBackLine; onRemoved: (done:
             </div>
             <Show when={asking()}>
                 <ConfirmPanel
+                    operatorOnly
                     title={t("vault.sharing.removeTitle", words())}
                     confirmLabel={t("vault.sharing.removeConfirm")}
                     cancelLabel={t("vault.sharing.cancel")}
@@ -411,6 +415,7 @@ function VaultMachines(props: { vault: VaultInfo }): JSX.Element {
                     <Show when={!sharing().removed}>
                         <SyncLine sharing={sharing()} />
                         <StuckRemoval vault={props.vault} sharing={sharing()} onRemoved={setDone} />
+                        <VaultQuestion vault={props.vault} sharing={sharing()} />
                         <LetBackLines vault={props.vault} sharing={sharing()} onRemoved={setDone} />
                         <RefusedLines vault={props.vault} sharing={sharing()} />
                         <HeldNotice vault={props.vault} sharing={sharing()} />
@@ -546,6 +551,7 @@ function JoinCard(props: { vault: VaultInfo; ask: JoinAsk; onRefused: (done: Mac
             </Notice>
             <Show when={refusing()}>
                 <ConfirmPanel
+                    operatorOnly
                     title={t("vault.sharing.joinDenyTitle", words())}
                     confirmLabel={t("vault.sharing.joinDeny")}
                     cancelLabel={t("vault.sharing.cancel")}

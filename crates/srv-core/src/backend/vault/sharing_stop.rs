@@ -62,6 +62,7 @@ fn forget_vault_sync(conn: &Connection, collection: &str) -> rusqlite::Result<()
         ("db_sync_vault_grants_waiting", "vault"),
         ("db_sync_vault_merged_tags", "vault"),
         ("db_sync_vault_withdrawn", "vault"),
+        ("db_sync_vault_heard", "vault"),
         ("db_sync_vault_grant_ids", "vault"),
         ("db_vault_sync_members", "collection"),
         ("db_vault_rejoin", "collection"),

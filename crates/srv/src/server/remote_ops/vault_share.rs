@@ -13,6 +13,7 @@ use crate::backend::user_sync::ops;
 use crate::backend::user_sync::within::Identity;
 use crate::backend::vault::sync_record::Known;
 use crate::backend::vault::{seal, sharing, sharing_rejoin, sharing_remove, sharing_review, sharing_stop, sync_pass};
+use crate::backend::vault::sharing_question;
 
 /// Turns LAN on for the Vault `vault_id` (Personal too: its collection gets an id of its own). Refuses a Vault that is not here
 /// or is already shared, and an install that does not hold the computer's sync lock, with a reason the person can read. Runs on a
@@ -84,6 +85,20 @@ pub(crate) fn remove_machine(state: &AppState, vault_id: &str, machine: &str) ->
     let told = state.clone();
     tokio::spawn(async move { super::sync_loop::knock_peers(&told).await });
     Ok(removed)
+}
+
+/// The person's answer to which computers leave the shared Vault `vault_id` (`sharing_question`). The loop is woken and the other
+/// machines are told. Runs on a blocking thread, as a host op does.
+pub(crate) fn answer_question(state: &AppState, vault_id: &str, asked: &[String], out: &[String]) -> Result<(), String> {
+    let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| "this install has no identity yet".to_string())?;
+    let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| e.to_string())?;
+    let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
+    let key = seal::cached().ok_or_else(|| "the Vault is locked on this machine: open it first".to_string())?;
+    sharing_question::answer(&state.identity_store, &id, &key, vault_id, asked, out, agentmux_common::time::now_ms()).map_err(|e| e.to_string())?;
+    super::sync_loop::wake();
+    let told = state.clone();
+    tokio::spawn(async move { super::sync_loop::knock_peers(&told).await });
+    Ok(())
 }
 
 /// Keeps the machine `machine` in the shared Vault `vault_id` when removing it did not go through and nobody can sign that

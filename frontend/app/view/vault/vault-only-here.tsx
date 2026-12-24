@@ -40,6 +40,7 @@ function OnlyHereRow(props: { vaultId: string; line: OnlyHereLine }): JSX.Elemen
             </div>
             <Show when={asking()}>
                 <ConfirmPanel
+                    operatorOnly
                     title={t("vault.sharing.onlyHereDeleteTitle", { entry: props.line.label })}
                     confirmLabel={t("vault.sharing.onlyHereDelete")}
                     cancelLabel={t("vault.sharing.cancel")}

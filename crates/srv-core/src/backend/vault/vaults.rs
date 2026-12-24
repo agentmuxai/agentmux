@@ -15,6 +15,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::{VaultInfoRow, PERSONAL_VAULT};
 
 use super::sharing_history::{self, ForkLine, HeldLine, HistoryLine, LetBackLine, RestoredLine, SyncLine};
+use super::sharing_question::{self, AnsweredLine, QuestionLine};
 use super::sharing_review::{self, OnlyHereLine};
 use super::{record, PERSON};
 
@@ -71,6 +72,14 @@ pub struct VaultSharing {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub forks: Option<Vec<ForkLine>>,
+    // The computers disagree about which of them are in the Vault: what a person here is asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub question: Option<QuestionLine>,
+    // A question was answered here: who has not answered yet, and who answered otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub answered: Option<AnsweredLine>,
     // Machines this machine removed that are in the Vault again, let in by another without this removal.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -276,8 +285,10 @@ fn sharing_line(store: &Store, s: &super::sharing::Sharing, me: Option<&str>) ->
     };
     let let_back = me.map(|me| sharing_history::let_back_lines(&conn, &s.collection, me)).filter(|lines| !lines.is_empty());
     let only_here = Some(sharing_review::lines(&conn, &s.collection)).filter(|lines| !lines.is_empty());
+    let question = me.filter(|_| !removed).and_then(|me| sharing_question::question(&conn, &s.collection, me));
+    let answered = me.filter(|_| question.is_none()).and_then(|me| sharing_question::answered(&conn, &s.collection, me));
     let rejoining = removed && super::sharing_rejoin::is_asking(&conn, &s.collection);
-    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), held, restored, forks, let_back, history, joins: Vec::new(), machines, removed, rejoining, sync, only_here }
+    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), held, restored, forks, question, answered, let_back, history, joins: Vec::new(), machines, removed, rejoining, sync, only_here }
 }
 
 fn clean_name(store: &Store, name: &str, besides: Option<&str>) -> Result<String, String> {

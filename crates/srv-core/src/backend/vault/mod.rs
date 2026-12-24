@@ -66,6 +66,7 @@ pub mod slots;
 pub mod source_link;
 pub mod sharing;
 pub mod sharing_history;
+pub mod sharing_question;
 pub mod sharing_rejoin;
 pub mod sharing_remove;
 pub mod sharing_review;

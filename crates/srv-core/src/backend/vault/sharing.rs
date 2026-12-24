@@ -76,6 +76,13 @@ pub(super) const SCHEMA: &str = "
         seen_ms    INTEGER NOT NULL,
         PRIMARY KEY (collection, machine)
     );
+    -- When an entry that puts a machine out of a shared Vault was first heard here (a question about it says so).
+    CREATE TABLE IF NOT EXISTS db_sync_vault_heard (
+        vault    TEXT NOT NULL,
+        hash     TEXT NOT NULL,
+        heard_ms INTEGER NOT NULL,
+        PRIMARY KEY (vault, hash)
+    );
     -- The machines this machine removed from a shared Vault that were let in again without its removal, by whom, and when
     -- first seen (the history shows it).
     CREATE TABLE IF NOT EXISTS db_vault_sync_let_back (
@@ -163,6 +170,8 @@ pub enum ShareError {
     Removed,
     /// A removal that did not take: the machine is still listed, because of a removal made apart from this one.
     NotTaken,
+    /// An answer to a question about the Vault's machines that is not open, or has changed since it was shown.
+    NoQuestion,
     /// An ask to join again, made by a machine that was not removed from the Vault.
     NotRemoved,
     /// Not now: this machine is catching up with the others, or an earlier removal is still being settled.
@@ -185,6 +194,7 @@ impl std::fmt::Display for ShareError {
             ShareError::NoSuchMachine => f.write_str("that machine is not in this Vault"),
             ShareError::Removed => f.write_str("this machine was removed from the Vault"),
             ShareError::NotTaken => f.write_str("that computer was not removed: your computers disagree about which of them was, and that has to be answered first"),
+            ShareError::NoQuestion => f.write_str("that question has changed or is answered: look at the Vault again"),
             ShareError::NotRemoved => f.write_str("this machine was not removed from the Vault"),
             ShareError::Busy => f.write_str("this machine is catching up with the others: try again in a minute"),
             ShareError::Layer(why) => write!(f, "{why}"),

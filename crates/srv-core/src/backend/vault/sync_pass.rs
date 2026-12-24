@@ -145,6 +145,7 @@ fn over(store: &Store, me: &Identity, key: &Key, profiles: &dyn Profiles, now_ms
             sync_capture::note_no_key(ctx.conn, &m.sharing.collection, wrote.is_none())?;
             if let Some(chain) = ctx.chains.get(&m.sharing.collection) {
                 super::sharing_history::note_let_back(ctx.conn, chain, &m.sharing.collection, ctx.me.id, ctx.now_ms).map_err(|e| e.to_string())?;
+                super::sharing_question::note_heard(ctx.conn, chain, &m.sharing.collection, ctx.now_ms).map_err(|e| e.to_string())?;
             }
             out.push(wrote);
         }
