@@ -195,8 +195,8 @@ impl Store {
 
     /// Return this agent's LAN keypair: the host's if it has one, else this channel's own (which then
     /// becomes the host's), else a fresh random one, minted and published on first use. Race-safe under
-    /// concurrent first-use: the `INSERT OR IGNORE` on the channel row and on the host row each leave
-    /// every caller with the one keypair that won.
+    /// concurrent first use: the insert on the channel row and the one on the host row each leave an
+    /// existing key alone, so every caller ends up with the one keypair that won.
     pub fn agent_lan_key_ensure(&self, agent_id: &str) -> Result<AgentLanKeypair, StoreError> {
         let pair = self.agent_lan_key_ensure_unwithheld(agent_id)?;
         withhold_private(Some(&pair));
