@@ -296,17 +296,22 @@ const NOT_IN_VIEW: &str = "that point of the canvas is outside the visible part 
 /// gave up to it back a moment later: a point that is not in view is looked for again this often, this far apart.
 const SETTLE_TRIES: u32 = 10;
 const SETTLE_PAUSE: Duration = Duration::from_millis(200);
+/// Whether a point that could not be taken, after `tried` looks, is to be looked for again: one out of view, or one with
+/// nothing at it at all, which is what a page not yet given its size back answers for a point it will have.
+fn look_again(error: &str, tried: u32) -> bool {
+    tried < SETTLE_TRIES && (error == NOT_IN_VIEW || error.contains("No node found at given location"))
+}
 /// How often the points are taken again when the page changes size under them.
 const RESIZE_TRIES: u32 = 3;
 
 /// The points of `g` in the viewport once the page has its size back after the card, each still reaching the canvas.
 async fn aimed(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<(f64, f64)>, String> {
     let (mut hidden, mut resized) = (0, 0);
-    loop {
+    'look: loop {
         click_delivery::settle(cdp).await;
         let before = click_delivery::page_size(cdp).await;
         let at = match placed(cdp, backend, name, g, drawn).await {
-            Err(e) if e == NOT_IN_VIEW && hidden < SETTLE_TRIES => {
+            Err(e) if look_again(&e, hidden) => {
                 hidden += 1;
                 tokio::time::sleep(SETTLE_PAUSE).await;
                 continue;
@@ -314,7 +319,14 @@ async fn aimed(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn
             done => done?,
         };
         for v in &at {
-            reaches_canvas(cdp, backend, *v).await?;
+            match reaches_canvas(cdp, backend, *v).await {
+                Err(e) if look_again(&e, hidden) => {
+                    hidden += 1;
+                    tokio::time::sleep(SETTLE_PAUSE).await;
+                    continue 'look;
+                }
+                done => done?,
+            }
         }
         if resized >= RESIZE_TRIES || click_delivery::page_size(cdp).await == before {
             return Ok(at);
@@ -515,6 +527,15 @@ mod tests {
         assert!(in_view((10.0, 20.0), (800.0, 400.0)));
         assert!(!in_view((10.0, 401.0), (800.0, 400.0)), "below the viewport, as when a card still takes the room");
         assert!(!in_view((-1.0, 20.0), (800.0, 400.0)));
+    }
+
+    #[test]
+    fn a_point_with_nothing_there_yet_is_looked_for_again_and_a_covered_one_is_not() {
+        let nothing = "what is at that point of the pane could not be found: CDP DOM.getNodeForLocation error: No node found at given location";
+        assert!(look_again(nothing, 0));
+        assert!(look_again(NOT_IN_VIEW, 0));
+        assert!(!look_again(nothing, SETTLE_TRIES), "not for ever");
+        assert!(!look_again("something else covers that point of the canvas", 0));
     }
 
     #[test]
