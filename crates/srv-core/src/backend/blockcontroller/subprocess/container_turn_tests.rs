@@ -2023,3 +2023,118 @@ async fn starting_over_puts_the_record_of_the_conversation_in_front_of_the_messa
     assert!(retried.contains("pong"), "the earlier answer is in the record: {retried}");
     assert!(retried.ends_with("two"), "and the message follows it: {retried}");
 }
+
+/// A container whose first start fails and whose later ones work.
+fn startup_failing_once(ctrl: &SubprocessController) {
+    let tries = Arc::new(AtomicUsize::new(0));
+    ctrl.set_container_startup(Arc::new(move || {
+        let first = tries.fetch_add(1, Ordering::SeqCst) == 0;
+        Box::pin(async move { if first { Err("the image could not be downloaded".to_string().into()) } else { Ok(()) } })
+    }));
+}
+
+fn with_model(message: &str, model: &str) -> SubprocessSpawnConfig {
+    let cli_args = ["claude", "-p", "--model", model].iter().map(|s| s.to_string()).collect();
+    SubprocessSpawnConfig { cli_args, ..config(message) }
+}
+
+#[tokio::test]
+async fn a_kept_message_is_not_lost_when_the_next_one_is_refused_for_an_update() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    startup_failing_once(&ctrl);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("one")).unwrap();
+    wait_done(&ctrl).await;
+
+    let mut update = None;
+    wait_for("the container to be free", || {
+        update = crate::backend::container::drift::update_gate(&name).try_write_owned().ok();
+        update.is_some()
+    })
+    .await;
+    let err = ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("two")).unwrap_err();
+    assert!(err.contains("being updated"), "{err}");
+    assert_eq!(queued_messages(&ctrl), ["one"], "the kept message stays, and the refused one is not queued");
+    assert!(!ctrl.run_lock.load(Ordering::SeqCst));
+    drop(update);
+
+    ctrl.spawn_container_turn(cm, name, cli(), config("two")).unwrap();
+    wait_for("both turns", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(uploaded(&fake), ["one", "two"], "each once, in order");
+}
+
+#[tokio::test]
+async fn a_kept_message_is_not_lost_when_its_command_cannot_be_built() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    startup_failing_once(&ctrl);
+    let (cm, name) = (fake.manager(), unique("c"));
+    // No resume flag: fine with no session, refused with one.
+    let one = SubprocessSpawnConfig { resume_flag: String::new(), ..config("one") };
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), one).unwrap();
+    wait_done(&ctrl).await;
+
+    ctrl.inner.lock().unwrap().session_id = Some("sid-known".into());
+    let err = ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("two")).unwrap_err();
+    assert!(err.contains("requires a non-empty resume flag"), "{err}");
+    assert_eq!(queued_messages(&ctrl), ["one"], "the kept message stays, and the refused one is not queued");
+    assert!(!ctrl.run_lock.load(Ordering::SeqCst));
+
+    ctrl.inner.lock().unwrap().session_id = None;
+    ctrl.spawn_container_turn(cm, name, cli(), config("two")).unwrap();
+    wait_for("both turns", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(uploaded(&fake), ["one", "two"], "each once, in order");
+}
+
+#[tokio::test]
+async fn a_kept_message_runs_with_its_own_command_not_the_next_ones() {
+    for own in [Some("haiku"), None] {
+        let fake = FakeDocker::start().await;
+        fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+        let ctrl = controller(&unique("blk"), None);
+        startup_failing_once(&ctrl);
+        let (cm, name) = (fake.manager(), unique("c"));
+        let one = own.map_or_else(|| config("one"), |model| with_model("one", model));
+        ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), one).unwrap();
+        wait_done(&ctrl).await;
+
+        ctrl.spawn_container_turn(cm, name, cli(), with_model("two", "opus")).unwrap();
+        wait_for("both turns", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+
+        let turns = fake.execs(Kind::Turn);
+        let model_of = |n: usize| turns[n].0.windows(2).find(|w| w[0] == "--model").map(|w| w[1].clone());
+        assert_eq!(model_of(0), own.map(str::to_string), "the kept message's own, or the default");
+        assert_eq!(model_of(1).as_deref(), Some("opus"));
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_that_arrives_during_an_update_does_not_lose_the_kept_message() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    let signed_in = Arc::new(AtomicBool::new(false));
+    startup_needing_sign_in(&ctrl, &signed_in);
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm, name.clone(), cli(), config("hello")).unwrap();
+    wait_done(&ctrl).await;
+
+    let mut update = None;
+    wait_for("the container to be free", || {
+        update = crate::backend::container::drift::update_gate(&name).try_write_owned().ok();
+        update.is_some()
+    })
+    .await;
+    signed_in.store(true, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(fake.uploads().is_empty(), "nothing starts during the update");
+    assert_eq!(queued_messages(&ctrl), ["hello"], "and the message is still there");
+    drop(update);
+
+    wait_for("the kept message", || fake.execs(Kind::Turn).len() == 1 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    assert_eq!(uploaded(&fake), ["hello"]);
+    assert_eq!(ctrl.queued_len(), 0);
+}

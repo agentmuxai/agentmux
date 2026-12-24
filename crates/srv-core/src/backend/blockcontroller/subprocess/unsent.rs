@@ -37,20 +37,39 @@ impl SubprocessController {
         self.emit_message_queued(message_id.as_deref(), 0);
     }
 
-    /// Called with the run lock just taken for `config`: a message kept from a start that failed runs first, and
-    /// `config` waits behind it. `config` itself when nothing was kept.
-    pub(super) fn kept_goes_first(&self, config: SubprocessSpawnConfig) -> SubprocessSpawnConfig {
-        let (first, queued) = {
+    /// With the run lock just taken for `config`: the message to run, and the one that then waits behind it. A message
+    /// kept from a start that failed runs first. It is taken out but `config` is not queued yet, so that a turn which
+    /// still cannot start can put the kept one back ([`Self::put_back_kept`]) and leave nothing of `config` behind.
+    pub(super) fn take_kept(&self, config: SubprocessSpawnConfig) -> (SubprocessSpawnConfig, Option<SubprocessSpawnConfig>) {
+        let mut inner = self.inner.lock().unwrap();
+        if !std::mem::take(&mut inner.unsent_first) {
+            return (config, None);
+        }
+        match inner.pending_messages.pop_front() {
+            Some(kept) => (kept, Some(config)),
+            None => (config, None),
+        }
+    }
+
+    /// Whether a message from a start that failed waits to run first.
+    pub(super) fn keeps_a_message(&self) -> bool {
+        self.inner.lock().unwrap().unsent_first
+    }
+
+    /// Puts a kept message back at the front, as it was.
+    pub(super) fn put_back_kept(&self, kept: SubprocessSpawnConfig) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.pending_messages.push_front(kept);
+        inner.unsent_first = true;
+    }
+
+    /// The turn of a kept message is starting: `config` waits behind it.
+    pub(super) fn queue_behind_kept(&self, config: SubprocessSpawnConfig) {
+        let queued = {
             let mut inner = self.inner.lock().unwrap();
-            if !std::mem::take(&mut inner.unsent_first) {
-                return config;
-            }
-            let Some(first) = inner.pending_messages.pop_front() else { return config };
-            let queued = self.insert_queued(&mut inner, config, "behind a message kept from a start that failed");
-            (first, queued)
+            self.insert_queued(&mut inner, config, "behind a message kept from a start that failed")
         };
         self.emit_message_queued(queued.0.as_deref(), queued.1);
-        first
     }
 
     /// Asks `signed_in` again and again while messages wait for it, then runs them. One watch a controller.
@@ -72,36 +91,44 @@ impl SubprocessController {
                     return;
                 }
                 if signed_in().await {
+                    // Cleared first: a turn that is refused again at once must be able to start a watch of its own.
                     ctrl.inner.lock().unwrap().sign_in_watch = false;
-                    ctrl.run_kept();
-                    return;
+                    if ctrl.run_kept() {
+                        return;
+                    }
+                    if std::mem::replace(&mut ctrl.inner.lock().unwrap().sign_in_watch, true) {
+                        return;
+                    }
                 }
             }
         });
     }
 
-    /// The sign-in is there: the pane stops saying it is signed out, and what waited runs.
-    fn run_kept(&self) {
+    /// The sign-in is there: the pane stops saying it is signed out, and what waited runs. `false` when it cannot start
+    /// yet (the container is being updated): the message stays at the front, to be tried again.
+    fn run_kept(&self) -> bool {
         core::persist_last_failure(&self.block_id, None, &self.mstore, &self.event_bus);
         // A turn that started meanwhile drains the queue itself.
         if self.turn_in_flight() {
-            return;
+            return true;
         }
-        let Some(context) = self.container_context.lock().unwrap().clone() else { return };
+        let Some(context) = self.container_context.lock().unwrap().clone() else { return true };
+        let Some(ctrl) = self.self_ref.lock().unwrap().as_ref().and_then(std::sync::Weak::upgrade) else { return true };
         let next = {
             let mut inner = self.inner.lock().unwrap();
             inner.unsent_first = false;
             inner.pending_messages.pop_front()
         };
-        let Some(ctrl) = self.self_ref.lock().unwrap().as_ref().and_then(std::sync::Weak::upgrade) else { return };
+        let Some(next) = next else { return true };
         tracing::info!(block_id = %self.block_id, "the container is signed in: running what waited for it");
-        ctrl.start_queued(
-            next,
-            |config| ctrl.spawn_container_turn(context.cm.clone(), context.container_name.clone(), context.base_cmd.clone(), config),
-            |e| {
-                tracing::warn!(block_id = %self.block_id, error = %e, "failed to start the message that waited for a sign-in");
-                SubprocessController::publish_queued_spawn_error(&self.block_id, e, &self.broker, &self.filestore, &self.mstore);
-            },
-        );
+        let again = next.clone();
+        match ctrl.spawn_container_turn(context.cm, context.container_name, context.base_cmd, next) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(block_id = %self.block_id, error = %error, "the message that waited for a sign-in cannot start yet: kept");
+                self.put_back_kept(again);
+                false
+            }
+        }
     }
 }

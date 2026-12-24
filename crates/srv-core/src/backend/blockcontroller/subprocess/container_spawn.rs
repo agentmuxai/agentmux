@@ -25,6 +25,11 @@ pub mod steps;
 #[path = "container_turn_tests.rs"]
 mod container_turn_tests;
 
+/// The command `config` runs: its own when it carries one, `default` otherwise.
+fn command_of(config: &SubprocessSpawnConfig, default: &[String]) -> Vec<String> {
+    if config.cli_args.is_empty() { default.to_vec() } else { config.cli_args.clone() }
+}
+
 /// Wrap the CLI argv so it reads the turn prompt from `prompt_path`, a file
 /// already written into the container by
 /// [`ContainerManager::upload_turn_prompt`].
@@ -236,9 +241,11 @@ impl SubprocessController {
         if super::codex_compact::is_compact_request(&config) {
             return Err("Compacting a Codex agent that runs in a container isn't supported yet.".to_string());
         }
-        let base_cmd = if config.cli_args.is_empty() { base_cmd } else { config.cli_args.clone() };
-        // Kept for a replacement controller to run the queue with (replace.rs).
-        self.remember_container_context(&cm, &container_name, &base_cmd);
+        // Kept for a replacement controller to run the queue with (replace.rs). While a kept message waits to run
+        // first, what is remembered is for it, and is set below from the message that runs.
+        if !self.keeps_a_message() {
+            self.remember_container_context(&cm, &container_name, &command_of(&config, &base_cmd));
+        }
         // A fresh agent's first turn starts with its Session Context block (first_turn_hold.rs).
         let Some(config) = self.hold_for_session_context(config) else { return Ok(()) };
         if !self.take_run_lock_for_turn() {
@@ -246,14 +253,16 @@ impl SubprocessController {
             return Ok(());
         }
 
-        let config = self.kept_goes_first(config);
-
         // Shared for the whole turn: an update of this container waits for none, and refuses
         // while one holds it.
         let Ok(update_guard) = crate::backend::container::drift::update_gate(&container_name).try_read_owned() else {
             self.unlock_run();
             return Err("This agent's container is being updated. Send the message again in a moment.".to_string());
         };
+
+        // A message kept from a start that failed runs first, with its own command.
+        let (config, behind) = self.take_kept(config);
+        let base_cmd = command_of(&config, &base_cmd);
 
         self.hydrate_session_id_from_config(config.session_id.as_deref());
 
@@ -266,11 +275,20 @@ impl SubprocessController {
         ) {
             Ok(cmd) => cmd,
             Err(error) => {
+                // The new message is refused; a kept one stays where it was.
+                if behind.is_some() {
+                    self.put_back_kept(config);
+                }
                 self.unlock_run();
                 return Err(error);
             }
         };
 
+        // Nothing can refuse the turn from here.
+        self.remember_container_context(&cm, &container_name, &base_cmd);
+        if let Some(behind) = behind {
+            self.queue_behind_kept(behind);
+        }
         self.emit_message_accepted(&config);
 
         let mut turn = self.begin_container_turn(cm, container_name, base_cmd, cmd, &config);
