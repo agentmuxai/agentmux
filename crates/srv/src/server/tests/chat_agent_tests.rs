@@ -78,6 +78,29 @@ async fn six_posts_a_minute_in_a_conversation_and_the_refusal_says_when_to_try_a
 }
 
 #[tokio::test]
+async fn a_post_that_was_refused_or_already_stored_does_not_count_toward_the_six() {
+    let state = test_state();
+    let jory = agent("toolaccepted");
+    let c = dm_with(&state, "toolaccepted");
+    let post = |who: &ChatPrincipal, body: Value| call(&state, who, "post", body, 200_000);
+    // Refused for what it says, or for who asks: never the limit, however often.
+    for _ in 0..10 {
+        assert!(post(&jory, json!({ "conversation": c, "body": "my password is hunter2" })).unwrap_err().starts_with("INVALID_ARG:"));
+        let e = post(&agent("toolstranger"), json!({ "conversation": c, "body": "hello" })).unwrap_err();
+        assert!(!e.starts_with("RATE_LIMITED"), "{e}");
+    }
+    // The same message sent again is the one post.
+    let first = post(&jory, json!({ "conversation": c, "body": "update", "client_id": "k1" })).unwrap();
+    for _ in 0..10 {
+        assert_eq!(post(&jory, json!({ "conversation": c, "body": "update", "client_id": "k1" })).unwrap()["id"], first["id"]);
+    }
+    for n in 0..5 {
+        post(&jory, json!({ "conversation": c, "body": format!("more {n}") })).unwrap();
+    }
+    assert!(post(&jory, json!({ "conversation": c, "body": "seventh" })).unwrap_err().starts_with("RATE_LIMITED:"));
+}
+
+#[tokio::test]
 async fn a_credential_or_a_body_that_is_empty_or_too_long_is_refused_as_the_window_s_is() {
     let state = test_state();
     let jory = agent("toolguard");

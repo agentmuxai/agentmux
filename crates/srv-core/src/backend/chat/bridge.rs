@@ -101,6 +101,15 @@ impl PostRate {
         queue.push_back(now_ms);
         Ok(())
     }
+
+    /// Takes back the post counted at `at_ms`: nothing went in.
+    pub fn give_back(&mut self, agent: &str, conversation: &str, at_ms: i64) {
+        if let Some(queue) = self.posts.get_mut(&(agent.to_string(), conversation.to_string())) {
+            if let Some(i) = queue.iter().rposition(|at| *at == at_ms) {
+                queue.remove(i);
+            }
+        }
+    }
 }
 
 // ---- wakes: one message per burst ----

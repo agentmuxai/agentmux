@@ -191,7 +191,7 @@ fn read(h: &ChatHandle, me: &ChatPrincipal, body: &Value, conversation: String) 
 
 fn post(h: &ChatHandle, me: &ChatPrincipal, body: &Value, conversation: String, now_ms: i64) -> Result<Value, String> {
     let mentions: Vec<String> = body.get("mentions").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-    // The rate limit first: a refused post is the cheap answer.
+    // Its place is taken before the post, so two at once can't both have the last one, and given back when nothing went in.
     if let Err(retry) = RATE.lock().unwrap_or_else(|e| e.into_inner()).allow(&me.id, &conversation, now_ms) {
         return Err(format!(
             "RATE_LIMITED: at most {} posts a minute in one conversation; try again in {retry} s. Post one message with what you have to say rather than several",
@@ -199,14 +199,19 @@ fn post(h: &ChatHandle, me: &ChatPrincipal, body: &Value, conversation: String, 
         ));
     }
     let cmd = CommandChatPostData {
-        conversation,
+        conversation: conversation.clone(),
         body: text_raw(body, "body"),
         reply_to: Some(text(body, "reply_to")).filter(|t| !t.is_empty()),
         client_id: Some(text(body, "client_id")).filter(|t| !t.is_empty()),
         mentions,
         attachments: Vec::new(),
     };
-    let message = h.post(me, Sender::Agent(me.id.clone()), cmd, (Vec::new(), Vec::new())).map_err(refused)?;
+    let posted = h.post_new(me, Sender::Agent(me.id.clone()), cmd, (Vec::new(), Vec::new()));
+    // Only a new message counts: not a refused one, nor the same `client_id` sent again.
+    if !matches!(posted, Ok((_, true))) {
+        RATE.lock().unwrap_or_else(|e| e.into_inner()).give_back(&me.id, &conversation, now_ms);
+    }
+    let (message, _) = posted.map_err(refused)?;
     Ok(json!({ "posted": true, "id": message.id, "conversation": message.conversation, "created_ms": message.created }))
 }
 
