@@ -136,6 +136,8 @@ describe("gemini provider", () => {
         expect(gemini.authLoginCommand).toEqual([]);
         expect(gemini.signInHelp).toContain("GEMINI_API_KEY");
         expect(gemini.signInHelp).toContain("Antigravity CLI");
+        // A running agent keeps its old variables when its pane is closed: only a shut down starts it with new ones.
+        expect(gemini.signInHelp).toContain("shut the agent down, then open it again");
     });
 
     // srv still answers for it, so a turn that runs does show the agent signed in.
