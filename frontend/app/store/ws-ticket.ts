@@ -5,13 +5,13 @@ import { getWebServerEndpoint } from "@/util/endpoints";
 import { AUTH_KEY_HEADER } from "@/util/sharedconst";
 import { forgetWindowKey, windowKey } from "./window-credential";
 
-/** How long srv has to give a ticket: past it the connection opens with the key, as it does when no ticket comes. */
+/** How long srv has to give a ticket: past it there is none, and the connection asks again later (it is never opened with the key). */
 const TICKET_TIMEOUT_MS = 5000;
 
 /**
  * A single-use ticket to open one `/ws` connection with: the window credential the host holds is shown to srv's service route in a
- * header, and the socket's URL carries only the ticket. Read again at every connect. Null when this window has no credential (a
- * browser host, an older host) or srv gives no ticket; the connection is then opened with the key, as before.
+ * header, and the socket's URL carries only the ticket. Read again at every connect. Null when this window has no credential yet or
+ * srv gives no ticket; the connection then asks again after a wait (`WSControl.connectWithTicket`), not with the key.
  */
 export async function windowSocketTicket(): Promise<string | null> {
     // The host is asked again at every connect: srv may have started anew since the last one.

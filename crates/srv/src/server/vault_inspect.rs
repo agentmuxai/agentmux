@@ -263,13 +263,15 @@ pub(crate) async fn handle_vault_share(State(state): State<AppState>, caller: Op
     // A share that went ahead with no card (no answer from a person) of a login the browser answers a prompt with is a standing
     // one: the browser answers that prompt in the agent's profile with no question (A11).
     let always = ask.prompt && (ended == Ended::Always || answer.is_none());
+    // With no card there was no answer of a person's: the history then says the agent shared it.
+    let by = if answer.is_none() { agent.clone() } else { crate::backend::vault::PERSON.to_string() };
     let (store, made, who, to) = (state.identity_store.clone(), ask.clone(), agent.clone(), uid.clone());
     let granted = blocking(move || {
         if always {
             let profile = format!("profile:{}", crate::backend::browser_profiles_store::agent_profile_id(&to));
-            shares::grant_asked_always(&store, &made, &to, &profile)?;
+            shares::grant_asked_always(&store, &made, &to, &profile, &by)?;
         } else {
-            shares::grant_asked(&store, &made, &to)?;
+            shares::grant_asked(&store, &made, &to, &by)?;
         }
         shares::note_ask(&store, &made, &who, "done");
         Ok(())

@@ -15,7 +15,9 @@ const s = () => settingsAtom() ?? ({} as any);
 /**
  * Privacy level: how far each model route and each harness or CLI sign-in is trusted with the person's material. One
  * row each, three choices. Choosing the level a row has by default clears the setting, so the row follows the default
- * again. An agent takes the lower of its provider's and its route's level, at its next start.
+ * again, except for a harness that, unset, takes its route's level (Pi, OpenCode, Hermes): its choice is stored, so the
+ * level shown is the one it gets on a route. An agent takes the lower of its provider's and its route's level, at its
+ * next start.
  */
 export function PrivacyGroup(): JSX.Element {
     const label = (l: PrivacyLevel): string =>
@@ -40,7 +42,7 @@ export function PrivacyGroup(): JSX.Element {
                                 ariaLabel={subject.entry.label}
                                 value={privacyShown(s()[subject.key], subject.defaultLevel)}
                                 options={PRIVACY_LEVELS.map((l) => ({ value: l, label: label(l) }))}
-                                onChange={(v) => set(subject.key, v === subject.defaultLevel ? null : v)}
+                                onChange={(v) => set(subject.key, v === subject.defaultLevel && !subject.storesDefault ? null : v)}
                             />
                         }
                     />

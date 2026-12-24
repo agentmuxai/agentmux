@@ -643,10 +643,11 @@ impl Controller for MspController {
         if cmd.is_empty() {
             return Err("MSP controller: no cmd specified in block meta".to_string());
         }
+        let cmd = crate::backend::cli_saved_path::cli_for_start(&cmd, crate::backend::cli_saved_path::PaneHandles { broker: self.broker.as_ref(), filestore: self.filestore.as_ref(), mstore: self.mstore.as_ref(), block_id: &self.block_id });
         let working_dir = meta_get_string(&block_meta, super::META_KEY_CMD_CWD, "");
         let args = super::acp::meta_string_list(&block_meta, super::META_KEY_CMD_ARGS);
         let resume = resume_id(&block_meta, &self.inner.lock().unwrap().retired_sessions);
-        let mut env_vars = super::acp::session_agent_env(&block_meta, &self.block_id, &self.mstore, &self.identity_store, &self.auth_key);
+        let mut env_vars = super::acp::session_agent_env(&block_meta, &self.block_id, &self.mstore, &self.id_store, &self.identity_store, &self.auth_key);
         // The login the agent is linked to wins over the folder `cmd:env` still names: that was written when the pane opened,
         // before a new login or a switch, and a process starts on the folder it is given.
         let launch_dir = self.auth_dir_now(&block_meta);
@@ -657,7 +658,7 @@ impl Controller for MspController {
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
         // outside the working directory when that is the user's own project (#3680),
         // passed in `session/start`.
-        let mcp_servers = crate::backend::mcp_config_file::read_for_turn(&super::acp::session_cwd(&working_dir)).map_or_else(
+        let mcp_servers = crate::backend::mcp_config_file::read_for_turn(&super::acp::session_cwd(&working_dir), &crate::backend::mcp_config_file::agent_of(&block_meta)).map_or_else(
             || serde_json::Map::new(),
             |raw| {
                 let path = env_vars.get("PATH").map(String::as_str);

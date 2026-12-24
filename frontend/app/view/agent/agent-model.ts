@@ -43,6 +43,7 @@ import { messagesHeaderButtons } from "./messages/messages-state";
 import { searchControlsFor, searchHeaderButtons } from "./search/search-bridge";
 import { launchResumesConversation, requestCatchUp } from "./catch-up-request";
 import { isContainerAgentMode, isContainerAgentType } from "@/util/runtime-kind";
+import { ENV_CONTENT_TYPE, isSealedEnvPlaceholder } from "./agent-env";
 import { sharedFolderOverlaps, type SharedFolderAsk } from "./shared-folder-ask";
 import {
     allocateLaunchWorkDir,
@@ -351,6 +352,12 @@ export class AgentViewModel {
             provider: effectiveProvider,
         });
         const contentMap = await loadAgentContent(agent.id);
+        // An environment sealed with a Vault key AgentMux does not have reads as a comment with no variables; started from it the
+        // agent would run against the provider's defaults, not the endpoint and keys it was given. srv refuses the same launch.
+        if (isSealedEnvPlaceholder(contentMap[ENV_CONTENT_TYPE])) {
+            this.launchError = `${agent.name}'s environment is sealed with the Vault key, which is not available to AgentMux right now. It is not started without it: restore the Vault key and open it again.`;
+            return null;
+        }
 
         // The definition slug is stable across launches (identity-scoped paths such as GH_CONFIG_DIR
         // and the git author email use it); the instance name comes from the launch modal, else the

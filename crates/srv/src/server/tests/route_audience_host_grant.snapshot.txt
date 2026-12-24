@@ -83,6 +83,7 @@
 /agentmux/viewer/pair	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/widget-files/x/x/x/x	open
 /agentmux/widget-sdk/x	open
+/agentmux/widget/call	refused: this route is for the AgentMux app itself, not for agents.
 /agentmux/work	open
 /agentmux/work/	open
 /agentmux/work/act	open
@@ -159,12 +160,14 @@
 /api/v1/agent/keep-running	open
 /api/v1/agent/memory/diff	open
 /api/v1/agent/memory/history	open
+/api/v1/agent/memory/history/search	open
 /api/v1/agent/memory/list	open
 /api/v1/agent/memory/read	open
 /api/v1/agent/memory/revert	open
 /api/v1/agent/memory/session-start/ack	open
 /api/v1/agent/memory/session-start/part	open
 /api/v1/agent/memory/write	open
+/api/v1/agent/message-cancel	open
 /api/v1/agent/message-receipt	open
 /api/v1/agent/migrate-ids	open
 /api/v1/agent/move	open

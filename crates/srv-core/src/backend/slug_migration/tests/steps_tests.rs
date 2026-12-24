@@ -113,6 +113,30 @@ fn s3_undo_drops_keys_minted_under_the_new_name() {
     assert_eq!(query::<String>(&db, "SELECT hmac_key FROM db_agent_jekt_keys WHERE agent_id = 'loap-loap-2'").as_deref(), Some("hmac-loap-loap-2"));
 }
 
+/// A table can gain a column between the backup and the undo (a later
+/// build adds one as it opens the database). The undo still puts the rows
+/// back, the new column at its default.
+#[test]
+fn an_undo_restores_rows_into_a_table_that_gained_a_column() {
+    let fx = Fx::standard();
+    let installs = fx.home.installs().unwrap();
+    let a = loap2();
+    let run_dir = fx.home.backups().join("slug-migration-test");
+    let entries = {
+        let ctx = Ctx { home: &fx.home, installs: &installs, run_dir: run_dir.clone(), backups: &[], retired_at: 1 };
+        backup::take(&run_dir, &super::super::run::backup_list(&ctx, std::slice::from_ref(&a)).unwrap()).unwrap()
+    };
+    let ctx = Ctx { home: &fx.home, installs: &installs, run_dir, backups: &entries, retired_at: 1 };
+    let before = steps::before(&ctx, &a, Step::S3).unwrap();
+    steps::apply(&ctx, &a, Step::S3, &before).unwrap();
+    let db = fx.home.root.join("channels/stable/versions/0.59.1/data/db/objects.db");
+    fx.exec(&db, "ALTER TABLE db_agent_jekt_keys ADD COLUMN added_later TEXT NOT NULL DEFAULT 'none';");
+    steps::undo(&ctx, &a, Step::S3, &before).unwrap();
+    let row = "FROM db_agent_jekt_keys WHERE agent_id = 'loap-loap-2'";
+    assert_eq!(query::<String>(&db, &format!("SELECT hmac_key {row}")).as_deref(), Some("hmac-loap-loap-2"));
+    assert_eq!(query::<String>(&db, &format!("SELECT added_later {row}")).as_deref(), Some("none"));
+}
+
 /// S6 gives each name-only row the new name and the uid; S7 rewrites the
 /// identity in `cmd:env` and the layout snapshot, keeps every other variable,
 /// and retargets the workspace `.mcp.json` without its old key.
@@ -135,6 +159,8 @@ fn s6_and_s7_rewrite_names_and_keep_everything_else() {
     assert_eq!(query::<String>(&queue, "SELECT target_agent_uid FROM db_work_queue WHERE id = 'w-1'").as_deref(), Some(LOAP2));
     let stable_a = fx.home.root.join("channels/stable/versions/0.59.1/data/db/objects.db");
     assert_eq!(query::<String>(&stable_a, "SELECT granted_peer_agent_id FROM db_conversation_trust_grants").as_deref(), Some("loap-2"));
+    // A person's Chat block stays on the agent it was put on, and only that one moves.
+    assert_eq!(query::<String>(&stable_a, "SELECT group_concat(id, ',') FROM (SELECT id FROM chat_block ORDER BY id)").as_deref(), Some("loap-2,naki"));
     let stable_b = fx.home.root.join("channels/stable/versions/0.59.2/data/db/objects.db");
     let mut block: serde_json::Value = serde_json::from_slice(&query::<Vec<u8>>(&stable_b, "SELECT data FROM db_block WHERE oid = 'block-loap2'").unwrap()).unwrap();
     // Sealed when an earlier test in this process left the Vault key held (`cargo test` runs them in one process): opened to read.

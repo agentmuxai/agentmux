@@ -14,6 +14,7 @@ export const GATES = [
     { id: "untyped-rpc-handlers", name: "no untyped RPC handlers", cmd: ["node", "scripts/check-untyped-rpc-handlers.mjs"] },
     { id: "comment-hygiene", name: "no review history in comments", cmd: ["node", "scripts/check-comment-hygiene.mjs"] },
     { id: "locale-order", name: "locale keys in one order (report only until the re-sort)", cmd: ["node", "scripts/check-locale-order.mjs"] },
+    { id: "no-swarm-strings", name: "no visible text says Swarm", cmd: ["node", "scripts/check-no-swarm-strings.mjs"] },
     { id: "instant-path", name: "palette before-paint path has no layout read or host call", cmd: ["node", "scripts/check-instant-path.mjs"] },
     { id: "workdir-writes", name: "workdir writes through workdir_fs", cmd: ["node", "scripts/check-workdir-writes.mjs"] },
     { id: "audio-creators", name: "sounds through the sound service", cmd: ["node", "scripts/check-audio-creators.mjs"] },
@@ -42,6 +43,7 @@ export const GATES = [
     { id: "import-ratchets", name: "import ratchets", cmd: ["node", "scripts/check-import-ratchets.mjs"] },
     { id: "function-sizes", name: "function size ratchet", cmd: ["node", "scripts/check-function-sizes.mjs"] },
     { id: "srv-http-clients", name: "srv HTTP clients", cmd: ["node", "scripts/check-srv-http-clients.mjs"] },
+    { id: "quiet-grep-pipes", name: "no pipeline ends in grep -q", cmd: ["node", "scripts/check-quiet-grep-pipes.mjs"] },
     {
         id: "doc-references",
         name: "docs reference check",
@@ -64,7 +66,8 @@ export const HEAVY_GATES = [
     {
         id: "tsc",
         name: "tsc --noEmit",
-        cmd: ["node", "node_modules/typescript/bin/tsc", "--noEmit", "-p", "tsconfig.citypecheck.json"],
+        // What `npx tsc` runs in CI, by its file: Windows cannot start npx without a shell. `typescript` is the API package, with no `tsc`.
+        cmd: ["node", "node_modules/@typescript/native/bin/tsc", "--noEmit", "-p", "tsconfig.citypecheck.json"],
         paths: ["frontend/", "test/", "tsconfig", "package.json", "package-lock.json"],
     },
     {

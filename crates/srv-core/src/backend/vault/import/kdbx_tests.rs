@@ -76,10 +76,10 @@ fn a_keepass_database_comes_in_as_logins_notes_and_kind_named_fields() {
     // A group below the root is a tag; an entry that is only a note is a note.
     let only = by("Server note");
     assert_eq!((only.kind.as_str(), only.tags.clone()), ("note", vec!["Work".to_string()]));
-    // A seed with no password isn't dropped: it is kept in a sealed note.
+    // A code key with no password is a login with that key, so it can make codes.
     let seed = by("Authenticator only");
-    assert_eq!(seed.kind, "note");
-    assert!(seed.parts["text"].contains("secret=KRSXG5CTMVRXEZLU"), "{:?}", seed.parts);
+    assert_eq!(seed.kind, "login");
+    assert!(seed.parts["totp"].contains("secret=KRSXG5CTMVRXEZLU") && !seed.parts.contains_key("password"), "{:?}", seed.parts);
     assert!(i.skipped.iter().any(|(l, why)| l == "Empty" && why.contains("no password")), "{:?}", i.skipped);
 }
 
@@ -302,4 +302,37 @@ fn a_file_that_is_not_a_key_file_or_is_huge_is_refused() {
     // KeePass reads any other file as a raw key; an empty one is the only thing it can't use.
     let empty = err_of(super::read(WITH_KEYFILE, "correct horse battery", Some(b"")));
     assert!(empty.contains("key file"), "{empty}");
+}
+
+#[test]
+fn keepass_two_own_code_fields_become_the_code_key() {
+    let mut db = Database::with_config({
+        let mut config = DatabaseConfig::default();
+        config.kdf_config = cheap_aes();
+        config
+    });
+    {
+        let mut root = db.root_mut();
+        let mut add = |title: &str, fields: &[(&str, &str)]| {
+            root.add_entry().edit(|e| {
+                e.set_unprotected("Title", title);
+                e.set_protected("Password", "hunter2-pw");
+                for (name, value) in fields {
+                    e.set(*name, Value::protected(*value));
+                }
+            });
+        };
+        add("Base32", &[("TimeOtp-Secret-Base32", "JBSW Y3DP EHPK 3PXP")]);
+        // The same ten bytes, as hex.
+        add("Hex", &[("TimeOtp-Secret-Hex", "48656c6c6f21deadbeef"), ("TimeOtp-Algorithm", "HMAC-SHA-256"), ("TimeOtp-Length", "8")]);
+        add("Unknown", &[("TimeOtp-Secret-Base32", "JBSWY3DPEHPK3PXP"), ("TimeOtp-Algorithm", "HMAC-MD5")]);
+    }
+    let i = read(&saved(&db, "pw"), "pw").ok().expect("opens");
+    let by = |label: &str| i.entries.iter().find(|e| e.label == label).unwrap_or_else(|| panic!("no {label}"));
+    assert_eq!(by("Base32").parts["totp"], "otpauth://totp/?secret=JBSWY3DPEHPK3PXP&algorithm=SHA1&digits=6&period=30");
+    assert_eq!(by("Hex").parts["totp"], "otpauth://totp/?secret=JBSWY3DPEHPK3PXP&algorithm=SHA256&digits=8&period=30");
+    // What can't make codes stays, sealed, in the note, and is listed.
+    assert!(!by("Unknown").parts.contains_key("totp"));
+    assert!(by("Unknown (notes)").parts["text"].contains("TimeOtp-Secret-Base32: JBSWY3DPEHPK3PXP"));
+    assert!(i.skipped.iter().any(|(l, _)| l == "Unknown (its one-time code key)"), "{:?}", i.skipped);
 }

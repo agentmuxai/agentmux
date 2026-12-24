@@ -3,80 +3,11 @@
 //
 // Provider management commands for the CEF host.
 // Ported from src-tauri/src/commands/providers.rs and its cli_installer module.
-//
-// Uses JSON file storage instead of tauri-plugin-store.
 
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::commands::cli_login::CliLoginStdin;
 use crate::state::AppState;
-
-/// Helper to extract the version-specific config dir from AppState.
-fn get_config_dir(state: &Arc<AppState>) -> Result<String, String> {
-    state
-        .version_config_dir
-        .lock()
-        .clone()
-        .ok_or_else(|| "Config dir not initialized yet".to_string())
-}
-
-// ---- Types ----
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct ProviderConfig {
-    pub default_provider: String,
-    pub providers: HashMap<String, ProviderSettings>,
-    pub setup_complete: bool,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct ProviderSettings {
-    pub cli_path: Option<String>,
-    pub auth_token: Option<String>,
-    pub auth_status: String,
-    pub output_format: String,
-    pub extra_args: Vec<String>,
-}
-
-impl Default for ProviderConfig {
-    fn default() -> Self {
-        Self {
-            default_provider: String::new(),
-            providers: HashMap::new(),
-            setup_complete: false,
-        }
-    }
-}
-
-// ---- File-based config storage (replaces tauri-plugin-store) ----
-
-fn config_path(config_dir: &str) -> Result<std::path::PathBuf, String> {
-    let dir = std::path::PathBuf::from(config_dir);
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("Failed to create config dir: {e}"))?;
-    Ok(dir.join("provider-config.json"))
-}
-
-fn load_config(config_dir: &str) -> Result<ProviderConfig, String> {
-    let path = config_path(config_dir)?;
-    if !path.exists() {
-        return Ok(ProviderConfig::default());
-    }
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| format!("Failed to read provider config: {e}"))?;
-    serde_json::from_str(&content)
-        .map_err(|e| format!("Failed to parse provider config: {e}"))
-}
-
-fn save_config(config_dir: &str, config: &ProviderConfig) -> Result<(), String> {
-    let path = config_path(config_dir)?;
-    let content = serde_json::to_string_pretty(config)
-        .map_err(|e| format!("Failed to serialize provider config: {e}"))?;
-    std::fs::write(&path, content)
-        .map_err(|e| format!("Failed to write provider config: {e}"))
-}
 
 // ---- CLI detection helpers ----
 
@@ -100,7 +31,7 @@ fn restore_pty_writer(
     owner: u64,
     stdin: CliLoginStdin,
 ) {
-    if !matches!(stdin, CliLoginStdin::Pty(_)) {
+    if !matches!(stdin, CliLoginStdin::Pty(..)) {
         return;
     }
     let mut slot = slot.lock();
@@ -110,7 +41,11 @@ fn restore_pty_writer(
     }
 }
 
-/// Store an auth token for a provider.
+/// What a pasted code is answered with when no sign-in is waiting for one: it ended, or its one pipe already took a code.
+const NO_SIGN_IN_WAITING: &str = "No sign-in is waiting for a code, so it was not used. Start the sign-in again.";
+
+/// Give the code a person pasted to the sign-in that is waiting for it. With none waiting it is an error and nothing is
+/// stored: a code is not a token.
 pub async fn set_provider_auth(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let provider = args
         .get("provider")
@@ -129,7 +64,7 @@ pub async fn set_provider_auth(state: &Arc<AppState>, args: &serde_json::Value) 
     // — `CliLoginStdin::write_line` dispatches on the variant.
     let (maybe_stdin, owner) = {
         let mut slot = state.cli_login_stdin.lock();
-        (slot.take(), state.cli_login_generation.load(std::sync::atomic::Ordering::SeqCst))
+        (slot.take(), state.cli_login.generation.load(std::sync::atomic::Ordering::SeqCst))
     };
     if let Some(mut child_stdin) = maybe_stdin {
         tracing::info!(provider = %provider, "set_provider_auth: delivering code to CLI stdin");
@@ -142,32 +77,11 @@ pub async fn set_provider_auth(state: &Arc<AppState>, args: &serde_json::Value) 
         // write: dropping it closes ConPTY's input side, which the CLI reads
         // as a hangup, so it exits (129) before it can exchange a valid code.
         // Put it back; the login's reaper drops it when the child exits.
-        restore_pty_writer(&state.cli_login_stdin, &state.cli_login_active, &state.cli_login_generation, owner, child_stdin);
+        restore_pty_writer(&state.cli_login_stdin, &state.cli_login_active, &state.cli_login.generation, owner, child_stdin);
         return Ok(serde_json::Value::Null);
     }
 
-    // Fallback for providers that use AgentMux's own config-file auth
-    // (non-CLI providers, or when no login process is running).
-    tracing::info!("Setting auth token for provider: {}", provider);
-    let cfg_dir = get_config_dir(state)?;
-    let mut config = load_config(&cfg_dir)?;
-
-    let settings = config
-        .providers
-        .entry(provider.to_string())
-        .or_insert_with(|| ProviderSettings {
-            cli_path: None,
-            auth_token: None,
-            auth_status: "none".to_string(),
-            output_format: String::new(),
-            extra_args: vec![],
-        });
-
-    settings.auth_token = Some(token.to_string());
-    settings.auth_status = "authenticated".to_string();
-
-    save_config(&cfg_dir, &config)?;
-    Ok(serde_json::Value::Null)
+    Err(NO_SIGN_IN_WAITING.to_string())
 }
 
 // `seed_provider_auth_from_global` REMOVED 2026-08-31.
@@ -279,7 +193,7 @@ mod login_writer_tests {
         let written = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let dropped = Arc::new(AtomicBool::new(false));
         let w = Probe { written: written.clone(), dropped: dropped.clone() };
-        (CliLoginStdin::Pty(Box::new(w)), written, dropped)
+        (CliLoginStdin::Pty(Box::new(w), Default::default()), written, dropped)
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -326,5 +240,20 @@ mod login_writer_tests {
         assert!(old_dropped.load(Ordering::SeqCst));
         assert!(!newer_dropped.load(Ordering::SeqCst));
         assert!(slot.lock().is_some());
+    }
+}
+
+#[cfg(test)]
+mod paste_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_code_pasted_with_no_sign_in_waiting_is_an_error_and_nothing_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = Arc::new(AppState::default());
+        *state.version_config_dir.lock() = Some(dir.path().to_string_lossy().into_owned());
+        let said = set_provider_auth(&state, &serde_json::json!({ "provider": "claude", "token": "a-code" })).await;
+        assert_eq!(said, Err(NO_SIGN_IN_WAITING.to_string()));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "no settings file holds the code");
     }
 }

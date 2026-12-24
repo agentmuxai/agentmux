@@ -23,6 +23,8 @@ const h = vi.hoisted(() => {
     return {
     keys: { off: 0, on: 0 },
     clipped: 0,
+    /** The dialogs that are holding pinned floating panes under the window now. */
+    held: 0,
     commands: Array.from({ length: 40 }, (_, i) => ({ id: `c:${i}`, label: `Command ${i}`, category: "Test", execute: () => {} })),
     };
 });
@@ -51,8 +53,14 @@ vi.mock("@/app/platform/pane-overlay", () => ({
         return void 0;
     },
 }));
-vi.mock("@/app/platform/modal-floaters", () => ({ holdFloatersBelowModal: () => () => {} }));
+vi.mock("@/app/platform/modal-floaters", () => ({
+    holdFloatersBelowModal: () => {
+        h.held++;
+        return () => void h.held--;
+    },
+}));
 
+import { Modal } from "@/app/element/modal";
 import { ModalsRenderer } from "@/app/modals/modalsrenderer";
 import { modalsModel } from "@/app/store/modalmodel";
 import { CommandPaletteReveal, commandPaletteHostBuilt, mountCommandPaletteHost, unmountCommandPaletteHost } from "./command-palette-host";
@@ -72,6 +80,7 @@ afterEach(async () => {
     document.body.innerHTML = "";
     h.keys = { off: 0, on: 0 };
     h.clipped = 0;
+    h.held = 0;
 });
 
 describe("the kept command palette", () => {
@@ -202,5 +211,68 @@ describe("the kept command palette", () => {
         for (const m of [...modalsModel.modalsAtom()]) modalsModel.closeModal(m.id);
         await tick();
         expect(root()).toBeNull();
+    });
+});
+
+// A floating pane set to stay on top steps under its window while a dialog is up. The palette is not such a dialog.
+describe("the command palette and pinned floating panes", () => {
+    const openDialog = () =>
+        modalsModel.openModal((p: { close: () => void }) => (
+            <Modal open={true} onClose={p.close} ariaLabel="A dialog">
+                <button type="button">OK</button>
+            </Modal>
+        ));
+
+    it("leaves them on top while it is open, built beforehand or on the press", async () => {
+        for (const built of [true, false]) {
+            if (built) mountCommandPaletteHost();
+            else unmountCommandPaletteHost();
+            const palette = modalsModel.openModal(CommandPaletteReveal);
+            await tick();
+            expect(input()).not.toBeNull();
+            expect(h.held).toBe(0);
+            palette.close();
+            await tick();
+            expect(h.held).toBe(0);
+        }
+    });
+
+    it("lets a dialog take them down, as before", async () => {
+        const dialog = openDialog();
+        await tick();
+        expect(h.held).toBe(1);
+        dialog.close();
+        await tick();
+        expect(h.held).toBe(0);
+    });
+
+    it("lets a dialog that opens over it take them down, also after the palette has gone", async () => {
+        mountCommandPaletteHost();
+        const palette = modalsModel.openModal(CommandPaletteReveal);
+        await tick();
+        const dialog = openDialog();
+        await tick();
+        expect(h.held).toBe(1);
+        palette.close();
+        await tick();
+        expect(h.held).toBe(1);
+        dialog.close();
+        await tick();
+        expect(h.held).toBe(0);
+    });
+
+    it("changes nothing when it opens and closes over a dialog", async () => {
+        mountCommandPaletteHost();
+        const dialog = openDialog();
+        await tick();
+        const palette = modalsModel.openModal(CommandPaletteReveal);
+        await tick();
+        expect(h.held).toBe(1);
+        palette.close();
+        await tick();
+        expect(h.held).toBe(1);
+        dialog.close();
+        await tick();
+        expect(h.held).toBe(0);
     });
 });

@@ -37,7 +37,7 @@ if [ "$COUNT" -eq 0 ]; then
 fi
 # GNU tar reads a `-x` line of the list as an option unless told not to (--verbatim-files-from). macOS's own tar (bsdtar)
 # has no such flag and takes every line as a name; a name here always starts with a folder, so neither can misread one.
-if tar --version 2> /dev/null | grep -q "GNU tar"; then
+if grep -q "GNU tar" <<< "$(tar --version 2> /dev/null)"; then
     (cd "$FRONTEND" && tar --verbatim-files-from -cJf "$ARCHIVE" -T "$LIST")
 else
     (cd "$FRONTEND" && tar -cJf "$ARCHIVE" -T "$LIST")

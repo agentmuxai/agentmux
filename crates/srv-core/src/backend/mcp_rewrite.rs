@@ -86,6 +86,7 @@ fn repaired(content: &str, slug: &str, shape: Shape, exe: Option<&Path>) -> Resu
 fn rewrite_file(
     mstore: &crate::backend::storage::store::Store,
     work_dir: &str,
+    agent: &str,
     slug: &str,
     shape: Shape,
     exe: Option<&Path>,
@@ -98,7 +99,7 @@ fn rewrite_file(
     // A user's project keeps its own `.mcp.json` (#3680): the agent's config is AgentMux's
     // relocated file, and that is the one a repair may rewrite. So is the config of a host agent in a
     // folder a container agent can write (only a host agent's file is repaired here).
-    if let Some(path) = crate::backend::mcp_config_file::host_relocated_path(&expanded) {
+    if let Some(path) = crate::backend::mcp_config_file::host_relocated_path(&expanded, agent) {
         let content = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -171,7 +172,7 @@ pub fn run(mstore: &crate::backend::storage::store::Store, block_id: &str, work_
     if def.slug.trim().is_empty() {
         return Err("the agent has no id".to_string());
     }
-    rewrite_file(mstore, work_dir, &def.slug, shape, shipped_exe().as_deref(), def.runtime().adapter().carries_signing_keys())
+    rewrite_file(mstore, work_dir, &def.id, &def.slug, shape, shipped_exe().as_deref(), def.runtime().adapter().carries_signing_keys())
 }
 
 #[cfg(test)]
@@ -250,10 +251,10 @@ mod tests {
 
         crate::backend::mcp_config_file::with_data_home(data.path(), || {
             // The agent's file is AgentMux's relocated one for a user project (#3680).
-            let file = crate::backend::mcp_config_file::config_path(&work_dir);
+            let file = crate::backend::mcp_config_file::config_path(&work_dir, "");
             crate::backend::mcp_config_file::write_relocated(&file, &broken).unwrap();
 
-            assert_eq!(rewrite_file(&store, &work_dir, "manoz", Shape::Canonical, None, true), Ok(true));
+            assert_eq!(rewrite_file(&store, &work_dir, "", "manoz", Shape::Canonical, None, true), Ok(true));
             let after: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
             assert_eq!(after["mcpServers"]["agentmux"]["command"], "agentmux-mcp");
             assert_eq!(after["mcpServers"]["github"]["command"], "gh-mcp");
@@ -261,10 +262,10 @@ mod tests {
             assert!(env.get("AGENTMUX_JEKT_KEY").is_none() && env.get("AGENTMUX_LAN_KEY").is_none(), "the file holds references, not values");
             assert!(env["AGENTMUX_CHANNEL"].is_string(), "its keys are ensured in the store");
 
-            assert_eq!(rewrite_file(&store, &work_dir, "manoz", Shape::Canonical, None, true), Ok(false), "nothing left to change");
+            assert_eq!(rewrite_file(&store, &work_dir, "", "manoz", Shape::Canonical, None, true), Ok(false), "nothing left to change");
             let exe = dir.path().join("agentmux-mcp");
-            assert_eq!(rewrite_file(&store, &work_dir, "manoz", Shape::AbsolutePath, Some(&exe), true), Ok(true));
-            assert_eq!(rewrite_file(&store, &work_dir, "manoz", Shape::AbsolutePath, Some(&exe), true), Ok(false));
+            assert_eq!(rewrite_file(&store, &work_dir, "", "manoz", Shape::AbsolutePath, Some(&exe), true), Ok(true));
+            assert_eq!(rewrite_file(&store, &work_dir, "", "manoz", Shape::AbsolutePath, Some(&exe), true), Ok(false));
             assert!(!dir.path().join(".mcp.json").exists(), "the project's own file is never written");
         });
     }
@@ -281,9 +282,9 @@ mod tests {
         }}}})
         .to_string();
         crate::backend::mcp_config_file::with_data_home(data.path(), || {
-            let file = crate::backend::mcp_config_file::config_path(&work_dir);
+            let file = crate::backend::mcp_config_file::config_path(&work_dir, "");
             crate::backend::mcp_config_file::write_relocated(&file, &old).unwrap();
-            assert_eq!(rewrite_file(&broken, &work_dir, "manoz", Shape::Canonical, None, true), Ok(true));
+            assert_eq!(rewrite_file(&broken, &work_dir, "", "manoz", Shape::Canonical, None, true), Ok(true));
             let text = std::fs::read_to_string(&file).unwrap();
             assert!(!text.contains("old-jekt-value") && !text.contains("old-lan-value"), "{text}");
         });
@@ -292,7 +293,7 @@ mod tests {
     #[test]
     fn a_pane_without_a_directory_or_agent_is_an_error_not_a_panic() {
         let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
-        assert!(rewrite_file(&store, "", "manoz", Shape::Canonical, None, true).unwrap_err().contains("no working directory"));
+        assert!(rewrite_file(&store, "", "", "manoz", Shape::Canonical, None, true).unwrap_err().contains("no working directory"));
         assert!(run(&store, "no-such-block", "/tmp", Shape::Canonical).unwrap_err().contains("no agent runs"));
     }
 

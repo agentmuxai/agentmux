@@ -94,15 +94,7 @@ export function resolveMediaPath(src: string, baseDir: string): string | null {
     return baseDir.replace(/[\\/]+$/, "") + "/" + path.replace(/^\.[\\/]/, "");
 }
 
-/**
- * A UNC path (`//host/…`, `\\host\…`). Windows opens one as an SMB connection
- * to that host, which can hand it the user's credentials, so inline media never
- * loads one (Codex P1 on #4064): a prompt-injected agent could otherwise
- * trigger that with no click, the thing the remote-image chip exists to stop.
- */
-export function isNetworkPath(path: string): boolean {
-    return /^[\\/]{2}/.test(path);
-}
+export { isNetworkPath } from "./network-path";
 
 // Surfaces the browser's actual MediaError code/message instead of a
 // generic "failed" string — code 4 (MEDIA_ERR_SRC_NOT_SUPPORTED) is what

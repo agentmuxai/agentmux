@@ -97,6 +97,26 @@ describe("AgentSiteGrants", () => {
         await waitFor(() => expect(powers).toHaveBeenCalledWith({}, { id: "r1", powers: [] }));
     });
 
+    it("sends nothing for a site the agent already has, and says where to change it", async () => {
+        render(() => <AgentSiteGrants />);
+        await screen.findByRole("button", { name: /Revoke/ });
+        fireEvent.change(screen.getByRole("combobox", { name: "Agent to give a standing grant" }), { target: { value: "naki-2" } });
+        fireEvent.input(screen.getByLabelText("Site"), { target: { value: "Shell.cloud.google.com" } });
+        fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+        expect(await screen.findByText(/already allowed on Shell.cloud.google.com/)).toBeInTheDocument();
+        expect(set).not.toHaveBeenCalled();
+    });
+
+    it("puts a power's box back when srv refuses the change, so the row shows what the agent still has", async () => {
+        powers.mockRejectedValue(new Error("srv said no"));
+        render(() => <AgentSiteGrants />);
+        const box = (await screen.findByRole("checkbox", { name: /Terminal.*Naki-2/ })) as HTMLInputElement;
+        expect(box.checked).toBe(true);
+        fireEvent.click(box);
+        await waitFor(() => expect(powers).toHaveBeenCalled());
+        await waitFor(() => expect(box.checked).toBe(true));
+    });
+
     it("adds a grant for the chosen agent and site, with the terminal when ticked", async () => {
         set.mockResolvedValue(result());
         render(() => <AgentSiteGrants />);

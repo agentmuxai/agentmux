@@ -184,7 +184,7 @@ fn each_ending_says_who_decided() {
     assert_eq!(Ended::WentAhead.outcome(), "done");
     assert_eq!(Ended::Expired.outcome(), "expired");
     assert_eq!(Ended::Denied.outcome(), "denied");
-    assert!(Ended::Expired.refusal("nothing was typed").starts_with("an ID or card entry is used only on a yes"));
+    assert!(Ended::Expired.refusal("nothing was typed").starts_with("this use goes ahead only on a yes"));
     assert!(Ended::Denied.refusal("nothing was typed").starts_with("the person said no"));
     assert_eq!(Ended::of(None), Ended::NoAnswer);
     assert!(Ended::WentAhead.allowed() && !Ended::Expired.allowed() && !Ended::Crowded.allowed());

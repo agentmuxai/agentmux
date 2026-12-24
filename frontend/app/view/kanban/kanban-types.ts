@@ -282,8 +282,10 @@ export interface KanbanBoardInfo {
     /** `local` (this machine); `lan` and `cloud` come with sync. */
     tier: string;
     readable: boolean;
-    /** The agents that see it; empty means all. */
+    /** The agents that see it; empty means all. Each is a UID, or a name kept as written. */
     agents: string[];
+    /** The display names of the entries that are UIDs, absent from an older srv. */
+    agent_names?: Record<string, string>;
     default: boolean;
     archived: boolean;
     /** Tasks not finished, and all tasks. */

@@ -18,6 +18,16 @@
 
 use agentmux_common::ipc::Command;
 
+/// The person or the system asked to quit (macOS: the app menu, ⌘Q, the Dock, logout). The launcher then knows the
+/// host's exit was asked for, carries the quit out as its tray does, and sends `QuitApp` back. False when there is no
+/// launcher to tell.
+#[cfg(target_os = "macos")]
+pub fn report_quit_asked() -> bool {
+    super::COMMAND_TX
+        .get()
+        .is_some_and(|tx| tx.send(Command::QuitApp).is_ok())
+}
+
 /// Workstream 0 Phase 1 (`SPEC_TRAY_OPTIONAL_BACKGROUND_SERVICE_2026_09_04.md`
 /// §7) — tell the launcher whether background-service mode
 /// (`AGENTMUX_BACKGROUND_SERVICE`) is enabled for this host process. Called

@@ -149,13 +149,7 @@ async fn run_work_claim(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         "kind": arguments.get("kind").and_then(|v| v.as_str()),
         "board": arguments.get("board").and_then(|v| v.as_str()),
         "lease_ms": arguments.get("lease_ms").and_then(|v| v.as_i64()).filter(|&n| n > 0),
-        // Group membership is resolved server-side-of-this-call by the
-        // caller in the general design; the MCP path has no cheap way
-        // to know this agent's groups yet, so it claims only untargeted
-        // and self-targeted work. Group-targeted claiming arrives with
-        // the group lookup, not before — better to under-claim than to
-        // silently ignore a group restriction.
-        "groups": [],
+        // Group membership is resolved by srv from this agent's registered block, never sent by the caller.
     });
     let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&body).send().await
         .map_err(|e| anyhow::anyhow!("work claim request failed: {e}"))?;
@@ -165,6 +159,31 @@ async fn run_work_claim(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         anyhow::bail!("Tasks claim failed: HTTP {status} — {text}");
     }
     let v: Value = serde_json::from_str(&text).unwrap_or(serde_json::json!({}));
+    // srv has marked these bulletins seen: this answer is the only one that shows them, whatever the claim came to.
+    let bulletins = claim_bulletins(&v);
+    match claim_answer(&v, named, &self_id, cx).await {
+        Ok(answer) => Ok(format!("{answer}{bulletins}")),
+        Err(e) => Err(anyhow::anyhow!("{e}{bulletins}")),
+    }
+}
+
+/// The bulletins srv added to a claim's answer, with its note on how to read them; empty when there are none.
+fn claim_bulletins(v: &Value) -> String {
+    let texts: Vec<&str> = v
+        .get("bulletins")
+        .and_then(|b| b.as_array())
+        .map(|list| list.iter().filter_map(|b| b.get("text").and_then(|t| t.as_str())).collect())
+        .unwrap_or_default();
+    if texts.is_empty() {
+        return String::new();
+    }
+    let note = v.get("bulletins_note").and_then(|n| n.as_str()).unwrap_or("");
+    format!("\n\nBulletins you had not seen, apart from any task above. {note}\n\n{}", texts.join("\n\n"))
+}
+
+/// What srv's answer to a claim tells the agent: the task, or why there is none.
+async fn claim_answer(v: &Value, named: Option<&str>, self_id: &str, cx: &ToolCtx<'_>) -> Result<String> {
+    let ToolCtx { local_url, auth_key, client, .. } = *cx;
     if !v.get("claimed").and_then(|x| x.as_bool()).unwrap_or(false) {
         return Ok(match (named, v.get("why").and_then(|w| w.as_str())) {
             (Some(_), Some(why)) => format!("Not claimed: {why}."),
@@ -200,7 +219,7 @@ async fn run_work_claim(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
                 .await;
             anyhow::bail!(
                 "This AgentMux can't claim a task by id yet: it handed out {} instead, which was released again. Claim without id, or ask the operator to start task {n} on you.",
-                task_name(&v, id)
+                task_name(v, id)
             );
         }
     }
@@ -209,7 +228,7 @@ async fn run_work_claim(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         Some(repo) => clone_behind::clone_line(repo, claim_workdir()).await,
         None => String::new(),
     };
-    Ok(claimed_text(&v, &item, id, attempt, &clone))
+    Ok(claimed_text(v, &item, id, attempt, &clone))
 }
 
 /// Where the agent's clones are looked for: its workspace (`AGENTMUX_AGENT_WORKDIR`), else this process's directory.
@@ -230,15 +249,16 @@ fn claimed_text(v: &Value, item: &Value, id: &str, attempt: i64, clone: &str) ->
     // Carry forward why a PREVIOUS holder handed this back (Codex P2 on
     // PR #2902). WorkRelease's description promises the next claimant
     // sees the reason; dropping it here broke that promise and let
-    // agents re-hit a known blocker with no warning. `attempt > 1` is
-    // exactly "someone has held this before me".
+    // agents re-hit a known blocker with no warning. A hand-back gives the
+    // attempt back, so the next claim can be attempt 1 again: any non-empty
+    // result is the previous holder's reason.
     let prior = item.get("result").and_then(|x| x.as_str()).unwrap_or("");
-    let handback = if attempt > 1 && !prior.is_empty() {
+    let handback = if !prior.is_empty() {
+        let which = if attempt > 1 { format!(" (attempt {} of this item)", attempt - 1) } else { String::new() };
         format!(
-            "\n\nNOTE — a previous agent held this and handed it back \
-             (attempt {} of this item). Their reason: {prior}\n\
-             Read that before repeating their approach.",
-            attempt - 1
+            "\n\nNOTE — a previous agent held this and handed it back{which}. \
+             Their reason: {prior}\n\
+             Read that before repeating their approach."
         )
     } else {
         String::new()
@@ -1294,6 +1314,16 @@ mod tests {
         assert!(rest.contains("PP"));
         let without = claimed_text(&v, &item, "i1", 1, "");
         assert!(without.contains("release for this task.\n\nTitle: TT"), "{without}");
+    }
+
+    #[test]
+    fn a_claim_shows_a_hand_back_reason_even_when_the_next_claim_is_attempt_one() {
+        let v = serde_json::json!({ "num": 12 });
+        let item = serde_json::json!({ "title": "TT", "payload": "PP", "result": "needs the web repo" });
+        let text = claimed_text(&v, &item, "i1", 1, "");
+        assert!(text.contains("needs the web repo"), "{text}");
+        assert!(text.contains("previous agent held this and handed it back"), "{text}");
+        assert!(!text.contains("attempt 0"), "{text}");
     }
 
     #[test]

@@ -391,7 +391,8 @@ fn failed(status: StatusCode, e: impl std::fmt::Display) -> Response {
 
 /// The file a request names. A container agent's message may name any path: in the agent's own pane it is found in
 /// the agent's own folders and opened from there without following a link (`agent_media_files`), and what is served is
-/// that open file. Any other pane (or none) reads the path as asked, within the pane's `files:root` when it has one.
+/// that open file. A pane with a `files:root` is served the file opened from that root without following a link, too.
+/// Any other pane (or none) reads the path as asked.
 async fn local_file_source(
     state: &AppState,
     block_id: Option<&str>,
@@ -405,9 +406,14 @@ async fn local_file_source(
             Err(e) => Err(failed(StatusCode::INTERNAL_SERVER_ERROR, e)),
         };
     }
-    match super::files_root::bound_path(state, block_id, raw_path).await {
-        Ok(bound) => Ok((expand_home_dir_safe(&bound), None)),
-        Err(message) => Err((StatusCode::FORBIDDEN, Json(json!({"error": message}))).into_response()),
+    let Some(root) = block_id.and_then(|b| super::files_root::root_of(state, b)) else {
+        return Ok((expand_home_dir_safe(raw_path), None));
+    };
+    let asked = raw_path.to_string();
+    match tokio::task::spawn_blocking(move || super::files_root::open_confined(&root, &asked)).await {
+        Ok(Ok((real, file))) => Ok((real, Some(file))),
+        Ok(Err(message)) => Err((StatusCode::FORBIDDEN, Json(json!({"error": message}))).into_response()),
+        Err(e) => Err(failed(StatusCode::INTERNAL_SERVER_ERROR, e)),
     }
 }
 

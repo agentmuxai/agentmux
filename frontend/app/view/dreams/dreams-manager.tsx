@@ -7,7 +7,7 @@
 // one reverted. The record is the person's, so srv hands it to the AgentMux window only.
 // reactive-coverage: one-shot nothing in srv announces a change of the record yet (the runner is not built); the list is read each time the section is opened, Load more continues it, and a decision made here updates its own row
 
-import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX, type Setter } from "solid-js";
 import { Button, EmptyState, Notice, PaneBody, PaneScroll, Pill } from "@/app/element/ui";
 import { formatLocale, t } from "@/app/i18n/i18n";
 import { RpcApi, type AgentDefinition } from "@/app/store/rpc-api";
@@ -23,6 +23,7 @@ import type { SectionPaneModel } from "@/app/view/section-pane/section-pane";
 import type { DreamDecisionResult } from "@/types/rpc/DreamDecisionResult";
 import type { DreamGetResult } from "@/types/rpc/DreamGetResult";
 import type { DreamOpView } from "@/types/rpc/DreamOpView";
+import type { DreamRestoreFile } from "@/types/rpc/DreamRestoreFile";
 import type { DreamView } from "@/types/rpc/DreamView";
 import { useAgentDefinitions } from "@/app/view/agent/components/AgentPicker";
 import { diffLineClass, diffLines, lineDiff } from "@/app/view/memory-editor/line-diff";
@@ -47,6 +48,7 @@ import {
     OPS,
     problemsOf,
     REFRESH_MS,
+    SECOND_MODEL_MS,
     REFUSERS,
     sizeChange,
     skippedWhy,
@@ -57,6 +59,7 @@ import {
 import { DreamPassControls, DreamTopControls } from "./dreams-controls";
 import { DreamMetricsManager } from "./dream-metrics-manager";
 import { DreamsGroup } from "./dreams-group";
+import { DreamGroupsPanel } from "./dream-groups-panel";
 import { HistoryLayerManager } from "./history-layer-manager";
 import "./dreams-manager.scss";
 
@@ -125,9 +128,10 @@ const OP_LABELS: Record<OpAction, string> = {
     restore: "memory.dreams.op.restore",
 };
 
-/** What a restore would write when an undo stopped at edited files: the operation's earlier text over their newest version. */
+/** What a restore would write when an undo stopped at edited files: for every file it changes, what it holds now against
+ * what it would hold, as srv read them. */
 function RestorePanel(props: {
-    op: DreamOpView;
+    plan: DreamRestoreFile[];
     files: string[];
     busy: boolean;
     disabled: boolean;
@@ -137,11 +141,24 @@ function RestorePanel(props: {
     return (
         <div class="dreams-restore">
             <Notice tone="warning">{t("memory.dreams.restore.explain", { files: props.files.join(", ") })}</Notice>
-            <pre class="dreams-op-diff">
-                <For each={diffLines(lineDiff(props.op.new_text, props.op.base_text))}>
-                    {(line) => <div class={diffLineClass(line)}>{line || " "}</div>}
-                </For>
-            </pre>
+            <For each={props.plan}>
+                {(f) => (
+                    <div class="dreams-restore-file">
+                        <p class="dreams-op-file">
+                            {f.restored === null
+                                ? t("memory.dreams.restore.removes", { file: f.file })
+                                : f.current === null
+                                  ? t("memory.dreams.restore.creates", { file: f.file })
+                                  : f.file}
+                        </p>
+                        <pre class="dreams-op-diff">
+                            <For each={diffLines(lineDiff(f.current ?? "", f.restored ?? ""))}>
+                                {(line) => <div class={diffLineClass(line)}>{line || " "}</div>}
+                            </For>
+                        </pre>
+                    </div>
+                )}
+            </For>
             <div class="dreams-decisions">
                 <Button density="compact" tone="accent" busy={props.busy} disabled={props.disabled} onClick={props.onRestore}>
                     {t(OP_LABELS.restore)}
@@ -173,6 +190,7 @@ function OpView(props: {
     const [failed, setFailed] = createSignal<string | null>(null);
     // The files an undo stopped at: the person is shown what a restore would write, and chooses it or not.
     const [stale, setStale] = createSignal<string[]>([]);
+    const [plan, setPlan] = createSignal<DreamRestoreFile[]>([]);
     // The files an apply stopped at: nothing was applied, so there is nothing to restore.
     const [moved, setMoved] = createSignal<string[]>([]);
     const run = (what: OpAction) => {
@@ -188,7 +206,10 @@ function OpView(props: {
             (r) => {
                 // Only an undo that a file stopped offers a restore; an apply that a file stopped only says so.
                 if (what === "applyAnyway") setMoved(r.stale);
-                else setStale(r.stale);
+                else {
+                    setPlan(r.restore_plan ?? []);
+                    setStale(r.stale);
+                }
                 // Nothing changed when a file stopped it: the panel stays, and the operations are not read again under it.
                 return r.stale.length > 0 ? Promise.resolve() : props.onChanged(r);
             },
@@ -226,7 +247,7 @@ function OpView(props: {
             </Show>
             <Show when={stale().length > 0}>
                 <RestorePanel
-                    op={props.op}
+                    plan={plan()}
                     files={stale()}
                     busy={busy() === "restore"}
                     disabled={busy() !== null}
@@ -285,6 +306,11 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
             }
         );
     };
+    const decisions = () =>
+        decisionsFor(
+            { state: props.state, memory_kind: props.dream.memory_kind, hold_reason: got()?.dream.hold_reason ?? props.dream.hold_reason },
+            got()?.ops
+        );
     const choose = (kind: Decision) => {
         setDeciding(kind);
         setFailed(null);
@@ -296,7 +322,11 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
                     // The operations carry what each one wrote once it is applied: read the dream again.
                     return changed(r);
                 },
-                (e) => setFailed(t("memory.dreams.decision.failed", { what: t(DECISION_LABELS[kind]).toLowerCase(), error: errorText(e) }))
+                (e) => {
+                    setFailed(t("memory.dreams.decision.failed", { what: t(DECISION_LABELS[kind]).toLowerCase(), error: errorText(e) }));
+                    // An apply that stopped part way changes what can be decided: read the dream again.
+                    return changed({ state: props.state, steps: 0, stale: [], restore_plan: [] });
+                }
             )
             .finally(() => setDeciding(null));
     };
@@ -311,9 +341,9 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
             <Show when={stale().length > 0}>
                 <Notice tone="warning">{t("memory.dreams.decision.stale", { files: stale().join(", ") })}</Notice>
             </Show>
-            <Show when={decisionsFor({ state: props.state, memory_kind: props.dream.memory_kind }).length > 0}>
+            <Show when={decisions().length > 0}>
                 <div class="dreams-decisions">
-                    <For each={decisionsFor({ state: props.state, memory_kind: props.dream.memory_kind })}>
+                    <For each={decisions()}>
                         {(kind) => (
                             <Button
                                 density="compact"
@@ -448,7 +478,7 @@ function DreamsList(props: {
     );
 }
 
-const isDreamsGroup = (value: unknown): value is MemoryDreamsGroup => value === "passes" || value === "history" || value === "metrics";
+const isDreamsGroup = (value: unknown): value is MemoryDreamsGroup => value === "passes" || value === "groups" || value === "history" || value === "metrics";
 
 const dreamWhose = (d: DreamView, agents: AgentDefinition[]): string => {
     if (d.memory_kind === "global") return t("memory.dreams.memory.global");
@@ -488,6 +518,75 @@ function createDreamsGroups(pane?: SectionPaneModel<MemorySection>) {
     return { isOpen: (g: MemoryDreamsGroup) => open().has(g), isMounted: (g: MemoryDreamsGroup) => mounted().has(g), toggle };
 }
 
+/** The groups under Passes: the dream groups, the history dream and the metrics. */
+function DreamsOtherGroups(props: { groups: ReturnType<typeof createDreamsGroups> }): JSX.Element {
+    const groups = props.groups;
+    return (
+        <>
+            <DreamsGroup
+                id="groups"
+                label={t("memory.dreams.group.groups")}
+                description={t("memory.dreams.groups.explainer")}
+                open={groups.isOpen("groups")}
+                mounted={groups.isMounted("groups")}
+                onToggle={() => groups.toggle("groups")}
+            >
+                {() => <DreamGroupsPanel />}
+            </DreamsGroup>
+            <DreamsGroup
+                id="history"
+                label={t("memory.dreams.group.history")}
+                description={t("memory.history.explainer")}
+                open={groups.isOpen("history")}
+                mounted={groups.isMounted("history")}
+                onToggle={() => groups.toggle("history")}
+            >
+                {() => <HistoryLayerManager embedded />}
+            </DreamsGroup>
+            <DreamsGroup
+                id="metrics"
+                label={t("memory.dreams.group.metrics")}
+                description={t("memory.metrics.explainer")}
+                open={groups.isOpen("metrics")}
+                mounted={groups.isMounted("metrics")}
+                onToggle={() => groups.toggle("metrics")}
+            >
+                {() => <DreamMetricsManager embedded />}
+            </DreamsGroup>
+        </>
+    );
+}
+
+/** While the pane stays open: reads the list again for the dreams that are waiting, and asks whether a second model can
+ * still check a pass. */
+function keepFresh(dreams: () => DreamView[], setDreams: Setter<DreamView[]>, setSecondModel: Setter<boolean | null>): void {
+    // A dream asked for runs on srv's own timer, a minute or so later: while one is queued or running, the first page
+    // is read again quietly, so its row reaches Ready (and Apply appears) without the pane being opened again.
+    const refreshOpen = () => {
+        if (!hasOpenDream(dreams())) return;
+        RpcApi.DreamsListCommand(TabRpcClient, { limit: DREAMS_PAGE }).then(
+            (r) => {
+                setSecondModel(r.second_model);
+                setDreams((list) => mergeFresh(list, r.dreams));
+            },
+            () => {}
+        );
+    };
+    const timer = setInterval(refreshOpen, REFRESH_MS);
+    // A key added to or taken from the Vault changes what a mode the person has not chosen means, with no dream to wait for.
+    const secondTimer = setInterval(() => {
+        if (hasOpenDream(dreams())) return;
+        RpcApi.DreamsListCommand(TabRpcClient, { limit: 1 }).then(
+            (r) => setSecondModel(r.second_model),
+            () => {}
+        );
+    }, SECOND_MODEL_MS);
+    onCleanup(() => {
+        clearInterval(timer);
+        clearInterval(secondTimer);
+    });
+}
+
 export function DreamsManager(props: { pane?: SectionPaneModel<MemorySection> } = {}): JSX.Element {
     const [dreams, setDreams] = createSignal<DreamView[]>([]);
     const [more, setMore] = createSignal<{ before_ms: number; before_id: string } | undefined>();
@@ -517,17 +616,7 @@ export function DreamsManager(props: { pane?: SectionPaneModel<MemorySection> } 
     };
     onMount(() => load());
 
-    // A dream asked for runs on srv's own timer, a minute or so later: while one is queued or running, the first page
-    // is read again quietly, so its row reaches Ready (and Apply appears) without the pane being opened again.
-    const refreshOpen = () => {
-        if (!hasOpenDream(dreams())) return;
-        RpcApi.DreamsListCommand(TabRpcClient, { limit: DREAMS_PAGE }).then(
-            (r) => setDreams((list) => mergeFresh(list, r.dreams)),
-            () => {}
-        );
-    };
-    const timer = setInterval(refreshOpen, REFRESH_MS);
-    onCleanup(() => clearInterval(timer));
+    keepFresh(dreams, setDreams, setSecondModel);
 
     return (
         <PaneBody class="dreams-manager">
@@ -562,26 +651,7 @@ export function DreamsManager(props: { pane?: SectionPaneModel<MemorySection> } 
                         </>
                     )}
                 </DreamsGroup>
-                <DreamsGroup
-                    id="history"
-                    label={t("memory.dreams.group.history")}
-                    description={t("memory.history.explainer")}
-                    open={groups.isOpen("history")}
-                    mounted={groups.isMounted("history")}
-                    onToggle={() => groups.toggle("history")}
-                >
-                    {() => <HistoryLayerManager embedded />}
-                </DreamsGroup>
-                <DreamsGroup
-                    id="metrics"
-                    label={t("memory.dreams.group.metrics")}
-                    description={t("memory.metrics.explainer")}
-                    open={groups.isOpen("metrics")}
-                    mounted={groups.isMounted("metrics")}
-                    onToggle={() => groups.toggle("metrics")}
-                >
-                    {() => <DreamMetricsManager embedded />}
-                </DreamsGroup>
+                <DreamsOtherGroups groups={groups} />
             </PaneScroll>
         </PaneBody>
     );

@@ -138,6 +138,17 @@ edges: [{from, to, kind}], gates: [{id, label, who, rule, tracked}] }`.
 
 ## 4. Where it lives: the Factory pane
 
+> **Changed 2026-12-23.** The pane shows the factory's flow and nothing about Kanban tasks: no stage strip, no task counts,
+> ages or token figures, no gate counts or marks. A tile says its stage's name, a gate its name
+> and rule, and a stage that a Drone automates still opens it. The Kanban keeps its own stage strip.
+>
+> Every factory has a Kanban board of its own, an ordinary board. The pane links to it by name, and so does the note after
+> a factory is made. A board that was archived or deleted is said to be, and no other board is opened in its place.
+>
+> The pane shows factories only: a board with no factory record is not offered in its picker or drawn. With none saved it
+> opens on the first factory, and with no factory at all it shows only what a factory is and the templates. Where this
+> section says otherwise, this note is the rule.
+
 **Placement (decided): a new pane named "Factory" is the home of the live graph** — the place to see the whole
 factory. Step 2 ships it; step 1 (below) is a counted strip that needs no new pane yet. Step 3 adds per-node
 status to the existing Drone canvas and links to it from here; it does not move the graph there.
@@ -174,6 +185,11 @@ second implementation to maintain. The Kanban strip stays after step 2 — it is
 Factory pane is the whole picture.
 
 ### 4.4 Zoom and narrow panes
+
+**Update 2026-12-23.** The Factory pane draws the flow as one straight line, top to bottom, at every width, with the same
+component as the template view: stages as boxes, and each gate between them in that view's words ("Stops for you" or
+"Check"). A gate, and a stage that a Drone runs, can be pressed for its detail. There is no layout engine and no zoom or
+fit control of the graph's own; the pane's zoom applies. This replaces the gate diamonds of §4.2 and the Zoom bullet below.
 
 - **Zoom.** The graph pans and zooms (wheel/pinch and on-screen fit/reset controls), with a fit-to-pane action
   that restores the whole graph. Zoom level is per-pane view state, remembered like other pane state; it never

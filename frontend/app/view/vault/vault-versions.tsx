@@ -20,6 +20,7 @@ import { keepCurrent, loadVersions, restoreVersion } from "./vault-store";
 /** What a version that isn't a plain earlier value is: a rotation's new value. */
 export function stateNote(state: string): string | undefined {
     if (state === "pending") return t("vault.versions.pending");
+    if (state === "sent, not confirmed") return t("vault.versions.sent");
     if (state === "rotation interrupted") return t("vault.versions.interrupted");
     if (state.startsWith("rotation failed at step 3")) return t("vault.versions.step3");
     if (state.startsWith("rotation failed at step 2")) return t("vault.versions.step2");
@@ -56,6 +57,7 @@ function ConflictRow(props: { v: VaultVersionInfo; why: string; busy: boolean; o
             </span>
             <Show when={asking()}>
                 <ConfirmPanel
+                    operatorOnly
                     title={t("vault.versions.keepThisTitle")}
                     confirmLabel={t("vault.versions.keepThis")}
                     cancelLabel={t("vault.versions.cancel")}
@@ -112,7 +114,7 @@ export function VaultVersionsDialog(props: { entry: VaultEntryInfo; onClose: () 
     const conflicts = () => (versions() ?? []).some((v) => conflictOf(v.state) !== undefined);
 
     return (
-        <Modal open={true} scope="pane" onClose={props.onClose} size="md" panelClass="vault-form">
+        <Modal operatorOnly open={true} scope="pane" onClose={props.onClose} size="md" panelClass="vault-form">
             <ModalHeader
                 title={t("vault.versions.title", { label: props.entry.label })}
                 description={t("vault.versions.description")}

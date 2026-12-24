@@ -54,6 +54,8 @@ vi.mock("@/app/store/global", () => ({
 }));
 const restoreRefusedSendMock = vi.hoisted(() => vi.fn());
 vi.mock("../failure/refused-send-restore", () => ({ restoreRefusedSend: restoreRefusedSendMock }));
+const restoreToComposerMock = vi.hoisted(() => vi.fn());
+vi.mock("../composer-restore", () => ({ restoreToComposer: restoreToComposerMock }));
 const setBlockMetaMock = vi.hoisted(() => vi.fn<(...a: unknown[]) => Promise<void>>(async () => {}));
 vi.mock("@/app/store/block-meta", () => ({ setBlockMeta: setBlockMetaMock }));
 const writeTextMock = vi.hoisted(() => vi.fn<(t: string) => Promise<void>>(async () => {}));
@@ -259,7 +261,7 @@ describe("the stored failure seeded at mount", () => {
             mk({ blockId: "blk-7" });
             await flush();
             // Read twice, both of its own block: the seed at mount, and the watch on the stored no-answer row.
-            expect(hub.atomCalls).toEqual([["blk-7", "agent:last_failure"], ["blk-7", "agent:last_failure"]]);
+            expect(hub.atomCalls).toEqual(Array(3).fill(["blk-7", "agent:last_failure"]));
         });
     });
 
@@ -779,15 +781,18 @@ describe("Retry, Dismiss and what each writes", () => {
         });
     });
 
-    it("Dismiss of a failure that is not about a refused send forgets the kept message", async () => {
-        rememberRefusedSend(BLOCK_ID, { text: "hello", attachments: [] });
+    it("Dismiss of a sign-in failure puts the message the send refused back in the composer", async () => {
+        const real = await vi.importActual<typeof import("../failure/refused-send-restore")>("../failure/refused-send-restore");
+        restoreRefusedSendMock.mockImplementation(real.restoreRefusedSend);
+        rememberRefusedSend(BLOCK_ID, { text: "deploy X", attachments: [] });
         await inRoot(async () => {
             const { ui } = mk();
             await flush();
-            fire(fail("killed"));
+            fire(fail("auth"));
             click(ui, "Dismiss");
+            await flush();
+            expect(restoreToComposerMock).toHaveBeenCalledWith(BLOCK_ID, "deploy X");
             expect(refusedSendOf(BLOCK_ID)).toBeUndefined();
-            expect(restoreRefusedSendMock).not.toHaveBeenCalled();
         });
     });
 

@@ -18,13 +18,14 @@ const files = readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml")).sort();
 const DIAGNOSTIC_UPLOADS = new Map([
     ["build-server-package.yml", /^server-package-trace-/],
     ["ci-nightly-build.yml", /^doc-link-report$/],
-    ["ci-pr.yml", /^ci-resource-trace-/],
+    ["ci-pr.yml", /^(ci-resource-trace-|landing-demo-tour-report$)/],
     ["developer-image-smoke.yml", /^developer-image-smoke$/],
     ["docs-stale-sweep.yml", /^docs-stale-sweep$/],
     ["memory-soak.yml", /^memory-soak-/],
     ["perf-regression.yml", /^perf-regression-/],
     ["release-core.yml", /^(suite-resource-trace-|upgrade-rehearsal-log$|upgrade-rehearsal-windows-log$|upgrade-rehearsal-macos-log$)/],
     ["headless-upgrade-check.yml", /^upgrade-rehearsal(-windows|-macos)?-log$/],
+    ["tmux-tests.yml", /^tmux-resource-trace-/],
     ["typing-stress.yml", /^typing-stress-/],
     ["weekly-web-links.yml", /^web-link-report$/],
 ]);

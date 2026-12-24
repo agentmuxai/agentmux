@@ -653,8 +653,8 @@ async fn ask_go_ahead(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     Ok(serde_json::to_string_pretty(&body)?)
 }
 
-/// `ask_pin_change`: asks the person to move or forget one pin (`/api/v1/agent/pin-ask`); srv builds the card from its own record of
-/// the pin, shows it in this agent's pane, and answers where the ask stands.
+/// `ask_pin_change`: asks to move or forget one pin (`/api/v1/agent/pin-ask`); srv builds the request from its own record of
+/// the pin, files it for the super agent's review and the person's countdown, and answers where it stands.
 async fn ask_pin_change(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
     let (Some(change), Some(kind), Some(agent_id)) = (str_arg(args, "pin_change"), str_arg(args, "pin_kind"), str_arg(args, "pin_agent")) else {
@@ -803,12 +803,12 @@ async fn move_action(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
         }
     }
     let url = format!("{}/api/v1/agent/move", cx.local_url.trim_end_matches('/'));
-    // The destination's person decides while this waits: longer than a short request.
+    // The destination's person decides while this waits, and a very large history takes most of an hour to send.
     let resp = cx
         .client
         .post(&url)
         .header(AUTH_KEY_HEADER, cx.auth_key)
-        .timeout(std::time::Duration::from_secs(60 * 30))
+        .timeout(std::time::Duration::from_secs(60 * 90))
         .json(&Value::Object(body))
         .send()
         .await

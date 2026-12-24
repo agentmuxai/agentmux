@@ -67,6 +67,8 @@ impl Role {
 struct Row {
     entry: String,
     user: String,
+    /// Sent on a sign-up and not confirmed: listed last, and marked.
+    unconfirmed: bool,
 }
 
 /// The list the person has open in a pane.
@@ -113,7 +115,7 @@ fn rows_for(state: &AppState, block_id: &str, origin: &str, role: Role, text: &s
         return Vec::new();
     }
     let Some(profile) = super::browser_signin_offer::profile_of(state, block_id) else { return Vec::new() };
-    let found = match signins::offered_for(&state.identity_store, &profile, &[origin.to_string()]) {
+    let found = match signins::offered_to_person(&state.identity_store, &profile, &[origin.to_string()]) {
         Ok(f) => f,
         Err(e) => {
             tracing::warn!(error = %e, "[signin-list] couldn't read the saved sign-ins");
@@ -123,14 +125,25 @@ fn rows_for(state: &AppState, block_id: &str, origin: &str, role: Role, text: &s
     let typed = text.trim().to_lowercase();
     let mut rows: Vec<(i64, Row)> = found
         .into_iter()
-        .filter(|(_, _, user)| role != Role::Username || typed.is_empty() || user.to_lowercase().starts_with(&typed))
-        .map(|(entry, _, user)| {
-            let used = state.identity_store.vault_get(&entry).ok().flatten().map_or(0, |r| r.last_used_at);
-            (used, Row { entry, user })
+        .filter(|l| role != Role::Username || typed.is_empty() || l.user.to_lowercase().starts_with(&typed))
+        .map(|l| {
+            let used = state.identity_store.vault_get(&l.entry).ok().flatten().map_or(0, |r| r.last_used_at);
+            (used, Row { entry: l.entry, user: l.user, unconfirmed: l.unconfirmed })
         })
         .collect();
-    rows.sort_by(|(a, ra), (b, rb)| b.cmp(a).then_with(|| ra.user.to_lowercase().cmp(&rb.user.to_lowercase())));
+    rows.sort_by(|(a, ra), (b, rb)| {
+        ra.unconfirmed.cmp(&rb.unconfirmed).then_with(|| b.cmp(a)).then_with(|| ra.user.to_lowercase().cmp(&rb.user.to_lowercase()))
+    });
     rows.into_iter().map(|(_, r)| r).collect()
+}
+
+/// A row as the pane draws it: never a value.
+fn row_meta(r: &Row) -> Value {
+    let mut row = json!({ "entry": r.entry, "user": signins::mask(&r.user) });
+    if r.unconfirmed {
+        row["unconfirmed"] = json!(true);
+    }
+    row
 }
 
 /// The meta the pane draws from, or null for no list.
@@ -139,7 +152,7 @@ fn meta_of(open: Option<&Open>) -> Value {
     json!({
         "origin": o.origin,
         "role": o.role.name(),
-        "rows": o.rows.iter().map(|r| json!({ "entry": r.entry, "user": signins::mask(&r.user) })).collect::<Vec<_>>(),
+        "rows": o.rows.iter().map(row_meta).collect::<Vec<_>>(),
         "strong": o.strong,
         "cursor": o.cursor,
     })

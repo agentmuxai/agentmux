@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // (not dynamic) import order here — avoids a top-level `await import()`,
 // which `tsc --noEmit` rejects under this repo's module/target config even
 // though vitest's own esbuild transform handles it fine at test time.
-import { openOrFocusHistoryTab } from "./open-history-tab";
+import { openOrFocusHistoryTab, returnToConversation } from "./open-history-tab";
 
 const getNodeByBlockId = vi.fn();
 const openBlockInStack = vi.fn();
@@ -226,5 +226,21 @@ describe("openOrFocusHistoryTab reveal gate (SPEC_PANE_BLOCK_STACK_MOUNT_FLICKER
         getNodeByBlockId.mockReturnValue(undefined);
         await openOrFocusHistoryTab({ currentBlockId: "live-block", agentId: "agent-1" });
         expect(holdLeafRevealGate).not.toHaveBeenCalled();
+    });
+});
+
+describe("returnToConversation", () => {
+    beforeEach(() => vi.clearAllMocks());
+
+    it("shows the conversation's tab again, and does nothing when it has been closed", () => {
+        getNodeByBlockId.mockReturnValue({ id: "node-1", data: { blockStack: ["live-block", "history-block"] } });
+        returnToConversation("history-block", "live-block");
+        expect(setActiveBlockInStack).toHaveBeenCalledWith(expect.anything(), "node-1", "live-block");
+        expect(scheduleLeafRevealLift).toHaveBeenCalled();
+
+        setActiveBlockInStack.mockClear();
+        getNodeByBlockId.mockReturnValue({ id: "node-1", data: { blockStack: ["history-block"] } });
+        returnToConversation("history-block", "live-block");
+        expect(setActiveBlockInStack).not.toHaveBeenCalled();
     });
 });

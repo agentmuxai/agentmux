@@ -13,6 +13,25 @@ pub struct ReducerPlumbing {
     pub srv_event_log: Arc<event_log::EventLog>,
 }
 
+/// The start-up clean-up of what an earlier build saved of Incognito panes. When it has work that can take long it first
+/// says srv's "migrating" line, so that whoever started srv waits 30 minutes for it to be ready and not 30 seconds.
+fn remove_saved_incognito_values(mstore: &Store, say: impl FnOnce(String)) {
+    let started = std::time::Instant::now();
+    let mut slow = false;
+    let done = mstore.scrub_incognito_saves(|| {
+        slow = true;
+        say(agentmux_common::srv_stderr::migrating_line("removing-saved-incognito-values", 1));
+    });
+    match done {
+        Ok(rewritten) if slow => {
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            tracing::info!(rewritten, elapsed_ms, "removed saved values of Incognito panes");
+        }
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "couldn't remove saved values of Incognito panes"),
+    }
+}
+
 /// Phase E.2 / E.2c.2 — srv reducer plumbing, hoisted out of the
 /// (conditional) pipe-IPC bind block so HTTP/WS RPC handlers in
 /// dispatch_service can route through the reducer. State, event
@@ -33,9 +52,13 @@ pub async fn spawn_reducer_plumbing(
     let srv_state = std::sync::Arc::new(tokio::sync::Mutex::new(state::State::default()));
     let (srv_events_tx, _) =
         tokio::sync::broadcast::channel::<agentmux_common::ipc::Event>(1024);
-    let srv_event_log = std::sync::Arc::new(event_log::EventLog::new(Some(
-        base::get_mux_data_dir().join("srv-events.log"),
-    )));
+    let event_log_path = base::get_mux_data_dir().join("srv-events.log");
+    // What an earlier build wrote of Incognito panes goes before anything reads it or adds to it.
+    remove_saved_incognito_values(mstore, |line| eprintln!("{line}"));
+    if let Err(e) = mstore.scrub_event_log(&event_log_path) {
+        tracing::warn!(error = %e, "couldn't remove Incognito values from the event log");
+    }
+    let srv_event_log = std::sync::Arc::new(event_log::EventLog::new(Some(event_log_path)));
 
     // Bootstrap reducer state from SQLite. Always runs (even in
     // `task dev` where there's no pipe IPC server) so RPC handlers
@@ -46,7 +69,7 @@ pub async fn spawn_reducer_plumbing(
     // and the persist subscriber (idempotent SQLite write-back).
     let disk_writer_rx = srv_events_tx.subscribe();
     let log_for_writer = std::sync::Arc::clone(&srv_event_log);
-    tokio::spawn(event_log::run_disk_writer(log_for_writer, disk_writer_rx));
+    tokio::spawn(event_log::run_disk_writer(log_for_writer, disk_writer_rx, std::sync::Arc::clone(mstore)));
     let subscriber_rx = srv_events_tx.subscribe();
     persist_subscriber::spawn_persist_subscriber(
         subscriber_rx,
@@ -171,6 +194,7 @@ pub fn build_app_state(
         lsp_supervisor: net.lsp_supervisor.clone(),
         local_web_url: net.local_web_url.clone(),
         http_client: build_bounded_http_client(),
+        local_http_client: crate::http_client::local_client_with(|b| b.timeout(CROSS_INSTANCE_TIMEOUT)),
         host_ipc: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
         host_reg_secret: config.host_reg_secret.clone(),
         process_tracker: net.process_tracker.clone(),
@@ -196,7 +220,7 @@ pub fn build_app_state(
         shell_sessions: crate::backend::shell_node::ShellSessionRegistry::new(),
         cron_scheduler: crate::backend::cron::CronScheduler::new(
             jobs_store,
-            crate::http_client::client(),
+            crate::http_client::local_client_with(|b| b),
             net.local_web_url.clone(),
             config.auth_key.clone(),
             Arc::clone(&broker),
@@ -231,6 +255,9 @@ fn build_viewer_and_fleet_feed(
     (viewer, fleet_feed)
 }
 
+/// How long one request of `AppState`'s two clients may take, unless the request says otherwise.
+const CROSS_INSTANCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The client behind cross-instance requests, with a bounded request timeout:
 /// cross-instance reactive-inject forwards (Tier 2/2b/3) chain through it, and
 /// an unbounded client combined with a forwarding cycle (two channels each
@@ -239,7 +266,7 @@ fn build_viewer_and_fleet_feed(
 /// server/reactive.rs bounds the cycle; this bounds each individual hop.
 fn build_bounded_http_client() -> reqwest::Client {
     crate::http_client::builder()
-        .timeout(std::time::Duration::from_secs(10))
+        .timeout(CROSS_INSTANCE_TIMEOUT)
         .build()
         .unwrap_or_else(|e| {
             tracing::warn!(error = %e, "failed to build http_client with timeout, using default");

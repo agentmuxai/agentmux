@@ -799,9 +799,11 @@ declare global {
          *  each start (blockcontroller/core.rs `attach_model_api`), cleared when the default is back. */
         "agent:api_endpoint"?: { service: string; url: string } | null;
         /** Messages typed while the agent's model API was unreachable, not yet
-         *  sent, and the agent they were typed to. Frontend-only
-         *  (view/agent/offline/useOfflineInput.ts). */
+         *  sent, and the agent they were typed to. Set by the person's window
+         *  (view/agent/offline/useOfflineInput.ts) and by srv, which marks what
+         *  it stores `proven`. */
         "agent:held_input"?: {
+            proven?: boolean;
             agentId: string;
             messages: {
                 id: string;
@@ -813,8 +815,9 @@ declare global {
         } | null;
         /** The latest retry of a turn that failed while the model API was
          *  unreachable, stored before it is sent, so it never goes twice.
-         *  Frontend-only, as above (view/agent/offline/failed-turn.ts). */
+         *  Set as above (view/agent/offline/failed-turn.ts). */
         "agent:retried_turn"?: {
+            proven?: boolean;
             agentId: string;
             text: string;
             at: number;
@@ -1071,6 +1074,8 @@ declare global {
         "dreams:model"?: string;
         /** The most tokens one Dreams pass reads. Default 120000. */
         "dreams:maxtokens"?: number;
+        /** The most Dreams passes one connected assistant is offered in 24 hours. Default 10. */
+        "dreams:assistantmaxpasses"?: number;
         /** Dreams: have a pass checked by a second model. "off" waits for a person with no check, "review" waits for a person with the checker's verdicts, "autonomous" applies a pass that passes. Default empty (autonomous where a second model can check, else off). */
         "dreams:mode"?: "" | "off" | "review" | "autonomous";
         /** Where a Dreams pass's model call goes: the agent's sign-in ("cli") or the private cloud route ("bedrock"). Default "cli". */

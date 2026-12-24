@@ -28,6 +28,8 @@ const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "agent.bring-back",
     "agent.move-status",
     "agent.retire",
+    "attachments.clean-up-sent-files",
+    "attachments.sent-files",
     "audit.query",
     "blockstats.detail",
     "browser.signin_fill",
@@ -57,8 +59,6 @@ const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "jobs.templates.uninstall",
     "kanban.act",
     "pins.adopt",
-    "pins.ask.answer",
-    "pins.asks",
     "pins.forget",
     "pins.list",
     "services.ask.answer",
@@ -68,6 +68,7 @@ const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "tower.pair",
     "tower.peers",
     "tower.sample",
+    "vault.deepseek_key",
     "widgets.session",
     "writeagentconfig",
 ]);
@@ -78,7 +79,6 @@ const FRONTEND = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PROMPTS: Record<string, string[]> = {
     "app/view/agent/hooks/useAgentDecisions.ts": ["app/view/agent/components/decision-panel-view.tsx"],
     "app/view/agent/hooks/useAgentQuestions.ts": ["app/view/agent/components/question-panel-view.tsx"],
-    "app/view/agent/components/pin-ask-cards.tsx": ["app/view/agent/components/pin-ask-cards.tsx"],
     "app/view/agent/components/service-ask-cards.tsx": ["app/view/agent/components/service-ask-cards.tsx"],
     "app/view/browser/browser-signin-key.tsx": ["app/view/browser/browser-signin-key.tsx"],
     "app/view/browser/browser-signin-list.tsx": ["app/view/browser/browser-signin-list.tsx"],
@@ -90,8 +90,11 @@ const PROMPTS: Record<string, string[]> = {
     "app/view/agent/failure/takeover.ts": ["app/view/agent/failure/failure-accessory.ts"],
     "app/view/agent/failure/open-in-other-pane.ts": ["app/view/agent/failure/failure-accessory.ts"],
     "app/view/drone/drone-template-picker.tsx": ["app/view/drone/drone-template-picker.tsx"],
+    "app/view/factory/factory-run.tsx": ["app/view/factory/factory-run.tsx"],
     "app/view/swarm/swarm-model.ts": ["app/view/swarm/swarm-broadcast.tsx"],
+    "web-host/web-api.ts": ["app/view/agent/components/vault-request-card/vault-request-cards.tsx"],
     "app/view/tower/tower-model.ts": ["app/view/tower/tower-view.tsx"],
+    "app/view/settings/sections/sent-files.tsx": ["app/view/settings/sections/sent-files.tsx"],
     "app/view/warden-jobs/jobs-model.ts": ["app/view/warden-jobs/job-template-approval.tsx"],
 };
 
@@ -103,7 +106,7 @@ const SETTING = "a setting the person changes in Settings or a pane an agent's U
 
 /** Files that call a person-only command and are not prompts, with why. */
 const CONTROLS: Record<string, string> = {
-    "app/block/sandboxed-widget-host.tsx": "opens a widget's own session; no prompt",
+    "app/block/widget-session.ts": "opens a widget's own session; no prompt",
     "app/element/blockstats.tsx": READ,
     "app/statusbar/HistoryUsageIndicator.tsx": READ,
     "app/statusbar/LanPeerRow.tsx": READ,
@@ -125,12 +128,13 @@ const CONTROLS: Record<string, string> = {
     "app/view/agent/offline/offline-input.ts": SEND,
     "app/view/agent/stream-memory-reinjection.ts": SEND,
     "app/view/audit/audit-history-target.ts": READ,
+    "app/view/agent/components/my-agents-move-watch.ts": READ,
     "app/view/audit/audit-list.ts": READ,
     "app/view/browser/browser-profiles.ts": SETTING,
     "app/view/audit/conversations/history-agents.tsx": READ,
     "app/view/audit/conversations/history-sessions.ts": READ,
     "app/view/audit/storage/history-storage.tsx": OWN_VIEW,
-    "app/view/factory/factory-offer-state.ts": "sends a factory brief into the open agent pane; no prompt",
+    "demo-host/tour.ts": "the fixed demo tour moves one seeded card on the in-memory demo copy; no person prompt",
     "app/view/drone/drone-model.ts": OWN_VIEW,
     "app/view/drone/drone-runs-model.ts": OWN_VIEW,
     "app/view/kanban/kanban-model.ts": OWN_VIEW,

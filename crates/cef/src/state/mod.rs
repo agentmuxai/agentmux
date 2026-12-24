@@ -10,6 +10,8 @@ use cef::{Browser, Frame, ImplBrowser};
 
 mod drag;
 mod window_meta;
+mod login_attempt;
+pub use login_attempt::LoginAttempt;
 mod browser_pane;
 mod browser_handle;
 mod pool;
@@ -33,7 +35,7 @@ pub use pending_reproject::PendingReprojectClosures;
 pub use promote_liveness::{
     PromoteLivenessWatches, should_open_fallback, PROMOTE_LIVENESS_TIMEOUT,
 };
-pub use ui_thread_gate::{UiThreadGate, MainReadyAction, SnapshotAction};
+pub use ui_thread_gate::{UiThreadGate, MainRowAction, SnapshotAction};
 
 // Phase B.5e — `WindowInstanceRegistry` struct deleted. Sequential
 // instance numbers are now owned by the launcher's reducer
@@ -265,14 +267,8 @@ pub struct AppState {
     /// pasted token. See `commands::cli_login::CliLoginStdin`.
     pub cli_login_stdin: Mutex<Option<crate::commands::cli_login::CliLoginStdin>>,
 
-    /// Monotonic login-attempt counter. `run_cli_login` bumps it on every
-    /// attempt. A login's reaper task captures the value at spawn and only
-    /// clears the shared `cli_login_*` slots if it still matches — so a
-    /// SUPERSEDED login (whose child is killed by the next attempt) cannot
-    /// null out the slots the new attempt just repopulated. Clearing the new
-    /// login's stdin handle out from under it is exactly the "stuck login"
-    /// bug, where the pasted code has nowhere to be delivered.
-    pub cli_login_generation: std::sync::atomic::AtomicU64,
+    /// Which sign-in holds the one login slot.
+    pub cli_login: LoginAttempt,
 
     /// True while a CLI login child (either transport) is alive. Set by
     /// `run_cli_login`/`run_cli_login_pty` right after spawn, cleared by
@@ -639,15 +635,9 @@ pub struct AppState {
     /// loop — so the event handler and `"main"`'s registration race to
     /// access this state from different threads.
     ///
-    /// `ready` and `stashed` are ONE field, not two, deliberately: reagent's
-    /// review of the first version (separate `AtomicBool` + `Mutex<Option<_>>`)
-    /// caught a TOCTOU hole between them — the reader thread could read
-    /// `ready == false`, then `"main"`'s registration could flip it and drain
-    /// the (still-empty) stash, then the reader thread would write its
-    /// snapshot into the stash *after* the one-time drain had already
-    /// happened, so it would never replay. Both the check-then-stash and the
-    /// flip-then-drain must happen under the same lock so one always
-    /// completes before the other starts.
+    /// The snapshot is kept here and the choice of how to reopen windows is made when `"main"` registers its saved
+    /// window (`UiThreadGate`). The check-then-stash and the decide-then-drain happen under this one lock, so a
+    /// snapshot can't be stashed after the one drain.
     pub ui_thread_gate: Mutex<UiThreadGate>,
 
     /// SPEC_PILLAR1_STEP4 Phase 3 addendum (reagent P1, PR #2032, 2026-07-08)
@@ -744,7 +734,7 @@ impl Default for AppState {
             cli_login_cancel: Mutex::new(None),
             cli_login_pty_pid: Mutex::new(None),
             cli_login_stdin: Mutex::new(None),
-            cli_login_generation: std::sync::atomic::AtomicU64::new(0),
+            cli_login: LoginAttempt::default(),
             cli_login_active: std::sync::atomic::AtomicBool::new(false),
             cli_login_cred_baseline: Mutex::new(None),
             ipc_port: Mutex::new(0),

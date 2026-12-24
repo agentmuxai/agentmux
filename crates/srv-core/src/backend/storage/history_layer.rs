@@ -168,6 +168,24 @@ fn entry_of(r: &rusqlite::Row) -> rusqlite::Result<Entry> {
     })
 }
 
+/// A `%query%` pattern for a case-insensitive substring search, with the query's own `%`, `_` and `\` quoted.
+fn contains_pattern(query: &str) -> String {
+    let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    format!("%{escaped}%")
+}
+
+/// The current entries of one agent that hold `query`, and the topics it belongs to: what an agent may find in its own
+/// history layer (SPEC_DREAMS_V2 §5.7). `kind` and `topic` narrow it; at most `limit` entries, newest first, plus how many
+/// matched in all. Only current versions of entries that were not undone, like [`Store::history_entries`], and only topics
+/// that matched by name or description, so the answer can never name another agent's layer.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SearchResult {
+    pub query: String,
+    pub topics: Vec<Topic>,
+    pub entries: Vec<Entry>,
+    pub total: usize,
+}
+
 impl Store {
     /// Write a topic, replacing the name, description and time of one with the same id.
     pub fn history_topic_put(&self, t: &Topic) -> Result<(), StoreError> {
@@ -232,6 +250,56 @@ impl Store {
         let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM db_history_entries WHERE agent_id = ?1 AND id = ?2 ORDER BY version"))?;
         let rows = stmt.query_map(params![agent_id, id], entry_of)?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// The current entries of one agent that hold `query`, and the topics that also hold it (SPEC_DREAMS_V2 §5.7). Only the
+    /// caller's own layer is read; `query` is a case-insensitive substring of an entry's text or its topic's name and
+    /// description. At most `limit` entries, newest first, and `total` is how many matched in all, so a caller can tell a
+    /// full answer from a truncated one. The version and undo rules are `history_entries`'s.
+    pub fn history_search(&self, agent_id: &str, query: &str, kind: Option<&str>, topic: Option<&str>, limit: usize) -> Result<SearchResult, StoreError> {
+        if query.trim().is_empty() {
+            return Ok(SearchResult { query: query.to_string(), topics: Vec::new(), entries: Vec::new(), total: 0 });
+        }
+        let conn = self.conn.lock().unwrap();
+        let pattern = contains_pattern(query);
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS} FROM db_history_entries e
+             WHERE e.agent_id = ?1 AND e.undone_at_ms IS NULL AND (?2 IS NULL OR e.kind = ?2) AND (?3 IS NULL OR e.topic_id = ?3)
+               AND e.version = (SELECT MAX(version) FROM db_history_entries
+                                WHERE agent_id = e.agent_id AND id = e.id AND undone_at_ms IS NULL)
+               AND (e.text LIKE ?4 ESCAPE '\\'
+                    OR EXISTS (SELECT 1 FROM db_history_topics t
+                               WHERE t.agent_id = e.agent_id AND t.id = e.topic_id
+                                 AND (t.name LIKE ?4 ESCAPE '\\' OR t.description LIKE ?4 ESCAPE '\\')))
+             ORDER BY e.created_at_ms DESC, e.id LIMIT ?5"
+        ))?;
+        let entries = stmt
+            .query_map(params![agent_id, kind, topic, pattern, i64::try_from(limit).unwrap_or(i64::MAX)], entry_of)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let total: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM db_history_entries e
+             WHERE e.agent_id = ?1 AND e.undone_at_ms IS NULL AND (?2 IS NULL OR e.kind = ?2) AND (?3 IS NULL OR e.topic_id = ?3)
+               AND e.version = (SELECT MAX(version) FROM db_history_entries
+                                WHERE agent_id = e.agent_id AND id = e.id AND undone_at_ms IS NULL)
+               AND (e.text LIKE ?4 ESCAPE '\\'
+                    OR EXISTS (SELECT 1 FROM db_history_topics t
+                               WHERE t.agent_id = e.agent_id AND t.id = e.topic_id
+                                 AND (t.name LIKE ?4 ESCAPE '\\' OR t.description LIKE ?4 ESCAPE '\\')))",
+            params![agent_id, kind, topic, pattern],
+            |r| r.get(0),
+        )?;
+        let mut topics_stmt = conn.prepare(
+            "SELECT agent_id, id, name, description, last_seen_ms FROM db_history_topics
+             WHERE agent_id = ?1 AND (?2 IS NULL OR id = ?2)
+               AND (name LIKE ?3 ESCAPE '\\' OR description LIKE ?3 ESCAPE '\\')
+             ORDER BY last_seen_ms DESC, id",
+        )?;
+        let topics = topics_stmt
+            .query_map(params![agent_id, topic, pattern], |r| {
+                Ok(Topic { agent_id: r.get(0)?, id: r.get(1)?, name: r.get(2)?, description: r.get(3)?, last_seen_ms: r.get(4)? })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(SearchResult { query: query.to_string(), topics, entries, total: total.max(0) as usize })
     }
 
     /// Record that a pass read a chunk, replacing an earlier row of the same pass for the same range.

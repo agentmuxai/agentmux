@@ -26,6 +26,11 @@ function () {
     }
     return null;
   };
+  // Tells the watch (click_watch.js) what a click at the chosen point is expected to reach besides the element.
+  const expect = (within, exact) => {
+    const watch = win.__amxClickWatch;
+    if (watch) Object.assign(watch, { within, exact });
+  };
   // A point on `box` where `box` itself is hit, not a link, button or field inside it.
   const clickOn = box => {
     box.scrollIntoView({ block: "center", inline: "center" });
@@ -41,7 +46,7 @@ function () {
       const r = el.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0) continue;
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
-      if (clear(x, y)) return { x, y };
+      if (clear(x, y)) { expect(box, null); return { x, y }; }
     }
     return { error: "what stands for this checkbox (its label) is covered by something else; ask the user to tick it" };
   };
@@ -164,7 +169,7 @@ function () {
     let unseenCover = null;
     for (const [x, y] of points) {
       const at = hit(x, y);
-      if (at && related(at)) return { x, y };
+      if (at && related(at)) { expect(null, at); return { x, y }; }
       if (!at) continue;
       if (unseen(at)) unseenCover = unseenCover || at;
       else covering = covering || at;

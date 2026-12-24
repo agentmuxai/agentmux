@@ -131,15 +131,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    # The Ubuntu leg's limits are sized from its last 18 runs (2026-11-30): the nextest step took 33 to 38 minutes in 14
-    # of them (the first attempt of 25 minutes ended with the tests partly done, then the retry ran all of them, 25 + 8
-    # to 13) and 20 to 23 in the 4 that finished inside the first attempt. A healthy first run is about 33 (about 20
-    # compiling, about 13 testing), so the first attempt gets 40 (the pull request job's figure, from the same
-    # measure), the retry stays at 15, the step gets their sum plus 2, and the job gets the step plus 8. A run that
-    # stalls is ended by those limits and not by the job's, and the release no longer ends within 4 minutes of its
-    # step limit. Re-measure when a run again comes near one of them.
+    # The Ubuntu leg's limits are the pull request job's, from the same measure (ci-pr.yml, 2026-12-24): a healthy full
+    # run of the nextest step takes up to 39 minutes, so the first attempt gets 52 and the retry 45, a whole run again (a
+    # killed compile keeps nothing of the crate it was on); the step gets 100, over their sum, and the job 125, over the
+    # step and the setup and checks around it. A release cut off by its own clock costs far more than a long wait, and
+    # the script ends a starved attempt early. Re-measure when a run again comes near one of them.
     # The Windows leg took 6.7-12.4 min over recent successful releases (median 10.1), so 25 is about twice 12.4.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 65 || 25 }}
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 125 || 25 }}
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
@@ -178,31 +176,7 @@ jobs:
       # Twelve more GB of swap for the srv test crate's compile (ci-pr.yml's step of this name says why).
       - name: Free disk and add swap (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          avail() { df -m --output=avail "$1" | tail -1 | tr -d ' '; }
-          echo "free before: / $(avail /) MB, /mnt $(avail /mnt 2>/dev/null || echo none) MB"
-          if [ "$(avail /)" -lt 40000 ]; then
-            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-            echo "free after removing dotnet, android, ghc, CodeQL: / $(avail /) MB"
-          fi
-          swapfile=/extra.swap
-          gb=12
-          if mountpoint -q /mnt && [ "$(avail /mnt)" -ge 13000 ]; then
-            swapfile=/mnt/extra.swap
-          else
-            gb=$(( ($(avail /) - 25000) / 1024 ))
-            [ "$gb" -gt 12 ] && gb=12
-          fi
-          if [ "$gb" -ge 2 ]; then
-            sudo fallocate -l "${gb}G" "$swapfile"
-            sudo chmod 600 "$swapfile"
-            sudo mkswap "$swapfile"
-            sudo swapon "$swapfile"
-          else
-            echo "::warning::not enough free disk for extra swap ($gb GB); continuing without it"
-          fi
-          free -m
-          echo "free now: / $(avail /) MB"
+        run: bash scripts/ci-linux-swap.sh
       - name: Exclude build paths + toolchain processes from Windows Defender
         if: matrix.os == 'windows-latest'
         shell: powershell
@@ -242,9 +216,9 @@ jobs:
       - name: cargo nextest (CEF-free crates)
         if: matrix.os == 'ubuntu-latest'
         env:
-          CI_ATTEMPT1_SECONDS: 2400
-          CI_ATTEMPT2_SECONDS: 900
-        timeout-minutes: 57
+          CI_ATTEMPT1_SECONDS: 3120
+          CI_ATTEMPT2_SECONDS: 2700
+        timeout-minutes: 100
         shell: bash
         run: bash scripts/ci-nextest-run.sh
       - name: Keep the resource trace of a failed test step
@@ -700,6 +674,85 @@ jobs:
           fi
           bash scripts/release-check-signed-macos.sh "${args[@]}"
 
+  # The landing live demo bundle, packaged as agentmux-demo-<version>.tar.gz from the
+  # same commit as the app. The landing unpacks this asset; it is part of the signed
+  # manifest and the published release like every other package.
+  build-demo:
+    name: Build — landing demo bundle
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
+      # A demo that does not build never stops a release: these steps may fail, and the job still succeeds.
+      - uses: actions/setup-node@v4
+        continue-on-error: true
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+        continue-on-error: true
+        timeout-minutes: 8
+      # The demo bundle is frontend only: without this the licence plugin runs `cargo metadata`, which on this runner
+      # would fetch the toolchain and every crate while publish waits for the job.
+      - name: Build and package landing demo
+        id: demo
+        continue-on-error: true
+        timeout-minutes: 12
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+          AGENTMUX_NOTICES_SKIP_RUST: "1"
+        run: node scripts/package-demo.mjs --version "$VERSION" --out "dist/agentmux-demo-${VERSION}.tar.gz"
+      - uses: actions/upload-artifact@v4
+        id: upload_landing_demo
+        if: steps.demo.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: landing-demo
+          path: dist/agentmux-demo-*.tar.gz
+          if-no-files-found: error
+      - name: Wait before retrying the demo artifact upload
+        if: steps.upload_landing_demo.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the demo artifact
+        uses: actions/upload-artifact@v4
+        if: steps.upload_landing_demo.outcome == 'failure'
+        with:
+          overwrite: true
+          name: landing-demo
+          path: dist/agentmux-demo-*.tar.gz
+          if-no-files-found: error
+      - name: Say that the release ships without the demo
+        if: steps.demo.outcome != 'success'
+        run: echo "::warning::the landing demo did not build; this release ships without it"
+
   # ── Phase 2b: Sign the release's manifest ───────────────────────────────
   # docs/specs/SPEC_SIGNED_UPDATE_CHECKSUMS_2026_10_25.md. The app downloads
   # nothing a signed manifest doesn't list, so this runs between the builds and
@@ -730,7 +783,7 @@ jobs:
     # container-image is needed for its digest, not for the release: a failed image job
     # leaves the manifest without an image (the app then uses its versioned tag, as before),
     # so the other jobs are checked one by one instead of by `!failure()`.
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, check-signed-windows, check-signed-macos, container-image]
+    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, container-image]
     if: >-
       ${{ vars.RELEASE_SIGNING_ENABLED == 'true' && !cancelled()
       && needs.suite.result == 'success'
@@ -740,6 +793,7 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.build-windows.result)
       && contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
       && needs.build-server-package.result == 'success'
+      && needs.build-demo.result == 'success'
       && needs.check-signed-windows.result == 'success'
       && needs.check-signed-macos.result == 'success'
       && (needs.build-macos.result == 'success' || (needs.build-macos.result == 'skipped' && needs.check-macos.outputs.available != 'true')) }}
@@ -1217,7 +1271,7 @@ jobs:
   # scripts/release-publish-needs.test.mjs fails when a package job stops being required here.
   publish:
     name: Publish release
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, check-signed-windows, check-signed-macos, sign-release, upgrade-rehearsal, upgrade-rehearsal-windows, upgrade-rehearsal-macos]
+    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, sign-release, upgrade-rehearsal, upgrade-rehearsal-windows, upgrade-rehearsal-macos]
     if: >-
       ${{ !cancelled()
       && needs.suite.result == 'success'
@@ -1227,6 +1281,7 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.build-windows.result)
       && contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
       && needs.build-server-package.result == 'success'
+      && needs.build-demo.result == 'success'
       && needs.check-signed-windows.result == 'success'
       && needs.check-signed-macos.result == 'success'
       && contains(fromJSON('["success","skipped"]'), needs.sign-release.result)
@@ -1241,6 +1296,32 @@ jobs:
     env:
       VERSION: ${{ needs.gate.outputs.version }}
     steps:
+      # A release can be held between signing and publishing, so the signed files can be tried on real machines first. While the
+      # branch release-hold/<tag> exists, this job stops here, before anything is published, and the jobs after it are skipped.
+      # Delete the branch and use "Re-run failed jobs": that publishes the files of this run. The branch is read when the step
+      # runs, so a re-run sees it gone. If it can't be read, the release stays held.
+      - name: Stop while this release is held
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          hold="release-hold/${TAG}"
+          for try in 1 2 3; do
+            if refs="$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/heads/${hold}" --jq '.[].ref')"; then
+              break
+            fi
+            if [ "$try" = 3 ]; then
+              echo "::error::could not read whether ${TAG} is held, so nothing is published; use \"Re-run failed jobs\""
+              exit 1
+            fi
+            sleep 20
+          done
+          if grep -qxF "refs/heads/${hold}" <<< "$refs"; then
+            echo "::error::${TAG} is held: nothing is published while the branch ${hold} exists. Delete it and use \"Re-run failed jobs\"."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -1357,7 +1438,7 @@ jobs:
           # The release list shows drafts too (a lookup by tag does not); one line per release of this tag: draft or published.
           state="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"${TAG}\") | if .draft then \"draft\" else \"published\" end")"
           publish=yes
-          if echo "$state" | grep -qx published; then
+          if grep -qx published <<< "$state"; then
             # Every file of this run, the signed manifest included, must be a published asset of the same name with the same digest.
             same=yes
             if [ -z "$(ls -A release-manifest 2> /dev/null)" ]; then
@@ -1366,7 +1447,7 @@ jobs:
             fi
             assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.assets[] | "\(.name) \(.digest)"')"
             for f in dist-flat/*; do
-              if ! echo "$assets" | grep -qxF "$(basename "$f") sha256:$(sha256sum < "$f" | cut -d' ' -f1)"; then
+              if ! grep -qxF "$(basename "$f") sha256:$(sha256sum < "$f" | cut -d' ' -f1)" <<< "$assets"; then
                 echo "Not the same as the published file: $(basename "$f")"
                 same=no
               fi
@@ -1377,7 +1458,7 @@ jobs:
             fi
             echo "Release ${TAG} was already published by an earlier attempt: nothing to upload"
             publish=no
-          elif echo "$state" | grep -qx draft; then
+          elif grep -qx draft <<< "$state"; then
             echo "Release ${TAG} exists as a draft -- uploading/overwriting artifacts, then publishing"
             gh release upload "$TAG" dist-flat/* --clobber --repo "$GITHUB_REPOSITORY"
           else
@@ -1389,8 +1470,16 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               dist-flat/*
           fi
+          # GitHub makes a newly published release the latest one, which the install scripts and the update check follow. A
+          # re-run of an older release's failed jobs, after a newer version has shipped, must not take that from the newer one.
+          newest="$({ gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate --jq '.[] | select(.draft or .prerelease | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'; echo "$TAG"; } | sort -V | tail -n 1)"
+          latest=()
+          if [ "$newest" != "$TAG" ]; then
+            echo "::warning::${newest} is already published: ${TAG} is published without becoming the latest release"
+            latest=(--latest=false)
+          fi
           if [ "$publish" = yes ]; then
-            gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --draft=false ${latest[@]+"${latest[@]}"} --repo "$GITHUB_REPOSITORY"
           fi
 
       # Replaces LANDING_DEPLOY_TOKEN, which fingerprinted as an `a5af`
@@ -1432,6 +1521,66 @@ jobs:
             /repos/agentmuxai/agentmux-landing/dispatches \
             -f event_type=release \
             -F client_payload[version]="${VERSION}"
+
+  # After the release is out: the container agent image's shared tags (`latest`, `developer`, `X.Y`) move to this
+  # release's images. The image job above pushes only the version tags, so a release that is held, fails or is cancelled
+  # leaves them where they were. It moves them forward only, and running it again changes nothing
+  # (scripts/promote-image-tags.mjs).
+  promote-image-tags:
+    name: Move the shared image tags
+    needs: [gate, container-image, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.container-image.outputs.digest != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    # One at a time: of two releases published close together, the later run must see what the earlier one published.
+    concurrency:
+      group: promote-image-tags
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        with:
+          ref: main
+          sparse-checkout: scripts/promote-image-tags.mjs
+          sparse-checkout-cone-mode: false
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+        with:
+          ref: main
+          sparse-checkout: scripts/promote-image-tags.mjs
+          sparse-checkout-cone-mode: false
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+        with:
+          ref: main
+          sparse-checkout: scripts/promote-image-tags.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Move the shared tags
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.gate.outputs.version }}
+          DIGEST: ${{ needs.container-image.outputs.digest }}
+          DEVELOPER_DIGEST: ${{ needs.container-image.outputs.developer_digest }}
+        run: node scripts/promote-image-tags.mjs --repo "$GITHUB_REPOSITORY" --image agentmuxai/agent-base --version "$VERSION" --digest "$DIGEST" --developer-digest "$DEVELOPER_DIGEST"
 
   # After the release is out: the previous release's .deb and .rpm upgrade to this one in containers
   # (scripts/linux-upgrade-harness). It only reports (an error annotation and the job summary on a failure); the release is already published.
@@ -1780,7 +1929,7 @@ jobs:
         run: |
           set -euo pipefail
           dir=packaging/store-listing
-          if ! find "$dir" -name '*.png' 2> /dev/null | grep -q .; then
+          if [ -z "$(find "$dir" -name '*.png' 2> /dev/null)" ]; then
             echo "No images in $dir: the Store listing stays as it is."
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0

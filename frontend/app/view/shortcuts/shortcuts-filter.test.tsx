@@ -37,6 +37,8 @@ vi.mock("@/layout/index", () => ({
 }));
 
 import { setFullConfigAtom } from "@/app/store/config-signals";
+import { whileFactoryIsMade } from "@/app/view/factory/factory-offer-state";
+import { adaptFromReactOrNativeKeyEvent } from "@/util/keyutil";
 import { shortcutsPaneTab } from "./shortcuts";
 
 const w = (label: string, order: number, view = label.toLowerCase()): WidgetConfigType =>
@@ -55,7 +57,7 @@ function mountPane() {
     const tab = shortcutsPaneTab.create({ blockId: "b1", meta: () => ({}) } as never);
     const result = render(() => <>{tab.component({ ctx: {} as never })}</>);
     const filter = screen.getByTestId("shortcuts-filter-input") as HTMLInputElement;
-    return { ...result, filter };
+    return { ...result, filter, tab };
 }
 
 const tiles = () => ["Agent", "Terminal", "Browser", "Drone"].filter((l) => screen.queryByText(l) != null);
@@ -104,6 +106,32 @@ describe("Shortcuts pane: the filter bar", () => {
         fireEvent.keyDown(filter, { key: "Enter", code: "Enter" });
         await vi.waitFor(() => expect(h.replaceBlock).toHaveBeenCalledTimes(1));
         expect(h.replaceBlock.mock.calls[0][1]).toMatchObject({ meta: { view: "browser" } });
+    });
+
+    it("leaves Enter and the arrows to a button on the factory card, which takes its own press", async () => {
+        const { tab, container } = mountPane();
+        await Promise.resolve();
+        const button = container.querySelector<HTMLButtonElement>(".factory-offer button");
+        button?.focus();
+        expect(document.activeElement).toBe(button);
+        for (const key of ["Enter", "ArrowDown"]) {
+            const pressed = adaptFromReactOrNativeKeyEvent(new KeyboardEvent("keydown", { key, code: key }));
+            expect(tab.onKeyDown?.(pressed)).toBe(false);
+        }
+        expect(h.replaceBlock).not.toHaveBeenCalled();
+    });
+
+    it("opens no tile for an Enter pressed while a factory is being made from the card", async () => {
+        const { tab } = mountPane();
+        let shown: () => void = () => {};
+        const making = whileFactoryIsMade(new Promise<void>((resolve) => (shown = resolve)));
+        const enter = () => tab.onKeyDown?.(adaptFromReactOrNativeKeyEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter" })));
+        expect(enter()).toBe(true);
+        expect(h.replaceBlock).not.toHaveBeenCalled();
+        shown();
+        await making;
+        enter();
+        await vi.waitFor(() => expect(h.replaceBlock).toHaveBeenCalledTimes(1));
     });
 
     it("says which keys do what, and what to do when nothing matches", () => {

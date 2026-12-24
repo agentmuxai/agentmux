@@ -262,6 +262,38 @@
       "vk": 68
     },
     {
+      "command": "split:left",
+      "source": "ctrl+shift+s ArrowLeft",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": false,
+        "meta": false,
+        "vk": 37
+      }
+    },
+    {
+      "command": "split:up",
+      "source": "ctrl+shift+s ArrowUp",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": false,
+        "meta": false,
+        "vk": 38
+      }
+    },
+    {
       "command": "split:down",
       "source": "ctrl+shift+s ArrowDown",
       "ctrl": true,
@@ -954,6 +986,38 @@
       "alt": true,
       "meta": false,
       "vk": 68
+    },
+    {
+      "command": "split:left",
+      "source": "ctrl+shift+s ArrowLeft",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": false,
+        "meta": false,
+        "vk": 37
+      }
+    },
+    {
+      "command": "split:up",
+      "source": "ctrl+shift+s ArrowUp",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": false,
+        "meta": false,
+        "vk": 38
+      }
     },
     {
       "command": "split:down",
@@ -1657,6 +1721,38 @@
       "alt": true,
       "meta": false,
       "vk": 68
+    },
+    {
+      "command": "split:left",
+      "source": "ctrl+shift+s ArrowLeft",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": false,
+        "meta": false,
+        "vk": 37
+      }
+    },
+    {
+      "command": "split:up",
+      "source": "ctrl+shift+s ArrowUp",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 83,
+      "second": {
+        "ctrl": false,
+        "shift": false,
+        "alt": false,
+        "meta": false,
+        "vk": 38
+      }
     },
     {
       "command": "split:down",

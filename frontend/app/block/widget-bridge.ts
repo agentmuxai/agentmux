@@ -9,9 +9,10 @@
  */
 
 import type { WidgetPackageInfo, WidgetPaneInfo } from "@/app/store/rpc-api/widgets";
-import { isSectionMeta, movedMeta, retiredSection, sectionKeyOf } from "@/app/store/pane-sections";
+import { currentViewNames, isSectionMeta, movedMeta, retiredSection, sectionKeyOf } from "@/app/store/pane-sections";
 import { isLightTheme } from "@/app/menu/base-menus";
 import { scopeTokenValue, themeTokens } from "@/app/themes/theme-tokens";
+import { MessageTooLargeError } from "@/app/store/message-too-large";
 import { settledWindowTheme } from "@/app/store/window-appearance";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { StatusLook, StatusTone } from "./widget-panes";
@@ -32,6 +33,8 @@ export const ERR = {
 const META_LIMIT_BYTES = 64 * 1024;
 const FILES_LIMIT_BYTES = 25 * 1024 * 1024;
 const CLIPBOARD_LIMIT_CHARS = 1024 * 1024;
+/** srv's own limit on a request body; past it, nothing is sent (`MAX_REQUEST_BYTES` in net.rs). */
+const FETCH_BODY_LIMIT_BYTES = 10 * 1024 * 1024;
 const MAX_ACTIONS = 4;
 const MAX_MENU_ITEMS = 20;
 const TONES: StatusTone[] = ["info", "success", "warning", "error"];
@@ -93,6 +96,7 @@ export function bridgeErrorOf(e: unknown): BridgeError {
             // Not srv's error object: an internal error, below.
         }
     }
+    if (message === MessageTooLargeError) return new BridgeError(ERR.LIMIT_EXCEEDED, message, { limit: "request" });
     return new BridgeError(ERR.INTERNAL, message);
 }
 
@@ -219,6 +223,33 @@ const b64 = {
     },
 };
 
+/** The bytes a `net.fetch` would send: its text as UTF-8, or what its base64 stands for. */
+function fetchBodyBytes(p: Record<string, unknown>): number {
+    if (typeof p.bodyBase64 === "string") return Math.floor((p.bodyBase64.replace(/=+$/, "").length * 3) / 4);
+    return typeof p.body === "string" ? new Blob([p.body]).size : 0;
+}
+
+/** A call srv answers, once what can be checked here is. */
+async function askSrv(host: BridgeHost, method: string, p: Record<string, unknown>): Promise<unknown> {
+    if (method.startsWith("storage.") && method !== "storage.list" && !str(p.key, 256)) {
+        throw new BridgeError(ERR.INVALID_PARAMS, `${method} needs { key } (at most 256 characters)`);
+    }
+    if (!host.srv) throw new BridgeError(ERR.UNAVAILABLE, `${method} isn't available in this AgentMux`);
+    if (method === "net.fetch" && fetchBodyBytes(p) > FETCH_BODY_LIMIT_BYTES) {
+        throw new BridgeError(ERR.LIMIT_EXCEEDED, "a request body is limited to 10 MB", { limit: "requestBody" });
+    }
+    return host.srv(method, p);
+}
+
+/** The refusal of a call that may not run, or null: a `net.fetch` address that isn't absolute, which has no origin to
+ *  check a permission for, then a permission the widget wasn't granted. */
+function refusedAtOnce(method: string, p: Record<string, unknown>, pkg: WidgetPackageInfo): BridgeReply | null {
+    if (method === "net.fetch" && !URL.canParse(String(p.url))) return fail(ERR.INVALID_PARAMS, "net.fetch needs an absolute http(s) url");
+    const needs = permissionFor(method, p, pkg);
+    if (!needs || pkg.granted.includes(needs)) return null;
+    return fail(ERR.PERMISSION_DENIED, `${pkg.name} wasn't granted "${needs}"`, { permission: needs });
+}
+
 async function answer(host: BridgeHost, state: BridgeState, method: string, params: unknown): Promise<BridgeReply> {
     const p = isObj(params) ? params : {};
     const { pkg, pane, ctx } = host;
@@ -240,10 +271,8 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
     }
     if (!state.ready) return fail(ERR.NOT_READY, "say hello first");
 
-    const needs = permissionFor(method, p, pkg);
-    if (needs && !pkg.granted.includes(needs)) {
-        return fail(ERR.PERMISSION_DENIED, `${pkg.name} wasn't granted "${needs}"`, { permission: needs });
-    }
+    const refused = refusedAtOnce(method, p, pkg);
+    if (refused) return refused;
 
     switch (method) {
         case "meta.get":
@@ -347,14 +376,14 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
         case "panes.open": {
             if (!str(p.view, 200)) return fail(ERR.INVALID_PARAMS, "panes.open needs { view }");
             // A section that moved opens where it lives now (`panes.open("warden", { "warden:section": "kanban" })`, or Warden's Vault, History, Audit and Host).
-            const own = pkg.panes.some((pane) => pane.view === p.view);
+            const { own, ...asked } = askedPane(p, pkg.panes);
             // A section that is gone says where it went instead of opening something else.
-            const retiredNow = !own && isObj(p.meta) ? retiredSection(String(p.view), String(p.meta[sectionKeyOf(String(p.view))])) : null;
+            const retiredNow = !own && isObj(asked.meta) ? retiredSection(asked.view, String(asked.meta[sectionKeyOf(asked.view)])) : null;
             if (retiredNow) return fail(ERR.INVALID_PARAMS, `that section is gone: ${retiredNow}`);
-            const moved = !own ? movedMeta({ ...(isObj(p.meta) ? p.meta : {}), view: p.view }) : undefined;
+            const moved = !own ? movedMeta({ ...(isObj(asked.meta) ? asked.meta : {}), view: asked.view }) : undefined;
             const { view: movedView, ...movedRest } = moved ?? {};
-            const openView = moved && movedView !== p.view ? (movedView as string) : p.view;
-            const openMeta = moved && movedView !== p.view ? movedRest : isObj(p.meta) ? p.meta : {};
+            const openView = moved && movedView !== asked.view ? (movedView as string) : asked.view;
+            const openMeta = moved && movedView !== asked.view ? movedRest : isObj(asked.meta) ? asked.meta : {};
             const split = p.split === "down" || p.split === "tab" ? p.split : "right";
             if (isObj(p.meta) && pkg.panes.some((pane) => pane.view === p.view) && Object.keys(p.meta).some((k) => !k || k.length > 200)) {
                 return fail(ERR.INVALID_PARAMS, "meta keys are non-empty strings");
@@ -375,11 +404,7 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
         case "agents.send":
         case "tasks.list":
         case "net.fetch": {
-            if (method.startsWith("storage.") && method !== "storage.list" && !str(p.key, 256)) {
-                return fail(ERR.INVALID_PARAMS, `${method} needs { key } (at most 256 characters)`);
-            }
-            if (!host.srv) return fail(ERR.UNAVAILABLE, `${method} isn't available in this AgentMux`);
-            return ok(await host.srv(method, p));
+            return ok(await askSrv(host, method, p));
         }
         case "files.pick": {
             if (!host.pickFiles) return fail(ERR.UNAVAILABLE, "this AgentMux has no file dialog for widgets");
@@ -410,9 +435,8 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
             return ok({ saved: await host.saveFile(p.name, str(p.type, 100) ? p.type : "", data) });
         }
         case "clipboard.writeText": {
-            if (typeof p.text !== "string" || p.text.length > CLIPBOARD_LIMIT_CHARS) {
-                return fail(ERR.INVALID_PARAMS, "clipboard.writeText needs { text } (at most 1 MB)");
-            }
+            if (typeof p.text !== "string") return fail(ERR.INVALID_PARAMS, "clipboard.writeText needs { text }");
+            if (p.text.length > CLIPBOARD_LIMIT_CHARS) return fail(ERR.LIMIT_EXCEEDED, "copied text is limited to 1,048,576 characters", { limit: "clipboard" });
             if (!host.writeClipboard) return fail(ERR.UNAVAILABLE, "this AgentMux can't write the clipboard for widgets");
             await host.writeClipboard(p.text);
             return ok();
@@ -434,6 +458,14 @@ const isWebUrl = (v: unknown): boolean => {
 
 /** Whether a widget may set `key` on a pane of view `view`: the section a sectioned pane opens on
  *  (one its manifest declares, pane-sections.ts), and a browser's http(s) address. */
+/** What a `panes.open` asks for, with the names the Swarm pane is being renamed to read as today's.
+ *  The widget's own panes are left as asked. */
+function askedPane(p: Record<string, unknown>, panes: WidgetPackageInfo["panes"]): { own: boolean; view: string; meta: unknown } {
+    if (panes.some((pane) => pane.view === p.view)) return { own: true, view: String(p.view), meta: p.meta };
+    const { view, ...meta } = currentViewNames({ ...(isObj(p.meta) ? p.meta : {}), view: p.view });
+    return { own: false, view: String(view), meta };
+}
+
 function otherViewAllows(view: string, key: string, value: unknown): boolean {
     if (view === "browser") return key === "url" && isWebUrl(value);
     return isSectionMeta(view, key, value);

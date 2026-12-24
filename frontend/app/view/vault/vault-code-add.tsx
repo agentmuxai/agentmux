@@ -229,7 +229,7 @@ function createCodeFlow() {
     const [result, setResult] = createSignal<CodeCommitted | null>(null);
     const [kept, setKept] = createSignal(0);
     const [left, setLeft] = createSignal<{ who: string; why: string }[]>([]);
-    const reading = createAsyncAction();
+    const reading = createAsyncAction({ overlap: true });
     const asking = createAsyncAction();
 
     // A batch left open is forgotten by srv; closing the panel says so at once.

@@ -78,7 +78,7 @@ async fn post_stop(http: &reqwest::Client, url: &str, auth_key: &str, stop: &Rem
 
 /// Let `ledger` ask another channel to stop the runs it follows.
 pub(crate) fn install(state: &AppState, ledger: &Arc<RunLedger>) {
-    install_with(state.http_client.clone(), registry_resolver(state), ledger);
+    install_with(state.local_http_client.clone(), registry_resolver(state), ledger);
 }
 
 /// [`install`] with the lookup of the other srv given: tests point it at one they started.
