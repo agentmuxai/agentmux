@@ -143,6 +143,28 @@ fn pages_run_oldest_first_and_say_what_lies_beyond() {
 }
 
 #[test]
+fn a_page_is_in_the_order_written_however_the_messages_arrived() {
+    let s = store();
+    let (me, other) = (person("me"), person("other"));
+    let c = channel(&s, "dev", &me, vec![other.clone()]);
+    // A computer that was away gets the newest first, then the older ones it catches up on, then what is said now.
+    for (at, id) in ["01A", "01E", "01F", "01G", "01B", "01C", "01D", "01H"].into_iter().enumerate() {
+        s.chat_post(&c, &other, &NewMessage { body: format!("note {id}"), id: Some(id.into()), ..Default::default() }, 10 + at as i64).unwrap();
+    }
+    let ids = |messages: &[crate::backend::chat::ChatMessage]| messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+    let page = |before: Option<&str>, after: Option<&str>| {
+        let p = s.chat_read(&c, &me, before, after, Some(3)).unwrap();
+        (ids(&p.messages).join(" "), p.has_older, p.has_newer)
+    };
+    assert_eq!(page(None, None), ("01F 01G 01H".to_string(), true, false));
+    assert_eq!(page(Some("01F"), None), ("01C 01D 01E".to_string(), true, true));
+    assert_eq!(page(Some("01C"), None), ("01A 01B".to_string(), false, true));
+    assert_eq!(page(None, Some("01B")), ("01C 01D 01E".to_string(), true, true));
+    let found = s.chat_search(&c, &me, "note", Some("01F"), Some(3)).unwrap();
+    assert_eq!((ids(&found.messages).join(" "), found.has_more), ("01E 01D 01C".to_string(), true));
+}
+
+#[test]
 fn a_member_reads_history_only_from_the_time_they_joined() {
     let s = store();
     let (me, late) = (person("me"), person("late"));
