@@ -19,6 +19,7 @@ import {
     classifyChanges,
     classifyPullFiles,
     classifyQueueEntry,
+    isTextOnlyPath,
     isCefInput,
     isDependencyInput,
     isDocsOnlyPath,
@@ -488,8 +489,8 @@ describe("R8 — a README under scripts/ needs no Rust leg", () => {
 });
 
 describe("R8 in the merge queue — an entry of text only runs no vitest, build or Rust job", () => {
-    it("skips them all for READMEs, specs, changesets and licences", () => {
-        const files = ["README.md", "scripts/ui-screenshots/README.md", "docs/specs/SPEC_X.md", ".changesets/1798112641-x.md", "LICENSE"];
+    it("skips them all for READMEs, specs, reports and changesets", () => {
+        const files = ["README.md", "scripts/ui-screenshots/README.md", "docs/specs/SPEC_X.md", "docs/reports/REPORT_X.md", ".changesets/1798112641-x.md"];
         expect(classifyQueueEntry(files)).toMatchObject({ rust: false, frontend: false, cef: false });
     });
 
@@ -503,9 +504,42 @@ describe("R8 in the merge queue — an entry of text only runs no vitest, build 
             "templates/drones/agentmux.x/README.md",
             ".github/workflows/ci-pr.yml",
             "scripts/notes.md",
+            "docs/keybindings.md",
+            "docs/deep-links.md",
+            "docs/a-page-added-later.md",
+            "VERSION_HISTORY.md",
+            "LICENSE",
+            "NOTICE",
+            ".claude/skills/release/SKILL.md",
+            "frontend/app/NOTES.md",
         ]) {
             expect(classifyQueueEntry(["README.md", other]).frontend, other).toBe(true);
         }
+    });
+
+    // A test that reads a page under docs/ must still run when only that page changes. This finds the paths a test builds
+    // from its own place with join() or resolve(); one put together at run time is not seen, and the list above is the
+    // guard for it: a path not on it runs the jobs.
+    it("skips nothing that a frontend or script test reads under docs/", () => {
+        const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+        const tests = ["frontend", "scripts"].flatMap((top) =>
+            readdirSync(join(root, top), { recursive: true })
+                .map((f) => `${top}/${String(f).replace(/\\/g, "/")}`)
+                .filter((f) => !f.includes("node_modules/") && /\.(test|spec)\.(ts|tsx|mjs|js|cjs)$/.test(f)));
+        const read = new Set();
+        for (const file of tests) {
+            const source = readFileSync(join(root, file), "utf8");
+            for (const [, args] of source.matchAll(/\b(?:join|resolve)\(\s*(?:__dirname|here|HERE)\s*,([^()]*)\)/g)) {
+                const parts = [...args.matchAll(/["'`]([^"'`]*)["'`]/g)].map((m) => m[1]);
+                const path = parts.join("/").split("/").filter((s) => s !== ".." && s !== ".").join("/");
+                if (!path.startsWith("docs/")) continue;
+                // A folder stands for any page in it.
+                if (/\.mdx?$/i.test(path)) read.add(path);
+                else if (!/\.[a-z0-9]+$/i.test(path)) read.add(`${path}/any.md`);
+            }
+        }
+        expect([...read]).toContain("docs/keybindings.md");
+        for (const path of read) expect(isTextOnlyPath(path), path).toBe(false);
     });
 
     it("runs everything without a usable file list (R2)", () => {
