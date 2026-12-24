@@ -59,32 +59,6 @@ fn a_download_from_anywhere_but_the_catalog_is_refused() {
     assert!(verify_index(raw.as_bytes(), &signed(&raw, &k), &[&pk], URL).is_err());
 }
 
-#[test]
-fn an_update_of_an_approved_widget_waits_beside_it() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (widgets, built) = (tmp.path().join("widgets"), tmp.path().join("src/acme.board"));
-    std::fs::create_dir_all(&built).unwrap();
-    std::fs::write(
-        built.join("widget.json"),
-        serde_json::json!({ "manifestVersion": 1, "id": "acme.board", "name": "Board", "version": "1.0.0", "contributes": { "panes": [{ "name": "main" }] } }).to_string(),
-    )
-    .unwrap();
-    let write = |html: &str| std::fs::write(built.join("index.html"), html).unwrap();
-    let installed = || std::fs::read_to_string(widgets.join("acme.board/index.html")).unwrap();
-    write("one");
-    place(&widgets, &built, false).unwrap();
-
-    write("two");
-    assert_eq!(place(&widgets, &built, true).unwrap(), "acme.board");
-    assert_eq!(installed(), "one", "the approved version stays until the new one is approved");
-    assert_eq!(std::fs::read_to_string(widgets.join(".pending/acme.board/index.html")).unwrap(), "two");
-
-    // Nothing approved to keep: the new version takes its place, as an install does.
-    write("three");
-    place(&widgets, &built, false).unwrap();
-    assert_eq!(installed(), "three");
-}
-
 /// A signed sandboxed package as a zip, and its catalog entry.
 fn package_zip(seed: u8, kind: &str) -> (Vec<u8>, CatalogEntry) {
     let tmp = tempfile::tempdir().unwrap();

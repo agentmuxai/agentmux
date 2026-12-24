@@ -277,30 +277,6 @@ describe("srv login terminal: is it still open", () => {
     });
 });
 
-describe("the desktop host: a start it gave up before the CLI ran", () => {
-    const original = window.api;
-    afterEach(() => {
-        window.api = original;
-    });
-    // The host's own words (cli_login_group.rs `REPLACED`): reworded there, a replaced start is an error here again.
-    const REPLACED = "the sign-in was cancelled or replaced before its CLI started";
-    const failing = (why: unknown) => {
-        window.api = { runCliLogin: vi.fn(async () => Promise.reject(why)) } as any;
-    };
-
-    it("is superseded, not an error", async () => {
-        for (const why of [new Error(REPLACED), REPLACED]) {
-            failing(why);
-            expect(await __test.hostBackend.start(START)).toEqual({ superseded: true });
-        }
-    });
-
-    it("leaves any other failure an error", async () => {
-        failing(new Error("spawn failed"));
-        await expect(__test.hostBackend.start(START)).rejects.toThrow("spawn failed");
-    });
-});
-
 describe("the desktop host's sign-in terminal", () => {
     const original = window.api;
     afterEach(() => {

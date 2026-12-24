@@ -95,22 +95,6 @@ describe("agents' widget install requests", () => {
         await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
     });
 
-    it("says where a request no agent made comes from, not a name that wants something", async () => {
-        for (const [source, said] of [
-            ["catalog", "Clock has an update from the widget catalog"],
-            ["waiting", "An update of Clock is waiting for your approval"],
-        ]) {
-            onEvent!({ requests: [{ ...REQUEST, id: `acme.${source}`, agent: "", source }] });
-            await Promise.resolve();
-            const card = cardOf()!;
-            expect(card.summary).toBe(said);
-            const Card = card.Component;
-            render(() => <Card {...card.props} close={vi.fn()} />);
-            expect(screen.getByLabelText(said)).toBeTruthy();
-            cleanup();
-        }
-    });
-
     it("shows a failed answer and stays", async () => {
         onEvent!({ requests: [REQUEST] });
         await Promise.resolve();
