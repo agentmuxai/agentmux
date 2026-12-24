@@ -361,6 +361,22 @@ async fn at_a_start_only_the_archives_of_moves_still_waiting_for_a_resume_are_ke
 }
 
 #[tokio::test]
+async fn a_start_where_the_shared_definitions_did_not_open_removes_nothing() {
+    // No definition store attached, as after a failed open: no hand-over mark can be read, so no move is known to be over.
+    let state = test_state();
+    let data = tempfile::tempdir().unwrap();
+    let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
+    let waiting = agent(&state, "Sweep-unopened");
+    let file = keep_a_move(&state, &journals, &archives, &waiting, "unopened.abf", None);
+    let unlisted = archives.join("unlisted.abf");
+    std::fs::write(&unlisted, b"archive").unwrap();
+
+    assert_eq!(sweep_in(&state.mstore, &journals, &archives, &|| false), 0);
+    assert!(file.is_file() && journals.join(format!("{}.json", waiting.id)).is_file(), "the stopped move can still be resumed");
+    assert!(unlisted.is_file(), "an archive is not judged without the definitions either");
+}
+
+#[tokio::test]
 async fn a_start_with_no_folders_has_nothing_to_remove() {
     let (state, _keep) = seated_state();
     let data = tempfile::tempdir().unwrap();

@@ -403,8 +403,9 @@ jobs:
     # which a stalled one cannot). A runner that is gone ignores the step's limit too, and the service ends the job about
     # 10 minutes after this one (2026-12-21 and 22: four queue runs at 55 minutes), so keep this as low as the step allows.
     # 2026-11-13: nine stalls ran to 50 + 5 minutes, the queue 19 deep behind them.
-    # Windows leg: recent successful PR runs took 6.4-7.6 min (median 7.0), so 15 is about twice 7.0.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 45 || 75) || 15 }}
+    # Windows leg: 25, as the same job of a release has (release-core.yml). It had 15, twice its median of 7.6 minutes, but
+    # one run in twenty takes over 12 and runs were ended by the limit, which fails a required check.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 45 || 75) || 25 }}
     steps:
       - uses: actions/checkout@v4
         id: checkout
