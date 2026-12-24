@@ -165,3 +165,26 @@ fn a_line_past_the_bound_is_skipped_and_the_lines_after_it_count() {
     keep_for_test(container, "w/s/session.v4.jsonl.zstd", &jsonl, NOON);
     assert_eq!(today(container, NOON).requests, 1);
 }
+
+#[tokio::test]
+async fn a_log_that_does_not_decode_is_not_copied_out_again_until_it_changes() {
+    let container = "agentmux-dsh-logs-junk";
+    let (lists, cats) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let asked = cats.clone();
+    stand_in_for_test(container, move |argv, _| match argv[0].as_str() {
+        "sh" => {
+            let size = if lists.fetch_add(1, Ordering::SeqCst) < 2 { 100 } else { 200 };
+            said(format!("{size} 1796300000.5 w/s/session.v4.jsonl.zstd\n").into_bytes())
+        }
+        _ => {
+            asked.fetch_add(1, Ordering::SeqCst);
+            said(b"not a zstd stream".to_vec())
+        }
+    });
+    sync(container, NOON).await.unwrap();
+    sync(container, NOON).await.unwrap();
+    assert_eq!(cats.load(Ordering::SeqCst), 1, "unchanged junk is read once");
+    sync(container, NOON).await.unwrap();
+    assert_eq!(cats.load(Ordering::SeqCst), 2, "a changed log is read again");
+    assert_eq!(today(container, NOON).requests, 0);
+}

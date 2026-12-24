@@ -8,7 +8,9 @@
 //! The logs are the agent's own to write: the figure is only as honest as they are. Their names, sizes and times are
 //! checked, and how much of them is read and held is bounded.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::{gained, keep, seen, total, warn_once, Read, DAY_MS, MOST_CALLS};
@@ -24,6 +26,12 @@ const MOST_LISTED: usize = 1 << 20;
 const MOST_LOG: usize = 64 << 20;
 /// How long the container may take to answer each.
 const LIMIT: Duration = Duration::from_secs(30);
+
+/// Logs that did not decode, with the time and size they had: not copied out again until one of those changes.
+fn undecoded() -> &'static Mutex<HashMap<PathBuf, (SystemTime, u64)>> {
+    static UNDECODED: OnceLock<Mutex<HashMap<PathBuf, (SystemTime, u64)>>> = OnceLock::new();
+    UNDECODED.get_or_init(Default::default)
+}
 
 /// The name the logs of `container` are kept under. No host path starts with it.
 fn kept_under(container: &str) -> PathBuf {
@@ -77,6 +85,9 @@ pub async fn sync(container: &str, now_ms: i64) -> Result<(), String> {
         {
             continue;
         }
+        if undecoded().lock().unwrap().get(&key) == Some(&(modified, len)) {
+            continue;
+        }
         if len > MOST_LOG as u64 {
             warn_once(&key, now_ms, "it is too large");
             continue;
@@ -96,10 +107,14 @@ pub async fn sync(container: &str, now_ms: i64) -> Result<(), String> {
         ];
         match read_exec::read(container, &argv, &[], LIMIT, MOST_LOG).await {
             Ok(read) if read.exit == Some(0) => {
-                // One being written does not decode yet; what was read of it before stands.
-                if let Ok((_, _, calls)) = keep(&key, modified, len, now_ms, read.stdout.as_slice())
-                {
-                    held += calls.len();
+                // What this log held before is in `held` already.
+                let before = seen().lock().unwrap().get(&key).filter(|s| s.2 == day).map_or(0, |s| s.5.len());
+                match keep(&key, modified, len, now_ms, read.stdout.as_slice()) {
+                    Ok((_, _, calls)) => held = held.saturating_sub(before) + calls.len(),
+                    // One being written does not decode yet; what was read of it before stands.
+                    Err(_) => {
+                        undecoded().lock().unwrap().insert(key, (modified, len));
+                    }
                 }
             }
             other => warn_once(&key, now_ms, &format!("{:?}", other.map(|o| o.exit))),
