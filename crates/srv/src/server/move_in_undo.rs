@@ -374,28 +374,12 @@ async fn remove_imports(
         // Imported copies are named by session and hash, not by plan: another plan may still reference the same
         // file in its checkpoint. Keep a file another plan uses; undoing one plan never removes another's history.
         let referenced = other_plan_imports(&data_dir, &plan_id);
-        let mut removed = 0usize;
-        let mut failed = false;
-        let mut notes = Vec::new();
-        for item in &items {
-            if referenced.contains(&(item.zone.clone(), item.name.clone())) {
-                notes.push(format!("the imported session {} is kept because another move-in still references it", item.name));
-                continue;
-            }
-            let store = FsZone { fs: fs.as_ref(), zone: item.zone.as_str() };
-            match store.delete(&item.name) {
-                Ok(()) => removed += 1,
-                Err(e) => {
-                    failed = true;
-                    notes.push(format!("an imported session {} was left: {e}", item.name));
-                }
-            }
-        }
-        // The checkpoint is what an ongoing or a later run reads: drop what was removed.
-        if removed > 0 || !failed {
-            let _ = ingest_checkpoint_reset(&data_dir, &plan_id);
-        }
-        Ok((removed, notes, failed))
+        let names = items.iter().map(|item| (item.zone.clone(), item.name.clone()));
+        let (removed, notes, left) = delete_listed(names, &referenced, |zone, name| {
+            FsZone { fs: fs.as_ref(), zone }.delete(name).map_err(|e| e.to_string())
+        });
+        let _ = ingest_checkpoint_keep(&data_dir, &plan_id, &left);
+        Ok((removed, notes, !left.is_empty()))
     })
     .await;
     match result {
@@ -403,6 +387,30 @@ async fn remove_imports(
         Ok(Err(e)) => (0, vec![e], true),
         Err(e) => (0, vec![format!("the imported sessions could not be removed: {e}")], true),
     }
+}
+
+/// Removes each `(zone, name)` file through `delete`, leaving those another plan references. Returns how many went,
+/// what to tell the person, and the ones that could not be removed.
+fn delete_listed(
+    files: impl Iterator<Item = (String, String)>,
+    referenced: &HashSet<(String, String)>,
+    delete: impl Fn(&str, &str) -> Result<(), String>,
+) -> (usize, Vec<String>, HashSet<(String, String)>) {
+    let (mut removed, mut notes, mut left) = (0usize, Vec::new(), HashSet::new());
+    for file in files {
+        if referenced.contains(&file) {
+            notes.push(format!("the imported session {} is kept because another move-in still references it", file.1));
+            continue;
+        }
+        match delete(&file.0, &file.1) {
+            Ok(()) => removed += 1,
+            Err(e) => {
+                notes.push(format!("an imported session {} was left: {e}", file.1));
+                left.insert(file);
+            }
+        }
+    }
+    (removed, notes, left)
 }
 
 /// The (zone, name) files other plans' checkpoints still reference.
@@ -421,10 +429,15 @@ fn other_plan_imports(data_dir: &Path, plan_id: &str) -> HashSet<(String, String
     referenced
 }
 
-fn ingest_checkpoint_reset(data_dir: &Path, plan_id: &str) -> Result<(), String> {
-    let mut book = crate::backend::move_in::ingest::read_checkpoint(data_dir, plan_id)?;
-    book.entries.clear();
-    crate::backend::move_in::ingest::write_checkpoint(data_dir, &book)
+/// The checkpoint is what an ongoing or a later run reads, and what says there is still something to remove: only the
+/// files in `left` stay in it.
+fn ingest_checkpoint_keep(data_dir: &Path, plan_id: &str, left: &HashSet<(String, String)>) -> Result<(), String> {
+    use crate::backend::move_in::ingest;
+    let mut entries = ingest::written(data_dir, plan_id);
+    entries.retain(|e| left.contains(&(e.zone.clone(), e.name.clone())));
+    let mut book = ingest::read_checkpoint(data_dir, plan_id)?;
+    book.entries = entries;
+    ingest::write_checkpoint(data_dir, &book)
 }
 
 async fn undo_vault_requests(state: &AppState, data_dir: &Path, plan_id: &str) -> (usize, Vec<String>, bool) {
@@ -736,6 +749,33 @@ mod tests {
         let removed = undo_plan(&state, tmp.path(), UNDO_PLAN, false, false).await.unwrap();
         assert_eq!(removed["imported"], json!(1), "{removed}");
         assert!(fs.stat(zone, name).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_session_that_could_not_be_removed_stays_recorded_for_the_next_try() {
+        use crate::backend::move_in::ingest::{self, CheckpointBook, Entry};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let entry = |name: &str| -> Entry {
+            serde_json::from_value(json!({
+                "tool": "claude_code", "sessionId": name, "contentHash": name, "zone": "z", "name": name, "bytes": 0,
+            }))
+            .unwrap()
+        };
+        let entries = vec![entry("goes"), entry("stays")];
+        let book = CheckpointBook { plan_id: UNDO_PLAN.to_string(), entries, ..Default::default() };
+        ingest::write_checkpoint(tmp.path(), &book).unwrap();
+
+        let files = ["goes", "stays"].into_iter().map(|name| ("z".to_string(), name.to_string()));
+        let (removed, _notes, left) = delete_listed(files, &HashSet::new(), |_, name| match name {
+            "stays" => Err("the store is busy".to_string()),
+            _ => Ok(()),
+        });
+        ingest_checkpoint_keep(tmp.path(), UNDO_PLAN, &left).unwrap();
+
+        assert_eq!(removed, 1);
+        let written: Vec<String> = ingest::written(tmp.path(), UNDO_PLAN).into_iter().map(|e| e.name).collect();
+        assert_eq!(written, ["stays"]);
     }
 
     // #50157: a job can run a second pass after the first was applied. Undo must revert both, newest first —
