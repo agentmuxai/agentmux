@@ -209,3 +209,33 @@ async fn a_message_that_waited_is_refused_once_the_person_is_removed() {
 
     assert!(still_stands(&state, &req).is_err());
 }
+
+/// Paired again, a computer can come back as a new entry. The open page is told of each change to a pairing, and Remove
+/// on the old entry answers that it removed nothing.
+#[tokio::test]
+async fn a_change_of_pairing_is_told_to_the_page_and_the_old_entry_removes_nothing() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan) = install();
+    let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = told.clone();
+    state.broker.add_observer(Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+        if e.event == crate::backend::people_events::EVENT_PEOPLE_CHANGED {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }));
+    let count = || told.swap(0, std::sync::atomic::Ordering::SeqCst);
+
+    let (id, _) = make_pairing(&state, Relation::Other, 192, PAT).await;
+    assert!(count() > 0, "a new pairing");
+    let me = crate::server::lan_pairing::me(&state).await.unwrap();
+    ops::share(&state, &me, &id, &["korp".to_string()]).await.unwrap();
+    assert!(count() > 0, "a change of the agents shared");
+    ops::end(&state, &id, "peer").unwrap();
+    assert!(count() > 0, "the end of a pairing");
+
+    make_pairing(&state, Relation::Other, 192, KIT).await;
+    let out = call(&state, COMMAND_PEOPLE_REMOVE, json!({ "person_id": PAT })).await.unwrap();
+    assert_eq!(out["done"], false);
+    assert!(listed(&state, KIT));
+    assert!(wan.lan_pairing_get(&id).unwrap().is_some(), "the new pairing is not touched");
+}

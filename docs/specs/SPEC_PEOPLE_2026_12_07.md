@@ -69,6 +69,8 @@ invitation; nothing is created until the other side accepts. Rename: inline on t
 in the person page ("Remove Sam from your people? Everything you share with them stops now; their messages stay in
 Conversations."), which is the LAN spec's **Unpair** (its section 8: the record, the pins made for that person and the room
 memberships go, a signed notice tells the peer) plus every grant of this spec, both ways.
+An entry can change under an open page (a computer paired again may come back as a new entry): the page reads again when a
+pairing changes, and Remove, Rename, Merge or Revoke on an entry that has changed does nothing, says so and goes to the list.
 
 ### 3.2 What can be shared, and at what grain
 

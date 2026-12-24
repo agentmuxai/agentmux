@@ -218,3 +218,68 @@ describe("a person's page", () => {
         expect(await screen.findByText("This person is no longer in your people.")).toBeTruthy();
     });
 });
+
+// An entry can change under an open page: the computer behind it is paired again and comes back as a new entry.
+describe("a page whose entry has changed", () => {
+    const removed = "Nothing was removed: this entry has changed. Here is the current list.";
+    const changed = "Nothing was changed: this entry has changed. Here is the current list.";
+
+    async function open() {
+        const host = makeHost();
+        render(() => (
+            <>
+                <PeopleSection host={host} />
+                <PersonPageView person="acct:sam" host={host} />
+            </>
+        ));
+        await screen.findByText("Release");
+    }
+
+    it("no longer shows the person, or Paired, once the change is announced", async () => {
+        render(() => <PersonPageView person="acct:sam" host={makeHost()} />);
+        await screen.findByText("Release");
+        await fake.remove("acct:sam");
+        expect(await screen.findByText("This person is no longer in your people.")).toBeTruthy();
+        expect(screen.queryByText("Paired")).toBeNull();
+        expect(screen.queryByText("Release")).toBeNull();
+    });
+
+    it("says that Remove removed nothing, and goes to the list", async () => {
+        await open();
+        vi.spyOn(fake, "remove").mockResolvedValueOnce(false);
+        fireEvent.click(screen.getByRole("button", { name: "Remove from your people" }));
+        fireEvent.click(within(await screen.findByRole("group", { name: /Remove Sam Rivera/ })).getByRole("button", { name: "Remove" }));
+        expect((await screen.findByRole("alert")).textContent).toContain(removed);
+        await waitFor(() => expect(cleared).toHaveBeenCalled());
+        fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+        expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("says that Rename changed nothing, and goes to the list", async () => {
+        await open();
+        vi.spyOn(fake, "rename").mockResolvedValueOnce(false);
+        fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        expect((await screen.findByRole("alert")).textContent).toContain(changed);
+        await waitFor(() => expect(cleared).toHaveBeenCalled());
+    });
+
+    it("says that Merge changed nothing, and goes to the list", async () => {
+        await open();
+        vi.spyOn(fake, "merge").mockResolvedValueOnce(false);
+        fireEvent.click(screen.getByRole("button", { name: "Merge with another entry" }));
+        fireEvent.change(screen.getByLabelText("Merge into"), { target: { value: "acct:kit" } });
+        fireEvent.click(within(await screen.findByRole("group", { name: /Merge Sam Rivera/ })).getByRole("button", { name: "Merge" }));
+        expect((await screen.findByRole("alert")).textContent).toContain(changed);
+        await waitFor(() => expect(cleared).toHaveBeenCalled());
+        expect(selected).not.toHaveBeenCalled();
+    });
+
+    it("says that stopping a share changed nothing, and goes to the list", async () => {
+        await open();
+        vi.spyOn(fake, "revoke").mockResolvedValueOnce(false);
+        fireEvent.click(screen.getAllByRole("button", { name: "Revoke" })[0]);
+        expect((await screen.findByRole("alert")).textContent).toContain(changed);
+        await waitFor(() => expect(cleared).toHaveBeenCalled());
+    });
+});

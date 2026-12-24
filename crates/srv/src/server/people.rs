@@ -170,7 +170,8 @@ fn share_view(s: ShareRow) -> ShareView {
     ShareView { kind: s.kind, r#ref: s.r#ref, mode: s.mode, granted_ms: s.granted_ms, note: s.note }
 }
 
-fn changed(state: &AppState, person_id: Option<&str>) {
+/// Tells the open People page to read again.
+pub(crate) fn changed(state: &AppState, person_id: Option<&str>) {
     state.broker.publish_event::<PeopleChanged>(&PeopleChangedEvent { person_id: person_id.map(String::from) }, vec![], 1);
 }
 

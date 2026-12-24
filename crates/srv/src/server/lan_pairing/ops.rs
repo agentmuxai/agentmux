@@ -14,7 +14,7 @@ use crate::backend::lan::pairing::session::Peer;
 use crate::backend::lan::pairing::wire::{self, NoticeData, Opened, ShareData, SharedAgent, Signed};
 use crate::backend::storage::people::PersonRow;
 use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
-use crate::server::AppState;
+use crate::server::{people, AppState};
 use axum::http::StatusCode;
 use axum::response::Response;
 
@@ -58,6 +58,7 @@ pub(crate) fn finish(state: &AppState, me: &Me, sid: &str, peer: &Peer, relation
         if let Err(e) = state.work_store.people_person_upsert(&row, now * 1000) {
             tracing::warn!(error = %e, "lan pairing: the person could not be added to People");
         }
+        people::changed(state, None);
     }
     registry().done(sid, now);
     publish(state, &peer.install_id, &person_id, "paired", if relation == Relation::Own { "paired as my own machine" } else { "paired as another person's machine" });
@@ -85,6 +86,7 @@ pub(crate) fn end(state: &AppState, install_id: &str, by: &str) -> Option<Pairin
         if !others.iter().any(|p| ids.contains(&p.person_id)) {
             let _ = state.work_store.people_remove(&entry);
         }
+        people::changed(state, None);
     }
     publish(state, install_id, &pairing.person_id, if by == "me" { "unpaired" } else { "revoked" }, if by == "me" { "you unpaired it" } else { "the other machine unpaired it" });
     Some(pairing)
@@ -271,6 +273,7 @@ pub(crate) async fn share(state: &AppState, me: &Me, install_id: &str, names: &[
     wan.lan_shares_set(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &shared, now()).map_err(|e| e.to_string())?;
     announce_with(state, me, install_id, agents).await;
     publish(state, install_id, &pairing.person_id, "shared", "the agents shared changed");
+    people::changed(state, None);
     Ok(shared)
 }
 
