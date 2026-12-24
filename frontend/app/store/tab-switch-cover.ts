@@ -32,6 +32,8 @@ interface TabSwitchCoverState {
     target: string | null;
     /** Bumped on every switch, so a settled wait from an older one cannot lift a newer cover. */
     gen: number;
+    /** The wait also lasts while a pane is covered because it is being shown again (`paneShowsHeld`). */
+    waitShows?: boolean;
 }
 
 /** How long the cover takes to fade out once the destination has settled (the CSS uses this too). */
@@ -120,11 +122,14 @@ function clearTimers(): void {
  * `target` is `null` when a new tab's creation is what was clicked: the new tab has no id yet, and its activation
  * later re-arms the cover through `setActiveTab` (macOS look check, PR #9763: without this the cover popped in
  * ~100 ms after Cmd+T, once the tab was made and switched to).
+ *
+ * The end of a maximize uses the same cover over the tab already shown (layout/lib/layoutRestoreCover.ts), with
+ * `waitShows`.
  */
-export function beginTabSwitchCover(target: string | null): number {
+export function beginTabSwitchCover(target: string | null, opts: { waitShows?: boolean } = {}): number {
     clearTimers();
     const gen = state().gen + 1;
-    publish({ phase: "covered", target, gen });
+    publish({ phase: "covered", target, gen, waitShows: opts.waitShows });
     capTimer = setTimeout(
         () => revealTabSwitchCover(gen),
         target == null ? TAB_SWITCH_COVER_CREATION_CAP_MS : TAB_SWITCH_COVER_CAP_MS
