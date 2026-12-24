@@ -5,6 +5,7 @@
 //! board's factory record carries (docs/specs/SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md).
 
 pub mod builtin;
+pub mod hold;
 pub mod plan;
 
 use serde_json::Value;

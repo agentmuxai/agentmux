@@ -1,7 +1,7 @@
 {
   "schemaVersion": "0.1",
   "id": "legacy-porting",
-  "version": 1,
+  "version": 2,
   "type": "Legacy porting",
   "preview": true,
   "name": "Legacy porting",
@@ -81,7 +81,7 @@
     {
       "id": "cutover-word",
       "label": "Cutover word",
-      "after": "merged",
+      "after": "review",
       "who": "person",
       "needs": "marks",
       "resets_on": "none"

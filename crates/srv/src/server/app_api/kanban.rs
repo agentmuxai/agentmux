@@ -192,8 +192,9 @@ impl Actor {
 /// Review to done, and what that unlocks. The one Accept, whoever decides.
 pub(crate) fn accept_task(state: &AppState, t: &BoardTask, by: &Decider<'_>, note: &str, now: i64) -> Result<Value, String> {
     let store = &state.work_store;
+    let past = super::factory_gates::accepted_past(store, t, by.kind == OPERATOR)?;
     let m = store.work_accept(&t.item.id, now).map_err(|e| e.to_string())?.ok_or("only a task in Review can be accepted")?;
-    record(state, &t.item.id, by.actor, by.kind, "accepted", &m.from, &m.to, &by.body(note));
+    record(state, &t.item.id, by.actor, by.kind, "accepted", &m.from, &m.to, &format!("{}{past}", by.body(note)));
     let unlocked = crate::backend::kanban::notify_unlocked(store, &state.mstore, &t.item.id);
     Ok(json!({ "ok": true, "unlocked": unlocked }))
 }
@@ -935,7 +936,7 @@ mod tests {
     }
 
     /// A task for anyone, held by `holder`.
-    async fn held_task(state: &AppState, holder: &str) -> String {
+    pub(super) async fn held_task(state: &AppState, holder: &str) -> String {
         let made = act(state, json!({"action": "create", "title": "Fix the thing", "payload": "do it"})).await.unwrap();
         let id = made["id"].as_str().unwrap().to_string();
         state.identity_store.work_start_for(&id, holder, "", now_ms(), LEASE_MS).unwrap().expect("claimed");
@@ -1038,7 +1039,7 @@ mod tests {
         assert_eq!(v["card"]["request_text"].as_str().unwrap().chars().count(), LIST_TEXT_CHARS);
     }
 
-    async fn task_of(state: &AppState, id: &str) -> Value {
+    pub(super) async fn task_of(state: &AppState, id: &str) -> Value {
         let board = list(state, &Value::Null).await.unwrap();
         board["tasks"].as_array().unwrap().iter().find(|t| t["id"] == id).cloned().expect("on the board")
     }
@@ -1221,12 +1222,12 @@ mod tests {
         assert!(state.identity_store.work_queue_heartbeat(&id, "Naki-2", "", before["attempts"].as_i64().unwrap(), now_ms(), 1000).unwrap().is_none());
     }
 
-    fn get_task(state: &AppState, id: &str) -> BoardTask {
+    pub(super) fn get_task(state: &AppState, id: &str) -> BoardTask {
         state.identity_store.work_board_get(id).unwrap().expect("on the board")
     }
 
     /// A task `holder` handed in, so it waits in Review.
-    async fn in_review(state: &AppState, holder: &str) -> String {
+    pub(super) async fn in_review(state: &AppState, holder: &str) -> String {
         let id = held_task(state, holder).await;
         let attempts = state.identity_store.work_queue_get(&id).unwrap().unwrap().attempts;
         state.identity_store.work_submit(&id, holder, "", attempts, "done", now_ms()).unwrap().expect("submitted");
@@ -1491,3 +1492,7 @@ mod tests {
 pub(crate) async fn list_for_tests(state: &AppState, data: Value) -> Value {
     list(state, &data).await.unwrap()
 }
+
+#[cfg(test)]
+#[path = "kanban_gate_tests.rs"]
+mod gate_tests;

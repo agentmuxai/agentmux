@@ -14,7 +14,7 @@
 //!
 //! Every mark is recorded as the agent that made it, never as the person.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::{json, Value};
@@ -24,10 +24,11 @@ use agentmux_common::time::now_ms;
 use crate::backend::jekt_quotes;
 use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::store::Store;
+use crate::backend::storage::work_queue::work_state;
 use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_boards::{parse_ref, Board, BoardError};
 use crate::backend::storage::work_factory_gates::{
-    effective, mark_state, same_heads, Effect, FactoryWatch, GateMark, GateResets, GateRule, GateWho, NewMark, DEFAULT_QUOTE_WINDOW_SECS,
+    effective, mark_state, same_heads, Effect, FactoryWatch, GateMark, GateResets, GateRule, GateWho, NewMark,
 };
 
 use super::AppState;
@@ -49,45 +50,19 @@ const RECENT_PASSED_MS: i64 = 24 * 60 * 60 * 1000;
 
 // ---- the graph's gates ----
 
-/// The gates a graph declares, with the rules each carries (§2.3). A gate that names none gets the rule its
-/// `tracked` flag implies: a tracked gate is computed by the app, an untracked one is a rule an agent may mark.
-pub(crate) fn rules_of(graph: &Value) -> Vec<GateRule> {
-    let Some(gates) = graph.get("gates").and_then(Value::as_array) else { return Vec::new() };
-    gates
-        .iter()
-        .filter_map(|g| {
-            let id = g.get("id").and_then(Value::as_str)?.to_string();
-            let after = g.get("after").and_then(Value::as_str).unwrap_or_default().to_string();
-            let tracked = g.get("tracked").and_then(Value::as_bool).unwrap_or(false);
-            let who = g
-                .get("who")
-                .and_then(Value::as_str)
-                .and_then(GateWho::parse)
-                .unwrap_or(if tracked { GateWho::Computed } else { GateWho::Agent });
-            let resets_on = if g.get("resets_on").and_then(Value::as_str) == Some("new_head") { GateResets::NewHead } else { GateResets::Never };
-            let needs_marks = match g.get("needs").and_then(Value::as_str) {
-                Some("marks") => true,
-                Some(_) => false,
-                None => !tracked && who != GateWho::Computed,
-            };
-            let window_secs = g.get("window_hours").and_then(Value::as_i64).filter(|h| *h > 0).map_or(DEFAULT_QUOTE_WINDOW_SECS, |h| h * 3600);
-            let by = g.get("by").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
-            Some(GateRule { id, after, who, resets_on, needs_marks, window_secs, by })
-        })
-        .collect()
-}
+pub(crate) use crate::backend::factory::hold::{head_key, head_key_since, rules_of};
 
-/// The heads of a task's pull requests, which a gate that resets on a new head compares: a change of any of them, or
-/// a new pull request, is a new head. Each is the newest commit anything named (a report, the checks or a review notice),
-/// as the card's own flow reads it. This is what a mark made now is on.
-pub(crate) fn head_key(t: &BoardTask) -> String {
-    head_key_since(t, None)
-}
-
-/// [`head_key`] as a mark made at `since` is compared with: a commit named after the mark counts too.
-pub(crate) fn head_key_since(t: &BoardTask, since: Option<i64>) -> String {
-    let heads: BTreeSet<String> = t.card.prs.iter().flat_map(|p| p.heads_since(since)).map(|h| h.chars().take(12).collect()).collect();
-    heads.into_iter().collect::<Vec<_>>().join(",")
+/// What a factory's gate makes of an Accept: an agent is refused while one is open; the person moves the card all the
+/// same, and the answer is what the history line then says about the gate.
+pub(super) fn accepted_past(store: &Store, t: &BoardTask, by_person: bool) -> Result<String, String> {
+    if t.item.state != work_state::REVIEW {
+        return Ok(String::new());
+    }
+    match crate::backend::factory::hold::holding(store, t).map_err(|e| e.to_string())? {
+        None => Ok(String::new()),
+        Some(gate) if by_person => Ok(format!(" (accepted while {})", gate.says())),
+        Some(gate) => Err(format!("REFUSED: {}. It stays in Review", gate.says())),
+    }
 }
 
 // ---- what the counts take from the marks ----

@@ -63,6 +63,7 @@ const EVENT_KEYS: Record<string, string> = {
     cancelled: "kanban.drawer.event.cancelled",
     retried: "kanban.drawer.event.retried",
     linked: "kanban.drawer.event.linked",
+    gate_hold: "kanban.drawer.event.gateHold",
     reminded: "kanban.drawer.event.reminded",
     tracked: "kanban.drawer.event.tracked",
     taken_back: "kanban.drawer.event.takenBack",

@@ -23,7 +23,8 @@ use agentmux_common::time::now_ms;
 
 use crate::backend::storage::work_board::{BoardTask, WorkEvent};
 use crate::backend::storage::work_boards::{parse_ref, Board, BoardError};
-use crate::backend::storage::work_factory_gates::{effective, Effect, GateMark, GateRule, GateWho};
+use crate::backend::factory::hold::blocking;
+pub(super) use crate::backend::factory::hold::waits_at;
 use crate::backend::storage::work_queue::work_state;
 use crate::backend::storage::work_spend::{stage_of, AFTER_RELEASE};
 use crate::backend::storage::store::Store;
@@ -50,12 +51,6 @@ pub(crate) struct SeatCandidate {
     pub state: String,
     /// Group ids this agent's block belongs to. Empty when the list cannot be read, so a grouped task is not started.
     pub groups: Vec<String>,
-}
-
-struct GateBlock {
-    id: String,
-    how: &'static str,
-    who: &'static str,
 }
 
 enum Choose {
@@ -118,55 +113,6 @@ fn pick_free<'a>(stage_seat: &str, cands: &'a [SeatCandidate]) -> Result<&'a Sea
 
 fn in_group(c: &SeatCandidate, group: &str) -> bool {
     c.groups.iter().any(|g| g == group)
-}
-
-fn who_passes(who: GateWho) -> &'static str {
-    match who {
-        GateWho::Computed => "the app computes it",
-        GateWho::Agent => "an agent that can see the board",
-        GateWho::Person => "the person's own words",
-    }
-}
-
-fn open_waits(task: &BoardTask, waits: &str) -> bool {
-    task.card.prs.iter().any(|p| p.state == "open" && p.waits_on == waits)
-}
-
-/// A computed gate blocks when this task is one the stage counts would count.
-fn computed_blocks(task: &BoardTask, id: &str) -> bool {
-    match id {
-        "spec-approval" => task.item.state == work_state::REVIEW && is_research(&task.item.kind),
-        "checks" => open_waits(task, "ci"),
-        "review" => open_waits(task, "reviewer"),
-        "merge-queue" => open_waits(task, "queue"),
-        _ => false,
-    }
-}
-
-fn blocking(task: &BoardTask, rules: &[GateRule], marks: &[GateMark]) -> Option<GateBlock> {
-    let stage = stage_of(task);
-    rules.iter().filter(|r| r.after == stage).find_map(|rule| one_gate(task, rule, marks))
-}
-
-/// Whether `task`, at the gate's `after` stage, waits at it: what the `gate_waiting_over` watch times.
-pub(super) fn waits_at(task: &BoardTask, rule: &GateRule, marks: &[GateMark]) -> bool {
-    one_gate(task, rule, marks).is_some()
-}
-
-fn one_gate(task: &BoardTask, rule: &GateRule, marks: &[GateMark]) -> Option<GateBlock> {
-    if !rule.needs_marks {
-        return computed_blocks(task, &rule.id).then(|| blocked(rule, "waiting"));
-    }
-    let mark = marks.iter().find(|m| m.gate == rule.id && m.work_id == task.item.id);
-    match mark.map(|m| effective(m, rule, &super::factory_gates::head_key_since(task, Some(m.at)))) {
-        Some(Effect::Passed) => None,
-        Some(Effect::Failed) => Some(blocked(rule, "failing")),
-        _ => Some(blocked(rule, "waiting")),
-    }
-}
-
-fn blocked(rule: &GateRule, how: &'static str) -> GateBlock {
-    GateBlock { id: rule.id.clone(), how, who: who_passes(rule.who) }
 }
 
 /// Where a real Kanban move leaves the task. Empty when this action has no such move.
@@ -343,7 +289,7 @@ fn count_in(store: &Store, board: &Board, stage: &str, now: i64) -> Result<i64, 
 fn refuse_gate(store: &Store, task: &BoardTask, graph: &Value) -> Result<(), String> {
     let marks = store.factory_gate_marks(Some(task.card.board_id.as_str()), None).map_err(store_err)?;
     let Some(block) = blocking(task, &super::factory_gates::rules_of(graph), &marks) else { return Ok(()) };
-    Err(format!("REFUSED: gate {} is {}; {} can pass it", block.id, block.how, block.who))
+    Err(format!("REFUSED: {}", block.says()))
 }
 
 fn refuse_held(store: &Store, board: &Board, source: &str) -> Result<(), String> {

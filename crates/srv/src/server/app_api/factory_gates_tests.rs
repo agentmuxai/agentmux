@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use super::*;
 use crate::backend::storage::work_card_prs::{CardPrState, FlowFact, FlowNote, PrReport, PrSource};
+use crate::backend::storage::work_factory_gates::DEFAULT_QUOTE_WINDOW_SECS;
 use crate::backend::storage::work_queue::{ClaimFilter, WorkItem};
 
 const NOW: i64 = 1_800_000_000_000;

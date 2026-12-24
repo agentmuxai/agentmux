@@ -504,6 +504,20 @@ fn owns_expired(state: &AppState, id: &str, agent_id: &str, uid: &str, attempt: 
         .unwrap_or(false)
 }
 
+/// Why a factory's gate keeps the holder's finish from moving the task on, or nothing. Anyone but the holder is left to
+/// the usual conflict.
+fn held_at_a_gate(state: &AppState, id: &str, (agent_id, uid, attempt): (&str, &str, i64), to_review: bool) -> Option<String> {
+    let item = state.work_store.work_queue_get(id).ok().flatten()?;
+    if !holds(&item, agent_id, uid, attempt) && !owns_expired(state, id, agent_id, uid, attempt) {
+        return None;
+    }
+    let task = state.work_store.work_board_get(id).ok().flatten()?;
+    match crate::backend::factory::hold::holding_a_finish(&state.work_store, &task, to_review) {
+        Ok(gate) => gate.map(|g| format!("REFUSED: {}. The task stays yours; finish it when the gate has passed", g.says())),
+        Err(e) => Some(format!("REFUSED: the factory's gates could not be read: {e}")),
+    }
+}
+
 /// `POST /agentmux/work/:id/update`: a progress note, a checklist, links. Also
 /// a heartbeat.
 pub(super) async fn handle_work_update(
@@ -1104,6 +1118,9 @@ async fn finish_task(
         .ok()
         .flatten()
         .is_some_and(|t| t.card.review_required);
+    if let Some(why) = held_at_a_gate(state, id, (agent_id, uid, attempt), review) {
+        return (StatusCode::CONFLICT, Json(json!({ "ok": false, "error": why })));
+    }
     let before = state.work_store.work_queue_get(id).ok().flatten().map(|i| i.state).unwrap_or_default();
     let matched = if review {
         state.work_store.work_submit(id, agent_id, uid, attempt, result, now)

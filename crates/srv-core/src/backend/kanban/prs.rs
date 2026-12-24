@@ -313,6 +313,10 @@ pub fn link(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, now_m
 /// A task's PR merged: accept it, if it is still in Review. Returns whether
 /// it moved (another srv on this computer may have got there first).
 pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, now_ms: i64) -> bool {
+    // A factory's open gate keeps the card in Review; a later look closes it once the gate has passed.
+    if held_at_a_gate(identity, work_id, pr, now_ms) {
+        return false;
+    }
     match identity.work_accept(work_id, now_ms) {
         Ok(Some(m)) => {
             history(identity, work_id, "accepted", &m.from, &m.to, &format!("PR #{} merged", pr.number), now_ms);
@@ -320,6 +324,27 @@ pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, now_ms: i64) ->
         }
         _ => false,
     }
+}
+
+/// Whether a factory's gate keeps this merged task in Review. The card's history says which, once.
+fn held_at_a_gate(identity: &Store, work_id: &str, pr: &PrRef, now_ms: i64) -> bool {
+    let Ok(Some(t)) = identity.work_board_get(work_id) else { return false };
+    if t.item.state != work_state::REVIEW {
+        return false;
+    }
+    let said = match crate::backend::factory::hold::holding(identity, &t) {
+        Ok(None) => return false,
+        Ok(Some(gate)) => format!("PR #{} merged; {}", pr.number, gate.says()),
+        Err(e) => {
+            tracing::warn!(task = %work_id, "kanban: a factory's gates could not be read: {e}");
+            return true;
+        }
+    };
+    let known = identity.work_events(work_id, 50).unwrap_or_default().iter().any(|e| e.kind == "gate_hold" && e.body == said);
+    if !known {
+        history(identity, work_id, "gate_hold", &t.item.state, &t.item.state, &said, now_ms);
+    }
+    true
 }
 
 /// Whether closing on merge is on (`kanban:closeonmerge`, default on).

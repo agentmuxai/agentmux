@@ -2298,6 +2298,7 @@
     "kanban.drawer.event.cancelled": "{{who}} cancelled it",
     "kanban.drawer.event.retried": "{{who}} tried it again",
     "kanban.drawer.event.linked": "{{who}} linked",
+    "kanban.drawer.event.gateHold": "{{who}} merged it, and a gate holds the card",
     "kanban.drawer.event.reminded": "{{who}} reminded its agent",
     "kanban.drawer.event.tracked": "{{who}} started following it",
     "kanban.drawer.event.takenBack": "{{who}} took it back",
