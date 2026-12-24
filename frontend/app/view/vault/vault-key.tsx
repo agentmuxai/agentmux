@@ -143,7 +143,7 @@ async function writeBackup(s: BackupState) {
 export function VaultKeyBackupDialog(props: { onClose: () => void; readable: boolean; home: string }): JSX.Element {
     const s = createBackupState(props);
     return (
-        <Modal open={true} scope="pane" onClose={() => closeBackup(s)} size="md" closeOnBackdropClick={false} panelClass="vault-form">
+        <Modal operatorOnly open={true} scope="pane" onClose={() => closeBackup(s)} size="md" closeOnBackdropClick={false} panelClass="vault-form">
             <ModalHeader title={t("vault.key.backupTitle")} description={t("vault.key.backupAbout", { home: props.home })} />
             <ModalBody>
                 <Show
@@ -259,7 +259,7 @@ async function runRestore(s: RestoreState) {
 export function VaultKeyRestoreDialog(props: { onClose: () => void }): JSX.Element {
     const s = createRestoreState(props);
     return (
-        <Modal open={true} scope="pane" onClose={() => closeRestore(s)} size="md" closeOnBackdropClick={false} panelClass="vault-form">
+        <Modal operatorOnly open={true} scope="pane" onClose={() => closeRestore(s)} size="md" closeOnBackdropClick={false} panelClass="vault-form">
             <ModalHeader title={t("vault.key.restoreTitle")} description={t("vault.key.restoreAbout")} />
             <ModalBody>
                 <Show

@@ -140,13 +140,13 @@ listening.
 `task dev` runs on a data home of its own: `<clone>/.dev-home/<vite port>` (git-ignored, kept between
 runs of the same port). It prints `[dev] home: <path> (isolated)` as it starts, and srv logs the same
 (`home` and `home_isolated` on its "backend directories initialized" line). The home starts empty:
-no agents, no accounts, no MuxBus sign-in, and a Swarm that lists only your own build.
+no agents, no accounts, no MuxBus sign-in, and a Fleet pane that lists only your own build.
 
 **Why it matters.** A dev build keeps its own database and logs under `<home>/dev/<branch>/<clone>`,
 but everything under `<home>/shared` (the agent definitions, registry and transcripts, accounts, agent
 CLIs, identity folders) and `<home>/agents` (agent workspaces) is shared by every instance with the same
 home. With the real `~/.agentmux` as the home, your build shows the operator's agents with their real
-last prompts, lists the live instance's agents in its Swarm, and what it does there (open, send,
+last prompts, lists the live instance's agents in its Fleet pane, and what it does there (open, send,
 broadcast, delete, a migration of a shared store) is done to the operator's data. **If your dev build
 shows your real agents, that is a bug: stop it, check the `[dev] home:` line, and report it.**
 

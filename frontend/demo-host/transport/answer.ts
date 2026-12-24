@@ -342,7 +342,7 @@ function boardChanged(): Obj {
     return { event: "workqueue:changed", data: null };
 }
 
-/** The tests agent's row, so the status bar and the Swarm follow what it is doing. */
+/** The tests agent's row, so the status bar and Fleet follow what it is doing. */
 function runtimeChanged(story: DemoStoryState): Obj {
     const row = seedRuntime(story).find((r) => r.name === "endpoint-tests")!;
     return { event: `agentruntime:changed:${String(row.agent_id)}`, data: row };
