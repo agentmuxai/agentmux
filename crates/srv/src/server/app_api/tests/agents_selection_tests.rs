@@ -97,4 +97,10 @@ async fn the_model_predicate_reads_the_model_an_agent_on_its_own_sign_in_runs() 
     let picked = |model: &str| ids(&answer(&resolve(&state, &selector(json!({ "include": [{ "model": model }] })), 0)), "agents");
     assert_eq!(picked("sonnet"), ["sel-own"]);
     assert_eq!(picked("!sonnet"), ["sel-none"]);
+    // The dream groups read the same model.
+    let dreamed = |id: &str| {
+        let def = state.mstore.agent_def_get(id).unwrap().unwrap();
+        super::super::dream_scope::facts_of(&state, &Default::default(), &def).model
+    };
+    assert_eq!((dreamed("sel-own"), dreamed("sel-none")), ("sonnet".to_string(), String::new()));
 }

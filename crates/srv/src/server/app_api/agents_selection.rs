@@ -60,13 +60,9 @@ pub(crate) fn resolve(state: &AppState, selector: &Selector, now_ms: u64) -> Vec
         .iter()
         .filter(|d| d.is_seeded != 1 && d.user_hidden == 0)
         .map(|def| {
-            let mut facts = super::dream_scope::facts_of(state, &settings, def);
             let (running, model) = live.get(&def.id).cloned().unwrap_or_default();
+            let mut facts = super::dream_scope::facts_with(state, &settings, def, || model);
             facts.state = if running { "running" } else { "stopped" }.to_string();
-            // An agent on its harness's own sign-in has no route model of its own to read.
-            if facts.model.is_empty() {
-                facts.model = model;
-            }
             let decision = selector.decide(&facts);
             Chosen { facts, name: def.name.clone(), decision }
         })

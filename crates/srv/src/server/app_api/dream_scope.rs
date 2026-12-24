@@ -19,6 +19,15 @@ use agentmux_srv_core::privacy::{privacy_of, Subject};
 
 /// What the selectors are asked about `def`, from the agent's own record and the person's settings.
 pub(crate) fn facts_of(state: &AppState, settings: &HashMap<String, Value>, def: &AgentDefinition) -> Facts {
+    facts_with(state, settings, def, || {
+        let rows = crate::server::agent_runtime::list(state, agentmux_common::time::now_ms_u64());
+        rows.into_iter().find(|r| r.agent_id == def.id).and_then(|r| r.model_id.or(r.model_label)).unwrap_or_default()
+    })
+}
+
+/// [`facts_of`] for a caller that has read what `Agents list` shows already: `listed` answers the model shown for `def`, and is
+/// asked only for an agent on its harness's own sign-in, which has no route model of its own to read.
+pub(crate) fn facts_with(state: &AppState, settings: &HashMap<String, Value>, def: &AgentDefinition, listed: impl FnOnce() -> String) -> Facts {
     let choice = launch::choice_of(&state.mstore, &def.id);
     let route = choice.as_ref().and_then(|c| catalog::validate(&def.provider, &c.route, &c.model).ok()).map(|(route, _)| route.id);
     let seat = effective_seat_by_id(&state.mstore, &def.id)
@@ -33,7 +42,7 @@ pub(crate) fn facts_of(state: &AppState, settings: &HashMap<String, Value>, def:
         provider: def.provider.clone(),
         container: def.runtime() == RuntimeKind::Container,
         seat,
-        model: choice.map(|c| c.model).unwrap_or_default(),
+        model: choice.map(|c| c.model).filter(|m| !m.is_empty()).unwrap_or_else(listed),
         host: state.hostname.clone(),
         privacy: privacy_of(settings, Subject::Agent { provider: &def.provider, route }),
         // Dream groups do not read these (parse_groups refuses a clause that asks), so they stay empty here.
