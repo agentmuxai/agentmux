@@ -10,6 +10,9 @@
 /// first word could be what stands before its colon.
 const HOSTLESS: [&str; 8] = ["about", "blob", "chrome", "data", "file", "javascript", "mailto", "view-source"];
 
+/// Schemes a browser reads as an address however its slashes are written, or left out.
+const WEB: [&str; 5] = ["http:", "https:", "ws:", "wss:", "ftp:"];
+
 /// `url` as a log may hold it.
 pub fn log_address(url: &str, incognito: bool) -> String {
     if incognito {
@@ -41,8 +44,26 @@ pub fn trim_address(address: &str) -> String {
     if let Some(wrapper) = ["blob:", "view-source:"].into_iter().find(|w| lower.starts_with(w)) {
         return format!("{wrapper}{}", trim_address(&address[wrapper.len()..]));
     }
+    // A name or password is found as a browser finds it (`https:/user@host`, `https:user@host`, backslashes), not by
+    // looking for `://`.
+    if let Ok(mut url) = url::Url::parse(address) {
+        if !url.username().is_empty() || url.password().is_some() {
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
+            url.set_query(None);
+            url.set_fragment(None);
+            return url.to_string();
+        }
+    }
     let kept = &address[..address.find(['?', '#']).unwrap_or(address.len())];
-    let Some(start) = kept.find("://").map(|i| i + 3) else { return kept.to_string() };
+    let Some(start) = kept.find("://").map(|i| i + 3) else {
+        // `user:password@host` with no scheme at all.
+        let authority = &kept[..kept.find(['/', '\\']).unwrap_or(kept.len())];
+        return match authority.rfind('@') {
+            Some(at) if authority[..at].contains(':') => kept[at + 1..].to_string(),
+            _ => kept.to_string(),
+        };
+    };
     let rest = &kept[start..];
     let authority = &rest[..rest.find(['/', '\\']).unwrap_or(rest.len())];
     match authority.rfind('@') {
@@ -72,7 +93,7 @@ fn trim_word(word: &str) -> String {
             .rev()
             .find(|(_, c)| !(c.is_ascii_alphanumeric() || "+.-:".contains(*c)))
             .map_or(0, |(j, c)| j + c.len_utf8()),
-        None => word.len() - word.trim_start_matches(OPEN).len(),
+        None => web_start(word).unwrap_or_else(|| word.len() - word.trim_start_matches(OPEN).len()),
     };
     let (before, rest) = word.split_at(start);
     if !looks_like_an_address(rest) {
@@ -86,10 +107,19 @@ fn trim_word(word: &str) -> String {
     format!("{before}{kept}{}", &rest[address.len()..])
 }
 
+/// Where a web scheme starts in `word`: at its start, or after something that is not part of a longer word.
+fn web_start(word: &str) -> Option<usize> {
+    let lower = word.to_ascii_lowercase();
+    WEB.iter()
+        .flat_map(|scheme| lower.match_indices(scheme).map(|(i, _)| i))
+        .filter(|i| !lower[..*i].ends_with(|c: char| c.is_ascii_alphanumeric()))
+        .min()
+}
+
 /// A word with a scheme that can carry content, or a host and path written without one (`example.com/a?b`).
 fn looks_like_an_address(word: &str) -> bool {
     let lower = word.to_ascii_lowercase();
-    if word.contains("://") || ["data:", "javascript:", "mailto:"].iter().any(|s| lower.starts_with(s)) {
+    if word.contains("://") || ["data:", "javascript:", "mailto:"].iter().chain(&WEB).any(|s| lower.starts_with(s)) {
         return true;
     }
     let Some((host, _)) = word.split_once('/') else { return false };
@@ -116,6 +146,13 @@ mod tests {
             ("mailto:someone@example.com?body=s3cret", "mailto:"),
             ("about:blank", "about:blank"),
             ("example.com/a?code=s3cret", "example.com/a"),
+            // The other spellings a browser takes for the same address.
+            ("https:/someone:s3cret@example.com/p?q=s3cret", "https://example.com/p"),
+            ("https:someone:s3cret@example.com/p#s3cret", "https://example.com/p"),
+            (r"https:\\someone:s3cret@example.com\p", "https://example.com/p"),
+            ("HTTPS:////s3cret@Example.com/p", "https://example.com/p"),
+            ("ht\ttps://someone:s3cret@example.com/a", "https://example.com/a"),
+            ("someone:s3cret@example.com/p?q=s3cret", "example.com/p"),
             ("", ""),
         ] {
             assert_eq!(trim_address(address), kept, "{address}");
@@ -131,10 +168,12 @@ mod tests {
             ("(see https://a.example/p?s3cret).", "(see https://a.example/p)."),
             ("opened data:text/html,s3cret", "opened data:"),
             ("page=https://a.example/p?s3cret", "page=https://a.example/p"),
+            ("Open https:/u:s3cret@a.example/p now", "Open https://a.example/p now"),
+            ("page=https:u:s3cret@a.example/p", "page=https://a.example/p"),
         ] {
             assert_eq!(trim_addresses(text), kept, "{text}");
         }
-        for same in ["ref e3", "Click #submit?", "ls /tmp/file?.txt", "what happened? a/b", "data: loaded", "two  spaces\nand a line"] {
+        for same in ["news: a@b.example?", "https: the protocol", "ref e3", "Click #submit?", "ls /tmp/file?.txt", "what happened? a/b", "data: loaded", "two  spaces\nand a line"] {
             assert_eq!(trim_addresses(same), same);
         }
     }
