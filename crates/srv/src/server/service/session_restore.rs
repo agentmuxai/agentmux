@@ -448,6 +448,21 @@ fn keep_held_text(state: &AppState, block_id: &str, kept: Vec<(&str, Value)>, lo
     }
 }
 
+/// A saved pane's meta as a new pane takes it: not an agent's, not a popup of a pane that no longer has this id, no
+/// banner from before. A worker stays its leader's (SPEC_AGENT_WORKERS_2026_10_15.md §3.5): the mark names the leader's
+/// definition, which a restore keeps, and dropping it would let the worker fork and free its leader's place.
+fn as_new_pane(saved: &Value) -> Value {
+    let mut meta = saved.clone();
+    if let Some(obj) = meta.as_object_mut() {
+        for key in crate::server::browser_owner::srv_only_keys() {
+            if key != crate::server::app_api::agent_spawn::COACHED_BY_META_KEY {
+                obj.remove(key);
+            }
+        }
+    }
+    meta
+}
+
 /// Rebuild `tabs` inside an existing workspace: per tab `CreateTab`, each
 /// block `CreateBlock` (its saved meta), then `LayoutSetTree` with the tree's
 /// placeholders resolved to the new block ids. Shared by restore-on-relaunch
@@ -501,20 +516,7 @@ pub(crate) async fn replay_tabs(
 
         let mut new_block_ids: Vec<String> = Vec::new();
         for meta in &tab.blocks {
-            // A replayed pane is a new pane: not an agent's, not a popup of
-            // a pane that no longer has this id, no banner from before. A
-            // worker stays its leader's (SPEC_AGENT_WORKERS_2026_10_15.md
-            // §3.5): the mark names the leader's definition, which a restore
-            // keeps, and dropping it would let the worker fork and free its
-            // leader's place.
-            let mut meta = meta.clone();
-            if let Some(obj) = meta.as_object_mut() {
-                for key in crate::server::browser_owner::srv_only_keys() {
-                    if key != crate::server::app_api::agent_spawn::COACHED_BY_META_KEY {
-                        obj.remove(key);
-                    }
-                }
-            }
+            let mut meta = as_new_pane(meta);
             if !crate::server::browser_identity::refresh_for_replay(&mut meta, &mut fresh_jars, jars_available, profiles.as_ref()) {
                 continue;
             }
