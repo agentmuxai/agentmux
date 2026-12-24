@@ -166,7 +166,7 @@ pub struct WorkCardPr {
     pub checks_head: String,
     #[serde(skip)]
     pub checks_at: i64,
-    /// Every commit a notice or report named lately, each with when it was last named. Not sent to the app.
+    /// Every commit a notice or report named lately, each with when it was first named. Not sent to the app.
     #[serde(skip)]
     pub named: Vec<(String, i64)>,
     /// The merge or queue state a notice gave, and when. Not sent to the app.
@@ -204,19 +204,25 @@ impl WorkCardPr {
     }
 
     /// The commits a gate's mark is compared with: the newest one named, and, for a mark made at `since`, any other commit
-    /// named after it (so a late notice about the old commit does not bring back a mark that a newer push undid). Each in
-    /// the longest form it was named in. With no `since`, the newest alone: what a mark made now is on.
+    /// first named after it (so a late notice about an old commit neither brings back a mark that a newer push undid nor
+    /// undoes one made since). Each in the longest form it was named in. With no `since`, the newest alone: what a mark
+    /// made now is on.
     pub fn heads_since(&self, since: Option<i64>) -> Vec<&str> {
         let Some((newest, _)) = self.newest_head() else { return Vec::new() };
         let mut out = vec![self.longest_form(newest)];
         if let Some(since) = since {
-            for (head, at) in self.named_heads() {
-                if at > since && !out.iter().any(|seen| same_head(seen, head)) {
+            for (head, _) in self.named_heads() {
+                if self.first_named(head) > since && !out.iter().any(|seen| same_head(seen, head)) {
                     out.push(self.longest_form(head));
                 }
             }
         }
         out
+    }
+
+    /// When the commit `head` was first named.
+    fn first_named(&self, head: &str) -> i64 {
+        self.named_heads().filter(|(h, _)| same_head(h, head)).map(|(_, at)| at).min().unwrap_or(0)
     }
 
     /// The longest id the commit `head` was named by (one notice may abbreviate what another gives whole).
@@ -530,11 +536,9 @@ pub(crate) fn link_in(tx: &Transaction, work_id: &str, repo: &str, number: u64, 
     Ok(changed)
 }
 
-/// Apply what a source learned. Older than the row, or the same moment, is ignored; a merge is never undone;
-/// a pull request taken off the card stays off.
-/// Keeps `head`, named at `at`, on the link's row, and whether that added anything. The columns it was read from hold
-/// only the last commit, so without this a late notice about an old commit makes a newer one forgotten, and a mark the
-/// newer push had undone counts again.
+/// Keeps `head` on the link's row with the earliest time anything named it, and whether that changed the row. The other
+/// columns hold only the last commit, so without this a late notice about an old commit makes a newer one forgotten, and
+/// a mark the newer push had undone counts again. The first time is what tells a late notice from a new commit.
 fn keep_named(tx: &Transaction, (work_id, repo, number): (&str, &str, u64), head: &str, at: i64) -> Result<bool, StoreError> {
     if head.is_empty() {
         return Ok(false);
@@ -546,8 +550,8 @@ fn keep_named(tx: &Transaction, (work_id, repo, number): (&str, &str, u64), head
     )?;
     let mut named: Vec<(String, i64)> = serde_json::from_str(&kept).unwrap_or_default();
     match named.iter_mut().find(|(seen, _)| seen == head) {
-        Some((_, last)) if *last >= at => return Ok(false),
-        Some((_, last)) => *last = at,
+        Some((_, first)) if *first <= at => return Ok(false),
+        Some((_, first)) => *first = at,
         None => named.push((head.to_string(), at)),
     }
     named.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
@@ -560,6 +564,8 @@ fn keep_named(tx: &Transaction, (work_id, repo, number): (&str, &str, u64), head
     Ok(true)
 }
 
+/// Apply what a source learned. Older than the row, or the same moment, is ignored; a merge is never undone;
+/// a pull request taken off the card stays off.
 fn apply_in(tx: &Transaction, work_id: &str, r: &PrReport, source: PrSource, now_ms: i64) -> Result<Applied, StoreError> {
     link_in(tx, work_id, &r.repo, r.number, source, now_ms)?;
     let (state, unlinked, updated_at, merged_at): (String, i64, i64, Option<i64>) = tx.query_row(
