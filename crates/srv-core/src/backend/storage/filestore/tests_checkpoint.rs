@@ -172,7 +172,7 @@ fn a_long_log_is_restarted_although_reads_overlap_without_a_gap() {
     let readers = overlapping_readers(&path, &stop);
     let _checkpointer = bounded(&path);
 
-    // Writes go on all the while. The log passes the bound and then starts again.
+    // Writes go on all the while, at a pace the copy keeps up with. The log passes the bound and then starts again.
     let until = Instant::now() + Duration::from_secs(20);
     let mut longest = 0;
     loop {
@@ -184,6 +184,7 @@ fn a_long_log_is_restarted_although_reads_overlap_without_a_gap() {
         }
         longest = longest.max(frames);
         assert!(Instant::now() < until, "the log only grew: {longest} frames");
+        std::thread::sleep(Duration::from_millis(1));
     }
     stop.store(true, Ordering::Relaxed);
     for reader in readers {
@@ -191,8 +192,10 @@ fn a_long_log_is_restarted_although_reads_overlap_without_a_gap() {
     }
 }
 
+/// A read from before the writes keeps them from being copied back. A restart then would copy them all with writes
+/// held back, so it is not tried.
 #[test]
-fn a_read_that_stays_delays_the_restart_and_writes_go_on() {
+fn a_restart_is_not_tried_while_much_of_the_log_is_left_to_copy() {
     let (_dir, path, conn) = quick_db();
     let wal = sidecar(&path, "-wal");
     add_row(&conn);
@@ -201,7 +204,26 @@ fn a_read_that_stays_delays_the_restart_and_writes_go_on() {
     let checkpointer = bounded(&path);
     write_until(&conn, &sidecar(&path, "-shm"), LONG);
 
-    wait_for("a refused restart", || checkpointer.refused() >= 1);
+    wait_for("two looks at the long log", || checkpointer.restarts().0 >= 2);
+    assert_eq!(checkpointer.restarts().1, 0, "nothing was tried");
+    add_row(&conn);
+    assert!(std::fs::metadata(&wal).unwrap().len() > 0, "the read still holds the log");
+
+    reader.execute_batch("COMMIT").unwrap();
+    wait_for("the restart once the read ended", || std::fs::metadata(&wal).is_ok_and(|m| m.len() == 0));
+}
+
+/// A read that began after the writes leaves nothing to copy, and still holds the log.
+#[test]
+fn a_read_on_a_copied_back_log_refuses_the_restart_and_writes_go_on() {
+    let (_dir, path, conn) = quick_db();
+    let wal = sidecar(&path, "-wal");
+    write_until(&conn, &sidecar(&path, "-shm"), LONG);
+    let reader = Connection::open(&path).unwrap();
+    start_read(&reader);
+    let checkpointer = bounded(&path);
+
+    wait_for("a refused restart", || checkpointer.restarts().1 >= 1);
     add_row(&conn);
     assert!(std::fs::metadata(&wal).unwrap().len() > 0, "the read still holds the log");
 
