@@ -1140,7 +1140,7 @@ div.drone-trigger-tile {
 
 .drone-runpanel-row {
     display: grid;
-    grid-template-columns: 80px 80px 1fr;
+    grid-template-columns: minmax(80px, max-content) 80px 1fr;
     gap: 8px;
     padding: 4px 12px;
     font-size: var(--text-xs);

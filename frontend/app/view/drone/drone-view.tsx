@@ -1424,6 +1424,13 @@ const AgentResultPanel = (p: {
 
 const ENDED_RUN = new Set(["done", "failed", "cancelled"]);
 
+/** The run's status as its row says it: a step that waits for a free agent slot is not yet running. */
+function runStatus(run: DroneRun): string {
+    // srv marks such a step `pending`; no other step of a run that is going has that.
+    const waits = run.status === "running" && Object.values(run.block_states ?? {}).some((step) => step.status === "pending");
+    return waits ? t("drone.view.waitingForAgent") : run.status;
+}
+
 const RunPanel = (p: { model: DroneViewModel }): JSX.Element => {
     const m = p.model;
     // Only a run this pane started sends it events, so one that a trigger or an agent started, or that waited across
@@ -1463,7 +1470,7 @@ const RunPanel = (p: { model: DroneViewModel }): JSX.Element => {
                                             }}
                                             onContextMenu={(e) => showCopyContextMenu(runCopyEntries(r()), e)}
                                         >
-                                            <span class="drone-runpanel-status">{r().status}</span>
+                                            <span class="drone-runpanel-status">{runStatus(r())}</span>
                                             <span class="drone-runpanel-id">{id.slice(0, 8)}</span>
                                             <span class="drone-runpanel-output">
                                                 {r().error ? r().error : r().output}

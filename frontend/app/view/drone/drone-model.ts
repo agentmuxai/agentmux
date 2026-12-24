@@ -922,6 +922,9 @@ export class DroneViewModel {
                     });
                 }
                 break;
+            case "agent_slot":
+                if (ev.block_id) this.dispatchIfAlive({ type: "BlockAgentSlot", blockId: ev.block_id, waiting: ev.waiting });
+                break;
             case "wait_ended":
                 if (ev.block_id) this.dispatchIfAlive({ type: "BlockWaitEnded", blockId: ev.block_id });
                 break;

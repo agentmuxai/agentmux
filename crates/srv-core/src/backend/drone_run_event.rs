@@ -14,6 +14,8 @@ use serde_json::Value;
 pub enum RunEvent {
     RunStarted { run_id: String, drone_id: String },
     BlockStarted { run_id: String, block_id: String },
+    /// A step that starts an agent waits for one of the shared agent slots (`waiting`), or has just got one.
+    AgentSlot { run_id: String, block_id: String, waiting: bool },
     BlockDone {
         run_id: String,
         block_id: String,

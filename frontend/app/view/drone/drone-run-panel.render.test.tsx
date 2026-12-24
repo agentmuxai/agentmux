@@ -96,3 +96,12 @@ describe("a run that stopped mid-step, in the open drone", () => {
         expect(answers()).toBeNull();
     });
 });
+
+describe("a run whose step waits for a free agent slot", () => {
+    it("says so instead of saying it is running", async () => {
+        const shown = await openWith("running");
+        runs = [{ ...run("running"), block_states: { ask: { status: "pending" } } }];
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(shown()).toBe("waiting for an agent");
+    });
+});

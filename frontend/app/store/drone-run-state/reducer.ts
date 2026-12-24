@@ -91,6 +91,13 @@ function onBlockWaiting(state: DroneRunState, command: Cmd<"BlockWaiting">): Red
     };
 }
 
+function onBlockAgentSlot(state: DroneRunState, command: Cmd<"BlockAgentSlot">): ReducerResult {
+    return {
+        state: withBlockStatus(state, command.blockId, command.waiting ? "waiting-for-slot" : "running"),
+        events: [{ type: "block-agent-slot", blockId: command.blockId, waiting: command.waiting }],
+    };
+}
+
 function onBlockWaitEnded(state: DroneRunState, command: Cmd<"BlockWaitEnded">): ReducerResult {
     return {
         state: withBlockStatus(state, command.blockId, "running"),
@@ -240,6 +247,7 @@ const HANDLERS: Handlers = {
     BlockStarted: onBlockStarted,
     BlockWaiting: onBlockWaiting,
     BlockWaitEnded: onBlockWaitEnded,
+    BlockAgentSlot: onBlockAgentSlot,
     BlockNeedsAttention: onBlockNeedsAttention,
     AttentionAnswered: onAttentionAnswered,
     LoopIteration: onLoopIteration,

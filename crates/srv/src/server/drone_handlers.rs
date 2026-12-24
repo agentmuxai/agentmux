@@ -373,7 +373,7 @@ async fn note_attention(
         RunEvent::NeedsAttention { reason, .. } => *current = (RunStatus::NeedsAttention, reason.clone()),
         RunEvent::AttentionAnswered { .. } | RunEvent::WaitEnded { .. } => *current = (RunStatus::Running, String::new()),
         RunEvent::Waiting { .. } => *current = (RunStatus::Waiting, String::new()),
-        RunEvent::BlockStarted { .. } | RunEvent::BlockDone { .. } | RunEvent::BlockError { .. } => {}
+        RunEvent::BlockStarted { .. } | RunEvent::BlockDone { .. } | RunEvent::BlockError { .. } | RunEvent::AgentSlot { .. } => {}
         _ => return,
     }
     let row = DroneRun {
