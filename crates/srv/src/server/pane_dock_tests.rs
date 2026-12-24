@@ -347,3 +347,35 @@ async fn a_handoff_leaves_a_popup_or_a_pane_already_waiting_on_the_person_where_
     assert!(!pane_openers::is_floating(&pane) && seen.lock().unwrap().is_empty(), "nothing moved, no window was asked for");
     pane_openers::forget(&pane);
 }
+
+#[tokio::test]
+async fn a_float_is_announced_through_the_callers_window_and_a_dock_answers_where_the_pane_landed() {
+    let state = test_state();
+    // The caller's pane in one window, a pane it opened docked in another.
+    let (_, ws, own, _) = a_tab_with_two_panes(&state, "term").await;
+    let (other_tab, _, _, pane) = a_tab_with_two_panes(&state, "sysinfo").await;
+    let agent = an_agent();
+    pane_openers::record(&pane, &agent, false);
+    let told = Arc::new(Mutex::new(Vec::<Vec<String>>::new()));
+    let rec = told.clone();
+    state.broker.add_observer(Arc::new(move |ev: &crate::backend::mps::MuxEvent| {
+        if ev.event != "openfloatingpane" {
+            return;
+        }
+        if let Some(id) = ev.data.as_ref().and_then(|d| d["place"]["request_id"].as_str()) {
+            floater_place::answered(id, Ok(rect()));
+        }
+        rec.lock().unwrap().push(ev.scopes.clone());
+    }));
+
+    let (status, body) = said(float(&state, &agent, &request("float", &pane, Some(&own))).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(told.lock().unwrap().as_slice(), [vec![format!("win-{ws}")]], "the caller's window opens it");
+
+    // Docked with no side named, it goes back where it was torn from, which is not the caller's tab.
+    let (status, body) = said(dock(&state, &agent, &request("dock", &pane, Some(&own))).await).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(home_of(&state, &pane).await.unwrap().0, other_tab);
+    assert_eq!(body["tab_id"], json!(other_tab), "{body}");
+    pane_openers::forget(&pane);
+}
