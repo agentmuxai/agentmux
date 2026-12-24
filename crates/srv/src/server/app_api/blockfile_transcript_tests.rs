@@ -78,6 +78,25 @@ async fn a_read_expecting_a_replaced_generation_gets_a_mismatch_not_other_lines(
 }
 
 #[tokio::test]
+async fn a_mismatch_says_where_the_line_after_the_range_is_now() {
+    use crate::backend::transcript::consol::{Map, Run, CONSOL};
+    let state = crate::server::tests::test_state();
+    let block = "blk-rpc-moved";
+    seed_lines(&state.filestore, block, b"{\"old\":1}\n{\"old\":2}\n");
+    let old = gen(&state.filestore, block);
+    state.filestore.write_file(block, "output", b"{\"new\":1}\n").unwrap();
+    let new = gen(&state.filestore, block);
+    // Three lines dropped from line 2 on, one written in their place.
+    let map = Map { gen_before: old.clone(), gen_after: new.clone(), runs: vec![Run { old_line: 2, dropped: 3, synthesized: 1 }], byte_runs: Vec::new() };
+    state.filestore.make_file(block, CONSOL, FileMeta::default(), FileOpts::default()).unwrap();
+    state.filestore.append_lines(block, CONSOL, format!("{}\n", map.to_json()).as_bytes()).unwrap();
+
+    let stale = call(&state, COMMAND_BLOCKFILE_READ_RANGE, read(block, 5, Some(&old))).await;
+    assert_eq!(stale["gen_mismatch"], serde_json::json!(true));
+    assert_eq!(stale["offset"], serde_json::json!(13), "line 15 of the old file");
+}
+
+#[tokio::test]
 async fn an_uncounted_output_gets_an_epoch_on_its_first_count() {
     let state = crate::server::tests::test_state();
     let block = "blk-rpc-legacy";

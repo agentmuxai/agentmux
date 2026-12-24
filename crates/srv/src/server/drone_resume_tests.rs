@@ -378,4 +378,3 @@ async fn a_run_the_ledger_says_ended_is_not_taken_up_again() {
     assert_eq!(run.status, RunStatus::Done.as_str());
     assert!(run.ended_at > 0, "{run:?}");
 }
-

@@ -97,13 +97,13 @@ fn write_files(files: &[AgentConfigFile], base_path: &Path, agent: &str, on_host
     // `write_agent_config_files` (agent_open.rs) via `agent_config.rs` so the two can't drift apart (#2322).
     let wd = crate::backend::workdir_fs::Workdir::open(base_path)
         .map_err(|e| format!("failed to open working dir {}: {e}", base_path.display()))?;
-    let new_managed_skill_paths = crate::backend::agent_config::managed_skill_file_paths(files.iter().map(|f| f.path.as_str()));
-    crate::backend::agent_config::cleanup_stale_managed_skill_files(base_path, &new_managed_skill_paths);
+    let skill_files =
+        crate::backend::agent_skill_files::SkillFiles::prepare(base_path, files.iter().map(|f| (f.path.as_str(), f.content.as_str())));
 
-    for file in files {
+    for file in files.iter().filter(|f| skill_files.may_write(&f.path)) {
         write_file(&wd, base_path, &canonical_base, agent, file, on_host)?;
     }
-    crate::backend::agent_config::write_managed_skill_file_manifest(base_path, &new_managed_skill_paths);
+    skill_files.record(base_path);
     Ok(())
 }
 
@@ -188,6 +188,10 @@ fn write_file(wd: &crate::backend::workdir_fs::Workdir, base_path: &Path, canoni
     match wd.write(&file.path, file.content.as_bytes(), false) {
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
             tracing::warn!(path = %file.path, error = %e, "writeagentconfig: not writing a config file");
+        }
+        // One skill never stops the agent, as in agent.open: it starts without it.
+        Err(e) if crate::backend::skill_command::is_skill_file(&file.path) => {
+            tracing::warn!(path = %file.path, error = %e, "a skill's file could not be written; the agent starts without it");
         }
         other => {
             other.map_err(|e| format!("failed to write {}: {e}", file.path))?;

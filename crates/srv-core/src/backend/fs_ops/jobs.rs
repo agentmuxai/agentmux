@@ -117,6 +117,8 @@ pub struct OpControl {
 struct Question {
     /// The op is blocked in the `conflict` state.
     waiting: bool,
+    /// Counts the questions asked, so an answer can say which one it is for.
+    number: u32,
     answer: Option<(FsOpChoice, bool)>,
 }
 
@@ -233,15 +235,15 @@ impl Jobs {
 
     /// `fs.op.resolve`. Only an op blocked on a conflict takes an answer: one
     /// stored ahead of time would silently decide whatever conflict came
-    /// next.
-    pub fn resolve(&self, op_id: &str, choice: FsOpChoice, apply_to_all: bool) -> Result<(), String> {
+    /// next. `number`: the question this answers, when the caller was shown one.
+    pub fn resolve(&self, op_id: &str, number: Option<u32>, choice: FsOpChoice, apply_to_all: bool) -> Result<(), String> {
         let control = lock(&self.ops)
             .get(op_id)
             .cloned()
             .ok_or_else(|| "That operation has already finished.".to_string())?;
         let mut question = lock(&control.question);
-        if !question.waiting || question.answer.is_some() {
-            return Err("That operation isn't waiting for an answer.".to_string());
+        if !question.waiting || question.answer.is_some() || number.is_some_and(|n| n != question.number) {
+            return Err("That operation isn't waiting for an answer to this question.".to_string());
         }
         question.answer = Some((choice, apply_to_all));
         control.answered.notify_all();
@@ -562,7 +564,8 @@ struct Job<'a> {
     current: Option<String>,
     failures: Vec<FsOpResult>,
     /// An answer given with "apply to all".
-    sticky: Option<FsOpChoice>,
+    /// The answer given for every conflict, and what it was given about (source and destination a folder or not).
+    sticky: Option<(FsOpChoice, (bool, bool))>,
     /// Why the op stopped by itself, for the final `canceled` event.
     stop_reason: Option<String>,
     last_running: Option<Instant>,
@@ -813,16 +816,22 @@ impl<'a> Job<'a> {
     /// [`Self::ask`] for any two entries, local or on a host, by their display
     /// paths and what they are.
     fn ask_about(&mut self, src: &str, meta: EntrySide, dest: &str, dest_meta: EntrySide) -> Option<FsOpChoice> {
-        if let Some(choice) = self.sticky {
-            return Some(choice);
+        let kinds = (meta.is_dir, dest_meta.is_dir);
+        if let Some((choice, about)) = self.sticky {
+            // Replacing deletes what is there: a yes about one kind of thing is not a yes about another.
+            if choice != FsOpChoice::Replace || about == kinds {
+                return Some(choice);
+            }
         }
         // `waiting` is set before the event goes out, so an answer sent the
         // moment the prompt shows is never refused as "not waiting".
-        {
+        let number = {
             let mut question = lock(&self.control.question);
             question.waiting = true;
+            question.number += 1;
             question.answer = None;
-        }
+            question.number
+        };
         let mut event = self.event(FsOpEventState::Conflict);
         event.conflict = Some(FsOpConflict {
             source: src.to_string(),
@@ -833,6 +842,7 @@ impl<'a> Job<'a> {
             dest_size: dest_meta.size,
             source_mtime: meta.mtime,
             dest_mtime: dest_meta.mtime,
+            question: number,
         });
         (self.emit)(&event);
 
@@ -859,7 +869,7 @@ impl<'a> Job<'a> {
         };
         let (choice, apply_to_all) = answer?;
         if apply_to_all {
-            self.sticky = Some(choice);
+            self.sticky = Some((choice, kinds));
         }
         self.emit_now(FsOpEventState::Running);
         Some(choice)
@@ -1021,6 +1031,8 @@ impl<'a> Job<'a> {
             .map_err(|e| CopyError::Failed(describe(&e, self.verb(), src)))?;
 
         let result = self.stream(&mut from, &mut to, src).and_then(|written| {
+            // Before the time: writing a data stream on Windows changes it.
+            super::side_data::carry(src, &tmp);
             // Best effort, as a file manager does: a filesystem that can't
             // keep a time or a mode still gets the contents.
             if let Ok(mtime) = meta.modified() {
@@ -1164,6 +1176,7 @@ impl<'a> Job<'a> {
         };
         self.advance(Measure { items: 1, bytes: 0 });
         let outcome = self.copy_children(src, &created, cross);
+        super::side_data::carry(src, &created);
         // Unix folder modes, applied once the contents are in (a read-only
         // mode would refuse them). Windows' read-only flag on a folder
         // means "customized", not read-only, so it isn't copied there.

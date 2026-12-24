@@ -18,7 +18,8 @@ vi.mock("@/app/backdrop/scope", () => ({ getPaneScope: () => () => undefined }))
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlockSplitHorizontally: async () => {}, createBlockSplitVertically: async () => {} }));
 vi.mock("@/app/store/flash-notifications", async (orig) => ({ ...(await orig<object>()), pushNotification: () => {} }));
 vi.mock("@/app/store/mps", async (orig) => ({ ...(await orig<object>()), onMuxEvent: () => () => {} }));
-vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
+const srv = vi.hoisted(() => ({ session: vi.fn(), call: vi.fn() }));
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { WidgetsSessionCommand: srv.session, WidgetsCallCommand: srv.call } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/misc-utils", () => ({ getHostName: () => "host" }));
 vi.mock("@/app/store/srv-info", () => ({ UI_VERSION: "1" }));
@@ -197,6 +198,35 @@ describe("a sandboxed widget's theme follows its pane's visibility", () => {
         await wait();
         expect(themes().length).toBe(2);
         expect(themes()[1].params.mode).toBe("dark");
+        inst.dispose?.();
+    });
+});
+
+describe("a sandboxed widget whose session srv has forgotten (it restarted)", () => {
+    it("opens a new session and makes the call again", async () => {
+        srv.session.mockResolvedValueOnce({ token: "old" }).mockResolvedValueOnce({ token: "new" });
+        srv.call.mockImplementation(async (_c: unknown, req: { token: string }) => {
+            if (req.token === "old") throw new Error(`widget-error:{"code":1005,"message":"this widget's session ended; reload it"}`);
+            return { result: { value: 7 } };
+        });
+        const inst = makeSandboxedPaneManifest({ ...pkg, granted: ["storage"] } as WidgetPackageInfo, pane).create(ctx);
+        const { container } = render(() => <>{inst.component({ ctx })}</>);
+        const el = container.querySelector("iframe") as HTMLIFrameElement;
+        let port: MessagePort | undefined;
+        vi.spyOn(el.contentWindow!, "postMessage").mockImplementation(((_m: unknown, _target: unknown, transfer?: unknown) => {
+            if (Array.isArray(transfer) && transfer[0] instanceof MessagePort) port = transfer[0] as MessagePort;
+        }) as never);
+        el.dispatchEvent(new Event("load"));
+        const received: any[] = [];
+        port!.onmessage = (ev) => received.push(ev.data);
+        port!.start();
+        const wait = () => new Promise((r) => setTimeout(r, 30));
+        port!.postMessage({ jsonrpc: "2.0", id: 1, method: "hello", params: { protocol: 1 } });
+        await wait();
+        port!.postMessage({ jsonrpc: "2.0", id: 2, method: "storage.get", params: { key: "note" } });
+        await wait();
+        expect(received.find((m) => m.id === 2)?.result).toEqual({ value: 7 });
+        expect(srv.session).toHaveBeenCalledTimes(2);
         inst.dispose?.();
     });
 });

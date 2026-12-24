@@ -16,6 +16,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { withoutAskMarker } from "@/app/util/open-asks-first";
 import { formatBytes } from "@/util/format-bytes";
+import { hostLacks } from "@/util/host-caps";
 import { Show, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui/Button";
 
@@ -201,7 +202,7 @@ function renderRead(node: ToolNode): JSX.Element {
             <Show when={facts}>
                 <div class="agent-tool-read-facts">
                     <span>{facts}</span>
-                    <Show when={file?.kind === "pdf" && filePath}>
+                    <Show when={file?.kind === "pdf" && filePath && !hostLacks("nativeDialogs")}>
                         <Button
                             density="compact"
                             class="agent-tool-read-open"

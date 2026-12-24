@@ -107,7 +107,7 @@ pub fn spawn_background_subsystems(
 
     warm_agent_clis(mstore);
 
-    start_session_archiver(mstore, filestore);
+    start_archive_keeping(mstore, filestore);
 
     start_provider_session_sweep(mstore, &config_watcher);
     start_provider_session_report(&config_watcher);
@@ -716,6 +716,24 @@ fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>, mstore: &
             }
         }
     }));
+}
+
+/// What is done with archives from the start on: inactive sessions are archived, and finished moves' archives removed.
+fn start_archive_keeping(mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
+    start_session_archiver(mstore, filestore);
+    start_move_archive_sweep(mstore);
+}
+
+/// At a start, removes the archives of moves that no move needs any more (a move brought back, declined or given up, or one that
+/// stopped before it was kept): they hold an agent's memory and conversation as they are.
+fn start_move_archive_sweep(mstore: &Arc<Store>) {
+    let mstore = Arc::clone(mstore);
+    tokio::task::spawn_blocking(move || {
+        let removed = crate::server::app_api::agent_move::sweep_unneeded(&mstore);
+        if removed > 0 {
+            tracing::info!(removed, "removed the archives and journals of moves that are over");
+        }
+    });
 }
 
 /// Starts the sweeps that archive sessions inactive for a week.

@@ -19,6 +19,10 @@ pub const FORMAT: u32 = 1;
 pub const CHUNK_BYTES: u64 = 256 * 1024;
 /// The name of the manifest inside the archive file. No part may have it.
 pub const MANIFEST_NAME: &str = "manifest.json";
+/// The part a hand-over writes: the agent was stopped where the file was made and marked as on its way, so the file is the
+/// agent itself arriving and not a copy of one that still runs there. It is a part, so the signature and the chunk hashes
+/// cover it; a reader that does not know it ignores it, as it ignores any part it does not place.
+pub const HANDOVER_PART: &str = "handover.json";
 /// What the signature covers besides the manifest, so a signature made here cannot be read as one made for
 /// anything else the same key signs.
 pub const SIGN_DOMAIN: &[u8] = b"amx-agent-archive-v1\0";
@@ -90,6 +94,11 @@ impl Manifest {
         let mut out = SIGN_DOMAIN.to_vec();
         out.extend(serde_json::to_vec(&bare).unwrap_or_default());
         out
+    }
+
+    /// Whether the file was written by a hand-over: the agent it holds does not run where the file was made.
+    pub fn was_handed_over(&self) -> bool {
+        self.part(HANDOVER_PART).is_some()
     }
 
     /// The part at `path`.

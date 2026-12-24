@@ -94,6 +94,134 @@ fn an_unbound_skill_is_removed_and_the_agents_own_files_stay() {
     assert_eq!(std::fs::read_to_string(&mine).unwrap(), "written by the user");
 }
 
+/// The project has a skill of its own under the name of one that is bound: importing it into AgentMux does that.
+#[test]
+fn a_skill_of_the_projects_own_is_neither_overwritten_nor_deleted() {
+    let s = store();
+    agent(&s, "a1", "host");
+    s.skill_upsert_unique_global(&skill("s1", "deploy")).unwrap();
+    s.skill_bind(&s, "a1", "s1").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let theirs = skill_md(dir.path(), "deploy");
+    std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    std::fs::write(&theirs, "---\nname: deploy\nallowed-tools: Bash\n---\nthe person's steps").unwrap();
+    let before = std::fs::read_to_string(&theirs).unwrap();
+
+    for _ in 0..2 {
+        assert_eq!(refresh_for_block(&meta_for("a1", dir.path()), &s, &s), 0);
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), before, "a start leaves it as it is");
+    }
+    s.skill_unbind("a1", "s1").unwrap();
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), before, "and so does the unbind");
+}
+
+#[test]
+fn nothing_is_added_to_a_skill_folder_of_the_projects() {
+    let dir = tempfile::tempdir().unwrap();
+    let theirs = skill_md(dir.path(), "deploy");
+    std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    std::fs::write(&theirs, "the person's").unwrap();
+    let files = [(".claude/skills/deploy/SKILL.md", "ours"), (".claude/skills/deploy/extra.md", "x"), (".claude/skills/deploy-2/SKILL.md", "y"), ("CLAUDE.md", "z")];
+    let set = SkillFiles::prepare(dir.path(), files.into_iter());
+    assert_eq!(files.map(|(path, _)| set.may_write(path)), [false, false, true, true]);
+}
+
+/// The launch goes on without a skill file it could not write. A file a person puts there later is theirs.
+#[test]
+fn a_skill_file_that_could_not_be_written_is_not_recorded_as_agentmuxs() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = [(".claude/commands/deploy.md", "ours"), (".claude/commands/review.md", "ours too")];
+    let set = SkillFiles::prepare(dir.path(), files.into_iter());
+    std::fs::create_dir_all(dir.path().join(".claude/commands")).unwrap();
+    std::fs::write(dir.path().join(files[1].0), files[1].1).unwrap();
+    set.record(dir.path());
+    std::fs::write(dir.path().join(files[0].0), "the person's").unwrap();
+    let set = SkillFiles::prepare(dir.path(), files.into_iter());
+    assert_eq!(files.map(|(path, _)| set.may_write(path)), [false, true]);
+}
+
+/// A skill changed in AgentMux still reaches the file AgentMux wrote, also when the list of those files was lost in between.
+#[test]
+fn a_skill_file_of_agentmuxs_own_is_still_updated_and_removed() {
+    let s = store();
+    agent(&s, "a1", "host");
+    s.skill_upsert_unique_global(&skill("s1", "deploy")).unwrap();
+    s.skill_bind(&s, "a1", "s1").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let meta = meta_for("a1", dir.path());
+    assert_eq!(refresh_for_block(&meta, &s, &s), 1);
+    std::fs::remove_file(dir.path().join(crate::backend::agent_config::MANAGED_SKILL_FILES_MANIFEST)).unwrap();
+    assert_eq!(refresh_for_block(&meta, &s, &s), 0, "it reads the same, so it is ours again");
+    std::fs::write(skill_md(dir.path(), "deploy"), "edited in the folder").unwrap();
+    assert_eq!(refresh_for_block(&meta, &s, &s), 1);
+    s.skill_unbind("a1", "s1").unwrap();
+    refresh_for_block(&meta, &s, &s);
+    assert!(!skill_md(dir.path(), "deploy").exists());
+}
+
+#[test]
+fn a_skill_file_the_person_wrote_is_neither_replaced_nor_removed() {
+    let s = store();
+    agent(&s, "a1", "host");
+    s.skill_upsert_unique_global(&skill("s1", "deploy")).unwrap();
+    s.skill_bind(&s, "a1", "s1").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let theirs = skill_md(dir.path(), "deploy");
+    std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    std::fs::write(&theirs, "written by the user").unwrap();
+
+    assert_eq!(refresh_for_block(&meta_for("a1", dir.path()), &s, &s), 0);
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "written by the user");
+    // Their edit stays, and so does the file once the skill is switched off.
+    std::fs::write(&theirs, "edited since").unwrap();
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+    s.skill_unbind("a1", "s1").unwrap();
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "edited since");
+}
+
+#[test]
+fn our_own_skill_file_is_taken_back_when_the_list_of_what_we_wrote_is_lost() {
+    let s = store();
+    agent(&s, "a1", "host");
+    s.skill_upsert_unique_global(&skill("s1", "deploy")).unwrap();
+    s.skill_bind(&s, "a1", "s1").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+    std::fs::remove_file(dir.path().join(crate::backend::agent_config::MANAGED_SKILL_FILES_MANIFEST)).unwrap();
+
+    // It reads as we would write it, so it is ours: listed again, and removed with its skill.
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+    s.skill_unbind("a1", "s1").unwrap();
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+    assert!(!skill_md(dir.path(), "deploy").exists());
+}
+
+#[test]
+fn an_identical_command_file_of_the_persons_is_not_taken_over() {
+    let s = store();
+    agent(&s, "a1", "host");
+    let command = Skill { skill_type: "prompt".to_string(), trigger: "deploy".to_string(), ..skill("s1", "deploy") };
+    s.skill_upsert_unique_global(&command).unwrap();
+    s.skill_bind(&s, "a1", "s1").unwrap();
+    let command_file = |dir: &std::path::Path| dir.join(".claude").join("commands").join("deploy.md");
+    // What AgentMux writes for this skill, in a folder with no file of that name.
+    let fresh = tempfile::tempdir().unwrap();
+    refresh_for_block(&meta_for("a1", fresh.path()), &s, &s);
+    let same = std::fs::read_to_string(command_file(fresh.path())).unwrap();
+
+    // The person's own file reads the same, and is on no list.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(command_file(dir.path()).parent().unwrap()).unwrap();
+    std::fs::write(command_file(dir.path()), &same).unwrap();
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+    s.skill_unbind("a1", "s1").unwrap();
+    refresh_for_block(&meta_for("a1", dir.path()), &s, &s);
+
+    assert_eq!(std::fs::read_to_string(command_file(dir.path())).unwrap(), same);
+}
+
 #[test]
 fn a_container_agent_gets_its_skills_the_same_way() {
     let s = store();

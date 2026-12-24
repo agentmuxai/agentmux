@@ -133,3 +133,104 @@ async fn a_fork_records_its_lineage_under_the_label_it_was_given() {
     assert_eq!((fork.parent_id.as_str(), fork.branch_label.as_str(), fork.name.as_str()), (src.id.as_str(), "Lineage Fork", "Lineage Fork"));
     assert_eq!(fork.auto_start, 0);
 }
+
+/// A source with a bundle, a catalog and a private skill, a catalog skill it opted out of, and a catalog and a
+/// private connector.
+fn linked_source(state: &AppState, name: &str) -> AgentDefinition {
+    use crate::backend::storage::{mcp_servers::McpServer, skills::Skill};
+    let src = source(state, name);
+    state.mstore.agent_bundles_set(&src.id, &["b2".into(), "b1".into()]).unwrap();
+    let skill = |id: &str, is_global: bool| Skill {
+        id: id.into(),
+        name: format!("Skill {id}"),
+        trigger: String::new(),
+        skill_type: "agent-skill".into(),
+        description: "d".into(),
+        content: "c".into(),
+        is_global,
+        created_at: 1,
+        updated_at: 1,
+    };
+    for id in ["cat-skill", "off-skill"] {
+        state.identity_store.skill_upsert_unique_global(&skill(id, true)).unwrap();
+    }
+    state.mstore.skill_bind(&state.identity_store, &src.id, "cat-skill").unwrap();
+    state.identity_store.skill_optout_put("off-skill", &src.id, true).unwrap();
+    state.mstore.skill_upsert_unique(&state.identity_store, &src.id, &skill("own-skill", false), true).unwrap();
+    let server = |id: &str, is_global: bool| McpServer {
+        id: id.into(),
+        name: format!("Server {id}"),
+        transport: "stdio".into(),
+        config: r#"{"command":"x"}"#.into(),
+        is_global,
+        created_at: 1,
+        updated_at: 1,
+    };
+    state.identity_store.mcp_server_upsert_unique_global(&server("cat-mcp", true), "operator").unwrap();
+    state.mstore.mcp_server_bind(&state.identity_store, &src.id, "cat-mcp", "operator", 1).unwrap();
+    state.mstore.mcp_server_upsert_unique(&state.identity_store, &src.id, &server("own-mcp", false), true, "agent:someone").unwrap();
+    src
+}
+
+/// The names and ids of the skills bound to `agent_id`, by name.
+fn bound_skills(state: &AppState, agent_id: &str) -> Vec<(String, String)> {
+    let mut out: Vec<_> = state
+        .mstore
+        .skill_list(&state.identity_store, agent_id)
+        .unwrap()
+        .into_iter()
+        .filter(|i| i.bound_to_agent)
+        .map(|i| (i.skill.name, i.skill.id))
+        .collect();
+    out.sort();
+    out
+}
+
+#[tokio::test]
+async fn a_fork_has_its_sources_bundles_skills_and_connectors() {
+    let state = test_state();
+    let src = linked_source(&state, "Linked Source");
+
+    let fork = copy(&state, &src.id, "Linked Fork", true).unwrap();
+
+    assert_eq!(state.mstore.agent_bundle_ids(&fork.id).unwrap(), ["b2", "b1"], "in the same order");
+    let skills = bound_skills(&state, &fork.id);
+    assert_eq!(skills.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["Skill cat-skill", "Skill own-skill"]);
+    assert_eq!(skills[0].1, "cat-skill", "a catalog skill is the same one");
+    assert_ne!(skills[1].1, "own-skill", "a private one is the fork's own");
+    assert!(state.identity_store.skill_optout_set_all().unwrap().contains(&("off-skill".to_string(), fork.id.clone())));
+
+    let mut servers: Vec<_> =
+        state.mstore.mcp_server_list(&state.identity_store, &fork.id).unwrap().into_iter().filter(|i| i.bound_to_agent).collect();
+    servers.sort_by(|a, b| a.server.name.cmp(&b.server.name));
+    assert_eq!(servers.iter().map(|i| i.server.name.as_str()).collect::<Vec<_>>(), ["Server cat-mcp", "Server own-mcp"]);
+    assert_eq!(servers[0].server.id, "cat-mcp");
+    assert_ne!(servers[1].server.id, "own-mcp");
+    assert_eq!(servers[1].server.config, r#"{"command":"x"}"#);
+    assert_eq!((servers[1].origin.added_by.as_str(), servers[1].bound_by.as_str()), ("agent:someone", "agentmux"));
+    assert_eq!(bound_skills(&state, &src.id).len(), 2, "the source keeps its own");
+}
+
+#[tokio::test]
+async fn a_worker_has_its_leaders_bundles_and_skills_but_not_its_connectors() {
+    let state = test_state();
+    let src = linked_source(&state, "Linked Leader");
+
+    let worker = copy(&state, &src.id, "Linked Worker", false).unwrap();
+
+    assert_eq!(state.mstore.agent_bundle_ids(&worker.id).unwrap(), ["b2", "b1"]);
+    assert_eq!(bound_skills(&state, &worker.id).len(), 2);
+    let servers = state.mstore.mcp_server_list(&state.identity_store, &worker.id).unwrap();
+    assert!(servers.iter().all(|i| !i.bound_to_agent));
+}
+
+#[tokio::test]
+async fn a_link_to_a_deleted_skill_does_not_stop_a_copy() {
+    let state = test_state();
+    let src = linked_source(&state, "Dangling Source");
+    state.identity_store.conn().lock().unwrap().execute("DELETE FROM db_skills WHERE id = 'cat-skill'", []).unwrap();
+
+    let fork = copy(&state, &src.id, "Dangling Fork", true).unwrap();
+
+    assert_eq!(bound_skills(&state, &fork.id).len(), 1);
+}
