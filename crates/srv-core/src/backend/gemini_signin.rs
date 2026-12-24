@@ -96,15 +96,20 @@ fn check_in(
         // Saved, with no file: it may be in the keychain.
         Some(Chosen::Saved) | None => cannot_tell = true,
     }
-    let project = auth_env
-        .get(CHECK_CWD_VAR)
-        .map(|d| d.trim())
-        .filter(|d| !d.is_empty())
-        .map(Path::new);
-    if cannot_tell || has_env_file(&home, project) {
+    let project = project_dir(auth_env);
+    if cannot_tell || has_env_file(&home, project.as_deref()) {
         return (SignIn::Unknown, None);
     }
     (SignIn::SignedOut, None)
+}
+
+/// The folder the agent runs in, as sent with the check: the pane writes it as the launch takes it, so maybe with a `~`.
+fn project_dir(auth_env: &HashMap<String, String>) -> Option<PathBuf> {
+    let sent = auth_env
+        .get(CHECK_CWD_VAR)
+        .map(|d| d.trim())
+        .filter(|d| !d.is_empty())?;
+    Some(crate::backend::base::expand_home_dir_safe(sent))
 }
 
 /// The way in the settings file chooses. `None` when the file is there and can't be read.
@@ -151,6 +156,16 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
         home
+    }
+
+    #[test]
+    fn the_agents_folder_may_be_written_with_a_tilde() {
+        let env = HashMap::from([(CHECK_CWD_VAR.to_string(), "~/agents/a".to_string())]);
+        let dir = project_dir(&env).unwrap();
+        assert!(
+            !dir.starts_with("~") && dir.ends_with("agents/a"),
+            "{dir:?}"
+        );
     }
 
     #[test]
