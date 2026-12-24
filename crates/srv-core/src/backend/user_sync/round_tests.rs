@@ -298,7 +298,8 @@ fn an_entry_that_loses_a_fork_is_a_result_of_the_round_not_a_reason_to_distrust_
     // The peer's answer holds an entry beside this machine's head that loses to it.
     let mut peer = Answering { inner: link(&a, &mut b), entries: vec![remove.clone()], pulled: None };
     let r = sync_collection(&mut Mine(&mut a), &mut peer, C, &NewestWins);
-    assert_eq!(r.ended, Ended::Synced, "{:?}", r.ended);
+    // The removal that lost is still to be signed again, so the round stops after the member list.
+    assert_eq!(r.ended, Ended::Paused, "{:?}", r.ended);
     assert_eq!(a.chains[C].forks(), &[remove], "the fork is kept, unsettled");
     assert_eq!(chain_store::load_all(&a.conn).unwrap(), a.chains, "and stored");
 }

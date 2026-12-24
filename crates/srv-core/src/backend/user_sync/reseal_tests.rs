@@ -56,11 +56,20 @@ impl PeerCalls for Link<'_> {
     }
 }
 
+#[track_caller]
 fn round(asker: &mut N, host: &mut N) -> Round {
     let mut link = Link { asker: asker.id.clone(), host };
     let r = sync_collection(&mut Mine(asker), &mut link, C, &NewestWins);
     assert_eq!(r.ended, Ended::Synced, "{r:?}");
     r
+}
+
+/// A round that goes no further than the member list: a removal waits to be signed again, or a person is asked.
+#[track_caller]
+fn waits(asker: &mut N, host: &mut N) {
+    let mut link = Link { asker: asker.id.clone(), host };
+    let r = sync_collection(&mut Mine(asker), &mut link, C, &NewestWins);
+    assert_eq!(r.ended, Ended::Paused, "{r:?}");
 }
 
 /// What `node` reads as the record's current content; `None` when it holds none it can open.
@@ -247,7 +256,7 @@ fn written_by_one_that_did_not_sign() -> (N, N, N, N) {
     round(&mut e, &mut b);
     e.write("task.2", "from e");
     changes_apart(&mut a);
-    round(&mut e, &mut a);
+    waits(&mut e, &mut a);
     (a, b, c, e)
 }
 
@@ -258,7 +267,8 @@ fn a_change_by_a_machine_that_did_not_sign_the_removal_waits_then_reaches_the_ot
     // e knows the removal lost, so what it writes from here waits too, whatever record it is of.
     e.write("task.3", "after");
     assert_eq!(super::reseal::held_back(&e.conn, C), Some((2, vec![c.id.clone()])));
-    assert!(round(&mut a, &mut e).peer_asks, "a is told that e holds something back");
+    // a did not sign the removal either: it waits too.
+    waits(&mut a, &mut e);
     assert_eq!(read(&a, "task.2"), None);
     assert_eq!(read(&a, "task.3"), None);
     catch_up(&mut c, &mut a);
@@ -292,11 +302,11 @@ fn an_edit_made_once_the_loss_is_known_waits_though_nothing_was_written_under_th
     remove(&mut b, &c.id, seen);
     round(&mut e, &mut b);
     changes_apart(&mut a);
-    round(&mut e, &mut a);
+    waits(&mut e, &mut a);
     assert_eq!(super::reseal::held_back(&e.conn, C), None, "nothing waits yet");
     e.write("task.3", "a new password");
     assert_eq!(super::reseal::held_back(&e.conn, C), Some((1, vec![c.id.clone()])));
-    round(&mut a, &mut e);
+    waits(&mut a, &mut e);
     catch_up(&mut c, &mut a);
     ask(&mut c, &mut e);
     ask(&mut c, &mut a);
@@ -323,7 +333,7 @@ fn removing_the_machine_here_sends_what_waited_for_it() {
     let (mut a, b, c, mut e) = written_by_one_that_did_not_sign();
     // A record that waits goes on waiting, however often it is written.
     e.write("task.2", "from e, again");
-    round(&mut a, &mut e);
+    waits(&mut a, &mut e);
     assert_eq!(read(&a, "task.2"), None);
     let seen = ended(&[(&a, 0), (&b, 0), (&e, 0)]);
     remove(&mut e, &c.id, seen);
@@ -552,12 +562,12 @@ fn what_is_written_about_an_entry_that_waits_waits_with_it() {
     round(&mut e, &mut b);
     e.write("entry.1", "a login");
     changes_apart(&mut a);
-    round(&mut e, &mut a);
+    waits(&mut e, &mut a);
     let line = format!("a.{}.1", e.id);
     e.write(&line, "used");
     e.write("g-site", "granted");
     assert_eq!(super::reseal::held_back(&e.conn, C), Some((3, vec![c.id.clone()])));
-    round(&mut a, &mut e);
+    waits(&mut a, &mut e);
     catch_up(&mut c, &mut a);
     ask(&mut c, &mut e);
     ask(&mut c, &mut a);
@@ -608,7 +618,7 @@ fn members_that_remove_each_other_apart_wait_for_a_persons_answer() {
     round(&mut c, &mut b);
     let seen = ended(&[(&a, 0), (&c, 0)]);
     remove(&mut a, &b.id, seen);
-    round(&mut c, &mut a);
+    waits(&mut c, &mut a);
     assert!(c.with(|ctx| ops::paused(ctx, C)));
     assert!(a.with(|ctx| ops::paused(ctx, C)), "it was offered b's removal of it");
     c.write("task.1", "written on c");
@@ -665,7 +675,7 @@ fn a_machine_that_only_held_the_lost_removal_beside_its_chain_waits_too() {
     let (mut a, mut b, mut c, mut e) = held_only_beside();
     e.write("task.1", "written on e");
     assert_eq!(super::reseal::held_back(&e.conn, C), Some((1, vec![c.id.clone()])));
-    round(&mut a, &mut e);
+    waits(&mut a, &mut e);
     catch_up(&mut c, &mut a);
     ask(&mut c, &mut e);
     ask(&mut c, &mut a);
@@ -694,11 +704,13 @@ fn removing_the_machine_ends_a_wait_that_came_from_beside_the_chain() {
     assert_eq!(read(&a, "task.1").as_deref(), Some("written on e"));
 }
 
-/// On `e`: the person keeps what `gone`, which is out, had removed, and what waited reaches `a`.
+/// On `e` and on `a`: each person keeps what `gone`, which is out, had removed, and what waited reaches `a`.
 fn keep_and_send(e: &mut N, a: &mut N, gone: &str) {
     assert!(e.with(|ctx| ops::paused(ctx, C)), "the person is asked about what it had removed");
     let asked = std::collections::BTreeSet::from([gone.to_string()]);
     e.with(|ctx| ops::answer(ctx, C, &asked, &asked)).unwrap();
+    // a holds that removal too, and its own person is asked the same.
+    a.with(|ctx| ops::answer(ctx, C, &asked, &asked)).unwrap();
     round(e, a);
     assert_eq!(super::reseal::held_back(&e.conn, C), None);
     assert_eq!(read(a, "task.1").as_deref(), Some("written on e"));
@@ -710,7 +722,7 @@ fn a_removal_beside_the_chain_stops_counting_once_its_signer_is_out() {
     e.write("task.1", "written on e");
     let seen = ended(&[(&a, 0), (&c, 0), (&e, 0)]);
     remove(&mut a, &b.id, seen);
-    round(&mut e, &mut a);
+    waits(&mut e, &mut a);
     assert_eq!(super::reseal::held_back(&e.conn, C), None);
     assert!(super::reseal::to_decide(&e.conn, C).is_empty());
     keep_and_send(&mut e, &mut a, &b.id);
@@ -732,7 +744,7 @@ fn a_removal_beside_the_chain_by_a_machine_that_is_out_is_asked_about_and_holds_
     offered(&mut e, &aid, &b, 1);
     e.write("task.1", "written on e");
     assert_eq!(super::reseal::held_back(&e.conn, C), None);
-    round(&mut a, &mut e);
+    waits(&mut a, &mut e);
     assert_eq!(read(&a, "task.1"), None, "nothing goes out before the person says");
     keep_and_send(&mut e, &mut a, &b.id);
 }

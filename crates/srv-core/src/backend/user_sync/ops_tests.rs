@@ -557,8 +557,11 @@ fn a_removal_that_loses_a_fork_leaves_neither_its_epoch_nor_its_ends_behind() {
     assert!(matches!(ans.taken[0], Ok(Taken::Replaced(_))));
     assert_eq!(log::collection_epoch(&b.conn, C).unwrap(), Some(0));
     let pushed = log::since(&a.conn, C, &log::Vector::new(), 10).unwrap();
-    let ans = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: pushed, ..Default::default() }, &NewestWins).unwrap();
-    assert_eq!(ans.results, vec![Ok(Outcome::Applied)], "A's write past the lost removal's end is taken");
+    let ends: i64 = b.conn.query_row("SELECT COUNT(*) FROM db_sync_epoch_cut WHERE collection = ?1", [C], |r| r.get(0)).unwrap();
+    assert_eq!(ends, 0, "no end is left for the lost removal");
+    // d's removal is still to be signed again, so B takes nothing from A until it is.
+    let ans = ops::push(&mut b.ctx(), &a.id, &PushReq { collection: C.into(), records: pushed, ..Default::default() }, &NewestWins);
+    assert!(matches!(ans, Err(OpError::Paused)));
 }
 
 #[test]

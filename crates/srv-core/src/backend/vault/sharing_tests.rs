@@ -1258,7 +1258,8 @@ fn an_entry_its_use_and_its_site_grant_reach_nobody_while_a_removal_is_not_settl
     sharing_remove::remove_machine(&b.store, &identity(&b), &key, &on_b, &c.id, NOW + 2).unwrap();
     assert!(matches!(round(&d, &b, &collection).ended, Ended::Synced));
     a.step(false, |ctx| ops::change(ctx, &collection, Change::SetPolicy { policy: Policy::Approve }).map(drop)).unwrap();
-    assert!(matches!(round(&d, &a, &collection).ended, Ended::Synced));
+    // Every member that knows the removal lost its place waits until it is signed again, the signer of it or not.
+    assert!(matches!(round(&d, &a, &collection).ended, Ended::Paused));
     let (had_a, had_c) = (a.records(&collection), c.records(&collection));
 
     d.add_entry("entry-2", "Mail login", &on_d);
@@ -1266,9 +1267,9 @@ fn an_entry_its_use_and_its_site_grant_reach_nobody_while_a_removal_is_not_settl
     d.store.vault_grant_add("entry-2", "https://mail.example.com", NOW, 1).unwrap();
     let written = d.pass(NOW + 10).captured;
     assert_eq!((written.written, written.lines, written.grants), (1, 1, 1));
-    assert!(matches!(round(&a, &d, &collection).ended, Ended::Synced));
-    assert!(matches!(round(&c, &d, &collection).ended, Ended::Synced));
-    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&a, &d, &collection).ended, Ended::Paused));
+    assert!(matches!(round(&c, &d, &collection).ended, Ended::Paused));
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Paused));
     assert_eq!((a.records(&collection), c.records(&collection)), (had_a, had_c), "none of the three is sent");
 
     // The machine that signed the removal signs it again, and all three go to the machines that are left.
@@ -1286,32 +1287,34 @@ fn an_entry_its_use_and_its_site_grant_reach_nobody_while_a_removal_is_not_settl
 }
 
 #[test]
-fn keeping_a_machine_whose_removal_nobody_can_sign_again_shares_what_waited_and_is_a_line_of_history() {
+fn members_that_removed_each_other_apart_share_nothing_until_each_has_its_answer() {
     let (a, b, c, collection, on_b, on_c) = three_in_work();
     let key = seal::test_key();
-    // a and b remove each other apart; c takes b's first, which then loses to a's.
+    // a and b remove each other apart; c takes b's first, then learns of a's.
     sharing_remove::remove_machine(&b.store, &identity(&b), &key, &on_b, &a.id, NOW + 2).unwrap();
     assert!(matches!(round(&c, &b, &collection).ended, Ended::Synced));
     sharing_remove::remove_machine(&a.store, &identity(&a), &key, WORK, &b.id, NOW + 3).unwrap();
-    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Paused));
     c.add_entry("entry-2", "Mail login", &on_c);
     c.pass(NOW + 10);
     let had = a.records(&collection);
-    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
-    assert_eq!(a.records(&collection), had);
-    let listed = |m: &Machine| vaults::list_for(&m.store, Some(&m.id)).unwrap().into_iter().find(|v| v.id == on_c).unwrap().sharing.unwrap();
-    let line = listed(&c).sync.expect("the pane says it");
-    assert_eq!((line.state.as_str(), line.stuck_id.as_deref()), ("unshared", Some(a.id.as_str())));
+    assert!(matches!(round(&c, &a, &collection).ended, Ended::Paused));
+    assert_eq!(a.records(&collection), had, "nothing goes out before a person answers");
 
-    assert!(sharing_remove::keep_machine(&a.store, &identity(&a), &key, WORK, &c.id, NOW + 11).is_err(), "nothing to decide there");
-    sharing_remove::keep_machine(&c.store, &identity(&c), &key, &on_c, &a.id, NOW + 12).unwrap();
-    let history = listed(&c).history.unwrap_or_default();
-    assert!(history.iter().any(|l| l.kind == "kept"), "{history:?}");
-    assert!(listed(&c).sync.is_none_or(|l| l.stuck_id.is_none()));
-    assert!(matches!(round(&c, &a, &collection).ended, Ended::Synced));
-    // a's own round brings what c wrote again.
-    assert!(matches!(round(&a, &c, &collection).ended, Ended::Synced));
-    assert!(a.records(&collection) > had, "what waited goes");
+    let out = std::collections::BTreeSet::from([b.id.clone()]);
+    let asked = c.step(false, |ctx| ctx.chains[&collection].verdict(&collection, ctx.me.id).questions[0].asked.clone());
+    c.step(false, |ctx| ops::answer(ctx, &collection, &asked, &out).map(drop)).unwrap();
+    // c's answer ends the quarrel of two. a is still asked about what b did to it.
+    let _ = round(&c, &a, &collection);
+    a.step(false, |ctx| ops::answer(ctx, &collection, &out, &out).map(drop)).unwrap();
+    let r = round(&c, &a, &collection);
+    assert!(matches!(r.ended, Ended::Synced), "{r:?}");
+    c.pass(NOW + 11);
+    let r = round(&c, &a, &collection);
+    assert!(matches!(r.ended, Ended::Synced), "{r:?}");
+    a.pass(NOW + 12);
+    let link = crate::backend::vault::link_ids(&c.store, &["entry-2"]).unwrap()["entry-2"].clone();
+    assert_eq!(a.label_in(WORK, &link).as_deref(), Some("Mail login"));
 }
 
 const SITE: &str = "https://billing.example.com";
