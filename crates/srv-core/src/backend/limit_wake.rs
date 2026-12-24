@@ -31,6 +31,7 @@ use crate::backend::agent_state::failure_of_block;
 use crate::backend::eventbus::EventBus;
 use crate::backend::obj::{self, Block};
 use crate::backend::storage::store::Store;
+use crate::backend::wconfig::ConfigState;
 
 /// How long after the reset the wake is, before the jitter.
 pub const AFTER_RESET_MS: u64 = 60_000;
@@ -48,12 +49,20 @@ struct Context {
     /// Where the Kanban queue is (`AppState::work_store`), for the claimed tasks.
     identity: Arc<Store>,
     event_bus: Arc<EventBus>,
+    /// For quota mode: what it holds goes with the replay only while it is off.
+    config: Arc<ConfigState>,
+}
+
+/// Whether quota mode lets what it held go now. `false` before [`install`].
+fn quota_open() -> bool {
+    CONTEXT.get().is_some_and(|c| !crate::backend::quota_mode::is_tight(&c.config.get_settings().extra))
 }
 
 static CONTEXT: OnceLock<Context> = OnceLock::new();
 
-/// Starts the agent of a definition id with no pane: the server layer's, which owns what a start needs.
-pub type Starter = Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send>> + Send + Sync>;
+/// Starts the agent of a definition id with no pane, and answers the block it started: the server layer's, which owns
+/// what a start needs.
+pub type Starter = Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>> + Send + Sync>;
 
 static STARTER: OnceLock<Starter> = OnceLock::new();
 
@@ -71,12 +80,18 @@ fn to_start(mstore: &Store, block_id: &str, has_controller: bool) -> Option<Stri
     Some(obj::meta_get_string(&block.meta, "agentId", "")).filter(|id| !id.is_empty())
 }
 
-async fn start_if_wanted(mstore: &Store, block_id: &str) {
-    let Some(start) = STARTER.get() else { return };
+/// The block the start used, which is the agent's to pick: a second or a parked pane of the same agent may be it.
+/// `None` when nothing was started.
+async fn start_if_wanted(mstore: &Store, block_id: &str) -> Option<String> {
+    let start = STARTER.get()?;
     let has_controller = crate::backend::blockcontroller::get_controller(block_id).is_some();
-    let Some(agent_id) = to_start(mstore, block_id, has_controller) else { return };
-    if let Err(e) = start(agent_id).await {
-        tracing::info!(block_id = %block_id, error = %e, "limit wake: the agent could not be started");
+    let agent_id = to_start(mstore, block_id, has_controller)?;
+    match start(agent_id).await {
+        Ok(started) => Some(started),
+        Err(e) => {
+            tracing::info!(block_id = %block_id, error = %e, "limit wake: the agent could not be started");
+            None
+        }
     }
 }
 /// The reset each pane was last scheduled (or woken) for: one wake per value.
@@ -94,8 +109,8 @@ fn random_jitter_ms() -> u64 {
 /// Turn the wake on for this srv, and schedule one for every pane whose last
 /// run ended on a usage limit with a known reset. Until this is called (and in
 /// tests) nothing here acts.
-pub fn install(mstore: Arc<Store>, identity: Arc<Store>, event_bus: Arc<EventBus>) {
-    if CONTEXT.set(Context { mstore: mstore.clone(), identity, event_bus }).is_err() {
+pub fn install(mstore: Arc<Store>, identity: Arc<Store>, event_bus: Arc<EventBus>, config: Arc<ConfigState>) {
+    if CONTEXT.set(Context { mstore: mstore.clone(), identity, event_bus, config }).is_err() {
         return;
     }
     let blocks = mstore.get_all::<Block>().unwrap_or_default();
@@ -212,7 +227,7 @@ pub(crate) const NUDGE_STAGGER_MS: u64 = 2_000;
 async fn nudge_when_registered(block: &str, mstore: Arc<Store>, identity: Arc<Store>) {
     let block_id = block;
     let block = block.to_string();
-    start_if_wanted(&mstore, &block).await;
+    let at = start_if_wanted(&mstore, &block).await.unwrap_or_else(|| block.clone());
     // The agent may not be registered yet (srv just started and its resume is staggered, or it is slow to
     // start): the note waits for it instead of being dropped.
     // A message held for the agent replays the moment it registers and deletes its row, so what is held is
@@ -220,8 +235,8 @@ async fn nudge_when_registered(block: &str, mstore: Arc<Store>, identity: Arc<St
     let mut held_while_waiting: HashSet<String> = HashSet::new();
     let found = until_registered(
         || {
-            held_while_waiting.extend(mstore.jekt_held_targets_going_now(agentmux_common::time::now_ms_u64() as i64).unwrap_or_default());
-            registered_agent(&block)
+            held_while_waiting.extend(mstore.jekt_held_targets_going_now(agentmux_common::time::now_ms_u64() as i64, quota_open()).unwrap_or_default());
+            registered_agent(&at)
         },
         std::time::Duration::from_millis(NUDGE_POLL_MS),
         std::time::Duration::from_millis(NUDGE_PENDING_MS),
@@ -232,7 +247,7 @@ async fn nudge_when_registered(block: &str, mstore: Arc<Store>, identity: Arc<St
         return;
     };
     let note = {
-        let block = block.clone();
+        let block = at.clone();
         tokio::task::spawn_blocking(move || nudge_for(&mstore, &identity, &block, &agent, &held_while_waiting)).await.ok().flatten()
     };
     let Some((target, text)) = note else { return };
@@ -287,7 +302,7 @@ fn nudge_for(mstore: &Arc<Store>, identity: &Store, block_id: &str, agent: &Agen
     if mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| failure_of_block(&b).is_some()) {
         return None;
     }
-    let held = mstore.jekt_held_targets_going_now(agentmux_common::time::now_ms_u64() as i64).unwrap_or_default();
+    let held = mstore.jekt_held_targets_going_now(agentmux_common::time::now_ms_u64() as i64, quota_open()).unwrap_or_default();
     if !agent.uid.is_empty() && (held_while_waiting.contains(&agent.uid) || held.iter().any(|t| *t == agent.uid)) {
         return None;
     }
@@ -480,6 +495,19 @@ mod tests {
         assert_eq!((found, calls), (Some("registered"), 5));
         let never: Option<()> = until_registered(|| None, poll, std::time::Duration::from_millis(30)).await;
         assert_eq!(never, None);
+    }
+
+    #[tokio::test]
+    async fn the_wake_waits_on_the_pane_the_start_used() {
+        let store = Store::open_in_memory().unwrap();
+        let mut b = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+        b.meta.insert("agentId".into(), serde_json::json!("def-1"));
+        b.meta.insert("agent:desired".into(), serde_json::json!("running"));
+        store.insert(&mut b).unwrap();
+        let starter: Starter = Arc::new(|_| Box::pin(async { Ok("another-block".to_string()) }));
+        set_starter(starter);
+        assert_eq!(start_if_wanted(&store, &b.oid).await.as_deref(), Some("another-block"));
+        assert_eq!(start_if_wanted(&store, "no-such-block").await, None);
     }
 
     #[test]

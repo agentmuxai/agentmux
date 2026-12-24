@@ -354,11 +354,11 @@ impl Store {
     }
 
     /// The targets with a held message that is delivered as soon as the agent is there: not one waiting for its session to
-    /// be warm or for quota mode to end, unless that one has waited out its expiry at `now_ms`.
-    pub fn jekt_held_targets_going_now(&self, now_ms: i64) -> Result<Vec<String>, StoreError> {
+    /// be warm or, unless `quota_open`, for quota mode to end, unless that one has waited out its expiry at `now_ms`.
+    pub fn jekt_held_targets_going_now(&self, now_ms: i64, quota_open: bool) -> Result<Vec<String>, StoreError> {
         let conn = self.conn().lock().unwrap();
-        let mut stmt = conn.prepare("SELECT DISTINCT target_uid FROM db_jekt_held WHERE read_at_ms = 0 AND (hold_reason NOT IN (?1, ?2) OR expires_at_ms <= ?3)")?;
-        let rows = stmt.query_map(params![crate::backend::cold_hold::REASON_IDLE, crate::backend::cold_hold::REASON_QUOTA, now_ms], |r| r.get(0))?;
+        let mut stmt = conn.prepare("SELECT DISTINCT target_uid FROM db_jekt_held WHERE read_at_ms = 0 AND (hold_reason NOT IN (?1, ?2) OR (hold_reason = ?2 AND ?4) OR expires_at_ms <= ?3)")?;
+        let rows = stmt.query_map(params![crate::backend::cold_hold::REASON_IDLE, crate::backend::cold_hold::REASON_QUOTA, now_ms, quota_open], |r| r.get(0))?;
         Ok(rows.collect::<Result<Vec<String>, _>>()?)
     }
 
@@ -871,6 +871,14 @@ mod idle_tests {
         assert_eq!(ids(gate(true, 0, 1000)), ["q1", "a1"], "mode off, or a turn in flight");
         assert_eq!(ids(gate(false, 0, HELD_TTL_MS + 100)), ["q1", "a1"], "waited out its 24 h: delivered anyway");
         assert!(s.jekt_held_for_target("uid-y", 10).unwrap()[0].is_quota());
+    }
+
+    #[test]
+    fn what_quota_mode_held_counts_as_going_once_the_mode_is_off() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&quota("q1", "uid-q", 100)).unwrap();
+        assert!(s.jekt_held_targets_going_now(1000, false).unwrap().is_empty());
+        assert_eq!(s.jekt_held_targets_going_now(1000, true).unwrap(), ["uid-q"]);
     }
 
     #[test]

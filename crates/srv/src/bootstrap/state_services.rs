@@ -421,13 +421,14 @@ fn install_limit_wake(state: &AppState) {
             if !crate::sagas::park_agents::enabled(&state) {
                 return Err("agents without a pane are turned off".to_string());
             }
-            crate::server::app_api::agent_attach::start_agent_without_eviction(&state, &agent_id).await.map(|_| ())
+            crate::server::app_api::agent_attach::start_agent_without_eviction(&state, &agent_id).await
         })
     }));
     backend::limit_wake::install(
         Arc::clone(&state.mstore),
         Arc::clone(&state.work_store),
         Arc::clone(&state.event_bus),
+        Arc::clone(&state.config_watcher),
     );
 }
 
