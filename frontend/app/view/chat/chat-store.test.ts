@@ -89,6 +89,21 @@ describe("the chat store", () => {
         expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 6);
     });
 
+    it("keeps a late message that arrives while the page it belongs in is being read", async () => {
+        for (let i = 0; i < CHAT_PAGE + 5; i++) fake.arrive({ conversation: "gen", id: `m${String(i).padStart(3, "0")}`, author: ann, body: `m${i}`, created: 1_700_000_000_000 + i });
+        await loadMessages("gen");
+        const read = fake.read.bind(fake);
+        fake.read = async (q) => {
+            const page = await read(q);
+            // Written among the older ones, and arriving after their page was read.
+            fake.arrive({ conversation: "gen", id: "m002a", author: ann, body: "late", created: 1_700_000_000_002 });
+            return page;
+        };
+        await loadOlder("gen");
+        expect(messagesOf("gen").map((m) => m.body).slice(2, 5)).toEqual(["m2", "late", "m3"]);
+        expect(messagesOf("gen")).toHaveLength(CHAT_PAGE + 6);
+    });
+
     it("reads a conversation again after every pane closed, for what arrived meanwhile", async () => {
         fake.arrive({ conversation: "gen", author: ann, body: "before" });
         await loadMessages("gen");
