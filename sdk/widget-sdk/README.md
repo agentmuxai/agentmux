@@ -42,7 +42,7 @@ That bundles a copy into your widget, which works with any AgentMux that speaks 
 | `am.theme.get()` | The current theme. |
 | `am.panes.open(view, meta?, split?)` | Open one of the widget's own panes, with `meta` as that pane's meta. Other views need `panes` and take only a section (`swarm:section`, `warden:section`, `vault:section`, `connectors:section`, `memory:section`, `settings:section`; the `vault` and `audit` panes are Warden's former sections, and `warden:section: "vault"`, `"history"` or `"audit"` still opens them; `audit:section` is `events`, `conversations`, `typed` or `storage`, and the view `history` opens Audit on Conversations) or a browser's http(s) `url`; other keys are dropped. |
 | `am.storage.*` | Per-widget data on this computer (`storage`). |
-| `am.net.fetch(url, init?)` | HTTP to origins the widget declared (`net:<origin>`). |
+| `am.net.fetch(url, init?)` | HTTP to origins the widget declared (`net:<origin>`); a request or an answer is at most 10 MB. |
 | `am.files.pick()`, `am.files.save()` | Files the user picks (`files`). |
 | `am.clipboard.writeText()` | `clipboard:write`. |
 | `am.agents.list()`, `am.agents.send()` | `agents:read`, `agents:send`. |

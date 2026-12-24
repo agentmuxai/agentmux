@@ -12,6 +12,7 @@ import type { WidgetPackageInfo, WidgetPaneInfo } from "@/app/store/rpc-api/widg
 import { currentViewNames, isSectionMeta, movedMeta, retiredSection, sectionKeyOf } from "@/app/store/pane-sections";
 import { isLightTheme } from "@/app/menu/base-menus";
 import { scopeTokenValue, themeTokens } from "@/app/themes/theme-tokens";
+import { MessageTooLargeError } from "@/app/store/message-too-large";
 import { settledWindowTheme } from "@/app/store/window-appearance";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { StatusLook, StatusTone } from "./widget-panes";
@@ -32,6 +33,8 @@ export const ERR = {
 const META_LIMIT_BYTES = 64 * 1024;
 const FILES_LIMIT_BYTES = 25 * 1024 * 1024;
 const CLIPBOARD_LIMIT_CHARS = 1024 * 1024;
+/** srv's own limit on a request body; past it, nothing is sent (`MAX_REQUEST_BYTES` in net.rs). */
+const FETCH_BODY_LIMIT_BYTES = 10 * 1024 * 1024;
 const MAX_ACTIONS = 4;
 const MAX_MENU_ITEMS = 20;
 const TONES: StatusTone[] = ["info", "success", "warning", "error"];
@@ -93,6 +96,7 @@ export function bridgeErrorOf(e: unknown): BridgeError {
             // Not srv's error object: an internal error, below.
         }
     }
+    if (message === MessageTooLargeError) return new BridgeError(ERR.LIMIT_EXCEEDED, message, { limit: "request" });
     return new BridgeError(ERR.INTERNAL, message);
 }
 
@@ -218,6 +222,24 @@ const b64 = {
         return out;
     },
 };
+
+/** The bytes a `net.fetch` would send: its text as UTF-8, or what its base64 stands for. */
+function fetchBodyBytes(p: Record<string, unknown>): number {
+    if (typeof p.bodyBase64 === "string") return Math.floor((p.bodyBase64.replace(/=+$/, "").length * 3) / 4);
+    return typeof p.body === "string" ? new Blob([p.body]).size : 0;
+}
+
+/** A call srv answers, once what can be checked here is. */
+async function askSrv(host: BridgeHost, method: string, p: Record<string, unknown>): Promise<unknown> {
+    if (method.startsWith("storage.") && method !== "storage.list" && !str(p.key, 256)) {
+        throw new BridgeError(ERR.INVALID_PARAMS, `${method} needs { key } (at most 256 characters)`);
+    }
+    if (!host.srv) throw new BridgeError(ERR.UNAVAILABLE, `${method} isn't available in this AgentMux`);
+    if (method === "net.fetch" && fetchBodyBytes(p) > FETCH_BODY_LIMIT_BYTES) {
+        throw new BridgeError(ERR.LIMIT_EXCEEDED, "a request body is limited to 10 MB", { limit: "requestBody" });
+    }
+    return host.srv(method, p);
+}
 
 async function answer(host: BridgeHost, state: BridgeState, method: string, params: unknown): Promise<BridgeReply> {
     const p = isObj(params) ? params : {};
@@ -375,11 +397,7 @@ async function answer(host: BridgeHost, state: BridgeState, method: string, para
         case "agents.send":
         case "tasks.list":
         case "net.fetch": {
-            if (method.startsWith("storage.") && method !== "storage.list" && !str(p.key, 256)) {
-                return fail(ERR.INVALID_PARAMS, `${method} needs { key } (at most 256 characters)`);
-            }
-            if (!host.srv) return fail(ERR.UNAVAILABLE, `${method} isn't available in this AgentMux`);
-            return ok(await host.srv(method, p));
+            return ok(await askSrv(host, method, p));
         }
         case "files.pick": {
             if (!host.pickFiles) return fail(ERR.UNAVAILABLE, "this AgentMux has no file dialog for widgets");

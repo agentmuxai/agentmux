@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { WidgetPackageInfo } from "@/app/store/rpc-api/widgets";
 import { BridgeError, bridgeTheme, ERR, handleBridgeRequest, originMatches, permissionFor, type BridgeHost, type BridgeState } from "./widget-bridge";
+import { MessageTooLargeError } from "@/app/store/message-too-large";
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
 import { themeTokens } from "@/app/themes/theme-tokens";
 
@@ -473,6 +474,33 @@ describe("the calls W3 adds", () => {
         const state = await ready(h);
         expect(errorOf(await handleBridgeRequest(h, state, "files.pick", {})).code).toBe(ERR.UNAVAILABLE);
         expect(errorOf(await handleBridgeRequest(h, state, "net.fetch", { url: "https://api.github.com/user" })).code).toBe(ERR.UNAVAILABLE);
+    });
+});
+
+describe("a request that is too big", () => {
+    const origin = "https://api.github.com";
+    const tooBig = 10 * 1024 * 1024 + 1;
+
+    it("is refused before it is sent, as bytes and as text", async () => {
+        const h = host(pkg({ granted: [`net:${origin}`] }));
+        h.srv = vi.fn(async () => ({}));
+        const state = await ready(h);
+        const base64Of = (bytes: number) => "A".repeat(Math.ceil((bytes * 4) / 3));
+        for (const body of [{ bodyBase64: base64Of(tooBig) }, { body: "é".repeat(tooBig / 2 + 1) }]) {
+            const e = errorOf(await handleBridgeRequest(h, state, "net.fetch", { url: origin, method: "POST", ...body }));
+            expect(e).toMatchObject({ code: ERR.LIMIT_EXCEEDED, data: { limit: "requestBody" } });
+        }
+        expect(h.srv).not.toHaveBeenCalled();
+        await handleBridgeRequest(h, state, "net.fetch", { url: origin, method: "POST", bodyBase64: base64Of(tooBig - 1) });
+        expect(h.srv).toHaveBeenCalledTimes(1);
+    });
+
+    it("is an error with a code when the window's socket won't take it", async () => {
+        const h = host(pkg({ granted: ["storage"] }));
+        h.srv = vi.fn(async () => {
+            throw new Error(MessageTooLargeError);
+        });
+        expect(errorOf(await handleBridgeRequest(h, await ready(h), "storage.set", { key: "k", value: 1 }))).toMatchObject({ code: ERR.LIMIT_EXCEEDED });
     });
 });
 

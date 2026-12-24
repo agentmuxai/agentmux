@@ -118,6 +118,8 @@ pub const EXCEPTIONS: &[(Match, Audience)] = &[
     (Match::Exact("/api/v1/debug-attach/state"), Audience::AppOnly(APP_ONLY)),
     (Match::Exact("/api/v1/debug-attach/stop"), Audience::AppOnly(APP_ONLY)),
     (Match::Exact("/agentmux/service/notice"), Audience::AppOnly(APP_ONLY)),
+    // A widget's call from its pane host, with the widget's session: only the window opens one
+    (Match::Exact("/agentmux/widget/call"), Audience::AppOnly(APP_ONLY)),
     (Match::Exact("/agentmux/agent/holding"), Audience::AppOnly(APP_ONLY)),
     (Match::Exact("/agentmux/diag/sagas"), Audience::AppOnly(APP_ONLY)),
     (Match::Prefix("/api/messaging/"), Audience::AppOnly(APP_ONLY)),

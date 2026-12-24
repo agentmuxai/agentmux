@@ -465,6 +465,7 @@ fn authed_routes(state: &AppState) -> Router<AppState> {
         .merge(bus_routes())
         .merge(os_link_routes())
         .merge(agent_routes(state))
+        .merge(widget_call_routes())
         .merge(reactive_routes())
         // Inside `caller_middleware`: a call of an agent that a message needing the person marked, to a dangerous route (`turn_gate`).
         .route_layer(middleware::from_fn_with_state(state.clone(), super::turn_gate_layer::gate))
@@ -1084,6 +1085,13 @@ declared_routes! {
     fn whatsapp_webhooks, WHATSAPP_WEBHOOKS;
     GET "/webhook/whatsapp" => crate::messaging::whatsapp::handle_verify;
     POST "/webhook/whatsapp", Never => crate::messaging::whatsapp::handle_inbound;
+}
+
+declared_routes! {
+    /// A widget's call that is too big for the window's socket. The widget's session says whose it is, and the handler refuses a
+    /// request without one. Full router only, never the LAN.
+    fn widget_call_routes, WIDGET_CALL_ROUTES;
+    POST "/agentmux/widget/call", Always => super::widget_access_handlers::handle_widget_call, layer(axum::extract::DefaultBodyLimit::max(super::widget_access_handlers::MAX_CALL_BODY));
 }
 
 declared_routes! {

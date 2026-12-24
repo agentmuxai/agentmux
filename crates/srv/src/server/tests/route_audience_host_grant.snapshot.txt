@@ -83,6 +83,7 @@
 /agentmux/viewer/pair	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/widget-files/x/x/x/x	open
 /agentmux/widget-sdk/x	open
+/agentmux/widget/call	refused: this route is for the AgentMux app itself, not for agents.
 /agentmux/work	open
 /agentmux/work/	open
 /agentmux/work/act	open
