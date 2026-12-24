@@ -44,7 +44,9 @@ export function resetPinnedCard(): void {
 }
 
 /** The row's card whose panel is showing: another row's takes its place, focus in it or not. A tooltip does not. */
-let showing: { entryId: string; close: () => void } | null = null;
+let showing: ShownCard | null = null;
+
+type ShownCard = { entryId: string; close: () => void };
 
 /** Focus goes through the link focus claim (focusOnOpen), as any field a person's own action opens. */
 const focusFirst = (el: HTMLElement): void => {
@@ -83,6 +85,28 @@ function createPanelFocus() {
     };
 }
 
+/** While the panel is open it takes the place of another row's, and holds the one open slot tooltips share. */
+function holdPlaceWhileOpen(open: () => boolean, card: ShownCard, handle: OpenTip, shut: () => void): void {
+    const leave = () => {
+        if (showing === card) showing = null;
+    };
+    createEffect(() => {
+        if (open()) {
+            if (showing && showing.entryId !== card.entryId) showing.close();
+            showing = card;
+            claimOpen(handle);
+        } else {
+            leave();
+            releaseOpen(handle);
+            shut();
+        }
+    });
+    onCleanup(() => {
+        leave();
+        forgetOpen(handle);
+    });
+}
+
 /** What one row's card is doing: open from the pointer, from keyboard focus, or pinned. */
 export function createDetailsCard(entryId: string) {
     watchScroll();
@@ -111,23 +135,9 @@ export function createDetailsCard(entryId: string) {
             shut();
         },
     };
-    createEffect(() => {
-        if (open()) {
-            if (showing && showing.entryId !== entryId) showing.close();
-            showing = card;
-            claimOpen(handle);
-        } else {
-            if (showing === card) showing = null;
-            releaseOpen(handle);
-            // A pin that was asked for but never mounted a panel must not move focus into a later one.
-            focus.forgetPin();
-        }
-    });
-    onCleanup(() => {
-        clearTimeout(hideTimer);
-        if (showing === card) showing = null;
-        forgetOpen(handle);
-    });
+    // A pin that was asked for but never mounted a panel must not move focus into a later one.
+    holdPlaceWhileOpen(open, card, handle, focus.forgetPin);
+    onCleanup(() => clearTimeout(hideTimer));
 
     const enter = () => {
         clearTimeout(hideTimer);
