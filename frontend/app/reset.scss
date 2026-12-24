@@ -119,7 +119,8 @@
 
     ::placeholder {
         opacity: 1; /* 1 */
-        color: color-mix(in oklab, currentColor 50%, transparent); /* 2 */
+        // The theme's muted ink at full strength: 50% of currentColor fell under 4.5:1 on every surface.
+        color: var(--secondary-text-color); /* 2 */
     }
 
     textarea {
