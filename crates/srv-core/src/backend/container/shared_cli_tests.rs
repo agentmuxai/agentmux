@@ -22,7 +22,12 @@ fn the_daemons_architecture_words_are_read() {
 fn a_volume_is_named_by_provider_pin_and_architecture() {
     let x = hermes(Arch::X86_64);
     let a = hermes(Arch::Aarch64);
-    assert_eq!(x.volume_name(), format!("agentmux-shared-cli-hermes-{}-x86_64", x.version));
+    let digest = crate::backend::cli_uv::lock_digest(crate::backend::cli_uv::uv_spec("hermes").unwrap());
+    // A Python tool's volume is named by its lock too: a new lock of the same pin is installed beside the old volume, never
+    // into it, which a running container may have mounted.
+    assert_eq!(x.volume_name(), format!("agentmux-shared-cli-hermes-{}-{digest}-x86_64", x.version));
+    let grok = SharedCli::for_provider("grok", "grok", Arch::X86_64).unwrap();
+    assert_eq!(grok.volume_name(), format!("agentmux-shared-cli-grok-{}-x86_64", grok.version), "no lock, no digest");
     assert_ne!(x.volume_name(), a.volume_name(), "another architecture is another volume");
     assert!(!x.volume_name().starts_with("agentmux-cli-"), "never a per-agent volume's name");
     assert!(x.volume_name().chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)));
