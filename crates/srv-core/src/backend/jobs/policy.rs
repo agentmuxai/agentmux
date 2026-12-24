@@ -39,6 +39,11 @@ pub fn starts_an_agent(job: &CronJob) -> bool {
     matches!(job.action_kind.as_str(), "" | "message" | "spawn" | "drone")
 }
 
+/// Whether a run made for `scheduled_for_ms` is for a time a one-time job no longer has: it was given another since.
+pub fn once_retimed(job: &CronJob, scheduled_for_ms: Option<i64>) -> bool {
+    job.trigger_kind == "once" && job.once_at_ms.zip(scheduled_for_ms).is_some_and(|(at, slot)| at != slot)
+}
+
 /// Who is running, as the ledger found it, for one job's next run.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Occupancy {

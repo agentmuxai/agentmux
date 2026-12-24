@@ -77,11 +77,11 @@ fn collect_staged_installers(updates: &Path, candidates: &mut Vec<(crate::old_ve
     }
 }
 
-/// The repair message shown when the bundled frontend is missing. Names the missing file and, when a staged installer
+/// The repair message shown when a file of the install is missing. Names the missing file and, when a staged installer
 /// is present, the installer to run again.
 pub(crate) fn repair_message(missing: &Path, installer: Option<&Path>) -> String {
     let mut body = format!(
-        "AgentMux cannot start because its frontend files are missing:\n\n    {}\n\n\
+        "AgentMux cannot start because one of its files is missing:\n\n    {}\n\n\
          The installation is incomplete (for example, an upgrade that stopped partway).\n\n",
         missing.display()
     );
@@ -93,6 +93,54 @@ pub(crate) fn repair_message(missing: &Path, installer: Option<&Path>) -> String
         None => body.push_str("Reinstall AgentMux by running the installer again."),
     }
     body
+}
+
+const HOST_START_TITLE: &str = "AgentMux — couldn't start";
+#[cfg(not(target_os = "linux"))]
+const HOST_START_BODY: &str = "AgentMux's window program could not be started. Antivirus software may be \
+blocking it: check there, or run the AgentMux installer again.";
+#[cfg(target_os = "linux")]
+const HOST_START_BODY: &str = "AgentMux's window program could not be started. Start AgentMux again; if this keeps \
+happening, install it again.";
+
+/// The window program would not start.
+pub(crate) fn host_start_failed() {
+    eprintln!("Failed to launch AgentMux.");
+    show_start_failure(HOST_START_TITLE, HOST_START_BODY);
+}
+
+/// The window program is not there: end the launcher, saying how to repair a packaged install.
+pub(crate) fn refuse_missing_program(real_exe: &Path, exe_dir: &Path, runtime_dir: &Path, version: &str) -> ! {
+    crate::logging::log(&format!("FATAL: CEF binary not found at {}", real_exe.display()));
+    // A packaged install says what is missing and how to repair it: nothing printed here is seen.
+    if let Some(code) = check_before_start(real_exe, exe_dir, version) {
+        std::process::exit(code);
+    }
+    eprintln!("AgentMux runtime not found in: {}\nMake sure the runtime/ folder is intact.", runtime_dir.display());
+    std::process::exit(1);
+}
+
+/// A start that failed, said where a desktop launch can see it. The macOS and Linux start window is taken down first, or
+/// it covers the box (the Windows box takes its own down).
+pub(crate) fn show_start_failure(title: &str, body: &str) {
+    dismiss_start_window();
+    show_repair_notice(title, body);
+}
+
+/// End a start that cannot go on, saying why and where the log is: nothing printed is seen from a desktop launch.
+pub(crate) fn end_the_start(code: i32, what: &str) -> ! {
+    eprintln!("{what}");
+    crate::logging::log(&format!("FATAL: {what}"));
+    show_start_failure("AgentMux couldn't start", &format!("{what}{}", crate::logging::log_note()));
+    std::process::exit(code);
+}
+
+/// Take the macOS and Linux start window down: after a failed start nothing else will, while a box is up.
+pub(crate) fn dismiss_start_window() {
+    #[cfg(not(target_os = "windows"))]
+    if let Some(ready) = std::env::var_os("AGENTMUX_SPLASH_READY_FILE") {
+        let _ = std::fs::write(ready, b"");
+    }
 }
 
 /// Show the repair notice where a desktop launch can see it: a native dialog (Windows MessageBoxW, macOS
@@ -132,9 +180,13 @@ fn show_repair_notice(title: &str, body: &str) {
         ];
         for (program, args) in dialogs {
             let mut cmd = std::process::Command::new(program);
-            cmd.args(&args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
-            match cmd.status() {
-                Ok(_) => return,
+            cmd.args(&args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped());
+            match cmd.output() {
+                // A program that could not draw the box (no display) exits with an error too: try the next way.
+                Ok(out) => match crate::quit_ask::linux_answer(out.status.code(), &String::from_utf8_lossy(&out.stderr)) {
+                    Some(_) => return,
+                    None => crate::logging::log(&format!("{program} did not show \"{title}\" ({})", out.status)),
+                },
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(_) => break,
             }
@@ -155,15 +207,23 @@ fn show_repair_notice(title: &str, body: &str) {
     }
 }
 
+/// The first file a packaged install needs that is not there: the window program, then the page's files.
+fn missing_install_file(real_exe: &Path, dev: bool) -> Option<PathBuf> {
+    if !dev && !real_exe.is_file() {
+        return Some(real_exe.to_path_buf());
+    }
+    missing_frontend(real_exe, dev)
+}
+
 /// Check the packaged install before the supervisor spawns srv and the host. Returns the launcher's exit code when the
 /// install is incomplete and starting the host must not happen.
 pub(crate) fn check_before_start(real_exe: &Path, exe_dir: &Path, version: &str) -> Option<i32> {
-    let missing = missing_frontend(real_exe, agentmux_common::is_dev_self())?;
+    let missing = missing_install_file(real_exe, agentmux_common::is_dev_self())?;
     let data_dir = crate::data_dir::resolve_paths(exe_dir, version).ok().map(|p| p.data_dir);
     let installer = data_dir.as_deref().and_then(repair_installer);
     let body = repair_message(&missing, installer.as_deref());
     crate::logging::log(&format!(
-        "FATAL: frontend assets missing at {} — refusing to start the host",
+        "FATAL: a file of the install is missing: {} — refusing to start",
         missing.display()
     ));
     if let Some(path) = installer.as_deref() {
@@ -173,9 +233,92 @@ pub(crate) fn check_before_start(real_exe: &Path, exe_dir: &Path, version: &str)
     Some(1)
 }
 
+/// For Linux tests of what a desktop launch shows: a test runs itself again in a process of its own, with stand-ins for
+/// `zenity`, `kdialog` and `notify-send` that write down what they are asked to show.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) mod box_probe {
+    use std::os::unix::fs::PermissionsExt;
+
+    /// Whether this is that second process, the one that does the thing.
+    pub(crate) fn inside() -> bool {
+        std::env::var_os("AGENTMUX_TEST_SHOW_NOTICE").is_some()
+    }
+
+    /// Runs `test` (`concat!(module_path!(), "::name")`) with `envs`. What the boxes were asked to show, and whether the
+    /// start window was told to close.
+    pub(crate) fn shown_by(test: &str, envs: &[(&str, &std::path::Path)]) -> (String, bool) {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["zenity", "kdialog", "notify-send"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$(dirname \"$0\")/shown\"\n").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let ready = dir.path().join("ready");
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args([test.split_once("::").unwrap().1, "--exact"])
+            .env("AGENTMUX_TEST_SHOW_NOTICE", "1")
+            .env("AGENTMUX_SPLASH_READY_FILE", &ready)
+            // What it says is logged under the home folder: not the real one.
+            .env("HOME", dir.path())
+            .env("PATH", format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap_or_default()))
+            .envs(envs.iter().copied())
+            .status()
+            .unwrap();
+        (std::fs::read_to_string(dir.path().join("shown")).unwrap_or_default(), ready.exists())
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// Shows a box in a process of its own, with programs that stand in for `zenity`, `kdialog` and `notify-send`, and
+    /// says whether the notification was sent. `dialog` is what each of the two dialog programs runs.
+    #[cfg(target_os = "linux")]
+    fn notified_when_the_dialogs(test: &str, dialog: &str) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        for (name, script) in [("zenity", dialog), ("kdialog", dialog), ("notify-send", "touch \"$(dirname \"$0\")/notified\"")] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let tests = module_path!().split_once("::").unwrap().1;
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([format!("{tests}::{test}").as_str(), "--exact"])
+            .env("AGENTMUX_TEST_SHOW_NOTICE", "1")
+            .env("PATH", format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap_or_default()))
+            .status()
+            .unwrap();
+        assert!(status.success());
+        dir.path().join("notified").exists()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_dialog_that_cannot_open_the_display_leaves_the_notification_to_say_it() {
+        if std::env::var_os("AGENTMUX_TEST_SHOW_NOTICE").is_some() {
+            show_repair_notice("title", "body");
+            return;
+        }
+        let name = "a_dialog_that_cannot_open_the_display_leaves_the_notification_to_say_it";
+        assert!(notified_when_the_dialogs(name, "echo 'cannot open display: ' >&2; exit 1"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_box_the_person_closed_is_not_said_again() {
+        if std::env::var_os("AGENTMUX_TEST_SHOW_NOTICE").is_some() {
+            show_repair_notice("title", "body");
+            return;
+        }
+        assert!(!notified_when_the_dialogs("a_box_the_person_closed_is_not_said_again", "exit 1"));
+    }
+
     use super::*;
+
+    #[test]
+    fn antivirus_is_not_blamed_on_linux_for_the_window_program() {
+        assert_eq!(HOST_START_BODY.contains("Antivirus"), !cfg!(target_os = "linux"));
+    }
 
     fn fake_install(root: &Path, with_frontend: bool) -> PathBuf {
         let runtime = root.join("runtime");
@@ -193,6 +336,16 @@ mod tests {
         let real_exe = fake_install(dir.path(), false);
         let missing = missing_frontend(&real_exe, false).expect("missing frontend is detected");
         assert_eq!(missing, dir.path().join("runtime").join("frontend").join("index.html"));
+    }
+
+    #[test]
+    fn an_install_without_its_window_program_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_exe = fake_install(dir.path(), true);
+        assert_eq!(missing_install_file(&real_exe, false), Some(real_exe.clone()), "a blocked or removed program");
+        std::fs::write(&real_exe, b"program").unwrap();
+        assert_eq!(missing_install_file(&real_exe, false), None);
+        assert_eq!(missing_install_file(&dir.path().join("not-built-yet"), true), None, "a dev checkout");
     }
 
     #[test]

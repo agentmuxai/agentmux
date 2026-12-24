@@ -24,6 +24,15 @@ export function isRouteCredits(meta: Record<string, unknown> | null | undefined)
     return failure?.code === "usage_limit" && failure.title === ROUTE_CREDITS_TITLE;
 }
 
+/** What srv's spawn gate says of a saved model route it can't use (`MODEL_ROUTE_UNUSABLE_MARK` in `resolver/errors.rs`). */
+const UNUSABLE_ROUTE_MARK = "model route can't be used";
+
+/** Whether a stored failure is that one. AgentMux refused the start itself and asked no route, so no key is at fault. */
+export function isUnusableRoute(failure: unknown): boolean {
+    const f = failure as { code?: unknown; detail?: unknown } | null | undefined;
+    return f?.code === "route_refused" && typeof f.detail === "string" && f.detail.includes(UNUSABLE_ROUTE_MARK);
+}
+
 /** The title srv gives a rate limit it stored itself once the provider stayed busy through every retry (`agents/failure.rs`). */
 export const PROVIDER_BUSY_TITLE = "The provider is busy";
 

@@ -396,22 +396,35 @@ pub async fn poll_due_of(kind: PollKind, scheduler: &CronScheduler, all: &[CronJ
             }
             st.baselined = true;
         }
-        let mut started = 0;
-        for (id, item) in items {
-            if st.seen.contains(&id) {
-                continue;
-            }
-            if started >= MAX_NEW_PER_POLL {
-                break;
-            }
-            started += 1;
-            st.seen.insert(id.clone());
-            let input = json!({ "query": plan.query, "key": id, "item": item });
-            let fired = scheduler.fire_event(job, JobEvent { id: event_id(&plan.query, &id), source: event_source::POLL.to_string(), input }).await;
-            // An item the job already heard of, or that a cap or the policy refused, starts nothing.
-            offered += usize::from(fired.run_id.is_some());
-        }
+        offered += offer_new(scheduler, job, &plan.query, items, &mut st.seen).await;
         st.seen.retain(|id| present.contains(id));
+    }
+    offered
+}
+
+/// Offer the job the items of an answer it has not looked at, a few at a time: how many started a run.
+async fn offer_new(scheduler: &CronScheduler, job: &CronJob, query: &str, items: Vec<(String, Value)>, seen: &mut HashSet<String>) -> usize {
+    let Some(ledger) = scheduler.runs() else { return 0 };
+    let (mut tried, mut offered) = (0, 0);
+    for (id, item) in items {
+        if seen.contains(&id) {
+            continue;
+        }
+        if tried >= MAX_NEW_PER_POLL {
+            break;
+        }
+        tried += 1;
+        seen.insert(id.clone());
+        let input = json!({ "query": query, "key": id, "item": item });
+        let heard_as = event_id(query, &id);
+        let fired = scheduler.fire_event(job, JobEvent { id: heard_as.clone(), source: event_source::POLL.to_string(), input }).await;
+        // An item the job already heard of starts nothing.
+        offered += usize::from(fired.run_id.is_some());
+        // One that the policy, a limit or Pause all refused is not heard: the next look offers it, and those after it.
+        if fired.run_id.is_none() && !ledger.store().job_event_heard(&job.id, &heard_as).unwrap_or(true) {
+            seen.remove(&id);
+            break;
+        }
     }
     offered
 }

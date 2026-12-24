@@ -45,6 +45,16 @@ echo "the stall message names where the trace is"
 run "a second stall says so" 124 2 "$COUNT; sleep 20" 1
 grep -q "stalled twice" <<< "$out" && ok "second stall is named" || bad "second stall is named" "$out"
 
+echo "a starved sampler ends the attempt"
+# A beat as old as the epoch is what a sampler that has stopped looks like. The attempt is ended long before its limit,
+# and retried.
+SECONDS=0
+CI_STARVED_CHECK_SECONDS=1 run "a sampler that stopped ends the attempt, which is retried" 0 2 "$COUNT; if [ \$n -eq 0 ]; then echo 1 > \"\$CI_TRACE_FILE.beat\"; sleep 60; fi" 90
+[ "$SECONDS" -lt 45 ] && ok "it did not wait for the limit" || bad "it did not wait for the limit" "${SECONDS}s"
+grep -q "the machine has starved" <<< "$out" && ok "the reason is said" || bad "the reason is said" "$out"
+CI_STARVED_CHECK_SECONDS=1 run "a recent sample leaves the attempt alone" 0 1 "$COUNT; printf '%(%s)T\\n' -1 > \"\$CI_TRACE_FILE.beat\"; sleep 3"
+CI_STARVED_CHECK_SECONDS=1 run "no sample at all leaves the attempt alone" 0 1 "$COUNT; sleep 3"
+
 echo "another step under the same guard"
 # CI_STEP_NAME puts the step's name in the messages, which say "nextest" when it is not set (the server package build uses it).
 out=$(STUB="$TMP/named" CI_STEP_NAME="server package build" CI_MONITOR=0 CI_CEILING=0 CI_TRACE_FILE="$TMP/named.trace" CI_BUILD_LOG="$TMP/named.build" \
@@ -186,11 +196,12 @@ grep -q -- "-p agentmux-mcp" "$TMP/order-queue.log" && grep -q -- "-p agentmux-l
 
 echo "the memory ceiling"
 # A stub sudo: it records its arguments, runs what follows "--" (the build) for systemd-run, and only records for
-# systemctl. SUDO_FAIL=1 makes it refuse.
+# systemctl. SUDO_FAIL=1 makes it refuse. Like the real one, it gives TERM=unknown to a caller that has none.
 cat > "$STUB_BIN/sudo" <<'STUBEOF'
 #!/usr/bin/env bash
 echo "sudo $*" >> "$SUDO_LOG"
 [ -n "${SUDO_FAIL:-}" ] && { echo "sudo: a password is required" >&2; exit 1; }
+printenv TERM > /dev/null || export TERM=unknown
 args=("$@")
 for i in "${!args[@]}"; do
     if [ "${args[$i]}" = "--" ]; then
@@ -229,6 +240,14 @@ ceiling dropenv SUDO_DROP_ENV=1
     && ok "a sudo that drops the environment is detected, and the build runs without the ceiling" || bad "a sudo that drops the environment is detected" "$out"
 ceiling off CI_CEILING=0
 { grep -q "memory ceiling: off" <<< "$out" && [ ! -s "$SUDO_LOG" ]; } && ok "CI_CEILING=0 starts no sudo" || bad "CI_CEILING=0 starts no sudo" "$out / $(cat "$SUDO_LOG")"
+term_cmd='printenv TERM > "$STUB/term" || echo none > "$STUB/term"'
+saved_term=${TERM-}
+unset TERM
+ceiling noterm CI_ATTEMPT_CMD="$term_cmd"
+[ "$(cat "$TMP/c-noterm/term")" = none ] && ok "a caller with no TERM has none in the scope" || bad "a caller with no TERM has none in the scope" "$(cat "$TMP/c-noterm/term") / $out"
+ceiling term TERM=xterm CI_ATTEMPT_CMD="$term_cmd"
+[ "$(cat "$TMP/c-term/term")" = xterm ] && ok "a caller's TERM reaches the scope" || bad "a caller's TERM reaches the scope" "$(cat "$TMP/c-term/term") / $out"
+[ -n "$saved_term" ] && export TERM="$saved_term"
 
 echo "the attempt's cgroup in the trace"
 CGROOT="$TMP/cgroot"

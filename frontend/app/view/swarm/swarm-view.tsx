@@ -273,11 +273,11 @@ function createRowSources(node: Accessor<AgentTreeNode>) {
     const blockMeta = createMemo(() =>
         node().blockId ? MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", node().blockId))()?.meta : undefined
     );
-    // Read as they would in the pane the Swarm is in (its backdrop may be the other side of the theme).
+    // Moved in lightness, only where needed, to read on the Swarm pane's own backdrop.
     const fit = useFitToPane();
     const rowColors = createMemo(() => {
-        const colors = swarmRowColors(blockMeta(), isLightThemeActive());
-        return { active: fit(colors.active), hover: fit(colors.hover) };
+        const { active, hover } = swarmRowColors(blockMeta(), isLightThemeActive());
+        return { active: fit(active), hover: fit(hover) };
     });
     // The long-running rows are computed here, not inside LongRunningBucket, so they feed `totalRows`
     // below. Left in the bucket, an agent whose only active work was a promoted Bash/sleep call had

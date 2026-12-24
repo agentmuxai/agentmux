@@ -10,8 +10,15 @@ use tokio::sync::mpsc;
 
 use super::super::{BlockInputUnion, STATUS_DONE, STATUS_RUNNING};
 use super::controller::ShellController;
+use super::file_ops::handle_append_block_file;
 use super::lifecycle::{run_pty_output_flusher, PtyReadChunk};
 use super::pty::PTY_CHANNEL_CAPACITY;
+
+/// Switches off what stored output may have left on when the program that wrote it is gone: the other screen, mouse
+/// and focus reports, bracketed paste, a hidden cursor, application keys and a text style. The cursor is saved before
+/// the other screen is left because leaving it (1049) puts back the cursor saved last: on the normal screen, this one.
+pub(super) const NEW_PROCESS_RESET: &[u8] =
+    b"\x1b7\x1b[?1049l\x1b[?9l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?2004l\x1b[?25h\x1b[?1l\x1b>\x1b[0m";
 
 /// The PTY's reader and writer.
 pub(super) type PtyIo = (
@@ -51,6 +58,18 @@ impl ShellController {
         input_rx
     }
 
+    /// Ends a start that failed: the pane is done, with no exit code, and can be started again. Published, because
+    /// "running" went out before the process existed and the page would go on showing it.
+    pub(super) fn end_failed_start(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        Self::set_status(&mut inner, STATUS_DONE);
+        inner.proc_exit_code = -1;
+        inner.input_tx = None;
+        drop(inner);
+        self.unlock_run();
+        self.publish_status();
+    }
+
     /// Opens the PTY at the size the pane asked for.
     pub(super) fn open_pty(&self, rt_opts: &Option<serde_json::Value>) -> Result<PtyPair, String> {
         // Real PTY path.
@@ -69,11 +88,7 @@ impl ShellController {
 
         let pair = pty_system.openpty(pty_size).map_err(|e| {
             tracing::error!(block_id = %self.block_id, error = %e, "failed to open PTY");
-            let mut inner = self.inner.lock().unwrap();
-            Self::set_status(&mut inner, STATUS_DONE);
-            inner.proc_exit_code = -1;
-            inner.input_tx = None;
-            self.unlock_run();
+            self.end_failed_start();
             format!("failed to open PTY: {e}")
         })?;
         tracing::info!(block_id = %self.block_id, rows = pty_size.rows, cols = pty_size.cols, "PTY opened");
@@ -94,11 +109,7 @@ impl ShellController {
         let argv: Vec<String> = cmd.get_argv().iter().map(|a| a.to_string_lossy().into_owned()).collect();
         let child = pair.slave.spawn_command(cmd).map_err(|e| {
             tracing::error!(block_id = %self.block_id, error = %e, cmd = %cmd_str, "spawn failed");
-            let mut inner = self.inner.lock().unwrap();
-            Self::set_status(&mut inner, STATUS_DONE);
-            inner.proc_exit_code = -1;
-            inner.input_tx = None;
-            self.unlock_run();
+            self.end_failed_start();
             format!("failed to spawn command: {e}")
         })?;
         tracing::info!(block_id = %self.block_id, "process spawned successfully");
@@ -118,24 +129,25 @@ impl ShellController {
         // Get reader/writer from master
         let reader = pair.master.try_clone_reader().map_err(|e| {
             let _ = child.kill();
-            let mut inner = self.inner.lock().unwrap();
-            Self::set_status(&mut inner, STATUS_DONE);
-            inner.proc_exit_code = -1;
-            inner.input_tx = None;
-            self.unlock_run();
+            self.end_failed_start();
             format!("failed to clone PTY reader: {e}")
         })?;
 
         let writer = pair.master.take_writer().map_err(|e| {
             let _ = child.kill();
-            let mut inner = self.inner.lock().unwrap();
-            Self::set_status(&mut inner, STATUS_DONE);
-            inner.proc_exit_code = -1;
-            inner.input_tx = None;
-            self.unlock_run();
+            self.end_failed_start();
             format!("failed to take PTY writer: {e}")
         })?;
         Ok((reader, writer))
+    }
+
+    /// A new process starts in a pane that may show stored output: `NEW_PROCESS_RESET` goes after that output, and
+    /// before the reader starts, so before anything the process prints.
+    pub(super) fn reset_restored_terminal(&self) {
+        let (Some(broker), Some(store)) = (&self.broker, &self.filestore) else { return };
+        if matches!(store.stat(&self.block_id, "term"), Ok(Some(file)) if file.size > 0) {
+            handle_append_block_file(broker, &self.block_id, "term", NEW_PROCESS_RESET, Some(store), None);
+        }
     }
 
     /// Starts the blocking PTY reader and the coalescing flusher it feeds. Returns the flusher's
@@ -145,6 +157,9 @@ impl ShellController {
         reader: Box<dyn std::io::Read + Send>,
         is_agent: bool,
     ) -> (tokio::task::JoinHandle<()>, mpsc::WeakSender<PtyReadChunk>) {
+        if !is_agent {
+            self.reset_restored_terminal();
+        }
         // Spawn PTY read task (blocking I/O → spawn_blocking) + a companion
         // coalescing flusher (async task). Split in two, connected by an
         // mpsc channel, so the actual OS-level `read()` loop's blocking

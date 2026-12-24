@@ -18,6 +18,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { runPageScript, stopPageScripts } from "./run_page_script.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (path) => readFileSync(join(here, path), "utf8");
@@ -79,6 +80,7 @@ beforeAll(() => {
     };
 });
 afterEach(() => {
+    stopPageScripts();
     document.body.innerHTML = "";
 });
 
@@ -94,7 +96,7 @@ function listener() {
         get: (target, key) => (key in extra ? extra[key] : typeof target[key] === "function" ? target[key].bind(target) : target[key]),
         set: (target, key, value) => ((extra[key] = value), true),
     });
-    new Function("window", NOTICE)(win);
+    runPageScript(NOTICE, win);
     return (el) => {
         reports.length = 0;
         handlers.get("focusin")({ isTrusted: true, target: el });
