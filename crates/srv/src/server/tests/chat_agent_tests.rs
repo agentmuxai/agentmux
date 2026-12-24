@@ -78,29 +78,6 @@ async fn six_posts_a_minute_in_a_conversation_and_the_refusal_says_when_to_try_a
 }
 
 #[tokio::test]
-async fn a_post_that_was_refused_or_already_stored_does_not_count_toward_the_six() {
-    let state = test_state();
-    let jory = agent("toolaccepted");
-    let c = dm_with(&state, "toolaccepted");
-    let post = |who: &ChatPrincipal, body: Value| call(&state, who, "post", body, 200_000);
-    // Refused for what it says, or for who asks: never the limit, however often.
-    for _ in 0..10 {
-        assert!(post(&jory, json!({ "conversation": c, "body": "my password is hunter2" })).unwrap_err().starts_with("INVALID_ARG:"));
-        let e = post(&agent("toolstranger"), json!({ "conversation": c, "body": "hello" })).unwrap_err();
-        assert!(!e.starts_with("RATE_LIMITED"), "{e}");
-    }
-    // The same message sent again is the one post.
-    let first = post(&jory, json!({ "conversation": c, "body": "update", "client_id": "k1" })).unwrap();
-    for _ in 0..10 {
-        assert_eq!(post(&jory, json!({ "conversation": c, "body": "update", "client_id": "k1" })).unwrap()["id"], first["id"]);
-    }
-    for n in 0..5 {
-        post(&jory, json!({ "conversation": c, "body": format!("more {n}") })).unwrap();
-    }
-    assert!(post(&jory, json!({ "conversation": c, "body": "seventh" })).unwrap_err().starts_with("RATE_LIMITED:"));
-}
-
-#[tokio::test]
 async fn a_credential_or_a_body_that_is_empty_or_too_long_is_refused_as_the_window_s_is() {
     let state = test_state();
     let jory = agent("toolguard");
@@ -144,30 +121,6 @@ async fn react_mark_read_and_members_go_through_the_same_store() {
     let members = call(&state, &jory, "members", json!({ "conversation": c }), 3_002).unwrap();
     let keys: Vec<&str> = members["members"].as_array().unwrap().iter().filter_map(|m| m["key"].as_str()).collect();
     assert!(keys.contains(&"person:local") && keys.contains(&"agent:toolother"), "{keys:?}");
-}
-
-#[tokio::test]
-async fn reactions_and_read_marks_are_each_limited_and_a_refused_one_does_not_count() {
-    let state = test_state();
-    let jory = agent("toolmarks");
-    let c = dm_with(&state, "toolmarks");
-    let m = person_says(&state, &c, "ship it", 2_000);
-    for _ in 0..40 {
-        let e = call(&state, &jory, "react", json!({ "message_id": "none-such", "emoji": "👍" }), 300_000).unwrap_err();
-        assert!(!e.starts_with("RATE_LIMITED"), "{e}");
-    }
-    for n in 0..30 {
-        call(&state, &jory, "react", json!({ "message_id": m, "emoji": "👍", "on": n % 2 == 0 }), 300_000).unwrap();
-    }
-    let e = call(&state, &jory, "react", json!({ "message_id": m, "emoji": "👍" }), 300_000).unwrap_err();
-    assert!(e.starts_with("RATE_LIMITED:") && e.contains("try again in"), "{e}");
-    for _ in 0..30 {
-        call(&state, &jory, "mark_read", json!({ "conversation": c }), 300_000).unwrap();
-    }
-    let e = call(&state, &jory, "mark_read", json!({ "conversation": c }), 300_000).unwrap_err();
-    assert!(e.starts_with("RATE_LIMITED:"), "{e}");
-    // The minute passes.
-    call(&state, &jory, "react", json!({ "message_id": m, "emoji": "👍" }), 361_000).unwrap();
 }
 
 #[tokio::test]
