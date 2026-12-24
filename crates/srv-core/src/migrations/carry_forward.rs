@@ -373,10 +373,10 @@ fn carry_viewer_certificate(from: &Path, to: &Path) {
 /// turn into "no record of the move" while the archive stays behind in a folder nobody reads.
 const DATA_ROOT_DIRS: [&str; 2] = ["move-journals", "move-archives"];
 
-/// Moves the files of [`DATA_ROOT_DIRS`] from the data root of `source` into the one of `db_dir`: each is copied owner-only and
-/// then taken out of the older version's folder, so an archive that holds an agent's memory and conversation is kept in one place
-/// and removed with the move. A file the new version already has stays, and one that cannot be copied is logged and left where
-/// it was. Best-effort. An older version that is started again finds no journal, and `bring_back` then asks for `force`.
+/// Copies the files of [`DATA_ROOT_DIRS`] from the data root of `source` into the one of `db_dir`, owner-only. The older
+/// version's files stay where they are until this version's data is prepared ([`retire_carried_dirs`]), so an update that
+/// fails or is undone at any moment loses nothing. A file the new version already has stays, unless the older version has
+/// changed it since it was copied; one that cannot be copied is logged. Best-effort.
 fn carry_data_root_dirs(source: &Path, db_dir: &Path) {
     let (Some(from), Some(to)) = (source.parent(), db_dir.parent()) else { return };
     for name in DATA_ROOT_DIRS {
@@ -388,14 +388,35 @@ fn carry_data_root_dirs(source: &Path, db_dir: &Path) {
         }
         for entry in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())) {
             let (src, dst) = (entry.path(), dst_dir.join(entry.file_name()));
-            if dst.exists() {
+            if dst.exists() && !changed_after(&src, &dst) {
                 continue;
             }
-            match copy_private(&src, &dst) {
-                Ok(()) => {
-                    let _ = std::fs::remove_file(&src);
-                }
-                Err(e) => tracing::warn!(folder = name, error = %e, "carry-forward: couldn't carry the file forward; it stays in the older version's folder"),
+            if let Err(e) = copy_private(&src, &dst) {
+                tracing::warn!(folder = name, error = %e, "carry-forward: couldn't carry the file forward; it stays in the older version's folder");
+            }
+        }
+    }
+}
+
+/// Whether `a` was written after `b`; `false` when either cannot be asked.
+fn changed_after(a: &Path, b: &Path) -> bool {
+    let at = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    matches!((at(a), at(b)), (Some(a), Some(b)) if a > b)
+}
+
+/// Once the data in `data_dir` is prepared: takes the files of [`DATA_ROOT_DIRS`] out of the version they were copied
+/// from, so an archive that holds an agent's memory and conversation is kept in one place and removed with the move. Only
+/// a file this version holds with the same bytes goes.
+fn retire_carried_dirs(data_dir: &Path) {
+    let Some(from) = carried_from(&data_dir.join("db")).filter(|from| from != PRE_VERSIONING) else { return };
+    let Some(versions) = data_dir.parent().and_then(Path::parent) else { return };
+    let older = versions.join(from).join("data");
+    for name in DATA_ROOT_DIRS {
+        let Ok(entries) = std::fs::read_dir(data_dir.join(name)) else { continue };
+        for entry in entries.flatten() {
+            let src = older.join(name).join(entry.file_name());
+            if matches!((std::fs::read(&src), std::fs::read(entry.path())), (Ok(a), Ok(b)) if a == b) {
+                let _ = std::fs::remove_file(src);
             }
         }
     }
@@ -474,7 +495,8 @@ pub(crate) fn source_for(db_dir: &Path, version: &str) -> Option<PathBuf> {
 pub(crate) fn mark_prepared(data_dir: &Path) {
     let mark = data_dir.join("db").join(UNFINISHED_FILE);
     match std::fs::remove_file(&mark) {
-        Ok(()) => {}
+        // There was a mark: this is the start that finishes a copy.
+        Ok(()) => retire_carried_dirs(data_dir),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => tracing::warn!(error = %e, "carry-forward: couldn't remove {}", mark.display()),
     }
@@ -684,6 +706,9 @@ mod tests {
 
         assert!(from_previous_version(&new, "0.59.27").is_some());
 
+        let still_there = |dir: &str, file: &str| old_data.join(dir).join(file).exists();
+        assert!(still_there("move-journals", "agent-1.json") && still_there("move-archives", "worker-5.abf"), "an update undone now loses nothing");
+        mark_prepared(&new_data);
         assert_eq!(std::fs::read(new_data.join("move-journals").join("agent-1.json")).unwrap(), b"{}");
         assert_eq!(std::fs::read(new_data.join("move-archives").join("worker-5.abf")).unwrap(), b"archive");
         assert_eq!(std::fs::read(new_data.join("move-archives").join("worker-6.abf")).unwrap(), b"mine", "a file the new version already has is not replaced");

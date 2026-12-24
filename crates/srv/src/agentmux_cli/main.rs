@@ -25,6 +25,7 @@ mod channel;
 mod vault_key;
 mod keyring_probe;
 mod launchd_app;
+mod prepare_child;
 mod process;
 mod reach;
 mod service;
@@ -610,6 +611,9 @@ fn cmd_run(paths: &DataPaths, args: &ServerArgs) -> i32 {
     if let Err(code) = prepare_data(paths, &srv) {
         return code;
     }
+    if prepare_child::PREPARING.stopping() {
+        return 0;
+    }
     if let Ok(exe) = stable_exe() {
         launchd_app::schedule_if_needed(paths, &exe, data_home_override().as_deref());
     }
@@ -649,18 +653,26 @@ fn prepare_data(paths: &DataPaths, srv: &Path) -> Result<(), i32> {
     let log = |e: std::io::Error| fail(&format!("cannot open the log of AgentMux Headless: {e}"));
     let out = state::open_log(&paths.instance_dir).map_err(log)?;
     let err = out.try_clone().map_err(log)?;
-    let status = Command::new(srv)
-        .arg("--wavedata")
+    let mut cmd = Command::new(srv);
+    cmd.arg("--wavedata")
         .arg(&paths.data_dir)
         .args(["migrate", "--prepare"])
         .envs(paths.to_env_vars())
         // Argument parsing asks for a key; the migration never uses it.
         .env("AGENTMUX_AUTH_KEY", "migrate-placeholder")
+        // It prepares for a Headless: its place in the shared folder is a Headless's, never a desktop's.
+        .env(agentmux_srv_core::registry::shared_guard::PREPARE_FOR_HEADLESS_ENV, "1")
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err)
-        .no_window()
-        .status();
+        .no_window();
+    let mut progress = prepare_child::Progress::new(&paths.data_dir, paths.data_dir.join(winsvc_plan::PROGRESS_FILE));
+    let status = match prepare_child::PREPARING.run(&mut cmd, prepare_child::BEAT, || progress.beat()) {
+        Ok(prepare_child::Ran::Ended(status)) => Ok(status),
+        // A stop ended it: the start ends cleanly, so nothing starts the service again by itself.
+        Ok(prepare_child::Ran::Stopped) => return Err(0),
+        Err(e) => Err(e),
+    };
     match status {
         Ok(s) if s.success() => Ok(()),
         Ok(s) if s.code() == Some(agentmux_common::srv_stderr::SHARED_FOLDER_HELD_EXIT) => Err(refusal::refused_beside_another(paths)),

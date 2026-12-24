@@ -477,25 +477,11 @@ fn wait_for_answer(version: &str, quiet: std::time::Duration, most: std::time::D
     }
 }
 
-/// A mark of a version's data that changes while it is copied: from the sizes and change times of its files. 0 when there is
-/// nothing to see, which leaves the quiet time running.
-fn data_mark(data: &Path) -> u64 {
-    let mut mark = 0u64;
-    let mut folders = vec![data.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
-        for entry in entries.flatten() {
-            // Asked by path: on Windows the folder's own entry for a file being written lags behind it.
-            let Ok(meta) = std::fs::symlink_metadata(entry.path()).or_else(|_| entry.metadata()) else { continue };
-            if meta.is_dir() {
-                folders.push(entry.path());
-                continue;
-            }
-            let changed = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
-            mark = mark.wrapping_add(meta.len()).wrapping_add(changed).wrapping_add(1);
-        }
-    }
-    mark
+/// What the service says of a first start's data preparation: a count that grows while the data moves. The service
+/// writes it for the administrators to read, whoever approved the update. 0 when it has said nothing, which leaves the
+/// quiet time running.
+fn progress_mark(file: &Path) -> u64 {
+    std::fs::read_to_string(file).ok().and_then(|text| text.trim().parse().ok()).unwrap_or(0)
 }
 
 fn watch(service: &Service, channel: &str, layout: &Layout, version: &str, port: u16, report: &mut Report) -> Result<(), String> {
@@ -507,7 +493,7 @@ fn watch(service: &Service, channel: &str, layout: &Layout, version: &str, port:
         } else if service.query_status().is_ok_and(|s| s.current_state == windows_service::service::ServiceState::Stopped) {
             Look::Stopped
         } else {
-            Look::Waiting(key.parent().map_or(0, data_mark))
+            Look::Waiting(progress_mark(&plan::progress_file(&key)))
         }
     };
     wait_for_answer(version, std::time::Duration::from_secs(WATCH_SECS), std::time::Duration::from_secs(WATCH_MOST_SECS), WATCH_POLL, look, std::thread::sleep)
@@ -685,14 +671,14 @@ mod tests {
     }
 
     #[test]
-    fn a_growing_file_changes_the_data_mark() {
+    fn the_mark_is_what_the_service_says_of_its_progress() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(data_mark(&dir.path().join("missing")), 0);
-        std::fs::create_dir_all(dir.path().join("db")).unwrap();
-        std::fs::write(dir.path().join("db").join("objects.db"), b"one").unwrap();
-        let first = data_mark(dir.path());
-        std::fs::write(dir.path().join("db").join("objects.db"), b"one and more").unwrap();
-        assert_ne!(data_mark(dir.path()), first);
+        let file = dir.path().join("start-progress");
+        assert_eq!(progress_mark(&file), 0, "it has said nothing");
+        std::fs::write(&file, "7").unwrap();
+        assert_eq!(progress_mark(&file), 7);
+        std::fs::write(&file, "8").unwrap();
+        assert_eq!(progress_mark(&file), 8);
     }
 
     #[test]
