@@ -445,6 +445,35 @@ impl Store {
         Ok(rows > 0 || registry_acted)
     }
 
+    /// Give user agent `id` the name row My Agents lists it by, if it has none: for an agent made with its definition alone.
+    /// Its name there is its own. Nothing else it has is touched, so one that has run keeps its session, its pane and its
+    /// times (`instance_create` would write a launch over them); one that never ran is stopped, since it was made.
+    /// `identity_id` is saved when the row names no account. `None` when there is nothing to do.
+    pub fn instance_name_if_unnamed(&self, id: &str, identity_id: &str) -> Result<Option<AgentInstance>, StoreError> {
+        let rows = {
+            let conn = self.conn.lock().unwrap();
+            let now_ms = Self::monotonic_updated_at(&conn, 0);
+            conn.execute(
+                "UPDATE db_agents
+                 SET instance_name = name, updated_at = ?3,
+                     identity_id = CASE WHEN identity_id = '' THEN ?2 ELSE identity_id END,
+                     status = CASE WHEN started_at = 0 THEN 'stopped' ELSE status END,
+                     started_at = CASE WHEN started_at = 0 THEN created_at ELSE started_at END
+                 WHERE id = ?1 AND is_template = 0 AND instance_name = ''",
+                params![id, identity_id, now_ms],
+            )?
+        };
+        if rows == 0 {
+            return Ok(None);
+        }
+        let named = self.instance_get(id)?;
+        if let Some(agent) = &named {
+            // One that has been launched and has no session had it ended: the registry has to say so, or a start brings an older one back.
+            self.registry_upsert_if_named(agent, !agent.block_id.is_empty());
+        }
+        Ok(named)
+    }
+
     /// Rename the agent's PICKER-VISIBLE display name (`instance_name`),
     /// in SQLite and across every registry record for it.
     ///

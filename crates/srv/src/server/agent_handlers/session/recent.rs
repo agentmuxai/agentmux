@@ -23,7 +23,7 @@ use crate::backend::rpc_types::{CommandListRecentSessionsData, ListRecentSession
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::storage::store::{AgentDefinition, AgentIdentityLink, AgentInstance, Bundle, IdentityAccount, Store};
 use crate::registry::{NamedAgentRecord, NamedAgentRecordV1, Registry};
-use crate::server::app_api::agent_spawn::CREATED_BY_CONTENT;
+use crate::server::app_api::agent_spawn::{import::was_imported, CREATED_BY_CONTENT, WORKER_OF_CONTENT};
 
 const DEFAULT_LIMIT: usize = 20;
 const MAX_LIMIT: usize = 100;
@@ -64,11 +64,12 @@ pub(super) async fn list_recent_sessions(
 
     let mut instances = load_instances(&deps.mstore, raw_limit, identity_filter(&cmd), &mut degraded);
     let sources = load_sources(deps, &mut degraded);
-    // An agent `Agents create` made before the create path wrote its stub has only its definition, which the
-    // instances above do not include: give it the stub now, so it shows without a launch. A stub carries no
-    // account, so a list filtered to one identity must not gain agents from another: no backfill then.
+    // An agent that another agent made, or that was imported, before those paths wrote its name row has only its
+    // definition, which the instances above do not include: give it the row now, so it shows without a launch. The row
+    // names no account, so a list filtered to one identity must not gain agents from another: no backfill then.
     if identity_filter(&cmd).is_none() {
-        backfill_created_agents(&deps.mstore, &sources.defs, &mut instances, &mut degraded);
+        let record = crate::backend::agent_session::global_transcript_store();
+        backfill_unlisted_agents(&deps.mstore, record.map(|r| r.as_ref()), &sources.defs, &mut instances, &mut degraded);
     }
     let account_names = account_label::names_by_id(&sources.accounts, &sources.mirror_accounts);
     let links_by_agent = group_links(&sources.links);
@@ -143,38 +144,34 @@ fn load_instances(
     }
 }
 
-/// The stub instance that makes a created agent show in My Agents. `agent.define` writes one, and
-/// `create_from_template` does now, but an agent `Agents create` made before that has only its definition, and this
-/// list shows instances, not bare definitions. Give such an agent its stub here, once, and include it in this answer.
+/// This list shows agents with a name row, not bare definitions. `agent.define`, `Agents create`, `Agents spawn` and an
+/// import write that row now; an agent one of the last three made before that has only its definition. Give such an agent
+/// its row here, once, and include it in this answer. What it has of its launches stays (`instance_name_if_unnamed`).
 ///
-/// Only an agent `Agents create` made: only its clones of a template reach the `agent:created_by` content read (a
-/// definition `agent.define` created has no parent template), and that mark is srv's own, so a definition deliberately
-/// made without a stub (`create_instance_stub=false`) is left out.
-fn backfill_created_agents(
+/// Only an agent with srv's own mark: made by an agent, a worker, or imported. A definition deliberately made without
+/// the row (`create_instance_stub=false`) has none and is left out.
+pub(super) fn backfill_unlisted_agents(
     mstore: &Store,
+    memory_record: Option<&FileStore>,
     defs: &[AgentDefinition],
     instances: &mut Vec<AgentInstance>,
     degraded: &mut DegradedSources,
 ) {
     let shown: HashSet<String> = instances.iter().map(|i| i.definition_id.clone()).collect();
     for def in defs {
-        if def.is_seeded != 0 || def.user_hidden != 0 || def.parent_id.is_empty() || shown.contains(&def.id) {
+        if def.is_seeded != 0 || def.user_hidden != 0 || shown.contains(&def.id) {
             continue;
         }
-        let created = mstore.agent_content_get(&def.id, CREATED_BY_CONTENT).ok().flatten().is_some();
-        if !created {
+        let marked = |mark| mstore.agent_content_get(&def.id, mark).ok().flatten().is_some();
+        // A fork's memory may hold its source's arrival note; an imported agent is nobody's fork.
+        let imported = || def.parent_id.is_empty() && memory_record.is_some_and(|record| was_imported(record, &def.id));
+        if !(marked(CREATED_BY_CONTENT) || marked(WORKER_OF_CONTENT) || imported()) {
             continue;
         }
-        // Made when the agent was created, not now: an old created agent must not sort as the newest launch.
-        match crate::server::app_api::agent_define::make_stub_idempotent(mstore, &def.id, &def.name, def.created_at) {
-            Ok((_, true)) => {
-                if let Ok(Some(inst)) = mstore.instance_get(&def.id) {
-                    instances.push(inst);
-                }
-            }
-            Ok((_, false)) => {}
+        match mstore.instance_name_if_unnamed(&def.id, "") {
+            Ok(named) => instances.extend(named),
             Err(e) => {
-                tracing::warn!(agent_id = %def.id, error = %e, "listrecentsessions: a created agent's stub instance could not be made");
+                tracing::warn!(agent_id = %def.id, error = %e, "listrecentsessions: an agent's name row could not be made");
                 if !degraded.contains(&"created_agent_stub") {
                     degraded.push("created_agent_stub");
                 }
