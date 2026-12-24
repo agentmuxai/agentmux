@@ -290,3 +290,25 @@ async fn bring_back_waits_for_a_hand_over_that_is_still_running() {
     let (code, body) = bring_back(&state, &me, json!({})).await;
     assert_eq!((code, body["brought_back"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
 }
+
+/// A move is refused for a saved route that can't be read before the other computer is looked for: nothing is stopped.
+#[tokio::test]
+async fn an_agent_whose_saved_model_route_cannot_be_read_is_not_moved() {
+    use crate::backend::model_gateway::launch::CONTENT_TYPE;
+    use crate::server::app_api::agent_move::{handle_agent_move, MoveRequest};
+    let (state, _keep) = seated_state();
+    let (w_lead, w_worker) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let lead = agent(&state, "Lead", w_lead.path());
+    let worker = agent(&state, "Worker", w_worker.path());
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let unreadable = crate::backend::storage::AgentContent { agent_id: worker.id.clone(), content_type: CONTENT_TYPE.into(), content: "{not json".into(), updated_at: 1 };
+    state.mstore.agent_content_set(&unreadable).unwrap();
+
+    for dry_run in [true, false] {
+        let req: MoveRequest = serde_json::from_value(json!({ "agent": worker.slug, "host": "elsewhere", "dry_run": dry_run })).unwrap();
+        let (status, answer) = read(handle_agent_move(State(state.clone()), who(&lead), Json(req)).await).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert!(answer["error"].as_str().unwrap().contains("saved model route can't be read"), "{answer}");
+    }
+    assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), None);
+}

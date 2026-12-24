@@ -564,6 +564,16 @@ async fn a_pending_fire_survives_a_try_again_answer() {
     assert_eq!((r.state.as_str(), r.infra.as_str()), (state::FINISHED, infra::ERROR));
 }
 
+/// A pending fire refused for the agent's model route waits, as a held message does: the person can pick another
+/// model, and a saved route that could not be read may read the next time.
+#[test]
+fn a_pending_fire_waits_when_the_model_route_refuses_it() {
+    use crate::identity::resolver::SpawnGateError;
+    for refusal in [SpawnGateError::ModelRouteUnreadable, SpawnGateError::ModelRouteUnusable { route: "openrouter".into(), model: "gone/model".into() }] {
+        assert!(retry_later(&refusal.turn_error()), "{refusal:?}");
+    }
+}
+
 /// A job one fire short of max_fires whose pending fire is delivered is
 /// disabled and its loop stopped: it doesn't fire again.
 #[tokio::test(flavor = "multi_thread")]
