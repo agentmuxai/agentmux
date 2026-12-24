@@ -617,6 +617,8 @@ mod spawn_site_coverage {
          "test: re-runs the test harness as a child that the test ends halfway through the Incognito scrub (ignored; run by hand)"),
         ("src/http_client_tests.rs", "std::env::current_exe(", 2,
          "test: re-runs the test harness as a child whose SSL_CERT_FILE names an empty, a valid or a replaced certificate bundle, or whose proxy variables name a loopback stand-in, because both are read from the environment when a client is built; the child makes requests to loopback servers only"),
+        ("src/identity/secret_store/runtime_tests.rs", "std::env::current_exe(", 1,
+         "test: Linux only; re-runs the test harness as a child that asks for the real keychain with a session bus that is not there, to prove a call inside an async runtime answers"),
         ("src/backend/storage/muxbus.rs", "std::env::current_exe(", 1,
          "test: re-runs the test harness as children that save and read one keychain sign-in at once (ignored; real keychain)"),
         ("src/backend/storage/filestore/tests_checkpoint.rs", "std::env::current_exe(", 1,
