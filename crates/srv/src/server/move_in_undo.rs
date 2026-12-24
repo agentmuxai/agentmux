@@ -621,6 +621,7 @@ mod tests {
             private: false,
             sessions: Vec::new(),
             missing_sessions: 0,
+            all_marked: false,
             estimate: dream::Estimate::default(),
             dream_ids: pass_ids.iter().map(|id| id.to_string()).collect(),
             legacy_dream_id: None,

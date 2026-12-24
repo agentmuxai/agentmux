@@ -123,6 +123,9 @@ pub struct Job {
     pub sessions: Vec<StoredSession>,
     /// Domain sessions not yet in the imported store, which cannot be read by a pass.
     pub missing_sessions: usize,
+    /// Every session the agent has was left out, being marked private or skipped.
+    #[serde(default)]
+    pub all_marked: bool,
     pub estimate: Estimate,
     /// Every pass queued or run for this job, oldest first. Undo needs all of them: an applied pass may be
     /// followed by another, and reverting only the latest would leave earlier passes' changes in place (#50157).
@@ -437,15 +440,18 @@ pub fn build_state(
         .map(|agent| {
             let private = private_of.get(agent.domain_id.as_str()).copied().unwrap_or(false);
             // A private job is never sent; any other takes only what the map now leaves open.
-            let agent = match &marked {
+            let open = match &marked {
                 Some(marked) if !private => CreatedAgent { sessions: marked.leave_open(&agent.sessions), ..agent.clone() },
                 _ => agent.clone(),
             };
+            let all_marked = open.sessions.is_empty() && !agent.sessions.is_empty();
+            let agent = open;
             let previous = existing
                 .and_then(|state| state.jobs.iter().find(|job| job.proposed_id == agent.proposed_id))
                 .map(|job| job.pass_ids())
                 .unwrap_or_default();
-            job_for(plan_id, &agent, private, checkpoint, fs, if private { None } else { price }, max_input_tokens, now_ms, previous)
+            let price = if private { None } else { price };
+            Job { all_marked, ..job_for(plan_id, &agent, private, checkpoint, fs, price, max_input_tokens, now_ms, previous) }
         })
         .collect();
     State { version: DREAMING_VERSION, plan_id: plan_id.to_string(), updated_ms: now_ms, jobs }
@@ -465,7 +471,8 @@ impl<'a> Marked<'a> {
         for domain in &map.domains {
             let closed = domain.private || domain.skipped;
             for session in &domain.sessions {
-                marked.held.insert((session.tool.as_str(), session.session_id.as_str()), closed);
+                // In two domains, a marked one wins whichever comes first.
+                *marked.held.entry((session.tool.as_str(), session.session_id.as_str())).or_insert(false) |= closed;
                 if closed {
                     marked.folders.extend(session.cwd.as_deref().map(normalise));
                 }
@@ -488,9 +495,12 @@ impl<'a> Marked<'a> {
 }
 
 /// Whether sending a pass under `scope` would send work marked private or skipped. Asked at the moment of sending,
-/// of the plan's records as they are then, not of the job the pass was queued with.
+/// of the plan's records as they are then, not of the job the pass was queued with. A plan with no map cannot be
+/// asked, so it is an error.
 pub fn sends_marked_work(data_dir: &Path, scope: &Scope) -> Result<bool, String> {
-    let Some(map) = super::plan::read_domains(data_dir, &scope.plan_id)? else { return Ok(false) };
+    let Some(map) = super::plan::read_domains(data_dir, &scope.plan_id)? else {
+        return Err("the plan's domain map is missing".to_string());
+    };
     let ready = super::plan::read_ready(data_dir, &scope.plan_id)?;
     let made = ready.as_ref().and_then(|ready| ready.agents.iter().find(|agent| agent.proposed_id == scope.proposed_id));
     let marked = Marked::of(&map);
@@ -535,6 +545,7 @@ fn job_for(
         private,
         sessions,
         missing_sessions,
+        all_marked: false,
         estimate,
         dream_ids,
         legacy_dream_id: None,
@@ -755,6 +766,7 @@ mod tests {
                 private: false,
                 sessions: vec![],
                 missing_sessions: 0,
+                all_marked: false,
                 estimate: Estimate::default(),
                 dream_ids: vec!["dream-0".into(), "dream-1".into()],
                 legacy_dream_id: None,
@@ -843,15 +855,19 @@ mod tests {
         let read = |domains: Vec<Domain>| {
             let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains };
             let job = sample_build(&fs, Some(&map), None).jobs.remove(0);
-            (job.sessions.len(), job.estimate.sessions_found)
+            (job.sessions.len(), job.estimate.sessions_found, job.all_marked)
         };
         let s1 = || vec![domain_session("s1", "claude_code")];
-        assert_eq!(read(vec![domain("d-1", s1(), false, false)]), (1, 1));
-        assert_eq!(read(vec![domain("d-1", Vec::new(), false, false), domain("d-2", s1(), true, false)]), (0, 0));
-        assert_eq!(read(vec![domain("d-1", s1(), false, true)]), (0, 0));
-        assert_eq!(read(vec![domain("d-2", s1(), true, false)]), (0, 0));
+        let none = (0, 0, true);
+        assert_eq!(read(vec![domain("d-1", s1(), false, false)]), (1, 1, false));
+        assert_eq!(read(vec![domain("d-1", Vec::new(), false, false), domain("d-2", s1(), true, false)]), none);
+        assert_eq!(read(vec![domain("d-1", s1(), false, true)]), none);
+        assert_eq!(read(vec![domain("d-2", s1(), true, false)]), none);
+        // In an open domain and a private one, in either order.
+        assert_eq!(read(vec![domain("d-1", s1(), false, false), domain("d-2", s1(), true, false)]), none);
+        assert_eq!(read(vec![domain("d-2", s1(), true, false), domain("d-1", s1(), false, false)]), none);
         // A session the map does not hold, from a folder a private domain has.
-        assert_eq!(read(vec![domain("d-2", vec![domain_session("s0", "claude_code")], true, false)]), (0, 0));
+        assert_eq!(read(vec![domain("d-2", vec![domain_session("s0", "claude_code")], true, false)]), none);
     }
 
     fn source(name: &str, text: &str) -> Source {

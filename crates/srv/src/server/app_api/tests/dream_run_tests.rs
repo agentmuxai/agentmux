@@ -544,6 +544,7 @@ const MOVE_IN_SESSION: &str = concat!(
 #[tokio::test]
 async fn a_move_in_pass_reads_only_trusted_session_text_and_cites_session_and_line() {
     use crate::backend::transcript::provider_end::{FsZone, Zone};
+    let _records = open_records();
     let tmp = tempfile::tempdir().unwrap();
     let state = crate::server::tests::test_state();
     add_agent(&state, AGENT, tmp.path());
@@ -626,12 +627,29 @@ fn marked_domain(id: &str, holds_it: bool, private: bool, skipped: bool) -> crat
     }
 }
 
-/// Queue a Move in pass for an open domain, then leave the map as `domains` and run it: how it ended, and how many
-/// times a model was called.
-async fn run_after_marking(domains: Vec<crate::backend::move_in::domains::Domain>) -> (End, usize) {
+/// A data folder of the test's own, held for as long as the test runs.
+fn own_data() -> (crate::data_env_tests::DataEnv, std::sync::MutexGuard<'static, ()>) {
+    let lock = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    (crate::data_env_tests::DataEnv::new(), lock)
+}
+
+fn write_map(domains: Vec<crate::backend::move_in::domains::Domain>) {
+    let map = crate::backend::move_in::domains::DomainState { version: 1, plan_id: "1-2".into(), updated_ms: 2, domains };
+    crate::backend::move_in::plan::write_domains(&crate::backend::base::get_mux_data_dir(), &map).unwrap();
+}
+
+/// The records of the plan `scoped_scope` names, with its work still open: a pass is sent only when the map says so.
+fn open_records() -> (crate::data_env_tests::DataEnv, std::sync::MutexGuard<'static, ()>) {
+    let data = own_data();
+    write_map(vec![marked_domain("d-1", true, false, false)]);
+    data
+}
+
+/// Queue a Move in pass for an open domain, then leave the map as `domains` (or none) and run it: how it ended, and
+/// how many times a model was called.
+async fn run_after_marking(domains: Option<Vec<crate::backend::move_in::domains::Domain>>) -> (End, usize) {
     use crate::backend::transcript::provider_end::{FsZone, Zone};
-    let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let _data = crate::data_env_tests::DataEnv::new();
+    let _data = own_data();
     let tmp = tempfile::tempdir().unwrap();
     let state = crate::server::tests::test_state();
     add_agent(&state, AGENT, tmp.path());
@@ -640,8 +658,9 @@ async fn run_after_marking(domains: Vec<crate::backend::move_in::domains::Domain
         .unwrap();
     let scope = serde_json::to_string(&scoped_scope(false)).unwrap();
     queue_dream_scoped(&state, AGENT, trigger::PERSON, &scope, NOW).unwrap();
-    let map = crate::backend::move_in::domains::DomainState { version: 1, plan_id: "1-2".into(), updated_ms: 2, domains };
-    crate::backend::move_in::plan::write_domains(&crate::backend::base::get_mux_data_dir(), &map).unwrap();
+    if let Some(domains) = domains {
+        write_map(domains);
+    }
     let calls = AtomicUsize::new(0);
     let got = run_next(&state, &on(), NOW, own(&state), |_c, _p| {
         calls.fetch_add(1, Ordering::SeqCst);
@@ -659,22 +678,29 @@ fn assert_not_sent((end, calls): (End, usize)) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_pass_is_not_sent_once_its_work_is_marked_private() {
-    assert_not_sent(run_after_marking(vec![marked_domain("d-1", true, true, false)]).await);
+    assert_not_sent(run_after_marking(Some(vec![marked_domain("d-1", true, true, false)])).await);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_pass_is_not_sent_once_its_work_is_marked_skipped() {
-    assert_not_sent(run_after_marking(vec![marked_domain("d-1", true, false, true)]).await);
+    assert_not_sent(run_after_marking(Some(vec![marked_domain("d-1", true, false, true)])).await);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_pass_is_not_sent_once_its_domain_is_merged_into_a_private_one() {
-    assert_not_sent(run_after_marking(vec![marked_domain("d-2", true, true, false)]).await);
+    assert_not_sent(run_after_marking(Some(vec![marked_domain("d-2", true, true, false)])).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_pass_is_not_sent_when_the_plans_map_is_missing() {
+    let (end, calls) = run_after_marking(None).await;
+    assert!(matches!(&end, End::Held(why) if why.contains("domain map is missing")), "{end:?}");
+    assert_eq!(calls, 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_pass_for_work_still_open_is_sent() {
-    let (end, calls) = run_after_marking(vec![marked_domain("d-1", true, false, false)]).await;
+    let (end, calls) = run_after_marking(Some(vec![marked_domain("d-1", true, false, false)])).await;
     assert!(!matches!(end, End::Held(_)), "{end:?}");
     assert_eq!(calls, 1);
 }
@@ -694,6 +720,7 @@ async fn a_move_in_pass_whose_agent_is_gone_is_held_and_the_drain_moves_on() {
 
 #[tokio::test]
 async fn a_move_in_pass_held_by_the_daily_cap_is_marked_held_so_the_person_can_retry() {
+    let _records = open_records();
     let tmp = tempfile::tempdir().unwrap();
     let state = crate::server::tests::test_state();
     add_agent(&state, AGENT, tmp.path());
