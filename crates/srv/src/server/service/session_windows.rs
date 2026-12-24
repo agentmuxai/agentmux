@@ -210,19 +210,26 @@ pub(crate) fn snapshot_session_of(store: &Store, for_quit: bool, open: Option<&s
         None => all,
     };
     let live_ws: std::collections::HashSet<String> = live.iter().map(|(_, ws)| ws.clone()).collect();
-    let windows: Vec<Value> = live
-        .into_iter()
-        .filter_map(|(w, ws)| {
-            let mut entry = super::session_restore::snapshot_workspace(store, &ws)?;
-            entry["window"] = super::session_closed::placement_of(store, &w);
-            // A close keeps the window's contents (`session_closed`): the
-            // restore reopens them, and rebuilds them from this entry only if
-            // they are gone.
-            entry["workspaceid"] = json!(ws);
-            Some(entry)
-        })
-        .chain(waiting_windows(store, &live_ws))
-        .collect();
+    let entries = |contents: fn(&Store, &str) -> Option<Value>| -> Vec<Value> {
+        live.iter()
+            .filter_map(|(w, ws)| {
+                let mut entry = contents(store, ws)?;
+                entry["window"] = super::session_closed::placement_of(store, w);
+                // A close keeps the window's contents (`session_closed`): the
+                // restore reopens them, and rebuilds them from this entry only if
+                // they are gone.
+                entry["workspaceid"] = json!(ws);
+                Some(entry)
+            })
+            .collect()
+    };
+    let mut windows = entries(super::session_restore::snapshot_workspace);
+    windows.extend(waiting_windows(store, &live_ws));
+    if windows.is_empty() && !pane_in_another_window(store, &live_ws) {
+        // Every open window is empty. Recorded so: with no record made, the one from before their panes were closed
+        // would be kept, and would bring them back.
+        windows = entries(super::session_restore::snapshot_empty_workspace);
+    }
     let mut record = windows.first()?.clone();
     if let Some(obj) = record.as_object_mut() {
         obj.remove("window");
@@ -240,6 +247,12 @@ pub(crate) fn snapshot_session_of(store: &Store, for_quit: bool, open: Option<&s
         }
     }
     Some(record)
+}
+
+/// Whether a window outside `saved` (a floating pane's that the host does not list, a subwindow) holds a pane. A record
+/// would not bring that pane back, so no empty one is made over the record that may.
+fn pane_in_another_window(store: &Store, saved: &std::collections::HashSet<String>) -> bool {
+    open_workspace_ids(store).difference(saved).any(|ws| super::session_restore::snapshot_workspace(store, ws).is_some())
 }
 
 /// The restored windows still waiting for the main window to open them
@@ -317,7 +330,9 @@ pub(crate) fn save_on_last_close(
         tracing::info!(workspace_id = %ws_id, "session_restore: keeping the record the quit saved for every window");
         return;
     }
-    if let Some(mut snapshot) = super::session_restore::snapshot_workspace(store, ws_id) {
+    let contents = super::session_restore::snapshot_workspace(store, ws_id)
+        .or_else(|| super::session_restore::snapshot_empty_workspace(store, ws_id));
+    if let Some(mut snapshot) = contents {
         let mut window = serde_json::Map::new();
         if let Some(name) = name.map(str::trim).filter(|n| !n.is_empty()) {
             window.insert("name".to_string(), json!(name));
@@ -537,8 +552,8 @@ pub(crate) async fn restore_all(state: &AppState, record: &Value) -> Result<Opti
 }
 
 /// The workspace a record entry names, when it is still there to reopen as it
-/// was: the reducer and the store have it, it holds a pane, no window shows
-/// it, and no earlier entry of this restore took it. `None` means rebuild the
+/// was: the reducer and the store have it, it holds a pane or an agent it parked
+/// can go back into it, no window shows it, and no earlier entry of this restore took it. `None` means rebuild the
 /// entry from the record.
 async fn reusable_workspace(
     state: &AppState,
@@ -552,7 +567,11 @@ async fn reusable_workspace(
     // A close still stopping its agents (srv kept running with no window) finishes first.
     drop(crate::sagas::close_pane::workspace_close_lock(ws_id).await);
     let store = &state.mstore;
-    super::session_restore::snapshot_workspace(store, ws_id)?;
+    // Parked agents are in no tab, so a window that held only agents looks empty.
+    let holds_a_pane = super::session_restore::snapshot_workspace(store, ws_id).is_some();
+    if !holds_a_pane && !crate::sagas::park_agents::any_can_go_back(store, ws_id, &super::session_closed::parked_of(window)) {
+        return None;
+    }
     if super::session_closed::open_workspaces(store).contains(ws_id) {
         return None;
     }

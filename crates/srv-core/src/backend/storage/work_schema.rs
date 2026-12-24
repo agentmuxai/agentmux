@@ -457,7 +457,7 @@ const STEPS: &[Step] = &[
     // The gate and task each person's quote passed, so the same words pass no other (the Factory MuxAPI spec 2.3).
     Step {
         version: 17,
-        release: "0.60.92",
+        release: "0.60.93",
         actions: &[Action::Sql(
             "CREATE TABLE IF NOT EXISTS db_factory_quote_uses (
                  quote_person TEXT NOT NULL,

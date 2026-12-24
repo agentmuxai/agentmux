@@ -35,6 +35,8 @@ interface ModalLayerProps {
     /** The mount is a flex item that fills the rest of its column (and a column itself), for a layer
      *  that sits between a pane's header and its content, instead of a block box filling its parent. */
     fill?: boolean;
+    /** The layer is over part of a pane and the rest of it stays live (`Modal`'s `coversPart`). */
+    coversPart?: boolean;
     /** Custom properties for the mount, which its modals inherit (a pane's zoom, for a dialog that follows it). */
     style?: JSX.CSSProperties;
     children: JSX.Element;
@@ -101,9 +103,8 @@ export const ModalLayer: Component<ModalLayerProps> = (props) => {
         current,
     };
 
-    // Accessible label for the dialog. Derived from the request kind
-    // alone — kept separate from `renderRequest` so reading it does NOT
-    // build (and thus side-effect) a throwaway panel.
+    // Accessible label for the dialog: from the request kind alone, apart from
+    // `renderRequest`, so reading it does NOT build (and side-effect) a throwaway panel.
     const modalLabel = createMemo(() => {
         const req = current();
         return req ? requestLabel(req) : undefined;
@@ -143,6 +144,7 @@ export const ModalLayer: Component<ModalLayerProps> = (props) => {
                         scope={props.scope}
                         onClose={safeClose}
                         closeOnBackdropClick={false}
+                        coversPart={props.coversPart}
                         size="fit"
                         // Per-kind hook for panel-level layout, e.g. the
                         // install dialog's fixed header and footer.

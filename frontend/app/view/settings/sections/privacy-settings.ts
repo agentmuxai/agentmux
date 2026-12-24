@@ -7,7 +7,7 @@
  * Settings › Advanced. `crates/srv-core/src/privacy.rs` is what answers a level; the defaults here only say what an
  * unset row shows, and `privacy-settings.test.ts` pins them to the schema's, which a Rust test pins to that function.
  */
-import { PROVIDER_DEFAULTS, ROUTE_DEFAULTS, type PrivacyLevel } from "@/app/view/agent/privacy-level";
+import { isRouteAgnostic, PROVIDER_DEFAULTS, ROUTE_DEFAULTS, type PrivacyLevel } from "@/app/view/agent/privacy-level";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 
 export { PRIVACY_LEVELS, privacyShown, type PrivacyLevel } from "@/app/view/agent/privacy-level";
@@ -18,6 +18,8 @@ interface PrivacySubject {
     /** The app setting the person's level is kept under. */
     key: string;
     defaultLevel: PrivacyLevel;
+    /** Choosing the default still stores it: unset, a route-agnostic harness takes its route's level instead. */
+    storesDefault: boolean;
     entry: SettingsIndexEntry;
 }
 
@@ -36,7 +38,7 @@ function subject(kind: PrivacySubject["kind"], id: string, labelKey: string, mor
         groupKey: GROUP,
         keywords: [...WORDS, ...more, key],
     });
-    return { kind, id, key, defaultLevel, entry };
+    return { kind, id, key, defaultLevel, storesDefault: kind === "provider" && isRouteAgnostic(id), entry };
 }
 
 /** Model routes, then the harnesses and CLI sign-ins, each with the level it has until the person sets one (`privacy-level.ts` holds the table). */

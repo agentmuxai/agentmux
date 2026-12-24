@@ -444,8 +444,14 @@ fn apply_edits_pty(c: &mut portable_pty::CommandBuilder, edits: Vec<(String, Opt
 pub fn make_cli_cmd(cli_path: &str) -> tokio::process::Command {
     let mut cmd = agentmux_common::make_cli_cmd(cli_path);
     sanitize_process_command(&mut cmd);
+    cmd.env(CONTINUE_OTHER_ACCOUNT.0, CONTINUE_OTHER_ACCOUNT.1);
     cmd
 }
+
+/// Claude Code 2.1.341 and later stops a headless run before it continues a session another account or API key
+/// started, unless this is set. An agent moved to another account resumes exactly such a session, and nothing is at a
+/// terminal to answer. Older CLIs, and other providers' CLIs, do not read it.
+pub const CONTINUE_OTHER_ACCOUNT: (&str, &str) = ("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", "1");
 
 /// [`make_cli_cmd`] for a program that is third-party to us (a provider's sign-in, an MCP server's command): the strict
 /// policy, which drops the in-pane helpers' keep-set too. Same shim resolution and `CREATE_NO_WINDOW`.
@@ -539,6 +545,12 @@ mod spawn_site_coverage {
          "own-exe: `agentmux` runs the server program of its own install for the `open`, `logout` and `sessions` client, with the channel's port and key file; the command drops every AGENTMUX_* variable of the shell it runs in before it spawns anything"),
         ("src/agentmux_cli/main.rs", "srv", 1,
          "own-exe: `agentmux run` becomes the server program of its own install (exec), with the channel's own folders in its environment; the shell's AGENTMUX_* variables were dropped first"),
+        ("src/agentmux_cli/prepare_child.rs", "\"ping\"", 1,
+         "test: Windows only; a stand-in that runs for a long time, to prove a stop ends the data preparation; fixed arguments, loopback address, no agent code"),
+        ("src/agentmux_cli/prepare_child.rs", "\"sleep\"", 1,
+         "test: Unix only; a stand-in that runs for a long time, to prove a stop ends the data preparation; fixed argument, no agent code"),
+        ("src/agentmux_cli/prepare_child.rs", "\"no such program\"", 1,
+         "test: nothing may be started after a stop; this command is never spawned"),
         ("src/agentmux_cli/keyring_probe.rs", "srv", 1,
          "own-exe: `agentmux setup` on Linux runs `agentmux-srv probe-keychain` of its own install, once on a first run, to learn whether the keychain answers (it stores, reads back and deletes one test entry); no input, a few seconds' wait, output (one word) read then discarded; the shell's AGENTMUX_* variables were dropped first"),
         ("src/agentmux_cli/vault_key.rs", "&srv", 1,
@@ -569,6 +581,8 @@ mod spawn_site_coverage {
          "own-exe: `agentmux upgrade-apply` starts the new version's `run` of its own install, detached; no agent code runs through it, and nothing of the environment is added"),
         ("src/backend/update/handover.rs", "&args[0]", 1,
          "sanitized: the server starts `agentmux upgrade-apply` of its own install (its own folder's program, the plan's path as the only argument) detached, so that it outlives the server's stop, sanitize_external_std_command"),
+        ("src/backend/update/handover.rs", "exe", 1,
+         "sanitized: the server starts `agentmux restart` of its own install (its own folder's program, its own channel and data root) detached, when the signed `/auth/restart` asks, so that it outlives the server's stop, sanitize_external_std_command, no input, output discarded"),
         ("src/backend/update/handover.rs", "program", 1,
          "sanitized: the person's own service manager (systemd-run, launchctl) starts that helper away from the server's job, with arguments the server builds itself, sanitize_external_std_command, no input, output discarded"),
         ("src/agentmux_cli/uninstall.rs", "\"cmd.exe\"", 1,
@@ -581,6 +595,10 @@ mod spawn_site_coverage {
          "probe: `agentmux setup --check` asks each program a first run needs (git, node, npm, the container engine's command) for its version (`<program> --version`), to say what a fresh machine still lacks; no input, output parsed then discarded, no agent code runs through it"),
         ("src/agentmux_cli/process.rs", "\"ps\"", 1,
          "probe: names the program of one process id on macOS (`ps -o comm= -p <pid>`), to check it is the server before it is signalled; no input but the id, no environment passed on"),
+        ("src/server/editor_handlers/save_whole.rs", "\"setfacl\"", 1,
+         "test: Linux only; gives a scratch folder a default access list, to prove a save writes the file in place; fixed arguments, no agent code"),
+        ("src/server/editor_handlers/save_whole.rs", "tool", 1,
+         "test: Linux and macOS only; gives a scratch file an access list (setfacl or chmod), to prove a save keeps the same file; fixed arguments, no agent code"),
         ("src/server/files_root.rs", "\"cmd\"", 1,
          "test: Windows only; makes a junction in a temp folder with mklink /J to prove a link swapped in after a pane opened is refused"),
         ("src/server/agent_folder_open.rs", "\"cmd\"", 1,
@@ -599,8 +617,10 @@ mod spawn_site_coverage {
          "test: re-runs the test harness as a child that sleeps, to prove the extraction deadline kills it"),
         ("src/backend/spawn_env/endpoint.rs", "\"claude\"", 1,
          "test: builds a command only to read the environment it would get, to prove an emptied login variable is removed from it; never spawned"),
-        ("src/http_client_tests.rs", "std::env::current_exe(", 1,
-         "test: re-runs the test harness as a child whose SSL_CERT_FILE names an empty, a valid or a replaced certificate bundle, because the machine's certificates are read from the environment when a client is built; the child makes requests to a loopback server only"),
+        ("src/backend/storage/private_meta_trial_tests.rs", "std::env::current_exe(", 1,
+         "test: re-runs the test harness as a child that the test ends halfway through the Incognito scrub (ignored; run by hand)"),
+        ("src/http_client_tests.rs", "std::env::current_exe(", 2,
+         "test: re-runs the test harness as a child whose SSL_CERT_FILE names an empty, a valid or a replaced certificate bundle, or whose proxy variables name a loopback stand-in, because both are read from the environment when a client is built; the child makes requests to loopback servers only"),
         ("src/backend/storage/muxbus.rs", "std::env::current_exe(", 1,
          "test: re-runs the test harness as children that save and read one keychain sign-in at once (ignored; real keychain)"),
         ("src/backend/storage/filestore/tests_checkpoint.rs", "std::env::current_exe(", 1,
@@ -681,6 +701,12 @@ mod spawn_site_coverage {
          "sanitized: a container agent's drawer shell, `docker exec` on a PTY, sanitize_pty_command here, then only the shell's own identity env and DOCKER_HOST added"),
         ("src/backend/blockcontroller/shell/tests.rs", "\"sleep\"", 1,
          "test: disposable `sleep 30` made its own process-group leader, to prove a group-kill reaches an isolated group"),
+        ("src/backend/blockcontroller/shell/tests.rs", "\"/bin/sh\"", 3,
+         "test: Unix only; a shell or pane command in its own process group, to prove stopping the pane ends it; fixed scripts, no agent code"),
+        ("src/backend/shellintegration.rs", "\"zsh\"", 1,
+         "test: Unix only; runs the zsh integration script in a scratch home to prove the history file it leaves; no agent code"),
+        ("src/backend/shellintegration.rs", "zsh", 1,
+         "test: Unix only; starts an interactive zsh as a pane does, in a scratch home with a cleared environment; no agent code"),
         ("src/bootstrap/watchers.rs", "\"sleep\"", 2,
          "test: disposable `sleep 60` the launcher-watcher tests wait on (a pidfd on Linux, a kqueue on macOS), to prove a signal doesn't end the wait"),
         ("src/backend/claude_layout.rs", "\"git\"", 1,
@@ -755,7 +781,7 @@ mod spawn_site_coverage {
          "test: children for the survivor check and the forced tree kill"),
         ("src/backend/remote/helper_install.rs", "\"sh\"", 2,
          "test: runs the install scripts in a real sh against a temp home"),
-        ("src/backend/fs_ops/host_jobs.rs", "\"mkfifo\"", 1,
+        ("src/backend/fs_ops/host_jobs/tests.rs", "\"mkfifo\"", 1,
          "test: makes a FIFO for the host transfer tests (Linux only)"),
         ("src/backend/tower/remote.rs", "\"wsl.exe\"", 1,
          "sanitized: Tower's helper inside a WSL distribution, sanitize_external_command"),
@@ -1216,6 +1242,13 @@ mod tests {
         std::env::set_var("AGENTMUX_TEST_ONLY_LEAK", "1");
         assert!(keys_to_strip().iter().any(|k| k == "AGENTMUX_TEST_ONLY_LEAK"));
         std::env::remove_var("AGENTMUX_TEST_ONLY_LEAK");
+    }
+
+    #[test]
+    fn a_cli_from_the_factory_continues_a_session_another_account_started() {
+        let cmd = make_cli_cmd("claude");
+        let set = cmd.as_std().get_envs().find(|(k, _)| *k == std::ffi::OsStr::new("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"));
+        assert_eq!(set.and_then(|(_, v)| v), Some(std::ffi::OsStr::new("1")));
     }
 }
 

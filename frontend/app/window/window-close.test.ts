@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
     pushNotification: vi.fn(),
     discardFails: false,
     closeFails: false,
+    openFails: false,
     open: [] as unknown[],
     windows: 2,
 }));
@@ -38,6 +39,9 @@ vi.mock("@/app/store/services", () => ({
             h.calls.push(`take:${ws}`);
             return { workspaceid: ws, x: 10, y: 20 };
         },
+        ReleaseClosedWindow: async (ws: string) => {
+            h.calls.push(`release:${ws}`);
+        },
         DeleteClosedWindow: async (ws: string) => {
             h.calls.push(`delete:${ws}`);
         },
@@ -56,6 +60,7 @@ vi.mock("@/store/global", () => ({
         },
         openRestoredWindow: async (w: { workspaceid: string }) => {
             h.calls.push(`open:${w.workspaceid}`);
+            if (h.openFails) throw new Error("no window");
             return "window-3";
         },
     }),
@@ -106,6 +111,7 @@ beforeEach(() => {
     h.modals = [];
     h.discardFails = false;
     h.closeFails = false;
+    h.openFails = false;
     h.open = [];
     h.windows = 2;
     h.pushNotification.mockReset();
@@ -375,6 +381,18 @@ describe("closed windows", () => {
     it("reopen where they were", async () => {
         await reopenClosedWindow("ws-1");
         expect(h.calls).toEqual(["take:ws-1", "open:ws-1"]);
+    });
+
+    it("reopen once when the row is clicked again while the window is opening", async () => {
+        await Promise.all([reopenClosedWindow("ws-1"), reopenClosedWindow("ws-1")]);
+        expect(h.calls).toEqual(["take:ws-1", "open:ws-1"]);
+    });
+
+    it("can be taken again at once when the window could not be opened", async () => {
+        h.openFails = true;
+        await reopenClosedWindow("ws-1");
+        expect(h.calls).toEqual(["take:ws-1", "open:ws-1", "release:ws-1"]);
+        expect(h.pushNotification).toHaveBeenCalled();
     });
 
     it("are removed without reopening", async () => {

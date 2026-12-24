@@ -37,6 +37,21 @@ async fn a_start_for_a_stopped_agent_runs_its_parked_block() {
     assert_eq!(in_tab(&state, &block).await.as_deref(), Some(""), "no pane was made");
 }
 
+/// `Agents start` is not a message's start: a started agent with no pane and no turn yet is still reachable, so a message to it
+/// is delivered and not held as "not running" until someone opens a pane.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_started_with_no_pane_is_addressable_whoever_started_it() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-paneless").await;
+    dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: block.clone() }).await;
+    assert!(!state.reactive_handler.has_uid_registration("ag-paneless"));
+
+    crate::server::app_api::agent_attach::start_agent(&state, "ag-paneless").await.unwrap();
+
+    assert!(state.reactive_handler.has_uid_registration("ag-paneless"), "the start registered it for delivery");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_fire_to_a_missing_agent_is_answered_as_before_with_or_without_the_setting() {
     let state = test_state();

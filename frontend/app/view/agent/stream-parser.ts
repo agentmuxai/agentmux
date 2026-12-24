@@ -727,6 +727,7 @@ export class ClaudeCodeStreamParser {
                         type: "ask_user_question",
                         tool_use_id: event.id,
                         questions: questions as import("../../agent-model/types").AskUserQuestionItem[],
+                        ...(this.isReplay ? {} : { live: true }),
                     },
                 };
             }

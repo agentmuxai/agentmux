@@ -98,6 +98,8 @@ fn merged(old: &str, new: &str) -> String {
 /// The details an agent's edit replaced.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DetailsKept {
+    /// The row's own number, which tells two otherwise identical rows apart. 0 for one not stored yet.
+    pub id: i64,
     pub entry_id: String,
     pub entry_created_at: i64,
     pub label: String,
@@ -199,10 +201,10 @@ impl Store {
     pub fn vault_details_kept(&self, entry_id: &str, entry_created_at: i64) -> Result<Vec<DetailsKept>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT entry_id, entry_created_at, label, fields, tags, changed_at, changed_by, what FROM db_vault_details_kept WHERE entry_id = ?1 AND entry_created_at = ?2 ORDER BY id DESC",
+            "SELECT entry_id, entry_created_at, label, fields, tags, changed_at, changed_by, what, id FROM db_vault_details_kept WHERE entry_id = ?1 AND entry_created_at = ?2 ORDER BY id DESC",
         )?;
         let rows = stmt.query_map(params![entry_id, entry_created_at], |r| {
-            Ok(DetailsKept { entry_id: r.get(0)?, entry_created_at: r.get(1)?, label: r.get(2)?, fields: r.get(3)?, tags: r.get(4)?, changed_at: r.get(5)?, changed_by: r.get(6)?, what: r.get(7)? })
+            Ok(DetailsKept { id: r.get(8)?, entry_id: r.get(0)?, entry_created_at: r.get(1)?, label: r.get(2)?, fields: r.get(3)?, tags: r.get(4)?, changed_at: r.get(5)?, changed_by: r.get(6)?, what: r.get(7)? })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -210,10 +212,7 @@ impl Store {
     /// Drops one kept row, once its change has been put back, so it is not offered again.
     pub fn vault_details_kept_delete(&self, kept: &DetailsKept) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute(
-            "DELETE FROM db_vault_details_kept WHERE entry_id = ?1 AND entry_created_at = ?2 AND changed_at = ?3 AND changed_by = ?4 AND what = ?5",
-            params![kept.entry_id, kept.entry_created_at, kept.changed_at, kept.changed_by, kept.what],
-        )?;
+        conn.execute("DELETE FROM db_vault_details_kept WHERE id = ?1 AND entry_id = ?2", params![kept.id, kept.entry_id])?;
         Ok(())
     }
 

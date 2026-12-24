@@ -13,6 +13,7 @@ import type { MaintenanceState } from "./maintenance-state";
 import { restartingLine } from "./update-wait";
 import { serverCapIs } from "@/app/store/server-caps";
 import { t } from "@/app/i18n/i18n";
+import { hostLacks } from "@/util/host-caps";
 
 /** What to do with a Store install older than the release's upgrade floor. */
 const STORE_MOVE_OFF_URL = "https://docs.agentmux.ai/installation/#moving-off-the-microsoft-store-build";
@@ -75,9 +76,11 @@ const staged = (m: MaintenanceState): RowSpec[] => {
     const d = m.download();
     if (!(d?.state === "ready" && (d.folder || d.installer))) return none;
     const actions: RowAction[] = [];
-    if (d.folder) actions.push({ label: t("settings.widgets.showFolder"), onClick: () => void m.reveal(d.folder!) });
+    // AgentMux Web has no file manager to show either in.
+    const shows = !hostLacks("nativeDialogs");
+    if (shows && d.folder) actions.push({ label: t("settings.widgets.showFolder"), onClick: () => void m.reveal(d.folder!) });
     // An installer (or an AppImage's next version) is shown in its folder, never opened: that would run it.
-    if (d.installer) actions.push({ label: appUpdate()?.install === "linux-appimage" ? t("maintenanceRows.showFile") : t("maintenanceRows.showInstaller"), onClick: () => void m.reveal(d.installer!) });
+    if (shows && d.installer) actions.push({ label: appUpdate()?.install === "linux-appimage" ? t("maintenanceRows.showFile") : t("maintenanceRows.showInstaller"), onClick: () => void m.reveal(d.installer!) });
     actions.push({ label: t("maintenanceRows.upgradeRestart"), onClick: () => m.runUpgrade(false), primary: true });
     return one({ icon: { glyph: "↑", tone: "update" }, text: t("maintenanceRows.isReady", { version: String(m.updaterVersion()) }), tip: d.folder ?? d.installer, actions });
 };

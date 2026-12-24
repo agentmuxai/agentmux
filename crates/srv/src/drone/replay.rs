@@ -8,13 +8,17 @@
 //! writes is **stubbed**, and says what it said in the run it replays, unless the person asks for it
 //! "for real". Blocks that only read run as they do.
 //!
+//! An Approval's yes covers one run: a replay that does it for real asks again before anything behind an
+//! Approval runs ([`ask_approvals_again`]). A replay that stubs keeps the answer the run replayed had.
+//!
 //! This module is the part that needs no engine: the new run's first checkpoint, and what a stub says.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
 use crate::drone::checkpoint::{Checkpoint, Fork};
+use crate::drone::types::DroneGraph;
 
 /// What a replaying run is told: where it came from, and what its stubbed blocks say.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +62,59 @@ impl Replay {
             None => json!({ "stubbed": true }),
         }
     }
+}
+
+/// What an Approval says from the start of a replay that does it for real until the person has
+/// answered it again. It is kept in the run's checkpoints, so a restart goes on asking.
+pub fn asked_again() -> Value {
+    json!({ "asked_again": true })
+}
+
+/// The blocks an edge or more after `from`.
+fn behind<'g>(graph: &'g DroneGraph, from: &str) -> BTreeSet<&'g str> {
+    let mut seen: BTreeSet<&'g str> = BTreeSet::new();
+    let mut next = vec![from.to_string()];
+    while let Some(at) = next.pop() {
+        for edge in graph.edges.iter().filter(|e| e.source == at) {
+            if seen.insert(edge.target.as_str()) {
+                next.push(edge.target.clone());
+            }
+        }
+    }
+    seen
+}
+
+/// For a replay that does it for real: each Approval that was answered yes by `first`'s step and has a
+/// block behind it still to run is put back to be answered, ahead of every block that is ready, the
+/// earliest first. A no to one of them ends the run.
+pub fn ask_approvals_again(first: &mut Checkpoint, graph: &DroneGraph) {
+    let finished: BTreeSet<&str> = first.position.finished.iter().map(String::as_str).collect();
+    let mut again: Vec<(usize, String)> = Vec::new();
+    for node in &graph.nodes {
+        let approval = node.data.get("kind").and_then(Value::as_str) == Some("approval");
+        let said_yes = first.outputs.get(&node.id).and_then(|o| o.get("approved")) == Some(&json!(true));
+        if !(approval && said_yes && finished.contains(node.id.as_str())) {
+            continue;
+        }
+        let after = behind(graph, &node.id);
+        if after.iter().any(|id| !finished.contains(id)) {
+            again.push((after.len(), node.id.clone()));
+        }
+    }
+    // An earlier Approval has more behind it than one after it.
+    again.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let ids: Vec<String> = again.into_iter().map(|(_, id)| id).collect();
+    first.position.finished.retain(|id| !ids.contains(id));
+    first.frontier.ready.retain(|id| !ids.contains(id));
+    for id in &ids {
+        first.outputs.insert(id.clone(), asked_again());
+        if !first.frontier.forced.contains(id) {
+            first.frontier.forced.push(id.clone());
+        }
+    }
+    let mut ready = ids;
+    ready.append(&mut first.frontier.ready);
+    first.frontier.ready = ready;
 }
 
 /// The first checkpoint of the run that replays from `at`, the checkpoint of an earlier run:

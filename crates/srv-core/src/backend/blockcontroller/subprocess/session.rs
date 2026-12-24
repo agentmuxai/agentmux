@@ -108,3 +108,19 @@ impl SubprocessController {
         inner.session_id = Some(sid.to_string());
     }
 }
+
+impl SubprocessController {
+    /// This turn's process was just spawned, resuming the session `resumed`.
+    pub(super) fn note_turn_spawned(&self, resumed: Option<&str>) {
+        self.health_monitor.note_turn_spawned(resumed, harness_price_unknown(&self.mstore, &self.block_id));
+    }
+}
+
+/// Whether the dollars the harness of the pane `block_id` reports are not what its calls cost: the pane is on a model
+/// route or a model server of the agent's own, and the harness prices such a model as one of its own. An API key with
+/// the harness's own models keeps its figure.
+pub(super) fn harness_price_unknown(mstore: &Option<std::sync::Arc<crate::backend::storage::store::Store>>, block_id: &str) -> bool {
+    let Some(block) = mstore.as_ref().and_then(|s| s.get::<crate::backend::obj::Block>(block_id).ok().flatten()) else { return false };
+    crate::backend::model_gateway::launch::pane_on_route(&block.meta)
+        || crate::backend::spawn_env::endpoint::own_claude_endpoint_of(&block.meta)
+}

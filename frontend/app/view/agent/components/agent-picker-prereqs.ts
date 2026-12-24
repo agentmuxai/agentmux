@@ -7,7 +7,7 @@
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { getPlatform } from "@/util/platformutil";
+import { srvPlatform } from "@/app/store/srv-info";
 import { resolveEffectiveLaunchProvider } from "../agent-launch-env";
 import { getProvider } from "../providers";
 import { needsProbe, prereqShortfall, shortfallLabel, type PrereqProbe } from "../providers/prereq-check";
@@ -20,10 +20,8 @@ export function createPrereqs() {
     // unless the user installs a new tool; the panel's Check again clears).
     const prereqCache = new Map<string, PrereqProbe>();
     const platformKey = (): "windows" | "macos" | "linux" => {
-        // Read from the CEF host's authoritative `getPlatform()` IPC
-        // rather than the deprecated `window.navigator.platform` —
-        // reagent P2 on PR #908.
-        switch (getPlatform()) {
+        // The tools are probed on srv's machine, which a browser's own system says nothing about.
+        switch (srvPlatform()) {
             case "win32":
                 return "windows";
             case "darwin":

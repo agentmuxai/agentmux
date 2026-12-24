@@ -94,6 +94,7 @@ let overlayReleased: (() => void) | null = null;
 vi.mock("@/app/platform/pane-overlay", () => ({
     useHiddenTabMarker: () => () => undefined,
     overlayCoversPane: (blockId: string) => overlayOver === blockId,
+    onKeyOverlayPlaced: () => () => {},
     onPaneOverlayReleased: (cb: () => void) => {
         overlayReleased = cb;
         return () => {};

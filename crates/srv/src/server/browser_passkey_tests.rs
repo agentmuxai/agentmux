@@ -245,6 +245,37 @@ async fn a_registration_on_a_login_for_another_site_or_with_no_login_arms_nothin
 }
 
 #[tokio::test]
+async fn a_registration_whose_passkey_could_not_be_kept_asks_nobody_and_arms_nothing() {
+    let s = setup().await;
+    let login = login(&s, &[]);
+    let store = &s.state.identity_store;
+    let closed = vault::vaults::create(store, "Closed", vault::vaults::VaultAgents::None).unwrap();
+    vault::vaults::set_signin_vault(store, &s.profile, &closed.id).unwrap();
+    let (status, body) = call(&s, "register", Some(&login)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("couldn't be kept"), "{body}");
+    assert!(armed(&s).is_none(), "the browser was never asked to make a key");
+}
+
+#[tokio::test]
+async fn a_page_that_left_while_the_person_was_asked_arms_nothing() {
+    let s = setup().await;
+    let login = login(&s, &[]);
+    let (host, agent) = (s.host.clone(), s.auth.agent_id.clone());
+    let ask = tokio::spawn(async move {
+        while uses::uses().list().iter().all(|u| u.agent != agent) {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        *host.page.lock().unwrap() = "https://elsewhere.example.net".to_string();
+        answer_when_asked(agent, Decision::Once).await
+    });
+    let (status, body) = call(&s, "register", Some(&login)).await;
+    ask.await.unwrap();
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(armed(&s).is_none());
+}
+
+#[tokio::test]
 async fn a_second_step_waits_for_the_first_and_an_unknown_mode_is_refused() {
     let s = setup().await;
     passkey(&s);

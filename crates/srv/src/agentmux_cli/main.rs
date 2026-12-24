@@ -25,6 +25,7 @@ mod channel;
 mod vault_key;
 mod keyring_probe;
 mod launchd_app;
+mod prepare_child;
 mod process;
 mod reach;
 mod service;
@@ -278,6 +279,8 @@ fn dispatch(cli: Cli) -> i32 {
     }
     // Read before `context` takes the terminal's AgentMux variables out of the environment: an agent's terminal carries its id.
     let in_an_agents_terminal = std::env::var_os("AGENTMUX_AGENT_ID").is_some_and(|v| !v.is_empty());
+    // Likewise for any pane, a person's terminal too.
+    let in_a_pane = in_an_agents_terminal || std::env::var_os("AGENTMUX_BLOCKID").is_some_and(|v| !v.is_empty());
     // `jekt` never takes an identity from the environment; say so before `context` removes them.
     if matches!(&cli.command, Cmd::Jekt(_)) {
         jekt::warn_ignored_env();
@@ -290,17 +293,7 @@ fn dispatch(cli: Cli) -> i32 {
         Cmd::Run(args) => cmd_run(&paths, &args),
         Cmd::Start(args) => cmd_start(&paths, &args),
         Cmd::Stop { force } => cmd_stop(&paths, force),
-        Cmd::Restart(args) => {
-            if let Some(code) = service_ignores(&paths, &args) {
-                return code;
-            }
-            // Saved settings are the choice of port when there are any; the old port is kept only when setup never ran.
-            let args = if settings::settings_path(&paths.instance_dir).exists() { args } else { restart_args(running(&paths), args) };
-            match cmd_stop(&paths, false) {
-                0 => cmd_start(&paths, &args),
-                code => code,
-            }
-        }
+        Cmd::Restart(args) => cmd_restart(&paths, args, in_a_pane),
         Cmd::Setup(args) => setup_run::cmd_setup(&paths, &args),
         Cmd::Doctor { json, port } => doctor::command(&paths, json, port),
         Cmd::Status { json } => status::cmd_status(&paths, json),
@@ -343,6 +336,64 @@ fn service_ignores(paths: &DataPaths, args: &ServerArgs) -> Option<i32> {
     service_here(paths)?;
     warn!("AgentMux starts from its service, which uses the saved settings, so these flags would be ignored. Change them with `agentmux setup` (for example `agentmux setup --port 7500`).");
     Some(2)
+}
+
+/// How `restart` is carried out. A pane's processes end with the server that holds them, so a command run in one must
+/// not be the one that stops it: it would never get to starting it again.
+#[derive(Debug, PartialEq, Eq)]
+enum RestartWay {
+    /// The service manager does it in one request, which it finishes whatever becomes of this command.
+    Service,
+    /// The server starts a `restart` of its own, outside its panes.
+    Outside,
+    /// Stop, then start.
+    Here,
+}
+
+/// `service`: a service manager that restarts in one request (systemd, launchd; not the Windows logon task).
+fn restart_way(service: bool, from_a_pane_of_a_running_server: bool) -> RestartWay {
+    match (service, from_a_pane_of_a_running_server) {
+        (true, _) => RestartWay::Service,
+        (false, true) => RestartWay::Outside,
+        (false, false) => RestartWay::Here,
+    }
+}
+
+fn cmd_restart(paths: &DataPaths, args: ServerArgs, in_a_pane: bool) -> i32 {
+    if let Some(code) = service_ignores(paths, &args) {
+        return code;
+    }
+    let flags_given = args.any();
+    // Saved settings are the choice of port when there are any; the old port is kept only when setup never ran.
+    let args = if settings::settings_path(&paths.instance_dir).exists() { args } else { restart_args(running(paths), args) };
+    let service = service_here(paths).filter(|_| !cfg!(windows));
+    match restart_way(service.is_some(), in_a_pane && running(paths).is_some()) {
+        RestartWay::Service => {
+            state::clear_blocked(&paths.instance_dir);
+            match service.ok_or_else(|| "no service".to_string()).and_then(|home| service::control(&home, &paths.channel, "restart")) {
+                Ok(()) => status::wait_for_server(paths, None),
+                Err(e) => fail(&e),
+            }
+        }
+        RestartWay::Outside if flags_given => fail("flags cannot be passed on from inside a pane: run this from a terminal outside AgentMux"),
+        RestartWay::Outside => match client::run_client(paths, "restart", &[], true) {
+            (0, _) => {
+                println!("AgentMux is restarting. This terminal ends with it; AgentMux is back in a few seconds.");
+                0
+            }
+            _ => fail("AgentMux could not start a restart from inside this pane, and stopping it from here would leave it off. Run `agentmux restart` from a terminal outside AgentMux."),
+        },
+        RestartWay::Here => match cmd_stop(paths, false) {
+            0 => match cmd_start(paths, &args) {
+                0 => 0,
+                _ => {
+                    warn!("AgentMux did not start; trying once more.");
+                    cmd_start(paths, &args)
+                }
+            },
+            code => code,
+        },
+    }
 }
 
 /// A restart keeps the port the running server was started on unless a flag says otherwise. The program is not kept:
@@ -560,6 +611,9 @@ fn cmd_run(paths: &DataPaths, args: &ServerArgs) -> i32 {
     if let Err(code) = prepare_data(paths, &srv) {
         return code;
     }
+    if prepare_child::PREPARING.stopping() {
+        return 0;
+    }
     if let Ok(exe) = stable_exe() {
         launchd_app::schedule_if_needed(paths, &exe, data_home_override().as_deref());
     }
@@ -599,18 +653,28 @@ fn prepare_data(paths: &DataPaths, srv: &Path) -> Result<(), i32> {
     let log = |e: std::io::Error| fail(&format!("cannot open the log of AgentMux Headless: {e}"));
     let out = state::open_log(&paths.instance_dir).map_err(log)?;
     let err = out.try_clone().map_err(log)?;
-    let status = Command::new(srv)
-        .arg("--wavedata")
+    let mut cmd = Command::new(srv);
+    cmd.arg("--wavedata")
         .arg(&paths.data_dir)
         .args(["migrate", "--prepare"])
         .envs(paths.to_env_vars())
         // Argument parsing asks for a key; the migration never uses it.
         .env("AGENTMUX_AUTH_KEY", "migrate-placeholder")
+        // It prepares for a Headless: its place in the shared folder is a Headless's, never a desktop's.
+        .env(agentmux_srv_core::registry::shared_guard::PREPARE_FOR_HEADLESS_ENV, "1")
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err)
-        .no_window()
-        .status();
+        .no_window();
+    // The preparation also backs up the shared stores, which alone can take a long time.
+    let written = vec![paths.data_dir.clone(), paths.state_dir.join("backups")];
+    let mut progress = prepare_child::Progress::new(written, paths.data_dir.join(winsvc_plan::PROGRESS_FILE));
+    let status = match prepare_child::PREPARING.run(&mut cmd, prepare_child::BEAT, || progress.beat()) {
+        Ok(prepare_child::Ran::Ended(status)) => Ok(status),
+        // A stop ended it: the start ends cleanly, so nothing starts the service again by itself.
+        Ok(prepare_child::Ran::Stopped) => return Err(0),
+        Err(e) => Err(e),
+    };
     match status {
         Ok(s) if s.success() => Ok(()),
         Ok(s) if s.code() == Some(agentmux_common::srv_stderr::SHARED_FOLDER_HELD_EXIT) => Err(refusal::refused_beside_another(paths)),
@@ -886,6 +950,45 @@ fn run_update_offline(paths: &DataPaths, srv: &Path, port: u16, args: &[String])
     command.status()
 }
 
+/// Why the program folder `plain_base` cannot go: another server depends on it.
+fn used_by_another(paths: &DataPaths, home: &Path, plain_base: &Path) -> Option<String> {
+    // The program folder is shared by every channel run from this install: another channel whose running server, or whose
+    // login service, is a program inside it would be left with its program gone. A channel whose program is somewhere
+    // else (a package unpacked by hand, the folder the install script used before the rename) does not depend on it.
+    let in_use: Vec<String> = paths
+        .instance_dir
+        .parent()
+        .map(|channels| uninstall::other_channels(channels, &paths.channel))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|name| {
+            service::runs_from(home, name, plain_base)
+                || paths
+                    .instance_dir
+                    .parent()
+                    .is_some_and(|c| state::read(&c.join(name)).is_some_and(|s| process::is_server(s.pid) && uninstall::is_under(&service::plain_path(&s.srv), plain_base)))
+        })
+        .collect();
+    if !in_use.is_empty() {
+        return Some(format!(
+            "the install is also used by the channel(s) {}: stop each (`agentmux --channel <name> stop`) and remove its login service (`agentmux --channel <name> setup --no-service --no-start`), then run uninstall again",
+            in_use.join(", ")
+        ));
+    }
+    // A server started with another `--home` keeps its record there, so the channel folders above do not list it: look at
+    // what runs.
+    let elsewhere: Vec<String> = uninstall::strays(&process::all(), running(paths).map(|s| s.pid), plain_base)
+        .iter()
+        .filter_map(|p| Some(format!("process {} ({})", p.pid, service::plain_path(p.server.as_deref()?).display())))
+        .collect();
+    (!elsewhere.is_empty()).then(|| {
+        format!(
+            "the install is also used by a server that is not one of this home's: {}. Stop it where it was started (`agentmux --home <its home> --channel <its channel> stop`) and remove its login service, then run uninstall again",
+            elsewhere.join(", ")
+        )
+    })
+}
+
 /// Remove what the install command put in place: stop it, take away its login service, its links and its program
 /// folder, and (only with `--remove-data`, asked first) this channel's own folder.
 fn cmd_uninstall(paths: &DataPaths, remove_data: bool, yes: bool) -> i32 {
@@ -921,29 +1024,9 @@ fn cmd_uninstall(paths: &DataPaths, remove_data: bool, yes: bool) -> i32 {
             return 1;
         }
     }
-    // The program folder is shared by every channel run from this install: another channel whose running server, or whose
-    // login service, is a program inside it would be left with its program gone. A channel whose program is somewhere
-    // else (a package unpacked by hand, the folder the install script used before the rename) does not depend on it.
     let plain_base = service::plain_path(&base);
-    let in_use: Vec<String> = paths
-        .instance_dir
-        .parent()
-        .map(|channels| uninstall::other_channels(channels, &paths.channel))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|name| {
-            service::runs_from(&home, name, &plain_base)
-                || paths
-                    .instance_dir
-                    .parent()
-                    .is_some_and(|c| state::read(&c.join(name)).is_some_and(|s| process::is_server(s.pid) && uninstall::is_under(&service::plain_path(&s.srv), &plain_base)))
-        })
-        .collect();
-    if !in_use.is_empty() {
-        return fail(&format!(
-            "the install is also used by the channel(s) {}: stop each (`agentmux --channel <name> stop`) and remove its login service (`agentmux --channel <name> setup --no-service --no-start`), then run uninstall again",
-            in_use.join(", ")
-        ));
+    if let Some(refusal) = used_by_another(paths, &home, &plain_base) {
+        return fail(&refusal);
     }
     // A service of this channel's name that starts a server on another folder is that server's, and stays.
     if let Some(refusal) = service_elsewhere(paths, "`uninstall` would remove it") {
@@ -1232,6 +1315,14 @@ mod tests {
 
     /// A record whose process is not the server is cleared and never signalled: this test process has
     /// the record's id, and is not `agentmux-srv`.
+    #[test]
+    fn a_restart_run_in_a_pane_is_never_stopped_by_that_pane() {
+        assert_eq!(restart_way(false, true), RestartWay::Outside);
+        assert_eq!(restart_way(true, true), RestartWay::Service);
+        assert_eq!(restart_way(true, false), RestartWay::Service);
+        assert_eq!(restart_way(false, false), RestartWay::Here);
+    }
+
     #[test]
     fn stop_clears_a_record_whose_process_is_not_the_server() {
         with_channel(|paths| {

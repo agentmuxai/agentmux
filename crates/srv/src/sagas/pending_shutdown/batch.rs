@@ -3,7 +3,7 @@
 
 //! One window for several agents (`SPEC_COUNTDOWN_BUTTONS_AND_BATCH_AGENT_ACTIONS_2026_10_28.md` §4).
 //! A `Stop agents` over five agents is one request: one deadline, one OS notification ("Closing 5
-//! agents: A, B, C and 2 more in 30 s") with Keep running and Close now for all of them, and one
+//! agents: A, B, C and 2 more in 10 s") with Keep running and Close now for all of them, and one
 //! audit entry. Each agent's own pane keeps its banner, and its Keep running keeps that agent only.
 //!
 //! A block that already has an active request joins that one, as it always did; only the blocks no

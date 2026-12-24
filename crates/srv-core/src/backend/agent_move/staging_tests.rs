@@ -370,3 +370,40 @@ fn what_the_person_was_shown_about_the_route_is_kept_with_the_move() {
     st.offer(&offer("m-none", &other, 100), 1).unwrap();
     assert_eq!(st.route_shown_of("m-none", &other).unwrap(), "");
 }
+
+/// The source may not have heard that the agent was registered, and may ask again only days later: a computer was off, or
+/// nobody looked. The answer is still here then.
+#[test]
+fn a_move_that_was_registered_is_still_known_when_the_source_asks_weeks_later() {
+    let (st, keep) = area();
+    let day = 24 * 60 * MIN;
+    st.offer(&offer("m1", &mine(), 100), 0).unwrap();
+    st.decide("m1", &mine(), 1, true).unwrap();
+    st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1).unwrap();
+    st.mark_staged("m1", &mine(), 1).unwrap();
+    st.begin_commit("m1", &mine(), 1).unwrap();
+    st.mark_committed("m1", &mine()).unwrap();
+    // One that ended without the agent arriving has nothing to answer later.
+    st.offer(&offer("m2", &mine(), 100), 0).unwrap();
+    st.abort("m2", &mine()).unwrap();
+
+    st.sweep(30 * day);
+    assert_eq!(st.status("m1", &mine()).map(|s| s.state), Ok(MoveState::Committed));
+    assert!(!keep.path().join("staging").join("m1").join("chunks").exists(), "only its record is kept");
+    assert_eq!(st.status("m2", &mine()), Err(StageError::Unknown));
+    // It holds no place: another move from the same computer is taken.
+    st.offer(&offer("m3", &mine(), 100), 30 * day).unwrap();
+
+    st.sweep(91 * day);
+    assert_eq!(st.status("m1", &mine()), Err(StageError::Unknown), "not for ever");
+}
+
+/// The source stops the agent before it knows how large its archive is, so every archive it can write is one that may be
+/// offered here; whether the disk has room for it is asked apart from this.
+#[test]
+fn the_largest_archive_a_computer_can_write_may_be_offered() {
+    let largest = crate::backend::agent_archive::Limits::default().max_total_bytes;
+    let (st, _keep) = area();
+    assert_eq!(st.offer(&offer("m1", &mine(), largest), 0), Ok(()));
+    assert!(matches!(st.offer(&offer("m2", &who("install-b", "r"), largest * 2), 0), Err(StageError::Busy(_))));
+}
