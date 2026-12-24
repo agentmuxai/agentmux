@@ -126,6 +126,8 @@ fn pane_clip() -> bool {
 /// Get details for the About modal.
 pub fn get_about_modal_details(state: &Arc<AppState>) -> serde_json::Value {
     let version = env!("CARGO_PKG_VERSION");
+    // The launcher's decision: it starts the host without background mode when there is no tray.
+    let keeps_running = state.host_state.lock().background_service_enabled;
     let endpoints = state.backend_endpoints.lock();
     let channel = agentmux_common::DataPaths::from_env()
         .map(|p| p.channel)
@@ -148,6 +150,7 @@ pub fn get_about_modal_details(state: &Arc<AppState>) -> serde_json::Value {
         // Whether a Views pane under a menu is cut around it and stays live (`views_clip::reported`),
         // so the page freezes no frame for it. macOS masks its panes without this.
         "paneClip": pane_clip(),
+        "keepsRunning": keeps_running,
         "arch": std::env::consts::ARCH,
         "backendEndpoints": {
             "ws": endpoints.ws_endpoint,
@@ -732,6 +735,20 @@ pub fn is_disallowed_pane_nav_scheme(url: &str) -> bool {
                 return !matches!(nested_scheme.as_deref(), Some("http") | Some("https"));
             }
             false
+        }
+    }
+}
+
+#[cfg(test)]
+mod about_details_tests {
+    use super::*;
+
+    #[test]
+    fn they_say_whether_closing_the_last_window_leaves_the_app_running() {
+        let state = Arc::new(AppState::default());
+        for on in [false, true] {
+            state.host_state.lock().background_service_enabled = on;
+            assert_eq!(get_about_modal_details(&state)["keepsRunning"], on);
         }
     }
 }
