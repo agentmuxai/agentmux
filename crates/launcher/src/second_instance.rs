@@ -22,23 +22,31 @@ use crate::logging::log;
 ///   0 silently so the user isn't punished for double-clicking
 ///   quickly.
 /// - `Fatal` — port file is readable, but the HTTP path failed
-///   (connect refused, write failed, timeout). Either a hung
-///   host or a non-running-instance source of
+///   (connect refused, write failed, closed with no answer).
+///   Either a hung host or a non-running-instance source of
 ///   `ERROR_ACCESS_DENIED` (namespace conflict, security
 ///   descriptor failure). Caller surfaces the dialog so the user
 ///   sees a real problem rather than a silent no-op.
+/// - `Unanswered` — the request was sent and nothing came back in
+///   [`ANSWER_WAIT`]: a hung host, said like `Fatal`. It is not sent
+///   again, since the host still has it and would act on every copy.
 pub(crate) enum ForwardError {
     Transient(String),
     Fatal(String),
+    Unanswered(String),
 }
 
 impl ForwardError {
     pub(crate) fn reason(&self) -> &str {
         match self {
-            Self::Transient(r) | Self::Fatal(r) => r,
+            Self::Transient(r) | Self::Fatal(r) | Self::Unanswered(r) => r,
         }
     }
 }
+
+/// How long the running instance's host has to answer a forwarded request. A busy host takes a while; one that says
+/// nothing for this long is taken as hung.
+const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// How long a relaunch keeps at it when the running instance's host didn't
 /// take its `open_new_window`: long enough for an instance that is quitting
@@ -78,6 +86,10 @@ pub(crate) fn await_running_instance<T>(
             return Handoff::GaveUp(last);
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
+        // A request still unanswered is with the host; sending it again would open a window for each copy.
+        if matches!(last, ForwardError::Unanswered(_)) {
+            continue;
+        }
         match try_forward() {
             Ok(()) => return Handoff::Forwarded,
             Err(e) => last = e,
@@ -199,12 +211,18 @@ fn forward_host_body(
     // — `Connection: close` lets the server drop the socket once
     // the response is written, so a single short read is enough
     // to keep the connection alive past handler dispatch.
-    stream
-        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
-        .ok();
+    //
+    // The read is also the only sign the host is there: a frozen one's port still connects and takes the request.
+    stream.set_read_timeout(Some(ANSWER_WAIT)).ok();
     let mut sink = [0u8; 64];
-    let _ = stream.read(&mut sink);
-    Ok(())
+    match stream.read(&mut sink) {
+        Ok(0) => Err(ForwardError::Fatal(format!("127.0.0.1:{port} closed the connection without an answer"))),
+        Ok(_) => Ok(()),
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Err(ForwardError::Unanswered(
+            format!("no answer from 127.0.0.1:{port} in {}s", ANSWER_WAIT.as_secs()),
+        )),
+        Err(e) => Err(ForwardError::Fatal(format!("read the answer from 127.0.0.1:{port}: {e}"))),
+    }
 }
 
 /// User-facing message for an actual second-instance collision (not a
@@ -269,15 +287,17 @@ fn print_dev_instance_collision(channel: &str, data_dir: &std::path::Path, socke
 /// SPEC_MACOS_LAUNCH_COHERENCE_2026_06_18.md.
 #[cfg(target_os = "macos")]
 pub(crate) fn forward_open_new_window_or_log(data_dir: &std::path::Path, dir_hash: &str) {
-    match forward_open_new_window(data_dir, dir_hash) {
+    // Off the caller's thread, which is the app's main one: a hung host is waited for.
+    let (data_dir, dir_hash) = (data_dir.to_path_buf(), dir_hash.to_string());
+    std::thread::spawn(move || match forward_open_new_window(&data_dir, &dir_hash) {
         Ok(()) => log("forwarded open_new_window to existing instance"),
         Err(ForwardError::Transient(reason)) => {
             log(&format!("open_new_window forward transient (host mid-startup?): {}", reason))
         }
-        Err(ForwardError::Fatal(reason)) => {
+        Err(ForwardError::Fatal(reason) | ForwardError::Unanswered(reason)) => {
             log(&format!("open_new_window forward failed: {}", reason))
         }
-    }
+    });
 }
 
 /// What a launcher that lost the single-instance race does: open a window in
@@ -338,12 +358,7 @@ pub(crate) fn bind_socket_with_recovery(
         Ok(l) => return l,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => { /* slow path below */ }
         Err(e) => {
-            log(&format!("FATAL: bind {} failed: {}", socket_path, e));
-            eprintln!(
-                "AgentMux failed to start: could not bind IPC socket.\n\nSocket: {}\nError: {}",
-                socket_path, e
-            );
-            std::process::exit(2);
+            crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: could not bind IPC socket.\n\nSocket: {}\nError: {}", crate::ipc::socket_file_named(dir_hash, ""), e));
         }
     }
 
@@ -359,15 +374,7 @@ pub(crate) fn bind_socket_with_recovery(
     {
         Ok(f) => f,
         Err(e) => {
-            log(&format!(
-                "FATAL: could not open recovery lockfile {}: {}",
-                lock_path, e
-            ));
-            eprintln!(
-                "AgentMux failed to start: could not open IPC recovery lockfile.\n\nLockfile: {}\nError: {}",
-                lock_path, e
-            );
-            std::process::exit(2);
+            crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: could not open IPC recovery lockfile.\n\nLockfile: {}\nError: {}", crate::ipc::socket_file_named(dir_hash, ".lock"), e));
         }
     };
     // Block until we have the lock — another launcher's recovery
@@ -377,15 +384,7 @@ pub(crate) fn bind_socket_with_recovery(
     // doesn't leak the lock.
     if unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX) } != 0 {
         let errno = std::io::Error::last_os_error();
-        log(&format!(
-            "FATAL: flock({}, LOCK_EX) failed: {}",
-            lock_path, errno
-        ));
-        eprintln!(
-            "AgentMux failed to start: could not acquire IPC recovery lock.\n\nLockfile: {}\nError: {}",
-            lock_path, errno
-        );
-        std::process::exit(2);
+        crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: could not acquire IPC recovery lock.\n\nLockfile: {}\nError: {}", crate::ipc::socket_file_named(dir_hash, ".lock"), errno));
     }
 
     // Retry the bind under the lock — another launcher may have
@@ -395,15 +394,7 @@ pub(crate) fn bind_socket_with_recovery(
         Ok(l) => return l,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => { /* probe below */ }
         Err(e) => {
-            log(&format!(
-                "FATAL: post-lock bind {} failed: {}",
-                socket_path, e
-            ));
-            eprintln!(
-                "AgentMux failed to start: post-lock IPC bind failed.\n\nSocket: {}\nError: {}",
-                socket_path, e
-            );
-            std::process::exit(2);
+            crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: post-lock IPC bind failed.\n\nSocket: {}\nError: {}", crate::ipc::socket_file_named(dir_hash, ""), e));
         }
     }
 
@@ -438,7 +429,17 @@ pub(crate) fn bind_socket_with_recovery(
                         return listener;
                     }
                     Handoff::Forwarded => log("forwarded open_new_window to existing instance"),
-                    Handoff::GaveUp(e) => log(&format!("open_new_window forward failed: {}", e.reason())),
+                    Handoff::GaveUp(e) => {
+                        log(&format!("open_new_window forward failed: {}", e.reason()));
+                        // As on Windows: a running instance that published its port and never answers is said. One that has
+                        // not published it yet is starting, and will open its own window.
+                        if let ForwardError::Fatal(reason) | ForwardError::Unanswered(reason) = &e {
+                            crate::install_gate::end_the_start(0, &format!(
+                                "AgentMux appears to already be running but isn't responding.\n\nData dir: {}\nReason: {reason}\n\nClose any leftover AgentMux processes and try again.",
+                                data_dir.display()
+                            ));
+                        }
+                    }
                 }
             }
             log(&format!(
@@ -485,25 +486,14 @@ pub(crate) fn bind_socket_with_recovery(
                     std::process::exit(0);
                 }
                 Err(retry_e) => {
-                    log(&format!(
-                        "FATAL: bind retry after stale-socket unlink failed: {}",
-                        retry_e
-                    ));
-                    eprintln!(
-                        "AgentMux failed to start: IPC rebind after stale cleanup failed.\n\nSocket: {}\nError: {}",
-                        socket_path, retry_e
-                    );
-                    std::process::exit(2);
+                    crate::install_gate::end_the_start(2, &format!("AgentMux failed to start: IPC rebind after stale cleanup failed.\n\nSocket: {}\nError: {}", crate::ipc::socket_file_named(dir_hash, ""), retry_e));
                 }
             }
         }
         Err(other) => {
-            log(&format!(
-                "[ipc] AddrInUse but connect probe failed in an unexpected way: {} — \
-                 treating as second instance and exiting cleanly",
-                other
+            crate::install_gate::end_the_start(0, &format!(
+                "AgentMux could not reach the AgentMux that seems to be running already.\n\nSocket: {}\nError: {other}\n\nClose any leftover AgentMux processes and try again.", crate::ipc::socket_file_named(dir_hash, "")
             ));
-            std::process::exit(0);
         }
     }
     // `lock_file` drops here; flock auto-released on close.
@@ -512,6 +502,80 @@ pub(crate) fn bind_socket_with_recovery(
 #[cfg(test)]
 mod tests {
     use super::{await_running_instance, ForwardError, Handoff};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_socket_that_cannot_be_bound_is_said_in_a_box() {
+        if crate::install_gate::box_probe::inside() {
+            let nowhere = std::path::Path::new("/nonexistent-agentmux-test");
+            super::bind_socket_with_recovery("/nonexistent-agentmux-test/launcher.sock", nowhere, "hash", "stable");
+            return;
+        }
+        let test = concat!(module_path!(), "::a_socket_that_cannot_be_bound_is_said_in_a_box");
+        let (shown, start_window_closed) = crate::install_gate::box_probe::shown_by(test, &[]);
+        assert!(shown.contains("could not bind IPC socket"), "{shown}");
+        assert!(start_window_closed);
+    }
+
+    /// A data folder whose host port file points at `server`.
+    fn host_at(server: &std::net::TcpListener) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let port = server.local_addr().unwrap().port();
+        std::fs::write(dir.path().join("ipc-port-test"), format!("{port}:token")).unwrap();
+        dir
+    }
+
+    /// A host that takes one request and then does `then` with the connection.
+    fn host(then: impl FnOnce(std::net::TcpStream) + Send + 'static) -> tempfile::TempDir {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let data = host_at(&server);
+        std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = std::io::Read::read(&mut stream, &mut request);
+            then(stream);
+        });
+        data
+    }
+
+    #[test]
+    fn a_host_that_takes_the_request_and_never_answers_has_not_been_handed_it() {
+        let data = host(|stream| {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            drop(stream);
+        });
+        let out = super::forward_open_new_window(data.path(), "test");
+        assert!(matches!(out, Err(ForwardError::Unanswered(_))));
+    }
+
+    #[test]
+    fn a_host_that_closes_with_no_answer_has_not_been_handed_it() {
+        let data = host(drop);
+        assert!(matches!(super::forward_open_new_window(data.path(), "test"), Err(ForwardError::Fatal(_))));
+    }
+
+    #[test]
+    fn a_busy_host_that_answers_late_has_been_handed_it() {
+        let data = host(|mut stream| {
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            let _ = std::io::Write::write_all(&mut stream, b"HTTP/1.1 200 OK\r\n\r\n");
+        });
+        assert!(super::forward_open_new_window(data.path(), "test").is_ok());
+    }
+
+    #[test]
+    fn a_request_still_unanswered_is_not_sent_again() {
+        let mut tries = 0;
+        let out = await_running_instance(
+            || {
+                tries += 1;
+                (tries == 3).then_some("socket")
+            },
+            || panic!("sent again"),
+            ForwardError::Unanswered("no answer".into()),
+        );
+        assert!(matches!(out, Handoff::Claimed("socket")));
+    }
 
     /// A relaunch during a quit takes the socket/pipe as soon as the old
     /// instance lets go of it, not after the whole wait.

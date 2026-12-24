@@ -1470,8 +1470,16 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               dist-flat/*
           fi
+          # GitHub makes a newly published release the latest one, which the install scripts and the update check follow. A
+          # re-run of an older release's failed jobs, after a newer version has shipped, must not take that from the newer one.
+          newest="$({ gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate --jq '.[] | select(.draft or .prerelease | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'; echo "$TAG"; } | sort -V | tail -n 1)"
+          latest=()
+          if [ "$newest" != "$TAG" ]; then
+            echo "::warning::${newest} is already published: ${TAG} is published without becoming the latest release"
+            latest=(--latest=false)
+          fi
           if [ "$publish" = yes ]; then
-            gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --draft=false ${latest[@]+"${latest[@]}"} --repo "$GITHUB_REPOSITORY"
           fi
 
       # Replaces LANDING_DEPLOY_TOKEN, which fingerprinted as an `a5af`

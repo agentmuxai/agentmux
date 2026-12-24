@@ -148,6 +148,10 @@ fn spawn_backend_with_data_dir(data_dir: &std::path::Path) -> (SrvGuard, String,
         .env("AGENTMUX_DEV_OPEN_RPC", "1")
         // Shared data stays with the data folder, never in the real home (srv refuses to start otherwise).
         .env("AGENTMUX_SHARED_DIR", data_dir.join("shared"))
+        // And so do the build lock and the shell files; those go to the person's home whatever the override says.
+        .env("AGENTMUX_HOME_OVERRIDE", data_dir)
+        .env("HOME", data_dir)
+        .env_remove("AGENTMUX_DATA_HOME")
         .env("AGENTMUX_DISABLE_CLOUD_SUBSCRIBER", "1")
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
@@ -424,10 +428,14 @@ fn sigterm_exits_process() {
 #[test]
 fn a_data_dir_outside_the_home_without_a_shared_dir_does_not_start() {
     let data_dir = tempfile::tempdir().expect("temp data dir");
+    // It is on its way to the person's home until it refuses.
+    let home = tempfile::tempdir().expect("temp home");
     let child = Command::new(env!("CARGO_BIN_EXE_agentmux-srv"))
         .env("AGENTMUX_AUTH_KEY", "integration-test-key-12345")
         .env("AGENTMUX_DATA_DIR", data_dir.path())
         .env("AGENTMUX_DISABLE_CLOUD_SUBSCRIBER", "1")
+        .env("HOME", home.path())
+        .env_remove("AGENTMUX_DATA_HOME")
         .env_remove("AGENTMUX_HOME_OVERRIDE")
         .env_remove("AGENTMUX_SHARED_DIR")
         .stdin(Stdio::null())
