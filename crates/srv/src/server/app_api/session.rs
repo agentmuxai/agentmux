@@ -171,6 +171,10 @@ fn preflight_input_from_meta(
             .remove("CLAUDE_CONFIG_DIR")
             .unwrap_or_default(),
     };
+    // The check reads Claude Code's transcripts. Another harness keeps its sessions elsewhere, so there is nothing
+    // to look in: the verdict is unknown and the pane says nothing.
+    let claude = matches!(obj::meta_get_string(meta, "agentProvider", "").as_str(), "" | "claude");
+    let config_dir = if claude { config_dir } else { String::new() };
 
     crate::backend::resume_preflight::PreflightInput {
         resume_flag: obj::meta_get_string(meta, "agent:resume_flag", "--resume"),
