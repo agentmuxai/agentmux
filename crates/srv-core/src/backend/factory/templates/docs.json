@@ -1,0 +1,95 @@
+{
+  "schemaVersion": "0.1",
+  "id": "docs",
+  "version": 1,
+  "type": "Docs and content",
+  "name": "Docs and content",
+  "description": "Ideas become published pages: draft, style and link checks, edit, approve and publish.",
+  "stages": [
+    {
+      "id": "ideas",
+      "name": "Ideas",
+      "colour": "muted",
+      "takes": [
+        "backlog",
+        "research"
+      ]
+    },
+    {
+      "id": "drafting",
+      "name": "Drafting",
+      "colour": "active",
+      "takes": [
+        "specd",
+        "progress"
+      ],
+      "seat": "writer"
+    },
+    {
+      "id": "needs",
+      "name": "Needs a person",
+      "colour": "attention",
+      "takes": [
+        "needs"
+      ]
+    },
+    {
+      "id": "edit",
+      "name": "Edit",
+      "colour": "review",
+      "takes": [
+        "review"
+      ],
+      "seat": "editor"
+    },
+    {
+      "id": "live",
+      "name": "Live",
+      "colour": "shipped",
+      "takes": [
+        "merged",
+        "released"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "id": "style-check",
+      "label": "Style check",
+      "after": "progress",
+      "who": "agent",
+      "needs": "marks",
+      "resets_on": "none"
+    },
+    {
+      "id": "link-check",
+      "label": "Link check",
+      "after": "progress",
+      "who": "agent",
+      "needs": "marks",
+      "resets_on": "none"
+    },
+    {
+      "id": "approval",
+      "label": "Approval",
+      "after": "review",
+      "who": "person",
+      "needs": "marks",
+      "resets_on": "none"
+    }
+  ],
+  "workers": [
+    {
+      "seat": "writer",
+      "harness": "claude",
+      "suggested_model": "mid-size",
+      "instructions": "You draft pages from the idea, in the house style."
+    },
+    {
+      "seat": "editor",
+      "harness": "claude",
+      "suggested_model": "strong",
+      "instructions": "You edit drafts for clarity, accuracy and style, and say what must change."
+    }
+  ]
+}

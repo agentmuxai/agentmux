@@ -518,3 +518,17 @@ async fn a_batch_is_refused_whole_over_the_commit_limit_and_off_it_is_admitted()
     admit_batch_with(&state, &wanted(&["c1", "c2"]), true, || Some(10.0)).await.expect("under the limit");
     release_batch(&state, &wanted(&["c1", "c2"]));
 }
+
+#[test]
+fn a_definitions_idle_timeout_is_never_its_own_minutes_or_the_hosts_window() {
+    assert_eq!(definition_idle_override(-1), Some(None), "-1 never stops it");
+    assert_eq!(definition_idle_override(0), None, "0 is every definition's default: the host's window decides");
+    assert_eq!(definition_idle_override(30), Some(Some(1_800_000)), "its own 30 minutes");
+    let now = 10_000_000_u64;
+    let mut never = live(true, AgentState::Idle, 0);
+    never.idle_override = definition_idle_override(-1);
+    assert!(!never.evictable() && !never.idle_expired(now, Some(3_600_000)), "a never-stop agent is not stopped by the host window");
+    let mut own = live(true, AgentState::Idle, now - 1_800_000);
+    own.idle_override = definition_idle_override(30);
+    assert!(own.idle_expired(now, Some(7_200_000)), "its 30 minutes, not the host's two hours");
+}

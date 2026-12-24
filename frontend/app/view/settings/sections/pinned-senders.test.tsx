@@ -130,7 +130,7 @@ describe("PinnedSenders", () => {
                     pinned_at: NOW - 3600,
                     uid_pins: 0,
                     bound_to: "starpower~abcd1234",
-                    refused: { key_fp: "bbbbbbbbbb", last_seen_at: NOW - 60, count: 1, why: "this key was retired on 2026-11-01 by starpower" },
+                    refused: { key_fp: "bbbbbbbbbb", last_seen_at: NOW - 60, count: 1, why: "this key was retired on 2026-11-01 by starpower", host_says: "not_here" },
                 },
                 { agent_id: "korp", key_fp: "cccccccccc", pinned_at: NOW - 3600, uid_pins: 0 },
             ],
@@ -139,8 +139,22 @@ describe("PinnedSenders", () => {
         render(() => <PinnedSenders />);
         await screen.findByText(/Vouched for by the install on starpower~abcd1234/);
         expect(screen.getByText(/Why it was not accepted: this key was retired on 2026-11-01 by starpower/)).toBeTruthy();
+        expect(screen.getByText(/The install the pin is bound to says: it does not hold this name/)).toBeTruthy();
         expect(screen.getByText(/Accepting it makes it the key for this name from now on/)).toBeTruthy();
         expect(screen.getByText(/Not tied to an install yet/)).toBeTruthy();
+    });
+
+    it("says beside a pin that a change an agent asked for is under review, and beside no other", async () => {
+        list.mockResolvedValue({
+            lan: [
+                { agent_id: "maop", key_fp: "aaaaaaaaaa", pinned_at: NOW - 3600, uid_pins: 0, review_id: "req-1" },
+                { agent_id: "korp", key_fp: "cccccccccc", pinned_at: NOW - 3600, uid_pins: 0 },
+            ],
+            wan: [{ agent_id: "lazo", channel: "stable", instance: "area54~abcd1234", pinned_at: NOW - 3600, review_id: "req-2" }],
+        });
+        render(() => <PinnedSenders />);
+        await screen.findByText(/Key aaaaaaaaaa/);
+        expect(screen.getAllByText(/A change to this pin is under review/)).toHaveLength(2);
     });
 
     it("reloads the list when srv says a pin changed", async () => {

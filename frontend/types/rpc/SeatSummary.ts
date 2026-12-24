@@ -10,4 +10,8 @@ export type SeatSummary = { role: "leader" | "worker" | "specialist" | "platform
 /**
  * `null`: the agent reports to the operator.
  */
-lead: SeatLead | null, area: string | null, };
+lead: SeatLead | null, 
+/**
+ * The further leads, in the order they were set; left out when there are none.
+ */
+also_leads?: Array<SeatLead>, area: string | null, };

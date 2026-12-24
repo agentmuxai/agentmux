@@ -2,33 +2,33 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * One Drone pane with Jobs in it (docs/specs/SPEC_FOLD_JOBS_INTO_THE_DRONE_PANE_2026_12_18.md §3, §8):
- * Jobs is its first (default) section, Drones the second; the Jobs view and the Drone cards/builder share the pane;
- * the naming sentence, the kind marks, the cross-links and the one-shot `drone:job` meta work in it.
+ * One Drone pane with Runs in it (docs/specs/SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §4):
+ * Drones is its first (default) section, Runs the second; the history reads from `runs.list`, a
+ * run's detail opens its drone here, and the one-shot `drone:job` meta resolves a run, a trigger
+ * id, or an older job id to its run.
  */
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { JobsListResult } from "@/types/rpc/JobsListResult";
-import type { JobView } from "@/types/rpc/JobView";
 import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
+import type { NextRunEntry } from "@/types/rpc/NextRunEntry";
+import type { RunRow } from "@/types/rpc/RunRow";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 
 const rpc = vi.hoisted(() => ({
-    jobs: vi.fn(),
-    runs: vi.fn(),
+    runsList: vi.fn(),
     act: vi.fn(),
     templates: vi.fn(),
     drones: vi.fn(),
     cards: vi.fn(),
     getDrone: vi.fn(),
+    getDroneRun: vi.fn(),
 }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
-        JobsListCommand: () => rpc.jobs(),
-        JobsRunsCommand: (_c: unknown, d: unknown) => rpc.runs(d),
+        RunsListCommand: (_c: unknown, d: unknown) => rpc.runsList(d),
         JobsActCommand: (_c: unknown, d: unknown) => rpc.act(d),
         JobsTemplatesListCommand: () => rpc.templates(),
         JobsReportersListCommand: () => Promise.resolve({ reporters: [] }),
@@ -37,6 +37,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         ListDroneCardsCommand: () => rpc.cards(),
         ListDroneRunsCommand: () => Promise.resolve([]),
         GetDroneCommand: (_c: unknown, d: unknown) => rpc.getDrone(d),
+        GetDroneRunCommand: (_c: unknown, d: unknown) => rpc.getDroneRun(d),
         ListBundlesCommand: () => Promise.resolve([]),
     },
 }));
@@ -56,25 +57,76 @@ vi.stubGlobal(
     }
 );
 
-import { DEFAULTS, mkJob, mkRun, NOW } from "@/app/view/warden-jobs/jobs-fixtures";
 import { DroneViewModel } from "./drone-model";
 import { DroneView } from "./drone-view";
 import { create } from "./drone-instance";
 
-const CLOUD = { reporter: "nightly-bot", reporter_pinned: true, grace_minutes: 30, max_run_minutes: 120, run_now_link: null, run_now_ask_owner: null, approved_at_ms: 0 };
+const NOW = 1_800_000_000_000;
 
-function listOf(jobs: JobView[], pausedAll = false): JobsListResult {
-    return { jobs, paused_all: pausedAll ? { value: "1", set_at_ms: NOW - 60_000, set_by: "operator" } : null, now_ms: NOW, defaults: DEFAULTS, dropped: [] };
+function runRow(over: Partial<RunRow> = {}): RunRow {
+    return {
+        result: "done",
+        failing: false,
+        source: "trigger",
+        trigger_name: "",
+        drone_id: "d1",
+        drone_name: "Nightly build",
+        drone_gone: false,
+        drone_run_id: null,
+        has_steps: false,
+        cloud_run_now_link: null,
+        cloud_run_now_ask_owner: null,
+        id: "r-1",
+        job_id: "t-1",
+        job_source: "drone",
+        job_name: "Nightly build",
+        template_id: "",
+        template_version: "",
+        trigger: "cron",
+        scheduled_for_ms: null,
+        triggered_by: "",
+        attempt: 1,
+        state: "done",
+        reason: "",
+        infra: "",
+        outcome: "",
+        summary: "",
+        target_agent_uid: "",
+        block_id: "",
+        turn_id: null,
+        account_id: "",
+        provider: "",
+        started_at_ms: NOW - 3_600_000,
+        ended_at_ms: NOW - 3_480_000,
+        cost_usd: 0.5,
+        cost_known: true,
+        cost_partial: false,
+        output_tokens: 0,
+        steps: 0,
+        links: {},
+        skip_count: 0,
+        last_skip_at_ms: null,
+        reporter: "",
+        recorded_by: "",
+        ...over,
+    };
 }
 
-function jobs(): JobView[] {
-    return [
-        mkJob({ id: "j-msg", name: "Nightly build", action: { kind: "message", name: "Builder" }, recent: [mkRun()] }),
-        mkJob({ id: "j-task", name: "File the report", action: { kind: "task", name: "" }, recent: [mkRun({ id: "r-task" })] }),
-        mkJob({ id: "j-spawn", name: "Wake a worker", action: { kind: "spawn", name: "Builder" }, recent: [mkRun({ id: "r-spawn" })] }),
-        mkJob({ id: "d-graph", source: "drone", name: "Say hello", action: { kind: "drone", name: "Say hello" }, expression: "", owner: "", actions: false, next_run_ms: null, recent: [mkRun({ id: "r-drone", job_id: "d-graph", job_source: "drone" })] }),
-        mkJob({ id: "c-cloud", source: "cloud", name: "Cloud backup", action: { kind: "cloud", name: "" }, trigger_kind: "manual", expression: "", target: "", actions: false, cloud: CLOUD }),
-    ];
+const NEXT: NextRunEntry = {
+    drone_id: "d1",
+    drone_name: "Nightly build",
+    trigger_id: "t-weekday",
+    trigger_name: "Weekday build",
+    trigger_kind: "cron",
+    next_run_ms: NOW + 60_000,
+    event_only: false,
+    running: false,
+    paused: false,
+    paused_reason: "",
+};
+
+function runsResult(runs: RunRow[], nextRuns: NextRunEntry[] = [NEXT]) {
+    return { next_runs: nextRuns, runs, paused_all: null, now_ms: NOW, dropped: [], has_more: false };
 }
 
 const drone = (id: string, name: string): DroneDefinition => ({
@@ -124,154 +176,403 @@ function mount(initialMeta: Record<string, unknown> = {}) {
     return { container, ...h, instance };
 }
 
+function unmount() {
+    cleanupView?.();
+    cleanupView = null;
+    cleanup();
+}
+
 beforeEach(() => {
-    rpc.jobs.mockResolvedValue(listOf(jobs()));
-    rpc.runs.mockResolvedValue({ runs: [] });
+    rpc.runsList.mockResolvedValue(
+        runsResult([
+            runRow({ id: "r-weekday", job_id: "t-weekday", trigger_name: "Weekday build" }),
+            runRow({ id: "r-manual", job_id: "m-1", source: "manual", trigger_name: "", started_at_ms: NOW - 7_200_000, ended_at_ms: NOW - 7_140_000 }),
+            runRow({ id: "r-agent", job_id: "a-1", source: "agent", drone_id: "d2", drone_name: "Helper", result: "failed", failing: true }),
+            runRow({
+                id: "r-cloud",
+                job_id: "c-1",
+                source: "cloud",
+                drone_id: "",
+                drone_name: "",
+                job_name: "Cloud backup",
+                reporter: "nightly-bot",
+                cloud_run_now_ask_owner: "the nightly-bot owner",
+            }),
+        ])
+    );
     rpc.act.mockResolvedValue({ ok: true, run_id: "r9", outcome: "delivered", error: null });
     rpc.templates.mockResolvedValue({ templates: [], publishers: [], catalogs: [] });
     rpc.drones.mockResolvedValue([]);
     rpc.cards.mockResolvedValue([]);
     rpc.getDrone.mockImplementation(async ({ id }: { id: string }) => drone(id, "Say hello"));
+    rpc.getDroneRun.mockResolvedValue(null);
     // The resolver applies the place's focus meta to the pane it reuses, as the real one does.
     openDest.fn.mockImplementation(async (dest: { view: string; place?: string; values?: Record<string, string> }) => {
         if (dest.place === "graph" && dest.values?.drone) hostApply?.({ "drone:section": "drones", "drone:open": dest.values.drone });
-        if (dest.place === "job" && dest.values?.job) hostApply?.({ "drone:section": "jobs", "drone:job": dest.values.job });
+        if (dest.place === "run" && dest.values?.run) hostApply?.({ "drone:section": "runs", "drone:job": dest.values.run });
         return { outcome: "opened", label: "" };
     });
 });
 
 afterEach(() => {
-    cleanupView?.();
-    cleanupView = null;
+    unmount();
     hostApply = null;
-    cleanup();
     vi.clearAllMocks();
 });
 
 describe("the Drone pane's sections", () => {
-    it("opens on Jobs (its default) with the Jobs | Drones tab row and the exact naming sentence", async () => {
+    it("opens on Drones (its default) with the Drones | Runs tab row", async () => {
         const { container } = mount();
-        expect(screen.getByRole("tab", { name: "Jobs" })).toHaveAttribute("aria-selected", "true");
-        expect(screen.getByRole("tab", { name: "Drones" })).toHaveAttribute("aria-selected", "false");
+        expect(screen.getByRole("tab", { name: "Drones" })).toHaveAttribute("aria-selected", "true");
+        expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "false");
         expect(container.querySelector(".drone-trigger-title")).toBeNull();
-        await waitFor(() => expect(screen.getByText("Nightly build")).toBeInTheDocument());
-        expect(screen.getByText("Everything that runs by itself is a job: a job is when it runs, a drone is what runs. A schedule is read in its own time zone.")).toBeInTheDocument();
+        await waitFor(() => expect(container.querySelector('[data-testid="drone-landing"]')).toBeTruthy());
     });
 
-    it("switches to Drones with the cards, keeping the section row", async () => {
-        const { container } = mount();
-        fireEvent.click(screen.getByRole("tab", { name: "Drones" }));
-        await waitFor(() => expect(screen.getByRole("tab", { name: "Drones" })).toHaveAttribute("aria-selected", "true"));
-        expect(container.querySelector('[data-testid="drone-landing"]')).toBeTruthy();
-        expect(screen.getByRole("tab", { name: "Jobs" })).toBeInTheDocument();
+    it("switches to Runs with the next-run strip and the run history, keeping the section row", async () => {
+        mount();
+        fireEvent.click(screen.getByRole("tab", { name: "Runs" }));
+        await waitFor(() => expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true"));
+        await waitFor(() => expect(rpc.runsList).toHaveBeenCalled());
+        await waitFor(() => expect(screen.getByText("Next runs")).toBeInTheDocument());
+        expect(screen.getByText("Weekday build")).toBeInTheDocument();
+        expect(screen.getByRole("tab", { name: "Drones" })).toBeInTheDocument();
     });
 
     it("keeps the section row on the builder as well", async () => {
         const { container } = mount({ "drone:section": "drones", "drone:open": "d1" });
         await waitFor(() => expect(container.querySelector(".drone-bar")).toBeTruthy());
-        expect(screen.getByRole("tab", { name: "Jobs" })).toBeInTheDocument();
+        expect(screen.getByRole("tab", { name: "Runs" })).toBeInTheDocument();
         expect(screen.getByRole("tab", { name: "Drones" })).toHaveAttribute("aria-selected", "true");
     });
 
-    it("titles the pane Jobs, Jobs · N failing, Drones and the open drone's name", async () => {
+    it("titles the pane Drones, Runs, Runs · N failing, Drones and the open drone's name", async () => {
         const plain = mount();
-        expect(plain.instance.liveTitle!().text).toBe("Jobs");
-        cleanupView?.();
-        cleanupView = null;
-        cleanup();
+        expect(plain.instance.liveTitle!().text).toBe("Drones");
+        unmount();
 
-        rpc.jobs.mockResolvedValue(listOf([mkJob({ failing: true, recent: [mkRun({ failed: true, infra: "error" })] })]));
-        const failing = mount();
-        await waitFor(() => expect(failing.instance.liveTitle!().text).toBe("Jobs · 1 failing"));
+        rpc.runsList.mockResolvedValue(runsResult([runRow({ result: "failed", failing: true })], []));
+        const failing = mount({ "drone:section": "runs" });
+        await waitFor(() => expect(failing.instance.liveTitle!().text).toBe("Runs · 1 failing"));
 
         fireEvent.click(screen.getByRole("tab", { name: "Drones" }));
         await waitFor(() => expect(failing.instance.liveTitle!().text).toBe("Drones"));
         expect(failing.meta()["drone:section"]).toBe("drones");
-        cleanupView?.();
-        cleanupView = null;
-        cleanup();
+        unmount();
 
         const opened = mount({ "drone:section": "drones", "drone:open": "d1" });
         await waitFor(() => expect(opened.instance.liveTitle!().text).toBe("Say hello"));
     });
 
-    it("shows all three job kinds and what each does in words, with the Drone pill only on a drone action", async () => {
-        mount();
-        await waitFor(() => expect(screen.getByText("Nightly build")).toBeInTheDocument());
-        expect(screen.getByText("Messages Builder")).toBeInTheDocument();
-        expect(screen.getByText("Files a task")).toBeInTheDocument();
-        expect(screen.getByText("Starts a worker")).toBeInTheDocument();
-        expect(screen.getByText("Runs Say hello")).toBeInTheDocument();
-
-        const droneRow = screen.getByText("Say hello").closest("tr")!;
-        expect(droneRow.textContent).toContain("Drone");
-        const cloudRow = screen.getByText("Cloud backup").closest("tr")!;
+    it("labels each run by what started it, and marks cloud runs instead of naming a drone", async () => {
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect(rpc.runsList).toHaveBeenCalled());
+        // Trigger run: the trigger's name. Manual run: By hand. Agent run: Agent.
+        await waitFor(() => expect(screen.getByText(/Weekday build/)).toBeInTheDocument());
+        expect(screen.getAllByText(/By hand/).length).toBeGreaterThan(0);
+        expect(screen.getAllByText(/Agent/).length).toBeGreaterThan(0);
+        // Cloud run: the Cloud mark and its reporter, no drone name.
+        const cloudRow = [...document.querySelectorAll(".drone-runs-row")].find((r) => r.textContent?.includes("nightly-bot"))!;
+        expect(cloudRow).toBeTruthy();
         expect(cloudRow.textContent).toContain("Cloud");
-        expect(cloudRow.textContent).not.toContain("Drone");
-        const msgRow = screen.getByText("Nightly build").closest("tr")!;
-        expect(msgRow.textContent).not.toContain("Drone");
     });
 
-    it("opens a drone job's graph in this pane's Drones section", async () => {
-        const m = mount();
+    it("opens a run's drone from its detail, in this pane's Drones section", async () => {
+        rpc.runsList.mockResolvedValue(
+            runsResult([runRow({ id: "r-drone", drone_id: "d-graph", drone_name: "Say hello", drone_run_id: "drun-1", has_steps: true })], [])
+        );
+        const m = mount({ "drone:section": "runs" });
         hostApply = (patch) => void m.setMeta(patch);
-        await waitFor(() => expect(screen.getByText("Say hello")).toBeInTheDocument());
-        fireEvent.click(screen.getByText("Say hello"));
-        const open = await screen.findByRole("button", { name: /Open graph/ });
+        await waitFor(() => expect(document.querySelector(".drone-runs-row")).toBeTruthy());
+        fireEvent.click(document.querySelector(".drone-runs-row")!);
+        const open = await screen.findByRole("button", { name: "Open drone" });
         fireEvent.click(open);
-        await waitFor(() => expect(openDest.fn).toHaveBeenCalledWith({ view: "drone", place: "graph", values: { drone: "d-graph" } }, expect.anything()));
         await waitFor(() => expect(m.container.querySelector(".drone-bar")).toBeTruthy());
         expect(screen.getByRole("tab", { name: "Drones" })).toHaveAttribute("aria-selected", "true");
+        expect(m.meta()["drone:section"]).toBe("drones");
     });
 
-    it("opens a job's history from a one-shot drone:job request, marks it, and clears the meta; an unknown id says so", async () => {
-        const m = mount({ "drone:section": "jobs", "drone:job": "j-task" });
-        await waitFor(() => expect(rpc.runs).toHaveBeenCalledWith({ job_id: "j-task", limit: 50 }));
-        const row = m.container.querySelector('tr[data-job-id="j-task"]') as HTMLElement;
-        await waitFor(() => expect(row.dataset.selected).toBe("true"));
-        expect(row.dataset.marked).toBe("true");
-        await waitFor(() => expect(m.meta()["drone:job"]).toBeUndefined());
-        cleanupView?.();
-        cleanupView = null;
-        cleanup();
+    it("loads a run's step trace by id, beyond the newest 200 executions of its drone", async () => {
+        rpc.runsList.mockResolvedValue(
+            runsResult([runRow({ id: "r-old", drone_id: "d1", drone_run_id: "trace-old", has_steps: true })], [])
+        );
+        rpc.getDroneRun.mockResolvedValue({
+            id: "trace-old",
+            drone_id: "d1",
+            status: "done",
+            started_at: Math.floor((NOW - 10_000_000) / 1000),
+            ended_at: Math.floor((NOW - 9_999_000) / 1000),
+            block_states: { collect: { status: "done", output: "42 seeds", error: "" } },
+            output: "",
+            error: "",
+        });
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect(document.querySelector(".drone-runs-row")).toBeTruthy());
+        fireEvent.click(document.querySelector(".drone-runs-row")!);
+        await waitFor(() => expect(rpc.getDroneRun).toHaveBeenCalledWith({ run_id: "trace-old" }));
+        await waitFor(() => expect(document.querySelector(".drone-runs-step")).toBeTruthy());
+        expect(document.querySelector(".drone-runs-step")?.textContent).toContain("collect");
+        expect(document.querySelector(".drone-runs-step")?.textContent).toContain("42 seeds");
+    });
 
-        const unknown = mount({ "drone:section": "jobs", "drone:job": "ghost" });
-        await waitFor(() => expect(screen.getByText(/That job is not on this computer any more\./)).toBeInTheDocument());
-        expect(screen.getByText("Nightly build")).toBeInTheDocument();
+    it("resolves a one-shot drone:job request by run id and by trigger id, and clears the meta", async () => {
+        const byRun = mount({ "drone:section": "runs", "drone:job": "r-weekday" });
+        await waitFor(() => expect(byRun.meta()["drone:job"]).toBeUndefined());
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeTruthy());
+        unmount();
+
+        const byTrigger = mount({ "drone:section": "runs", "drone:job": "t-weekday" });
+        await waitFor(() => expect(byTrigger.meta()["drone:job"]).toBeUndefined());
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeTruthy());
+        unmount();
+
+        const unknown = mount({ "drone:section": "runs", "drone:job": "ghost" });
         await waitFor(() => expect(unknown.meta()["drone:job"]).toBeUndefined());
+        expect(document.querySelector(".drone-runs-detail")).toBeNull();
     });
 
-    it("runs the same jobs actions from the moved view: Run now, Pause all, New job", async () => {
-        const m = mount();
-        await waitFor(() => expect(screen.getByText("Nightly build")).toBeInTheDocument());
-        fireEvent.click(screen.getByText("Nightly build"));
-        const run = await screen.findByRole("button", { name: /Run now/ });
-        fireEvent.click(run);
-        await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "run_now", job_id: "j-msg" }));
-        fireEvent.click(screen.getByRole("button", { name: /Pause all jobs/ }));
+    it("runs Pause all and a trigger's Run now from the Runs section, with no New job", async () => {
+        const m = mount({ "drone:section": "runs" });
+        await waitFor(() => expect(screen.getByText("Next runs")).toBeInTheDocument());
+        expect(screen.queryByRole("button", { name: /New/ })).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Pause all runs" }));
         await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "pause_all" }));
-        fireEvent.click(screen.getByRole("button", { name: /New job/ }));
-        await waitFor(() => expect(screen.getByRole("heading", { name: "New job" })).toBeInTheDocument());
-        expect(m.meta()["drone:section"]).toBeUndefined();
+        const strip = document.querySelector(".drone-runs-next")!;
+        fireEvent.click([...strip.querySelectorAll("button")].find((b) => b.textContent?.includes("Run now"))!);
+        await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "run_now", job_id: "t-weekday" }));
+        expect(m.meta()["drone:section"]).toBe("runs");
     });
 
-    it("opens a job in this pane's Jobs view from the builder's Trigger card", async () => {
+    it("pages to older runs after the last shown run", async () => {
+        rpc.runsList.mockResolvedValueOnce({ ...runsResult([runRow({ id: "r-new" })], []), has_more: true });
+        rpc.runsList.mockResolvedValue(runsResult([runRow({ id: "r-old", started_at_ms: NOW - 90_000_000, ended_at_ms: NOW - 89_880_000 })], []));
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect(screen.getByRole("button", { name: "Older runs" })).toBeInTheDocument());
+        fireEvent.click(screen.getByRole("button", { name: "Older runs" }));
+        await waitFor(() => expect(rpc.runsList).toHaveBeenCalledWith(expect.objectContaining({ before: NOW - 3_600_000, limit: 50 })));
+        await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(2));
+        // A refresh (here after Pause all) merges the fresh first page over the loaded older rows.
+        // The page is partial (has_more): a complete page would hold every matching run, r-old included.
+        rpc.runsList.mockResolvedValueOnce({ ...runsResult([runRow({ id: "r-new" })], []), has_more: true });
+        fireEvent.click(screen.getByRole("button", { name: "Pause all runs" }));
+        await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "pause_all" }));
+        await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(2));
+    });
+
+    it("drops a retained run that finished under the Running filter, and closes its detail", async () => {
+        const newer = runRow({ id: "r-newer", result: "running", state: "running", ended_at_ms: null, started_at_ms: NOW - 1_000_000 });
+        const older = runRow({ id: "r-older", result: "running", state: "running", ended_at_ms: null, started_at_ms: NOW - 2_000_000 });
+        let olderFinished = false;
+        // The server honors the result filter: a finished run stops matching Running, and a complete
+        // page (has_more false) holds every run that still matches.
+        rpc.runsList.mockImplementation(async (req: { result?: string }) => {
+            if (req.result !== "running") return runsResult([newer, older]);
+            return runsResult(olderFinished ? [newer] : [newer, older]);
+        });
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(2));
+        const resultSelect = [...document.querySelectorAll("select")].find((s) => [...s.options].some((o) => o.value === "running"))!;
+        fireEvent.change(resultSelect, { target: { value: "running" } });
+        await waitFor(() => expect(rpc.runsList).toHaveBeenCalledWith(expect.objectContaining({ result: "running" })));
+        await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(2));
+        // Open the older run's detail, then let it finish; the next refresh (here via Pause all) excludes it.
+        fireEvent.click(document.querySelectorAll(".drone-runs-row")[1]);
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeTruthy());
+        olderFinished = true;
+        fireEvent.click(screen.getByRole("button", { name: "Pause all runs" }));
+        await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(1));
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeNull());
+    });
+
+    it("shows the refusal when Run now answers ok:false instead of throwing", async () => {
+        rpc.act.mockResolvedValue({ ok: false, run_id: null, outcome: null, error: "Admission refused: the daily cap is reached" });
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect(screen.getByText("Next runs")).toBeInTheDocument());
+        const strip = document.querySelector(".drone-runs-next")!;
+        fireEvent.click([...strip.querySelectorAll("button")].find((b) => b.textContent?.includes("Run now"))!);
+        await waitFor(() => expect(screen.getByText(/Admission refused/)).toBeInTheDocument());
+    });
+
+    it("resolves a deep-linked cloud run on a later page and keeps the newest page across a refresh", async () => {
+        const newest1 = runRow({ id: "r-new1", job_id: "j-new1", drone_name: "Newest one", started_at_ms: NOW - 1_000, ended_at_ms: NOW - 900 });
+        const newest2 = runRow({ id: "r-new2", job_id: "j-new2", drone_name: "Newest two", started_at_ms: NOW - 2_000, ended_at_ms: NOW - 1_900 });
+        const deep = runRow({
+            id: "r-deep",
+            job_id: "c-deep",
+            source: "cloud",
+            drone_id: "",
+            drone_name: "",
+            job_name: "Cloud deep",
+            reporter: "nightly-bot",
+            summary: "deep hit summary",
+            started_at_ms: NOW - 3_000,
+            ended_at_ms: NOW - 2_900,
+        });
+        const older = runRow({ id: "r-older", job_id: "j-older", drone_name: "Older two pages down", started_at_ms: NOW - 4_000, ended_at_ms: NOW - 3_900 });
+        const fresh0 = runRow({ id: "r-fresh0", job_id: "j-fresh0", drone_name: "Fresh zero", started_at_ms: NOW, ended_at_ms: NOW + 100 });
+        const fresh1 = runRow({ id: "r-fresh1", job_id: "j-fresh1", drone_name: "Fresh one", started_at_ms: NOW - 500, ended_at_ms: NOW - 400 });
+        const drones = () => [...document.querySelectorAll(".drone-runs-row .drone-runs-drone")].map((el) => el.textContent?.trim());
+        rpc.runsList
+            .mockResolvedValueOnce(runsResult([], []))
+            .mockResolvedValueOnce({ ...runsResult([newest1, newest2], []), has_more: true })
+            .mockResolvedValueOnce({ ...runsResult([deep, older], []), has_more: false })
+            // A complete page (has_more false): every matching run, retained ones included.
+            .mockResolvedValueOnce(runsResult([fresh0, fresh1, newest1, newest2], []));
+
+        mount({ "drone:section": "runs", "drone:job": "r-deep" });
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeTruthy());
+        expect(document.querySelector(".drone-runs-detail")?.textContent).toContain("deep hit summary");
+        // The deeper page only found the hit: the history is the first (newest) wide page.
+        expect(drones()).toEqual(["Newest one", "Newest two"]);
+
+        fireEvent.click(screen.getByRole("button", { name: "Pause all runs" }));
+        await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "pause_all" }));
+        // The refresh keeps the newest page's rows under the fresh page, not the deep page's.
+        await waitFor(() => expect(drones()).toEqual(["Fresh zero", "Fresh one", "Newest one", "Newest two"]));
+        expect(drones()).not.toContain("Older two pages down");
+    });
+
+    it("keeps a deep-linked run's detail open across a refresh when the run is outside the loaded page", async () => {
+        const newest1 = runRow({ id: "r-new1", job_id: "j-new1", drone_name: "Newest one", started_at_ms: NOW - 1_000, ended_at_ms: NOW - 900 });
+        const newest2 = runRow({ id: "r-new2", job_id: "j-new2", drone_name: "Newest two", started_at_ms: NOW - 2_000, ended_at_ms: NOW - 1_900 });
+        const deep = runRow({
+            id: "r-deep",
+            job_id: "c-deep",
+            source: "cloud",
+            drone_id: "",
+            drone_name: "",
+            job_name: "Cloud deep",
+            reporter: "nightly-bot",
+            summary: "deep hit summary",
+            started_at_ms: NOW - 3_000,
+            ended_at_ms: NOW - 2_900,
+        });
+        const fresh0 = runRow({ id: "r-fresh0", job_id: "j-fresh0", drone_name: "Fresh zero", started_at_ms: NOW, ended_at_ms: NOW + 100 });
+        const fresh1 = runRow({ id: "r-fresh1", job_id: "j-fresh1", drone_name: "Fresh one", started_at_ms: NOW - 500, ended_at_ms: NOW - 400 });
+        rpc.runsList
+            .mockResolvedValueOnce(runsResult([], []))
+            .mockResolvedValueOnce({ ...runsResult([newest1, newest2], []), has_more: true })
+            .mockResolvedValueOnce({ ...runsResult([deep], []), has_more: false })
+            // A complete poll page: the deep run is older than this page, so it is not in the history.
+            .mockResolvedValueOnce(runsResult([fresh0, fresh1, newest1, newest2], []));
+
+        mount({ "drone:section": "runs", "drone:job": "r-deep" });
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeTruthy());
+        expect(document.querySelector(".drone-runs-detail")?.textContent).toContain("deep hit summary");
+
+        // The poll refresh lands: the hit was never in the loaded history, so its detail stays open.
+        fireEvent.click(screen.getByRole("button", { name: "Pause all runs" }));
+        await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "pause_all" }));
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")?.textContent).toContain("deep hit summary"));
+    });
+
+    it("closes the open detail when a filter change leaves the selected run out of the new history", async () => {
+        const newer = runRow({ id: "r-newer", result: "running", state: "running", ended_at_ms: null, started_at_ms: NOW - 1_000_000 });
+        const older = runRow({ id: "r-older", result: "running", state: "running", ended_at_ms: null, started_at_ms: NOW - 2_000_000 });
+        // The server honors the result filter: under Failed, neither running run matches.
+        rpc.runsList.mockImplementation(async (req: { result?: string }) =>
+            req.result === "failed" ? runsResult([], []) : runsResult([newer, older]),
+        );
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect([...document.querySelectorAll(".drone-runs-row")].length).toBe(2));
+        fireEvent.click(document.querySelectorAll(".drone-runs-row")[1]);
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeTruthy());
+        // setFilter clears the loaded history before refreshing: the detail must still close.
+        const resultSelect = [...document.querySelectorAll("select")].find((s) => [...s.options].some((o) => o.value === "failed"))!;
+        fireEvent.change(resultSelect, { target: { value: "failed" } });
+        await waitFor(() => expect(document.querySelector(".drone-runs-detail")).toBeNull());
+    });
+
+    it("keeps the loaded history contiguous across a refresh that spans more than one page", async () => {
+        const old1 = runRow({ id: "r-a", job_id: "j-a", drone_name: "Run A", started_at_ms: NOW - 1_000, ended_at_ms: NOW - 900 });
+        const old2 = runRow({ id: "r-b", job_id: "j-b", drone_name: "Run B", started_at_ms: NOW - 2_000, ended_at_ms: NOW - 1_900 });
+        const fresh0 = runRow({ id: "r-0", job_id: "j-0", drone_name: "Run 0", started_at_ms: NOW, ended_at_ms: NOW + 100 });
+        const fresh1 = runRow({ id: "r-1", job_id: "j-1", drone_name: "Run 1", started_at_ms: NOW - 500, ended_at_ms: NOW - 400 });
+        const gap1 = runRow({ id: "r-gap1", job_id: "j-gap1", drone_name: "Run gap1", started_at_ms: NOW - 700, ended_at_ms: NOW - 600 });
+        const gap2 = runRow({ id: "r-gap2", job_id: "j-gap2", drone_name: "Run gap2", started_at_ms: NOW - 900, ended_at_ms: NOW - 800 });
+        const drones = () => [...document.querySelectorAll(".drone-runs-row .drone-runs-drone")].map((el) => el.textContent?.trim());
+        rpc.runsList
+            .mockResolvedValueOnce({ ...runsResult([old1, old2], []), has_more: true })
+            .mockResolvedValueOnce({ ...runsResult([fresh0, fresh1], []), has_more: true })
+            .mockResolvedValueOnce({ ...runsResult([gap1, gap2, old1], []), has_more: true });
+
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect(drones()).toEqual(["Run A", "Run B"]));
+        fireEvent.click(screen.getByRole("button", { name: "Pause all runs" }));
+        await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "pause_all" }));
+        // The fresh page stopped above the retained rows: the intervening page is fetched before them.
+        await waitFor(() => expect(drones()).toEqual(["Run 0", "Run 1", "Run gap1", "Run gap2", "Run A", "Run B"]));
+        expect(rpc.runsList).toHaveBeenCalledWith(expect.objectContaining({ before: NOW - 500, limit: 50 }));
+    });
+
+    it("keeps the loaded rows when a refresh's fresh page still overlaps them, without paging for a bridge", async () => {
+        const old1 = runRow({ id: "r-a", job_id: "j-a", drone_name: "Run A", started_at_ms: NOW - 1_000, ended_at_ms: NOW - 900 });
+        const old2 = runRow({ id: "r-b", job_id: "j-b", drone_name: "Run B", started_at_ms: NOW - 2_000, ended_at_ms: NOW - 1_900 });
+        const fresh0 = runRow({ id: "r-0", job_id: "j-0", drone_name: "Run 0", started_at_ms: NOW, ended_at_ms: NOW + 100 });
+        const drones = () => [...document.querySelectorAll(".drone-runs-row .drone-runs-drone")].map((el) => el.textContent?.trim());
+        rpc.runsList
+            .mockResolvedValueOnce({ ...runsResult([old1, old2], []), has_more: true })
+            .mockResolvedValueOnce({ ...runsResult([fresh0, old1], []), has_more: true });
+
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect(drones()).toEqual(["Run A", "Run B"]));
+        fireEvent.click(screen.getByRole("button", { name: "Pause all runs" }));
+        await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "pause_all" }));
+        await waitFor(() => expect(drones()).toEqual(["Run 0", "Run A", "Run B"]));
+        expect(rpc.runsList).toHaveBeenCalledTimes(2);
+        expect(rpc.runsList).not.toHaveBeenCalledWith(expect.objectContaining({ before: expect.anything() }));
+    });
+
+    it("resets the loaded history to the fresh page when the gap cannot be bridged", async () => {
+        const old1 = runRow({ id: "r-a", job_id: "j-a", drone_name: "Run A", started_at_ms: NOW - 1_000, ended_at_ms: NOW - 900 });
+        const old2 = runRow({ id: "r-b", job_id: "j-b", drone_name: "Run B", started_at_ms: NOW - 2_000, ended_at_ms: NOW - 1_900 });
+        const fresh0 = runRow({ id: "r-0", job_id: "j-0", drone_name: "Run 0", started_at_ms: NOW, ended_at_ms: NOW + 100 });
+        const fresh1 = runRow({ id: "r-1", job_id: "j-1", drone_name: "Run 1", started_at_ms: NOW - 500, ended_at_ms: NOW - 400 });
+        const drones = () => [...document.querySelectorAll(".drone-runs-row .drone-runs-drone")].map((el) => el.textContent?.trim());
+        rpc.runsList
+            .mockResolvedValueOnce({ ...runsResult([old1, old2], []), has_more: true })
+            .mockResolvedValueOnce({ ...runsResult([fresh0, fresh1], []), has_more: true })
+            .mockResolvedValueOnce(runsResult([], []));
+
+        mount({ "drone:section": "runs" });
+        await waitFor(() => expect(drones()).toEqual(["Run A", "Run B"]));
+        fireEvent.click(screen.getByRole("button", { name: "Pause all runs" }));
+        await waitFor(() => expect(rpc.act).toHaveBeenCalledWith({ action: "pause_all" }));
+        // No intervening page came back: drop the old rows instead of leaving a gap above them.
+        await waitFor(() => expect(drones()).toEqual(["Run 0", "Run 1"]));
+    });
+
+    it("edits a trigger saved with the drone from the builder's When to run card, in place", async () => {
         const h = hostFor({ "drone:section": "drones" });
         const model = new DroneViewModel(h.host());
         cleanupView = () => model.dispose();
         model.showCanvas();
-        model.setPayloadSchema({
-            by_hand: [{ path: "*", kind: "text", clean: false, note: "" }],
-            jobs: [{ job_id: "j-task", job_name: "File the report", trigger: "timer", fields: [{ path: "*", kind: "text", clean: false, note: "" }] }],
+        model.upsertTrigger({
+            id: "j-task",
+            name: "File the report",
+            enabled: true,
+            paused_reason: "",
+            kind: "cron",
+            cron: "0 9 * * *",
+            tz: "UTC",
+            source: "",
+            delay: 0,
+            max_per_hour: 0,
+            policy: { overlap: "skip", catch_up: "skip", retries: 0, approval: "none", results: ["ledger", "task_on_failure"] },
+            owner: "",
+            created_by: "",
+            created_by_uid: "",
+            last_written_by: "",
+            outputs: [],
+            secrets: [],
         });
         hostApply = (patch) => void h.setMeta(patch);
         const { container } = render(() => <DroneView model={model} />);
         await waitFor(() => expect(container.querySelector(".drone-trigger")).toBeTruthy());
-        const open = [...container.querySelectorAll(".drone-trigger button")].find((b) => b.textContent === "Open job") as HTMLButtonElement;
-        fireEvent.click(open);
-        await waitFor(() => expect(openDest.fn).toHaveBeenCalledWith({ view: "drone", place: "job", values: { job: "j-task" } }, expect.anything()));
-        await waitFor(() => expect(h.meta()["drone:section"]).toBe("jobs"));
-        await waitFor(() => expect(rpc.runs).toHaveBeenCalledWith({ job_id: "j-task", limit: 50 }));
-        expect(screen.getByRole("tab", { name: "Jobs" })).toHaveAttribute("aria-selected", "true");
+        const tile = [...container.querySelectorAll(".drone-trigger-tile")].find((b) => b.textContent?.includes("File the report"))!;
+        fireEvent.click(tile.querySelector(".drone-trigger-tile-main")!);
+        await waitFor(() => expect(container.querySelector(".drone-when-editor")).toBeTruthy());
+        expect(openDest.fn).not.toHaveBeenCalled();
+        expect(h.meta()["drone:section"]).toBe("drones");
     });
 });

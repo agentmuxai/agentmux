@@ -117,7 +117,8 @@ export function createSystemStats() {
                             setLowDisk(null);
                             setLowDiskOpen(false);
                         } else {
-                            setLowDisk({ level: step.level, reading, label: volumes.find((v) => v.isWatch)?.label });
+                            const watched = volumes.find((v) => v.isWatch);
+                            setLowDisk({ level: step.level, reading, label: watched?.label, onDataVolume: watched?.isData === true });
                             if (step.crossed) setLowDiskOpen(true);
                         }
                     }

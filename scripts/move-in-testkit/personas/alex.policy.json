@@ -1,0 +1,49 @@
+{
+  "id": "alex",
+  "name": "Alex",
+  "persona": "University student with a part-time job",
+  "stores": [
+    "claude_code",
+    "codex",
+    "gemini",
+    "copilot",
+    "opencode",
+    "cursor",
+    "windsurf",
+    "aider",
+    "antigravity",
+    "exports"
+  ],
+  "folders": {
+    "allowed": ["CS 101", "journal", "part-time", "Repositories", "Downloads/My Exports"],
+    "private": ["journal"],
+    "skipped": ["part-time"],
+    "renames": []
+  },
+  "modelUse": false,
+  "memory": { "accept": false, "cardAnswer": "not-offered-model-off" },
+  "ongoing": false,
+  "undo": true,
+  "agentNames": {
+    "CS 101": "Study Helper"
+  },
+  "cardAnswers": {
+    "consent": "wait-for-timeout",
+    "inventory": "wait-for-timeout",
+    "plan": "allow",
+    "create": "stop",
+    "import": "stop",
+    "memory": "not-offered-model-off",
+    "ongoing": "no",
+    "undo": "allow"
+  },
+  "beats": [
+    { "id": "consent-timeout", "kind": "timeout", "stage": "consent", "then": "retry" },
+    { "id": "decline-once", "kind": "decline-then-allow", "stage": "create" },
+    { "id": "private-journal", "kind": "domain-edit", "folder": "journal", "action": "private" },
+    { "id": "skip-part-time", "kind": "domain-edit", "folder": "part-time", "action": "skip" },
+    { "id": "restart-mid-import", "kind": "restart", "during": "import" },
+    { "id": "ongoing-off", "kind": "decision", "decision": "ongoing", "answer": "no" },
+    { "id": "undo", "kind": "undo", "answer": "allow" }
+  ]
+}

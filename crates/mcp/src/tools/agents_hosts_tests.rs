@@ -78,6 +78,43 @@ fn a_merged_list_says_which_machine_each_agent_is_on_and_lists_a_silent_peer_by_
     assert!(hosts[2]["error"].as_str().unwrap().contains("did not answer"));
 }
 
+fn partial_note() -> Value {
+    json!({ "missing": ["facts"], "reason": "the facts of this machine's agents were not read in time" })
+}
+
+#[test]
+fn a_peer_that_answered_without_its_facts_is_ok_and_partial_and_so_is_the_page() {
+    let local = json!({ "host": { "hostname": "here", "agents": [{ "name": "Loap" }], "page": { "total": 1 } } });
+    let slow = ok_reply("slow", json!({ "agents": [{ "name": "Wren" }], "page": { "total": 1, "partial": true }, "partial": partial_note() }));
+    let merged = merge_list(Some(local.clone()), &[(slow, Value::Null)], 2_500);
+    let hosts = merged["hosts"].as_array().unwrap();
+    assert_eq!((hosts[1]["state"].as_str(), hosts[1]["reachable"].clone()), (Some("ok"), json!(true)));
+    assert_eq!(hosts[1]["partial"], partial_note());
+    assert!(hosts[0].get("partial").is_none(), "a machine that read its facts is not partial");
+    assert_eq!(merged["host"]["page"]["partial"], true);
+    let whole = ok_reply("whole", json!({ "agents": [], "page": { "total": 0 } }));
+    let merged = merge_list(Some(local), &[(whole, Value::Null)], 2_500);
+    assert!(merged["host"]["page"].get("partial").is_none() && merged["hosts"][1].get("partial").is_none());
+}
+
+#[test]
+fn this_machines_own_partial_answer_is_in_its_hosts_entry() {
+    let local = json!({ "host": { "hostname": "here", "agents": [], "page": { "total": 0, "partial": true } }, "partial": partial_note() });
+    let merged = merge_list(Some(local), &[], 1_000);
+    assert_eq!(merged["hosts"][0]["partial"], partial_note());
+    assert!(merged.get("partial").is_none());
+    let status = merge_status(Some(json!({ "host": "here", "total": 0, "lines": [], "partial": partial_note() })), &[], 1_000);
+    assert_eq!(status["hosts"][0]["partial"], partial_note());
+}
+
+#[test]
+fn a_peers_partial_status_is_named_in_the_hosts_block() {
+    let slow = ok_reply("slow", json!({ "total": 1, "lines": ["Wren | idle"], "counts": { "by_state": { "idle": 1 } }, "partial": partial_note() }));
+    let merged = merge_status(None, &[(slow, Value::Null)], 1_000);
+    assert_eq!(merged["hosts"][0]["partial"], partial_note());
+    assert_eq!(merged["hosts"][0]["state"], "ok");
+}
+
 #[test]
 fn one_named_peer_is_asked_alone() {
     let there = ok_reply("there", json!({ "agents": [{ "name": "Wren" }], "page": { "total": 1 } }));

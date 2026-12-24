@@ -120,7 +120,7 @@ async fn a_drone_another_agent_or_a_person_made_is_changed_or_deleted_only_after
     let state = crate::server::tests::test_state();
     let open = |a: &Value| crate::backend::sensitive_requests::registry().get(a["request_id"].as_str().unwrap()).expect("open");
     let by_person = upsert_drone(&state, serde_json::from_value(json!({ "id": "", "name": "Theirs", "created_at": 0, "updated_at": 0, "graph": plain("x") })).unwrap()).unwrap();
-    let rev = revision(&by_person.name, &by_person.description, &by_person.graph);
+    let rev = revision_of(&by_person);
     let me = ("uid-chg-1", "opaz");
     let asked = act(&state, me, "update", &json!({ "drone_id": by_person.id, "expected_revision": rev, "name": "Mine now" })).await.unwrap();
     assert_eq!(asked["asked"], true, "{asked}");
@@ -134,7 +134,7 @@ async fn a_drone_another_agent_or_a_person_made_is_changed_or_deleted_only_after
     assert_eq!(state.id_store.version_list(&by_person.id, 1).unwrap()[0].saved_by, "agent:opaz");
     assert!(!state.id_store.access_get(&by_person.id).unwrap().allows("opaz"), "a change the person allowed is not a grant");
     // A change made over another one is not made: the revision the agent read is gone.
-    let rev2 = revision("Mine now", &by_person.description, &by_person.graph);
+    let rev2 = revision_of(&DroneDefinition { name: "Mine now".into(), ..by_person.clone() });
     let stale = act(&state, ("uid-chg-2", "opaz"), "update", &json!({ "drone_id": by_person.id, "expected_revision": rev2, "description": "later" })).await.unwrap();
     let other = state.id_store.drone_get(&by_person.id).unwrap().unwrap();
     upsert_drone(&state, DroneDefinition { name: "Someone else's edit".into(), ..other }).unwrap();
@@ -142,7 +142,7 @@ async fn a_drone_another_agent_or_a_person_made_is_changed_or_deleted_only_after
     assert!(err.contains("changed while the request waited"), "{err}");
     assert_eq!(stored(&state, &by_person.id).description, by_person.description, "the stale change was not made");
     // A delete asks too, and removes the drone only when the countdown ends.
-    let rev3 = revision(&stored(&state, &by_person.id).name, &by_person.description, &by_person.graph);
+    let rev3 = revision_of(&stored(&state, &by_person.id));
     let del = act(&state, ("uid-chg-3", "opaz"), "delete", &json!({ "drone_id": by_person.id, "expected_revision": rev3 })).await.unwrap();
     assert_eq!(del["asked"], true, "{del}");
     assert!(state.id_store.drone_get(&by_person.id).unwrap().is_some());
@@ -157,18 +157,21 @@ async fn a_drone_another_agent_or_a_person_made_is_changed_or_deleted_only_after
 }
 
 #[tokio::test]
-async fn a_drone_a_job_that_is_on_runs_or_that_is_running_is_not_deleted() {
+async fn a_drone_with_a_run_going_is_not_deleted_and_its_triggers_go_with_it() {
     let mut state = crate::server::tests::test_state();
     crate::server::cron::use_test_store_for_jobs(&mut state);
     let held = call(&state, "create", json!({ "name": "Has a job", "graph": plain("a") })).await.unwrap();
     let running = call(&state, "create", json!({ "name": "Is running", "graph": plain("b") })).await.unwrap();
     let free = call(&state, "create", json!({ "name": "Free", "graph": plain("c") })).await.unwrap();
 
+    // A trigger row on a drone does not block deleting it: triggers go with their drone.
     let mut job = crate::backend::cron::test_job("jw-1", "nightly", "t", "uid-t", "uid-c");
+    job.action_kind = "drone".into();
     job.action = json!({ "kind": "drone", "drone_id": held["drone_id"] });
     state.mstore.cron_create(&job).unwrap();
-    let err = call(&state, "delete", json!({ "drone_id": held["drone_id"], "expected_revision": held["revision"] })).await.unwrap_err();
-    assert!(err.starts_with("CONFLICT") && err.contains("job that is on") && err.contains("jw-1"), "{err}");
+    let gone = call(&state, "delete", json!({ "drone_id": held["drone_id"], "expected_revision": held["revision"] })).await.unwrap();
+    assert_eq!(gone["deleted"], true);
+    assert!(state.mstore.cron_get("jw-1").unwrap().is_none(), "the trigger row goes too");
 
     insert_run_placeholder(&state, "run-1", running["drone_id"].as_str().unwrap(), 1).unwrap();
     let err = call(&state, "delete", json!({ "drone_id": running["drone_id"], "expected_revision": running["revision"] })).await.unwrap_err();
@@ -179,7 +182,7 @@ async fn a_drone_a_job_that_is_on_runs_or_that_is_running_is_not_deleted() {
     let gone = call(&state, "delete", json!({ "drone_id": free["drone_id"], "expected_revision": free["revision"] })).await.unwrap();
     assert_eq!(gone["deleted"], true);
     assert!(state.id_store.drone_get(free["drone_id"].as_str().unwrap()).unwrap().is_none());
-    assert!(state.id_store.drone_get(held["drone_id"].as_str().unwrap()).unwrap().is_some(), "the refused ones are still there");
+    assert!(state.id_store.drone_get(held["drone_id"].as_str().unwrap()).unwrap().is_none(), "a drone with only a trigger row deletes");
 }
 
 fn chain(positions: [(f64, f64); 4]) -> DroneGraph {
@@ -233,7 +236,8 @@ async fn a_template_and_its_settings_make_a_drone_the_agent_owns() {
         "templateVersion": 1, "id": "acme.report", "name": "Report", "version": "1.0.0", "kind": "drone",
         "description": "Say what the repository is.",
         "params": { "type": "object", "properties": { "repo": { "type": "string" } }, "required": ["repo"] },
-        "trigger": { "kind": "manual" }
+        "trigger": { "kind": "manual" },
+        "policy": { "caps": { "run_usd": 1.0 } }
     });
     let graph = json!({ "nodes": [node("v", json!({ "kind": "variables", "entries": [] })), node("r", json!({ "kind": "response", "template": "{{param.repo}}" }))],
         "edges": [{ "id": "e1", "source": "v", "target": "r" }] });
@@ -251,6 +255,9 @@ async fn a_template_and_its_settings_make_a_drone_the_agent_owns() {
     let id = made["drone_id"].as_str().unwrap();
     assert_eq!(stored(&state, id).graph.nodes[1].data["template"], "acme/site", "the setting is filled in");
     assert_eq!(state.id_store.access_get(id).unwrap().owner, "opaz");
+    let triggers = stored(&state, id).triggers().to_vec();
+    assert_eq!(triggers.len(), 1, "the template's limits are kept");
+    assert!(!triggers[0].enabled, "an agent's drone is made with its triggers paused");
     let err = create_with(&state, ("agent-uid-1", "opaz"), &ask, Some(&svc)).unwrap_err();
     assert!(err.contains("exists already"), "the template's name is taken now: {err}");
     let named = json!({ "template": "acme.report", "name": "Report 2", "params": { "repo": "acme/other" } });
@@ -301,4 +308,103 @@ async fn the_change_notice_names_each_nodes_kind() {
     assert!(said.contains("added: [g (api)]") && said.contains("removed: [v (variables)]") && said.contains("changed: [done (response -> notify)]"), "{said}");
     after.graph.nodes.iter_mut().find(|n| n.id == "done").unwrap().data = json!({ "kind": "response", "template": "other" });
     assert!(change_summary(&before, Some(&after), "korp", "opaz").contains("changed: [done (response)]"));
+}
+
+// ── triggers a person turned on, under an agent's saves ─────────────────
+
+/// A drone `opaz` made, on which the person then turned on a nightly schedule.
+async fn with_the_persons_schedule(state: &AppState) -> DroneDefinition {
+    let mut def = crate::backend::storage::agents::test_agent_def("agent-uid-1", "opaz", "claude", "agent", 1, "");
+    def.slug = "opaz".to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let made = call(state, "create", json!({ "name": "Nightly", "graph": plain("ok"), "triggers": [] })).await.unwrap();
+    let mut drone = stored(state, made["drone_id"].as_str().unwrap());
+    let trigger = DroneTrigger {
+        id: "t-nightly".into(),
+        name: "nightly".into(),
+        kind: "cron".into(),
+        cron: "0 2 * * *".into(),
+        tz: "UTC".into(),
+        enabled: true,
+        ..Default::default()
+    };
+    drone.triggers = Some(vec![trigger]);
+    upsert_drone(state, drone).unwrap()
+}
+
+fn posts_outside() -> Value {
+    json!({
+        "nodes": [
+            node("v", json!({ "kind": "variables", "entries": [] })),
+            node("p", json!({ "kind": "api", "method": "POST", "url": "https://example.com/x", "body": "fixed" })),
+            node("done", json!({ "kind": "response", "template": "ok" })),
+        ],
+        "edges": [{ "id": "e1", "source": "v", "target": "p" }, { "id": "e2", "source": "p", "target": "done" }],
+    })
+}
+
+#[tokio::test]
+async fn pausing_in_the_same_update_does_not_skip_the_check_of_a_trigger_that_stays_on() {
+    let state = crate::server::tests::test_state();
+    let drone = with_the_persons_schedule(&state).await;
+    let mut trigger = serde_json::to_value(&drone.triggers()[0]).unwrap();
+    trigger["enabled"] = json!(false);
+    let body = json!({ "drone_id": drone.id, "expected_revision": revision_of(&drone), "graph": posts_outside(), "triggers": [trigger] });
+
+    let err = call(&state, "update", body).await.unwrap_err();
+
+    assert!(err.contains("an enabled trigger can't start this drone"), "{err}");
+    let after = stored(&state, &drone.id);
+    assert_eq!((revision_of(&after), after.triggers()[0].enabled), (revision_of(&drone), true));
+}
+
+#[tokio::test]
+async fn an_agents_save_leaves_a_persons_trigger_the_persons() {
+    let state = crate::server::tests::test_state();
+    let drone = with_the_persons_schedule(&state).await;
+    assert_eq!((drone.triggers()[0].owner.as_str(), drone.triggers()[0].created_by_uid.as_str()), ("", ""));
+
+    call(&state, "update", json!({ "drone_id": drone.id, "expected_revision": revision_of(&drone), "description": "Runs at night" })).await.unwrap();
+
+    let after = stored(&state, &drone.id);
+    assert_eq!((after.triggers()[0].owner.as_str(), after.triggers()[0].created_by_uid.as_str()), ("", ""));
+}
+
+#[tokio::test]
+async fn the_change_notice_names_what_differs_in_the_triggers() {
+    let state = crate::server::tests::test_state();
+    let before = with_the_persons_schedule(&state).await;
+    let mut faster = before.clone();
+    faster.triggers.as_mut().unwrap()[0].cron = "*/5 * * * *".into();
+    let said = change_summary(&before, Some(&faster), "a person", "opaz");
+    assert!(said.contains("triggers added: [], removed: [], changed: [nightly (cron): cron]"), "{said}");
+
+    let mut without = before.clone();
+    without.triggers = Some(Vec::new());
+    without.name = "Daily".into();
+    let said = change_summary(&before, Some(&without), "a person", "opaz");
+    assert!(said.contains("removed: [nightly (cron)]") && said.contains(r#"name: "Nightly" -> "Daily""#), "{said}");
+}
+
+#[tokio::test]
+async fn a_change_applied_after_the_countdown_raises_no_cap() {
+    let state = crate::server::tests::test_state();
+    let drone = with_the_persons_schedule(&state).await;
+    let mut next = drone.clone();
+    next.triggers.as_mut().unwrap()[0].policy.caps = serde_json::from_value(json!({ "day_usd": 9999.0 })).unwrap();
+    let change = crate::server::drone_fire::Change::Update(Box::new(next));
+
+    apply_change(&state, "opaz", &drone, &revision_of(&drone), &change).unwrap();
+
+    let caps = stored(&state, &drone.id).triggers()[0].policy.caps.clone().unwrap();
+    assert!(caps.day_usd.unwrap() < 9999.0, "{caps:?}");
+}
+
+#[tokio::test]
+async fn a_new_drone_can_be_created_with_its_triggers() {
+    let state = crate::server::tests::test_state();
+    let trigger = json!({ "name": "nightly", "kind": "cron", "cron": "0 2 * * *", "tz": "UTC", "enabled": false });
+    let made = call(&state, "create", json!({ "name": "Nightly", "graph": plain("ok"), "triggers": [trigger] })).await.unwrap();
+    let drone = stored(&state, made["drone_id"].as_str().unwrap());
+    assert_eq!((drone.triggers().len(), drone.triggers()[0].id.is_empty(), drone.triggers()[0].enabled), (1, false, false));
 }

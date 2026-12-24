@@ -3,8 +3,9 @@
 
 // HistoryLayerManager: Memory → History (docs/specs/SPEC_DREAMS_V2_AUTONOMOUS_PASSES_AND_HISTORY_2026_12_09.md §5.7): what the
 // history dream understood of one agent's finished conversations, as its topics, its entries (each with the words it stands
-// on and where they were said) and the passes that wrote them. It is read only; it is also where the person is asked, once,
-// whether conversations may be read at all (they go to a model, so it is off until they say yes). Opening it calls no model.
+// on and where they were said) and the passes that wrote them. Reading it is free; a pass can be undone, and it is where the
+// person is asked, once, whether conversations may be read at all (they go to a model, so it is off until they say yes).
+// Opening it calls no model.
 // reactive-coverage: one-shot the layer changes at most once a night, so the view reads it when it opens, when the agent changes
 // and on Refresh
 
@@ -90,8 +91,23 @@ function EntryLine(props: {
     );
 }
 
-function PassLine(props: { pass: HistoryPass }): JSX.Element {
+function PassLine(props: {
+    pass: HistoryPass;
+    onUndo: (pass: HistoryPass) => Promise<string | null>;
+}): JSX.Element {
     const p = () => props.pass;
+    const [asking, setAsking] = createSignal(false);
+    const [failed, setFailed] = createSignal<string | null>(null);
+    const ask = () => {
+        setFailed(null);
+        setAsking(true);
+    };
+    const confirm = async (): Promise<void> => {
+        setFailed(null);
+        const error = await props.onUndo(p());
+        setFailed(error);
+        if (!error) setAsking(false);
+    };
     return (
         <li class="history-pass">
             <span class="history-pass-when">{when(p().at_ms)}</span>
@@ -103,6 +119,32 @@ function PassLine(props: { pass: HistoryPass }): JSX.Element {
                 <Pill tone="warn">{t("memory.history.pass.held", { count: p().held })}</Pill>
             </Show>
             <span class="history-pass-tokens">{t("memory.dreams.tokens", { input: countText(p().input_tokens), output: countText(p().output_tokens) })}</span>
+            <Show
+                when={!p().undone}
+                fallback={<Pill tone="neutral">{t("memory.history.pass.undone")}</Pill>}
+            >
+                <Show when={!asking()}>
+                    <Button density="compact" disabled={p().entries === 0} onClick={ask}>
+                        {t("memory.history.pass.undo")}
+                    </Button>
+                </Show>
+            </Show>
+            <Show when={asking()}>
+                <ConfirmPanel
+                    class="history-pass-undo"
+                    title={t("memory.history.pass.undoTitle")}
+                    confirmLabel={t("memory.history.pass.undoConfirm")}
+                    cancelLabel={t("memory.history.pass.undoCancel")}
+                    destructive
+                    onConfirm={confirm}
+                    onCancel={() => setAsking(false)}
+                >
+                    {t("memory.history.pass.undoText", { count: p().entries })}
+                    <Show when={failed()}>
+                        <span class="history-failed">{t("memory.history.pass.undoFailed", { error: failed() })}</span>
+                    </Show>
+                </ConfirmPanel>
+            </Show>
         </li>
     );
 }
@@ -158,6 +200,7 @@ function Layer(props: {
     agentName: string;
     provider?: string;
     onTopic: (id: string | null) => void;
+    onUndo: (pass: HistoryPass) => Promise<string | null>;
 }): JSX.Element {
     const a = () => props.answer;
     return (
@@ -203,7 +246,7 @@ function Layer(props: {
             <Show when={a().passes.length > 0}>
                 <h3 class="history-heading">{t("memory.history.passes")}</h3>
                 <ul class="history-passes">
-                    <For each={a().passes}>{(p) => <PassLine pass={p} />}</For>
+                    <For each={a().passes}>{(p) => <PassLine pass={p} onUndo={props.onUndo} />}</For>
                 </ul>
             </Show>
         </>
@@ -262,6 +305,20 @@ function createHistoryLayerState() {
             });
     };
 
+    // Undo is the layer's one write: the pass's versions are marked undone, then the layer is read again. It belongs to the
+    // answer on screen, not to the agent picker: a selection made while the write is in flight keeps its own answer.
+    const undoPass = async (pass: HistoryPass): Promise<string | null> => {
+        const id = answer()?.agent.id ?? "";
+        if (!id) return "the history is not loaded";
+        try {
+            await RpcApi.HistoryUndoPassCommand(TabRpcClient, { agent_id: id, pass_id: pass.pass_id });
+            if (agentId() === id) await load(id);
+            return null;
+        } catch (e) {
+            return errorText(e);
+        }
+    };
+
     // The first agent is shown until the person picks another.
     createEffect(() => {
         if (!agentId() && mine().length > 0) setAgentId(mine()[0].id);
@@ -298,6 +355,7 @@ function createHistoryLayerState() {
         turnOn,
         lessonsFailed,
         turnOnLessons,
+        undoPass,
         shown,
     };
 }
@@ -321,6 +379,7 @@ export function HistoryLayerManager(props: { embedded?: boolean; paneBlockId?: s
         turnOn,
         lessonsFailed,
         turnOnLessons,
+        undoPass,
         shown,
     } = createHistoryLayerState();
 
@@ -382,6 +441,7 @@ export function HistoryLayerManager(props: { embedded?: boolean; paneBlockId?: s
                         agentName={selectedAgent()?.name ?? agentId()}
                         provider={selectedAgent()?.provider}
                         onTopic={setTopic}
+                        onUndo={undoPass}
                     />
                 )}
             </Show>

@@ -105,7 +105,9 @@ describe("the pane's opening view", () => {
         const { container } = render(() => <DroneView model={model!} />);
         expect(container.querySelector('[data-testid="drone-landing"]')).toBeTruthy();
         expect(container.querySelector(".drone-bar")).toBeNull();
-        await waitFor(() => expect(container.querySelector('[data-testid="drone-landing-empty"]')?.textContent).toContain("A drone is a saved job"));
+        await waitFor(() => expect(container.querySelector('[data-testid="drone-landing-empty"]')?.textContent).toContain("A drone is a saved set of steps"));
+        // The empty state carries the drone picture beside its one explanation line.
+        expect(container.querySelector(".drone-landing-empty .art-picture svg")).toBeTruthy();
         expect(text(container)).toContain("My drones");
         expect(text(container)).toContain("Templates");
     });
@@ -172,7 +174,18 @@ describe("the template cards", () => {
         expect(line?.compareDocumentPosition(container.querySelector('[data-testid="drone-landing-mine"]')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     });
 
+    it("show when a drone that starts by itself will run, and make nothing until asked", async () => {
+        const { container } = render(() => <DroneView model={model!} />);
+        await waitFor(() => expect(cardOf(container, briefing.id)).toBeTruthy());
+        fireEvent.click(cardOf(container, briefing.id));
+        await waitFor(() => expect(button(container, "Make the drone")).toBeTruthy());
+        expect(container.querySelector('[data-testid="drone-templates-when"]')).not.toBeNull();
+        expect(rpc.makeDrone).not.toHaveBeenCalled();
+    });
+
     it("make the copy at once and open it on the canvas without running anything", async () => {
+        const byHand = template("agentmux.daily-briefing", "Daily briefing", {}, { kind: "manual" });
+        rpc.templates.mockResolvedValue({ templates: [byHand] });
         const { container } = render(() => <DroneView model={model!} />);
         await waitFor(() => expect(cardOf(container, briefing.id)).toBeTruthy());
         fireEvent.click(cardOf(container, briefing.id));

@@ -49,6 +49,8 @@ pub struct AssistantRow {
     pub last_used_at: Option<i64>,
     // The lead agent that answers it (its name), or none while no leader is chosen.
     pub leader: Option<String>,
+    // The agents of this computer that may be its leader (those whose seat is leader): the choices the row offers.
+    pub leaders: Vec<String>,
     // `abuse` when AgentMux Cloud paused it for repeated refused calls (it resumes by itself); none for a pause the person made.
     pub paused_for: Option<String>,
     // Seconds since 1970: when that pause ends.
@@ -62,6 +64,10 @@ pub struct AssistantRow {
     pub public_only: bool,
     // The person marked its board as holding public work only; a public-only assistant sees nothing before that.
     pub public: bool,
+    // Which computer answers its calls: `here`, `this_computer` (another AgentMux on this one), `elsewhere`, `none`, or empty when AgentMux Cloud says nothing about it.
+    pub answers: String,
+    // That computer's name, when it is `elsewhere`.
+    pub answers_on: String,
 }
 
 // The brief assistants are told to follow. Any agent on this computer can edit it, so the person sees when it last changed
@@ -99,8 +105,13 @@ pub struct ListAssistantsReq {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct AssistantActReq {
     pub id: String,
-    // pause, resume, revoke, or dismiss (the person puts away an agent's request for more scopes)
+    // pause, resume, revoke, answer_here, or dismiss (the person puts away an agent's request for more scopes), or leader
+    // (with `leader`)
     pub action: String,
+    // leader: the agent that receives the assistant's messages and may answer it, one of the row's `leaders`
+    #[serde(default)]
+    #[ts(optional)]
+    pub leader: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -366,7 +377,12 @@ pub(crate) async fn mint(state: &AppState, who: &Who, ask: &AssistantMintReq) ->
     if !who.is_person() {
         return Err("FORBIDDEN: a connection token is a credential: only the person makes one, in Connectors, Assistants".to_string());
     }
-    let body = mint_body(ask)?;
+    let mut body = mint_body(ask)?;
+    // Which install the token is made on, and the computer's name.
+    if let Some(id) = crate::backend::fleet_source::install_id() {
+        body["install"] = json!(id);
+        body["instance"] = json!(super::pull::instance_name());
+    }
     let made = post_mint(state, body).await;
     let id = made.as_ref().map(|m| m.id.clone()).unwrap_or_default();
     audit(state, who, &id, "mint", &made.as_ref().map(|_| ()).map_err(|e| e.clone()));
@@ -399,8 +415,15 @@ fn mint_body(ask: &AssistantMintReq) -> Result<Value, String> {
     Ok(body)
 }
 
-fn row_of(e: &Entry, leader: Option<String>) -> AssistantRow {
+fn row_of(e: &Entry, leader: Option<String>, leaders: Vec<String>) -> AssistantRow {
+    // A Cloud that says nothing about homes gets no line and no button (`answers` empty).
+    let (answers, answers_on) = match &e.home {
+        None => ("", String::new()),
+        Some(home) => super::entry::answers(home.as_ref(), crate::backend::fleet_source::install_id().as_deref(), &super::pull::instance_name()),
+    };
     AssistantRow {
+        answers: answers.to_string(),
+        answers_on,
         id: e.id.clone(),
         name: e.name.clone(),
         vendor: e.vendor.clone(),
@@ -409,6 +432,7 @@ fn row_of(e: &Entry, leader: Option<String>) -> AssistantRow {
         created_at: e.created_at,
         last_used_at: e.last_used_at,
         leader,
+        leaders,
         paused_for: e.paused_for.clone(),
         paused_until: e.paused_until,
         board: e.board_slug(),
@@ -436,7 +460,8 @@ pub(crate) async fn list(state: &AppState, refresh: bool) -> Result<AssistantLis
     if refresh {
         crate::muxbus::assistant_wake::notifier().notify_one();
     }
-    let assistants = list_entries(state).await?.iter().map(|e| row_of(e, super::leader::leader_of(state, &e.id))).collect();
+    let leaders = super::leader::leader_ids(state);
+    let assistants = list_entries(state).await?.iter().map(|e| row_of(e, super::leader::leader_of(state, &e.id), leaders.clone())).collect();
     let brief = super::memory_read::brief_status(state);
     Ok(AssistantList { mcp_url: connector_url(&crate::muxbus::gateway::rest_base_url()), assistants, brief })
 }
@@ -505,7 +530,12 @@ pub(crate) async fn activity(state: &AppState, who: &Who, id: &str) -> Result<As
     Ok(AssistantActivity { calls: calls_of(&page.entries, &actor) })
 }
 
-/// Pause, resume or revoke a connection, or put away a request for more scopes.
+/// What Cloud is asked to make `install`, on the computer `name`, the one that answers a connection.
+fn home_request(install: &str, name: &str) -> String {
+    format!("home?install={install}&instance={name}")
+}
+
+/// Pause, resume or revoke a connection, have this computer answer it, or put away a request for more scopes.
 pub(crate) async fn act(state: &AppState, who: &Who, id: &str, action: &str) -> Result<AssistantDone, String> {
     let entry = entry_of(state, id).await?;
     let outcome = match action {
@@ -519,6 +549,18 @@ pub(crate) async fn act(state: &AppState, who: &Who, id: &str, action: &str) -> 
             }
             ended
         }
+        // This computer answers its calls from now on: the person's choice, or an agent's of theirs. The assistant has no way here.
+        "answer_here" => match crate::backend::fleet_source::install_id() {
+            Some(install) => {
+                let moved = post_cloud(state, id, &home_request(&install, &super::pull::instance_name()), json!({})).await;
+                if moved.is_ok() {
+                    // The loop lists again at once, so this computer has the connection's board.
+                    crate::muxbus::assistant_wake::notifier().notify_one();
+                }
+                moved
+            }
+            None => Err("UNAVAILABLE: this AgentMux has no id to be named by; nothing was changed".to_string()),
+        },
         "public" | "private" if !entry.public_only() => Err("BAD_REQUEST: that assistant is not limited to public work".to_string()),
         // Marking the board public lets a public-only vendor read it: the person's consent, as widening scopes is.
         "public" if who.is_person() => super::public_mark::set_marked(id, true).map_err(|e| format!("FAILED: {e}")),
@@ -530,9 +572,18 @@ pub(crate) async fn act(state: &AppState, who: &Who, id: &str, action: &str) -> 
             Ok(())
         }
         "dismiss" => Err("FORBIDDEN: only the person puts away a request for more scopes".to_string()),
-        _ => Err("BAD_REQUEST: the action is pause, resume, revoke, dismiss, public or private".to_string()),
+        _ => Err("BAD_REQUEST: the action is pause, resume, revoke, answer_here, dismiss, public or private".to_string()),
     };
     audit(state, who, id, action, &outcome);
+    outcome.map(|()| AssistantDone { by: who.label().to_string() })
+}
+
+/// Choose which leader agent receives an assistant's messages and may answer it: one of this computer's leader-seat agents.
+/// The person or an agent may; it is recorded as whoever did it.
+pub(crate) async fn set_leader(state: &AppState, who: &Who, id: &str, leader: &str) -> Result<AssistantDone, String> {
+    entry_of(state, id).await?;
+    let outcome = super::leader::set(state, id, leader);
+    audit(state, who, id, "leader", &outcome);
     outcome.map(|()| AssistantDone { by: who.label().to_string() })
 }
 
@@ -620,7 +671,13 @@ pub(crate) fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
     engine.register_typed(COMMAND_ASSISTANT_ACT, move |cmd: AssistantActReq, ctx| {
         let s = s.clone();
-        async move { act(&s, &Who::of(&ctx)?, cmd.id.trim(), cmd.action.trim()).await }
+        async move {
+            let who = Who::of(&ctx)?;
+            match cmd.action.trim() {
+                "leader" => set_leader(&s, &who, cmd.id.trim(), cmd.leader.as_deref().unwrap_or("")).await,
+                other => act(&s, &who, cmd.id.trim(), other).await,
+            }
+        }
     });
     let s = state.clone();
     engine.register_typed(COMMAND_ASSISTANT_ACTIVITY, move |cmd: AssistantActivityReq, ctx| {
@@ -711,13 +768,25 @@ mod tests {
     }
 
     #[test]
+    fn a_row_says_which_computer_answers() {
+        use super::super::entry::{answers, Home};
+        let home = Home { install: "abc".into(), name: "desk".into() };
+        assert_eq!(answers(None, Some("abc"), "desk"), ("none", String::new()));
+        assert_eq!(answers(Some(&home), Some("abc"), "laptop"), ("here", String::new()));
+        assert_eq!(answers(Some(&home), Some("xyz"), "desk"), ("this_computer", String::new()));
+        assert_eq!(answers(Some(&home), Some("xyz"), "laptop"), ("elsewhere", "desk".to_string()));
+        assert_eq!(answers(Some(&home), None, "laptop"), ("elsewhere", "desk".to_string()));
+        assert_eq!(home_request("abc", "desk"), "home?install=abc&instance=desk");
+    }
+
+    #[test]
     fn a_row_carries_the_leader_and_why_cloud_paused_it() {
-        let mut e = Entry { id: "conn_RowTest1234".into(), name: "Claude".into(), vendor: "claude".into(), scopes: vec![], status: "paused".into(), created_at: 1, last_used_at: None, paused_for: Some("abuse".into()), paused_until: Some(900) };
-        let row = row_of(&e, Some("Lead".into()));
+        let mut e = Entry { id: "conn_RowTest1234".into(), name: "Claude".into(), vendor: "claude".into(), scopes: vec![], status: "paused".into(), created_at: 1, last_used_at: None, paused_for: Some("abuse".into()), paused_until: Some(900), home: None };
+        let row = row_of(&e, Some("Lead".into()), vec![]);
         assert_eq!((row.leader.as_deref(), row.paused_for.as_deref(), row.paused_until), (Some("Lead"), Some("abuse"), Some(900)));
         e.paused_for = None;
         e.paused_until = None;
-        let own = row_of(&e, None);
+        let own = row_of(&e, None, vec![]);
         assert_eq!((own.leader, own.paused_for, own.paused_until), (None, None, None), "a pause the person made says nothing of abuse");
     }
 
@@ -814,7 +883,7 @@ mod tests {
     // The commands of the window and the Assistants tool run through these functions, so what an agent may and may not do
     // is proved here, with Cloud standing in: what is posted to it is what would change.
     fn connection(scopes: &[&str]) -> Entry {
-        Entry { id: "conn_ManageTest1".into(), name: "Claude".into(), vendor: "claude".into(), scopes: s(scopes), status: "active".into(), created_at: 0, last_used_at: None, paused_for: None, paused_until: None }
+        Entry { id: "conn_ManageTest1".into(), name: "Claude".into(), vendor: "claude".into(), scopes: s(scopes), status: "active".into(), created_at: 0, last_used_at: None, paused_for: None, paused_until: None, home: None }
     }
 
     fn with_cloud(entries: Vec<Entry>) {

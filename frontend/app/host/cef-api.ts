@@ -478,8 +478,10 @@ function providerApi() {
             authEnv: Record<string, string>,
             requiresTty?: boolean,
             authConfigDirEnvVar?: string,
+            loginId?: string,
         ) => {
             const result = await invokeCommand<{ auth_url: string | null } | string | null>("run_cli_login", {
+                loginId,
                 cliPath,
                 loginArgs,
                 authEnv,
@@ -492,8 +494,8 @@ function providerApi() {
             }
             return result as string | null;
         },
-        cancelCliLogin: async () => {
-            await invokeCommand("cancel_cli_login");
+        cancelCliLogin: async (loginId?: string) => {
+            await invokeCommand("cancel_cli_login", { loginId });
         },
         // Whether a runCliLogin child is still alive host-side. The child-exit
         // half of the in-app login session's completion check
@@ -585,6 +587,9 @@ function crossWindowDragApi() {
                 "tear_off_sc_move_handshake",
                 args,
             );
+        },
+        hideFloater: async (label: string) => {
+            await invokeCommand("hide_floater", { label });
         },
         closeWindowByLabel: async (label: string) => {
             await invokeCommand("close_window_by_label", { label });

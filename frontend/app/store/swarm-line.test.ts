@@ -230,7 +230,21 @@ describe("resolveSwarmLine", () => {
         // A transcript is history too: providers with no context reading
         // (codex, gemini, …) and panes that haven't mirrored one yet.
         expect(line({ meta: { "session:line_count": 40 } })).toEqual({ text: STATUS_SUMMARIZING, source: "status" });
+    });
+
+    it("names the failure the last turn ended on, not completed work, until the agent works again", () => {
+        const meta = { "session:line_count": 40, "agent:last_failure": { code: "killed", title: "Agent process was killed" } };
+        expect(line({ meta })).toEqual({ text: "Agent process was killed", source: "status" });
+        expect(line({ meta, status: "running" }).text).toBe(STATUS_THINKING);
+        expect(line({ meta: { ...meta, "agent:last_failure": null } }).text).toBe(STATUS_SUMMARIZING);
         expect(line({ meta: { "session:line_count": 0 } })).toEqual({ text: STATUS_NO_ACTIVITY, source: "status" });
+    });
+
+    it("names a saved route that can't be used as that, not as a route that refused", () => {
+        const failure = { code: "route_refused", title: "The model route refused the request", detail: "model route can't be used: its saved route can't be read." };
+        expect(line({ meta: { "agent:last_failure": failure } }).text).toBe("This agent's saved model can't be used");
+        const refused = { ...failure, detail: "bedrock refused the request" };
+        expect(line({ meta: { "agent:last_failure": refused } }).text).toBe("The model route refused the request");
     });
 
     it("is never empty, whatever the meta holds", () => {
@@ -397,6 +411,27 @@ describe("readPaneSummary", () => {
 
     it("the task title srv wrote at a claim is not the agent's word", () => {
         expect(readPaneSummary(meta(said(60_000, "task")), now)).toBe(title);
+    });
+
+    // 2026-12-20: a jekt-driven agent kept the title "Cut release 0.60.72" for eight days, because only
+    // a human message re-judges a title, while its own status line (hours old) named the real work.
+    it("a title last judged over a day ago is dropped, and the agent's own older line shows instead", () => {
+        const old = { "term:ambient_summary_at": now - 8 * 24 * 3_600_000 };
+        expect(readPaneSummary(meta({ ...old, ...said(8 * 3_600_000) }), now)).toBe(status);
+    });
+
+    it("a stale title with no status line from the agent shows nothing rather than the old goal", () => {
+        expect(readPaneSummary(meta({ "term:ambient_summary_at": now - 8 * 24 * 3_600_000 }), now)).toBeNull();
+    });
+
+    it("an agent line older than a day does not stand in for a missing title", () => {
+        const old = { "term:ambient_summary_at": now - 8 * 24 * 3_600_000 };
+        expect(readPaneSummary(meta({ ...old, ...said(25 * 3_600_000) }), now)).toBeNull();
+    });
+
+    it("a title just under a day old is still shown, and a compaction's zero stamp does not hide it", () => {
+        expect(readPaneSummary(meta({ "term:ambient_summary_at": now - 23 * 3_600_000 }), now)).toBe(title);
+        expect(readPaneSummary(meta({ "term:ambient_summary_at": 0 }), now)).toBe(title);
     });
 
     it("with no title at all, a fresh status line is the line", () => {

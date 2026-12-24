@@ -164,14 +164,22 @@ unsafe fn apply_native_opacity(hwnd: *mut std::ffi::c_void, opacity: Option<f32>
     }
 }
 
-/// The changes the OS applies as a whole-window alpha. None while the page carries the fade: a window the OS
-/// fades fades its menus with it, so the page must be the only thing that fades (#48092).
-fn native_changes(changes: &[(String, Option<f32>)], page_fade: bool) -> &[(String, Option<f32>)] {
-    if page_fade {
-        &[]
-    } else {
-        changes
-    }
+/// Whether the OS fades window `label` with a whole-window alpha. Every window, while the page does not carry the
+/// fade; on Windows a floater always: it is a Win32 popup of our own under a windowed browser with an opaque base, not an
+/// alpha-capable window, so a page fade only dims it toward that base and the desktop never shows through (the drop
+/// guides' see-through floater, and its Browser pane).
+fn os_fades(label: &str, page_fade: bool) -> bool {
+    os_fades_on(label, page_fade, cfg!(target_os = "windows"))
+}
+
+fn os_fades_on(label: &str, page_fade: bool, windows: bool) -> bool {
+    !page_fade || (windows && label.starts_with("floating-"))
+}
+
+/// The changes the OS applies as a whole-window alpha. None while the page carries the fade, except a Windows floater:
+/// a window the OS fades fades its menus with it, so the page must be the only thing that fades (#48092).
+fn native_changes(changes: &[(String, Option<f32>)], page_fade: bool) -> Vec<&(String, Option<f32>)> {
+    changes.iter().filter(|(label, _)| os_fades(label, page_fade)).collect()
 }
 
 /// The `(label, opacity)` of each opacity event: `Some` for
@@ -233,7 +241,8 @@ pub fn set_window_opacity(
     }
     let page_fade = crate::app::window_settings::page_carries_fade();
     if page_fade {
-        for (ev_label, ev_opacity) in &changes {
+        // What the OS fades (a Windows floater) is not faded by the page too: the two would multiply.
+        for (ev_label, ev_opacity) in changes.iter().filter(|(label, _)| !os_fades(label, page_fade)) {
             crate::ui_tasks::post_page_fade(state, ev_label, ev_opacity.map_or(1.0, |o| o as f64));
         }
     }
@@ -350,8 +359,22 @@ mod tests {
     #[test]
     fn the_os_fades_the_window_unless_the_page_carries_the_fade() {
         let all = changes();
-        assert_eq!(native_changes(&all, false), all.as_slice());
+        assert_eq!(native_changes(&all, false), all.iter().collect::<Vec<_>>());
         assert!(native_changes(&all, true).is_empty(), "no whole-window alpha while the page carries the fade");
+    }
+
+    /// A floater turned see-through for a drop (and given back after) is faded by the OS on Windows, whichever way the
+    /// page fades the other windows; a window that is not a floater never is while the page carries the fade.
+    #[test]
+    fn a_windows_floater_is_faded_by_the_os_while_the_page_carries_every_other_fade() {
+        for label in ["floating-abc", "floating-pool-abc"] {
+            assert!(os_fades_on(label, true, true), "{label}: the OS fades a floater on Windows");
+            assert!(!os_fades_on(label, true, false), "{label}: elsewhere the page carries it");
+            assert!(os_fades_on(label, false, false), "{label}: the OS fades every window when the page does not");
+        }
+        for label in ["main", "window-pool-abc", "browser-pane-xyz"] {
+            assert!(!os_fades_on(label, true, true), "{label}: the page fades it");
+        }
     }
 
     /// A real window, as the host creates one: while the page carries the fade it is never layered, at any

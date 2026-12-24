@@ -557,7 +557,7 @@ pub fn owning_leader(mstore: Option<&Arc<Store>>, job: &CronJob) -> Option<Leade
     }
     let mstore = mstore?;
     let name_of = |uid: &str| mstore.agent_def_get(uid).ok().flatten().map(|d| d.name);
-    let lead = crate::backend::agent_seat::effective_seat_by_id(mstore, owner).and_then(|s| s.lead);
+    let lead = crate::backend::agent_seat::primary_lead_of(mstore, owner);
     let uid = lead.filter(|l| name_of(l).is_some()).unwrap_or_else(|| owner.to_string());
     let name = name_of(&uid)?;
     Some(Leader { uid, name })

@@ -9,10 +9,18 @@ import { noteResolved } from "./app-api";
 export { registerPaneCommandRunner } from "./app-api";
 import type { KeyPane } from "./defaults";
 import { helpSections, type HelpSection } from "./help";
-import { formatKey, parseKey, type KeyEventLike, type KeyPlatform } from "./keys";
+import { formatKey, parseKey, tokenForCode, type KeyEventLike, type KeyPlatform } from "./keys";
 import { formatCommand, keybindingsVersion, keyRunsCommand, keysFor, matchPaneKey, resolveKey, type KeyContext } from "./registry";
 
-let keyContext: () => KeyContext = () => ({ textInputFocus: false, textInputFilled: false, terminalFocus: false, viewType: "", docTabsHost: false });
+let keyContext: () => KeyContext = () => ({
+    textInputFocus: false,
+    textInputFilled: false,
+    terminalFocus: false,
+    viewType: "",
+    docTabsHost: false,
+    agentMessageUp: false,
+    agentMessageDown: false,
+});
 
 /** Where focus is, for `isGlobalKey`: the dispatcher supplies it at load
  *  (keymodel-dispatch's currentKeyContext), which avoids an import cycle. */
@@ -87,6 +95,7 @@ export function codeMirrorKeys(command: string): string[] {
         .map((k) => {
             const spec = parseKey(k, platform);
             const mods = [spec.ctrl && "Ctrl", spec.alt && "Alt", spec.shift && "Shift", spec.meta && "Meta"].filter(Boolean);
-            return [...mods, spec.letter ?? spec.named ?? spec.code].join("-");
+            // CodeMirror names a key by what it types ("Ctrl-;", "Ctrl-1"), not by its physical code.
+            return [...mods, spec.letter ?? spec.named ?? tokenForCode(spec.code!) ?? spec.code].join("-");
         });
 }

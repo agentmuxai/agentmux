@@ -16,6 +16,7 @@ import {
     isFinishedColumn,
     type ColumnId,
 } from "./kanban-columns";
+import { compareTasks, type SortChoice } from "./kanban-sort";
 import type { KanbanBoardInfo, KanbanTask } from "./kanban-types";
 
 /** The colours a stage may use: names of theme colours, never a hex (spec §9). */
@@ -172,9 +173,11 @@ export function isFinishedStage(stage: KanbanStage): boolean {
     return stage.takes.length > 0 && stage.takes.every(isFinishedColumn);
 }
 
-/** The tasks a stage shows, in the order it shows them. */
-export function stageTasks(tasks: readonly KanbanTask[], stage: KanbanStage): KanbanTask[] {
+/** The tasks a stage shows, in the order it shows them. With a sort (SPEC_KANBAN_SECTION_SORT_2026_12_20.md)
+ *  they follow it; without one it is the manual order, unchanged. */
+export function stageTasks(tasks: readonly KanbanTask[], stage: KanbanStage, sort: SortChoice | null = null): KanbanTask[] {
     const list = tasks.filter((t) => stage.takes.includes(columnOf(t)));
+    if (sort) return list.sort((a, b) => compareTasks(a, b, sort));
     return isWaitingStage(stage) ? list.sort(backlogOrder) : list.sort((a, b) => b.updated_at - a.updated_at);
 }
 

@@ -152,6 +152,16 @@ impl PendingCalls {
 
 static PENDING: LazyLock<Mutex<PendingCalls>> = LazyLock::new(|| Mutex::new(PendingCalls::default()));
 
+/// Takes a call out of the pending map when it goes out of scope, so a call whose future is dropped (a caller's own shorter timeout
+/// cancelled it) leaves nothing behind for a page that never answers.
+struct ForgetOnDrop(i32);
+
+impl Drop for ForgetOnDrop {
+    fn drop(&mut self) {
+        PENDING.lock().forget(self.0);
+    }
+}
+
 // ── Frames running in their own process ─────────────────────────────────────
 
 /// How many levels of frame-inside-frame are followed: auto-attach is not
@@ -576,6 +586,7 @@ impl CdpSession {
         // An agent clicking or typing: the saved sign-ins' list stays shut while it does (§P2.4 item 1).
         let _agent_input = crate::browser_pane::agent_input::is_input(method).then(|| crate::browser_pane::agent_input::begin(browser_id));
         let (id, rx) = PENDING.lock().register(browser_id, method);
+        let _forget = ForgetOnDrop(id);
         let mut message = json!({ "id": id, "method": method, "params": params });
         if let Some(session) = &self.session {
             message["sessionId"] = json!(session);
@@ -611,6 +622,15 @@ mod tests {
 
     fn reply(id: i32, body: &str) -> Vec<u8> {
         format!(r#"{{"id":{id},{body}}}"#).into_bytes()
+    }
+
+    #[test]
+    fn a_call_whose_future_is_dropped_leaves_nothing_pending() {
+        // The process-wide map, under a browser id no other test uses.
+        let browser = i32::MAX - 7;
+        let (id, _rx) = PENDING.lock().register(browser, "Runtime.evaluate");
+        drop(ForgetOnDrop(id));
+        assert!(!PENDING.lock().deliver(browser, &reply(id, r#""result":{}"#)), "a late reply finds no call");
     }
 
     #[test]

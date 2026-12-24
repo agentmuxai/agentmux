@@ -35,7 +35,7 @@ impl RouteJudges for GatewayJudges {
 
     fn ask<'a>(&'a self, agent: &'a str, route: &'a str, model: &'a str, prompt: &'a str) -> Pin<Box<dyn Future<Output = Answered> + Send + 'a>> {
         Box::pin(async move {
-            let asked = OneShot { route, model, system: SYSTEM, prompt, max_tokens: remote::MAX_ANSWER_TOKENS, agent };
+            let asked = OneShot { route, model, system: SYSTEM, prompt, max_tokens: remote::MAX_ANSWER_TOKENS, agent, key_label: None };
             let answer = ask_once(&self.state, asked).await?;
             Ok((answer.text, Some(answer.tokens)))
         })

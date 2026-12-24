@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use super::{decide, dev_open_for, guard_with, Mode, Verdict};
+use super::{decide, dev_open_for, guard_with, scopes_text, Mode, Verdict};
 use crate::backend::rpc::action_access::EVENT_COMMANDS;
 use crate::backend::rpc::action_access::{OPEN, OWN_PANE};
 use crate::backend::rpc::action_commands::{ALWAYS, LIVE_INPUT, READ_ONLY, UNLESS_OPERATOR};
@@ -282,4 +282,21 @@ async fn a_harness_call_reaches_a_dev_srv_started_with_the_switch_and_is_refused
         let reached = answer(&with, &mut rx, command, json!({ "view": "term", "blockid": "no-such-pane" })).await;
         assert!(!reached.contains(MARKER), "{command} with the switch got past the guard: {reached}");
     }
+}
+
+#[test]
+fn a_refused_subscription_names_its_scopes_for_the_log_without_listing_them_all() {
+    assert_eq!(scopes_text(&json!({"event": "blockfile", "scopes": ["block:a", "block:b"]})), "block:a,block:b");
+    assert_eq!(scopes_text(&json!({"event": "blockfile", "allscopes": true})), "");
+    let many: Vec<String> = (0..8).map(|i| format!("block:{i}")).collect();
+    assert_eq!(scopes_text(&json!({"scopes": many})), "block:0,block:1,block:2,block:3,block:4 (+3 more)");
+}
+
+#[test]
+fn an_unproven_connection_is_refused_a_subscription_to_output_with_the_words_that_prove_it_again() {
+    let unproven = RpcContext::default();
+    let blockfile = json!({"event": "blockfile", "scopes": ["block:x"]});
+    let Verdict::Refuse(why) = decide("eventsub", &blockfile, &unproven, desktop()) else { panic!("not refused") };
+    assert!(why.contains(MARKER), "{why}");
+    assert_eq!(decide("eventsub", &json!({"event": "notification", "allscopes": true}), &unproven, desktop()), Verdict::Allow);
 }

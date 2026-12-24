@@ -55,6 +55,17 @@ const bump = () => setVersion((v) => v + 1);
 /** `blockId\0source` → disposes the watch that ends that wait on its own. */
 const watches = new Map<string, () => void>();
 
+/** A wait srv announced for a pane that another window shows: this window plays no tone for it, but its status bar lists it. */
+export interface WaitingElsewhere {
+    blockId: string;
+    kind: string;
+    what: string;
+    /** When this window first heard of it (unix ms). */
+    since: number;
+}
+/** srv's announcement key → the wait. */
+const elsewhere = new Map<string, WaitingElsewhere>();
+
 interface WaitingOptions {
     /** How many questions it asks, for the notification's "(+N more)". */
     questionCount?: number;
@@ -95,6 +106,7 @@ export function startWaitingForYou(blockId: string, source: string, text?: strin
     sources.set(source, { text, what: opts.what ?? defaultWhat(source, text), kind: opts.kind });
     if (first) since.set(blockId, Date.now());
     bump();
+    console.info(`[waiting] start window=${windowId()} key=${blockId} source=${source} kind=${opts.kind || OWN_WAIT} first=${first}`);
     if (opts.stillWaiting) watch(blockId, source, opts.stillWaiting);
     if (first) firePaneEvent(blockId, { type: "waiting-for-input", question: text, questionCount: opts.questionCount });
 }
@@ -142,6 +154,7 @@ export function endWaitingForYou(blockId: string, source: string, reason: "submi
     const sources = waiting.get(blockId);
     const entry = sources?.get(source);
     if (!sources?.delete(source)) return;
+    console.info(`[waiting] end window=${windowId()} key=${blockId} source=${source} kind=${entry?.kind || OWN_WAIT} reason=${reason} left=${sources.size}`);
     if (sources.size > 0) {
         // What the pane still waits on changed (its kinds), though it still waits.
         bump();
@@ -205,6 +218,12 @@ export function waitingApps(): WaitingApp[] {
     return out.sort((a, b) => a.since - b.since);
 }
 
+/** The waits of panes that another window shows, oldest first; reactive. This window plays no tone for them. */
+export function waitingElsewhere(): WaitingElsewhere[] {
+    version();
+    return [...elsewhere.values()].sort((a, b) => a.since - b.since);
+}
+
 export function isWaitingForYou(blockId: string): boolean {
     return (waiting.get(blockId)?.size ?? 0) > 0;
 }
@@ -258,7 +277,11 @@ export type UserAttention = UserAttentionEvent;
  *  names windows is for those; one that names none is for every window. */
 export function applyUserAttention(a: UserAttention, thisWindow: string): void {
     if (!a?.key) return;
-    if (a.window_ids?.length && !a.window_ids.includes(thisWindow)) return;
+    if (a.window_ids?.length && !a.window_ids.includes(thisWindow)) {
+        noteElsewhere(a, thisWindow);
+        return;
+    }
+    if (elsewhere.delete(a.key)) bump();
     const blockId = a.block_id || `${APP_KEY_PREFIX}${a.key}`;
     // Browser hand-offs and approvals can be left out (Settings → Sounds);
     // an end is always applied.
@@ -270,6 +293,25 @@ export function applyUserAttention(a: UserAttention, thisWindow: string): void {
     if (agentWaits && a.block_id) {
         // Loaded when used: the pane hooks that keep the meta import this registry.
         void import("@/app/view/agent/hooks/awaiting-user").then((m) => m.syncAwaitingUser(blockId)).catch(() => {});
+    }
+}
+
+/** A wait that belongs to a pane in another window: kept for the status bar, which must show every wait a tone can be heard for,
+ *  from whichever window it sounds. No pane event, so no tone and no notification here. An end is always applied. */
+function noteElsewhere(a: UserAttention, thisWindow: string): void {
+    const shown = a.active && !!a.block_id && !(a.kind === "browser" && !browserWaitsShown());
+    if (!shown) {
+        if (elsewhere.delete(a.key)) {
+            bump();
+            console.info(`[waiting] elsewhere-end window=${thisWindow} key=${a.key} kind=${a.kind}`);
+        }
+        return;
+    }
+    const known = elsewhere.get(a.key);
+    elsewhere.set(a.key, { blockId: a.block_id, kind: a.kind, what: whatForKind(a.kind), since: known?.since ?? Date.now() });
+    if (!known) {
+        bump();
+        console.info(`[waiting] elsewhere-start window=${thisWindow} key=${a.key} pane=${a.block_id} kind=${a.kind} in=${a.window_ids?.join(",")}`);
     }
 }
 
@@ -298,6 +340,7 @@ export function installWaitingForYou(): void {
 export function __resetWaitingForYou(): void {
     for (const d of watches.values()) d();
     watches.clear();
+    elsewhere.clear();
     waiting.clear();
     since.clear();
     bump();

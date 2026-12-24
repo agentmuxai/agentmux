@@ -6,8 +6,8 @@
 //! - **Free:** a message to its lead, to the front door, or to an agent that has messaged it since it was marked, so it can still report and
 //!   answer. Anything else it sends to an agent it has not been in touch with, a send that carries files, and a run of sends to many
 //!   agents in a minute, is held for the person (`enforce`) or counted (`shadow`).
-//! - **Carried:** a message that asks for work (not a reply) from a marked agent marks its recipient with the same root, so one answer at
-//!   the root lifts the whole chain. Every message a marked agent sends says so in its marker (`SENDER_MARKED=1`), whoever receives it.
+//! - **Carried:** a message that asks for work (not a reply) from a marked agent marks its recipient with the same roots, so one answer at
+//!   a root lifts what was carried from it. Every message a marked agent sends says so in its marker (`SENDER_MARKED=1`), whoever receives it.
 //!
 //! The decision about a send is made where the message is accepted (`server::turn_gate_layer::hold_send`); the carrying where it is
 //! delivered (`reactive::handler`), by the same request, so the marker and the mark cannot differ.
@@ -67,12 +67,15 @@ struct State {
     heard: HashMap<String, Vec<String>>,
     /// Per marked agent: its sends in the last minute.
     sent: HashMap<String, VecDeque<Sent>>,
-    /// Tasks a marked agent filed or assigned: the root of its mark and its name, by task.
+    /// Tasks a marked agent filed or assigned: the roots of its mark and its name, by task.
     tasks: HashMap<String, FiledTask>,
 }
 
 struct FiledTask {
-    root: String,
+    /// Empty once one of them is the root of a pane that is gone.
+    roots: Vec<String>,
+    /// How far the message that marked the filer was proven.
+    trust: String,
     from: String,
     at_ms: u64,
 }
@@ -132,42 +135,72 @@ pub fn row_of(block_id: &str, facts: &Facts<'_>, now_ms: u64) -> Option<&'static
     })
 }
 
-/// The marked agent whose block is `filer` filed or assigned the task `task_id`: whoever it reaches is marked with the filer's root.
+/// The marked agent whose block is `filer` filed or assigned the task `task_id`: whoever it reaches is marked with the filer's roots.
 pub fn note_task(task_id: &str, filer: &str, from: &str, at_ms: u64) {
-    let Some(root) = turn_gate::root_of(filer) else { return };
+    let roots = turn_gate::roots_of(filer);
+    if roots.is_empty() {
+        return;
+    }
+    let trust = turn_gate::mark_of(filer).map(|m| m.trust).unwrap_or_default();
     with_state(|s| {
         s.tasks.retain(|_, t| at_ms.saturating_sub(t.at_ms) < TASK_KEEP_MS);
         if s.tasks.len() < MAX_TASKS {
-            s.tasks.insert(task_id.to_string(), FiledTask { root, from: from.to_string(), at_ms });
+            s.tasks.insert(task_id.to_string(), FiledTask { roots, trust, from: from.to_string(), at_ms });
+        }
+    });
+}
+
+/// The blocks in `gone` held marks and no longer exist: a task filed with one of them among its roots marks whoever it
+/// reaches as their own, as a message carried from one does.
+pub fn roots_gone(gone: &[String]) {
+    with_state(|s| {
+        for task in s.tasks.values_mut().filter(|t| t.roots.iter().any(|root| gone.contains(root))) {
+            task.roots.clear();
         }
     });
 }
 
 /// The text of the task `task_id` reached the agent in `block_id` (it was started on it, or it claimed it). When a marked agent filed or
-/// assigned it, or `by_block` is the marked agent that started it, the agent is marked with the same root.
+/// assigned it, or `by_block` is the marked agent that started it, the agent is marked with their roots.
 pub fn task_reached(task_id: &str, block_id: &str, by_block: Option<&str>, by_name: &str, at_ms: u64) {
-    let filed = with_state(|s| s.tasks.get(task_id).map(|t| (t.root.clone(), t.from.clone())));
-    let started = by_block.and_then(turn_gate::root_of).map(|root| (root, by_name.to_string()));
-    let Some((root, from)) = started.or(filed) else { return };
+    let filed = with_state(|s| s.tasks.get(task_id).map(|t| (t.roots.clone(), t.from.clone(), t.trust.clone())));
+    let started = by_block.map(turn_gate::roots_of).unwrap_or_default();
+    let (mut roots, from) = match filed {
+        // Filed from a root whose pane is gone ([`roots_gone`]): it can be answered only where it arrives.
+        Some((roots, from, trust)) if roots.is_empty() => return turn_gate::mark(block_id, &from, &trust, task_id, at_ms),
+        Some((roots, ..)) if !started.is_empty() => ([started, roots].concat(), by_name.to_string()),
+        Some((roots, from, _)) => (roots, from),
+        None => (started, by_name.to_string()),
+    };
     // A root the person has since answered carries nothing.
-    let Some(trust) = turn_gate::mark_of(&root).map(|m| m.trust) else { return };
-    turn_gate::mark_carried(block_id, &from, &trust, task_id, at_ms, &root);
+    roots.retain(|root| turn_gate::stands_as_root(root));
+    let Some(trust) = roots.first().and_then(|root| turn_gate::mark_of(root)).map(|m| m.trust) else { return };
+    turn_gate::mark_carried(block_id, &from, &trust, task_id, at_ms, &roots);
 }
 
-/// Whether `target` (as the sender wrote it, and as the agent it names here, when it names one) is the lead of the agent `sender_uid`, or a lead
-/// above it, following the seats `lead_of` reads. A lead on another computer is only named, so the walk ends there.
-pub fn leads_include(sender_uid: &str, target: &str, target_uid: Option<&str>, lead_of: impl Fn(&str) -> Option<String>) -> bool {
+/// Whether `target` (as the sender wrote it, and as the agent it names here, when it names one) is a lead of the agent `sender_uid`, primary or
+/// further, or a lead above one, following the seats `leads_of` reads (every lead of an agent). A lead on another computer is only named, so
+/// the walk does not go on from it.
+pub fn leads_include(sender_uid: &str, target: &str, target_uid: Option<&str>, leads_of: impl Fn(&str) -> Vec<String>) -> bool {
     let named = name_of(target);
-    let mut at = sender_uid.to_string();
+    let mut seen = std::collections::HashSet::from([sender_uid.to_string()]);
+    let mut frontier = vec![sender_uid.to_string()];
     for _ in 0..MAX_LEADS {
-        let Some(lead) = lead_of(&at) else { return false };
-        if name_of(&lead) == named || target_uid == Some(lead.as_str()) {
-            return true;
+        let mut next = Vec::new();
+        for at in &frontier {
+            for lead in leads_of(at) {
+                if name_of(&lead) == named || target_uid == Some(lead.as_str()) {
+                    return true;
+                }
+                if !super::agent_seat::is_remote_lead(&lead) && seen.insert(lead.clone()) {
+                    next.push(lead);
+                }
+            }
         }
-        if super::agent_seat::is_remote_lead(&lead) {
+        if next.is_empty() {
             return false;
         }
-        at = lead;
+        frontier = next;
     }
     false
 }
@@ -205,14 +238,14 @@ impl Sender {
     }
 
     /// The message was delivered to the agent in `recipient`. A marked recipient may answer who sent it; a message that asks for work from a
-    /// marked sender marks the recipient with the sender's root.
+    /// marked sender marks the recipient with the sender's roots.
     pub fn delivered(&self, req: &InjectionRequest, recipient: &str, msg_id: &str, at_ms: u64) {
         // Only a sender the host knows by its token is remembered as one to answer: a name an unproven message claims is not.
         let Some(sender) = self.block.as_deref() else { return };
         let from = req.source_agent.as_deref().unwrap_or("");
-        if let Some(root) = Some(sender).filter(|_| self.marked).and_then(turn_gate::root_of).filter(|_| carries_work(req)) {
+        if self.marked && carries_work(req) {
             let trust = super::reactive::sanitize::delivery_how(req).1;
-            turn_gate::mark_carried(recipient, from, &trust, msg_id, at_ms, &root);
+            turn_gate::mark_carried(recipient, from, &trust, msg_id, at_ms, &turn_gate::roots_of(sender));
         }
         if turn_gate::mark_of(recipient).is_some() {
             note_heard(recipient, from);

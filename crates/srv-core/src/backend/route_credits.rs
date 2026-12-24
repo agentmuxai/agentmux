@@ -209,9 +209,7 @@ fn panes_on(mstore: &Store, route: &str) -> Vec<Pane> {
 pub(crate) fn notes_for(mstore: &Store, opened: &Opened) -> Vec<(String, String)> {
     let mut by_lead: Vec<(String, Vec<&(String, String)>)> = Vec::new();
     for agent in &opened.agents {
-        let lead = crate::backend::agent_seat::effective_seat_by_id(mstore, &agent.0)
-            .and_then(|seat| seat.lead)
-            .filter(|lead| !crate::backend::agent_seat::is_remote_lead(lead));
+        let lead = crate::backend::agent_seat::primary_lead_of(mstore, &agent.0).filter(|lead| !crate::backend::agent_seat::is_remote_lead(lead));
         let Some(lead) = lead else { continue };
         match by_lead.iter_mut().find(|(l, _)| *l == lead) {
             Some((_, mine)) => mine.push(agent),

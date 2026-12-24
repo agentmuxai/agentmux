@@ -74,16 +74,23 @@ fn a_marked_agent_may_send_work_to_ten_agents_a_minute_and_no_more() {
 #[test]
 fn the_lead_is_found_up_the_seats_and_a_lead_on_another_computer_ends_the_walk() {
     let lead_of = |id: &str| match id {
-        "worker" => Some("lead-uid".to_string()),
-        "lead-uid" => Some("top-uid".to_string()),
-        "remote-worker" => Some("Boss@elsewhere".to_string()),
-        _ => None,
+        "worker" => vec!["lead-uid".to_string()],
+        "lead-uid" => vec!["top-uid".to_string()],
+        "remote-worker" => vec!["Boss@elsewhere".to_string()],
+        // A further lead counts like the primary one, and so does the lead above it; a ring of leads ends the walk.
+        "tester" => vec!["testing-lead".to_string(), "steward".to_string()],
+        "steward" => vec!["tester".to_string(), "host-lead".to_string()],
+        _ => Vec::new(),
     };
     assert!(leads_include("worker", "Lead-Name", Some("lead-uid"), lead_of), "its lead, by uid");
     assert!(leads_include("worker", "top-uid", None, lead_of), "its lead's lead");
     assert!(!leads_include("worker", "stranger", Some("stranger-uid"), lead_of));
     assert!(leads_include("remote-worker", "boss@elsewhere", None, lead_of), "a lead on another computer, by the name it is shown");
     assert!(!leads_include("nobody", "lead-uid", Some("lead-uid"), lead_of), "an agent with no seat has no lead");
+    assert!(leads_include("tester", "steward", None, lead_of), "a further lead");
+    assert!(leads_include("tester", "testing-lead", None, lead_of), "the primary one");
+    assert!(leads_include("tester", "host-lead", None, lead_of), "a lead above a further lead");
+    assert!(!leads_include("tester", "stranger", None, lead_of), "and the ring of leads ends");
 }
 
 fn request(kind: Option<&str>) -> InjectionRequest {
@@ -110,16 +117,16 @@ fn only_a_message_that_asks_for_work_carries_the_mark() {
 fn a_mark_carried_is_bound_to_its_root_and_clearing_the_root_clears_the_whole_chain() {
     let (root, one, two) = ("send-test-root", "send-test-one", "send-test-two");
     marked(root);
-    turn_gate::mark_carried(one, "root-agent", "host-verified", "m-2", 2, &turn_gate::root_of(root).unwrap());
+    turn_gate::mark_carried(one, "root-agent", "host-verified", "m-2", 2, &turn_gate::roots_of(root));
     // The second one is marked by the first, which records the same root and not itself.
-    turn_gate::mark_carried(two, "one-agent", "host-verified", "m-3", 3, &turn_gate::root_of(one).unwrap());
-    assert_eq!(turn_gate::mark_of(two).unwrap().root, root);
-    assert_eq!(turn_gate::root_of(root).as_deref(), Some(root));
+    turn_gate::mark_carried(two, "one-agent", "host-verified", "m-3", 3, &turn_gate::roots_of(one));
+    assert_eq!(turn_gate::mark_of(two).unwrap().roots, [root]);
+    assert_eq!(turn_gate::roots_of(root), [root]);
     // Clearing a carried mark alone does not lift the root's, nor the others'.
     assert!(turn_gate::clear(one));
     assert!(turn_gate::mark_of(root).is_some() && turn_gate::mark_of(two).is_some());
     // Carry once more, then lift the root: every mark carried from it goes in one answer.
-    turn_gate::mark_carried(one, "root-agent", "host-verified", "m-4", 4, root);
+    turn_gate::mark_carried(one, "root-agent", "host-verified", "m-4", 4, &[root.to_string()]);
     assert!(turn_gate::clear(root));
     assert!([root, one, two].iter().all(|b| turn_gate::mark_of(b).is_none()));
 }
@@ -129,12 +136,26 @@ fn an_agent_already_marked_keeps_its_mark_and_an_agent_never_carries_a_mark_to_i
     let (root, other) = ("send-test-keep-root", "send-test-keep-other");
     marked(root);
     marked(other);
-    turn_gate::mark_carried(other, "root-agent", "host-verified", "m-5", 5, root);
-    assert!(turn_gate::mark_of(other).unwrap().root.is_empty(), "it was marked by a message of its own, which stays");
-    turn_gate::mark_carried(root, "root-agent", "host-verified", "m-6", 6, root);
-    assert!(turn_gate::mark_of(root).unwrap().root.is_empty());
-    turn_gate::mark_carried("send-test-nobody", "x", "host-verified", "m-7", 7, "");
+    turn_gate::mark_carried(other, "root-agent", "host-verified", "m-5", 5, &[root.to_string()]);
+    assert!(turn_gate::mark_of(other).unwrap().roots.is_empty(), "it was marked by a message of its own, which stays");
+    turn_gate::mark_carried(root, "root-agent", "host-verified", "m-6", 6, &[root.to_string()]);
+    assert!(turn_gate::mark_of(root).unwrap().roots.is_empty());
+    turn_gate::mark_carried("send-test-nobody", "x", "host-verified", "m-7", 7, &[]);
     assert!(turn_gate::mark_of("send-test-nobody").is_none(), "no root, no mark");
+}
+
+#[test]
+fn a_task_filed_from_a_root_whose_pane_is_gone_marks_the_claimer_as_its_own() {
+    let (filer, claimer) = ("send-test-gone-filer", "send-test-gone-claimer");
+    marked(filer);
+    note_task("send-test-gone-task", filer, "the-filer", agentmux_common::time::now_ms_u64());
+    turn_gate::expire_marks(turn_gate::GateMode::Enforce, 3, |block| block == filer);
+    assert!(turn_gate::mark_of(filer).is_none());
+    task_reached("send-test-gone-task", claimer, None, "someone", 4);
+    let mark = turn_gate::mark_of(claimer).expect("the claimer waits for the person");
+    assert!(mark.roots.is_empty());
+    assert_eq!((mark.from.as_str(), mark.trust.as_str(), mark.msg_id.as_str()), ("the-filer", "network-claimed", "send-test-gone-task"));
+    assert!(turn_gate::clear(claimer));
 }
 
 #[test]

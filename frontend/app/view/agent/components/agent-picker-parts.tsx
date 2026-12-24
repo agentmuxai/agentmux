@@ -14,8 +14,9 @@ import type { AgentDefinition } from "@/app/store/rpc-api";
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import { MENU_ICON } from "@/app/util/menu-icons";
+import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { onMount, Show, type JSX } from "solid-js";
-import { isWindows } from "@/util/platformutil";
+import { srvOnWindows } from "@/app/store/srv-info";
 import { museSandboxSetupNeeded, refreshMuseSandbox } from "../defaults/muse-sandbox-store";
 import { isAgentInstalling } from "../install-sessions";
 import { AgentCard } from "./AgentCard";
@@ -30,13 +31,80 @@ import { omarchyTags, type OmarchyDefaultNote, type OmarchyEntry } from "./agent
 import { createComputerChipName } from "./my-agents-computer-live";
 import type { AgentPickerProps, AgentPickerState } from "./agent-picker-state";
 
-/** The note under the harness list (SPEC_AGENT_CLI_ISOLATION_NOTE_2026_10_18.md §4.1): AgentMux
- * installs every agent CLI itself, so it has no exceptions to list
- * (SPEC_ISOLATED_INSTALL_FOR_NON_NPM_CLIS_2026_11_05.md §4). */
-const ManagedCliNote = (): JSX.Element => (
-    <p class="agent-picker-templates-hint" data-testid="agent-templates-managed-note">
-        {t("agentPicker.templates.managedNote")}
-    </p>
+/** The intro above the harness cards. The words are the operator-approved draft: short
+ * paragraphs and lists, with the important words in bold. The Windows item stays in the
+ * list on every platform, as the previous sentence did. */
+const TemplatesIntro = (): JSX.Element => (
+    <div class="agent-picker-templates-intro">
+        <div data-testid="agent-templates-hint">
+            <p>
+                <Rich k="agentPicker.templates.intro.factory" />
+            </p>
+            <ul>
+                <li>
+                    <Rich k="agentPicker.templates.intro.harness" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.model" />
+                </li>
+            </ul>
+        </div>
+        <div data-testid="agent-templates-roles">
+            <p>
+                <Rich k="agentPicker.templates.intro.operator" />
+            </p>
+            <ul>
+                <li>
+                    <Rich k="agentPicker.templates.intro.leader" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.specialist" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.worker" />
+                </li>
+            </ul>
+            <p>
+                <Rich k="agentPicker.templates.intro.assign" />
+            </p>
+        </div>
+        <div data-testid="agent-templates-managed-note">
+            <p>
+                <Rich k="agentPicker.templates.intro.ownCopy" />
+            </p>
+            <p>
+                <Rich k="agentPicker.templates.intro.login" />
+            </p>
+            <p>
+                <Rich k="agentPicker.templates.intro.files" />
+            </p>
+            <ul>
+                <li>
+                    <Rich k="agentPicker.templates.intro.path" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.start" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.pairing" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.vault" />
+                </li>
+            </ul>
+            <p>
+                <Rich k="agentPicker.templates.intro.agents" />
+            </p>
+            <ul>
+                <li>
+                    <Rich k="agentPicker.templates.intro.native" />
+                </li>
+                <li>
+                    <Rich k="agentPicker.templates.intro.container" />
+                </li>
+            </ul>
+        </div>
+    </div>
 );
 
 /** Shared between both branches (fallback and real content) — see agent-picker-readiness.ts for why a single
@@ -114,10 +182,7 @@ function TemplatesTier(part: { s: AgentPickerState; props: AgentPickerProps }): 
             <div class="agent-picker-templates-header" data-testid="agent-templates-header">
                 <span>{t("agentPicker.templates.header")}</span>
             </div>
-            <p class="agent-picker-templates-hint" data-testid="agent-templates-hint">
-                <Rich k="agentPicker.templates.hint" />
-            </p>
-            <ManagedCliNote />
+            <TemplatesIntro />
             <AgentCardFilters
                 cards={templates.filterableCards()}
                 selected={templates.cardFilters()}
@@ -163,7 +228,7 @@ function TemplateGrid(part: {
     const museSetupNeeded = (agent: AgentDefinition) =>
         agent.provider === "muse" && install.installState()[agent.id] === true && museSandboxSetupNeeded();
     onMount(() => {
-        if (isWindows() && part.items.some((agent) => agent.provider === "muse")) void refreshMuseSandbox();
+        if (srvOnWindows() && part.items.some((agent) => agent.provider === "muse")) void refreshMuseSandbox();
     });
     return (
         <CardGrid
@@ -347,6 +412,9 @@ function TemplateMenu(part: { s: AgentPickerState }): JSX.Element {
                     anchor={{ x: m.x, y: m.y }}
                     aria-label={t("agentPicker.menu.label")}
                     items={[
+                        ...(m.selected.trim()
+                            ? [{ label: t("blockFrame.copy"), icon: MENU_ICON.copy, onSelect: () => void clipboardWriteText(m.selected) }]
+                            : []),
                         {
                             label: t("agentPicker.menu.hide", { name: m.agent.name || m.agent.slug || m.agent.id }),
                             icon: MENU_ICON.hide,

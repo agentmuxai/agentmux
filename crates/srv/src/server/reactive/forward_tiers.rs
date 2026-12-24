@@ -19,6 +19,8 @@ pub(super) struct Tiers<'a> {
     forwarded_req: InjectionRequest,
     same_host_req: InjectionRequest,
     same_host_tier: &'a str,
+    /// Whether it may be handed to another AgentMux on this computer at all (`as_it_can_be_checked`).
+    goes_on_here: bool,
     /// Whether any forwarding tier found the target alive elsewhere. A target that is alive but
     /// refused is not "absent" and is never held here (durable jekt spec §2.1, condition 3); a
     /// same-host entry whose process is dead — every entry after an srv restart, which changes its
@@ -30,6 +32,11 @@ pub(super) struct Tiers<'a> {
     alias: Option<String>,
     /// The LAN peer was sent the message and gave no answer in time.
     silent_peer: bool,
+    /// A LAN peer was sent the message and its answer does not say whether it took it.
+    unclear_peer: bool,
+    /// The refusal for a sensitive action whose target runs in another AgentMux on this computer: the answer unless a route
+    /// that carries the proof takes it.
+    action_kept_back: Option<serde_json::Value>,
 }
 
 impl<'a> Tiers<'a> {
@@ -66,6 +73,8 @@ impl<'a> Tiers<'a> {
         let mut same_host_req =
             lan_v2::channel_sign_at_origin(&state.mstore, caller_uid, forwarded_req.clone());
         same_host_req.delivery_tier = Some(same_host_tier.to_string());
+        // A LAN message that was opened here goes on as it arrived, for the other AgentMux to check.
+        let goes_on_here = super::lan_v2_open::as_it_can_be_checked(&mut same_host_req);
         let alias = former_slug::delivery_alias(state, &req.target_agent);
         Self {
             state,
@@ -76,11 +85,21 @@ impl<'a> Tiers<'a> {
             forwarded_req,
             same_host_req,
             same_host_tier,
+            goes_on_here,
             candidate_seen: false,
             files_too_old: false,
             alias,
             silent_peer: false,
+            unclear_peer: false,
+            action_kept_back: None,
         }
+    }
+
+    /// As if a machine on the network had been sent the message and given no answer.
+    #[cfg(test)]
+    pub(super) fn after_a_silent_peer(mut self) -> Self {
+        self.silent_peer = true;
+        self
     }
 
     /// Tries each tier in turn; `Some` is the answer to send back. `None`: every tier
@@ -89,19 +108,31 @@ impl<'a> Tiers<'a> {
         mut self,
         replay: &mut replay::Reservation,
     ) -> Option<serde_json::Value> {
-        if let Some(body) = self.same_host_sidecar().await {
-            self.note_flow(MessageFlowVia::Channel, &body, None);
-            return Some(body);
-        }
-        if let Some(body) = self.other_channels().await {
-            self.note_flow(MessageFlowVia::Channel, &body, None);
-            return Some(body);
+        // The two tiers that hand it to another AgentMux on this computer.
+        if self.goes_on_here {
+            if let Some(body) = self.same_host_sidecar().await {
+                self.note_flow(MessageFlowVia::Channel, &body, None);
+                return Some(body);
+            }
+            if let Some(body) = self.other_channels().await {
+                self.note_flow(MessageFlowVia::Channel, &body, None);
+                return Some(body);
+            }
         }
         // Boxed: this tier's future is the largest of the tiers, and a test that awaits the whole delivery holds it on its own stack.
         if let Some(body) = Box::pin(self.lan_peer()).await {
             let host = flow_notes::lan_host_of(self.state, &self.req.target_agent);
             self.note_flow(MessageFlowVia::Lan, &body, host.as_deref());
             return Some(body);
+        }
+        // It runs on this computer and no route could carry the proof: say so, rather than try the relay or keep it. Not when a
+        // machine on the network was sent the message and may have it (no answer, or one that does not say): "nothing was sent" is
+        // not said then. The tiers below answer; a sensitive action is not held here, though the relay may take a copy.
+        if !self.silent_peer && !self.unclear_peer {
+            if let Some(refusal) = self.action_kept_back.take() {
+                self.note_flow(flow_notes::arrival_via(self.req), &refusal, None);
+                return Some(refusal);
+            }
         }
         let body = self.relay_or_hold(replay).await?;
         // A queued message was reported where the relay took it; what is left here is held or refused.
@@ -116,6 +147,21 @@ impl<'a> Tiers<'a> {
         flow_notes::note(self.state, self.req, via, flow_notes::answer_outcome(body), to_host);
     }
 
+    /// A hop to another AgentMux on this computer carries words only, so a message that asks for a sensitive action is never
+    /// sent on it (as none is to a machine that cannot take the envelope). Whether it was kept back from the entry of `pid`; when
+    /// that AgentMux is running, the agent is there, and the refusal is kept to answer with.
+    fn keeps_back(&mut self, pid: u32) -> bool {
+        if crate::backend::jekt_v2::Terms::of(self.req).action.is_none() && !crate::server::jekt_terms::asks_for_action(self.req) {
+            return false;
+        }
+        if agent_registry::pid_alive(pid) {
+            self.candidate_seen = true;
+            let why = format!("{} runs in another AgentMux on this computer, which would get words only: a message that asks for a `sensitive_action` goes only with its proof; nothing was sent", self.req.target_agent);
+            self.action_kept_back.get_or_insert_with(|| refused_answer(self.req, why));
+        }
+        true
+    }
+
     /// Tier 2a: same host, a different sidecar of this channel (file registry → HTTP loopback).
     async fn same_host_sidecar(&mut self) -> Option<serde_json::Value> {
         let (state, req) = (self.state, self.req);
@@ -126,6 +172,7 @@ impl<'a> Tiers<'a> {
             // Guard against self-forwarding loops.
             if entry.local_url != state.local_web_url
                 && crate::server::jekt_files::entry_takes(req, &entry, &mut self.files_too_old)
+                && !self.keeps_back(entry.pid)
             {
                 match forward_inject_to_peer(
                     state,
@@ -148,7 +195,7 @@ impl<'a> Tiers<'a> {
                 .await
                 {
                     ForwardOutcome::Delivered(body) | ForwardOutcome::Refused(body) => {
-                        return Some(body)
+                        return Some(say_quote_left_off(req, body))
                     }
                     // A non-delivery here is ambiguous: this entry may be
                     // stale (agent unregistered without a clean shutdown), OR
@@ -227,6 +274,9 @@ impl<'a> Tiers<'a> {
                 {
                     continue;
                 }
+                if self.keeps_back(entry.pid) {
+                    continue;
+                }
 
                 match forward_inject_to_peer(
                     state,
@@ -249,7 +299,7 @@ impl<'a> Tiers<'a> {
                 .await
                 {
                     ForwardOutcome::Delivered(body) | ForwardOutcome::Refused(body) => {
-                        return Some(body)
+                        return Some(say_quote_left_off(req, body))
                     }
                     // Same ambiguity and same should_evict_on_forward_failure
                     // policy as Tier 2a — PID-liveness alone over-protects an
@@ -289,6 +339,11 @@ impl<'a> Tiers<'a> {
     }
 
     async fn lan_peer(&mut self) -> Option<serde_json::Value> {
+        let candidates = self.state.lan_discovery.find_agent_all(&self.req.target_agent, &self.state.local_http_client).await;
+        self.try_peers(candidates).await
+    }
+
+    async fn try_peers(&mut self, candidates: Vec<(String, String)>) -> Option<serde_json::Value> {
         let (state, req, caller_uid) = (self.state, self.req, self.caller_uid);
         // Tier 3: LAN peer (mDNS lookup → HTTP). Runs when tier 2 had no registry
         // entry or its forward failed. Queries each discovered LAN peer for the
@@ -297,14 +352,13 @@ impl<'a> Tiers<'a> {
         // Every peer that has the agent is tried in turn: one machine can run two copies of
         // AgentMux that both know it, and the first to answer may be the one that refuses this
         // sender (it has not paired with it) while the other takes the message.
-        let candidates = state.lan_discovery.find_agent_all(&req.target_agent, &state.http_client).await;
         // This machine's own refusal to send to a copy it is not paired with: the answer if no other copy takes the message.
         let mut unpaired = None;
         // The answer if no copy takes a message that asks for a sensitive action as an envelope: it is never sent to one as words.
         let mut action_refused = None;
         for (peer_url, peer_auth_key) in candidates {
             match crate::server::jekt_files::lan_peer_takes(
-                &state.http_client,
+                &state.local_http_client,
                 req,
                 &peer_url,
                 &peer_auth_key,
@@ -351,7 +405,7 @@ impl<'a> Tiers<'a> {
             .await;
             // Sticky: a peer that polls fine but did not answer this message is held for, even when another copy of AgentMux on
             // the same machine said no.
-            self.silent_peer |= lan_outbox::first_attempt_ended_or_silent(&lan_forwarded, &outcome);
+            self.lan_answered(&lan_forwarded, &outcome);
             match outcome {
                 ForwardOutcome::Refused(body) if body.get("refused_reason").and_then(|v| v.as_str()) == Some("not_paired") => {
                     unpaired.get_or_insert(body);
@@ -374,7 +428,7 @@ impl<'a> Tiers<'a> {
                 // held. Only an inconclusive answer leaves the target
                 // possibly alive there.
                 ForwardOutcome::Stale | ForwardOutcome::NoAnswer => {
-                    state.lan_discovery.evict_agent(&req.target_agent);
+                    if req.route_install.is_none() { state.lan_discovery.evict_agent(&req.target_agent); } // a receipt for an install says nothing of where the sender's name is
                 }
                 ForwardOutcome::Inconclusive => self.candidate_seen = true,
             }
@@ -384,19 +438,26 @@ impl<'a> Tiers<'a> {
         unpaired.or(action_refused.filter(|_| !self.silent_peer && !self.candidate_seen))
     }
 
+    /// Notes what the answer of a LAN peer that was sent `sent` leaves open.
+    pub(super) fn lan_answered(&mut self, sent: &InjectionRequest, outcome: &ForwardOutcome) {
+        self.silent_peer |= lan_outbox::first_attempt_ended_or_silent(sent, outcome);
+        self.unclear_peer |= matches!(outcome, ForwardOutcome::Inconclusive);
+    }
+
     /// The holds for a message to another machine's agent, before the relay and the hold for an absent local agent: a peer that
     /// answers its polls but not this message is kept for and sent again by the replay (`peer_hold`, task #2512); and a verified
     /// LAN peer's message for an agent defined here that is not running is kept here, once the same-machine and LAN tiers found
     /// no live copy of it (`hold_for_stopped_here`).
     async fn hold_for_peer_cases(&mut self, replay: &mut replay::Reservation) -> Option<serde_json::Value> {
         let (state, req, auth_via, caller_uid, resp) = (self.state, self.req, self.auth_via, self.caller_uid, self.resp);
-        if self.candidate_seen {
-            return None;
-        }
-        if self.silent_peer {
+        // A copy the message was kept back from was not sent it, so it does not stand in the way of holding for the silent one.
+        if self.silent_peer && (!self.candidate_seen || self.action_kept_back.is_some()) {
             if let Some(held) = peer_hold::hold_for_silent_peer(state, auth_via, req, resp, caller_uid).await {
                 return Some(held);
             }
+        }
+        if self.candidate_seen {
+            return None;
         }
         crate::server::jekt_hold::hold_for_stopped_here(state, auth_via, req, resp, &mut *replay).await
     }
@@ -447,7 +508,7 @@ impl<'a> Tiers<'a> {
         if let Some(held) = self.hold_for_peer_cases(&mut *replay).await {
             return Some(held);
         }
-        if !self.candidate_seen
+        if peer_hold::local_hold_may_follow(self.candidate_seen, self.silent_peer, req)
             && route_for_absent(state, auth_via, req, resp).await == AbsentRoute::HoldHere
         {
             if let Some(held) = hold_for_absent_target(
@@ -465,7 +526,7 @@ impl<'a> Tiers<'a> {
         }
         // An agent of a LAN peer that is down: kept here for 24 h, not left to the relay's 30 minutes
         // (`peer_hold`).
-        if !self.candidate_seen {
+        if peer_hold::down_hold_may_follow(self.candidate_seen, self.silent_peer) {
             if let Some(held) = peer_hold::hold_for_down_peer(state, auth_via, req, resp, caller_uid).await {
                 return Some(held);
             }
@@ -477,11 +538,11 @@ impl<'a> Tiers<'a> {
             CloudVerdict::Accepted(body) => return Some(body),
             CloudVerdict::Limited(plain) => limited = Some(plain),
             CloudVerdict::Refused(plain) => return Some(refused_answer(req, plain)),
-            CloudVerdict::Skipped => {}
+            CloudVerdict::Skipped | CloudVerdict::KeyUsed => {}
         }
         // 5. No tier knew the target: hold it for the agent's return, when
         //    the durable jekt conditions hold.
-        if !self.candidate_seen {
+        if peer_hold::local_hold_may_follow(self.candidate_seen, self.silent_peer, req) {
             if let Some(held) = hold_for_absent_target(
                 state,
                 auth_via,
@@ -499,9 +560,29 @@ impl<'a> Tiers<'a> {
     }
 }
 
+/// A receipt srv made for a message that came over the LAN from `req.route_install`: sent to that install and nowhere else. Never to
+/// an agent here, another channel's entry, the relay or a hold, whatever the sender is called: a name that is the sender's name here is
+/// not the sender. It is best-effort: when the install is not announced now, the answer says so and nothing is kept.
+pub(super) async fn to_install(state: &AppState, auth_via: crate::server::ReactiveAuthVia, caller_uid: &str, req: &InjectionRequest) -> serde_json::Value {
+    let install = req.route_install.as_deref().unwrap_or_default();
+    let candidates: Vec<(String, String)> = state.lan_discovery.peers_of_install(install);
+    let none_here = InjectionResponse { success: false, request_id: req.request_id.clone().unwrap_or_default(), block_id: None, error: Some(format!("agent not found: {}", req.target_agent)), timestamp: agentmux_common::time::now_ms_u64(), effective_tier: None, requires_stop: None, channel_verified: None, deferred: None };
+    let mut tiers = Tiers::new(state, auth_via, caller_uid, req, &none_here);
+    let sent = Box::pin(tiers.try_peers(candidates)).await;
+    sent.unwrap_or_else(|| serde_json::json!({ "success": false, "error": "the install this receipt is for is not on the LAN now", "request_id": req.request_id.clone().unwrap_or_default() }))
+}
+
 /// The answer to a send that was refused, with the reason for the sender in plain words.
 fn refused_answer(req: &InjectionRequest, plain: String) -> serde_json::Value {
     serde_json::json!({ "success": false, "refused": true, "request_id": req.request_id, "error": plain })
+}
+
+/// Say on the answer that a quote did not travel: a hop to another AgentMux on this computer takes words only.
+fn say_quote_left_off(req: &InjectionRequest, mut body: serde_json::Value) -> serde_json::Value {
+    if crate::backend::jekt_v2::Terms::of(req).quote_of.is_some() {
+        body["quote_left_off"] = serde_json::Value::Bool(true);
+    }
+    body
 }
 
 /// Note a candidate that could not take a sensitive-action message as a signed envelope: the first such refusal is the answer

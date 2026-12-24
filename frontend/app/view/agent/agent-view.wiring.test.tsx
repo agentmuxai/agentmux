@@ -45,7 +45,8 @@ vi.mock("@/app/block/context-menu-region", () => ({ resolveContextMenuRegion: ()
 vi.mock("@/app/store/contextmenu", () => ({ showCopyContextMenu: (...a: unknown[]) => h.fns.copyMenu(...a) }));
 vi.mock("@/app/store/global", () => ({ getBlockMetaKeyAtom: () => () => undefined }));
 vi.mock("@/app/store/pane-zoom-local", () => ({ paneZoom: () => 1 }));
-vi.mock("@/app/store/agent-pane-state/types", () => ({ isAuthFailure: (f: { auth?: boolean } | null) => !!f?.auth, isStopping: () => false }));
+vi.mock("@/app/store/agent-pane-state/types", () => ({ isAuthFailure: (f: { auth?: boolean } | null) => !!f?.auth, isStopping: () => false, workingFromPhase: () => false }));
+vi.mock("@/app/store/agent-runtime-live", () => ({ sharedAgentRuntime: () => ({ rowOfBlock: () => undefined }) }));
 vi.mock("@/app/window/window-focus", () => ({ makeWindowFocusSignal: () => () => true }));
 vi.mock("../../agent-model/live-feed", () => ({ LIVE_FEED_MAX_FINISHED_BYTES: 1000 }));
 vi.mock("../../agent-model/state", () => ({ createAgentAtoms: h.hook("createAgentAtoms", () => ({ documentStateAtom: [() => ({}), (u: unknown) => h.fns.setDocState(u)] })) }));
@@ -90,7 +91,7 @@ vi.mock("./failure/useAuthHealth", () => ({
 }));
 vi.mock("./failure/useFailureRow", () => ({ useFailureRow: h.hook("useFailureRow", () => h.fns.failureUI) }));
 vi.mock("./offline/useOfflineInput", () => ({
-    lastUserMessage: () => h.fns.lastUser(),
+    retryMessage: () => h.fns.lastUser(),
     useOfflineInput: h.hook("useOfflineInput", () => h.fns.offline),
 }));
 vi.mock("./hooks/turn-confirmation", () => ({
@@ -151,6 +152,7 @@ vi.mock("./top-band/AgentTopBand", h.comp("AgentTopBand"));
 vi.mock("./components/HistoryLoadingRow", h.comp("HistoryLoadingRow"));
 vi.mock("./components/AgentDocumentView", h.comp("AgentDocumentView"));
 vi.mock("./components/NewActivityPill", h.comp("NewActivityPill"));
+vi.mock("./components/JumpToLastMessageButton", h.comp("JumpToLastMessageButton"));
 vi.mock("./components/AgentBottomPanels", h.comp("AgentBottomPanels"));
 vi.mock("./components/AgentModelUndoneCard", h.comp("AgentModelUndoneCard"));
 vi.mock("./components/AgentPreparingRow", h.comp("AgentPreparingRow"));
@@ -307,7 +309,7 @@ function freshFns() {
     h.fns.authHealth = { declareAuthHealthy: spy("declareAuthHealthy") };
     h.fns.failureUI = { row: () => null };
     h.fns.decisions = { pendingDecisions: () => [], handleDecide: vi.fn() };
-    h.fns.questions = { pendingQuestions: () => [], handleAnswer: vi.fn(), handleCancel: vi.fn() };
+    h.fns.questions = { pendingQuestions: () => [], handleAnswer: vi.fn(), handleCancel: vi.fn(), mayAutoAnswer: vi.fn() };
     h.fns.search = {
         visible: () => searchState.visible,
         setVisible: spy("search.setVisible"),
@@ -523,7 +525,8 @@ describe("AgentPresentationView callbacks", () => {
         const sameAll = (o: any, against: any, keys: string[]) => keys.forEach((k) => same(k, o[k], against[k]));
 
         step("questions, turn confirmation and the turn-end sweep");
-        opts("useAgentQuestions").sendMessage("hello");
+        opts("useAgentQuestions").sendNote("hello");
+        expect(F.commands.sendWithState, "a note goes out with the system mark").toHaveBeenLastCalledWith("hello", [], true);
         opts("createTurnConfirmation").reconcile(true);
         opts("createTurnConfirmation").onTurnEnded();
         same("turnEnded", opts("useTurnEndSweep").turnEnded, F.turn.turnJustEndedAtom);
@@ -730,6 +733,7 @@ describe("AgentPresentationView callbacks", () => {
         same("onDecide", BP.onDecide, F.decisions.handleDecide);
         same("onAnswer", BP.onAnswer, F.questions.handleAnswer);
         same("onCancel", BP.onCancel, F.questions.handleCancel);
+        same("mayAutoAnswer", BP.mayAutoAnswer, F.questions.mayAutoAnswer);
         same("failureRow", BP.failureRow, F.failureUI.row);
         same("backgroundTasksAtom", BP.backgroundTasksAtom, F.bgTasks);
         same("workingRowVisible", BP.workingRowVisible, F.working.workingRowVisible);

@@ -2,17 +2,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Atlas's layout (docs/specs/SPEC_ATLAS_AGENT_MAP_2026_11_13.md §5.7): where each group of a host's nodes and each
- * node stands, in map pixels. Nothing draws a group (the host is an attribute of the node, atlas-hosts.ts): it only keeps
- * the nodes of one host together. It is deterministic and has no physics, so the map does not move when a refresh
- * brings the same agents: groups are placed left to right and wrap to a new row; inside one, the agents that have reports form trees
- * (a lead above its reports, centred over them), and the agents with none and no lead stand in a wrapped grid below.
- * A machine's containers that no agent uses stand at the end of that grid. The review bot and CI stand in a region
- * of their own on a row of its own under the machines', so that a line from one of them to an agent crosses open
- * map and does not run along the row the agent stands in, behind its neighbours.
+ * Atlas's layout (docs/specs/SPEC_ATLAS_AGENT_MAP_2026_11_13.md §6.5): where each node stands, in map pixels, so that
+ * the whole map is in the pane with its cards as large as they can be.
+ *
+ * Every card stands on one grid of columns. A lead stands above its reports; the reports fill the columns under it, row
+ * after row, each with its own reports under it as one block, so any lead can be as narrow as the pane needs, whoever its
+ * reports lead. A block goes to the highest free place its columns have, the leftmost of them. The agents with no lead
+ * and no reports come last. By machine, the agents of one host are one block, and the hosts are packed the same way.
+ * A line to a report under the first row runs down the gap left of its column, and nothing ever stands in one.
+ *
+ * `fitMap` tries how many columns the map, a tree and a lead inside a tree may take, and keeps the picture that shows the
+ * cards largest. It is made at once, from the agents and the pane as they are: there is no later answer to wait for.
+ * It has no chance in it: the same agents and pane give the same picture.
  */
 
 import type { AtlasEdge, AtlasGraph } from "./atlas-graph";
+import type { AtlasLayoutMode } from "./atlas-layout-mode";
 
 export const NODE_W = 140;
 /** A name and a line under it, with a few pixels over and under them: the box is no taller than its words need. */
@@ -23,6 +28,12 @@ export const TASKS_GAP = 3;
 /** Under the last line, so its letters do not touch the node's bottom border. */
 export const TASKS_PAD_BOTTOM = 3;
 
+/**
+ * The height of a card that says only its agent's state and name, in letters as large as fit (atlas.scss
+ * `.atlas-node--compact`): what a map shows when its cards would otherwise be too small to read.
+ */
+export const COMPACT_H = 26;
+
 /** The height of a node with `lines` lines of tasks under its name and state: `NODE_H` with none. */
 export function nodeHeight(lines: number): number {
     return lines > 0 ? NODE_H + TASKS_GAP + lines * TASK_LINE_H + TASKS_PAD_BOTTOM : NODE_H;
@@ -32,16 +43,15 @@ export const CONTAINER_FRAME_OUT = 7;
 /** The gap between two nodes of a row, and between one level and the next. */
 export const GAP_X = 14;
 export const GAP_Y = 40;
-/** Between the rows a lead's reports are wrapped into. */
-const REPORT_ROW_GAP = 24;
+/**
+ * Between the rows a lead's reports are wrapped into. Under a report that has its own reports it is `REGION_GAP`, so the
+ * next card is not taken for one of theirs.
+ */
+const REPORT_ROW_GAP = 16;
 /** Between the edge of the map and its nodes: room for a container's frame (CONTAINER_FRAME_OUT) and a host's ring. */
 const PAD = 10;
-/** Between the groups of two hosts, side by side or one row under another: wide enough that a group reads as one. */
+/** Between two groups of cards, one host's or one lead's with its reports, and the next: wide enough that a group reads as one. */
 const REGION_GAP = 28;
-/** A row of regions wraps once it would be wider than this. */
-export const ROW_MAX_W = 1400;
-/** The columns of the grid the agents with no lead and no reports stand in. */
-const GRID_COLS = 5;
 
 /**
  * The gaps of the map. They are the ones above in the fitted view, and every one closes by the same share as the
@@ -116,8 +126,8 @@ export interface AtlasLayout {
     width: number;
     height: number;
     /**
-     * The reports the layout wrapped onto a later row than the one under their lead, by report key, with the lead's key:
-     * only the line from that lead to that report is drawn down the gap beside the rows above it (atlas-edge-path.ts).
+     * The reports not in the first row under their lead, by report key, with the lead's key: only the line from that
+     * lead to that report is drawn down the gap beside the rows above it (atlas-edge-path.ts).
      */
     wrapped: ReadonlyMap<string, string>;
     /** The gaps it was made with: a wrapped report's line runs along the middle of two of them. */
@@ -126,135 +136,6 @@ export interface AtlasLayout {
 
 const NO_HEIGHTS: NodeHeights = new Map();
 
-/** A node's place: its height is kept only when it is not the usual one. */
-function placed(x: number, y: number, h: number): Placed {
-    return h === NODE_H ? { x, y } : { x, y, h };
-}
-
-/** The trees of one region: each root that has reports, with the subtree it heads, in the order given. */
-function treesOf(keys: readonly string[], edges: readonly AtlasEdge[]) {
-    const inRegion = new Set(keys);
-    const children = new Map<string, string[]>();
-    const hasParent = new Set<string>();
-    for (const e of edges) {
-        if (!inRegion.has(e.from) || !inRegion.has(e.to) || e.from === e.to || hasParent.has(e.to)) continue;
-        children.set(e.from, [...(children.get(e.from) ?? []), e.to]);
-        hasParent.add(e.to);
-    }
-    const roots = keys.filter((k) => !hasParent.has(k) && children.has(k));
-    const loners = keys.filter((k) => !hasParent.has(k) && !children.has(k));
-    // srv refuses a cycle, but a seat changing between two reads can show one for a moment: what no root reaches
-    // stands with the loners, not lost.
-    const reached = new Set<string>();
-    const walk = (k: string) => {
-        if (reached.has(k)) return;
-        reached.add(k);
-        for (const c of children.get(k) ?? []) walk(c);
-    };
-    roots.forEach(walk);
-    for (const k of loners) reached.add(k);
-    const stray = keys.filter((k) => !reached.has(k));
-    return { roots, loners: [...loners, ...stray], children };
-}
-
-interface RegionLayout {
-    nodes: Map<string, Placed>;
-    w: number;
-    h: number;
-    /** The reports wrapped onto a later row than the one under their lead, by report key, with their lead's key. */
-    wrapped: Map<string, string>;
-}
-
-/**
- * One region's nodes at positions relative to its top left, and the size its nodes need. `reportCols` is the most
- * reports a lead keeps in one row: a lead whose reports are all agents with none of their own, and more than that many,
- * stands them in rows of `reportCols` under it (centred), so a machine with a wide lead need not be as wide as its
- * reports side by side. Unlimited, a lead's reports are one row.
- */
-function layoutRegion(
-    keys: readonly string[],
-    edges: readonly AtlasEdge[],
-    gridCols = GRID_COLS,
-    reportCols = Number.POSITIVE_INFINITY,
-    gaps: Gaps = FULL_GAPS,
-    heights: NodeHeights = NO_HEIGHTS
-): RegionLayout {
-    const { roots, loners, children } = treesOf(keys, edges);
-    const nodes = new Map<string, Placed>();
-    const wrapped = new Map<string, string>();
-    const heightOf = (k: string) => heights.get(k) ?? NODE_H;
-    /** Where the trees put a node, before the rows' tops are known: its row is a depth and, within it, a wrapped row. */
-    const stood: { k: string; x: number; depth: number; row: number }[] = [];
-    let slot = 0;
-    const put = (k: string, x: number, depth: number, row = 0) => stood.push({ k, x, depth, row });
-    const place = (k: string, depth: number, seen: Set<string>): number => {
-        seen.add(k);
-        const kids = (children.get(k) ?? []).filter((c) => !seen.has(c));
-        let x: number;
-        if (kids.length === 0) {
-            x = slot++ * (NODE_W + gaps.x);
-        } else if (kids.length > reportCols && kids.every((c) => (children.get(c) ?? []).length === 0)) {
-            const first = slot;
-            kids.forEach((c, i) => {
-                seen.add(c);
-                const row = Math.floor(i / reportCols);
-                if (row > 0) wrapped.set(c, k);
-                put(c, (first + (i % reportCols)) * (NODE_W + gaps.x), depth + 1, row);
-            });
-            slot += reportCols;
-            x = ((first + (first + reportCols - 1)) / 2) * (NODE_W + gaps.x);
-        } else {
-            const xs = kids.map((c) => place(c, depth + 1, seen));
-            x = (xs[0] + xs[xs.length - 1]) / 2;
-        }
-        put(k, x, depth);
-        return x;
-    };
-    const seen = new Set<string>();
-    for (const r of roots) place(r, 0, seen);
-
-    // A row is as tall as its tallest node, and the next level starts a gap under the level's first row (a lead's wrapped
-    // rows lie beside whatever stands at the levels below, as they always have).
-    const rowHeight = new Map<string, number>();
-    for (const n of stood) rowHeight.set(`${n.depth}:${n.row}`, Math.max(rowHeight.get(`${n.depth}:${n.row}`) ?? 0, heightOf(n.k)));
-    const rowH = (depth: number, row: number) => rowHeight.get(`${depth}:${row}`) ?? NODE_H;
-    const levelTop: number[] = [];
-    let top = 0;
-    const deepest = Math.max(-1, ...stood.map((n) => n.depth));
-    for (let d = 0; d <= deepest; d++) {
-        levelTop[d] = top;
-        top += rowH(d, 0) + gaps.level;
-    }
-    const rowTop = (depth: number, row: number) => {
-        let y = levelTop[depth];
-        for (let r = 0; r < row; r++) y += rowH(depth, r) + gaps.reportRow;
-        return y;
-    };
-    /** The lowest edge of a node the trees have placed. */
-    let bottom = 0;
-    for (const n of stood) {
-        const y = rowTop(n.depth, n.row);
-        nodes.set(n.k, placed(n.x, y, heightOf(n.k)));
-        bottom = Math.max(bottom, y + heightOf(n.k));
-    }
-    const treeW = slot === 0 ? 0 : slot * (NODE_W + gaps.x) - gaps.x;
-    const treeH = bottom;
-
-    // The agents with no lead and no reports, in a grid under the trees.
-    const cols = Math.min(gridCols, Math.max(loners.length, 1));
-    const gridTop = treeH > 0 ? treeH + gaps.level : 0;
-    let gridY = gridTop;
-    for (let first = 0; first < loners.length; first += cols) {
-        const row = loners.slice(first, first + cols);
-        row.forEach((k, i) => nodes.set(k, placed(i * (NODE_W + gaps.x), gridY, heightOf(k))));
-        gridY += Math.max(...row.map(heightOf)) + gaps.x;
-    }
-    const gridW = loners.length === 0 ? 0 : cols * (NODE_W + gaps.x) - gaps.x;
-    const gridH = loners.length === 0 ? 0 : gridY - gaps.x - gridTop;
-    // Trees alone end at their lowest node: the gap under them is only for a grid.
-    return { nodes, w: Math.max(treeW, gridW), h: loners.length === 0 ? treeH : gridTop + gridH, wrapped };
-}
-
 /** A pane's size, as the layout is formed for it. */
 export interface PaneShape {
     w: number;
@@ -262,263 +143,430 @@ export interface PaneShape {
 }
 
 /**
- * The smallest scale the fitted view shrinks the map to: a card is then 84 by 22 px, the smallest where a name and
- * a state still read. Under it the view fills the pane in the shorter direction and the person pans along the other.
+ * The scale under which a whole card (two lines, the host and the area) no longer reads: its name, 11 px at life size, is
+ * then under 8. A map that fits smaller than this shows compact cards, whose names are larger.
  */
-export const MIN_READABLE_K = 0.6;
+export const MIN_READABLE_K = 0.72;
 /** The largest scale a fit enlarges a small map to. */
 export const FIT_MAX_K = 1.5;
-/** The margin the fitted view leaves round the map (atlas-viewport.ts, FIT_MARGIN). */
-const FIT_PAD = 16;
-/** The columns the grid of agents with no lead may have, tried in turn. */
-const GRID_COLS_CHOICES = [2, 3, 4, 5, 6];
-/** The same for the By seat picture, which has no machine boxes to keep narrow: a wide pane may take far more columns, so its cards can grow (#47793). */
-const SEAT_GRID_COLS_CHOICES = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16];
-/** The most reports of a lead one row may hold, tried in turn after the unwrapped row. */
-const REPORT_COLS_CHOICES = [6, 4, 3, 2];
-
+/** The margin the fitted view leaves round the map. */
+export const FIT_MARGIN = 10;
+/** The scale from which a compact card's name reads well: under it the gaps close as well. */
+const COMPACT_GOOD_K = 0.5;
+/** A map that shows compact cards goes back to whole ones only from a scale this much over the floor, so it does not flicker. */
+const WHOLE_AGAIN_K = MIN_READABLE_K * 1.06;
+/** The picture on show is kept while its cards are no smaller than this share of the largest they could be now. */
+const KEEP_SHARE = 0.93;
+/** Two pictures within this share of each other's scale are as large (`bestOf` says which is taken). */
+const SAME_SCALE = 0.005;
+/** The most columns tried. */
+const MAX_COLS = 40;
 /**
- * The widths a lead's reports may be wrapped at: unlimited first, then each of REPORT_COLS_CHOICES that some lead has
- * more reports than (a wrap that changes nothing is not a candidate).
+ * What is tried in turn, by how many cards there are: `sub`, how many columns the reports of a lead inside a tree may take,
+ * and `share`, the share of the map's columns one tree (By seat) or one host (By machine) may take. With more cards there is
+ * more to place in each picture and less between one and the next, so fewer are tried. It goes by the count alone, never by
+ * a clock: the same agents give the same picture on every computer.
  */
-function reportColsChoices(graph: AtlasGraph): number[] {
-    const reports = new Map<string, number>();
-    for (const e of graph.edges) reports.set(e.from, (reports.get(e.from) ?? 0) + 1);
-    const widest = Math.max(0, ...reports.values());
-    return [Number.POSITIVE_INFINITY, ...REPORT_COLS_CHOICES.filter((c) => widest > c)];
+const TRIES = [
+    { upTo: 60, sub: [1, 2, 3, 4, 6, 9], share: [1, 0.75, 0.5, 0.34] },
+    { upTo: 120, sub: [1, 2, 4], share: [1, 0.5, 0.34] },
+    { upTo: Number.POSITIVE_INFINITY, sub: [1, 2, 3], share: [1, 0.5] },
+];
+
+/** How a picture is formed: enough to make the same one again, with other gaps or heights. */
+export interface MapForm {
+    /** The most columns of the map. */
+    cols: number;
+    /** The most of one tree or one host. */
+    treeCols: number;
+    /** The most of a lead inside a tree. */
+    subCols: number;
+    /** Its cards say only a state and a name. */
+    compact: boolean;
+    /** The share of the gaps it is fitted with. */
+    spread: number;
+    /** The column each card with what is under it, and each host, stands in: it keeps it when the picture is made again. */
+    at?: ReadonlyMap<string, number>;
 }
 
-/** A host's group before it is placed: its inner layout and the size it needs. */
-interface Slot {
+export interface FittedMap {
+    layout: AtlasLayout;
+    form: MapForm;
+    /** The scale the whole map is shown at. */
+    k: number;
+}
+
+/** The trees of one group of agents: each agent with reports and no lead in the group, and the agents with neither. */
+function treesOf(keys: readonly string[], edges: readonly AtlasEdge[]) {
+    const inGroup = new Set(keys);
+    const children = new Map<string, string[]>();
+    const hasParent = new Set<string>();
+    for (const e of edges) {
+        if (!inGroup.has(e.from) || !inGroup.has(e.to) || e.from === e.to || hasParent.has(e.to)) continue;
+        const of = children.get(e.from);
+        if (of) of.push(e.to);
+        else children.set(e.from, [e.to]);
+        hasParent.add(e.to);
+    }
+    const roots = keys.filter((k) => !hasParent.has(k) && children.has(k));
+    const loners = keys.filter((k) => !hasParent.has(k) && !children.has(k));
+    // srv refuses a cycle, but a seat changing between two reads can show one for a moment: what no root reaches
+    // stands with the loners, not lost.
+    const reached = new Set<string>(loners);
+    const walk = (k: string) => {
+        if (reached.has(k)) return;
+        reached.add(k);
+        for (const c of children.get(k) ?? []) walk(c);
+    };
+    roots.forEach(walk);
+    const stray = keys.filter((k) => !reached.has(k));
+    for (const k of stray) children.delete(k);
+    return { keys, roots, loners: [...loners, ...stray], children };
+}
+
+/**
+ * Cards that move as one: a lead with everything under it, one card, or a host. It holds the blocks inside it and where
+ * they stand; the cards themselves get their places only in the picture that is drawn (`cardsOf`).
+ */
+interface Block {
     key: string;
-    inner: RegionLayout;
+    /** In columns. */
     w: number;
     h: number;
+    /** The card at its top, for a lead or a single agent: its column and its height. */
+    head?: { col: number; h: number };
+    /** What stands in it, under the head, from `top` down. */
+    inside: readonly Block[];
+    at: readonly { col: number; y: number }[];
+    top: number;
+    /** How many reports in it are not in the first row under their lead. */
+    wrapped: number;
 }
 
-function slotOf(
-    key: string,
-    keys: readonly string[],
-    edges: readonly AtlasEdge[],
-    cols: number,
-    reportCols = Number.POSITIVE_INFINITY,
-    gaps: Gaps = FULL_GAPS,
-    heights: NodeHeights = NO_HEIGHTS
-): Slot {
-    const inner = layoutRegion(keys, edges, cols, reportCols, gaps, heights);
-    return keys.length === 0 ? { key, inner, w: 0, h: 0 } : { key, inner, w: inner.w, h: inner.h };
+const NOTHING_INSIDE = { inside: [], at: [], top: 0, wrapped: 0 };
+
+/** Every card of `block`, with its column and top from the block's corner. */
+function cardsOf(block: Block, col: number, y: number, put: (key: string, col: number, y: number, h: number) => void, wrap: (report: string, lead: string) => void): void {
+    if (block.head) put(block.key, col + block.head.col, y, block.head.h);
+    block.inside.forEach((b, i) => {
+        const place = block.at[i];
+        if (block.head && place.y > 0) wrap(b.key, block.key);
+        cardsOf(b, col + place.col, y + block.top + place.y, put, wrap);
+    });
 }
 
-/** The slots a packed layout started a new row of regions at, by their index: what the same picture at closer gaps keeps. */
-const ROW_STARTS = new WeakMap<AtlasLayout, ReadonlySet<number>>();
+/** The gaps a picture is made with, the columns it keeps from the one before, and the ones it gives. */
+interface Making {
+    gaps: Gaps;
+    keep?: ReadonlyMap<string, number>;
+    given?: Map<string, number>;
+    /** The trees and groups already made in this search, by their columns: most of them come again and again. */
+    made?: Map<string, Block>;
+}
 
-/**
- * The slots in rows. `wrap` is a width (a row wraps once it would be wider) or the slots that start a new row: a
- * picture rebuilt at closer gaps is narrower, and keeps its rows by where they broke, not by a width.
- */
-function shelfPack(
-    slots: readonly Slot[],
-    wrap: number | ReadonlySet<number>,
-    gaps: Gaps = FULL_GAPS
-): AtlasLayout {
-    const boxes: RegionBox[] = [];
-    const nodes = new Map<string, Placed>();
-    const wrapped = new Map<string, string>();
-    const rowStarts = new Set<number>();
-    let x = 0;
-    let y = 0;
-    let rowH = 0;
-    let width = 0;
-    const newRow = () => {
-        x = 0;
-        y += rowH + gaps.region;
-        rowH = 0;
-    };
-    const m = gaps.pad;
-    const place = (s: Slot, i: number) => {
-        // A host with no node to draw (its agents are stopped) takes no room.
-        if (s.w === 0) {
-            boxes.push({ key: s.key, x: x + m, y: y + m, w: 0, h: 0 });
-            return;
+/** Where `blocks` stand in at most `cols` columns: each in the column it had, or at the highest free place, the leftmost of them. */
+function pack(blocks: readonly Block[], cols: number, m: Making, gapOf: (b: Block) => number) {
+    const tops = new Array<number>(cols).fill(0);
+    const at: { col: number; y: number }[] = [];
+    let w = 0;
+    let h = 0;
+    for (const b of blocks) {
+        const bw = Math.min(b.w, cols);
+        let col = 0;
+        let y = Number.POSITIVE_INFINITY;
+        const kept = m.keep?.get(b.key);
+        const [from, to] = kept !== undefined && kept + bw <= cols ? [kept, kept] : [0, cols - bw];
+        for (let c = from; c <= to; c++) {
+            let top = 0;
+            for (let i = c; i < c + bw; i++) if (tops[i] > top) top = tops[i];
+            if (top < y - 0.01) {
+                y = top;
+                col = c;
+            }
         }
-        if (typeof wrap === "number" ? x > 0 && x + s.w > wrap : wrap.has(i)) {
-            newRow();
-            rowStarts.add(i);
-        }
-        for (const [node, p] of s.inner.nodes) nodes.set(node, { ...p, x: m + x + p.x, y: m + y + p.y });
-        for (const [report, lead] of s.inner.wrapped) wrapped.set(report, lead);
-        boxes.push({ key: s.key, x: m + x, y: m + y, w: s.w, h: s.h });
-        x += s.w + gaps.region;
-        rowH = Math.max(rowH, s.h);
-        width = Math.max(width, x - gaps.region);
-    };
-    slots.forEach(place);
-    const empty = nodes.size === 0;
-    const layout = { regions: boxes, nodes, width: empty ? 0 : width + m * 2, height: empty ? 0 : y + rowH + m * 2, wrapped, gaps };
-    ROW_STARTS.set(layout, rowStarts);
-    return layout;
-}
-
-/** The scale the fitted view would show `layout` at in `pane`, before the readable floor. */
-export function fitScale(layout: { width: number; height: number }, pane: PaneShape): number {
-    if (layout.width <= 0 || layout.height <= 0) return FIT_MAX_K;
-    return Math.min((pane.w - FIT_PAD * 2) / layout.width, (pane.h - FIT_PAD * 2) / layout.height);
-}
-
-/** Two pictures whose cards fill their box within this share of each other count as equally full. */
-const DENSE_EPS = 0.01;
-
-const rowsOf = (l: AtlasLayout): number => new Set(l.regions.map((r) => r.y)).size;
-
-/**
- * The candidate that fits `pane` best: the largest scale (no larger than a fit enlarges to, and no smaller than
- * a card reads at, where the overflow is then what counts), then the least empty room inside the picture (cards over
- * its bounding box: a taller, narrower grid under wide trees has the same scale and covers more of the pane, but half
- * of its box is empty), then the most of the pane covered, then the fewest rows.
- */
-function pickBest(candidates: readonly AtlasLayout[], pane: PaneShape, preferFull = false): AtlasLayout {
-    const score = (l: AtlasLayout) => {
-        const k = Math.max(MIN_READABLE_K, Math.min(FIT_MAX_K, fitScale(l, pane)));
-        const raw = fitScale(l, pane);
-        // Only the By seat picture (no region boxes) asks for it; the machine boxes have room of their own.
-        const dense =
-            preferFull && l.width * l.height > 0
-                ? [...l.nodes.values()].reduce((area, p) => area + NODE_W * (p.h ?? NODE_H), 0) / (l.width * l.height)
-                : 0;
-        return { k, raw, dense, cover: Math.min(l.width * k, pane.w) * Math.min(l.height * k, pane.h), rows: rowsOf(l) };
-    };
-    let best = candidates[0];
-    let bs = score(best);
-    for (const c of candidates.slice(1)) {
-        const s = score(c);
-        // Under the floor every candidate shows at the floor, and the one that overflows least is the best.
-        const better =
-            s.k > bs.k + 1e-6 ||
-            (Math.abs(s.k - bs.k) <= 1e-6 && s.k <= MIN_READABLE_K + 1e-6 && s.raw > bs.raw + 1e-6) ||
-            (Math.abs(s.k - bs.k) <= 1e-6 &&
-                Math.abs(s.raw - bs.raw) <= 1e-6 &&
-                (s.dense > bs.dense + DENSE_EPS ||
-                    (Math.abs(s.dense - bs.dense) <= DENSE_EPS &&
-                        (s.cover > bs.cover + 1 || (Math.abs(s.cover - bs.cover) <= 1 && s.rows < bs.rows)))));
-        if (better) {
-            best = c;
-            bs = s;
-        }
+        for (let i = col; i < col + bw; i++) tops[i] = y + b.h + gapOf(b);
+        at.push({ col, y });
+        m.given?.set(b.key, col);
+        w = Math.max(w, col + bw);
+        h = Math.max(h, y + b.h);
     }
-    return best;
+    return { at, w, h };
 }
 
-/** The widths a row of the slots may wrap at: the one that holds the first box, the first two, and so on. */
-function wrapWidths(slots: readonly Slot[]): number[] {
-    const out = new Set<number>();
-    let sum = 0;
-    for (const s of slots) {
-        sum += s.w;
-        out.add(sum);
-        sum += REGION_GAP;
+/** A group's agents as they are laid out: its trees, and the height of each card. */
+interface Group {
+    key: string;
+    trees: ReturnType<typeof treesOf>;
+    heightOf: (key: string) => number;
+}
+
+/** A lead with everything under it, in at most `cols` columns; a lead inside it takes at most `subCols`. */
+function treeBlock(g: Group, root: string, cols: number, subCols: number, m: Making, inside = false): Block {
+    const reports = g.trees.children.get(root) ?? [];
+    const name = m.made && `${root}|${reports.length === 0 ? "" : `${cols}|${subCols}|${inside}`}`;
+    const known = name && m.made!.get(name);
+    if (known) return known;
+    const block = newTreeBlock(g, root, reports, cols, subCols, m, inside);
+    if (name) m.made!.set(name, block);
+    return block;
+}
+
+function newTreeBlock(g: Group, root: string, reports: readonly string[], cols: number, subCols: number, m: Making, inside: boolean): Block {
+    const headH = g.heightOf(root);
+    if (reports.length === 0) return { key: root, w: 1, h: headH, head: { col: 0, h: headH }, ...NOTHING_INSIDE };
+    // Those that lead others first, so the single cards fill the room beside them.
+    const leads = reports.filter((r) => g.trees.children.has(r));
+    const rest = reports.filter((r) => !g.trees.children.has(r));
+    const blocks = [...leads, ...rest].map((r) => treeBlock(g, r, Math.min(cols, subCols), subCols, m, true));
+    const placed = pack(blocks, cols, m, (b) => (b.inside.length > 0 ? m.gaps.region : m.gaps.reportRow));
+    const top = headH + m.gaps.level;
+    // Over the middle of its reports. Inside another tree it stands on the grid too: that tree's lines run down the gaps.
+    const middle = (placed.w - 1) / 2;
+    return {
+        key: root,
+        w: placed.w,
+        h: top + placed.h,
+        head: { col: inside ? Math.floor(middle) : middle, h: headH },
+        inside: blocks,
+        at: placed.at,
+        top,
+        wrapped: blocks.reduce((n, b, i) => n + b.wrapped + (placed.at[i].y > 0 ? 1 : 0), 0),
+    };
+}
+
+/** A group's trees, then its agents with neither a lead nor reports, in at most `cols` columns. */
+function groupBlock(g: Group, cols: number, treeCols: number, subCols: number, m: Making): Block {
+    const name = `group|${g.key}|${cols}|${treeCols}|${subCols}`;
+    const block = m.made?.get(name) ?? newGroupBlock(g, cols, treeCols, subCols, m);
+    m.made?.set(name, block);
+    return block;
+}
+
+function newGroupBlock(g: Group, cols: number, treeCols: number, subCols: number, m: Making): Block {
+    const trees = g.trees.roots.map((r) => treeBlock(g, r, Math.min(cols, treeCols), subCols, m));
+    // A loner has no reports here, so it is a tree of one card.
+    const blocks = [...trees, ...g.trees.loners.map((k) => treeBlock(g, k, 1, 1, m))];
+    const placed = pack(blocks, cols, m, (b) => (b.inside.length > 0 ? m.gaps.region : m.gaps.x));
+    return { key: g.key, w: placed.w, h: placed.h, inside: blocks, at: placed.at, top: 0, wrapped: blocks.reduce((n, b) => n + b.wrapped, 0) };
+}
+
+/** The groups a picture keeps together: every host's agents (By machine), or all of them (By seat). */
+function groupsOf(graph: AtlasGraph, mode: AtlasLayoutMode, heights: NodeHeights, compact: boolean): Group[] {
+    const heightOf = (k: string) => (compact ? COMPACT_H : (heights.get(k) ?? NODE_H));
+    if (mode === "machine") {
+        return graph.regions.map((r) => ({ key: r.key, trees: treesOf([...r.shown, ...r.orphans].map((n) => n.key), graph.edges), heightOf }));
     }
-    return [...out];
+    const keys = [...graph.regions.flatMap((r) => r.shown), ...graph.regions.flatMap((r) => r.orphans)].map((n) => n.key);
+    return [{ key: "", trees: treesOf(keys, graph.edges), heightOf }];
+}
+
+/** The picture's size and blocks, before any node is placed in pixels: what the search compares. */
+function draft(groups: readonly Group[], mode: AtlasLayoutMode, form: Pick<MapForm, "cols" | "treeCols" | "subCols">, m: Making) {
+    const { gaps } = m;
+    const groupCols = mode === "machine" ? Math.min(form.cols, form.treeCols) : form.cols;
+    const blocks = groups.map((g) => groupBlock(g, groupCols, form.treeCols, form.subCols, m));
+    const placed = pack(blocks, form.cols, m, (b) => (b.w > 0 ? gaps.region : 0));
+    // Two hosts side by side stand a little farther apart than two cards: each place a host starts at shifts the rest.
+    const starts = [...new Set(placed.at.filter((_, i) => blocks[i].w > 0).map((p) => p.col))].sort((a, b) => a - b);
+    const shift = (col: number) => starts.indexOf(col) * (gaps.region - gaps.x);
+    const pitch = NODE_W + gaps.x;
+    let w = 0;
+    blocks.forEach((b, i) => {
+        if (b.w > 0) w = Math.max(w, (placed.at[i].col + b.w) * pitch - gaps.x + shift(placed.at[i].col));
+    });
+    const empty = w === 0;
+    return { blocks, placed, shift, pitch, width: empty ? 0 : w + gaps.pad * 2, height: empty ? 0 : placed.h + gaps.pad * 2 };
+}
+
+/** The scale at which a map of this size just fits `pane`, however large that is. */
+function roomFor(map: { width: number; height: number }, pane: PaneShape): number {
+    if (map.width <= 0 || map.height <= 0) return FIT_MAX_K;
+    return Math.min((pane.w - FIT_MARGIN * 2) / map.width, (pane.h - FIT_MARGIN * 2) / map.height);
+}
+
+/** The scale the fitted view shows a map of this size at in `pane`: the whole of it, and no larger than `FIT_MAX_K`. */
+export function fitScale(map: { width: number; height: number }, pane: PaneShape): number {
+    return Math.min(roomFor(map, pane), FIT_MAX_K);
 }
 
 /**
- * Where each region and node stands. With the pane's size the layout is formed for it: the machine boxes keep their
- * order and their insides, and the width a row wraps at and the columns of the grid of agents with no lead are the
- * ones that fit the pane best (docs/specs/SPEC_ATLAS_AGENT_MAP_2026_11_13.md §6.5). Without it, the fixed ones.
- * `spread` under 1 closes the gaps (`gapsAt`): the picture is the one chosen at the full gaps, so a zoom moves no
- * card to another row or column and no machine to another row. `heights` are the nodes taller than `NODE_H` (they list
- * tasks): a row is as tall as its tallest node.
+ * The picture `form` describes, at `spread` of the gaps and with whole or compact cards. A zoom makes it again with closer
+ * gaps: every card keeps its column.
  */
-export function layoutAtlas(
+export function formMap(
     graph: AtlasGraph,
-    pane?: PaneShape,
-    spread = 1,
-    heights: NodeHeights = NO_HEIGHTS
+    mode: AtlasLayoutMode,
+    form: MapForm,
+    heights: NodeHeights = NO_HEIGHTS,
+    spread = form.spread,
+    compact = form.compact,
+    given?: Map<string, number>
 ): AtlasLayout {
     const gaps = gapsAt(spread);
-    const build = (cols: number, reportCols: number, g: Gaps) => {
-        const slots = graph.regions.map((r) =>
-            slotOf(
-                r.key,
-                [...r.shown, ...r.orphans].map((n) => n.key),
-                graph.edges,
-                cols,
-                reportCols,
-                g,
-                heights
-            )
-        );
-        return { slots };
-    };
-    const packed = (cols: number, reportCols: number, wrap: number | ReadonlySet<number>, g: Gaps): AtlasLayout => {
-        const { slots } = build(cols, reportCols, g);
-        return shelfPack(slots, wrap, g);
-    };
-    if (!pane || pane.w <= 0 || pane.h <= 0) return packed(GRID_COLS, Number.POSITIVE_INFINITY, ROW_MAX_W, gaps);
-    const candidates: AtlasLayout[] = [];
-    const closed: (() => AtlasLayout)[] = [];
-    // Unwrapped first: with nothing to gain from wrapping a lead's reports, the pick keeps the look it had.
-    for (const reportCols of reportColsChoices(graph)) {
-        for (const cols of GRID_COLS_CHOICES) {
-            const { slots } = build(cols, reportCols, FULL_GAPS);
-            // With no machine box (an empty or not-yet-loaded fleet) there is no width to choose.
-            const wraps = slots.length > 0 ? wrapWidths(slots) : [ROW_MAX_W];
-            for (const wrapW of wraps) {
-                const full = shelfPack(slots, wrapW);
-                candidates.push(full);
-                closed.push(() => packed(cols, reportCols, ROW_STARTS.get(full) ?? wrapW, gaps));
+    const d = draft(groupsOf(graph, mode, heights, compact), mode, form, { gaps, keep: form.at, given });
+    const nodes = new Map<string, Placed>();
+    const wrapped = new Map<string, string>();
+    const regions: RegionBox[] = [];
+    d.blocks.forEach((b, i) => {
+        const x = gaps.pad + d.placed.at[i].col * d.pitch;
+        const y = gaps.pad + d.placed.at[i].y;
+        if (b.w === 0) {
+            if (mode === "machine") regions.push({ key: b.key, x: gaps.pad, y: gaps.pad, w: 0, h: 0 });
+            return;
+        }
+        const dx = d.shift(d.placed.at[i].col);
+        const put = (key: string, col: number, top: number, h: number) => {
+            const place = { x: x + dx + col * d.pitch, y: y + top };
+            nodes.set(key, h === NODE_H ? place : { ...place, h });
+        };
+        cardsOf(b, 0, 0, put, (report, lead) => wrapped.set(report, lead));
+        if (mode === "machine") regions.push({ key: b.key, x: x + dx, y, w: b.w * d.pitch - gaps.x, h: b.h });
+    });
+    return { regions, nodes, width: d.width, height: d.height, wrapped, gaps };
+}
+
+/** A picture the search has tried. */
+interface Tried {
+    form: MapForm;
+    k: number;
+    /** How many reports are not in the row right under their lead. */
+    wrapped: number;
+    room: number;
+}
+
+/**
+ * The best of what was tried, `most` being the largest scale among it: of the pictures as large as that, the one with the
+ * most reports right under their lead, then the one that suits the pane's shape. Each is measured against the largest, not
+ * against the next, so a row of near ties can never walk down to smaller cards.
+ */
+function bestOf(tried: readonly Tried[], most: number): Tried {
+    const large = tried.filter((a) => a.k >= most * (1 - SAME_SCALE));
+    return large.reduce((best, a) =>
+        a.wrapped < best.wrapped || (a.wrapped === best.wrapped && a.room > best.room * (1 + SAME_SCALE)) ? a : best
+    );
+}
+
+/** The least height a map of these cards can have in `cols` columns: every column filled to the same height, no gap wider than it must be. */
+function leastHeight(groups: readonly Group[], gaps: Gaps): (cols: number) => number {
+    const gap = Math.min(gaps.x, gaps.reportRow);
+    let all = 0;
+    for (const g of groups) for (const k of g.trees.keys) all += g.heightOf(k) + gap;
+    return (cols) => all / cols - gap + gaps.pad * 2;
+}
+
+/** What to try for these cards. Past the most reports a lead inside a tree has, more columns for them change nothing. */
+function triesFor(groups: readonly Group[]) {
+    let cards = 0;
+    let most = 1;
+    for (const { trees } of groups) {
+        cards += trees.keys.length;
+        for (const reports of trees.children.values()) for (const k of reports) most = Math.max(most, trees.children.get(k)?.length ?? 0);
+    }
+    const { sub, share } = TRIES.find((t) => cards <= t.upTo)!;
+    return { subs: sub.filter((_, i) => i === 0 || sub[i - 1] < most), shares: share };
+}
+
+/** The largest picture with these cards and gaps, or null when none has a scale of `atLeast`. */
+function largest(
+    groups: readonly Group[],
+    mode: AtlasLayoutMode,
+    pane: PaneShape,
+    look: Pick<MapForm, "compact" | "spread">,
+    atLeast = 0
+): Tried | null {
+    const gaps = gapsAt(look.spread);
+    const made = new Map<string, Block>();
+    const least = leastHeight(groups, gaps);
+    const all: Tried[] = [];
+    let most = 0;
+    /** No picture smaller than this can be the answer. */
+    const floor = () => Math.max(most * (1 - SAME_SCALE), atLeast);
+    const { subs, shares } = triesFor(groups);
+    for (const subCols of subs) {
+        for (const share of shares) {
+            for (let cols = 1; cols <= MAX_COLS; cols++) {
+                const treeCols = Math.max(1, Math.ceil(cols * share));
+                if (share < 1 && treeCols === cols) continue;
+                // So few columns are too tall for the pane, however well the cards pack.
+                if ((pane.h - FIT_MARGIN * 2) / least(cols) < floor()) continue;
+                const d = draft(groups, mode, { cols, treeCols, subCols }, { gaps, made });
+                const k = fitScale(d, pane);
+                all.push({
+                    form: { cols, treeCols, subCols, ...look },
+                    k,
+                    wrapped: d.blocks.reduce((n, b) => n + b.wrapped, 0),
+                    room: roomFor(d, pane),
+                });
+                most = Math.max(most, k);
+                // The width alone already makes the cards too small: more columns only do worse.
+                if ((pane.w - FIT_MARGIN * 2) / d.width < floor()) break;
+                // Nothing took the last column: another one changes nothing either.
+                if (share === 1 && d.placed.w < cols) break;
             }
         }
     }
-    const best = pickBest(candidates, pane);
-    return gaps === FULL_GAPS ? best : closed[candidates.indexOf(best)]();
+    return all.length > 0 && most >= atLeast ? bestOf(all, most) : null;
+}
+
+/** The last search for whole cards of a graph: the pane asks whether they fit with their task lines, then for the map. */
+const lastWhole = new WeakMap<AtlasGraph, { of: string; heights: NodeHeights; atLeast: number; found: Tried | null }>();
+
+/** The largest picture of whole cards, or null when none has a scale of `atLeast`. */
+function largestWhole(graph: AtlasGraph, mode: AtlasLayoutMode, pane: PaneShape, heights: NodeHeights, atLeast: number): Tried | null {
+    const of = `${mode}|${pane.w}x${pane.h}`;
+    const last = lastWhole.get(graph);
+    if (last && last.of === of && last.heights === heights && (last.found || atLeast >= last.atLeast)) {
+        return last.found && last.found.k >= atLeast ? last.found : null;
+    }
+    const found = largest(groupsOf(graph, mode, heights, false), mode, pane, { compact: false, spread: 1 }, atLeast);
+    lastWhole.set(graph, { of, heights, atLeast, found });
+    return found;
+}
+
+/** Whether whole cards of these heights fit `pane` at a scale of `atLeast`. */
+export function wholeCardsFit(graph: AtlasGraph, mode: AtlasLayoutMode, pane: PaneShape, heights: NodeHeights, atLeast: number): boolean {
+    return pane.w > 0 && pane.h > 0 && largestWhole(graph, mode, pane, heights, atLeast) !== null;
+}
+
+/** The best picture for `pane`: whole cards while they can be read, then compact ones, then those with the gaps closed. */
+function bestFor(graph: AtlasGraph, mode: AtlasLayoutMode, pane: PaneShape, heights: NodeHeights, leastWhole: number): Tried {
+    const whole = largestWhole(graph, mode, pane, heights, leastWhole);
+    if (whole) return whole;
+    const cards = groupsOf(graph, mode, heights, true);
+    return (
+        largest(cards, mode, pane, { compact: true, spread: 1 }, COMPACT_GOOD_K) ??
+        largest(cards, mode, pane, { compact: true, spread: MIN_SPREAD })!
+    );
 }
 
 /**
- * The By seat layout: every shown agent in one picture, whatever machine it is on, a lead above its reports. No
- * regions: the host is the node's label and ring. Stopped agents are not drawn (the bar counts them). The containers no
- * agent uses stand with the agents that have no lead. With the pane's size, the columns of the grid of
- * agents with no lead are the ones that fit it best. `spread` under 1 closes the gaps, as in `layoutAtlas`: the
- * columns are the ones chosen at the full gaps.
+ * The map laid out for `pane`: the picture that shows the whole of it with the largest cards. When whole cards would be too
+ * small to read, the cards say only the state and the name, in larger letters; when those get small too, the gaps close.
+ * `held` is the picture on show for the same pane: it is kept while its cards are about as large as the best picture's, so
+ * one agent more or less does not lay the whole map out anew, and however many come and go it is never far from the best.
  */
-export function layoutBySeat(
+export function fitMap(
     graph: AtlasGraph,
-    pane?: PaneShape,
-    spread = 1,
-    heights: NodeHeights = NO_HEIGHTS
-): AtlasLayout {
-    const gaps = gapsAt(spread);
-    if (!pane || pane.w <= 0 || pane.h <= 0) return seatWithCols(graph, GRID_COLS, Number.POSITIVE_INFINITY, gaps, heights);
-    const choices = reportColsChoices(graph).flatMap((reportCols) =>
-        SEAT_GRID_COLS_CHOICES.map((cols) => ({ cols, reportCols }))
-    );
-    const candidates = choices.map((c) => seatWithCols(graph, c.cols, c.reportCols, FULL_GAPS, heights));
-    const best = pickBest(candidates, pane, true);
-    if (gaps === FULL_GAPS) return best;
-    const chosen = choices[candidates.indexOf(best)];
-    return seatWithCols(graph, chosen.cols, chosen.reportCols, gaps, heights);
+    mode: AtlasLayoutMode,
+    pane: PaneShape,
+    heights: NodeHeights = NO_HEIGHTS,
+    held?: MapForm
+): FittedMap {
+    // A pane with no more than the margins in it has no room for any picture: it is laid out for the least that has.
+    const side = (length: number) => Math.max(length, FIT_MARGIN * 2 + 1);
+    const area = pane.w > 0 && pane.h > 0 ? { w: side(pane.w), h: side(pane.h) } : { w: 1000, h: 700 };
+    const best = bestFor(graph, mode, area, heights, held?.compact ? WHOLE_AGAIN_K : MIN_READABLE_K);
+    if (held && held.compact === best.form.compact) {
+        const now = drawn(graph, mode, held, heights);
+        const k = fitScale(now.layout, area);
+        if (k >= best.k * KEEP_SHARE && (held.compact || k >= MIN_READABLE_K)) return { ...now, k };
+    }
+    return { ...drawn(graph, mode, best.form, heights), k: best.k };
 }
 
-function seatWithCols(
-    graph: AtlasGraph,
-    cols: number,
-    reportCols = Number.POSITIVE_INFINITY,
-    gaps: Gaps = FULL_GAPS,
-    heights: NodeHeights = NO_HEIGHTS
-): AtlasLayout {
-    const keys = [
-        ...graph.regions.flatMap((r) => r.shown.map((a) => a.key)),
-        ...graph.regions.flatMap((r) => r.orphans.map((o) => o.key)),
-    ];
-    const inner = layoutRegion(keys, graph.edges, cols, reportCols, gaps, heights);
-    const nodes = new Map<string, Placed>();
-    for (const [key, p] of inner.nodes) nodes.set(key, { ...p, x: gaps.pad + p.x, y: gaps.pad + p.y });
-    if (nodes.size === 0) return { regions: [], nodes, width: 0, height: 0, wrapped: new Map(), gaps };
-    return {
-        regions: [],
-        nodes,
-        width: inner.w + gaps.pad * 2,
-        height: inner.h + gaps.pad * 2,
-        wrapped: inner.wrapped,
-        gaps,
-    };
+/** `form` drawn, with the columns it gave its cards. */
+function drawn(graph: AtlasGraph, mode: AtlasLayoutMode, form: MapForm, heights: NodeHeights): Omit<FittedMap, "k"> {
+    const at = new Map<string, number>();
+    const layout = formMap(graph, mode, form, heights, form.spread, form.compact, at);
+    return { form: { ...form, at }, layout };
 }

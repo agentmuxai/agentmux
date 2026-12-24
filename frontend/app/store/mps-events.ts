@@ -162,6 +162,8 @@ export const WpsEvent = {
     AgentReactiveUnregistered: "agent:reactive-unregistered",
     AgentsChanged: "agents:changed",
     DreamsChanged: "dreams:changed",
+    /** A Debug attach began or ended; the status bar's chip reads who is attached again (crates/srv/src/server/debug_attach.rs). */
+    DebugAttachChanged: "debug:attach:changed",
     /** The history of toasts changed; the payload is the unread count (crates/srv/src/server/notifications_handlers.rs). */
     NotificationsChanged: "notifications:changed",
     /** An Audit row was written; the Audit asks `audit.query` for the newest rows (crates/srv-core/src/backend/audit_live.rs). */
@@ -182,8 +184,6 @@ export const WpsEvent = {
     WidgetRequests: "widgetrequests",
     /** Agents' asks for the go-ahead with a host agent that shares a folder with a container agent: `{ asks }`. */
     FolderOverlapAsks: "folderoverlapasks",
-    /** Agents' asks to move or forget a pin, waiting for the person: `{ asks }`. */
-    PinAsks: "pinasks",
     /** Agents' proposals to add a service to the Jekt registry, waiting for the person: `{ asks }`. */
     ServiceAsks: "serviceasks",
     /** The Vault changed, or agents' requests for entries did: `{ requests, changed_ms }`. */
@@ -226,6 +226,10 @@ export const WpsEvent = {
     DronesChanged: "drones:changed",
     NamedAgentsChanged: "namedagents:changed",
     WorkQueueChanged: "workqueue:changed",
+    /** A factory gate's mark changed (the Factory pane recounts). */
+    FactoryGate: "factory:gate",
+    /** A factory stage crossed its limit or came back under it. */
+    FactoryLimit: "factory:limit",
     // Typed in srv; nothing subscribes to these yet.
     ProcessBrokerStatusChanged: "processbroker:status-changed",
     IdentityNoDirectLinks: "identity:no-direct-links",
@@ -269,6 +273,8 @@ export const WpsEvent = {
     AgentNotice: "agent:notice",
     /** A question srv asks the person in a pane, as a modal over that pane, and its end (crates/srv/src/sagas/pane_confirm.rs). */
     PaneConfirm: "pane:confirm",
+    /** What a pane says about the messages in its agent's lead's hands, and its end (crates/srv-core/src/backend/jekt_wait_panel.rs). */
+    JektWaiting: "jekt:waiting",
     /** An agent that needs the person and the calls of it that wait for an answer, and its end (crates/srv-core/src/backend/turn_gate_panel.rs). */
     TurnGate: "turn:gate",
     /** An agent's deep-link open, handed to the window that carries it out; it answers with deeplink.open.done (crates/srv/src/sagas/deeplink_open.rs). */

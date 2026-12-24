@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use crate::backend::vault::agent_set;
+use crate::backend::vault::{agent_off, agent_set};
 use crate::backend::vault::no_card::{self, Verdict};
 use crate::backend::vault::uses::{self, Ended, UseAnswer, UseRequest};
 
@@ -49,6 +49,11 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     request.block_id = shown_pane(state, &request.block_id);
     // A value an agent had the Vault read, and the person has not seen, is never used on silence.
     agent_set::apply(&state.identity_store, &mut request);
+    // An entry the person keeps behind a card asks every time: no "Always", and silence is a no.
+    if no_card::holds_back(&state.identity_store, &request.entry_id) {
+        request.offer_always = false;
+        request.silence_is_no = true;
+    }
     // "Always" is no longer offered, so a late answer cannot save a grant for it.
     if !request.offer_always {
         request.standing.clear();
@@ -80,6 +85,10 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
         }
     };
     let mut ended = Ended::of(answer.as_ref());
+    // The agent turned off, or the entry kept for the person, while the question counted down: silence approves neither.
+    if ended == Ended::WentAhead && !agent_off::may_skip_card(&state.identity_store, &agent, &entry) {
+        ended = Ended::NoAnswer;
+    }
     // The value was replaced by an agent while the person was being asked: the card did not say so, and silence does not
     // approve a value nobody has seen. An answer they gave stands for this use, with no Always and no look at it counted.
     let replaced_meanwhile = !was_unseen && agent_set::is_unseen(&state.identity_store, &entry);
@@ -132,7 +141,7 @@ pub(super) fn grants_to_save(answer: &UseAnswer, grants: &[uses::StandingGrant])
 fn write_grant(store: &crate::backend::storage::store::Store, grant: &uses::StandingGrant) {
     let at = agentmux_common::time::now_ms();
     let _ = match grant.updated_at {
-        Some(updated) => store.vault_grant_add_unchanged(&grant.entry_id, &grant.key, at, grant.created_at, updated),
+        Some(updated) => store.vault_grant_add_unchanged(&grant.entry_id, &grant.key, at, grant.created_at, updated).map(|_| ()),
         None => store.vault_grant_add(&grant.entry_id, &grant.key, at, grant.created_at),
     };
 }
@@ -428,11 +437,12 @@ mod tests {
         store.vault_insert(&entry("login", 10, 20)).unwrap();
         let same = super::grant("login", "Example", "site", 10, 20);
         assert_eq!(same.updated_at, Some(20));
-        write_grant(&store, &same);
+        assert_eq!(store.vault_grant_add_unchanged("login", "site", 1, 10, 20).unwrap(), 1);
         assert!(store.vault_grant_check("login", "site").unwrap(), "an unchanged entry");
 
         let edited = super::grant("login", "Example", "site-edited", 10, 21);
-        write_grant(&store, &edited);
+        assert_eq!(edited.updated_at, Some(21));
+        assert_eq!(store.vault_grant_add_unchanged("login", "site-edited", 1, 10, 21).unwrap(), 0);
         assert!(!store.vault_grant_check("login", "site-edited").unwrap(), "an entry edited since the question");
     }
 
@@ -444,10 +454,15 @@ mod tests {
         super::super::vault_agent_grant::give(&state, &shown, ("uid-1", "Builder"), crate::backend::vault::agent_grants::FILL, "https://ex").await;
         let key = crate::backend::vault::agent_grants::key("uid-1", crate::backend::vault::agent_grants::FILL, "https://ex");
         assert!(state.identity_store.vault_grant_check("login", &key).unwrap(), "an unchanged entry");
+        let history = || state.identity_store.vault_activity_list(20).unwrap().into_iter().map(|row| row.action).collect::<Vec<_>>().join("\n");
+        let saved = history();
+        assert!(saved.contains("let an agent fill it without asking"), "the grant is in the history: {saved}");
 
         let stale = super::super::vault_agent_grant::Entry { updated_at: 99, ..shown };
         super::super::vault_agent_grant::give(&state, &stale, ("uid-1", "Builder"), crate::backend::vault::agent_grants::FILL, "https://other").await;
         let other = crate::backend::vault::agent_grants::key("uid-1", crate::backend::vault::agent_grants::FILL, "https://other");
         assert!(!state.identity_store.vault_grant_check("login", &other).unwrap(), "an entry edited since the question");
+        let after = history();
+        assert_eq!(after.matches("let an agent fill it without asking").count(), 1, "an edited entry writes no success line: {after}");
     }
 }

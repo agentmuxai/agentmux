@@ -35,6 +35,7 @@ function state(over: Fix = {}): MaintenanceState {
         updaterStatus: () => "up-to-date",
         updaterVersion: () => "0.60.36",
         installFirst: () => undefined,
+        upgradeNotice: none,
         behind: () => [],
         storeBelowFloor: () => false,
         storeOffers: () => true,
@@ -86,6 +87,19 @@ const FIXTURES: Record<string, { m: Fix; texts: string[]; buttons: string[] }> =
         m: { updaterStatus: () => "ready", download: dl({ state: "waiting", stopping: ["a build in agent x", "a test run in agent y"] }) },
         texts: ["The restart also stops what agents left running:", "a build in agent x", "a test run in agent y"],
         buttons: [],
+    },
+    "upgrade-notice": {
+        m: {
+            upgradeNotice: () => ({
+                text: "AgentMux could not update to v0.60.89. You are still on v0.60.88. The installer ended with code 7.",
+                actions: [
+                    { label: "Try again", onClick: vi.fn(), primary: true },
+                    { label: "Dismiss", onClick: vi.fn() },
+                ],
+            }),
+        },
+        texts: ["AgentMux could not update to v0.60.89. You are still on v0.60.88. The installer ended with code 7."],
+        buttons: ["Try again", "Dismiss"],
     },
     "ready-error": { m: { updaterStatus: () => "ready", download: dl({ state: "ready", error: "the folder could not be opened" }) }, texts: ["the folder could not be opened"], buttons: [] },
     "install-first": { m: { installFirst: () => "0.60.20" }, texts: ["This version is older than v0.60.36 upgrades from: install v0.60.20 first, then upgrade."], buttons: [] },

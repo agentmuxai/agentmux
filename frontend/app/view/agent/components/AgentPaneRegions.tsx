@@ -36,6 +36,7 @@ export function AgentTranscriptRegion(
         | "scrollCommand"
         | "scrollToBottomRef"
         | "highlightNodeId"
+        | "jumpTargetId"
         | "registerHistoryReadyCallback"
         | "zoomFactor"
         | "blockId"
@@ -63,12 +64,15 @@ export function AgentTranscriptRegion(
                 scrollCommand={props.scrollCommand}
                 scrollToBottomRef={props.scrollToBottomRef}
                 highlightNodeId={props.highlightNodeId}
+                jumpTargetId={props.jumpTargetId}
                 registerHistoryReadyCallback={props.registerHistoryReadyCallback}
                 zoomFactor={props.zoomFactor}
                 blockId={props.blockId}
                 layoutView={props.layoutView}
             />
-            <NewActivityPill visible={props.newActivityVisible} onJump={props.onJumpToNewActivity} />
+            <div class="agent-transcript-actions">
+                <NewActivityPill visible={props.newActivityVisible} onJump={props.onJumpToNewActivity} />
+            </div>
         </div>
     );
 }

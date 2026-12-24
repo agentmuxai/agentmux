@@ -13,6 +13,7 @@ import { scrollTranscriptTo } from "../scroll/one-way-flow";
 import { scrollPreviewTo } from "../scroll/preview-follow";
 import { createNodeSettler, type NodeSettler } from "../scroll/settle-on-node";
 import { findRangeAt } from "../search/search-highlights";
+import type { ScrollAlign } from "../hooks/useScrollToNode";
 
 /** What the jump reads of the list's props. */
 interface JumpProps {
@@ -57,6 +58,16 @@ export function scrollTopForRange(scroller: HTMLElement, range: Range, zoom: num
     const height = rect.height / z;
     const delta = (rect.top - box.top) / z;
     return Math.max(0, scroller.scrollTop + delta - (scroller.clientHeight - height) / 2);
+}
+
+/**
+ * The top-aligned aim the page can reach now. The browser clamps a write past the end, and a settle that
+ * remembered the unclamped aim would take that for landed: while the page is still growing (rows below being
+ * measured), the reachable aim moves, so the settle writes again.
+ */
+export function reachableTop(scroller: HTMLElement, top: number): number {
+    const max = scroller.scrollHeight - scroller.clientHeight;
+    return Math.max(0, max > 0 ? Math.min(top, max) : top);
 }
 
 /** Whether a box scrolls its own overflow vertically. */
@@ -113,9 +124,10 @@ export function createJumpSettler(
     props: JumpProps,
     s: JumpHost,
     searchQuery: () => string = () => ""
-): { start: (nodeId: string, occurrence?: number) => void } {
+): { start: (nodeId: string, occurrence?: number, align?: ScrollAlign) => void } {
     let target = "";
     let targetOccurrence: number | undefined;
+    let targetAlign: ScrollAlign = "center";
     const rowAim = (nodeId: string): number | null => {
         if (!s.scrollRef) return null;
         const idx = props.viewState.indexOf(nodeId);
@@ -124,10 +136,12 @@ export function createJumpSettler(
             // virtualised region's height, which changes as rows above are measured.
             const el = s.scrollRef.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`);
             if (!el) return null;
+            if (targetAlign === "top") return reachableTop(s.scrollRef, el.offsetTop); // perf:allow-layout-read — a jump the person asked for, at most a few frames
             return Math.max(0, el.offsetTop - s.scrollRef.clientHeight / 2 + el.clientHeight / 2); // perf:allow-layout-read — a jump the person asked for, at most a few frames
         }
         const row = props.layoutView?.()?.rows[idx];
         if (!row) return null;
+        if (targetAlign === "top") return reachableTop(s.scrollRef, row.start); // perf:allow-layout-read — same
         return Math.max(0, row.start - s.scrollRef.clientHeight / 2 + row.height / 2); // perf:allow-layout-read — same
     };
     const aimAt = (): number | null => {
@@ -159,9 +173,10 @@ export function createJumpSettler(
     });
     onCleanup(() => s.settleNode?.cancel());
     return {
-        start: (nodeId, occurrence) => {
+        start: (nodeId, occurrence, align) => {
             target = nodeId;
             targetOccurrence = occurrence;
+            targetAlign = align ?? "center";
             s.settleNode?.start();
         },
     };

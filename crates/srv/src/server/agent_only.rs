@@ -77,4 +77,11 @@ mod tests {
         assert!(named_actors(br#"["agent_id"]"#).is_empty());
         assert!(named_actors(br#"{"agent_id":7}"#).is_empty());
     }
+
+    #[test]
+    fn the_agent_a_factory_staff_call_seats_is_not_the_one_acting() {
+        // The Factory tool sends the agent to seat as `staff_agent`; a field named `agent` would be taken for the actor.
+        assert_eq!(named_actors(br#"{"agent_id":"sable","board":"b","seat":"s","staff_agent":"hollis"}"#), vec!["sable"]);
+        assert_eq!(named_actors(br#"{"agent_id":"sable","agent":"hollis"}"#), vec!["sable", "hollis"]);
+    }
 }

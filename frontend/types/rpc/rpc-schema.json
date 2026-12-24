@@ -1005,6 +1005,25 @@
     }
   },
   {
+    "command": "agent:memory:dream_groups",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamGroupsData",
+    "requestName": "CommandDreamGroupsData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamGroupsData"
+      ],
+      "name": "CommandDreamGroupsData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
+    "responseName": "AgentMoveAnswer",
+    "responseTs": {
+      "imports": [
+        "AgentMoveAnswer"
+      ],
+      "name": "AgentMoveAnswer"
+    }
+  },
+  {
     "command": "agent:memory:dream_now",
     "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamNowData",
     "requestName": "CommandDreamNowData",
@@ -1135,6 +1154,25 @@
         "AgentMoveAnswer"
       ],
       "name": "AgentMoveAnswer"
+    }
+  },
+  {
+    "command": "agent:memory:history_undo_pass",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandHistoryUndoPassData",
+    "requestName": "CommandHistoryUndoPassData",
+    "requestTs": {
+      "imports": [
+        "CommandHistoryUndoPassData"
+      ],
+      "name": "CommandHistoryUndoPassData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::HistoryUndoPassResult",
+    "responseName": "HistoryUndoPassResult",
+    "responseTs": {
+      "imports": [
+        "HistoryUndoPassResult"
+      ],
+      "name": "HistoryUndoPassResult"
     }
   },
   {
@@ -2019,6 +2057,25 @@
     }
   },
   {
+    "command": "attachments.clean-up-sent-files",
+    "request": "agentmux_srv_core::backend::rpc_types::attachments::CommandSentFilesCleanUpData",
+    "requestName": "CommandSentFilesCleanUpData",
+    "requestTs": {
+      "imports": [
+        "CommandSentFilesCleanUpData"
+      ],
+      "name": "CommandSentFilesCleanUpData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::attachments::SentFilesCleanUpResult",
+    "responseName": "SentFilesCleanUpResult",
+    "responseTs": {
+      "imports": [
+        "SentFilesCleanUpResult"
+      ],
+      "name": "SentFilesCleanUpResult"
+    }
+  },
+  {
     "command": "attachments.copy-to-workdir",
     "request": "agentmux_srv_core::backend::rpc_types::attachments::CommandAttachmentsCopyToWorkdirData",
     "requestName": "CommandAttachmentsCopyToWorkdirData",
@@ -2073,6 +2130,25 @@
         "AttachmentsIngestResult"
       ],
       "name": "AttachmentsIngestResult"
+    }
+  },
+  {
+    "command": "attachments.sent-files",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::attachments::SentFilesUsage",
+    "responseName": "SentFilesUsage",
+    "responseTs": {
+      "imports": [
+        "SentFilesUsage"
+      ],
+      "name": "SentFilesUsage"
     }
   },
   {
@@ -2187,6 +2263,78 @@
         "AckResp"
       ],
       "name": "AckResp"
+    }
+  },
+  {
+    "command": "away.confirm",
+    "request": "agentmux_srv_core::backend::rpc_types::away::CommandAwayConfirmData",
+    "requestName": "CommandAwayConfirmData",
+    "requestTs": {
+      "imports": [
+        "CommandAwayConfirmData"
+      ],
+      "name": "CommandAwayConfirmData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
+    "command": "away.offer",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::away::AwayOfferResult",
+    "responseName": "AwayOfferResult",
+    "responseTs": {
+      "imports": [
+        "AwayOfferResult"
+      ],
+      "name": "AwayOfferResult"
+    }
+  },
+  {
+    "command": "away.pairings",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::away::AwayPairingsResult",
+    "responseName": "AwayPairingsResult",
+    "responseTs": {
+      "imports": [
+        "AwayPairingsResult"
+      ],
+      "name": "AwayPairingsResult"
+    }
+  },
+  {
+    "command": "away.revoke",
+    "request": "agentmux_srv_core::backend::rpc_types::away::CommandAwayRevokeData",
+    "requestName": "CommandAwayRevokeData",
+    "requestTs": {
+      "imports": [
+        "CommandAwayRevokeData"
+      ],
+      "name": "CommandAwayRevokeData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
     }
   },
   {
@@ -4091,6 +4239,196 @@
     }
   },
   {
+    "command": "factory.bottlenecks",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.change",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.create",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.export",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.ledger",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.line",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.retire",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.template",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.templates",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
+    "command": "factory.undo",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    }
+  },
+  {
     "command": "fileindexlines",
     "request": "agentmux_srv_core::backend::rpc_types::editor_read::FileIndexLinesReq",
     "requestName": "FileIndexLinesReq",
@@ -4943,6 +5281,25 @@
         "PayloadSchemaResp"
       ],
       "name": "PayloadSchemaResp"
+    }
+  },
+  {
+    "command": "getdronerun",
+    "request": "agentmux_srv::server::drone_handlers::GetDroneRunReq",
+    "requestName": "GetDroneRunReq",
+    "requestTs": {
+      "imports": [
+        "GetDroneRunReq"
+      ],
+      "name": "GetDroneRunReq"
+    },
+    "response": "core::option::Option<agentmux_srv_core::backend::storage::drone_types::DroneRun>",
+    "responseName": "core::option::Option<agentmux_srv_core::backend::storage::drone_types::DroneRun>",
+    "responseTs": {
+      "imports": [
+        "DroneRun"
+      ],
+      "name": "DroneRun | null"
     }
   },
   {
@@ -5855,6 +6212,25 @@
         "JektInstallCardResult"
       ],
       "name": "JektInstallCardResult"
+    }
+  },
+  {
+    "command": "jekt.waiting.sync",
+    "request": "agentmux_srv::sagas::jekt_waiting_sync::CommandJektWaitingSyncData",
+    "requestName": "CommandJektWaitingSyncData",
+    "requestTs": {
+      "imports": [
+        "CommandJektWaitingSyncData"
+      ],
+      "name": "CommandJektWaitingSyncData"
+    },
+    "response": "agentmux_srv::sagas::jekt_waiting_sync::JektWaitSnapshot",
+    "responseName": "JektWaitSnapshot",
+    "responseTs": {
+      "imports": [
+        "JektWaitSnapshot"
+      ],
+      "name": "JektWaitSnapshot"
     }
   },
   {
@@ -8033,6 +8409,23 @@
     }
   },
   {
+    "command": "person.timezone",
+    "request": "agentmux_srv_core::backend::rpc_types::block::CommandPersonTimeZoneData",
+    "requestName": "CommandPersonTimeZoneData",
+    "requestTs": {
+      "imports": [
+        "CommandPersonTimeZoneData"
+      ],
+      "name": "CommandPersonTimeZoneData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
     "command": "pins.adopt",
     "request": "agentmux_srv_core::backend::rpc_types::pins::CommandPinsChangeData",
     "requestName": "CommandPinsChangeData",
@@ -8049,44 +8442,6 @@
         "PinnedSendersResult"
       ],
       "name": "PinnedSendersResult"
-    }
-  },
-  {
-    "command": "pins.ask.answer",
-    "request": "agentmux_srv_core::backend::rpc_types::pins::CommandPinsAskAnswerData",
-    "requestName": "CommandPinsAskAnswerData",
-    "requestTs": {
-      "imports": [
-        "CommandPinsAskAnswerData"
-      ],
-      "name": "CommandPinsAskAnswerData"
-    },
-    "response": "agentmux_srv_core::backend::rpc_types::pins::PinsAskAnswerResult",
-    "responseName": "PinsAskAnswerResult",
-    "responseTs": {
-      "imports": [
-        "PinsAskAnswerResult"
-      ],
-      "name": "PinsAskAnswerResult"
-    }
-  },
-  {
-    "command": "pins.asks",
-    "request": "serde_json::value::Value",
-    "requestName": "Value",
-    "requestTs": {
-      "imports": [
-        "JsonValue"
-      ],
-      "name": "JsonValue"
-    },
-    "response": "agentmux_srv_core::backend::rpc_types::pins::PinsAsksResult",
-    "responseName": "PinsAsksResult",
-    "responseTs": {
-      "imports": [
-        "PinsAsksResult"
-      ],
-      "name": "PinsAsksResult"
     }
   },
   {
@@ -8791,6 +9146,25 @@
         "RunDroneResp"
       ],
       "name": "RunDroneResp"
+    }
+  },
+  {
+    "command": "runs.list",
+    "request": "agentmux_srv::server::app_api::runs::RunsListRequest",
+    "requestName": "RunsListRequest",
+    "requestTs": {
+      "imports": [
+        "RunsListRequest"
+      ],
+      "name": "RunsListRequest"
+    },
+    "response": "agentmux_srv::server::app_api::runs::RunsListResult",
+    "responseName": "RunsListResult",
+    "responseTs": {
+      "imports": [
+        "RunsListResult"
+      ],
+      "name": "RunsListResult"
     }
   },
   {
@@ -10181,6 +10555,25 @@
         "Bundle"
       ],
       "name": "Bundle"
+    }
+  },
+  {
+    "command": "vault.deepseek_key",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
     }
   },
   {

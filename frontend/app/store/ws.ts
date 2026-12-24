@@ -9,8 +9,16 @@ import { census } from "@/perf/census";
 import { flightRecorder } from "@/perf/flight-recorder";
 import { commandForResponse, createSlowHandlerWatch } from "./ws-slow-handler";
 import { layoutReadProbe } from "./layout-read-probe";
+import { MessageTooLargeError } from "./message-too-large";
 import { createHandlerCostTally } from "./ws-handler-cost";
-import { isOperatorProofSettled, operatorProofReady, reproveAfterRefusedInput, waitsForProof } from "./operator-proof";
+import {
+    isOperatorProofSettled,
+    onOperatorProofAfterFailure,
+    operatorProofOutcome,
+    operatorProofReady,
+    reproveAfterRefusedInput,
+    waitsForProof,
+} from "./operator-proof";
 
 const dlog = debugLog("wave:ws");
 
@@ -20,6 +28,11 @@ const watchSlowHandler = createSlowHandlerWatch();
 const noteHandlerCost = createHandlerCostTally();
 const reconnectHandlers: (() => void)[] = [];
 const StableConnTime = 2000;
+/** The app's own window stops after this many tries: its host reconnects it when the server is back (`changeEndpoint`).
+ *  So does a hidden browser tab, which starts again when the person comes back to it. */
+const MaxReconnects = 20;
+/** The least time between two tries of a page in a browser, whatever asks for them. */
+const BrowserMinRetryMs = 1000;
 // No frame at all from srv for this long means the stream is wedged (a window that stopped reading
 // its socket, a srv write stuck behind it): srv pings every 10 s and answers this window's 5 s
 // pings, so silence this long is not a quiet moment. Two minutes also rides out a long main-thread
@@ -42,6 +55,15 @@ function addWSReconnectHandler(handler: () => void) {
     reconnectHandlers.push(handler);
 }
 
+/** The handlers that only repeat the window's event subscriptions: run on every reconnect (as with `addWSReconnectHandler`)
+ *  and, alone, when a proof lands after the subscriptions went out unproven. */
+const subscriptionHandlers: (() => void)[] = [];
+
+function addWSSubscriptionHandler(handler: () => void) {
+    reconnectHandlers.push(handler);
+    subscriptionHandlers.push(handler);
+}
+
 const closeHandlers: (() => void)[] = [];
 
 /** `handler` runs when an open connection closes, before the reconnect is scheduled. */
@@ -53,10 +75,18 @@ type WSEventCallback = (arg0: WSEventType) => void;
 
 type WSAuthOpts = {
     authKey: string;
-    /** Asks srv for a single-use ticket to open one connection with, read again at every connect. When it gives none the
-     *  connection is opened with `authKey`, as before. */
+    /** Asks srv for a single-use ticket to open one connection with, read again at every connect. A connection that has this
+     *  never opens with `authKey`: when it gives no ticket, the connection waits and asks again (the window's channel is not
+     *  the key's). `authKey` is for a connection that has no way to ask. */
     ticket?: () => Promise<string | null>;
     windowLabel?: string;
+};
+
+type WSControlOpts = {
+    /** A page in a browser: no host restarts its connection, so it never stops trying while it is in view (once a minute at
+     *  the longest), and tries at once when the network comes back or the person returns to the tab. A tab left hidden stops
+     *  after `MaxReconnects`: nobody is looking, so it does not come back to a server by itself hours later. */
+    inBrowser?: boolean;
 };
 
 class WSControl {
@@ -69,6 +99,9 @@ class WSControl {
     waitingForProof: boolean = false;
     /** The proof did not come in time: the window's own input goes out anyway (srv's answer is the refusal). */
     proofGaveUp: boolean = false;
+    /** The proof whose landing already repeats the subscriptions (subscribeAgainOnProof). */
+    subscribedAgainFor: Promise<boolean> | null = null;
+    stopListeningForProof: (() => void) | null = null;
 
     holdsForProof(msg: any): boolean {
         return isWindowOnlyWsCommand(msg) && !this.proofGaveUp && !isOperatorProofSettled();
@@ -89,24 +122,79 @@ class WSControl {
     /** The ticket the next connection is opened with (`connectWithTicket`). */
     pendingTicket: string | null = null;
     gettingTicket: boolean = false;
+    readonly inBrowser: boolean;
+    /** The next try, while one is waiting for its time. */
+    private retryTimer: ReturnType<typeof setTimeout> | null = null;
+    private readonly onOnline = () => this.retryNow();
+    private readonly onVisibility = () => {
+        if (document.visibilityState === "visible") this.retryNow();
+    };
 
     constructor(
         baseHostPort: string,
         tabId: string,
         messageCallback: WSEventCallback,
-        wsAuthOpts?: WSAuthOpts
+        wsAuthOpts?: WSAuthOpts,
+        opts: WSControlOpts = {}
     ) {
+        this.inBrowser = opts.inBrowser === true;
         this.baseHostPort = baseHostPort;
         this.messageCallback = messageCallback;
         this.tabId = tabId;
         this.open = false;
         this.authOpts = wsAuthOpts;
         setInterval(this.sendPing.bind(this), 5000);
+        // A proof that failed at once (not only one that timed out) and landed on a retry: what was sent unproven was refused.
+        this.stopListeningForProof = onOperatorProofAfterFailure(() => this.subscribeAgainOnProof(operatorProofOutcome()));
+        if (this.inBrowser) {
+            window.addEventListener("online", this.onOnline);
+            document.addEventListener("visibilitychange", this.onVisibility);
+        }
     }
 
     shutdown() {
+        this.stopListeningForProof?.();
+        if (this.inBrowser) {
+            window.removeEventListener("online", this.onOnline);
+            document.removeEventListener("visibilitychange", this.onVisibility);
+        }
         this.noReconnect = true;
         this.wsConn.close();
+    }
+
+    /** This page has had its tries: only the app's own window and a hidden browser tab have a limit. */
+    private outOfTries(): boolean {
+        const limited = !this.inBrowser || document.visibilityState === "hidden";
+        return limited && this.reconnectTimes > MaxReconnects;
+    }
+
+    /**
+     * There is a reason to think the server can be reached again: starts the waits over and, in place of the try that is
+     * waiting for its time, tries now. A try already under way goes on alone; if it fails, the next one follows shortly.
+     * Only for a page in a browser; a hidden one uses up the tries it has left.
+     */
+    retryNow() {
+        if (!this.inBrowser || this.noReconnect || this.open || this.outOfTries()) {
+            return;
+        }
+        if (document.visibilityState !== "hidden") {
+            this.reconnectTimes = 0;
+        }
+        if (this.opening || this.gettingTicket) {
+            return;
+        }
+        this.scheduleRetry(Math.max(0, this.lastReconnectTime + BrowserMinRetryMs - Date.now()));
+    }
+
+    /** Try again in `ms`. One try waits at a time in a browser: a new one takes the place of the last. */
+    private scheduleRetry(ms: number) {
+        if (this.inBrowser && this.retryTimer != null) {
+            clearTimeout(this.retryTimer);
+        }
+        this.retryTimer = setTimeout(() => {
+            this.retryTimer = null;
+            void this.connectWithTicket(String(this.reconnectTimes));
+        }, ms);
     }
 
     /// Update the base endpoint and reconnect.  Called after a backend restart
@@ -145,9 +233,17 @@ class WSControl {
             this.gettingTicket = false;
         }
         // A connection made while the ticket was awaited stands; a second one would leave it open beside it.
-        if (!this.open && !this.opening) {
-            this.connectNow(desc);
+        if (this.open || this.opening) {
+            return;
         }
+        if (!this.pendingTicket) {
+            // No ticket: the window's credential is not there yet (srv answers the host's registration a moment after it
+            // starts) or srv refused it. The instance key does not open this socket, so ask again after the usual wait.
+            dlog("no ticket for the socket; asking again");
+            this.reconnect();
+            return;
+        }
+        this.connectNow(desc);
     }
 
     connectNow(desc: string) {
@@ -165,7 +261,7 @@ class WSControl {
         }
         this.wsConn = ticket
             ? newWebSocket(url + "&ticket=" + encodeURIComponent(ticket), null)
-            : newWebSocket(url, this.authOpts ? { [AUTH_KEY_HEADER]: this.authOpts.authKey } : null);
+            : newWebSocket(url, this.authOpts && !this.authOpts.ticket ? { [AUTH_KEY_HEADER]: this.authOpts.authKey } : null);
         this.wsConn.onopen = (e: Event) => {
             this.onopen(e);
         };
@@ -207,7 +303,7 @@ class WSControl {
             return;
         }
         this.reconnectTimes++;
-        if (this.reconnectTimes > 20) {
+        if (this.outOfTries()) {
             dlog("cannot connect, giving up");
             return;
         }
@@ -217,14 +313,13 @@ class WSControl {
             timeout = timeoutArr[this.reconnectTimes];
         }
         if (Date.now() - this.lastReconnectTime < 500) {
-            timeout = 1;
+            // A try that failed at once. A browser that is offline fails every one like that: its waits still grow.
+            timeout = this.inBrowser ? Math.max(timeout, BrowserMinRetryMs / 1000) : 1;
         }
         if (timeout > 0) {
             dlog(`sleeping ${timeout}s`);
         }
-        setTimeout(() => {
-            void this.connectWithTicket(String(this.reconnectTimes));
-        }, timeout * 1000);
+        this.scheduleRetry(timeout * 1000);
     }
 
     onclose(event: CloseEvent) {
@@ -258,15 +353,34 @@ class WSControl {
         // What the reconnect handlers send (re-subscriptions above all) goes
         // out straight away, ahead of anything queued while disconnected, so
         // the new connection is subscribed before queued input or RPCs run.
+        this.runReconnectHandlers();
+        this.runMsgQueue();
+    }
+
+    private runReconnectHandlers(handlers: (() => void)[] = reconnectHandlers) {
         this.inReconnectHandlers = true;
         try {
-            for (let handler of reconnectHandlers) {
+            for (let handler of handlers) {
                 handler();
             }
         } finally {
             this.inReconnectHandlers = false;
         }
-        this.runMsgQueue();
+    }
+
+    /**
+     * Every subscription is repeated once the proof lands after all. A subscription for an event srv keeps for the
+     * window waits for the proof, but only so long (`operatorProofReady`): one sent after that is refused as unproven
+     * and nothing asks for it again, so a pane that subscribed in that window (one restored by a restart) never
+     * got its output pushed and fell back on the poll for it.
+     */
+    private subscribeAgainOnProof(proof: Promise<boolean> | null) {
+        // One repeat per proof: every refused input in a burst hands on the same in-flight promise.
+        if (!proof || proof === this.subscribedAgainFor) return;
+        this.subscribedAgainFor = proof;
+        void proof.then((proven) => {
+            if (proven && this.open) this.runReconnectHandlers(subscriptionHandlers);
+        });
     }
 
     /// Send what was queued while the socket wasn't open, in order. Control
@@ -286,6 +400,7 @@ class WSControl {
                 void operatorProofReady().then(() => {
                     this.waitingForProof = false;
                     this.proofGaveUp = !isOperatorProofSettled();
+                    if (this.proofGaveUp) this.subscribeAgainOnProof(operatorProofOutcome());
                     this.runMsgQueue();
                 });
                 return;
@@ -328,7 +443,7 @@ class WSControl {
             }
             if (eventData.type == "bus:error") {
                 // A keystroke or resize srv refused for a lapsed proof: prove the connection again.
-                reproveAfterRefusedInput(eventData.error);
+                this.subscribeAgainOnProof(reproveAfterRefusedInput(eventData.error));
             }
             command = commandForResponse(eventData);
             if (this.messageCallback) {
@@ -373,12 +488,22 @@ class WSControl {
         const byteSize = new Blob([msg]).size;
         if (byteSize > MaxWebSocketSendSize) {
             console.log("ws message too large", byteSize, data.wscommand, msg.substring(0, 100));
+            this.failOversized(data);
             return;
         }
         if (byteSize > WarnWebSocketSendSize) {
             console.log("ws message large", byteSize, data.wscommand, msg.substring(0, 100));
         }
         this.wsConn.send(msg);
+    }
+
+    /** A call that can't be sent is answered here, so it ends instead of waiting for a reply srv will never send. */
+    failOversized(data: WSCommandType) {
+        const call = data.wscommand === "rpc" ? (data as WSRpcCommand).message : null;
+        if (!call?.command || !call.reqid) return;
+        // After the caller's turn: a new call starts listening for its reply just after it hands the message over.
+        const answer = { eventtype: "rpc", data: { resid: call.reqid, error: MessageTooLargeError } };
+        queueMicrotask(() => this.messageCallback?.(answer as WSEventType));
     }
 
     pushMessage(data: WSCommandType) {
@@ -401,13 +526,19 @@ function reconnectWS(newBaseHostPort: string) {
     globalWS?.changeEndpoint(newBaseHostPort);
 }
 
+/** The server was seen answering while the connection is down: a page in a browser tries now (`retryNow`). */
+function retryWS() {
+    globalWS?.retryNow();
+}
+
 function initGlobalWS(
     baseHostPort: string,
     tabId: string,
     messageCallback: WSEventCallback,
-    wsAuthOpts?: WSAuthOpts
+    wsAuthOpts?: WSAuthOpts,
+    opts?: WSControlOpts
 ) {
-    globalWS = new WSControl(baseHostPort, tabId, messageCallback, wsAuthOpts);
+    globalWS = new WSControl(baseHostPort, tabId, messageCallback, wsAuthOpts, opts);
 }
 
 function sendRawRpcMessage(msg: RpcMessage) {
@@ -423,9 +554,11 @@ export {
     WSControl,
     addWSCloseHandler,
     addWSReconnectHandler,
+    addWSSubscriptionHandler,
     globalWS,
     initGlobalWS,
     reconnectWS,
+    retryWS,
     sendRawRpcMessage,
     sendWSCommand,
 };

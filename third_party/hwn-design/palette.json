@@ -1,0 +1,61 @@
+{
+  "name": "hwn-design",
+  "version": "1.0.0",
+  "grid": "2:1 isometric. x runs right-down (1, 0.5), y runs left-down (-1, 0.5), z runs up (0, -1).",
+  "colors": {
+    "primary": "#6d58f0",
+    "violet": "#8b77ff",
+    "red": "#ff4d6d",
+    "green": "#2ee6a8",
+    "white": "#ffffff",
+    "metal": "#c9c1ee",
+    "night": "#1a1538"
+  },
+  "ui": {
+    "ink": "#17172b",
+    "text": "#2c2c3f",
+    "muted": "#6b6b80",
+    "line": "#e6e4f0",
+    "accent": "#5b4ddb",
+    "accentSoft": "#ece9ff",
+    "lavender": "#b8b0ff",
+    "bg": "#ffffff",
+    "bgSoft": "#f8f7fd",
+    "bgDark": "#14112b"
+  },
+  "tones": {
+    "white":  { "top": "#ffffff", "left": "#ece8fb", "right": "#dcd5f7" },
+    "lav":    { "top": "#e3ddfd", "left": "#cbc1f8", "right": "#b3a6f2" },
+    "deep":   { "top": "#b7aaf6", "left": "#9d8ef0", "right": "#8574e6" },
+    "purple": { "top": "#8b77ff", "left": "#7461f0", "right": "#5d4ad8" },
+    "ink":    { "top": "#4f3fc9", "left": "#4033ad", "right": "#342992" },
+    "metal":  { "top": "#f3f0ff", "left": "#d9d3f4", "right": "#c3bbea" },
+    "green":  { "top": "#7ff2c9", "left": "#2ee6a8", "right": "#1fc48e" },
+    "red":    { "top": "#ff8aa0", "left": "#ff4d6d", "right": "#e23a5c" },
+    "night":  { "top": "#3b3175", "left": "#2c255b", "right": "#221c48" }
+  },
+  "gradients": {
+    "top":    ["#ffffff", "#efecff"],
+    "lav":    ["#efebff", "#c7bcf8"],
+    "board":  ["#ece7ff", "#cfc5fa"],
+    "deep":   ["#a796ff", "#7a66f2"],
+    "purple": ["#9b86ff", "#6d58f0"],
+    "chip":   ["#5d4ad8", "#4433b8"],
+    "screen": ["#f6f3ff", "#d8d0fb"],
+    "shield": ["#a796ff", "#5d4ad8"],
+    "night":  ["#4a3f93", "#2a2358"],
+    "alert":  ["#ff8aa0", "#e23a5c"],
+    "dark":   ["#2f2763", "#1d1842"]
+  },
+  "wires": ["#ff4d6d", "#ff7a93", "#e23a5c", "#6d58f0"],
+  "stroke": {
+    "edge": "1.6 (soft outline of every face, same color as the face)",
+    "topHighlight": "white at 85% opacity on top faces",
+    "wire": "3.0 - 3.2, round caps",
+    "detail": "1.2 - 2.4 for traces, vents, panel insets"
+  },
+  "typography": {
+    "sans": "Noto Sans JP (300 / 400 / 500)",
+    "mono": "JetBrains Mono (400 / 500); labels inside artwork use 700 with ui-monospace fallbacks"
+  }
+}

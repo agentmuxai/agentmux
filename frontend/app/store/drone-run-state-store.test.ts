@@ -21,6 +21,8 @@ interface Projections {
     droneId: string[];
     status: DroneRunStatus[];
     blockResults: Record<string, AgentBlockResult>[];
+    blockStatus: Record<string, import("./drone-run-state/types").BlockRunStatus>[];
+    loopIterations: Record<string, number>[];
     output: string[];
     error: string[];
 }
@@ -35,6 +37,8 @@ function mkProj(): {
         droneId: [],
         status: [],
         blockResults: [],
+        blockStatus: [],
+        loopIterations: [],
         output: [],
         error: [],
     };
@@ -46,6 +50,8 @@ function mkProj(): {
             droneId: (v) => calls.droneId.push(v),
             status: (v) => calls.status.push(v),
             blockResults: (v) => calls.blockResults.push(v),
+            blockStatus: (v) => calls.blockStatus.push(v),
+            loopIterations: (v) => calls.loopIterations.push(v),
             output: (v) => calls.output.push(v),
             error: (v) => calls.error.push(v),
         },
@@ -151,6 +157,19 @@ describe("drone-run-state-store (slice #10)", () => {
         expect(calls.closed.length).toBe(closedCallsBefore);
         expect(calls.status.length).toBe(statusCallsBefore);
         expect(snapshot("blk-1")?.runId).toBe("");
+    });
+
+    it("projects blockStatus when a block starts, waits, and finishes", () => {
+        const { proj, calls } = mkProj();
+        registerPane("blk-1", proj);
+        dispatch("blk-1", { type: "RunStarted", runId: "r1", droneId: "w1" });
+        dispatch("blk-1", { type: "BlockStarted", blockId: "b1" });
+        expect(calls.blockStatus.at(-1)).toEqual({ b1: "running" });
+        dispatch("blk-1", { type: "BlockWaiting", blockId: "b1", waitingOnPerson: true });
+        expect(calls.blockStatus.at(-1)).toEqual({ b1: "waiting-on-person" });
+        dispatch("blk-1", { type: "BlockDone", blockId: "b1", output: "ok" });
+        expect(calls.blockStatus.at(-1)).toEqual({ b1: "done" });
+        expect(snapshot("blk-1")?.blockStatus).toEqual({ b1: "done" });
     });
 
     it("unregisterPane removes the slot", () => {

@@ -340,6 +340,8 @@ impl Store {
                             OR NOT EXISTS (SELECT 1 FROM db_work_events e
                                             WHERE e.work_id = q.id AND e.actor = ?1 AND e.kind = '{handed_back}'))
                        {quota}
+                       -- A stage hold skips every task sitting in that stage (Factory operate).
+                       AND {hold}
                        -- Several boards: not an archived board, nor one whose
                        -- agent list leaves this claimer out; and only the
                        -- board the claim names, when it names one.
@@ -367,6 +369,7 @@ impl Store {
             quota = quota,
             visible = super::work_boards::card_visible_to_agent("?1", "?5"),
             board = board_mark,
+            hold = super::work_factory_stages::hold_exclusion_sql("q"),
             waits = super::work_deps::WAITS_ON_UNFINISHED,
             cols = COLS,
         )
@@ -707,20 +710,23 @@ impl Store {
         Ok(n.max(0) as usize)
     }
 
-    /// The newest task of `kind` that is still open (not done, failed or
-    /// cancelled) whose text starts with `prefix`. Looks at every such task, not a
-    /// window of the latest ones.
-    pub fn work_queue_find_open_with_prefix(&self, kind: &str, prefix: &str) -> Result<Option<WorkItem>, StoreError> {
+    /// The newest task of any kind that `owner_uid` filed and that is still open (not done, failed or
+    /// cancelled) whose text starts with `prefix`. Looks at every such task, not a window of the latest
+    /// ones; an empty owner matches nothing.
+    pub fn work_queue_find_open_with_prefix_for_owner(&self, owner_uid: &str, prefix: &str) -> Result<Option<WorkItem>, StoreError> {
+        if owner_uid.is_empty() {
+            return Ok(None);
+        }
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(&format!(
             "SELECT {COLS} FROM db_work_queue
-              WHERE kind = ?1
+              WHERE created_by_uid = ?1
                 AND state IN ('open', 'claimed', 'held', 'blocked', 'review')
                 AND substr(payload, 1, length(?2)) = ?2
               ORDER BY created_at DESC
               LIMIT 1"
         ))?;
-        let mut rows = stmt.query_map(params![kind, prefix], row_to_item)?;
+        let mut rows = stmt.query_map(params![owner_uid, prefix], row_to_item)?;
         rows.next().transpose().map_err(Into::into)
     }
 

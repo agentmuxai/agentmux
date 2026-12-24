@@ -1,82 +1,36 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Optional system-tray / menu-bar icon — issue #2977 Workstream 1,
-//! `docs/specs/SPEC_TRAY_OPTIONAL_BACKGROUND_SERVICE_2026_09_04.md`.
+//! Desktop tray: this launcher's menu and actions, on the shared
+//! `agentmux-tray` platform backends (`crates/tray`).
 //!
-//! ## Why this lives in the launcher, not the host
+//! The platform code (Windows notification-area pump, macOS menu bar, Linux
+//! StatusNotifierItem), icon resources and the macOS accessory pump live in
+//! `crates/tray` so the Headless tray helper uses the same implementation.
+//! This module keeps the desktop's own menu model, notification-hub entries,
+//! action loop and reachability probe, and adapts them through `TrayHost`.
 //!
-//! §2 of the spec puts tray ownership in `agentmux-launcher` deliberately: the
-//! icon must survive `host` crashes and restarts, and the launcher is the
-//! process that outlives them. It is also the process that already knows how
-//! to ask for a new window (`second_instance::forward_open_new_window`).
-//!
-//! ## The event-loop problem (§7.5)
-//!
-//! The spec originally assumed the tray would "coexist with whatever message
-//! pump the launcher already runs for its splash". **There is no such pump on
-//! Windows** — the splash creates a real window but registers `DefWindowProcW`
-//! and polls, which works only because it is layered, non-activating, and
-//! takes no input. The launcher's real loop is Tokio. So the Windows backend
-//! here *introduces* a message pump on a dedicated thread; see `windows.rs`.
-//!
-//! macOS is the opposite: AppKit insists the status item be created *and*
-//! driven on the main thread, and the launcher's main thread already pumps
-//! `NSApplication` for the process lifetime. So the macOS backend does not
-//! own a thread at all — it queues a request the main-thread pump services,
-//! see `macos.rs`. Linux uses `ksni`, which is pure D-Bus and needs no
-//! toolkit loop at all.
-//!
-//! ## What is shared
-//!
-//! Everything downstream of "the user picked something" is platform-neutral
-//! and lives here: the menu model, the reachability probe that drives the
-//! icon's state, the retrying forwarder to the host, and the action loop the
-//! supervisor spawns. A new backend only has to turn native events into
-//! `TrayAction`s and call `spawn_action_loop` from its supervisor.
-//!
-//! ## When it runs
-//!
-//! When `AGENTMUX_TRAY` or `AGENTMUX_BACKGROUND_SERVICE` is set
-//! (presence-based, matching the `AGENTMUX_DEV` idiom). `background_config`
-//! sets them from two separate settings: `app:showtray` (the icon, **on by
-//! default**) and `app:runinbackground` (keep running after the last window
-//! closes, **opt-in**). Background mode forces the icon (`should_enable`), and
-//! the converse holds too: when the tray was requested but failed to start,
-//! [`unavailable`] tells the host spawn to drop background mode, so there is
-//! never a resident process without an icon. See
-//! `docs/reports/REPORT_TRAY_BACKGROUND_DEFAULT_ON_2026_09_28.md` for why the
-//! two are kept apart.
+//! When it runs: `AGENTMUX_TRAY` or `AGENTMUX_BACKGROUND_SERVICE` (presence-based,
+//! matching the `AGENTMUX_DEV` idiom). `background_config` sets them from two
+//! separate settings: `app:showtray` (the icon, **on by default**) and
+//! `app:runinbackground` (keep running after the last window closes, **opt-in**).
+//! Background mode forces the icon (`should_enable`), and the converse holds
+//! too: when the tray was requested but failed to start, [`unavailable`] tells
+//! the host spawn to drop background mode, so there is never a resident process
+//! without an icon.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::Arc;
 
-/// How long a backend waits for its icon to actually exist before `spawn`
-/// reports success. Every backend builds the icon on another thread (Windows:
-/// its pump thread; macOS: the AppKit main thread; Linux: the ksni thread), and
-/// `start_if_enabled` must not report success for an icon that was only
-/// *requested*: `unavailable` depends on it (ReAgent P1s on #3785).
-pub(crate) const READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use agentmux_common::time::now_ms;
+use agentmux_tray::{IconSource, MenuEntry, Tooltip, TrayHost};
 
-/// How long a login start keeps trying for a tray host that is not up yet
-/// (`SPEC_START_WITH_OS_2026_09_25.md` §3.4). At login the Linux StatusNotifier
-/// watcher can register after the autostart entry runs; nobody is looking at a
-/// login start yet, and a late tray beats a window nobody asked for.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) const LOGIN_TRAY_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
-
-/// The Linux backend's ready timeout: long enough to cover the retries a
-/// login start makes there. Windows and macOS do not retry (their icon does
-/// not depend on another process being up), so they keep `READY_TIMEOUT` and
-/// a failed start still falls back fast.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn ready_timeout(login_start: bool) -> std::time::Duration {
-    if login_start {
-        LOGIN_TRAY_WAIT + READY_TIMEOUT
-    } else {
-        READY_TIMEOUT
-    }
-}
+// Notification-hub menu entries (desktop only; the Headless tray has no
+// notification hub).
+pub(crate) mod notify_menu;
 
 /// Set when the tray was requested but could not start. Read by the host spawn.
 static TRAY_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
@@ -88,67 +42,44 @@ pub fn unavailable() -> bool {
     TRAY_UNAVAILABLE.load(Ordering::SeqCst)
 }
 
-// No macOS menu-bar backend yet (SPEC_OS_NOTIFICATIONS_SYSTEM_2026_09_24.md §6.2).
-#[cfg_attr(target_os = "macos", allow(dead_code))]
-pub(crate) mod notify_menu;
-#[cfg(target_os = "windows")]
-mod windows;
-#[cfg(target_os = "macos")]
-pub(crate) mod macos;
-#[cfg(target_os = "linux")]
-mod linux;
-
-/// What the user picked from the tray menu. Platform backends translate their
-/// native click/menu events into these; everything downstream is
-/// platform-neutral, so the handling logic is written and tested once.
+/// What the user picked from the tray menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
     /// "New Window" (or "Start AgentMux" when the service is down) — also a
     /// left-click / double-click on the icon itself.
-    /// Reuses the existing `open_new_window` forward rather than introducing a
-    /// second way to make a window (see §7.5.1: the reopen path already exists
-    /// and is what the macOS reopen delegate uses).
     OpenWindow,
-    /// "Quit AgentMux" — a genuine, user-intended full shutdown, distinct from
-    /// closing the last window while background-service mode is on.
+    /// "Quit AgentMux" — a genuine, user-intended full shutdown.
     Quit,
-    /// The "Start at login" check item: flips `app:startatlogin`
-    /// (`crate::start_at_login`). Handled in the launcher, not the host.
+    /// The "Start at login" check item: flips `app:startatlogin`.
     ToggleStartAtLogin,
 }
 
 impl TrayAction {
     /// The host IPC command this action forwards, if it goes to the host at
-    /// all. Kept next to the enum so every backend maps the same way.
+    /// all. Kept next to the enum so every path maps the same way.
     pub fn host_cmd(self) -> Option<&'static str> {
         Some(match self {
-            // Exactly the path a second launch / the macOS reopen delegate
-            // uses — see design doc §7.5.1.
             TrayAction::OpenWindow => "open_new_window",
-            // Graceful: `quit_app` drains with LauncherRequested so srv still
-            // gets its per-window cleanup. Killing the process tree from the
-            // launcher instead would leak srv rows and resurrect ghost windows
-            // on next launch.
             TrayAction::Quit => "quit_app",
             TrayAction::ToggleStartAtLogin => return None,
         })
     }
-}
 
-/// How often backends re-check whether the background service is actually
-/// reachable. Cheap (a loopback connect with a short timeout) and slow enough
-/// to be invisible; the icon is a status indicator, not a monitor.
-pub const STATUS_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+    fn action_id(self) -> &'static str {
+        match self {
+            TrayAction::OpenWindow => "open_window",
+            TrayAction::Quit => "quit",
+            TrayAction::ToggleStartAtLogin => "toggle_start_at_login",
+        }
+    }
+}
 
 /// Is the background service actually reachable *right now*?
 ///
 /// Deliberately the same question `forward_host_cmd` has to answer — port file
 /// readable AND the host's IPC port accepting a connection — because that is
 /// what the indicator should mean: "would Open work if you clicked it?".
-/// Checking only that the port file exists would keep claiming "running" after
-/// a host crash, since the file outlives a hard exit (see `lib.rs`, which
-/// removes it only on a clean `run_message_loop` return).
-pub fn service_reachable(data_dir: &std::path::Path, dir_hash: &str) -> bool {
+pub fn service_reachable(data_dir: &Path, dir_hash: &str) -> bool {
     let port_file = data_dir.join(format!("ipc-port-{}", dir_hash));
     let Ok(contents) = std::fs::read_to_string(&port_file) else {
         return false;
@@ -173,19 +104,11 @@ pub fn service_reachable(data_dir: &std::path::Path, dir_hash: &str) -> bool {
 /// The tray starts as soon as the single-instance pipe/socket is claimed —
 /// before `srv`/`host` are spawned, and well before the host publishes
 /// `ipc-port-<hash>`. So a user who clicks Quit (or Open) during startup hits
-/// exactly the `Transient` case `ForwardError` already distinguishes: "the
-/// instance is alive but not serving IPC yet". Dropping that request meant a
-/// startup-time Quit silently did nothing and the app carried on booting
-/// (Codex P2 on PR #2996).
-///
-/// Retries only `Transient`. `Fatal` means the port file was readable but the
-/// HTTP path failed — a hung or genuinely broken host, where retrying just
-/// hides the problem, so it is logged once and dropped.
-///
-/// The budget covers a slow cold start (first-run Defender scan, CEF init)
-/// without leaving a click queued forever: a request the user made a minute
-/// ago is no longer one they want acted on.
-pub fn forward_tray_cmd(data_dir: &std::path::Path, dir_hash: &str, cmd: &str) {
+/// exactly the `Transient` case `ForwardError` already distinguishes. Retries
+/// only `Transient`; `Fatal` means the port file was readable but the HTTP path
+/// failed, so it is logged once and dropped. The budget covers a slow cold
+/// start without leaving a click queued forever.
+pub fn forward_tray_cmd(data_dir: &Path, dir_hash: &str, cmd: &str) {
     use crate::second_instance::{forward_host_cmd, ForwardError};
 
     const MAX_ATTEMPTS: u32 = 30;
@@ -215,36 +138,99 @@ pub fn forward_tray_cmd(data_dir: &std::path::Path, dir_hash: &str, cmd: &str) {
     }
 }
 
-/// Drain user actions from a backend and forward each to the host.
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
+fn action_id_for_notify(action: &notify_menu::NotifyMenuAction) -> String {
+    use notify_menu::{NotifyMenuAction, PauseChoice};
+    match action {
+        NotifyMenuAction::Open(id) => format!("notify:open:{}", id),
+        NotifyMenuAction::Pause(PauseChoice::Minutes(m)) => format!("notify:pause:{}", m),
+        NotifyMenuAction::Pause(PauseChoice::UntilTomorrow) => "notify:pause:tomorrow".to_string(),
+        NotifyMenuAction::Resume => "notify:resume".to_string(),
+    }
+}
+
+fn parse_notify_action(id: &str) -> Option<notify_menu::NotifyMenuAction> {
+    use notify_menu::{NotifyMenuAction, PauseChoice};
+    if let Some(rest) = id.strip_prefix("notify:open:") {
+        return Some(NotifyMenuAction::Open(rest.to_string()));
+    }
+    if let Some(rest) = id.strip_prefix("notify:pause:") {
+        return Some(match rest {
+            "tomorrow" => NotifyMenuAction::Pause(PauseChoice::UntilTomorrow),
+            "30" => NotifyMenuAction::Pause(PauseChoice::Minutes(30)),
+            "60" => NotifyMenuAction::Pause(PauseChoice::Minutes(60)),
+            "240" => NotifyMenuAction::Pause(PauseChoice::Minutes(240)),
+            _ => return None,
+        });
+    }
+    if id == "notify:resume" {
+        return Some(NotifyMenuAction::Resume);
+    }
+    None
+}
+
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
+fn notify_entry_to_menu(entry: notify_menu::NotifyMenuEntry) -> MenuEntry {
+    use notify_menu::NotifyMenuEntry;
+    match entry {
+        NotifyMenuEntry::Item { label, action } => {
+            MenuEntry::item(action_id_for_notify(&action), label)
+        }
+        NotifyMenuEntry::Submenu { label, items } => MenuEntry::Submenu {
+            label,
+            items: items.into_iter().map(notify_entry_to_menu).collect(),
+        },
+        NotifyMenuEntry::Separator => MenuEntry::Separator,
+    }
+}
+
+fn parse_tray_action(id: &str) -> Option<TrayAction> {
+    match id {
+        "open_window" => Some(TrayAction::OpenWindow),
+        "quit" => Some(TrayAction::Quit),
+        "toggle_start_at_login" => Some(TrayAction::ToggleStartAtLogin),
+        _ => None,
+    }
+}
+
+fn handle_action(action: &str, data_dir: &Path, dir_hash: &str) {
+    if let Some(parsed) = parse_tray_action(action) {
+        match parsed.host_cmd() {
+            Some("quit_app") => crate::quit_ask::quit_from_tray(data_dir, dir_hash),
+            Some(cmd) => forward_tray_cmd(data_dir, dir_hash, cmd),
+            None => crate::start_at_login::toggle(),
+        }
+        return;
+    }
+    match parse_notify_action(action) {
+        Some(a) => crate::notify::tray_request(a),
+        None => crate::log(&format!("tray: unknown action {}", action)),
+    }
+}
+
+/// Drain user actions from the tray backend and handle each.
 ///
 /// Called by every supervisor right after `start_if_enabled` returns a
 /// receiver. Detached on purpose: it blocks on `recv` and ends when the
 /// backend drops its sender (i.e. at process exit). Its only contact with the
-/// supervisor is the channel — no shared locks — so a wedged forward can stall
-/// nothing but itself.
+/// supervisor is the channel — no shared locks.
 pub fn spawn_action_loop(
-    rx: mpsc::Receiver<TrayAction>,
-    data_dir: std::path::PathBuf,
+    rx: mpsc::Receiver<String>,
+    data_dir: PathBuf,
     dir_hash: String,
 ) {
     std::thread::Builder::new()
         .name("agentmux-tray-actions".into())
         .spawn(move || {
             while let Ok(action) = rx.recv() {
-                match action.host_cmd() {
-                    Some("quit_app") => crate::quit_ask::quit_from_tray(&data_dir, &dir_hash),
-                    Some(cmd) => forward_tray_cmd(&data_dir, &dir_hash, cmd),
-                    None => crate::start_at_login::toggle(),
-                }
+                handle_action(&action, &data_dir, &dir_hash);
             }
             crate::log("tray: action loop ended");
         })
         .ok();
 }
 
-/// A menu entry, resolved from the platform-neutral model below. Kept as data
-/// (rather than built directly against `muda`/`ksni` types) so the menu's
-/// composition is unit-testable without a display server.
+/// A menu entry, resolved from the platform-neutral model below.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuItem {
     pub label: String,
@@ -261,28 +247,15 @@ pub struct Check {
     pub enabled: bool,
 }
 
-/// The tray menu, as data.
+/// The desktop tray menu, as data.
 ///
-/// Deliberately tiny. The spec's §2 rejects a native OS menu as the *panel*
-/// ("too limited for agent chat" — that is Workstream 3, a real CEF window),
-/// so this menu is only a launcher: open a window, start at login, or quit.
-/// Anything richer belongs in the panel, not here.
-///
-/// `running` drives the first item's label so the icon doubles as an honest
-/// status readout, which Workstream 4 requires of it ("the tray icon itself
-/// must be a reliable 'is it actually running' indicator").
-///
-/// `start_at_login` is `app:startatlogin` as srv last reported it (`None`
-/// until known), shown as a check item. The Settings toggle writes the same
-/// setting, so the two always agree (`SPEC_START_WITH_OS_2026_09_25.md` §3.9).
+/// Deliberately tiny: open a window, start at login, or quit. `running` drives
+/// the first item's label so the icon doubles as an honest status readout;
+/// `start_at_login` is `app:startatlogin` as srv last reported it (`None` until
+/// known), shown as a check item.
 pub fn menu_model(running: bool, start_at_login: Option<bool>) -> Vec<MenuItem> {
     vec![
         MenuItem {
-            // "New Window" rather than "Open AgentMux": the icon's presence
-            // already says AgentMux is up, so "Open" read as a no-op for a
-            // state the user can see is true. When the service is NOT
-            // reachable the wording still has to change — "New Window" would
-            // promise something that cannot happen — hence "Start AgentMux".
             label: crate::host_restart::first_item_label(running, crate::host_restart::under_way()).to_string(),
             action: TrayAction::OpenWindow,
             check: None,
@@ -303,35 +276,146 @@ pub fn menu_model(running: bool, start_at_login: Option<bool>) -> Vec<MenuItem> 
     ]
 }
 
-/// Tooltip shown on hover: just the name and version. The running state is
-/// reported by the menu's first item ("New Window" / "Start AgentMux").
+/// Tooltip base shown on hover: just the name and version.
 pub fn tooltip() -> String {
     format!("AgentMux v{}", env!("CARGO_PKG_VERSION"))
 }
 
 /// Should the tray be started at all?
-///
-/// When the tray is on (`app:showtray`, on by default), or whenever
-/// background-service mode is on: a resident process must always show an
-/// icon, so background mode forces it. Without background mode the icon
-/// simply lives as long as the app does: closing the last window quits, and
-/// the icon goes with the process.
 pub fn should_enable(tray: bool, background_service: bool) -> bool {
     tray || background_service
 }
 
 /// Read the tray switch from the environment (`background_config` sets it
-/// from `app:showtray`). Presence-based, matching `AGENTMUX_DEV` and
-/// `AGENTMUX_BACKGROUND_SERVICE`.
+/// from `app:showtray`). Presence-based.
 pub fn tray_opt_in_from_env() -> bool {
     std::env::var("AGENTMUX_TRAY").is_ok()
 }
 
-/// Background-service mode, as the host reads it. The launcher needs its own
-/// read because it decides whether to show the icon before/independently of
-/// the host reporting in.
+/// Background-service mode, as the host reads it.
 pub fn background_service_from_env() -> bool {
     std::env::var("AGENTMUX_BACKGROUND_SERVICE").is_ok()
+}
+
+/// The launcher's host callbacks for the shared tray backend.
+struct DesktopHost {
+    data_dir: PathBuf,
+    dir_hash: String,
+}
+
+impl TrayHost for DesktopHost {
+    fn menu(&self, running: bool) -> Vec<MenuEntry> {
+        let mut out = Vec::new();
+        // The notification hub has a presenter only on Windows and Linux; macOS keeps the plain menu model.
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            let nstate = notify_menu::get();
+            for entry in notify_menu::menu(&nstate, now_ms()) {
+                out.push(notify_entry_to_menu(entry));
+            }
+        }
+        for entry in menu_model(running, crate::start_at_login::current()) {
+            out.push(MenuEntry::Item {
+                id: entry.action.action_id().to_string(),
+                label: entry.label,
+                enabled: entry.check.map_or(true, |c| c.enabled),
+                checked: entry.check.map(|c| c.checked),
+            });
+        }
+        out
+    }
+
+    fn tooltip(&self, _running: bool) -> Tooltip {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let description = notify_menu::tooltip_suffix(&notify_menu::get(), now_ms()).unwrap_or_default();
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        let description = String::new();
+        Tooltip { title: tooltip(), description }
+    }
+
+    fn icon(&self) -> IconSource {
+        #[cfg(target_os = "windows")]
+        {
+            if self.needs_attention() {
+                if let Some(src) = agentmux_tray::icons::windows_attention_source() {
+                    return src;
+                }
+            }
+            return agentmux_tray::icons::windows_brand_source();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            return agentmux_tray::icons::menubar_template_source();
+        }
+        #[cfg(target_os = "linux")]
+        {
+            return agentmux_tray::icons::linux_brand_source();
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+        {
+            agentmux_tray::icons::linux_brand_source()
+        }
+    }
+
+    fn reachable(&self) -> bool {
+        service_reachable(&self.data_dir, &self.dir_hash)
+    }
+
+    fn primary_action(&self) -> String {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            let nstate = notify_menu::get();
+            if let Some(first) = nstate.attention.first() {
+                return action_id_for_notify(&notify_menu::NotifyMenuAction::Open(first.id.clone()));
+            }
+        }
+        TrayAction::OpenWindow.action_id().to_string()
+    }
+
+    fn needs_attention(&self) -> bool {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            !notify_menu::get().attention.is_empty()
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        {
+            false
+        }
+    }
+
+    fn login_start(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            crate::autostart::login_start()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
+
+    fn log(&self, message: &str) {
+        crate::log(message);
+    }
+}
+
+fn platform_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "windows"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "macos"
+    }
+    #[cfg(target_os = "linux")]
+    {
+        "linux"
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        "unsupported"
+    }
 }
 
 /// Start the tray if enabled, returning the receiver the caller polls for
@@ -339,28 +423,20 @@ pub fn background_service_from_env() -> bool {
 /// platform — callers treat that as "no tray", never as an error.
 ///
 /// Non-fatal by construction: a tray that fails to start must never take the
-/// app down with it. The launcher supervises `srv` and `host`; a cosmetic
-/// icon is the least important thing it owns.
+/// app down with it.
 pub fn start_if_enabled(
-    _data_dir: std::path::PathBuf,
-    _dir_hash: String,
-) -> Option<mpsc::Receiver<TrayAction>> {
+    data_dir: PathBuf,
+    dir_hash: String,
+) -> Option<mpsc::Receiver<String>> {
     if !should_enable(tray_opt_in_from_env(), background_service_from_env()) {
         return None;
     }
-    #[cfg(target_os = "windows")]
-    let started = windows::spawn(_data_dir, _dir_hash).map(|rx| ("windows", rx));
-    #[cfg(target_os = "macos")]
-    let started = macos::spawn(_data_dir, _dir_hash).map(|rx| ("macos", rx));
-    #[cfg(target_os = "linux")]
-    let started = linux::spawn(_data_dir, _dir_hash).map(|rx| ("linux", rx));
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-    let started: Result<(&str, mpsc::Receiver<TrayAction>), String> =
-        Err("no backend on this platform yet".to_string());
-
-    match started {
-        Ok((platform, rx)) => {
-            crate::log(&format!("tray: started ({})", platform));
+    let host = Arc::new(DesktopHost { data_dir, dir_hash });
+    match agentmux_tray::start(host) {
+        Ok((handle, rx)) => {
+            let wake = handle.clone();
+            notify_menu::set_wake(Box::new(move || wake.refresh()));
+            crate::log(&format!("tray: started ({})", platform_name()));
             Some(rx)
         }
         Err(e) => {
@@ -381,20 +457,13 @@ mod tray_model_tests {
     #[test]
     fn tray_shows_when_on_and_always_in_background_mode() {
         assert!(should_enable(true, true));
-        // The default: an icon while the app runs, quit on last-window-close.
         assert!(should_enable(true, false));
-        // A resident process must never be without an icon.
         assert!(should_enable(false, true));
-        // `app:showtray: false` without background mode: no icon.
         assert!(!should_enable(false, false));
     }
 
     #[test]
     fn menu_offers_new_window_start_at_login_and_quit_in_that_order() {
-        // The panel entry was removed: `open_panel` still exists as a host IPC
-        // command (issue #2977 WS3, PR #3002), it is simply not reachable from
-        // the tray for now. Start at login is the one setting here, because it
-        // is about the tray's own process (SPEC_START_WITH_OS §3.9).
         let m = menu_model(true, Some(false));
         assert_eq!(m.len(), 3, "menu is deliberately minimal");
         assert_eq!(m[0].action, TrayAction::OpenWindow);
@@ -407,15 +476,12 @@ mod tray_model_tests {
         let item = |v| menu_model(true, v).into_iter().find(|i| i.action == TrayAction::ToggleStartAtLogin).unwrap();
         assert_eq!(item(Some(true)).check, Some(Check { checked: true, enabled: true }));
         assert_eq!(item(Some(false)).check, Some(Check { checked: false, enabled: true }));
-        // Not reported by srv yet: shown unchecked and disabled, never guessed.
         assert_eq!(item(None).check, Some(Check { checked: false, enabled: false }));
         assert!(menu_model(true, None).iter().filter(|i| i.action != TrayAction::ToggleStartAtLogin).all(|i| i.check.is_none()));
     }
 
     #[test]
     fn menu_reports_running_state_honestly() {
-        // WS4: the icon must be a reliable "is it actually running"
-        // indicator, so the first menu item changes with the state.
         assert_eq!(menu_model(true, Some(false))[0].label, "New Window");
         assert_eq!(menu_model(false, Some(false))[0].label, "Start AgentMux");
     }
@@ -427,9 +493,6 @@ mod tray_model_tests {
 
     #[test]
     fn actions_map_to_the_existing_host_commands() {
-        // Both are pre-existing host IPC verbs: `open_new_window` is the
-        // second-launch / reopen path, `quit_app` the graceful drain. The
-        // tray must not grow a third way to do either.
         assert_eq!(TrayAction::OpenWindow.host_cmd(), Some("open_new_window"));
         assert_eq!(TrayAction::Quit.host_cmd(), Some("quit_app"));
         assert_eq!(TrayAction::ToggleStartAtLogin.host_cmd(), None, "handled in the launcher");
@@ -437,9 +500,6 @@ mod tray_model_tests {
 
     #[test]
     fn quit_is_always_offered_regardless_of_running_state() {
-        // A user must always be able to get rid of a background process from
-        // the icon that represents it — including when it is wedged enough
-        // that `running` reads false.
         for running in [true, false] {
             assert!(
                 menu_model(running, None).iter().any(|i| i.action == TrayAction::Quit),
@@ -447,5 +507,23 @@ mod tray_model_tests {
                 running
             );
         }
+    }
+
+    #[test]
+    fn notify_action_ids_round_trip() {
+        use notify_menu::{NotifyMenuAction, PauseChoice};
+        for action in [
+            NotifyMenuAction::Open("n-123".to_string()),
+            NotifyMenuAction::Pause(PauseChoice::Minutes(30)),
+            NotifyMenuAction::Pause(PauseChoice::Minutes(60)),
+            NotifyMenuAction::Pause(PauseChoice::Minutes(240)),
+            NotifyMenuAction::Pause(PauseChoice::UntilTomorrow),
+            NotifyMenuAction::Resume,
+        ] {
+            let id = action_id_for_notify(&action);
+            assert_eq!(parse_notify_action(&id), Some(action));
+        }
+        assert_eq!(parse_notify_action("open_window"), None);
+        assert_eq!(parse_notify_action("notify:pause:5"), None);
     }
 }

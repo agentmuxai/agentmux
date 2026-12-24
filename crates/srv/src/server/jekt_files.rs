@@ -325,19 +325,11 @@ pub(crate) fn settle(req: &InjectionRequest, delivered: bool) {
     }
 }
 
-/// Whether this jekt's sender is proven for this message, by the same rule
-/// that relaxes `ESCALATE` (`Handler::deliver_audited`): one check verified
-/// and none failed.
+/// Whether this jekt's sender is proven for this message, by the same rule that relaxes `ESCALATE`
+/// (`deliver_steps::is_cryptographically_verified`, which `decide_tier` asks too): one check verified, on a tier where it
+/// counts, and none failed.
 fn sender_verified(req: &InjectionRequest) -> bool {
-    let verdicts = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified];
-    let wan = req.wan_check();
-    !verdicts.contains(&Some(false))
-        && !wan.failed()
-        && (req.sig_verified == Some(true)
-            || req.reagent_verified == Some(true)
-            || req.lan_verified == Some(true)
-            || req.channel_verified == Some(true)
-            || wan.proves_sender())
+    crate::backend::reactive::handler::deliver_steps::is_cryptographically_verified(req, req.delivery_tier.as_deref().unwrap_or("host"))
 }
 
 /// Whether a file received with this jekt may be read for a type, preview or
@@ -550,6 +542,11 @@ pub(super) async fn handle_reactive_inject_files(
     // What the sender's envelope signed is this request, not another one sent under the same envelope.
     if let Some(refused) = super::lan_gate::layer::check_head(bound.as_deref(), &head) { return refused; }
     req.lan_origin = origin.map(|axum::extract::Extension(o)| o.0).unwrap_or_default();
+    // An install the envelope proved is recorded for this jekt only when the first part (the request, with its words) was the one the
+    // envelope signed: checked just above. A request that no signed hash bound has no origin (a lead's confirm reads it).
+    if matches!(req.lan_origin, crate::backend::reactive::types::LanOrigin::Install(_)) && bound.is_none() {
+        req.lan_origin = crate::backend::reactive::types::LanOrigin::NoEnvelope;
+    }
     super::lan_watch::claimed(req.source_agent.as_deref().unwrap_or(""));
     super::lan_watch::stage("delivery");
     super::actor::check_actor(&state, caller.as_deref(), super::actor::ActorSite::Inject, req.source_agent.as_deref());
@@ -993,6 +990,13 @@ mod tests {
         let mut wan = req_with(f.clone(), &jekt_files::bind_msgid("m", &f), "wan");
         wan.wan_verified = Some(true);
         assert!(!sender_verified(&wan), "a verdict with no instance proves no install");
+        // A host signature counts on the host and channel tiers, where the marker's TRUST reads it, and not on a LAN or WAN
+        // delivery, where it reads `network-claimed`.
+        for (tier, counts) in [("host", true), ("channel", true), ("lan", false), ("wan", false)] {
+            let mut signed = req_with(f.clone(), &jekt_files::bind_msgid("m", &f), tier);
+            signed.sig_verified = Some(true);
+            assert_eq!(sender_verified(&signed), counts, "{tier}");
+        }
     }
 
     #[test]

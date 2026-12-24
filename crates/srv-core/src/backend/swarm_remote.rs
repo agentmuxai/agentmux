@@ -1173,6 +1173,7 @@ mod tests {
             role: "specialist".into(),
             qualifier: None,
             lead: Some(crate::backend::rpc_types::SeatLead { id: "uid-agentx".into(), name: Some("AgentX".into()) }),
+            also_leads: None,
             area: Some("agent pane lifecycle".into()),
         };
         p.agent_seats.insert("manoz".into(), seat.clone());

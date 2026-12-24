@@ -31,6 +31,7 @@ import {
     startWaitingForYou,
     type UserAttention,
     waitingApps,
+    waitingElsewhere,
     waitingPanes,
 } from "./waiting-for-you";
 
@@ -214,5 +215,55 @@ describe("the end of a pane's last wait", () => {
         expect(ended).toMatchObject([{ kind: "consent", reason: "submitted" }]);
         expect(ended[0].blockId).toContain("k9");
         stop();
+    });
+});
+
+describe("a wait for a pane that another window shows", () => {
+    const a: UserAttention = { key: "f1", block_id: "bf", kind: "browser", text: "Korp needs you: passkey", window_ids: ["floating-1"], since_ms: 0, active: true };
+
+    it("is listed for the status bar, with no pane event and so no tone, in a window it does not name", () => {
+        applyUserAttention(a, "main");
+        expect(waitingElsewhere()).toMatchObject([{ blockId: "bf", kind: "browser", what: expect.any(String) }]);
+        expect(waitingPanes(), "this window's registry does not hold it").toEqual([]);
+        expect(types(), "nothing fires the tone").toEqual([]);
+    });
+
+    it("ends with srv's end, and keeps its first-heard time while it is announced again", () => {
+        applyUserAttention(a, "main");
+        const since = waitingElsewhere()[0].since;
+        applyUserAttention({ ...a, text: "again" }, "main");
+        expect(waitingElsewhere()[0].since).toBe(since);
+        applyUserAttention({ ...a, active: false }, "main");
+        expect(waitingElsewhere()).toEqual([]);
+    });
+
+    it("moves into the registry when srv then names this window", () => {
+        applyUserAttention(a, "main");
+        applyUserAttention({ ...a, window_ids: ["main"] }, "main");
+        expect(waitingElsewhere()).toEqual([]);
+        expect(waitingPanes().map((p) => p.blockId)).toEqual(["bf"]);
+        expect(types()).toEqual(["bf:waiting-for-input"]);
+    });
+
+    it("leaves a Browser wait out when Browser waits are switched off, and lists any other kind", () => {
+        settings["notify:waiting:browser"] = false;
+        applyUserAttention(a, "main");
+        expect(waitingElsewhere()).toEqual([]);
+        applyUserAttention({ ...a, key: "f2", kind: "consent", window_ids: ["window-2"] }, "main");
+        expect(waitingElsewhere().map((w) => w.kind)).toEqual(["consent"]);
+        delete settings["notify:waiting:browser"];
+    });
+});
+
+describe("the log of waits", () => {
+    it("writes one line when a wait starts and one when it ends, with the window, the pane and the kind", () => {
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        startWaitingForYou("b1", "srv:k1", "Allow?", { what: "asks you to confirm", kind: "confirm" });
+        endWaitingForYou("b1", "srv:k1", "closed");
+        const lines = info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[waiting]"));
+        info.mockRestore();
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toMatch(/^\[waiting\] start window=\S* key=b1 source=srv:k1 kind=confirm first=true$/);
+        expect(lines[1]).toMatch(/^\[waiting\] end window=\S* key=b1 source=srv:k1 kind=confirm reason=closed left=0$/);
     });
 });

@@ -12,6 +12,7 @@ import { DreamsStatus } from "./DreamsStatus";
 import { dreamsPulse } from "./dreams-pulse";
 import { ConnectivityIndicator } from "./ConnectivityIndicator";
 import { BrowserPauseAllStatus } from "./BrowserPauseAllStatus";
+import { DebugAttachStatus } from "./DebugAttachStatus";
 import { FloaterStatus } from "./FloaterStatus";
 import { GpuStatus } from "./GpuStatus";
 import { HostPopover } from "./HostPopover";
@@ -24,6 +25,7 @@ import { WorkspaceStopStatus } from "./WorkspaceStopStatus";
 import { sharedUiBusyAlert } from "./ui-busy";
 import { ambientFailingCount } from "@/app/store/ambient-health";
 import { barOverrun, FIT_TIERS, NOTIFICATIONS_ID, slotDropAt, type DropAt } from "./status-bar-fit";
+import { DROP_AT } from "./status-bar-drop-at";
 import { openNotices } from "@/app/notification/notices";
 import { historyBadge } from "./notification-history-view";
 import { NotificationsStatus } from "./NotificationsStatus";
@@ -108,31 +110,6 @@ const VersionChip = (): JSX.Element => {
 
 let builtinsRegistered = false;
 
-/** Which fit tier hides each of AgentMux's items in a bar too narrow even for its rows (the rest stay: the backend dot,
- *  update and version notices). The bar wraps onto a second row, and a third, before any of these goes. Higher tiers
- *  hide more; before it goes, system-stats sheds its readouts in StatusBar.scss. */
-const DROP_AT: Record<string, DropAt | undefined> = {
-    gpu: 2,
-    "history-usage": 2,
-    "token-usage": 2,
-    // The first to go, at a tier of its own: it comes and goes on its own, so it never takes another readout with it.
-    "last-sound": 0,
-    "browser-pause-all": 3,
-    // A count that asks for the person: kept longer than the readouts, shed before the network indicators.
-    chat: 3,
-    // Quiet unless a dream runs or a retirement counts down; while one counts down it is kept (slotDropAt), as a countdown has a veto.
-    dreams: 3,
-    "multi-input": 3,
-    config: 3,
-    host: 3,
-    // One icon for each floating pane: past the readouts that matter more, before the network indicators go.
-    floaters: 3,
-    connectivity: 4,
-    muxbus: 4,
-    "system-stats": 4,
-};
-
-
 /** A widget's item goes before AgentMux's own readouts do. */
 const WIDGET_DROP_AT = 2;
 
@@ -177,6 +154,8 @@ function registerBuiltinStatusBarItems(): void {
         ["dreams", "right", () => <DreamsStatus />],
         ["workspace-stop", "right", () => <WorkspaceStopStatus />],
         ["browser-pause-all", "right", () => <BrowserPauseAllStatus />],
+        // An agent attached read-only to read this instance's timings: shown only while one is, with the person's Stop.
+        ["debug-attach", "right", () => <DebugAttachStatus />],
         ["multi-input", "right", () => <MultiInputStatus />],
         ["history-usage", "right", () => <HistoryUsageIndicator />],
         ["token-usage", "right", () => <TokenUsageIndicator />],

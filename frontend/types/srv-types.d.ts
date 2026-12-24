@@ -799,9 +799,11 @@ declare global {
          *  each start (blockcontroller/core.rs `attach_model_api`), cleared when the default is back. */
         "agent:api_endpoint"?: { service: string; url: string } | null;
         /** Messages typed while the agent's model API was unreachable, not yet
-         *  sent, and the agent they were typed to. Frontend-only
-         *  (view/agent/offline/useOfflineInput.ts). */
+         *  sent, and the agent they were typed to. Set by the person's window
+         *  (view/agent/offline/useOfflineInput.ts) and by srv, which marks what
+         *  it stores `proven`. */
         "agent:held_input"?: {
+            proven?: boolean;
             agentId: string;
             messages: {
                 id: string;
@@ -813,8 +815,9 @@ declare global {
         } | null;
         /** The latest retry of a turn that failed while the model API was
          *  unreachable, stored before it is sent, so it never goes twice.
-         *  Frontend-only, as above (view/agent/offline/failed-turn.ts). */
+         *  Set as above (view/agent/offline/failed-turn.ts). */
         "agent:retried_turn"?: {
+            proven?: boolean;
             agentId: string;
             text: string;
             at: number;
@@ -860,12 +863,18 @@ declare global {
         "swarm:section"?: "supervisor" | "broadcast";
         /** The Swarm sections that are open, Broadcast and Supervise (swarm-section.ts). */
         "swarm:open"?: ("supervisor" | "broadcast")[];
-        /** The Drone pane's selected section: Jobs (its default) or Drones (the cards and builder). */
-        "drone:section"?: "jobs" | "drones";
-        /** A saved drone to put on the canvas, set by a link from elsewhere (the Jobs tab's Open graph) and cleared once shown. Read by the Drone pane. */
+        /** The Drone pane's selected section: Drones (its default, the cards and builder) or Runs (the run history). */
+        "drone:section"?: "drones" | "runs";
+        /** A saved drone to put on the canvas, set by a link from elsewhere (a graph link) and cleared once shown. Read by the Drone pane. */
         "drone:open"?: string | null;
-        /** One-shot job to open in the Drone pane's Jobs view, set by the builder's Open job and cleared once selected. */
+        /** One-shot run (or old job/trigger id) to open in the Drone pane's Runs view, set by a runs link and cleared once selected. */
         "drone:job"?: string | null;
+        /** The Factory pane's board, by slug; the board's default when absent. Read by the Factory pane. */
+        "factory:board"?: string | null;
+        /** One-shot: open the Factory pane at its template picker ("New factory" in the widget bar's menu), cleared once shown. */
+        "factory:new"?: string | null;
+        /** One-shot: open the Factory pane on the always-reachable type list ("Set up a factory"), cleared once shown. */
+        "factory:setup"?: string | null;
         /** A Kanban task to open in the drawer, set by a link from elsewhere (a Swarm row's task chip) and cleared once opened. Read by the Kanban pane. */
         "kanban:open"?: string | null;
         /** The Kanban pane shows one lane per repository. */
@@ -1026,6 +1035,8 @@ declare global {
         "app:startatlogin"?: boolean;
         "app:devmode"?: boolean;
         "app:locale"?: string;
+        /** The first-run factory offer: absent or "unseen" shows it; "dismissed", "chosen" and "done" hide it. */
+        "factory:offer"?: string;
         "widget:*"?: boolean;
         "widget:icononly"?: boolean;
         /** Pinned widget-bar icons, in order: a built-in's short name (`agent` for `defwidget@agent`), or an installed package widget's full key (`ext@<id>/<pane>`). */
@@ -1055,10 +1066,16 @@ declare global {
         /** Agents whose Dreams passes wait for a person even in autonomous mode: their ids. Default none. */
         "dreams:reviewfirst"?: string[];
         "pollination:enabled"?: boolean;
+        /** Let agents attach read-only to this AgentMux with the Debug tool. Default on. */
+        "debug:attach:enabled"?: boolean;
+        /** Agents (ids) that may not attach with the Debug tool. Default none. */
+        "debug:attach:blocked"?: string[];
         /** The model a Dreams pass runs on. Default claude-sonnet-5-5. */
         "dreams:model"?: string;
         /** The most tokens one Dreams pass reads. Default 120000. */
         "dreams:maxtokens"?: number;
+        /** The most Dreams passes one connected assistant is offered in 24 hours. Default 10. */
+        "dreams:assistantmaxpasses"?: number;
         /** Dreams: have a pass checked by a second model. "off" waits for a person with no check, "review" waits for a person with the checker's verdicts, "autonomous" applies a pass that passes. Default empty (autonomous where a second model can check, else off). */
         "dreams:mode"?: "" | "off" | "review" | "autonomous";
         /** Where a Dreams pass's model call goes: the agent's sign-in ("cli") or the private cloud route ("bedrock"). Default "cli". */
@@ -1098,7 +1115,6 @@ declare global {
         "files:recentplaces"?: { path: string; connection?: string }[];
         "memoryeditor:split"?: { [surface: string]: number };
         "swarm:retiredrows"?: [string, number][];
-        "toolchain:widgetports"?: { [widget: string]: number };
         "telemetry:*"?: boolean;
         "telemetry:interval"?: number;
         "telemetry:numpoints"?: number;
@@ -1226,6 +1242,7 @@ declare global {
         "agent:livefeed"?: boolean;
         "agent:livefeedturns"?: number;
         "agent:previewskidnotches"?: number;
+        "agent:toolrowlineheight"?: number;
         "agent:container_memory"?: string | number;
         "agent:container_cpus"?: string | number;
         "agent:view"?: string | { thinking?: string; tools?: string; jekts?: string; notes?: string; context?: string };

@@ -307,8 +307,8 @@ describe("release-core.yml takes the macOS DMG from the macos-dmg artifact only"
     // The flatten script is what the two steps (and the release rehearsal) run: it collects from each package's own artifact and takes the DMG from macos-dmg alone.
     const flatten = readFileSync(join(ROOT, "scripts/release-flatten.sh"), "utf8").replace(/\r\n/g, "\n");
 
-    it("has the two flatten steps (sign-release and publish), each collecting the package files from their own artifacts, neither selecting *.dmg generally", () => {
-        expect(finds).toHaveLength(2);
+    it("has the three flatten steps (sign-release, the upgrade rehearsal and publish), each collecting the package files from their own artifacts, neither selecting *.dmg generally", () => {
+        expect(finds).toHaveLength(3);
         expect(releaseCore).not.toMatch(/find release-artifacts -type f \\\(/);
         expect(releaseCore).not.toContain('-name "*.dmg" -o');
         expect(flatten).toContain('bash "$HERE/release-collect-files.sh" "$SRC" "$OUT"');
@@ -357,10 +357,10 @@ describe("the hand-offs are bound by digest", () => {
         );
     });
 
-    it("hands the published DMG's digest to the caller, and release-core checks the file against it in both flatten steps", () => {
+    it("hands the published DMG's digest to the caller, and release-core checks the file against it in all three flatten steps", () => {
         expect(source).toMatch(/outputs:\n {6}dmg-sha256:[\s\S]*?value: \$\{\{ jobs\.publish\.outputs\.dmg_sha256 \}\}/);
         const releaseCore = readFileSync(join(ROOT, ".github/workflows/release-core.yml"), "utf8").replace(/\r\n/g, "\n");
-        expect(releaseCore.split("MACOS_DMG_SHA256: ${{ needs.build-macos.outputs.dmg-sha256 }}")).toHaveLength(3);
+        expect(releaseCore.split("MACOS_DMG_SHA256: ${{ needs.build-macos.outputs.dmg-sha256 }}")).toHaveLength(4);
         expect(releaseCore).not.toContain("the macOS DMG is not the one build-macos.yml published");
         expect(readFileSync(join(ROOT, "scripts/release-flatten.sh"), "utf8").split("the macOS DMG is not the one build-macos.yml published")).toHaveLength(2);
     });
@@ -394,8 +394,8 @@ describe("release-core.yml jobs that read the macOS build's output name it in th
     }
     const readers = Object.entries(jobs).filter(([, text]) => text.join("\n").includes("needs.build-macos.outputs."));
 
-    it("has the three jobs that read it", () => {
-        expect(readers.map(([name]) => name).sort()).toEqual(["check-signed-macos", "publish", "sign-release"]);
+    it("has the four jobs that read it", () => {
+        expect(readers.map(([name]) => name).sort()).toEqual(["check-signed-macos", "publish", "sign-release", "upgrade-rehearsal"]);
     });
 
     it.each(readers)("%s lists build-macos in its needs", (name, text) => {

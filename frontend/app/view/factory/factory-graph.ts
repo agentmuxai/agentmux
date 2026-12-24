@@ -6,7 +6,7 @@
 // several sources is one node summing them; a source no stage takes draws no node. Pure, with its tests.
 
 import type { KanbanStage } from "../kanban/kanban-stages";
-import type { KanbanFactoryGraph, KanbanStageCounts } from "../kanban/kanban-types";
+import type { KanbanFactoryGraph } from "../kanban/kanban-types";
 
 /** The built-in graph, for an older srv that sends none: the same definition srv ships (§3). */
 export const DEFAULT_FACTORY_GRAPH: KanbanFactoryGraph = {
@@ -24,8 +24,8 @@ export const DEFAULT_FACTORY_GRAPH: KanbanFactoryGraph = {
         { id: "checks", after: "progress", tracked: true },
         { id: "review", after: "progress", tracked: true },
         { id: "merge-queue", after: "review", tracked: true },
-        { id: "look-check", after: "merged", tracked: false },
-        { id: "operator-word", after: "merged", tracked: false },
+        { id: "look-check", after: "merged", tracked: false, who: "agent", resets_on: "new_head", needs: "marks" },
+        { id: "operator-word", after: "merged", tracked: false, who: "person", resets_on: "none", needs: "marks" },
     ],
 };
 
@@ -35,19 +35,20 @@ export interface FactoryNode {
     id: string;
     sources: string[];
     stage: KanbanStage;
-    count: number;
-    held: number;
-    oldestUpdatedAt: number | null;
-    medianTokens: number | null;
+    /** The Drone that automates this stage, when the graph definition names one; otherwise null. */
+    drone: string | null;
 }
 
 /** One drawn gate, attached after a node. */
 export interface FactoryGate {
     id: string;
     afterNodeId: string;
-    tracked: boolean;
-    /** How many wait at it, or null for a rule-only gate. */
-    count: number | null;
+    /** The graph's own name for the gate, for one the app has no words for. */
+    label: string | null;
+    /** A stored factory's own who/needs/resets_on words, empty on the built-in (translated) gates. */
+    who: string;
+    needs: string;
+    resetsOn: string;
 }
 
 export interface FactoryModel {
@@ -55,50 +56,29 @@ export interface FactoryModel {
     gates: FactoryGate[];
 }
 
-/** The count-weighted median of per-source medians (each source contributes its median `count` times). */
-function weightedMedian(pairs: Array<{ median: number; count: number }>): number | null {
-    const live = pairs.filter((p) => p.count > 0).sort((a, b) => a.median - b.median);
-    const total = live.reduce((n, p) => n + p.count, 0);
-    if (total === 0) return null;
-    let seen = 0;
-    for (const p of live) {
-        seen += p.count;
-        if (seen * 2 >= total) return p.median;
-    }
-    return live[live.length - 1].median;
+/** A plan's own gate, as `factory.template` and `factory.export` give it. */
+export type FactoryPlanGate = Omit<KanbanFactoryGraph["gates"][number], "tracked">;
+
+/** The graph a plan draws: the built-in stages and edges with the plan's gates. */
+export function factoryPlanGraph(gates: readonly FactoryPlanGate[]): KanbanFactoryGraph {
+    return { ...DEFAULT_FACTORY_GRAPH, gates: gates.map((g) => ({ ...g, tracked: false })) };
 }
 
 /** The nodes a board draws from `graph`: one per board stage that takes a graphed source, in graph order. */
-export function factoryNodes(graph: KanbanFactoryGraph, counts: KanbanStageCounts | null, stages: readonly KanbanStage[]): FactoryNode[] {
-    const bySource = new Map((counts?.stages ?? []).map((s) => [s.stage, s]));
-    const groups = new Map<string, { id: string; sources: string[]; stage: KanbanStage }>();
+export function factoryNodes(graph: KanbanFactoryGraph, stages: readonly KanbanStage[]): FactoryNode[] {
+    const groups = new Map<string, FactoryNode>();
     for (const node of graph.nodes) {
         const stage = stages.find((s) => s.takes.includes(node.stage as KanbanStage["takes"][number]));
         if (!stage) continue;
-        const group = groups.get(stage.id) ?? { id: node.id, sources: [], stage };
+        const group = groups.get(stage.id) ?? { id: node.id, sources: [], stage, drone: node.drone ?? null };
         group.sources.push(node.stage);
         groups.set(stage.id, group);
     }
-    return [...groups.values()].map((group) => {
-        let oldest: number | null = null;
-        const medians: Array<{ median: number; count: number }> = [];
-        let count = 0;
-        let held = 0;
-        for (const source of group.sources) {
-            const c = bySource.get(source);
-            if (!c) continue;
-            count += c.count;
-            held += c.held;
-            if (c.oldest_updated_at !== null) oldest = oldest === null ? c.oldest_updated_at : Math.min(oldest, c.oldest_updated_at);
-            if (c.median_tokens !== null) medians.push({ median: c.median_tokens, count: c.count });
-        }
-        return { id: group.id, sources: group.sources, stage: group.stage, count, held, oldestUpdatedAt: oldest, medianTokens: weightedMedian(medians) };
-    });
+    return [...groups.values()];
 }
 
 /** The gates `graph` draws over `nodes`, each after its node's group (after the next drawn node when its own is not drawn). */
-export function factoryGates(graph: KanbanFactoryGraph, counts: KanbanStageCounts | null, nodes: readonly FactoryNode[]): FactoryGate[] {
-    const waiting = new Map((counts?.gates ?? []).map((g) => [g.id, g.count]));
+export function factoryGates(graph: KanbanFactoryGraph, nodes: readonly FactoryNode[]): FactoryGate[] {
     const nodeOf = (source: string) => nodes.find((n) => n.sources.includes(source));
     const out: FactoryGate[] = [];
     for (const gate of graph.gates) {
@@ -108,13 +88,41 @@ export function factoryGates(graph: KanbanFactoryGraph, counts: KanbanStageCount
             node = nodes.find((n) => graph.nodes.findIndex((g) => g.stage === n.sources[0]) > at);
         }
         if (!node) continue;
-        out.push({ id: gate.id, afterNodeId: node.id, tracked: gate.tracked, count: gate.tracked ? (waiting.get(gate.id) ?? 0) : null });
+        out.push({
+            id: gate.id,
+            afterNodeId: node.id,
+            label: gate.label ?? null,
+            who: gate.who ?? "",
+            needs: gate.needs ?? "",
+            resetsOn: gate.resets_on ?? "",
+        });
     }
     return out;
 }
 
 /** The full model for one board. */
-export function factoryModel(graph: KanbanFactoryGraph, counts: KanbanStageCounts | null, stages: readonly KanbanStage[]): FactoryModel {
-    const nodes = factoryNodes(graph, counts, stages);
-    return { nodes, gates: factoryGates(graph, counts, nodes) };
+export function factoryModel(graph: KanbanFactoryGraph, stages: readonly KanbanStage[]): FactoryModel {
+    const nodes = factoryNodes(graph, stages);
+    return { nodes, gates: factoryGates(graph, nodes) };
+}
+
+/** One step of the drawn flow: a stage node, or a gate after its node. */
+export interface FactoryFlowItem {
+    kind: "node" | "gate";
+    /** The model id (a stage's or gate's own, for lookup and selection). */
+    id: string;
+    /** Kind-qualified, because a stage and a gate can share one id (the built-in graph has both a `review` of each). */
+    key: string;
+}
+
+/** The flow sequence: each chain node followed by its gates, in model order. */
+export function factoryFlowItems(chain: readonly FactoryNode[], gates: readonly FactoryGate[]): FactoryFlowItem[] {
+    const items: FactoryFlowItem[] = [];
+    for (const node of chain) {
+        items.push({ kind: "node", id: node.id, key: `node:${node.id}` });
+        for (const gate of gates) {
+            if (gate.afterNodeId === node.id) items.push({ kind: "gate", id: gate.id, key: `gate:${gate.id}` });
+        }
+    }
+    return items;
 }

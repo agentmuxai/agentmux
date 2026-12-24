@@ -227,6 +227,8 @@ pub(crate) async fn send_back_task(
             record(state, &t.item.id, by.actor, by.kind, "sent_back", &m.from, &m.to, &by.body(reason));
         }
     }
+    // Sending a task back undoes its factory gate marks (the store does it): tell the watchers of a gate that was the last failure.
+    super::factory_gates::after_send_back_notes(state.work_store.clone(), t.item.id.clone());
     Ok(json!({ "ok": true }))
 }
 
@@ -441,7 +443,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         let default_board = boards.iter().find(|b| b.is_default).map(|b| b.slug.clone());
         Ok(super::kanban_audit::logged(json!({
             "tasks": tasks_json, "agents": agents, "agent_colors": agent_colors, "names": names, "stamp": stamp, "now": now,
-            "boards": boards.iter().map(|b| crate::server::work_boards::board_with_history(&work, b)).collect::<Vec<_>>(), "board": scope.as_ref().map(|b| b.slug.clone()).unwrap_or_else(|| "all".into()),
+            "boards": boards.iter().map(|b| crate::server::work_boards::board_listed(&work, &mstore, b)).collect::<Vec<_>>(), "board": scope.as_ref().map(|b| b.slug.clone()).unwrap_or_else(|| "all".into()),
             "default_board": default_board,
             "partial": partial, "page": if page { Some("finished") } else { None },
             "finished_more": finished_more, "task_total": task_total,
@@ -607,7 +609,7 @@ fn changed(state: &AppState) {
 }
 
 /// The agent of this instance with this name (or UID), if exactly one.
-fn agent_named(regs: &[AgentRegistration], name: &str) -> Option<AgentRegistration> {
+pub(crate) fn agent_named(regs: &[AgentRegistration], name: &str) -> Option<AgentRegistration> {
     let name = name.trim();
     if let Some(r) = regs.iter().find(|r| r.uid.as_deref() == Some(name)) {
         return Some(r.clone());
@@ -636,14 +638,14 @@ fn target_of(state: &AppState, regs: &[AgentRegistration], typed: &str) -> (Stri
 }
 
 /// Whether this agent's process runs, so a message reaches it.
-fn alive(reg: &AgentRegistration) -> bool {
+pub(super) fn alive(reg: &AgentRegistration) -> bool {
     crate::backend::blockcontroller::get_block_controller_status(&reg.block_id)
         .is_some_and(|s| s.shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING)
 }
 
 /// A message to an agent from `from`. The operator's, clicked in the Kanban, is a turn of theirs; an agent's
 /// is an automated turn that names the agent, so it can't pass for the operator's.
-async fn tell(state: &AppState, reg: &AgentRegistration, from: &Actor, text: String) -> Result<(), String> {
+pub(super) async fn tell(state: &AppState, reg: &AgentRegistration, from: &Actor, text: String) -> Result<(), String> {
     let deps = AgentTurnDeps::from_state(state);
     if from.is_operator {
         return super::fleet::deliver_broadcast_turn(&deps, reg.block_id.clone(), text, MessageOrigin::user()).await;
@@ -657,8 +659,8 @@ fn quoted(text: &str) -> String {
     neutralize_markers(&sanitize_message(text)).lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n")
 }
 
-/// What an agent receives when the operator starts a task on it.
-fn start_text(t: &BoardTask, attempt: i64, by: &Actor) -> String {
+/// What an agent receives when a task is started on it.
+pub(super) fn start_text(t: &BoardTask, attempt: i64, by: &Actor) -> String {
     let (name, n) = (t.card.name(), t.card.id_arg());
     let title = quote_in_system_note(&t.item.title);
     // A message holds less than a brief can: say where the rest is rather than hand over half without a word.

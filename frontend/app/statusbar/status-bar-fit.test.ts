@@ -1,5 +1,6 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
+import { DROP_AT } from "./status-bar-drop-at";
 import { describe, expect, it } from "vitest";
 import { DREAMS_ID, GPU_ID, NOTIFICATIONS_ID, slotDropAt, TOKEN_USAGE_ID } from "./status-bar-fit";
 
@@ -34,5 +35,12 @@ describe("slotDropAt", () => {
     it("leaves every other slot at its tier", () => {
         expect(slotDropAt("agentmux:gpu", 2)).toBe(2);
         expect(slotDropAt("agentmux:backend", undefined)).toBeUndefined();
+    });
+});
+
+describe("the tiers of AgentMux's own items", () => {
+    it("never hides the waiting LED: it shows only while the person is waited on, and a chime without it has nothing to find", () => {
+        expect("waiting-led" in DROP_AT).toBe(false);
+        expect(DROP_AT["waiting-led"]).toBeUndefined();
     });
 });

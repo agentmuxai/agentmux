@@ -15,6 +15,8 @@ fn pane_gone(block_id: &str) {
     super::browser_owner::forget(block_id);
     // And whoever opened it may no longer place it (it is gone).
     super::pane_openers::forget(block_id);
+    // And its note of a sign-in it held.
+    super::browser_signed_in::forget(block_id);
     // So does anything it was waiting on the user for: an agent mid
     // hand-off or approval gets Cancelled now, not after the timeout.
     super::browser_attention::cancel_for(block_id);

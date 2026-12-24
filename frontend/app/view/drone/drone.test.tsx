@@ -39,14 +39,15 @@ describe("dronePaneTab", () => {
         expect(dronePaneTab.capabilities).toEqual({ noPadding: true, paneZoom: { baseFontSize: 13 } });
     });
 
-    it("declares its two sections, Jobs (default) and Drones, and titles itself from the selected one", () => {
-        expect(dronePaneTab.sections?.default).toBe("jobs");
+    it("declares its two sections, Drones (default) and Runs, and titles itself from the selected one", () => {
+        expect(dronePaneTab.sections?.default).toBe("drones");
         expect(dronePaneTab.sections?.items.map((s) => [s.id, s.label])).toEqual([
-            ["jobs", "Jobs"],
             ["drones", "Drones"],
+            ["runs", "Runs"],
         ]);
-        expect(dronePaneTab.title!({})).toBe("Jobs");
-        expect(dronePaneTab.title!({ "drone:section": "drones" })).toBe("Drones");
+        expect(dronePaneTab.title!({})).toBe("Drones");
+        expect(dronePaneTab.title!({ "drone:section": "runs" })).toBe("Runs");
+        expect(dronePaneTab.title!({ "drone:section": "jobs" } as never)).toBe("Drones");
     });
 
     it("titles the pane from its model and disposes the model with the instance", () => {

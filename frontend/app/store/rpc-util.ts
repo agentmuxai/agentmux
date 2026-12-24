@@ -6,7 +6,7 @@ import { mpsReconnectHandler } from "@/app/store/mps";
 import { TabClient } from "@/app/store/tabrpcclient";
 import { makeTabRouteId, RpcRouter } from "@/app/store/rpc-router";
 import { getWSServerEndpoint } from "@/util/endpoints";
-import { addWSCloseHandler, addWSReconnectHandler, globalWS, initGlobalWS, WSControl } from "./ws";
+import { addWSCloseHandler, addWSReconnectHandler, addWSSubscriptionHandler, globalWS, initGlobalWS, WSControl } from "./ws";
 import { DefaultRouter, setDefaultRouter } from "./rpc-util-base";
 import { getApi } from "./global";
 import { noteSrvConnectionLost, noteSrvConnectionOpened, noteSrvInfoMessage } from "./srv-info";
@@ -43,7 +43,7 @@ function initWshrpc(tabId: string): WSControl {
     // Only the CEF app window has a host auth key; a web-host page has none and
     // must not be named as a window (srv reports a stalled window only to the host).
     const authOpts = authKey ? { authKey, ticket: windowSocketTicket, windowLabel: currentWindowLabel() } : undefined;
-    initGlobalWS(getWSServerEndpoint(), tabId, handleFn, authOpts);
+    initGlobalWS(getWSServerEndpoint(), tabId, handleFn, authOpts, { inBrowser: !authKey });
     // Each connection reports its own srvinfo (a reconnect can reach another srv).
     addWSReconnectHandler(noteSrvConnectionOpened);
     addWSCloseHandler(noteSrvConnectionLost);
@@ -64,7 +64,7 @@ function initWshrpc(tabId: string): WSControl {
     addWSReconnectHandler(() => {
         DefaultRouter.reannounceRoutes();
     });
-    addWSReconnectHandler(mpsReconnectHandler);
+    addWSSubscriptionHandler(mpsReconnectHandler);
     // A reconnect may have missed object updates while the socket was closed; fetch what is in use.
     addWSReconnectHandler(noteWSReconnected);
     return globalWS;

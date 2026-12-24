@@ -28,3 +28,10 @@
     arrows-to-dot,
     "%3Cpath d='M5.5 1h5L8 4.2zM5.5 15h5L8 11.8zM1 5.5v5L4.2 8zM15 5.5v5L11.8 8z'/%3E%3Ccircle cx='8' cy='8' r='1.6'/%3E"
 );
+
+// A factory: sawtooth roofline with a chimney at the left. The Factory pane and its widget-bar
+// launcher (the old Font Awesome "industry" glyph did not read as a factory at icon size).
+@include glyph(
+    factory,
+    "%3Cpath d='M1 14V7.5L5.5 5v2.5L9.5 5v2.5L13.5 5v9z'/%3E%3Crect x='2.2' y='1.5' width='1.8' height='6'/%3E"
+);

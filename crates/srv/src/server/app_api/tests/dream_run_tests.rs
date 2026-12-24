@@ -94,7 +94,8 @@ async fn a_queued_sweep_over_an_unchanged_memory_is_held_and_nothing_is_sent() {
     let (_tmp, state) = seeded();
     let id = queue_dream(&state, AGENT, trigger::NIGHTLY, NOW).unwrap();
     state.id_store.dream_insert(&Dream::queued("past", memory_kind::PERSONAL, AGENT, trigger::PERSON, 1)).unwrap();
-    assert!(state.id_store.dream_move("past", dstate::QUEUED, dstate::RUNNING, "", "", 1).unwrap());
+    // The pass read the memory when it started, so it started after the note was written.
+    assert!(state.id_store.dream_move("past", dstate::QUEUED, dstate::RUNNING, "", "", i64::MAX / 2).unwrap());
     assert!(state.id_store.dream_move("past", dstate::RUNNING, dstate::READY, "", "", i64::MAX / 2).unwrap());
     let got = run_next(&state, &on(), NOW, own(&state), must_not_be_called).await.unwrap();
     assert!(got.is_none(), "no pass ran");
@@ -140,6 +141,13 @@ async fn a_queued_dream_reads_the_memory_and_ends_ready_for_review() {
     assert_eq!(state.id_store.dream_ops(&id).unwrap().len(), 1);
     // The memory itself is untouched until the person applies it.
     assert!(crate::server::app_api::memory_read_impl(&state, AGENT, "tests__conflict_ab12.md").is_ok());
+    // The proposer's attempt is on record: whose login ran it, what it used and how it ended.
+    let runs = state.id_store.dream_runs_of(&id).unwrap();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    let r = &runs[0];
+    assert_eq!((r.role.as_str(), r.kind.as_str(), r.harness.as_str(), r.credential_kind.as_str()), ("proposer", "harness", "claude", "own"));
+    assert_eq!((r.outcome.as_str(), r.model.as_str(), r.input_tokens, r.output_tokens, r.cost_known), ("ok", DEFAULT_MODEL, 900, 80, false));
+    assert_eq!((r.privacy_level.as_str(), r.maker.as_str(), r.attempt), ("trusted", "anthropic", 1));
 }
 
 #[tokio::test]
@@ -172,6 +180,37 @@ async fn a_pass_left_running_by_a_srv_that_quit_does_not_block_later_dreams() {
     let next = state.id_store.dream_list(None, Some(AGENT), None, 10).unwrap().into_iter().find(|d| d.state == "queued").unwrap();
     assert!(state.id_store.dream_move(&next.id, dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
     assert_eq!(sweep_interrupted(&state, NOW, 0), 1, "at startup every running dream is ended");
+}
+
+#[tokio::test]
+async fn a_pass_in_an_assistants_hands_is_not_swept_for_its_age_but_is_at_startup() {
+    use crate::server::assistant::dream_inflight::{end_pass, note_pass};
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    assert!(state.id_store.dream_move(&id, dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
+    note_pass(&id);
+    // Hours old, waiting for an assistant that has not claimed its task: left alone by the round's sweep.
+    assert_eq!(sweep_interrupted(&state, NOW + 6 * 60 * 60 * 1000, STALE_AFTER_MS), 0);
+    assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, "running");
+    // At startup the last srv's pass is over whatever it waited for.
+    assert_eq!(sweep_interrupted(&state, NOW, 0), 1);
+    end_pass(&id);
+}
+
+#[tokio::test]
+async fn a_pass_that_only_waits_for_its_assistant_does_not_hold_back_the_other_agents_dreams() {
+    use crate::server::assistant::dream_inflight::{end_pass, note_pass, wait_for_claim};
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    assert!(state.id_store.dream_move(&id, dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
+    let all = || state.id_store.dream_list(None, None, None, 10).unwrap();
+    assert!(pass_running(&all()), "a running pass holds the next one back");
+    note_pass(&id);
+    let waiting = wait_for_claim(&id);
+    assert!(!pass_running(&all()), "while it waits for a claim it is not busy");
+    drop(waiting);
+    assert!(pass_running(&all()), "once the assistant has claimed the task it is");
+    end_pass(&id);
 }
 
 #[test]
@@ -390,6 +429,10 @@ async fn a_checking_dream_left_by_a_srv_that_quit_is_ended_or_handed_to_a_person
     };
     stuck("c-none");
     stuck("c-begun");
+    // An apply that quit after its first write but before any operation was noted as applied: only its marker says so.
+    stuck("c-marked");
+    assert!(state.id_store.dream_mark_applying("c-marked").unwrap());
+    assert!(!state.id_store.dream_mark_applying("c-none-such").unwrap(), "a dream that is not there takes no marker");
     let op = crate::backend::storage::dreams::DreamOp {
         id: "o1".into(),
         dream_id: "c-begun".into(),
@@ -408,8 +451,10 @@ async fn a_checking_dream_left_by_a_srv_that_quit_is_ended_or_handed_to_a_person
     };
     state.id_store.dream_ops_insert("c-begun", std::slice::from_ref(&op)).unwrap();
     assert!(state.id_store.dream_op_set_applied("o1", "v1").unwrap());
-    assert_eq!(sweep_interrupted(&state, NOW + 10_000_000, 0), 2);
+    assert_eq!(sweep_interrupted(&state, NOW + 10_000_000, 0), 3);
     assert_eq!(state.id_store.dream_get("c-none").unwrap().unwrap().state, "failed");
+    let marked = state.id_store.dream_get("c-marked").unwrap().unwrap();
+    assert_eq!((marked.state.as_str(), marked.hold_reason.as_str()), ("ready", "applying"), "handed to a person, still marked");
     let begun = state.id_store.dream_get("c-begun").unwrap().unwrap();
     assert_eq!(begun.state, "ready", "files were written: a person finishes or reverts it");
     assert!(begun.caps_hit.contains("interrupted"), "{}", begun.caps_hit);
@@ -446,6 +491,14 @@ fn an_unchosen_mode_is_autonomous_only_where_a_second_model_can_check() {
     assert_eq!(mode(&[(SETTING_MODE, json!("autonomous"))], false), Some(Mode::Autonomous), "chosen: its check fails and holds the pass if no model answers");
 }
 
+/// The switch's own text says so, as it is the one a person reads before turning Dreams on.
+#[test]
+fn the_text_of_the_switch_says_when_a_dream_is_applied_on_its_own() {
+    let schema: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schema/settings.json"))).unwrap();
+    let found = schema.pointer("/$defs/SettingsType/properties/dreams:enabled/description").and_then(|d| d.as_str()).unwrap_or_default();
+    assert!(found.contains("applied on its own") && found.contains(SETTING_MODE), "{found}");
+}
+
 #[tokio::test]
 async fn a_second_model_is_ready_only_when_the_private_routes_key_is_in_the_vault() {
     let state = crate::server::tests::test_state();
@@ -473,6 +526,7 @@ fn scoped_scope(private: bool) -> crate::backend::move_in::dream::Scope {
             session_id: "s1".into(),
             zone: "move-in:claude_code".into(),
             name: "import/s1/abcd1234/transcript.jsonl".into(),
+            bytes: 0,
         }],
         before_source: None,
     }
@@ -791,4 +845,19 @@ mod offers {
         let odd = [(SETTING_POLLINATION.to_string(), json!("yes"))].into_iter().collect();
         assert!(!settings_from_extra(&odd).pollination);
     }
+}
+
+#[test]
+fn the_second_check_is_priced_and_bounded_as_its_call_is_made() {
+    use crate::backend::model_gateway::bedrock::Profile;
+    // Chat Completions models answer no more than their own limit, and take no profile price.
+    let deepseek = checker_price("deepseek.v3.2", Profile::Us).unwrap();
+    assert_eq!(deepseek.max_output_tokens, 8_192);
+    let listed = bedrock_price("deepseek.v3.2").unwrap();
+    assert_eq!((deepseek.input_per_million, deepseek.output_per_million), (listed.input_per_million, listed.output_per_million));
+    // A model asked for under the person's profile costs what that profile charges.
+    let (global, us) = (checker_price(BEDROCK_PROPOSER, Profile::Global).unwrap(), checker_price(BEDROCK_PROPOSER, Profile::Us).unwrap());
+    assert_eq!(global.max_output_tokens, u64::from(MAX_OUTPUT_TOKENS));
+    assert!((us.output_per_million - global.output_per_million * 1.1).abs() < 1e-9);
+    assert!((us.input_per_million - global.input_per_million * 1.1).abs() < 1e-9);
 }

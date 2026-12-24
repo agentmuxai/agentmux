@@ -19,6 +19,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import type { AgentViewModel } from "../agent-model";
 
+const clipboard = vi.hoisted(() => ({ writeText: vi.fn(async () => {}), readText: vi.fn(async () => "") }));
+vi.mock("@/util/clipboard", () => clipboard);
+
 vi.mock("@/app/store/rpc-api", () => {
     const RpcApi = {
         // Default resolved values keep the picker's mount-time RPC
@@ -381,16 +384,38 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(hint.textContent).toContain("software factory");
         expect(hint.textContent).toContain("the brain that drives it");
         expect(hint.textContent).not.toMatch(/model[a-z]/i);
+        expect(hint.querySelectorAll("li")).toHaveLength(2);
+        expect(hint.querySelector("strong")?.textContent).toBe("software factory");
+        expect(hint.textContent).not.toContain("**");
+    });
+
+    it("says the user is the operator, and what leaders, specialists and workers are", async () => {
+        render(() => <AgentPicker model={makeMockModel() as any} />);
+        const roles = await screen.findByTestId("agent-templates-roles");
+        expect(roles.textContent).toContain("You are the operator: you decide what gets done.");
+        expect([...roles.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+            "A leader runs a group of agents and gives out the work.",
+            "A specialist looks after one area, such as releases or design.",
+            "A worker takes one task at a time.",
+        ]);
+        expect(roles.textContent).toContain("the leader assigns specialists and workers.");
+        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "leader", "specialist", "worker"]);
     });
 
     it("says AgentMux keeps its own copy of every harness, with no exceptions to link", async () => {
         render(() => <AgentPicker model={makeMockModel() as any} />);
         const note = await screen.findByTestId("agent-templates-managed-note");
         expect(note.textContent).toContain("its own copy of each harness");
-        expect(note.textContent).toContain("a native agent works with your account's permissions");
-        expect(note.textContent).toContain('"Use my own installed harness"');
+        expect(note.textContent).toContain('switch on "Use my own installed harness" for it in Toolchain.');
+        expect(note.textContent).toContain("login and settings are kept");
+        expect(note.textContent).toContain("a start-at-login entry, if you switch it on");
+        expect(note.textContent).toContain("A native agent works with your account's permissions");
+        expect(note.textContent).toContain("on Windows, a small");
         expect(note.textContent).not.toContain("exceptions");
         expect(note.querySelectorAll("a")).toHaveLength(0);
+        expect(note.querySelectorAll("ul")).toHaveLength(2);
+        expect(note.querySelectorAll("li")).toHaveLength(6);
+        expect(note.textContent).not.toContain("**");
     });
 
     it("a click on a template opens its panel below it, and a second click closes it", async () => {
@@ -447,6 +472,20 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         expect(items[0].textContent).toContain("Hide template");
         expect(items[0].textContent).toContain("Claude Code");
         expect(screen.getByRole("menu").classList.contains("ui-menu")).toBe(true);
+    });
+
+    it("right-click on a card with words selected offers to copy them", async () => {
+        const model = makeMockModel();
+        render(() => <AgentPicker model={model as any} />);
+        const card = await screen.findByTestId("agent-card-tpl-claude");
+        window.getSelection()!.selectAllChildren(card);
+        const words = window.getSelection()!.toString();
+        fireEvent.contextMenu(card);
+        const items = await screen.findAllByRole("menuitem");
+        expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining("Copy"), expect.stringContaining("Hide template")]);
+        fireEvent.click(items[0]);
+        expect(clipboard.writeText).toHaveBeenCalledWith(words);
+        window.getSelection()!.removeAllRanges();
     });
 
     it("picking Hide fires AgentDefHideCommand with the template id and closes the menu", async () => {

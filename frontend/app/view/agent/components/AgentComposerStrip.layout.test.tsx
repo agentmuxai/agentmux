@@ -74,6 +74,7 @@ const SELECTORS: [string, string][] = [
     [".runtime-badge", "badge"],
     [".agent-composer-strip-view", "view"],
     [".block-stats-badge", "stats"],
+    [".agent-composer-strip-seat", "seat"],
 ];
 function widthOf(el: Element): number {
     const probe = el.getAttribute("data-probe");
@@ -197,46 +198,55 @@ describe("AgentComposerStrip — measured row layout", () => {
         ]);
     });
 
-    it("is exactly as wide as the slots it rounds up and the gaps between them: 120 + 104 + 160 + 112 + 3 x 8", () => {
+    it("is exactly as wide as its slots and the gaps between them: 120 + 100 + 160 + 110 + 3 x 8", () => {
         const { container } = renderStrip();
-        expect(narrowestOneRow(container)).toBe(520);
-        resizeTo(container, 519);
+        expect(narrowestOneRow(container)).toBe(514);
+        resizeTo(container, 513);
         expect(layout(container)).toEqual(TWO_ROWS);
     });
 
-    it("rounds each slot's width up to the next 8 px, never to the nearest", () => {
+    it("rounds the ticking context reading up to the next 8 px, so a figure gaining a few px changes nothing", () => {
         const { container } = renderStrip();
-        widths.auth = 97;
-        expect(narrowestOneRow(container)).toBe(520);
-        widths.auth = 96;
-        expect(narrowestOneRow(container)).toBe(512);
+        widths.ctxReading = 83;
+        expect(narrowestOneRow(container)).toBe(514);
+        widths.ctxReading = 90;
+        expect(narrowestOneRow(container)).toBe(514);
+        widths.ctxReading = 91;
+        expect(narrowestOneRow(container)).toBe(522);
+        // Three width searches, one pixel at a time: close to the default 5 s on a busy CI runner.
+    }, 20_000);
+
+    it("rounds a slot that doesn't tick up to a whole pixel only", () => {
+        const { container } = renderStrip();
+        widths.auth = 96.2;
+        expect(narrowestOneRow(container)).toBe(511);
     });
 
     it("adds the column gap between the children of a multi-child slot", () => {
         columnGap = "4px";
         const { container } = renderStrip();
-        expect(narrowestOneRow(container)).toBe(536);
+        expect(narrowestOneRow(container)).toBe(526);
     });
 
     it("scales the gaps by the strip's zoom (its rect over its layout width)", () => {
         columnGap = "4px";
         outerWidth = 200;
         const { container } = renderStrip();
-        expect(narrowestOneRow(container)).toBe(560);
+        expect(narrowestOneRow(container)).toBe(554);
     });
 
     it("scales the gap inside a multi-child slot by the zoom as well, not only the gap between slots", () => {
         columnGap = "10px";
         outerWidth = 200;
         const { container } = renderStrip();
-        // 120 + 104 + (160 + 20 -> 184) + (110 + 20 -> 136) = 544, plus 3 gaps of 8 x 2.
-        expect(narrowestOneRow(container)).toBe(592);
+        // 120 + 100 + (160 + 20 -> 184) + (110 + 20 -> 130) = 534, plus 3 gaps of 8 x 2.
+        expect(narrowestOneRow(container)).toBe(582);
     });
 
     it("reads the gap between a row's children from --space-2, 8 px when it can't", () => {
         spaceTwo = "12";
         const { container } = renderStrip();
-        expect(narrowestOneRow(container)).toBe(532);
+        expect(narrowestOneRow(container)).toBe(526);
     });
 
     it("measures again when only the strip width changes, so a slot a container query hid drops out", () => {
@@ -328,8 +338,8 @@ describe("AgentComposerStrip — the observer", () => {
     });
 });
 
-// Both forms of a slot, as the hidden probes measure them. The full ones match the slot widths above
-// (104 + 160 + 112 after rounding), so one row takes 120 + 104 + 160 + 112 + 3 x 8 = 520.
+// Both forms of a slot, as the hidden probes measure them. The full ones match the slot widths above,
+// so one row takes 120 + 100 + 160 + 110 + 3 x 8 = 514.
 const PROBES = {
     "auth:full": 100,
     "auth:compact": 32,
@@ -472,8 +482,8 @@ describe("AgentComposerStrip — compact forms", () => {
         expect(probes.getAttribute("aria-hidden")).toBe("true");
         expect(probes.hasAttribute("inert")).toBe(true);
         expect(probes.closest(".agent-composer-strip-rows")).toBeNull();
-        // Three slots in two forms each, and the account's four middle forms (composer-forms.ts ACCOUNT_BUDGETS).
-        expect(probes.querySelectorAll("[data-probe]").length).toBe(6 + 4);
+        // Three slots and the tag in two forms each, and the account's five middle forms (composer-forms.ts ACCOUNT_BUDGETS).
+        expect(probes.querySelectorAll("[data-probe]").length).toBe(8 + 5);
     });
 });
 
@@ -498,11 +508,11 @@ describe("AgentComposerStrip — the CPU and memory readout", () => {
         expect(real(container, ".block-stats-badge").dataset.form).toBe("full");
     });
 
-    it("counts toward the row: one slot more is 88 px and a gap wider", () => {
+    it("counts toward the row: one slot more is 80 px and a gap wider", () => {
         readout.on = true;
         widths.stats = 80;
         const { container } = renderStrip();
-        expect(narrowestOneRow(container)).toBe(520 + 80 + 8);
+        expect(narrowestOneRow(container)).toBe(514 + 80 + 8);
     });
 
     it("gives way last: the account, the context reading and Shell shrink first, then the readout to its chip", () => {
@@ -572,6 +582,37 @@ describe("AgentComposerStrip — the view eye", () => {
         expect(layout(container).flatMap((r) => r.right)).toContain("hostShell");
     });
 
+    const childKind = (el: Element): string =>
+        el.matches(".runtime-badge") ? "badge"
+        : el.matches(".agent-jump-last-message") ? "jump"
+        : el.matches(".agent-composer-strip-view") ? "eye"
+        : el.matches(".agent-composer-strip-log-btn") ? "shell"
+        : "other";
+    const liveJump = (container: HTMLElement): HTMLElement | undefined =>
+        [...container.querySelectorAll<HTMLElement>(".agent-jump-last-message")].find((el) => !el.closest(".agent-composer-strip-probes"));
+
+    it("draws the arrow directly left of the eye, and keeps it at every width", () => {
+        widths.view = 24;
+        Object.assign(probeWidths, PROBES);
+        const onJumpPrevious = vi.fn();
+        const { container } = renderStrip({
+            authEmail: "alice@example.com",
+            ...eyeProps,
+            showJumpPrevious: () => true,
+            onJumpPrevious,
+        });
+        resizeTo(container, 1000);
+        const slot = () => real(container, ".agent-composer-strip-log-btn").parentElement!;
+        expect([...slot().children].map(childKind)).toEqual(["badge", "jump", "eye", "shell"]);
+        liveJump(container)!.click();
+        expect(onJumpPrevious).toHaveBeenCalledOnce();
+        for (const width of [520, 400, 320, 260, 200, 150]) {
+            resizeTo(container, width);
+            expect(liveJump(container), `at ${width} px`).toBeTruthy();
+            expect([...slot().children].map(childKind), `at ${width} px`).toEqual(["badge", "jump", "eye", "shell"]);
+        }
+    });
+
     it("is an eye with no text at every width, named by the view", () => {
         widths.view = 24;
         Object.assign(probeWidths, PROBES);
@@ -597,6 +638,121 @@ describe("AgentComposerStrip — the view eye", () => {
             setView(next);
             expect(eye()).toBe(first);
             expect(first.isConnected).toBe(true);
+        }
+    });
+});
+
+describe("AgentComposerStrip — a role tag beside a model button that was measured cut short", () => {
+    const seated = { blockAtom: () => ({ meta: { "agent:seat": { role: "leader", qualifier: "product" } } }) as never };
+    /** The model button reports 80 px: a row it shared had cut 40 px off its label. */
+    const cutShort = (container: HTMLElement) => {
+        widths.runtime = 80;
+        widths.seat = 80;
+        const label = container.querySelector(".agent-runtime-dropup-trigger-label")!;
+        Object.defineProperty(label, "scrollWidth", { configurable: true, value: 140 });
+        Object.defineProperty(label, "clientWidth", { configurable: true, value: 100 });
+    };
+
+    it("counts the button at its whole label, so nothing is paired with it that only fits because it is cut", () => {
+        const { container } = renderStrip(seated);
+        cutShort(container);
+        // 120 for the button, not 80: 120 + 100 + 80 + 160 + 110 + 4 x 8.
+        expect(narrowestOneRow(container)).toBe(602);
+    });
+
+    it("leaves a pane with no seat laid out as before", () => {
+        const { container } = renderStrip();
+        cutShort(container);
+        expect(narrowestOneRow(container)).toBe(474);
+    });
+});
+
+describe("AgentComposerStrip — the arrow and the NATIVE / CONTAINER tag (#52347)", () => {
+    // Widths as a browser measured the parts of a pane's strip, at the strip's own gaps (8 px between slots, 6 inside
+    // Shell): the arrow, eye and Shell with the tag left out of Shell's probes.
+    const MEASURED = {
+        "auth:full": 112,
+        "auth:compact": 16,
+        "ctx:full": 137,
+        "ctx:compact": 76,
+        "hostShell:full": 93,
+        "hostShell:compact": 74,
+        "stats:full": 71,
+        "stats:compact": 56,
+        "label:full": 44,
+        "label:compact": 14,
+    };
+    const measuredPane = (extra: Partial<Parameters<typeof AgentComposerStrip>[0]> = {}) => {
+        readout.on = true;
+        spaceTwo = "8";
+        Object.assign(widths, { runtime: 172, auth: 112, ctxReading: 74, compact: 56, shell: 44, badge: 44, view: 16, stats: 71 });
+        Object.assign(probeWidths, MEASURED);
+        return renderStrip({ authEmail: "alice@example.com", agentMode: "standalone", onOpenView: () => {}, showJumpPrevious: () => true, onJumpPrevious: () => {}, ...extra });
+    };
+    const tag = (container: HTMLElement) => real(container, ".runtime-badge");
+    const arrow = (container: HTMLElement) =>
+        [...container.querySelectorAll(".agent-jump-last-message")].filter((el) => !el.closest(".agent-composer-strip-probes"));
+
+    it.each([
+        ["standalone", "NATIVE"],
+        [undefined, "NATIVE"],
+        ["host", "NATIVE"],
+        ["container", "CONTAINER"],
+    ])("a pane whose agentMode is %s says %s", (agentMode, word) => {
+        const { container } = renderStrip({ agentMode: agentMode as string | undefined });
+        expect(tag(container).textContent).toBe(word);
+    });
+
+    it("has the arrow and the whole word at 1000 px", () => {
+        const { container } = measuredPane();
+        resizeTo(container, 1000);
+        expect(arrow(container)).toHaveLength(1);
+        expect(tag(container).textContent).toBe("NATIVE");
+    });
+
+    it.each([460, 458, 380, 300, 250])("has the arrow and a tag at %i px", (width) => {
+        const { container } = measuredPane();
+        resizeTo(container, width);
+        expect(arrow(container)).toHaveLength(1);
+        expect(["NATIVE", "N"]).toContain(tag(container).textContent);
+    });
+
+    const names = { "auth:b18": 120, "auth:b15": 101, "auth:b12": 83, "auth:b9": 65, "auth:b7": 53 };
+    const account = (container: HTMLElement) => real(container, ".agent-composer-strip-auth").textContent ?? "";
+
+    it.each([460, 458, 380])("takes two lines at %i px rather than cut the tag or the account's name", (width) => {
+        Object.assign(probeWidths, names);
+        const { container } = measuredPane();
+        resizeTo(container, width);
+        expect(layout(container)).toHaveLength(2);
+        expect(tag(container).textContent).toBe("NATIVE");
+        expect(account(container).length).toBeGreaterThan(1);
+    });
+
+    it("says N, named Native, only where two lines cannot hold the word, the other words short by then", () => {
+        Object.assign(probeWidths, names);
+        const { container } = measuredPane();
+        let shortened = 0;
+        for (let width = 700; width >= 200; width -= 2) {
+            resizeTo(container, width);
+            if (tag(container).textContent !== "N") continue;
+            shortened++;
+            expect(width, "a pane this wide holds the word on two lines").toBeLessThan(340);
+            expect(tag(container).getAttribute("aria-label")).toBe("NATIVE");
+            expect(real(container, ".agent-composer-strip-log-btn").textContent, `at ${width} px`).toBe("");
+        }
+        expect(shortened).toBeGreaterThan(0);
+    });
+
+    it("does not change its forms when a CPU figure changes width by a digit", () => {
+        const { container } = measuredPane();
+        resizeTo(container, 458);
+        const shape = () => [layout(container), tag(container).textContent, real(container, ".block-stats-badge").dataset.form, real(container, ".agent-composer-strip-log-btn").textContent];
+        const before = JSON.stringify(shape());
+        for (const width of [72, 66, 71]) {
+            probeWidths["stats:full"] = width;
+            for (const o of observers) if ([...o.targets].some((t) => (t as HTMLElement).dataset?.probe === "stats:full")) o.cb([]);
+            expect(JSON.stringify(shape())).toBe(before);
         }
     });
 });

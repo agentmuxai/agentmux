@@ -68,6 +68,21 @@ pub(super) fn leader_of(state: &AppState, connection_id: &str) -> Option<String>
     Some(chosen)
 }
 
+/// Whether `leader` is one of `offered` (the leader-seat agents of this computer).
+fn check_choice(offered: &[String], leader: &str) -> Result<(), String> {
+    if offered.iter().any(|o| o == leader) {
+        Ok(())
+    } else {
+        Err("BAD_REQUEST: that agent does not hold the leader seat on this computer; the choices are the agents whose seat is leader".to_string())
+    }
+}
+
+/// The person's (or an agent's) choice of the connection's leader: one of this computer's leader-seat agents.
+pub(super) fn set(state: &AppState, connection_id: &str, leader: &str) -> Result<(), String> {
+    check_choice(&leader_ids(state), leader.trim())?;
+    record(connection_id, leader.trim()).map_err(|e| format!("FAILED: {e}"))
+}
+
 /// Writes the connection's leader down. Kept before it is applied: one that could not be written is not recorded.
 pub(super) fn record(connection_id: &str, leader: &str) -> Result<(), String> {
     if !crate::backend::reactive::sanitize::validate_agent_id(leader) {
@@ -100,6 +115,15 @@ mod tests {
         std::fs::write(&good, r#"{"leaders":{"conn_a":"agenty","conn_b":3}}"#).unwrap();
         assert_eq!(read_file(&good), [("conn_a".to_string(), "agenty".to_string())].into_iter().collect());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_leader_seat_agent_of_this_computer_can_be_chosen() {
+        let offered = vec!["agentx".to_string(), "agenty".to_string()];
+        assert!(check_choice(&offered, "agenty").is_ok());
+        assert!(check_choice(&offered, "loap").unwrap_err().starts_with("BAD_REQUEST"));
+        assert!(check_choice(&offered, "").is_err());
+        assert!(check_choice(&[], "agenty").is_err());
     }
 
     #[test]

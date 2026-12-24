@@ -1093,7 +1093,7 @@ async fn finish_task(
     // holder's own call only, so a stale or foreign one still gets the usual conflict.
     if let Ok(Some(item)) = state.work_store.work_queue_get(id) {
         if holds(&item, agent_id, uid, attempt) || owns_expired(state, id, agent_id, uid, attempt) {
-            if let Some(why) = super::work_media::submit_refusal(state, id, item.attempts) {
+            if let Some(why) = super::work_media::submit_refusal(&state.work_store, id, item.attempts) {
                 return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": why })));
             }
         }

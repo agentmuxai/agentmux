@@ -182,7 +182,7 @@ fn headless_package(version: &str, os: &str, arch: &str) -> Option<String> {
 /// `<base>/<version>/bin/agentmux-srv` beside `bin/agentmux` and `web/index.html`, with a `current` link (on Windows a
 /// junction) in `<base>`. `None` for a program anywhere else, so nothing is moved that the command did not make.
 /// The same shape `agentmux uninstall` finds (`agentmux_cli::uninstall::install_of`).
-fn headless_base_of(exe: &Path, os: &str) -> Option<PathBuf> {
+pub(crate) fn headless_base_of(exe: &Path, os: &str) -> Option<PathBuf> {
     let bin = exe.parent()?;
     if bin.file_name()? != "bin" {
         return None;
@@ -262,6 +262,19 @@ pub fn has_uninstaller(dir: &Path) -> bool {
     })
 }
 
+/// The folder of a `setup.exe` install that holds `dir`, srv's own folder: `{app}\runtime\<version>\` (one folder per
+/// version) or `{app}\runtime\` (an install from before that), with the uninstaller and the root launcher in `{app}`.
+fn setup_app_of(dir: Option<&Path>) -> Option<PathBuf> {
+    let parent = dir?.parent()?;
+    let up = |app: &Path| has_uninstaller(app) && app.join("agentmux.exe").is_file();
+    if up(parent) {
+        return Some(parent.to_path_buf());
+    }
+    // One level deeper only through a folder named `runtime`, so no other layout is taken for a setup install.
+    let grand = parent.parent()?;
+    (parent.file_name().is_some_and(|n| n == "runtime") && up(grand)).then(|| grand.to_path_buf())
+}
+
 /// The kind for an srv binary at `exe` on `os` (`std::env::consts::OS`).
 fn detect_at(exe: &Path, os: &str, appimage: bool, package_manager: PackageManager) -> InstallKind {
     let dir = exe.parent();
@@ -278,8 +291,9 @@ fn detect_at(exe: &Path, os: &str, appimage: bool, package_manager: PackageManag
                 portable_root.filter(|r| r.join("agentmux.exe").is_file() && !has_uninstaller(r))
             {
                 InstallKind::WindowsPortable { root }
-            } else if dir.and_then(Path::parent).is_some_and(|app| has_uninstaller(app) && app.join("agentmux.exe").is_file()) {
-                // srv is in `{app}\runtime\`; the launcher checks the same uninstaller.
+            } else if setup_app_of(dir).is_some() {
+                // srv is in `{app}\runtime\<version>\` (or, in an install from before that layout, `{app}\runtime\`);
+                // the launcher checks the same uninstaller.
                 InstallKind::WindowsSetup
             } else {
                 InstallKind::Unknown
@@ -364,9 +378,10 @@ fn mac_app(exe: &Path) -> InstallKind {
     let parent = app.parent().unwrap_or(&app);
     // Whoever else can rename entries beside the app could swap a checked
     // bundle during the launcher's swap; the launcher refuses the same.
-    let blocked = replace_blocker(&app, on_read_only_volume(&app), writable_dir(parent)).or_else(|| {
-        agentmux_common::runtime_mode::folder_others_can_change(parent).map(|who| format!("{who}; drag AgentMux to Applications first"))
-    });
+    let blocked = replace_blocker(&app, on_read_only_volume(&app), writable_dir(parent))
+        .or_else(|| agentmux_common::runtime_mode::folder_others_can_change(parent).map(|who| format!("{who}; drag AgentMux to Applications first")))
+        // The launcher refuses the same: the old app goes to the Trash, and moving a folder takes write access to it.
+        .or_else(|| (app.is_dir() && !writable_dir(&app)).then(|| format!("{} was installed by another account, so this user can't move it", app.display())));
     if let Some(reason) = &blocked {
         tracing::info!(app = %app.display(), "update: this AgentMux can't upgrade itself in place: {reason}");
     }
@@ -459,6 +474,22 @@ mod tests {
         let exe = portable(&installed);
         std::fs::write(installed.join("unins000.exe"), b"").unwrap();
         assert_eq!(detect_at(&exe, "windows", false, PackageManager::Rpm), InstallKind::WindowsSetup);
+        // One folder per version: srv is in `runtime/<version>/`, with the marker beside it.
+        let versioned = dir.path().join("Programs/AgentMuxVersioned");
+        std::fs::create_dir_all(versioned.join("runtime").join("0.60.88")).unwrap();
+        std::fs::write(versioned.join("runtime").join("0.60.88").join(PORTABLE_MARKER), b"").unwrap();
+        std::fs::write(versioned.join("agentmux.exe"), b"").unwrap();
+        let exe = versioned.join("runtime").join("0.60.88").join("agentmux-srv-0.60.88-windows.x64.exe");
+        assert_eq!(detect_at(&exe, "windows", false, PackageManager::Rpm), InstallKind::Unknown, "no uninstaller: not an install");
+        std::fs::write(versioned.join("unins000.exe"), b"").unwrap();
+        assert_eq!(detect_at(&exe, "windows", false, PackageManager::Rpm), InstallKind::WindowsSetup);
+        // A folder that is not `runtime` between srv and the install is not taken for one.
+        let odd = dir.path().join("Programs/AgentMuxOdd");
+        std::fs::create_dir_all(odd.join("elsewhere").join("0.60.88")).unwrap();
+        std::fs::write(odd.join("agentmux.exe"), b"").unwrap();
+        std::fs::write(odd.join("unins000.exe"), b"").unwrap();
+        let exe = odd.join("elsewhere").join("0.60.88").join("agentmux-srv-0.60.88-windows.x64.exe");
+        assert_eq!(detect_at(&exe, "windows", false, PackageManager::Rpm), InstallKind::Unknown);
     }
 
     #[test]
@@ -755,5 +786,14 @@ mod tests {
             assert!(!blocked.can_download(), "{blocked:?}");
         }
         assert!(!writable_dir(&dir.path().join("missing")));
+        // The app itself installed by another account, in a folder this user can write: it can't be moved to the Trash.
+        let app = dir.path().join("AgentMux.app");
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let other = detect_at(&exe, "macos", false, PackageManager::Rpm);
+        std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(!other.can_download(), "{other:?}");
+        }
     }
 }

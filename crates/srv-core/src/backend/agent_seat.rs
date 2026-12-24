@@ -9,8 +9,8 @@
 //! or by an agent through `Agents set_seat` (`app_api/agent_seats.rs`). This module holds what reads and writes have in common:
 //! the validation of a new seat (§2), the effective seat of a spawned worker
 //! that has none of its own, and the summary shown in MuxAPI's `Agents list`,
-//! a LAN peer's agent list and My Agents (§4, §5). Seats inform; nothing is
-//! refused because of one.
+//! a LAN peer's agent list and My Agents (§4, §5). Seats inform, with one
+//! exception: they decide who may change another agent's seat ([`may_change_seat`]).
 
 use std::collections::HashSet;
 
@@ -43,6 +43,8 @@ pub const MAX_QUALIFIER_CHARS: usize = 40;
 pub const MAX_AREA_CHARS: usize = 120;
 /// The spec gives `lane` no limit; it's a short name, like the qualifier.
 pub const MAX_LANE_CHARS: usize = 40;
+/// The most further leads (`also_leads`) a seat names.
+pub const MAX_ALSO_LEADS: usize = 4;
 /// A lead uid longer than this can't be one srv minted; it's cut, not kept,
 /// when it arrives from a LAN peer.
 const MAX_LEAD_ID_CHARS: usize = 128;
@@ -122,7 +124,45 @@ pub fn validate(
         }
         no_cycle(agent_id, lead, lead_of)?;
     }
-    Ok(AgentSeat { role: role.to_string(), qualifier, lead, area, lane, prior_role: None, set_at_ms: now_ms })
+    // Absent leaves the agent's list as it is: the caller that holds the stored seat keeps it (`kept_also_leads`).
+    let also_leads = match &input.also_leads {
+        Some(list) => also_leads_of(agent_id, lead.as_deref(), list, &is_agent)?,
+        None => Vec::new(),
+    };
+    Ok(AgentSeat { role: role.to_string(), qualifier, lead, also_leads, area, lane, prior_role: None, set_at_ms: now_ms })
+}
+
+/// The further leads `list` asks for, checked: at most [`MAX_ALSO_LEADS`] once blanks are dropped, no duplicate, never the agent
+/// itself or its primary lead, each an agent on this machine (or one on another machine the caller has checked, as for `lead`).
+/// They add no cycle: the tree is built from the primary lead only.
+fn also_leads_of(agent_id: &str, primary: Option<&str>, list: &[String], is_agent: &impl Fn(&str) -> bool) -> Result<Vec<String>, String> {
+    let named: Vec<&str> = list.iter().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    if named.len() > MAX_ALSO_LEADS {
+        return Err(format!("INVALID_ARG: also_leads is at most {MAX_ALSO_LEADS} (got {})", named.len()));
+    }
+    let mut out: Vec<String> = Vec::with_capacity(named.len());
+    for lead in named {
+        if lead == agent_id {
+            return Err("INVALID_ARG: an agent can't also report to itself".to_string());
+        }
+        if primary.is_some_and(|p| p.eq_ignore_ascii_case(lead)) {
+            return Err(format!("INVALID_ARG: {lead} is already the primary lead, so it is not also a lead"));
+        }
+        if out.iter().any(|o| o.eq_ignore_ascii_case(lead)) {
+            return Err(format!("INVALID_ARG: {lead} appears twice in also_leads"));
+        }
+        if !is_agent(lead) {
+            return Err(format!("INVALID_ARG: also lead {lead} is not an agent on this machine"));
+        }
+        out.push(lead.to_string());
+    }
+    Ok(out)
+}
+
+/// The further leads a seat keeps when a change names none (`also_leads` absent): the stored ones, less any that became the
+/// primary lead in the same change.
+pub fn kept_also_leads(stored: &[String], primary: Option<&str>) -> Vec<String> {
+    stored.iter().filter(|l| !primary.is_some_and(|p| p.eq_ignore_ascii_case(l))).cloned().collect()
 }
 
 /// Refuse `lead` as `agent_id`'s lead when following leads from it comes
@@ -185,6 +225,130 @@ pub fn super_holder(mstore: &Store, defs: &[AgentDefinition]) -> Option<String> 
         .map(|d| d.id.clone())
 }
 
+/// The role of a leader.
+pub const LEADER_ROLE: &str = "leader";
+
+/// How one agent stands to another's seat: its primary lead (`lead`, which holds a lead's powers over the seat), one of its further
+/// leads (`also_leads`, which assign and unblock its work and are given nothing more), or neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeadRelation {
+    Primary,
+    Also,
+    NotALead,
+}
+
+impl LeadRelation {
+    /// A primary lead: the only relation that changes the seat, retires or exports the agent, reads its history, changes its
+    /// scheduled jobs, mutes it, or approves what needs a lead's approval.
+    pub fn is_primary(self) -> bool {
+        self == Self::Primary
+    }
+
+    /// Primary or further: what assigns and unblocks its work.
+    pub fn is_lead(self) -> bool {
+        self != Self::NotALead
+    }
+}
+
+/// The primary lead of `seat`, as written: an agent's uid, or `Name@host` for one on another machine. Every reader of a seat's lead
+/// comes through here, [`all_leads`] or [`lead_relation`], and so says which one it means (`no_direct_reads_of_a_seats_lead`).
+pub fn primary_lead(seat: &AgentSeat) -> Option<&str> {
+    seat.lead.as_deref().filter(|l| !l.is_empty())
+}
+
+/// The primary lead of the agent `id` (its effective seat's), as written.
+pub fn primary_lead_of(mstore: &Store, id: &str) -> Option<String> {
+    effective_seat_by_id(mstore, id).and_then(|seat| primary_lead(&seat).map(str::to_string))
+}
+
+/// Every lead of `seat`, the primary one first: for the question "does anyone report to this agent".
+pub fn all_leads(seat: &AgentSeat) -> impl Iterator<Item = &str> {
+    primary_lead(seat).into_iter().chain(seat.also_leads.iter().map(String::as_str))
+}
+
+/// How `actor` (an agent's uid) stands to the agent whose effective seat is `seat`, `same` saying whether two names are one agent.
+pub fn lead_relation_in(seat: Option<&AgentSeat>, actor: &str, same: impl Fn(&str, &str) -> bool) -> LeadRelation {
+    let Some(seat) = seat else { return LeadRelation::NotALead };
+    if primary_lead(seat).is_some_and(|lead| same(lead, actor)) {
+        LeadRelation::Primary
+    } else if seat.also_leads.iter().any(|lead| same(lead, actor)) {
+        LeadRelation::Also
+    } else {
+        LeadRelation::NotALead
+    }
+}
+
+/// How `actor` (an agent's uid) stands to the agent `target_id`: the one rule behind every power a lead has (the spec's section 4).
+pub fn lead_relation(mstore: &Store, actor: &str, target_id: &str) -> LeadRelation {
+    let seat = effective_seat_by_id(mstore, target_id);
+    let canon = |name: &str| crate::backend::ack_policy::canon(mstore, name);
+    lead_relation_in(seat.as_ref(), actor, |a, b| a == b || canon(a) == canon(b))
+}
+
+/// Who asks to change a seat through `Agents set_seat`.
+#[derive(Debug, Clone, Copy)]
+pub enum SeatCaller<'a> {
+    /// An agent on this machine, by uid.
+    Agent(&'a str),
+    /// An agent on another machine, `slug@machine`, with the role its own machine lists for it, when it lists one.
+    Remote { who: &'a str, role: Option<&'a str> },
+}
+
+/// Whether the caller may change the seat of agent `target_id`, to `new_role` (`None`: clear the seat). The rule (#50773):
+///
+/// - An agent may set its own seat, but not give itself the leader role.
+/// - Another agent's seat is changed only by its current lead, by a leader, or by the super agent. (A person's own window sets
+///   seats through `agent.setSeat`, which does not come here.)
+/// - The super seat moves only from its holder: nobody else names another agent super, or takes the seat from the holder.
+///
+/// `Err` is the refusal, saying why and whom to ask.
+pub fn may_change_seat(mstore: &Store, defs: &[AgentDefinition], caller: SeatCaller<'_>, target_id: &str, new_role: Option<&str>) -> Result<(), String> {
+    let holder = super_holder(mstore, defs);
+    let caller_uid = match caller {
+        SeatCaller::Agent(uid) => Some(uid),
+        SeatCaller::Remote { .. } => None,
+    };
+    let itself = caller_uid == Some(target_id);
+    let is_holder = holder.as_deref().is_some() && holder.as_deref() == caller_uid;
+    let ask = "ask the agent's lead or a leader to change it";
+    let role = match caller {
+        SeatCaller::Agent(uid) => effective_seat_by_id(mstore, uid).map(|s| s.role),
+        SeatCaller::Remote { role, .. } => role.map(str::to_string),
+    };
+    let leads = role.as_deref().is_some_and(|r| r == LEADER_ROLE || r == SUPER_ROLE);
+    if new_role == Some(SUPER_ROLE) {
+        match holder.as_deref() {
+            // Nobody holds it: only a leader (or the person, through the window) sets it, for itself or another agent.
+            None if !leads => return Err("the super seat is vacant: only a leader or the person sets it; ask one".to_string()),
+            Some(h) if h != target_id && !is_holder => {
+                let name = defs.iter().find(|d| d.id == h).map_or(h, |d| d.name.as_str());
+                return Err(format!("only the super agent ({name}) or the person can move the super seat; ask them"));
+            }
+            _ => {}
+        }
+    }
+    if holder.as_deref() == Some(target_id) && !itself {
+        return Err("the super agent's seat is changed only by the super agent or the person: ask them".to_string());
+    }
+    if itself {
+        let was_leader = mstore.agent_seat_get(target_id).is_some_and(|s| s.role == LEADER_ROLE);
+        if new_role == Some(LEADER_ROLE) && !was_leader && !is_holder {
+            return Err("an agent does not give itself the leader role: ask a leader, the super agent or the person".to_string());
+        }
+        return Ok(());
+    }
+    // Only the primary lead changes a seat: a further lead assigns work and nothing more.
+    let led = match caller {
+        SeatCaller::Agent(uid) => lead_relation(mstore, uid, target_id).is_primary(),
+        SeatCaller::Remote { who, .. } => effective_seat_by_id(mstore, target_id).is_some_and(|s| primary_lead(&s).is_some_and(|lead| lead.eq_ignore_ascii_case(who))),
+    };
+    if led || leads {
+        return Ok(());
+    }
+    let name = defs.iter().find(|d| d.id == target_id).map_or(target_id, |d| d.name.as_str());
+    Err(format!("only {name}, its lead, a leader or the super agent can change its seat: {ask}"))
+}
+
 /// Give every definition in `defs` (as `agent_def_list` returns them) its
 /// effective seat.
 pub fn apply_effective_seats(mstore: &Store, defs: &mut [AgentDefinition]) {
@@ -197,11 +361,13 @@ pub fn apply_effective_seats(mstore: &Store, defs: &mut [AgentDefinition]) {
 
 /// A seat as shown, with its lead's name from `name_of` (§4).
 pub fn summarize(seat: &AgentSeat, name_of: impl Fn(&str) -> Option<String>) -> SeatSummary {
+    // A lead on another machine is named as it was set: "AgentY@narko".
+    let lead_of = |id: &String| SeatLead { id: id.clone(), name: name_of(id).or_else(|| is_remote_lead(id).then(|| id.clone())) };
     SeatSummary {
         role: seat.role.clone(),
         qualifier: seat.qualifier.clone(),
-        // A lead on another machine is named as it was set: "AgentY@narko".
-        lead: seat.lead.as_ref().map(|id| SeatLead { id: id.clone(), name: name_of(id).or_else(|| is_remote_lead(id).then(|| id.clone())) }),
+        lead: seat.lead.as_ref().map(lead_of),
+        also_leads: (!seat.also_leads.is_empty()).then(|| seat.also_leads.iter().map(lead_of).collect()),
         area: seat.area.clone(),
     }
 }
@@ -288,6 +454,18 @@ pub fn sanitize_peer_summary(value: &serde_json::Value, max_name_chars: usize) -
             let id = cut(Some(&l.id), MAX_LEAD_ID_CHARS)?;
             Some(SeatLead { id, name: cut(l.name.as_deref(), max_name_chars) })
         }),
+        also_leads: summary
+            .also_leads
+            .map(|list| {
+                list.into_iter()
+                    .take(MAX_ALSO_LEADS)
+                    .filter_map(|l| {
+                        let id = cut(Some(&l.id), MAX_LEAD_ID_CHARS)?;
+                        Some(SeatLead { id, name: cut(l.name.as_deref(), max_name_chars) })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .filter(|list| !list.is_empty()),
         area: cut(summary.area.as_deref(), MAX_AREA_CHARS),
     })
 }

@@ -92,7 +92,7 @@ mod tests {
     }
 
     fn owed() -> Owed {
-        Owed { msg: "msg-copy-0001".into(), env: "env-2".into(), from: "beeb".into(), to: "agenty".into(), digest: "digest".into(), expires: None }
+        Owed { msg: "msg-copy-0001".into(), env: "env-2".into(), from: "beeb".into(), to: "agenty".into(), digest: "digest".into(), expires: None, install: String::new() }
     }
 
     #[test]

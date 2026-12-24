@@ -16,6 +16,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { windowId } from "@/app/store/window-identity";
 import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { mergeOpenDefinitions, openAgentLocations, type OpenAgentLocation } from "../open-agent-panes";
+import { cachedDefinitions, rememberDefinitions } from "./picker-cache";
 
 /**
  * `next`, but with every definition whose content didn't change replaced by
@@ -54,8 +55,11 @@ function reuseUnchangedById(prev: AgentDefinition[], next: AgentDefinition[]): A
  * background refresh never re-triggers whatever a caller gates on it.
  */
 export function useAgentDefinitions(): [() => AgentDefinition[], () => boolean] {
-    const [agents, setAgents] = createSignal<AgentDefinition[]>([]);
-    const [loading, setLoading] = createSignal(true);
+    // What an earlier picker in this window loaded is shown at once and corrected by the fetch below, so `loading`
+    // (what a picker's cover waits on) is only true for the window's very first one.
+    const cached = cachedDefinitions();
+    const [agents, setAgents] = createSignal<AgentDefinition[]>(cached ?? []);
+    const [loading, setLoading] = createSignal(cached == null);
 
     onMount(() => {
         let cancelled = false;
@@ -65,6 +69,7 @@ export function useAgentDefinitions(): [() => AgentDefinition[], () => boolean] 
             try {
                 const result = await RpcApi.ListAgentDefinitionsCommand(TabRpcClient);
                 if (!cancelled) setAgents((prev) => reuseUnchangedById(prev, result ?? []));
+                if (result) rememberDefinitions(result);
             } catch {
                 // silently ignore
             } finally {

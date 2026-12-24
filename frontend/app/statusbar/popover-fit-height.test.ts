@@ -28,6 +28,7 @@ const PANELS = [
     "SharedFolderStatus",
     "SummaryPopover",
     "TokenBreakdownPopover",
+    "UpgradeNoticePanel",
     "ViewingStatus",
     "WorkspaceStopStatus",
 ];

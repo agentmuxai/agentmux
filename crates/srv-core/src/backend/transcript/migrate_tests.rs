@@ -511,6 +511,31 @@ fn a_line_that_is_not_utf8_is_kept_byte_for_byte_and_the_lines_around_it_still_c
 }
 
 #[test]
+fn a_reply_left_unfinished_before_a_line_that_is_not_utf8_does_not_rebuild_the_file_every_pass() {
+    // A reply that stopped mid-stream, then a line that is not UTF-8, then the turn's end. The stretch before that line is
+    // planned as if more could follow, and nothing ever will.
+    let mut first = vec![init(), user("q")];
+    first.extend(fragments("cut", "half of an answer"));
+    let mut old = join(&first).into_bytes();
+    old.extend_from_slice(&[0xff, 0xfe, b'\n']);
+    old.extend_from_slice(join(&[result()]).as_bytes());
+    old.extend_from_slice(join(&old_transcript(2)).as_bytes());
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    fs.make_file(ZONE, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, "output", &old).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert_eq!(report.stats.pending_fragments, 0, "nothing after it can finish that reply");
+    assert_eq!(report.stats.orphan_fragments, 6, "they are kept");
+    assert_eq!(done(&fs)["pending_fragments"], 0);
+    let compacted = gen(&fs);
+    fs.append_lines(ZONE, "output", join(&[init(), user("more"), assistant("m9", "whole"), result()]).as_bytes()).unwrap();
+    let again = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert_eq!(again.outcome, Outcome::AlreadyCompact, "lines that are already whole need no rewrite");
+    assert_eq!(gen(&fs), compacted);
+}
+
+#[test]
 fn a_stretch_with_no_turn_boundary_is_cut_where_no_reply_is_in_flight() {
     // Six replies after one init and no `result`: no turn boundary for the whole file.
     let mut old = vec![init(), user("q")];
@@ -784,6 +809,88 @@ fn an_in_place_pass_whose_boundary_record_holds_pending_fragments_builds_the_who
 }
 
 #[test]
+fn a_zone_with_pending_fragments_that_nothing_was_appended_to_is_not_swapped_again() {
+    let fs = store(&old_transcript(2));
+    // A reply that never finishes (its agent stopped): the pass keeps its fragments, and the record says they are pending.
+    let mut live = vec![init(), user("stopped mid reply")];
+    live.extend(fragments("live", "half an answer"));
+    fs.append_lines(ZONE, "output", join(&live).as_bytes()).unwrap();
+    let opts = Options { max_tail: 0, ..quick() };
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::Swapped { .. }));
+    assert_eq!(done(&fs)["pending_fragments"], 6);
+    let (gen_then, text_then) = (gen(&fs), text(&fs, "output"));
+    let consol_then = text(&fs, "output.consol");
+    // Every later pass finds the same file and leaves it as it is (before, each one built and swapped the whole file again,
+    // with the same bytes_after, and held the store for as long as the file is large).
+    for _ in 0..3 {
+        let report = migrate_zone(&fs, ZONE, &opts, &never());
+        assert!(matches!(report.outcome, Outcome::AlreadyCompact), "{:?}", report.outcome);
+    }
+    assert_eq!(gen(&fs), gen_then, "the file was not swapped");
+    assert_eq!(text(&fs, "output"), text_then);
+    assert_eq!(text(&fs, "output.consol"), consol_then, "no record was written either");
+    // The reply does finish: that is an append, and the next pass takes it.
+    fs.append_lines(ZONE, "output", join(&[assistant("live", "half an answer"), result()]).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert!(!text(&fs, "output").contains("\"stream_event\""));
+    assert_eq!(done(&fs)["pending_fragments"], 0);
+}
+
+#[test]
+fn a_reply_that_never_finished_is_settled_once_a_later_reply_completes_or_the_zone_has_been_idle() {
+    let fs = store(&old_transcript(2));
+    let mut live = vec![init(), user("stopped mid reply")];
+    live.extend(fragments("live", "half an answer"));
+    fs.append_lines(ZONE, "output", join(&live).as_bytes()).unwrap();
+    let opts = Options { max_tail: 0, ..quick() };
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::Swapped { .. }));
+    assert_eq!(done(&fs)["pending_fragments"], 6, "the reply is still open: its fragments stay");
+    // Not idle, nothing after it: left as it is (#50997).
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::AlreadyCompact));
+    // The zone sits idle for the settle time: the reply is not going to finish, and the next pass closes it.
+    std::thread::sleep(Duration::from_millis(30));
+    let idle = Options { settle_ms: 1, ..opts.clone() };
+    let report = migrate_zone(&fs, ZONE, &idle, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let settled = text(&fs, "output");
+    assert!(!settled.contains("\"stream_event\""), "{settled}");
+    assert!(settled.contains("half an answer") && settled.contains("interrupted"));
+    assert_eq!(done(&fs)["pending_fragments"], 0);
+    // And it stays settled.
+    assert!(matches!(migrate_zone(&fs, ZONE, &idle, &never()).outcome, Outcome::AlreadyCompact));
+}
+
+#[test]
+fn a_zone_that_keeps_growing_after_a_reply_that_never_finished_settles_it_at_the_next_completed_reply() {
+    let fs = store(&old_transcript(2));
+    let mut live = vec![init(), user("stopped mid reply")];
+    live.extend(fragments("live", "half an answer"));
+    fs.append_lines(ZONE, "output", join(&live).as_bytes()).unwrap();
+    let opts = Options { max_tail: 0, ..quick() };
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::Swapped { .. }));
+    assert_eq!(done(&fs)["pending_fragments"], 6);
+    // The zone grows: another reply completes on the stream (its fragments are in the live file, not here).
+    fs.append_lines(ZONE, "output", join(&[assistant("later", "the next answer")]).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let settled = text(&fs, "output");
+    assert!(!settled.contains("\"stream_event\""), "{settled}");
+    assert!(settled.contains("half an answer") && settled.contains("the next answer"));
+    assert_eq!(done(&fs)["pending_fragments"], 0, "no pending fragments are left to rebuild for");
+    assert!(matches!(migrate_zone(&fs, ZONE, &opts, &never()).outcome, Outcome::AlreadyCompact));
+}
+
+#[test]
+fn a_record_without_size_after_reads_the_swap_s_copied_tail_instead() {
+    // What a record written before #50997 holds: bytes_after and tail_bytes, no size_after.
+    let done = json!({ "bytes_after": 1000, "tail_bytes": 385 });
+    assert_eq!(left_by_the_pass(&done, 1000), Some(1385));
+    assert_eq!(left_by_the_pass(&json!({ "bytes_after": 1000, "tail_bytes": 385, "size_after": 1300 }), 1000), Some(1300));
+    assert_eq!(left_by_the_pass(&json!({ "bytes_after": 1000 }), 1000), None);
+}
+
+#[test]
 fn a_gap_larger_than_the_in_place_cap_builds_the_whole_file_and_the_next_pass_is_in_place() {
     let fs = store(&old_transcript(2));
     // The first pass makes the zone compact, so every later pass would be in place.
@@ -816,6 +923,64 @@ fn a_gap_larger_than_the_in_place_cap_builds_the_whole_file_and_the_next_pass_is
     assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
     assert_eq!(done(&fs)["scope"], "window");
     assert!(!text(&fs, "output").contains("\"stream_event\""));
+}
+
+#[test]
+fn a_large_exchange_waits_until_no_conversation_is_being_written() {
+    let old = old_transcript(3);
+    let dir = tempfile::tempdir().unwrap();
+    let fs = Arc::new(FileStore::open(&dir.path().join("filestore.db")).unwrap());
+    fs.make_file(ZONE, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, "output", join(&old).as_bytes()).unwrap();
+    let busy = Options { quiet_ms: 3_600_000, busy_swap_max: 100, ..quick() };
+    let report = migrate_zone(&fs, ZONE, &busy, &never());
+    assert_eq!(report.outcome, Outcome::Deferred);
+    assert_eq!(text(&fs, "output"), join(&old), "the file is as it was");
+    assert!(!exists(&fs, NEXT) && !exists(&fs, NEXT_TSIDX), "nothing was built");
+    // A small file is exchanged while agents write; so is a large one once the store has been quiet.
+    let quiet = Options { quiet_ms: 1, ..busy.clone() };
+    std::thread::sleep(Duration::from_millis(20));
+    assert!(matches!(migrate_zone(&fs, ZONE, &quiet, &never()).outcome, Outcome::Swapped { .. }));
+    fs.append_lines(ZONE, "output", join(&old_turn(9)).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &busy, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "an in-place pass does not wait: {:?}", report.outcome);
+}
+
+#[test]
+fn a_pass_stands_back_while_another_caller_waits_for_the_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let fs = Arc::new(FileStore::open(&dir.path().join("filestore.db")).unwrap());
+    let held = fs.lock_conn();
+    let second = {
+        let fs = Arc::clone(&fs);
+        std::thread::spawn(move || drop(fs.lock_conn()))
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while fs.waiters() == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(fs.waiters(), 1, "the second caller is waiting");
+    let stood_back = {
+        let fs = Arc::clone(&fs);
+        std::thread::spawn(move || {
+            let asked = Instant::now();
+            yield_to_others(&fs, &quick());
+            asked.elapsed()
+        })
+    };
+    std::thread::sleep(Duration::from_millis(100));
+    drop(held);
+    second.join().unwrap();
+    assert!(stood_back.join().unwrap() >= Duration::from_millis(50), "the step waited for the caller ahead of it");
+    assert_eq!(fs.waiters(), 0);
+}
+
+#[test]
+fn an_append_is_cut_into_runs_of_whole_lines() {
+    let text = b"aaaa\nbb\ncccccccccc\nd\n";
+    let steps: Vec<&[u8]> = line_steps(text, 8).collect();
+    assert_eq!(steps, [b"aaaa\nbb\n".as_slice(), b"cccccccccc\n", b"d\n"]);
+    assert_eq!(steps.concat(), text);
 }
 
 #[test]

@@ -77,14 +77,16 @@ Agents: yes. Surfaces: desktop, web.
 |---|---|
 | `agentmux://factory` | Factory |
 | `agentmux://factory/board/<board: slug>` | Board |
+| `agentmux://factory/new` | New factory |
+| `agentmux://factory/setup` | Set up a factory |
 
-## Swarm (`swarm`)
+## Fleet (`swarm`)
 
 Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
-| `agentmux://swarm` | Swarm |
+| `agentmux://swarm` | Fleet |
 | `agentmux://swarm/<section>` | `supervisor` (Supervisor), `broadcast` (Broadcast) |
 
 ## Audit (`audit`)
@@ -114,8 +116,8 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://drone` | Drone |
-| `agentmux://drone/<section>` | `jobs` (Jobs), `drones` (Drones) |
-| `agentmux://drone/job/<job: id>` | Job |
+| `agentmux://drone/<section>` | `drones` (Drones), `runs` (Runs) |
+| `agentmux://drone/run/<run: id>` | Run |
 | `agentmux://drone/graph/<drone: id>` | Graph |
 
 ## Toolchain (`toolchain`)
@@ -240,7 +242,3 @@ Agents: an approved package only. Surfaces: desktop. Not yet available: this vie
 | `agentmux://task/{task}` | `agentmux://kanban/task/{task}` |
 | `agentmux://reviews` | `agentmux://kanban/pulls` |
 | `agentmux://history` | `agentmux://audit/conversations` |
-| `agentmux://jobs` | `agentmux://drone/jobs` |
-| `agentmux://job/{job}` | `agentmux://drone/job/{job}` |
-| `agentmux://warden` | `agentmux://drone/jobs` |
-| `agentmux://warden/jobs` | `agentmux://drone/jobs` |

@@ -15,6 +15,7 @@
 
 import { isTurnNote } from "../../agent-model/cli-wrappers";
 import type { DocumentNode } from "../../agent-model/types";
+import { isPersonMessage } from "../../agent-model/jump-to-message";
 
 /** More than the server keeps (14 entries, 6,000 characters): it does the final cut. */
 const MAX_ENTRIES = 40;
@@ -85,7 +86,7 @@ export function personRequests(nodes: readonly DocumentNode[]): string[] {
     const newestFirst: string[] = [];
     for (let i = nodes.length - 1; i >= 0 && newestFirst.length < MAX_REQUESTS; i--) {
         const node = nodes[i];
-        if (node.type !== "user_message" || node.isStartup || node.system || node.supervisor) continue;
+        if (!isPersonMessage(node)) continue;
         const message = node.message.trim();
         if (message) newestFirst.push(clipRequest(message));
     }

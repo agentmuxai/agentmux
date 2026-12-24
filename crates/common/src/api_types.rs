@@ -1117,6 +1117,9 @@ pub struct UiBrowserCloseRequest {
     pub auth: UiAutomationAuth,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
+    /// Close although the pane holds the only signed-in session its profile has for a site.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub force: Option<bool>,
 }
 
 /// `POST /api/v1/ui/browser/actions` — backs Browser's `log`: what the agent

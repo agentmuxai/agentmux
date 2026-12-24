@@ -26,23 +26,57 @@ const COMMENT: &str = "# AgentMux: the startup files it writes for an agent, kep
 /// Adds each of `names`, files AgentMux writes in `work_dir` (a path relative to it, with `/`), to the exclude list of
 /// the git repository `work_dir` is in, if it is in one and the entry is not there yet.
 pub fn keep_out_of_git(work_dir: &Path, names: &[&str]) {
+    let Some((exclude, patterns)) = entries_for(work_dir, names) else {
+        return;
+    };
+    if let Err(e) = add_patterns(&exclude, &patterns) {
+        tracing::warn!(exclude = %exclude.display(), error = %e, "git_exclude: could not keep the startup file out of commits");
+    }
+}
+
+/// Takes the entries for `names` off the exclude list again: the files are the person's now, and git shows them. Only
+/// in a list AgentMux has added to.
+pub fn show_to_git(work_dir: &Path, names: &[&str]) {
+    let Some((exclude, patterns)) = entries_for(work_dir, names) else {
+        return;
+    };
+    if let Err(e) = remove_patterns(&exclude, &patterns) {
+        tracing::warn!(exclude = %exclude.display(), error = %e, "git_exclude: could not show the file to git again");
+    }
+}
+
+/// The exclude list of the repository `work_dir` is in, and the line in it for each of `names`.
+fn entries_for(work_dir: &Path, names: &[&str]) -> Option<(PathBuf, Vec<String>)> {
     // The folder as the filesystem names it: a link to a folder in a repository is searched from where it leads, not from
     // the link's own parents. Falls back to the path as given when it cannot be resolved.
     let resolved = fs::canonicalize(work_dir).unwrap_or_else(|_| work_dir.to_path_buf());
     let work_dir = resolved.as_path();
-    let Some((root, exclude)) = find_exclude(work_dir) else {
-        return;
-    };
-    let Ok(under_root) = work_dir.strip_prefix(&root) else {
-        return;
-    };
-    let patterns: Vec<String> = names
+    let (root, exclude) = find_exclude(work_dir)?;
+    let under_root = work_dir.strip_prefix(&root).ok()?;
+    let patterns = names
         .iter()
         .map(|name| pattern_for(under_root, name))
         .collect();
-    if let Err(e) = add_patterns(&exclude, &patterns) {
-        tracing::warn!(exclude = %exclude.display(), error = %e, "git_exclude: could not keep the startup file out of commits");
+    Some((exclude, patterns))
+}
+
+fn remove_patterns(exclude: &Path, patterns: &[String]) -> std::io::Result<()> {
+    // Never through a link: the file is the repository's own.
+    if !fs::symlink_metadata(exclude).is_ok_and(|m| m.is_file()) {
+        return Ok(());
     }
+    let existing = fs::read_to_string(exclude)?;
+    if !existing.lines().any(|l| l == COMMENT) {
+        return Ok(());
+    }
+    let kept: String = existing
+        .split_inclusive('\n')
+        .filter(|line| !patterns.iter().any(|p| line.trim_end() == p.as_str()))
+        .collect();
+    if kept == existing {
+        return Ok(());
+    }
+    fs::write(exclude, kept)
 }
 
 /// The repository root above `work_dir` (or `work_dir` itself) and the path of its `info/exclude`.

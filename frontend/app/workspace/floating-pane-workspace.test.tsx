@@ -24,6 +24,7 @@ const h = vi.hoisted(() => {
         platform: { windows: false, mac: true, linux: false, wayland: false },
         maximized: false,
         blockIds: ["b1"] as string[],
+        panes: [] as { blockId: string; members: string[]; activeBlockId: string }[],
         listeners: {} as Record<string, (payload: Record<string, unknown>) => void>,
         reapply: vi.fn<(...a: unknown[]) => void>(),
         redockFloaterPane: vi.fn<(...a: unknown[]) => Promise<unknown>>(async () => {}),
@@ -123,7 +124,7 @@ vi.mock("@/app/block/floating-maximize", () => ({ isFloatingMaximized: () => h.m
 vi.mock("@/app/block/floating-ontop", () => ({ useReapplyFloatingOnTop: (...a: unknown[]) => h.reapply(...a) }));
 vi.mock("./floater-panes", () => ({
     floaterPaneBlockId: (tabId: string) => (tabId ? h.blockIds[0] : undefined),
-    floaterPanes: () => [{ blockId: "b1", members: ["b1"], activeBlockId: "b1" }],
+    floaterPanes: () => h.panes,
     redockFloaterPane: (...a: unknown[]) => h.redockFloaterPane(...a),
 }));
 vi.mock("./redock-arming", () => ({ createRedockArming: () => h.arming }));
@@ -157,6 +158,7 @@ beforeEach(() => {
     h.platform = { windows: false, mac: true, linux: false, wayland: false };
     h.maximized = false;
     h.blockIds = ["b1"];
+    h.panes = [{ blockId: "b1", members: ["b1"], activeBlockId: "b1" }];
     h.listeners = {};
     h.api = makeApi();
     h.reapply.mockReset();
@@ -659,6 +661,42 @@ describe("FloatingPaneWorkspace: header drag on macOS and Linux (JS-driven)", ()
             expect(order(h.api.windows.getFloatingRedockTarget)).toBeLessThan(
                 order(h.api.windows.clearFloatingRedockHover)
             );
+        });
+
+        const second = { blockId: "b2", members: ["b2"], activeBlockId: "b2" };
+        const ghosts = () => h.redockFloaterPane.mock.calls.map((c) => [(c[0] as { blockId: string }).blockId, c[3]]);
+
+        it("docks every pane of a split floater, the next beside the one before, on the drop's axis", async () => {
+            h.panes = [h.panes[0], second, { blockId: "b3", members: ["b3"], activeBlockId: "b3" }];
+            await armedDrag();
+            release(700, 400);
+            await vi.waitFor(() => expect(h.redockFloaterPane).toHaveBeenCalledTimes(3));
+            expect(ghosts()).toEqual([
+                ["b1", { blockId: "ghost-block", dir: 2, asTab: false }],
+                ["b2", { blockId: "b1", dir: 2, asTab: false }],
+                ["b3", { blockId: "b2", dir: 2, asTab: false }],
+            ]);
+        });
+
+        it("keeps the panes' order when they are dropped to the left of a pane", async () => {
+            h.panes = [h.panes[0], second];
+            h.api.windows.getFloatingRedockTarget.mockResolvedValue({ block_id: "ghost-block", dir: 3 });
+            await armedDrag();
+            release(700, 400);
+            await vi.waitFor(() => expect(h.redockFloaterPane).toHaveBeenCalledTimes(2));
+            expect(ghosts()[1]).toEqual(["b2", { blockId: "b1", dir: 1, asTab: false }]);
+        });
+
+        it("adds every pane of a split floater to the pane's tabs when dropped on its middle", async () => {
+            h.panes = [h.panes[0], second];
+            h.api.windows.getFloatingRedockTarget.mockResolvedValue({ block_id: "ghost-block", dir: 8 });
+            await armedDrag();
+            release(700, 400);
+            await vi.waitFor(() => expect(h.redockFloaterPane).toHaveBeenCalledTimes(2));
+            expect(ghosts()).toEqual([
+                ["b1", { blockId: "ghost-block", dir: 8, asTab: true }],
+                ["b2", { blockId: "ghost-block", dir: 8, asTab: true }],
+            ]);
         });
 
         it("floats on when the window holds no drop for it: the pointer was on none of its landing guides", async () => {

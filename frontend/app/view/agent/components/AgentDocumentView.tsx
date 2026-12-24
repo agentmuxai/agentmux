@@ -84,6 +84,8 @@ interface AgentDocumentViewProps {
     newActivityRef?: (newActivity: Accessor<boolean>) => void;
     /** The node id of the currently highlighted search match (if any). */
     highlightNodeId?: Accessor<string | null>;
+    /** The person message the jump marks: a yellow border, in the live pane and in History. */
+    jumpTargetId?: Accessor<string | null>;
     /**
      * Called synchronously during mount with the viewState.markHistoryReady
      * function so the parent can wire it to useHistoryPagination's
@@ -115,6 +117,11 @@ interface AgentDocumentViewProps {
      *  `history_link` synthetic row can act on click. See
      *  SPEC_AGENT_HISTORY_AS_TAB_AND_DRAFT_PRESERVATION_2026_08_11.md §3.2. */
     onOpenHistory?: () => void;
+}
+
+/** The two row marks the list paints: the search match, and the jump's yellow border. */
+function rowMarks(props: Pick<AgentDocumentViewProps, "highlightNodeId" | "jumpTargetId">): Pick<AgentDocumentViewProps, "highlightNodeId" | "jumpTargetId"> {
+    return { highlightNodeId: props.highlightNodeId, jumpTargetId: props.jumpTargetId };
 }
 
 export const AgentDocumentView = (props: AgentDocumentViewProps): JSX.Element => {
@@ -216,7 +223,7 @@ export const AgentDocumentView = (props: AgentDocumentViewProps): JSX.Element =>
             onLoadOlder={props.onLoadOlder}
             loadingOlder={props.loadingOlder}
             hasOlderHistory={props.hasOlderHistory}
-            highlightNodeId={props.highlightNodeId}
+            {...rowMarks(props)}
             scrollCommand={props.scrollCommand}
             scrollToBottomRef={props.scrollToBottomRef}
             onToggleCollapse={toggleCollapse}

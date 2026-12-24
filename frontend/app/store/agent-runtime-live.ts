@@ -202,7 +202,9 @@ const parkedDeps = (open: (tabId: string) => Promise<unknown>, name: string): Pa
         } catch {
             // srv still has the answer: the reveal reloads what it reads
         }
-        const result = await revealBlock(blockId, { tabId, source: "open", quiet: true });
+        // The reopen puts the pane back in its tab in another window: like switching to a pane already there,
+        // the other window must actually come to the front, or the open reports that it did not.
+        const result = await revealBlock(blockId, { tabId, source: "open", quiet: true, requireRaised: true });
         if (!isFailure(result)) return { ok: true };
         // A newer reveal took over: it shows the pane, and says why itself when it cannot.
         if (result.reason === "superseded") return { ok: false, superseded: true };

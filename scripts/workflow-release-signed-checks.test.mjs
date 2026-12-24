@@ -109,7 +109,7 @@ function tarballOf(dir, programs) {
     return out;
 }
 
-function run({ codesign = SIGNED, spctl = NOTARIZED, programs = ["agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap"], team = "ABCDE12345", extra = [] } = {}) {
+function run({ codesign = SIGNED, spctl = NOTARIZED, programs = ["agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap", "agentmux-tray"], team = "ABCDE12345", extra = [] } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "check-signed-"));
     const bin = stubs(dir, { codesign, spctl });
     const tarball = tarballOf(dir, programs);
@@ -129,6 +129,14 @@ describe.skipIf(!haveBash)("scripts/release-check-signed-macos.sh", () => {
         const r = run();
         expect(r.status, r.out).toBe(0);
         expect(r.out).toContain("signed by team ABCDE12345 and notarized");
+    });
+
+    // More than a pipe holds, with every line the checks look for first: a check that pipes this into `grep -q` is ended
+    // by SIGPIPE before it has written it all, and read a signed program as unsigned (2026-12-22, by chance, with less).
+    it("passes on a long answer whose matches are on its first lines", () => {
+        const long = `${SIGNED}\ncase "$1" in -dvv|-dv) head -c 300000 /dev/zero | tr '\\0' x | fold -w 100 >&2 ;; esac`;
+        const r = run({ codesign: long });
+        expect(r.status, r.out.slice(0, 2000)).toBe(0);
     });
 
     it("fails, naming the program, when one has no Developer ID signature (the ad-hoc signature of an unsigned build)", () => {
@@ -161,10 +169,10 @@ describe.skipIf(!haveBash)("scripts/release-check-signed-macos.sh", () => {
         expect(r.out).toMatch(/not a notarized Developer ID program to Gatekeeper after five tries/);
     });
 
-    it("fails when the package has fewer than the four programs", () => {
+    it("fails when the package has fewer than the five programs", () => {
         const r = run({ programs: ["agentmux", "agentmux-srv"] });
         expect(r.status, r.out).toBe(1);
-        expect(r.out).toMatch(/has 2 programs in bin\/, not the four/);
+        expect(r.out).toMatch(/has 2 programs in bin\/, not the five/);
     });
 
     it("needs a team id and something to check", () => {
@@ -219,9 +227,9 @@ describe.skipIf(!havePwsh)("scripts/windows-signing.ps1: the audit and the Headl
         }
     });
 
-    it("the Headless layout names the four programs a package cannot do without", () => {
+    it("the Headless layout names the five programs a package cannot do without", () => {
         const src = readFileSync(ps1, "utf8");
-        expect(src).toContain('@("agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap")');
+        expect(src).toContain('@("agentmux", "agentmux-srv", "agentmux-mcp", "agentmux-bashwrap", "agentmux-tray")');
         expect(src).toContain('[ValidateSet("portable", "headless")][string]$Layout = "portable"');
     });
 });

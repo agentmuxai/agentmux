@@ -87,5 +87,5 @@ async fn a_poll_with_a_credential_belongs_to_a_drone_and_one_with_no_url_is_noth
     let none = ask(filter(json!({ "query": "api" }))).await.unwrap_err();
     assert!(none.contains("has a url"), "{none}");
     let no_drone = ask(filter(json!({ "query": "api", "url": "https://api.example.com/x", "auth": { "vault": "api-key-acme" } }))).await.unwrap_err();
-    assert!(no_drone.contains("belongs to a drone job"), "{no_drone}");
+    assert!(no_drone.contains("belongs to a drone trigger"), "{no_drone}");
 }

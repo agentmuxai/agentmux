@@ -27,14 +27,9 @@ fn panes_of(state: &AppState, agent: &str) -> Vec<String> {
     state.reactive_handler.list_agents().into_iter().filter(|r| canon(&state.mstore, &r.agent_id) == agent).map(|r| r.block_id).collect()
 }
 
-/// Whether `lead` (a seat's lead, as written) is the agent `agent`.
-fn is_lead(state: &AppState, lead: &str, agent: &str) -> bool {
-    canon(&state.mstore, lead) == agent
-}
-
-/// Whether `sender` is the seat lead of `target`.
+/// Whether `sender` is a lead of `target`, primary or further: what a lead sends to assign or unblock work is not an exchange to stop.
 fn leads(state: &AppState, sender: &str, target: &str) -> bool {
-    crate::backend::agent_seat::effective_seat_by_id(&state.mstore, target).and_then(|s| s.lead).is_some_and(|lead| is_lead(state, &lead, sender))
+    crate::backend::agent_seat::lead_relation(&state.mstore, sender, target).is_lead()
 }
 
 /// Who was told that a pair's exchange was stopped.

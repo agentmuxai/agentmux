@@ -23,6 +23,7 @@ import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { cancelUpgrade, releaseDownload, releaseNotesUrl, stagedRelease, upgradeAndRestart, viaPackage } from "@/store/app-update";
 import { openLink } from "@/store/global";
+import { UpgradeNoticePanel } from "./UpgradeNoticePanel";
 import { restartingLine, updateWait } from "./update-wait";
 
 interface RestartToUpdatePopoverProps {
@@ -86,6 +87,7 @@ export const RestartToUpdatePopover = (props: RestartToUpdatePopoverProps): JSX.
             <Show when={error()}>
                 <div class="update-popover-error">{error()}</div>
             </Show>
+            <UpgradeNoticePanel />
             <div class="update-popover-actions">
                 <Button density="compact" onClick={() => void openLink(releaseNotesUrl(staged()?.version))}>
                     {t("restartPopover.whatsNew")}

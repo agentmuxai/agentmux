@@ -82,6 +82,7 @@ import { sleep } from "@/util/util";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { mergeBlockEnv } from "@/app/store/block-meta";
 import { forceProviderLogin, type ForceLoginParams } from "./force-login";
+import { newLoginId } from "./login-owner";
 import { codeDeliveredAt, loginBackend } from "./login-backend";
 import { whyFromStoreProblem, type NotStoredWhy } from "@/app/agent-model/login-store-notice";
 import { ensureAccountDir, persistSeededAccount } from "./register-seeded-account";
@@ -221,7 +222,7 @@ async function completeInAppLogin(
         isCancelled,
     );
     if (!superseded) {
-        await loginBackend().cancel().catch(() => {});
+        await loginBackend().cancel({ loginId: p.loginId }).catch(() => {});
     }
     if (!completed) return inAppFailure(ended, notStored);
     let persisted = await persistSeededAccount(p.provider.id, minted.accountId, minted.dir, p.log);
@@ -414,6 +415,9 @@ async function signInTerminalClosed(terminal?: number): Promise<boolean> {
  *  contract. */
 const INAPP_COMPLETION_TIMEOUT_MS = 5 * 60 * 1_000;
 
+/** How long the wait goes on after the login's process is gone, for a credential written after it. */
+const EXIT_GRACE_MS = 20 * 1_000;
+
 /** How long a login that was handed its code is given to finish before it counts as stuck after the code. The
  *  CLI exchanges a code in a second or two; this leaves room for a slow network. */
 const CODE_SETTLE_MS = 20 * 1_000;
@@ -445,7 +449,7 @@ const CODE_SETTLE_MS = 20 * 1_000;
  *  it fully needs Keychain change-detection, tracked as a follow-up.
  *  Child exit is observed via `getCliLoginStatus` (the generation-guarded
  *  host-side active flag + credential-mtime baseline); when the child is
- *  gone but completion isn't confirmed yet, a couple of grace re-checks
+ *  gone but completion isn't confirmed yet, re-checks for EXIT_GRACE_MS
  *  cover the exit-vs-credential-write race before failing fast instead of
  *  burning the full window on a login that already died.
  *
@@ -471,7 +475,7 @@ async function pollForInAppLoginCompletion(
     const pollMs = opts.pollMs ?? 2_000;
     const timeoutMs = opts.timeoutMs ?? INAPP_COMPLETION_TIMEOUT_MS;
     const deadline = performance.now() + timeoutMs;
-    let exitGraceChecksLeft = 2;
+    let goneAt: number | undefined;
 
     if (isCancelled()) return { completed: false, superseded: false };
     let myGeneration: number | undefined;
@@ -542,8 +546,10 @@ async function pollForInAppLoginCompletion(
         }
         if (!childActive) {
             if (authed && (credentialChanged || !initialAuthed)) return { completed: true, superseded: false };
-            // The child is gone and no credential landed: it ended, it did not time out.
-            if (exitGraceChecksLeft-- <= 0) return { completed: false, superseded: false, ended: true };
+            // The child is gone and no credential has landed yet: a CLI can write its file after the process
+            // that ran its login has gone (Muse's did, 10 s later), so the wait goes on for EXIT_GRACE_MS before it ended.
+            goneAt ??= performance.now();
+            if (performance.now() - goneAt >= EXIT_GRACE_MS) return { completed: false, superseded: false, ended: true };
         }
     }
     return { completed: false, superseded: false };
@@ -574,12 +580,20 @@ function inAppFailure(ended?: boolean, notStored?: NotStoredWhy): ProviderLoginO
 }
 
 /** A container agent's sign-in that gave no link has no terminal of this computer to fall back to: the host's CLI is not the agent's. */
-async function endContainerSignIn(): Promise<ProviderLoginOutcome> {
-    await loginBackend().cancel().catch(() => {});
+async function endContainerSignIn(loginId: string | undefined): Promise<ProviderLoginOutcome> {
+    await loginBackend().cancel({ loginId }).catch(() => {});
     return "inapp-ended";
 }
 
-export async function runProviderLogin(p: RunProviderLoginParams): Promise<ProviderLoginOutcome> {
+/** No tier is left for this sign-in: its CLI is ended, and the caller told there is no browser to use. */
+async function endUnavailable(loginId: string | undefined): Promise<ProviderLoginOutcome> {
+    await loginBackend().cancel({ loginId }).catch(() => {});
+    return "browser-unavailable";
+}
+
+export async function runProviderLogin(params: RunProviderLoginParams): Promise<ProviderLoginOutcome> {
+    // Every tier, and every cancel below, is about this one sign-in: a late clean-up must not end a newer one.
+    const p = { ...params, loginId: params.loginId ?? newLoginId() };
     // Mint the account dir ONCE, up front — before ANY tier runs — for
     // EVERY oauth-class provider, not just Claude. Account minting itself
     // (ensureAccountDir / persistSeededAccount) has always been
@@ -619,11 +633,8 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         // cancel, no fallback), as the awaited path does when superseded.
         if (tier1 === "superseded") return "inapp-timeout";
         if (tier1 !== "opened") {
-            if (p.containerBlockId) return endContainerSignIn();
-            if (!p.allowTerminalFallback) {
-                await loginBackend().cancel().catch(() => {});
-                return "browser-unavailable";
-            }
+            if (p.containerBlockId) return endContainerSignIn(p.loginId);
+            if (!p.allowTerminalFallback) return endUnavailable(p.loginId);
         }
         if (tier1 === "opened") {
             if (!(p.awaitTier1Completion && minted)) {
@@ -640,10 +651,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
         }
     }
 
-    if (!p.allowTerminalFallback) {
-        await loginBackend().cancel().catch(() => {});
-        return "browser-unavailable";
-    }
+    if (!p.allowTerminalFallback) return endUnavailable(p.loginId);
 
     // Tier 1's login CLI child (piped/PTY, spawned by forceProviderLogin's
     // getApi().runCliLogin) is left running/abandoned when it doesn't
@@ -652,7 +660,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
     // same config dir. cancelCliLogin is idempotent and host-side (safe to
     // call even if nothing is running — see useAgentControllerStatus.ts's
     // and launch-flow.ts's existing best-effort uses of the same call).
-    await loginBackend().cancel().catch(() => {});
+    await loginBackend().cancel({ loginId: p.loginId }).catch(() => {});
     // Whatever the caller displayed for tier 1 (a URL-capture countdown, or
     // nothing if skipTier1) is stale now — tier 3 from here can run for
     // up to 5 more minutes with zero further signal otherwise.
@@ -692,7 +700,7 @@ export async function runProviderLogin(p: RunProviderLoginParams): Promise<Provi
 
     let terminal: number | undefined;
     try {
-        terminal = await loginBackend().openTerminal(p.cliPath, accountLoginArgs(p.provider.id, p.provider.authLoginCommand, terminalEnv, p.provider.authConfigDirEnvVar), terminalEnv);
+        terminal = await loginBackend().openTerminal(p.cliPath, accountLoginArgs(p.provider.id, p.provider.authLoginCommand, terminalEnv, p.provider.authConfigDirEnvVar), terminalEnv, p.loginId);
     } catch (err: any) {
         p.log("auth", `couldn't open a terminal for login: ${err?.message ?? String(err)}`, "error");
         return "terminal-unavailable";

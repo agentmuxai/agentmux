@@ -287,8 +287,13 @@ export const cefApprovals: ApprovalHostApi = {
     decideSsh: async (approvalId, approve, text, checkbox) => {
         await invokeCommand("ssh_approval_decide", { approval_id: approvalId, approve, text, checkbox });
     },
-    decideBrowserAttention: async (blockId, id, decision) => {
-        await invokeCommand("browser_attention_resolve", { block_id: blockId, id, decision });
+    decideBrowserAttention: async (blockId, id, decision, handoff) => {
+        await invokeCommand("browser_attention_resolve", {
+            block_id: blockId,
+            id,
+            decision,
+            ...(handoff ? { handoff_seconds: handoff.seconds, handoff_changed: handoff.changed } : {}),
+        });
     },
     setBrowserBypass: async (blockId, args) => {
         await invokeCommand("browser_bypass_set", { block_id: blockId, ...args });
@@ -296,8 +301,9 @@ export const cefApprovals: ApprovalHostApi = {
     setBrowserPaused: async (blockId, paused) => {
         await invokeCommand("browser_pause_set", { block_id: blockId, paused });
     },
-    decideWidget: async (id, hash, approve, signer) => {
-        await invokeCommand("widget_approval_decide", { id, hash, decision: approve ? "approve" : "cancel", signer: signer ?? "" });
+    decideWidget: async (id, hash, approve, signer, shown) => {
+        const decision = approve ? "approve" : "cancel";
+        await invokeCommand("widget_approval_decide", { id, hash, decision, signer: signer ?? "", kind: shown?.kind, permissions: shown?.permissions });
     },
     appUpdate: (action, now) => invokeCommand("app_update_action", { action, now: now ?? false }),
     storeUpdate: () => invokeCommand("store_update_install"),

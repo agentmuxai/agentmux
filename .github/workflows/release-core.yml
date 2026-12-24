@@ -131,15 +131,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    # The Ubuntu leg's limits are sized from its last 18 runs (2026-11-30): the nextest step took 33 to 38 minutes in 14
-    # of them (the first attempt of 25 minutes ended with the tests partly done, then the retry ran all of them, 25 + 8
-    # to 13) and 20 to 23 in the 4 that finished inside the first attempt. A healthy first run is about 33 (about 20
-    # compiling, about 13 testing), so the first attempt gets 40 (the pull request job's figure, from the same
-    # measure), the retry stays at 15, the step gets their sum plus 2, and the job gets the step plus 8. A run that
-    # stalls is ended by those limits and not by the job's, and the release no longer ends within 4 minutes of its
-    # step limit. Re-measure when a run again comes near one of them.
+    # The Ubuntu leg's limits are the pull request job's, from the same measure (ci-pr.yml, 2026-12-24): a healthy full
+    # run of the nextest step takes up to 39 minutes, so the first attempt gets 52 and the retry 45, a whole run again (a
+    # killed compile keeps nothing of the crate it was on); the step gets 100, over their sum, and the job 125, over the
+    # step and the setup and checks around it. A release cut off by its own clock costs far more than a long wait, and
+    # the script ends a starved attempt early. Re-measure when a run again comes near one of them.
     # The Windows leg took 6.7-12.4 min over recent successful releases (median 10.1), so 25 is about twice 12.4.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 65 || 25 }}
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 125 || 25 }}
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
@@ -178,31 +176,7 @@ jobs:
       # Twelve more GB of swap for the srv test crate's compile (ci-pr.yml's step of this name says why).
       - name: Free disk and add swap (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          avail() { df -m --output=avail "$1" | tail -1 | tr -d ' '; }
-          echo "free before: / $(avail /) MB, /mnt $(avail /mnt 2>/dev/null || echo none) MB"
-          if [ "$(avail /)" -lt 40000 ]; then
-            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-            echo "free after removing dotnet, android, ghc, CodeQL: / $(avail /) MB"
-          fi
-          swapfile=/extra.swap
-          gb=12
-          if mountpoint -q /mnt && [ "$(avail /mnt)" -ge 13000 ]; then
-            swapfile=/mnt/extra.swap
-          else
-            gb=$(( ($(avail /) - 25000) / 1024 ))
-            [ "$gb" -gt 12 ] && gb=12
-          fi
-          if [ "$gb" -ge 2 ]; then
-            sudo fallocate -l "${gb}G" "$swapfile"
-            sudo chmod 600 "$swapfile"
-            sudo mkswap "$swapfile"
-            sudo swapon "$swapfile"
-          else
-            echo "::warning::not enough free disk for extra swap ($gb GB); continuing without it"
-          fi
-          free -m
-          echo "free now: / $(avail /) MB"
+        run: bash scripts/ci-linux-swap.sh
       - name: Exclude build paths + toolchain processes from Windows Defender
         if: matrix.os == 'windows-latest'
         shell: powershell
@@ -232,7 +206,7 @@ jobs:
           save-if: false
       - name: cargo check --tests (CEF-free crates)
         if: matrix.os == 'windows-latest'
-        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-tmux-testkit
+        run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-tmux-testkit
       - name: A shipped build never has the test-only feature
         if: matrix.os == 'ubuntu-latest'
         run: node scripts/check-test-support-off.mjs --resolved
@@ -242,9 +216,9 @@ jobs:
       - name: cargo nextest (CEF-free crates)
         if: matrix.os == 'ubuntu-latest'
         env:
-          CI_ATTEMPT1_SECONDS: 2400
-          CI_ATTEMPT2_SECONDS: 900
-        timeout-minutes: 57
+          CI_ATTEMPT1_SECONDS: 3120
+          CI_ATTEMPT2_SECONDS: 2700
+        timeout-minutes: 100
         shell: bash
         run: bash scripts/ci-nextest-run.sh
       - name: Keep the resource trace of a failed test step
@@ -700,6 +674,85 @@ jobs:
           fi
           bash scripts/release-check-signed-macos.sh "${args[@]}"
 
+  # The landing live demo bundle, packaged as agentmux-demo-<version>.tar.gz from the
+  # same commit as the app. The landing unpacks this asset; it is part of the signed
+  # manifest and the published release like every other package.
+  build-demo:
+    name: Build — landing demo bundle
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
+      # A demo that does not build never stops a release: these steps may fail, and the job still succeeds.
+      - uses: actions/setup-node@v4
+        continue-on-error: true
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+        continue-on-error: true
+        timeout-minutes: 8
+      # The demo bundle is frontend only: without this the licence plugin runs `cargo metadata`, which on this runner
+      # would fetch the toolchain and every crate while publish waits for the job.
+      - name: Build and package landing demo
+        id: demo
+        continue-on-error: true
+        timeout-minutes: 12
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+          AGENTMUX_NOTICES_SKIP_RUST: "1"
+        run: node scripts/package-demo.mjs --version "$VERSION" --out "dist/agentmux-demo-${VERSION}.tar.gz"
+      - uses: actions/upload-artifact@v4
+        id: upload_landing_demo
+        if: steps.demo.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: landing-demo
+          path: dist/agentmux-demo-*.tar.gz
+          if-no-files-found: error
+      - name: Wait before retrying the demo artifact upload
+        if: steps.upload_landing_demo.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading the demo artifact
+        uses: actions/upload-artifact@v4
+        if: steps.upload_landing_demo.outcome == 'failure'
+        with:
+          overwrite: true
+          name: landing-demo
+          path: dist/agentmux-demo-*.tar.gz
+          if-no-files-found: error
+      - name: Say that the release ships without the demo
+        if: steps.demo.outcome != 'success'
+        run: echo "::warning::the landing demo did not build; this release ships without it"
+
   # ── Phase 2b: Sign the release's manifest ───────────────────────────────
   # docs/specs/SPEC_SIGNED_UPDATE_CHECKSUMS_2026_10_25.md. The app downloads
   # nothing a signed manifest doesn't list, so this runs between the builds and
@@ -730,7 +783,7 @@ jobs:
     # container-image is needed for its digest, not for the release: a failed image job
     # leaves the manifest without an image (the app then uses its versioned tag, as before),
     # so the other jobs are checked one by one instead of by `!failure()`.
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, check-signed-windows, check-signed-macos, container-image]
+    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, container-image]
     if: >-
       ${{ vars.RELEASE_SIGNING_ENABLED == 'true' && !cancelled()
       && needs.suite.result == 'success'
@@ -740,6 +793,7 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.build-windows.result)
       && contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
       && needs.build-server-package.result == 'success'
+      && needs.build-demo.result == 'success'
       && needs.check-signed-windows.result == 'success'
       && needs.check-signed-macos.result == 'success'
       && (needs.build-macos.result == 'success' || (needs.build-macos.result == 'skipped' && needs.check-macos.outputs.available != 'true')) }}
@@ -889,6 +943,294 @@ jobs:
           path: release-manifest/
           if-no-files-found: error
 
+  # ── Phase 2b: Rehearse the upgrade to the signed candidate ───────────────
+  # Before anything is published: the previous release's own, unmodified Headless program upgrades itself to THIS release's real signed
+  # files, which exist only in this run. The program reads GitHub's addresses and nothing else, so the job makes those names point at a
+  # local server that holds the candidate (and trusts a CA made here for them): in this hosted runner only, which is thrown away. No
+  # second release, prerelease or tag appears, no updater outside this job can see the candidate, and no shipped code is changed
+  # (docs/specs/SPEC_PRE_PUBLISH_UPGRADE_REHEARSAL_2026_12_19.md, scripts/upgrade-rehearsal/).
+  #
+  # It collects the candidate exactly as `publish` does (the same artifacts, the same release-flatten.sh, the same check of the signed
+  # manifest) and writes the SHA-256 of every file to its output: `publish` compares that list with the files it uploads, so what was
+  # rehearsed is what goes out. It runs only after a successful `sign-release` (the manifest exists only then); `publish` needs it to have
+  # succeeded, or to have been skipped together with `sign-release` (no signing, nothing to rehearse). It reads, and writes nothing: no
+  # `environment: release-signing`, no `id-token`, no secret, and it is not in `sign-release`'s needs, so the signing role is out of its
+  # reach. A release with nothing to upgrade from (no previous release, or one before 0.60.58) or one published on purpose without it (the
+  # repository variable UPGRADE_REHEARSAL_SKIP, read here from main's copy of this file and never an input, and recorded in the summary)
+  # ends this job green after the digests, which `publish` still compares.
+  upgrade-rehearsal:
+    name: Rehearse the upgrade to the candidate
+    needs: [gate, build-macos, sign-release]
+    if: ${{ !cancelled() && needs.sign-release.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      digests: ${{ steps.digests.outputs.digests }}
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      # The trust store and the hosts file of this runner are changed below: a runner somebody keeps is not for that.
+      - name: This is a hosted runner
+        run: |
+          [ "$RUNNER_ENVIRONMENT" = "github-hosted" ] || { echo "::error::the upgrade rehearsal runs on a GitHub-hosted runner only (RUNNER_ENVIRONMENT is '$RUNNER_ENVIRONMENT')"; exit 1; }
+
+      # The same collection as `publish` ("Download all artifacts", "Flatten artifact tree", "Check the files that are published").
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+      - name: Flatten artifact tree
+        env:
+          MACOS_DMG_SHA256: ${{ needs.build-macos.outputs.dmg-sha256 }}
+        run: |
+          bash scripts/release-flatten.sh release-artifacts dist-flat
+      - name: Download the signed manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: release-manifest
+          path: release-manifest
+      - name: Check the files that are rehearsed
+        run: |
+          TAG="v${VERSION}"
+          KEY_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("crates/common/update-keys.json","utf8")).keys[0].id)')
+          node scripts/release-manifest.mjs verify --dir release-manifest --tag "$TAG" --id "$KEY_ID" --keys-file crates/common/update-keys.json --files dist-flat
+          cp release-manifest/* dist-flat/
+
+      # What `publish` compares with the files it uploads.
+      - name: The digests of the files
+        id: digests
+        run: |
+          node scripts/release-digests.mjs dist-flat > "$RUNNER_TEMP/digests.txt"
+          { echo 'digests<<DIGESTS_END'; cat "$RUNNER_TEMP/digests.txt"; echo 'DIGESTS_END'; } >> "$GITHUB_OUTPUT"
+          { echo "### Files rehearsed (SHA-256)"; echo '```'; cat "$RUNNER_TEMP/digests.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Rehearse the upgrade
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPGRADE_REHEARSAL_SKIP: ${{ vars.UPGRADE_REHEARSAL_SKIP }}
+        run: bash scripts/upgrade-rehearsal/run-in-ci.sh "v${VERSION}" dist-flat
+      - name: Upload the rehearsal log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: upgrade-rehearsal-log
+          path: ${{ runner.temp }}/upgrade-rehearsal.log
+          if-no-files-found: ignore
+
+  # The same rehearsal for the Windows Headless package (slice 2 of the spec), on a hosted Windows runner: the previous release's own
+  # Windows program upgrades itself to this run's real signed Windows package, which a local server answers for under GitHub's host names
+  # (the machine's certificate store and hosts file, a throwaway CA). It takes only the Windows package of this run (from its own artifact,
+  # as release-collect-files.sh does) and the signed manifest, checks the package against that manifest, and `publish` checks every file it
+  # uploads against the same manifest, so the rehearsed package is the published one. Same permissions and the same place in the order as
+  # `upgrade-rehearsal`: read-only, after `sign-release`, and `publish` needs it.
+  upgrade-rehearsal-windows:
+    name: Rehearse the upgrade to the candidate (Windows Headless)
+    needs: [gate, sign-release]
+    if: ${{ !cancelled() && needs.sign-release.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: This is a hosted runner
+        shell: bash
+        run: |
+          [ "$RUNNER_ENVIRONMENT" = "github-hosted" ] || { echo "::error::the upgrade rehearsal runs on a GitHub-hosted runner only (RUNNER_ENVIRONMENT is '$RUNNER_ENVIRONMENT')"; exit 1; }
+
+      # Only the Windows Headless package, from the artifact that makes it, and the signed manifest.
+      - name: Download the Windows Headless package
+        uses: actions/download-artifact@v4
+        with:
+          pattern: server-package-windows-*
+          path: release-artifacts
+      - name: Download the signed manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: release-manifest
+          path: release-manifest
+      - name: The package is the one the signed manifest names
+        shell: bash
+        run: |
+          TAG="v${VERSION}"
+          KEY_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("crates/common/update-keys.json","utf8")).keys[0].id)')
+          node scripts/release-manifest.mjs verify --dir release-manifest --tag "$TAG" --id "$KEY_ID" --keys-file crates/common/update-keys.json
+          mkdir candidate
+          mapfile -t zips < <(find release-artifacts -type f -name "agentmux-headless-${VERSION}-windows-x64.zip")
+          [ "${#zips[@]}" -eq 1 ] || { echo "::error::expected one Windows Headless package of ${VERSION} in the run's artifacts, found ${#zips[@]}"; exit 1; }
+          cp "${zips[0]}" candidate/
+          node scripts/upgrade-rehearsal/check-package.mjs release-manifest "candidate/$(basename "${zips[0]}")"
+          cp release-manifest/* candidate/
+
+      - name: Rehearse the upgrade
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPGRADE_REHEARSAL_SKIP: ${{ vars.UPGRADE_REHEARSAL_SKIP }}
+        run: bash scripts/upgrade-rehearsal/run-in-ci.sh "v${VERSION}" candidate
+      - name: Upload the rehearsal log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: upgrade-rehearsal-windows-log
+          path: ${{ runner.temp }}/upgrade-rehearsal.log
+          if-no-files-found: ignore
+
+  # The same rehearsal for the macOS Headless package (slice 3 of the spec), on a hosted macOS runner: the previous release's own macOS
+  # program upgrades itself to this run's real signed macOS package, which a local server answers for under GitHub's host names (the
+  # system keychain and the hosts file of the runner, a throwaway CA). Taken and checked like the Windows one: only the macOS package of
+  # this run and the signed manifest, which `publish` checks every file against. Same permissions and place in the order.
+  upgrade-rehearsal-macos:
+    name: Rehearse the upgrade to the candidate (macOS Headless)
+    needs: [gate, sign-release]
+    if: ${{ !cancelled() && needs.sign-release.result == 'success' }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: checkout
+        continue-on-error: true
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+        if: steps.retry_checkout.outcome == 'failure'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: This is a hosted runner
+        shell: bash
+        run: |
+          [ "$RUNNER_ENVIRONMENT" = "github-hosted" ] || { echo "::error::the upgrade rehearsal runs on a GitHub-hosted runner only (RUNNER_ENVIRONMENT is '$RUNNER_ENVIRONMENT')"; exit 1; }
+
+      # Only the macOS Headless package, from the artifact that makes it, and the signed manifest.
+      - name: Download the macOS Headless package
+        uses: actions/download-artifact@v4
+        with:
+          pattern: server-package-macos-*
+          path: release-artifacts
+      - name: Download the signed manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: release-manifest
+          path: release-manifest
+      - name: The package is the one the signed manifest names
+        shell: bash
+        run: |
+          TAG="v${VERSION}"
+          KEY_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("crates/common/update-keys.json","utf8")).keys[0].id)')
+          node scripts/release-manifest.mjs verify --dir release-manifest --tag "$TAG" --id "$KEY_ID" --keys-file crates/common/update-keys.json
+          mkdir candidate
+          # bash 3.2 on the runner has no mapfile
+          pkgs=$(find release-artifacts -type f -name "agentmux-headless-${VERSION}-macos-arm64.tar.gz")
+          [ "$(printf '%s\n' "$pkgs" | grep -c .)" -eq 1 ] || { echo "::error::expected one macOS Headless package of ${VERSION} in the run's artifacts, found: $pkgs"; exit 1; }
+          cp "$pkgs" candidate/
+          node scripts/upgrade-rehearsal/check-package.mjs release-manifest "candidate/$(basename "$pkgs")"
+          cp release-manifest/* candidate/
+
+      - name: Rehearse the upgrade
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPGRADE_REHEARSAL_SKIP: ${{ vars.UPGRADE_REHEARSAL_SKIP }}
+        run: bash scripts/upgrade-rehearsal/run-in-ci.sh "v${VERSION}" candidate
+      - name: Upload the rehearsal log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: upgrade-rehearsal-macos-log
+          path: ${{ runner.temp }}/upgrade-rehearsal.log
+          if-no-files-found: ignore
+
   # ── Phase 3: Publish GitHub Release ───────────────────────────────────────
   # GitHub Releases is the single source of truth for distribution. The landing
   # page reads this release, mirrors the assets into its own storage, and
@@ -921,11 +1263,15 @@ jobs:
   #     it by digest when there is one, and without one the app pulls the image's version tag (see sign-release).
   #   - linux-upgrade-check, headless-upgrade-check, publish-linux-repo, publish-aur, winget, ms-store: they run after publish and need it, so they can't hold it.
   # Skipped is accepted only where a switch turns the job off on purpose: gate (a run that is not a release), check-macos,
-  # cef-runtime-pins, build-macos (no Apple identity set up) and sign-release (RELEASE_SIGNING_ENABLED is not 'true').
+  # cef-runtime-pins, build-macos (no Apple identity set up) and sign-release (RELEASE_SIGNING_ENABLED is not 'true'), with
+  # upgrade-rehearsal, upgrade-rehearsal-windows and upgrade-rehearsal-macos skipped alongside it (nothing signed, nothing to rehearse). The rehearsals must
+  # otherwise have succeeded, and the files this job uploads must be exactly the ones the Linux one rehearsed ("Check the files are the
+  # ones that were rehearsed"); the Windows and macOS ones checked their packages against the signed manifest that "Check the files that are published"
+  # checks every file against.
   # scripts/release-publish-needs.test.mjs fails when a package job stops being required here.
   publish:
     name: Publish release
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, check-signed-windows, check-signed-macos, sign-release]
+    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, build-demo, check-signed-windows, check-signed-macos, sign-release, upgrade-rehearsal, upgrade-rehearsal-windows, upgrade-rehearsal-macos]
     if: >-
       ${{ !cancelled()
       && needs.suite.result == 'success'
@@ -935,9 +1281,13 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.build-windows.result)
       && contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
       && needs.build-server-package.result == 'success'
+      && needs.build-demo.result == 'success'
       && needs.check-signed-windows.result == 'success'
       && needs.check-signed-macos.result == 'success'
       && contains(fromJSON('["success","skipped"]'), needs.sign-release.result)
+      && (needs.upgrade-rehearsal.result == 'success' || (needs.sign-release.result == 'skipped' && needs.upgrade-rehearsal.result == 'skipped'))
+      && (needs.upgrade-rehearsal-windows.result == 'success' || (needs.sign-release.result == 'skipped' && needs.upgrade-rehearsal-windows.result == 'skipped'))
+      && (needs.upgrade-rehearsal-macos.result == 'success' || (needs.sign-release.result == 'skipped' && needs.upgrade-rehearsal-macos.result == 'skipped'))
       && (needs.build-macos.result == 'success' || (needs.build-macos.result == 'skipped' && needs.check-macos.outputs.available != 'true')) }}
     runs-on: ubuntu-latest
     permissions:
@@ -946,6 +1296,32 @@ jobs:
     env:
       VERSION: ${{ needs.gate.outputs.version }}
     steps:
+      # A release can be held between signing and publishing, so the signed files can be tried on real machines first. While the
+      # branch release-hold/<tag> exists, this job stops here, before anything is published, and the jobs after it are skipped.
+      # Delete the branch and use "Re-run failed jobs": that publishes the files of this run. The branch is read when the step
+      # runs, so a re-run sees it gone. If it can't be read, the release stays held.
+      - name: Stop while this release is held
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          hold="release-hold/${TAG}"
+          for try in 1 2 3; do
+            if refs="$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/heads/${hold}" --jq '.[].ref')"; then
+              break
+            fi
+            if [ "$try" = 3 ]; then
+              echo "::error::could not read whether ${TAG} is held, so nothing is published; use \"Re-run failed jobs\""
+              exit 1
+            fi
+            sleep 20
+          done
+          if grep -qxF "refs/heads/${hold}" <<< "$refs"; then
+            echo "::error::${TAG} is held: nothing is published while the branch ${hold} exists. Delete it and use \"Re-run failed jobs\"."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
@@ -1021,6 +1397,17 @@ jobs:
           cp release-manifest/* dist-flat/
           ls -l dist-flat/
 
+      # The files about to be uploaded are the very files the upgrade rehearsal ran with (upgrade-rehearsal's list, made from its own
+      # collection of this run's artifacts): one byte different, a file added or one missing, and nothing is published.
+      - name: Check the files are the ones that were rehearsed
+        if: ${{ needs.sign-release.result == 'success' }}
+        env:
+          REHEARSED: ${{ needs.upgrade-rehearsal.outputs.digests }}
+        run: |
+          [ -n "$REHEARSED" ] || { echo "::error::the upgrade rehearsal handed over no list of files"; exit 1; }
+          printf '%s\n' "$REHEARSED" > "$RUNNER_TEMP/rehearsed.txt"
+          node scripts/release-digests.mjs dist-flat --expect "$RUNNER_TEMP/rehearsed.txt"
+
       - name: Extract changelog for this version
         id: changelog
         env:
@@ -1051,7 +1438,7 @@ jobs:
           # The release list shows drafts too (a lookup by tag does not); one line per release of this tag: draft or published.
           state="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"${TAG}\") | if .draft then \"draft\" else \"published\" end")"
           publish=yes
-          if echo "$state" | grep -qx published; then
+          if grep -qx published <<< "$state"; then
             # Every file of this run, the signed manifest included, must be a published asset of the same name with the same digest.
             same=yes
             if [ -z "$(ls -A release-manifest 2> /dev/null)" ]; then
@@ -1060,7 +1447,7 @@ jobs:
             fi
             assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.assets[] | "\(.name) \(.digest)"')"
             for f in dist-flat/*; do
-              if ! echo "$assets" | grep -qxF "$(basename "$f") sha256:$(sha256sum < "$f" | cut -d' ' -f1)"; then
+              if ! grep -qxF "$(basename "$f") sha256:$(sha256sum < "$f" | cut -d' ' -f1)" <<< "$assets"; then
                 echo "Not the same as the published file: $(basename "$f")"
                 same=no
               fi
@@ -1071,7 +1458,7 @@ jobs:
             fi
             echo "Release ${TAG} was already published by an earlier attempt: nothing to upload"
             publish=no
-          elif echo "$state" | grep -qx draft; then
+          elif grep -qx draft <<< "$state"; then
             echo "Release ${TAG} exists as a draft -- uploading/overwriting artifacts, then publishing"
             gh release upload "$TAG" dist-flat/* --clobber --repo "$GITHUB_REPOSITORY"
           else
@@ -1126,6 +1513,66 @@ jobs:
             /repos/agentmuxai/agentmux-landing/dispatches \
             -f event_type=release \
             -F client_payload[version]="${VERSION}"
+
+  # After the release is out: the container agent image's shared tags (`latest`, `developer`, `X.Y`) move to this
+  # release's images. The image job above pushes only the version tags, so a release that is held, fails or is cancelled
+  # leaves them where they were. It moves them forward only, and running it again changes nothing
+  # (scripts/promote-image-tags.mjs).
+  promote-image-tags:
+    name: Move the shared image tags
+    needs: [gate, container-image, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.container-image.outputs.digest != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    # One at a time: of two releases published close together, the later run must see what the earlier one published.
+    concurrency:
+      group: promote-image-tags
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        with:
+          ref: main
+          sparse-checkout: scripts/promote-image-tags.mjs
+          sparse-checkout-cone-mode: false
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+        with:
+          ref: main
+          sparse-checkout: scripts/promote-image-tags.mjs
+          sparse-checkout-cone-mode: false
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+        with:
+          ref: main
+          sparse-checkout: scripts/promote-image-tags.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Move the shared tags
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.gate.outputs.version }}
+          DIGEST: ${{ needs.container-image.outputs.digest }}
+          DEVELOPER_DIGEST: ${{ needs.container-image.outputs.developer_digest }}
+        run: node scripts/promote-image-tags.mjs --repo "$GITHUB_REPOSITORY" --image agentmuxai/agent-base --version "$VERSION" --digest "$DIGEST" --developer-digest "$DEVELOPER_DIGEST"
 
   # After the release is out: the previous release's .deb and .rpm upgrade to this one in containers
   # (scripts/linux-upgrade-harness). It only reports (an error annotation and the job summary on a failure); the release is already published.
@@ -1474,7 +1921,7 @@ jobs:
         run: |
           set -euo pipefail
           dir=packaging/store-listing
-          if ! find "$dir" -name '*.png' 2> /dev/null | grep -q .; then
+          if [ -z "$(find "$dir" -name '*.png' 2> /dev/null)" ]; then
             echo "No images in $dir: the Store listing stays as it is."
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0

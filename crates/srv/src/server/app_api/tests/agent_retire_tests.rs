@@ -206,6 +206,24 @@ async fn a_countdown_that_runs_out_archives_and_hides_the_agent_and_restore_show
 }
 
 #[tokio::test]
+async fn a_retirement_keeps_the_warning_that_the_saved_model_route_could_not_be_read() {
+    let (state, _keep) = seated_state();
+    let out = tempfile::tempdir().unwrap();
+    let (lead, lost) = (agent(&state, "Lead", "host", 1), agent(&state, "Lost", "host", 1));
+    seat(&state, &lead, "leader", None);
+    let content_type = crate::backend::model_gateway::launch::CONTENT_TYPE.to_string();
+    let unreadable = crate::backend::storage::AgentContent { agent_id: lost.id.clone(), content_type, content: "{not json".into(), updated_at: 1 };
+    state.mstore.agent_content_set(&unreadable).unwrap();
+
+    let (status, body) = call(&state, Some(&lead), json!({ "step": "retire_now", "agent": lost.slug, "reason": "a finished trial" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(execute_due(&state, out.path(), agentmux_common::time::now_ms() + 1).await, 1);
+
+    let row = state.id_store.retirement_latest(&lost.id).unwrap().unwrap();
+    assert!(row.detached.contains("saved model route can't be read"), "{}", row.detached);
+}
+
+#[tokio::test]
 async fn retiring_pauses_scheduled_jobs_with_reason_and_restore_leaves_them_paused() {
     let (mut state, _keep) = seated_state();
     crate::server::cron::use_test_store_for_jobs(&mut state);
@@ -262,4 +280,26 @@ async fn the_rules_propose_only_agents_idle_long_enough_and_a_second_look_adds_n
     assert!(row.reason.contains("no seat"), "{}", row.reason);
     assert!(state.id_store.retirement_latest(&fresh.id).unwrap().is_none());
     assert_eq!(scan(&state, now), 0, "the countdown is already running");
+}
+
+/// A further lead is a lead for the work, not for the agent's life: it cannot end its countdown at once, but an agent that only
+/// someone's further lead is not retired for being idle.
+#[tokio::test]
+async fn a_further_lead_cannot_retire_the_agent_but_is_kept_from_an_idle_retire() {
+    let (state, _keep) = seated_state();
+    let (boss, also, worker) = (agent(&state, "Boss", "host", 1), agent(&state, "Also", "host", 1), agent(&state, "Worker", "host", 1));
+    seat(&state, &boss, "leader", None);
+    state
+        .mstore
+        .agent_seat_set(&worker.id, Some(&AgentSeat { role: "specialist".into(), lead: Some(boss.id.clone()), also_leads: vec![also.id.clone()], ..AgentSeat::default() }))
+        .unwrap();
+    let (status, body) = call(&state, Some(&also), json!({ "step": "retire_now", "agent": worker.slug, "reason": "lost" })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call(&state, Some(&boss), json!({ "step": "retire_now", "agent": worker.slug, "reason": "lost" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let defs = state.mstore.agent_def_list().unwrap();
+    let facts = facts_of(&state, &defs, agentmux_common::time::now_ms());
+    let is_lead = |who: &AgentDefinition| facts.iter().find(|(d, _)| d.id == who.id).map(|(_, f)| f.is_lead);
+    assert_eq!((is_lead(&boss), is_lead(&also), is_lead(&worker)), (Some(true), Some(true), Some(false)), "the primary and the further lead both lead someone");
 }

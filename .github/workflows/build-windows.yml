@@ -463,6 +463,14 @@ jobs:
       - name: Install zig and cargo-zigbuild (remote helpers)
         uses: agentmuxai/agentmux/.github/actions/install-remote-helper-toolchain@main
 
+      # The server's full-LTO link needs more memory at its peak than the runner has ("rustc-LLVM ERROR: out of
+      # memory" stopped a release build), so give Windows more page file first, as the Linux jobs add swap.
+      # An action from main, not a script from the checkout: a release run builds the tag's source, and a re-run
+      # of all its jobs reads this workflow from main again, where the tag may not have the script.
+      - name: Enlarge the page file
+        uses: agentmuxai/agentmux/.github/actions/windows-pagefile@main
+        timeout-minutes: 5
+
       # ── Build ─────────────────────────────────────────────────────────────
       - name: Build portable (RELEASE_CHANNEL=stable, STRIP_MAPS=1)
         shell: bash
@@ -473,6 +481,51 @@ jobs:
         run: |
           mkdir -p "$OUT"
           REQUIRE_REMOTE_HELPERS=1 STRIP_MAPS=1 RELEASE_CHANNEL=stable bash scripts/package.sh "$OUT"
+
+      # How close the build came to the memory it had, also when it failed.
+      - name: Report the build's peak memory
+        if: ${{ !cancelled() }}
+        uses: agentmuxai/agentmux/.github/actions/windows-pagefile@main
+        continue-on-error: true
+        timeout-minutes: 5
+        with:
+          mode: report
+
+      # The in-app upgrade checks the root launcher's version resource, so the built launcher must carry the
+      # release version (X.Y.Z or X.Y.Z.0) in its Windows version resource and be a GUI program (PE subsystem 2):
+      # a console build would make that check fail on every upgrade.
+      - name: Verify the built launcher's version resource
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.mode.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $portableDir = Get-ChildItem "$env:OUT" -Directory -Filter "agentmux-*-x64-portable" |
+                         Sort-Object LastWriteTime -Descending |
+                         Select-Object -First 1 -ExpandProperty FullName
+          if (-not $portableDir) { throw "portable dir not found in $env:OUT" }
+          $exe = Join-Path $portableDir "agentmux.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "built launcher not found: $exe" }
+          $version = $env:VERSION
+          if (-not $version) { throw "no release version was resolved for this build" }
+          $got = (Get-Item -LiteralPath $exe).VersionInfo.FileVersion
+          if ($got -ne $version -and $got -ne "$version.0") {
+            throw "agentmux.exe version resource is '$got', expected '$version' or '$version.0': $exe"
+          }
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          if ($bytes.Length -lt 0x40 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) {
+            throw "agentmux.exe is not a PE file: $exe"
+          }
+          $pe = [BitConverter]::ToInt32($bytes, 0x3C)
+          if ($pe -lt 0 -or ($pe + 24 + 70) -gt $bytes.Length) { throw "agentmux.exe has no valid PE header: $exe" }
+          if ($bytes[$pe] -ne 0x50 -or $bytes[$pe + 1] -ne 0x45 -or $bytes[$pe + 2] -ne 0 -or $bytes[$pe + 3] -ne 0) {
+            throw "agentmux.exe has no valid PE header: $exe"
+          }
+          $subsystem = [BitConverter]::ToUInt16($bytes, $pe + 24 + 68)
+          if ($subsystem -ne 2) {
+            throw "agentmux.exe is not a GUI program (PE subsystem $subsystem, expected 2): $exe"
+          }
+          Write-Host "launcher check: agentmux.exe FileVersion=$got, PE subsystem=$subsystem (Windows GUI)"
 
       # A signed run builds the installer in `sign`, from the signed portable; the portable archive made here goes there.
       - name: Name the digest of the unsigned portable

@@ -49,6 +49,23 @@ pub(crate) fn check_head(bound: Option<&BodyBind>, head: &[u8]) -> Option<Respon
     (hex::encode(Sha256::digest(head)) != bound.0).then(|| forbidden("", crate::backend::lan::envelope::Refusal::BodyMismatch.reason()))
 }
 
+#[cfg(test)]
+mod head_tests {
+    use super::*;
+
+    /// A streamed jekt's first part (its length and the request, words included) is what the envelope signed, or the handler refuses
+    /// it before it takes the origin: so `LanOrigin::Install` on that route covers the words as it does on the buffered one.
+    #[test]
+    fn a_streamed_jekts_first_part_must_be_the_one_the_envelope_signed() {
+        use sha2::{Digest, Sha256};
+        let head = b"\0\0\0\x0f{\"message\":\"a\"}";
+        let bound = BodyBind(hex::encode(Sha256::digest(head)));
+        assert!(check_head(Some(&bound), head).is_none(), "the part the envelope signed");
+        assert!(check_head(Some(&bound), b"\0\0\0\x0f{\"message\":\"b\"}").is_some(), "other words in the part");
+        assert!(check_head(None, head).is_none(), "no envelope bound it: it has no install origin either");
+    }
+}
+
 /// The largest body this layer reads to check an envelope against. A jekt and a remote operation are text.
 const MAX_BODY: usize = 8 * 1024 * 1024;
 

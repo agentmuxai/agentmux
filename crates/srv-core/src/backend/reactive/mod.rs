@@ -20,6 +20,7 @@ pub mod handler;
 mod handler_lock;
 pub mod held_notes;
 pub mod held_request;
+pub mod leader_confirm;
 pub mod progress_watcher;
 pub mod poller;
 pub mod rate_limiter;
@@ -42,6 +43,14 @@ mod wan_check_tests;
 mod newer_peer_tests;
 #[cfg(test)]
 mod turn_gate_carry_tests;
+#[cfg(test)]
+mod trust_property_tests;
+#[cfg(test)]
+mod drone_run_tests;
+#[cfg(test)]
+mod trust_stop_label_tests;
+#[cfg(kani)]
+mod trust_proofs;
 
 
 // ---- Constants ----
@@ -77,6 +86,14 @@ pub fn held_input_wake() -> &'static tokio::sync::Notify {
 /// Phase 0 item 4, G4).
 pub fn is_spawn_gate_refusal(error: &str) -> bool {
     error.starts_with("identity spawn gate")
+}
+
+/// How the refusal of a turn that would have to wait for another spawn to renew the account's sign-in begins.
+pub const SIGN_IN_RENEWING: &str = "sign-in is being renewed";
+
+/// Whether a delivery error is [`SIGN_IN_RENEWING`]'s: the message is held and goes once the sign-in is renewed.
+pub fn is_sign_in_renewing(error: &str) -> bool {
+    error.starts_with(SIGN_IN_RENEWING)
 }
 
 /// How a refusal to deliver to an agent that can't work now begins: its

@@ -79,6 +79,8 @@ export interface LoginChoice {
     signInOnlyVia?: string;
     /** The provider has no sign-in, only a key (OpenRouter): picking it opens the panel's key box and runs no login. */
     keyOnly?: boolean;
+    /** A plain line the panel shows under the sign-in's own text (why only a key, or what the sign-in is). */
+    note?: string;
 }
 
 export interface ProviderDefinition {

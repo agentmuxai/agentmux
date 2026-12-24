@@ -32,6 +32,9 @@ pub fn edit_needs_render(fields: &Map<String, Value>, before: &JobDefinition) ->
     if fields.contains_key("template") || fields.contains_key("params") {
         return true;
     }
+    if matches!(before.action, crate::backend::jobs::definition::Action::Drone { .. }) {
+        return false;
+    }
     let before = serde_json::to_value(before).unwrap_or_default();
     fields.get("action").is_some_and(|action| {
         let sent = Value::Object(Map::from_iter([("action".to_string(), action.clone())]));

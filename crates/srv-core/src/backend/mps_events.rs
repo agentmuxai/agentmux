@@ -186,8 +186,6 @@ events! {
     WidgetRequests: super::mps::EVENT_WIDGET_REQUESTS => WidgetRequestsEvent,
     /// The agents' asks for the person's go-ahead with a host agent that shares a folder with a container agent.
     FolderOverlapAsks: super::mps::EVENT_FOLDER_OVERLAP_ASKS => FolderOverlapAsksEvent,
-    /// The agents' asks to move or forget a pin, waiting for the person.
-    PinAsks: super::mps::EVENT_PIN_ASKS => PinAsksEvent,
     /// The agents' proposals to add a service to the Jekt registry, waiting for the person.
     ServiceAsks: super::mps::EVENT_SERVICE_ASKS => ServiceAsksEvent,
     /// The Vault changed, or its agents' requests did; never an entry or a value.
@@ -232,6 +230,8 @@ events! {
     PaneConfirm: crate::backend::prompt_events::EVENT_PANE_CONFIRM => crate::backend::prompt_events::PaneConfirmView,
     /// An agent that needs the person (a message AgentMux could not prove reached it) and the calls of it that wait for an answer, and its end (`turn_gate_panel`).
     TurnGate: crate::backend::turn_gate_panel::EVENT_TURN_GATE => crate::backend::turn_gate_panel::TurnGateView,
+    /// What a pane says about the messages in its agent's lead's hands, and its end (`jekt_wait_panel`).
+    JektWaiting: crate::backend::jekt_wait_panel::EVENT_JEKT_WAITING => crate::backend::jekt_wait_panel::JektWaitView,
     /// The agents the person said "Always" to, after a change (`backend::agent_grants`).
     AgentGrants: crate::backend::prompt_events::EVENT_AGENT_GRANTS => crate::backend::prompt_events::GrantsEvent,
     /// Who is one of your people, or what is shared with them, changed (`server::people`).
@@ -316,6 +316,8 @@ events! {
     AgentsChanged: "agents:changed" => (),
     /// A dream was queued or moved to another state: the status bar's dreaming count and the Dreams lists read again.
     DreamsChanged: "dreams:changed" => (),
+    /// A Debug attach began or ended (the cap, Stop, a detach, the switch in Settings): the status bar's chip reads who is attached again.
+    DebugAttachChanged: "debug:attach:changed" => (),
     /// An agent's stored content changed (`setagentcontent`).
     AgentContentChanged: "agentcontent:changed" => (),
     /// An entry was appended to an agent's history.
@@ -361,6 +363,11 @@ events! {
     TrackedBlocksChanged: crate::broker::process::EVENT_TRACKED_BLOCKS_CHANGED => (),
     /// The work queue changed.
     WorkQueueChanged: "workqueue:changed" => (),
+    /// A factory gate's mark changed: an agent marked a task passed or failed at it, or cleared it
+    /// (the Factory MuxAPI spec 1.4).
+    FactoryGate: "factory:gate" => FactoryGateEvent,
+    /// A factory stage crossed its limit, or came back under it.
+    FactoryLimit: "factory:limit" => FactoryLimitEvent,
     /// An Audit row was written (`audit_live`): at most one event per 100 ms; a pane asks `audit.query` for the newest rows.
     AuditChanged: "audit:changed" => (),
 }
@@ -488,6 +495,26 @@ pub struct BlockRefEvent {
     pub block_id: String,
 }
 
+/// `factory:gate`: one gate of one task was marked. `state` is `passed`, `failed` or `cleared`; `task` is the board's ref
+/// (`#12`, `work#12`). Counts and ids only: never a note or a person's words.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct FactoryGateEvent {
+    pub board: String,
+    pub gate: String,
+    pub task: String,
+    pub state: String,
+}
+
+/// `factory:limit`: a stage crossed its work-in-progress or age limit (`over` true), or came back under it.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct FactoryLimitEvent {
+    pub board: String,
+    pub stage: String,
+    pub over: bool,
+}
+
 /// `jobs:changed`: the job whose runs changed, or `""` when every job may
 /// have (Pause all), so an open history reloads only for its own job.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -548,13 +575,6 @@ pub struct WidgetRequestsEvent {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct FolderOverlapAsksEvent {
     pub asks: Vec<crate::backend::folder_overlap_asks::FolderAsk>,
-}
-
-/// `pinasks`: the asks now waiting for the person.
-#[derive(Debug, Clone, Serialize, ts_rs::TS)]
-#[ts(export, export_to = "../../../frontend/types/rpc/")]
-pub struct PinAsksEvent {
-    pub asks: Vec<crate::backend::pin_asks::PinAsk>,
 }
 
 /// `serviceasks`: the proposals now waiting for the person.

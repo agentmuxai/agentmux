@@ -457,6 +457,10 @@ describe("Import", () => {
         expect(dialog.textContent).toContain("a copy may already be in the cloud");
         vaultImportDelete.mockResolvedValueOnce({ deleted: true });
         fireEvent.click(within(dialog).getByRole("button", { name: "Delete the file" }));
+        // Rows of it were not imported, so it asks before deleting what may be their only copy.
+        expect(dialog.textContent).toContain("may be");
+        expect(vaultImportDelete).not.toHaveBeenCalled();
+        fireEvent.click(within(dialog).getByRole("button", { name: "Delete the file" }));
         await waitFor(() => expect(vaultImportDelete).toHaveBeenCalledWith({ pick_id: "pick-2" }));
         expect((await screen.findAllByRole("status")).map((s) => s.textContent).join(" ")).toContain("isn't securely erased");
     });

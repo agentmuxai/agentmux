@@ -6,6 +6,7 @@
 pub mod auto;
 pub mod check;
 pub mod behind;
+pub mod desktop_notice;
 pub mod download;
 pub mod handover;
 pub mod install;
@@ -24,6 +25,7 @@ pub mod unpack;
 pub fn init(event_bus: std::sync::Arc<crate::backend::eventbus::EventBus>, config: std::sync::Arc<crate::backend::wconfig::ConfigState>) {
     check::init(event_bus);
     handover::recover_at_start();
+    desktop_notice::recover_at_start();
     prune::spawn_at_start();
     auto::spawn(config);
 }

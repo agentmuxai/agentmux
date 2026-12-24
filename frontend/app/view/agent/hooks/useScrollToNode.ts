@@ -20,10 +20,14 @@
 
 import { createSignal, type Accessor } from "solid-js";
 
+export type ScrollAlign = "center" | "top";
+
 export interface ScrollCommand {
     nodeId: string;
     /** The occurrence's offset within the row when the jump targets a search match's text. */
     occurrence?: number;
+    /** Where the row lands: centered (search and memo jumps) or with its top edge at the top (message jumps). */
+    align?: ScrollAlign;
     seq: number;
 }
 
@@ -38,15 +42,20 @@ interface UseScrollToNode {
      * Request a jump to the given document node id, optionally to an occurrence of the search match inside it.
      * Safe to call from any code path — fires the effect on the next microtask.
      */
-    jumpTo: (nodeId: string, occurrence?: number) => void;
+    jumpTo: (nodeId: string, occurrence?: number, align?: ScrollAlign) => void;
 }
 
 export function useScrollToNode(): UseScrollToNode {
     const [command, setCommand] = createSignal<ScrollCommand | null>(null);
     let seq = 0;
-    const jumpTo = (nodeId: string, occurrence?: number) => {
+    const jumpTo = (nodeId: string, occurrence?: number, align?: ScrollAlign) => {
         seq += 1;
-        setCommand({ nodeId, ...(occurrence !== undefined ? { occurrence } : {}), seq });
+        setCommand({
+            nodeId,
+            ...(occurrence !== undefined ? { occurrence } : {}),
+            ...(align !== undefined ? { align } : {}),
+            seq,
+        });
     };
     return { command, jumpTo };
 }

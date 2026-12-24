@@ -1,0 +1,131 @@
+{
+  "schemaVersion": "0.1",
+  "id": "research",
+  "version": 1,
+  "type": "Research and reports",
+  "name": "Research and reports",
+  "description": "Questions become sourced reports: gather, outline, write, check the sources, review and publish.",
+  "stages": [
+    {
+      "id": "questions",
+      "name": "Questions",
+      "colour": "muted",
+      "takes": [
+        "backlog"
+      ]
+    },
+    {
+      "id": "gathering",
+      "name": "Gathering",
+      "colour": "research",
+      "takes": [
+        "research"
+      ],
+      "seat": "researcher"
+    },
+    {
+      "id": "outline",
+      "name": "Outline approved",
+      "colour": "info",
+      "takes": [
+        "specd"
+      ]
+    },
+    {
+      "id": "writing",
+      "name": "Writing",
+      "colour": "active",
+      "takes": [
+        "progress"
+      ],
+      "seat": "writer"
+    },
+    {
+      "id": "needs",
+      "name": "Needs a person",
+      "colour": "attention",
+      "takes": [
+        "needs"
+      ]
+    },
+    {
+      "id": "review",
+      "name": "Review",
+      "colour": "review",
+      "takes": [
+        "review"
+      ],
+      "seat": "reviewer"
+    },
+    {
+      "id": "accepted",
+      "name": "Accepted",
+      "colour": "done",
+      "takes": [
+        "merged"
+      ]
+    },
+    {
+      "id": "published",
+      "name": "Published",
+      "colour": "shipped",
+      "takes": [
+        "released"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "id": "outline-approval",
+      "label": "Outline approval",
+      "after": "specd",
+      "who": "person",
+      "needs": "marks",
+      "resets_on": "none"
+    },
+    {
+      "id": "sources-checked",
+      "label": "Sources checked",
+      "after": "progress",
+      "who": "agent",
+      "needs": "marks",
+      "resets_on": "none"
+    },
+    {
+      "id": "fact-review",
+      "label": "Fact review",
+      "after": "review",
+      "who": "agent",
+      "needs": "marks",
+      "resets_on": "none"
+    },
+    {
+      "id": "publish-word",
+      "label": "Publish word",
+      "after": "merged",
+      "who": "person",
+      "needs": "marks",
+      "resets_on": "none"
+    }
+  ],
+  "workers": [
+    {
+      "seat": "researcher",
+      "harness": "claude",
+      "suggested_model": "strong reasoning",
+      "instructions": "You gather evidence from sources you opened, and mark what you could not verify."
+    },
+    {
+      "seat": "writer",
+      "harness": "claude",
+      "suggested_model": "mid-size",
+      "instructions": "You write the report from the approved outline, citing each claim."
+    },
+    {
+      "seat": "reviewer",
+      "harness": "claude",
+      "suggested_model": "strong reasoning",
+      "instructions": "You check each claim against its source and say what is unsupported."
+    }
+  ]
+}

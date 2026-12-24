@@ -352,6 +352,11 @@ declared_routes! {
     // `inbox` reads unread messages and marks nothing; `ack` marks what the reader has.
     POST "/agentmux/reactive/inbox", Always => jekt_inbox::handle_inbox;
     POST "/agentmux/reactive/inbox/ack", Always => jekt_inbox::handle_ack;
+    // The lead of an agent a message waits on answers it (SPEC_SENSITIVE_CONFIRM_TO_LEADER): srv's own record, then confirm, dismiss or raise.
+    POST "/agentmux/reactive/waiting/verify", Always => jekt_waiting_route::handle_verify;
+    POST "/agentmux/reactive/waiting/confirm", Always => jekt_waiting_route::handle_confirm;
+    POST "/agentmux/reactive/waiting/dismiss", Always => jekt_waiting_route::handle_dismiss;
+    POST "/agentmux/reactive/waiting/raise", Always => jekt_waiting_route::handle_raise;
     POST "/agentmux/jobs", Always => cron::handle_cron_create;
     DELETE "/agentmux/jobs/:id", Always => cron::handle_cron_delete;
     PATCH "/agentmux/jobs/:id", Always => cron::handle_cron_patch;
@@ -380,6 +385,9 @@ declared_routes! {
     // The Drone tool: an agent lists and reads the drones here, fires one with a payload and reads its
     // runs; a fire is recorded as that agent (SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md §6.5).
     POST "/api/v1/drone/:action", Always => drone_agent::handle_drone;
+    // The Factory tool: an agent marks and clears the gates of the Factory's flow and watches them, as the agent its token names
+    // (the Factory MuxAPI spec). `factory_agent.rs`.
+    POST "/api/v1/factory/:action", Always => factory_agent::handle_factory;
     // The Chat tool: an agent lists, reads, posts to and reacts in the conversations it is a member of, as the agent its token
     // names (SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md 4.2). `chat_agent.rs`.
     POST "/api/v1/chat/:action", Always => chat_agent::handle_chat;
@@ -388,6 +396,11 @@ declared_routes! {
     POST "/api/v1/assistants/:action", Always => assistant_agent::handle_assistants;
     // The Zoom tool: an agent reads and sets zoom in its own tab and window (SPEC_MUXAPI_ZOOM_2026_11_24.md).
     POST "/api/v1/ui/zoom/:action", Always => zoom::handle_zoom;
+    // The Debug tool: an agent attaches read-only to this instance and reads its timings, re-run counts, stalls and load; the person's
+    // chip reads the state and its Stop ends every attach (SPEC_ATTACH_TO_LIVE_INSTANCE_2026_12_19.md). `debug_attach.rs`.
+    POST "/api/v1/debug/:action", Always => debug_attach::handle_debug;
+    GET "/api/v1/debug-attach/state" => debug_attach::handle_state;
+    POST "/api/v1/debug-attach/stop", Always => debug_attach::handle_stop;
     // The Notify tool: an agent sends a note to the person's phone, sealed to it (`muxbus::push_notify`).
     POST "/agentmux/notify", Always => agent_notify::handle_notify;
     // Presence claims and posts to a repository's coordination channel
@@ -763,6 +776,7 @@ declared_routes! {
     GET "/api/v1/agent/memory/read" => handle_agent_memory_read;
     POST "/api/v1/agent/memory/write", Always => handle_agent_memory_write;
     GET "/api/v1/agent/memory/history" => handle_agent_memory_history;
+    GET "/api/v1/agent/memory/history/search" => handle_agent_memory_history_search;
     GET "/api/v1/agent/memory/diff" => handle_agent_memory_diff;
     POST "/api/v1/agent/memory/revert", Always => handle_agent_memory_revert;
     // Global Memory (agent-facing) — SPEC_AGENT_FACING_GLOBAL_MEMORY_
@@ -853,7 +867,7 @@ declared_routes! {
     POST "/api/v1/ui/browser/act", Always => ui_handlers::handle_ui_browser_act;
     POST "/api/v1/ui/browser/set_files", Always => ui_handlers::handle_ui_browser_set_files;
     POST "/api/v1/ui/browser/wait_for", Never => ui_handlers::handle_ui_browser_wait_for;
-    POST "/api/v1/host/browser_attention", Plumbing => ui_handlers::handle_host_browser_attention;
+    POST "/api/v1/host/browser_attention", Plumbing => ui_handoff_handlers::handle_host_browser_attention;
     POST "/api/v1/ui/browser/request_bypass", Always => crate::server::browser_bypass_routes::handle_ui_browser_request_bypass;
     POST "/api/v1/ui/browser/end_bypass", Always => crate::server::browser_bypass_routes::handle_ui_browser_end_bypass;
     POST "/api/v1/ui/browser/close", Always => crate::server::browser_close_route::handle_ui_browser_close;
@@ -900,7 +914,7 @@ declared_routes! {
     POST "/api/v1/ui/browser/show", Always => crate::server::browser_sessions::handle_ui_browser_show;
     POST "/api/v1/ui/browser/hide", Always => crate::server::browser_sessions::handle_ui_browser_hide;
     POST "/api/v1/host/browser_popup", Plumbing => ui_popup_handlers::handle_host_browser_popup;
-    POST "/api/v1/host/browser_popup_window", Plumbing => ui_handlers::handle_host_browser_popup_window;
+    POST "/api/v1/host/browser_popup_window", Plumbing => ui_handoff_handlers::handle_host_browser_popup_window;
     POST "/api/v1/ui/browser/navigate", Always => ui_handlers::handle_ui_browser_navigate;
     POST "/api/v1/ui/browser/back", Always => ui_handlers::handle_ui_browser_back;
     POST "/api/v1/ui/browser/forward", Always => ui_handlers::handle_ui_browser_forward;
@@ -1039,7 +1053,7 @@ declared_routes! {
     // Not recorded: an instance asking another whether it sent a forwarded broadcast; the forward itself is recorded.
     POST "/agentmux/agent/broadcast/confirm", Never => handle_agent_broadcast_confirm;
     // The same forward, for an agent's FleetBulkStop: this instance's
-    // user gets the 30 s override window (SPEC_AGENT_SELF_QUIT §6.5).
+    // user gets the 10 s override window (SPEC_AGENT_SELF_QUIT §6.5).
     POST "/agentmux/agent/stop-pending", Always => handle_agent_stop_pending_forward;
     GET "/api/messaging/status" => messaging_handlers::handle_status;
     POST "/api/messaging/discord/send", Always => messaging_handlers::handle_discord_send;
@@ -1082,7 +1096,7 @@ declared_routes! {
 declared_routes! {
     /// Who drives a browser pane: the hand-off to the person, what became of it, and taking back a pane the person took over.
     fn browser_control_routes, BROWSER_CONTROL_ROUTES;
-    POST "/api/v1/ui/browser/handoff", Always => ui_handlers::handle_ui_browser_handoff;
+    POST "/api/v1/ui/browser/handoff", Always => ui_handoff_handlers::handle_ui_browser_handoff;
     POST "/api/v1/ui/browser/handoff_status", Never => crate::server::browser_retake::handle_ui_browser_handoff_status;
     POST "/api/v1/ui/browser/request", Never => crate::server::browser_waiting::handle_ui_browser_request;
     POST "/api/v1/ui/browser/retake", Always => crate::server::browser_retake::handle_ui_browser_retake;
@@ -1099,6 +1113,7 @@ declared_routes! {
     POST "/api/v1/agent/pin-ask", Handler => app_api::pin_ask::handle_pin_ask;
     POST "/api/v1/agent/service-ask", Handler => app_api::service_ask::handle_service_ask;
     GET "/api/v1/agent/message-receipt" => app_api::message_receipt::handle_message_receipt;
+    POST "/api/v1/agent/message-cancel", Always => app_api::message_receipt::handle_message_cancel;
     // What this machine has pinned to agent names, read-only (the `Agents pins` action): fingerprints and refused values,
     // never a key. An agent's token is required; it is the list an agent's own connection may read over RPC.
     GET "/api/v1/agent/pins" => app_api::pins::handle_pins_list;

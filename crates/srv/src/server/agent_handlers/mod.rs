@@ -91,6 +91,7 @@ pub fn register_agent_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     crate::sagas::agent_notice::register(engine, state);
     crate::sagas::pane_confirm::register(engine);
     crate::sagas::turn_gate_answer::register(engine);
+    crate::sagas::jekt_waiting_sync::register(engine);
     crate::server::browser_sessions::register(engine, state);
     crate::sagas::deeplink_open::register(engine);
     crate::sagas::capture_mask::register(engine);
@@ -400,6 +401,7 @@ mod recent_sessions_tests {
             config_watcher,
             messagebus: Arc::new(crate::backend::messagebus::MessageBus::new()),
             http_client: reqwest::Client::new(),
+            local_http_client: crate::http_client::local_client_with(|b| b),
             host_ipc: Arc::new(tokio::sync::Mutex::new(None)),
             host_reg_secret: None,
             local_web_url: String::new(),

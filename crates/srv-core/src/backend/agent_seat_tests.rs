@@ -25,6 +25,7 @@ fn a_valid_seat_is_normalized_and_stamped() {
         role: " leader ".into(),
         qualifier: Some("  product ".into()),
         lead: Some("  ".into()),
+        also_leads: None,
         area: Some(" agent pane,\n identity ".into()),
         lane: Some(String::new()),
     };
@@ -35,6 +36,7 @@ fn a_valid_seat_is_normalized_and_stamped() {
             role: "leader".into(),
             qualifier: Some("product".into()),
             lead: None,
+            also_leads: Vec::new(),
             area: Some("agent pane, identity".into()),
             lane: None,
             prior_role: None,
@@ -170,6 +172,7 @@ fn summary_in_names_the_lead() {
             role: "worker".into(),
             qualifier: None,
             lead: Some(SeatLead { id: "lead-1".into(), name: Some("Camper".into()) }),
+            also_leads: None,
             area: Some("panes".into()),
         }
     );
@@ -231,7 +234,7 @@ fn pane(oid: &str, view: &str, agent_id: &str, seat: Option<serde_json::Value>) 
 
 #[test]
 fn only_agent_panes_whose_seat_changed_are_patched() {
-    let leader = SeatSummary { role: "leader".into(), qualifier: Some("product".into()), lead: None, area: None };
+    let leader = SeatSummary { role: "leader".into(), qualifier: Some("product".into()), lead: None, also_leads: None, area: None };
     let current = seat_meta(Some(&leader));
     let blocks = vec![
         // Up to date: left alone.
@@ -275,4 +278,165 @@ fn a_pane_is_seeded_with_its_agents_seat() {
     let mut none = crate::backend::obj::MetaMapType::new();
     seed_meta(&store, "lead-1", &mut none);
     assert!(none.is_empty(), "no seat, no key");
+}
+
+/// `validate` with every name an agent, for the checks of the further leads.
+fn with_also(primary: Option<&str>, also: Option<&[&str]>) -> Result<AgentSeat, String> {
+    let seat = SeatInput {
+        lead: primary.map(str::to_string),
+        also_leads: also.map(|l| l.iter().map(|s| s.to_string()).collect()),
+        ..input("worker")
+    };
+    validate("me", &seat, 1, |id| id != "ghost", |_| None)
+}
+
+#[test]
+fn a_seat_can_name_further_leads_and_a_list_without_them_is_unchanged() {
+    let got = with_also(Some("lead-1"), Some(&[" lead-2 ", "", "lead-3@far"])).unwrap();
+    assert_eq!(got.lead.as_deref(), Some("lead-1"));
+    assert_eq!(got.also_leads, ["lead-2", "lead-3@far"], "trimmed, blanks dropped, order kept");
+    // Absent: validate stores none; the caller that holds the stored seat keeps its list (`kept_also_leads`).
+    assert!(with_also(Some("lead-1"), None).unwrap().also_leads.is_empty());
+    // `[]` clears.
+    assert!(with_also(Some("lead-1"), Some(&[])).unwrap().also_leads.is_empty());
+    // Further leads with no primary lead are fine: the agent reports to the operator and is also led by them.
+    assert_eq!(with_also(None, Some(&["lead-2"])).unwrap().also_leads, ["lead-2"]);
+}
+
+#[test]
+fn the_list_of_further_leads_has_limits() {
+    let four = ["l1", "l2", "l3", "l4"];
+    assert_eq!(with_also(None, Some(&four)).unwrap().also_leads.len(), MAX_ALSO_LEADS);
+    let five = ["l1", "l2", "l3", "l4", "l5"];
+    assert!(with_also(None, Some(&five)).unwrap_err().contains("at most 4"));
+    // Blanks do not count against the limit.
+    assert!(with_also(None, Some(&["l1", "", "l2", " ", "l3", "l4"])).is_ok());
+    for (what, also, primary, want) in [
+        ("a duplicate", &["l1", "l1"][..], None, "twice"),
+        ("a duplicate in another case", &["Far@Host", "far@host"][..], None, "twice"),
+        ("the agent itself", &["me"][..], None, "itself"),
+        ("the primary lead", &["l1"][..], Some("l1"), "already the primary lead"),
+        ("an unknown agent", &["ghost"][..], None, "not an agent on this machine"),
+    ] {
+        let err = with_also(primary, Some(also)).unwrap_err();
+        assert!(err.starts_with("INVALID_ARG") && err.contains(want), "{what}: {err}");
+    }
+}
+
+#[test]
+fn further_leads_add_no_cycle_and_a_stored_list_is_kept_less_the_new_primary() {
+    // Both agents also report to each other: two lines, not a cycle (the tree follows the primary lead only).
+    let mut seat = input("worker");
+    seat.lead = Some("c".into());
+    seat.also_leads = Some(vec!["b".into()]);
+    assert!(check("a", &seat, &[("b", "a")]).is_ok());
+    let stored = vec!["l1".to_string(), "l2".to_string()];
+    assert_eq!(kept_also_leads(&stored, None), stored);
+    assert_eq!(kept_also_leads(&stored, Some("L1")), ["l2"], "the new primary lead leaves the list");
+}
+
+#[test]
+fn further_leads_are_shown_with_their_names_and_left_out_when_there_are_none() {
+    let seat = AgentSeat { role: "worker".into(), also_leads: vec!["lead-2".into(), "AgentY@narko".into(), "gone".into()], ..Default::default() };
+    let got = summarize(&seat, |id| (id == "lead-2").then(|| "Camper".to_string())).also_leads.unwrap();
+    assert_eq!(
+        got,
+        [
+            SeatLead { id: "lead-2".into(), name: Some("Camper".into()) },
+            SeatLead { id: "AgentY@narko".into(), name: Some("AgentY@narko".into()) },
+            SeatLead { id: "gone".into(), name: None },
+        ]
+    );
+    let plain = summarize(&AgentSeat { role: "worker".into(), ..Default::default() }, |_| None);
+    assert_eq!(plain.also_leads, None);
+    assert!(serde_json::to_value(&plain).unwrap().get("also_leads").is_none(), "left out of the answer, so an older reader sees what it did");
+}
+
+#[test]
+fn a_peers_further_leads_are_bounded() {
+    let many: Vec<_> = (0..9).map(|i| serde_json::json!({ "id": format!("uid-{i}"), "name": "N\nX" })).chain([serde_json::json!({ "id": " ", "name": null })]).collect();
+    let peer = serde_json::json!({ "role": "worker", "qualifier": null, "lead": null, "also_leads": many, "area": null });
+    let got = sanitize_peer_summary(&peer, 64).unwrap().also_leads.unwrap();
+    assert_eq!(got.len(), MAX_ALSO_LEADS);
+    assert_eq!(got[0], SeatLead { id: "uid-0".into(), name: Some("N X".into()) });
+    // None readable, or an older peer without the field: no list.
+    let blank = serde_json::json!({ "role": "worker", "qualifier": null, "lead": null, "also_leads": [{ "id": " ", "name": null }], "area": null });
+    assert_eq!(sanitize_peer_summary(&blank, 64).unwrap().also_leads, None);
+    let old = serde_json::json!({ "role": "worker", "qualifier": null, "lead": null, "area": null });
+    assert_eq!(sanitize_peer_summary(&old, 64).unwrap().also_leads, None);
+}
+
+#[test]
+fn a_lead_relation_tells_the_primary_lead_from_a_further_one() {
+    let seat = AgentSeat { role: "worker".into(), lead: Some("boss".into()), also_leads: vec!["steward".into(), "Far@host".into()], ..Default::default() };
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let of = |who: &str| lead_relation_in(Some(&seat), who, same);
+    assert_eq!((of("boss"), of("steward"), of("far@HOST"), of("stranger")), (LeadRelation::Primary, LeadRelation::Also, LeadRelation::Also, LeadRelation::NotALead));
+    assert_eq!(lead_relation_in(None, "boss", same), LeadRelation::NotALead, "an agent with no seat has no lead");
+    let alone = AgentSeat { role: "worker".into(), also_leads: vec!["steward".into()], ..Default::default() };
+    assert_eq!(lead_relation_in(Some(&alone), "steward", same), LeadRelation::Also, "further leads with no primary lead");
+    assert!(LeadRelation::Primary.is_primary() && LeadRelation::Primary.is_lead());
+    assert!(!LeadRelation::Also.is_primary() && LeadRelation::Also.is_lead());
+    assert!(!LeadRelation::NotALead.is_primary() && !LeadRelation::NotALead.is_lead());
+    assert_eq!(all_leads(&seat).collect::<Vec<_>>(), ["boss", "steward", "Far@host"], "the primary lead first");
+    assert_eq!(primary_lead(&AgentSeat { lead: Some(String::new()), ..Default::default() }), None, "a blank lead is none");
+}
+
+/// Every reader of a seat's lead says which one it means: the primary lead by `primary_lead`, `primary_lead_of` or `lead_relation`, or
+/// every lead by `all_leads`. A new `.lead` read in server code fails here until it does, so a new power is never given to a further
+/// lead by accident (or withheld by one).
+#[test]
+fn no_direct_reads_of_a_seats_lead() {
+    // The files that handle the seat itself (validate, plan, write, show), and the ones whose `.lead` is another struct's field.
+    const OWN: [&str; 7] = [
+        "backend/agent_seat.rs",
+        "agent_handlers/seat.rs",
+        "app_api/agent_seats.rs",
+        "agent_spawn/import.rs",
+        "quiet_remote.rs",
+        "storage/jekt_waiting.rs",
+        "backend/jekt_wait_panel.rs",
+    ];
+    fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates folder");
+    let mut files = Vec::new();
+    for krate in ["srv-core", "srv"] {
+        rust_files(&crates.join(krate).join("src"), &mut files);
+    }
+    assert!(files.len() > 100, "the source was found ({} files)", files.len());
+    let mut offenders = Vec::new();
+    for path in files {
+        let name = path.to_string_lossy().replace('\\', "/");
+        let is_test_file = name.ends_with("_test.rs") || name.ends_with("_tests.rs") || name.ends_with("/tests.rs") || name.contains("/tests/");
+        if is_test_file || OWN.iter().any(|own| name.ends_with(own)) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+        for (n, line) in code.lines().enumerate() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for (at, _) in line.match_indices(".lead") {
+                let before = line[..at].chars().next_back();
+                let after = line[at + ".lead".len()..].chars().next();
+                let a_field_read = before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | ')' | ']'));
+                let a_longer_name = after.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '(');
+                if a_field_read && !a_longer_name {
+                    offenders.push(format!("{}:{}: {}", name, n + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "read a seat's lead through agent_seat::{{primary_lead_of, lead_relation, all_leads}}:\n{}", offenders.join("\n"));
 }

@@ -49,6 +49,16 @@ impl LanDiscoveryController {
         self.find_agent_on_peers(agent_id, http).await
     }
 
+    /// The address and LAN key of every peer that announces itself as install `install_id` (one install can be announced at more than one
+    /// address), none when no peer does or the install is empty. A peer with no address or key is left out. An announced id is an
+    /// identifier, never proof: this only says where to send what a request that already proved the install is owed.
+    pub fn peers_of_install(&self, install_id: &str) -> Vec<(String, String)> {
+        if install_id.is_empty() {
+            return Vec::new();
+        }
+        self.peers_to_ask().into_iter().filter(|p| p.install_id == install_id && !p.address.is_empty() && !p.auth_key.is_empty()).map(|p| (peer_base_url(&p.address, p.port), p.auth_key)).collect()
+    }
+
     /// The peers that run `agent_id`, asked afresh (the cache was checked by the caller), and what was learned remembered.
     pub(super) async fn find_agent_on_peers(&self, agent_id: &str, http: &reqwest::Client) -> Vec<(String, String)> {
         let peers = self.peers_to_ask();
@@ -91,7 +101,7 @@ impl LanDiscoveryController {
 
 /// How long after the first peer that has the agent the others are still waited for: a second copy on the same machine answers
 /// within a few milliseconds of the first, and a peer that is slow or down must not delay the message.
-const ALSO_FOUND_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
+pub(super) const ALSO_FOUND_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// `GET /agentmux/reactive/agent?id=…` against every eligible peer at once: a 2xx is a peer that has the agent (the first to
 /// answer and any that answer within [`ALSO_FOUND_GRACE`] of it; dropping the stream cancels the rest), a 404 is a peer saying

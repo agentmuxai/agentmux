@@ -48,6 +48,7 @@ function mountMessage(body: string) {
     model.setSelected(node.id);
     model.setPayloadSchema({
         by_hand: [field("*", false)],
+        triggers: [{ trigger_id: "j", trigger_name: "tasks", kind: "event", trigger: "poll", fields: [field("item.num", true), field("item.title", false), field("*", false)] }],
         jobs: [{ job_id: "j", job_name: "tasks", trigger: "poll", fields: [field("item.num", true), field("item.title", false), field("*", false)] }],
     });
     const result = render(() => <DroneView model={model!} />);

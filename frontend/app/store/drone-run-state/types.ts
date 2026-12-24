@@ -22,6 +22,9 @@
  *     populated incrementally by `BlockDone` / `BlockError` events,
  *     and can be backfilled in bulk via `BackfilledFromRow` for the
  *     ultra-fast-drone race covered by PR #843.
+ *   - `blockStatus` — per-block live status for the canvas nodes, folded from
+ *     `block-started` / `waiting` / `needs_attention` / `block-done` events and
+ *     backfilled from the persisted row on a terminal run; cleared by `Reset`.
  *   - `output` — final `RunDone.output` text (or stringified value).
  *   - `error` — final `RunFailed.error` text.
  *   - `closed` — terminal flag set by `Disposed`. After it flips,
@@ -42,12 +45,35 @@ export interface AgentBlockResult {
 
 export type DroneRunStatus = "idle" | "running" | "done" | "failed";
 
+/**
+ * One block's live state in the active (or last) run, drawn on its canvas node.
+ * `pending`/`done`/`error`/`skipped`/`running` mirror the persisted
+ * `DroneBlockState.status` the executor writes; `waiting` (a Wait block holding
+ * for a time or an event), `waiting-on-person` (an Approval block stopped until
+ * a person answers) and `needs-attention` (a block that was in flight when the
+ * run stopped, awaiting a person's decision) exist only live, from the
+ * `waiting` / `needs_attention` run events.
+ */
+export type BlockRunStatus =
+    | "pending"
+    | "running"
+    | "waiting"
+    | "waiting-on-person"
+    | "needs-attention"
+    | "done"
+    | "error"
+    | "skipped";
+
 export interface DroneRunState {
     closed: boolean;
     runId: string;
     droneId: string;
     status: DroneRunStatus;
     blockResults: Record<string, AgentBlockResult>;
+    /** Per-block live status by block id; empty when no run has touched the canvas. */
+    blockStatus: Record<string, BlockRunStatus>;
+    /** The pass a loop block is on, by block id (the first pass has no event, so absent means 1). */
+    loopIterations: Record<string, number>;
     output: string;
     error: string;
 }
@@ -58,6 +84,8 @@ export const initialState = (): DroneRunState => ({
     droneId: "",
     status: "idle",
     blockResults: {},
+    blockStatus: {},
+    loopIterations: {},
     output: "",
     error: "",
 });
@@ -80,12 +108,27 @@ export type DroneRunCommand =
      * state so the inspector starts clean. Fires before subscription.
      */
     | { type: "RunStarted"; runId: string; droneId: string }
-    /**
-     * Backend `BlockStarted` event. Currently a no-op in state — the
-     * reducer just records it for the audit ring. Phase 2 polish may
-     * use it to render per-block "in flight" spinners.
-     */
+    /** Backend `BlockStarted` event: the block is running. */
     | { type: "BlockStarted"; blockId: string }
+    /**
+     * Backend `Waiting` event: the block stopped at a Wait or Approval block.
+     * `waitingOnPerson` is true only for an approval: the run event carries a
+     * label and no key for one (its key stays inside AgentMux), where a timed
+     * wait carries `resume_at` and an event wait carries its key.
+     */
+    | { type: "BlockWaiting"; blockId: string; waitingOnPerson: boolean }
+    /** Backend `WaitEnded` event: the wait is over; the block is finishing. */
+    | { type: "BlockWaitEnded"; blockId: string }
+    /**
+     * Backend `NeedsAttention` event: this block was in flight when the run
+     * stopped and may already have done its work; it waits for a person's
+     * decision (`AttentionAnswered`).
+     */
+    | { type: "BlockNeedsAttention"; blockId: string; reason: string }
+    /** Backend `AttentionAnswered`: `skip` takes the block as finished, anything else runs it again. */
+    | { type: "AttentionAnswered"; blockId: string; choice: string }
+    /** Backend `LoopIteration`: the loop guard sent the run round again; `iteration` is the pass starting. */
+    | { type: "LoopIteration"; blockId: string; iteration: number }
     /**
      * Backend `BlockDone` event. Folds `output` into
      * `blockResults[blockId]` via `parseBlockOutput`.
@@ -140,6 +183,11 @@ export type DroneRunCommand =
 export type DroneRunEvent =
     | { type: "run-started"; runId: string; droneId: string }
     | { type: "block-started"; blockId: string }
+    | { type: "block-waiting"; blockId: string; waitingOnPerson: boolean }
+    | { type: "block-wait-ended"; blockId: string }
+    | { type: "block-needs-attention"; blockId: string; reason: string }
+    | { type: "attention-answered"; blockId: string; choice: string }
+    | { type: "loop-iteration"; blockId: string; iteration: number }
     | { type: "block-done"; blockId: string; result: AgentBlockResult }
     | { type: "block-error"; blockId: string; error: string }
     | { type: "run-done"; output: string }

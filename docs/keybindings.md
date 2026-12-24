@@ -16,7 +16,7 @@ The same list is in the app: press F1, or open the Help pane. A terminal keeps e
 | Voice input | ⌃⇧V | Ctrl+Shift+V |
 | Open Terminal | ⇧⌘O then T | Ctrl+Shift+O then T |
 | Open Files | ⇧⌘O then F | Ctrl+Shift+O then F |
-| Open Swarm | ⇧⌘O then S | Ctrl+Shift+O then S |
+| Open Fleet | ⇧⌘O then S | Ctrl+Shift+O then S |
 | Open Kanban | ⇧⌘O then K | Ctrl+Shift+O then K |
 | Open Factory | ⇧⌘O then O | Ctrl+Shift+O then O |
 | Open Vault | ⇧⌘O then V | Ctrl+Shift+O then V |
@@ -52,7 +52,7 @@ The same list is in the app: press F1, or open the Help pane. A terminal keeps e
 | New agent pane | ⇧⌘A | Ctrl+Shift+A |
 | Split right | ⌘D | Ctrl+Shift+D |
 | Split below | ⇧⌘D | Ctrl+Alt+Shift+D |
-| Split in a direction | ⌃⇧S then ↓/→ | Ctrl+Shift+S then ↓/→ |
+| Split in a direction | ⌃⇧S then ←/↑/↓/→ | Ctrl+Shift+S then ←/↑/↓/→ |
 | Close pane | ⌘W | Ctrl+Shift+W |
 | Pin pane to window | ⇧⌘J | Ctrl+Shift+J |
 | Maximize pane | ⌘M | Ctrl+Shift+M |
@@ -65,6 +65,8 @@ The same list is in the app: press F1, or open the Help pane. A terminal keeps e
 | Resize pane | ⌃⌥⌘↑/↓/←/→ | Alt+Shift+↑/↓/←/→ |
 | Refocus pane | ⌘I | — |
 | Focus the message box | ⌘L | Ctrl+L |
+| Jump to previous message | ⌥↑ | Alt+↑ |
+| Go to next message | ⌥↓ | Alt+↓ |
 | Replace pane with Shortcuts | ⌃⇧K | Ctrl+Shift+K |
 | Change connection | ⇧⌘G | Ctrl+Shift+G |
 | Back to Previous Pane | ⌃- | Ctrl+Alt+- |

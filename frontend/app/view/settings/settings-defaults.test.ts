@@ -200,6 +200,8 @@ const UNSET_MEANS: Record<string, [unknown, string, RegExp]> = {
     "agent:view": ["full", "frontend/app/view/agent/virtualization/verbosity.ts", /parseView\(globalRaw\) \?\? VIEW_PRESETS\.full/],
     // Unset, or anything but a whole number from 0 up, is two notches (resolveSkidNotches; the key is read through a constant).
     "agent:previewskidnotches": [2, "frontend/app/view/agent/components/scroll-handoff.ts", /export const SKID_NOTCHES_DEFAULT = 2;/],
+    // Unset, or anything but a finite number, is 1.25; a number is held to 1 through 2 (resolveToolRowLineHeight). The key is read through a constant.
+    "agent:toolrowlineheight": [1.25, "frontend/app/view/agent/tool-row-line-height.ts", /export const TOOL_ROW_LINE_HEIGHT_DEFAULT = 1\.25;/],
     // Anything but an explicit false shows the outdated agent id notice.
     "agent:outdatedidsnotice": [true, "frontend/app/view/settings/fork-slug-notice.ts", /settingsAtom\(\)\?\.\[NOTICE_SETTING\] === false/],
     // Anything but an explicit false retries a turn that failed on the network once the API answers

@@ -174,9 +174,12 @@ const APP_VERSION: string = JSON.parse(fs.readFileSync(path.resolve(__dirname, "
 // import the UI's `@/` paths (it can extend this repo's tsconfig.json).
 const HOST_MODULE = process.env.AGENTMUX_HOST_MODULE ? path.resolve(process.env.AGENTMUX_HOST_MODULE) : null;
 const HOST_TSCONFIG = process.env.AGENTMUX_HOST_TSCONFIG ? path.resolve(process.env.AGENTMUX_HOST_TSCONFIG) : null;
+// The landing demo is served from /demo/ and ships no source maps (scripts/build-demo.mjs).
+const DEMO_BUILD = process.env.AGENTMUX_DEMO === "1";
 
 export default defineConfig({
     root: ".",
+    base: DEMO_BUILD ? "/demo/" : "/",
     define: {
         __AGENTMUX_VERSION__: JSON.stringify(APP_VERSION),
     },
@@ -229,7 +232,7 @@ export default defineConfig({
         // pay-off — readable stacks for every crash without needing
         // DevTools — is worth it for an internal tool. Spec:
         // SPEC_FE_SOURCE_MAP_RESOLVER_2026_05_27.md §7.1.
-        sourcemap: true,
+        sourcemap: !DEMO_BUILD,
         cssCodeSplit: false,
         outDir: "dist/frontend",
         rollupOptions: {

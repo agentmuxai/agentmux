@@ -301,14 +301,7 @@ fn history_search_allowed(state: &AppState, caller_uid: &str, target_id: &str) -
     if history_search_super(state, caller_uid) {
         return true;
     }
-    let Some(lead) = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, target_id)
-        .and_then(|seat| seat.lead)
-        .filter(|lead| !lead.is_empty())
-    else {
-        return false;
-    };
-    crate::backend::ack_policy::canon(&state.mstore, &lead)
-        == crate::backend::ack_policy::canon(&state.mstore, caller_uid)
+    crate::backend::agent_seat::lead_relation(&state.mstore, caller_uid, target_id).is_primary()
 }
 
 fn history_search_super(state: &AppState, caller_uid: &str) -> bool {

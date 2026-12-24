@@ -6,6 +6,7 @@ use axum::http::{HeaderMap, Request};
 use tower::ServiceExt;
 
 use super::*;
+use crate::server::local_session::Proof;
 use crate::server::local_proof::{self, Client, HelloReply};
 use crate::server::route_table::declared;
 use crate::server::routes::build_router;
@@ -87,7 +88,7 @@ impl Open {
     async fn ask(&mut self, router: &Router, path: &str, body: &str) -> String {
         // The person's accept is taken only from a process found outside every agent's tree: the lookup finds that here.
         if path == "/auth/confirm" && body.contains(r#""accept":true"#) {
-            return self.ask_from(router, path, body, ConfirmHow::Outside).await;
+            return self.ask_from(router, path, body, ConfirmHow::Outside(Proof::Terminal)).await;
         }
         self.ask_raw(router, path, body).await
     }
@@ -346,9 +347,9 @@ async fn a_confirm_from_an_agents_process_tree_is_refused_with_what_to_do_and_re
     assert!(listed_confirms(&router, &mut open).await.contains(&format!("{phrase}: refused: agent:opaz")));
     // The refusal changed nothing: the session still waits for the person, and the person's own answer is taken.
     assert_eq!(field(&open.ask(&router, "/auth/pending", &format!(r#"{{"code":"{code}"}}"#)).await, "state"), "entered");
-    let taken = open.ask_from(&router, "/auth/confirm", &format!(r#"{{"code":"{code}","accept":true}}"#), ConfirmHow::Outside).await;
+    let taken = open.ask_from(&router, "/auth/confirm", &format!(r#"{{"code":"{code}","accept":true}}"#), ConfirmHow::Outside(Proof::Terminal)).await;
     assert_eq!(field(&taken, "found"), "true");
-    assert!(listed_confirms(&router, &mut open).await.contains(&format!("{phrase}: peer outside agent trees")));
+    assert!(listed_confirms(&router, &mut open).await.contains(&format!("{phrase}: the person's: terminal")));
 }
 
 #[tokio::test]
@@ -489,6 +490,87 @@ async fn the_sessions_route_counts_the_browsers_signed_in() {
     assert_eq!(count(open.ask(&router, "/auth/sessions", "{}").await), 1);
 }
 
+/// A keepalive frame on a WebSocket renews the session that connection was upgraded with and no other: two browsers are
+/// signed in, each holds a socket, and a ping (a control frame, then a text one) on A's socket leaves B's session as idle as it
+/// was; a socket that came with the key has no session to renew, so its ping renews neither.
+#[tokio::test]
+async fn a_keepalive_frame_on_one_socket_renews_only_that_sockets_session() {
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::{Duration, Instant};
+    use tokio_tungstenite::tungstenite::{ClientRequestBuilder, Message};
+
+    let _only = ONE_AT_A_TIME.lock().await;
+    ensure_shape();
+    let state = test_state();
+    let auth_key = state.auth_key.clone();
+    let router = build_router(state);
+    let (cookie_a, token_a) = signed_in_browser(&router).await;
+    let (cookie_b, token_b) = signed_in_browser(&router).await;
+    let id_of = |cookie: &str| SessionId::of_cookie(cookie.split_once('=').unwrap().1);
+    let (a, b) = (id_of(&cookie_a), id_of(&cookie_b));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = router.clone();
+    tokio::spawn(async move {
+        axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
+    });
+    // The request names the shape's own address (srv checks `Host`); the stream goes to the listener.
+    let open = |headers: Vec<(&'static str, String)>| async move {
+        let uri: tokio_tungstenite::tungstenite::http::Uri = format!("ws://{HOST}/ws").parse().unwrap();
+        let mut req = ClientRequestBuilder::new(uri);
+        for (k, v) in headers {
+            req = if k == "sec-websocket-protocol" { req.with_sub_protocol("amx-session").with_sub_protocol(v) } else { req.with_header(k, v) };
+        }
+        let stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        tokio_tungstenite::client_async(req, stream).await.expect("the upgrade is admitted").0
+    };
+    let browser = |cookie: &str, token: &str| vec![("cookie", cookie.to_string()), ("sec-fetch-site", "same-origin".to_string()), ("sec-websocket-protocol", token.to_string())];
+    let mut ws_a = open(browser(&cookie_a, &token_a)).await;
+    let _ws_b = open(browser(&cookie_b, &token_b)).await;
+    let mut ws_key = open(vec![(AUTH_KEY_HEADER, auth_key)]).await;
+
+    // Both sessions are as idle as the time that passes; the connect itself was their last use.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let idle = |id: SessionId| store().idle_of(id, Instant::now()).expect("the session is live");
+    let (idle_a, idle_b) = (idle(a), idle(b));
+    assert!(idle_a >= Duration::from_millis(500) && idle_b >= Duration::from_millis(500), "idle {idle_a:?} and {idle_b:?}");
+
+    // A control ping on the key's socket renews neither session.
+    ws_key.send(Message::Ping(vec![1].into())).await.unwrap();
+    loop {
+        if let Message::Pong(_) = tokio::time::timeout(Duration::from_secs(5), ws_key.next()).await.expect("a pong").unwrap().unwrap() {
+            break;
+        }
+    }
+    assert!(idle(a) >= Duration::from_millis(500) && idle(b) >= Duration::from_millis(500), "the key's ping renewed a session");
+
+    // A control ping on A's socket renews A and not B.
+    ws_a.send(Message::Ping(vec![2].into())).await.unwrap();
+    loop {
+        if let Message::Pong(_) = tokio::time::timeout(Duration::from_secs(5), ws_a.next()).await.expect("a pong").unwrap().unwrap() {
+            break;
+        }
+    }
+    assert!(idle(a) < Duration::from_millis(400), "A was not renewed: idle {:?}", idle(a));
+    assert!(idle(b) >= Duration::from_millis(600), "B was renewed by A's ping: idle {:?}", idle(b));
+
+    // The same for the page's own ping, a text frame (it names no session either).
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(idle(a) >= Duration::from_millis(500), "A idle {:?}", idle(a));
+    ws_a.send(Message::Text(r#"{"type":"ping","stime":1}"#.into())).await.unwrap();
+    let mut renewed = false;
+    for _ in 0..100 {
+        if idle(a) < Duration::from_millis(400) {
+            renewed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(renewed, "A's text ping did not renew A: idle {:?}", idle(a));
+    assert!(idle(b) >= Duration::from_millis(1200), "B was renewed by A's text ping: idle {:?}", idle(b));
+}
+
 /// `sessions` lists one entry per live session under a label that reaches nothing, and `sessions/end` ends the one a label
 /// names and no other.
 #[tokio::test]
@@ -545,6 +627,36 @@ async fn the_shutdown_route_cancels_the_token_that_ends_the_server() {
     set_shutdown(tokio_util::sync::CancellationToken::new());
 }
 
+/// `health` is a signed command too: the tray helper reads the App health answer over the channel,
+/// never with the key as a header.
+#[tokio::test]
+async fn the_health_route_answers_the_app_health_report_on_a_signed_channel() {
+    let _only = ONE_AT_A_TIME.lock().await;
+    ensure_shape();
+    let router = build_router(test_state());
+    let mut open = Open::connect(&router).await;
+    let body = open.ask(&router, "/auth/health", "{}").await;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(v["status"].as_str().is_some(), "{body}");
+    assert!(v["agents"].is_object(), "{body}");
+    assert!(v["update"].is_object(), "{body}");
+}
+
+/// `update-status` is a signed command too: the tray helper reads the App update-status answer over
+/// the channel, never with the key as a header.
+#[tokio::test]
+async fn the_update_status_route_answers_the_app_update_status_on_a_signed_channel() {
+    let _only = ONE_AT_A_TIME.lock().await;
+    ensure_shape();
+    let router = build_router(test_state());
+    let mut open = Open::connect(&router).await;
+    let body = open.ask(&router, "/auth/update-status", "{}").await;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(v["state"].is_string(), "{body}");
+    assert!(v["current"].is_string(), "{body}");
+    assert!(v.get("can_download").is_some(), "{body}");
+}
+
 // ---- The proof of the key ----
 
 /// The key is never sent: where it used to be accepted, it is now refused, on every key route.
@@ -552,7 +664,7 @@ async fn the_shutdown_route_cancels_the_token_that_ends_the_server() {
 async fn the_key_itself_is_not_accepted_on_any_command_route() {
     ensure_shape();
     let router = build_router(test_state());
-    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown"] {
+    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/restart", "/auth/health", "/auth/update-status"] {
         let req = request(Method::POST, path, &[("host", HOST), (AUTH_KEY_HEADER, KEY)], r#"{"code":"x","accept":true}"#);
         let (status, _, body) = call(&router, req).await;
         assert_eq!((status, body.as_str()), (403, "not accepted"), "{path}");
@@ -784,6 +896,7 @@ fn the_policy_is_closed_by_default_and_names_only_the_websocket_origins() {
         // The audio and video viewer plays a blob: URL; without this media falls back to `default-src 'none'`.
         "media-src 'self' blob:;",
         // A sandboxed widget's pane is an iframe of a file this server serves; without this frames fall back to `default-src 'none'`.
+        // A browser also holds that frame's own navigations to it, so it can't go to another origin.
         "frame-src 'self';",
         // Copying a picture or video frame reads its bytes back from the blob: or data: URL the page shows.
         "connect-src 'self' blob: data: ws://127.0.0.1:7777 ws://127.0.0.1:8080;",
@@ -886,6 +999,7 @@ fn release_status(current: &str, latest: &str) -> crate::backend::update::check:
         download: None,
         install_first: None,
         behind: Vec::new(),
+        upgrade_notice: None,
         rev: 0,
     }
 }
@@ -963,15 +1077,17 @@ async fn an_upgrade_is_never_started_for_a_run_that_is_not_the_persons_own() {
     // An agent's run files a request in its name; an agent this server does not know has none to file, so nothing happens.
     for how in [ConfirmHow::Refused("agent:ghost".into()), ConfirmHow::Refused("not-an-agent".into()), ConfirmHow::Unknown, ConfirmHow::Forwarded] {
         let answer = decide(&state, &how, &available, None, false).await;
-        assert!(matches!(answer, UpdateAnswer::NotPerson { .. }), "{how:?}: {answer:?}");
+        let UpdateAnswer::NotPerson { message } = &answer else { panic!("{how:?}: {answer:?}") };
+        assert!(message.contains("in their own terminal"), "{message}");
+        assert_eq!(message.contains("update:autoapply"), cfg!(target_os = "linux") && how == ConfirmHow::Unknown, "a scheduled job on Linux is told what works instead: {message}");
     }
     // Whoever asks, the same rule says what may be installed.
     let current = release_status("0.60.55", "0.60.55");
-    assert_eq!(decide(&state, &ConfirmHow::Outside, &current, None, false).await, UpdateAnswer::UpToDate { current: "0.60.55".into() });
-    assert!(matches!(decide(&state, &ConfirmHow::Outside, &available, Some("0.60.99"), false).await, UpdateAnswer::Unavailable { .. }));
+    assert_eq!(decide(&state, &ConfirmHow::Outside(Proof::Terminal), &current, None, false).await, UpdateAnswer::UpToDate { current: "0.60.55".into() });
+    assert!(matches!(decide(&state, &ConfirmHow::Outside(Proof::Terminal), &available, Some("0.60.99"), false).await, UpdateAnswer::Unavailable { .. }));
     let mut blocked = available.clone();
     blocked.can_download = false;
-    assert!(matches!(decide(&state, &ConfirmHow::Outside, &blocked, None, false).await, UpdateAnswer::Unavailable { .. }));
+    assert!(matches!(decide(&state, &ConfirmHow::Outside(Proof::Terminal), &blocked, None, false).await, UpdateAnswer::Unavailable { .. }));
 }
 
 #[tokio::test]
@@ -982,7 +1098,7 @@ async fn a_rollback_starts_nothing_here_whoever_asks_and_says_why() {
     let mut open = Open::connect(&router).await;
     // This server is not a Headless install that upgrades itself, so there is nothing to go back to, for the person's own run
     // and for an agent's alike; nothing is started and no request is filed.
-    for how in [ConfirmHow::Outside, ConfirmHow::Refused("agent:opaz".into()), ConfirmHow::Unknown] {
+    for how in [ConfirmHow::Outside(Proof::Terminal), ConfirmHow::Refused("agent:opaz".into()), ConfirmHow::Unknown] {
         let answer = open.ask_from(&router, "/auth/update", r#"{"action":"rollback"}"#, how.clone()).await;
         assert!(answer.contains("unavailable") && !answer.contains("rollback_started") && !answer.contains("rollback_requested"), "{how:?}: {answer}");
     }
@@ -995,7 +1111,7 @@ async fn a_host_agents_grant_is_not_accepted_on_any_sign_in_route() {
     ensure_shape();
     let router = build_router(test_state());
     let grant = crate::backend::host_grant::key_for_block("hg-sign-in-routes", "a-token");
-    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/enter", "/auth/wait", "/auth/signout", "/auth/signout-all"] {
+    for path in ["/auth/code", "/auth/pending", "/auth/confirm", "/auth/logout", "/auth/sessions", "/auth/sessions/end", "/auth/shutdown", "/auth/restart", "/auth/health", "/auth/update-status", "/auth/enter", "/auth/wait", "/auth/signout", "/auth/signout-all"] {
         let req = request(Method::POST, path, &[("host", HOST), (AUTH_KEY_HEADER, &grant)], r#"{"code":"x","accept":true}"#);
         let (status, headers, body) = call(&router, req).await;
         assert_eq!((status, body.as_str()), (403, "not accepted"), "{path}");

@@ -11,22 +11,24 @@ use rusqlite::params;
 use crate::backend::storage::error::StoreError;
 use crate::backend::storage::store::Store;
 
-use super::drone_types::{DroneDefinition, DroneRun};
+use super::drone_types::{DroneDefinition, DroneRun, DroneTrigger};
 
 /// The definition upsert, shared by [`DroneStore::drone_upsert`] and the
 /// versioned save in `versions.rs`, so both write the same row.
 pub fn upsert_definition(conn: &rusqlite::Connection, wf: &DroneDefinition) -> Result<(), StoreError> {
     let graph = serde_json::to_string(&wf.graph).unwrap_or_else(|_| "{}".to_string());
     let viewport = serde_json::to_string(&wf.viewport).unwrap_or_else(|_| "{}".to_string());
+    let triggers = serde_json::to_string(wf.triggers()).unwrap_or_else(|_| "[]".to_string());
     conn.execute(
         "INSERT INTO db_drone_definitions
-            (id, name, description, graph, viewport, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            (id, name, description, graph, viewport, triggers, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(id) DO UPDATE SET
             name = excluded.name,
             description = excluded.description,
             graph = excluded.graph,
             viewport = excluded.viewport,
+            triggers = excluded.triggers,
             updated_at = excluded.updated_at",
         params![
             wf.id,
@@ -34,6 +36,7 @@ pub fn upsert_definition(conn: &rusqlite::Connection, wf: &DroneDefinition) -> R
             wf.description,
             graph,
             viewport,
+            triggers,
             wf.created_at,
             wf.updated_at,
         ],
@@ -55,6 +58,15 @@ pub trait DroneStore {
     fn drone_get(&self, id: &str) -> Result<Option<DroneDefinition>, StoreError>;
     fn drone_upsert(&self, wf: &DroneDefinition) -> Result<(), StoreError>;
     fn drone_delete(&self, id: &str) -> Result<bool, StoreError>;
+    /// Operational state of one trigger (`enabled`, `paused_reason`): written in place without a new version, since
+    /// pausing or resuming is not a graph change. False when the drone or trigger is not there.
+    fn drone_set_trigger_enabled(
+        &self,
+        drone_id: &str,
+        trigger_id: &str,
+        enabled: bool,
+        paused_reason: &str,
+    ) -> Result<bool, StoreError>;
     /// A Once block's claim of `key` for `drone_id`: true for the first caller, false for every later one. The keys
     /// of a drone are forgotten when the drone is deleted.
     fn drone_once_claim(&self, drone_id: &str, key: &str, now_ms: i64) -> Result<bool, StoreError>;
@@ -98,19 +110,21 @@ impl DroneStore for Store {
     fn drone_list(&self) -> Result<Vec<DroneDefinition>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, description, graph, viewport, created_at, updated_at
+            "SELECT id, name, description, graph, viewport, created_at, updated_at, triggers
              FROM db_drone_definitions
              ORDER BY updated_at DESC",
         )?;
         let iter = stmt.query_map([], |row| {
             let graph_s: String = row.get(3)?;
             let viewport_s: String = row.get(4)?;
+            let triggers_s: String = row.get(7)?;
             Ok(DroneDefinition {
                 id: row.get(0)?,
                 name: row.get(1)?,
                 description: row.get(2)?,
                 graph: serde_json::from_str(&graph_s).unwrap_or_default(),
                 viewport: serde_json::from_str(&viewport_s).unwrap_or_default(),
+                triggers: Some(serde_json::from_str(&triggers_s).unwrap_or_default()),
                 created_at: row.get(5)?,
                 updated_at: row.get(6)?,
             })
@@ -125,18 +139,20 @@ impl DroneStore for Store {
     fn drone_get(&self, id: &str) -> Result<Option<DroneDefinition>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, description, graph, viewport, created_at, updated_at
+            "SELECT id, name, description, graph, viewport, created_at, updated_at, triggers
              FROM db_drone_definitions WHERE id = ?1",
         )?;
         let result = stmt.query_row(params![id], |row| {
             let graph_s: String = row.get(3)?;
             let viewport_s: String = row.get(4)?;
+            let triggers_s: String = row.get(7)?;
             Ok(DroneDefinition {
                 id: row.get(0)?,
                 name: row.get(1)?,
                 description: row.get(2)?,
                 graph: serde_json::from_str(&graph_s).unwrap_or_default(),
                 viewport: serde_json::from_str(&viewport_s).unwrap_or_default(),
+                triggers: Some(serde_json::from_str(&triggers_s).unwrap_or_default()),
                 created_at: row.get(5)?,
                 updated_at: row.get(6)?,
             })
@@ -164,6 +180,37 @@ impl DroneStore for Store {
             Err(e) if e.to_string().contains("no such table") => {}
             Err(e) => return Err(e.into()),
         }
+        Ok(rows > 0)
+    }
+
+    fn drone_set_trigger_enabled(
+        &self,
+        drone_id: &str,
+        trigger_id: &str,
+        enabled: bool,
+        paused_reason: &str,
+    ) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let triggers_s: String = match conn.query_row(
+            "SELECT triggers FROM db_drone_definitions WHERE id = ?1",
+            params![drone_id],
+            |row| row.get(0),
+        ) {
+            Ok(s) => s,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(false),
+            Err(e) => return Err(e.into()),
+        };
+        let mut triggers: Vec<DroneTrigger> = serde_json::from_str(&triggers_s).unwrap_or_default();
+        let Some(t) = triggers.iter_mut().find(|t| t.id == trigger_id) else {
+            return Ok(false);
+        };
+        t.enabled = enabled;
+        t.paused_reason = paused_reason.to_string();
+        let text = serde_json::to_string(&triggers).unwrap_or_else(|_| "[]".to_string());
+        let rows = conn.execute(
+            "UPDATE db_drone_definitions SET triggers = ?2 WHERE id = ?1",
+            params![drone_id, text],
+        )?;
         Ok(rows > 0)
     }
 

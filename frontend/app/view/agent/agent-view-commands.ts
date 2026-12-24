@@ -12,6 +12,7 @@ import { commandRegistry } from "@/app/store/command-registry";
 import { getFocusedBlockId } from "@/app/store/block-component-registry";
 import { agentViewControls } from "./agent-view-controls";
 import { messagesControlsFor, messagesEnabled, setMessagesEnabled } from "./messages/messages-state";
+import { registerMessageJumpCommands } from "./message-jump-commands";
 import { searchControlsFor } from "./search/search-bridge";
 import { PRESET_LABEL, PRESET_NAMES } from "./virtualization/verbosity";
 import { registerWatermarkCommands } from "./watermark/watermark-commands";
@@ -44,8 +45,8 @@ export function registerAgentViewCommands(): () => void {
             execute: () => focused()?.setPopoverOpen(true),
         }),
     ];
-    // Agent watermark: Off / Subtle / Strong, the Settings → Appearance choice (watermark/).
-    offs.push(registerWatermarkCommands());
+    // Agent watermark: Off / Subtle / Strong (watermark/), then the person-message jump commands.
+    offs.push(registerWatermarkCommands(), registerMessageJumpCommands());
     offs.push(...PRESET_NAMES.map((name) =>
         commandRegistry.register({
             id: `agent:view:${name}`,

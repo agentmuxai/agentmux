@@ -404,9 +404,9 @@ fn a_socket_that_stays_open_is_written_at_most_every_few_minutes_like_any_other_
     let grant = signed_in(&store, t0);
     let id = SessionId::of_cookie(&grant.cookie);
     let written = std::fs::read(&path).unwrap();
-    assert!(store.is_live(id, t0 + Duration::from_secs(30)));
+    assert!(store.keep_alive(id, t0 + Duration::from_secs(30)));
     assert_eq!(std::fs::read(&path).unwrap(), written);
-    assert!(store.is_live(id, t0 + SAVE_EVERY + Duration::from_secs(1)));
+    assert!(store.keep_alive(id, t0 + SAVE_EVERY + Duration::from_secs(1)));
     let after = std::fs::read(&path).unwrap();
     let last_seen = |bytes: &[u8]| decode(&KeyBinding::Generated, u64::MAX, bytes).unwrap()[0].last_seen_secs;
     assert!(last_seen(&after) >= last_seen(&written));

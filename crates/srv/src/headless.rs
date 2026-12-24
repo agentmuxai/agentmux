@@ -29,6 +29,10 @@
 //! behind the LAN key and the pins. A browser on another machine is a reverse proxy's job, not srv's. For a
 //! client behind such a proxy, `--frontend-dir` serves the built frontend and
 //! `--allowed-origin` names the proxy's origin for CORS and the /ws check.
+//!
+//! The key opens the HTTP routes, not the app's own socket (`/ws`) or service route: a headless srv with no registered host
+//! (`--external-host-key-file`) and no sign-in of its own (`--frontend-dir`) admits no connection there, whatever key is
+//! sent (`server::channel_policy`).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -284,6 +288,12 @@ pub(crate) fn normalize_public_origin(origin: &str) -> Result<String, String> {
     let url = url::Url::parse(&normalized).map_err(|e| e.to_string())?;
     let loopback = url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port().is_some();
     if loopback { Ok(normalized) } else { Err("must be http://127.0.0.1:<port>".into()) }
+}
+
+/// The key file this process generated or was given for its own UI (`None` when the key came only
+/// from the environment): the Headless tray helper is passed this path to prove its local channel.
+pub(crate) fn key_file() -> Option<PathBuf> {
+    KEY_FILE.get().cloned()
 }
 
 /// Does this headless srv serve its own UI, so a browser signs in to it? (`--frontend-dir`.)

@@ -106,6 +106,22 @@ pub struct CommandHistoryLayerData {
     pub topic: Option<String>,
 }
 
+/// `agent:memory:history_undo_pass`: undo one pass of an agent's history as a whole (SPEC_DREAMS_V2 §5.7). Window only.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandHistoryUndoPassData {
+    pub agent_id: String,
+    pub pass_id: String,
+}
+
+/// What `agent:memory:history_undo_pass` changed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HistoryUndoPassResult {
+    /// How many entry versions this pass wrote were marked undone.
+    pub undone: usize,
+}
+
 /// `agent:memory:dreams_metrics`: the snapshots of the last `days` days (7, 30 or 90; anything else is 30). `refresh` takes them
 /// again first. The answer is `AgentMoveAnswer`'s object: `{ today, days, taken_at_ms, agents: [{ id, name }], snapshots: [...] }`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
@@ -129,6 +145,19 @@ pub struct CommandPollinationData {
     #[serde(default)]
     #[ts(optional, type = "number")]
     pub limit: Option<u32>,
+}
+
+/// `agent:memory:dream_groups`: the dream groups, in the order that ranks them. The answer is `AgentMoveAnswer`'s object:
+/// `{ groups: [{ id, name, selector, mode, order, proposers, checkers, preview }], never, error, draft }`; `preview` is the
+/// selector's answer (`count`, `agents`, `excluded`) plus `dreams_here`, the agents that dream under the group. With `draft`
+/// (a `dreams:groups` value not yet saved) it answers for that, so a panel previews an edit; a draft that cannot be read gives
+/// `error` and no groups.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamGroupsData {
+    #[serde(default)]
+    #[ts(optional, type = "any")]
+    pub draft: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
@@ -267,6 +296,17 @@ pub struct DreamDecisionResult {
     #[ts(type = "number")]
     pub steps: u32,
     pub stale: Vec<String>,
+    pub restore_plan: Vec<DreamRestoreFile>,
+}
+
+/// One file a restore would change: what it holds now and what the restore would write. `current` is null for a file that is
+/// not there, `restored` for one the restore removes.
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DreamRestoreFile {
+    pub file: String,
+    pub current: Option<String>,
+    pub restored: Option<String>,
 }
 
 /// `agent:memory:dream_now`: queue a dream of one agent's personal memory, which the loop runs at its next round when

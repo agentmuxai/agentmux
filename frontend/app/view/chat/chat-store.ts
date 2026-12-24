@@ -42,6 +42,10 @@ export function conversationById(id: string | null | undefined): ChatConversatio
 }
 
 let holders = 0;
+/** Conversations cached when the last pane closed: nothing was heard of them since, so they are read again. */
+const stale = new Set<string>();
+/** How often the last pane has closed: a read that was under way through one is stale too. */
+let closes = 0;
 let stop: (() => void) | null = null;
 let stopWatch: (() => void) | null = null;
 let generation = 0;
@@ -184,6 +188,7 @@ export function retainChat(): () => void {
         connect();
         stopWatch = onChatClientChange(() => {
             // A different client: what was read from the old one is not this one's.
+            stale.clear();
             batch(() => {
                 setMessages({});
                 setMore({});
@@ -201,19 +206,41 @@ export function retainChat(): () => void {
             stop = null;
             stopWatch?.();
             stopWatch = null;
+            for (const conversation of Object.keys(messages())) stale.add(conversation);
+            closes += 1;
+            // The list's counts go out of date too. A pane opened later waits for the list as it is then: a timeline
+            // reads its unread count as it opens, and an old count of none would open it at the end and mark all read.
+            generation += 1;
+            setConversations([]);
         }
     };
 }
 
-/** Reads the newest page of a conversation if none has been read yet. */
+/**
+ * The newest page, over a cache that stopped being told of changes: the page, then only what it can't hold, which is
+ * what arrived during the read and the pane's own unsent messages. Older pages go, as messages may be missing between.
+ */
+function freshened(cached: ChatMessage[], page: ChatMessage[]): ChatMessage[] {
+    const newest = page[page.length - 1]?.id ?? "";
+    const kept = cached.filter((m) => (isLocalOnly(m) ? !page.some((p) => m.client_id && p.client_id === m.client_id) : m.id > newest));
+    return kept.reduce((list, m) => merge(list, m), page);
+}
+
+/** Reads the newest page of a conversation if none has been read, or none since the last pane closed. */
 export async function loadMessages(conversation: string): Promise<void> {
     const c = client();
-    if (!c || messages()[conversation]) return;
+    if (!c || (messages()[conversation] && !stale.has(conversation))) return;
+    const closed = closes;
     const page = await c.read({ conversation, limit: CHAT_PAGE });
+    const again = stale.delete(conversation);
     batch(() => {
-        setMessages((all) => ({ ...all, [conversation]: all[conversation] ?? page }));
+        setMessages((all) => {
+            const cached = all[conversation];
+            return { ...all, [conversation]: !cached ? page : again ? freshened(cached, page) : cached };
+        });
         setMore((m) => ({ ...m, [conversation]: page.length >= CHAT_PAGE }));
     });
+    if (closed !== closes) stale.add(conversation);
 }
 
 /** Reads the page before the oldest one shown. */
@@ -221,7 +248,7 @@ export async function loadOlder(conversation: string): Promise<void> {
     const c = client();
     const shown = messages()[conversation];
     const oldest = shown?.find((m) => !isLocalOnly(m));
-    if (!c || !oldest) return;
+    if (!c || !oldest || stale.has(conversation)) return;
     const page = await c.read({ conversation, before: oldest.id, limit: CHAT_PAGE });
     batch(() => {
         setMessages((all) => ({
@@ -335,30 +362,30 @@ export async function sendMessage(conversation: string, text: string, replyTo?: 
 /** The files of messages that failed to send (not refused), by client id, for the resend. */
 const unsentFiles = new Map<string, ChatAttachmentRef[]>();
 
-/** Sends a failed message again, as the same message in the timeline. */
+/**
+ * Sends a failed message again, as the same message in the timeline. It is named by its own id: a message srv stored
+ * carries no client id (srv answers the sender's own message named this way), and one still local to this pane has its
+ * client id as its id.
+ */
 export async function resendMessage(message: ChatMessage): Promise<void> {
     const c = client();
-    if (!c || !message.client_id) return;
-    const { client_id, conversation, body } = message;
-    setMessages((all) => ({
-        ...all,
-        [conversation]: (all[conversation] ?? []).map((m) => (m.client_id === client_id ? { ...m, state: "sending" as const } : m)),
-    }));
+    if (!c) return;
+    const { id, conversation, body } = message;
+    const mark = (state: "sending" | "failed") =>
+        setMessages((all) => ({ ...all, [conversation]: (all[conversation] ?? []).map((m) => (m.id === id ? { ...m, state } : m)) }));
+    mark("sending");
     try {
-        const files = unsentFiles.get(client_id);
-        const stored = await c.post({ conversation, body, reply_to: message.reply_to, client_id, ...mentionsFor(conversation, body), ...(files ? { attachments: files } : {}) });
-        unsentFiles.delete(client_id);
-        setMessages((all) => ({ ...all, [conversation]: settle(all[conversation] ?? [], stored, client_id) }));
+        const files = unsentFiles.get(id);
+        const stored = await c.post({ conversation, body, reply_to: message.reply_to, client_id: id, ...mentionsFor(conversation, body), ...(files ? { attachments: files } : {}) });
+        unsentFiles.delete(id);
+        setMessages((all) => ({ ...all, [conversation]: settle(all[conversation] ?? [], stored, id) }));
         setFailures((f) => {
-            const { [client_id]: _gone, ...rest } = f;
+            const { [id]: _gone, ...rest } = f;
             return rest;
         });
     } catch (e) {
-        setMessages((all) => ({
-            ...all,
-            [conversation]: (all[conversation] ?? []).map((m) => (m.client_id === client_id ? { ...m, state: "failed" as const } : m)),
-        }));
-        setFailures((f) => ({ ...f, [client_id]: e instanceof Error ? e.message : String(e) }));
+        mark("failed");
+        setFailures((f) => ({ ...f, [id]: e instanceof Error ? e.message : String(e) }));
     }
 }
 
@@ -427,6 +454,7 @@ export function resetChatStore(): void {
     stopWatch?.();
     stopWatch = null;
     generation += 1;
+    stale.clear();
     clearTimeout(jumpTimer);
     batch(() => {
         setJump(null);

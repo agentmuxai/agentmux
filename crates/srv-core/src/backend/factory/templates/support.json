@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "0.1",
+  "id": "support",
+  "version": 1,
+  "type": "Support and triage",
+  "name": "Support and triage",
+  "description": "Incoming requests are triaged, answered and resolved, with a person approving the sensitive ones.",
+  "stages": [
+    {
+      "id": "new",
+      "name": "New",
+      "colour": "muted",
+      "takes": [
+        "backlog"
+      ]
+    },
+    {
+      "id": "triage",
+      "name": "Triage",
+      "colour": "research",
+      "takes": [
+        "research"
+      ],
+      "seat": "triager"
+    },
+    {
+      "id": "answering",
+      "name": "Answering",
+      "colour": "active",
+      "takes": [
+        "specd",
+        "progress"
+      ],
+      "seat": "responder"
+    },
+    {
+      "id": "needs",
+      "name": "Needs a person",
+      "colour": "attention",
+      "takes": [
+        "needs"
+      ]
+    },
+    {
+      "id": "resolved",
+      "name": "Resolved",
+      "colour": "done",
+      "takes": [
+        "review",
+        "merged",
+        "released"
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "id": "reply-approval",
+      "label": "Reply approval",
+      "after": "specd",
+      "who": "person",
+      "needs": "marks",
+      "resets_on": "none"
+    },
+    {
+      "id": "escalation",
+      "label": "Escalation",
+      "after": "research",
+      "who": "agent",
+      "needs": "marks",
+      "resets_on": "none"
+    }
+  ],
+  "workers": [
+    {
+      "seat": "triager",
+      "harness": "claude",
+      "suggested_model": "fast, lower cost",
+      "instructions": "You read each new request, say what kind it is, and route it."
+    },
+    {
+      "seat": "responder",
+      "harness": "claude",
+      "suggested_model": "strong",
+      "instructions": "You write the answer to each request and ask a person before sending a sensitive one."
+    }
+  ]
+}

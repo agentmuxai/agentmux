@@ -4,6 +4,7 @@
 //! The commands every WebSocket connection registers, in the order `register_handlers` adds them.
 //! Moved out of `websocket.rs` unchanged; each command with a body of its own is a named handler.
 
+use crate::backend::storage::person_text;
 use std::sync::Arc;
 
 use crate::backend::background_task_feed::publish_background_task_updated;
@@ -13,6 +14,7 @@ use crate::backend::obj::{Block, MetaMapType, MuxObjUpdate, mux_obj_to_value};
 use crate::backend::storage::store::Store;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
+    CommandPersonTimeZoneData, COMMAND_PERSON_TIME_ZONE,
     AgentShutdownKeepResult, AiRateLimitResult, AppInfoResult, CommandAgentAnswerData, CommandAgentCancelData,
     CommandAgentShutdownKeepData, CommandAmbientNarrateData, CommandBackgroundTaskCompletionData,
     CommandBackgroundTaskPidData, CommandBlockInputData, CommandControllerResyncData, CommandCreateSubBlockData,
@@ -45,6 +47,7 @@ pub(super) fn register_handlers(engine: &Arc<WshRpcEngine>, state: AppState, con
     register_agent_questions(engine, &state);
     register_feature_handlers(engine, &state);
     register_event_history_and_settings(engine, &state);
+    register_person_time_zone(engine, &state, &conn_id);
     register_service_handlers(engine, &state, &conn_id);
 }
 
@@ -219,7 +222,18 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
     // this is now suppressed unless RUST_LOG=debug is set.
     tracing::debug!(oref = %oref_str, keys = ?meta_keys, "SetMeta");
     crate::server::browser_owner::guard_client_meta_write(&oref_str, &cmd.meta)?;
-    update_object_meta(&mstore, &oref_str, &cmd.meta)?;
+    // Text kept to be sent as the person's is stored only for the person's window.
+    let (theirs, rest): (MetaMapType, MetaMapType) = cmd.meta.clone().into_iter().partition(|(key, _)| person_text::is_key(key));
+    if !theirs.is_empty() {
+        crate::server::agent_handlers::window_only(ctx)?;
+    }
+    update_object_meta(&mstore, &oref_str, &rest)?;
+    if let Some(block_id) = oref_str.strip_prefix("block:") {
+        for (key, value) in theirs {
+            let value = (!value.is_null()).then_some(value);
+            mstore.set_person_text(block_id, &key, value).map_err(|e| format!("setmeta: {e}"))?;
+        }
+    }
     // Per-agent zoom persistence (SPEC_AGENT_ZOOM_PERSISTENCE): the
     // frontend writes term:zoom via this WebSocket path, not the HTTP
     // UpdateObjectMeta handler where the mirror was originally placed.
@@ -258,7 +272,7 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
 
 /// `setmeta` from a connection registered as an agent: a block's meta is written only on the pane that agent runs, the
 /// meta of any other object (tab, window, workspace) is the person's, and Take over (clearing a browser pane's owner) is
-/// the person's too, so an agent never writes it.
+/// the person's too, so an agent never writes it. On its own pane it writes only [`AGENT_PANE_KEYS`].
 fn refuse_agent_meta_write(mstore: &Store, ctx: &RpcContext, oref: &str, meta: &MetaMapType) -> Result<(), String> {
     if ctx.agent_id.is_empty() {
         return Ok(());
@@ -266,8 +280,16 @@ fn refuse_agent_meta_write(mstore: &Store, ctx: &RpcContext, oref: &str, meta: &
     if meta.get(crate::server::browser_owner::OWNER_META_KEY).is_some_and(serde_json::Value::is_null) {
         return Err("FORBIDDEN: Take over a browser pane is the person's act; an agent that is done with a pane closes it or leaves it".to_string());
     }
-    super::pane_caller::agent_writes_meta_of(mstore, ctx, oref)
+    super::pane_caller::agent_writes_meta_of(mstore, ctx, oref)?;
+    if let Some(key) = meta.keys().find(|key| !AGENT_PANE_KEYS.contains(&key.as_str())) {
+        return Err(format!("FORBIDDEN: an agent's connection writes only {} on its pane, not {key}", AGENT_PANE_KEYS.join(", ")));
+    }
+    Ok(())
 }
+
+/// What an agent's connection writes on the pane it runs: how the pane is named. Who it is and how it runs are not
+/// the agent's to write here.
+const AGENT_PANE_KEYS: [&str; 3] = ["frame:title", "term:osc_title", "term:reported_agent"];
 
 /// `getmeta`: an object's metadata (the whole object when it has no `meta` field).
 fn get_meta(state: &AppState, data: serde_json::Value) -> Result<serde_json::Value, String> {
@@ -1003,7 +1025,7 @@ fn register_feature_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // Tool store handlers (gettoolstatus, installtool)
     super::tool_handlers::register_tool_handlers(engine, &state);
 
-    // Provider model catalog (providers.models → authoritative /v1/models list)
+    // Provider model catalog (providers.models → Codex's and ACP harnesses' lists; Claude keeps the bundled catalog)
     super::providers_handlers::register_providers_handlers(engine, &state);
 
     // reactive.registrations → Stash "Registration" tab live status (#2696)
@@ -1034,19 +1056,47 @@ fn register_event_history_and_settings(engine: &Arc<WshRpcEngine>, state: &AppSt
     let s = state.clone();
     engine.register_typed(COMMAND_SET_CONFIG, move |data: serde_json::Value, ctx| {
         let s = s.clone();
-        async move { set_config(&s, data, &ctx) }
+        async move {
+            let held = super::gateway_change::hold(&s, &data, &ctx).await;
+            match held {
+                Some(answer) => answer,
+                None => set_config(&s, data, &ctx),
+            }
+        }
     });
 }
 
-/// `setconfig`: merge settings keys into `settings.json` and the in-memory config, then broadcast it.
+/// `person.timezone`: the page says which zone the person is in. Only the person's own page: the day their daily limits count
+/// starts by it.
+fn register_person_time_zone(engine: &Arc<WshRpcEngine>, state: &AppState, conn_id: &str) {
+    let (s, conn_id, connection) = (state.clone(), conn_id.to_string(), Arc::downgrade(engine));
+    engine.register_typed(COMMAND_PERSON_TIME_ZONE, move |cmd: CommandPersonTimeZoneData, ctx| {
+        let (s, conn_id, connection) = (s.clone(), conn_id.clone(), connection.clone());
+        async move {
+            ctx.operator_only("only the person's own page says their time zone")?;
+            let Some(connection) = connection.upgrade() else { return Ok(()) };
+            crate::backend::person_zone::page_said(&s.id_store, &conn_id, &connection, &cmd.zone)
+        }
+    });
+}
+
+/// `setconfig`: what only the person changes is refused, the rest is written.
 fn set_config(state: &AppState, data: serde_json::Value, ctx: &RpcContext) -> Result<(), String> {
     if let Some(keys) = data.as_object() {
         crate::backend::settings_consent::refuse_unless_person(ctx, keys)?;
+        let now = state.config_watcher.get_settings().extra;
+        crate::backend::settings_consent::refuse_turning_attach_on(ctx, keys, &now)?;
     }
+    write_settings(state, data, &ctx.agent_id)
+}
+
+/// Merge settings keys into `settings.json` and the in-memory config, then broadcast it. The caller has let the write
+/// through; it is recorded as `agent_id`'s.
+pub(crate) fn write_settings(state: &AppState, data: serde_json::Value, agent_id: &str) -> Result<(), String> {
     let cw = state.config_watcher.clone();
     let eb = state.event_bus.clone();
     let lan_listeners = state.lan_listeners.clone();
-    let new_keys = crate::backend::supervisor::settings::parse_setconfig(data, &ctx.agent_id)?;
+    let new_keys = crate::backend::supervisor::settings::parse_setconfig(data, agent_id)?;
     let removed: Vec<String> = new_keys.iter().filter(|(_, v)| v.is_null()).map(|(k, _)| k.clone()).collect();
 
     // 1. Write to disk (fs watcher will re-broadcast, harmlessly)
@@ -1140,6 +1190,9 @@ fn register_service_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
     // OS notification Router (notify.emit / focus / ack / test / takeactivation
     // — docs/specs/SPEC_OS_NOTIFICATIONS_SYSTEM_2026_09_24.md §3.3).
     super::notify_handlers::register_notify_handlers(engine, &state, conn_id.to_string());
+
+    // vault.deepseek_key: the DeepSeek key from a page with no host, the person's alone.
+    super::vault_person_key::register(engine, &state);
 
     // operator.challenge: this connection's first step in proving it is the AgentMux window.
     super::operator_proof::register_challenge(engine);

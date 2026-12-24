@@ -33,6 +33,10 @@ use super::work_boards::{
 };
 use super::StoreError;
 
+#[path = "work_board_match.rs"]
+mod matching;
+pub use matching::TaskMatch;
+
 /// The cards' and their history's tables are created and migrated by [`super::work_schema`]
 /// (versioned, ordered steps), with the rest of the Kanban's.
 
@@ -372,58 +376,6 @@ impl Store {
         super::work_spend::attach_tokens(&conn, &mut one)?;
         let [t] = one;
         Ok(Some(t))
-    }
-
-    /// The tasks the board shows: every one not finished, and the finished
-    /// ones (done, cancelled, failed) that changed since `finished_since_ms`.
-    /// Gives every task a card first, so older builds' tasks get numbers.
-    pub fn work_board_list(&self, finished_since_ms: i64, limit: usize, now_ms: i64) -> Result<Vec<BoardTask>, StoreError> {
-        self.work_board_list_in(None, finished_since_ms, limit, now_ms)
-    }
-
-    /// [`Self::work_board_list`] for one board (by id), or every board when `None`.
-    pub fn work_board_list_in(
-        &self,
-        board_id: Option<&str>,
-        finished_since_ms: i64,
-        limit: usize,
-        now_ms: i64,
-    ) -> Result<Vec<BoardTask>, StoreError> {
-        let conn = self.conn().lock().unwrap();
-        number_unboarded(&conn)?;
-        let mut stmt =
-            conn.prepare("SELECT id FROM db_work_queue WHERE id NOT IN (SELECT work_id FROM db_work_cards) ORDER BY created_at")?;
-        let missing = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
-        drop(stmt);
-        for id in &missing {
-            ensure_card(&conn, id, now_ms)?;
-        }
-        let sql = format!(
-            "SELECT {q}, {CARD_COLS} FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
-              WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
-                AND (?3 = '' OR c.board_id = ?3)
-              ORDER BY q.updated_at DESC
-              LIMIT ?2",
-            q = q_cols(),
-            done = work_state::DONE,
-            cancelled = work_state::CANCELLED,
-            failed = work_state::FAILED,
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params![finished_since_ms, limit as i64, board_id.unwrap_or("")], |r| {
-            Ok(BoardTask { item: row_to_item(r)?, card: row_to_card(r)? })
-        })?;
-        let mut out = Vec::new();
-        for r in rows {
-            out.push(r?);
-        }
-        attach_boards(&conn, &mut out)?;
-        attach_after(&conn, &mut out)?;
-        super::work_prs::attach_prs(&conn, &mut out)?;
-        super::work_card_prs::attach_card_prs(&conn, &mut out)?;
-        super::work_media::attach_media(&conn, &mut out)?;
-        super::work_spend::attach_tokens(&conn, &mut out)?;
-        Ok(out)
     }
 
     /// The rows changed at or since `since_ms` (by queue or card update), among the tasks the list shows, and the
@@ -972,9 +924,11 @@ impl Store {
                          OR (q.target_agent_uid = '' AND (q.target_agent = '' OR q.target_agent = ?1)))
                     AND (q.target_group = ''{groups})
                     AND (?7 = '' OR q.kind = ?7)
+                    AND {hold}
                     AND NOT {waits}
                   RETURNING {COLS}",
                 claimed = work_state::CLAIMED,
+                hold = super::work_factory_stages::hold_exclusion_sql("q"),
                 waits = WAITS_ON_UNFINISHED,
             );
             let expires = now_ms + lease_ms;
@@ -1060,28 +1014,56 @@ impl Store {
         now_ms: i64,
         lease_ms: i64,
     ) -> Result<Option<WorkItem>, StoreError> {
+        self.work_start_for_kind(work_id, agent, uid, None, now_ms, lease_ms)
+    }
+
+    /// [`Store::work_start_for`] that also sets the task's kind in the same write (`None` keeps it), so a task a
+    /// factory moves to another stage is never claimed under its old kind.
+    pub fn work_start_for_kind(
+        &self,
+        work_id: &str,
+        agent: &str,
+        uid: &str,
+        kind: Option<&str>,
+        now_ms: i64,
+        lease_ms: i64,
+    ) -> Result<Option<WorkItem>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let sql = format!(
-            "UPDATE db_work_queue
+            "UPDATE db_work_queue AS q
                 SET state = '{claimed}', claimed_by = ?2, claimed_by_uid = ?3, claim_expires = ?4,
                     target_agent = ?2, target_agent_uid = ?3, target_group = '',
                     attempts = attempts + 1,
                     max_attempts = MAX(max_attempts, attempts + 1),
-                    expired_holder = '', expired_holder_uid = '', updated_at = ?5
-              WHERE id = ?1 AND state IN ('{open}', '{held}')
+                    expired_holder = '', expired_holder_uid = '', updated_at = ?5,
+                    kind = COALESCE(?6, kind)
+              WHERE q.id = ?1 AND q.state IN ('{open}', '{held}')
+                AND {hold}
               RETURNING {COLS}",
             claimed = work_state::CLAIMED,
             open = work_state::OPEN,
             held = work_state::HELD,
+            hold = super::work_factory_stages::hold_exclusion_sql("q"),
         );
         Ok(conn
-            .query_row(&sql, params![work_id, agent, uid, now_ms + lease_ms, now_ms], row_to_item)
+            .query_row(&sql, params![work_id, agent, uid, now_ms + lease_ms, now_ms, kind], row_to_item)
             .optional()?)
+    }
+
+    /// Set a task's kind, only while its attempt is still `attempt`.
+    pub fn work_set_kind(&self, work_id: &str, kind: &str, attempt: i64, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE db_work_queue SET kind = ?2, updated_at = ?3 WHERE id = ?1 AND attempts = ?4",
+            params![work_id, kind, now_ms, attempt],
+        )? > 0)
     }
 
     /// Undo [`Store::work_start_for`] when the task couldn't be delivered: it
     /// waits again as it did before (`state`, `target_agent`, its UID), and
-    /// the attempt it was given is taken back. Only while that claim stands.
+    /// the attempt it was given is taken back. The group aim that start
+    /// cleared stays empty; the caller writes it back with
+    /// [`Store::work_restore_group`]. Only while that claim stands.
     pub fn work_unstart(
         &self,
         work_id: &str,
@@ -1102,6 +1084,22 @@ impl Store {
                 c = work_state::CLAIMED
             ),
             params![work_id, agent, attempt, state, target_agent, target_uid, now_ms],
+        )? > 0)
+    }
+
+    /// Put back the group aim [`Store::work_start_for`] cleared, after
+    /// [`Store::work_unstart`] has returned the task to waiting. Only while
+    /// nobody holds it.
+    pub fn work_restore_group(&self, work_id: &str, group: &str, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.execute(
+            &format!(
+                "UPDATE db_work_queue SET target_group = ?2, updated_at = ?3
+                  WHERE id = ?1 AND claimed_by = '' AND state IN ('{open}', '{held}')",
+                open = work_state::OPEN,
+                held = work_state::HELD,
+            ),
+            params![work_id, group, now_ms],
         )? > 0)
     }
 
@@ -1183,13 +1181,15 @@ impl Store {
     /// holds it (same attempt, fresh lease).
     pub fn work_send_back(&self, work_id: &str, now_ms: i64, lease_ms: i64) -> Result<Option<Moved>, StoreError> {
         let expires = now_ms + lease_ms;
-        self.work_move(work_id, &[work_state::REVIEW], work_state::CLAIMED, "claim_expires = ?5", &[&expires], now_ms)
+        let moved = self.work_move(work_id, &[work_state::REVIEW], work_state::CLAIMED, "claim_expires = ?5", &[&expires], now_ms)?;
+        self.factory_gates_undone_by_send_back(work_id, moved.is_some(), now_ms);
+        Ok(moved)
     }
 
     /// The operator sends a handed-in task back when its holder is gone: it
     /// waits again, for that agent.
     pub fn work_send_back_waiting(&self, work_id: &str, now_ms: i64) -> Result<Option<Moved>, StoreError> {
-        self.work_move(
+        let moved = self.work_move(
             work_id,
             &[work_state::REVIEW, work_state::BLOCKED],
             work_state::OPEN,
@@ -1197,7 +1197,9 @@ impl Store {
              claim_expires = NULL, max_attempts = MAX(max_attempts, attempts + 1)",
             &[],
             now_ms,
-        )
+        )?;
+        self.factory_gates_undone_by_send_back(work_id, moved.is_some(), now_ms);
+        Ok(moved)
     }
 
     /// Whether one of the tasks numbered `nums` is waiting on `agent`: open,
@@ -1392,9 +1394,11 @@ fn claim_expired_locked(
             AND ((q.expired_holder_uid <> '' AND q.expired_holder_uid = ?5)
                  OR ((q.expired_holder_uid = '' OR ?5 = '') AND q.expired_holder <> '' AND q.expired_holder = ?1))
             AND (?7 = '' OR q.kind = ?7)
+            AND {hold}
             AND NOT {waits}
           RETURNING {COLS}",
         claimed = work_state::CLAIMED,
+        hold = super::work_factory_stages::hold_exclusion_sql("q"),
         waits = WAITS_ON_UNFINISHED,
     );
     let expires = now_ms + lease_ms;

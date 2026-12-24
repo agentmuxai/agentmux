@@ -82,17 +82,21 @@ describe("opening", () => {
         expect(document.activeElement).toBe(line("tab:new"));
     });
 
-    it("keeps the global keys off until the last recorder is closed", () => {
+    it("turns the global keys off only while a recorder has the focus, however many are open", () => {
         render(() => <KeyboardSection />);
         const first = open("New tab");
-        open("Close tab");
+        const second = open("Close tab");
         expect(h.off).toHaveBeenCalledTimes(1);
+        expect(h.on).not.toHaveBeenCalled();
+        // Closing one gives its line the focus, so the one still open is not recording.
         press(first, "Escape", "Escape");
         expect(recorder("New tab")).toBeNull();
         expect(recorder("Close tab")).toBeTruthy();
-        expect(h.on).not.toHaveBeenCalled();
-        fireEvent.click(button("Cancel"));
         expect(h.on).toHaveBeenCalledTimes(1);
+        second.focus();
+        expect(h.off).toHaveBeenCalledTimes(2);
+        fireEvent.click(button("Cancel"));
+        expect(h.on).toHaveBeenCalledTimes(2);
     });
 
     it("labels the button Set key for a command with no key", () => {

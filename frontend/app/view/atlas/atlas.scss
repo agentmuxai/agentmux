@@ -79,6 +79,11 @@
     border-radius: var(--radius-sm);
 }
 
+.atlas-legend__line {
+    flex: none;
+    overflow: visible;
+}
+
 .atlas-legend__name {
     color: var(--main-text-color);
     font-weight: 600;
@@ -103,6 +108,44 @@
         flex: 1 1 140px;
         min-width: 0;
     }
+}
+
+.atlas-bar__search {
+    display: flex;
+    flex: 1 1 140px;
+    min-width: 0;
+
+    &[hidden] {
+        display: none;
+    }
+}
+
+// In a small pane: one short row. The search, while it is open, has a row of its own over it.
+.atlas-bar--folded {
+    gap: var(--space-1);
+    padding: var(--space-1);
+
+    .atlas-bar__search {
+        flex-basis: 100%;
+    }
+
+    // The map's own buttons stand together at the end.
+    .ui-segmented {
+        margin-right: auto;
+    }
+
+    .atlas-bar__hosts {
+        margin-right: auto;
+        white-space: nowrap;
+    }
+
+    .ui-segmented:has(+ .atlas-bar__hosts:not([hidden])) {
+        margin-right: 0;
+    }
+}
+
+.atlas-bar--tight {
+    gap: 0;
 }
 
 .atlas-viewport {
@@ -180,11 +223,53 @@
     font-size: var(--text-xs);
 }
 
+.atlas-pan {
+    position: absolute;
+    left: 0;
+    top: 0;
+}
+
 .atlas-world {
     position: absolute;
     left: 0;
     top: 0;
     transform-origin: 0 0;
+}
+
+// While it is dragged the map is a layer of its own: the browser moves the picture it has and paints none of the cards again
+// (it painted all of them at every step). Only then: a layer kept at rest would hold its picture in memory, and would be
+// stretched, not drawn sharp, by a zoom.
+.atlas-pan--panning {
+    will-change: transform;
+    // Too faint to change a pixel, and needed: with something of its own to paint, this element and the scaled map in it are
+    // one picture, drawn at the size it is shown. Without, a map smaller than life is shrunk from a larger one, and blurred.
+    background: rgb(0 0 0 / 0.002);
+}
+
+// Agents came or went: the cards, the lines and the map move to their new places. Never while a hand is on
+// the map: a drag must be under the pointer, not on its way there. In a view the person has set, the map and its cards take
+// the same time and curve, so the card that stays where it is does not stir on the way.
+.atlas-pan--calm,
+.atlas-world--calm {
+    transition: transform var(--duration-slow) var(--ease-out);
+
+    .atlas-node {
+        transition:
+            left var(--duration-slow) var(--ease-out),
+            top var(--duration-slow) var(--ease-out);
+    }
+
+    .atlas-edge {
+        transition: d var(--duration-slow) var(--ease-out);
+    }
+
+    &,
+    .atlas-node,
+    .atlas-edge {
+        @include mixins.when-motion-reduced(transition) {
+            transition: none;
+        }
+    }
 }
 
 .atlas-empty {
@@ -213,6 +298,13 @@
 
     &--spawned {
         stroke-dasharray: 4 3;
+    }
+
+    // A further lead: a long dash, so it is not taken for the spawned line's short one or a task's dotted one, at 60% of the
+    // reports-to line's strength.
+    &--also {
+        stroke-dasharray: 8 5;
+        stroke-opacity: 0.33;
     }
 }
 
@@ -507,6 +599,21 @@
     justify-content: center;
     gap: 2px;
     min-height: 0;
+}
+
+// Only the state and the name, in letters as large as the card holds: a small pane with many agents (atlas-layout.ts COMPACT_H).
+.atlas-node--compact {
+    padding: 0 2px 0 3px;
+
+    .atlas-node__name {
+        font-size: var(--atlas-name-size, var(--text-sm));
+        line-height: 1.15;
+    }
+
+    .atlas-node__dot {
+        width: 11px;
+        height: 11px;
+    }
 }
 
 .atlas-node--tasks {

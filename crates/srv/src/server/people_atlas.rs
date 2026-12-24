@@ -73,7 +73,7 @@ pub struct SharedAtlasAgent {
 pub struct SharedAtlasEdge {
     pub from: String,
     pub to: String,
-    #[ts(type = r#""lead" | "spawned""#)]
+    #[ts(type = r#""lead" | "spawned" | "also_lead""#)]
     pub kind: String,
 }
 
@@ -145,9 +145,18 @@ pub fn sanitize(a: SharedAtlas) -> SharedAtlas {
         .into_iter()
         .filter(|e| keys.contains(e.from.as_str()) && keys.contains(e.to.as_str()))
         .take(MAX_EDGES)
-        .map(|e| SharedAtlasEdge { from: e.from, to: e.to, kind: if e.kind == "spawned" { "spawned".into() } else { "lead".into() } })
+        .map(|e| SharedAtlasEdge { from: e.from, to: e.to, kind: edge_kind(&e.kind).into() })
         .collect();
     SharedAtlas { hosts, agents, edges }
+}
+
+/// The kinds of line the map shows. Any other kind a window reports is shown as a plain reports-to line.
+fn edge_kind(kind: &str) -> &'static str {
+    match kind {
+        "spawned" => "spawned",
+        "also_lead" => "also_lead",
+        _ => "lead",
+    }
 }
 
 /// What `person_id` may see of `map`: each host and agent only when `people_may(person, "atlas", ref, "read")`

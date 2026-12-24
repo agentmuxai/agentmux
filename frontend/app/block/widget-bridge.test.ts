@@ -15,7 +15,7 @@ import { themeTokens } from "@/app/themes/theme-tokens";
 // Two sectioned panes, as their manifests declare them (pane-sections.ts).
 const unregister: (() => void)[] = [];
 beforeAll(() => {
-    for (const [view, ids] of [["drone", ["jobs", "drones"]], ["vault", ["cards", "logins"]], ["swarm", ["supervisor", "broadcast"]], ["memory", ["global", "skills"]]] as const) {
+    for (const [view, ids] of [["drone", ["drones", "runs"]], ["vault", ["cards", "logins"]], ["swarm", ["supervisor", "broadcast"]], ["memory", ["global", "skills"]]] as const) {
         unregister.push(
             registerPaneTab({
                 apiVersion: 1,
@@ -309,7 +309,7 @@ describe("permissions", () => {
         const h = host(pkg({ granted: ["panes"] }));
         const state = await ready(h);
         await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "warden:section": "jobs", cmd: "x" } });
-        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "jobs" }, "right");
+        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "drones" }, "right");
         await handleBridgeRequest(h, state, "panes.open", { view: "swarm", meta: { "swarm:section": "broadcast", cmd: "x" } });
         expect(h.openPane).toHaveBeenLastCalledWith("swarm", { "swarm:section": "broadcast" }, "right");
         // The Kanban moved from Warden to the Swarm and then out of it: either old call opens the Kanban pane (MOVED_SECTIONS).
@@ -333,13 +333,13 @@ describe("permissions", () => {
         const gone = await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "warden:section": "lan" } });
         expect(JSON.stringify(gone)).toMatch(/that section is gone: LAN peers are in the status bar/);
         await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "vault:section": "nope", "vault:request": "r1" } });
-        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "jobs" }, "right");
+        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "drones" }, "right");
         // Through an old view name, the section would land under a key the pane doesn't read: dropped.
         await handleBridgeRequest(h, state, "panes.open", { view: "old-memory", meta: { "old-memory:section": "skills", "memory:section": "skills" } });
         expect(h.openPane).toHaveBeenLastCalledWith("old-memory", {}, "right");
         // A section the pane doesn't declare is dropped.
         await handleBridgeRequest(h, state, "panes.open", { view: "warden", meta: { "warden:section": "nope" } });
-        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "jobs" }, "right");
+        expect(h.openPane).toHaveBeenLastCalledWith("drone", { "drone:section": "drones" }, "right");
         // Another pane's section key does nothing on this one.
         await handleBridgeRequest(h, state, "panes.open", { view: "memory", meta: { "warden:section": "jobs" } });
         expect(h.openPane).toHaveBeenLastCalledWith("memory", {}, "right");
@@ -391,6 +391,35 @@ describe("permissions", () => {
         }
         const e = errorOf(await handleBridgeRequest(h, state, "net.fetch", { url: "https://api.github.com/user" }));
         expect(e.data).toEqual({ permission: "net:https://api.github.com" });
+    });
+
+    it("says an address isn't absolute before it speaks of a permission, and asks the permission of every absolute one", async () => {
+        const h = host(pkg({ granted: ["net:https://api.github.com"] }));
+        h.srv = vi.fn(async () => ({}));
+        const state = await ready(h);
+        const fetchError = async (params: Record<string, unknown>) => errorOf(await handleBridgeRequest(h, state, "net.fetch", params));
+        for (const url of ["/user", "user", "//api.github.com/user", "api.github.com/user", "https://", "", undefined, null]) {
+            const e = await fetchError({ url });
+            expect(e.code, String(url)).toBe(ERR.INVALID_PARAMS);
+            expect(e.message).toContain("absolute");
+        }
+        expect((await fetchError({})).code).toBe(ERR.INVALID_PARAMS);
+        const denied: [string, string][] = [
+            ["http://api.github.com/user", "net:http://api.github.com"],
+            ["https://api.github.com:8443/user", "net:https://api.github.com:8443"],
+            ["https://api.github.com@evil.example/user", "net:https://evil.example"],
+            ["http://127.0.0.1/", "net:http://127.0.0.1"],
+            ["file:///etc/hosts", "net:null"],
+            ["data:text/plain,hi", "net:null"],
+            ["javascript:1", "net:null"],
+        ];
+        for (const [url, permission] of denied) {
+            const e = await fetchError({ url });
+            expect(e.code, url).toBe(ERR.PERMISSION_DENIED);
+            expect(e.data).toEqual({ permission });
+        }
+        expect(h.srv).not.toHaveBeenCalled();
+        expect(await handleBridgeRequest(h, state, "net.fetch", { url: "https://api.github.com/user" })).toEqual({ result: {} });
     });
 
     it("matches net origins exactly, subdomains only under *., ports included", () => {
@@ -466,6 +495,19 @@ describe("the calls W3 adds", () => {
         expect(errorOf(await handleBridgeRequest(h, state, "files.save", { name: "x", dataBase64: "%%" })).code).toBe(ERR.INVALID_PARAMS);
         await handleBridgeRequest(h, state, "clipboard.writeText", { text: "copied" });
         expect(h.writeClipboard).toHaveBeenCalledWith("copied");
+    });
+
+    it("names the clipboard's limit, and keeps invalid-params for what isn't text", async () => {
+        const h = host(pkg({ granted }));
+        h.writeClipboard = vi.fn(async () => {});
+        const state = await ready(h);
+        const copy = (text?: unknown) => handleBridgeRequest(h, state, "clipboard.writeText", { text });
+        const big = errorOf(await copy("x".repeat(1024 * 1024 + 1)));
+        expect(big.code).toBe(ERR.LIMIT_EXCEEDED);
+        expect(big.data).toEqual({ limit: "clipboard" });
+        for (const wrong of [undefined, null, 5, ["a"], { length: 1024 * 1024 + 1 }]) expect(errorOf(await copy(wrong)).code).toBe(ERR.INVALID_PARAMS);
+        expect(h.writeClipboard).not.toHaveBeenCalled();
+        expect(await copy("x".repeat(1024 * 1024))).toEqual({ result: {} });
     });
 
     it("says unavailable where this host can't do it", async () => {

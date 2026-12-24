@@ -31,8 +31,10 @@
  * docs/specs/SPEC_AMBIENT_SWARM_SUMMARY_HARDENING_2026_10_02.md section 5.4.
  */
 
-import { readSwarmSummary } from "./activitySummary";
+import { t } from "@/app/i18n/i18n";
+import { readSwarmSummary, TITLE_SHOWN_MAX_MS } from "./activitySummary";
 import { META_AWAITING_BROWSER, META_AWAITING_CONFIRM, rankAgentStatus, type AgentStatus } from "./agent-status";
+import { isUnusableRoute } from "./agent-unavailable";
 import { isUsableTitle } from "./ambient-title";
 import { META_TITLE_AT } from "./meta-keys";
 import { supervisorPauseReason } from "./supervisor";
@@ -213,9 +215,12 @@ export const FRESH_STATUS_MS = 60 * 60_000;
  * is not the agent's word, so it does not count here, and neither does an old line.
  */
 export function readPaneSummary(meta: Record<string, unknown> | undefined, now: number = Date.now()): string | null {
-    const title = readSwarmSummary(meta);
+    const title = readSwarmSummary(meta, now);
     const phrase = readLivePhrase(meta, now);
     if (!phrase || phrase.source !== "declared" || phrase.setAt === undefined) return title;
+    // No title to show (none yet, or one too old to trust): the agent's own line, up to a day old,
+    // is better than an empty row.
+    if (title === null && (phrase.ageMs ?? Infinity) <= TITLE_SHOWN_MAX_MS) return phrase.text;
     if ((phrase.ageMs ?? Infinity) > FRESH_STATUS_MS) return title;
     const titleAt = meta?.[META_TITLE_AT];
     const titleIsNewer = title !== null && typeof titleAt === "number" && titleAt >= phrase.setAt;
@@ -267,6 +272,13 @@ export function awaitsBrowserAnswer(meta: Record<string, unknown> | undefined, s
     return status !== "running" && meta?.[META_AWAITING_BROWSER] === true;
 }
 
+/** The title of the failure srv keeps on the block while the agent's last turn is the one that failed. */
+function lastFailureTitle(meta: Record<string, unknown> | undefined): string | null {
+    if (isUnusableRoute(meta?.["agent:last_failure"])) return t("unavailable.title.routeUnusable");
+    const title = (meta?.["agent:last_failure"] as { title?: unknown } | null | undefined)?.title;
+    return typeof title === "string" && title.trim() ? title.trim() : null;
+}
+
 /** The line for one agent row. Always returns something. */
 export function resolveSwarmLine(input: SwarmLineInput): SwarmLine {
     const { meta, currentTool, contextTokens } = input;
@@ -300,6 +312,8 @@ export function resolveSwarmLine(input: SwarmLineInput): SwarmLine {
     if (status.kind === "working") {
         return { text: currentTool ? STATUS_WORKING : STATUS_THINKING, source: "status" };
     }
+    const failure = lastFailureTitle(meta);
+    if (failure) return { text: failure, source: "status" };
     return {
         // Any transcript counts as history: a context reading exists only for
         // providers that report one (Claude), and only once the pane mirrored it.

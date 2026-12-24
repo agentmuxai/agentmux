@@ -58,6 +58,11 @@ fn status_of(connection_id: &str) -> Option<(String, String, i64)> {
     all.iter().find(|(id, ..)| id == connection_id).map(|(_, line, state, at)| (line.clone(), state.clone(), *at))
 }
 
+/// A connection of the last list, by its id.
+pub(crate) fn known(id: &str) -> Option<Entry> {
+    KNOWN.lock().ok().and_then(|k| k.iter().find(|e| e.id == id).cloned())
+}
+
 /// Remembers the connections the loop has just listed.
 pub(super) fn remember(entries: &[Entry]) {
     if let Ok(mut known) = KNOWN.lock() {
@@ -132,7 +137,7 @@ mod tests {
     }
 
     fn conn(id: &str, status: &str) -> Entry {
-        Entry { id: id.into(), name: "Claude".into(), vendor: "claude".into(), scopes: vec![], status: status.into(), created_at: 0, last_used_at: Some(5), paused_for: None, paused_until: None }
+        Entry { id: id.into(), name: "Claude".into(), vendor: "claude".into(), scopes: vec![], status: status.into(), created_at: 0, last_used_at: Some(5), paused_for: None, paused_until: None, home: None }
     }
 
     #[test]

@@ -3,7 +3,8 @@
 
 /**
  * An agent starting an agent, told to the person in the agent's own pane
- * (docs/specs/SPEC_AGENT_SPAWN_NOTICE_IN_THE_PANE_2026_11_08.md §2). Nothing waits for a click:
+ * (docs/specs/SPEC_AGENT_SPAWN_NOTICE_IN_THE_PANE_2026_11_08.md §2). Nothing waits for a click, except a Move in step
+ * and sending mail:
  * - `AgentNoticeCard`: the first start, with a countdown that goes ahead on its own. Stop it,
  *   Start now, and Always allow this agent (which belongs to the agent that was shown).
  * - `AgentNoticeLine`: a start that needs no answer (the person's own turn, the "Agents may start
@@ -71,15 +72,15 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
     };
     return (
         // Starting an agent goes ahead on its own unless stopped: an Allow, and the countdown bar is the mark of that.
-        <section class="agent-notice-card" data-prompt-class={promptClassOf("agent.start")} aria-label={n.headline}>
+        <section class="agent-notice-card" data-prompt-class={promptClassOf("agent.start")} aria-label={n.headline} data-testid="agent-notice-card" data-notice-kind={n.kind} data-notice-id={n.id}>
             <PromptHeader class={promptClassOf("agent.start")} />
-            <h3 class="agent-notice-title">{n.headline}</h3>
+            <h3 class="agent-notice-title" data-testid="agent-notice-headline">{n.headline}</h3>
             <p class="agent-notice-deadline" role="timer">
-                {/* A start says Start, anything that goes ahead on its own says Goes ahead; Move in waits
-                    for the person and refuses on silence, so it says so. */}
+                {/* A start says Start, anything that goes ahead on its own says Goes ahead; Move in and sending mail
+                    wait for the person and refuse on silence, so they say so. */}
                 {n.kind === "spawn" ? (
                     <Rich k="agentNotice.startsIn" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
-                ) : n.kind === "move_in" ? (
+                ) : n.kind === "move_in" || n.kind === "google_send" ? (
                     <Rich k="agentNotice.answerWithin" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
                 ) : (
                     <Rich k="agentNotice.goesAheadIn" params={{ time: mmss(Math.ceil(left() / 1000)) }} />
@@ -88,7 +89,7 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
             <div class="agent-notice-bar" aria-hidden="true">
                 <div class="agent-notice-bar-fill" style={{ width: `${Math.min(100, (left() * 100) / total)}%` }} />
             </div>
-            <div class="agent-notice-body">
+            <div class="agent-notice-body" data-testid="agent-notice-body">
                 <p>{n.body}</p>
                 <Quote text={n.quote} />
                 <Show when={error()}>
@@ -98,16 +99,16 @@ export function AgentNoticeCard(props: { notice: NoticeView; decide: (choice: No
                 </Show>
             </div>
             <div class="agent-notice-actions">
-                <Button tone="danger" disabled={busy()} onClick={() => answer("veto")}>
-                    {t("agentNotice.stopIt")}
+                <Button tone="danger" disabled={busy()} onClick={() => answer("veto")} data-testid="agent-notice-stop">
+                    {n.kind === "google_send" ? t("agentNotice.dontSend") : t("agentNotice.stopIt")}
                 </Button>
                 <Show when={n.always_label}>
                     <Button disabled={busy()} onClick={() => answer("always")}>
                         {n.always_label}
                     </Button>
                 </Show>
-                <Button tone="accent" disabled={busy()} onClick={() => answer("now")}>
-                    {n.kind === "spawn" ? t("agentNotice.startNow") : t("agentNotice.allowNow")}
+                <Button tone="accent" disabled={busy()} onClick={() => answer("now")} data-testid="agent-notice-allow">
+                    {n.kind === "spawn" ? t("agentNotice.startNow") : n.kind === "google_send" ? t("agentNotice.send") : t("agentNotice.allowNow")}
                 </Button>
             </div>
         </section>

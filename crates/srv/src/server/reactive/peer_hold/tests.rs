@@ -131,6 +131,42 @@ async fn nothing_is_held_for_a_name_no_peer_listed() {
 }
 
 #[tokio::test]
+async fn a_sensitive_action_is_refused_and_never_held_for_a_machine_that_is_down() {
+    let state = test_state();
+    listed("Pholdaction", "charlie");
+    let (mut req, resp) = request("Pholdaction", "req-peer-action-1");
+    req.terms = Some(Box::new(agentmux_common::message_terms::MessageTerms { action: Some("deploy".into()), ..Default::default() }));
+    req.v2 = Some(crate::backend::jekt_v2::Delivery { kind: "work", reply: "optional", priority: "normal", expires: None, due: None, quote: None, service: None, order: None, chain: None });
+    let answer = hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.expect("answered");
+    assert_eq!(answer["refused"], true, "{answer}");
+    assert!(answer["error"].as_str().unwrap().contains("not kept for later"), "{answer}");
+    assert!(state.mstore.jekt_held_for_target("peer:pholdaction", 10).unwrap().is_empty(), "nothing was held");
+    // A machine that answers its polls but not this message may have taken it: it is not told "not sent", and nothing is held either.
+    let (mut silent, resp) = request("Pholdaction", "req-peer-action-3");
+    silent.terms = req.terms.clone();
+    silent.v2 = req.v2.clone();
+    assert_eq!(hold_for_silent_peer(&state, ReactiveAuthVia::FullAuthKey, &silent, &resp, "").await, None);
+    assert!(state.mstore.jekt_held_for_target("peer:pholdaction", 10).unwrap().is_empty(), "nothing was held for the silent one");
+    // The silent one's poll may go stale before the down branch runs: the down branch (which would refuse it as "not sent") is not
+    // tried for it, nor after a candidate that answered inconclusively.
+    assert!(down_hold_may_follow(false, false), "a machine that did not answer at all");
+    assert!(!down_hold_may_follow(false, true), "a silent peer is never refused as not sent by the down branch");
+    assert!(!down_hold_may_follow(true, false));
+    assert!(!down_hold_may_follow(true, true));
+    // The hold for an agent defined here refuses a sensitive action (the person's words are not kept), so after a silent peer it is not
+    // tried for one; a plain message, and a send that no peer was silent on, are held as before.
+    assert!(!local_hold_may_follow(false, true, &silent), "a silent peer may have taken the action: it is not refused as unsent");
+    assert!(local_hold_may_follow(false, false, &silent), "no peer was silent");
+    assert!(local_hold_may_follow(false, true, &request("Pholdaction", "req-peer-plain").0), "a plain message is held for the agent here");
+    assert!(!local_hold_may_follow(true, false, &silent), "an inconclusive candidate");
+    // A quote alone is held as words, as before.
+    let (mut quoting, resp) = request("Pholdaction", "req-peer-action-2");
+    quoting.terms = Some(Box::new(agentmux_common::message_terms::MessageTerms { quote_of: Some("1".into()), ..Default::default() }));
+    quoting.v2 = req.v2.clone();
+    assert_eq!(hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &quoting, &resp, "").await.unwrap()["held"], true);
+}
+
+#[tokio::test]
 async fn the_hold_follows_the_rules_of_any_hold() {
     let state = test_state();
     listed("Pholdthree", "charlie");
@@ -281,4 +317,39 @@ fn a_message_the_relay_took_and_that_is_also_held_names_the_machine_it_waits_for
     assert_eq!(answer["held_copy_host"], "Area54");
     // Not an object: nothing to add to, nothing lost.
     assert_eq!(with_held_copy(serde_json::Value::Null, "Area54"), serde_json::Value::Null);
+}
+
+/// A sender's own hold, replayed hours later, sends the message with the note that it was sent earlier in front of its words (`late_message`).
+/// Received here past the signature's window, it is the message that was delivered at first, not a second delivery.
+#[test]
+fn a_message_the_senders_hold_sends_hours_later_is_a_copy_of_the_one_delivered_at_first() {
+    let now = agentmux_common::time::now_secs();
+    let sent = InjectionRequest {
+        source_agent: Some("sevi".into()),
+        target_agent: "opaz".into(),
+        request_id: Some("m-held-resend-1".into()),
+        message: "the words as written".into(),
+        delivery_tier: Some("lan".into()),
+        lan_verified: Some(true),
+        ..Default::default()
+    };
+    let row = crate::server::jekt_hold::held_row(&sent, "m-held-resend-1".into(), now * 1000 - 3 * 60 * 60 * 1000);
+    let mut first = sent.clone();
+    super::super::replay::reserve(&mut first, now - 3 * 60 * 60).delivered();
+    let mut resend = InjectionRequest { message: late_message(&row, now * 1000), ..sent };
+    assert!(resend.message.starts_with("(sent "), "{}", resend.message);
+    assert!(super::super::replay::reserve(&mut resend, now).is_redelivery(), "the note is not part of the words");
+}
+
+#[test]
+fn a_copy_the_relay_already_holds_ends_the_row_or_sends_it_anew_and_never_waits_past_its_window() {
+    // It reached its target: by a receipt, or by the relay's word.
+    assert_eq!(after_used_key(true, Some("gave up"), Some(false)), UsedKey::Gone);
+    assert_eq!(after_used_key(false, Some("sent"), Some(true)), UsedKey::Gone);
+    // Its window still runs: it may be picked up yet.
+    assert_eq!(after_used_key(false, Some("sent"), Some(false)), UsedKey::Later);
+    // Its window ran out unpicked: the held one goes under a new id.
+    assert_eq!(after_used_key(false, Some("gave up"), Some(false)), UsedKey::SendAnew);
+    assert_eq!(after_used_key(false, Some("gave up"), None), UsedKey::Later, "the relay could not be asked this time");
+    assert_eq!(after_used_key(false, None, None), UsedKey::SendAnew, "nothing is watched any more");
 }

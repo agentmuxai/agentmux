@@ -221,3 +221,28 @@ async fn an_unproven_relay_message_to_a_limited_agent_is_given_back_not_held_and
     assert!(!give_back_for_unavailable(&t.state.mstore, t.state.reactive_handler, &unproven));
     crate::backend::blockcontroller::delete_controller(&t.block.oid);
 }
+
+#[tokio::test]
+async fn a_relayed_request_for_a_sensitive_action_is_given_back_not_kept() {
+    let t = limited_agent();
+    let (store, handler) = (&t.state.mstore, t.state.reactive_handler);
+    let chain = crate::backend::jekt_v2::Chained { status: "verified", path: "mira>sender".into(), raw: serde_json::json!({}), root: None, action: Some("deploy") };
+    let asking = InjectionRequest {
+        v2: Some(crate::backend::jekt_v2::Delivery {
+            chain: Some(Box::new(chain)),
+            kind: "work",
+            reply: "optional",
+            priority: "normal",
+            expires: None,
+            due: None,
+            quote: None,
+            order: None,
+            service: None,
+        }),
+        ..relayed(&t.slug, "req-deploy", true)
+    };
+    assert!(!hold_wan_for_unavailable(store, handler, &asking), "kept, it would arrive as plain words");
+    assert!(give_back_for_unavailable(store, handler, &asking), "so it goes back to the relay");
+    assert!(store.jekt_held_for_target(&t.uid, 10).unwrap().is_empty());
+    crate::backend::blockcontroller::delete_controller(&t.block.oid);
+}

@@ -44,7 +44,7 @@ export const AgentHeldPane = (props: { blockId: string; agentId: string; name: s
                 <Show when={error()}>
                     {(why) => <p class="agent-held-pane__error">{t("moveIn.held.failed", { reason: why() })}</p>}
                 </Show>
-                <Button tone="accent" pending="lock" disabled={busy()} onClick={() => start()}>
+                <Button tone="accent" pending="lock" disabled={busy()} onClick={() => start()} data-testid="agent-held-start">
                     {t("moveIn.held.start", { name: props.name })}
                 </Button>
             </div>

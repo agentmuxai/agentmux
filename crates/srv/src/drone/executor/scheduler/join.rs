@@ -60,6 +60,9 @@ impl<'a> Scheduler<'a> {
     /// Whether a failure of block `id` is the graph's to handle: it has an error edge,
     /// or every way out of it is into a Join that leaves failed branches out.
     pub(super) fn handles_failure(&self, id: &str) -> bool {
+        if self.asking_again(id) {
+            return false;
+        }
         if self.has_error_edge(id) {
             return true;
         }

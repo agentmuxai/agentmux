@@ -137,14 +137,21 @@ fn a_host_agent_opens_persistent_and_a_container_agent_opens_a_subprocess() {
     assert_eq!(open_controller_type(&container, claude()).unwrap(), "subprocess");
 }
 
-/// A container agent of a harness that has no copy in the container (agy here) is refused with where it runs, not opened
-/// as a Claude turn that dies with "claude: command not found" (#49916). One that does run there is driven by ACP.
+/// A container agent of a harness that has no copy in the container (agy here, and Codex, which is not ACP) is refused with
+/// where it runs, one wording for all, not opened as a Claude turn that dies with "claude: command not found" (#49916) or a
+/// signed-out card with a Working timer that never ends. One that does run there is driven by ACP.
 #[test]
-fn a_container_agent_of_an_acp_harness_with_no_container_copy_is_refused_and_one_with_a_copy_is_not() {
+fn a_container_agent_of_a_harness_with_no_container_copy_is_refused_and_one_with_a_copy_is_not() {
     let agy = providers::get_provider("agy").expect("agy is a provider");
     let boxed = test_agent_def("agent-ct-agy", "Boxed agy", "agy", "container", 1, "");
     let why = open_controller_type(&boxed, agy).unwrap_err();
     assert!(why.contains("agy runs on this computer, not in a container") && why.contains("Native"), "{why}");
+    let codex = providers::get_provider("codex").expect("codex is a provider");
+    let boxed_codex = test_agent_def("agent-ct-codex", "Boxed codex", "codex", "container", 1, "");
+    let why = open_controller_type(&boxed_codex, codex).unwrap_err();
+    assert_eq!(why, "codex runs on this computer, not in a container. Set this agent's runtime to Native to run it.");
+    let codex_on_host = test_agent_def("agent-ct-codex2", "Host codex", "codex", "host", 1, "");
+    assert!(open_controller_type(&codex_on_host, codex).is_ok());
     let on_host = test_agent_def("agent-ct-agy2", "Host agy", "agy", "host", 1, "");
     assert_eq!(open_controller_type(&on_host, agy).unwrap(), "acp");
     let hermes = providers::get_provider("hermes").expect("hermes is a provider");
@@ -156,6 +163,41 @@ fn a_container_agent_of_an_acp_harness_with_no_container_copy_is_refused_and_one
 async fn nothing_is_resumed_when_there_is_no_shared_registry() {
     let mut def = test_agent_def("agent-resume-1", "Resume One", "claude", "host", 1, "");
     let store = store_with(&mut def);
+    assert_eq!(resume_session_for(&store, &def).await, None);
+}
+
+#[tokio::test]
+async fn a_conversation_ended_on_purpose_is_not_replaced_by_an_older_records_session() {
+    use crate::registry::{NamedAgentRecord, NamedAgentRecordV1, Registry};
+    let mut def = test_agent_def("agent-resume-2", "Resume Two", "claude", "host", 1, "");
+    let store = store_with(&mut def);
+    let dir = tempfile::tempdir().unwrap();
+    let registry = std::sync::Arc::new(Registry::open(dir.path().join("registry")).unwrap());
+    store.set_registry(registry.clone());
+    let record = |id: &str, session: Option<&str>, launched: i64| NamedAgentRecord {
+        schema_version: 3,
+        data: NamedAgentRecordV1 {
+            instance_id: id.to_string(),
+            instance_name: id.to_string(),
+            definition_id: "agent-resume-2".to_string(),
+            identity_id: Some("default".to_string()),
+            memory_id: None,
+            session_id: session.map(String::from),
+            working_dir: id.to_string(),
+            source_agents_base: None,
+            created_at_ms: 1,
+            last_launched_at_ms: launched,
+            created_by_version: "(test)".to_string(),
+            last_launched_by_version: "(test)".to_string(),
+        },
+    };
+
+    registry.upsert(&record("older", Some("s-old"), 1)).unwrap();
+    // A newer launch with no session yet says nothing: the older conversation is still the one.
+    registry.upsert(&record("newer", None, 2)).unwrap();
+    assert_eq!(resume_session_for(&store, &def).await.as_deref(), Some("s-old"));
+    // Ended on purpose: nothing to resume, not the one before it.
+    registry.upsert(&record("newer", Some(""), 2)).unwrap();
     assert_eq!(resume_session_for(&store, &def).await, None);
 }
 

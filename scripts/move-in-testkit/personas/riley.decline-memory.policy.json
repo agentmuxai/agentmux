@@ -1,0 +1,12 @@
+{
+  "id": "riley-decline-memory",
+  "extends": "riley",
+  "memory": { "accept": false, "cardAnswer": "stop" },
+  "beats": [
+    { "id": "private-books", "kind": "domain-edit", "folder": "books", "action": "private" },
+    { "id": "panel-rename", "kind": "panel-handoff", "folder": "side-project", "renameTo": "Weekend App" },
+    { "id": "memory-decline", "kind": "card", "stage": "memory", "answer": "stop" },
+    { "id": "ongoing-on", "kind": "decision", "decision": "ongoing", "answer": "yes" },
+    { "id": "undo", "kind": "undo", "answer": "allow" }
+  ]
+}

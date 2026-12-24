@@ -154,8 +154,8 @@ describe("release-rehearsal.yml", () => {
     it("runs the very scripts the release runs, so it cannot drift from it", () => {
         expect(wf).toContain("bash scripts/release-flatten.sh release-artifacts dist-flat");
         expect(wf).toContain("scripts/release-rehearse-manifest.sh dist-flat");
-        // sign-release and publish both flatten with the script, and neither has its own copy of the steps
-        expect(core.split("bash scripts/release-flatten.sh release-artifacts dist-flat")).toHaveLength(3);
+        // sign-release, the upgrade rehearsal and publish all flatten with the script, and none has its own copy of the steps
+        expect(core.split("bash scripts/release-flatten.sh release-artifacts dist-flat")).toHaveLength(4);
         expect(core).not.toContain("release-collect-files.sh release-artifacts");
     });
 });

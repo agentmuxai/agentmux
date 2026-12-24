@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 180" width="200" height="180" role="img" aria-label="Shield with a padlock">
+  <title>Shield with a padlock</title>
+  <!-- hwn-design (https://github.com/hina-kura49/hwn-design) by hina-kura49, CC BY 4.0 -->
+  <defs><linearGradient id="rx-shield" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a796ff"/><stop offset="1" stop-color="#5d4ad8"/></linearGradient></defs>
+  <ellipse cx="100" cy="162" rx="74" ry="13" fill="#6d58f0" opacity=".09"/>
+  <path transform="matrix(1 .5 0 1 68 10)" d="M36.0 0 C51.839999999999996 8 64.8 9 72 10 V38.7 C72 64.5 50.4 77.4 36.0 86 C21.599999999999998 77.4 0 64.5 0 38.7 V10 C7.2 9 20.160000000000004 8 36.0 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 67 10.5)" d="M36.0 0 C51.839999999999996 8 64.8 9 72 10 V38.7 C72 64.5 50.4 77.4 36.0 86 C21.599999999999998 77.4 0 64.5 0 38.7 V10 C7.2 9 20.160000000000004 8 36.0 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 66 11)" d="M36.0 0 C51.839999999999996 8 64.8 9 72 10 V38.7 C72 64.5 50.4 77.4 36.0 86 C21.599999999999998 77.4 0 64.5 0 38.7 V10 C7.2 9 20.160000000000004 8 36.0 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 65 11.5)" d="M36.0 0 C51.839999999999996 8 64.8 9 72 10 V38.7 C72 64.5 50.4 77.4 36.0 86 C21.599999999999998 77.4 0 64.5 0 38.7 V10 C7.2 9 20.160000000000004 8 36.0 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 64 12)" d="M36.0 0 C51.839999999999996 8 64.8 9 72 10 V38.7 C72 64.5 50.4 77.4 36.0 86 C21.599999999999998 77.4 0 64.5 0 38.7 V10 C7.2 9 20.160000000000004 8 36.0 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 63 12.5)" d="M36.0 0 C51.839999999999996 8 64.8 9 72 10 V38.7 C72 64.5 50.4 77.4 36.0 86 C21.599999999999998 77.4 0 64.5 0 38.7 V10 C7.2 9 20.160000000000004 8 36.0 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 62 13)" d="M36.0 0 C51.839999999999996 8 64.8 9 72 10 V38.7 C72 64.5 50.4 77.4 36.0 86 C21.599999999999998 77.4 0 64.5 0 38.7 V10 C7.2 9 20.160000000000004 8 36.0 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 61 13.5)" d="M36.0 0 C51.839999999999996 8 64.8 9 72 10 V38.7 C72 64.5 50.4 77.4 36.0 86 C21.599999999999998 77.4 0 64.5 0 38.7 V10 C7.2 9 20.160000000000004 8 36.0 0Z" fill="#5d4ad8" stroke="#5d4ad8" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 60 14)" d="M36.0 0 C51.839999999999996 8 64.8 9 72 10 V38.7 C72 64.5 50.4 77.4 36.0 86 C21.599999999999998 77.4 0 64.5 0 38.7 V10 C7.2 9 20.160000000000004 8 36.0 0Z" fill="url(#rx-shield)" stroke="#ffffff" stroke-opacity=".7" stroke-width="1.4" stroke-linejoin="round"/>
+  <path transform="matrix(1 .5 0 1 60 14)" d="M36.0 9 C48.96 15 59.04 16 63 17 V38.7 C63 60.199999999999996 47.52 70.52 36.0 76 C24.48 70.52 9 60.199999999999996 9 38.7 V17 C12.959999999999999 16 23.04 15 36.0 9Z" fill="none" stroke="#ffffff" stroke-opacity=".35" stroke-width="1.5"/>
+  <path transform="matrix(1 .5 0 1 60 14)" d="M27.0 40 V33 a9 9 0 0 1 18 0 V40" fill="none" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round"/>
+  <rect transform="matrix(1 .5 0 1 60 14)" x="21.0" y="39" width="30" height="24" rx="6" fill="#ffffff"/>
+  <circle transform="matrix(1 .5 0 1 60 14)" cx="36.0" cy="49" r="3.6" fill="#6d58f0"/>
+  <path transform="matrix(1 .5 0 1 60 14)" d="M36.0 50 v6" stroke="#6d58f0" stroke-width="3.4" stroke-linecap="round"/>
+</svg>

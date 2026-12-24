@@ -113,7 +113,7 @@ declare global {
         nativeBrowserPane: boolean;
         /** Browser panes whose page runs in a browser on the server and is streamed (the web UI of a headless server). */
         streamedBrowserPane: boolean;
-        /** Native open/save file dialogs. */
+        /** Native open/save file dialogs, and showing a file in the system's file manager. */
         nativeDialogs: boolean;
         /** In-app update check and install. */
         updater: boolean;
@@ -153,11 +153,14 @@ declare global {
         decideSsh(approvalId: string, approve: boolean, text: string, checkbox: boolean): Promise<void>;
         /** Answer a browser pane's banner: a hand-off (`done`) or an approval
          *  (`approve`), or `cancel`. Relayed by the host, which srv trusts and
-         *  agents can't impersonate. SPEC_AGENT_DRIVEN_BROWSER_PANES_2026_10_07.md §5.6. */
+         *  agents can't impersonate. SPEC_AGENT_DRIVEN_BROWSER_PANES_2026_10_07.md §5.6.
+         *  `handoff` is how a hand-off's Done was given (seconds since the card
+         *  appeared, whether the page had changed): relayed so the agent is told. */
         decideBrowserAttention(
             blockId: string,
             id: string,
             decision: "done" | "approve" | "approve_always" | "approve_ask" | "cancel" | "give_back",
+            handoff?: { seconds: number; changed: boolean },
         ): Promise<void>;
         /** The person's Bypass (`on`) or End bypass in an agent-driven browser
          *  pane's header. `agent` and `origins` are what the confirmation
@@ -175,7 +178,8 @@ declare global {
         /** Answer a widget's install prompt: approve exactly the package version
          *  (`hash`) the user was shown, or cancel. Relayed by the host, which srv
          *  trusts and agents can't impersonate. SPEC_USER_WIDGETS_AND_WIDGET_API_2026_10_09.md §8.3. */
-        decideWidget(id: string, hash: string, approve: boolean, signer?: string): Promise<void>;
+        /** `shown` is the kind and permissions the prompt listed; an approval without them is refused. */
+        decideWidget(id: string, hash: string, approve: boolean, signer?: string, shown?: { kind: string; permissions: string[] }): Promise<void>;
         /** Answer an agent's request to upgrade AgentMux: Upgrade now (for
          *  exactly the `version` the prompt showed) or Later. Relayed by the
          *  host, which srv trusts and agents can't impersonate.
@@ -193,7 +197,7 @@ declare global {
         /** The version panel's Download, Upgrade & restart (`now`: Restart now)
          *  and Cancel. Relayed by the host, which srv trusts and agents can't
          *  impersonate; answers srv's update status after the action. */
-        appUpdate?(action: "download" | "restart" | "cancel", now?: boolean): Promise<unknown>;
+        appUpdate?(action: "download" | "restart" | "cancel" | "dismiss_notice", now?: boolean): Promise<unknown>;
         /** A Microsoft Store install: ask the Store to download the update (nothing is installed or asked of the person);
          *  `fallback` means open the Store page instead; `downloaded` means it is here and `storeUpdateRestart` installs it.
          *  While it runs the host sends `store-update-progress` events (`AppApi.listen`). */
@@ -232,8 +236,8 @@ declare global {
          *  host, which srv trusts and agents can't impersonate. Answers srv's
          *  `data`. SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5.4. */
         vault?(op: string, args?: Record<string, unknown>): Promise<unknown>;
-        /** The DeepSeek key from a page with no host (a Headless instance): the person's own confirmed browser session
-         *  posts it to `POST /api/v1/person/vault_key`, which creates that one entry (the DeepSeek API key's, and no
+        /** The DeepSeek key from a page with no host: sent as `vault.deepseek_key` over the page's own connection, which
+         *  srv takes only from the person's window. It creates that one entry (the DeepSeek API key's, and no
          *  other), answers or declines the agent's request for it, and reads that request back when it is waiting.
          *  Never an entry, and never a value. Absent in the desktop app, where `vault` does everything. Task #49948. */
         vaultKey?(args: { op?: "save" | "decline" | "request"; key?: string; request_id?: string }): Promise<{ id?: string; declined?: boolean; requests?: unknown }>;
@@ -250,9 +254,9 @@ declare global {
         vaultCopy?(args: { id: string; part: string; label: string }): Promise<unknown>;
         /** The first step of Reveal and Copy: the host asks the system to confirm the person (Windows, macOS), or
          *  answers what the Vault's own panel asks (Linux). Answers `{ way, confirmed, set?, wait_secs? }`. */
-        vaultConfirmBegin?(args: { id: string; part: string; action: "revealed" | "copied"; label: string }): Promise<unknown>;
+        vaultConfirmBegin?(args: { id: string; part: string; action: "revealed" | "copied" | "exported"; label: string }): Promise<unknown>;
         /** The panel's answer (the Vault passphrase, typed twice when it is being set). Answers `{ confirmed, wrong?, free?, wait_secs? }`. */
-        vaultConfirmAnswer?(args: { id: string; part: string; action: "revealed" | "copied"; passphrase: string; repeat?: string }): Promise<unknown>;
+        vaultConfirmAnswer?(args: { id: string; part: string; action: "revealed" | "copied" | "exported"; passphrase: string; repeat?: string }): Promise<unknown>;
         /** What confirms the person on this computer, for Settings and the pane's note. */
         vaultConfirmStatus?(): Promise<unknown>;
         /** Settings' Change passphrase and Forgot it. */
@@ -533,6 +537,22 @@ declare global {
         close(): void;
     };
 
+    /** Whether this browser may show notifications; "unsupported": it can't show any from a tab. */
+    type SystemNotificationsState = "unsupported" | "default" | "granted" | "denied";
+
+    /**
+     * A host that shows notifications itself: AgentMux Web, through the browser. The desktop's are shown by its
+     * launcher, so its host has none of this.
+     */
+    type SystemNotificationsHostApi = {
+        state(): SystemNotificationsState;
+        /** Ask the person; only in answer to their click. */
+        request(): Promise<SystemNotificationsState>;
+        /** Show one, in place of any shown under `tag`; nothing unless they are allowed. */
+        show(notification: { tag: string; title: string; body: string }, onClick: () => void): void;
+        close(tag: string): void;
+    };
+
     type AppApi = {
         /** Capabilities of the host this frontend is running in. */
         getHostCaps(): HostCaps;
@@ -551,6 +571,8 @@ declare global {
         windows: WindowHostApi;
         /** Approvals and memory adoption (see `ApprovalHostApi`). */
         approvals: ApprovalHostApi;
+        /** Absent where something else presents notifications (the desktop's launcher). */
+        systemNotifications?: SystemNotificationsHostApi;
         /** Open a URL in the system browser; rejects if the host could not. */
         openExternalChecked(url: string): Promise<void>;
         /**
@@ -728,9 +750,12 @@ declare global {
             loginArgs: string[],
             authEnv: Record<string, string>,
             requiresTty?: boolean,
-            authConfigDirEnvVar?: string
+            authConfigDirEnvVar?: string,
+            /** This sign-in's id, which a cancel names (login-owner.ts). */
+            loginId?: string
         ) => Promise<string | null>;
-        cancelCliLogin: () => Promise<void>;
+        /** Ends the sign-in `loginId` names, if it is the one running; without a name, whatever runs. */
+        cancelCliLogin: (loginId?: string) => Promise<void>;
         getCliLoginStatus: () => Promise<{ active: boolean; credential_changed: boolean; generation: number }>;
         listen: <T = any>(event: string, callback: (payload: T) => void) => Promise<() => void>;
         startCrossDrag: (
@@ -738,7 +763,7 @@ declare global {
             sourceWindow: string,
             sourceWorkspaceId: string,
             sourceTabId: string,
-            payload: { blockId?: string; tabId?: string }
+            payload: { blockId?: string; tabId?: string; members?: string[] }
         ) => Promise<string>;
         updateCrossDrag: (dragId: string, screenX: number, screenY: number) => Promise<string | null>;
         completeCrossDrag: (
@@ -821,6 +846,8 @@ declare global {
          *  merge to clean up the dragged window after its tab is moved
          *  into the destination workspace. */
         closeWindowByLabel: (label: string) => Promise<void>;
+        /** Hide a floating window now, before its close tears it down (a floater whose last pane the person closed). */
+        hideFloater: (label: string) => Promise<void>;
         /** Cross-window tab remount (SPEC_CROSS_WINDOW_TAB_REMOUNT §4.1):
          *  arm the global mouse hook for an ordinary in-strip tab drag.
          *  On release over another AgentMux window, that window receives
@@ -936,6 +963,23 @@ declare global {
         keepOpen?: boolean;
         /** The row's `checked` and `enabled` as they are now, read each time the row draws, so an open menu follows a change a pick made. Kit menu only. */
         live?: () => { checked?: boolean; enabled?: boolean };
+        /** Buttons side by side in one row (the pane menu's four splits), in place of the row's own pick; `label` names the
+         *  group. The kit menu draws them as one row; the other menu lists them as plain rows. */
+        actions?: ContextMenuAction[];
+    };
+
+    /** One button of a row of actions (`ContextMenuItem.actions`). */
+    type ContextMenuAction = {
+        /** Its name: the tooltip, what a screen reader says, and the row's label where it is listed on its own. */
+        label: string;
+        /** Draws the button's picture. Kit menu only. */
+        art?: () => import("solid-js").JSX.Element;
+        /** A Font Awesome name, for where it is listed on its own. */
+        icon?: string;
+        /** Its shortcut, already formatted. */
+        shortcut?: string;
+        click?: () => void;
+        enabled?: boolean;
     };
 
     type KeyPressDecl = {

@@ -29,8 +29,8 @@ describe("a list of Vault entries drawn by the system", () => {
         expect([...document.querySelectorAll(PRIVATE_SELECTOR)].map((e) => e.textContent)).toEqual(["Example login"]);
     });
 
-    it("covers the Jobs editor's entry picker and the Settings key field", () => {
-        for (const cls of ["job-vault-entry", "setting-vault-key", "job-vault-secrets"]) {
+    it("covers the entry picker and the Settings key field", () => {
+        for (const cls of ["job-vault-entry", "setting-vault-key"]) {
             document.body.innerHTML = `<div class="${cls}"></div>`;
             expect(document.querySelectorAll(PRIVATE_SELECTOR)).toHaveLength(1);
         }

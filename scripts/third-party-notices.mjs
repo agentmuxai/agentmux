@@ -45,6 +45,7 @@ const PREFERENCE = [
   "BSL-1.0",
   "Unicode-3.0",
   "MPL-2.0",
+  "EPL-2.0",
 ];
 
 // Words in a licence file's name that tie it to one licence.
@@ -61,8 +62,9 @@ const FILE_KEYWORDS = {
   "BSL-1.0": /boost|bsl/i,
   "Unicode-3.0": /unicode/i,
   "MPL-2.0": /mpl|mozilla/i,
+  "EPL-2.0": /epl/i,
 };
-const ANY_KEYWORD = /mit|apache|bsd|isc|zlib|unlicense|cc0|boost|bsl|unicode|mpl|mozilla|lgpl|gpl/i;
+const ANY_KEYWORD = /mit|apache|bsd|isc|zlib|unlicense|cc0|boost|bsl|unicode|mpl|mozilla|lgpl|gpl|epl/i;
 const LICENCE_FILE = /^(licen[cs]e|copying|unlicense|notice|copyright)/i;
 const NOTICE_FILE = /^notice/i;
 

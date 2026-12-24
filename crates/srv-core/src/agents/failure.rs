@@ -124,8 +124,10 @@ pub const ROUTE_REFUSED_TITLE: &str = "The model route refused the request";
 
 /// What the gateway's own refusals say, lower-cased: the sentence a route agent's harness shows for a provider that refused it
 /// (`bedrock::refusal`) and for a token the gateway would not serve. Each one is about the route, never about a sign-in.
-const ROUTE_REFUSAL_MARKS: [&str; 6] = [
+const ROUTE_REFUSAL_MARKS: [&str; 7] = [
     "bedrock refused",
+    // The spawn gate's own (`SpawnGateError::ModelRouteUnusable`).
+    "model route can't be used",
     "this agent is not set to use that route",
     "this token is not for that model route",
     "this token is not for this container",
@@ -191,6 +193,24 @@ pub fn classify(
     stderr: &str,
     result_frame: Option<&Value>,
 ) -> AgentFailure {
+    named_cause(exit_code, signal, stderr, result_frame).unwrap_or_else(|ev| rules::fallback(&ev))
+}
+
+/// What a turn that its process left unfinished is called when nothing names the cause.
+pub const CUT_OFF_TITLE: &str = "Agent process ended in the middle of a turn";
+
+/// [`classify`] for a process that ended while its turn ran.
+pub fn classify_cut_off(exit_code: i32, signal: Option<i32>, stderr: &str) -> AgentFailure {
+    named_cause(Some(exit_code), signal, stderr, None).unwrap_or_else(|ev| rules::cut_off(&ev))
+}
+
+/// The failure a rule recognizes, or the evidence when none does.
+fn named_cause<'a>(
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    stderr: &str,
+    result_frame: Option<&'a Value>,
+) -> Result<AgentFailure, rules::Evidence<'a>> {
     let frame_reported_error = result_frame.is_some_and(is_error_result_frame);
     let frame_text = result_frame.map(frame_error_text).unwrap_or_default();
 
@@ -203,7 +223,30 @@ pub fn classify(
     let hay = combined.to_ascii_lowercase();
 
     let evidence = rules::Evidence { exit_code, signal, result_frame, frame_reported_error, combined, hay, tail };
-    rules::RULES.iter().find_map(|rule| rule(&evidence)).unwrap_or_else(|| rules::fallback(&evidence))
+    rules::RULES.iter().find_map(|rule| rule(&evidence)).ok_or(evidence)
+}
+
+/// [`classify`] for a turn where the CLI also reported an error of its own on stdout (`inband`). That text names
+/// the failure when it can: stderr is often noise (an MCP server's 401 in a turn that hit the plan's limit), and
+/// is read with it only when the CLI's own words name nothing.
+pub fn classify_turn(
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    stderr: &str,
+    inband: &str,
+    result_frame: Option<&Value>,
+) -> AgentFailure {
+    if inband.trim().is_empty() {
+        return classify(exit_code, signal, stderr, result_frame);
+    }
+    let both = format!("{stderr}\n{inband}");
+    let mut own = classify(exit_code, signal, inband, result_frame);
+    if matches!(own.code, FailureClass::UnknownNonZero | FailureClass::NoOutput) {
+        return classify(exit_code, signal, &both, result_frame);
+    }
+    // The person still sees what stderr said.
+    own.stderr_tail = tail_lines(&both, 24, 1600);
+    own
 }
 
 /// Whether `hay` (lower-cased) says the plan itself is out: the phrases a usage limit uses, without
@@ -214,6 +257,9 @@ fn names_plan_limit(hay: &str) -> bool {
         || hay.contains("session limit")
         || hay.contains("spend limit")
         || hay.contains("out of credits")
+        // Muse Code: "API error 429: Subscription quota exhausted. Your usage window resets at …", which also says
+        // `rate_limit_error`: the plan's window, not a throttle.
+        || hay.contains("quota exhausted")
         // "You've hit your limit", "hit your 5-hour limit", "hit your Opus limit": whatever window it names.
         || names_hit_your_limit(hay)
         || ["5-hour limit", "five-hour limit", "5 hour limit", "daily limit", "monthly limit"].iter().any(|w| hay.contains(w))
@@ -222,7 +268,7 @@ fn names_plan_limit(hay: &str) -> bool {
 /// Whether `hay` (lower-cased) is a refusal for the plan's quota ("Individual quota reached. Please upgrade your subscription"):
 /// it can arrive with a 401/403 status or the word "unauthorized" beside it, and is a usage limit all the same, not a sign-out.
 fn names_quota_refusal(hay: &str) -> bool {
-    hay.contains("quota reached") || hay.contains("individual quota") || hay.contains("upgrade your subscription")
+    hay.contains("quota reached") || hay.contains("individual quota") || hay.contains("quota exhausted") || hay.contains("upgrade your subscription")
 }
 
 /// "hit your <window> limit": the plan's, unless what it names is a rate: "You've hit your rate limit" (or a
@@ -675,6 +721,17 @@ mod tests {
         assert_eq!(f.code, FailureClass::Killed);
         assert_eq!(f.signal, Some(9));
         assert!(f.explain().contains("[signal 9]"));
+    }
+
+    /// A Windows kill leaves -1 or 1, and a process can end itself with either: say what is known, not that it was killed.
+    #[test]
+    fn a_turn_cut_off_without_a_named_cause_says_the_process_ended_in_it() {
+        for (exit_code, code) in [(-1, FailureClass::UnknownNonZero), (1, FailureClass::UnknownNonZero), (0, FailureClass::NoOutput)] {
+            let f = classify_cut_off(exit_code, None, "");
+            assert_eq!((f.code, f.title.as_str(), f.exit_code), (code, CUT_OFF_TITLE, Some(exit_code)));
+        }
+        assert_eq!(classify_cut_off(-1, Some(9), "").code, FailureClass::Killed);
+        assert_eq!(classify_cut_off(1, None, "authentication_error: Invalid API key provided").code, FailureClass::Auth);
     }
 
     #[test]

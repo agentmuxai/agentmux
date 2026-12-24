@@ -20,7 +20,7 @@
 //! A dev build runs the guard like any other. `AGENTMUX_DEV_OPEN_RPC=1`, given when a dev instance is started, turns
 //! it off for the harnesses in `tools/tests` that drive an unproven connection; any other mode ignores it.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::backend::rpc::action_access;
@@ -129,9 +129,47 @@ fn guard_with(mode: impl Fn() -> Mode + Send + Sync + 'static) -> DispatchGuard 
                 }
                 Ok(())
             }
-            Verdict::Refuse(refusal) => Err(refusal),
+            Verdict::Refuse(refusal) => {
+                if action_access::EVENT_COMMANDS.contains(&command) {
+                    note_refused_subscription(command, data, ctx);
+                }
+                Err(refusal)
+            }
         }
     })
+}
+
+/// The scopes (block ids) a subscription asked for, at most five, for the log.
+fn scopes_text(data: &serde_json::Value) -> String {
+    let scopes: Vec<&str> = data.get("scopes").and_then(serde_json::Value::as_array).into_iter().flatten().filter_map(serde_json::Value::as_str).collect();
+    let shown = scopes.iter().take(5).copied().collect::<Vec<_>>().join(",");
+    if scopes.len() > 5 { format!("{shown} (+{} more)", scopes.len() - 5) } else { shown }
+}
+
+/// A subscription refused to a connection the host has not proven is answered, but the window sends it without waiting
+/// for the answer, so nothing else shows that a pane's output stopped being pushed to it. One line a minute, with how
+/// many more were refused since the last.
+fn note_refused_subscription(command: &str, data: &serde_json::Value, ctx: &RpcContext) {
+    use std::sync::atomic::AtomicI64;
+    static LAST_MS: AtomicI64 = AtomicI64::new(0);
+    static SKIPPED: AtomicU64 = AtomicU64::new(0);
+    let now = agentmux_common::time::now_ms();
+    let last = LAST_MS.load(Ordering::Relaxed);
+    if now - last < 60_000 || LAST_MS.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        SKIPPED.fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    let skipped = SKIPPED.swap(0, Ordering::Relaxed);
+    let event = data.get("event").and_then(serde_json::Value::as_str).unwrap_or("");
+    tracing::warn!(
+        command,
+        event,
+        scopes = %scopes_text(data),
+        conn = %ctx.conn,
+        client_type = %ctx.client_type,
+        skipped_since_last = skipped,
+        "a subscription from a connection the host has not proven is the window's was refused; its output is not pushed to that window"
+    );
 }
 
 #[cfg(test)]

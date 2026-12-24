@@ -94,8 +94,8 @@ async fn run(state: &AppState, caller: Option<&Caller>, req: RetireRequest) -> R
 
 fn audit(state: &AppState, actor: &Actor, target: &str, ok: bool, error: Option<&str>, note: &str) {
     let request_id = uuid::Uuid::new_v4().to_string();
-    let reason = format!("{} (uid {}): {note}", actor.slug(), actor.uid());
-    state.reactive_handler.log_fleet_action_audit(Some(actor.slug()), target, "", AUDIT_ACTION, ok, error, &request_id, Some(&reason));
+    let reason = actor.audit_note(note);
+    state.reactive_handler.log_fleet_action_audit(Some(actor.audit_source()), target, "", AUDIT_ACTION, ok, error, &request_id, Some(&reason));
 }
 
 fn internal(e: impl std::fmt::Display) -> Refusal {
@@ -157,8 +157,7 @@ fn may_retire_now(state: &AppState, actor: &Actor, target: &AgentDefinition) -> 
     if actor.is_person() {
         return true;
     }
-    let lead = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &target.id).and_then(|s| s.lead);
-    if lead.as_deref() == Some(actor.uid()) {
+    if crate::backend::agent_seat::lead_relation(&state.mstore, actor.uid(), &target.id).is_primary() {
         return true;
     }
     crate::backend::agent_seat::effective_seat_by_id(&state.mstore, actor.uid()).is_some_and(|s| s.role == "leader" || s.role == crate::backend::agent_seat::SUPER_ROLE)
@@ -175,7 +174,8 @@ pub(crate) fn facts_of(state: &AppState, defs: &[AgentDefinition], now_ms: i64) 
         .unwrap_or_default();
     let all = state.mstore.agent_def_list().unwrap_or_default();
     let seats: HashMap<String, crate::registry::AgentSeat> = all.iter().filter_map(|d| crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &d.id).map(|s| (d.id.clone(), s))).collect();
-    let leads: HashSet<String> = seats.values().filter_map(|s| s.lead.clone()).collect();
+    // Anyone's lead, primary or further, is kept from an idle retire.
+    let leads: HashSet<String> = seats.values().flat_map(crate::backend::agent_seat::all_leads).map(str::to_string).collect();
     defs.iter()
         .map(|d| {
             let seat = seats.get(&d.id);
@@ -313,12 +313,17 @@ async fn execute_one(state: &AppState, dir: &std::path::Path, r: &Retirement, no
 async fn archive_and_hide(state: &AppState, dir: &std::path::Path, r: &Retirement, def: &AgentDefinition, now_ms: i64) -> Result<Option<String>, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let file = dir.join(format!("{}-{now_ms}.abf", def.slug));
-    let (report, _bytes) = super::agent_export::write_archive_file(state, def, &file, (true, true, true)).await.map_err(|r| r.message)?;
+    let (report, _bytes) = super::agent_export::write_archive_file(state, def, &file, (true, true, true), None).await.map_err(|r| r.message)?;
+    // What the file left out, such as a saved model route that can't be read: the file is what a retired agent leaves behind,
+    // so this is logged and kept on the retirement's row.
+    for warning in &report.warnings {
+        tracing::warn!(agent = %def.id, "retire: {warning}");
+    }
     let hash = crate::backend::memory::record::sha256_hex(&report.manifest.signed_bytes());
     let by = if r.accelerated_by.is_empty() { r.proposed_by.clone() } else { r.accelerated_by.clone() };
     set_hidden(state, &def.id, true).map_err(|e| format!("the archive is written but the agent could not be hidden: {e}"))?;
     let place = file.to_string_lossy().replace('\\', "/");
-    if !state.id_store.retirement_retired(&r.id, &by, &place, &hash, &[], now_ms).map_err(|e| e.to_string())? {
+    if !state.id_store.retirement_retired(&r.id, &by, &place, &hash, &report.warnings, now_ms).map_err(|e| e.to_string())? {
         // Not retired by this call. Shown again only when someone kept it meanwhile: a retirement another channel finished
         // stays finished.
         if state.id_store.retirement_get(&r.id).map_err(|e| e.to_string())?.is_some_and(|row| row.state == record::state::KEPT) {

@@ -56,6 +56,8 @@ mod old_appimages;
 mod old_versions;
 mod start_at_login;
 mod other_instances;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod redirection_guard;
 mod reducer;
 mod saga;
 mod second_instance;
@@ -70,6 +72,7 @@ mod host_hang_dump;
 mod upgrade;
 mod updating_window;
 mod upgrade_restart;
+mod upgrade_script;
 mod version_flag;
 // Windows's "Upgrade & restart": the AgentMux window the dialog sits over (upgrade_restart.rs).
 #[cfg(target_os = "windows")]
@@ -140,6 +143,34 @@ fn suppress_os_crash_dialogs() {
 #[cfg(not(target_os = "windows"))]
 fn suppress_os_crash_dialogs() {}
 
+/// What can end a launch before the app starts: an auto-start control verb, or (Windows) a restart without
+/// Redirection Guard. Runs before any heavy work, thread, child, pipe or splash.
+fn leaves_before_startup() -> bool {
+    // Auto-start control verbs (issue #2977 WS2). Handled before any heavy
+    // startup work — they must not spawn srv/host or disturb a running
+    // instance. Gives an uninstaller a callable removal path, which is what
+    // Workstream 4 requires.
+    // Before anything reads it, and before any child could inherit it.
+    autostart::startup();
+    let args = launch_link::own_args();
+    if autostart::handle_cli(&args) {
+        return true;
+    }
+    // Background-service mode + tray: resolve from env / `--background` /
+    // settings and export into OUR env, before any thread or child exists.
+    // Everything below (macOS headless pump, tray, host spawn) reads it.
+    // SPEC_OS_NOTIFICATIONS_SYSTEM_2026_09_24.md §4.1.
+    background_config::apply(&args);
+
+    // Windows: a launcher an installer's process tree started is under Redirection Guard, which every agent it starts
+    // would inherit. Start an unguarded copy and leave. The verbs that are waited on have all returned above.
+    #[cfg(windows)]
+    if redirection_guard::relaunch_if_guarded(&args) {
+        return true;
+    }
+    false
+}
+
 /// Process entry point. `suppress_os_crash_dialogs()` runs FIRST — before the
 /// Tokio runtime is built. The runtime is built explicitly here (rather than
 /// via `#[tokio::main]`, whose generated wrapper would construct it before any
@@ -168,22 +199,8 @@ fn main() {
         return;
     }
 
-    // Auto-start control verbs (issue #2977 WS2). Handled before any heavy
-    // startup work — they must not spawn srv/host or disturb a running
-    // instance. Gives an uninstaller a callable removal path, which is what
-    // Workstream 4 requires.
-    {
-        // Before anything reads it, and before any child could inherit it.
-        autostart::startup();
-        let args = launch_link::own_args();
-        if autostart::handle_cli(&args) {
-            return;
-        }
-        // Background-service mode + tray: resolve from env / `--background` /
-        // settings and export into OUR env, before any thread or child exists.
-        // Everything below (macOS headless pump, tray, host spawn) reads it.
-        // SPEC_OS_NOTIFICATIONS_SYSTEM_2026_09_24.md §4.1.
-        background_config::apply(&args);
+    if leaves_before_startup() {
+        return;
     }
 
     // Windows: the launcher keeps the handles CreateProcess gave it for srv and the host, so its
@@ -366,8 +383,8 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
     // the legacy direct-invoke path — no `runtime/` to descend into. Fall
     // back to exe_dir when there's no runtime/ subdir. Windows always has
     // one, so its behavior is unchanged.
-    let rt = exe_dir.join("runtime");
-    let runtime_dir = if rt.is_dir() { rt } else { exe_dir.to_path_buf() };
+    // A setup install has a folder per version, `runtime/<version>/`; this launcher runs its own (`runtime_dir_for`).
+    let runtime_dir = binary_resolution::runtime_dir_for(exe_dir, env!("CARGO_PKG_VERSION"));
 
     log(&format!(
         "starting — exe={} runtime={}",
@@ -496,7 +513,7 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
     if let Some(code) = install_gate::check_before_start(&real_exe, exe_dir, env!("CARGO_PKG_VERSION")) {
         std::process::exit(code);
     }
-    prune_old_versions_soon(exe_dir, &runtime_dir);
+    prune_old_versions_soon(exe_dir, &exe_dir.join("runtime"));
 
     #[cfg(target_os = "windows")]
     {
@@ -518,13 +535,13 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
 
 /// Start the post-upgrade cleanup: the old `runtime\` files and the old per-version data folders,
 /// on its own thread so startup is never held up.
-fn prune_old_versions_soon(exe_dir: &std::path::Path, runtime_dir: &std::path::Path) {
+fn prune_old_versions_soon(exe_dir: &std::path::Path, runtime_root: &std::path::Path) {
     let data_dir = crate::data_dir::resolve_paths(exe_dir, agentmux_common::srv_binary::VERSION)
         .ok()
         .map(|p| p.data_dir);
     old_versions::prune_when_healthy(
         exe_dir.to_path_buf(),
-        runtime_dir.to_path_buf(),
+        runtime_root.to_path_buf(),
         agentmux_common::srv_binary::VERSION,
         data_dir,
     );
@@ -543,6 +560,8 @@ pub(crate) fn show_fatal_dialog(title: &str, body: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST,
     };
+    // The start window stays above other windows: close it first, or it covers this box.
+    splash::take_down();
     let title_w: Vec<u16> = std::ffi::OsStr::new(title)
         .encode_wide()
         .chain(Some(0))

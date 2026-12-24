@@ -225,6 +225,53 @@ async fn a_busy_provider_that_then_answers_gets_the_same_prompt_again() {
     assert_eq!(p.failure(), None);
 }
 
+impl Pane {
+    /// The harness lists `listed` as its models, the session being on `current`.
+    fn on_model(&mut self, current: &str, listed: &[&str]) {
+        use crate::backend::harness_options::{Choice, Select};
+        let choices = listed.iter().map(|m| Choice { value: (*m).into(), name: format!("Name of {m}") }).collect();
+        self.controller.inner.lock().unwrap().harness.model = Some(Select { config_id: "model".into(), current: current.into(), choices });
+    }
+}
+
+/// A pool that stays busy through the first sends: the agent is moved to its fallback model (one `session/set_config_option`),
+/// the turn goes again a moment later, and a turn that works there ends well with no failure stored.
+#[tokio::test(start_paused = true)]
+async fn a_pool_that_stays_busy_moves_the_agent_to_its_fallback_model_and_sends_the_turn_there() {
+    let mut p = pane("agy");
+    p.on_model("gemini-4-neon", &["gemini-4-neon", "gemini-4-carbon"]);
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let first = p.answer_sent(VERTEX_BUSY);
+    for _ in 0..busy::FALLBACK_AFTER {
+        p.past_the_wait().await;
+        assert_eq!(p.answer_sent(VERTEX_BUSY), first, "the same prompt, on the agent's own model");
+    }
+    let switch: Value = serde_json::from_str(&p.sent.try_recv().expect("the switch to the fallback model")).unwrap();
+    assert_eq!(switch["method"], "session/set_config_option");
+    assert_eq!((switch["params"]["configId"].as_str(), switch["params"]["value"].as_str()), (Some("model"), Some("gemini-4-carbon")));
+    assert!(p.sent.try_recv().is_err(), "the turn waits a moment for the switch to land");
+
+    p.past_the_wait().await;
+    assert_eq!(p.answer_sent("done"), first, "the same prompt, now on the fallback model");
+    assert!(p.sent.try_recv().is_err());
+    assert_eq!(p.failure(), None);
+}
+
+/// An agent already on the fallback model, or on one with none, keeps waiting on its own: the ladder is not cut short and no
+/// switch is sent.
+#[tokio::test(start_paused = true)]
+async fn an_agent_with_no_fallback_model_keeps_the_ladder() {
+    let mut p = pane("agy");
+    p.on_model("gemini-4-carbon", &["gemini-4-neon", "gemini-4-carbon"]);
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let first = p.answer_sent(VERTEX_BUSY);
+    for _ in 0..=busy::FALLBACK_AFTER {
+        p.past_the_wait().await;
+        assert_eq!(p.answer_sent(VERTEX_BUSY), first, "only the prompt is sent again, never a switch");
+    }
+    assert!(p.sent.try_recv().is_err(), "it waits before it sends again");
+}
+
 /// A provider that is always busy: srv sends again once per wait, then stops, and stores the busy failure with a reset ahead, which
 /// is what holds messages to the agent (`agent_state::decide`).
 #[tokio::test(start_paused = true)]

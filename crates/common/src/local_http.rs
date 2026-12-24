@@ -11,11 +11,14 @@
 //! trust nothing: no certificates are read, and a build cannot fail for want of them. srv, which does make https
 //! requests, has its own helper (`crates/srv-core/src/http_client.rs`); `scripts/check-srv-http-clients.mjs` fails CI on a
 //! client built any other way in these crates.
+//!
+//! These clients never use a proxy. reqwest takes one from the environment (`HTTP_PROXY`, `ALL_PROXY`) for every host that
+//! `NO_PROXY` does not name, this computer included, and the local server can only be reached directly.
 
-/// A client builder that trusts nothing and reads no certificates: set what the site needs and `build()`.
+/// A client builder that trusts nothing, reads no certificates and never uses a proxy: set what the site needs and `build()`.
 pub fn builder() -> reqwest::ClientBuilder {
     crate::tls_provider::install_ring_provider();
-    reqwest::Client::builder().tls_certs_only(Vec::<reqwest::Certificate>::new())
+    reqwest::Client::builder().tls_certs_only(Vec::<reqwest::Certificate>::new()).no_proxy()
 }
 
 /// A client with reqwest's defaults, for a site that sets nothing. Never fails: with the provider installed, trusting
@@ -26,6 +29,10 @@ pub fn client() -> reqwest::Client {
         panic!("the TLS provider is missing, so no HTTP client can be built: {e}")
     })
 }
+
+#[cfg(test)]
+#[path = "local_http_proxy_tests.rs"]
+mod proxy_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {

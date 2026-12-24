@@ -54,9 +54,9 @@ pub(super) fn verify(ctx: &Ctx, a: &Agent) -> Result<Vec<String>, String> {
         problems.push(format!("a workspace .mcp.json still signs as {}", a.old));
     }
     let name_only = steps_db::s6_before(ctx, a)?;
-    let left = ["updates", "grants"].iter().map(|k| name_only[*k].as_array().map_or(0, Vec::len)).sum::<usize>();
+    let left = ["updates", "grants", "blocks"].iter().map(|k| name_only[*k].as_array().map_or(0, Vec::len)).sum::<usize>();
     if left > 0 {
-        problems.push(format!("{left} cron job, queue item or trust grant row(s) still name {} without its uid", a.old));
+        problems.push(format!("{left} cron job, queue item, trust grant or Chat block row(s) still name {} without its uid", a.old));
     }
     Ok(problems)
 }

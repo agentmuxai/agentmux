@@ -25,7 +25,8 @@
 //! - the hand-off script has ended and the new splash has not come within [`QUIET_END`]: gone quietly;
 //! - the script ended after an install that did not succeed or a post-install check failed (it leaves
 //!   [`failed_marker`]): it says so for [`FAILED_HOLD`], while the script starts the version the person had
-//!   only if its `runtime/frontend/index.html` is still in place, then ends;
+//!   only if its own frontend (`runtime/<its version>/frontend/index.html`, or the flat `runtime/frontend/index.html` of an
+//!   install from before the per-version layout) is still in place, then ends;
 //! - [`SLOW_AFTER`]: the text says it is taking longer; [`HARD_CAP`]: it ends whatever happens.
 //!
 //! The upgrade does not depend on it: if the copy cannot be made or started, the upgrade goes on without it.

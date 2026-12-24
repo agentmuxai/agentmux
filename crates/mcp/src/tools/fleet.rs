@@ -285,7 +285,13 @@ async fn run_fleet_broadcast(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
                     succeeded.push(target);
                 }
                 Ok(Sent::Held(reason)) => held.push(json!({ "id": target, "held": reason })),
-                Ok(Sent::Queued(request_id)) => queued.push(json!({ "id": target, "request_id": request_id })),
+                Ok(Sent::Queued(request_id, ttl)) => {
+                    let mut entry = json!({ "id": target, "request_id": request_id });
+                    if let Some(secs) = ttl.filter(|s| *s > 0) {
+                        entry["delivery_ttl_seconds"] = json!(secs);
+                    }
+                    queued.push(entry);
+                }
                 Err(error) => failed.push(json!({ "id": target, "error": error })),
             }
         }
@@ -393,11 +399,12 @@ async fn post_jekt(client: &reqwest::Client, url: &str, auth_key: &str, req: &In
         // leaves it out because "queued is not delivered".
         if result.get("block_id").and_then(|v| v.as_str()).is_none() {
             let id = result.get("request_id").and_then(|v| v.as_str()).unwrap_or_default();
-            return Ok(Sent::Queued(id.to_string()));
+            let ttl = result.get("delivery_ttl_seconds").and_then(|v| v.as_i64());
+            return Ok(Sent::Queued(id.to_string(), ttl));
         }
         Ok(Sent::Delivered(result.get("files_delivered").and_then(Value::as_u64), files_note(&result).map(str::to_string)))
-    } else if let Some(reason) = crate::tool_helpers::held_until_active(&result) {
-        // Kept until the agent is next active, not lost: say so apart from the failures.
+    } else if let Some(reason) = crate::tool_helpers::held_for(&result) {
+        // Kept by srv until the agent can take it, not lost: say so apart from the failures.
         Ok(Sent::Held(reason))
     } else {
         Err(result
@@ -408,20 +415,33 @@ async fn post_jekt(client: &reqwest::Client, url: &str, auth_key: &str, req: &In
     }
 }
 
+/// What a broadcast says of its held targets. Only an idle or quota hold can be woken: for the others, sending again
+/// stores or delivers a second copy.
+fn held_note(held: &[Value]) -> String {
+    let mut note = "held: the message is kept and delivered when the agent can take it; do not send it again".to_string();
+    let wakes = |entry: &Value| matches!(entry["held"].as_str(), Some(crate::tool_helpers::HELD_IDLE | crate::tool_helpers::HELD_QUOTA));
+    if held.iter().any(wakes) {
+        note.push_str(
+            ". The exception: an \"idle\" one waits until the agent is next active (its session has been idle) and a \"quota\" one until then or until quota mode is off; if it is work that cannot wait, send it again with urgent: true to deliver it now",
+        );
+    }
+    note
+}
+
 /// What a broadcast tells the agent: who it reached, who held it, who failed, and the files it carried.
 fn broadcast_report(succeeded: Vec<String>, failed: Vec<Value>, held: Vec<Value>, queued: Vec<Value>, sent_names: &[String], files_short: Vec<Value>) -> String {
     let mut result = json!({ "succeeded": succeeded, "failed": failed });
     if !queued.is_empty() {
+        // The window the relay declared, when any entry carries one; the standing 30 minutes otherwise.
+        let window = queued.iter().find(|e| e.get("delivery_ttl_seconds").is_some()).map(crate::tool_helpers::relay_window_words).unwrap_or_else(|| "30 min".to_string());
         result["queued_unconfirmed"] = json!(queued);
-        result["queued_unconfirmed_note"] = json!(
-            "queued_unconfirmed: queued at the cloud relay and not confirmed yet; it may already have arrived, so do not send it again now. The relay drops it after 30 minutes if nothing picks it up; if the target has not answered by then, check it is running and addressable (Agents list) and send it again"
-        );
+        result["queued_unconfirmed_note"] = json!(format!(
+            "queued_unconfirmed: queued at the cloud relay and not confirmed yet; it may already have arrived, so do not send it again now. The relay drops it after {window} if nothing picks it up; if the target has not answered by then, check it is running and addressable (Agents list) and send it again"
+        ));
     }
     if !held.is_empty() {
+        result["held_note"] = json!(held_note(&held));
         result["held"] = json!(held);
-        result["held_note"] = json!(
-            "held: the message waits until the agent is next active (\"idle\": its session has been idle; \"quota\": quota mode is tight and it has no turn in flight, and the mode ending releases it too); send it again with urgent: true to deliver it now"
-        );
     }
     if !sent_names.is_empty() {
         result["files"] = json!(sent_names);
@@ -462,7 +482,7 @@ async fn run_fleet_bulk_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
     }
     let mut result = cx.post_json("/api/v1/fleet/bulk-stop", &body, "fleet bulk-stop").await?;
     if result["status"] == "pending_user_override" {
-        // The user's 30 s window runs in srv, which tells this agent by note if it is kept or fails:
+        // The user's 10 s window runs in srv, which tells this agent by note if it is kept or fails:
         // answer now with what was opened. Several targets share one window.
         let pending = result["pending"].as_array().cloned().unwrap_or_default();
         let windows = pending_windows(&pending, result["deadline_ms"].as_i64(), agentmux_common::time::now_ms());
@@ -497,10 +517,11 @@ fn why_files_short(note: Option<&str>) -> String {
 enum Sent {
     /// Delivered; carries how many of its files arrived, when srv said, and the receiver's reason when fewer did.
     Delivered(Option<u64>, Option<String>),
-    /// Kept until the agent is next active (`idle` or `quota`), not lost.
-    Held(&'static str),
-    /// Only queued at the cloud relay: no receiver has seen it, and it is dropped after 30 minutes.
-    Queued(String),
+    /// Kept by srv for the reason given (`idle`, `quota`, `usage_limit`, ...), not lost.
+    Held(String),
+    /// Only queued at the cloud relay: no receiver has seen it, and it is dropped when the
+    /// window the relay declared (`delivery_ttl_seconds`, when it declared one) runs out.
+    Queued(String, Option<i64>),
 }
 
 #[cfg(test)]

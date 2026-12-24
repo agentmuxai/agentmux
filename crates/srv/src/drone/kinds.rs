@@ -174,7 +174,7 @@ pub struct Kind {
 
 const OUT: &[&str] = &["out"];
 const TIMEOUT: Param = p("timeout_seconds", Ty::Int, "Timeout", "Seconds this node may take, 1 to 86400. Left out, the engine's own limit for the kind applies.").range(1.0, 86_400.0);
-const RETRY: Param = p("retry", Ty::Object, "Retry", "{ \"max\": 1 to 3, \"backoff_seconds\": 1 to 300 }: run again after a 429 or a 5xx answer, the wait doubling each time.");
+const RETRY: Param = p("retry", Ty::Object, "Retry", "{ \"max\": 1 to 3, \"backoff_seconds\": 1 to 300 }: run again after a failed request, a 429 or a 5xx answer, the wait doubling each time. A call that changes things (POST, PUT, PATCH, DELETE) is run again only after a 429 or when it could not connect.");
 
 const VARIABLES: &[Param] = &[
     p("entries", Ty::List, "Entries", "A list of { name, value, reducer? }. Read later as {{var.name}}. A value may use {{references}} and filters ({{a.log | tail:20 | lower}}). reducer says how a name set again in a loop combines with its old value: replace (the default), append, merge or add.")
@@ -182,8 +182,8 @@ const VARIABLES: &[Param] = &[
 ];
 const AGENT: &[Param] = &[
     p("task", Ty::Text, "Task", "The prompt the agent gets. {{references}} are filled in; text from outside is put in as quoted data.").req().default(r#""""#),
-    p("agent_ref", Ty::Object, "Agent", "Which agent: { identityId, memoryId, instanceName, workingDirectory }. Empty strings mean the plain CLI with no account and no memory.")
-        .default(r#"{"identityId":"","memoryId":"","instanceName":"","workingDirectory":""}"#),
+    p("agent_ref", Ty::Object, "Folder", "{ workingDirectory }: the folder the step runs in. The step runs a plain Claude CLI, not a chosen agent: identityId, memoryId and instanceName are not used, and a drone that sets one is refused.")
+        .default(r#"{"workingDirectory":""}"#),
     p("output_schema", Ty::Object, "Answer shape", "A schema the agent's answer must fit (types string, number, boolean, enum, max); the answer is read as {{this.output}} and its fields."),
     p("max_turns", Ty::Int, "Turn limit", "At most this many turns.").range(1.0, 1000.0),
     p("allow_commands", Ty::Any, "Allowed commands", "true, or a list of command lines the agent may run. Any value here makes the node write outside AgentMux for the Rule of Two.").as_written(),
@@ -198,6 +198,8 @@ const TASK: &[Param] = &[
     p("title", Ty::Text, "Title", "The task's title. Needed to file a task; not used when `note_task` is set.").default(r#""""#),
     p("body", Ty::Text, "Body", "The task's brief. Every {{reference}} is put in as quoted data.").default(r#""""#),
     p("target", Ty::Text, "For", "The agent it is for; empty means anyone. Fixed in the graph.").fixed().default(r#""""#),
+    p("board", Ty::Text, "Board", "The board the task is filed on, by name or slug; empty means the default board. Fixed in the graph.").fixed().default(r#""""#),
+    p("task_kind", Ty::Text, "Task kind", "The task's kind on the board, for example `research` or `spec`; `drone` filed it as a drone task. Fixed in the graph.").fixed().default(r#""drone""#),
     p("dedupe", Ty::Text, "Dedupe key", "A key: a task with the same key that is still open is not filed again.").default(r#""""#),
     p("note_task", Ty::Any, "Note on task", "A task number (12 or #12) this drone filed: the node then adds `note` to that task instead of filing a new one. A task another drone or person filed is refused."),
     p("note", Ty::Text, "Note", "With `note_task`: the text added to the task. Every {{reference}} is put in as quoted data."),
@@ -210,19 +212,22 @@ const APP_QUERY: &[Param] = &[
     p("query", Ty::Text, "Query", "What to read of AgentMux's own state.")
         .req()
         .default(r#""muxbus""#)
-        .choices(&["muxbus", "agents", "agent", "tasks", "lan_peers", "jobs", "memory", "presence"])
+        .choices(&["muxbus", "agents", "agents_selected", "agent", "tasks", "lan_peers", "runs", "memory", "presence"])
         .trimmed(),
     p("agent", Ty::Text, "Agent", "For query agent: the agent's id. Fixed in the graph.").default(r#""""#).fixed(),
+    p("selector", Ty::Object, "Selector", "For query agents_selected: { include: [clause], exclude: [clause] }. A clause holds all of: all, ids, provider, model (a leading ! excludes), seat, runtime (native or container), host, privacy, state (running or stopped). Include clauses are united, exclude clauses subtracted. Fixed in the graph.").fixed(),
     p("entry", Ty::Text, "Memory entry", "For query memory: the Global Memory entry. Fixed in the graph.").fixed(),
     p("repo", Ty::Text, "Repository", "For query presence: owner/repo to look at."),
     p("path", Ty::Text, "Path", "For query presence: a file or folder."),
     p("branch", Ty::Text, "Branch", "For query presence: a branch."),
     p("holder", Ty::Text, "Held by", "For query tasks: only the tasks this agent holds.").default(r#""""#),
-    p("state", Ty::Text, "State", "For query tasks or jobs: only this state.").default(r#""""#),
+    p("state", Ty::Text, "State", "For query tasks or runs: only this state.").default(r#""""#),
     p("pr", Ty::Text, "Pull request", "For query tasks: only the task with this pull request.").default(r#""""#),
-    p("idle_days", Ty::Any, "Idle days", "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}). Each task in the answer says its updated_at and idle_days."),
-    p("job", Ty::Text, "Job", "For query jobs: only this job's runs. Fixed in the graph.").default(r#""""#).fixed(),
-    p("limit", Ty::Int, "Limit", "For query tasks or jobs: how many to return.").range(1.0, 500.0),
+    p("idle_days", Ty::Any, "Idle days", "For query tasks: only tasks nobody has updated for this many days (a number, or text such as {{param.days}}); the longest untouched come first. Each task in the answer says its board, target_agent (who it is for), holder, branch, pr, pr_merged_at and pr_released_in (what srv knows of the PR), note (the head of the holder's last note, 300 characters), updated_at and idle_days."),
+    p("after", Ty::Text, "After", "For query tasks with idle days: the `next` of an earlier answer, to read the page that follows it. An answer's `next` is empty when nothing follows.").default(r#""""#),
+    p("trigger", Ty::Text, "Trigger", "For query runs: only this drone's or trigger's runs (a name or id). Fixed in the graph.").default(r#""""#).fixed(),
+    p("job", Ty::Text, "Trigger (legacy alias)", "Legacy alias of trigger, kept for existing graphs.").default(r#""""#).fixed(),
+    p("limit", Ty::Int, "Limit", "For query tasks or runs: how many to return.").range(1.0, 500.0),
     p("max_chars", Ty::Int, "Longest answer", "For query memory: the most characters returned.").range(1.0, 100_000.0),
 ];
 const SPAWN: &[Param] = &[
@@ -230,6 +235,7 @@ const SPAWN: &[Param] = &[
     p("brief", Ty::Text, "Brief", "What the worker is asked to do. Every {{reference}} is put in as quoted data.").req().default(r#""""#),
     p("model", Ty::Text, "Model", "The model to use; the leader's own when empty. Fixed in the graph.").default(r#""""#).fixed(),
     p("account", Ty::Text, "Account", "The account to run under; the leader's own when empty. Fixed in the graph.").default(r#""""#).fixed(),
+    p("keep_worker", Ty::Any, "Keep worker", "Keep the worker running after the run ends (an old spawn job's keep_worker).").default("false"),
 ];
 const API: &[Param] = &[
     p("url", Ty::Text, "URL", "The address, https. {{references}} are filled in. Text from outside may not choose the scheme or host of a call that carries a credential or changes something.").req().default(r#""""#),

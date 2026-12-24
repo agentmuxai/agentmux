@@ -19,6 +19,11 @@ use super::AppState;
 /// agent from forwarding it back and forth forever (#2350).
 const MAX_FORWARD_HOPS: u8 = 3;
 
+/// How long another machine gets to answer a Jekt v2 message: its order wait, then the usual limit. A message behind a number that
+/// never comes (one its sender cancelled) is answered only when that wait ends, and a shorter limit reports it failed just as it
+/// is delivered.
+const LAN_ENVELOPE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(crate::backend::jekt_v2::DEFAULT_WAIT_SECS as u64 + 10);
+
 pub(super) use super::jekt_echo::{echo_jekt_to_sender, EchoTrust};
 use super::jekt_echo::{echo_jekt_to_sender_with_files, echo_trust_from_peer_body};
 use super::forward::{ForwardOutcome, ForwardPeer};
@@ -58,12 +63,20 @@ pub(super) async fn forward_inject_to_peer(
         channel,
         "inject forward"
     );
-    let (mut fwd, files_head) = match super::jekt_files::forward_body(state.http_client.post(&forward_url), forwarded_req).await {
+    // A peer is another AgentMux on this computer or one on the LAN: reached directly.
+    let (mut fwd, files_head) = match super::jekt_files::forward_body(state.local_http_client.post(&forward_url), forwarded_req).await {
         Ok(built) => built,
         Err(e) => return ForwardOutcome::Refused(super::jekt_files::refused(req, e)),
     };
     if !peer.auth_key.is_empty() {
         fwd = fwd.header(AUTH_KEY_HEADER, peer.auth_key);
+    }
+    // A Jekt v2 message that leaves for a LAN peer: the install it goes to is noted, so only that install's receipt settles it.
+    if crate::backend::lan::envelope_send::is_lan_forward_kind(peer.kind) && forwarded_req.message.starts_with(crate::backend::jekt_v2::PREFIX) {
+        fwd = fwd.timeout(LAN_ENVELOPE_TIMEOUT);
+        if let Some(msg) = forwarded_req.request_id.as_deref() {
+            crate::backend::jekt_receipts::note_lan_copy(msg, crate::backend::lan::envelope_send::peer_install_id(peer.url).as_deref());
+        }
     }
     fwd = crate::backend::lan::envelope_send::attach_forward(fwd, crate::backend::lan::envelope_send::is_lan_forward_kind(peer.kind), peer.url, files_head.as_deref());
 
@@ -264,12 +277,14 @@ mod forward_tiers;
 pub(super) mod peer_hold;
 pub(crate) mod lan_signer;
 mod registration_flags;
+mod stopped_key;
 pub(crate) mod former_slug;
 mod lan_v2;
 mod lan_v2_open; mod lan_v2_copy; mod lan_order; pub(crate) mod lan_outbox;
-use lan_v2_open::{open_envelope, take_receipt};
+use lan_v2_open::{made_here, open_envelope, take_receipt};
 pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
 pub(crate) mod lan_refusals;
+pub(crate) mod lan_cause;
 pub(crate) mod replay;
 mod register;
 pub(super) use register::handle_reactive_register;
@@ -502,6 +517,7 @@ pub(crate) async fn deliver(
         Ok(replay) => replay,
         Err(answer) => return flow_notes::noted(state, &req, answer),
     };
+    if req.route_install.is_some() { return forward_tiers::to_install(state, auth_via, caller_uid, &req).await; } // a receipt srv made goes to the install it is for, never to an agent here of the sender's name
 
     // 1. Try local ReactiveHandler first (fast path — same instance).
     let resp = super::lan_watch::during("local delivery", super::cron::inject_here_following_runs(state, &req)).await;
@@ -534,14 +550,47 @@ pub(crate) async fn deliver(
         return serde_json::to_value(&resp).unwrap_or_default();
     }
 
-    if is_not_found && req.chat.is_none() { // a Chat message stays on this computer: a forwarded copy would be unproven
+    // A message from another person's computer is answered here, never passed on: a forwarded copy would arrive without the fact of
+    // whose it is (`PERSON`, the cap on its tier), and weaker for it.
+    if is_not_found && req.person_other() {
+        return not_running_here(&resp.request_id, &req.target_agent);
+    }
+
+    if is_not_found && req.chat.is_some() {
+        // A Chat message stays on this computer (a forwarded copy would be unproven): an agent defined here gets it when it runs.
+        if let Some(held) = hold_for_absent_target(state, auth_via, &req, &resp, HoldReason::NotRunning, &mut replay).await {
+            return flow_notes::noted(state, &req, held);
+        }
+    } else if is_not_found {
         if let Some(body) = super::lan_watch::during("forwarding", forward_tiers::Tiers::new(state, auth_via, caller_uid, &req, &resp).run(&mut replay)).await {
             return body;
         }
     }
 
     // 6. Every tier declined — return the original local error.
-    serde_json::to_value(&resp).unwrap_or_default()
+    cloud_tier::declined(resp, crate::muxbus::unreachable_note().filter(|_| is_not_found))
+}
+
+/// The answer to a message from another person's computer for an agent that is not running here: it is not passed on to another
+/// channel or machine, so the sender is told where it stands.
+fn not_running_here(request_id: &str, target: &str) -> serde_json::Value {
+    serde_json::json!({
+        "success": false,
+        "request_id": request_id,
+        "error": format!("agent {target} is not running here: a message from another person's computer is not passed on to another instance or machine"),
+        "refused_reason": "not_running_here",
+    })
+}
+
+/// The answer to a copy of a message this machine delivered (or holds) already, which has no signature that holds: delivered is
+/// what the sender is told, because it was, and a sender told that stops sending it.
+fn already_delivered(req: &InjectionRequest) -> serde_json::Value {
+    serde_json::json!({
+        "success": true,
+        "duplicate": true,
+        "request_id": req.request_id.clone().unwrap_or_default(),
+        "timestamp": now_unix_secs(),
+    })
 }
 
 /// What a jekt must pass before any delivery is tried: its signatures, the checks on its
@@ -569,9 +618,10 @@ async fn admit(
     super::lan_gate::jekt::late(state, auth_via, req).await?; // which install it came from, and whether this machine takes this of it
     verify_cross_channel_signature(state, req);
     lan_v2::log_receipt(req);
-    take_receipt(req)?; // a Jekt v2 receipt is taken and never delivered
+    take_receipt(req, made_here(auth_via, caller_uid, req) && (req.route_install.is_some() || defined_here(&state.mstore, &req.target_agent).is_none()))?; // a Jekt v2 receipt is taken and never delivered; one this machine made, for a sender on a peer, goes on to it
     open_envelope(req)?; // a Jekt v2 envelope in the text is checked and unwrapped before anything else reads the text
     let mut replay = replay::reserve(req, now_unix_secs());
+    if replay.is_redelivery() { return Err(already_delivered(req)); } // a sender's own hold or outbox sent it again: answered as delivered, so it stops
     if let Some(answer) = super::quiet_remote::intercept(state, req, &mut replay).await { return Err(answer); } // a quiet note is answered, never delivered
     req.route_unsigned_target();
     resolve_transcript_request_tier_fields(&state.mstore, req);
@@ -583,6 +633,10 @@ async fn admit(
     }
     // What the sending agent asked of the message (kind, reply, times) is settled, and refused when the Jekt v2 draft does not allow it.
     if let Some(refused) = super::jekt_terms::settle_terms(auth_via, req) { return Err(refused); }
+    // The person's words it quotes and the chain it acts on reach a receiver on this machine, as they reach one on another.
+    // Both sign the receiver's name: an agent here is named by its id first.
+    super::jekt_terms::address_by_id(&state.mstore, &state.reactive_handler, auth_via, req);
+    if let Some(refused) = super::jekt_terms::attach_attested(&state.mstore, caller_uid, auth_via, req) { return Err(refused); }
     // An agent that needs the person (`turn_gate`) may reach its lead, the front door and whoever messaged it; the rest waits for the person.
     if let Some(held) = super::turn_gate_layer::hold_send(state, caller_uid, req) { return Err(held); }
     // A reply that says nothing starts a turn for nothing (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md §6).
@@ -672,7 +726,7 @@ pub(crate) async fn route_for_absent(
     resp: &crate::backend::reactive::types::InjectionResponse,
 ) -> AbsentRoute {
     use crate::muxbus::wan_lease;
-    if !hold_applies(auth_via, req, resp) {
+    if !hold_applies(state, auth_via, req, resp) {
         return AbsentRoute::Relay;
     }
     let mstore = state.mstore.clone();
@@ -737,7 +791,7 @@ pub(super) async fn handle_reactive_agents(
 ///
 /// Reachable with the broadcast `lan_key` (`lan_or_full_auth_middleware`), so
 /// its output is public to anyone on the local network. **Do not extend it**
-/// without the owner's decision.
+/// without the owner's decision. `instance_id` and `hostname` are allowed: discovery already publishes them.
 ///
 /// Built by [`crate::backend::lan::discovery::agent_names_body`], which lists
 /// the fields and the decision behind each.
@@ -747,7 +801,7 @@ pub(super) async fn handle_reactive_agent_names(
     let settings = state.config_watcher.get_full_config();
     let agents = state.reactive_handler.list_agents();
     let account_of_block = crate::identity::stable_account::stable_id_of_block(&state.mstore, &state.id_store, &state.identity_store);
-    Json(crate::backend::lan::discovery::agent_names_body(&state.mstore, &settings.settings, &agents, account_of_block))
+    Json(state.lan_discovery.agent_names_body(&state.mstore, &settings.settings, &agents, account_of_block))
 }
 
 #[derive(serde::Deserialize)]
@@ -802,10 +856,12 @@ pub(super) async fn handle_reactive_agent(
         None => {
             // An agent defined here that is not running: this instance holds its messages, so a sender on another
             // machine is told it is here (and the message is kept for it) rather than that it is nowhere.
-            let mstore = state.mstore.clone();
+            // It is also asked for its key (a stopped sender's copies are still resent and must verify): see `stopped_key`.
+            let st = state.clone();
             let name = id.to_string();
-            if tokio::task::spawn_blocking(move || defined_here(&mstore, &name)).await.ok().flatten().is_some() {
-                return Json(json!({ "agent_id": id, "stopped": true, "jekt_features": crate::backend::jekt_v2::features(), "jekt_versions": crate::backend::jekt_v2::VERSIONS })).into_response();
+            let stopped = tokio::task::spawn_blocking(move || defined_here(&st.mstore, &name).map(|(uid, slug)| stopped_key::answer(&st, &name, &uid, &slug))).await.ok().flatten();
+            if let Some(value) = stopped {
+                return Json(value).into_response();
             }
             (StatusCode::NOT_FOUND, Json(json!({"error": "agent not found"}))).into_response()
         }
@@ -882,12 +938,24 @@ pub(super) struct UnregisterRequest {
     /// never a `success: true` that tore down nothing (§10 constraint 3).
     #[serde(default)]
     pub(super) block_id: String,
+    /// A person asked for this (the Swarm's "stop receiving"). Without it a parked block whose agent was not
+    /// stopped keeps its registration: its pane closed because the agent was detached, not because it ended.
+    #[serde(default)]
+    pub(super) explicit: bool,
 }
 
 /// Tear down a pane's registration. Reached only from the window's own socket (`agent.pane.unregister`)
 /// and, for an agent's own pane, from `pane_binding::handle_unregister`.
 pub(super) async fn unregister_pane(state: &AppState, req: UnregisterRequest) -> Response {
     use crate::backend::reactive::handler::UnregisterOutcome;
+
+    // A detached agent's pane view unmounts and asks for this, though the agent stays and must stay reachable (and hold
+    // its name against an older pane of the same agent). The park is stored before the window is told: `close_pane`
+    // applies `BlockParked` to the store inside its dispatch, then tells the frontend.
+    if !req.explicit && super::app_api::agent_block::detached_and_not_stopped(&state.mstore, req.block_id.trim()) {
+        tracing::info!(block_id = %req.block_id.trim(), agent_id = %req.agent_id, "reactive: unregister ignored: the agent is detached and not stopped");
+        return Json(json!({"success": true})).into_response();
+    }
 
     let (block_id, names): (Option<String>, Vec<String>) = if !req.block_id.trim().is_empty() {
         let names = state.reactive_handler.unregister_block(req.block_id.trim());
@@ -1123,7 +1191,7 @@ async fn handle_reactive_transcript_cross_channel(
         ("forwarded", "true".to_string()),
     ];
     let resp = state
-        .http_client
+        .local_http_client
         .get(format!("{}/agentmux/reactive/transcript", entry.local_url))
         .header(AUTH_KEY_HEADER, &entry.auth_key)
         .query(&query)
@@ -1295,6 +1363,11 @@ mod is_self_registration_tests;
 #[cfg(test)]
 #[path = "tests/reactive/forward_inject_tests.rs"]
 mod forward_inject_tests;
+
+/// The calls to a machine on the LAN, with a proxy on the shared client.
+#[cfg(test)]
+#[path = "tests/reactive/lan_direct_tests.rs"]
+mod lan_direct_tests;
 
 /// `deliver`'s forwarding tiers, end to end, against stub peers.
 #[cfg(test)]

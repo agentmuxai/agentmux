@@ -108,7 +108,7 @@ fn admit_popup(state: &AppState, ask: &PopupAsk) -> Result<PopupAdmitted, axum::
     ) {
         Ok(r) => r,
         Err(r) => {
-            tracing::info!(opener = %opener, url = %url, reason = r.reason(), "[browser-popup] not opened as a pane");
+            tracing::info!(opener = %opener, url = %crate::server::browser_identity::address_for_log(state, opener, url), reason = r.reason(), "[browser-popup] not opened as a pane");
             return Err(popup_refused(r.reason()));
         }
     };
@@ -186,7 +186,7 @@ pub(crate) async fn handle_host_browser_popup(
     admitted.reservation.commit(&result.block_id);
     crate::server::browser_allowlist::settle_popup_pane(&state, &result.block_id, joined, owner.is_some()).await;
     tracing::info!(
-        opener = %ask.opener, pane = %result.block_id, url = %ask.url, owner = ?owner,
+        opener = %ask.opener, pane = %result.block_id, url = %crate::server::browser_identity::address_for_log(&state, &ask.opener, &ask.url), owner = ?owner,
         "[browser-popup] popup opened as a pane"
     );
     (

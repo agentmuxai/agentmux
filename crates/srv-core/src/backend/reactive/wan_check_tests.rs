@@ -48,7 +48,8 @@ fn the_stop_rule_relaxes_for_the_same_senders() {
             let req = InjectionRequest { sig_verified: sig, ..req.clone() };
             let any_failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified, req.wan_verified].contains(&Some(false));
             let earlier = !any_failed
-                && (req.sig_verified == Some(true)
+                // A host-tier signature counts only on the tier `jekt_trust` reads it on (`host` here; `channel` is not in TIERS).
+                && ((tier == "host" && req.sig_verified == Some(true))
                     || (tier == "wan" && verified == Some(true) && matches!(status, Some(WanInstanceStatus::Approved | WanInstanceStatus::New))));
             assert_eq!(is_cryptographically_verified(&req, tier), earlier, "{tier} {sig:?} {verified:?} {status:?}");
         });

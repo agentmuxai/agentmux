@@ -31,6 +31,7 @@ import { Logger } from "@/util/logger";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
 import { useApiRetryState } from "../hooks/useApiRetryState";
+import { ownSendOf } from "./own-send";
 import type { ProviderDefinition } from "../providers";
 import {
     createFailedTurnRecovery,
@@ -52,7 +53,7 @@ import {
     serviceReachability,
 } from "./offline-input";
 
-export { lastUserMessage } from "./failed-turn";
+export { retryMessage } from "./failed-turn";
 
 export const HELD_INPUT_META_KEY = "agent:held_input";
 export const RETRY_MARK_META_KEY = "agent:retried_turn";
@@ -116,7 +117,9 @@ export function blockMetaStorage(blockId: string, agentId: () => string | undefi
         const cached = heldByBlock.get(blockId);
         if (cached?.agentId === id) return cached;
         const stored = untrack(() => getBlockMetaKeyAtom(blockId, HELD_INPUT_META_KEY)());
-        const own = stored && stored.agentId === id && Array.isArray(stored.messages) ? stored.messages : [];
+        const list: HeldInput[] = stored && stored.agentId === id && Array.isArray(stored.messages) ? stored.messages : [];
+        // Without the mark it can't be known to be the person's: shown as possibly gone, never sent by itself.
+        const own = stored?.proven === true ? list : list.map((m) => ({ ...m, unconfirmed: true }));
         const [get, set] = createSignal<HeldInput[]>(own);
         const made = { agentId: id, get, set };
         heldByBlock.set(blockId, made);
@@ -147,8 +150,8 @@ export function blockRetryMarkStorage(blockId: string, agentId: () => string | u
         const stored = untrack(() => getBlockMetaKeyAtom(blockId, RETRY_MARK_META_KEY)());
         let own: RetryMark | null = null;
         if (stored && stored.agentId === id && typeof stored.text === "string") {
-            const { agentId: _agent, ...mark } = stored;
-            own = mark.state === "sending" ? { ...mark, state: "unknown" } : mark;
+            const { agentId: _agent, proven, ...mark } = stored;
+            own = mark.state === "sending" || proven !== true ? { ...mark, state: "unknown" } : mark;
         }
         const [get, set] = createSignal<RetryMark | null>(own);
         const made = { agentId: id, get, set };
@@ -234,6 +237,7 @@ export function useOfflineInput(opts: {
         working,
         held: () => storage.held().length,
         document: () => opts.paneModel.document(),
+        ownSend: () => ownSendOf(opts.blockId),
         autoRetryOn: () => getSettingsKeyAtom(RETRY_ON_RECONNECT_SETTING)() !== false,
         deliver,
         restoreFailure: (f) =>

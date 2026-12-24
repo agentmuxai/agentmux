@@ -35,7 +35,7 @@ pub fn spawn_background_subsystems(
     identity_store: &Arc<Store>,
     work_store: &Arc<Store>,
 ) -> BackgroundSubsystems {
-    install_build_slot();
+    install_process_wide(mstore, id_store, identity_store);
 
     // Event infrastructure
     let event_bus = Arc::new(EventBus::new());
@@ -83,6 +83,8 @@ pub fn spawn_background_subsystems(
     crate::server::reactive::replay::attach_store(Arc::clone(mstore));
     crate::backend::jekt_dedup::attach_store(Arc::clone(mstore));
     crate::backend::jekt_outbox::attach_store(Arc::clone(mstore));
+    crate::muxbus::relay_watch::set_delivery_check(crate::server::jekt_receipt_out::delivered_at_relay);
+    crate::muxbus::relay_watch::attach_store(Arc::clone(mstore), reactive_handler);
 
     start_cloud_services(mstore, id_store, &event_bus, &broker, &config_watcher);
 
@@ -105,7 +107,7 @@ pub fn spawn_background_subsystems(
 
     warm_agent_clis(mstore);
 
-    start_session_archiver(mstore, filestore);
+    start_archive_keeping(mstore, filestore);
 
     start_provider_session_sweep(mstore, &config_watcher);
     start_provider_session_report(&config_watcher);
@@ -127,6 +129,13 @@ pub fn spawn_background_subsystems(
     }
 }
 
+
+/// What is installed once for the whole process, before anything that may use it: the build slot, and the stores
+/// that writing a config file outside AgentMux's folders reads (`outside_files.rs`).
+fn install_process_wide(mstore: &Arc<Store>, id_store: &Arc<Store>, identity_store: &Arc<Store>) {
+    install_build_slot();
+    crate::server::outside_files::install(mstore.clone(), id_store.clone(), identity_store.clone());
+}
 
 /// Agents' cargo waits for the host-wide build slot (build_slot.rs).
 fn install_build_slot() {
@@ -169,10 +178,16 @@ fn deploy_shell_integration() {
 /// Removes the `~/.agentmux/shell/<hash>` folders of instances whose data dir is gone. In the
 /// background: it reads every instance's folder listing. See `shellintegration_prune`.
 fn prune_stale_shell_integration(current_base: std::path::PathBuf) {
+    let home_override = std::env::var_os("AGENTMUX_HOME_OVERRIDE");
+    if !backend::shellintegration_prune::may_tidy_the_persons_home(home_override.as_deref()) {
+        return;
+    }
     std::thread::spawn(move || {
-        let home = backend::base::get_home_dir().join(".agentmux");
+        let user_home = backend::base::get_home_dir();
+        let home = user_home.join(".agentmux");
         let live = backend::shellintegration_prune::live_instance_data_dirs(&home);
-        let report = backend::shellintegration_prune::prune_stale_integration_dirs(&home.join("shell"), &current_base, &live);
+        let history = user_home.join(".zsh_history");
+        let report = backend::shellintegration_prune::prune_stale_integration_dirs(&home.join("shell"), &current_base, &live, &history);
         if report != backend::shellintegration_prune::PruneReport::default() {
             tracing::info!(
                 removed = report.removed,
@@ -365,6 +380,7 @@ fn set_up_reactive_handler(mstore: &Arc<Store>) -> (&'static reactive::ReactiveH
     // Before the handler records anything: every jekt audit entry is also kept in a file.
     backend::reactive::audit_store::install_for_this_srv();
     let reactive_handler = reactive::get_global_handler();
+    keep_reserved_agent_names(mstore, reactive_handler);
     reactive_handler.set_input_sender(Arc::new(|block_id: &str, data: &[u8]| {
         backend::blockcontroller::send_input(
             block_id,
@@ -706,6 +722,24 @@ fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>, mstore: &
     }));
 }
 
+/// What is done with archives from the start on: inactive sessions are archived, and finished moves' archives removed.
+fn start_archive_keeping(mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
+    start_session_archiver(mstore, filestore);
+    start_move_archive_sweep(mstore);
+}
+
+/// At a start, removes the archives of moves that no move needs any more (a move brought back, declined or given up, or one that
+/// stopped before it was kept): they hold an agent's memory and conversation as they are.
+fn start_move_archive_sweep(mstore: &Arc<Store>) {
+    let mstore = Arc::clone(mstore);
+    tokio::task::spawn_blocking(move || {
+        let removed = crate::server::app_api::agent_move::sweep_unneeded(&mstore);
+        if removed > 0 {
+            tracing::info!(removed, "removed the archives and journals of moves that are over");
+        }
+    });
+}
+
 /// Starts the sweeps that archive sessions inactive for a week.
 fn start_session_archiver(mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
     // Session archiver — auto-archive sessions inactive for >7 days. Archives are kept forever.
@@ -1024,4 +1058,22 @@ mod boot_reconnect_tests {
             assert!(!skip_cloud_subscriber(reason, true), "{reason:?}");
         }
     }
+}
+
+/// An agent that already has a name the registry now reserves keeps it, and a registration under one is refused otherwise.
+/// The stored agents that have one are logged, so each host shows who is affected.
+fn keep_reserved_agent_names(mstore: &Arc<Store>, reactive_handler: &reactive::ReactiveHandler) {
+    let defs = mstore.agent_def_list().unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "reserved names: the stored agents could not be read; none is kept");
+        Vec::new()
+    });
+    let kept: std::collections::HashMap<String, Vec<String>> = defs
+        .iter()
+        .map(|d| (d.id.clone(), backend::reserved_names::kept_names(&d.slug, &d.name)))
+        .filter(|(_, names)| !names.is_empty())
+        .collect();
+    if !kept.is_empty() {
+        tracing::warn!(agents = ?kept.values().flatten().collect::<Vec<_>>(), "stored agents with a reserved name keep it; rename them, no new agent can take one");
+    }
+    reactive_handler.set_reserved_kept(kept);
 }

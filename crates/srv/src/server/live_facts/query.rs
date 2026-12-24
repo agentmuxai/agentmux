@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use super::model::{ModelFacts, ModelSource};
 use super::{block_of, facts_of, model_of, Agent, Ctx, LiveFacts, Select};
 use crate::backend::runtime_adapter::RuntimeKind;
+use agentmux_srv_core::agent_selector::{account_has, contains_ci, runtime_is};
 use crate::server::AppState;
 
 /// A list that asks for groups or a page stops at this many bytes (a default call keeps every agent, as
@@ -85,10 +86,6 @@ impl Params {
     }
 }
 
-fn contains_ci(hay: &str, needle: &str) -> bool {
-    hay.to_ascii_lowercase().contains(&needle.to_ascii_lowercase())
-}
-
 /// Whether `model` is the one `wanted` names: part of its id or its label.
 fn names_model(model: &ModelFacts, wanted: &str) -> bool {
     model.id.as_deref().is_some_and(|id| contains_ci(id, wanted)) || model.label.as_deref().is_some_and(|l| contains_ci(l, wanted))
@@ -116,8 +113,8 @@ pub fn wanted(f: &Filter, c: &Cheap) -> bool {
     model_ok
         && f.state.as_deref().is_none_or(|s| c.state.eq_ignore_ascii_case(s))
         && f.provider.as_deref().is_none_or(|p| c.provider.eq_ignore_ascii_case(p))
-        && f.runtime.as_deref().is_none_or(|r| r.eq_ignore_ascii_case(if c.container { "container" } else { "native" }))
-        && f.account.as_deref().is_none_or(|a| c.account.is_some_and(|(stable, label)| contains_ci(stable, a) || contains_ci(label, a)))
+        && f.runtime.as_deref().is_none_or(|r| runtime_is(r, c.container))
+        && f.account.as_deref().is_none_or(|a| c.account.is_some_and(|(stable, label)| account_has(stable, label, a)))
         && f.seat.as_deref().is_none_or(|s| contains_ci(c.seat, s))
 }
 

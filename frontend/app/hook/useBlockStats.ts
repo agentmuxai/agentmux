@@ -5,6 +5,7 @@
 import { createSignal, onCleanup, type Accessor } from "solid-js";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
+import { recallFromReload, rememberOverReload } from "@/app/util/reload-memory";
 
 export interface BlockStats {
     cpu: number; // percentage (0-100+)
@@ -19,8 +20,11 @@ type SharedStats = { stats: Accessor<BlockStats | null>; readers: number; stop: 
 const shared = new Map<string, SharedStats>();
 
 function openShared(blockId: string): SharedStats {
-    const [stats, setStats] = createSignal<BlockStats | null>(null);
-    const stop = onMuxEvent(
+    // The figures are not replayed to a new subscriber: after a reload the last ones stand until the next sample.
+    const key = `stats:${blockId}`;
+    const [stats, setStats] = createSignal<BlockStats | null>(recallFromReload<BlockStats>(key) ?? null);
+    const forget = rememberOverReload(key, stats);
+    const unsubscribe = onMuxEvent(
         WpsEvent.BlockStats,
         (data) => {
             if (data.values) {
@@ -34,6 +38,10 @@ function openShared(blockId: string): SharedStats {
         },
         `block:${blockId}`
     );
+    const stop = () => {
+        unsubscribe();
+        forget();
+    };
     return { stats, readers: 0, stop };
 }
 

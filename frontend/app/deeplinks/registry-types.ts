@@ -92,6 +92,8 @@ export interface DeepLinkView {
 export interface DeepLinkAlias {
     from: string[];
     to: string[];
+    /** A written form kept for old links, not shown in the documentation. */
+    hidden?: boolean;
 }
 
 export interface DeepLinkRegistry {

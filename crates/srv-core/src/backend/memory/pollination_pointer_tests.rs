@@ -22,7 +22,45 @@ fn ctx<'a>(files: &'a [MemoryFile], sources: &'a [Source]) -> Context<'a> {
 }
 
 fn wanted(file: &str) -> Wanted {
-    Wanted { offer_id: format!("o-{file}"), file: file.into(), receiver_name: "Builder".into(), receiver_note: "cache-cleanup.md".into() }
+    Wanted { offer_id: format!("o-{file}"), file: file.into(), receiver_name: "Builder".into(), receiver_note: "cache-cleanup.md".into(), refresh: false }
+}
+
+#[test]
+fn a_pointer_srv_wrote_is_written_again_for_the_receivers_new_name_and_nothing_else_is_touched() {
+    let pointer = pointer_note("cache.md", NOTE, "Builder", "cache-cleanup.md").unwrap();
+    let got = refreshed("cache.md", &pointer, "Maker", "cache-cleanup.md").expect("the name changed");
+    assert_eq!(got, pointer_note("cache.md", NOTE, "Maker", "cache-cleanup.md").unwrap());
+    assert!(got.contains("now held by Maker, note cache-cleanup.md."), "{got}");
+    // The line already says who holds it, so there is nothing to write.
+    assert_eq!(refreshed("cache.md", &pointer, "Builder", "cache-cleanup.md"), None);
+    // The refreshed note is a pointer too, so a second rename refreshes it again.
+    assert!(refreshed("cache.md", &got, "Builder", "cache-cleanup.md").is_some());
+}
+
+#[test]
+fn a_note_that_is_not_exactly_a_pointer_srv_wrote_is_never_refreshed() {
+    // The fact itself, a pointer a person added a line to, and one whose subject was edited.
+    assert_eq!(refreshed("cache.md", NOTE, "Maker", "cache-cleanup.md"), None);
+    let pointer = pointer_note("cache.md", NOTE, "Builder", "cache-cleanup.md").unwrap();
+    assert_eq!(refreshed("cache.md", &format!("{pointer}Also: keep it for Monday.\n"), "Maker", "cache-cleanup.md"), None);
+    assert_eq!(refreshed("cache.md", &pointer.replace("description: how", "description: what"), "Maker", "cache-cleanup.md"), None);
+}
+
+#[test]
+fn a_refresh_is_a_rewrite_that_is_not_tied_to_the_offer() {
+    let pointer = pointer_note("cache.md", NOTE, "Builder", "cache-cleanup.md").unwrap();
+    let files = vec![MemoryFile { name: "cache.md".into(), hash: "h9".into(), text: pointer.clone() }];
+    let sources = sources(&files);
+    let w = Wanted { receiver_name: "Maker".into(), refresh: true, ..wanted("cache.md") };
+    let got = plan(&[w.clone()], "d2", 1, &[], &ctx(&files, &sources));
+    assert!(got.dropped.is_empty(), "{:?}", got.dropped);
+    assert_eq!(got.ops.len(), 1);
+    assert_eq!(got.ops[0].new_text, refreshed("cache.md", &pointer, "Maker", "cache-cleanup.md").unwrap());
+    assert!(got.linked.is_empty(), "the offer keeps the pointer that replaced the fact");
+    // A note that is the fact again is not rewritten, and the offer is told why.
+    let fact = vec![MemoryFile { name: "cache.md".into(), hash: "h1".into(), text: NOTE.into() }];
+    let got = plan(&[w], "d2", 0, &[], &ctx(&fact, &sources));
+    assert!(got.ops.is_empty() && got.dropped.len() == 1, "{:?}", got.dropped);
 }
 
 #[test]

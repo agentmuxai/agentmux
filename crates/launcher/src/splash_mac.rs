@@ -669,7 +669,7 @@ impl Splash {
         // `run_until_dismissed` pumps for the process lifetime and ticks the
         // tray each iteration. Declared here, before `main` spawns the
         // supervisor thread, so the tray's `spawn` can rely on it.
-        crate::tray::macos::mark_main_pump_available();
+        agentmux_tray::macos::mark_main_pump_available();
         // Up: an "Updating to <version>" window of the upgrade that started this launcher has done its job.
         crate::updating_window::signal_new_splash();
         Splash {
@@ -888,6 +888,25 @@ fn mark_time(t: f64) -> Option<f64> {
     (!mark_still()).then_some(t)
 }
 
+/// The mark's image keeps room around the mark for the corners that turn past it: the image's side and that room in
+/// pixels, and the side in points that leaves the mark `BRAIN_PX` across.
+fn mark_image() -> (usize, usize, f64) {
+    let pad = crate::logo_flip::margin_px(MARK_IMG_PX as f32) as usize;
+    let side = MARK_IMG_PX + 2 * pad;
+    (side, pad, BRAIN_PX * side as f64 / MARK_IMG_PX as f64)
+}
+
+/// Where the mark's image view sits: the mark itself `BRAIN_PX` across, above the stage panel and footer band (macOS Y
+/// is bottom-up, so a larger y sits higher), and the image's room around it.
+fn mark_rect() -> CGRect {
+    let (_, _, side) = mark_image();
+    let out = (side - BRAIN_PX) / 2.0;
+    CGRect {
+        origin: CGPoint { x: PAD_PX - out, y: FOOTER_BAND_H + STAGE_AREA_H + PAD_PX - out },
+        size: CGSize { width: side, height: side },
+    }
+}
+
 /// Draw the mark's frame `t` seconds into its flip (None: at rest) into `image_view`: `logo_flip` paints a pre-multiplied
 /// BGRA bitmap, CoreGraphics makes an image of it. Inside its own autorelease pool, like the tray tick.
 unsafe fn set_mark_frame(image_view: id, t: Option<f64>) {
@@ -905,11 +924,12 @@ unsafe fn set_mark_frame(image_view: id, t: Option<f64>) {
     }
     let pool = send(class(b"NSAutoreleasePool\0"), sel(b"alloc\0"));
     let pool = send(pool, sel(b"init\0"));
-    let mut buf = vec![0u8; MARK_IMG_PX * MARK_IMG_PX * 4];
-    crate::logo_flip::paint(&mut buf, MARK_IMG_PX as i32, MARK_IMG_PX as i32, 0.0, 0.0, MARK_IMG_PX as f32, t.unwrap_or(0.0) as f32, t.is_none());
+    let (side, pad, view_side) = mark_image();
+    let mut buf = vec![0u8; side * side * 4];
+    crate::logo_flip::paint(&mut buf, side as i32, side as i32, pad as f32, pad as f32, MARK_IMG_PX as f32, t.unwrap_or(0.0) as f32, t.is_none());
     let space = CGColorSpaceCreateDeviceRGB();
     // kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little: B, G, R, A in memory, as logo_flip paints it.
-    let context = CGBitmapContextCreate(buf.as_mut_ptr() as *mut std::ffi::c_void, MARK_IMG_PX, MARK_IMG_PX, 8, MARK_IMG_PX * 4, space, 2 | (2 << 12));
+    let context = CGBitmapContextCreate(buf.as_mut_ptr() as *mut std::ffi::c_void, side, side, 8, side * 4, space, 2 | (2 << 12));
     let image = if context.is_null() { std::ptr::null_mut() } else { CGBitmapContextCreateImage(context) };
     if !context.is_null() {
         CGContextRelease(context);
@@ -917,7 +937,7 @@ unsafe fn set_mark_frame(image_view: id, t: Option<f64>) {
     CGColorSpaceRelease(space);
     if !image.is_null() {
         let f: extern "C" fn(id, SEL, *mut std::ffi::c_void, CGSize) -> id = std::mem::transmute(objc_msgSend as *const ());
-        let ns_image = f(send(class(b"NSImage\0"), sel(b"alloc\0")), sel(b"initWithCGImage:size:\0"), image, CGSize { width: BRAIN_PX, height: BRAIN_PX });
+        let ns_image = f(send(class(b"NSImage\0"), sel(b"alloc\0")), sel(b"initWithCGImage:size:\0"), image, CGSize { width: view_side, height: view_side });
         CGImageRelease(image);
         send_void_id(image_view, sel(b"setImage:\0"), ns_image);
         send_void(ns_image, sel(b"release\0"));
@@ -925,15 +945,10 @@ unsafe fn set_mark_frame(image_view: id, t: Option<f64>) {
     send_void(pool, sel(b"drain\0"));
 }
 
-/// One tray iteration inside its own autorelease pool. The manual pump here
-/// (unlike a real `-[NSApplication run]`) establishes no per-iteration pool,
-/// and the tray's `set_tooltip`/`set_text` allocate autoreleased AppKit
-/// objects — same reason `update_stage_fields` wraps itself.
-unsafe fn tray_tick() {
-    let pool = send(class(b"NSAutoreleasePool\0"), sel(b"alloc\0"));
-    let pool = send(pool, sel(b"init\0"));
-    crate::tray::macos::pump_tick();
-    send_void(pool, sel(b"drain\0"));
+/// One tray iteration inside its own autorelease pool (the shared crate owns
+/// the pool and the tray tick).
+fn tray_tick() {
+    agentmux_tray::macos::tray_tick();
 }
 
 // -----------------------------------------------------------------------------
@@ -952,17 +967,9 @@ unsafe fn tray_tick() {
 /// single tile), install the reopen delegate, and declare the pump. MUST run
 /// on the main thread, BEFORE the supervisor thread is spawned.
 pub fn prepare_headless_app() {
-    unsafe {
-        let pool = send(class(b"NSAutoreleasePool\0"), sel(b"alloc\0"));
-        let pool = send(pool, sel(b"init\0"));
-        let app = send(class(b"NSApplication\0"), sel(b"sharedApplication\0"));
-        // NSApplicationActivationPolicyAccessory == 1.
-        send_void_i64(app, sel(b"setActivationPolicy:\0"), 1);
-        install_reopen_handler();
-        send_void(app, sel(b"finishLaunching\0"));
-        send_void(pool, sel(b"drain\0"));
-    }
-    crate::tray::macos::mark_main_pump_available();
+    // The shared crate creates the accessory app and declares the pump; the
+    // launcher installs its reopen delegate before it finishes launching.
+    agentmux_tray::macos::prepare_accessory_app(|| unsafe { install_reopen_handler() });
     // No splash to wait for here: the app is up, so an "Updating to <version>" window can go.
     crate::updating_window::signal_new_splash();
     crate::log("headless AppKit pump prepared (menu-bar item on, splash disabled)");
@@ -971,13 +978,7 @@ pub fn prepare_headless_app() {
 /// Pump `NSApplication` on the main thread until the supervisor thread exits
 /// the process. Same cadence as `run_until_dismissed`'s post-splash loop.
 pub fn pump_forever() -> ! {
-    loop {
-        unsafe {
-            pump_app_events(0.2);
-            tray_tick();
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    agentmux_tray::macos::pump_forever()
 }
 
 /// Pump the launcher's `NSApplication` event loop for up to `seconds` on the main
@@ -990,34 +991,7 @@ pub fn pump_forever() -> ! {
 /// `nextEventMatchingMask:`, so we don't need the returned event for reopen — we
 /// still forward any returned UI event to keep the splash window responsive.
 unsafe fn pump_app_events(seconds: f64) {
-    let app = send(class(b"NSApplication\0"), sel(b"sharedApplication\0"));
-    if app.is_null() {
-        return;
-    }
-    let until: id = {
-        let f: extern "C" fn(id, SEL, f64) -> id =
-            std::mem::transmute(objc_msgSend as *const ());
-        f(
-            class(b"NSDate\0"),
-            sel(b"dateWithTimeIntervalSinceNow:\0"),
-            seconds,
-        )
-    };
-    // NSEventMaskAny == NSUIntegerMax; dequeue: YES. Blocks until an event or
-    // `until`; the AE port is serviced during that wait.
-    let next: extern "C" fn(id, SEL, u64, id, CFStringRef, u8) -> id =
-        std::mem::transmute(objc_msgSend as *const ());
-    let evt = next(
-        app,
-        sel(b"nextEventMatchingMask:untilDate:inMode:dequeue:\0"),
-        u64::MAX,
-        until,
-        kCFRunLoopDefaultMode,
-        1,
-    );
-    if !evt.is_null() {
-        send_void_id(app, sel(b"sendEvent:\0"), evt);
-    }
+    agentmux_tray::macos::pump_app_events(seconds);
 }
 
 /// Render `window`'s content view to a PNG at `path` (offscreen — no Screen
@@ -1172,22 +1146,11 @@ unsafe fn build_window_with(footer: Option<&[String]>, activate: bool) -> (id, i
     send_void_id(layer, sel(b"setBorderColor:\0"), border_cgcolor);
     send_void_f64(layer, sel(b"setBorderWidth:\0"), BORDER_WIDTH);
 
-    // Brain image view in the upper (brain) region, above the stage panel
-    // and footer band. macOS Y is bottom-up, so a larger y sits higher.
-    let brain_rect = CGRect {
-        origin: CGPoint {
-            x: PAD_PX,
-            y: FOOTER_BAND_H + STAGE_AREA_H + PAD_PX,
-        },
-        size: CGSize {
-            width: BRAIN_PX,
-            height: BRAIN_PX,
-        },
-    };
+    // Brain image view in the upper (brain) region.
     let image_view = {
         let iv = send(class(b"NSImageView\0"), sel(b"alloc\0"));
         let f: extern "C" fn(id, SEL, CGRect) -> id = std::mem::transmute(objc_msgSend as *const ());
-        f(iv, sel(b"initWithFrame:\0"), brain_rect)
+        f(iv, sel(b"initWithFrame:\0"), mark_rect())
     };
     {
         // NSImageScaleProportionallyUpOrDown == 3

@@ -88,6 +88,26 @@ async fn vault_key_backup_and_restore_are_host_only_and_the_kept_row_names_the_k
 }
 
 #[tokio::test]
+async fn a_vault_key_reset_is_host_only_needs_a_yes_and_is_refused_while_the_key_is_held() {
+    let app = app().await;
+    for op in [json!({ "op": "key_reset_status" }), json!({ "op": "key_reset", "confirmed": true })] {
+        let (s, body) = send(&app, post("/api/v1/host/vault", &[], op.clone())).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{op}: {body}");
+        let (s, body) = send(&app, post("/api/v1/vault", &[], op)).await;
+        assert_ne!(s, StatusCode::OK, "the agent route does not reach the key: {body}");
+    }
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "key_reset_status" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert!(body["data"]["offer"].is_null(), "nothing is offered while the key is held: {body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "key_reset" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("yes"), "{body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "key_reset", "confirmed": true }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("still holds"), "{body}");
+}
+
+#[tokio::test]
 async fn the_pane_saves_and_lists_and_agents_see_only_names() {
     let app = app().await;
     let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], new_ssn())).await;
@@ -793,4 +813,18 @@ async fn the_review_is_the_hosts_and_answers_each_group_with_a_count() {
         assert!(body["data"][group]["entries"].is_array(), "{group}: {body}");
     }
     assert!(body["data"]["duplicates"]["groups"].is_array() && body["data"]["agent_changes"]["seqs"].is_array(), "{body}");
+}
+
+#[test]
+fn a_web_workspace_answers_at_once_for_what_nobody_there_can_give() {
+    use agentmux_common::server_kind::{caps_for, ServerKind};
+    let key = crate::backend::dsh_balance::KEY_LABEL;
+    let web = caps_for(ServerKind::Web).vault_requests;
+    assert!(super::someone_can_give(web, "api-key", key), "the page answers this one");
+    for (kind, label) in [("api-key", "Stripe test key"), ("login", key), ("card", "Company card")] {
+        assert!(!super::someone_can_give(web, kind, label), "{kind} {label}");
+        for other in [ServerKind::Desktop, ServerKind::Headless] {
+            assert!(super::someone_can_give(caps_for(other).vault_requests, kind, label), "{other:?} waits as before");
+        }
+    }
 }

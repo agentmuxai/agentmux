@@ -57,6 +57,20 @@ fn a_quota_refusal_with_an_auth_word_beside_it_is_still_a_usage_limit() {
 }
 
 #[test]
+fn a_container_turn_with_no_docker_says_so_and_is_not_a_network_error() {
+    // The words the runtime check gives, with the socket's "connection refused" inside them.
+    let stderr = "Container agents need Docker or Podman, and none answered. Found but not working: Docker at unix:///var/run/docker.sock \
+                  (connection refused: nothing is listening, so start the service). For Podman, start its socket, or run this agent on this computer instead.";
+    let f = classify(Some(1), None, stderr, None);
+    assert_eq!(f.code, FailureClass::SpawnFailure);
+    assert_eq!(f.title, "Docker or Podman isn't running");
+    assert!(!f.retryable, "nothing to wait for: it needs the service started");
+    assert!(f.detail.contains("Docker or Podman"), "{}", f.detail);
+    // A real connection failure to the API keeps its class.
+    assert_eq!(class_of("API Error: Connection refused (ECONNREFUSED)"), FailureClass::Network);
+}
+
+#[test]
 fn an_account_the_provider_refuses_is_named_and_never_a_sign_out() {
     let none = "You do not have a valid license of this product. Please contact your administrator to request a license.";
     for stderr in [none.to_string(), format!("401 unauthorized: {none}")] {
@@ -100,6 +114,23 @@ fn a_rejected_login_wins_over_a_context_message_and_a_plan_limit_wins_over_both(
     assert_eq!(class_of("prompt is too long · You've hit your weekly limit"), FailureClass::UsageLimit);
     assert_eq!(class_of("context window exceeded"), FailureClass::ContextExceeded);
     assert_eq!(class_of("the context is too long and the network dropped"), FailureClass::ContextExceeded);
+}
+
+#[test]
+fn what_the_cli_said_outranks_what_stderr_happened_to_print() {
+    let turn = |stderr, inband| classify_turn(Some(1), None, stderr, inband, None);
+    let noise = "mcp server: 401 Unauthorized";
+    assert_eq!(turn(noise, "You've hit your usage limit").code, FailureClass::UsageLimit);
+    assert_eq!(turn(noise, "API Error: 429 too many requests").code, FailureClass::RateLimited);
+    assert!(turn(noise, "You've hit your usage limit").stderr_tail.contains(noise));
+    // Words that name nothing leave stderr to say what happened.
+    assert_eq!(turn(noise, "something went wrong").code, FailureClass::Auth);
+}
+
+#[test]
+fn a_plan_limit_beside_a_401_is_the_limit_and_a_timeout_is_not_the_context_window() {
+    assert_eq!(class_of("401 Unauthorized\nYou've hit your usage limit"), FailureClass::UsageLimit);
+    assert_ne!(class_of("rpc error: context deadline exceeded"), FailureClass::ContextExceeded);
 }
 
 /// A 429 whose text names the plan's own window is the account quota on every path, not a throttle to retry.
@@ -302,4 +333,15 @@ fn vertexs_resource_exhausted_is_a_rate_limit_a_retry_can_clear() {
         let f = classify(None, None, text, None);
         assert_eq!((f.code, f.retryable), (FailureClass::RateLimited, true), "{text}");
     }
+}
+
+#[test]
+fn a_subscription_quota_that_says_429_and_rate_limit_error_is_the_plans_limit_not_a_throttle() {
+    // Muse Code's refusal of an account past its plan's window: the status and the error type read like a throttle.
+    let text = "API error 429 [request_id=r1]: Subscription quota exhausted. Your usage window resets at 2026-12-21T00:00:00Z. (rate_limit_error)";
+    let f = classify(None, None, text, None);
+    assert_eq!(f.code, FailureClass::UsageLimit);
+    assert!(!f.retryable);
+    // A real throttle on the same status is still transient.
+    assert_eq!(class_of("API error 429: Too Many Requests (rate_limit_error)"), FailureClass::RateLimited);
 }

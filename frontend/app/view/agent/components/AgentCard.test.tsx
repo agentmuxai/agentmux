@@ -48,7 +48,7 @@ vi.mock("@/app/store/focusManager", () => ({
     focusManager: { claimFocusOnMount },
 }));
 
-import { AgentCard, chipSlots } from "./AgentCard";
+import { AgentCard, chipSlots, installRibbonIsIcon } from "./AgentCard";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 
 afterEach(() => {
@@ -425,6 +425,46 @@ describe("AgentCard tags", () => {
         expect([chipSlots(false), chipSlots(true)]).toEqual([3, 2]);
     });
 
+    it("shows the install icon alone below the width the words fit, and the words again above it", () => {
+        expect(installRibbonIsIcon(35)).toBe(true);
+        expect(installRibbonIsIcon(44)).toBe(false);
+        expect(installRibbonIsIcon(51)).toBe(false);
+        let fire: ((width: number) => void) | undefined;
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                constructor(cb: (entries: { contentRect: { width: number } }[]) => void) {
+                    fire = (width) => cb([{ contentRect: { width } }]);
+                }
+                observe() {}
+                disconnect() {}
+            }
+        );
+        try {
+            const { container } = render(() => (
+                <AgentCard agent={makeAgent()} launching={false} disabled={false} installed={false} onLaunch={() => {}} />
+            ));
+            const ribbon = () => container.querySelector(".ui-tag--ribbon") as HTMLElement;
+            expect(screen.getByText("Click to install")).toBeTruthy();
+            fire!(150);
+            expect(container.querySelector(".agent-card--narrow")).not.toBeNull();
+            expect(container.querySelector(".agent-card--ribbon-icon")).toBeNull();
+            expect(screen.getByText("Click to install")).toBeTruthy();
+            fire!(35);
+            expect(container.querySelector(".agent-card--ribbon-icon")).not.toBeNull();
+            expect(screen.queryByText("Click to install")).toBeNull();
+            expect(ribbon().getAttribute("aria-label")).toBe("Click to install");
+            expect(ribbon().getAttribute("title")).toBe("Click to install");
+            expect(ribbon().querySelector("i")).not.toBeNull();
+            fire!(51);
+            expect(container.querySelector(".agent-card--ribbon-icon")).toBeNull();
+            expect(screen.getByText("Click to install")).toBeTruthy();
+            expect(ribbon().hasAttribute("aria-label")).toBe(false);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it("marks a card with a session as having an action, so a narrow card makes room for it", () => {
         const { container } = renderTags("opencode", { hasCurrentSession: true });
         expect(container.querySelector(".agent-card--has-action")).not.toBeNull();
@@ -468,6 +508,16 @@ describe("AgentCard tags", () => {
         expect(onLaunch).toHaveBeenCalledTimes(1);
     });
 
+    it("a press on the empty part of the chip row still opens the card", () => {
+        const onLaunch = vi.fn();
+        const { container } = renderTags("opencode", { onLaunch });
+        const row = container.querySelector(".agent-card-tags") as HTMLElement;
+        fireEvent.click(row);
+        fireEvent.keyDown(row, { key: "Enter" });
+        fireEvent.keyDown(row, { key: " " });
+        expect(onLaunch).toHaveBeenCalledTimes(3);
+    });
+
     it("keeps the removed hand-rolled ribbon and badge classes gone", () => {
         const { container } = renderTags("opencode", { installed: false });
         expect(container.querySelector(".agent-card-install-ribbon")).toBeNull();
@@ -486,5 +536,61 @@ describe("AgentCard tags", () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe("AgentCard words can be selected", () => {
+    afterEach(() => window.getSelection()?.removeAllRanges());
+
+    function renderCard() {
+        const onLaunch = vi.fn();
+        render(() => <AgentCard agent={makeAgent()} launching={false} disabled={false} installed={true} onLaunch={onLaunch} />);
+        const card = document.querySelector<HTMLElement>(".agent-card")!;
+        return { card, title: card.querySelector(".agent-card-title")!, onLaunch };
+    }
+
+    /** A press at `from` and a click at `to`, as the browser counts it (`detail` 2 = the second of a double-click). */
+    function press(card: HTMLElement, from: number, to: number, detail = 1) {
+        fireEvent.mouseDown(card, { clientX: from, clientY: 10, detail });
+        fireEvent.click(card, { clientX: to, clientY: 10, detail });
+    }
+
+    it("does not pick the card at the click that ends a drag over its words", () => {
+        const { card, title, onLaunch } = renderCard();
+        window.getSelection()!.selectAllChildren(title);
+        press(card, 10, 80);
+        expect(onLaunch).not.toHaveBeenCalled();
+    });
+
+    // The browser keeps a selection until after the click when the press is inside it.
+    it("picks at the first click on words that are already selected", () => {
+        const { card, title, onLaunch } = renderCard();
+        window.getSelection()!.selectAllChildren(title);
+        press(card, 40, 41);
+        expect(onLaunch).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not pick again at the second click of a double-click that selected a word", () => {
+        const { card, title, onLaunch } = renderCard();
+        window.getSelection()!.selectAllChildren(title);
+        press(card, 40, 40, 2);
+        expect(onLaunch).not.toHaveBeenCalled();
+    });
+
+    it("picks on a plain click, also while text elsewhere is selected", () => {
+        const { card, onLaunch } = renderCard();
+        const elsewhere = document.body.appendChild(document.createElement("p"));
+        elsewhere.textContent = "other words";
+        window.getSelection()!.selectAllChildren(elsewhere);
+        fireEvent.click(card);
+        expect(onLaunch).toHaveBeenCalledTimes(1);
+        elsewhere.remove();
+    });
+
+    it("still picks from the keyboard with its words selected", () => {
+        const { card, title, onLaunch } = renderCard();
+        window.getSelection()!.selectAllChildren(title);
+        fireEvent.keyDown(card, { key: "Enter" });
+        expect(onLaunch).toHaveBeenCalledTimes(1);
     });
 });

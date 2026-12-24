@@ -45,6 +45,8 @@ import type { DispatchUpdatedEvent } from "@/types/rpc/DispatchUpdatedEvent";
 import type { DockClearEvent } from "@/types/rpc/DockClearEvent";
 import type { EndpointNoticeEvent } from "@/types/rpc/EndpointNoticeEvent";
 import type { EventsDroppedEvent } from "@/types/rpc/EventsDroppedEvent";
+import type { FactoryGateEvent } from "@/types/rpc/FactoryGateEvent";
+import type { FactoryLimitEvent } from "@/types/rpc/FactoryLimitEvent";
 import type { FileRenamedEvent } from "@/types/rpc/FileRenamedEvent";
 import type { FilesChangedEvent } from "@/types/rpc/FilesChangedEvent";
 import type { FleetBroadcastProgressEvent } from "@/types/rpc/FleetBroadcastProgressEvent";
@@ -57,6 +59,7 @@ import type { InputHistoryChangedEvent } from "@/types/rpc/InputHistoryChangedEv
 import type { InstallChunkEvent } from "@/types/rpc/InstallChunkEvent";
 import type { InstallProgressEvent } from "@/types/rpc/InstallProgressEvent";
 import type { JektHeldEvent } from "@/types/rpc/JektHeldEvent";
+import type { JektWaitView } from "@/types/rpc/JektWaitView";
 import type { JobsChangedEvent } from "@/types/rpc/JobsChangedEvent";
 import type { LanDiscoverability } from "@/types/rpc/LanDiscoverability";
 import type { LanDiscoveryError } from "@/types/rpc/LanDiscoveryError";
@@ -86,7 +89,6 @@ import type { PathChangedEvent } from "@/types/rpc/PathChangedEvent";
 import type { PendingClearedEvent } from "@/types/rpc/PendingClearedEvent";
 import type { PendingView } from "@/types/rpc/PendingView";
 import type { PeopleChangedEvent } from "@/types/rpc/PeopleChangedEvent";
-import type { PinAsksEvent } from "@/types/rpc/PinAsksEvent";
 import type { PlaceFloatingPaneEvent } from "@/types/rpc/PlaceFloatingPaneEvent";
 import type { ProcessAddedEvent } from "@/types/rpc/ProcessAddedEvent";
 import type { ProcessExitedEvent } from "@/types/rpc/ProcessExitedEvent";
@@ -189,6 +191,7 @@ export type MuxEventPayloads = {
   "container-status": ContainerStatus;
   controllerstatus: BlockControllerRuntimeStatus;
   cron_changed: null;
+  "debug:attach:changed": null;
   "deeplink:open": DeepLinkOpenEvent;
   "dispatch:activity": DispatchActivityEvent;
   "dispatch:updated": DispatchUpdatedEvent;
@@ -196,6 +199,8 @@ export type MuxEventPayloads = {
   "dreams:changed": null;
   "drones:changed": null;
   "editor:file_changed": PathChangedEvent;
+  "factory:gate": FactoryGateEvent;
+  "factory:limit": FactoryLimitEvent;
   "files:changed": FilesChangedEvent;
   "files:op": FsOpEvent;
   fleetbroadcastprogress: FleetBroadcastProgressEvent;
@@ -209,6 +214,7 @@ export type MuxEventPayloads = {
   "incident:recorded": IncidentEvent;
   install_chunk: InstallChunkEvent;
   install_progress: InstallProgressEvent;
+  "jekt:waiting": JektWaitView;
   jektheld: JektHeldEvent;
   "jobs:changed": JobsChangedEvent;
   "lan:pairing": LanPairingEvent;
@@ -236,7 +242,6 @@ export type MuxEventPayloads = {
   "pane:agentopened": PaneAgentOpenedEvent;
   "pane:confirm": PaneConfirmView;
   "people:changed": PeopleChangedEvent;
-  pinasks: PinAsksEvent;
   "pins:changed": null;
   placefloatingpane: PlaceFloatingPaneEvent;
   "processbroker:status-changed": ProcessStatus;
@@ -347,6 +352,7 @@ export const TYPED_MUX_EVENTS = [
   "container-status",
   "controllerstatus",
   "cron_changed",
+  "debug:attach:changed",
   "deeplink:open",
   "dispatch:activity",
   "dispatch:updated",
@@ -354,6 +360,8 @@ export const TYPED_MUX_EVENTS = [
   "dreams:changed",
   "drones:changed",
   "editor:file_changed",
+  "factory:gate",
+  "factory:limit",
   "files:changed",
   "files:op",
   "fleetbroadcastprogress",
@@ -367,6 +375,7 @@ export const TYPED_MUX_EVENTS = [
   "incident:recorded",
   "install_chunk",
   "install_progress",
+  "jekt:waiting",
   "jektheld",
   "jobs:changed",
   "lan:pairing",
@@ -394,7 +403,6 @@ export const TYPED_MUX_EVENTS = [
   "pane:agentopened",
   "pane:confirm",
   "people:changed",
-  "pinasks",
   "pins:changed",
   "placefloatingpane",
   "processbroker:status-changed",
@@ -453,6 +461,7 @@ const NO_PAYLOAD_MUX_EVENTS: ReadonlySet<string> = new Set([
   "browsergrants:changed",
   "browserprofiles:changed",
   "cron_changed",
+  "debug:attach:changed",
   "dreams:changed",
   "drones:changed",
   "history:sessions:changed",

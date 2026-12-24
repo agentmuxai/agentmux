@@ -64,6 +64,10 @@
 /agentmux/reactive/register	app only	refused: srv does this for container agents itself.
 /agentmux/reactive/transcript	everyone	open
 /agentmux/reactive/unregister	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/waiting/confirm	everyone	open
+/agentmux/reactive/waiting/dismiss	everyone	open
+/agentmux/reactive/waiting/raise	everyone	open
+/agentmux/reactive/waiting/verify	everyone	open
 /agentmux/remote/op	everyone	open
 /agentmux/service	native only (host_exec)	refused: this is a generic gateway to the host that container agents can't use. Use the specific tool for what you need.
 /agentmux/service/notice	app only	refused: this route is for the AgentMux app itself, not for agents.
@@ -155,12 +159,14 @@
 /api/v1/agent/keep-running	everyone	open
 /api/v1/agent/memory/diff	everyone	open
 /api/v1/agent/memory/history	everyone	open
+/api/v1/agent/memory/history/search	everyone	open
 /api/v1/agent/memory/list	everyone	open
 /api/v1/agent/memory/read	everyone	open
 /api/v1/agent/memory/revert	everyone	open
 /api/v1/agent/memory/session-start/ack	everyone	open
 /api/v1/agent/memory/session-start/part	everyone	open
 /api/v1/agent/memory/write	everyone	open
+/api/v1/agent/message-cancel	everyone	open
 /api/v1/agent/message-receipt	everyone	open
 /api/v1/agent/migrate-ids	everyone	open
 /api/v1/agent/move	everyone	open
@@ -227,7 +233,11 @@
 /api/v1/conn/more	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
 /api/v1/containers	everyone	open
 /api/v1/coord/posts	everyone	open
+/api/v1/debug-attach/state	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/debug-attach/stop	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/debug/x	everyone	open
 /api/v1/drone/x	everyone	open
+/api/v1/factory/x	everyone	open
 /api/v1/file/rename	everyone	open
 /api/v1/fleet/bulk-stop	everyone	open
 /api/v1/github/pr-merge	everyone	open

@@ -12,9 +12,17 @@ import { DEV_MODE_KEY, devModeOn, setDevMode } from "@/app/store/dev-mode";
 import { settingsAtom } from "@/app/store/global";
 import { KANBAN_REMINDERS_SETTING, kanbanRemindersOn } from "@/app/view/kanban/kanban-reminders";
 import { resolveSkidNotches, SKID_NOTCHES_MAX, SKID_NOTCHES_SETTING } from "@/app/view/agent/components/scroll-handoff";
+import {
+    resolveToolRowLineHeight,
+    TOOL_ROW_LINE_HEIGHT_MAX,
+    TOOL_ROW_LINE_HEIGHT_MIN,
+    TOOL_ROW_LINE_HEIGHT_SETTING,
+    TOOL_ROW_LINE_HEIGHT_STEP,
+} from "@/app/view/agent/tool-row-line-height";
 import { KeyValueEditor, NumberControl, SectionHeader, set, setMany, SettingRow, ToggleControl } from "../settings-controls";
 import { trackSave } from "../settings-saved";
 import { ADVANCED_SETTINGS, openHistoryStorage, openMoveIn } from "./advanced-settings-index";
+import { SentFiles } from "./sent-files";
 
 const s = () => settingsAtom() ?? ({} as any);
 
@@ -79,7 +87,7 @@ function LimitInput(props: { settingKey: "agent:container_memory" | "agent:conta
 }
 
 /** Conversation history: where it is kept and for how long is the Audit pane's Storage section, and
- *  bringing another tool's history in is the Move in pane; these rows open them. */
+ *  bringing another tool's history in is the Move in pane; two rows open them. Between them, the files sent to agents. */
 export function HistoryGroup(): JSX.Element {
     return (
         <>
@@ -90,6 +98,7 @@ export function HistoryGroup(): JSX.Element {
                 description={ADVANCED_SETTINGS.historyStorage.description}
                 control={<Button onClick={openHistoryStorage}>{t("settings.advanced.historyStorage.open")}</Button>}
             />
+            <SentFiles />
             <SettingRow
                 id={ADVANCED_SETTINGS.moveIn.id}
                 label={ADVANCED_SETTINGS.moveIn.label}
@@ -240,6 +249,28 @@ function AgyVertexSpendSettings(): JSX.Element {
     );
 }
 
+/** The line height of the tool-call rows of an agent pane (a multiple of the font size; tool-row-line-height.ts). */
+function ToolRowLineHeightSetting(): JSX.Element {
+    return (
+        <SettingRow
+            id={ADVANCED_SETTINGS.toolRowLineHeight.id}
+            settingKey={TOOL_ROW_LINE_HEIGHT_SETTING}
+            label={ADVANCED_SETTINGS.toolRowLineHeight.label}
+            description={ADVANCED_SETTINGS.toolRowLineHeight.description}
+            control={
+                <NumberControl
+                    class="setting-number"
+                    min={TOOL_ROW_LINE_HEIGHT_MIN}
+                    max={TOOL_ROW_LINE_HEIGHT_MAX}
+                    step={TOOL_ROW_LINE_HEIGHT_STEP}
+                    value={resolveToolRowLineHeight(s()[TOOL_ROW_LINE_HEIGHT_SETTING])}
+                    onChange={(v) => set(TOOL_ROW_LINE_HEIGHT_SETTING, resolveToolRowLineHeight(Math.round(v * 100) / 100))}
+                />
+            }
+        />
+    );
+}
+
 /** Agent panes: how long a question waits, when to compact, the scroll skid, and the container limits. */
 export function AgentPaneLimits(): JSX.Element {
     return (
@@ -310,6 +341,7 @@ export function AgentPaneLimits(): JSX.Element {
                     />
                 }
             />
+            <ToolRowLineHeightSetting />
             <SettingRow
                 id={ADVANCED_SETTINGS.containerMemory.id}
                 settingKey="agent:container_memory"

@@ -22,6 +22,10 @@ export interface KeyContext {
     viewType: string;
     /** The focused pane has document tabs (editor, media). */
     docTabsHost: boolean;
+    /** The focused agent pane can jump to its previous person message: in the transcript, or at the first logical line of the composer. */
+    agentMessageUp: boolean;
+    /** The focused agent pane can jump to its next person message / bottom: in the transcript, or at the last logical line of the composer. */
+    agentMessageDown: boolean;
 }
 
 /** View types whose panes have document tabs. */
@@ -115,7 +119,18 @@ let knownCommand: (id: string) => boolean = () => false;
 /** Why `entry` would be skipped as an entry of the `keybindings` setting, or null when it would be applied: the
  *  same check as `setUserKeybindings`, for a list that is not saved yet (an import). */
 export function entryIssue(entry: unknown): string | null {
-    return entryProblem(entry as UserKeybinding, knownCommand);
+    return entryProblem(inCurrentCommandName(entry as UserKeybinding), knownCommand);
+}
+
+/** Commands by the names they are being renamed to, so a person's entry using one binds today's command
+ *  (docs/specs/SPEC_SWARM_PANE_RENAMED_FLEET_2026_12_21.md). */
+const NEWER_COMMAND_NAMES: Readonly<Record<string, string>> = { "open:fleet": "open:swarm" };
+
+function inCurrentCommandName(entry: UserKeybinding): UserKeybinding {
+    const command = typeof entry?.command === "string" ? entry.command : "";
+    const unbind = command.startsWith("-") ? "-" : "";
+    const current = NEWER_COMMAND_NAMES[command.slice(unbind.length)];
+    return current ? { ...entry, command: unbind + current } : entry;
 }
 
 /**
@@ -123,7 +138,9 @@ export function entryIssue(entry: unknown): string | null {
  * not saved yet (Settings, an agent's request) is read exactly as the saved one will be.
  */
 export function validEntries(entries: unknown[]): UserKeybinding[] {
-    return entries.filter((e): e is UserKeybinding => entryProblem(e as UserKeybinding, knownCommand) == null);
+    return entries
+        .map((e) => inCurrentCommandName(e as UserKeybinding))
+        .filter((e) => entryProblem(e, knownCommand) == null);
 }
 
 /**
@@ -136,7 +153,7 @@ export function setUserKeybindings(entries: unknown, isKnownCommand: (id: string
     const found: KeybindingIssue[] = [];
     const ok: UserKeybinding[] = [];
     for (const [i, raw] of (Array.isArray(entries) ? entries : []).entries()) {
-        const e = raw as UserKeybinding;
+        const e = inCurrentCommandName(raw as UserKeybinding);
         const problem = entryProblem(e, isKnownCommand);
         if (problem == null) {
             ok.push(e);
@@ -234,7 +251,7 @@ export function effectiveRows(platform: KeyPlatform): { row: KeyBindingRow; sour
     return rowsFor(platform).map(({ row, source, user }) => ({ row, source, user }));
 }
 
-const WHEN_FLAGS = new Set(["textInputFocus", "textInputFilled", "terminalFocus", "docTabsHost"]);
+const WHEN_FLAGS = new Set(["textInputFocus", "textInputFilled", "terminalFocus", "docTabsHost", "agentMessageUp", "agentMessageDown"]);
 
 /** Throws on any term that isn't a known flag or a viewType comparison.
  *  Checks every term: evalWhen stops at the first false one, so a bad flag
@@ -319,7 +336,7 @@ export function chordLeaderOf(e: KeyEventLike, platform: KeyPlatform): string | 
 }
 
 /** Where focus is when the host forwards a key from a browser pane. */
-const BROWSER_PANE_CONTEXT: KeyContext = { textInputFocus: false, textInputFilled: false, terminalFocus: false, viewType: "browser", docTabsHost: false };
+const BROWSER_PANE_CONTEXT: KeyContext = { textInputFocus: false, textInputFilled: false, terminalFocus: false, viewType: "browser", docTabsHost: false, agentMessageUp: false, agentMessageDown: false };
 
 /**
  * The global command a key forwarded from a browser pane runs in the effective

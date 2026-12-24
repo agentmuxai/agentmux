@@ -13,7 +13,7 @@ export const factoryPaneTab = lazyPaneTab({
     view: "factory",
     get label() { return t("deeplinks.views.factory"); },
     title: () => t("deeplinks.views.factory"),
-    icon: "industry",
+    icon: "custom@factory",
     defaultColor: "red",
     // Applies `term:zoom` as CSS zoom; the graph fills the pane edge to edge.
     capabilities: { paneZoom: {}, noPadding: true },

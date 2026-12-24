@@ -39,6 +39,7 @@ pub(super) fn launch_parts(block_meta: &crate::backend::obj::MetaMapType) -> Res
     // (`agent_open.rs` always seeds `cmd:args` for every persistent
     // agent at launch time), and guessing the wrong CLI mode for a
     // persistent agent is worse than just not eager-resuming.
+    // The path the pane saved when it was opened; `spawn_process` answers it with the CLI this AgentMux pins.
     let cli_command = crate::backend::obj::meta_get_string(block_meta, "cmd", "claude");
     let cli_args: Vec<String> = match block_meta.get("cmd:args") {
         Some(serde_json::Value::Array(arr)) => {

@@ -3,7 +3,7 @@
 #
 #   scripts/package-server.sh --os <linux|macos|windows> --arch <x64|arm64> --bin-dir <dir> --web-dir <dir> --out <dir> [--version X.Y.Z] [--app-dir <dir>]
 #
-# --bin-dir holds the four built programs (agentmux, agentmux-srv, agentmux-mcp, agentmux-bashwrap; .exe on Windows), e.g. target/release;
+# --bin-dir holds the five built programs (agentmux, agentmux-srv, agentmux-mcp, agentmux-bashwrap, agentmux-tray; .exe on Windows), e.g. target/release;
 # --app-dir (macOS only) is the signed "AgentMux Headless.app" the package carries beside bin/ (the app macOS's Local Network answer is kept for);
 # --web-dir is the web UI build (node scripts/build-web.mjs, dist/web). It writes
 #   <out>/agentmux-headless-<version>-<os>-<arch>.tar.gz (on Windows, x64 only: a .zip, scripts/zip-deterministic.mjs)
@@ -52,14 +52,14 @@ if [ -z "$VERSION" ]; then
     ROOT="$(cd "$(dirname "$0")/.." && pwd)"
     VERSION="$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' "$ROOT/Cargo.toml" | head -n 1)"
 fi
-printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.]+)?$' || die "the version '$VERSION' does not look like 0.60.14"
+grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.]+)?$' <<< "$VERSION" || die "the version '$VERSION' does not look like 0.60.14"
 
 TOP="agentmux-headless-${VERSION}-${OS}-${ARCH}"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/$TOP/bin" "$OUT"
 
-for prog in agentmux agentmux-srv agentmux-mcp agentmux-bashwrap; do
+for prog in agentmux agentmux-srv agentmux-mcp agentmux-bashwrap agentmux-tray; do
     [ -f "$BIN_DIR/$prog$EXE" ] || die "$BIN_DIR/$prog$EXE is not built"
     install -m 0755 "$BIN_DIR/$prog$EXE" "$STAGE/$TOP/bin/$prog$EXE"
 done
@@ -90,7 +90,7 @@ if [ "$OS" = windows ]; then
     if command -v cygpath > /dev/null 2>&1; then pack="$(cygpath -m "$pack")"; archive="$(cygpath -m "$archive")"; fi
     node "$(dirname "$0")/zip-deterministic.mjs" "$pack" "$archive" > /dev/null
     archive="$OUT/$TOP.zip"
-elif tar --version 2> /dev/null | grep -q 'GNU tar'; then
+elif grep -q 'GNU tar' <<< "$(tar --version 2> /dev/null)"; then
     archive="$OUT/$TOP.tar.gz"
     (cd "$STAGE" && tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='2026-01-01 00:00:00Z' -cf - "$TOP") | gzip -n -9 > "$archive"
 else

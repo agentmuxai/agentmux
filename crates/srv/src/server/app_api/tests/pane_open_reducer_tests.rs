@@ -2280,7 +2280,7 @@ async fn a_popup_window_is_driven_through_the_pane_that_opened_it() {
     // When the host registers (either side restarted), every popup window
     // record and every saved strip goes: those windows are gone or unknown.
     assert!(state.mstore.must_get::<crate::backend::obj::Block>(&persons).unwrap().meta["browser:popup_windows"].is_array());
-    crate::server::ui_handlers::reset_popup_windows(&state);
+    crate::server::ui_handoff_handlers::reset_popup_windows(&state);
     assert!(crate::server::browser_popup::window(win2).is_none());
     let block = state.mstore.must_get::<crate::backend::obj::Block>(&persons).unwrap();
     assert!(block.meta.get("browser:popup_windows").is_none_or(|v| v.is_null()));
@@ -2740,6 +2740,11 @@ async fn a_driven_panes_actions_are_logged_and_only_the_person_pauses_them() {
     let (s, body) = post_json(&app, "/api/v1/ui/browser/open", merged(&auth, serde_json::json!({ "url": "https://github.com/" }))).await;
     assert_eq!(s, StatusCode::OK, "{body}");
     let pane = body["data"]["pane"].as_str().unwrap().to_string();
+    // With no shared folder the agent's own profile can't be made and the tab is Incognito, whose saved log gives no
+    // reasons. This test is about a tab with a profile, so name one.
+    let mut jar = crate::backend::obj::MetaMapType::new();
+    jar.insert("browser:identity".to_string(), serde_json::json!("profile:a-tests-own"));
+    crate::server::http_shell::broadcast_meta_update(&state, &pane, &jar).unwrap();
 
     // A fill is logged by its field, never its value.
     fake.plain.store(true, SeqCst);

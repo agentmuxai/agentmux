@@ -11,21 +11,21 @@ use std::sync::Mutex;
 
 use serde_json::{json, Map, Value};
 
-use super::read::{check_graph, graph_of, jobs_of, payload_fields, trigger_fields_of};
+use super::read::{check_graph, graph_of, payload_fields, trigger_fields_of};
 use super::{find, text, AppState, DroneDefinition};
 use crate::backend::job_templates as jt;
 use crate::drone::access::DroneAccessStore;
 use crate::drone::check::Report;
 use crate::drone::payload_schema::by_hand_fields;
 use crate::backend::storage::drone_store::DroneStore;
-use crate::drone::types::{DroneGraph, NodePosition};
-use crate::drone::versions::{revision, DroneVersionStore};
+use crate::drone::types::{DroneGraph, DroneTrigger, NodePosition};
+use crate::drone::versions::{graph_hash, revision_of, DroneVersionStore};
 use crate::server::drone_handlers::{delete_drone_as, upsert_drone_as, DeleteDroneReq};
 use crate::server::drone_template_handlers::{build, MakeDroneReq};
 
 /// One author's change at a time: `update` and `delete` read the revision and write in one step, so two changes made from the
 /// same revision cannot both win.
-static CHANGING: Mutex<()> = Mutex::new(());
+pub(crate) static CHANGING: Mutex<()> = Mutex::new(());
 
 /// The width and height of the grid a graph with no positions is laid out on, in the canvas's units.
 const COLUMN: f64 = 280.0;
@@ -108,8 +108,9 @@ fn saved_answer(drone: &DroneDefinition, report: &Report) -> Value {
     let mut v = report.to_json();
     v["drone_id"] = json!(drone.id);
     v["name"] = json!(drone.name);
-    v["revision"] = json!(revision(&drone.name, &drone.description, &drone.graph));
+    v["revision"] = json!(revision_of(&drone));
     v["nodes"] = json!(drone.graph.nodes.len());
+    v["triggers"] = serde_json::to_value(drone.triggers()).unwrap_or(Value::Array(vec![]));
     v["saved"] = json!(true);
     v
 }
@@ -124,37 +125,151 @@ pub(super) fn create(state: &AppState, who: (&str, &str), body: &Value) -> Resul
     create_with(state, who, body, jt::service().map(|s| &**s))
 }
 
+/// Authorship of triggers comes from the caller (an existing trigger keeps its stored author); the body cannot claim
+/// another agent's identity.
+fn sanitize_triggers(mut list: Vec<DroneTrigger>, who: (&str, &str), previous: &[DroneTrigger]) -> Vec<DroneTrigger> {
+    let recorded = saved_by(who.1);
+    for t in &mut list {
+        let prev = (!t.id.trim().is_empty()).then(|| previous.iter().find(|p| p.id == t.id)).flatten();
+        match prev {
+            Some(p) => {
+                t.created_by = p.created_by.clone();
+                t.created_by_uid = p.created_by_uid.clone();
+                t.owner = p.owner.clone();
+            }
+            None => {
+                t.created_by = who.1.to_string();
+                t.created_by_uid = who.0.to_string();
+                t.owner = who.0.to_string();
+            }
+        }
+        t.last_written_by = recorded.clone();
+    }
+    list
+}
+
+/// What an enabled trigger on an agent-saved drone has to pass: the graph may not spend (Agent/spawn/calls) through a
+/// trigger, its first run of a graph that reaches outside/reads a credential still needs the person (or their earlier
+/// approval of this graph), and its caps are clamped like a Schedule trigger's.
+fn check_enabled_triggers(state: &AppState, who: (&str, &str), drone: &mut DroneDefinition) -> Result<(), String> {
+    // What is checked is what would be saved, not what was sent: a save keeps the stored `enabled` of a trigger whose
+    // definition is unchanged.
+    let mut saved = drone.clone();
+    // A new drone gets its id when it is saved, and a trigger is checked against one: any unused id does here.
+    if saved.id.is_empty() {
+        saved.id = uuid::Uuid::new_v4().to_string();
+    }
+    crate::server::drone_triggers::normalize(state, &mut saved, &saved_by(who.1))?;
+    drone.triggers = saved.triggers;
+    if !drone.triggers().iter().any(|t| t.enabled) {
+        return Ok(());
+    }
+    let stored: Vec<DroneTrigger> = match drone.id.is_empty() {
+        true => Vec::new(),
+        false => state.id_store.drone_get(&drone.id).map_err(|e| format!("drone: {e}"))?.map(|d| d.triggers().to_vec()).unwrap_or_default(),
+    };
+    if let Some(why) = crate::server::drone_agent::why_spends(state, drone) {
+        return Err(format!(
+            "FORBIDDEN: a drone an agent made doesn't run yet ({why}); remove the Agent or spawn step, or leave the trigger paused (pause one that is already on first: an update keeps it on)"
+        ));
+    }
+    let approved = !drone.id.is_empty() && state.id_store.approval_has(&drone.id, who.0, &graph_hash(&drone.graph)).unwrap_or(false);
+    if !approved {
+        if let Some(why) = crate::server::drone_agent::why_not_fireable(drone) {
+            if drone.triggers().iter().any(|t| t.enabled && t.kind != "manual") {
+                return Err(format!(
+                    "FORBIDDEN: an enabled trigger can't start this drone yet because {why}; the person creates triggers on such a drone from its When to run editor, or run it once with Drone fire so the person can let this graph run"
+                ));
+            }
+        }
+    }
+    let origin = crate::server::job_caps::Origin { from_host: false, confirm_no_cost: false, confirm_turn_on: false };
+    let drone_id = drone.id.clone();
+    if let Some(list) = drone.triggers.as_mut() {
+        for t in list.iter_mut() {
+            if !t.enabled || t.kind == "manual" {
+                continue;
+            }
+            let mut def = t.to_job_definition(&drone_id);
+            if def.owner.trim().is_empty() {
+                def.owner = t.created_by_uid.clone();
+            }
+            // Caps the stored trigger already has are kept; a save by an agent raises none.
+            let before = stored.iter().find(|p| p.id == t.id).map(|p| p.to_job_definition(&drone_id));
+            match crate::server::job_caps::apply_rules(state, &mut def, before.as_ref(), origin) {
+                Ok(_) => t.policy = def.policy,
+                Err((status, axum::Json(v))) => {
+                    let why = v.get("error").and_then(Value::as_str).unwrap_or("the spending caps refuse this trigger");
+                    return Err(format!("{}: {why}", if status.is_client_error() { "FORBIDDEN" } else { "CONFLICT" }));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether `next` would run otherwise than `current`: another graph, or triggers that are not the same ones.
+fn runs_differently(current: &DroneDefinition, next: &DroneDefinition) -> bool {
+    let triggers = |d: &DroneDefinition| d.triggers().iter().map(|t| (t.id.clone(), t.revision_value())).collect::<Vec<_>>();
+    graph_hash(&current.graph) != graph_hash(&next.graph) || triggers(current) != triggers(next)
+}
+
+/// `triggers` as a create or update body carries it: absent means "not sent" (an update keeps the stored ones).
+fn triggers_of(body: &Value) -> Result<Option<Vec<crate::drone::types::DroneTrigger>>, String> {
+    match body.get("triggers") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(None),
+        Some(v) => serde_json::from_value::<Vec<crate::drone::types::DroneTrigger>>(v.clone())
+            .map(Some)
+            .map_err(|e| format!("INVALID_ARG: triggers: {e}")),
+    }
+}
+
 fn create_with(state: &AppState, who: (&str, &str), body: &Value, templates: Option<&jt::JobTemplates>) -> Result<Value, String> {
     let name_given = text(body, "name");
     let template = text(body, "template");
+    let want_triggers = triggers_of(body)?;
     let mut drone = if template.is_empty() {
         if name_given.is_empty() {
             return Err("INVALID_ARG: create needs `name`".to_string());
         }
         let graph = graph_of(body)?.ok_or("INVALID_ARG: create needs `graph` (or `template` and `params`)")?;
-        DroneDefinition { id: String::new(), name: name_given.clone(), description: text(body, "description"), graph, viewport: Default::default(), created_at: 0, updated_at: 0 }
+        DroneDefinition { id: String::new(), name: name_given.clone(), description: text(body, "description"), graph, viewport: Default::default(), triggers: None, created_at: 0, updated_at: 0 }
     } else {
-        let svc = templates.ok_or("the job templates aren't available on this AgentMux")?;
+        let svc = templates.ok_or("the drone templates aren't available on this AgentMux")?;
         let params: Map<String, Value> = match body.get("params") {
             None | Some(Value::Null) => Map::new(),
             Some(Value::Object(m)) => m.clone(),
             Some(_) => return Err("INVALID_ARG: params is an object of the template's settings".to_string()),
         };
         let req = MakeDroneReq { id: template.clone(), version: None, params, name: Some(name_given.clone()).filter(|n| !n.is_empty()), fill_on_canvas: None };
-        let (drone, _version, _hash) = build(svc, &req).map_err(|e| format!("INVALID_ARG: {e}"))?;
+        let (mut drone, _version, _hash) = build(svc, &req).map_err(|e| format!("INVALID_ARG: {e}"))?;
+        // The template's triggers come paused: turning one on is a change of its own, checked as one.
+        drone.triggers.iter_mut().flatten().for_each(|t| t.enabled = false);
         drone
     };
+    // Authorship of triggers always comes from the caller, never from the request body.
+    let chosen = match want_triggers {
+        Some(list) => list,
+        None => drone.triggers().to_vec(),
+    };
+    drone.triggers = Some(sanitize_triggers(chosen, who, &[]));
     if let Some(other) = name_taken(state, &drone.name, "") {
         return Err(format!("INVALID_ARG: a drone named {:?} exists already (id {other}); a name picks one drone, so choose another", drone.name));
     }
     refuse_host_run(&drone.graph)?;
     refuse_foreign_folders(state, &drone.graph, who.1)?;
     refuse_unusable_vault(state, &drone.graph, who.1)?;
-    let fields = trigger_fields_of(body)?.unwrap_or_else(by_hand_fields);
+    let fields = match trigger_fields_of(body)? {
+        Some(f) => f,
+        None if !drone.triggers().is_empty() => crate::server::drone_payload::fields_from_triggers(drone.triggers()),
+        None => by_hand_fields(),
+    };
     let report = check_graph(state, &drone.graph, &fields, None);
     if !report.ok() {
         return Err(refused(&report));
     }
+    check_enabled_triggers(state, who, &mut drone)?;
     lay_out(&mut drone.graph);
     let saved = upsert_drone_as(state, drone, &saved_by(who.1))?;
     Ok(saved_answer(&saved, &report))
@@ -187,7 +302,45 @@ fn named(id: &str, before: Option<&Value>, after: Option<&Value>) -> String {
     }
 }
 
-/// What a change by an agent to a drone of `owner`'s says in the notice: whose it is and which nodes differ, each with its kind.
+/// A trigger as the notice names it: its name (or id) and its kind.
+fn trigger_named(t: &DroneTrigger) -> String {
+    format!("{} ({})", if t.name.trim().is_empty() { &t.id } else { &t.name }, t.kind)
+}
+
+/// The fields of a trigger's definition that differ.
+fn changed_fields(before: &DroneTrigger, after: &DroneTrigger) -> Vec<String> {
+    let (a, b) = (before.revision_value(), after.revision_value());
+    let keys: std::collections::BTreeSet<&String> = [&a, &b].iter().filter_map(|v| v.as_object()).flat_map(|m| m.keys()).collect();
+    keys.into_iter().filter(|k| a.get(k.as_str()) != b.get(k.as_str())).cloned().collect()
+}
+
+/// The part of the notice about name, description and triggers; empty when none of them differs.
+fn other_changes(current: &DroneDefinition, next: &DroneDefinition) -> String {
+    let mut said = String::new();
+    if current.name != next.name {
+        said.push_str(&format!("; name: {:?} -> {:?}", current.name, next.name));
+    }
+    if current.description != next.description {
+        said.push_str("; description changed");
+    }
+    let (old, new) = (current.triggers(), next.triggers());
+    let added: Vec<String> = new.iter().filter(|t| !old.iter().any(|o| o.id == t.id)).map(trigger_named).collect();
+    let removed: Vec<String> = old.iter().filter(|o| !new.iter().any(|t| t.id == o.id)).map(trigger_named).collect();
+    let changed: Vec<String> = new
+        .iter()
+        .filter_map(|t| {
+            let fields = changed_fields(old.iter().find(|o| o.id == t.id)?, t);
+            (!fields.is_empty()).then(|| format!("{}: {}", trigger_named(t), fields.join(", ")))
+        })
+        .collect();
+    if !(added.is_empty() && removed.is_empty() && changed.is_empty()) {
+        said.push_str(&format!("; triggers added: [{}], removed: [{}], changed: [{}]", some(&added), some(&removed), some(&changed)));
+    }
+    said
+}
+
+/// What a change by an agent to a drone of `owner`'s says in the notice: whose it is, which nodes differ, each with its
+/// kind, and what differs in its name, description and triggers.
 fn change_summary(drone: &DroneDefinition, next: Option<&DroneDefinition>, owner: &str, agent: &str) -> String {
     let Some(next) = next else { return format!("{agent} would delete {:?}, made by {owner}", drone.name) };
     let by_id = |g: &DroneGraph| g.nodes.iter().map(|n| (n.id.clone(), n.data.clone())).collect::<std::collections::BTreeMap<_, _>>();
@@ -195,7 +348,14 @@ fn change_summary(drone: &DroneDefinition, next: Option<&DroneDefinition>, owner
     let added: Vec<String> = b.iter().filter(|(k, _)| !a.contains_key(*k)).map(|(k, v)| named(k, None, Some(v))).collect();
     let removed: Vec<String> = a.iter().filter(|(k, _)| !b.contains_key(*k)).map(|(k, v)| named(k, Some(v), None)).collect();
     let changed: Vec<String> = a.iter().filter_map(|(k, v)| b.get(k).filter(|w| *w != v).map(|w| named(k, Some(v), Some(w)))).collect();
-    format!("{agent} would change {:?}, made by {owner}; nodes added: [{}], removed: [{}], changed: [{}]", drone.name, some(&added), some(&removed), some(&changed))
+    format!(
+        "{agent} would change {:?}, made by {owner}; nodes added: [{}], removed: [{}], changed: [{}]{}",
+        drone.name,
+        some(&added),
+        some(&removed),
+        some(&changed),
+        other_changes(drone, next)
+    )
 }
 
 /// The nodes that differ between two graphs, by id: added, removed and changed, for an agent that must decide whether to re-read.
@@ -241,14 +401,17 @@ pub(super) async fn update(state: &AppState, who: (&str, &str), body: &Value) ->
     let new_name = text(body, "name");
     let new_description = body.get("description").and_then(Value::as_str).map(|s| s.trim().to_string());
     let new_graph = graph_of(body)?;
-    if new_name.is_empty() && new_description.is_none() && new_graph.is_none() {
-        return Err("INVALID_ARG: update changes at least one of name, description or graph".to_string());
+    let requested_triggers = triggers_of(body)?;
+    if new_name.is_empty() && new_description.is_none() && new_graph.is_none() && requested_triggers.is_none() {
+        return Err("INVALID_ARG: update changes at least one of name, description, graph or triggers".to_string());
     }
+    let triggers_changed = requested_triggers.is_some();
+    let graph_changed = new_graph.is_some();
     let (drone, next) = {
     let _one_at_a_time = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     // Read again under the lock: the drone the revision is compared with is the one that is saved over.
     let drone = find(state, body)?;
-    let current = revision(&drone.name, &drone.description, &drone.graph);
+    let current = revision_of(&drone);
     if current != expected {
         return Err(conflict(state, &drone, &current, new_graph.as_ref()));
     }
@@ -257,12 +420,16 @@ pub(super) async fn update(state: &AppState, who: (&str, &str), body: &Value) ->
             return Err(format!("INVALID_ARG: a drone named {new_name:?} exists already (id {other}); choose another name"));
         }
     }
+    let new_triggers = requested_triggers.map(|list| sanitize_triggers(list, who, drone.triggers()));
     let mut next = drone.clone();
     if !new_name.is_empty() {
         next.name = new_name;
     }
     if let Some(d) = new_description {
         next.description = d;
+    }
+    if let Some(t) = new_triggers {
+        next.triggers = Some(t);
     }
     let report = match new_graph {
         Some(mut graph) => {
@@ -271,6 +438,7 @@ pub(super) async fn update(state: &AppState, who: (&str, &str), body: &Value) ->
             refuse_unusable_vault(state, &graph, who.1)?;
             let fields = match trigger_fields_of(body)? {
                 Some(f) => f,
+                None if triggers_changed => crate::server::drone_payload::fields_from_triggers(next.triggers()),
                 None => payload_fields(state, &drone.id),
             };
             let report = check_graph(state, &graph, &fields, Some(&drone.id));
@@ -284,19 +452,26 @@ pub(super) async fn update(state: &AppState, who: (&str, &str), body: &Value) ->
         None => check_graph(state, &next.graph, &payload_fields(state, &drone.id), Some(&drone.id)),
     };
     if owner.is_none() {
+        if triggers_changed || graph_changed {
+            check_enabled_triggers(state, who, &mut next)?;
+        }
         let saved = upsert_drone_as(state, next, &saved_by(who.1))?;
         return Ok(saved_answer(&saved, &report));
+    }
+    // The person is not asked about a change that would be refused when the countdown ends.
+    if runs_differently(&drone, &next) {
+        check_enabled_triggers(state, who, &mut next)?;
     }
     (drone, next)
     };
     // Not the agent's drone: the person is asked, and the change is made when the countdown ends unstopped.
     let owner = owner.unwrap_or_default();
     let summary = change_summary(&drone, Some(&next), &owner, who.1);
-    let (base, proposed) = (revision(&drone.name, &drone.description, &drone.graph), revision(&next.name, &next.description, &next.graph));
+    let (base, proposed) = (revision_of(&drone), revision_of(&next));
     crate::server::drone_fire::ask_change(state, who, &drone, (crate::server::drone_fire::Change::Update(Box::new(next)), summary), &base, &proposed).await
 }
 
-/// `delete`: a drone no job that is on runs and no run is going. The answer to a refusal lists what holds it.
+/// `delete`: a drone with no run going. Its triggers are removed with it; the recorded runs stay.
 pub(super) async fn delete(state: &AppState, who: (&str, &str), body: &Value) -> Result<Value, String> {
     let drone = find(state, body)?;
     let owner = may_change(state, who, &drone)?.err();
@@ -304,28 +479,25 @@ pub(super) async fn delete(state: &AppState, who: (&str, &str), body: &Value) ->
     let drone = {
         let _one_at_a_time = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
         let drone = find(state, body)?;
-        let current = revision(&drone.name, &drone.description, &drone.graph);
+        let current = revision_of(&drone);
         if current != expected {
             return Err(conflict(state, &drone, &current, None));
         }
         refuse_if_in_use(state, &drone)?;
         if owner.is_none() {
+            let removed: Vec<String> = drone.triggers().iter().map(|t| t.name.clone()).collect();
             let deleted = delete_drone_as(state, DeleteDroneReq { id: drone.id.clone() }, &saved_by(who.1))?;
-            return Ok(json!({ "deleted": deleted.deleted, "drone_id": drone.id, "name": drone.name }));
+            return Ok(json!({ "deleted": deleted.deleted, "drone_id": drone.id, "name": drone.name, "triggers_removed": removed }));
         }
         drone
     };
     let summary = change_summary(&drone, None, &owner.unwrap_or_default(), who.1);
-    let base = revision(&drone.name, &drone.description, &drone.graph);
+    let base = revision_of(&drone);
     crate::server::drone_fire::ask_change(state, who, &drone, (crate::server::drone_fire::Change::Delete, summary), &base, &base).await
 }
 
-/// A drone that a job that is on runs, or that has a run going, is not deleted from under them; the answer says what holds it.
+/// A drone with a run going is not deleted from under it; its triggers are the drone's own and go with it.
 fn refuse_if_in_use(state: &AppState, drone: &DroneDefinition) -> Result<(), String> {
-    let on: Vec<Value> = jobs_of(state, &drone.id).into_iter().filter(|j| j["enabled"] == true).collect();
-    if !on.is_empty() {
-        return Err(format!("CONFLICT: {:?} is run by a job that is on; turn the job off or delete it first (Schedule pause or delete): {}", drone.name, Value::Array(on)));
-    }
     let going: Vec<String> = state
         .mstore
         .drone_runs_for(&drone.id, 50)
@@ -345,7 +517,7 @@ fn refuse_if_in_use(state: &AppState, drone: &DroneDefinition) -> Result<(), Str
 pub(super) fn apply_change(state: &AppState, slug: &str, drone: &DroneDefinition, base_revision: &str, change: &crate::server::drone_fire::Change) -> Result<String, String> {
     use crate::server::drone_fire::Change;
     let _one_at_a_time = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
-    let current = revision(&drone.name, &drone.description, &drone.graph);
+    let current = revision_of(&drone);
     if current != base_revision {
         return Err(format!("{:?} changed while the request waited, so it is not what the person saw; read it again and ask again", drone.name));
     }
@@ -361,8 +533,20 @@ pub(super) fn apply_change(state: &AppState, slug: &str, drone: &DroneDefinition
             if let Some(other) = name_taken(state, &next.name, &drone.id) {
                 return Err(format!("a drone named {:?} exists already (id {other})", next.name));
             }
-            let saved = upsert_drone_as(state, (**next).clone(), &saved_by(slug))?;
-            Ok(format!("{:?} was changed as you asked (revision {}).", saved.name, revision(&saved.name, &saved.description, &saved.graph)))
+            let mut next = (**next).clone();
+            if runs_differently(drone, &next) {
+                let uid = state
+                    .mstore
+                    .agent_def_list()
+                    .map_err(|e| format!("drone: {e}"))?
+                    .into_iter()
+                    .find(|d| d.slug.eq_ignore_ascii_case(slug))
+                    .map(|d| d.id)
+                    .unwrap_or_default();
+                check_enabled_triggers(state, (&uid, slug), &mut next)?;
+            }
+            let saved = upsert_drone_as(state, next, &saved_by(slug))?;
+            Ok(format!("{:?} was changed as you asked (revision {}).", saved.name, revision_of(&saved)))
         }
         Change::Delete => {
             refuse_if_in_use(state, drone)?;

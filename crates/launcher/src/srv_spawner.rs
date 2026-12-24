@@ -215,7 +215,9 @@ pub fn migration_failed_dialog_body(reason: &str) -> String {
     format!(
         "AgentMux could not update its data store and will not start.\n\n\
          {}\n\n\
-         Restart AgentMux to retry. Migrations only run after a copy of the \
+         Nothing is lost. Restart AgentMux to retry, or get the newest AgentMux \
+         from agentmux.ai and start that.\n\n\
+         Migrations only run after a copy of the \
          store is written to ~/.agentmux/shared/backups/pre-migration-*/ — \
          if the error above is about writing that copy, nothing was changed. \
          Run `muxlog srv` for the full log.",
@@ -852,7 +854,10 @@ fn resolve_srv_binary(launcher_exe_dir: &Path) -> Result<PathBuf, SrvSpawnError>
     use agentmux_common::srv_binary;
     let backend_name = "agentmux-srv";
     let runtime = launcher_exe_dir.join("runtime");
-    let candidates = srv_binary::candidates(&[&runtime, launcher_exe_dir], backend_name, srv_binary::EXE_SUFFIX);
+    // A `setup.exe` install keeps this version's server in its own folder, `runtime/<version>/`; the flat `runtime/` is
+    // a portable folder or an install from before that layout.
+    let versioned = runtime.join(env!("CARGO_PKG_VERSION"));
+    let candidates = srv_binary::candidates(&[&versioned, &runtime, launcher_exe_dir], backend_name, srv_binary::EXE_SUFFIX);
     if let Some(found) = candidates.iter().find(|p| p.exists()) {
         return Ok(found.clone());
     }
@@ -915,6 +920,8 @@ mod migration_failed_tests {
         let body = migration_failed_dialog_body("open shared store: database is locked");
         assert!(body.contains("open shared store: database is locked"));
         assert!(body.contains("Restart AgentMux to retry"));
+        assert!(body.contains("Nothing is lost"));
+        assert!(body.contains("the newest AgentMux from agentmux.ai"), "must give a way on besides retrying");
         assert!(body.contains("shared/backups/pre-migration-"), "must say where the pre-run copy lives");
     }
 

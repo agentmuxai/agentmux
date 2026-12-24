@@ -9,6 +9,7 @@ import { t as tr } from "@/app/i18n/i18n";
 import { formatResetTime } from "@/app/store/agent-unavailable";
 import type { AccountAvailability } from "@/types/rpc/AccountAvailability";
 
+import { compareTasks, sortTie, type SortChoice } from "./kanban-sort";
 import type { KanbanAfter, KanbanAgent, KanbanTask } from "./kanban-types";
 
 export type ColumnId = "backlog" | "research" | "specd" | "progress" | "needs" | "review" | "merged" | "released";
@@ -198,11 +199,13 @@ export interface BacklogGroup {
 }
 
 /** A waiting column (Backlog, or Spec'd, or a stage showing both) grouped by who each task waits for: one
- *  group per agent, alphabetically, then Anyone. */
+ *  group per agent, alphabetically, then Anyone. With a sort (SPEC_KANBAN_SECTION_SORT_2026_12_20.md
+ *  D7) the tasks inside a group follow it; the Agent key orders the groups themselves, Anyone last. */
 export function backlogGroups(
     tasks: KanbanTask[],
     agents: KanbanAgent[],
-    column: ColumnId | readonly ColumnId[] = "backlog"
+    column: ColumnId | readonly ColumnId[] = "backlog",
+    sort: SortChoice | null = null
 ): BacklogGroup[] {
     const columns: readonly ColumnId[] = typeof column === "string" ? [column] : column;
     const groups = new Map<string, KanbanTask[]>();
@@ -211,12 +214,27 @@ export function backlogGroups(
         const key = t.target_agent || "";
         groups.set(key, [...(groups.get(key) ?? []), t]);
     }
+    const inside = (list: KanbanTask[]) => {
+        if (!sort) return [...list].sort(backlogOrder);
+        if (sort.key === "agent") return [...list].sort(sortTie);
+        return [...list].sort((a, b) => compareTasks(a, b, sort));
+    };
     const out: BacklogGroup[] = [...groups.entries()].map(([key, list]) => ({
         key,
         label: key || tr("kanban.drawer.anyone"),
         agent: key ? agents.find((a) => a.name === key || (!!a.uid && a.uid === list[0]?.target_agent_uid)) : undefined,
-        tasks: [...list].sort(backlogOrder),
+        tasks: inside(list),
     }));
+    if (sort?.key === "agent") {
+        const dir = sort.dir === "asc" ? 1 : -1;
+        // The name the group's chip shows: the agent's display name when it has one.
+        const shown = (g: BacklogGroup) => (g.agent?.display || g.label).toLowerCase();
+        return out.sort((a, b) => {
+            if (a.key === "") return b.key === "" ? 0 : 1;
+            if (b.key === "") return -1;
+            return dir * shown(a).localeCompare(shown(b));
+        });
+    }
     return out.sort((a, b) => (a.key === "" ? 1 : b.key === "" ? -1 : a.label.localeCompare(b.label)));
 }
 

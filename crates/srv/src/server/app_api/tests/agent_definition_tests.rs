@@ -60,7 +60,7 @@ async fn an_update_with_nothing_to_change_or_a_bad_value_is_refused_and_recorded
     let (status, body) = update_call(&state, Some(&me), json!({ "agent": target.slug })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body["error"].as_str().unwrap().contains("nothing to change"), "{body}");
-    let (status, _) = update_call(&state, Some(&me), json!({ "agent": target.slug, "idle_timeout_minutes": -1 })).await;
+    let (status, _) = update_call(&state, Some(&me), json!({ "agent": target.slug, "idle_timeout_minutes": -2 })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = update_call(&state, Some(&me), json!({ "agent": "no-such-agent", "icon": "x" })).await;
     assert_eq!(status, StatusCode::NOT_FOUND);

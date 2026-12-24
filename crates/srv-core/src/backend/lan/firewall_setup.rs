@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use agentmux_common::lan_firewall_rules::{CONFIGURE_FLAG, EXIT_CANCELLED, EXIT_MANAGED, EXIT_OK, EXIT_UNVERIFIED};
+use agentmux_common::lan_firewall_rules::{CONFIGURE_FLAG, EXIT_CANCELLED, EXIT_MANAGED, EXIT_OK, EXIT_UNVERIFIED, TCP_PORTS_FLAG};
 
 use crate::backend::rpc_types::{LanFirewallSetupResult, SetupOutcome};
 
@@ -19,11 +19,43 @@ use crate::backend::rpc_types::{LanFirewallSetupResult, SetupOutcome};
 /// this, so the answer is never cut off by the default five seconds.
 const HELPER_WAIT: Duration = Duration::from_secs(300);
 
+/// The ports the setup must name besides the range, set once by a server that listens outside it (AgentMux Headless).
+static SERVER_PORTS: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+
+/// Say which ports this server serves on, so that the setup it runs, and the step it names, open them.
+pub fn set_server_ports(ports: &[u16]) {
+    let _ = SERVER_PORTS.set(outside_the_range(ports));
+}
+
+fn outside_the_range(ports: &[u16]) -> Vec<u16> {
+    ports.iter().copied().filter(|p| !super::ports::LAN_PORT_RANGE.contains(p)).collect()
+}
+
+/// The setup's arguments for this server's ports; none when the range already holds them.
+pub(crate) fn port_args(ports: &[u16]) -> Vec<String> {
+    let list = ports.iter().map(u16::to_string).collect::<Vec<_>>().join(",");
+    if list.is_empty() { Vec::new() } else { vec![TCP_PORTS_FLAG.to_string(), list] }
+}
+
+pub(crate) fn server_ports() -> &'static [u16] {
+    SERVER_PORTS.get().map_or(&[], Vec::as_slice)
+}
+
 /// The helper that goes with the program at `srv_exe`, if its folder has one: the launcher above the desktop install's
-/// `runtime` folder, else the `agentmux` command beside the server in AgentMux Headless' `bin` folder.
+/// `runtime` folder (or, in a `setup.exe` install with one folder per version, above `runtime\<version>`), else the
+/// `agentmux` command beside the server in AgentMux Headless' `bin` folder.
 pub fn helper_exe(srv_exe: &Path) -> Option<PathBuf> {
     let dir = srv_exe.parent()?;
-    [dir.parent()?.join("agentmux.exe"), dir.join("agentmux.exe")].into_iter().find(|exe| exe.is_file())
+    let parent = dir.parent()?;
+    let mut places = vec![parent.join("agentmux.exe")];
+    // Only through a folder named `runtime`, so no other layout reaches two levels up.
+    if parent.file_name().is_some_and(|n| n == "runtime") {
+        if let Some(grand) = parent.parent() {
+            places.push(grand.join("agentmux.exe"));
+        }
+    }
+    places.push(dir.join("agentmux.exe"));
+    places.into_iter().find(|exe| exe.is_file())
 }
 
 /// What the person is told for how the helper ended. `code` is its exit code (`None`: it was ended by something else),
@@ -78,6 +110,7 @@ fn run_helper(helper: &Path) -> LanFirewallSetupResult {
     let spawned = std::process::Command::new(helper)
         .no_window()
         .arg(CONFIGURE_FLAG)
+        .args(port_args(server_ports()))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -156,6 +189,14 @@ mod tests {
         assert_eq!(helper_exe(&headless_srv), None);
         std::fs::write(bin.join("agentmux.exe"), b"").unwrap();
         assert_eq!(helper_exe(&headless_srv), Some(bin.join("agentmux.exe")));
+        // A `setup.exe` install with one folder per version: the launcher is above `runtime\<version>`.
+        let versioned = dir.path().join("runtime").join("0.60.88");
+        std::fs::create_dir_all(&versioned).unwrap();
+        assert_eq!(helper_exe(&versioned.join("agentmux-srv-0.60.88-windows.x64.exe")), Some(dir.path().join("agentmux.exe")));
+        // Two levels up only through a folder named `runtime`.
+        let elsewhere = dir.path().join("elsewhere").join("0.60.88");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        assert_eq!(helper_exe(&elsewhere.join("srv.exe")), None);
         // A folder named like the launcher is not it.
         let other = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(other.path().join("agentmux.exe")).unwrap();

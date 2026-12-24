@@ -64,6 +64,7 @@ pub(super) const SHARED_STORE_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_
             description TEXT NOT NULL DEFAULT '',
             graph       TEXT NOT NULL DEFAULT '{\"nodes\":[],\"edges\":[]}',
             viewport    TEXT NOT NULL DEFAULT '{\"x\":0,\"y\":0,\"zoom\":1}',
+            triggers    TEXT NOT NULL DEFAULT '[]',
             created_at  INTEGER NOT NULL DEFAULT 0,
             updated_at  INTEGER NOT NULL DEFAULT 0
         );
@@ -78,6 +79,7 @@ pub(super) const SHARED_STORE_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_
             version  INTEGER NOT NULL,
             graph    TEXT NOT NULL,
             hash     TEXT NOT NULL,
+            triggers TEXT NOT NULL DEFAULT '[]',
             saved_at INTEGER NOT NULL,
             saved_by TEXT NOT NULL,
             PRIMARY KEY (drone_id, version)
@@ -92,6 +94,15 @@ pub(super) const SHARED_STORE_TABLES_SQL: &str = "CREATE TABLE IF NOT EXISTS db_
             set_at   INTEGER NOT NULL,
             set_by   TEXT NOT NULL,
             PRIMARY KEY (drone_id, agent, kind)
+        );
+
+        -- Old job ids -> the trigger/drone they became (SPEC_DRONES_OWN_TRIGGERS_RUNS_2026_12_20.md §5.4): old links and
+        -- Schedule calls by a job id resolve through this, and a folded manual job points at its drone with no trigger.
+        CREATE TABLE IF NOT EXISTS db_drone_trigger_aliases (
+            old_job_id TEXT PRIMARY KEY,
+            trigger_id TEXT NOT NULL DEFAULT '',
+            drone_id   TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS db_muxbus_credentials (
@@ -557,6 +568,9 @@ pub(super) fn add_shared_store_columns(conn: &Connection) -> Result<(), StoreErr
         "ALTER TABLE db_cron_jobs ADD COLUMN created_by_uid TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE db_bundle_versions ADD COLUMN written_by_uid TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE db_agent_native_memory ADD COLUMN last_seen_mtime_ms INTEGER NOT NULL DEFAULT 0", // a table made before this column
+        // The drone's "When to run" triggers, saved with the drone (no bump: an older build ignores the columns).
+        "ALTER TABLE db_drone_definitions ADD COLUMN triggers TEXT NOT NULL DEFAULT '[]'",
+        "ALTER TABLE db_drone_versions ADD COLUMN triggers TEXT NOT NULL DEFAULT '[]'",
     ].iter().chain(JOB_TABLES.iter()))?;
     Ok(())
 }

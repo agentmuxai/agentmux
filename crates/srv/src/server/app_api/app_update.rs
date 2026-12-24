@@ -35,7 +35,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, _state: &AppState) {
 /// The user's click in the version panel, relayed by the host.
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct HostAppUpdateAction {
-    /// `download`, `restart` or `cancel`.
+    /// `download`, `restart`, `cancel` or `dismiss_notice`.
     action: String,
     /// `restart`: without waiting for agents to finish their turn.
     #[serde(default)]
@@ -69,6 +69,11 @@ fn app_update_action(body: &HostAppUpdateAction) -> axum::response::Response {
         "download" => crate::backend::update::download::start(),
         "restart" => crate::backend::update::restart::start(body.now, Vec::new()),
         "cancel" => crate::backend::update::restart::cancel(),
+        // The notice of an upgrade that did not finish (`update::desktop_notice`): Dismiss takes it, and its record, away.
+        "dismiss_notice" => {
+            crate::backend::update::desktop_notice::dismiss();
+            Ok(crate::backend::update::check::current_status())
+        }
         other => Err(format!("unknown action {other:?}")),
     };
     match result {

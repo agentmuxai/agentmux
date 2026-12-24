@@ -403,10 +403,13 @@ pub(super) async fn resume_session_for(mstore: &Store, agent: &AgentDefinition) 
             .and_then(|records| {
                 records.into_iter()
                     .filter(|r| r.data.definition_id == agent.id)
-                    .filter(|r| r.data.session_id.as_deref().map_or(false, |s| !s.is_empty()))
+                    // "" (cleared on purpose) stays in the running: the newest record decides, so an
+                    // older record's session is not brought back. No id at all says nothing.
+                    .filter(|r| r.data.session_id.is_some())
                     .max_by_key(|r| r.data.last_launched_at_ms)
             })
             .and_then(|r| r.data.session_id)
+            .filter(|s| !s.is_empty())
     };
     resume_session_id
 }
@@ -630,10 +633,11 @@ pub(super) fn open_controller_type(agent: &AgentDefinition, provider: &providers
     if runtime.kind().is_container() && controller_type == "acp" && crate::backend::container::acp_start::runs_in_container(provider.id) {
         return Ok("acp");
     }
-    // An ACP harness with no container copy (Antigravity, Gemini, Copilot, the DeepSeek Harness) has nothing to run in the
-    // container: the per-turn exec below runs Claude Code's command, which the image has and the harness's is not, so the
-    // agent failed at once with "claude: command not found" and no way to sign in. Say where it runs instead.
-    if runtime.kind().is_container() && controller_type == "acp" {
+    // A harness with no container build (Antigravity, Gemini, Copilot, Codex, ...) has nothing to run in the container: the
+    // per-turn exec below runs Claude Code's command, which the image has and the harness's is not, so the agent failed at once
+    // with "claude: command not found" (or, for Codex, took a first message into a signed-out card and a Working timer that never
+    // ended) and no way to sign in. Say where it runs instead, here, once, for every such harness.
+    if runtime.kind().is_container() && !crate::backend::container::acp_start::has_container_build(provider.id) {
         return Err(format!("{} runs on this computer, not in a container. Set this agent's runtime to Native to run it.", provider.id));
     }
     // Container agents use per-turn docker exec; the subprocess controller

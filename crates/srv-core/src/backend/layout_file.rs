@@ -312,11 +312,12 @@ fn export_tab(store: &Store, tab: &Tab, ctx: &ExportContext, warnings: &mut Vec<
         store.get::<LayoutState>(&tab.layoutstate).ok().flatten()
     };
     let rootnode = layout.as_ref().and_then(|l| l.rootnode.clone())?;
-    let blocks = tab
+    let mut blocks: HashMap<String, Block> = tab
         .blockids
         .iter()
         .filter_map(|id| store.get::<Block>(id).ok().flatten().map(|b| (id.clone(), b)))
         .collect();
+    add_parked(store, &rootnode, &tab.oid, &mut blocks);
     let mut builder = TabBuilder {
         store,
         ctx,
@@ -337,6 +338,22 @@ fn export_tab(store: &Store, tab: &Tab, ctx: &ExportContext, warnings: &mut Vec<
         panes: builder.panes,
         extra: Map::new(),
     })
+}
+
+/// The blocks the tree shows that were parked from `tab_id`: a closed window's agents, which are out of its
+/// `blockids` while their leaves are kept.
+fn add_parked(store: &Store, node: &LayoutNode, tab_id: &str, blocks: &mut HashMap<String, Block>) {
+    if let Some(data) = node.data.as_ref() {
+        for id in crate::backend::layout::leaf_members(data) {
+            let Some(block) = store.get::<Block>(&id).ok().flatten() else { continue };
+            if meta_str(&block.meta, crate::persist_subscriber::parked::PARKED_FROM_TAB_META_KEY) == Some(tab_id) {
+                blocks.insert(id, block);
+            }
+        }
+    }
+    for child in &node.children {
+        add_parked(store, child, tab_id, blocks);
+    }
 }
 
 impl TabBuilder<'_> {
@@ -387,7 +404,8 @@ impl TabBuilder<'_> {
             if block_id == active_block {
                 active = views.len();
             }
-            views.push(view_from_block(self.store, &block.meta, self.ctx, self.warnings));
+            let meta = crate::backend::storage::private_meta::saved(&block.meta);
+            views.push(view_from_block(self.store, &meta, self.ctx, self.warnings));
         }
         if views.is_empty() {
             return None;
@@ -595,7 +613,7 @@ fn view_from_block(store: &Store, meta: &MetaMapType, ctx: &ExportContext, warni
             }
         }
         "connectors" | "memory" | "drone" | "settings" | "vault" => {
-            let own = meta_str(meta, &format!("{view_type}:section"));
+            let own = meta_str(meta, &format!("{view_type}:section")).map(|s| exported_section(&view_type, s));
             if let Some(section) = own {
                 config.insert("section".into(), Value::String(section.to_string()));
             }
@@ -1001,7 +1019,7 @@ impl PlanBuilder<'_> {
     fn view_meta(&mut self, view: &LayoutView) -> Value {
         let home = self.opts.home.as_deref();
         let mut meta = Map::new();
-        let kind = view.view_type.as_str();
+        let kind = crate::backend::wconfig::current_view_name(view.view_type.as_str());
         match kind {
             "agent" => {
                 meta.insert("view".into(), "agent".into());
@@ -1188,9 +1206,10 @@ impl PlanBuilder<'_> {
     }
 }
 
-/// A pane's name in the import preview: the view id with a capital ("swarm" is "Swarm"), as the other panes' lines
-/// read ("Browser", "Files", "System info").
+/// A pane's name in the import preview: the view id with a capital, as the other panes' lines read ("Browser",
+/// "Files", "System info"). The `swarm` view is the Fleet pane.
 fn pane_label(view: &str) -> String {
+    let view = if view == "swarm" { "fleet" } else { view };
     let mut chars = view.chars();
     chars.next().map(|first| first.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
 }
@@ -1206,16 +1225,20 @@ fn pane_section_for<'a>(kind: &'a str, section: Option<&'a str>) -> (&'a str, Op
                 None => (None, None),
             };
             if id.is_none() || id == Some("jobs") {
-                return ("drone", Some("jobs"), None);
+                return ("drone", Some("drones"), None);
             }
             match warden_section_pane(id) {
-                None => ("drone", Some("jobs"), None),
+                None => ("drone", Some("drones"), None),
                 Some("vault") => ("vault", None, sub),
                 Some("history") => ("audit", Some("conversations"), None),
                 Some(pane) => (pane, None, None),
             }
         }
         "vault" => ("vault", None, section),
+        "drone" => ("drone", Some(match section {
+            None | Some("jobs") => "drones",
+            Some(section) => section,
+        }), None),
         pane => (pane, section, None),
     }
 }
@@ -1231,6 +1254,11 @@ fn fold_audit_meta(history: bool, view: &LayoutView, meta: &mut Map<String, Valu
     summary.push(pane_label("audit"));
 }
 
+/// A Drone block saved on the old jobs section is written as the pane's default, Drones.
+fn exported_section<'a>(view_type: &str, section: &'a str) -> &'a str {
+    if view_type == "drone" && section == "jobs" { "drones" } else { section }
+}
+
 /// A block saved on a pane or section that has moved is written as the pane that holds it now.
 /// Warden was split: a block saved on a section that has a pane of its own now (the app moves it when the block
 /// loads) is written as that pane; its Jobs is the Drone pane's Jobs section now, so a Warden block with no
@@ -1242,14 +1270,18 @@ fn fold_moved_panes(view_type: &mut String, config: &mut Map<String, Value>, met
         let section = meta_str(meta, "warden:section").filter(|s| !s.is_empty());
         if section.is_none() || section == Some("jobs") {
             *view_type = "drone".to_string();
-            config.insert("section".into(), Value::String("jobs".to_string()));
+            config.insert("section".into(), Value::String("drones".to_string()));
         } else if let Some(pane) = section.and_then(|s| warden_section_pane(Some(s))) {
             *view_type = pane.to_string();
         }
     }
-    if view_type == "drone" && !config.contains_key("section") {
-        if let Some(section) = meta_str(meta, "drone:section").filter(|s| matches!(*s, "jobs" | "drones")) {
-            config.insert("section".into(), Value::String(section.to_string()));
+    if view_type == "drone" {
+        if !config.contains_key("section") {
+            if let Some(section) = meta_str(meta, "drone:section").filter(|s| matches!(*s, "jobs" | "drones" | "runs")) {
+                config.insert("section".into(), Value::String(if section == "jobs" { "drones" } else { section }.to_string()));
+            }
+        } else if config.get("section").and_then(Value::as_str) == Some("jobs") {
+            config.insert("section".into(), Value::String("drones".to_string()));
         }
     }
     if view_type == "history" {

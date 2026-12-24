@@ -113,7 +113,7 @@ export function validate(reg, labels) {
     for (const alias of reg.aliases ?? []) {
         const target = (reg.views ?? []).find((v) => v.id === alias.to?.[0]);
         if (!target) problems.push(`alias ${alias.from?.join("/")}: target view ${alias.to?.[0]} is not in the registry`);
-        if (ids.has(alias.from?.[0])) problems.push(`alias ${alias.from?.join("/")}: shadows the view ${alias.from[0]}`);
+        if (alias.from.length === 1 && ids.has(alias.from?.[0])) problems.push(`alias ${alias.from?.join("/")}: shadows the view ${alias.from[0]}`);
         const fromVars = (alias.from ?? []).filter((s) => /^\{\w+\}$/.test(s));
         const toVars = (alias.to ?? []).filter((s) => /^\{\w+\}$/.test(s));
         if (fromVars.join() !== toVars.join()) problems.push(`alias ${alias.from?.join("/")}: from and to name different vars`);
@@ -334,9 +334,10 @@ export function renderMd(reg, en) {
         }
         lines.push("");
     }
-    if (reg.aliases?.length) {
+    const shownAliases = (reg.aliases ?? []).filter((a) => !a.hidden);
+    if (shownAliases.length) {
         lines.push("## Other written forms", "", "| Link | Is the same as |", "|---|---|");
-        for (const a of reg.aliases) lines.push(`| \`agentmux://${a.from.join("/")}\` | \`agentmux://${a.to.join("/")}\` |`);
+        for (const a of shownAliases) lines.push(`| \`agentmux://${a.from.join("/")}\` | \`agentmux://${a.to.join("/")}\` |`);
         lines.push("");
     }
     return lines.join("\n");

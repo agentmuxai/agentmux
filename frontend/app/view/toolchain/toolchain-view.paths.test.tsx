@@ -4,8 +4,8 @@
 /**
  * ToolchainView, beyond the happy path of toolchain-view.test.tsx: the probes behind each row
  * and what they ask for, the shared-capability rows (Docker), the latest-version lookup and its
- * cache, Refresh, the install panel, the cards' wording and details, the filter, the widget
- * cards and their ports, and the environment section. The catalogs are the real ones; the
+ * cache, Refresh, the install panel, the cards' wording and details, the filter,
+ * and the environment section. The catalogs are the real ones; the
  * RPC, the install-check cache, the capability store, the platform and the clipboard are fakes.
  */
 
@@ -26,7 +26,6 @@ const h = vi.hoisted(() => ({
     platform: "darwin",
     cli: {} as Record<string, CliHit>,
     installed: {} as Record<string, Installed>,
-    health: {} as Record<number, { healthy: boolean; status_code?: number }>,
     versions: {} as Record<string, string | null>,
     available: new Set<string>(),
     invalidated: null as null | ((id?: string | null) => void),
@@ -43,7 +42,6 @@ const h = vi.hoisted(() => ({
         ResolveCliCommand: vi.fn(),
         ToolchainEnvCommand: vi.fn(),
         ToolchainVersionsCommand: vi.fn(),
-        WidgetHealthCommand: vi.fn(),
     },
     checkProviderInstalled: vi.fn(),
     invalidateInstallCheck: vi.fn(),
@@ -107,7 +105,6 @@ const HOUR = 60 * 60 * 1000;
 let clock = Date.UTC(2026, 0, 1);
 
 const card = (id: string) => document.querySelector<HTMLElement>(`[data-tool="${id}"]`)!;
-const wcard = (id: string) => document.querySelector<HTMLElement>(`[data-widget="${id}"]`)!;
 const dot = (el: HTMLElement) => within(el).getByRole("img");
 const open = (el: HTMLElement) => fireEvent.click(el);
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -118,7 +115,6 @@ async function mount(props: { zoom?: () => number } = {}) {
     const view = render(() => <ToolchainView {...props} />);
     await waitFor(() => expect(within(card("git")).queryByRole("img", { name: "Checking" })).toBeNull());
     await waitFor(() => expect(within(card("claude")).queryByRole("img", { name: "Checking" })).toBeNull());
-    await waitFor(() => expect(within(wcard("comfyui")).queryByRole("img", { name: "Checking" })).toBeNull());
     return view;
 }
 
@@ -134,7 +130,6 @@ beforeEach(() => {
         node: { version: "unknown", cli_path: "/usr/bin/node", source: "local_install" },
     };
     h.installed = {};
-    h.health = {};
     h.versions = {};
     h.available = new Set();
     h.invalidated = null;
@@ -163,9 +158,6 @@ beforeEach(() => {
         arch: "x64",
     });
     h.rpc.ToolchainVersionsCommand.mockImplementation(() => Promise.resolve(h.versions));
-    h.rpc.WidgetHealthCommand.mockImplementation((_c: unknown, data: { port: number }) =>
-        Promise.resolve(h.health[data.port] ?? { healthy: false })
-    );
     h.checkProviderInstalled.mockImplementation((a: { providerId: string }) =>
         Promise.resolve(h.installed[a.providerId] ?? { installed: false })
     );
@@ -278,8 +270,6 @@ describe("what each row asks for", () => {
         expect(card("git")).toHaveAccessibleName("Git, Installed");
         expect(card("git").querySelector("i")!.className).toBe("fa-brands fa-git-alt");
         expect(card("uv").querySelector("i")!.className).toBe("fa-solid fa-bolt");
-        expect(wcard("comfyui")).toHaveAccessibleName("ComfyUI, Not installed");
-        expect(wcard("comfyui").querySelector("i")!.className).toContain("fa-solid fa-");
     });
 });
 
@@ -298,14 +288,6 @@ describe("the shared capability rows", () => {
         unmount();
         expect(h.unwatch).toHaveBeenCalledTimes(1);
         expect(h.unsubInstall).toHaveBeenCalledTimes(1);
-    });
-
-    it("asks the capability store about everything the widgets require", async () => {
-        render(() => <ToolchainView />);
-        await waitFor(() => expect(h.ensureCapability).toHaveBeenCalledWith("python"));
-        const ids = h.ensureCapability.mock.calls.map(([id]) => id);
-        for (const id of ["python", "node", "npm", "docker"]) expect(ids).toContain(id);
-        expect(ids.filter((id) => id === "python")).toHaveLength(1);
     });
 
     it("follows the store: checking, available with its facts, then unavailable", async () => {
@@ -355,12 +337,11 @@ describe("the shared capability rows", () => {
 });
 
 describe("Refresh", () => {
-    it("forgets the old answers, asks again for every row and widget, and forces the agent CLIs", async () => {
+    it("forgets the old answers, asks again for every row, and forces the agent CLIs", async () => {
         h.installed.claude = { installed: true, version: CLAUDE_PIN };
         await mount();
         expect(card("git").textContent).toContain("2.40.0");
         const resolves = h.rpc.ResolveCliCommand.mock.calls.length;
-        const health = h.rpc.WidgetHealthCommand.mock.calls.length;
         const checks = h.checkProviderInstalled.mock.calls.length;
         let finish: (v: CliHit) => void = () => {};
         h.rpc.ResolveCliCommand.mockImplementation(() => new Promise<CliHit>((resolve) => (finish = resolve)));
@@ -374,8 +355,6 @@ describe("Refresh", () => {
         expect(screen.queryByText("Path")).toBeNull();
         expect(screen.queryByText("/usr/bin/git")).toBeNull();
         expect(dot(card("claude"))).toHaveAccessibleName("Checking");
-        expect(dot(wcard("comfyui"))).toHaveAccessibleName("Checking");
-        expect(h.rpc.WidgetHealthCommand.mock.calls.length).toBeGreaterThan(health - 1);
         expect(h.checkProviderInstalled.mock.calls.length).toBeGreaterThan(checks);
         expect(h.invalidateInstallCheck).toHaveBeenCalledWith("claude");
         expect(h.invalidateInstallCheck).toHaveBeenCalledTimes(getProviderList().length);
@@ -385,30 +364,12 @@ describe("Refresh", () => {
     it("is busy while it runs and free again afterwards, even when a probe throws", async () => {
         await mount();
         const fails: ((e: Error) => void)[] = [];
-        h.rpc.WidgetHealthCommand.mockImplementation(() => new Promise((_, reject) => fails.push(reject)));
+        h.rpc.ResolveCliCommand.mockImplementation(() => new Promise((_, reject) => fails.push(reject)));
         fireEvent.click(button(/Refresh/));
         await waitFor(() => expect(button(/Refresh/)).toBeDisabled());
-        await waitFor(() => expect(h.rpc.WidgetHealthCommand).toHaveBeenCalled());
+        await waitFor(() => expect(fails.length).toBeGreaterThan(0));
         for (const fail of fails) fail(new Error("down"));
         await waitFor(() => expect(button(/Refresh/)).not.toBeDisabled());
-    });
-
-    it("looks at the widgets again too, and waits for them", async () => {
-        await mount();
-        expect(dot(wcard("comfyui"))).toHaveAccessibleName("Not installed");
-        h.health[8188] = { healthy: true };
-        fireEvent.click(button(/Refresh/));
-        await waitFor(() => expect(wcard("comfyui").textContent).toContain("Running on port 8188"));
-        await waitFor(() => expect(button(/Refresh/)).not.toBeDisabled());
-        h.health[8188] = { healthy: false };
-        let finish: (v: { healthy: boolean }) => void = () => {};
-        h.rpc.WidgetHealthCommand.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
-        fireEvent.click(button(/Refresh/));
-        await waitFor(() => expect(button(/Refresh/)).toBeDisabled());
-        await waitFor(() => expect(h.rpc.WidgetHealthCommand).toHaveBeenCalled());
-        await Promise.resolve();
-        expect(button(/Refresh/)).toBeDisabled();
-        finish({ healthy: false });
     });
 });
 
@@ -844,20 +805,9 @@ describe("the filter", () => {
         expect(card("llama-cpp")).toBeTruthy();
     });
 
-    it("matches a widget by its name, its id, or its description, and not a tool by a widget's words", async () => {
-        await mount();
-        fireEvent.input(filterBox(), { target: { value: "comfyui" } });
-        expect(wcard("comfyui")).toBeTruthy();
-        fireEvent.input(filterBox(), { target: { value: "open-webui" } });
-        expect(wcard("open-webui")).toBeTruthy();
-        fireEvent.input(filterBox(), { target: { value: "ollama and openai" } });
-        expect(wcard("open-webui")).toBeTruthy();
-        expect(document.querySelector('[data-tool="ollama"]')).toBeNull();
-    });
-
     it("keeps the empty note away while any group still has a match", async () => {
         await mount();
-        for (const q of ["lmstudio", "claude", "comfyui", "git"]) {
+        for (const q of ["lmstudio", "claude", "git"]) {
             fireEvent.input(filterBox(), { target: { value: q } });
             expect(screen.queryByText(/No tools match/)).toBeNull();
         }
@@ -871,7 +821,7 @@ describe("the filter", () => {
         await mount();
         fireEvent.input(filterBox(), { target: { value: "lmstudio" } });
         expect(screen.getByRole("heading", { name: "Local models" })).toBeInTheDocument();
-        for (const name of ["Core tools", "Agent CLIs", "External widgets"]) {
+        for (const name of ["Core tools", "Agent CLIs"]) {
             expect(screen.queryByRole("heading", { name })).toBeNull();
         }
         expect(screen.queryByRole("group", { name: "Core tools" })).toBeNull();
@@ -885,208 +835,6 @@ describe("the filter", () => {
         expect(card("python")).toHaveAttribute("aria-expanded", "true");
         fireEvent.keyDown(note, { key: "Escape" });
         expect(card("python")).toHaveAttribute("aria-expanded", "false");
-    });
-});
-
-describe("the widgets", () => {
-    it("checks each widget at its port, asking for the body it expects", async () => {
-        await mount();
-        const asked = h.rpc.WidgetHealthCommand.mock.calls.map(([, d]) => d);
-        expect(asked).toContainEqual({
-            port: 8188,
-            health_check_path: "/system_stats",
-            health_check_body_contains: "devices",
-        });
-        expect(h.rpc.WidgetHealthCommand.mock.calls[0][2]).toEqual({ timeout: 5000 });
-        const probes = h.rpc.ResolveCliCommand.mock.calls.filter(([, d]) => d.provider_id === "comfyui");
-        expect(probes).toHaveLength(1);
-        expect(probes[0][1]).toMatchObject({ provider_id: "comfyui", cli_command: "comfyui" });
-        expect(probes[0][2]).toEqual({ timeout: 10000 });
-    });
-
-    it("says whether a widget is running, installed, or neither", async () => {
-        h.health[8188] = { healthy: true, status_code: 200 };
-        h.cli.jupyter = { cli_path: "/j" };
-        h.cli.n8n = { cli_path: "/n" };
-        await mount();
-        expect(wcard("comfyui").textContent).toContain("Running on port 8188");
-        expect(dot(wcard("comfyui"))).toHaveAccessibleName("Running");
-        expect(dot(wcard("jupyterlab"))).toHaveAccessibleName("Not installed");
-        expect(dot(wcard("grafana"))).toHaveAccessibleName("Not detected");
-        h.cli.n8n = { cli_path: "/n" };
-    });
-
-    it("shows a widget with no command to look for as not detected, without looking", async () => {
-        await mount();
-        expect(dot(wcard("portainer"))).toHaveAccessibleName("Not detected");
-        expect(h.rpc.ResolveCliCommand.mock.calls.map(([, d]) => d.provider_id)).not.toContain("portainer");
-        expect(h.rpc.WidgetHealthCommand.mock.calls.map(([, d]) => d.port)).toContain(9000);
-    });
-
-    it("looks for a widget's command by the name it has on this platform", async () => {
-        h.platform = "win32";
-        await mount();
-        const asked = h.rpc.ResolveCliCommand.mock.calls.map(([, d]) => [d.provider_id, d.cli_command]);
-        expect(asked).toContainEqual(["flowise", "flowise.cmd"]);
-        expect(asked).toContainEqual(["jupyterlab", "jupyter"]);
-    });
-
-    it("shows a widget as checking until its first answers", async () => {
-        h.rpc.ResolveCliCommand.mockImplementation(() => new Promise(() => {}));
-        render(() => <ToolchainView />);
-        expect(dot(wcard("comfyui"))).toHaveAccessibleName("Checking");
-        expect(wcard("comfyui").textContent).toContain("Checking…");
-    });
-
-    it("shows a widget whose CLI is found but is not answering as installed, not running", async () => {
-        h.cli.comfyui = { cli_path: "/c" };
-        await mount();
-        expect(dot(wcard("comfyui"))).toHaveAccessibleName("Installed, not running");
-    });
-
-    it("shows a widget whose health check throws as not running", async () => {
-        h.rpc.WidgetHealthCommand.mockRejectedValue(new Error("refused"));
-        await mount();
-        expect(dot(wcard("comfyui"))).toHaveAccessibleName("Not installed");
-    });
-
-    it("opens a running widget in a browser pane at its address, and not one that is not running", async () => {
-        h.health[8188] = { healthy: true };
-        h.health[6333] = { healthy: true };
-        await mount();
-        expect(within(wcard("jupyterlab")).queryByRole("button", { name: "Open pane" })).toBeNull();
-        fireEvent.click(within(wcard("comfyui")).getByRole("button", { name: "Open pane" }));
-        expect(h.createBlock).toHaveBeenLastCalledWith({
-            meta: { view: "browser", url: "http://127.0.0.1:8188/", "frame:title": "ComfyUI" },
-        });
-        fireEvent.click(within(wcard("qdrant")).getByRole("button", { name: "Open pane" }));
-        expect(h.createBlock).toHaveBeenLastCalledWith({
-            meta: { view: "browser", url: "http://127.0.0.1:6333/dashboard", "frame:title": "Qdrant" },
-        });
-    });
-
-    it("opens a widget's docs", async () => {
-        await mount();
-        fireEvent.click(within(wcard("comfyui")).getByRole("button", { name: "Docs" }));
-        expect(h.openExternal).toHaveBeenCalledWith("https://docs.comfy.org/");
-    });
-
-    it("describes a widget, and says what it still needs while it is not running", async () => {
-        h.available = new Set(["node"]);
-        await mount();
-        open(wcard("flowise"));
-        expect(await screen.findByText(/Visual LangChain/)).toBeInTheDocument();
-        expect(screen.getByText("Requires: npm")).toBeInTheDocument();
-        open(wcard("comfyui"));
-        expect(await screen.findByText("Requires: python")).toBeInTheDocument();
-        open(wcard("grafana"));
-        await screen.findByText(/Metrics and observability/);
-        expect(screen.queryByText(/Requires:/)).toBeNull();
-    });
-
-    it("does not list requirements that are met, or for a widget that is running", async () => {
-        h.available = new Set(["python"]);
-        h.health[8188] = { healthy: true };
-        await mount();
-        open(wcard("jupyterlab"));
-        await screen.findByText(/notebook/i);
-        expect(screen.queryByText(/Requires:/)).toBeNull();
-        h.available = new Set();
-        open(wcard("comfyui"));
-        await screen.findByText(/Node-based generative/);
-        expect(screen.queryByText(/Requires:/)).toBeNull();
-    });
-
-    it("starts from the port saved in the browser, and checks the widget there", async () => {
-        fakePrefs.setSettingPref("toolchain:widgetports", { comfyui: 9001 });
-        h.health[9001] = { healthy: true };
-        await mount();
-        expect(h.rpc.WidgetHealthCommand.mock.calls.map(([, d]) => d.port)).toContain(9001);
-        expect(wcard("comfyui").textContent).toContain("Running on port 9001");
-        open(wcard("comfyui"));
-        expect(await screen.findByLabelText("Port")).toHaveValue("9001");
-        expect(screen.getByRole("button", { name: "Reset to the default port" })).toBeInTheDocument();
-        fireEvent.click(within(wcard("comfyui")).getByRole("button", { name: "Open pane" }));
-        expect(h.createBlock).toHaveBeenLastCalledWith({
-            meta: expect.objectContaining({ url: "http://127.0.0.1:9001/" }),
-        });
-    });
-
-    it("ignores a saved port list it cannot read", async () => {
-        localStorage.setItem("agentmux:widget-ports", "{nope");
-        await mount();
-        open(wcard("comfyui"));
-        expect(await screen.findByLabelText("Port")).toHaveValue("8188");
-        expect(screen.queryByRole("button", { name: "Reset to the default port" })).toBeNull();
-    });
-
-    it("shows the default port and its hint, with no reset button", async () => {
-        await mount();
-        open(wcard("comfyui"));
-        expect(await screen.findByLabelText("Port")).toHaveValue("8188");
-        expect(screen.getByText("8188 unless you change it.")).toBeInTheDocument();
-        expect(screen.queryByRole("button", { name: "Reset to the default port" })).toBeNull();
-    });
-
-    async function applyPort(value: string) {
-        const port = await screen.findByLabelText("Port");
-        fireEvent.input(port, { target: { value } });
-        fireEvent.keyDown(port, { key: "Enter" });
-    }
-
-    it("saves a changed port, looks at the widget again there, and shows it checking meanwhile", async () => {
-        await mount();
-        open(wcard("comfyui"));
-        h.rpc.WidgetHealthCommand.mockClear();
-        let finish: (v: { healthy: boolean }) => void = () => {};
-        h.rpc.WidgetHealthCommand.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
-        let found: (v: CliHit) => void = () => {};
-        h.rpc.ResolveCliCommand.mockImplementation(() => new Promise<CliHit>((resolve) => (found = resolve)));
-        await applyPort("9123");
-        expect(dot(wcard("comfyui"))).toHaveAccessibleName("Checking");
-        found({ cli_path: "/c" });
-        await waitFor(() => expect(h.rpc.WidgetHealthCommand).toHaveBeenCalledTimes(1));
-        expect(fakePrefs.fakeSettings()["toolchain:widgetports"]).toEqual({ comfyui: 9123 });
-        expect(dot(wcard("comfyui"))).toHaveAccessibleName("Checking");
-        finish({ healthy: true });
-        await waitFor(() => expect(wcard("comfyui").textContent).toContain("Running on port 9123"));
-    });
-
-    it("treats the default port as no change of port, and the same port twice as nothing to do", async () => {
-        await mount();
-        open(wcard("comfyui"));
-        h.rpc.WidgetHealthCommand.mockClear();
-        await applyPort("8188");
-        expect(fakePrefs.fakeSettings()["toolchain:widgetports"]).toBeUndefined();
-        expect(h.rpc.WidgetHealthCommand).not.toHaveBeenCalled();
-        await applyPort("9123");
-        await waitFor(() => expect(h.rpc.WidgetHealthCommand).toHaveBeenCalledTimes(1));
-        h.rpc.WidgetHealthCommand.mockClear();
-        await applyPort("9123");
-        expect(h.rpc.WidgetHealthCommand).not.toHaveBeenCalled();
-    });
-
-    it("takes a typed default port as going back to the default", async () => {
-        fakePrefs.setSettingPref("toolchain:widgetports", { comfyui: 9001, n8n: 5999 });
-        await mount();
-        open(wcard("comfyui"));
-        h.rpc.WidgetHealthCommand.mockClear();
-        await applyPort("8188");
-        await waitFor(() => expect(h.rpc.WidgetHealthCommand).toHaveBeenCalledTimes(1));
-        expect(h.rpc.WidgetHealthCommand.mock.calls[0][1].port).toBe(8188);
-        expect(fakePrefs.fakeSettings()["toolchain:widgetports"]).toEqual({ n8n: 5999 });
-        expect(screen.queryByRole("button", { name: "Reset to the default port" })).toBeNull();
-    });
-
-    it("puts the default back from the reset button, forgetting the saved one", async () => {
-        fakePrefs.setSettingPref("toolchain:widgetports", { comfyui: 9001, n8n: 5999 });
-        await mount();
-        open(wcard("comfyui"));
-        h.rpc.WidgetHealthCommand.mockClear();
-        fireEvent.click(await screen.findByRole("button", { name: "Reset to the default port" }));
-        await waitFor(() => expect(h.rpc.WidgetHealthCommand).toHaveBeenCalledTimes(1));
-        expect(h.rpc.WidgetHealthCommand.mock.calls[0][1].port).toBe(8188);
-        expect(fakePrefs.fakeSettings()["toolchain:widgetports"]).toEqual({ n8n: 5999 });
     });
 });
 
@@ -1185,7 +933,6 @@ describe("the view", () => {
             "Core tools",
             "Local models",
             "Agent CLIs",
-            "External widgets",
         ]);
         const core = within(screen.getByRole("group", { name: "Core tools" }));
         expect(core.getAllByRole("button", { name: /,/ }).map((b) => b.getAttribute("data-tool"))).toEqual([

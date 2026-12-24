@@ -50,6 +50,10 @@ pub const REPLAY_MEMORY_SECS: i64 = 2 * REAGENT_SIG_MAX_AGE_SECS + 60;
 /// How long a message is held for an agent that cannot take it.
 pub const HELD_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 
+/// How long a message delivered from the network is remembered, so a copy a sender's own hold or outbox brings later is not
+/// delivered again: the longest a sender keeps one ([`HELD_TTL_MS`]) and an hour more for a slow last attempt.
+pub const DELIVERED_MEMORY_SECS: i64 = HELD_TTL_MS / 1000 + 60 * 60;
+
 /// How long a LAN request envelope's copy is remembered: it may be up to the skew ahead of this clock and is good until that long
 /// after its time, so kept for both, and a little more.
 pub const LAN_ENVELOPE_MEMORY_SECS: i64 = 2 * LAN_ENVELOPE_MAX_SKEW_SECS + 60;
@@ -84,6 +88,7 @@ mod tests {
         assert_eq!((WAN_SIG_MAX_AGE_SECS, WAN_SIG_MAX_FUTURE_SKEW_SECS, QUOTE_SKEW_SECS, RELAY_CLOCK_SKEW_SECS), (2100, 300, 300, 60));
         assert_eq!((REAGENT_HOLD_SECS, SIG_MAX_HOLD_SECS, LAN_ENVELOPE_MAX_SKEW_SECS), (21_600, 22_200, 300));
         assert_eq!((REPLAY_MEMORY_SECS, LAN_ENVELOPE_MEMORY_SECS, HELD_TTL_MS), (1_260, 660, 86_400_000));
+        assert_eq!(DELIVERED_MEMORY_SECS, 90_000);
     }
 
     #[test]

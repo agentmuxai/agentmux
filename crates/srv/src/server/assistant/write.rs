@@ -20,7 +20,7 @@ use crate::server::AppState;
 /// How long a held task stays the assistant's without any sign of life.
 const LEASE_MS: i64 = 2 * 60 * 60 * 1000;
 /// The most tasks one connection holds at once.
-const MAX_HELD: usize = 2;
+pub(super) const MAX_HELD: usize = 2;
 
 /// The task on the connection's board that `id` names: its work id, or why not. Another board's task and a task that
 /// does not exist answer the same.
@@ -41,7 +41,7 @@ fn locate(state: &AppState, entry: &Entry, id: &str) -> Result<String, Answer> {
 
 /// The task, when this connection holds it now. A task that waits for the person's answer is still held, but only a note
 /// may be left on it: the task is not the assistant's to finish, give back or ask about again until it is answered.
-fn held(state: &AppState, entry: &Entry, id: &str, may_wait: bool) -> Result<(String, WorkItem), Answer> {
+pub(super) fn held(state: &AppState, entry: &Entry, id: &str, may_wait: bool) -> Result<(String, WorkItem), Answer> {
     let work_id = locate(state, entry, id)?;
     match state.work_store.work_queue_get(&work_id) {
         Ok(Some(item)) if item.claimed_by == entry.holder() && item.state == work_state::CLAIMED => Ok((work_id, item)),
@@ -57,7 +57,7 @@ fn held(state: &AppState, entry: &Entry, id: &str, may_wait: bool) -> Result<(St
 }
 
 /// How many tasks this connection holds: those it works on and those waiting for an answer.
-fn held_count(state: &AppState, entry: &Entry) -> usize {
+pub(super) fn held_count(state: &AppState, entry: &Entry) -> usize {
     let holder = entry.holder();
     [work_state::CLAIMED, work_state::BLOCKED]
         .into_iter()

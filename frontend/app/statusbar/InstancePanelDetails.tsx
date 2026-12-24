@@ -117,6 +117,9 @@ export const AboutMore = (props: { about: Accessor<AboutDetails> }): JSX.Element
                     </div>
                 )}
             </For>
+            <div class="instance-panel-row instance-panel-row-meta instance-panel-row-more">
+                <span class="instance-panel-value">{t("instancePanel.artCredit")}</span>
+            </div>
             <div class="instance-panel-row instance-panel-row-meta" style={{ "justify-content": "flex-end" }}>
                 <Button density="compact" data-testid="copy-details" onClick={() => copy()}>
                     {copied() ? t("instancePanel.copied") : t("instancePanel.copyDetails")}

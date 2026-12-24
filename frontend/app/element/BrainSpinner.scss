@@ -6,9 +6,9 @@
 
 // The mark is fixed: its normal colours at full opacity, nothing moving. The loading animation, each of the four blocks
 // flipping on its own axis with a short wind-up first, is `.is-flipping` (BrainSpinner's `flip` prop), which only the
-// window-tab switch cover sets; the startup splash draws the same turn in index.html. The stops are generated
-// (scripts/gen-logo-flip.mjs makes _logo-flip.scss and the splash's copy); keep them in sync by running that script,
-// which a test checks.
+// window-tab switch cover sets; the startup splash draws the same turn in index.html. Turning, the blocks are thin boxes
+// (logo-flip-boxes.ts) at 96px in place of the svg. The stops and the boxes are generated (scripts/gen-logo-flip.mjs);
+// keep them in sync by running that script, which a test checks.
 
 .brain-spinner {
     @include mixins.flex-center;
@@ -30,17 +30,12 @@
     }
 
     // The turning mark (the window-tab switch cover only).
-    &.is-flipping svg {
-        opacity: 0.9;
-        // A block turning in perspective reaches past its resting box for a moment; the svg does not crop it.
-        overflow: visible;
-        // The turn is on the rects, each on its own GPU layer (will-change in the mixin): without a dedicated layer
-        // Chromium can re-rasterize the SVG every animation frame, which reads as a flicker instead of a turn.
-        @include logo-flip.logo-flip-rects;
+    &.is-flipping {
+        @include logo-flip.logo-flip-boxes;
 
         // Reduced treatment (status), dormant under the motion policy.
         @include mixins.when-motion-reduced(status) {
-            rect {
+            .logo-box {
                 animation: none;
             }
         }

@@ -132,6 +132,7 @@ const CONFIGURED = {
     "agent:askquestiontimeoutms": 45000,
     "agent:compactat": 400000,
     "agent:previewskidnotches": 7,
+    "agent:toolrowlineheight": 1.5,
     "agent:container_memory": 4096,
     "agent:container_cpus": 0,
     "model:spend_cap_usd:openrouter": "none",
@@ -217,6 +218,9 @@ describe("AdvancedSection, pinned", () => {
         trigger("preview_skid_notches", 4.6);
         trigger("preview_skid_notches", 999);
         trigger("preview_skid_notches", -2);
+        trigger("tool_row_line_height", 1.1);
+        trigger("tool_row_line_height", 0.2);
+        trigger("tool_row_line_height", 9);
         trigger("sysinfo_sample_interval", 2);
         trigger("sysinfo_history_length", 64);
         await flush();

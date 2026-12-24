@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "0.1",
+  "type": "Software",
+  "name": "Upgrades",
+  "description": "Dependency upgrades as a formal line. The first line is CEF: a new Chromium or CEF release is noticed, bumped in the forks, built on each platform, checked, merged as one pin PR and shipped by the next release.",
+  "stages": [
+    {
+      "id": "watch",
+      "name": "Watch",
+      "colour": "muted",
+      "takes": ["backlog"],
+      "seat": "watcher",
+      "age_limit_s": 86400
+    },
+    {
+      "id": "triage",
+      "name": "Triage",
+      "colour": "research",
+      "takes": ["research", "specd"],
+      "seat": "cef-owner",
+      "age_limit_s": 86400
+    },
+    {
+      "id": "bump-and-build",
+      "name": "Bump and build",
+      "colour": "active",
+      "takes": ["progress"],
+      "seat": "cef-owner",
+      "wip": 1,
+      "enforce": true,
+      "age_limit_s": 604800
+    },
+    {
+      "id": "needs",
+      "name": "Needs a person",
+      "colour": "attention",
+      "takes": ["needs"],
+      "seat": "cef-owner",
+      "age_limit_s": 86400
+    },
+    {
+      "id": "review",
+      "name": "Review",
+      "colour": "review",
+      "takes": ["review"],
+      "seat": "reviewer",
+      "age_limit_s": 172800
+    },
+    {
+      "id": "merged",
+      "name": "Merged",
+      "colour": "done",
+      "takes": ["merged"]
+    },
+    {
+      "id": "shipped",
+      "name": "Shipped",
+      "colour": "shipped",
+      "takes": ["released"],
+      "seat": "release"
+    }
+  ],
+  "gates": [
+    { "id": "carry-set", "label": "Carry set intact", "after": "progress", "who": "agent", "needs": "marks", "resets_on": "none" },
+    { "id": "build-windows", "label": "Windows build", "after": "progress", "who": "agent", "needs": "marks", "resets_on": "none" },
+    { "id": "build-macos", "label": "macOS build", "after": "progress", "who": "agent", "needs": "marks", "resets_on": "none" },
+    { "id": "build-linux", "label": "Linux build", "after": "progress", "who": "agent", "needs": "marks", "resets_on": "none" },
+    { "id": "artifact-checks", "label": "Artifact checks", "after": "progress", "who": "agent", "needs": "marks", "resets_on": "none" },
+    { "id": "checks", "label": "Checks", "after": "progress", "who": "computed", "needs": "computed", "resets_on": "new_head" },
+    { "id": "review", "label": "Review", "after": "progress", "who": "computed", "needs": "computed", "resets_on": "new_head" },
+    { "id": "smoke", "label": "Browser pane smoke", "after": "review", "who": "agent", "needs": "marks", "resets_on": "new_head" },
+    { "id": "look-check", "label": "Look check", "after": "review", "who": "agent", "needs": "marks", "resets_on": "new_head" },
+    { "id": "second-check", "label": "Second check", "after": "review", "who": "agent", "needs": "marks", "resets_on": "new_head" },
+    { "id": "merge-queue", "label": "Merge queue", "after": "review", "who": "computed", "needs": "computed", "resets_on": "none" }
+  ],
+  "workers": [
+    { "seat": "watcher", "harness": "claude", "suggested_model": "a small model", "instructions": "A drone, not a person: it reads the Chromium and CEF release feeds once a day and files one task per new version." },
+    { "seat": "cef-owner", "harness": "claude", "suggested_model": "strongest available", "instructions": "Owns the CEF and cef-rs forks. Decides patch-level or milestone, bumps the forks, checks the carry set, runs the artifact checks and opens the one pin PR." },
+    { "seat": "reviewer", "harness": "claude", "suggested_model": "strongest available", "instructions": "Takes the pin PR through CI, smoke, look check, second check, muxreview and the merge queue." },
+    { "seat": "release", "harness": "claude", "suggested_model": "", "instructions": "Ships the merged pin in the next release, on the operator's word. The factory never publishes a release." },
+    { "seat": "build-windows", "harness": "claude", "suggested_model": "", "instructions": "Builds the runtime on the Windows build host from the one fork commit and marks the gate with the archive tag, size, commit and elapsed time." },
+    { "seat": "build-macos", "harness": "claude", "suggested_model": "", "instructions": "Builds the runtime on the macOS build host from the one fork commit and marks the gate with the archive tag, size, commit and elapsed time." },
+    { "seat": "build-linux", "harness": "claude", "suggested_model": "", "instructions": "Builds the runtime on the Linux build host from the one fork commit and marks the gate with the archive tag, size, commit and elapsed time." },
+    { "seat": "smoke", "harness": "claude", "suggested_model": "", "instructions": "On each OS opens a page in a browser pane, plays a video, right-clicks, drags a frameless window and checks transparent chrome, then marks the gate with a note per OS." },
+    { "seat": "checker", "harness": "claude", "suggested_model": "strongest available", "instructions": "Gives the second check on a risky path when the author is not on a Claude model: a testbed upgrade run or a review as a PR comment." }
+  ]
+}

@@ -15,6 +15,7 @@ import { createTab } from "@/app/store/tab-actions";
 import { hostHas } from "@/util/host-caps";
 import { WorkspaceService } from "@/app/store/services";
 import { getLayoutModelForStaticTab, NavigateDirection } from "@/layout/index";
+import { toggleMaximize } from "@/layout/lib/layoutRestoreCover";
 import { fireAndForget } from "@/util/util";
 import { genericClose, simpleCloseStaticTab } from "@/app/store/keymodel-nav";
 import { openCommandPalette } from "@/app/store/open-command-palette";
@@ -229,9 +230,9 @@ function registerOpenViewCommands(): void {
         get label() { return t("cmd.open.jobs"); },
         category: "Open",
         icon: "calendar-check",
-        // The Drone pane's Jobs section; an open Drone pane switches to Jobs, Shift opens a new pane.
+        // Label Open Runs (same command id): opens the Drone pane on Runs; Shift opens a new pane on Runs.
         execute: (opts) =>
-            opts?.forceNew ? openPane({ meta: { view: "drone", ...sectionMetaOf("drone", "jobs") } }, true) : openSectionForPerson("drone", "jobs", "palette"),
+            opts?.forceNew ? openPane({ meta: { view: "drone", ...sectionMetaOf("drone", "runs") } }, true) : openSectionForPerson("drone", "runs", "palette"),
     });
     commandRegistry.register({
         id: "open:help",
@@ -257,6 +258,8 @@ function registerOpenViewCommands(): void {
     commandRegistry.register({
         id: "new:swarm",
         get label() { return t("cmd.new.swarm"); },
+        // The pane's old name still finds it.
+        keywords: "swarm",
         category: "Open",
         icon: "people-group",
         iconColor: "#f59e0b",
@@ -275,12 +278,26 @@ function registerOpenViewCommands(): void {
 /** The "Split" commands. */
 function registerSplitCommands(): void {
     commandRegistry.register({
+        id: "split:left",
+        get label() { return t("cmd.split.left"); },
+        category: "Split",
+        icon: "table-columns",
+        execute: () => handleSplitHorizontal("before"),
+    });
+    commandRegistry.register({
         id: "split:right",
         get label() { return t("cmd.split.right"); },
         category: "Split",
         icon: "table-columns",
         // What its key does (a Shortcuts pane that starts where the focused pane was).
         execute: () => handleSplitHorizontal("after"),
+    });
+    commandRegistry.register({
+        id: "split:up",
+        get label() { return t("cmd.split.up"); },
+        category: "Split",
+        icon: "table-list",
+        execute: () => handleSplitVertical("before"),
     });
     commandRegistry.register({
         id: "split:down",
@@ -470,7 +487,7 @@ function registerPaneCommands(): void {
             const focusedNode = layoutModel.focusedNode?.();
             // A pinned pane is drawn at its own place in every tab: it is not maximized.
             if (focusedNode != null && !paneIsPinned(focusedNode.data?.blockId ?? "")) {
-                layoutModel.magnifyNodeToggle(focusedNode.id);
+                toggleMaximize(layoutModel, focusedNode.id);
             }
         },
     });

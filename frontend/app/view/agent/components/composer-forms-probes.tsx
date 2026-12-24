@@ -10,7 +10,7 @@
 
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor, type JSX } from "solid-js";
 
-import { COMPACT_ORDER, chooseForms, type RankedSlot } from "./composer-forms";
+import { COMPACT_ORDER, LABEL_KEY, chooseForms, foldLabelWidth, slotWidthBucket, type RankedSlot } from "./composer-forms";
 
 /** The part of a strip slot the forms need. */
 interface FormSlot {
@@ -19,7 +19,7 @@ interface FormSlot {
     compact?: boolean;
     /** Character budgets between full and compact, widest first: while compact, `render` gets the one it may use (none: the compact form). */
     budgets?: readonly number[];
-    render: (rowSide: "left" | "right", compact: Accessor<boolean>, budget?: Accessor<number | undefined>) => JSX.Element;
+    render: (rowSide: "left" | "right", compact: Accessor<boolean>, budget?: Accessor<number | undefined>, forProbe?: boolean) => JSX.Element;
 }
 
 interface SlotForms {
@@ -33,9 +33,6 @@ interface SlotForms {
     probes: () => JSX.Element;
 }
 
-/** Rounded up to an 8 px bucket, as the strip's own slot widths are: a ticking count can't flip the forms. */
-const bucket = (px: number): number => Math.ceil(px / 8) * 8;
-
 type Measured = { full: Record<string, number>; compact: Record<string, number>; middle: Record<string, Record<number, number>> };
 
 function measureProbes(root: HTMLElement | undefined, slots: FormSlot[]): Measured {
@@ -48,13 +45,13 @@ function measureProbes(root: HTMLElement | undefined, slots: FormSlot[]): Measur
     for (const { key, budgets } of slots) {
         for (const budget of budgets ?? []) {
             const width = widthOf(`${key}:b${budget}`);
-            if (width > 0) (out.middle[key] ??= {})[budget] = bucket(width);
+            if (width > 0) (out.middle[key] ??= {})[budget] = slotWidthBucket(key, width);
         }
         for (const form of ["full", "compact"] as const) {
             const el = root.querySelector(`[data-probe="${key}:${form}"]`);
             // 0 is no measurement (no layout engine, or the strip is not shown): the forms stay as they are.
             const width = el ? el.getBoundingClientRect().width : 0;
-            if (width > 0) out[form][key] = bucket(width);
+            if (width > 0) out[form][key] = slotWidthBucket(key, width);
         }
     }
     return out;
@@ -77,20 +74,32 @@ function formWidthsOf(
     if (stripWidth === 0 || probed.length === 0) return null;
     const full: Record<string, number> = { ...widths };
     const compact: Record<string, number> = {};
-    // A slot the strip's own rules hide measures 0 and takes no part, as in `layoutWidths`.
+    // A slot the strip's own rules hide measures 0 and takes no part, as in `layoutWidths`. The tag is no slot of
+    // the rows (it is drawn inside Shell), so it has no width of its own to be hidden by.
     for (const key of probed) {
-        if ((widths[key] ?? 0) <= 0) continue;
+        if (key !== LABEL_KEY && (widths[key] ?? 0) <= 0) continue;
         full[key] = m.full[key];
         compact[key] = m.compact[key];
     }
     return { full, compact, order: COMPACT_ORDER.filter((k) => probed.includes(k)) };
 }
 
+/**
+ * Shell's layout width includes the tag. Shell's probe leaves the tag out, so it is added only when both are
+ * measured; unmeasured, Shell's width is the live one, which has the tag already.
+ */
+function applyLabelWidth(widths: Record<string, number>, m: Measured, short: boolean, gap: number): Record<string, number> {
+    const label = (short ? m.compact : m.full)[LABEL_KEY];
+    if (label === undefined || m.full.hostShell === undefined) return widths;
+    return foldLabelWidth(widths, label, gap);
+}
+
 export function useSlotForms(
     slots: Accessor<FormSlot[]>,
     stripWidth: Accessor<number>,
     slotWidths: Accessor<Record<string, number>>,
-    rowCount: (widths: Record<string, number>) => number
+    rowCount: (widths: Record<string, number>) => number,
+    labelGap: () => number = () => 0
 ): SlotForms {
     let root: HTMLElement | undefined;
     const [measured, setMeasured] = createSignal<Measured>({ full: {}, compact: {}, middle: {} });
@@ -139,7 +148,7 @@ export function useSlotForms(
             // A slot hidden by the strip's own rules measures 0 and stays 0 (the layout leaves it out).
             if (probed !== undefined && (widths[key] ?? 0) > 0) widths[key] = probed;
         }
-        return widths;
+        return applyLabelWidth(widths, m, compactKeys().has(LABEL_KEY), labelGap());
     });
 
     // Drawn once the strip has a width: before that (and with no layout engine) there is nothing to measure them in.
@@ -157,15 +166,15 @@ export function useSlotForms(
                     {(key) => (
                         <>
                             <span class="agent-composer-strip-probe" data-probe={`${key}:full`}>
-                                {untrack(() => slots().find((s) => s.key === key)?.render("left", () => false))}
+                                {untrack(() => slots().find((s) => s.key === key)?.render("left", () => false, undefined, true))}
                             </span>
                             <span class="agent-composer-strip-probe" data-probe={`${key}:compact`}>
-                                {untrack(() => slots().find((s) => s.key === key)?.render("left", () => true))}
+                                {untrack(() => slots().find((s) => s.key === key)?.render("left", () => true, undefined, true))}
                             </span>
                             <For each={untrack(() => slots().find((s) => s.key === key)?.budgets) ?? []}>
                                 {(budget) => (
                                     <span class="agent-composer-strip-probe" data-probe={`${key}:b${budget}`}>
-                                        {untrack(() => slots().find((s) => s.key === key)?.render("left", () => true, () => budget))}
+                                        {untrack(() => slots().find((s) => s.key === key)?.render("left", () => true, () => budget, true))}
                                     </span>
                                 )}
                             </For>

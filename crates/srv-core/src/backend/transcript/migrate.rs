@@ -93,6 +93,12 @@ pub struct Options {
     /// fragment came after it. A harness that streams no `stream_event` lines (every one but Claude's) appends only
     /// lines that are already whole, so a long stretch of them needs no rewrite; a larger gap is built whole.
     pub already_scan_bytes: i64,
+    /// A whole-file exchange rewrites every part of the file inside one transaction, so the writer is held for as long
+    /// as the file is large. One of a file over `busy_swap_max` bytes is made only once no conversation has been written
+    /// for this many ms. 0: never wait.
+    pub quiet_ms: i64,
+    /// See `quiet_ms`: the largest file exchanged while agents are writing.
+    pub busy_swap_max: i64,
 }
 
 impl Default for Options {
@@ -110,6 +116,8 @@ impl Default for Options {
             settle_ms: 60 * 60 * 1000,
             hold_budget_ms: 250,
             already_scan_bytes: 1 << 30,
+            quiet_ms: 0,
+            busy_swap_max: 8 << 20,
         }
     }
 }
@@ -142,6 +150,8 @@ pub enum Outcome {
     Stopped,
     /// Another pass (another srv on the same store) is building this zone's file now.
     Busy,
+    /// A large whole-file exchange while agents are writing: left for a pass that finds the store quiet.
+    Deferred,
 }
 
 
@@ -197,6 +207,34 @@ fn old_state(fs: &FileStore, zone: &str) -> Result<Option<(i64, String)>, String
 fn old_modts(fs: &FileStore, zone: &str) -> Result<i64, String> {
     let file = fs.read_snapshot(|s| s.file(zone, "output")).map_err(|e| format!("read: {e}"))?;
     Ok(file.map_or(0, |f| f.modts))
+}
+
+/// Whether `output` has not been written to for `opts.settle_ms`: a reply that has not finished by then will not (its
+/// agent stopped), so what is left of it is settled as the end of a turn would settle it. Never when `settle_ms` is 0.
+fn idle(fs: &FileStore, zone: &str, opts: &Options) -> bool {
+    opts.settle_ms > 0 && old_modts(fs, zone).is_ok_and(|at| at > 0 && agentmux_common::time::now_ms() - at >= opts.settle_ms)
+}
+
+/// The zones this process has already warned of a reply that never finished.
+static WARNED_STALE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Say once per zone (and process) that a pass closed the fragments of a reply that never finished, so the
+/// next one is visible. Counts only, no content.
+fn warn_stale_once(zone: &str, before: (usize, usize), after: &compact::Stats) {
+    let settled = after.interrupted_lines.saturating_sub(before.0) + after.dropped_fragments.saturating_sub(before.1);
+    if settled == 0 {
+        return;
+    }
+    let mut seen = WARNED_STALE.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.insert(zone.to_string()) {
+        tracing::warn!(
+            zone = %zone,
+            fragments = after.dropped_fragments.saturating_sub(before.1),
+            interrupted = after.interrupted_lines.saturating_sub(before.0),
+            "history migrate: a reply that never finished was closed (its agent stopped before the end of its turn)"
+        );
+    }
 }
 
 /// Where the compact form already ends in `zone`'s `output`: the byte, the counted lines before it,
@@ -360,6 +398,7 @@ impl Build<'_> {
         // A line that is not UTF-8 (a stray byte in a captured line) is kept as it is, byte for byte. The lines
         // around it are planned as windows of their own, with `Open` so that no fragment whose message may
         // continue past the line is dropped.
+        let pending_before = self.report.stats.pending_fragments;
         let (mut at, mut from) = (0usize, 0usize);
         for raw in chunk.split_inclusive(|c| *c == b'\n') {
             let to = at + raw.len();
@@ -374,6 +413,14 @@ impl Build<'_> {
         }
         if from < chunk.len() {
             self.window_text(utf8(&chunk[from..], self.pos)?, end)?;
+        }
+        // A window that ends at a turn boundary (or the end of the file) holds finished history: what a stretch cut off
+        // at such a line left pending is planned the same way by every later pass, so it is kept for good and is not
+        // "pending". Counted as pending it would keep every later pass from taking only the file's end.
+        if end == WindowEnd::Final {
+            let stats = &mut self.report.stats;
+            stats.orphan_fragments += stats.pending_fragments - pending_before;
+            stats.pending_fragments = pending_before;
         }
         Ok(())
     }
@@ -487,11 +534,11 @@ impl Build<'_> {
             }
         }
         if !self.opts.dry_run && !out.is_empty() {
-            self.fs.append_lines(self.zone, NEXT, out.as_bytes()).map_err(|e| format!("write: {e}"))?;
+            append_in_steps(self.fs, self.zone, NEXT, out.as_bytes(), self.opts)?;
             if !self.stamps_out.is_empty() {
                 let raw: String = self.stamps_out.iter().map(|(off, ms)| format!("{{\"off\":{off},\"ms\":{ms}}}
 ")).collect();
-                self.fs.append_lines(self.zone, NEXT_TSIDX, raw.as_bytes()).map_err(|e| format!("write: {e}"))?;
+                append_in_steps(self.fs, self.zone, NEXT_TSIDX, raw.as_bytes(), self.opts)?;
             }
         }
         self.stamps_out.clear();
@@ -514,6 +561,8 @@ impl Build<'_> {
             "k": "done", "v": 1, "at": agentmux_common::time::now_ms(),
             "gen_before": old.gen, "gen_after": new_gen,
             "bytes_before": old_size, "bytes_after": self.new_size, "tail_bytes": tail.bytes,
+            // The file's size once the swap has copied the live window (blank lines left out).
+            "size_after": self.new_size + tail.bytes - tail.dropped.iter().map(|r| r.old_len).sum::<i64>(),
             "lines_before": self.old_lines, "lines_after": self.new_lines,
             // The sidecar's byte where the copied live window's records begin: the next in-place
             // pass truncates there and keeps the prefix's records.
@@ -595,10 +644,26 @@ fn already_compact(fs: &FileStore, zone: &str, gen: &str, size: i64, opts: &Opti
     // The file the pass produced ends where it recorded (plus the lines copied from the old end,
     // which it counted in `bytes_after`); what has been appended since must hold no fragment.
     let covered = done.get("bytes_after").and_then(Value::as_i64).unwrap_or(-1);
-    if covered < 0 || covered > size || done.get("pending_fragments").and_then(Value::as_u64).unwrap_or(1) != 0 {
+    if covered < 0 || covered > size {
         return Compact::No;
     }
+    if done.get("pending_fragments").and_then(Value::as_u64).unwrap_or(1) != 0 {
+        // Fragments of a reply that had not finished when the record was written sit before `covered`, and a
+        // later line can finish it, so the file is only compact while it is the one the pass left: the same
+        // generation (checked above) and the same size. A reply that never finishes (its agent stopped
+        // mid-reply) keeps its fragments pending for good, and a whole-file build over a file nothing was
+        // appended to writes the same file again, so it is not made again (#50997). Once the zone has been
+        // idle for the settle time, the reply is not going to finish: one more pass settles it (#51011).
+        return if left_by_the_pass(&done, covered) == Some(size) && !idle(fs, zone, opts) { Compact::Yes } else { Compact::No };
+    }
     no_fragment_between(fs, zone, covered, size, opts, stop)
+}
+
+/// The size the file had when the pass that wrote `done` finished: the record's `size_after` (a record
+/// written since #50997 has it), else the covered bytes plus the live window the swap copied
+/// (`tail_bytes`), which is the size of a file whose copied tail held no blank line.
+fn left_by_the_pass(done: &Value, covered: i64) -> Option<i64> {
+    done.get("size_after").and_then(Value::as_i64).or_else(|| done.get("tail_bytes").and_then(Value::as_i64).map(|t| covered + t))
 }
 
 /// Whether no byte of `output` from `from` to `size` is a fragment line's mark. Read a chunk at a time (a mark
@@ -824,8 +889,67 @@ fn finish(report: &mut Report, b: &Build<'_>, out: Outcome) -> Outcome {
     out
 }
 
+/// The most the pass appends to a file of its own in one write, so that each hold of the writer is short.
+const APPEND_STEP: usize = 1 << 20;
+/// The longest a step waits for the callers ahead of it before the pass goes on anyway.
+const MAX_YIELD: Duration = Duration::from_secs(2);
+
+/// The pause between two of a pass's steps: `opts.pause`, and longer while anyone waits for the writer.
+fn yield_to_others(fs: &FileStore, opts: &Options) {
+    std::thread::sleep(opts.pause);
+    let since = std::time::Instant::now();
+    while fs.waiters() > 0 && since.elapsed() < MAX_YIELD {
+        std::thread::sleep(opts.pause.max(Duration::from_millis(1)));
+    }
+}
+
+/// `bytes` as runs of whole lines of at most `max` bytes; a line longer than `max` is a run of its own.
+fn line_steps(mut bytes: &[u8], max: usize) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        if bytes.is_empty() {
+            return None;
+        }
+        let mut end = bytes.len();
+        if end > max {
+            let last_in = bytes[..max].iter().rposition(|c| *c == b'\n');
+            let cut = last_in.or_else(|| bytes[max..].iter().position(|c| *c == b'\n').map(|p| max + p));
+            end = cut.map_or(bytes.len(), |p| p + 1);
+        }
+        let (step, rest) = bytes.split_at(end);
+        bytes = rest;
+        Some(step)
+    })
+}
+
+/// Append whole lines to a file of the pass's own, a step at a time, letting other callers in between.
+fn append_in_steps(fs: &FileStore, zone: &str, name: &str, bytes: &[u8], opts: &Options) -> Result<(), String> {
+    for step in line_steps(bytes, APPEND_STEP) {
+        fs.append_lines(zone, name, step).map_err(|e| format!("write: {e}"))?;
+        yield_to_others(fs, opts);
+    }
+    Ok(())
+}
+
+/// Whether a whole-file exchange of a file this large has to wait (`Options::quiet_ms`). A store that cannot say is
+/// taken as busy.
+fn waits_for_quiet(fs: &FileStore, size: i64, opts: &Options) -> bool {
+    opts.quiet_ms > 0 && size > opts.busy_swap_max && fs.output_written_within(opts.quiet_ms).unwrap_or(true)
+}
+
+/// Why a finished build is not swapped in: a preview swaps nothing, and a large whole-file exchange waits.
+fn held_back(fs: &FileStore, size: i64, opts: &Options, whole_file: bool) -> Option<Outcome> {
+    if opts.dry_run {
+        return Some(Outcome::DryRun);
+    }
+    (whole_file && waits_for_quiet(fs, size, opts)).then_some(Outcome::Deferred)
+}
+
 /// The whole-file build and swap (the first compact pass, or a file rewritten since).
 fn run_full(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, report: &mut Report, gen: String) -> Result<Outcome, String> {
+    // Asked before the build, so that a file that has to wait is not built only to be thrown away.
+    if !opts.dry_run && waits_for_quiet(fs, report.bytes_before, opts) {
+        return Ok(Outcome::Deferred);
+    }
     if !opts.dry_run && !create_next(fs, zone, opts, report)? {
         return Ok(Outcome::Busy);
     }
@@ -904,7 +1028,11 @@ fn build_windows(
         }
         let remaining = size - b.pos;
         let (chunk, has_boundary) = next_window(fs, zone, &b.gen, b.pos, remaining, opts)?;
-        if !has_boundary && remaining <= opts.max_tail {
+        // The end of a zone nothing has been written to for the settle time holds no reply in progress: a reply
+        // still without its end is a stopped agent's, and is planned as a finished stretch instead of copied raw
+        // for ever (#51011).
+        let settle_idle = !has_boundary && !chunk.is_empty() && idle(fs, zone, opts);
+        if !has_boundary && remaining <= opts.max_tail && !settle_idle {
             // Everything that holds a finished turn is read: what is left is the live window.
             // An in-place pass that dropped nothing has nothing to rewrite (a reply still in
             // progress is left where it is; the next pass takes it once its turn settles).
@@ -912,8 +1040,8 @@ fn build_windows(
             if in_place_covered.is_some() && drops_nothing {
                 return Ok(Outcome::AlreadyCompact);
             }
-            if opts.dry_run {
-                return Ok(Outcome::DryRun);
+            if let Some(out) = held_back(fs, size, opts, in_place_covered.is_none()) {
+                return Ok(out);
             }
             match swap(b, size)? {
                 SwapOutcome::Swapped { new_gen, hold_ms, .. } => {
@@ -928,7 +1056,7 @@ fn build_windows(
                     if swaps >= opts.swap_attempts {
                         return Err("the file keeps growing under the swap".to_string());
                     }
-                    std::thread::sleep(opts.pause);
+                    yield_to_others(fs, opts);
                     continue;
                 }
             }
@@ -936,7 +1064,11 @@ fn build_windows(
         if chunk.is_empty() {
             return Err(format!("no whole line at byte {} (a line longer than the window, or an unterminated end)", b.pos));
         }
-        if !has_boundary {
+        if settle_idle {
+            let before = (b.report.stats.interrupted_lines, b.report.stats.dropped_fragments);
+            b.window(&chunk, WindowEnd::Final)?;
+            warn_stale_once(zone, before, &b.report.stats);
+        } else if !has_boundary {
             // The end of the file, longer than the live window the pass may copy. A reply there
             // may still continue, so the in-place pass must not advance its boundary past it; the
             // whole-file pass compacts it as Open, as it always did.
@@ -949,9 +1081,7 @@ fn build_windows(
             // where only Final closes the messages before it).
             b.window(&chunk, WindowEnd::Final)?;
         }
-        if !opts.pause.is_zero() {
-            std::thread::sleep(opts.pause);
-        }
+        yield_to_others(fs, opts);
     }
 }
 
@@ -1218,6 +1348,7 @@ fn record_in_place(b: &Build<'_>, base: &SwapBase, new_gen: &str, map: &Map, old
         "k": "done", "v": 1, "at": agentmux_common::time::now_ms(),
         "gen_before": base.gen, "gen_after": new_gen,
         "bytes_before": old_size, "bytes_after": b.new_size, "tail_bytes": tail.bytes,
+        "size_after": b.new_size + tail.out.len() as i64,
         "lines_before": b.old_lines, "lines_after": b.new_lines,
         "covered_before": base.size, "stamps_at": stamps_at, "scope": "window",
         "dropped_fragments": b.report.stats.dropped_fragments,

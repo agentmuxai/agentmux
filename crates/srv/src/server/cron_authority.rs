@@ -79,7 +79,7 @@ pub(crate) fn may_change(state: &AppState, caller: Option<&Caller>, job: &CronJo
             true
         }
     };
-    let lead_of = |u: &str| crate::backend::agent_seat::effective_seat_by_id(&state.mstore, u).and_then(|s| s.lead);
+    let lead_of = |u: &str| crate::backend::agent_seat::primary_lead_of(&state.mstore, u);
     let retired = |u: &str| matches!(
         state.id_store.retirement_latest(u),
         Ok(Some(r)) if r.state == crate::backend::storage::agent_retirements::state::RETIRED
@@ -130,6 +130,7 @@ pub(crate) fn pause_jobs_of(state: &AppState, uid: &str, slug: &str, reason: &st
         }
         match store.cron_pause_with_reason(&job.id, reason) {
             Ok(true) => {
+                crate::server::drone_triggers::set_trigger_enabled(state, &job.id, false, reason);
                 if job.enabled {
                     state.cron_scheduler.cancel_job(&job.id);
                     paused.push(job.name.clone());

@@ -311,7 +311,7 @@ async fn send_stall_report(state: &AppState, label: &str, conn_id: &str, report:
     let body = report_body(label, conn_id, report);
     let route = "frontend_stalled";
     match crate::server::host_http::post_to_host(
-        &state.http_client,
+        &state.local_http_client,
         &host,
         route,
         body,

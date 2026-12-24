@@ -142,6 +142,15 @@ describe("the bar in the narrow list", () => {
         expect(link("Ready to merge")).toBeDefined();
         expect(links().some((a) => a.textContent?.includes("Review"))).toBe(false);
         expect(link("Ready to merge").getAttribute("aria-label")).toBe("go to Ready to merge, 2 tasks");
+        expect(link("Backlog").querySelector(".kanban-section-bar__name")).not.toHaveClass("kanban-section-bar__name--break");
+        cleanup();
+        const long = defaultStages().map((s) => (s.name === "Backlog" ? { ...s, name: "AwaitingImplementation" } : s));
+        const view = board({ stages: long });
+        const longName = view.container.querySelector(".kanban-section-bar__name--break");
+        const longLabel = [...view.container.querySelectorAll(".kanban-column__label")].find((el) => el.textContent === "AwaitingImplementation");
+        expect(longName?.textContent).toBe("AwaitingImplementation");
+        expect(longLabel).toHaveClass("kanban-column__label--break");
+        expect(view.container.querySelector(".kanban-column__label--break")).toBe(longLabel);
         // A board with only two stages has only two links.
         board({ stages: defaultStages().slice(0, 2) });
         expect(document.querySelectorAll(".kanban-section-bar").length).toBe(2);

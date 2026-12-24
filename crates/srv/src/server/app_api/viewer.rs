@@ -19,6 +19,15 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     register_stop_watching(engine, state);
 }
 
+/// What the strip calls a browser paired through AgentMux Away, and its kind.
+pub(crate) const AWAY_DEVICE_NAME: &str = "Browser (AgentMux Away)";
+pub(crate) const AWAY_DEVICE_KIND: &str = "away";
+
+/// The pairing id inside an Away browser's device id, if it is one.
+fn away_pairing_of(device_id: &str) -> Option<&str> {
+    device_id.strip_prefix(crate::backend::viewer::away::AWAY_DEVICE_PREFIX)
+}
+
 /// Who watches which agent now, each device named as it paired (for the "being viewed" strip and the status bar's
 /// chip). A device no longer paired is left out: its feeds are closing.
 pub(crate) fn watching_impl(state: &AppState) -> Result<ViewerWatchingResult, String> {
@@ -34,10 +43,18 @@ pub(crate) fn watching_impl(state: &AppState) -> Result<ViewerWatchingResult, St
         .watching()
         .into_iter()
         .filter_map(|w| {
-            let device = devices.get(&w.device_id)?;
+            // A browser paired through AgentMux Away is not a paired device: it is named for what it is, while its pairing is one
+            // this computer made.
+            let (device_name, device_kind) = match devices.get(&w.device_id) {
+                Some(device) => (device.device_name.clone(), device.kind.as_str().to_string()),
+                None if away_pairing_of(&w.device_id).is_some_and(|id| state.mstore.away_offer_known(id).unwrap_or(false)) => {
+                    (AWAY_DEVICE_NAME.to_string(), AWAY_DEVICE_KIND.to_string())
+                }
+                None => return None,
+            };
             Some(ViewerWatchInfo {
-                device_name: device.device_name.clone(),
-                device_kind: device.kind.as_str().to_string(),
+                device_name,
+                device_kind,
                 device_id: w.device_id,
                 block_id: state.reactive_handler.get_agent(&w.agent).map(|a| a.block_id),
                 agent: w.agent,
@@ -63,7 +80,8 @@ fn register_watching(engine: &Arc<WshRpcEngine>, state: &AppState) {
 pub(crate) fn stop_watching_impl(state: &AppState, device_id: &str, resume: bool) -> Result<ViewerStopWatchingResult, String> {
     if !resume {
         let devices = state.mstore.viewer_device_list().map_err(|e| format!("viewer.stop-watching: {e}"))?;
-        if !devices.iter().any(|d| d.device_id == device_id) {
+        let away = away_pairing_of(device_id).is_some_and(|id| state.mstore.away_offer_known(id).unwrap_or(false));
+        if !away && !devices.iter().any(|d| d.device_id == device_id) {
             return Err(format!("viewer.stop-watching: no paired device {device_id}"));
         }
     }

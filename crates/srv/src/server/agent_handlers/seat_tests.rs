@@ -255,7 +255,7 @@ async fn define(h: &Harness, name: &str) -> String {
 }
 
 fn set(h: &Harness, id: &str, role: &str) {
-    let change = SeatChange { agent_id: id.to_string(), seat: Some(SeatInput { role: role.to_string(), qualifier: Some("q".into()), lead: None, area: None, lane: None }) };
+    let change = SeatChange { agent_id: id.to_string(), seat: Some(SeatInput { role: role.to_string(), qualifier: Some("q".into()), lead: None, also_leads: None, area: None, lane: None }) };
     let _seats = h.state.mstore.agent_seat_lock().unwrap();
     let defs = h.state.mstore.agent_def_list().unwrap();
     let planned = plan_seats(&h.state.mstore, &defs, std::slice::from_ref(&change), "", &[]).unwrap();
@@ -269,7 +269,7 @@ async fn the_operator_can_edit_a_seat_that_has_a_remote_lead() {
     let h = harness(None);
     h.agent("a-1", "Posa");
     {
-        let change = SeatChange { agent_id: "a-1".into(), seat: Some(SeatInput { role: "specialist".into(), qualifier: None, lead: Some("AgentY@narko".into()), area: None, lane: None }) };
+        let change = SeatChange { agent_id: "a-1".into(), seat: Some(SeatInput { role: "specialist".into(), qualifier: None, lead: Some("AgentY@narko".into()), also_leads: None, area: None, lane: None }) };
         let _seats = h.state.mstore.agent_seat_lock().unwrap();
         let defs = h.state.mstore.agent_def_list().unwrap();
         let planned = plan_seats(&h.state.mstore, &defs, std::slice::from_ref(&change), "", &["AgentY@narko".to_string()]).unwrap();
@@ -277,7 +277,7 @@ async fn the_operator_can_edit_a_seat_that_has_a_remote_lead() {
     }
     let edit = |lead: &str| CommandAgentSetSeatData {
         agent_id: "a-1".into(),
-        seat: Some(SeatInput { role: "specialist".into(), qualifier: Some("Area54".into()), lead: Some(lead.into()), area: Some("builds".into()), lane: None }),
+        seat: Some(SeatInput { role: "specialist".into(), qualifier: Some("Area54".into()), lead: Some(lead.into()), also_leads: None, area: Some("builds".into()), lane: None }),
     };
     let result = set_seat(&h.state.mstore, edit("AgentY@narko")).expect("the stored remote lead comes back unchanged");
     assert_eq!(result.seat.unwrap().lead.as_deref(), Some("AgentY@narko"));
@@ -331,7 +331,7 @@ async fn two_super_agents_in_one_call_are_refused_and_nothing_is_written() {
     let h = harness(None);
     h.agent("a-1", "AgentX");
     h.agent("a-2", "AgentY");
-    let input = || Some(SeatInput { role: "super".to_string(), qualifier: None, lead: None, area: None, lane: None });
+    let input = || Some(SeatInput { role: "super".to_string(), qualifier: None, lead: None, also_leads: None, area: None, lane: None });
     let changes = [SeatChange { agent_id: "a-1".into(), seat: input() }, SeatChange { agent_id: "a-2".into(), seat: input() }];
     let _seats = h.state.mstore.agent_seat_lock().unwrap();
     let defs = h.state.mstore.agent_def_list().unwrap();

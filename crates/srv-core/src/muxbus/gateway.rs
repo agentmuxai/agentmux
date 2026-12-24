@@ -316,6 +316,11 @@ fn env_override() -> Option<String> {
     std::env::var(ENV_VAR).ok().filter(|v| !v.is_empty())
 }
 
+/// Whether the environment override is set (a cloud of the developer's own).
+pub fn has_env_override() -> bool {
+    env_override().is_some()
+}
+
 /// The gateway srv is using, not counting the environment override.
 pub fn active() -> Gateway {
     state().active

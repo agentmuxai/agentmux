@@ -234,12 +234,68 @@ describe("drone-run-state reducer", () => {
     });
 });
 
-describe("drone-run-state reducer: BlockStarted", () => {
-    it("records the event and leaves the state as it is", () => {
-        const s = initialState();
-        const r = update(s, { type: "BlockStarted", blockId: "b1" });
-        expect(r.state).toBe(s);
-        expect(r.events).toEqual([{ type: "block-started", blockId: "b1" }]);
+describe("drone-run-state reducer: block status", () => {
+    it("follows a block from running through waiting-on-a-person to done", () => {
+        let s = update(initialState(), { type: "RunStarted", runId: "r1", droneId: "w1" }).state;
+        s = update(s, { type: "BlockStarted", blockId: "b1" }).state;
+        expect(s.blockStatus).toEqual({ b1: "running" });
+        s = update(s, { type: "BlockWaiting", blockId: "b1", waitingOnPerson: true }).state;
+        expect(s.blockStatus).toEqual({ b1: "waiting-on-person" });
+        s = update(s, { type: "BlockWaitEnded", blockId: "b1" }).state;
+        expect(s.blockStatus).toEqual({ b1: "running" });
+        s = update(s, { type: "BlockDone", blockId: "b1", output: "ok" }).state;
+        expect(s.blockStatus).toEqual({ b1: "done" });
+    });
+
+    it("reads a timed wait as waiting, and records the event", () => {
+        const s = update(initialState(), { type: "BlockWaiting", blockId: "b1", waitingOnPerson: false }).state;
+        expect(s.blockStatus).toEqual({ b1: "waiting" });
+        const r = update(s, { type: "BlockWaiting", blockId: "b1", waitingOnPerson: false });
+        expect(r.events).toEqual([{ type: "block-waiting", blockId: "b1", waitingOnPerson: false }]);
+    });
+
+    it("marks needs-attention, and answers it back to running (run again) or done (skip)", () => {
+        let s = update(initialState(), { type: "BlockNeedsAttention", blockId: "b1", reason: "may have run" }).state;
+        expect(s.blockStatus).toEqual({ b1: "needs-attention" });
+        s = update(s, { type: "AttentionAnswered", blockId: "b1", choice: "run_again" }).state;
+        expect(s.blockStatus).toEqual({ b1: "running" });
+        s = update(s, { type: "AttentionAnswered", blockId: "b1", choice: "skip" }).state;
+        expect(s.blockStatus).toEqual({ b1: "done" });
+    });
+
+    it("records a loop iteration and keeps the block running", () => {
+        const s = update(initialState(), { type: "LoopIteration", blockId: "loop", iteration: 3 }).state;
+        expect(s.blockStatus).toEqual({ loop: "running" });
+        expect(s.loopIterations).toEqual({ loop: 3 });
+    });
+
+    it("clears every block status on RunStarted and on Reset, so an idle drone draws none", () => {
+        let s = update(initialState(), { type: "BlockStarted", blockId: "b1" }).state;
+        s = update(s, { type: "LoopIteration", blockId: "b1", iteration: 2 }).state;
+        const restarted = update(s, { type: "RunStarted", runId: "r2", droneId: "w1" }).state;
+        expect(restarted.blockStatus).toEqual({});
+        expect(restarted.loopIterations).toEqual({});
+        const reset = update(s, { type: "Reset" }).state;
+        expect(reset.blockStatus).toEqual({});
+        expect(reset.loopIterations).toEqual({});
+    });
+
+    it("backfills the status of every persisted block, skipped included, while results stay done/error only", () => {
+        const s = update(initialState(), {
+            type: "BackfilledFromRow",
+            runId: "r1",
+            droneId: "w1",
+            status: "done",
+            output: "",
+            error: "",
+            blocks: [
+                { blockId: "a", status: "done", output: "hi" },
+                { blockId: "b", status: "skipped" },
+                { blockId: "c", status: "error", error: "bad" },
+            ],
+        }).state;
+        expect(s.blockStatus).toEqual({ a: "done", b: "skipped", c: "error" });
+        expect(Object.keys(s.blockResults).sort()).toEqual(["a", "c"]);
     });
 });
 

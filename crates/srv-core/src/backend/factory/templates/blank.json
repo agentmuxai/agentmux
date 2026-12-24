@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "0.1",
+  "id": "blank",
+  "version": 1,
+  "type": "Blank",
+  "name": "Blank",
+  "description": "The smallest board: Backlog, Doing, Needs a person and Done. No gates and no staffing.",
+  "stages": [
+    {
+      "id": "backlog",
+      "name": "Backlog",
+      "colour": "muted",
+      "takes": [
+        "backlog",
+        "research",
+        "specd"
+      ]
+    },
+    {
+      "id": "doing",
+      "name": "Doing",
+      "colour": "active",
+      "takes": [
+        "progress",
+        "review"
+      ]
+    },
+    {
+      "id": "needs",
+      "name": "Needs a person",
+      "colour": "attention",
+      "takes": [
+        "needs"
+      ]
+    },
+    {
+      "id": "done",
+      "name": "Done",
+      "colour": "done",
+      "takes": [
+        "merged",
+        "released"
+      ]
+    }
+  ],
+  "gates": [],
+  "workers": []
+}

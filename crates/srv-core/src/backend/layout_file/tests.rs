@@ -554,19 +554,20 @@ fn the_shortcuts_pane_opens_under_both_of_its_names() {
     }
 }
 
-/// The preview names every pane readably: "Swarm", "Settings", not the view id.
+/// The preview names every pane readably: "Fleet", "Settings", not the view id.
 #[test]
 fn the_import_preview_names_panes_with_a_capital_not_the_raw_view_id() {
     let home = tempfile::tempdir().unwrap();
     for (entry, label) in [
-        (json!({ "type": "swarm" }), "Swarm"),
+        (json!({ "type": "swarm" }), "Fleet"),
+        (json!({ "type": "fleet" }), "Fleet"),
         (json!({ "type": "settings" }), "Settings"),
         (json!({ "type": "vault" }), "Vault"),
         (json!({ "type": "kanban" }), "Kanban"),
         (json!({ "type": "reviews" }), "Kanban"),
         (json!({ "type": "audit" }), "Audit"),
         (json!({ "type": "history" }), "Audit"),
-        (json!({ "type": "warden", "config": { "section": "host" } }), "Swarm"),
+        (json!({ "type": "warden", "config": { "section": "host" } }), "Fleet"),
         (json!({ "type": "help" }), "Help"),
     ] {
         let plan = plan_from_doc(&Store::open_in_memory().unwrap(), &one_pane(entry.clone()), &opts(home.path(), false));
@@ -694,7 +695,8 @@ fn connectors_and_memory_are_written_with_their_section() {
         (json!({ "view": "knowledge", "memory:section": "bundles", "knowledge:section": "skills" }), "memory", "bundles"),
         // Remotes became a section of Connectors; a block saved before is written as that.
         (json!({ "view": "remotes", "remotes:expand": "db1" }), "connectors", "remotes"),
-        (json!({ "view": "warden", "warden:section": "jobs" }), "drone", "jobs"),
+        (json!({ "view": "warden", "warden:section": "jobs" }), "drone", "drones"),
+        (json!({ "view": "drone", "drone:section": "jobs" }), "drone", "drones"),
         (json!({ "view": "drone", "drone:section": "drones" }), "drone", "drones"),
         (json!({ "view": "settings", "settings:section": "widgets" }), "settings", "widgets"),
         // The Vault is a pane of its own and keeps its own section.
@@ -727,9 +729,9 @@ fn wardens_other_sections_are_written_as_the_panes_that_replaced_them() {
     ] {
         let v = view_from_block(&store, &meta(m.clone()), &ctx(false), &mut Vec::new());
         assert_eq!(v.view_type, kind, "{m}");
-        // Warden's Jobs is the Drone pane's Jobs section, and a file says so.
+        // Warden's Jobs is the Drone pane's default, Drones, and a file says so.
         let want = match (kind, m["view"].as_str(), m.get("warden:section").and_then(|s| s.as_str())) {
-            ("drone", _, _) => json!({ "section": "jobs" }),
+            ("drone", _, _) => json!({ "section": "drones" }),
             ("audit", Some("history"), _) | ("audit", Some("warden"), Some("history")) => json!({ "section": "conversations" }),
             _ => json!({}),
         };
@@ -765,7 +767,10 @@ fn connectors_memory_and_old_armory_or_knowledge_entries_open_the_new_panes() {
         (json!({ "type": "armory" }), "connectors", "connectors:section", "accounts"),
         // Files saved before Remotes became a section of Connectors say "remotes".
         (json!({ "type": "remotes" }), "connectors", "connectors:section", "remotes"),
-        (json!({ "type": "warden", "config": { "section": "jobs" } }), "drone", "drone:section", "jobs"),
+        (json!({ "type": "warden", "config": { "section": "jobs" } }), "drone", "drone:section", "drones"),
+        (json!({ "type": "drone", "config": { "section": "jobs" } }), "drone", "drone:section", "drones"),
+        (json!({ "type": "drone" }), "drone", "drone:section", "drones"),
+        (json!({ "type": "drone", "config": { "section": "runs" } }), "drone", "drone:section", "runs"),
         (json!({ "type": "drone", "config": { "section": "drones" } }), "drone", "drone:section", "drones"),
         (json!({ "type": "settings", "config": { "section": "browser" } }), "settings", "settings:section", "browser"),
         (json!({ "type": "vault", "config": { "section": "cards" } }), "vault", "vault:section", "cards"),
@@ -826,21 +831,26 @@ fn old_warden_files_open_the_panes_that_replaced_its_sections() {
 }
 
 #[test]
-fn a_saved_jobs_file_round_trips_as_the_drone_pane_on_jobs() {
+fn a_saved_jobs_file_round_trips_as_the_drone_pane_on_drones() {
     let store = Store::open_in_memory().unwrap();
     let home = tempfile::tempdir().unwrap();
-    // Exporting: a Warden block (Jobs) is Drone on Jobs; a Drone block writes its own section.
+    // Exporting: a Warden block (Jobs) and the old jobs section are Drones; a Drone block keeps an explicit Runs.
     let exported = view_from_block(&store, &meta(json!({ "view": "warden" })), &ctx(false), &mut Vec::new());
-    assert_eq!((exported.view_type.as_str(), exported.config["section"].as_str()), ("drone", Some("jobs")));
+    assert_eq!((exported.view_type.as_str(), exported.config["section"].as_str()), ("drone", Some("drones")));
     let drums = view_from_block(&store, &meta(json!({ "view": "drone", "drone:section": "drones" })), &ctx(false), &mut Vec::new());
     assert_eq!((drums.view_type.as_str(), drums.config["section"].as_str()), ("drone", Some("drones")));
-    // Importing: the Drone pane keeps its section, and an old Warden file opens Drone on Jobs.
+    let runs = view_from_block(&store, &meta(json!({ "view": "drone", "drone:section": "runs" })), &ctx(false), &mut Vec::new());
+    assert_eq!((runs.view_type.as_str(), runs.config["section"].as_str()), ("drone", Some("runs")));
+    // Importing: the Drone pane keeps its section, and an old Warden file opens Drone on Drones.
     let plan = plan_from_doc(&store, &one_pane(json!({ "type": "drone", "config": { "section": "drones" } })), &opts(home.path(), false));
     let m = block_meta(&plan, 0, 0);
     assert_eq!((m["view"].as_str(), m["drone:section"].as_str()), (Some("drone"), Some("drones")));
+    let plan = plan_from_doc(&store, &one_pane(json!({ "type": "drone", "config": { "section": "runs" } })), &opts(home.path(), false));
+    let m = block_meta(&plan, 0, 0);
+    assert_eq!((m["view"].as_str(), m["drone:section"].as_str()), (Some("drone"), Some("runs")));
     let plan = plan_from_doc(&store, &one_pane(json!({ "type": "warden" })), &opts(home.path(), false));
     let m = block_meta(&plan, 0, 0);
-    assert_eq!((m["view"].as_str(), m["drone:section"].as_str()), (Some("drone"), Some("jobs")));
+    assert_eq!((m["view"].as_str(), m["drone:section"].as_str()), (Some("drone"), Some("drones")));
     assert!(!m.contains_key("warden:section"));
     assert!(plan.notes.is_empty(), "{:?}", plan.notes);
 }
@@ -950,4 +960,57 @@ fn an_audit_block_is_written_with_the_section_it_shows() {
     assert_eq!(Value::Object(v.config.clone()), json!({ "section": "typed" }));
     let v = view_from_block(&store, &meta(json!({ "view": "audit" })), &ctx(false), &mut Vec::new());
     assert_eq!(Value::Object(v.config.clone()), json!({}));
+}
+
+/// A closed window as srv keeps it: the agent is parked, out of its tab's blocks, its leaf still in the tree.
+fn closed_window_with(store: &Store, beside: &[&str]) -> Vec<WorkspaceWindow> {
+    block(store, "b-parked", json!({
+        "view": "agent",
+        "agentId": "def-uuid-1",
+        "agent:parked": true,
+        "agent:parkedFromTab": "t-closed",
+    }));
+    let mut children = vec![leaf("n-parked", "b-parked", 1.0)];
+    for id in beside {
+        block(store, id, json!({ "view": "term" }));
+        children.push(leaf(&format!("n-{id}"), id, 1.0));
+    }
+    let rootnode = if children.len() == 1 {
+        children.remove(0)
+    } else {
+        LayoutNode { id: "n-closed".into(), flex_direction: FlexDirection::Row, children, ..Default::default() }
+    };
+    let mut layout = LayoutState { oid: "l-closed".into(), rootnode: Some(rootnode), ..Default::default() };
+    store.insert(&mut layout).unwrap();
+    let mut tab = Tab {
+        oid: "t-closed".into(),
+        layoutstate: "l-closed".into(),
+        blockids: beside.iter().map(|id| id.to_string()).collect(),
+        ..Default::default()
+    };
+    store.insert(&mut tab).unwrap();
+    let mut ws = Workspace { oid: "ws-closed".into(), tabids: vec!["t-closed".into()], ..Default::default() };
+    store.insert(&mut ws).unwrap();
+    vec![WorkspaceWindow { workspace_id: "ws-closed".into(), name: None, closed: true }]
+}
+
+fn views_of(doc: &Exported) -> Vec<String> {
+    let panes = &doc.doc.windows[0].tabs[0].panes;
+    panes.values().flat_map(|p| p.views.iter().map(|v| v.view_type.clone())).collect()
+}
+
+#[test]
+fn a_closed_windows_parked_agent_is_exported_in_its_pane() {
+    let store = seeded_store();
+    let windows = closed_window_with(&store, &["b-beside"]);
+    let out = export_workspace(&store, "W", &windows, &ctx(false)).unwrap();
+    assert_eq!(views_of(&out), ["agent", "term"]);
+}
+
+#[test]
+fn a_closed_window_that_held_only_an_agent_is_in_the_file() {
+    let store = seeded_store();
+    let windows = closed_window_with(&store, &[]);
+    let out = export_workspace(&store, "W", &windows, &ctx(false)).unwrap();
+    assert_eq!(views_of(&out), ["agent"]);
 }

@@ -61,6 +61,8 @@ pub mod park_agents;
 #[cfg(test)]
 pub(crate) mod park_agents_tests;
 #[cfg(test)]
+mod late_blocks_tests;
+#[cfg(test)]
 mod run_saga_tests;
 pub mod promote_block_to_tab;
 pub mod recovery;
@@ -73,6 +75,7 @@ pub mod agent_notice;
 pub mod credential_notice;
 pub mod pane_confirm;
 pub mod turn_gate_answer;
+pub mod jekt_waiting_sync;
 pub mod capture_mask;
 pub mod deeplink_open;
 pub mod sensitive_window;

@@ -45,10 +45,10 @@ fn cases() -> Vec<Case> {
                 "policy": { "x": 1 }, "template": "t", "params": { "a": 1 }
             }),
             &[
-                "Created cron job 'named' (id=j1)",
+                "Created one-step drone 'named' (drone id=?, trigger id=j1)",
+                "Sends the prompt to agent2",
                 "Expression: 0 0 * * * Europe/Oslo",
                 "Next fire: 2026-11-04T00:00:00Z",
-                "Target: agent2",
                 "\nNote: cap clamped\nNote: timeout added",
             ],
         ),
@@ -59,7 +59,7 @@ fn cases() -> Vec<Case> {
             2,
             "/agentmux/jobs",
             json!({ "target_uid": "u-1", "max_fires": null, "max_age_secs": null, "catch_up": null, "tz": null, "policy": null, "template": null, "params": null }),
-            &["Created cron job 'n' (id=?)", "Expression: e UTC", "Next fire: unknown", "Target: agent2"],
+            &["Created one-step drone 'n' (drone id=?, trigger id=?)", "Expression: e UTC", "Next fire: unknown", "Sends the prompt to agent2"],
         ),
         c(
             "CronCreate",
@@ -68,9 +68,9 @@ fn cases() -> Vec<Case> {
             2,
             "/agentmux/jobs",
             json!({ "target": "ghost", "target_uid": "" }),
-            &["Created cron job 'n'"],
+            &["Created one-step drone 'n'"],
         ),
-        c("CronDelete", json!({ "id": "j1" }), json!({}), 1, "/agentmux/jobs/j1", json!({}), &["Deleted cron job j1"]),
+        c("CronDelete", json!({ "id": "j1" }), json!({}), 1, "/agentmux/jobs/j1", json!({}), &["Deleted trigger j1"]),
         c(
             "CronList",
             json!({}),
@@ -86,14 +86,14 @@ fn cases() -> Vec<Case> {
             "/agentmux/jobs",
             json!({}),
             &[
-                "2 cron job(s):",
-                "j1  nightly  [enabled]  fires=2/5  missed=1 (paused)  OVER CAP TODAY (10 USD)  next=soon  expr='0 0 * * *'  expires_in=30s",
+                "2 drone trigger(s):",
+                "j1  nightly  [enabled]  drone=(drone missing)  fires=2/5  missed=1 (paused)  OVER CAP TODAY (10 USD)  next=soon  expr='0 0 * * *'  expires_in=30s",
                 "last run: r1  finished  outcome=ok",
-                "j2  b  [paused]  fires=0  next=—  expr='?'",
+                "j2  b  [paused]  drone=(drone missing)  fires=0  next=—  expr='?'",
                 "last run: none",
             ],
         ),
-        c("CronList", json!({}), json!({ "jobs": [] }), 1, "/agentmux/jobs", json!({}), &["No cron jobs configured."]),
+        c("CronList", json!({}), json!({ "jobs": [] }), 1, "/agentmux/jobs", json!({}), &["No drone triggers configured."]),
         c(
             "CronList",
             json!({}),
@@ -101,7 +101,7 @@ fn cases() -> Vec<Case> {
             1,
             "/agentmux/jobs",
             json!({}),
-            &["The operator paused every job (Pause all,", "until they resume them.\nNo cron jobs configured."],
+            &["The operator paused every trigger (Pause all,", "until they resume them.\nNo drone triggers configured."],
         ),
         c(
             "CronList",
@@ -110,10 +110,10 @@ fn cases() -> Vec<Case> {
             1,
             "/agentmux/jobs",
             json!({}),
-            &["The operator paused every job", "1 cron job(s):"],
+            &["The operator paused every trigger", "1 drone trigger(s):"],
         ),
-        c("CronPause", json!({ "id": "j1" }), json!({}), 1, "/agentmux/jobs/j1", json!({ "action": "pause" }), &["Cron job j1 paused"]),
-        c("CronResume", json!({ "id": "j1" }), json!({}), 1, "/agentmux/jobs/j1", json!({ "action": "resume" }), &["Cron job j1 resumed"]),
+        c("CronPause", json!({ "id": "j1" }), json!({}), 1, "/agentmux/jobs/j1", json!({ "action": "pause" }), &["Trigger j1 paused"]),
+        c("CronResume", json!({ "id": "j1" }), json!({}), 1, "/agentmux/jobs/j1", json!({ "action": "resume" }), &["Trigger j1 resumed"]),
         c(
             "CronHistory",
             json!({ "id": "j1" }),
@@ -124,7 +124,7 @@ fn cases() -> Vec<Case> {
             1,
             "/agentmux/jobs/j1/runs?limit=20",
             json!({}),
-            &["1 run(s) of job j1, newest first:", "r1  finished x3  infra=error  outcome=ok", "$1.50 (partial)", "\"done\""],
+            &["1 run(s) of trigger j1, newest first:", "r1  finished x3  infra=error  outcome=ok", "$1.50 (partial)", "\"done\""],
         ),
         c(
             "CronHistory",
@@ -133,7 +133,7 @@ fn cases() -> Vec<Case> {
             1,
             "/agentmux/jobs/j1/runs?limit=5",
             json!({}),
-            &["No runs recorded for job j1."],
+            &["No runs recorded for trigger j1."],
         ),
         c(
             "CronRunNow",
@@ -142,7 +142,7 @@ fn cases() -> Vec<Case> {
             1,
             "/agentmux/jobs/j1/run",
             json!({}),
-            &["Ran job j1 now: delivered (run r9)"],
+            &["Ran trigger j1 now: delivered (run r9)"],
         ),
         c(
             "CronRunNow",
@@ -151,9 +151,9 @@ fn cases() -> Vec<Case> {
             1,
             "/agentmux/jobs/j1/run",
             json!({}),
-            &["Ran job j1 now: skipped (run r9) — paused"],
+            &["Ran trigger j1 now: skipped (run r9) — paused"],
         ),
-        c("CronRunNow", json!({ "id": "j1" }), json!({}), 1, "/agentmux/jobs/j1/run", json!({}), &["Ran job j1 now: failed (run (not recorded))"]),
+        c("CronRunNow", json!({ "id": "j1" }), json!({}), 1, "/agentmux/jobs/j1/run", json!({}), &["Ran trigger j1 now: failed (run (not recorded))"]),
         c(
             "CronReport",
             json!({ "run_id": "r9", "outcome": "findings", "summary": "s", "links": ["l"] }),
@@ -262,10 +262,10 @@ async fn a_refusal_from_srv_names_the_tool_and_the_status() {
 #[tokio::test]
 async fn a_job_srv_does_not_know_is_told_to_the_agent_not_raised() {
     let missing = [
-        ("CronDelete", "Job 'j' not found (already deleted or wrong id)"),
-        ("CronPause", "Job 'j' not found"),
-        ("CronResume", "Job 'j' not found"),
-        ("CronRunNow", "Job 'j' not found"),
+        ("CronDelete", "Trigger 'j' not found (already deleted or wrong id)"),
+        ("CronPause", "Trigger 'j' not found"),
+        ("CronResume", "Trigger 'j' not found"),
+        ("CronRunNow", "Trigger 'j' not found"),
     ];
     for (tool, wanted) in missing {
         let srv = stub_srv("404 Not Found", json!({}));

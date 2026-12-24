@@ -14,6 +14,7 @@ use crate::backend::wconfig;
 mod agent_move_here_tests;
 mod container_listener_tests;
 mod listener_itest;
+mod memory_history_search_tests;
 mod tower_peers_tests;
 mod turn_itest;
 pub(crate) mod two_srv;
@@ -177,6 +178,7 @@ pub(crate) fn test_state() -> AppState {
         config_watcher,
         messagebus: Arc::new(crate::backend::messagebus::MessageBus::new()),
         http_client: reqwest::Client::new(),
+        local_http_client: crate::http_client::local_client_with(|b| b),
         host_ipc: Arc::new(tokio::sync::Mutex::new(None)),
         host_reg_secret: Some("test-host-reg-secret".to_string()),
         local_web_url: String::new(),
@@ -1808,6 +1810,36 @@ async fn a_defined_agent_that_is_not_running_is_found_by_a_lan_peers_lookup() {
             assert_eq!(body["stopped"], true, "{body}");
         }
     }
+}
+
+/// The same lookup, by the name the agent signs with, carries its public key: a copy it left in its outbox verifies while it is
+/// stopped. Only that name, only while the agent is defined, and never the private half.
+#[tokio::test]
+async fn a_lan_peers_lookup_of_a_stopped_agent_by_its_signing_name_carries_its_key() {
+    let state = test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("stopped-key-ag", "Stoppy Key", "claude", "host", 1, "");
+    def.slug = "stoppy-key".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let pair = state.mstore.agent_lan_key_ensure("stoppy-key").unwrap();
+    let app = build_router(state.clone());
+    let ask = |id: &'static str| {
+        let (app, state) = (app.clone(), state.clone());
+        async move {
+            let uri = format!("/agentmux/reactive/agent?id={id}");
+            let req = Request::builder().method(Method::GET).uri(&uri).header("X-AuthKey", "test-lan-key").lan_signed(&state, "GET", &uri, b"").body(Body::empty()).unwrap();
+            let resp = app.oneshot(req).await.unwrap();
+            let status = resp.status();
+            (status, serde_json::from_slice::<serde_json::Value>(&axum::body::to_bytes(resp.into_body(), 1 << 20).await.unwrap()).unwrap())
+        }
+    };
+    let (status, body) = ask("stoppy-key").await;
+    assert_eq!((status, &body["stopped"], &body["lan_public_key"]), (StatusCode::OK, &serde_json::json!(true), &serde_json::json!(pair.public_key)), "{body}");
+    assert!(!body.to_string().contains(&pair.private_key));
+    let (_, by_display_name) = ask("Stoppy%20Key").await;
+    assert!(by_display_name.get("lan_public_key").is_none(), "{by_display_name}");
+    assert!(state.mstore.agent_def_delete("stopped-key-ag").unwrap());
+    let (status, gone) = ask("stoppy-key").await;
+    assert!(gone.get("lan_public_key").is_none(), "{status} {gone}");
 }
 
 #[tokio::test]
@@ -5195,20 +5227,19 @@ async fn a_running_ptyshell_on_another_connection_is_refused_and_left_running() 
 }
 
 /// pane.open over HTTP (the agents' path) on an SSH host: refused without
-/// the agent's signed identity, whether the host is the `connection` field or
-/// sits in a caller's `meta`; this computer and WSL open as before.
+/// the agent's signed identity when the host is the `connection` field, and
+/// refused outright in a caller's `meta`; this computer and WSL open as before.
 #[tokio::test]
 async fn http_pane_open_on_an_ssh_host_needs_the_agents_identity() {
     let state = test_state();
     let app = build_router(state.clone());
-    for body in [
-        serde_json::json!({ "view": "editor", "file": "/home/u/a.txt", "connection": "user@pane-open-test" }),
-        serde_json::json!({ "view": "files", "meta": { "view": "files", "files:path": "~", "connection": "user@pane-open-test" } }),
-    ] {
-        let (status, json) = post_json(&app, "/api/v1/pane/open", body).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{json:?}");
-        assert!(json["error"].as_str().unwrap_or("").contains("signed identity"), "{json:?}");
-    }
+    let body = serde_json::json!({ "view": "editor", "file": "/home/u/a.txt", "connection": "user@pane-open-test" });
+    let (status, json) = post_json(&app, "/api/v1/pane/open", body).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json:?}");
+    assert!(json["error"].as_str().unwrap_or("").contains("signed identity"), "{json:?}");
+    let body = serde_json::json!({ "view": "files", "meta": { "view": "files", "files:path": "~", "connection": "user@pane-open-test" } });
+    let (status, json) = post_json(&app, "/api/v1/pane/open", body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json:?}");
     let (status, json) = post_json(
         &app,
         "/api/v1/pane/open",
@@ -6230,6 +6261,12 @@ fn m4a2_actor_requests(actor: &str) -> Vec<(&'static str, Method, String, serde_
             "memory_history",
             Method::GET,
             q("/api/v1/agent/memory/history", "&filename=..%2Fm4a2"),
+            json!(null),
+        ),
+        (
+            "memory_history_search",
+            Method::GET,
+            q("/api/v1/agent/memory/history/search", "&query=m4a2"),
             json!(null),
         ),
         (
