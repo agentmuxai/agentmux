@@ -88,6 +88,14 @@ pub fn is_spawn_gate_refusal(error: &str) -> bool {
     error.starts_with("identity spawn gate")
 }
 
+/// How the refusal of a turn that would have to wait for another spawn to renew the account's sign-in begins.
+pub const SIGN_IN_RENEWING: &str = "sign-in is being renewed";
+
+/// Whether a delivery error is [`SIGN_IN_RENEWING`]'s: the message is held and goes once the sign-in is renewed.
+pub fn is_sign_in_renewing(error: &str) -> bool {
+    error.starts_with(SIGN_IN_RENEWING)
+}
+
 /// How a refusal to deliver to an agent that can't work now begins: its
 /// account is out of quota or signed out (`SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md` §5).
 /// Only where the message can't be

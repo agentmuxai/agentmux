@@ -12,6 +12,10 @@
 //! [`HandlerLock::lock`] takes the lock whatever state it is in. After a panic it clears the poison, resets what a
 //! half-finished delivery leaves in the handler, and logs one warning. A panic costs the delivery it happened in, not
 //! the ones after it.
+//!
+//! A caller that has to wait for the lock gives up its runtime worker while it does. The holder may be starting a
+//! turn, which waits on timers and sockets, and only a worker that is not blocked drives those: with every
+//! worker waiting in `lock`, the holder's timer would never fire and nothing would be accepted again.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
@@ -32,7 +36,10 @@ impl HandlerLock {
 
     /// Waits for the lock. Never panics because another thread did.
     pub(super) fn lock(&self) -> MutexGuard<'_, Handler> {
-        self.mutex.lock().unwrap_or_else(|poisoned| self.recover(poisoned))
+        match self.try_lock() {
+            Some(guard) => guard,
+            None => off_the_worker(|| self.mutex.lock().unwrap_or_else(|poisoned| self.recover(poisoned))),
+        }
     }
 
     /// Takes the lock if it is free right now; `None` when another thread holds it. A poisoned lock is recovered, not refused.
@@ -62,6 +69,16 @@ impl HandlerLock {
     #[cfg(test)]
     fn is_poisoned(&self) -> bool {
         self.mutex.is_poisoned()
+    }
+}
+
+/// Runs a blocking `wait` without keeping a runtime worker (see the module's own text). `block_in_place` panics on a
+/// current-thread runtime, and there is no worker to give up outside one.
+fn off_the_worker<T>(wait: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current() {
+        Ok(runtime) if runtime.runtime_flavor() == RuntimeFlavor::MultiThread => tokio::task::block_in_place(wait),
+        _ => wait(),
     }
 }
 
@@ -192,6 +209,43 @@ mod tests {
             panic!("and again");
         }));
         handler.try_register_agent_with_nonce("agent2", "block2", None, 1, None).expect("the spawn-path registration goes through");
+    }
+
+    /// The holder waits on a timer while more callers than the runtime has workers want the lock. Run on a thread of
+    /// its own so that a runtime with every worker blocked fails the test instead of hanging it.
+    #[test]
+    fn a_wait_under_the_lock_leaves_the_runtime_running() {
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+            runtime.block_on(async {
+                let handler = Arc::new(ReactiveHandler::new());
+                let (held_tx, held_rx) = tokio::sync::oneshot::channel();
+                let holding = handler.clone();
+                let holder = tokio::spawn(async move {
+                    tokio::task::block_in_place(|| {
+                        let _guard = holding.inner.lock();
+                        held_tx.send(()).unwrap();
+                        tokio::runtime::Handle::current().block_on(tokio::time::sleep(std::time::Duration::from_millis(500)));
+                    });
+                });
+                held_rx.await.unwrap();
+                let takers: Vec<_> = (0..8)
+                    .map(|_| {
+                        let handler = handler.clone();
+                        tokio::spawn(async move { handler.list_agents().len() })
+                    })
+                    .collect();
+                holder.await.unwrap();
+                for taker in takers {
+                    taker.await.unwrap();
+                }
+            });
+            done_tx.send(()).unwrap();
+        });
+        done_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("every worker was waiting for the lock, so nothing drove the holder's timer");
     }
 
     #[test]

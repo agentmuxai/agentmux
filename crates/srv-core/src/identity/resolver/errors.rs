@@ -38,6 +38,9 @@ pub enum SpawnGateError {
     /// blocked spawn is retryable and visible; a silent ambient launch
     /// is neither.
     InjectionUnavailable { detail: String },
+    /// Another spawn is renewing this account's sign-in, and this start may not wait for it
+    /// (`token_warmup::without_waiting`). Not a refusal to show: the message that asked for the turn is held.
+    SignInRenewing,
     /// The bound account's `SecretRef::OAuthConfigDir` resolves to the
     /// provider's own literal ambient home directory (e.g. `~/.claude`)
     /// instead of an AgentMux-isolated dir. Blocked unconditionally — a
@@ -96,6 +99,11 @@ impl std::fmt::Display for SpawnGateError {
                 f,
                 "no credentials for {provider}: no {provider} account is linked to this \
                  agent. Bind an account for this provider in Connectors → Accounts.",
+            ),
+            SpawnGateError::SignInRenewing => write!(
+                f,
+                "{} by another agent on this account, try again shortly",
+                crate::backend::reactive::SIGN_IN_RENEWING
             ),
             SpawnGateError::InjectionUnavailable { detail } => write!(
                 f,

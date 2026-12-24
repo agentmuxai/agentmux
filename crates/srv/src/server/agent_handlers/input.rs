@@ -208,6 +208,11 @@ pub async fn run_agent_turn_joining(
     let env_vars = match env_result {
         Ok(env) => env,
         Err(gate) => {
+            // Not a refusal to show in the pane: a delivery that may not wait for another spawn's sign-in renewal.
+            // Its caller holds the message.
+            if let TurnGate::Identity(e @ crate::identity::resolver::SpawnGateError::SignInRenewing) = &gate {
+                return Err(e.to_string());
+            }
             steps::surface_refusal(deps, &block_id, &gate.to_string());
             return Err(match &gate {
                 TurnGate::Admission(refusal) | TurnGate::Folder(refusal) => refusal.clone(),

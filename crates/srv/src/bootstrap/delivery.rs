@@ -131,6 +131,10 @@ pub fn install_agent_turn_delivery(state: &AppState) {
             // It is also simply redundant here: this block was resolved BY a
             // `resolve_target` lookup in that handler's registry, so the agent
             // is registered by construction. Do not "simplify" this to Register.
+            //
+            // It also never waits for another spawn's sign-in renewal
+            // (`token_warmup::without_waiting`): under this lock that wait
+            // stopped every delivery and registration.
             let Ok(handle) = tokio::runtime::Handle::try_current() else {
                 return Err(
                     "no tokio runtime available to start an agent turn".to_string(),
@@ -157,20 +161,29 @@ pub fn install_agent_turn_delivery(state: &AppState) {
                 "reactive delivery: starting agent turn (no PTY fallback)"
             );
             let started = tokio::task::block_in_place(|| {
-                handle.block_on(crate::server::agent_handlers::run_agent_turn(
+                handle.block_on(crate::identity::token_warmup::without_waiting(crate::server::agent_handlers::run_agent_turn(
                     &deps,
                     block_id_owned.clone(),
-                    message,
+                    message.clone(),
                     None,
                     crate::server::agent_handlers::TurnRegistration::Skip,
                     // Reactive delivery: a jekt, cron, nudge, loop, or AgentMux's own note.
-                    from,
+                    from.clone(),
                     Vec::new(),
-                ))
+                )))
             });
             match started {
                 Ok(()) if queued_behind_turn => Ok(reactive::SenderDelivery::Deferred),
                 Ok(()) => Ok(reactive::SenderDelivery::Delivered),
+                Err(e) if reactive::is_sign_in_renewing(&e) && from.kind == backend::blockcontroller::health::TriggerKind::System => {
+                    // AgentMux's own note: most of its senders do not send it again.
+                    start_after_sign_in(&handle, deps, block_id_owned, message, from);
+                    Ok(reactive::SenderDelivery::Deferred)
+                }
+                Err(e) if reactive::is_sign_in_renewing(&e) => {
+                    tracing::info!(block_id = %block_id_owned, "reactive delivery: not started yet: {e}");
+                    Err(e)
+                }
                 Err(e) => {
                     tracing::error!(
                         block_id = %block_id_owned,
@@ -181,6 +194,33 @@ pub fn install_agent_turn_delivery(state: &AppState) {
                 }
             }
         }));
+}
+
+/// Starts a note's turn from a task of its own, where it can wait for the sign-in without the handler's lock. A start
+/// that fails then keeps the note for the agent's next turn.
+fn start_after_sign_in(
+    handle: &tokio::runtime::Handle,
+    deps: crate::server::agent_handlers::AgentTurnDeps,
+    block_id: String,
+    note: String,
+    from: backend::message_origin::MessageOrigin,
+) {
+    handle.spawn(async move {
+        let started = crate::server::agent_handlers::run_agent_turn(
+            &deps,
+            block_id.clone(),
+            note.clone(),
+            None,
+            crate::server::agent_handlers::TurnRegistration::Skip,
+            from,
+            Vec::new(),
+        )
+        .await;
+        if let Err(e) = started {
+            tracing::warn!(block_id = %block_id, error = %e, "reactive delivery: note not started after the sign-in wait, kept for the next turn");
+            reactive::held_notes::hold(&block_id, &format!("sign-in-wait:{}", uuid::Uuid::new_v4()), &note);
+        }
+    });
 }
 
 /// What the Supervisor, which lives in the core, needs from the server layer: a route model for its judge, and the start of

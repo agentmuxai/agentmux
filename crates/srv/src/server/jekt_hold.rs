@@ -91,7 +91,8 @@ pub(in crate::server) async fn hold_for_refusal_here(
         let held = hold_for_absent_target(state, auth_via, req, resp, HoldReason::NeedsLogin, replay).await;
         return Some(held.unwrap_or_else(|| needs_login_refusal(serde_json::to_value(resp).unwrap_or_default())));
     }
-    if crate::backend::reactive::controller_wait::is_no_controller(error) {
+    // Its sign-in is being renewed by another spawn: it is starting, and the replay loop tries again.
+    if crate::backend::reactive::controller_wait::is_no_controller(error) || crate::backend::reactive::is_sign_in_renewing(error) {
         return hold_for_absent_target(state, auth_via, req, resp, HoldReason::Starting, replay).await;
     }
     None
