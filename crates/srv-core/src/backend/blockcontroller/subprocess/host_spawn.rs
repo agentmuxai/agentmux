@@ -862,6 +862,8 @@ impl TurnEnd {
                 );
             }
         }
+        // This turn's process echoes nothing more. Before the lock goes, so a next turn's words are not taken.
+        crate::backend::transcript::origin_ledger::forget(&self.block_id);
         self.run_lock.store(false, Ordering::SeqCst);
     }
 

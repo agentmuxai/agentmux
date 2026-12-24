@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::backend::vault::requests::{self, VaultRequest};
 
+use super::older_copies;
 use super::plan;
 use super::secrets::FoundSecret;
 use super::stores::Tool;
@@ -164,8 +165,8 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     plan::write_atomic_private(path, bytes)
 }
 
-fn write_secrets(data_dir: &Path, file: &SecretsFile) -> Result<(), String> {
-    let path = json_path(data_dir, &file.plan_id, SECRETS_JSON);
+fn write_secrets(data_dir: &Path, plan_id: &str, file: &SecretsFile) -> Result<(), String> {
+    let path = json_path(data_dir, plan_id, SECRETS_JSON);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("the plan folder could not be made: {e}"))?;
     }
@@ -222,7 +223,7 @@ pub fn record_found(
             hint: found.hint.clone(),
             found_ms: now_ms,
         });
-        write_secrets(data_dir, &secrets)?;
+        write_secrets(data_dir, plan_id, &secrets)?;
     }
     if requests_file.requests.iter().any(|r| r.id == request_id) {
         return Ok(());
@@ -296,23 +297,24 @@ pub fn mark_status(
     write_requests(data_dir, &file)?;
     if status == FILLED || status == DISMISSED || status == UNDONE {
         // A filled, dismissed or undone request no longer needs its withheld value on disk.
-        remove_stored_secret(data_dir, plan_id, &updated.secret_id)?;
+        remove_stored_secrets(data_dir, plan_id, |id| id == updated.secret_id)?;
+        older_copies::forget_settled(data_dir);
     }
     Ok(Some(updated))
 }
 
-/// Delete one withheld value from the plan's host-only secrets file; deleting the file when it becomes empty.
-fn remove_stored_secret(data_dir: &Path, plan_id: &str, secret_id: &str) -> Result<(), String> {
+/// Delete the withheld values `gone` names from the plan's host-only secrets file; deleting the file when it becomes empty.
+pub(super) fn remove_stored_secrets(data_dir: &Path, plan_id: &str, gone: impl Fn(&str) -> bool) -> Result<(), String> {
     let mut secrets = read_secrets(data_dir, plan_id)?;
     let before = secrets.secrets.len();
-    secrets.secrets.retain(|s| s.id != secret_id);
+    secrets.secrets.retain(|s| !gone(&s.id));
     if secrets.secrets.len() == before {
         return Ok(());
     }
     if secrets.secrets.is_empty() {
         delete_secrets_file(data_dir, plan_id)
     } else {
-        write_secrets(data_dir, &secrets)
+        write_secrets(data_dir, plan_id, &secrets)
     }
 }
 
@@ -340,7 +342,9 @@ pub fn mark_request(
 /// Remove the plan's host-only withheld values (undo): requests are gone and no form can fill them.
 pub fn clear_secrets(data_dir: &Path, plan_id: &str) -> Result<(), String> {
     let _req = lock_requests();
-    delete_secrets_file(data_dir, plan_id)
+    delete_secrets_file(data_dir, plan_id)?;
+    older_copies::forget_settled(data_dir);
+    Ok(())
 }
 
 /// Mark every pending or deferred request of a plan undone (undo), under the request-file lock.
@@ -358,6 +362,7 @@ pub fn mark_all_undone(data_dir: &Path, plan_id: &str, now_ms: i64) -> Result<us
     if count > 0 {
         write_requests(data_dir, &file)?;
         delete_secrets_file(data_dir, plan_id)?;
+        older_copies::forget_settled(data_dir);
     }
     Ok(count)
 }
