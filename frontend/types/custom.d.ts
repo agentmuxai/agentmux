@@ -236,8 +236,8 @@ declare global {
          *  host, which srv trusts and agents can't impersonate. Answers srv's
          *  `data`. SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5.4. */
         vault?(op: string, args?: Record<string, unknown>): Promise<unknown>;
-        /** The DeepSeek key from a page with no host (a Headless instance): the person's own confirmed browser session
-         *  posts it to `POST /api/v1/person/vault_key`, which creates that one entry (the DeepSeek API key's, and no
+        /** The DeepSeek key from a page with no host: sent as `vault.deepseek_key` over the page's own connection, which
+         *  srv takes only from the person's window. It creates that one entry (the DeepSeek API key's, and no
          *  other), answers or declines the agent's request for it, and reads that request back when it is waiting.
          *  Never an entry, and never a value. Absent in the desktop app, where `vault` does everything. Task #49948. */
         vaultKey?(args: { op?: "save" | "decline" | "request"; key?: string; request_id?: string }): Promise<{ id?: string; declined?: boolean; requests?: unknown }>;
@@ -963,6 +963,23 @@ declare global {
         keepOpen?: boolean;
         /** The row's `checked` and `enabled` as they are now, read each time the row draws, so an open menu follows a change a pick made. Kit menu only. */
         live?: () => { checked?: boolean; enabled?: boolean };
+        /** Buttons side by side in one row (the pane menu's four splits), in place of the row's own pick; `label` names the
+         *  group. The kit menu draws them as one row; the other menu lists them as plain rows. */
+        actions?: ContextMenuAction[];
+    };
+
+    /** One button of a row of actions (`ContextMenuItem.actions`). */
+    type ContextMenuAction = {
+        /** Its name: the tooltip, what a screen reader says, and the row's label where it is listed on its own. */
+        label: string;
+        /** Draws the button's picture. Kit menu only. */
+        art?: () => import("solid-js").JSX.Element;
+        /** A Font Awesome name, for where it is listed on its own. */
+        icon?: string;
+        /** Its shortcut, already formatted. */
+        shortcut?: string;
+        click?: () => void;
+        enabled?: boolean;
     };
 
     type KeyPressDecl = {

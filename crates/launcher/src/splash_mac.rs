@@ -516,8 +516,13 @@ fn forward_link(link: String) {
             let sent = REOPEN_TARGET.get().map(|(data_dir, dir_hash)| {
                 crate::second_instance::forward_host_cmd_with_args(data_dir, dir_hash, "open_link", serde_json::json!({ "link": link }))
             });
-            if matches!(sent, Some(Ok(_))) {
-                return crate::log("open-urls: a link from another program, forwarded to the host");
+            match sent {
+                Some(Ok(_)) => return crate::log("open-urls: a link from another program, forwarded to the host"),
+                // The host has it and may still act on it: a second copy would open the link twice.
+                Some(Err(crate::second_instance::ForwardError::Unanswered(_))) => {
+                    return crate::log("open-urls: a link from another program, sent to a host that did not answer");
+                }
+                _ => {}
             }
             if Instant::now() >= until {
                 return crate::log("open-urls: a link from another program, not forwarded: the host did not answer");
@@ -809,7 +814,7 @@ impl Splash {
             // compute the hold duration once, via the same shared function
             // Windows/Linux now use too (`splash_core::hold_duration`).
             if ready_at.is_none()
-                && (self.ready_file.exists() || start.elapsed() > DISMISS_TIMEOUT)
+                && (self.ready_file.exists() || timeline.gave_up(start, Instant::now(), DISMISS_TIMEOUT))
             {
                 ready_at = Some(Instant::now());
                 let _ = std::fs::remove_file(&self.ready_file);
@@ -888,6 +893,25 @@ fn mark_time(t: f64) -> Option<f64> {
     (!mark_still()).then_some(t)
 }
 
+/// The mark's image keeps room around the mark for the corners that turn past it: the image's side and that room in
+/// pixels, and the side in points that leaves the mark `BRAIN_PX` across.
+fn mark_image() -> (usize, usize, f64) {
+    let pad = crate::logo_flip::margin_px(MARK_IMG_PX as f32) as usize;
+    let side = MARK_IMG_PX + 2 * pad;
+    (side, pad, BRAIN_PX * side as f64 / MARK_IMG_PX as f64)
+}
+
+/// Where the mark's image view sits: the mark itself `BRAIN_PX` across, above the stage panel and footer band (macOS Y
+/// is bottom-up, so a larger y sits higher), and the image's room around it.
+fn mark_rect() -> CGRect {
+    let (_, _, side) = mark_image();
+    let out = (side - BRAIN_PX) / 2.0;
+    CGRect {
+        origin: CGPoint { x: PAD_PX - out, y: FOOTER_BAND_H + STAGE_AREA_H + PAD_PX - out },
+        size: CGSize { width: side, height: side },
+    }
+}
+
 /// Draw the mark's frame `t` seconds into its flip (None: at rest) into `image_view`: `logo_flip` paints a pre-multiplied
 /// BGRA bitmap, CoreGraphics makes an image of it. Inside its own autorelease pool, like the tray tick.
 unsafe fn set_mark_frame(image_view: id, t: Option<f64>) {
@@ -905,11 +929,12 @@ unsafe fn set_mark_frame(image_view: id, t: Option<f64>) {
     }
     let pool = send(class(b"NSAutoreleasePool\0"), sel(b"alloc\0"));
     let pool = send(pool, sel(b"init\0"));
-    let mut buf = vec![0u8; MARK_IMG_PX * MARK_IMG_PX * 4];
-    crate::logo_flip::paint(&mut buf, MARK_IMG_PX as i32, MARK_IMG_PX as i32, 0.0, 0.0, MARK_IMG_PX as f32, t.unwrap_or(0.0) as f32, t.is_none());
+    let (side, pad, view_side) = mark_image();
+    let mut buf = vec![0u8; side * side * 4];
+    crate::logo_flip::paint(&mut buf, side as i32, side as i32, pad as f32, pad as f32, MARK_IMG_PX as f32, t.unwrap_or(0.0) as f32, t.is_none());
     let space = CGColorSpaceCreateDeviceRGB();
     // kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little: B, G, R, A in memory, as logo_flip paints it.
-    let context = CGBitmapContextCreate(buf.as_mut_ptr() as *mut std::ffi::c_void, MARK_IMG_PX, MARK_IMG_PX, 8, MARK_IMG_PX * 4, space, 2 | (2 << 12));
+    let context = CGBitmapContextCreate(buf.as_mut_ptr() as *mut std::ffi::c_void, side, side, 8, side * 4, space, 2 | (2 << 12));
     let image = if context.is_null() { std::ptr::null_mut() } else { CGBitmapContextCreateImage(context) };
     if !context.is_null() {
         CGContextRelease(context);
@@ -917,7 +942,7 @@ unsafe fn set_mark_frame(image_view: id, t: Option<f64>) {
     CGColorSpaceRelease(space);
     if !image.is_null() {
         let f: extern "C" fn(id, SEL, *mut std::ffi::c_void, CGSize) -> id = std::mem::transmute(objc_msgSend as *const ());
-        let ns_image = f(send(class(b"NSImage\0"), sel(b"alloc\0")), sel(b"initWithCGImage:size:\0"), image, CGSize { width: BRAIN_PX, height: BRAIN_PX });
+        let ns_image = f(send(class(b"NSImage\0"), sel(b"alloc\0")), sel(b"initWithCGImage:size:\0"), image, CGSize { width: view_side, height: view_side });
         CGImageRelease(image);
         send_void_id(image_view, sel(b"setImage:\0"), ns_image);
         send_void(ns_image, sel(b"release\0"));
@@ -1126,22 +1151,11 @@ unsafe fn build_window_with(footer: Option<&[String]>, activate: bool) -> (id, i
     send_void_id(layer, sel(b"setBorderColor:\0"), border_cgcolor);
     send_void_f64(layer, sel(b"setBorderWidth:\0"), BORDER_WIDTH);
 
-    // Brain image view in the upper (brain) region, above the stage panel
-    // and footer band. macOS Y is bottom-up, so a larger y sits higher.
-    let brain_rect = CGRect {
-        origin: CGPoint {
-            x: PAD_PX,
-            y: FOOTER_BAND_H + STAGE_AREA_H + PAD_PX,
-        },
-        size: CGSize {
-            width: BRAIN_PX,
-            height: BRAIN_PX,
-        },
-    };
+    // Brain image view in the upper (brain) region.
     let image_view = {
         let iv = send(class(b"NSImageView\0"), sel(b"alloc\0"));
         let f: extern "C" fn(id, SEL, CGRect) -> id = std::mem::transmute(objc_msgSend as *const ());
-        f(iv, sel(b"initWithFrame:\0"), brain_rect)
+        f(iv, sel(b"initWithFrame:\0"), mark_rect())
     };
     {
         // NSImageScaleProportionallyUpOrDown == 3

@@ -90,7 +90,7 @@ fn confirm(body: &str) -> Option<bool> {
 /// else is a dialog that was never answered: `None`. So is an exit of 1 from a dialog that could
 /// not reach the display, which it says on stderr.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn linux_answer(exit_code: Option<i32>, stderr: &str) -> Option<bool> {
+pub(crate) fn linux_answer(exit_code: Option<i32>, stderr: &str) -> Option<bool> {
     // How GTK and Qt say they have no display to draw on.
     const NO_DISPLAY: [&str; 5] = ["open display", "connect to display", "x display", "wl_display", "init server"];
     let said = stderr.to_ascii_lowercase();
