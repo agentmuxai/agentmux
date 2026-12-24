@@ -101,19 +101,30 @@ const PICK_SETTLE_MS = 500;
  * the selection gets it only if nothing has the caret `PICK_SETTLE_MS` later, as after a Copy.
  */
 function giveKeysToPaneMenus(windowLabel: string): void {
-    // Open menus that took the keyboard. One opened in another's place takes over, though the host may say by then that
-    // the app has it.
+    // Open menus that took the keyboard.
     let holding = 0;
+    // Until then a menu that opens takes over from the last one, though the host may say the app has the keyboard: a
+    // press closes a menu before the next one opens, and the give-back may be on its way still.
+    let takeOverUntil = Number.NEGATIVE_INFINITY;
+    let settling: ReturnType<typeof setTimeout> | undefined;
+    // A give-back not sent yet: what a picked row left waiting, or what a closing menu's hole over the page asked for.
+    const keep = (): void => {
+        clearTimeout(settling);
+        cancelRelease();
+    };
     onMenuAtOpening(() => {
-        if (!paneHasTheKeys() && holding === 0) return null;
+        if (!paneHasTheKeys() && holding === 0 && performance.now() >= takeOverUntil) return null;
         holding++;
+        keep();
         getApi().reclaimWindowFocus(windowLabel).catch(() => {});
         return (picked) => {
             holding--;
-            if (!picked) return releaseKeys();
-            // A menu that lay over the page has already asked for the hand-back, ahead of what the row opens.
-            cancelRelease();
-            setTimeout(releaseKeys, PICK_SETTLE_MS);
+            // A picked row puts what it opens first, and a menu opened in this one's place has the keyboard now.
+            keep();
+            if (holding > 0) return;
+            takeOverUntil = performance.now() + (picked ? PICK_SETTLE_MS : 0) + MENU_PRESS_MS;
+            if (picked) settling = setTimeout(releaseKeys, PICK_SETTLE_MS);
+            else releaseKeys();
         };
     });
 }
