@@ -351,6 +351,20 @@ impl ContainerManager {
         self.put_home_files(container_name, "dsh", &[dsh_credentials(Some(key))], &[]).await
     }
 
+    /// The DeepSeek Harness's session logs written in the last day in the running container `container_name`, as a tar of
+    /// `sessions/...` (empty when it has none). The harness's home is in the container's own volume, so this is how what a
+    /// container agent spent is read. A container that is not running answers an error: it spends nothing meanwhile.
+    pub async fn dsh_session_logs(&self, container_name: &str) -> Result<Vec<u8>, String> {
+        const SCRIPT: &str = "cd \"$1\" 2>/dev/null || exit 0; find sessions -type f -name 'session.*.jsonl.zstd' -mtime -1 -print0 2>/dev/null | tar --null -cf - -T -";
+        let argv = ["sh", "-c", SCRIPT, "sh", &provider_home("dsh")].map(str::to_string);
+        let out = self.exec_read(container_name, &argv, &[], Duration::from_secs(20), 64 << 20).await?;
+        match out.exit {
+            // tar's 1: a log grew while it was read. What was read of it is whole lines and one partial one, which is skipped.
+            Some(0) | Some(1) => Ok(out.stdout),
+            code => Err(format!("reading the session logs failed ({code:?})")),
+        }
+    }
+
     async fn put_home_files(&self, container_name: &str, provider_id: &str, configs: &[HomeConfig], env: &[(String, String)]) -> Result<(), String> {
         let home = provider_home(provider_id);
         let mut files: Vec<(String, String)> = Vec::new();
