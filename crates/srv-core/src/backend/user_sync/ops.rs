@@ -31,6 +31,8 @@ use super::seal::{self, KeyRing};
 
 /// Most collections one `hello` may ask about, and most origins one vector may name.
 pub const MAX_NAMES: usize = 64;
+/// The most key epochs one ask or answer names: more than a membership chain has removals to make.
+pub const MAX_KEY_EPOCHS: usize = 1024;
 /// Most records in one `pull` answer or `push` request.
 pub const MAX_BATCH_RECORDS: usize = 200;
 /// Most bytes in one batch, counting each record's body and a fixed amount for its header. One record larger than
@@ -741,7 +743,7 @@ pub struct KeysAns {
 pub fn keys(ctx: &Ctx, caller: &str, req: &KeysReq) -> Result<KeysAns, OpError> {
     let state = member(ctx, &req.collection, caller)?;
     not_paused(ctx, &req.collection, caller)?;
-    if req.have.len() > MAX_NAMES {
+    if req.have.len() > MAX_KEY_EPOCHS {
         return Err(OpError::TooBig);
     }
     let to = state.members.get(caller).ok_or(OpError::NotMember)?;
